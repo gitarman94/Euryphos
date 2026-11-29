@@ -66,7 +66,15 @@ func TestDeploymentManifestEndpointRequiresAdmin(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s := &Server{deploymentManifestPath: path, testAdminToken: "test-admin"}
+	db, err := openDatabase(filepath.Join(t.TempDir(), "auth.db"))
+	if err != nil {
+		t.Fatalf("open test database: %v", err)
+	}
+	defer db.Close()
+	if err := migrate(t.Context(), db); err != nil {
+		t.Fatalf("initialize test database: %v", err)
+	}
+	s := &Server{db: db, deploymentManifestPath: path, testAdminToken: "test-admin"}
 	handler := apiRoutes(s)
 
 	unauthorized := httptest.NewRecorder()
@@ -95,7 +103,15 @@ func TestDeploymentManifestEndpointRequiresAdmin(t *testing.T) {
 }
 
 func TestDeploymentManifestEndpointReportsMissingFile(t *testing.T) {
-	s := &Server{deploymentManifestPath: filepath.Join(t.TempDir(), "missing.json"), testAdminToken: "test-admin"}
+	db, err := openDatabase(filepath.Join(t.TempDir(), "missing-auth.db"))
+	if err != nil {
+		t.Fatalf("open test database: %v", err)
+	}
+	defer db.Close()
+	if err := migrate(t.Context(), db); err != nil {
+		t.Fatalf("initialize test database: %v", err)
+	}
+	s := &Server{db: db, deploymentManifestPath: filepath.Join(t.TempDir(), "missing.json"), testAdminToken: "test-admin"}
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/deployment/manifest", nil)
 	request.Header.Set("Authorization", "Bearer test-admin")
 	recorder := httptest.NewRecorder()
