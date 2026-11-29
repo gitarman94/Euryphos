@@ -14,7 +14,7 @@ DATA_DIR="/var/lib/euryphos"
 BACKUP_DIR="${DATA_DIR}/backups"
 SERVICE="euryphos.service"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-11-29.8"
+INSTALLER_REVISION="2026-11-29.9"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -247,6 +247,9 @@ case "$MODE" in
   reinstall)
     [[ "$#" -eq 2 && ( "${2:-}" == "--purge" || "${2:-}" == "--preserve-data" ) ]] || die "Usage: install.sh reinstall --preserve-data|--purge"
     ;;
+  reset-password)
+    [[ "$#" -eq 1 ]] || die "Usage: install.sh reset-password"
+    ;;
   *)
     die "Usage: install.sh install|upgrade|uninstall [--purge]|reinstall --preserve-data|--purge"
     ;;
@@ -315,6 +318,36 @@ confirm_service_activation() {
   fi
 }
 
+reset_primary_password() {
+  local db_path primary_count new_password confirm_password
+  [[ -f "$ENV_FILE" && -s "$ENV_FILE" ]] || die "Euryphos configuration was not found; install the server before resetting its administrator password."
+  [[ -L "$CURRENT_LINK" && -x "$CURRENT_LINK/euryphos-server" ]] || die "The active Euryphos server binary was not found at $CURRENT_LINK."
+  getent passwd euryphos >/dev/null 2>&1 || die "The euryphos service account does not exist."
+  command -v sqlite3 >/dev/null 2>&1 || die "sqlite3 is required for reset-password; install the server dependencies first."
+  db_path="$(awk -F= '$1 == "EURYPHOS_DB_PATH" { value=substr($0,index($0,"=")+1) } END { print value }' "$ENV_FILE")"
+  db_path="${db_path#\"}"
+  db_path="${db_path%\"}"
+  db_path="${db_path:-${DATA_DIR}/euryphos.db}"
+  [[ "$db_path" == /var/lib/euryphos/* && -s "$db_path" ]] || die "The configured Euryphos SQLite database was not found under $DATA_DIR."
+  primary_count="$(sqlite3 -readonly "$db_path" "SELECT count(*) FROM users WHERE is_primary=1 AND role='admin' AND disabled=0;" 2>/dev/null)" || die "Could not inspect the primary administrator account."
+  [[ "$primary_count" == "1" ]] || die "Exactly one active primary administrator account must exist before its password can be reset."
+  [[ -r /dev/tty && -w /dev/tty ]] || die "Password reset requires an interactive terminal."
+  printf '\n[euryphos] Reset the primary administrator password. The service will remain running; current sessions for this administrator will be revoked.\n' > /dev/tty
+  printf '[euryphos] New password (at least 12 characters): ' > /dev/tty
+  IFS= read -r -s new_password < /dev/tty || new_password=""
+  printf '\n[euryphos] Confirm new password: ' > /dev/tty
+  IFS= read -r -s confirm_password < /dev/tty || confirm_password=""
+  printf '\n' > /dev/tty
+  [[ ${#new_password} -ge 12 ]] || die "The new password must contain at least 12 characters."
+  [[ "$new_password" == "$confirm_password" ]] || die "The passwords do not match; no account changes were made."
+  if ! printf '%s\n' "$new_password" | runuser -u euryphos -- env EURYPHOS_DB_PATH="$db_path" "$CURRENT_LINK/euryphos-server" reset-primary-password; then
+    unset new_password confirm_password
+    die "The primary administrator password could not be reset; no success was reported."
+  fi
+  unset new_password confirm_password
+  ui_ok "Primary administrator password reset. Sign in with the new password."
+}
+
 remove_installation() {
   local purge="${1:-0}"
   ui_section "Removing Euryphos server"
@@ -353,6 +386,11 @@ remove_installation() {
 
 ui_header
 log "Requested action: ${MODE}"
+
+if [[ "$MODE" == "reset-password" ]]; then
+  reset_primary_password
+  exit 0
+fi
 
 if [[ "$MODE" == "upgrade" || ( "$MODE" == "reinstall" && "${2:-}" == "--preserve-data" ) ]]; then
   confirm_upgrade_window
