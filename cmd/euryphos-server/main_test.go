@@ -180,11 +180,12 @@ func TestSQLiteServerAgentProtocol(t *testing.T) {
 		t.Fatalf("run migrations: %v", err)
 	}
 
-	server := &Server{db: db, adminToken: "admin-test-token", enrollToken: "enroll-test-token"}
+	server := &Server{db: db, testAdminToken: "admin-test-token"}
+	if _, err := createFirstAdmin(ctx, db, setupAdminInput{Username: "test-admin", DisplayName: "Test Admin", Password: "correct-horse-battery"}); err != nil { t.Fatal(err) }
 	handler := securityHeaders(routes(server))
 
-	// Agent enrolls with the enrollment secret and receives a per-device secret.
-	enrollResponse := performRequest(t, handler, http.MethodPost, "/api/v1/enrollment", "enroll-test-token", `{"hostname":"test-linux","os_family":"linux","os_version":"Debian 13"}`, http.StatusCreated)
+	// Agent enrollment uses a named user credential and receives a per-device secret.
+	enrollResponse := performRequest(t, handler, http.MethodPost, "/api/v1/enrollment", "", `{"username":"test-admin","password":"correct-horse-battery","hostname":"test-linux","os_family":"linux","os_version":"Debian 13"}`, http.StatusCreated)
 	var enrollment struct {
 		DeviceID    string `json:"device_id"`
 		DeviceToken string `json:"device_token"`
@@ -372,7 +373,7 @@ func TestJobClaimResolutionOnlyRetiresReclaimedUnstartedClaims(t *testing.T) {
 	if _, err := db.ExecContext(ctx, "UPDATE job_targets SET status='queued',claim_id=NULL,updated_at=CURRENT_TIMESTAMP WHERE job_id=? AND device_id=?", jobID, deviceID); err != nil {
 		t.Fatal(err)
 	}
-	handler := securityHeaders(routes(&Server{db:db,adminToken:"admin-test-token"}))
+	handler := securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
 	path := "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/claims/"+claimID
 	unauthorized := performRequest(t, handler, http.MethodGet, path, "", "", http.StatusUnauthorized)
 	if strings.Contains(string(unauthorized), `"journal_action"`) {
@@ -399,7 +400,7 @@ func TestJobAlertQueueAcknowledgementAndHeartbeatRecovery(t *testing.T) {
 	const deviceID = "device-alert-ack"
 	const claimID = "22222222-2222-4222-8222-222222222222"
 	seedOverdueJobAlertFixture(t, db, jobID, deviceID, "inventory.refresh", "{}", claimID, "alert-token")
-	handler := securityHeaders(routes(&Server{db:db,adminToken:"admin-test-token",jobStaleAfter:time.Minute}))
+	handler := securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token",jobStaleAfter:time.Minute}))
 	alertID, gotClaimID, queue := requestJobAlertQueue(t, handler)
 	if gotClaimID != claimID || !strings.Contains(queue, "\"retry_allowed\":true") {
 		t.Fatalf("queue did not expose the active claim and safe retry classification: %s", queue)
@@ -424,7 +425,7 @@ func TestJobAlertQueueAcknowledgementAndHeartbeatRecovery(t *testing.T) {
 	}
 	// A new handler instance simulates a server process restart while SQLite
 	// retains the outstanding alert record.
-	restartedHandler := securityHeaders(routes(&Server{db:db,adminToken:"admin-test-token",jobStaleAfter:time.Minute}))
+	restartedHandler := securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token",jobStaleAfter:time.Minute}))
 	raw := performRequest(t, restartedHandler, http.MethodGet, "/api/v1/job-alerts?page=1&page_size=20",
 		"admin-test-token", "", http.StatusOK)
 	if !strings.Contains(string(raw), "\"total\":0") {
@@ -455,7 +456,7 @@ func TestJobAlertResolutionMarksOutcomeIndeterminateAndRejectsLateResult(t *test
 	const claimID = "33333333-3333-4333-8333-333333333333"
 	const deviceToken = "indeterminate-device-token"
 	seedOverdueJobAlertFixture(t, db, jobID, deviceID, "inventory.refresh", "{}", claimID, deviceToken)
-	handler := securityHeaders(routes(&Server{db:db,adminToken:"admin-test-token",jobStaleAfter:time.Minute}))
+	handler := securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token",jobStaleAfter:time.Minute}))
 	alertID, _, _ := requestJobAlertQueue(t, handler)
 	body := "{\"decision\":\"mark_indeterminate\",\"expected_claim_id\":\"33333333-3333-4333-8333-333333333333\",\"reason\":\"Endpoint could not be reached; execution outcome cannot be verified.\",\"confirm\":true}"
 	performRequest(t, handler, http.MethodPost,
@@ -498,7 +499,7 @@ func TestJobAlertRetryRequiresSafeActionAndStoppedConfirmation(t *testing.T) {
 	const claimID = "44444444-4444-4444-8444-444444444444"
 	const deviceToken = "retry-device-token"
 	seedOverdueJobAlertFixture(t, db, jobID, deviceID, "inventory.refresh", "{}", claimID, deviceToken)
-	handler := securityHeaders(routes(&Server{db:db,adminToken:"admin-test-token",jobStaleAfter:time.Minute}))
+	handler := securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token",jobStaleAfter:time.Minute}))
 	alertID, _, _ := requestJobAlertQueue(t, handler)
 	base := "{\"decision\":\"retry\",\"expected_claim_id\":\"44444444-4444-4444-8444-444444444444\",\"reason\":\"Confirmed the old worker process is no longer running.\"}"
 	performRequest(t, handler, http.MethodPost,
@@ -555,7 +556,7 @@ func TestJobAlertRetryRejectsNonIdempotentActions(t *testing.T) {
 	const deviceID = "device-alert-no-retry"
 	const claimID = "55555555-5555-4555-8555-555555555555"
 	seedOverdueJobAlertFixture(t, db, jobID, deviceID, "device.reboot", "{}", claimID, "no-retry-device-token")
-	handler := securityHeaders(routes(&Server{db:db,adminToken:"admin-test-token",jobStaleAfter:time.Minute}))
+	handler := securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token",jobStaleAfter:time.Minute}))
 	alertID, _, queue := requestJobAlertQueue(t, handler)
 	if !strings.Contains(queue, "\"retry_allowed\":false") {
 		t.Fatalf("non-idempotent action was exposed as retryable: %s", queue)
@@ -627,7 +628,7 @@ func TestJobAPIReportsOverdueRunningTargetsWithoutChangingExecutionState(t *test
 		t.Fatalf("insert job targets: %v", err)
 	}
 
-	handler := securityHeaders(routes(&Server{db: db, adminToken: "admin-test-token", jobStaleAfter: time.Minute}))
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token", jobStaleAfter: time.Minute}))
 	list := performRequest(t, handler, http.MethodGet, "/api/v1/jobs?page=1&page_size=10", "admin-test-token", "", http.StatusOK)
 	if !strings.Contains(string(list), `"stale_running":1`) {
 		t.Fatalf("job list did not report exactly one overdue running target: %s", list)
@@ -916,7 +917,7 @@ func TestGroupsUseDirectoryAndLinuxCompatibleAttributes(t *testing.T) {
 	_, err = db.Exec("INSERT INTO devices(id,hostname,os_family,os_version,os_distribution,directory_type,directory_domain,organizational_unit) VALUES(?,?,?,?,?,?,?,?)",
 		"group-device","linux-workstation","linux","Debian 13","debian","active_directory","corp.example","Engineering/Linux")
 	if err != nil { t.Fatal(err) }
-	server := &Server{db:db,adminToken:"admin-test-token",onlineGrace:time.Minute}
+	server := &Server{db:db,testAdminToken:"admin-test-token",onlineGrace:time.Minute}
 	handler := securityHeaders(routes(server))
 	raw := performRequest(t,handler,http.MethodPost,"/api/v1/groups","admin-test-token",
 		"{\"name\":\"Linux Directory Fleet\",\"group_type\":\"dynamic\",\"match_operator\":\"all\",\"rules\":[{\"field\":\"os_family\",\"operator\":\"eq\",\"value\":\"linux\"},{\"field\":\"directory_domain\",\"operator\":\"eq\",\"value\":\"corp.example\"},{\"field\":\"organizational_unit\",\"operator\":\"contains\",\"value\":\"Engineering\"}]}",
@@ -967,7 +968,7 @@ func TestDuplicateMergePreservesAgentCredential(t *testing.T) {
 	if err!=nil { t.Fatal(err) }
 	if err:=(&Server{db:db}).recordDuplicateCandidates(ctx,tx,source);err!=nil { tx.Rollback();t.Fatal(err) }
 	if err:=tx.Commit();err!=nil { t.Fatal(err) }
-	server:=&Server{db:db,adminToken:"admin-test-token",onlineGrace:time.Minute}
+	server:=&Server{db:db,testAdminToken:"admin-test-token",onlineGrace:time.Minute}
 	handler:=securityHeaders(routes(server))
 	candidates:=performRequest(t,handler,http.MethodGet,"/api/v1/devices/"+source+"/duplicates","admin-test-token","",http.StatusOK)
 	if !strings.Contains(string(candidates),canonical) { t.Fatalf("duplicate candidate not returned: %s",candidates) }
@@ -1046,7 +1047,7 @@ func TestDuplicateDetectionFallsBackToSerialManufacturerModel(t *testing.T) {
 		t.Fatalf("serial fallback candidate not found: %v", err)
 	}
 	if matchedOn != "serial_manufacturer_model" { t.Fatalf("unexpected duplicate match reason: %q", matchedOn) }
-	handler := securityHeaders(routes(&Server{db:db,adminToken:"admin-test-token"}))
+	handler := securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
 	sourceView := performRequest(t,handler,http.MethodGet,"/api/v1/devices/serial-duplicate/duplicates","admin-test-token","",http.StatusOK)
 	if !strings.Contains(string(sourceView), `"merge_source_id":"serial-duplicate"`) ||
 		!strings.Contains(string(sourceView), `"merge_canonical_id":"serial-canonical"`) ||
@@ -1072,13 +1073,14 @@ func TestAdminSessionAuditSuccessAndFailure(t *testing.T) {
 	ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second)
 	defer cancel()
 	if err:=migrate(ctx,db);err!=nil { t.Fatal(err) }
-	handler:=securityHeaders(routes(&Server{db:db,adminToken:"admin-test-token"}))
-	performRequest(t,handler,http.MethodPost,"/api/v1/auth/session","bad-token","{}",http.StatusUnauthorized)
+	if _, err := createFirstAdmin(ctx, db, setupAdminInput{Username: "audit-admin", DisplayName: "Audit Admin", Password: "correct-horse-battery"}); err != nil { t.Fatal(err) }
+	handler:=securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
+	performRequest(t,handler,http.MethodPost,"/api/v1/auth/session","bad-token",`{"username":"audit-admin","password":"incorrect-password"}`,http.StatusUnauthorized)
 	performRequest(t,handler,http.MethodGet,"/api/v1/groups","bad-token","",http.StatusUnauthorized)
-	performRequest(t,handler,http.MethodPost,"/api/v1/auth/session","admin-test-token","{}",http.StatusOK)
+	performRequest(t,handler,http.MethodPost,"/api/v1/auth/session","",`{"username":"audit-admin","password":"correct-horse-battery"}`,http.StatusOK)
 	var failures,successes int
-	if err:=db.QueryRow("SELECT count(*) FROM audit_log WHERE event_type='auth.admin.failure'").Scan(&failures);err!=nil { t.Fatal(err) }
-	if err:=db.QueryRow("SELECT count(*) FROM audit_log WHERE event_type='auth.admin.success'").Scan(&successes);err!=nil { t.Fatal(err) }
+	if err:=db.QueryRow("SELECT count(*) FROM audit_log WHERE event_type IN ('auth.admin.failure','auth.login.failure')").Scan(&failures);err!=nil { t.Fatal(err) }
+	if err:=db.QueryRow("SELECT count(*) FROM audit_log WHERE event_type='auth.login.success'").Scan(&successes);err!=nil { t.Fatal(err) }
 	if failures!=2 || successes!=1 { t.Fatalf("unexpected auth audit rows: failures=%d successes=%d",failures,successes) }
 }
 
@@ -1093,7 +1095,7 @@ func TestDynamicGroupUpdateAndGroupTargetedJobs(t *testing.T) {
 		('linux-1','linux-one','linux','approved'),
 		('windows-1','windows-one','windows','approved')`)
 	if err != nil { t.Fatal(err) }
-	handler := securityHeaders(routes(&Server{db:db,adminToken:"admin-test-token",onlineGrace:time.Minute}))
+	handler := securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token",onlineGrace:time.Minute}))
 
 	raw := performRequest(t, handler, http.MethodPost, "/api/v1/groups", "admin-test-token",
 		`{"name":"Linux Servers","group_type":"dynamic","match_operator":"all","rules":[{"field":"os_family","operator":"eq","value":"linux"}]}`,
@@ -1154,7 +1156,7 @@ func TestBrowserSessionRequiresCSRFAndSupportsConsole(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
-	server := &Server{db:db,adminToken:"admin-test-token",cookieSecure:false}
+	server := &Server{db:db,testAdminToken:"admin-test-token",cookieSecure:false}
 	handler := securityHeaders(routes(server))
 
 	rootResponse := httptest.NewRecorder()
@@ -1170,7 +1172,7 @@ func TestBrowserSessionRequiresCSRFAndSupportsConsole(t *testing.T) {
 	}
 	loginScript := httptest.NewRecorder()
 	handler.ServeHTTP(loginScript, httptest.NewRequest(http.MethodGet, "/assets/login.js", nil))
-	if loginScript.Code != http.StatusOK || !strings.Contains(loginScript.Body.String(), "Authorization") {
+	if loginScript.Code != http.StatusOK || !strings.Contains(loginScript.Body.String(), "username") {
 		t.Fatalf("login script was not served: status=%d",loginScript.Code)
 	}
 	consoleScript := httptest.NewRecorder()
@@ -1184,8 +1186,8 @@ func TestBrowserSessionRequiresCSRFAndSupportsConsole(t *testing.T) {
 		t.Fatalf("console stylesheet was not served: status=%d",consoleStyle.Code)
 	}
 
-	loginRequest := httptest.NewRequest(http.MethodPost, "/api/v1/auth/session", strings.NewReader("{}"))
-	loginRequest.Header.Set("Authorization", "Bearer admin-test-token")
+	if _, err := createFirstAdmin(ctx, db, setupAdminInput{Username: "browser-admin", DisplayName: "Browser Admin", Password: "correct-horse-battery"}); err != nil { t.Fatal(err) }
+	loginRequest := httptest.NewRequest(http.MethodPost, "/api/v1/auth/session", strings.NewReader(`{"username":"browser-admin","password":"correct-horse-battery"}`))
 	loginRequest.Header.Set("Content-Type", "application/json")
 	loginResponse := httptest.NewRecorder()
 	handler.ServeHTTP(loginResponse, loginRequest)
@@ -1274,7 +1276,7 @@ func TestStaticGroupMembershipAddAndRemove(t *testing.T) {
 		('device-a','workstation-a','windows','approved'),
 		('device-b','workstation-b','linux','approved')`)
 	if err != nil { t.Fatal(err) }
-	handler := securityHeaders(routes(&Server{db:db,adminToken:"admin-test-token"}))
+	handler := securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
 	raw := performRequest(t, handler, http.MethodPost, "/api/v1/groups", "admin-test-token",
 		`{"name":"Manually Selected","group_type":"static"}`, http.StatusCreated)
 	var group struct { ID int64 `json:"id"` }
@@ -1383,7 +1385,7 @@ func TestNetworkInventoryNormalizesDHCPAndDeviceDetailReturnsIt(t *testing.T) {
 		t.Fatalf("normalized network data mismatch: dhcp=%d server=%q lease=%q gateway=%q dns=%q",
 			dhcpEnabled,dhcpServer,lease,gateway,dns)
 	}
-	handler := securityHeaders(routes(&Server{db:db,adminToken:"admin-test-token"}))
+	handler := securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
 	detail := performRequest(t,handler,http.MethodGet,"/api/v1/devices/dhcp-device","admin-test-token","",http.StatusOK)
 	for _, expected := range []string{`"network_interfaces"`,`"dhcp_enabled":true`,`"dhcp_server":"192.168.50.1"`,`"dhcp_lease_expires":"2026-11-25T12:00:00Z"`,`"dhcp_lease_expiry_estimated":true`} {
 		if !strings.Contains(string(detail),expected) { t.Fatalf("device detail missing %s: %s",expected,detail) }
@@ -1475,7 +1477,7 @@ func TestStorageInventoryNormalizationDetailAndUnavailablePreservation(t *testin
 	if err:=db.QueryRow("SELECT count(*) FROM device_storage_volumes WHERE device_id='storage-device'").Scan(&volumeCount);err!=nil { t.Fatal(err) }
 	if diskCount!=1 || volumeCount!=2 { t.Fatalf("unavailable collection erased known storage: disks=%d volumes=%d",diskCount,volumeCount) }
 
-	handler:=securityHeaders(routes(&Server{db:db,adminToken:"admin-test-token"}))
+	handler:=securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
 	detail:=performRequest(t,handler,http.MethodGet,"/api/v1/devices/storage-device","admin-test-token","",http.StatusOK)
 	for _,expected:=range []string{`"storage_disks"`,`"storage_volumes"`,`"model":"Example NVMe"`,`"mount_point":"/data"`,`"is_read_only":true`} {
 		if !strings.Contains(string(detail),expected) { t.Fatalf("device detail missing %s: %s",expected,detail) }
@@ -1535,7 +1537,7 @@ func TestServicesInventoryNormalizationAndUnavailablePreservation(t *testing.T) 
 	var count int
 	if err:=db.QueryRow("SELECT count(*) FROM device_services WHERE device_id='service-device'").Scan(&count);err!=nil { t.Fatal(err) }
 	if count!=2 { t.Fatalf("unavailable collection erased known services: count=%d",count) }
-	handler:=securityHeaders(routes(&Server{db:db,adminToken:"admin-test-token"}))
+	handler:=securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
 	detail:=performRequest(t,handler,http.MethodGet,"/api/v1/devices/service-device","admin-test-token","",http.StatusOK)
 	for _,expected:=range []string{`"services"`,`"ssh.service"`,`"OpenSSH server"`,`"start_type":"disabled"`} {
 		if !strings.Contains(string(detail),expected) { t.Fatalf("device detail missing %s: %s",expected,detail) }
