@@ -1557,60 +1557,56 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
 	page := 1
 	pageSize := 50
 	if raw := r.URL.Query().Get("page"); raw != "" {
-		parsed, err := strconv.Atoi(raw)
-		if err != nil || parsed < 1 || parsed > 1000000 {
+		value, err := strconv.Atoi(raw)
+		if err != nil || value < 1 || value > 1000000 {
 			write(w, http.StatusBadRequest, response{"error": "invalid_page"})
 			return
 		}
-		page = parsed
+		page = value
 	}
 	if raw := r.URL.Query().Get("page_size"); raw != "" {
-		parsed, err := strconv.Atoi(raw)
-		if err != nil || parsed < 1 || parsed > 200 {
-			write(w, http.StatusBadRequest, response{"error": "invalid_page_size", "max": 200})
+		value, err := strconv.Atoi(raw)
+		if err != nil || value < 1 || value > 250 {
+			write(w, http.StatusBadRequest, response{"error": "invalid_page_size", "max": 250})
 			return
 		}
-		pageSize = parsed
+		pageSize = value
 	}
-	search := strings.TrimSpace(r.URL.Query().Get("q"))
-	if len(search) > 200 {
-		write(w, http.StatusBadRequest, response{"error": "search_too_long", "max": 200})
-		return
-	}
-	status := strings.TrimSpace(r.URL.Query().Get("status"))
-	if status != "" && status != "pending" && status != "approved" && status != "revoked" {
-		write(w, http.StatusBadRequest, response{"error": "invalid_status_filter"})
-		return
-	}
-	osFamily := strings.TrimSpace(r.URL.Query().Get("os_family"))
-	if len(osFamily) > 40 {
-		write(w, http.StatusBadRequest, response{"error": "invalid_os_family_filter"})
-		return
-	}
-	connectionFilter := strings.TrimSpace(r.URL.Query().Get("connection_state"))
-	if connectionFilter != "" && connectionFilter != "online" && connectionFilter != "offline" && connectionFilter != "never_connected" {
-		write(w, http.StatusBadRequest, response{"error": "invalid_connection_state_filter"})
-		return
-	}
-	sortField := r.URL.Query().Get("sort")
-	sortColumns := map[string]string{
-		"database_id": "database_id",
-		"hostname": "hostname",
-		"os_family": "os_family",
-		"os_version": "os_version",
-		"os_distribution": "os_distribution",
-		"directory_domain": "directory_domain",
-		"organizational_unit": "organizational_unit",
-		"manufacturer": "manufacturer",
-		"model": "model",
-		"status": "status",
-		"last_seen": "last_seen",
+
+	// This explicit allowlist is shared by per-column filtering and sorting.
+	// Values are bound as SQL parameters; only these column expressions enter SQL.
+	deviceColumns := map[string]string{
+		"database_id": "database_id", "id": "id", "hostname": "hostname", "fqdn": "fqdn",
+		"os_family": "os_family", "os_version": "os_version", "os_architecture": "os_architecture",
+		"os_build": "os_build", "os_distribution": "os_distribution", "os_install_date": "os_install_date",
+		"directory_type": "directory_type", "directory_domain": "directory_domain",
+		"organizational_unit": "organizational_unit", "directory_site": "directory_site",
+		"manufacturer": "manufacturer", "model": "model", "serial_number": "serial_number",
+		"smbios_uuid": "smbios_uuid", "chassis_type": "chassis_type", "cpu_model": "cpu_model",
+		"cpu_vendor": "cpu_vendor", "cpu_architecture": "cpu_architecture",
+		"cpu_physical_cores": "cpu_physical_cores", "cpu_logical_processors": "cpu_logical_processors",
+		"memory_total_bytes": "memory_total_bytes", "bios_version": "bios_version",
+		"bios_release_date": "bios_release_date", "root_total_bytes": "root_total_bytes",
+		"root_free_bytes": "root_free_bytes", "root_available_bytes": "root_available_bytes",
+		"last_boot": "last_boot", "uptime_seconds": "uptime_seconds", "timezone": "timezone",
+		"agent_version": "agent_version", "local_ip": "local_ip", "mac_address": "mac_address",
+		"default_gateway": "default_gateway", "dns_servers_json": "dns_servers_json",
+		"connection_type": "connection_type", "duplicate_of": "duplicate_of", "status": "status",
+		"last_seen": "last_seen", "first_connected_at": "first_connected_at",
+		"last_connected_at": "last_connected_at", "last_inventory_at": "last_inventory_at",
 		"created_at": "created_at",
 	}
+
+	sortField := strings.TrimSpace(r.URL.Query().Get("sort"))
 	if sortField == "" {
 		sortField = "hostname"
 	}
-	sortColumn, ok := sortColumns[sortField]
+	sortColumn, ok := deviceColumns[sortField]
+	sortExpression := sortColumn
+	if sortField == "connection_state" {
+		sortExpression = ""
+		ok = true
+	}
 	if !ok {
 		write(w, http.StatusBadRequest, response{"error": "invalid_sort_field"})
 		return
@@ -1623,67 +1619,79 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusBadRequest, response{"error": "invalid_sort_direction"})
 		return
 	}
+	if sortField == "connection_state" {
+		grace := int64(s.onlineGrace.Seconds())
+		if grace <= 0 { grace = 90 }
+		sortExpression = fmt.Sprintf("CASE WHEN last_seen IS NULL OR last_seen='' THEN 0 WHEN julianday(last_seen)>=julianday('now','-%d seconds') AND julianday(last_seen)<=julianday('now','+30 seconds') THEN 1 ELSE 2 END", grace)
+	}
 
 	where := []string{"merged_into IS NULL"}
 	args := []any{}
+	search := strings.TrimSpace(r.URL.Query().Get("q"))
+	if len(search) > 200 {
+		write(w, http.StatusBadRequest, response{"error": "search_too_long", "max": 200})
+		return
+	}
 	if search != "" {
 		escaped := strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(search)
 		pattern := "%" + escaped + "%"
-		where = append(where, "(hostname LIKE ? ESCAPE '\\' OR fqdn LIKE ? ESCAPE '\\' OR os_family LIKE ? ESCAPE '\\' OR os_version LIKE ? ESCAPE '\\' OR os_distribution LIKE ? ESCAPE '\\' OR directory_domain LIKE ? ESCAPE '\\' OR organizational_unit LIKE ? ESCAPE '\\')")
+		where = append(where, "(hostname LIKE ? ESCAPE '\\\\' OR fqdn LIKE ? ESCAPE '\\\\' OR os_family LIKE ? ESCAPE '\\\\' OR os_version LIKE ? ESCAPE '\\\\' OR os_distribution LIKE ? ESCAPE '\\\\' OR directory_domain LIKE ? ESCAPE '\\\\' OR organizational_unit LIKE ? ESCAPE '\\\\')")
 		args = append(args, pattern, pattern, pattern, pattern, pattern, pattern, pattern)
 	}
-	if status != "" {
-		where = append(where, "status = ?")
-		args = append(args, status)
-	}
-	if osFamily != "" {
-		where = append(where, "os_family = ?")
-		args = append(args, osFamily)
-	}
-	for _, filter := range []struct{ query, column string; max int }{
-		{"os_distribution","os_distribution",80},
-		{"directory_domain","directory_domain",255},
-		{"organizational_unit","organizational_unit",512},
-	} {
-		value := strings.TrimSpace(r.URL.Query().Get(filter.query))
-		if len(value) > filter.max {
-			write(w, http.StatusBadRequest, response{"error": "invalid_" + filter.query + "_filter"})
+
+	for field, column := range deviceColumns {
+		value := strings.TrimSpace(r.URL.Query().Get("filter_" + field))
+		if value == "" { continue }
+		maxLength := 512
+		if field == "id" || field == "smbios_uuid" || field == "duplicate_of" { maxLength = 64 }
+		if len(value) > maxLength {
+			write(w, http.StatusBadRequest, response{"error": "invalid_" + field + "_filter"})
 			return
 		}
-		if value != "" {
-			where = append(where, filter.column + " = ?")
-			args = append(args, value)
-		}
+		escaped := strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(value)
+		where = append(where, "COALESCE(CAST("+column+" AS TEXT),'') LIKE ? ESCAPE '\\\\'")
+		args = append(args, "%"+escaped+"%")
 	}
+	connectionFilter := strings.TrimSpace(r.URL.Query().Get("filter_connection_state"))
+	if connectionFilter == "" {
+		connectionFilter = strings.TrimSpace(r.URL.Query().Get("connection_state"))
+	}
+	grace := s.onlineGrace
+	if grace <= 0 { grace = 90 * time.Second }
 	switch connectionFilter {
 	case "online":
-		cutoff := time.Now().UTC().Add(-s.onlineGrace)
-		futureLimit := time.Now().UTC().Add(30 * time.Second)
-		if s.onlineGrace <= 0 {
-			cutoff = time.Now().UTC().Add(-90 * time.Second)
-		}
-		where = append(where, "last_seen IS NOT NULL AND julianday(last_seen) >= julianday(?) AND julianday(last_seen) <= julianday(?)")
-		args = append(args, cutoff.Format(time.RFC3339Nano), futureLimit.Format(time.RFC3339Nano))
+		where = append(where, "last_seen IS NOT NULL AND julianday(last_seen)>=julianday(?) AND julianday(last_seen)<=julianday(?)")
+		args = append(args, time.Now().UTC().Add(-grace).Format(time.RFC3339Nano), time.Now().UTC().Add(30*time.Second).Format(time.RFC3339Nano))
 	case "offline":
-		grace := s.onlineGrace
-		if grace <= 0 {
-			grace = 90 * time.Second
-		}
-		where = append(where, "last_seen IS NOT NULL AND julianday(last_seen) < julianday(?)")
+		where = append(where, "last_seen IS NOT NULL AND julianday(last_seen)<julianday(?)")
 		args = append(args, time.Now().UTC().Add(-grace).Format(time.RFC3339Nano))
 	case "never_connected":
-		where = append(where, "(last_seen IS NULL OR last_seen = '')")
+		where = append(where, "(last_seen IS NULL OR last_seen='')")
+	case "":
+	default:
+		write(w, http.StatusBadRequest, response{"error": "invalid_connection_state_filter"})
+		return
 	}
+
 	whereSQL := strings.Join(where, " AND ")
 	var total int
 	if err := s.db.QueryRowContext(r.Context(), "SELECT count(*) FROM devices WHERE "+whereSQL, args...).Scan(&total); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "database_error"})
 		return
 	}
-	offset := (page - 1) * pageSize
-	queryArgs := append(append([]any{}, args...), pageSize, offset)
-	query := "SELECT database_id,id,hostname,os_family,os_version,os_distribution,directory_type,directory_domain,organizational_unit,manufacturer,model,status,last_seen,first_connected_at,last_connected_at FROM devices WHERE " +
-		whereSQL + " ORDER BY " + sortColumn + " " + sortDirection + ", database_id ASC LIMIT ? OFFSET ?"
+	columnNames := []string{
+		"database_id", "id", "hostname", "fqdn", "os_family", "os_version", "os_architecture", "os_build",
+		"os_distribution", "os_install_date", "directory_type", "directory_domain", "organizational_unit",
+		"directory_site", "manufacturer", "model", "serial_number", "smbios_uuid", "chassis_type",
+		"cpu_model", "cpu_vendor", "cpu_architecture", "cpu_physical_cores", "cpu_logical_processors",
+		"memory_total_bytes", "bios_version", "bios_release_date", "root_total_bytes", "root_free_bytes",
+		"root_available_bytes", "last_boot", "uptime_seconds", "timezone", "agent_version", "local_ip",
+		"mac_address", "default_gateway", "dns_servers_json", "connection_type", "duplicate_of", "status",
+		"last_seen", "first_connected_at", "last_connected_at", "last_inventory_at", "created_at",
+	}
+	query := "SELECT " + strings.Join(columnNames, ",") + " FROM devices WHERE " + whereSQL +
+		" ORDER BY " + sortExpression + " " + sortDirection + ", database_id ASC LIMIT ? OFFSET ?"
+	queryArgs := append(append([]any{}, args...), pageSize, (page-1)*pageSize)
 	rows, err := s.db.QueryContext(r.Context(), query, queryArgs...)
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "database_error"})
@@ -1692,21 +1700,25 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 	items := []map[string]any{}
 	for rows.Next() {
-		var databaseID sql.NullInt64
-		var id, hostname, osFamilyValue, osVersion, distribution, directoryType, directoryDomain, organizationalUnit, manufacturer, model, deviceStatus string
-		var lastSeen, firstConnected, lastConnected sql.NullString
-		if err := rows.Scan(&databaseID,&id,&hostname,&osFamilyValue,&osVersion,&distribution,&directoryType,&directoryDomain,&organizationalUnit,&manufacturer,&model,&deviceStatus,&lastSeen,&firstConnected,&lastConnected); err != nil {
+		raw := make([]any, len(columnNames))
+		scan := make([]any, len(columnNames))
+		for i := range raw { scan[i] = &raw[i] }
+		if err := rows.Scan(scan...); err != nil {
 			write(w, http.StatusInternalServerError, response{"error": "database_error"})
 			return
 		}
-		items = append(items, map[string]any{
-			"database_id": databaseID.Int64, "id": id, "hostname": hostname, "os_family": osFamilyValue,
-			"os_version": osVersion, "os_distribution": distribution, "directory_type": directoryType,
-			"directory_domain": directoryDomain, "organizational_unit": organizationalUnit,
-			"manufacturer": manufacturer, "model": model, "status": deviceStatus, "last_seen": lastSeen.String,
-			"first_connected_at": firstConnected.String, "last_connected_at": lastConnected.String,
-			"connection_state": s.connectionState(lastSeen),
-		})
+		item := make(map[string]any, len(columnNames)+1)
+		for i, name := range columnNames {
+			value := raw[i]
+			if bytes, ok := value.([]byte); ok { value = string(bytes) }
+			item[name] = value
+		}
+		lastSeen := sql.NullString{}
+		if value, ok := item["last_seen"]; ok && value != nil {
+			lastSeen = sql.NullString{String: fmt.Sprint(value), Valid: true}
+		}
+		item["connection_state"] = s.connectionState(lastSeen)
+		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "database_error"})
@@ -1714,7 +1726,7 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
 	}
 	write(w, http.StatusOK, response{
 		"items": items, "count": len(items), "total": total, "page": page, "page_size": pageSize,
-		"has_more": offset+len(items) < total,
+		"has_more": (page-1)*pageSize+len(items) < total,
 	})
 }
 
@@ -1956,47 +1968,100 @@ func (s *Server) inventoryHistory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) auditList(w http.ResponseWriter, r *http.Request) {
-	limit := 100
-	if raw := r.URL.Query().Get("limit"); raw != "" {
+	page := 1
+	pageSize := 50
+	paginated := r.URL.Query().Has("page") || r.URL.Query().Has("page_size")
+	if paginated {
+		if raw := r.URL.Query().Get("page"); raw != "" {
+			value, err := strconv.Atoi(raw)
+			if err != nil || value < 1 || value > 1000000 {
+				write(w, http.StatusBadRequest, response{"error": "invalid_page"})
+				return
+			}
+			page = value
+		}
+		if raw := r.URL.Query().Get("page_size"); raw != "" {
+			value, err := strconv.Atoi(raw)
+			if err != nil || (value != 50 && value != 100 && value != 250) {
+				write(w, http.StatusBadRequest, response{"error": "invalid_page_size", "allowed": []int{50, 100, 250}})
+				return
+			}
+			pageSize = value
+		}
+	} else if raw := r.URL.Query().Get("limit"); raw != "" {
 		value, err := strconv.Atoi(raw)
 		if err != nil || value < 1 || value > 500 {
-			write(w, http.StatusBadRequest, response{"error":"invalid_limit","max":500})
+			write(w, http.StatusBadRequest, response{"error": "invalid_limit", "max": 500})
 			return
 		}
-		limit = value
+		pageSize = value
 	}
-	query := `SELECT id,occurred_at,actor_type,actor_id,event_type,outcome,target_type,target_id,
-		source_ip,user_agent,details_json FROM audit_log WHERE 1=1`
+
+	where := []string{"1=1"}
 	args := []any{}
-	for _, filter := range []struct{ key,column string; max int }{
-		{"event_type","event_type",100},{"actor_type","actor_type",40},
-		{"target_type","target_type",40},{"target_id","target_id",200},{"outcome","outcome",40},
+	for _, filter := range []struct{ key, column string; max int }{
+		{"event_type", "event_type", 100}, {"actor_type", "actor_type", 40},
+		{"target_type", "target_type", 40}, {"target_id", "target_id", 200},
+		{"outcome", "outcome", 40},
 	} {
 		value := strings.TrimSpace(r.URL.Query().Get(filter.key))
-		if len(value)>filter.max {
-			write(w,http.StatusBadRequest,response{"error":"invalid_"+filter.key+"_filter"})
+		if len(value) > filter.max {
+			write(w, http.StatusBadRequest, response{"error": "invalid_" + filter.key + "_filter"})
 			return
 		}
-		if value!="" { query+=" AND "+filter.column+"=?"; args=append(args,value) }
+		if value != "" {
+			where = append(where, filter.column+"=?")
+			args = append(args, value)
+		}
 	}
-	query += " ORDER BY id DESC LIMIT ?"
-	args=append(args,limit)
-	rows,err:=s.db.QueryContext(r.Context(),query,args...)
-	if err!=nil { write(w,http.StatusInternalServerError,response{"error":"audit_read_failed"});return }
+	whereSQL := strings.Join(where, " AND ")
+	var total int
+	if paginated {
+		if err := s.db.QueryRowContext(r.Context(), "SELECT count(*) FROM audit_log WHERE "+whereSQL, args...).Scan(&total); err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "audit_read_failed"})
+			return
+		}
+	} else {
+		total = pageSize
+	}
+
+	query := `SELECT id,occurred_at,actor_type,actor_id,event_type,outcome,target_type,target_id,
+		source_ip,user_agent,details_json FROM audit_log WHERE ` + whereSQL + " ORDER BY id DESC LIMIT ?"
+	queryArgs := append(append([]any{}, args...), pageSize)
+	if paginated {
+		query += " OFFSET ?"
+		queryArgs = append(queryArgs, (page-1)*pageSize)
+	}
+	rows, err := s.db.QueryContext(r.Context(), query, queryArgs...)
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "audit_read_failed"})
+		return
+	}
 	defer rows.Close()
-	items:=[]map[string]any{}
+	items := []map[string]any{}
 	for rows.Next() {
 		var id int64
-		var occurredAt,actorType,actorID,eventType,outcome,targetType,targetID,sourceIP,userAgent,details string
-		if err:=rows.Scan(&id,&occurredAt,&actorType,&actorID,&eventType,&outcome,&targetType,&targetID,&sourceIP,&userAgent,&details);err!=nil {
-			write(w,http.StatusInternalServerError,response{"error":"audit_read_failed"});return
+		var occurredAt, actorType, actorID, eventType, outcome, targetType, targetID, sourceIP, userAgent, details string
+		if err := rows.Scan(&id, &occurredAt, &actorType, &actorID, &eventType, &outcome, &targetType, &targetID, &sourceIP, &userAgent, &details); err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "audit_read_failed"})
+			return
 		}
-		items=append(items,map[string]any{"id":id,"occurred_at":occurredAt,"actor_type":actorType,
-			"actor_id":actorID,"event_type":eventType,"outcome":outcome,"target_type":targetType,
-			"target_id":targetID,"source_ip":sourceIP,"user_agent":userAgent,"details":json.RawMessage(details)})
+		items = append(items, map[string]any{"id": id, "occurred_at": occurredAt, "actor_type": actorType,
+			"actor_id": actorID, "event_type": eventType, "outcome": outcome, "target_type": targetType,
+			"target_id": targetID, "source_ip": sourceIP, "user_agent": userAgent, "details": json.RawMessage(details)})
 	}
-	if err:=rows.Err();err!=nil { write(w,http.StatusInternalServerError,response{"error":"audit_read_failed"});return }
-	write(w,http.StatusOK,response{"items":items,"count":len(items)})
+	if err := rows.Err(); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "audit_read_failed"})
+		return
+	}
+	result := response{"items": items, "count": len(items)}
+	if paginated {
+		result["total"] = total
+		result["page"] = page
+		result["page_size"] = pageSize
+		result["has_more"] = (page-1)*pageSize+len(items) < total
+	}
+	write(w, http.StatusOK, result)
 }
 
 func (s *Server) listGroups(w http.ResponseWriter, r *http.Request) {
