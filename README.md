@@ -43,7 +43,7 @@ The server does not need to open inbound management ports on every computer. Age
 ### Server
 
 - Individual administrator and enrollment-only user accounts, with salted one-way password hashes.
-- One-time initial setup/recovery codes; only a token hash is stored and the code is consumed after one successful use.
+- First-run administrator creation is available only while the local account database is empty; the setup endpoint closes immediately after the first account is created.
 - Per-device enrollment credentials; the server stores only each device token hash.
 - Pending device approval, identity, revocation, and duplicate review.
 - Device inventory API with latest snapshots and change history.
@@ -96,9 +96,9 @@ Run inside the container as root. The installer builds the Go server from the cu
 apt-get update && apt-get install -y ca-certificates curl && curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | EURYPHOS_SOURCE_BUILD=1 bash -s -- install
 ```
 
-On first installation, the installer prints a **one-time setup code** at the end. Until an administrator exists, requests to `/login` redirect to the dedicated `/setup` page. Choose **Create administrator** and enter the code to create the primary administrator username and password. After creation, `/setup` redirects to `/login`; initial setup is no longer available from the web UI. The code expires after 60 minutes and is consumed when used; only its hash is stored in SQLite. Passwords are salted and hashed, not encrypted or stored in recoverable form. An administrator can reset another user's password from Access.
+On first installation, until an administrator exists, requests to `/login` redirect to the dedicated `/setup` page. The first trusted operator creates the primary administrator with a username and password; no setup or recovery code is required. The API accepts initial creation only while the account database is empty, and the `/setup` page redirects to `/login` immediately after the first account is created. Passwords are salted and hashed, not encrypted or stored in recoverable form. An administrator can reset another user's password from Access.
 
-The installer supports `upgrade`, `reset-password`, data-preserving `uninstall`, destructive `uninstall --purge`, and `reinstall --preserve-data`. Run `reset-password` inside the CT to set a new primary administrator password interactively. It does not restart the service; the primary administrator's active sessions are revoked and the reset is recorded in the audit log. The `reinstall --preserve-data` command reinstalls the server software and issues a fresh one-time recovery code while preserving accounts, device records, inventory, jobs, and audit history. Use it only when the web recovery flow is needed or all administrators have lost access. `reinstall --purge` remains destructive and permanently deletes the local database, configuration, and backups. See the [server deployment and recovery instructions](docs/PROJECT_HANDOFF.md#11-server-deployment-configuration-reference).
+The installer supports `upgrade`, `reset-password`, data-preserving `uninstall`, destructive `uninstall --purge`, and `reinstall --preserve-data`. Run `reset-password` inside the CT to set a new primary administrator password interactively. It does not restart the service; the primary administrator's active sessions are revoked and the reset is recorded in the audit log. `reinstall --preserve-data` reinstalls the server software while preserving accounts, device records, inventory, jobs, and audit history; it does not reset or recover accounts. Use `reset-password` when the primary administrator password must be replaced. `reinstall --purge` remains destructive and permanently deletes the local database, configuration, and backups. See the [server deployment and recovery instructions](docs/PROJECT_HANDOFF.md#11-server-deployment-configuration-reference).
 
 Reset the primary administrator password without reinstalling or interrupting the service:
 ```bash
