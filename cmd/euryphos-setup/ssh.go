@@ -307,7 +307,6 @@ func inspectTarget(client *ssh.Client, host string, port int, username string) (
 
 func captureValue(output, marker string) string {
 	for _, line := range strings.Split(output, string([]byte{10})) {
-	for _, line := range strings.Split(output, string([]byte{10})) {
 		if strings.HasPrefix(line, marker) {
 			return strings.Trim(strings.TrimSpace(strings.TrimPrefix(line, marker)), string([]byte{34}))
 		}
