@@ -14,7 +14,7 @@ DATA_DIR="/var/lib/euryphos"
 BACKUP_DIR="${DATA_DIR}/backups"
 SERVICE="euryphos.service"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-11-29.2"
+INSTALLER_REVISION="2026-11-29.3"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -186,14 +186,9 @@ show_web_access() {
   printf '  %sWeb and API access%s\n' "$UI_BOLD" "$UI_RESET"
   addresses="$(hostname -I 2>/dev/null || true)"
   for ip in $addresses; do
-    case "$ip" in 127.*|::1|fe80:*) continue ;; esac
-    if [[ "$ip" == *:* ]]; then
-      api_host="[$ip]"
-      printf '  Web UI:   http://[%s]:%s/login\n' "$ip" "$port"
-    else
-      api_host="$ip"
-      printf '  Web UI:   http://%s:%s/login\n' "$ip" "$port"
-    fi
+    case "$ip" in *:*|127.*|169.254.*) continue ;; esac
+    api_host="$ip"
+    printf '  Web UI:   http://%s:%s/login\n' "$ip" "$port"
     if [[ "$api_port" == "80" ]]; then
       api_base="http://${api_host}"
     else
@@ -203,13 +198,13 @@ show_web_access() {
     found=1
   done
   if (( found == 0 )); then
-    printf '  Web UI:   http://<CT-IP>:%s/login\n' "$port"
+    printf '  Web UI:   http://<CT-IPv4>:%s/login\n' "$port"
     if [[ "$api_port" == "80" ]]; then
-      printf '  Agent API: http://<CT-IP>\n'
+      printf '  Agent API: http://<CT-IPv4>\n'
     else
-      printf '  Agent API: http://<CT-IP>:%s\n' "$api_port"
+      printf '  Agent API: http://<CT-IPv4>:%s\n' "$api_port"
     fi
-    printf '  Find the CT address in Proxmox or run: hostname -I\n'
+    printf '  Find the CT IPv4 address in Proxmox or run: ip -4 -brief address\n'
   fi
   if [[ "$cookie_secure" == "true" ]]; then
     printf '\n'
@@ -219,7 +214,7 @@ show_web_access() {
     printf '\n'
     ui_warn "Secure cookies are disabled. Use the HTTP UI/API only on an isolated trusted network; enable HTTPS before exposure."
   fi
-  ui_warn "The web UI listens on TCP ${port}; the agent/API listener listens on TCP ${api_port}."
+  ui_warn "Both listeners are IPv4-only: web UI TCP ${port}; agent/API TCP ${api_port}."
   ui_warn "Do not expose either raw HTTP listener directly to the public internet."
 }
 
@@ -343,8 +338,8 @@ else
   tmp_config="$(mktemp "${CONFIG_DIR}/euryphos.env.XXXXXX")"
   cat > "$tmp_config" <<EOF
 EURYPHOS_DB_PATH=${DATA_DIR}/euryphos.db
-EURYPHOS_LISTEN=:8080
-EURYPHOS_API_LISTEN=:80
+EURYPHOS_LISTEN=0.0.0.0:8080
+EURYPHOS_API_LISTEN=0.0.0.0:80
 EURYPHOS_AUTO_MIGRATE=true
 EURYPHOS_COOKIE_SECURE=true
 EURYPHOS_ONLINE_GRACE_SECONDS=90
@@ -372,7 +367,7 @@ if grep -qE '^EURYPHOS_(ADMIN|ENROLLMENT)_TOKEN=' "$ENV_FILE"; then
 fi
 
 if ! grep -q '^EURYPHOS_API_LISTEN=' "$ENV_FILE"; then
-  printf '\nEURYPHOS_API_LISTEN=:80\n' >> "$ENV_FILE"
+  printf '\nEURYPHOS_API_LISTEN=0.0.0.0:80\n' >> "$ENV_FILE"
   chown root:root "$ENV_FILE"
   chmod 0600 "$ENV_FILE"
   log "Added the API listener on TCP port 80; existing secrets and database settings were preserved."
