@@ -14,7 +14,7 @@ DATA_DIR="/var/lib/euryphos"
 BACKUP_DIR="${DATA_DIR}/backups"
 SERVICE="euryphos.service"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-11-29.12"
+INSTALLER_REVISION="2026-11-29.13"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -404,19 +404,17 @@ if [[ "$MODE" == "uninstall" ]]; then
   exit 0
 fi
 
-FORCE_AUTH_RECOVERY=0
 if [[ "$MODE" == "reinstall" && "${2:-}" == "--purge" ]]; then
   log "Checking resources before any destructive action."
   preflight_resources
   confirm_data_purge
   remove_installation 1
   MODE="install"
-  ui_warn "Starting a clean installation with a new database and a new one-time setup code."
+  ui_warn "Starting a clean installation with a new database. Create the primary administrator from the web setup page."
 elif [[ "$MODE" == "reinstall" && "${2:-}" == "--preserve-data" ]]; then
   log "Reinstalling server software while preserving the SQLite database and accounts."
   preflight_resources
   MODE="upgrade"
-  FORCE_AUTH_RECOVERY=1
 else
   log "Install mode: ${MODE}"
   preflight_resources
@@ -707,30 +705,6 @@ if [[ -s "$DB_PATH" ]]; then
   chmod 0600 "$BACKUP_PATH"
 fi
 
-# A setup/recovery code is created only for an empty account database or an
-# explicit reinstall --preserve-data request. Only its hash is stored in SQLite.
-ISSUED_SETUP_TOKEN=""
-SETUP_STATE="$(runuser -u euryphos -- env EURYPHOS_DB_PATH="$DB_PATH" "${NEW_RELEASE}/euryphos-server" setup-status)" || {
-  if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
-    systemctl start "$SERVICE" || log "WARNING: the previous Euryphos service could not be restarted after setup-state inspection failed."
-  fi
-  die "Could not inspect local account setup state; the previous release remains in place."
-}
-if [[ "$SETUP_STATE" == "required" || "$FORCE_AUTH_RECOVERY" -eq 1 ]]; then
-  ISSUED_SETUP_TOKEN="$(runuser -u euryphos -- env EURYPHOS_DB_PATH="$DB_PATH" "${NEW_RELEASE}/euryphos-server" issue-setup-token)" || {
-    if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
-      systemctl start "$SERVICE" || log "WARNING: the previous Euryphos service could not be restarted after recovery-code issuance failed."
-    fi
-    die "Could not create the one-time setup/recovery code; the previous release remains in place."
-  }
-  [[ -n "$ISSUED_SETUP_TOKEN" ]] || {
-    if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
-      systemctl start "$SERVICE" || log "WARNING: the previous Euryphos service could not be restarted after recovery-code issuance failed."
-    fi
-    die "The server did not return a one-time setup/recovery code; the previous release remains in place."
-  }
-fi
-
 atomic_link() {
   local target="$1"
   local temporary="${CURRENT_LINK}.tmp.$$"
@@ -865,13 +839,6 @@ chmod 0700 "$DATA_DIR"
 log "Euryphos $VERSION is active and passed its local SQLite health check."
 if [[ -n "$BACKUP_PATH" ]]; then
   log "Pre-upgrade database backup retained at $BACKUP_PATH."
-fi
-if [[ -n "$ISSUED_SETUP_TOKEN" ]]; then
-  printf '\n[euryphos] ONE-TIME INITIAL SETUP / ACCOUNT RECOVERY CODE\n'
-  printf '[euryphos] This code expires in 60 minutes and is consumed after one successful use.\n'
-  printf '[euryphos] It is not saved in the environment file or printed to the journal.\n'
-  printf '  %s\n\n' "$ISSUED_SETUP_TOKEN"
-  unset ISSUED_SETUP_TOKEN
 fi
 log "Sign in with a local administrator username and password."
 log "Manage additional administrators and enrollment-only accounts from Access."
