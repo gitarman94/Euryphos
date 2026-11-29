@@ -817,7 +817,7 @@ NATS Server is an independently configurable service role. Initial installation 
 
 ### Installer interaction
 
-The server installer should launch a dedicated browser-based Setup & Maintenance UI, separate from the Main Console, and must not require a desktop/X11 session on the server. The primary targets are Debian 13 Proxmox containers, cloud VMs and headless machines administered over SSH. The installer prints a URL for the setup listener; operators reach it through the Proxmox/local console browser or an SSH tunnel. The Setup UI remains available after installation as a separate service. Equivalent explicit command-line options remain available for unattended deployments. A desktop app or terminal-only installer wizard is not the intended primary experience.
+The deployment installer launches an on-demand browser-based Setup UI, separate from the persistent Main Server → Maintenance area and from the Main Console's fleet pages. Setup is used for initial installation and later lifecycle operations: reinstall/repair, adding/removing nodes, expanding a cluster, changing supported topology/configuration, and coordinating upgrades of Euryphos server components. It is not an always-running service. The operator launches it explicitly from the installer/host or through an authorized action in Main Server → Maintenance; the temporary setup listener runs only for the selected operation and is stopped afterward. The primary targets are Debian 13 Proxmox containers, cloud VMs and headless machines administered over SSH. The installer prints a local setup URL for access through the Proxmox/local console browser or an SSH tunnel. A desktop app or terminal-only installer wizard is not the intended primary experience. Equivalent explicit CLI automation remains available.
 
 **Basic — all-in-one (default):**
 - Master application on the current host.
@@ -842,7 +842,7 @@ Proposed interface (not yet implemented):
 - Custom Master configuration values: `EURYPHOS_NATS_URLS`, `EURYPHOS_DB_DRIVER`, `EURYPHOS_DB_HOST`, `EURYPHOS_DB_PORT`, `EURYPHOS_DB_NAME`, and protected secret/certificate paths.
 - Database engine selection must be constrained to supported implementations. For the current source, only local SQLite is valid. A Custom choice pointing at SQL Server must fail clearly before making changes until an actual SQL Server backend ships.
 
-The current `scripts/install.sh` accepts install/upgrade/reset-password/uninstall/reinstall actions and installs only the current SQLite-based Master. Do not alter existing upgrade/purge semantics while adding the new wizard. Profile/topology selection applies to first-time installation; upgrades must preserve the saved topology and ask before any topology change. A topology migration is a separate reviewed operation with backup/rollback.
+The current `scripts/install.sh` accepts install/upgrade/reset-password/uninstall/reinstall actions and installs only the current SQLite-based Master. Preserve existing upgrade, backup, rollback and purge safeguards while evolving the lifecycle workflow. Setup must support first installation, reinstall/repair, cluster expansion, component addition/removal, supported topology/configuration changes, and coordinated Euryphos server-component upgrades. A normal upgrade preserves the saved topology and settings unless the operator explicitly selects a reviewed topology change. Each lifecycle operation requires preflight, impact review, backup where state may change, staged activation, health/compatibility verification and rollback.
 
 ### Private Euryphos service trust
 
@@ -877,7 +877,7 @@ Do not imply that any protocol becomes HTTP-compatible simply because it listens
 ### Current status
 
 - Current installer: all-in-one Master + SQLite only.
-- Terminal Basic/Custom wizard and CLI flags: not implemented.
+- On-demand browser Setup UI for install/reinstall/repair/expansion/reconfiguration/component upgrades and equivalent lifecycle CLI: not implemented.
 - Remote NATS install/configuration and Master connection: NATS not yet integrated in Go code or installer.
 - External SQL Server backend: not implemented; customer installation remains future option.
 - Private service CA, node CSR enrollment, mTLS enforcement, certificate rotation/revocation: architecture specified, not implemented.
@@ -886,48 +886,90 @@ Do not imply that any protocol becomes HTTP-compatible simply because it listens
 ---
 
 
-## 20. Install-only Setup UI and persistent Main Server Maintenance
+
+## 20. Setup lifecycle workflow and persistent Main Server Maintenance
 
 ### Product boundary
 
-There are three distinct areas. Do not combine installation setup with ongoing server maintenance.
+There are three distinct areas. Setup is not just a first-install form, and it is not the ongoing maintenance interface.
 
-1. **Setup UI — initial installation only.** A temporary browser-based wizard launched by the installer. It configures the initial deployment, validates service placement and trust, and creates the first primary administrator. It is not the ongoing maintenance console.
-2. **Main Server → Maintenance — persistent.** Ongoing Euryphos server administration is provided by the always-running Main Server through a clearly separated Server → Maintenance area in its normal web UI. It remains available after installation and is not part of the temporary Setup UI.
-3. **Main Console — fleet operations.** Device inventory, groups, policies, jobs, endpoint status/performance and fleet audit remain focused on managing the customer environment.
+1. **Setup UI — deployment lifecycle, invoked on demand.** Used for initial installation, reinstall/repair, deployment expansion, topology/configuration changes, and coordinated upgrades of Euryphos server components. It runs only for the selected operation and exits after completion.
+2. **Main Server → Maintenance — persistent operations.** Served continuously by the always-running Main Server. It provides ongoing server administration and launches Setup when a deployment-level lifecycle operation is required.
+3. **Main Console — fleet operations.** Device inventory, groups, policies, jobs, endpoint status/performance and fleet audit remain focused on managing the customer's computers.
 
-Server maintenance pages must be visibly separated from device/fleet pages, but they are served by the persistent Main Server. Do not create a second always-running Setup/Maintenance daemon or put ongoing maintenance behind a temporary installer service.
+Do not build a second always-running Setup/Maintenance daemon. Do not put server administration into endpoint pages. Setup is an on-demand workflow; Maintenance is a persistent area of the Main Server.
 
-### Setup UI — installation only
+### Setup UI — deployment lifecycle
 
-The first install launches a browser-based Setup UI. The server itself remains headless; the installer prints the setup URL for access through the Proxmox/local console or an SSH tunnel. The setup interface must:
-- Offer Basic and Custom profiles.
-- Configure each supported role's placement (Master, Database, NATS), including local/remote selection and hostname/FQDN/IP/port for remote components.
-- Show a review screen of role placement, listeners, ports, data paths, trust roots and supported/unsupported selections before changes are applied.
-- Allow upload/import of customer certificates and CA chains, or generation of an internal self-signed Euryphos private service CA and initial role certificates.
-- Validate CSR/certificate key match, chain, SAN, EKU, expiration and target service identity.
-- Validate DNS, routing, connection and TLS before enabling selected services.
-- Create the first primary Euryphos administrator only after the core installation configuration is validated.
-- Show a final installation summary with the Main Server address and a clear statement that ongoing administration is available under Server → Maintenance.
+Setup must be available for these lifecycle scenarios:
 
-After successful setup, stop and disable the Setup UI listener/service. It must not remain exposed or run permanently. Keep the installer/setup program available locally so a host administrator can deliberately re-enter the setup workflow for a supported deployment reconfiguration, but require an explicit host-level action to relaunch it. Reconfiguration must not silently overwrite existing configuration; it requires backup, review, validation and a rollback plan.
+**Initial installation**
+- Select Basic or Custom deployment.
+- Configure supported role placement for Master, Database and NATS.
+- Configure local or remote hosts, FQDN/IP, ports, data paths, listeners and trust configuration.
+- Import customer certificates or generate an internal Euryphos service CA and initial role certificates.
+- Validate DNS, network reachability, service endpoints, certificate chains, SAN/EKU and version compatibility.
+- Create the first primary server administrator only after the initial server configuration is validated.
+- Install/start the selected Euryphos-managed components and provide the Main Console and Server → Maintenance addresses.
 
-The setup process must not be an always-on route inside the normal fleet UI. Its temporary listener should default to loopback-only (proposed 127.0.0.1:8090); remote access should be through a local console or SSH forwarding. Do not expose an unauthenticated setup listener to the public internet. The browser-facing process must not run as root; use a narrowly scoped privileged helper for installation operations. The helper must validate allowed operations, file paths, service names and certificate roles, and must not provide arbitrary shell execution.
+**Reinstall or repair**
+- Reinstall/repair one component or the server stack without automatically erasing its configuration, certificates, database or administrator accounts.
+- Detect existing installations, record the current versions and component roles, and present exactly what will be replaced.
+- Back up configuration, certificate metadata/material (securely), database and any component state affected by the operation.
+- Distinguish application reinstall from clean deployment reset/data purge. Destructive reset requires a separate explicit confirmation and backup warning.
+- Preserve user accounts, sessions where compatible, device identities, inventory, jobs, audit and customer settings unless the operator explicitly chooses a supported reset operation.
+
+**Expansion and cluster changes**
+- Add or remove supported Master instances, NATS nodes or other Euryphos-managed server components.
+- Expand a NATS cluster or change supported node membership and connection routes.
+- Change role placement, endpoints, listeners, network settings and service trust relationships.
+- Validate cluster membership, unique node identity/certificate, connectivity, authorization, version compatibility, capacity prerequisites and health before committing changes.
+- Show which services and agents may experience reconnection or interruption. Do not promise session migration or zero downtime unless the particular topology has been tested to provide it.
+- For an unsupported role/topology (for example, external SQL Server before the adapter ships), fail clearly before changing the deployment.
+
+**Configuration changes**
+- Allow supported changes to current deployment configuration, including role endpoints, cluster topology, service ports, trusted CA roots and component settings.
+- Distinguish application settings that can safely be changed in Main Server → Maintenance from deployment/bootstrap configuration that changes how components connect or trust each other.
+- Require a pre-change snapshot, validation, explicit review and rollback path for topology, network, trust-root or persistent storage changes.
+
+**Coordinated server component upgrades**
+- Setup is the deployment-level workflow for upgrading Euryphos server components, individually or as a coordinated compatible set. This includes the Master application, NATS integration/broker where Euryphos manages its version, server-side APIs/web assets, database adapter/schema and other Euryphos-managed server components as they are implemented.
+- Read the current deployment manifest and component versions; compare them with the selected release's compatibility matrix and upgrade prerequisites.
+- Identify dependency ordering, schema changes, certificate/configuration format changes, required backups, expected downtime, rollback limits and agent reconnection impact.
+- Stage downloads/packages and verify authenticity/integrity before service interruption.
+- Create and verify backups before any irreversible state/schema transition.
+- Upgrade components in a defined order, coordinate schema/application compatibility, start/reload only affected services, then run health checks and cross-component TLS/connectivity tests.
+- Do not allow unsupported mixed-version combinations. Where a rolling upgrade is supported, state that explicitly; otherwise use a controlled maintenance window and coordinated restart.
+- Keep the previous component versions and configuration available for rollback when schema compatibility permits. If a migration is irreversible, disclose the boundary and require a verified recoverable backup before proceeding.
+- A failed health check must stop further rollout and invoke the planned rollback/recovery path; never report success based only on a process starting.
+
+Customer-managed external database engine upgrades are controlled by the customer and the database vendor. Setup may detect/report supported engine and schema compatibility and coordinate Euryphos-owned adapter/schema changes only when implemented, but it must not silently upgrade or patch a customer's SQL Server installation. Similarly, any third-party service not installed/managed by Euryphos remains customer-controlled unless an explicit supported management integration is developed.
+
+### Invocation, lifetime and security
+
+- Initial Setup is launched by the installer. Subsequent Setup runs are initiated explicitly by a host administrator or by an authorized Server → Maintenance action such as **Deployment → Reconfigure / Expand / Reinstall / Upgrade**.
+- When launched from Main Server → Maintenance, create a short-lived, scoped lifecycle session and direct the operator into the temporary Setup workflow. Maintenance remains the persistent service; Setup is not a permanent daemon.
+- Setup listener should default to loopback-only (proposed 127.0.0.1:8090) and be accessed through the local console or SSH port forwarding. Do not expose an unauthenticated setup listener to the public internet.
+- Require host-level authorization for operations that replace binaries, change service topology, modify trust roots, or alter persistent storage. A Main Server session alone must not grant arbitrary operating-system command execution.
+- The browser-facing Setup process must not run as root. Use a narrowly scoped privileged helper/installer executor with a strict operation allowlist; validate operation schemas, component IDs, file paths, service names, certificate roles and requested target versions. Never provide arbitrary shell execution.
+- Stop and disable the temporary listener after the lifecycle operation succeeds, fails safely or is cancelled. Preserve an auditable operation record in Main Server maintenance history.
+- For interrupted/retried operations, persist a durable lifecycle state/journal so the operator can see which steps completed and safely resume or roll back; do not blindly repeat non-idempotent schema migrations or node enrollment.
 
 ### Main Server → Maintenance — always running
 
-Ongoing server-side administration belongs in a persistent **Server → Maintenance** area served by the Main Server. It must remain available while the Main Server is running and must not require launching Setup.
+Ongoing server-side administration belongs in a persistent **Server → Maintenance** area served by the Main Server. It remains available after installation and does not require Setup for routine tasks.
 
-Include these functions:
-- **Certificates:** inventory and inspect certificate role, issuer, fingerprint, SAN/EKU, expiry and trust status; upload/replace certificates and chains; generate renewal CSRs; initiate renewal/rotation; validate changes; stage files atomically; reload only the affected service; verify connectivity; and roll back if checks fail. Never display or export private keys. This is where post-install certificate changes happen.
-- **Administrator accounts:** create/disable ongoing administrator and enrollment-only accounts, manage roles and permissions, and reset administrator passwords. Keep first-primary-admin bootstrap creation exclusive to Setup.
-- **Password recovery:** provide an authenticated admin-driven reset when an authorized administrator is available. Retain a host-administrator/root break-glass recovery method for cases where the Main Server UI cannot be authenticated or reached. A forgotten primary-admin password must not require running the install wizard or reconfiguring the deployment.
+Include:
+- **Certificates:** inventory and inspect certificate role, issuer, fingerprint, SAN/EKU, expiry and trust status; upload/replace certificates and chains; generate renewal CSRs; initiate renewal/rotation; validate changes; stage files atomically; reload only the affected service; verify connectivity; and roll back if checks fail. Never display or export private keys. Routine leaf renewal/replacement belongs here; changes to deployment trust architecture or CA roots may trigger a Setup lifecycle workflow.
+- **Administrator accounts:** create/disable ongoing administrator and enrollment-only accounts, manage roles and permissions, and reset administrator passwords. First-primary-admin bootstrap creation is handled by Setup only during new installation.
+- **Password recovery:** provide authenticated admin-driven resets when an authorized administrator is available. Retain a host-administrator/root break-glass recovery method if the Main Server UI cannot be authenticated or reached. A forgotten password must not require reinstalling or changing the deployment.
 - **Server services:** view component health and approved start/stop/restart/reload controls for Euryphos-managed services, with confirmations and audit records.
 - **Database operations:** connectivity/health, backups, restore, retention, integrity checks, optimize/checkpoint, maintenance status and safe storage management.
-- **Server configuration:** application-level server settings, supported component endpoints, operational limits and deployment status. Bootstrap connection secrets and private key material remain in protected host configuration/secret storage, not ordinary application settings.
-- **Audit:** log administrator account changes, password resets, certificate operations, configuration changes, service operations, backup/restore and privileged actions.
+- **Server configuration:** ordinary application-level settings, operational limits and status. Bootstrap connection secrets and private key material remain in protected host configuration/secret storage, not ordinary application settings.
+- **Deployment operations:** display the current deployment manifest, nodes, component versions and compatibility/health status. Provide explicit launch actions for Setup when reinstall, repair, expansion, topology changes or coordinated upgrades are needed.
+- **Audit:** log administrator account changes, password resets, certificate operations, configuration changes, service operations, backup/restore and lifecycle orchestration.
 
-This is server-management functionality, not device management. It belongs in the persistent Main Server UI, separated from device pages by a dedicated Server or Maintenance navigation group.
+This is server-management functionality, not device management. It belongs in the persistent Main Server UI under a dedicated Server → Maintenance/Deployment navigation group, separate from Devices, Groups and Jobs.
 
 ### Main Console — fleet operations only
 
@@ -938,11 +980,11 @@ The normal fleet area remains responsible for:
 - Endpoint heartbeat, online/offline status and performance telemetry.
 - Fleet and device audit/reporting.
 
-Do not put server service controls, database maintenance or administrator password reset forms on Devices, Groups or Jobs pages. The fleet UI and Server → Maintenance area may share the same authenticated Main Server application, but must use explicit authorization checks and distinct routes/pages.
+Do not put server service controls, database maintenance or administrator password reset forms on Devices, Groups or Jobs pages. The fleet UI and Server → Maintenance area may share the authenticated Main Server application, but must use explicit authorization checks and distinct routes/pages.
 
-### Initial certificates and internal service trust
+### Certificate and service-trust workflows
 
-During Setup, the operator chooses either customer-provided PKI or a generated Euryphos internal service CA.
+During initial installation or a deployment-level trust change in Setup, the operator chooses either customer-provided PKI or a generated Euryphos internal service CA.
 
 **Import customer PKI:**
 - Import the CA/public certificate chain and the role certificate chain.
@@ -959,9 +1001,7 @@ During Setup, the operator chooses either customer-provided PKI or a generated E
 - Show CA and leaf fingerprints, issuers, SANs, EKUs and expiration in the Setup review summary. Warn that every participant must trust the internal CA.
 - Establish expiry monitoring, renewal, rotation, revocation and audit as persistent Server → Maintenance functions.
 
-### Separate certificate purposes and transport rules
-
-Keep these credentials distinct:
+Separate certificate purposes:
 - Public/browser HTTPS certificate.
 - Internal service CA and service-role certificates (Master↔NATS, NATS cluster, external database server trust).
 - Agent/device identity CA and per-device certificates.
@@ -969,40 +1009,40 @@ Keep these credentials distinct:
 
 Master↔NATS connections require mTLS plus NATS authentication and subject-level authorization. NATS cluster routes require their own mTLS configuration. Master↔SQL Server uses TLS with server certificate/hostname validation and separate least-privilege DB authentication; do not assume the normal SQL Server TDS client-authentication model is identical to NATS mTLS. Never bypass certificate verification or trust arbitrary self-signed peers. A certificate issued by the internal CA must not imply unrestricted message permissions.
 
-The initial certificates and trust configuration are installed during Setup. All subsequent certificate upload, renewal, replacement and monitoring are performed from Server → Maintenance after installation.
+Initial certificate generation/import and trust topology changes belong in Setup. Routine leaf certificate expiry monitoring and renewal/replacement belong in Server → Maintenance. A CA replacement or trust-root topology migration may require launching a reviewed Setup lifecycle operation.
 
 ### Admin bootstrap and account lifecycle
 
-- Setup creates the first primary administrator only after the initial server configuration is ready and the users table is empty.
+- Setup creates the first primary administrator only during a new installation, after initial deployment configuration is ready and the users table is empty.
 - Bootstrap creation closes permanently after the first successful primary-admin creation.
 - Setup must not be used for routine administrator creation, user disablement or password resets.
 - Ongoing administrator/enroller account creation, role changes and password resets belong in Server → Maintenance.
-- The current Main Server routes POST /api/v1/users and POST /api/v1/users/{id}/password are part of the persistent server application and may remain on that service, but must be surfaced only through the authenticated Server → Maintenance area with strict role checks and audit. They must not appear as account-management features in the fleet UI.
-- The current POST /api/v1/auth/setup and /setup page are transitional. Move bootstrap creation to the temporary Setup listener and remove the bootstrap route/page from the ordinary Main Server UI after the replacement has been tested.
-- Retain a documented host-root break-glass password-reset path for the case when the persistent Maintenance UI cannot be accessed. The current installer reset-password CLI may serve this transitional purpose until a stronger recovery path is available.
+- Current Main Server user APIs remain part of the persistent application, but expose account provisioning and password reset only under authenticated Server → Maintenance pages with strict role checks and audit; they must not appear as features in fleet-management pages.
+- The current POST /api/v1/auth/setup and /setup page are transitional. Move first-admin bootstrap to the initial Setup workflow and remove the bootstrap route/page from the ordinary Main Server UI after replacement has been tested.
+- Retain a documented host-root break-glass password-reset path for when the persistent Maintenance UI cannot be accessed. The current installer reset-password CLI may serve this transitional purpose until the Main Server maintenance workflow is complete.
 - Keep the existing Argon2id password-verifier policy, minimum password length, session revocation after reset, and audit events. Never store or recover plaintext passwords.
+- Reinstall/upgrade/expansion must preserve existing administrator accounts and credentials unless the operator explicitly selects a separately reviewed destructive reset. The Setup workflow must not silently create a second primary administrator.
 
-### Installer and upgrade behavior
+### Typical Setup lifecycle flow
 
-The first-install flow is:
-1. Run the installer and launch the temporary Setup UI.
-2. Select Basic or Custom and configure supported role placement.
-3. Configure initial trust/certificates by import or internal CA generation.
-4. Validate component reachability, ports, TLS identities and service readiness.
-5. Create the first primary administrator.
-6. Start/enable the Main Server and its persistent Server → Maintenance functionality.
-7. Stop and disable the temporary Setup listener.
-8. Display the Main Console URL and the Server → Maintenance location for ongoing administration.
-
-A normal application upgrade must not relaunch Setup or reset deployment choices, certificates, administrator accounts or passwords. A supported topology change is a deliberate reconfiguration operation, initiated by host admin and protected by backup/review/validation/rollback. Routine certificate renewal and administrator/password maintenance must not require re-running Setup.
+1. Host administrator invokes Setup from the installer or Server → Maintenance.
+2. Setup reads the current deployment manifest and identifies current versions, roles, nodes, endpoints, certificate trust and health.
+3. Operator selects the task: install, reinstall/repair, expand, remove/replace a node, reconfigure, upgrade one component, or coordinated upgrade.
+4. Setup validates platform support, compatibility, resources, network paths, certificates, database capabilities and prerequisites.
+5. Setup presents exact changes, dependencies, backup plan, outage/reconnect impact, rollback limits and unsupported selections.
+6. Operator approves the operation; Setup snapshots relevant configuration/state and verifies required backups.
+7. Setup stages and applies changes in a controlled order, verifying each stage before proceeding.
+8. Setup performs cross-component health/TLS/connectivity/version checks. On failure it stops rollout and executes the defined rollback/recovery plan.
+9. Setup writes the final deployment manifest and operation audit, then closes its temporary listener.
+10. Main Server → Maintenance displays the updated deployment status and component versions.
 
 ### Current implementation status and migration constraints
 
-- Current source has one Main Server process and in-process /setup route. The temporary install-only Setup UI is not implemented.
-- Current main Access UI/API can create users and reset passwords. The intended destination is the persistent Server → Maintenance area served by the same always-running Main Server, not the temporary Setup UI.
+- Current source has one Main Server process and an in-process /setup route. The on-demand Setup lifecycle UI is not implemented.
+- Current main Access UI/API can create users and reset passwords. The intended destination is persistent Server → Maintenance within the always-running Main Server, not the temporary Setup workflow.
 - Current root installer has a CLI reset-password action. Keep it as a break-glass route while the persistent Maintenance password-recovery workflow is implemented and tested.
 - Current server does not yet have the proposed Server → Maintenance area, certificate management, server service controls or full database maintenance UI.
-- Current installer does not launch a temporary Setup UI or automatically stop/disable it after initial setup.
+- Current installer does not yet launch Setup for initial install, reinstall/repair, cluster expansion, topology reconfiguration or coordinated component upgrades.
 - Existing first-admin and password recovery mechanisms must not be removed until their respective replacements are tested and an upgrade-safe transition is available. Prevent administrator lockout.
-- Do not leave the temporary Setup listener exposed after initial setup. A reconfiguration path must require explicit host-level action.
+- Do not leave the temporary Setup listener running after a lifecycle operation completes. A subsequent operation requires explicit authorized invocation.
 - Current NATS connection tier and external database support remain unimplemented; Setup must not offer a role or engine as operational until its corresponding runtime integration is implemented and qualified.
