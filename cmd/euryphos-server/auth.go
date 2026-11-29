@@ -307,6 +307,13 @@ func setupRequired(ctx context.Context, db *sql.DB) (bool, error) {
 	return users == 0, nil
 }
 func (s *Server) completeSetup(w http.ResponseWriter, r *http.Request) {
+	remoteHost, _, splitErr := net.SplitHostPort(r.RemoteAddr)
+	remoteIP := net.ParseIP(remoteHost)
+	if splitErr != nil || remoteIP == nil || !remoteIP.IsLoopback() {
+		_ = auditEvent(r.Context(), s.db, r, "bootstrap", "", "auth.setup.failure", "denied", "account", "", map[string]any{"reason": "setup_requires_local_host_access"})
+		write(w, http.StatusForbidden, response{"error": "initial administrator bootstrap is only available through the local host Setup workflow"})
+		return
+	}
 	var in struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
