@@ -11,6 +11,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"net"
 	"net/http"
 	"strings"
@@ -31,6 +33,75 @@ type authUser struct {
 	PasswordHash string
 	Role         string
 	Disabled     bool
+}
+
+func runResetPasswordCLI() error {
+	passwordBytes, err := io.ReadAll(io.LimitReader(os.Stdin, 1026))
+	if err != nil {
+		return fmt.Errorf("read new administrator password: %w", err)
+	}
+	password := strings.TrimSuffix(string(passwordBytes), "\n")
+	password = strings.TrimSuffix(password, "\r")
+	if err := validatePassword(password); err != nil {
+		return err
+	}
+
+	db, err := openDatabase(env("EURYPHOS_DB_PATH", "./data/euryphos.db"))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		return fmt.Errorf("initialize SQLite schema: %w", err)
+	}
+	return resetPrimaryAdminPassword(ctx, db, password)
+}
+
+func resetPrimaryAdminPassword(ctx context.Context, db *sql.DB, password string) error {
+	if err := validatePassword(password); err != nil {
+		return err
+	}
+	passwordHash, err := hashPassword(password)
+	if err != nil {
+		return err
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin administrator password reset: %w", err)
+	}
+	defer tx.Rollback()
+
+	var primaryID string
+	err = tx.QueryRowContext(ctx, "SELECT id FROM users WHERE is_primary=1 AND role='admin' AND disabled=0").Scan(&primaryID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errors.New("no active primary administrator account exists; complete initial setup first")
+	}
+	if err != nil {
+		return fmt.Errorf("locate primary administrator account: %w", err)
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := tx.ExecContext(ctx, "UPDATE users SET password_hash=?,updated_at=? WHERE id=?", passwordHash, now, primaryID); err != nil {
+		return fmt.Errorf("update primary administrator password: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM admin_sessions WHERE user_id=?", primaryID); err != nil {
+		return fmt.Errorf("revoke primary administrator sessions: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM setup_tokens WHERE id=1"); err != nil {
+		return fmt.Errorf("invalidate outstanding setup/recovery tokens: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO audit_log (occurred_at,actor_type,actor_id,event_type,outcome,target_type,target_id,source_ip,user_agent,details_json) VALUES(?,?,?,?,?,?,?,?,?,?)",
+		now, "installer", "root", "auth.admin.password_reset", "success", "user", primaryID, "local-installer", "", "{\"method\":\"installer_cli\"}"); err != nil {
+		return fmt.Errorf("record administrator password reset audit event: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit administrator password reset: %w", err)
+	}
+	fmt.Println("Primary administrator password updated. Existing administrator sessions were revoked.")
+	return nil
 }
 
 func runSetupCLI(command string) error {
@@ -198,9 +269,16 @@ func loadUserByUsername(ctx context.Context, db *sql.DB, username string) (authU
 	return user, err
 }
 
-func (s *Server) setupStatus(w http.ResponseWriter, r *http.Request) {
+func setupRequired(ctx context.Context, db *sql.DB) (bool, error) {
 	var users int
-	if err := s.db.QueryRowContext(r.Context(), "SELECT count(*) FROM users").Scan(&users); err != nil {
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM users").Scan(&users); err != nil {
+		return false, err
+	}
+	return users == 0, nil
+}
+func (s *Server) setupStatus(w http.ResponseWriter, r *http.Request) {
+	required, err := setupRequired(r.Context(), s.db)
+	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "setup_status_failed"})
 		return
 	}
@@ -212,7 +290,7 @@ func (s *Server) setupStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	write(w, http.StatusOK, response{
-		"setup_required": users == 0,
+		"setup_required": required,
 		"recovery_available": recoveryAvailable == 1,
 	})
 }
