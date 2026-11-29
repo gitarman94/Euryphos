@@ -817,7 +817,7 @@ NATS Server is an independently configurable service role. Initial installation 
 
 ### Installer interaction
 
-The server installer should offer an interactive terminal wizard, not require a desktop/X11 graphical session. The primary targets are Debian 13 Proxmox containers, cloud VMs, and headless machines administered over SSH. Use readable terminal menus/prompts and provide equivalent explicit flags for unattended installation. If a text UI helper is used, it must be optional; preserve a plain-terminal fallback.
+The server installer should launch a dedicated browser-based Setup & Maintenance UI, separate from the Main Console, and must not require a desktop/X11 session on the server. The primary targets are Debian 13 Proxmox containers, cloud VMs and headless machines administered over SSH. The installer prints a URL for the setup listener; operators reach it through the Proxmox/local console browser or an SSH tunnel. The Setup UI remains available after installation as a separate service. Equivalent explicit command-line options remain available for unattended deployments. A desktop app or terminal-only installer wizard is not the intended primary experience.
 
 **Basic — all-in-one (default):**
 - Master application on the current host.
@@ -912,8 +912,8 @@ The Main Console may have a narrowly scoped **System → Certificates** operatio
 
 ### Separate service and listener
 
-- Implement a separately managed **euryphos-setup.service** (or equivalently isolated server binary/process) with separate routes/assets and a separate listener from the Main Console UI and agent API.
-- Proposed default listener: **127.0.0.1:8090**, not exposed on public interfaces. The operator can use the Proxmox/local console or SSH port forwarding to reach it.
+- Implement a separately managed **euryphos-setup.service** and isolated Go binary/process with separate routes/assets and a separate listener from the Main Console UI and agent API.
+- Proposed default listener: **127.0.0.1:8090**, not exposed on public interfaces. The installer prints the setup URL; the operator can use the Proxmox/local console browser or SSH port forwarding to reach it.
 - Remote setup access is an explicit opt-in, limited to a management interface/VLAN or trusted reverse proxy, with HTTPS/mTLS and host-administrator authorization. Do not expose an unauthenticated setup/maintenance service to the public internet.
 - The setup UI process must not run as root. Use a narrow privileged helper/service with an allowlist for protected operations (install/update certificate files, write approved configuration files, start/stop/reload named Euryphos services, run vetted backup/restore/maintenance operations). Never provide arbitrary shell execution.
 - The UI and helper use separate Unix socket/IPC authorization. Validate operation schemas, paths, certificate roles, service names and file permissions. Audit every privileged action. Do not trust UI-supplied paths or arbitrary command strings.
