@@ -14,7 +14,7 @@ DATA_DIR="/var/lib/euryphos"
 BACKUP_DIR="${DATA_DIR}/backups"
 SERVICE="euryphos.service"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-11-29.13"
+INSTALLER_REVISION="2026-11-29.14"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -335,12 +335,12 @@ reset_primary_password() {
   [[ "$primary_count" == "1" ]] || die "Exactly one active primary administrator account must exist before its password can be reset."
   [[ -r /dev/tty && -w /dev/tty ]] || die "Password reset requires an interactive terminal."
   printf '\n[euryphos] Reset the primary administrator password. This action does not stop or restart euryphos.service; current sessions for this administrator will be revoked.\n' > /dev/tty
-  printf '[euryphos] New password (at least 12 characters): ' > /dev/tty
+  printf '[euryphos] New password (at least 15 characters): ' > /dev/tty
   IFS= read -r -s new_password < /dev/tty || new_password=""
   printf '\n[euryphos] Confirm new password: ' > /dev/tty
   IFS= read -r -s confirm_password < /dev/tty || confirm_password=""
   printf '\n' > /dev/tty
-  [[ ${#new_password} -ge 12 ]] || die "The new password must contain at least 12 characters."
+  [[ ${#new_password} -ge 15 ]] || die "The new password must contain at least 15 characters."
   [[ "$new_password" == "$confirm_password" ]] || die "The passwords do not match; no account changes were made."
   if ! printf '%s\n' "$new_password" | runuser -u euryphos -- env EURYPHOS_DB_PATH="$db_path" "$CURRENT_LINK/euryphos-server" reset-primary-password; then
     unset new_password confirm_password
