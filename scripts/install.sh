@@ -14,7 +14,7 @@ DATA_DIR="/var/lib/euryphos"
 BACKUP_DIR="${DATA_DIR}/backups"
 SERVICE="euryphos.service"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-11-29.7"
+INSTALLER_REVISION="2026-11-29.8"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -271,8 +271,8 @@ confirm_upgrade_window() {
   printf '\n[euryphos] MAINTENANCE IMPACT REVIEW\n'
   printf '[euryphos] Operation: %s\n' "$MODE"
   printf '[euryphos] Current service state: %s\n' "${active_state:-unknown}"
-  printf '[euryphos] - Approval authorizes staging the new Go application and restarting %s once staging and backup checks pass.\n' "$SERVICE"
-  printf '[euryphos] - The web UI and API will be briefly unavailable during that single service restart.\n'
+  printf '[euryphos] - Approval authorizes pre-flight, dependency installation, download, build, and staging of the new Go application.\n'
+  printf '[euryphos] - A second approval will be requested after staging, immediately before interrupting the service.\n'
   printf '[euryphos] - The Debian container and Proxmox host will NOT be rebooted by this installer.\n'
   printf '[euryphos] - Existing accounts, browser sessions, device records, configuration, and history are to be preserved.\n'
   printf '[euryphos] - %s\n' "$reboot_note"
@@ -284,9 +284,34 @@ confirm_upgrade_window() {
       *) die "Upgrade cancelled before package changes; the running service was not intentionally interrupted." ;;
     esac
   elif [[ "${EURYPHOS_CONFIRM_UPGRADE:-0}" == "1" ]]; then
-    ui_warn "Non-interactive maintenance approval supplied via EURYPHOS_CONFIRM_UPGRADE=1; staging and the single service restart are authorized."
+    ui_warn "Non-interactive maintenance approval supplied via EURYPHOS_CONFIRM_UPGRADE=1; staging and service activation are authorized."
   else
     die "Upgrade requires an interactive maintenance approval. For controlled automation only, set EURYPHOS_CONFIRM_UPGRADE=1."
+  fi
+}
+
+confirm_service_activation() {
+  local answer
+  [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]] || return 0
+  if [[ -r /dev/tty && -w /dev/tty ]]; then
+    printf '\n[euryphos] RELEASE STAGED — SERVICE ACTIVATION REVIEW\n'
+    printf '[euryphos] The new release has been downloaded, built, and verified.\n'
+    printf '[euryphos] Proceeding will stop %s, create and validate the final SQLite backup, switch the active release, and restart %s.\n' "$SERVICE" "$SERVICE"
+    printf '[euryphos] The API and web UI will be briefly unavailable during this service restart. The Debian CT and Proxmox host will not be rebooted.\n'
+    printf '\n[euryphos] Activate the staged release and restart the service now? [y/N] ' > /dev/tty
+    read -r answer < /dev/tty || answer=""
+    case "$answer" in
+      y|Y|yes|YES) log "Service activation approved by the operator." ;;
+      *)
+        log "Service activation declined. The current service remains running; the verified release remains staged at $NEW_RELEASE."
+        log "Run the upgrade command again during the next maintenance window to activate the staged release."
+        exit 0
+        ;;
+    esac
+  elif [[ "${EURYPHOS_CONFIRM_UPGRADE:-0}" == "1" ]]; then
+    log "Non-interactive service activation approved via EURYPHOS_CONFIRM_UPGRADE=1."
+  else
+    die "Service activation requires an interactive approval. For controlled automation only, set EURYPHOS_CONFIRM_UPGRADE=1."
   fi
 }
 
@@ -608,8 +633,11 @@ case "$UNIT_ACTIVE_STATE" in
 esac
 
 # Binary download, checksum validation, build, and release staging are complete.
-# Now stop only the Euryphos application service. SQLite is embedded in this
-# process, so it has no separate daemon to restart or maintain independently.
+# Ask for the second approval at the end of staging, before any service interruption.
+confirm_service_activation
+
+# Stop only the Euryphos application service after the operator approves activation.
+# SQLite is embedded in this process, so it has no separate daemon to restart.
 if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
   log "Stopping $SERVICE for the final database backup and release activation."
   systemctl stop "$SERVICE" || die "Could not stop active $SERVICE; the active release link was not changed."
