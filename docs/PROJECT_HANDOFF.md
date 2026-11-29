@@ -1105,3 +1105,61 @@ The suggested sequence in the backlog is dependency-oriented only. The project o
 - Do not remove transitional administrator bootstrap or password-reset routes until their replacement and upgrade path are tested.
 - The Euryphos product is intended to be 100% free. Optional infrastructure/database software may be separately licensed by its vendor/customer; do not introduce Euryphos per-device, per-server, per-connection or feature licensing fees.
 - Use the backlog as the source for future phase planning rather than creating another overlapping roadmap document.
+
+
+---
+
+## 22. Master-held deployment manifest and remote updater foundation
+
+### Authoritative manifest
+
+The Master is the sole authoritative location for the deployment layout. A workstation must not need a separate cluster configuration file to discover node roles and addresses for an update.
+
+- Default manifest path: `/var/lib/euryphos/deployment/manifest.json`.
+- Installer creates a version-1 manifest on first install. The initial profile is deliberately named `single-node-sqlite`: it reflects the current implementation (Master + embedded SQLite), not the future Master + NATS profile.
+- Initial node identity is stable across upgrades. The record includes hostname/FQDN, observed addresses, platform family/version/architecture, roles, component state/version and management connection metadata.
+- The default management transport is SSH on TCP 22, using the operator workstation's SSH agent/configuration and sudo elevation. The manifest stores host/port/method metadata only; it must never contain SSH passwords, private keys, Master account passwords, session cookies or reusable bearer secrets.
+- File ownership is the `euryphos` service account and permissions are 0600. The parent deployment directory is private to that account.
+- On upgrade, the installer validates the existing manifest, stages a replacement next to it, updates the Master version/observation timestamp, preserves the existing node list and custom connection/topology fields, and atomically publishes the new file only after service health checks pass. Invalid/symlinked manifests are not overwritten.
+
+The server has a new authenticated read-only endpoint: `GET /api/v1/deployment/manifest`. It reads the Master-held file, validates schema version, node identity uniqueness and Master membership, rejects linked/non-regular or group/world-readable files, applies `Cache-Control: no-store`, and returns the manifest only to an authenticated administrator. The default file path is configurable with `EURYPHOS_DEPLOYMENT_MANIFEST` for controlled deployments.
+
+### Remote updater client
+
+New client: `scripts/cluster-update.sh`.
+
+- Runs from an administrator workstation rather than requiring a display or terminal session on every target server. It requires Bash, curl, jq and OpenSSH; WSL and macOS environments can use their installed command-line tools.
+- Connects to the Master through HTTPS, authenticates using the current Euryphos administrator login API, retrieves the manifest and creates a plan. `--plan-only` performs discovery without changing a host.
+- Requires a separate explicit typed approval before update execution.
+- Downloads the current installer script pinned to a resolved Git commit, validates its Bash syntax, then runs the existing `upgrade` action on the remote target using SSH.
+- Requires strict SSH host-key checking. It uses the operator's existing OpenSSH config/agent; the remote target's SSH user, SSH certificate/key, proxy jump and supported GSSAPI/Kerberos behavior are configured on the workstation, not stored in the manifest.
+- The manifest's privilege setting is currently limited to `sudo` or `none`. The remote installer performs its own preflight, maintenance approvals, backup, release verification, service-health check and rollback logic.
+- Login cookies are stored in a private temporary directory, the password is not written to disk or placed in a child process command-line argument, logout is attempted on exit, and temporary files are removed.
+- The updater currently accepts exactly one installed Master component. It refuses multiple Master nodes (HA is not implemented), and refuses additional installed Euryphos server components whose updater does not exist. This prevents accidental partial upgrades.
+
+### Authentication and remote administration boundary
+
+There are separate identities and authorization steps:
+
+1. **Operator → Master:** current remote CLI uses an Euryphos local administrator account over HTTPS. The current server does not yet integrate Active Directory or Microsoft Entra ID/OIDC/SAML. Those identity providers remain a separate future authentication feature for both remote Setup and Main Server UI access.
+2. **Operator workstation → Linux host:** OpenSSH uses the operator's own configured host identity/agent/configuration. AD/Kerberos via GSSAPI can be configured by the customer's SSH environment; Entra ID SSH integration is provider/environment-specific and is not claimed as built in.
+3. **Privileged operation on host:** the connected account must be root or have the manifest-approved sudo capability. The updater does not transmit the Master password to the remote host and does not copy private keys or inject arbitrary remote shell commands from manifest fields.
+
+The browser-based Setup UI is still a planned remote web interface hosted through the Master, not implemented by this CLI. When added, administrators will access it from their workstation over HTTPS; the Linux servers themselves do not need a graphical desktop. The browser Setup backend must use a constrained privileged operation broker rather than running as root or using a person's domain password as a universal host credential.
+
+### Current scope and next steps
+
+Implemented foundation:
+- Master-held manifest file and schema version 1.
+- Installer creation on first install, version refresh/preservation on upgrades, atomic publication and path validation.
+- Authenticated read-only manifest API.
+- Remote CLI client for plan/approval and one Master-node update.
+
+Not yet implemented:
+- UI/Setup workflow to add/remove nodes, edit roles/addresses/ports/auth metadata, import/generate certificates and update the manifest safely.
+- AD/Entra/OIDC authentication and role mapping for browser Setup and Maintenance.
+- Component-specific NATS, external database and Windows remote execution/installers.
+- Multi-node orchestration with dependency ordering, concurrency controls, persistent operation journals, per-node health verification, partial failure resume and cluster rollback.
+- Multi-Master HA and rolling upgrades; the current application is single-Master and SQLite-only.
+
+Do not broaden the remote updater to update a role until that component has a real installer/update path, compatible-version policy, backups, health checks and rollback tests. Current Basic profile code does not install NATS; the manifest accurately records only Master and embedded SQLite.
