@@ -21,12 +21,12 @@ Euryphos has three deliberately separate operator experiences:
 | Area | Responsibility |
 | --- | --- |
 | **Setup** | On-demand deployment lifecycle: initial installation, reinstall/repair, expansion, topology/configuration changes and coordinated Euryphos component upgrades. |
-| **Main Server → Maintenance** | Persistent administration of the running Euryphos server. Account creation, role/enablement, administrator-driven password resets and audit navigation are implemented; certificates, recovery, service controls, database/backup operations and Setup launch remain future work. |
+| **Main Server → Maintenance** | Persistent administration of the running Euryphos server. Account creation, role/enablement, administrator-driven password resets, authenticated self-service password changes and audit navigation are implemented; forgotten-password recovery, certificates, service controls, database/backup operations and Setup launch remain future work. |
 | **Main Console** | Fleet management: endpoint inventory, groups, policies, jobs, endpoint status, performance and fleet reporting. |
 
 Setup is not the maintenance console and is not a permanent daemon. It is invoked for a specific deployment lifecycle operation, performs validation and controlled changes, records the outcome, and exits. It can be launched during initial installation or explicitly from the Main Server's Maintenance area. The Main Server remains running and provides the persistent Maintenance experience.
 
-The first primary administrator is created during initial Setup. Subsequent administrator creation, role/enablement changes and password resets belong in Main Server → Maintenance. A host-administrator break-glass recovery path must remain available if the Main Server cannot be accessed. Existing transitional account flows must not be removed until replacements are implemented and tested.
+The first primary administrator is created during initial Setup. Subsequent administrator creation, role/enablement changes, administrator-driven resets and authenticated self-service password changes belong in Main Server → Maintenance. Self-service changes require the current password, enforce the 15-character minimum, revoke all active sessions and require a new sign-in. Forgotten-password recovery is not implemented; the host-administrator `reset-primary-password` CLI remains the break-glass path when the browser session is unavailable.
 
 ## Deployment architecture
 
