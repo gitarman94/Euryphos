@@ -12,17 +12,27 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
+	"log"
 	"net"
 	"net/http"
+	"os"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"golang.org/x/crypto/argon2"
 )
 
 const (
-	passwordHashIterations = 600000
-	adminSessionLifetime   = 8 * time.Hour
-	maxLoginFailures       = 12
+	argon2MemoryKiB  uint32 = 19 * 1024
+	argon2TimeCost   uint32 = 2
+	argon2Threads    uint8  = 1
+	argon2KeyLength  uint32 = 32
+	passwordSaltSize        = 16
+
+	adminSessionLifetime = 8 * time.Hour
+	maxLoginFailures     = 12
 )
 
 type authUser struct {
@@ -114,8 +124,8 @@ func validUsername(username string) bool {
 }
 
 func validatePassword(password string) error {
-	if len(password) < 12 {
-		return errors.New("password must contain at least 12 characters")
+	if utf8.RuneCountInString(password) < 15 {
+		return errors.New("password must contain at least 15 characters")
 	}
 	if len(password) > 1024 {
 		return errors.New("password must be 1024 bytes or fewer")
@@ -123,21 +133,72 @@ func validatePassword(password string) error {
 	return nil
 }
 
-// hashPassword uses PBKDF2-HMAC-SHA256 with a fresh random salt. Passwords are
-// deliberately one-way hashed; they are never encrypted or stored reversibly.
+// hashPassword stores a PHC-formatted Argon2id verifier. The random salt and
+// work parameters are stored beside the derived key; the password is never
+// encrypted or stored in a recoverable form.
 func hashPassword(password string) (string, error) {
-	salt := make([]byte, 16)
+	salt := make([]byte, passwordSaltSize)
 	if _, err := rand.Read(salt); err != nil {
 		return "", fmt.Errorf("generate password salt: %w", err)
 	}
-	derived := pbkdf2SHA256([]byte(password), salt, passwordHashIterations, 32)
-	return fmt.Sprintf("pbkdf2-sha256$%d$%s$%s",
-		passwordHashIterations,
+	derived := argon2.IDKey([]byte(password), salt, argon2TimeCost, argon2MemoryKiB, argon2Threads, argon2KeyLength)
+	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
+		argon2.Version,
+		argon2MemoryKiB,
+		argon2TimeCost,
+		argon2Threads,
 		base64.RawStdEncoding.EncodeToString(salt),
 		base64.RawStdEncoding.EncodeToString(derived)), nil
 }
 
+func parseArgon2idHash(encoded string) (salt, expected []byte, memoryKiB, timeCost uint32, threads uint8, ok bool) {
+	parts := strings.Split(encoded, "$")
+	if len(parts) != 6 || parts[0] != "" || parts[1] != "argon2id" ||
+		parts[2] != fmt.Sprintf("v=%d", argon2.Version) {
+		return nil, nil, 0, 0, 0, false
+	}
+	parameters := strings.Split(parts[3], ",")
+	if len(parameters) != 3 {
+		return nil, nil, 0, 0, 0, false
+	}
+	parseParameter := func(value, prefix string) (uint64, bool) {
+		if !strings.HasPrefix(value, prefix) {
+			return 0, false
+		}
+		return strconv.ParseUint(strings.TrimPrefix(value, prefix), 10, 32)
+	}
+	memory, memoryOK := parseParameter(parameters[0], "m=")
+	iterations, timeOK := parseParameter(parameters[1], "t=")
+	parallelism, threadsOK := parseParameter(parameters[2], "p=")
+	if !memoryOK || !timeOK || !threadsOK ||
+		memory < 8*parallelism || memory > 256*1024 ||
+		iterations == 0 || iterations > 10 ||
+		parallelism == 0 || parallelism > 8 {
+		return nil, nil, 0, 0, 0, false
+	}
+	salt, err := base64.RawStdEncoding.DecodeString(parts[4])
+	if err != nil || len(salt) < passwordSaltSize || len(salt) > 64 {
+		return nil, nil, 0, 0, 0, false
+	}
+	expected, err = base64.RawStdEncoding.DecodeString(parts[5])
+	if err != nil || len(expected) != int(argon2KeyLength) {
+		return nil, nil, 0, 0, 0, false
+	}
+	return salt, expected, uint32(memory), uint32(iterations), uint8(parallelism), true
+}
+
 func verifyPassword(encoded, password string) bool {
+	if strings.HasPrefix(encoded, "$argon2id$") {
+		salt, expected, memoryKiB, timeCost, threads, ok := parseArgon2idHash(encoded)
+		if !ok {
+			return false
+		}
+		actual := argon2.IDKey([]byte(password), salt, timeCost, memoryKiB, threads, uint32(len(expected)))
+		return subtle.ConstantTimeCompare(actual, expected) == 1
+	}
+
+	// Compatibility path for existing PBKDF2-HMAC-SHA256 hashes. New hashes
+	// are always Argon2id; successful legacy authentication upgrades the row.
 	parts := strings.Split(encoded, "$")
 	if len(parts) != 4 || parts[0] != "pbkdf2-sha256" {
 		return false
@@ -157,6 +218,37 @@ func verifyPassword(encoded, password string) bool {
 	}
 	actual := pbkdf2SHA256([]byte(password), salt, iterations, len(expected))
 	return subtle.ConstantTimeCompare(actual, expected) == 1
+}
+
+func passwordHashNeedsUpgrade(encoded string) bool {
+	if !strings.HasPrefix(encoded, "$argon2id$") {
+		return true
+	}
+	_, _, memoryKiB, timeCost, _, ok := parseArgon2idHash(encoded)
+	return !ok || memoryKiB < argon2MemoryKiB || timeCost < argon2TimeCost
+}
+
+// verifyAndUpgradePassword verifies one stored verifier and upgrades older
+// PBKDF2 hashes (or weaker Argon2id settings) using a compare-and-swap update.
+// A concurrent password reset cannot be overwritten by this upgrade.
+func verifyAndUpgradePassword(ctx context.Context, db *sql.DB, userID, encoded, password string) (bool, error) {
+	if !verifyPassword(encoded, password) {
+		return false, nil
+	}
+	if !passwordHashNeedsUpgrade(encoded) {
+		return true, nil
+	}
+	upgraded, err := hashPassword(password)
+	if err != nil {
+		return true, fmt.Errorf("create upgraded password verifier: %w", err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := db.ExecContext(ctx,
+		"UPDATE users SET password_hash=?,updated_at=? WHERE id=? AND password_hash=?",
+		upgraded, now, userID, encoded); err != nil {
+		return true, fmt.Errorf("save upgraded password verifier: %w", err)
+	}
+	return true, nil
 }
 
 func pbkdf2SHA256(password, salt []byte, iterations, keyLength int) []byte {
@@ -310,7 +402,15 @@ func (s *Server) authSession(w http.ResponseWriter, r *http.Request) {
 	}
 
 	user, err := loadUserByUsername(r.Context(), s.db, in.Username)
-	if err != nil || user.Disabled || user.Role != "admin" || !verifyPassword(user.PasswordHash, in.Password) {
+	authenticated := err == nil && !user.Disabled && user.Role == "admin"
+	if authenticated {
+		var upgradeErr error
+		authenticated, upgradeErr = verifyAndUpgradePassword(r.Context(), s.db, user.ID, user.PasswordHash, in.Password)
+		if upgradeErr != nil {
+			log.Printf("password verifier upgrade failed for user %q: %v", user.ID, upgradeErr)
+		}
+	}
+	if !authenticated {
 		_ = auditEvent(r.Context(), s.db, r, "user", strings.TrimSpace(in.Username),
 			"auth.login.failure", "denied", "session", "", map[string]any{"reason": "invalid_credentials"})
 		write(w, http.StatusUnauthorized, response{"error": "invalid_credentials"})
@@ -711,8 +811,15 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user, err := loadUserByUsername(r.Context(), s.db, in.Username)
-	if err != nil || user.Disabled || (user.Role != "admin" && user.Role != "enroller") ||
-		!verifyPassword(user.PasswordHash, in.Password) {
+	authenticated := err == nil && !user.Disabled && (user.Role == "admin" || user.Role == "enroller")
+	if authenticated {
+		var upgradeErr error
+		authenticated, upgradeErr = verifyAndUpgradePassword(r.Context(), s.db, user.ID, user.PasswordHash, in.Password)
+		if upgradeErr != nil {
+			log.Printf("password verifier upgrade failed for user %q during enrollment: %v", user.ID, upgradeErr)
+		}
+	}
+	if !authenticated {
 		_ = auditEvent(r.Context(), s.db, r, "user", strings.TrimSpace(in.Username),
 			"auth.enrollment.failure", "denied", "enrollment", "", map[string]any{"reason": "invalid_credentials"})
 		write(w, http.StatusUnauthorized, response{"error": "invalid_enrollment_credentials"})
