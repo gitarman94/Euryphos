@@ -44,32 +44,39 @@ The current code supports SQLite only. Although it uses Go's `database/sql` pack
 
 ## Setup UI and Main Server Maintenance
 
-Euryphos has two distinct server-side functions. **Setup is for initial installation and deployment configuration only. Maintenance is provided continuously by the running Main Server.** Neither belongs inside the endpoint/fleet workflow.
+Euryphos separates deployment lifecycle operations from ongoing server operations. **Setup is invoked when the deployment itself must be installed, reinstalled, expanded, reconfigured or upgraded. Main Server → Maintenance is always available while the Main Server is running.** Neither belongs inside the endpoint/fleet workflows.
 
-### Setup UI — installation only
+### Setup UI — deployment lifecycle
 
-The installer launches a dedicated browser-based **Setup UI** for the initial deployment. It is used to:
-- Select Basic or Custom deployment.
-- Configure Master, Database and NATS placement, including hostnames/IPs and ports for supported remote components.
-- Upload customer certificates or generate an internal self-signed Euryphos service CA and initial service certificates.
-- Validate component connectivity and certificate trust before activation.
-- Create the first primary server administrator.
-- Review and confirm the installation.
+Setup is an on-demand browser-based workflow launched by the installer or explicitly by an authorized operator. It is used for:
+- Initial installation and Basic or Custom deployment selection.
+- Reinstalling or repairing Euryphos-managed server components.
+- Adding/removing server nodes, expanding capacity, changing cluster membership or role placement.
+- Changing deployment configuration, network endpoints, trust relationships and component topology.
+- Coordinating upgrades of Euryphos server components and dependencies, including Master and NATS when integrated and supported.
+- Importing customer certificates or generating an internal self-signed Euryphos service CA and initial role certificates.
+- Validating component compatibility, dependencies, connectivity and certificate trust before activating changes.
+- Creating the first primary server administrator on a new installation.
 
-The Setup UI is temporary. After successful setup, its listener is stopped and disabled. Re-entering the installation/configuration wizard for a topology change requires an explicit host-level action. It is not an always-on maintenance interface.
+Setup is not a continuously running service. The installer or Main Server → Maintenance launches a temporary Setup workflow for the selected lifecycle operation. It runs only for the duration of that operation and closes when complete. Re-entering it requires an explicit, authorized action. A deployment change must never silently overwrite existing configuration.
+
+For upgrades, Setup must inspect the current deployment and selected target versions; check the compatibility of the Master, messaging, database adapter/schema and other affected components; identify required backups, ordering and downtime; show a review/approval plan; stage compatible components; perform coordinated upgrades; run health and connectivity checks; and roll back safely when activation checks fail. The workflow must support upgrading one component or a coordinated set while preventing unsupported version combinations. Customer-managed external database engine upgrades remain under the customer's database change process; Euryphos Setup may coordinate only Euryphos-owned schema/adapter compatibility work that is actually implemented.
+
+Setup works in headless environments: the installer prints a local setup URL for access through the Proxmox console or an SSH tunnel. When launched from Server → Maintenance, it opens a temporary, scoped setup session. The temporary listener is stopped after the operation. It must not be exposed as an unauthenticated public service.
 
 ### Main Server — ongoing maintenance
 
-The always-running Euryphos Main Server provides the persistent **Server → Maintenance** area in its normal web UI. This is where administrators manage Euryphos itself after installation:
+The always-running Euryphos Main Server provides a persistent **Server → Maintenance** area in its normal web UI. It is the day-to-day place for managing the running Euryphos installation:
 - Server certificate inventory, upload/replacement, renewal, expiry monitoring and trust status.
-- Ongoing server administrator/enroller account creation, disablement and password reset/recovery.
-- Server service health and approved start/stop/restart operations.
-- Database health, backup/restore, integrity checks, retention and maintenance.
-- Server configuration, deployment status, component connectivity and operational audit history.
+- Ongoing server administrator/enroller account creation, disablement, role changes and password reset/recovery.
+- Server service health and approved start/stop/restart/reload operations.
+- Database health, backup/restore, integrity checks, retention and routine maintenance.
+- Server settings, operational status, component connectivity and audit history.
+- Launching a Setup workflow for reinstall, repair, cluster expansion, topology changes or coordinated component upgrades.
 
-These are server-management functions, not endpoint/fleet features. They remain available through the Main Server while it is running. Password recovery must also have a documented host-administrator break-glass path for cases where the web session cannot be authenticated.
+These functions remain available through the Main Server while it is running. The Maintenance UI does not itself replace Setup's deployment orchestration. It can initiate a lifecycle operation and hand it to the temporary Setup workflow.
 
-Initial certificates are configured during Setup; subsequent certificate replacement and renewal take place under Server → Maintenance. The Maintenance UI must validate certificate chain, key match, SAN/EKU, trust and expiry, stage replacements safely, test affected services and roll back if verification fails. It must never expose private keys or allow arbitrary shell commands.
+Password recovery must also have a documented host-administrator break-glass path for cases where the web session cannot be authenticated. Certificate replacement and renewal are handled in Maintenance; Setup handles initial trust creation and topology-level trust changes. Certificate workflows must validate key/chain match, SAN/EKU, trust and expiry, stage replacements safely, test affected services and roll back if verification fails. Private keys must never be displayed or exported.
 
 ### Main Console — fleet management
 
@@ -79,9 +86,9 @@ The ordinary Main Console remains focused on the managed environment:
 - Endpoint connection status, performance and operational reporting.
 - Device lifecycle and fleet audit.
 
-The Main Console must not mix server maintenance operations into device pages or fleet workflows. Server maintenance belongs in its own clearly separated Server → Maintenance area, served by the always-running Main Server.
+The Main Console must not mix server maintenance operations into device pages or fleet workflows. Server management belongs in its own clearly separated Server → Maintenance area, served by the always-running Main Server.
 
-**Current implementation is transitional:** first administrator setup is currently served by the main server's /setup route; ongoing user creation/reset controls currently exist under Access; and the installer has a CLI password-reset action. The target is to move initial bootstrap into the install-only Setup UI, and move ongoing administrator management/password recovery into Server → Maintenance. The always-on Maintenance area, the temporary Setup UI and the certificate-management UI are not yet implemented as described here.
+**Current implementation is transitional:** first administrator setup is currently served by the main server's /setup route; ongoing user creation/reset controls currently exist under Access; and the installer has a CLI password-reset action. The temporary Setup lifecycle workflow, persistent Server → Maintenance area, coordinated component upgrade/reconfiguration orchestration and certificate-management UI are not yet implemented as described here.
 
 ## What it is
 
@@ -111,7 +118,7 @@ The server does not need to open inbound management ports on every computer. Age
 ### Server
 
 - Individual administrator and enrollment-only user accounts, with salted Argon2id password verifiers. Existing PBKDF2 verifiers are upgraded after successful authentication.
-- Current transitional code serves first-run administrator creation from the main server's `/setup` route while the account database is empty. Target: first primary administrator creation moves to the install-only Setup UI; ongoing account provisioning and password reset/recovery move to the persistent Server → Maintenance area.
+- Current transitional code serves first-run administrator creation from the main server's `/setup` route while the account database is empty. Target: first primary administrator creation moves to Setup during initial deployment; ongoing account provisioning and password reset/recovery move to the persistent Server → Maintenance area.
 - Per-device enrollment credentials; the server stores only each device token hash.
 - Pending device approval, identity, revocation, and duplicate review.
 - Device inventory API with latest snapshots and change history.
@@ -251,7 +258,7 @@ Environment variables are set before the installer command, as shown in the sour
 
 **Current password recovery:** there is no main-console password recovery flow. An operator with root access to the Debian CT can currently run `reset-password`; it prompts twice without echo and updates the primary admin without restarting the service. This CLI recovery path is transitional. The target browser-based reset/recovery function belongs in the persistent Server → Maintenance area, with host-administrator authorization for break-glass recovery. It must not be mixed into the fleet-management pages.
 
-**First administrator:** current builds still use the main server's `/setup` page. The target installer will launch the temporary Setup UI, where the first trusted operator creates the primary administrator. Bootstrap account creation is available only while no administrator exists and closes after successful creation.
+**First administrator:** current builds still use the main server's `/setup` page. The target installer will launch the temporary Setup workflow, where the first trusted operator creates the primary administrator. Bootstrap account creation is available only while no administrator exists and closes after successful creation.
 
 The installer runs a read-only operating-system and resource pre-flight before package changes. The pre-flight reports CPU, memory, and disk capacity; warnings do not automatically block a small test deployment. The installer targets Debian 13 with systemd on Linux amd64 or arm64.
 
