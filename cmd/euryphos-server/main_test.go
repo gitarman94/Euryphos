@@ -1976,6 +1976,78 @@ func TestAdministratorCanResetAnotherAdministratorsPassword(t *testing.T) {
 	}
 }
 
+func TestMaintenanceAccountRoleAndEnableLifecycle(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "maintenance-accounts.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
+
+	server := &Server{db: db, testAdminToken: "maintenance-admin-token"}
+	handler := securityHeaders(routes(server))
+	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
+		`{"username":"primary-maintainer","password":"primary-maintainer-password"}`, http.StatusOK)
+
+	created := performRequest(t, handler, http.MethodPost, "/api/v1/users", "maintenance-admin-token",
+		`{"username":"maintenance-enroller","display_name":"Maintenance Enroller","role":"enroller","password":"maintenance-enroller-password"}`, http.StatusCreated)
+	var account struct { ID string }
+	if err := json.Unmarshal(created, &account); err != nil || account.ID == "" {
+		t.Fatalf("could not decode created account ID: %s (%v)", created, err)
+	}
+
+	performRequest(t, handler, http.MethodPut, "/api/v1/users/"+account.ID, "maintenance-admin-token",
+		`{"role":"admin"}`, http.StatusOK)
+	var role string
+	if err := db.QueryRow("SELECT role FROM users WHERE id=?", account.ID).Scan(&role); err != nil || role != "admin" {
+		t.Fatalf("account promotion failed: role=%q err=%v", role, err)
+	}
+
+	if _, err := db.Exec("INSERT INTO admin_sessions(token_hash,csrf_hash,user_id,expires_at) VALUES(?,?,?,?)",
+		hash("maintenance-role-session"), hash("maintenance-role-csrf"), account.ID, time.Now().UTC().Add(time.Hour).Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
+	performRequest(t, handler, http.MethodPut, "/api/v1/users/"+account.ID, "maintenance-admin-token",
+		`{"role":"enroller"}`, http.StatusOK)
+	var sessions, roleAudit int
+	if err := db.QueryRow("SELECT count(*) FROM admin_sessions WHERE user_id=?", account.ID).Scan(&sessions); err != nil { t.Fatal(err) }
+	if err := db.QueryRow("SELECT count(*) FROM audit_log WHERE event_type='user.role_changed' AND target_id=? AND outcome='success'", account.ID).Scan(&roleAudit); err != nil { t.Fatal(err) }
+	if sessions != 0 || roleAudit != 2 {
+		t.Fatalf("role-change side effects incorrect: sessions=%d role audit events=%d", sessions, roleAudit)
+	}
+
+	performRequest(t, handler, http.MethodPut, "/api/v1/users/"+account.ID, "maintenance-admin-token",
+		`{"role":"owner"}`, http.StatusBadRequest)
+	var primaryID string
+	if err := db.QueryRow("SELECT id FROM users WHERE is_primary=1 AND role='admin'").Scan(&primaryID); err != nil { t.Fatal(err) }
+	performRequest(t, handler, http.MethodPut, "/api/v1/users/"+primaryID, "maintenance-admin-token",
+		`{"role":"enroller"}`, http.StatusConflict)
+
+	performRequest(t, handler, http.MethodPost, "/api/v1/users/"+account.ID+"/disable", "maintenance-admin-token", "{}", http.StatusOK)
+	performRequest(t, handler, http.MethodPost, "/api/v1/users/"+account.ID+"/enable", "maintenance-admin-token", "{}", http.StatusOK)
+	var disabled, enableAudit int
+	if err := db.QueryRow("SELECT disabled FROM users WHERE id=?", account.ID).Scan(&disabled); err != nil { t.Fatal(err) }
+	if err := db.QueryRow("SELECT count(*) FROM audit_log WHERE event_type='user.enabled' AND target_id=? AND outcome='success'", account.ID).Scan(&enableAudit); err != nil { t.Fatal(err) }
+	if disabled != 0 || enableAudit != 1 {
+		t.Fatalf("account re-enable side effects incorrect: disabled=%d enable audit=%d", disabled, enableAudit)
+	}
+	performRequest(t, handler, http.MethodPost, "/api/v1/users/"+account.ID+"/enable", "maintenance-admin-token", "{}", http.StatusOK)
+}
+
+func TestMainConsoleSeparatesMaintenanceFromFleetNavigation(t *testing.T) {
+	if strings.Contains(consoleHTML, `data-nav="access"`) {
+		t.Fatal("account administration must not remain in fleet management navigation")
+	}
+	if !strings.Contains(consoleHTML, `data-nav="maintenance"`) || !strings.Contains(consoleHTML, "SERVER MAINTENANCE") {
+		t.Fatal("Main Server must expose a separate Maintenance navigation area")
+	}
+	if !strings.Contains(consoleJS, "function maintenanceView()") ||
+		!strings.Contains(consoleJS, "function accessView()") ||
+		!strings.Contains(consoleJS, "/api/v1/users/") {
+		t.Fatal("Maintenance account-management views are missing")
+	}
+}
+
 func TestServerListenerUsesIPv4Only(t *testing.T) {
 	listener, err := net.Listen(serverListenNetwork, "127.0.0.1:0")
 	if err != nil {
