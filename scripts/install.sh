@@ -771,11 +771,27 @@ show_service_diagnostics() {
   journalctl -u "$SERVICE" -n 80 --no-pager 2>&1 | tail -n 80 || true
 }
 
-atomic_link "$NEW_RELEASE"
-install -o root -g root -m 0644 "${NEW_RELEASE}/euryphos.service" "/etc/systemd/system/${SERVICE}"
+if ! atomic_link "$NEW_RELEASE"; then
+  show_service_diagnostics
+  restore_previous_installation
+  die "Could not switch the active release link; the previous installation was restored when available."
+fi
+if ! install -o root -g root -m 0644 "${NEW_RELEASE}/euryphos.service" "/etc/systemd/system/${SERVICE}"; then
+  show_service_diagnostics
+  restore_previous_installation
+  die "Could not install the updated systemd unit; the previous installation was restored when available."
+fi
 log "Reloading systemd and enabling ${SERVICE}."
-systemctl daemon-reload || die "systemd could not reload the Euryphos service definition."
-systemctl enable "$SERVICE" || die "systemd could not enable the Euryphos service."
+if ! systemctl daemon-reload; then
+  show_service_diagnostics
+  restore_previous_installation
+  die "systemd could not reload the updated service definition; the previous installation was restored when available."
+fi
+if ! systemctl enable "$SERVICE"; then
+  show_service_diagnostics
+  restore_previous_installation
+  die "systemd could not enable the updated service; the previous installation was restored when available."
+fi
 
 VERIFY_SERVICE=1
 if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
