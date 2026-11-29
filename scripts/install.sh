@@ -251,7 +251,7 @@ case "$MODE" in
     [[ "$#" -eq 1 ]] || die "Usage: install.sh reset-password"
     ;;
   *)
-    die "Usage: install.sh install|upgrade|uninstall [--purge]|reinstall --preserve-data|--purge"
+    die "Usage: install.sh install|upgrade|uninstall [--purge]|reinstall --preserve-data|--purge|reset-password"
     ;;
 esac
 log "Installer revision ${INSTALLER_REVISION}."
