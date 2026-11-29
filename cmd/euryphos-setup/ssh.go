@@ -333,7 +333,7 @@ func inspectTarget(client *ssh.Client, host string, port int, username string) (
 	return state, uid != "0", nil
 }
 
-const targetPreflightScript = String.raw`set -euo pipefail
+const targetPreflightScript = `set -euo pipefail
 
 detect_cpu_count() {
   local count quota period limited quota_file period_file
