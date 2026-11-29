@@ -29,6 +29,7 @@ import (
 
 type Server struct {
 	db                      *sql.DB
+	testAdminToken          string // Set only by tests; production startup never configures a bearer administrator.
 	onlineGrace             time.Duration
 	jobStaleAfter           time.Duration
 	cookieSecure            bool
@@ -38,6 +39,12 @@ type Server struct {
 type response map[string]any
 
 func main() {
+	if len(os.Args) > 1 && (os.Args[1] == "setup-status" || os.Args[1] == "setup-admin") {
+		if err := runSetupCLI(os.Args[1]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		log.Fatal(err)
 	}
