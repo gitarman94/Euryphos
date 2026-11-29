@@ -54,7 +54,7 @@ For internal service trust, the target supports either customer-provided PKI or 
 
 ## Cluster manifest and remote updates
 
-The server installer creates a versioned cluster manifest on the Master at `/var/lib/euryphos/deployment/manifest.json`. It records deployment identity, node addresses, logical roles, platform details, component versions and remote-management connection metadata. It contains **no passwords, SSH private keys, API tokens or reusable credentials**. The file is owned by the Euryphos service account and is not stored on the administrator workstation.
+For an existing installation, first run the updated installer on the Master once so it installs the manifest API and creates the initial manifest; after that, the workstation updater can retrieve the manifest remotely. The server installer creates a versioned cluster manifest on the Master at `/var/lib/euryphos/deployment/manifest.json`. It records deployment identity, node addresses, logical roles, platform details, component versions and remote-management connection metadata. It contains **no passwords, SSH private keys, API tokens or reusable credentials**. The file is owned by the Euryphos service account and is not stored on the administrator workstation.
 
 The authenticated, read-only API endpoint is `GET /api/v1/deployment/manifest`. Remote updater clients retrieve the current manifest from the Master over HTTPS; they do not require a local copy of the cluster layout.
 
