@@ -237,18 +237,6 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 	a.plan = nil
 	a.mu.Unlock()
 
-	refreshed := target.state
-	if err := inspectTargetPreflight(target.client, &refreshed, target.useSudo, true); err != nil {
-		a.setError(err)
-		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
-		return
-	}
-	if err := validateBasicInstallTarget(refreshed); err != nil {
-		a.setError(err)
-		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
-		return
-	}
-
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
 	a.appendLog("Resolving and downloading the exact installer revision for deployment review.")
@@ -262,6 +250,18 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		a.setError(err)
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
+		return
+	}
+
+	refreshed := target.state
+	if err := inspectTargetPreflight(target.client, &refreshed, target.useSudo, true, sha); err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
+		return
+	}
+	if err := validateBasicInstallTarget(refreshed); err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
 		return
 	}
 	installerHash := sha256.Sum256(script)
@@ -374,7 +374,7 @@ func (a *setupApp) install(w http.ResponseWriter, r *http.Request) {
 	// Recheck blockers immediately before execution. These checks do not change
 	// the approved plan or its pinned installer.
 	refreshed := target.state
-	if err := inspectTargetPreflight(target.client, &refreshed, target.useSudo, true); err != nil {
+	if err := inspectTargetPreflight(target.client, &refreshed, target.useSudo, true, plan.SourceCommit); err != nil {
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
 		return
 	}
