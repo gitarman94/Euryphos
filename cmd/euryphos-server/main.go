@@ -29,7 +29,6 @@ import (
 
 type Server struct {
 	db                      *sql.DB
-	adminToken, enrollToken string
 	onlineGrace             time.Duration
 	jobStaleAfter           time.Duration
 	cookieSecure            bool
@@ -45,12 +44,6 @@ func main() {
 }
 
 func run() error {
-	admin := os.Getenv("EURYPHOS_ADMIN_TOKEN")
-	enroll := os.Getenv("EURYPHOS_ENROLLMENT_TOKEN")
-	if admin == "" || enroll == "" {
-		return errors.New("EURYPHOS_ADMIN_TOKEN and EURYPHOS_ENROLLMENT_TOKEN are required")
-	}
-
 	db, err := openDatabase(env("EURYPHOS_DB_PATH", "./data/euryphos.db"))
 	if err != nil {
 		return err
@@ -89,7 +82,7 @@ func run() error {
 	if uiAddr == apiAddr {
 		return errors.New("EURYPHOS_LISTEN and EURYPHOS_API_LISTEN must use different addresses")
 	}
-	s := &Server{db: db, adminToken: admin, enrollToken: enroll, onlineGrace: time.Duration(graceSeconds) * time.Second,
+	s := &Server{db: db, onlineGrace: time.Duration(graceSeconds) * time.Second,
 		jobStaleAfter: time.Duration(jobStaleSeconds) * time.Second,
 		cookieSecure: !strings.EqualFold(env("EURYPHOS_COOKIE_SECURE", "true"), "false"),
 		uiPort: listenPort(uiAddr, "8080")}
@@ -185,9 +178,13 @@ func uiRoutes(s *Server) http.Handler {
 func apiRoutes(s *Server) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", s.health)
+	mux.HandleFunc("GET /api/v1/setup/status", s.setupStatus)
 	mux.HandleFunc("POST /api/v1/auth/session", s.authSession)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.admin(s.logoutSession))
 	mux.HandleFunc("GET /api/v1/audit", s.admin(s.auditList))
+	mux.HandleFunc("GET /api/v1/users", s.admin(s.listUsers))
+	mux.HandleFunc("POST /api/v1/users", s.admin(s.createUser))
+	mux.HandleFunc("POST /api/v1/users/{id}/disable", s.admin(s.disableUser))
 	mux.HandleFunc("POST /api/v1/enrollment", s.enroll)
 	mux.HandleFunc("POST /api/v1/devices/{id}/approve", s.approve)
 	mux.HandleFunc("POST /api/v1/devices/{id}/revoke", s.revoke)
@@ -561,9 +558,22 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			ON device_inventory_history(device_id, category, id DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_inventory_history_device_received
 			ON device_inventory_history(device_id, received_at DESC)`,
+		`CREATE TABLE IF NOT EXISTS users (
+			id TEXT PRIMARY KEY,
+			username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+			display_name TEXT NOT NULL DEFAULT '',
+			password_hash TEXT NOT NULL,
+			role TEXT NOT NULL CHECK(role IN ('admin','enroller')),
+			disabled INTEGER NOT NULL DEFAULT 0,
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			last_login_at TEXT
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_users_role_disabled ON users(role, disabled)`,
 		`CREATE TABLE IF NOT EXISTS admin_sessions (
 			token_hash TEXT PRIMARY KEY,
 			csrf_hash TEXT NOT NULL,
+			user_id TEXT NOT NULL DEFAULT '',
 			expires_at TEXT NOT NULL,
 			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			source_ip TEXT NOT NULL DEFAULT ''
@@ -706,6 +716,16 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		name string
 		definition string
 	}{
+		{name: "user_id", definition: "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if err := ensureTableColumn(ctx, tx, "admin_sessions", column.name, column.definition); err != nil {
+			return err
+		}
+	}
+	for _, column := range []struct {
+		name string
+		definition string
+	}{
 		{name: "claim_id", definition: "TEXT"},
 		{name: "attempt_count", definition: "INTEGER NOT NULL DEFAULT 0"},
 	} {
@@ -747,7 +767,7 @@ func ensureDeviceColumn(ctx context.Context, tx *sql.Tx, columnName, definition 
 }
 
 func ensureTableColumn(ctx context.Context, tx *sql.Tx, tableName, columnName, definition string) error {
-	if tableName != "devices" && tableName != "device_network_interfaces" && tableName != "job_targets" {
+	if tableName != "devices" && tableName != "device_network_interfaces" && tableName != "job_targets" && tableName != "admin_sessions" {
 		return errors.New("unsupported migration table")
 	}
 	rows, err := tx.QueryContext(ctx, "PRAGMA table_info("+tableName+")")
@@ -824,141 +844,6 @@ func auditEvent(ctx context.Context, exec auditExecutor, r *http.Request, actorT
 
 const adminSessionLifetime = 8 * time.Hour
 
-func (s *Server) authSession(w http.ResponseWriter, r *http.Request) {
-	if !bearer(r, s.adminToken) {
-		_ = auditEvent(r.Context(), s.db, r, "admin", "", "auth.admin.failure", "denied", "session", "", map[string]any{"reason": "invalid_credential"})
-		write(w, http.StatusUnauthorized, response{"error": "unauthorized"})
-		return
-	}
-	sessionToken := randomToken()
-	csrfToken := randomToken()
-	now := time.Now().UTC()
-	expires := now.Add(adminSessionLifetime)
-	expiresText := expires.Format(time.RFC3339Nano)
-	tx, err := s.db.BeginTx(r.Context(), nil)
-	if err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "session_create_failed"})
-		return
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(r.Context(), "DELETE FROM admin_sessions WHERE expires_at<=?", now.Format(time.RFC3339Nano)); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "session_cleanup_failed"})
-		return
-	}
-	sourceIP := r.RemoteAddr
-	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-		sourceIP = host
-	}
-	if _, err := tx.ExecContext(r.Context(), "INSERT INTO admin_sessions(token_hash,csrf_hash,expires_at,source_ip) VALUES(?,?,?,?)",
-		hash(sessionToken), hash(csrfToken), expiresText, sourceIP); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "session_create_failed"})
-		return
-	}
-	if err := auditEvent(r.Context(), tx, r, "admin", "configured-admin", "auth.admin.success", "success", "session", "", nil); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "audit_write_failed"})
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "session_commit_failed"})
-		return
-	}
-	s.setSessionCookies(w, sessionToken, csrfToken, expires)
-	write(w, http.StatusOK, response{"status": "authenticated", "expires_at": expiresText})
-}
-
-func (s *Server) setSessionCookies(w http.ResponseWriter, sessionToken, csrfToken string, expires time.Time) {
-	maxAge := int(time.Until(expires).Seconds())
-	if maxAge < 0 { maxAge = 0 }
-	for _, cookie := range []*http.Cookie{
-		{Name: "euryphos_admin_session", Value: sessionToken, Path: "/", HttpOnly: true, Secure: s.cookieSecure, SameSite: http.SameSiteStrictMode, Expires: expires, MaxAge: maxAge},
-		{Name: "euryphos_csrf", Value: csrfToken, Path: "/", HttpOnly: false, Secure: s.cookieSecure, SameSite: http.SameSiteStrictMode, Expires: expires, MaxAge: maxAge},
-	} {
-		http.SetCookie(w, cookie)
-	}
-}
-
-func (s *Server) clearSessionCookies(w http.ResponseWriter) {
-	for _, cookie := range []*http.Cookie{
-		{Name: "euryphos_admin_session", Value: "", Path: "/", HttpOnly: true, Secure: s.cookieSecure, SameSite: http.SameSiteStrictMode, MaxAge: -1},
-		{Name: "euryphos_csrf", Value: "", Path: "/", HttpOnly: false, Secure: s.cookieSecure, SameSite: http.SameSiteStrictMode, MaxAge: -1},
-	} {
-		http.SetCookie(w, cookie)
-	}
-}
-
-func (s *Server) adminAuthorization(r *http.Request) (bool, bool) {
-	if bearer(r, s.adminToken) {
-		return true, false
-	}
-	sessionCookie, err := r.Cookie("euryphos_admin_session")
-	if err != nil || sessionCookie.Value == "" {
-		return false, false
-	}
-	var csrfHash, expiresText string
-	if err := s.db.QueryRowContext(r.Context(), "SELECT csrf_hash,expires_at FROM admin_sessions WHERE token_hash=?",
-		hash(sessionCookie.Value)).Scan(&csrfHash, &expiresText); err != nil {
-		return false, false
-	}
-	expires, err := time.Parse(time.RFC3339Nano, expiresText)
-	if err != nil || !time.Now().Before(expires) {
-		_, _ = s.db.ExecContext(r.Context(), "DELETE FROM admin_sessions WHERE token_hash=?", hash(sessionCookie.Value))
-		return false, false
-	}
-	switch r.Method {
-	case http.MethodGet, http.MethodHead, http.MethodOptions:
-		return true, false
-	}
-	csrfCookie, cookieErr := r.Cookie("euryphos_csrf")
-	headerToken := r.Header.Get("X-Euryphos-CSRF")
-	if cookieErr != nil || headerToken == "" || !constantString(csrfCookie.Value, headerToken) ||
-		!constantHashMatch(csrfHash, headerToken) {
-		return true, true
-	}
-	return true, false
-}
-
-func (s *Server) logoutSession(w http.ResponseWriter, r *http.Request) {
-	if sessionCookie, err := r.Cookie("euryphos_admin_session"); err == nil && sessionCookie.Value != "" {
-		tx, err := s.db.BeginTx(r.Context(), nil)
-		if err != nil {
-			write(w, http.StatusInternalServerError, response{"error": "logout_failed"})
-			return
-		}
-		defer tx.Rollback()
-		if _, err := tx.ExecContext(r.Context(), "DELETE FROM admin_sessions WHERE token_hash=?", hash(sessionCookie.Value)); err != nil {
-			write(w, http.StatusInternalServerError, response{"error": "logout_failed"})
-			return
-		}
-		if err := auditEvent(r.Context(), tx, r, "admin", "configured-admin", "auth.admin.logout", "success", "session", "", nil); err != nil {
-			write(w, http.StatusInternalServerError, response{"error": "audit_write_failed"})
-			return
-		}
-		if err := tx.Commit(); err != nil {
-			write(w, http.StatusInternalServerError, response{"error": "logout_commit_failed"})
-			return
-		}
-	}
-	s.clearSessionCookies(w)
-	write(w, http.StatusOK, response{"status": "logged_out"})
-}
-
-func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		authorized, csrfFailure := s.adminAuthorization(r)
-		if !authorized {
-			_ = auditEvent(r.Context(), s.db, r, "admin", "", "auth.admin.failure", "denied", "api", r.URL.Path, map[string]any{"method": r.Method})
-			write(w, http.StatusUnauthorized, response{"error": "unauthorized"})
-			return
-		}
-		if csrfFailure {
-			_ = auditEvent(r.Context(), s.db, r, "admin", "configured-admin", "auth.csrf.failure", "denied", "api", r.URL.Path, map[string]any{"method": r.Method})
-			write(w, http.StatusForbidden, response{"error": "csrf_validation_failed"})
-			return
-		}
-		next(w, r)
-	}
-}
-
 func (s *Server) deviceAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var storedHash, status, mergedInto string
@@ -979,45 +864,6 @@ func (s *Server) deviceAuth(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r)
 	}
-}
-
-func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
-	if !constantString(token(r), s.enrollToken) {
-		_ = auditEvent(r.Context(), s.db, r, "enrollment", "", "auth.enrollment.failure", "denied", "enrollment", "", nil)
-		write(w, http.StatusUnauthorized, response{"error": "invalid_enrollment_token"})
-		return
-	}
-	var in struct {
-		Hostname  string `json:"hostname"`
-		OSFamily  string `json:"os_family"`
-		OSVersion string `json:"os_version"`
-	}
-	if !decode(w, r, &in) {
-		return
-	}
-	id := uuid()
-	secret := randomToken()
-	tx, err := s.db.BeginTx(r.Context(), nil)
-	if err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "database_error"})
-		return
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(r.Context(),
-		"INSERT INTO devices(id, hostname, os_family, os_version, token_hash) VALUES (?, ?, ?, ?, ?)",
-		id, in.Hostname, in.OSFamily, in.OSVersion, hash(secret)); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "enrollment_failed"})
-		return
-	}
-	if err := auditEvent(r.Context(), tx, r, "enrollment", "enrollment-token", "device.enrolled", "pending_approval", "device", id, map[string]any{"hostname": in.Hostname, "os_family": in.OSFamily}); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "audit_write_failed"})
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "enrollment_commit_failed"})
-		return
-	}
-	write(w, http.StatusCreated, response{"device_id": id, "device_token": secret, "status": "pending_approval"})
 }
 
 func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
