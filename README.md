@@ -69,6 +69,16 @@ Full inventory is sent after enrollment/approval and then on a 15-minute default
 
 The current agent has an initial typed service-control executor. Most other management actions are not implemented.
 
+## Configurable operation and scale direction
+
+Server-wide operating settings are persisted in SQLite's `server_config` table and exposed through the authenticated administrator settings API. The initial default for historical-data retention is 90 days; administrators can change it (for example, to 45 or 60 days). Services and scheduled tasks must consume settings through one validated Go configuration service rather than hard-coded values. Defaults are seeded on schema initialization, and upgrades preserve customer overrides.
+
+Retention applies to historical records, not current device identity or current inventory. Open alerts and active jobs are retained. Customers may define archive/offload jobs for older records; purge must wait until an archive has been written and verified when an offload workflow is configured. Without an offload workflow, expired historical records are purged in bounded batches.
+
+The long-term scale design separates the application tier from the endpoint connection tier. Agents initiate outbound authenticated connections to horizontally scalable connection brokers. Durable jobs and policies remain server-controlled so disconnected agents can reconnect and collect pending work. A broker/message-bus technology and supported fleet capacity will be selected only after load testing; no current 300,000-connection capacity claim is made.
+
+Built-in database maintenance and health monitoring will cover query-planner optimization, WAL/checkpoint monitoring, bounded retention cleanup, integrity checks, database-size and write-contention metrics, and conditional space reclamation. These capabilities are being implemented incrementally and are not all available today.
+
 ## Important limitations
 
 The five inventory categories above are real agent collection and upload paths, but they are not a complete inventory of every system fact. Provider coverage varies by operating system and permissions. Missing, unsupported, or unavailable facts must not be interpreted as zero or as a successful empty result.
