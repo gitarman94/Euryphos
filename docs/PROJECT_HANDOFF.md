@@ -145,15 +145,17 @@ Treat this section as a snapshot, not a substitute for checking current source a
 
 ### Enrollment, identity, and API security
 
-- Shared enrollment secret is used to request a new endpoint identity.
-- Server creates a device UUID and random per-device bearer token; only a hash is stored.
-- New endpoints remain pending until administrator approval.
-- Approved-device authentication is checked on heartbeat, inventory, job polling, and result routes.
-- Revocation clears the stored token hash.
+- Local accounts are stored in SQLite. Each account has a unique case-insensitive username, display name, salted PBKDF2-HMAC-SHA256 password hash, role (`admin` or `enroller`), enabled/disabled state, and last-login timestamp. Passwords are never stored reversibly.
+- The first administrator is created through a one-time setup code printed by the installer. Only the code hash is stored; the code expires after 60 minutes and is deleted in the same transaction that creates the first account.
+- If all administrators lose access, `reinstall --preserve-data` installs the current server software without purging SQLite data and rotates a fresh one-time recovery code. It resets an existing active administrator's password; the code is consumed on success and the target administrator's existing sessions are revoked. A normal `upgrade` does not reissue a recovery code.
+- Administrators can create additional administrators or reusable enrollment-only accounts in the console's **Access** section. An `enroller` can enroll endpoints but cannot sign in to the management console. An administrator can reset another user's password or disable an account; resetting/disabling revokes that user's browser sessions. The last enabled administrator cannot be disabled.
+- Enrollment uses the enrolling account's username/password once. Both `admin` and `enroller` roles can enroll endpoints. The agent installer does not persist that account password; the server returns a unique per-device bearer credential and stores only its hash.
+- New endpoints remain pending until administrator approval. Approved-device authentication is checked on heartbeat, inventory, job polling, and result routes. Revocation clears the stored token hash.
 - Merged aliases can continue through the canonical device identity path.
-- Browser login exchanges the configured admin bearer secret for an eight-hour server-side session. Session cookies are HttpOnly and SameSite Strict; state-changing browser requests use CSRF protection. The browser does not persist the admin bearer token.
-- Security headers and HTTP server timeouts are configured.
-- This is **not** multi-user identity, RBAC, MFA, or SSO.
+- Browser login creates an eight-hour server-side session tied to an individual user ID. Session cookies are HttpOnly and SameSite Strict; state-changing browser requests use CSRF protection.
+- Login success/failure, account creation, password reset, disable, setup/recovery use, enrollment, and device lifecycle events are recorded in the SQLite audit log.
+- Security headers, basic per-source authentication throttling, and HTTP server timeouts are configured.
+- External identity remains future work: Active Directory/LDAP and Microsoft Entra ID (Azure) integration, SSO/OIDC/SAML, MFA, and finer-grained RBAC are not implemented yet.
 
 ### Device inventory and management API
 
@@ -231,14 +233,18 @@ Do not add a visible placeholder page or sample chart before the metrics pipelin
 
 Endpoint/device-authenticated routes:
 
-- `POST /api/v1/enrollment` — enrollment-token bearer.
+- `POST /api/v1/enrollment` — JSON username/password plus endpoint hostname/OS identity; accepts an active `admin` or `enroller` account and returns a new device UUID, per-device bearer credential, and pending-approval state.
 - `POST /api/v1/devices/{id}/heartbeat` — approved device bearer.
 - `POST /api/v1/devices/{id}/inventory` — approved device bearer.
 - `GET /api/v1/devices/{id}/jobs/next` — atomically claim one queued device target; a returned job includes `claim_id` and incrementing `attempt`.
 - `POST /api/v1/devices/{id}/jobs/{job}/result` — report started/succeeded/failed/cancelled outcome and the required `claim_id`; stale claims are rejected and duplicate matching terminal results are idempotently acknowledged.
 
-Administrator-authenticated routes:
+Administrator-authenticated routes use an individual administrator's server-side session cookie and CSRF protection for state-changing requests:
 
+- `GET /api/v1/setup/status` — reports whether the initial administrator is missing and whether an unexpired recovery code is available.
+- `POST /api/v1/auth/setup` — consumes the one-time setup/recovery code to create the first administrator or reset an existing administrator's password.
+- `POST /api/v1/auth/session`, `POST /api/v1/auth/logout` — authenticate with username/password and end an individual user session.
+- `GET /api/v1/users`, `POST /api/v1/users`, `POST /api/v1/users/{id}/password`, `POST /api/v1/users/{id}/disable` — list/create accounts, reset another user's password, or disable an account.
 - `POST /api/v1/devices/{id}/approve`, `POST /api/v1/devices/{id}/revoke`.
 - `GET /api/v1/devices`, `GET /api/v1/devices/{id}`, `GET /api/v1/devices/{id}/inventory/history`.
 - `GET /api/v1/devices/{id}/duplicates`, `POST /api/v1/devices/{id}/merge`.
@@ -494,55 +500,61 @@ Each OS/release/architecture is independently qualified. Shared package-manager 
 - Logs: systemd journal; inspect with `journalctl -u euryphos`.
 - No Docker, Compose, PostgreSQL, or separate database host.
 
-### Install, upgrade, uninstall, and clean reinstall
+### Install, upgrade, uninstall, and recovery
 
-Both the server and `Euryphos-Agent` repositories are public. No GitHub token is needed to retrieve either public installer or source. The agent has an initial Linux systemd installer with install, upgrade, repair, and uninstall actions; it has not yet been runtime-qualified on a physical or virtual endpoint, and there is no Windows installer/service or versioned agent release.
+Both the server and \`Euryphos-Agent\` repositories are public. No GitHub token is needed to retrieve either public installer or source. The Linux agent installer now authenticates enrollment using a named local account; the administrator or a reusable \`enroller\` user supplies a username and password interactively. The password is not written to the agent configuration.
 
-All installer actions run as root inside the supported Debian 13 systemd CT. The current installer revision is `2026-11-29.1`; download it by the pinned installer commit below and verify the revision string before execution.
+All server installer actions run as root inside the supported Debian 13 systemd CT. The current installer revision is \`2026-11-29.2\`. Source-build mode downloads the current public server source, builds it locally with Debian's Go toolchain, and keeps the Go toolchain in the CT.
 
 **Initial install:**
 
-```bash
-apt-get update && apt-get install -y ca-certificates curl && f="$(mktemp)" && curl --retry 3 --retry-all-errors -fsSL "https://raw.githubusercontent.com/gitarman94/Euryphos/a2de717b06b1f8d0c89b0f2fe10e138099d1f85b/scripts/install.sh" -o "$f" && grep -Fq 'INSTALLER_REVISION="2026-11-29.1"' "$f" && bash -n "$f" && EURYPHOS_SOURCE_BUILD=1 bash "$f" install; result=$?; [[ -z "${f:-}" ]] || rm -f "$f"; exit "$result"
-```
+\`\`\`bash
+apt-get update && apt-get install -y ca-certificates curl && curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | EURYPHOS_SOURCE_BUILD=1 bash -s -- install
+\`\`\`
 
-**Upgrade an existing server** (keeps config, administrator/enrollment tokens, and database; takes an integrity-checked pre-upgrade SQLite backup):
+On a clean install, the installer detects the empty account database, creates a random one-time initial-setup code, stores only its hash in SQLite, and prints the plaintext code once at the end of installation. Open the web UI and enter the code in the initial-setup panel to create the first administrator account. Choose a username and a password of at least 12 characters. The code expires in 60 minutes and is consumed after one successful use; it is not a sign-in password and does not remain in the server environment file.
 
-```bash
-f="$(mktemp)" && curl --retry 3 --retry-all-errors -fsSL "https://raw.githubusercontent.com/gitarman94/Euryphos/a2de717b06b1f8d0c89b0f2fe10e138099d1f85b/scripts/install.sh" -o "$f" && grep -Fq 'INSTALLER_REVISION="2026-11-29.1"' "$f" && bash -n "$f" && EURYPHOS_SOURCE_BUILD=1 bash "$f" upgrade; result=$?; [[ -z "${f:-}" ]] || rm -f "$f"; exit "$result"
-```
+**Upgrade an existing server** (preserves the database, users, device credentials, inventory, jobs, audit history, and listener/configuration settings; takes an integrity-checked SQLite backup):
 
-With `EURYPHOS_SOURCE_BUILD=1`, the installer installs Debian's `golang-go`, resolves the current public `main` commit by SHA, downloads that source archive, builds for the CT architecture, and packages the server, systemd unit, and license locally. The Go toolchain remains in the CT. The current pre-release source-build path is for test deployment, not an immutable release.
+\`\`\`bash
+curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | EURYPHOS_SOURCE_BUILD=1 bash -s -- upgrade
+\`\`\`
 
-The Bash terminal UI checks effective CPU capacity (including cgroup quota when exposed), container RAM (cgroup v2/v1 limit, falling back to `/proc/meminfo` with a warning when the LXC ceiling is unavailable), and total/free bytes on the filesystem containing `/var/lib/euryphos`. It prints findings before apt or Go build work and prompts before continuing with resource warnings. It does not modify Proxmox resource settings. Baseline guidance: 2 vCPU, 2 GiB RAM, 10 GiB disk with 5 GiB free; recommended starting point: 4 vCPU for larger fleets/concurrent work, 4 GiB RAM, 20 GiB disk with 10 GiB free. These are small-test starting points, not a production capacity guarantee.
+A normal upgrade does not issue a new recovery code and does not reset user passwords. When upgrading from the previous global-token version, the installer removes the retired \`EURYPHOS_ADMIN_TOKEN\` and \`EURYPHOS_ENROLLMENT_TOKEN\` entries from \`/etc/euryphos/euryphos.env\`; account and per-device credentials replace those global secrets.
 
-The server uses `EURYPHOS_LISTEN=:8080` for the web UI and `EURYPHOS_API_LISTEN=:80` for the agent/API listener. The installer verifies `/api/health` on the API listener and `/login` on the UI listener, then prints both URLs. The agent's `ServerURL` must be the API base URL, `http://<server-host>` when the API uses port 80. Browser API requests use credentialed CORS restricted to the same hostname and configured UI port. The default `EURYPHOS_COOKIE_SECURE=true` means authenticated browser sessions require HTTPS. Configure a trusted HTTPS reverse proxy before normal use or external exposure; the installer does not configure DNS, TLS, firewall rules, or the proxy.
+**Recover when every administrator account is inaccessible, preserving all data:**
+
+\`\`\`bash
+curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | EURYPHOS_SOURCE_BUILD=1 bash -s -- reinstall --preserve-data
+\`\`\`
+
+This is a software reinstall, not a database purge. It preserves the SQLite database and all existing accounts, devices, inventory, job history, and audit history, while rotating a new one-time recovery code. The installer prints the code once. Use it at the login page with the username of an existing active administrator and choose a new password. Successful use consumes the code and revokes that administrator's browser sessions. If another administrator can still sign in, they can instead reset the affected user's password from **Access**; no reinstall is required.
 
 **Uninstall while preserving data:**
 
-```bash
-f="$(mktemp)" && curl --retry 3 --retry-all-errors -fsSL "https://raw.githubusercontent.com/gitarman94/Euryphos/a2de717b06b1f8d0c89b0f2fe10e138099d1f85b/scripts/install.sh" -o "$f" && grep -Fq 'INSTALLER_REVISION="2026-11-29.1"' "$f" && bash -n "$f" && bash "$f" uninstall; result=$?; [[ -z "${f:-}" ]] || rm -f "$f"; exit "$result"
-```
+\`\`\`bash
+curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | bash -s -- uninstall
+\`\`\`
 
-This removes the systemd unit and `/opt/euryphos` binaries, but intentionally retains `/etc/euryphos`, `/var/lib/euryphos`, the SQLite database and backups, all tokens, and the `euryphos` service account. A later `install` can reuse this state.
+This removes the systemd unit and \`/opt/euryphos\` binaries, but intentionally retains \`/etc/euryphos\`, \`/var/lib/euryphos\`, the SQLite database and backups, user accounts, and the \`euryphos\` service account. A later \`install\` can reuse this state.
 
 **Full uninstall and data purge:**
 
-```bash
-f="$(mktemp)" && curl --retry 3 --retry-all-errors -fsSL "https://raw.githubusercontent.com/gitarman94/Euryphos/a2de717b06b1f8d0c89b0f2fe10e138099d1f85b/scripts/install.sh" -o "$f" && grep -Fq 'INSTALLER_REVISION="2026-11-29.1"' "$f" && bash -n "$f" && bash "$f" uninstall --purge; result=$?; [[ -z "${f:-}" ]] || rm -f "$f"; exit "$result"
-```
+\`\`\`bash
+curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | bash -s -- uninstall --purge
+\`\`\`
 
-**Clean reinstall, deliberately discarding all prior data and secrets:**
+**Clean reinstall, deliberately discarding all prior data and accounts:**
 
-```bash
-f="$(mktemp)" && curl --retry 3 --retry-all-errors -fsSL "https://raw.githubusercontent.com/gitarman94/Euryphos/a2de717b06b1f8d0c89b0f2fe10e138099d1f85b/scripts/install.sh" -o "$f" && grep -Fq 'INSTALLER_REVISION="2026-11-29.1"' "$f" && bash -n "$f" && EURYPHOS_SOURCE_BUILD=1 bash "$f" reinstall --purge; result=$?; [[ -z "${f:-}" ]] || rm -f "$f"; exit "$result"
-```
+\`\`\`bash
+curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | EURYPHOS_SOURCE_BUILD=1 bash -s -- reinstall --purge
+\`\`\`
 
-Both purge actions require an interactive terminal and the exact typed phrase `DELETE EURYPHOS DATA`. The purge removes `/etc/euryphos`, `/var/lib/euryphos` (SQLite, WAL files, and backups), `/opt/euryphos`, the systemd unit, and the `euryphos` service account. The clean-reinstall mode runs resource pre-flight before asking for destructive confirmation. Purging is irreversible; do not use it for an ordinary upgrade.
+Both purge actions require an interactive terminal and the exact typed phrase \`DELETE EURYPHOS DATA\`. Purge removes \`/etc/euryphos\`, \`/var/lib/euryphos\` (SQLite, WAL files, backups, users, and recovery state), \`/opt/euryphos\`, the systemd unit, and the \`euryphos\` service account. Purging is irreversible; do not use it for an ordinary upgrade or password recovery.
 
-The standard release installer (without `EURYPHOS_SOURCE_BUILD=1`) downloads the latest published GitHub release, requires the matching Linux amd64/arm64 archive and `SHA256SUMS`, and verifies the release checksum before changing the active installation. **No first versioned release exists yet.** The release workflow builds those assets after a `v*` tag is pushed.
+The Bash terminal UI checks effective CPU capacity (including cgroup quota when exposed), container RAM (cgroup v2/v1 limit, falling back to \`/proc/meminfo\` with a warning when the LXC ceiling is unavailable), and total/free bytes on the filesystem containing \`/var/lib/euryphos\`. It prints findings before apt or Go build work and prompts before continuing with resource warnings. It does not modify Proxmox resource settings. Baseline guidance: 2 vCPU, 2 GiB RAM, 10 GiB disk with 5 GiB free; recommended starting point: 4 vCPU for larger fleets/concurrent work, 4 GiB RAM, 20 GiB disk with 10 GiB free. These are small-test starting points, not a production capacity guarantee.
 
-The installer requires root, Debian 13, and systemd. It installs `curl`, `jq`, `sqlite3`, `openssl`, CA certificates, `su` (for service-identity access checks; supplied by Debian's base util-linux package), and (only in source-build mode) `golang-go`. Before stopping anything, it reloads systemd's unit catalogue and checks the service's actual load/active states; an absent, unloaded, inactive, failed, or dead unit is not stopped. After staging, it explicitly sets the version directory and binary permissions and verifies that the `euryphos` account can read and execute the binary before changing the active symlink. This compensates for the installer's restrictive `umask 077`, which otherwise can create a 0700 directory even when `mkdir -m 0755` is requested. Startup uses a non-blocking systemd start, a visible 120-second health-check countdown, and service journal diagnostics on failure. Rollback restarts the previous server only when it was running before the attempted update. The application remains one Go server process with embedded SQLite; no database daemon, Docker, or Compose is installed.
+The server uses \`EURYPHOS_LISTEN=:8080\` for the web UI and \`EURYPHOS_API_LISTEN=:80\` for the agent/API listener. The installer verifies \`/api/health\` on the API listener and \`/login\` on the UI listener, then prints both URLs. The agent's \`ServerURL\` must be the API base URL, \`http://<server-host>\` when the API uses port 80. Browser API requests use credentialed CORS restricted to the same hostname and configured UI port. The default \`EURYPHOS_COOKIE_SECURE=true\` means authenticated browser sessions require HTTPS. Configure a trusted HTTPS reverse proxy before normal use or external exposure; the installer does not configure DNS, TLS, firewall rules, or the proxy.
 
 ### Non-data-destructive upgrade contract
 
@@ -560,10 +572,9 @@ A version's Go schema initializer may only make compatible additive changes auto
 ### Environment configuration
 
 - `EURYPHOS_LISTEN` — browser web UI listen address; default `:8080`.
-- `EURYPHOS_API_LISTEN` — agent/API listen address; default `:80`. The installer adds this setting to existing configuration without changing tokens or database settings.
+- `EURYPHOS_API_LISTEN` — agent/API listen address; default `:80`. The installer adds this setting to existing configuration without changing database settings.
 - `EURYPHOS_DB_PATH` — SQLite file; installer default `/var/lib/euryphos/euryphos.db`.
-- `EURYPHOS_ADMIN_TOKEN` — generated first-install admin bearer secret; never rotate automatically.
-- `EURYPHOS_ENROLLMENT_TOKEN` — generated first-install enrollment secret; never rotate automatically.
+- Local account records, password hashes, user roles, sessions, and one-time setup/recovery code hashes are stored in SQLite. No global administrator or enrollment bearer token is required by current server source.
 - `EURYPHOS_AUTO_MIGRATE` — Go schema initialization/compatibility upgrade toggle; default true.
 - `EURYPHOS_ONLINE_GRACE_SECONDS` — server-derived device online grace, default 90, allowed 15–3600 seconds.
 - `EURYPHOS_JOB_STALE_SECONDS` — running-job heartbeat visibility grace, default 180, allowed 60–86400 seconds. Overdue is observational only and never causes automatic requeue.
@@ -588,10 +599,10 @@ When continuing this work after chat history loss:
 
 ### Immediate next task
 
-1. On a disposable Debian 13 or Ubuntu Linux endpoint, run the public `Euryphos-Agent` installer as root. Supply `http://<server-host>` as the server URL while the API listener uses port 80, and provide the enrollment token from the server CT's root-only `/etc/euryphos/euryphos.env` directly through the hidden prompt or environment; do not share the token. Approve the pending device in the console and verify heartbeat, all five inventory categories, observation times, normalized server records, and device detail. Then run `inventory.refresh` and one safe service-control action.
+1. On a disposable Debian 13 or Ubuntu Linux endpoint, run the public `Euryphos-Agent` installer as root. Supply `http://<server-host>` as the server URL while the API listener uses port 80, then enter a username/password for an active administrator or enrollment-only account when prompted. The credentials are used for the one enrollment request and are not saved in the agent config; only the new endpoint's unique device credential is retained. Approve the pending device in the console and verify heartbeat, all five inventory categories, observation times, normalized server records, and device detail. Then run `inventory.refresh` and one safe service-control action.
 2. Test the Linux agent's restart, reboot persistence, upgrade identity preservation, failed-upgrade rollback, repair, preserving uninstall, and purge only in a disposable VM. The installer is new and none of these runtime paths is yet qualified.
 3. Repeat the end-to-end server-agent workflow on a disposable Windows VM. There is no Windows installer/service integration yet; use a controlled development launch and record exact OS/commit evidence.
-4. Complete the remaining server CT lifecycle qualification: independently verify pre/post token preservation, SQLite backup contents and restore, data-preserving uninstall/reinstall, failed-upgrade rollback, reboot persistence, and disk-full/backup-failure handling. Test purge only in a disposable CT.
+4. Complete the remaining server CT lifecycle qualification: verify user/account and device credential preservation across upgrade, SQLite backup contents and restore, `reinstall --preserve-data` recovery-code rotation and single-use behavior, data-preserving uninstall/reinstall, failed-upgrade rollback, reboot persistence, and disk-full/backup-failure handling. Test purge only in a disposable CT.
 5. Implement the distinct performance telemetry collection/ingestion/storage path and only then add the Performance UI. Keep this separate from 15-minute inventory snapshots and the 30-second heartbeat.
 6. Finish signed agent releases and runtime qualification. The agent repository is already public; its Linux installer still needs real endpoint testing, and Windows installer/service support remains unimplemented. Publish the first tagged server release only after deployment qualification.
 7. Keep patch discovery and installation deferred until real Linux/Windows collection and job lifecycle behavior is verified.
