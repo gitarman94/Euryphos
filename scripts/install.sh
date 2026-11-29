@@ -14,7 +14,7 @@ DATA_DIR="/var/lib/euryphos"
 BACKUP_DIR="${DATA_DIR}/backups"
 SERVICE="euryphos.service"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-11-29.1"
+INSTALLER_REVISION="2026-11-29.2"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -182,7 +182,7 @@ show_web_access() {
   ui_ok "Euryphos service is active; API and web UI health checks passed."
   printf '  Service:  systemctl status %s\n' "$SERVICE"
   printf '  Logs:     journalctl -u %s -f\n' "$SERVICE"
-  printf '  Tokens:   %s (root-only; do not share)\n' "$ENV_FILE"
+  printf '  Accounts: local user accounts; manage them in Access.\n'
   printf '  %sWeb and API access%s\n' "$UI_BOLD" "$UI_RESET"
   addresses="$(hostname -I 2>/dev/null || true)"
   for ip in $addresses; do
@@ -231,7 +231,7 @@ case "$MODE" in
     [[ "$#" -le 2 && ( "${2:-}" == "" || "${2:-}" == "--purge" ) ]] || die "Usage: install.sh uninstall [--purge]"
     ;;
   reinstall)
-    [[ "$#" -eq 2 && "${2:-}" == "--purge" ]] || die "Usage: install.sh reinstall --purge (destructive; requires confirmation)"
+    [[ "$#" -eq 2 && ( "${2:-}" == "--purge" || "${2:-}" == "--preserve-data" ) ]] || die "Usage: install.sh reinstall --preserve-data|--purge"
     ;;
   *)
     die "Usage: install.sh [install|upgrade|uninstall [--purge]|reinstall --purge]"
@@ -242,7 +242,7 @@ log "Installer revision ${INSTALLER_REVISION}."
 confirm_data_purge() {
   local answer
   [[ -r /dev/tty && -w /dev/tty ]] || die "Destructive purge requires an interactive terminal."
-  printf '\n[euryphos] DESTRUCTIVE ACTION: this removes the server, configuration, administrator/enrollment tokens, SQLite database, and database backups.\n' > /dev/tty
+  printf '\n[euryphos] DESTRUCTIVE ACTION: this removes the server, local accounts, configuration, SQLite database, and database backups.\n' > /dev/tty
   printf '[euryphos] Type DELETE EURYPHOS DATA to continue: ' > /dev/tty
   read -r answer < /dev/tty || answer=""
   [[ "$answer" == "DELETE EURYPHOS DATA" ]] || die "Purge cancelled; no Euryphos data was removed."
@@ -297,13 +297,19 @@ if [[ "$MODE" == "uninstall" ]]; then
   exit 0
 fi
 
-if [[ "$MODE" == "reinstall" ]]; then
+FORCE_AUTH_RECOVERY=0
+if [[ "$MODE" == "reinstall" && "${2:-}" == "--purge" ]]; then
   log "Checking resources before any destructive action."
   preflight_resources
   confirm_data_purge
   remove_installation 1
   MODE="install"
-  ui_warn "Starting a clean installation with a new database and newly generated credentials."
+  ui_warn "Starting a clean installation with a new database and a new one-time setup code."
+elif [[ "$MODE" == "reinstall" && "${2:-}" == "--preserve-data" ]]; then
+  log "Reinstalling server software while preserving the SQLite database and accounts."
+  preflight_resources
+  MODE="upgrade"
+  FORCE_AUTH_RECOVERY=1
 else
   log "Install mode: ${MODE}"
   preflight_resources
@@ -314,9 +320,9 @@ export DEBIAN_FRONTEND=noninteractive
 log "Refreshing Debian package indexes."
 apt-get update
 log "Installing required runtime and verification tools."
-apt-get install -y --no-install-recommends ca-certificates curl jq openssl sqlite3
+apt-get install -y --no-install-recommends ca-certificates curl jq sqlite3 util-linux
 
-for command_name in curl jq openssl sqlite3 sha256sum systemctl su; do
+for command_name in curl jq sqlite3 sha256sum systemctl su runuser; do
   command -v "$command_name" >/dev/null 2>&1 || die "Required command not found after package installation: $command_name"
 done
 
@@ -331,15 +337,11 @@ install -d -o root -g root -m 0700 "$BACKUP_DIR"
 
 if [[ -f "$ENV_FILE" ]]; then
   [[ "$MODE" != "upgrade" || -s "$ENV_FILE" ]] || die "The existing configuration file is empty; refusing to replace it."
-  grep -q '^EURYPHOS_ADMIN_TOKEN=.' "$ENV_FILE" || die "Existing configuration is missing EURYPHOS_ADMIN_TOKEN; refusing to rotate it."
-  grep -q '^EURYPHOS_ENROLLMENT_TOKEN=.' "$ENV_FILE" || die "Existing configuration is missing EURYPHOS_ENROLLMENT_TOKEN; refusing to rotate it."
-  log "Existing configuration found; secrets and settings will be preserved."
+  log "Existing server configuration found; listener and database settings will be preserved."
 else
   [[ "$MODE" != "upgrade" ]] || die "No existing installation configuration found; use install for a first installation."
   tmp_config="$(mktemp "${CONFIG_DIR}/euryphos.env.XXXXXX")"
   cat > "$tmp_config" <<EOF
-EURYPHOS_ADMIN_TOKEN=$(openssl rand -hex 32)
-EURYPHOS_ENROLLMENT_TOKEN=$(openssl rand -hex 32)
 EURYPHOS_DB_PATH=${DATA_DIR}/euryphos.db
 EURYPHOS_LISTEN=:8080
 EURYPHOS_API_LISTEN=:80
@@ -351,13 +353,23 @@ EOF
   chown root:root "$tmp_config"
   chmod 0600 "$tmp_config"
   mv "$tmp_config" "$ENV_FILE"
-  log "Created first-install secrets and configuration at $ENV_FILE."
+  log "Created server configuration at $ENV_FILE."
 fi
 
 read_env_value() {
   local key="$1"
   awk -F= -v key="$key" '$1 == key { value=substr($0,index($0,"=")+1) } END { print value }' "$ENV_FILE"
 }
+
+# Retire legacy server-wide bearer secrets when upgrading from older versions.
+if grep -qE '^EURYPHOS_(ADMIN|ENROLLMENT)_TOKEN=' "$ENV_FILE"; then
+  legacy_tmp="$(mktemp "${CONFIG_DIR}/euryphos.env.XXXXXX")"
+  awk '$0 !~ /^EURYPHOS_(ADMIN|ENROLLMENT)_TOKEN=/' "$ENV_FILE" > "$legacy_tmp"
+  chown root:root "$legacy_tmp"
+  chmod 0600 "$legacy_tmp"
+  mv "$legacy_tmp" "$ENV_FILE"
+  log "Removed retired global administrator and enrollment tokens."
+fi
 
 if ! grep -q '^EURYPHOS_API_LISTEN=' "$ENV_FILE"; then
   printf '\nEURYPHOS_API_LISTEN=:80\n' >> "$ENV_FILE"
@@ -568,6 +580,24 @@ if [[ -s "$DB_PATH" ]]; then
   chmod 0600 "$BACKUP_PATH"
 fi
 
+# A setup/recovery code is created only for an empty account database or an
+# explicit reinstall --preserve-data request. Only its hash is stored in SQLite.
+ISSUED_SETUP_TOKEN=""
+SETUP_STATE="$(runuser -u euryphos -- env EURYPHOS_DB_PATH="$DB_PATH" "${NEW_RELEASE}/euryphos-server" setup-status)" || {
+  if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then systemctl start "$SERVICE" || true; fi
+  die "Could not inspect local account setup state; the previous server was not replaced."
+}
+if [[ "$SETUP_STATE" == "required" || "$FORCE_AUTH_RECOVERY" -eq 1 ]]; then
+  ISSUED_SETUP_TOKEN="$(runuser -u euryphos -- env EURYPHOS_DB_PATH="$DB_PATH" "${NEW_RELEASE}/euryphos-server" issue-setup-token)" || {
+    if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then systemctl start "$SERVICE" || true; fi
+    die "Could not create the one-time setup/recovery code; the previous server was not replaced."
+  }
+  [[ -n "$ISSUED_SETUP_TOKEN" ]] || {
+    if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then systemctl start "$SERVICE" || true; fi
+    die "The server did not return a one-time setup/recovery code."
+  }
+fi
+
 atomic_link() {
   local target="$1"
   local temporary="${CURRENT_LINK}.tmp.$$"
@@ -672,11 +702,15 @@ log "Euryphos $VERSION is active and passed its local SQLite health check."
 if [[ -n "$BACKUP_PATH" ]]; then
   log "Pre-upgrade database backup retained at $BACKUP_PATH."
 fi
-if [[ "$WAS_INSTALLED" -eq 0 ]]; then
-  log "Initial administrator token is stored in $ENV_FILE."
-  log "Read it with: sudo grep '^EURYPHOS_ADMIN_TOKEN=' $ENV_FILE"
-  log "The enrollment token is stored in the same root-only file."
+if [[ -n "$ISSUED_SETUP_TOKEN" ]]; then
+  printf '\n[euryphos] ONE-TIME INITIAL SETUP / ACCOUNT RECOVERY CODE\n'
+  printf '[euryphos] This code expires in 60 minutes and is consumed after one successful use.\n'
+  printf '[euryphos] It is not saved in the environment file or printed to the journal.\n'
+  printf '  %s\n\n' "$ISSUED_SETUP_TOKEN"
+  unset ISSUED_SETUP_TOKEN
 fi
+log "Sign in with a local administrator username and password."
+log "Manage additional administrators and enrollment-only accounts from Access."
 log "Service status: systemctl status $SERVICE"
 log "Logs: journalctl -u $SERVICE -f"
 show_web_access
