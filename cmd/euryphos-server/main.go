@@ -41,6 +41,12 @@ type Server struct {
 type response map[string]any
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "reset-primary-password" {
+		if err := runResetPasswordCLI(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) > 1 && (os.Args[1] == "setup-status" || os.Args[1] == "issue-setup-token") {
 		if err := runSetupCLI(os.Args[1]); err != nil {
 			log.Fatal(err)
@@ -176,6 +182,8 @@ func uiRoutes(s *Server) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.root)
 	mux.HandleFunc("GET /login", s.loginPage)
+	mux.HandleFunc("GET /setup", s.setupPage)
+	mux.HandleFunc("GET /assets/setup.js", s.setupJS)
 	mux.HandleFunc("GET /console", s.admin(s.consolePage))
 	mux.HandleFunc("GET /console/", s.admin(s.consolePage))
 	mux.HandleFunc("GET /assets/login.js", s.loginJS)
