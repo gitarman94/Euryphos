@@ -471,6 +471,99 @@ func (s *Server) authSession(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+
+func (s *Server) changeOwnPassword(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		CurrentPassword string `json:"current_password"`
+		NewPassword     string `json:"new_password"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+
+	userID := sessionUserID(r, s.db)
+	sessionCookie, cookieErr := r.Cookie("euryphos_admin_session")
+	if userID == "" || cookieErr != nil || sessionCookie.Value == "" {
+		write(w, http.StatusUnauthorized, response{"error": "authenticated_session_required"})
+		return
+	}
+
+	var username, currentHash string
+	if err := s.db.QueryRowContext(r.Context(),
+		"SELECT username,password_hash FROM users WHERE id=? AND role='admin' AND disabled=0",
+		userID).Scan(&username, &currentHash); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			write(w, http.StatusUnauthorized, response{"error": "authenticated_account_unavailable"})
+		} else {
+			write(w, http.StatusInternalServerError, response{"error": "account_lookup_failed"})
+		}
+		return
+	}
+
+	if !verifyPassword(currentHash, in.CurrentPassword) {
+		_ = auditEvent(r.Context(), s.db, r, "user", userID,
+			"auth.password_change.failure", "denied", "user", userID, map[string]any{"reason": "current_password_rejected"})
+		write(w, http.StatusForbidden, response{"error": "current_password_incorrect"})
+		return
+	}
+	if err := validatePassword(in.NewPassword); err != nil {
+		write(w, http.StatusBadRequest, response{"error": err.Error()})
+		return
+	}
+	if verifyPassword(currentHash, in.NewPassword) {
+		write(w, http.StatusBadRequest, response{"error": "new_password_must_differ"})
+		return
+	}
+
+	newHash, err := hashPassword(in.NewPassword)
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "password_hash_failed"})
+		return
+	}
+
+	now := time.Now().UTC()
+	nowText := now.Format(time.RFC3339Nano)
+	tx, err := s.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "password_change_failed"})
+		return
+	}
+	defer tx.Rollback()
+
+	result, err := tx.ExecContext(r.Context(),
+		"UPDATE users SET password_hash=?,updated_at=? WHERE id=? AND role='admin' AND disabled=0 AND password_hash=? AND EXISTS (SELECT 1 FROM admin_sessions WHERE user_id=? AND token_hash=? AND expires_at>?)",
+		newHash, nowText, userID, currentHash, userID, hash(sessionCookie.Value), nowText)
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "password_change_failed"})
+		return
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "password_change_failed"})
+		return
+	}
+	if changed != 1 {
+		write(w, http.StatusConflict, response{"error": "account_or_session_changed"})
+		return
+	}
+	if _, err := tx.ExecContext(r.Context(), "DELETE FROM admin_sessions WHERE user_id=?", userID); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "session_revoke_failed"})
+		return
+	}
+	if err := auditEvent(r.Context(), tx, r, "user", userID, "user.password_changed", "success",
+		"user", userID, map[string]any{"username": username, "sessions_revoked": true}); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "audit_write_failed"})
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "password_change_commit_failed"})
+		return
+	}
+
+	s.clearSessionCookies(w)
+	write(w, http.StatusOK, response{"status": "password_changed", "sessions_revoked": true})
+}
+
 func (s *Server) setSessionCookies(w http.ResponseWriter, sessionToken, csrfToken string, expires time.Time) {
 	maxAge := int(time.Until(expires).Seconds())
 	if maxAge < 0 {
