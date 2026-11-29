@@ -146,9 +146,10 @@ Treat this section as a snapshot, not a substitute for checking current source a
 ### Enrollment, identity, and API security
 
 - Local accounts are stored in SQLite. Each account has a unique case-insensitive username, display name, salted Argon2id password verifier, role (`admin` or `enroller`), enabled/disabled state, and last-login timestamp. New verifiers use a 16-byte random salt, 32-byte derived value, and OWASP baseline parameters (19 MiB memory, 2 passes, 1 lane), encoded in a PHC string with algorithm/version/parameters. Existing PBKDF2-HMAC-SHA256 verifiers (600,000 iterations) are still accepted and upgraded to Argon2id after successful sign-in or enrollment authentication. Passwords are never stored in plaintext or reversibly encrypted. New/reset passwords require at least 15 characters, following the NIST SP 800-63B-4 single-factor minimum; no composition rules are imposed. This is not a FIPS 140 validated implementation and is not a compliance certification.
-- Transitional current behavior: the first administrator is created from /setup on the main server listener, and the main UI currently includes Access account creation/password reset controls. Target architecture moves first-primary-administrator bootstrap creation to the on-demand Setup workflow. Ongoing server-account provisioning, role/enablement changes and password reset/recovery belong in the persistent Main Server → Maintenance area, not Setup and not fleet pages. Bootstrap is permitted only while the users table is empty and closes permanently after successful creation. A unique SQLite index still permits only one primary administrator.
+- First-primary-administrator bootstrap now runs from the workstation-driven Setup application. The Main Server no longer serves a /setup page or setup JavaScript; the bootstrap API accepts only loopback-originated calls from the target host.
+- Ongoing server-account provisioning is now in the persistent Main Server → Maintenance area, not Setup and not fleet navigation. The Maintenance → Accounts view supports listing/creating administrator and enrollment-only accounts, changing roles, enabling/disabling accounts and resetting another user's password. The primary administrator cannot be disabled or demoted; active administrator-count checks remain in force. Role changes, password resets and disablement revoke target browser sessions, and create/role/enable/disable/reset changes are audited. Bootstrap still requires an empty users table and closes permanently after success; a unique SQLite index still permits only one primary administrator.
 - The installer `reset-password` action prompts for a new primary administrator password twice with terminal echo disabled, changes the password hash in SQLite without restarting the service, revokes the primary administrator's sessions, and adds an `auth.admin.password_reset` audit event. It requires an existing active primary administrator and a server binary that supports the reset CLI; the installer checks for that capability and refuses to proceed with older binaries. Upgrade the server once before using `reset-password` if the currently installed binary predates this feature. There is no web-based password recovery flow; use the installer `reset-password` action when primary administrator access must be restored. `reinstall --preserve-data` only reinstalls software and preserves the database; it does not reset account passwords.
-- Administrators can create additional administrators or reusable enrollment-only accounts in the console's **Access** section. An `enroller` can enroll endpoints but cannot sign in to the management console. An administrator can reset another user's password or disable an account; resetting/disabling revokes that user's browser sessions. The primary administrator cannot be disabled, and the last enabled administrator cannot be disabled.
+- Administrators manage accounts in **Main Server → Maintenance → Accounts**. The page supports account creation, role changes between administrator/enroller, enable/disable and administrator-driven password reset. An `enroller` can enroll endpoints but cannot sign in to the management console. Password resets, role changes and disablement revoke the target user's sessions. The primary administrator cannot be disabled or demoted; active-admin safeguards remain in the API.
 - Enrollment uses the enrolling account's username/password once. Both `admin` and `enroller` roles can enroll endpoints. The agent installer does not persist that account password; the server returns a unique per-device bearer credential and stores only its hash.
 - New endpoints remain pending until administrator approval. Approved-device authentication is checked on heartbeat, inventory, job polling, and result routes. Revocation clears the stored token hash.
 - Merged aliases can continue through the canonical device identity path.
@@ -212,7 +213,7 @@ The job lifecycle is still **not** exactly-once execution or a complete retry sy
 
 ### Browser console
 
-The initial console is served at `/login` and `/console`. Current views include fleet overview, Devices, device detail, duplicate review/merge, Groups, Jobs/per-device outcomes, and Audit. Device detail includes system/category payloads and normalized network interfaces, disks, volumes, and services. There is no Performance page yet. The UI is an initial operator foundation, not a completed enterprise UX.
+The initial console is served at `/login` and `/console`. Fleet views include overview, Devices, device detail, duplicate review/merge, Groups and Jobs/per-device outcomes. Server administration is separated under **Maintenance**, with a landing page, Accounts and an audit-log link. Device detail includes system/category payloads and normalized network interfaces, disks, volumes and services. There is no Performance page yet. Maintenance is a partial implementation: certificate/TLS management, service health/controls, database operations, backup/restore, password recovery and deployment/Setup launch actions remain outstanding. The UI is an initial operator foundation, not a completed enterprise UX.
 
 ### Inventory and performance telemetry boundary
 
@@ -243,7 +244,7 @@ Administrator-authenticated routes use an individual administrator's server-side
 
 - POST /api/v1/auth/setup — transitional current main-server route; it creates the first administrator only while the users table is empty. It must move to the isolated Setup & Maintenance listener; remove it from the Main Console API when that service is implemented.
 - `POST /api/v1/auth/session`, `POST /api/v1/auth/logout` — authenticate with username/password and end an individual user session.
-- `GET /api/v1/users`, `POST /api/v1/users`, `POST /api/v1/users/{id}/password`, `POST /api/v1/users/{id}/disable` — list/create accounts, reset another user's password, or disable an account.
+- `GET /api/v1/users`, `POST /api/v1/users`, `PUT /api/v1/users/{id}`, `POST /api/v1/users/{id}/password`, `POST /api/v1/users/{id}/disable`, `POST /api/v1/users/{id}/enable` — list/create accounts, change administrator/enroller role, reset another user's password, or disable/enable an account. Role and account-state mutations are audited; role/password/disable operations revoke target sessions where applicable.
 - `POST /api/v1/devices/{id}/approve`, `POST /api/v1/devices/{id}/revoke`.
 - `GET /api/v1/devices`, `GET /api/v1/devices/{id}`, `GET /api/v1/devices/{id}/inventory/history`.
 - `GET /api/v1/devices/{id}/duplicates`, `POST /api/v1/devices/{id}/merge`.
@@ -254,7 +255,7 @@ Administrator-authenticated routes use an individual administrator's server-side
 - `GET /api/v1/groups/{id}/members`, `POST /api/v1/groups/{id}/members`, `DELETE /api/v1/groups/{id}/members/{deviceID}`.
 - `POST /api/v1/auth/session`, `POST /api/v1/auth/logout`, `GET /api/v1/audit`.
 
-Also `GET /api/health`, `POST /api/v1/auth/setup`, `POST /api/v1/auth/session`, `POST /api/v1/auth/logout`, `GET /login`, `GET /setup`, `GET /console`, and Go-served assets. User management includes `GET /api/v1/users`, `POST /api/v1/users`, `POST /api/v1/users/{id}/password`, and `POST /api/v1/users/{id}/disable`.
+Also `GET /api/health`, loopback-only `POST /api/v1/auth/setup`, `POST /api/v1/auth/session`, `POST /api/v1/auth/logout`, `GET /login`, `GET /console` and Go-served assets. There is no Main Server `/setup` page. User-management routes are listed above.
 
 Keep `Euryphos-Agent/docs/PROJECT_HANDOFF.md` synchronized with actual handler behavior if a protocol contract changes. Do not create a separate API Markdown file; this route summary and the agent handoff are the documentation source.
 
@@ -1013,15 +1014,14 @@ Initial certificate generation/import and trust topology changes belong in Setup
 
 ### Admin bootstrap and account lifecycle
 
-- Setup creates the first primary administrator only during a new installation, after initial deployment configuration is ready and the users table is empty.
-- Bootstrap creation closes permanently after the first successful primary-admin creation.
-- Setup must not be used for routine administrator creation, user disablement or password resets.
-- Ongoing administrator/enroller account creation, role changes and password resets belong in Server → Maintenance.
-- Current Main Server user APIs remain part of the persistent application, but expose account provisioning and password reset only under authenticated Server → Maintenance pages with strict role checks and audit; they must not appear as features in fleet-management pages.
-- The current POST /api/v1/auth/setup and /setup page are transitional. Move first-admin bootstrap to the initial Setup workflow and remove the bootstrap route/page from the ordinary Main Server UI after replacement has been tested.
-- Retain a documented host-root break-glass password-reset path for when the persistent Maintenance UI cannot be accessed. The current installer reset-password CLI may serve this transitional purpose until the Main Server maintenance workflow is complete.
-- Keep the existing Argon2id password-verifier policy, minimum password length, session revocation after reset, and audit events. Never store or recover plaintext passwords.
-- Reinstall/upgrade/expansion must preserve existing administrator accounts and credentials unless the operator explicitly selects a separately reviewed destructive reset. The Setup workflow must not silently create a second primary administrator.
+- Workstation Setup creates the first primary administrator only during a new installation, after the Master passes its health check and the users table is empty.
+- Bootstrap creation closes permanently after the first successful primary-admin creation. The Main Server has no hosted `/setup` page; its bootstrap API rejects non-loopback callers.
+- Setup is not used for routine administrator creation, role changes, enablement or password resets.
+- Maintenance → Accounts now exposes authenticated account creation, administrator/enroller role changes, enable/disable and administrator-driven password reset.
+- The primary administrator cannot be disabled or demoted. Active administrator safeguards remain in force. Role/password/disable mutations revoke target sessions, and account creation/role/enable/disable/reset events are audited.
+- The host-root break-glass password-reset path remains the installer/server `reset-primary-password` CLI. Keep it until a tested browser-independent recovery procedure supersedes it.
+- There is not yet a self-service password-change or forgotten-password recovery flow. Do not claim that users can recover their own accounts from the login page.
+- Reinstall/upgrade/expansion must preserve existing administrator accounts and credentials unless the operator explicitly selects a separately reviewed destructive reset. Setup must not silently create a second primary administrator.
 
 ### Typical Setup lifecycle flow
 
@@ -1038,14 +1038,14 @@ Initial certificate generation/import and trust topology changes belong in Setup
 
 ### Current implementation status and migration constraints
 
-- Current source has one Main Server process and an in-process /setup route. The on-demand Setup lifecycle UI is not implemented.
-- Current main Access UI/API can create users and reset passwords. The intended destination is persistent Server → Maintenance within the always-running Main Server, not the temporary Setup workflow.
-- Current root installer has a CLI reset-password action. Keep it as a break-glass route while the persistent Maintenance password-recovery workflow is implemented and tested.
-- Current server does not yet have the proposed Server → Maintenance area, certificate management, server service controls or full database maintenance UI.
-- Current installer does not yet launch Setup for initial install, reinstall/repair, cluster expansion, topology reconfiguration or coordinated component upgrades.
-- Existing first-admin and password recovery mechanisms must not be removed until their respective replacements are tested and an upgrade-safe transition is available. Prevent administrator lockout.
-- Do not leave the temporary Setup listener running after a lifecycle operation completes. A subsequent operation requires explicit authorized invocation.
-- Current NATS connection tier and external database support remain unimplemented; Setup must not offer a role or engine as operational until its corresponding runtime integration is implemented and qualified.
+- The Main Server now has a distinct Maintenance navigation area and landing page. Account administration and the audit-log link are separated from fleet navigation.
+- Maintenance → Accounts supports account listing/creation, administrator/enroller role change, enable/disable and admin-driven password reset. Primary-account and active-admin safeguards, session revocation and audit writes are enforced server-side.
+- The workstation-driven Setup UI remains an on-demand local application for clean bootstrap. Existing-deployment reconfiguration, Maintenance-launched Setup and durable lifecycle journaling are not implemented.
+- The root/installer `reset-primary-password` CLI remains the break-glass route. There is no self-service or forgotten-password recovery flow yet.
+- The Maintenance area still lacks certificate/TLS management, server service controls, database maintenance, backup/restore, deployment status/Setup launch workflows and a full operational settings experience.
+- Existing first-admin and password recovery mechanisms must not be removed until replacements are tested and an upgrade-safe transition is available. Prevent administrator lockout.
+- Do not leave the workstation Setup process/listener running after a lifecycle operation completes. A subsequent operation requires explicit authorized invocation.
+- NATS connection tier and external database support remain unimplemented; Setup must not offer a role or engine as operational until its corresponding runtime integration is implemented and qualified.
 
 
 ---
@@ -1260,3 +1260,26 @@ Next work should move to the remaining product requirements:
 4. Integrate NATS and the external database backend; only then enable Custom/remote component layouts and multi-node deployment.
 5. Package signed workstation binaries for Windows, macOS and Linux; add Entra/GSSAPI adapters as separately scoped authentication work.
 
+
+
+## 24. Main Server Maintenance — account administration increment
+
+The always-running Main Server now exposes a separate **Maintenance** area in its sidebar. Fleet navigation contains Overview, Devices, Groups and Jobs. Server Maintenance contains the Maintenance landing page and the audit-log view.
+
+### Implemented account workflow
+
+- Route: `#maintenance/accounts`, linked from the Maintenance landing page.
+- Lists local administrator and enrollment-only accounts, account state, primary-account status and last sign-in.
+- Creates new administrator or enrollment-only accounts using the existing salted Argon2id password policy (minimum 15 characters).
+- Changes non-primary account roles between `admin` and `enroller`.
+- Enables or disables accounts. Disabled accounts cannot authenticate or enroll; enablement restores access according to the account's current role.
+- Resets another account's password. Password values remain request data and are stored only as one-way verifiers.
+- The primary administrator cannot be disabled or demoted. Active administrator count is checked before demoting an active administrator.
+- Role changes, password resets and disablement revoke all active sessions belonging to the target. Account creation, role changes, enablement, disablement and password resets are audited.
+- API routes remain behind the existing administrator session and CSRF middleware: `GET/POST /api/v1/users`, `PUT /api/v1/users/{id}`, and `POST /api/v1/users/{id}/password|disable|enable`.
+
+### Deliberate limitations
+
+This does not complete P1.4. There is no user self-service password-change or forgotten-password flow. The host-administrator `reset-primary-password` CLI remains the break-glass path. Certificate/PKI management, TLS status, Euryphos service health and controls, database maintenance, backup/restore, operational server settings and deployment manifest/Setup launcher pages are not implemented in this increment. The Maintenance landing page identifies these as unavailable rather than offering nonfunctional controls.
+
+Tests added for role promotion/demotion, session invalidation, rejected primary-admin demotion, account disable/re-enable audit, and the separation of Maintenance from fleet navigation. Check the latest CI run before treating this implementation as validated.
