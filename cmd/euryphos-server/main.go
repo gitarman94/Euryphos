@@ -94,11 +94,11 @@ func run() error {
 		cookieSecure: !strings.EqualFold(env("EURYPHOS_COOKIE_SECURE", "true"), "false"),
 		uiPort: listenPort(uiAddr, "8080")}
 
-	uiListener, err := net.Listen("tcp", uiAddr)
+	uiListener, err := net.Listen("tcp4", uiAddr)
 	if err != nil {
 		return fmt.Errorf("listen for Euryphos web UI on %s: %w", uiAddr, err)
 	}
-	apiListener, err := net.Listen("tcp", apiAddr)
+	apiListener, err := net.Listen("tcp4", apiAddr)
 	if err != nil {
 		_ = uiListener.Close()
 		return fmt.Errorf("listen for Euryphos API on %s: %w", apiAddr, err)
@@ -583,7 +583,8 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			disabled INTEGER NOT NULL DEFAULT 0,
 			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			last_login_at TEXT
+			last_login_at TEXT,
+			is_primary INTEGER NOT NULL DEFAULT 0
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_users_role_disabled ON users(role, disabled)`,
 		`CREATE TABLE IF NOT EXISTS admin_sessions (
@@ -737,6 +738,14 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		if err := ensureTableColumn(ctx, tx, "admin_sessions", column.name, column.definition); err != nil {
 			return err
 		}
+	}
+	if err := ensureTableColumn(ctx, tx, "users", "is_primary", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET is_primary=1
+		WHERE id=(SELECT id FROM users WHERE role='admin' ORDER BY created_at ASC, rowid ASC LIMIT 1)
+		AND NOT EXISTS (SELECT 1 FROM users WHERE is_primary=1)`); err != nil {
+		return err
 	}
 	for _, column := range []struct {
 		name string
