@@ -16,7 +16,7 @@ MANIFEST_DIR="${DATA_DIR}/deployment"
 MANIFEST_FILE="${MANIFEST_DIR}/manifest.json"
 SERVICE="euryphos.service"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-11-29.17"
+INSTALLER_REVISION="2026-11-29.18"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -618,7 +618,12 @@ if [[ "${EURYPHOS_SOURCE_BUILD:-0}" == "1" ]]; then
   if [[ -n "${GITHUB_TOKEN:-}" ]]; then
     api_headers+=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
   fi
-  SOURCE_SHA="$(curl -fsSL "${api_headers[@]}" "${API}/commits/main" | jq -er '.sha')" || die "Could not resolve the current public main commit."
+  if [[ -n "${EURYPHOS_SOURCE_SHA:-}" ]]; then
+    SOURCE_SHA="$EURYPHOS_SOURCE_SHA"
+    log "Using the source commit pinned by the remote deployment updater."
+  else
+    SOURCE_SHA="$(curl -fsSL "${api_headers[@]}" "${API}/commits/main" | jq -er '.sha')" || die "Could not resolve the current public main commit."
+  fi
   [[ "$SOURCE_SHA" =~ ^[[:xdigit:]]{40}$ ]] || die "GitHub returned an invalid source commit SHA."
 
   SOURCE_DIR="${TMP_DIR}/source"
