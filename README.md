@@ -42,20 +42,46 @@ The Euryphos product remains free; optional external database software is not bu
 
 The current code supports SQLite only. Although it uses Go's `database/sql` package, its schema and many queries use SQLite-specific syntax. External database support requires a deliberate dialect-aware schema/query implementation, integration tests and backup/restore procedures; changing only the connection string or driver is not sufficient.
 
-## Setup & Maintenance UI
+## Setup UI and Main Server Maintenance
 
-The server has two deliberately separate browser interfaces:
+Euryphos has two distinct server-side functions. **Setup is for initial installation and deployment configuration only. Maintenance is provided continuously by the running Main Server.** Neither belongs inside the endpoint/fleet workflow.
 
-- **Euryphos Setup & Maintenance UI:** a separate management-plane service for installation and topology selection, Master/Database/NATS placement, server-side certificate and trust configuration, first administrator provisioning, administrator account lifecycle and password recovery, service control, server health, database backup/restore and maintenance. It is available during installation and remains available after installation.
-- **Euryphos Main Console:** the everyday systems-management application for devices, inventory, groups, policies, jobs, command execution, performance views and fleet audit. It does not create server administrator accounts or perform administrator password resets.
+### Setup UI — installation only
 
-The Setup & Maintenance UI should have its own service, listener, authentication boundary and permission model; it must not simply appear as another navigation section in the Main Console. Its default listener is loopback-only (proposed `127.0.0.1:8090`) with access through the host console or SSH port forwarding. Remote management-network exposure is an explicit opt-in and requires HTTPS/mTLS and host-administrator authorization. It must never be exposed as an unauthenticated public setup endpoint.
+The installer launches a dedicated browser-based **Setup UI** for the initial deployment. It is used to:
+- Select Basic or Custom deployment.
+- Configure Master, Database and NATS placement, including hostnames/IPs and ports for supported remote components.
+- Upload customer certificates or generate an internal self-signed Euryphos service CA and initial service certificates.
+- Validate component connectivity and certificate trust before activation.
+- Create the first primary server administrator.
+- Review and confirm the installation.
 
-The UI provides two certificate paths: import customer-provided certificate chains/leaf certificates (with local private-key generation and CSR upload preferred), or generate a dedicated self-signed Euryphos private service CA for labs/internal deployments and issue separate certificates for each service role. The CA public certificate is shared as the trust anchor; private CA and service keys are not shared between machines. A narrow privileged helper performs protected file installation and service reloads; the web UI itself must not run as root.
+The Setup UI is temporary. After successful setup, its listener is stopped and disabled. Re-entering the installation/configuration wizard for a topology change requires an explicit host-level action. It is not an always-on maintenance interface.
 
-After installation, the Main Console may expose a tightly scoped **System → Certificates** page for viewing expiry/fingerprint and initiating approved certificate renewal/replacement. It must not become a general server-maintenance console or allow administrator account creation/password resets. Full deployment topology changes, emergency recovery, account provisioning and server maintenance remain in Setup & Maintenance.
+### Main Server — ongoing maintenance
 
-**Current implementation is transitional:** the existing primary-admin setup route is still served by the main server, additional users can currently be created/reset from Access, and the root installer has a CLI password-reset action. Those existing paths must be moved into Setup & Maintenance and removed from the Main Console when the new service is implemented. The separate Setup & Maintenance service/UI is not available yet.
+The always-running Euryphos Main Server provides the persistent **Server → Maintenance** area in its normal web UI. This is where administrators manage Euryphos itself after installation:
+- Server certificate inventory, upload/replacement, renewal, expiry monitoring and trust status.
+- Ongoing server administrator/enroller account creation, disablement and password reset/recovery.
+- Server service health and approved start/stop/restart operations.
+- Database health, backup/restore, integrity checks, retention and maintenance.
+- Server configuration, deployment status, component connectivity and operational audit history.
+
+These are server-management functions, not endpoint/fleet features. They remain available through the Main Server while it is running. Password recovery must also have a documented host-administrator break-glass path for cases where the web session cannot be authenticated.
+
+Initial certificates are configured during Setup; subsequent certificate replacement and renewal take place under Server → Maintenance. The Maintenance UI must validate certificate chain, key match, SAN/EKU, trust and expiry, stage replacements safely, test affected services and roll back if verification fails. It must never expose private keys or allow arbitrary shell commands.
+
+### Main Console — fleet management
+
+The ordinary Main Console remains focused on the managed environment:
+- Device inventory, discovery, groups and policies.
+- Fleet jobs, command dispatch, execution results and approvals.
+- Endpoint connection status, performance and operational reporting.
+- Device lifecycle and fleet audit.
+
+The Main Console must not mix server maintenance operations into device pages or fleet workflows. Server maintenance belongs in its own clearly separated Server → Maintenance area, served by the always-running Main Server.
+
+**Current implementation is transitional:** first administrator setup is currently served by the main server's /setup route; ongoing user creation/reset controls currently exist under Access; and the installer has a CLI password-reset action. The target is to move initial bootstrap into the install-only Setup UI, and move ongoing administrator management/password recovery into Server → Maintenance. The always-on Maintenance area, the temporary Setup UI and the certificate-management UI are not yet implemented as described here.
 
 ## What it is
 
@@ -85,7 +111,7 @@ The server does not need to open inbound management ports on every computer. Age
 ### Server
 
 - Individual administrator and enrollment-only user accounts, with salted Argon2id password verifiers. Existing PBKDF2 verifiers are upgraded after successful authentication.
-- Current transitional code serves first-run administrator creation from the main server's `/setup` route while the account database is empty. The target architecture moves all server administrator provisioning and password recovery to the separate Setup & Maintenance UI.
+- Current transitional code serves first-run administrator creation from the main server's `/setup` route while the account database is empty. Target: first primary administrator creation moves to the install-only Setup UI; ongoing account provisioning and password reset/recovery move to the persistent Server → Maintenance area.
 - Per-device enrollment credentials; the server stores only each device token hash.
 - Pending device approval, identity, revocation, and duplicate review.
 - Device inventory API with latest snapshots and change history.
@@ -148,7 +174,7 @@ Run inside the container as root. The installer builds the Go server from the cu
 apt-get update && apt-get install -y ca-certificates curl && curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | EURYPHOS_SOURCE_BUILD=1 bash -s -- install
 ```
 
-Current implementation note: first-run administrator creation is still served by the main server's `/setup` route and administrator passwords can currently be reset from Access or the installer CLI. The target design replaces these transitional paths with the separate Setup & Maintenance UI. On first install, that interface provisions the primary administrator; once created, the bootstrap operation permanently closes. All server administrator account creation and password resets/recovery move to Setup & Maintenance. New passwords remain salted Argon2id verifiers, never reversible encryption.
+Current implementation note: first-run administrator creation is still served by the main server's `/setup` route and administrator passwords can currently be reset from Access or the installer CLI. The target design replaces these transitional paths with an install-only Setup UI and a persistent Server → Maintenance area in the always-running Main Server. Setup provisions the first primary administrator and then closes; subsequent administrator account creation and password resets/recovery belong to Server → Maintenance. New passwords remain salted Argon2id verifiers, never reversible encryption.
 
 The installer supports the following command-line actions. Run all commands inside the Debian 13 CT as `root`. The installer requires an interactive terminal for password reset, destructive purge confirmation, and normal upgrade approvals.
 
@@ -261,7 +287,7 @@ The installed default is `EURYPHOS_COOKIE_SECURE=true`. Authenticated browser se
 
 ## Enrolling computers
 
-The server does not discover or install agents automatically. Each endpoint needs a separately installed Euryphos-Agent and an account with the `admin` or `enroller` role. Current builds create reusable enrollment-only accounts from Access; the target separation moves all server account provisioning to Setup & Maintenance, leaving the Main Console focused on fleet management. Agent enrollment creates a pending device; an administrator must approve it before the endpoint's normal heartbeat and inventory operations are accepted.
+The server does not discover or install agents automatically. Each endpoint needs a separately installed Euryphos-Agent and an account with the `admin` or `enroller` role. Current builds create reusable enrollment-only accounts from Access; target separation moves ongoing server account provisioning to Server → Maintenance, leaving fleet pages focused on device management. Agent enrollment creates a pending device; an administrator must approve it before the endpoint's normal heartbeat and inventory operations are accepted.
 
 The [agent repository is public](https://github.com/gitarman94/Euryphos-Agent). Its Linux installer prompts for the API URL, username, and hidden password. Credentials are used only for the enrollment request and are not written to the endpoint configuration. The server issues a unique per-device credential, and only that device credential is retained. Repository CI passes, but the installer and agent have not yet been qualified on a real endpoint; no versioned release has been published, and there is no Windows installer/service yet. See the agent [README](https://github.com/gitarman94/Euryphos-Agent) and [project handoff](https://github.com/gitarman94/Euryphos-Agent/blob/main/docs/PROJECT_HANDOFF.md) for current installation steps and limitations.
 
