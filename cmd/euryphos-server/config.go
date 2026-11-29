@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"bytes"
+	"net/http"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -256,4 +258,54 @@ func (m *ConfigManager) Bool(ctx context.Context, key string) (bool, error) {
 	value, err := strconv.ParseBool(raw)
 	if err != nil { return false, fmt.Errorf("invalid stored setting %s: %w", key, err) }
 	return value, nil
+}
+
+func (s *Server) listServerSettings(w http.ResponseWriter, r *http.Request) {
+	if s.config == nil {
+		write(w, http.StatusServiceUnavailable, response{"error": "server_configuration_unavailable"})
+		return
+	}
+	items, err := s.config.List(r.Context())
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "server_configuration_read_failed"})
+		return
+	}
+	write(w, http.StatusOK, response{"items": items})
+}
+
+func (s *Server) updateServerSetting(w http.ResponseWriter, r *http.Request) {
+	if s.config == nil {
+		write(w, http.StatusServiceUnavailable, response{"error": "server_configuration_unavailable"})
+		return
+	}
+	var input struct {
+		Value json.RawMessage `json:"value"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	if len(input.Value) == 0 {
+		write(w, http.StatusBadRequest, response{"error": "setting_value_required"})
+		return
+	}
+	decoder := json.NewDecoder(bytes.NewReader(input.Value))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		write(w, http.StatusBadRequest, response{"error": "invalid_setting_value"})
+		return
+	}
+	key := r.PathValue("key")
+	actor := sessionUserID(r, s.db)
+	setting, err := s.config.Set(r.Context(), key, value, actor)
+	if err != nil {
+		write(w, http.StatusBadRequest, response{"error": "setting_update_rejected", "detail": err.Error()})
+		return
+	}
+	if err := auditEvent(r.Context(), s.db, r, "user", actor, "server.setting.updated", "success", "setting", key, map[string]any{"key": key}); err != nil {
+		log.Printf("server setting %s changed but audit event failed: %v", key, err)
+		write(w, http.StatusInternalServerError, response{"error": "setting_updated_audit_write_failed"})
+		return
+	}
+	write(w, http.StatusOK, response{"setting": setting})
 }
