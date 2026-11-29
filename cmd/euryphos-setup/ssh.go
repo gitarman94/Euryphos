@@ -37,9 +37,10 @@ type targetState struct {
 }
 
 type targetConnection struct {
-	client  *ssh.Client
-	state   targetState
-	useSudo bool
+	client     *ssh.Client
+	state      targetState
+	useSudo    bool
+	authCloser io.Closer
 }
 
 type pendingTarget struct {
@@ -47,6 +48,7 @@ type pendingTarget struct {
 	port        int
 	username    string
 	auth        []ssh.AuthMethod
+	authCloser  io.Closer
 	publicKey   ssh.PublicKey
 	fingerprint string
 }
@@ -62,6 +64,14 @@ type connectRequest struct {
 }
 
 func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
+	a.mu.Lock()
+	if a.pending != nil && a.pending.authCloser != nil {
+		_ = a.pending.authCloser.Close()
+	}
+	a.pending = nil
+	a.pendingKey = nil
+	a.pendingKeyHost = ""
+	a.mu.Unlock()
 	req.Host = strings.TrimSpace(req.Host)
 	req.Username = strings.TrimSpace(req.Username)
 	if !hostPattern.MatchString(req.Host) || strings.Contains(req.Host, "..") {
@@ -77,7 +87,7 @@ func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 		return targetState{}, errors.New("enter a valid SSH username")
 	}
 
-	auth, err := buildAuthMethods(req)
+	auth, authCloser, err := buildAuthMethods(req)
 	if err != nil {
 		return targetState{}, err
 	}
@@ -95,7 +105,7 @@ func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 			a.mu.Lock()
 			a.pending = &pendingTarget{
 				host: req.Host, port: req.Port, username: req.Username,
-				auth: auth, publicKey: pendingKey,
+				auth: auth, authCloser: authCloser, publicKey: pendingKey,
 				fingerprint: ssh.FingerprintSHA256(pendingKey),
 			}
 			a.mu.Unlock()
@@ -104,17 +114,19 @@ func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 				Fingerprint: ssh.FingerprintSHA256(pendingKey), NeedsTrust: true,
 			}, errHostKeyApprovalRequired
 		}
+		if authCloser != nil { _ = authCloser.Close() }
 		return targetState{}, fmt.Errorf("SSH connection failed: %w", err)
 	}
 
 	state, useSudo, err := inspectTarget(client, req.Host, req.Port, req.Username)
 	if err != nil {
 		_ = client.Close()
+		if authCloser != nil { _ = authCloser.Close() }
 		return targetState{}, err
 	}
 	a.mu.Lock()
 	a.closeTargetLocked()
-	a.target = &targetConnection{client: client, state: state, useSudo: useSudo}
+	a.target = &targetConnection{client: client, state: state, useSudo: useSudo, authCloser: authCloser}
 	a.pending = nil
 	a.pendingKey = nil
 	a.pendingKeyHost = ""
@@ -122,21 +134,21 @@ func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 	return state, nil
 }
 
-func buildAuthMethods(req connectRequest) ([]ssh.AuthMethod, error) {
+func buildAuthMethods(req connectRequest) ([]ssh.AuthMethod, io.Closer, error) {
 	switch req.AuthMethod {
 	case "password":
 		if req.Password == "" || len(req.Password) > 4096 {
-			return nil, errors.New("enter the SSH account password")
+			return nil, nil, errors.New("enter the SSH account password")
 		}
-		return []ssh.AuthMethod{ssh.Password(req.Password)}, nil
+		return []ssh.AuthMethod{ssh.Password(req.Password)}, nil, nil
 	case "private_key":
 		path := strings.TrimSpace(req.PrivateKeyPath)
 		if path == "" || !filepath.IsAbs(path) {
-			return nil, errors.New("private key path must be an absolute path on this workstation")
+			return nil, nil, errors.New("private key path must be an absolute path on this workstation")
 		}
 		keyBytes, err := os.ReadFile(filepath.Clean(path))
 		if err != nil {
-			return nil, fmt.Errorf("read workstation private key: %w", err)
+			return nil, nil, fmt.Errorf("read workstation private key: %w", err)
 		}
 		var signer ssh.Signer
 		if req.KeyPassphrase != "" {
@@ -146,30 +158,30 @@ func buildAuthMethods(req connectRequest) ([]ssh.AuthMethod, error) {
 		}
 		wipe(keyBytes)
 		if err != nil {
-			return nil, fmt.Errorf("parse workstation private key: %w", err)
+			return nil, nil, fmt.Errorf("parse workstation private key: %w", err)
 		}
-		return []ssh.AuthMethod{ssh.PublicKeys(signer)}, nil
+		return []ssh.AuthMethod{ssh.PublicKeys(signer)}, nil, nil
 	case "agent":
 		socket := os.Getenv("SSH_AUTH_SOCK")
 		if socket == "" {
-			return nil, errors.New("SSH_AUTH_SOCK is not set; start your workstation SSH agent and load an identity")
+			return nil, nil, errors.New("SSH_AUTH_SOCK is not set; start your workstation SSH agent and load an identity")
 		}
 		conn, err := net.DialTimeout("unix", socket, 3*time.Second)
 		if err != nil {
-			return nil, fmt.Errorf("connect to workstation SSH agent: %w", err)
+			return nil, nil, fmt.Errorf("connect to workstation SSH agent: %w", err)
 		}
 		agentClient := agent.NewClient(conn)
 		signers, err := agentClient.Signers()
 		if err != nil || len(signers) == 0 {
 			_ = conn.Close()
 			if err != nil {
-				return nil, fmt.Errorf("read workstation SSH agent identities: %w", err)
+				return nil, nil, fmt.Errorf("read workstation SSH agent identities: %w", err)
 			}
-			return nil, errors.New("workstation SSH agent has no loaded identities")
+			return nil, nil, errors.New("workstation SSH agent has no loaded identities")
 		}
-		return []ssh.AuthMethod{ssh.PublicKeysCallback(agentClient.Signers)}, nil
+		return []ssh.AuthMethod{ssh.PublicKeysCallback(agentClient.Signers)}, conn, nil
 	default:
-		return nil, errors.New("select password, private key, or SSH agent authentication")
+		return nil, nil, errors.New("select password, private key, or SSH agent authentication")
 	}
 }
 
@@ -251,7 +263,7 @@ func (a *setupApp) approvePendingHostKey(fingerprint string) error {
 		return err
 	}
 	a.closeTargetLocked()
-	a.target = &targetConnection{client: client, state: state, useSudo: useSudo}
+	a.target = &targetConnection{client: client, state: state, useSudo: useSudo, authCloser: a.pending.authCloser}
 	a.pending = nil
 	a.pendingKey = nil
 	a.pendingKeyHost = ""
@@ -324,6 +336,7 @@ func remoteOutput(client *ssh.Client, command string) (string, error) {
 func (a *setupApp) closeTargetLocked() {
 	if a.target != nil {
 		_ = a.target.client.Close()
+		if a.target.authCloser != nil { _ = a.target.authCloser.Close() }
 		a.target = nil
 	}
 }
