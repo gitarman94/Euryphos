@@ -42,7 +42,9 @@ The server does not need to open inbound management ports on every computer. Age
 
 ### Server
 
-- Administrator-token login and per-device enrollment credentials.
+- Individual administrator and enrollment-only user accounts, with salted one-way password hashes.
+- One-time initial setup/recovery codes; only a token hash is stored and the code is consumed after one successful use.
+- Per-device enrollment credentials; the server stores only each device token hash.
 - Pending device approval, identity, revocation, and duplicate review.
 - Device inventory API with latest snapshots and change history.
 - Normalized system, network, storage, service, and software records.
@@ -89,13 +91,15 @@ A server action being accepted or displayed does not prove that an agent executo
 
 The first deployment target is a **Debian 13 Proxmox LXC container** with systemd. The installer supports Linux amd64 and arm64.
 
-Run inside the container as root. This pre-release source-build command downloads a pinned installer revision, verifies its revision and Bash syntax, and builds the current public server source:
+Run inside the container as root. The installer builds the Go server from the current public source and preserves the SQLite database during an upgrade:
 
 ```bash
-apt-get update && apt-get install -y ca-certificates curl && f="$(mktemp)" && curl --retry 3 --retry-all-errors -fsSL "https://raw.githubusercontent.com/gitarman94/Euryphos/a2de717b06b1f8d0c89b0f2fe10e138099d1f85b/scripts/install.sh" -o "$f" && grep -Fq 'INSTALLER_REVISION="2026-11-29.1"' "$f" && bash -n "$f" && EURYPHOS_SOURCE_BUILD=1 bash "$f" install; result=$?; [[ -z "${f:-}" ]] || rm -f "$f"; exit "$result"
+apt-get update && apt-get install -y ca-certificates curl && curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | EURYPHOS_SOURCE_BUILD=1 bash -s -- install
 ```
 
-The same installer supports `upgrade`, data-preserving `uninstall`, destructive `uninstall --purge`, and `reinstall --purge`. Read the [server deployment and recovery instructions](docs/PROJECT_HANDOFF.md#11-server-deployment-configuration-reference) before using lifecycle commands. Purge permanently deletes the local database, configuration, backups, and tokens.
+On first installation, the installer prints a **one-time setup code** at the end. Enter it at the web UI to create the first administrator username and password. The code expires after 60 minutes and is consumed when used; only its hash is stored in SQLite. Passwords are salted and hashed, not encrypted or stored in recoverable form.
+
+The installer supports `upgrade`, data-preserving `uninstall`, destructive `uninstall --purge`, and `reinstall --preserve-data`. The last command reinstalls the server software and issues a fresh one-time administrator recovery code while preserving accounts, device records, inventory, jobs, and audit history. Use it only if every administrator has lost access. `reinstall --purge` remains destructive and permanently deletes the local database, configuration, and backups. See the [server deployment and recovery instructions](docs/PROJECT_HANDOFF.md#11-server-deployment-configuration-reference).
 
 ### Initial sizing guidance
 
@@ -115,9 +119,9 @@ The installed default is `EURYPHOS_COOKIE_SECURE=true`. Authenticated browser se
 
 ## Enrolling computers
 
-The server does not discover or install agents automatically. Each endpoint needs a separately installed Euryphos-Agent, configured with the server URL and enrollment secret. Enrollment creates a pending device; an administrator must approve it before the endpoint's normal heartbeat and inventory operations are accepted.
+The server does not discover or install agents automatically. Each endpoint needs a separately installed Euryphos-Agent and an account with the `admin` or `enroller` role. An administrator can create reusable enrollment-only accounts from **Access**. Agent enrollment creates a pending device; an administrator must approve it before the endpoint's normal heartbeat and inventory operations are accepted.
 
-The [agent repository is public](https://github.com/gitarman94/Euryphos-Agent). It contains an initial Linux systemd installer with install, upgrade, repair, and uninstall actions. It prompts for the server URL and hidden enrollment token, installs the agent service, and preserves device identity during upgrades. The installer and agent have passed repository validation, but have not yet been qualified on a real endpoint; no versioned release has been published, and there is no Windows installer/service yet. The enrollment secret is stored in the root-only server file `/etc/euryphos/euryphos.env`; enter it directly into the agent installer and do not share it. See the agent [README](https://github.com/gitarman94/Euryphos-Agent) and [project handoff](https://github.com/gitarman94/Euryphos-Agent/blob/main/docs/PROJECT_HANDOFF.md) for current installation steps and limitations.
+The [agent repository is public](https://github.com/gitarman94/Euryphos-Agent). Its Linux installer prompts for the API URL, username, and hidden password. Credentials are used only for the enrollment request and are not written to the endpoint configuration. The server issues a unique per-device credential, and only that device credential is retained. Repository CI passes, but the installer and agent have not yet been qualified on a real endpoint; no versioned release has been published, and there is no Windows installer/service yet. See the agent [README](https://github.com/gitarman94/Euryphos-Agent) and [project handoff](https://github.com/gitarman94/Euryphos-Agent/blob/main/docs/PROJECT_HANDOFF.md) for current installation steps and limitations.
 
 ## Project status and next work
 
