@@ -121,3 +121,46 @@ func TestDeploymentManifestEndpointReportsMissingFile(t *testing.T) {
 		t.Fatalf("missing manifest status = %d, want %d", recorder.Code, http.StatusNotFound)
 	}
 }
+
+func TestDeploymentManifestEndpointRejectsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "real-manifest.json")
+	link := filepath.Join(dir, "manifest.json")
+	data, err := json.Marshal(validTestDeploymentManifest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{deploymentManifestPath: link, testAdminToken: "test-admin"}
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/deployment/manifest", nil)
+	request.Header.Set("Authorization", "Bearer test-admin")
+	recorder := httptest.NewRecorder()
+	apiRoutes(s).ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("symlink manifest status = %d, want %d", recorder.Code, http.StatusInternalServerError)
+	}
+}
+
+func TestDeploymentManifestEndpointRejectsGroupReadableFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "manifest.json")
+	data, err := json.Marshal(validTestDeploymentManifest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0644); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{deploymentManifestPath: path, testAdminToken: "test-admin"}
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/deployment/manifest", nil)
+	request.Header.Set("Authorization", "Bearer test-admin")
+	recorder := httptest.NewRecorder()
+	apiRoutes(s).ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("group-readable manifest status = %d, want %d", recorder.Code, http.StatusInternalServerError)
+	}
+}
