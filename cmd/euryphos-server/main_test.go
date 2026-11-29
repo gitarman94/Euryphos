@@ -1175,8 +1175,13 @@ func TestBrowserSessionRequiresCSRFAndSupportsConsole(t *testing.T) {
 
 	loginPage := httptest.NewRecorder()
 	handler.ServeHTTP(loginPage, httptest.NewRequest(http.MethodGet, "/login", nil))
-	if loginPage.Code != http.StatusOK || !strings.Contains(loginPage.Body.String(), "Sign in to Euryphos") {
-		t.Fatalf("login page did not render: status=%d", loginPage.Code)
+	if loginPage.Code != http.StatusSeeOther || loginPage.Header().Get("Location") != "/setup" {
+		t.Fatalf("login should redirect to initial setup while no administrator exists: status=%d location=%q", loginPage.Code, loginPage.Header().Get("Location"))
+	}
+	setupPage := httptest.NewRecorder()
+	handler.ServeHTTP(setupPage, httptest.NewRequest(http.MethodGet, "/setup", nil))
+	if setupPage.Code != http.StatusOK || !strings.Contains(setupPage.Body.String(), "Initial administrator setup") {
+		t.Fatalf("initial administrator setup page did not render: status=%d", setupPage.Code)
 	}
 	loginScript := httptest.NewRecorder()
 	handler.ServeHTTP(loginScript, httptest.NewRequest(http.MethodGet, "/assets/login.js", nil))
@@ -1201,6 +1206,16 @@ func TestBrowserSessionRequiresCSRFAndSupportsConsole(t *testing.T) {
 	setupResponse := httptest.NewRecorder()
 	handler.ServeHTTP(setupResponse, setupRequest)
 	if setupResponse.Code != http.StatusOK { t.Fatalf("initial administrator setup failed: %d %s", setupResponse.Code, setupResponse.Body.String()) }
+	loginPageAfterSetup := httptest.NewRecorder()
+	handler.ServeHTTP(loginPageAfterSetup, httptest.NewRequest(http.MethodGet, "/login", nil))
+	if loginPageAfterSetup.Code != http.StatusOK || !strings.Contains(loginPageAfterSetup.Body.String(), "Sign in to Euryphos") {
+		t.Fatalf("configured server did not render the sign-in page: status=%d", loginPageAfterSetup.Code)
+	}
+	setupPageAfterSetup := httptest.NewRecorder()
+	handler.ServeHTTP(setupPageAfterSetup, httptest.NewRequest(http.MethodGet, "/setup", nil))
+	if setupPageAfterSetup.Code != http.StatusSeeOther || setupPageAfterSetup.Header().Get("Location") != "/login" {
+		t.Fatalf("initial setup route should be disabled after first admin creation: status=%d location=%q", setupPageAfterSetup.Code, setupPageAfterSetup.Header().Get("Location"))
+	}
 	loginRequest := httptest.NewRequest(http.MethodPost, "/api/v1/auth/session", strings.NewReader(`{"username":"browser-admin","password":"correct-horse-battery"}`))
 	loginRequest.Header.Set("Content-Type", "application/json")
 	loginResponse := httptest.NewRecorder()
