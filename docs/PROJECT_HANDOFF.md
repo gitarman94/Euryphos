@@ -1017,10 +1017,10 @@ Initial certificate generation/import and trust topology changes belong in Setup
 - Workstation Setup creates the first primary administrator only during a new installation, after the Master passes its health check and the users table is empty.
 - Bootstrap creation closes permanently after the first successful primary-admin creation. The Main Server has no hosted `/setup` page; its bootstrap API rejects non-loopback callers.
 - Setup is not used for routine administrator creation, role changes, enablement or password resets.
-- Maintenance → Accounts now exposes authenticated account creation, administrator/enroller role changes, enable/disable and administrator-driven password reset.
-- The primary administrator cannot be disabled or demoted. Active administrator safeguards remain in force. Role/password/disable mutations revoke target sessions, and account creation/role/enable/disable/reset events are audited.
+- Maintenance → Accounts now exposes authenticated account creation, administrator/enroller role changes, enable/disable and administrator-driven password reset. Maintenance also exposes a self-service password-change screen for a signed-in administrator.
+- The primary administrator cannot be disabled or demoted. Active administrator safeguards remain in force. Role/password/disable mutations revoke target sessions, and account creation/role/enable/disable/reset events are audited. Self-service password change requires the current password and a new password of at least 15 characters; it updates the Argon2id verifier, revokes every active session, clears the current browser cookies and writes a success audit event. Incorrect current-password attempts are audited; password-change requests require the signed-in session and CSRF proof.
 - The host-root break-glass password-reset path remains the installer/server `reset-primary-password` CLI. Keep it until a tested browser-independent recovery procedure supersedes it.
-- There is not yet a self-service password-change or forgotten-password recovery flow. Do not claim that users can recover their own accounts from the login page.
+- Authenticated self-service password change is implemented at `POST /api/v1/auth/password` and in Maintenance → Change my password. Forgotten-password recovery is not implemented because there is no configured, verified out-of-band delivery/recovery provider. Do not expose an unauthenticated reset endpoint; the host-root `reset-primary-password` CLI remains the browser-independent break-glass mechanism.
 - Reinstall/upgrade/expansion must preserve existing administrator accounts and credentials unless the operator explicitly selects a separately reviewed destructive reset. Setup must not silently create a second primary administrator.
 
 ### Typical Setup lifecycle flow
@@ -1041,7 +1041,7 @@ Initial certificate generation/import and trust topology changes belong in Setup
 - The Main Server now has a distinct Maintenance navigation area and landing page. Account administration and the audit-log link are separated from fleet navigation.
 - Maintenance → Accounts supports account listing/creation, administrator/enroller role change, enable/disable and admin-driven password reset. Primary-account and active-admin safeguards, session revocation and audit writes are enforced server-side.
 - The workstation-driven Setup UI remains an on-demand local application for clean bootstrap. Existing-deployment reconfiguration, Maintenance-launched Setup and durable lifecycle journaling are not implemented.
-- The root/installer `reset-primary-password` CLI remains the break-glass route. There is no self-service or forgotten-password recovery flow yet.
+- The root/installer `reset-primary-password` CLI remains the break-glass route for a forgotten password or unavailable browser session. Self-service password change is implemented for authenticated administrators; forgotten-password recovery from the login page is not.
 - The Maintenance area still lacks certificate/TLS management, server service controls, database maintenance, backup/restore, deployment status/Setup launch workflows and a full operational settings experience.
 - Existing first-admin and password recovery mechanisms must not be removed until replacements are tested and an upgrade-safe transition is available. Prevent administrator lockout.
 - Do not leave the workstation Setup process/listener running after a lifecycle operation completes. A subsequent operation requires explicit authorized invocation.
