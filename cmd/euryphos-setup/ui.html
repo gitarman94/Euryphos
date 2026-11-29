@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Euryphos Setup</title>
+<style>
+:root{color-scheme:dark;--bg:#10151c;--panel:#1a222d;--line:#303d4d;--text:#e7edf5;--muted:#9aabba;--accent:#76b7ff;--good:#72d3a2;--warn:#e7bb69;--bad:#ef8585}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:1050px;margin:42px auto;padding:0 22px}.brand{font-size:13px;letter-spacing:.18em;color:var(--accent);font-weight:700}.intro{margin:8px 0 28px}.intro h1{font-size:30px;margin:0}.intro p{color:var(--muted);max-width:760px;margin:6px 0}
+.steps{display:flex;gap:8px;margin:24px 0}.step{border:1px solid var(--line);border-radius:9px;padding:8px 12px;color:var(--muted)}.step.active{border-color:var(--accent);color:var(--text)}
+section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px;margin:14px 0}.hidden{display:none}h2{margin:0 0 8px;font-size:20px}p.help{color:var(--muted);margin:4px 0 16px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.field{display:flex;flex-direction:column;gap:5px}.field.full{grid-column:1/-1}label{font-size:13px;color:#bfccda}input,select{width:100%;background:#111923;color:var(--text);border:1px solid #405064;border-radius:8px;padding:11px 12px;font:inherit}input:focus,select:focus{outline:2px solid #4b8dca;border-color:transparent}
+button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16px;font:600 14px system-ui;cursor:pointer}button.secondary{background:#303d4d}button:disabled{opacity:.4;cursor:not-allowed}.actions{display:flex;gap:10px;margin-top:18px;flex-wrap:wrap}
+.notice{border:1px solid var(--line);border-radius:9px;padding:12px 14px;color:var(--muted);margin:14px 0}.notice.warn{border-color:#7d673c;color:#f0d8a9}.notice.good{border-color:#326d53;color:#b5e9ce}.notice.bad{border-color:#824747;color:#ffc2c2}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all}.plan{display:grid;grid-template-columns:220px 1fr;gap:8px}.plan div{padding:8px 0;border-bottom:1px solid var(--line)}.muted{color:var(--muted)}pre{background:#0b1118;border:1px solid var(--line);border-radius:8px;padding:14px;white-space:pre-wrap;max-height:300px;overflow:auto;font:12px/1.55 ui-monospace,monospace}
+@media(max-width:650px){main{margin:22px auto}.grid{grid-template-columns:1fr}.field.full{grid-column:auto}.steps{overflow:auto}.step{white-space:nowrap}.plan{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<main>
+<div class="brand">EURYPHOS · DEPLOYMENT SETUP</div>
+<div class="intro"><h1>Install to a remote server</h1><p>Run Setup from your workstation. The target Debian server does not need a desktop, browser or pre-installed Euryphos services. The initial management connection is SSH.</p></div>
+<div class="steps"><div class="step active" id="step-1">1 · Connect</div><div class="step" id="step-2">2 · Layout</div><div class="step" id="step-3">3 · Review</div><div class="step" id="step-4">4 · Install</div></div>
+
+<section id="connect">
+<h2>Connect to the target server</h2><p class="help">Enter the SSH endpoint and credentials for an account with root access. Credentials are held in memory for this Setup session only.</p>
+<div class="grid">
+<div class="field"><label for="host">Hostname or IP address</label><input id="host" placeholder="debian01.example.com" autocomplete="off"></div>
+<div class="field"><label for="port">SSH port</label><input id="port" type="number" value="22" min="1" max="65535"></div>
+<div class="field"><label for="username">SSH administrator username</label><input id="username" value="root" autocomplete="username"></div>
+<div class="field"><label for="auth">Authentication method</label><select id="auth"><option value="password">Password</option><option value="private_key">Private key on this workstation</option><option value="agent">SSH agent</option></select></div>
+<div class="field full" id="password-field"><label for="password">SSH password</label><input id="password" type="password" autocomplete="current-password"></div>
+<div class="field full hidden" id="key-field"><label for="keypath">Absolute path to private key on this workstation</label><input id="keypath" placeholder="/home/admin/.ssh/id_ed25519"><label for="keypass">Private key passphrase (if required)</label><input id="keypass" type="password" autocomplete="off"></div>
+</div>
+<div class="notice">Requirements: Debian 13, SSH reachable from this workstation, systemd and root or non-interactive sudo privileges. First-time host keys are shown for verification; changed host keys are rejected.</div>
+<div class="actions"><button id="connect-button" onclick="connectTarget()">Connect and inspect server</button><button class="secondary" onclick="clearCredentials()">Clear credentials</button></div>
+<div id="host-key" class="notice warn hidden"></div>
+<div id="connect-result" class="notice hidden"></div>
+</section>
+
+<section id="layout" class="hidden">
+<h2>Deployment layout</h2><p class="help">Choose the arrangement for this deployment. The first supported install path is a single Master with embedded SQLite. Additional roles become selectable when their runtime and update/rollback paths are available.</p>
+<div class="grid">
+<div class="field full"><label for="profile">Deployment profile</label><select id="profile"><option value="basic">Basic · all-in-one</option><option value="custom">Custom · multi-node (design only; not executable yet)</option></select></div>
+<div class="notice good field full" id="basic-note">Executable now: Master + local SQLite on the connected Debian server.</div>
+<div class="field"><label>Master / control plane</label><input value="Connected remote Debian server" disabled></div>
+<div class="field"><label>Database</label><select disabled><option>Embedded SQLite · available</option></select></div>
+<div class="field"><label>NATS messaging</label><select disabled><option>Not integrated yet</option></select></div>
+<div class="field"><label>Additional Master nodes</label><input value="Not supported yet" disabled></div>
+</div>
+<div class="notice warn" id="custom-note">Custom is shown for planning only. Remote SQL Server, NATS nodes, multi-Master and coordinated multi-node installation cannot be applied until their server components and recovery paths are implemented.</div>
+<div class="actions"><button onclick="goReview()">Review deployment</button><button class="secondary" onclick="backToConnect()">Back</button></div>
+</section>
+
+<section id="review" class="hidden">
+<h2>Review installation</h2><p class="help">The action below installs only the currently supported Basic profile. It does not install NATS, configure external SQL Server or enable a cluster topology.</p>
+<div class="plan">
+<div class="muted">Target</div><div id="review-target" class="mono">—</div>
+<div class="muted">Operating system</div><div id="review-os">—</div>
+<div class="muted">Deployment</div><div>Single-node Basic</div>
+<div class="muted">Master</div><div>Install Euryphos Master service</div>
+<div class="muted">Database</div><div>Embedded local SQLite</div>
+<div class="muted">NATS</div><div>Not installed in this build</div>
+<div class="muted">Initial transport</div><div>SSH from workstation</div>
+<div class="muted">Manifest</div><div>Written to the Master after successful installation</div>
+</div>
+<div class="notice warn">The current server does not yet expose a TLS listener or consume uploaded/self-generated service certificates. This first installation path does not claim HTTPS or internal mTLS is configured. Certificate installation will be enabled after the server TLS and service-trust runtime is implemented.</div>
+<div class="actions"><button id="install-button" onclick="startInstall()">Approve and install</button><button class="secondary" onclick="backToLayout()">Back</button></div>
+</section>
+
+<section id="progress" class="hidden">
+<h2>Installation progress</h2><p class="help">Output is collected from the remote installer over the authenticated SSH session.</p>
+<div id="install-state" class="notice">Waiting to start.</div>
+<pre id="logs">No installer output yet.</pre>
+</section>
+</main>
+<script>
+const setupToken="__EURYPHOS_SETUP_TOKEN__";
+let targetState=null;
+let pollHandle=null;
+async function api(path,body){
+ const response=await fetch(path,{method:body===undefined?"GET":"POST",headers:{"Content-Type":"application/json","X-Euryphos-Setup-Token":setupToken},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store"});
+ const data=await response.json().catch(()=>({error:"Unexpected response from local Setup"}));
+ if(!response.ok && response.status!==202)throw new Error(data.error||"Request failed");
+ return {status:response.status,data};
+}
+function show(id){for(const x of ["connect","layout","review","progress"])document.getElementById(x).classList.toggle("hidden",x!==id)}
+function step(n){for(let i=1;i<=4;i++)document.getElementById("step-"+i).classList.toggle("active",i===n)}
+document.getElementById("auth").addEventListener("change",()=>{
+ const method=document.getElementById("auth").value;
+ const key=method==="private_key", agent=method==="agent";
+ document.getElementById("password-field").classList.toggle("hidden",key||agent);
+ document.getElementById("key-field").classList.toggle("hidden",!key);
+});
+async function connectTarget(){
+ const button=document.getElementById("connect-button");button.disabled=true;
+ document.getElementById("host-key").classList.add("hidden");document.getElementById("connect-result").classList.add("hidden");
+ const body={host:document.getElementById("host").value,port:Number(document.getElementById("port").value),username:document.getElementById("username").value,auth_method:document.getElementById("auth").value,password:document.getElementById("password").value,private_key_path:document.getElementById("keypath").value,key_passphrase:document.getElementById("keypass").value};
+ try{
+  const result=await api("/api/connect",body);
+  if(result.status===202 && result.data.status==="host_key_confirmation_required"){
+   const key=result.data.target.fingerprint;
+   const box=document.getElementById("host-key");box.classList.remove("hidden");box.innerHTML="";
+   const text=document.createElement("p");text.textContent="First connection to this host. Verify this SSH fingerprint from the server console or another trusted source before accepting it: "+key;
+   const button=document.createElement("button");button.textContent="I verified this fingerprint — trust host";button.onclick=()=>trustHost(key);
+   box.append(text,button);document.getElementById("connect-result").classList.add("hidden");
+  }else{
+   targetState=result.data.target;connected();
+  }
+ }catch(e){showConnectError(e.message)}
+ finally{button.disabled=false}
+}
+async function trustHost(fingerprint){
+ try{const r=await api("/api/trust-host-key",{fingerprint});targetState=r.data.target;connected()}
+ catch(e){showConnectError(e.message)}
+}
+function connected(){
+ const box=document.getElementById("connect-result");box.className="notice good";box.textContent="Connected to "+targetState.host+":"+targetState.port+" · "+targetState.os+" "+targetState.version+" · "+targetState.architecture+" · root access verified.";
+ document.getElementById("layout").classList.remove("hidden");show("layout");step(2);clearCredentials();
+}
+function showConnectError(message){const box=document.getElementById("connect-result");box.className="notice bad";box.textContent=message;box.classList.remove("hidden")}
+function clearCredentials(){document.getElementById("password").value="";document.getElementById("keypass").value=""}
+function goReview(){
+ if(!targetState){showConnectError("Connect to a remote server first.");return}
+ const custom=document.getElementById("profile").value==="custom";
+ document.getElementById("custom-note").classList.toggle("hidden",!custom);
+ document.getElementById("review-target").textContent=targetState.host+":"+targetState.port;
+ document.getElementById("review-os").textContent=targetState.os+" "+targetState.version+" ("+targetState.architecture+")";
+ document.getElementById("install-button").disabled=custom;
+ show("review");step(3);
+}
+function backToConnect(){show("connect");step(1)}
+function backToLayout(){show("layout");step(2)}
+async function startInstall(){
+ if(document.getElementById("profile").value!=="basic")return;
+ const button=document.getElementById("install-button");button.disabled=true;
+ show("progress");step(4);document.getElementById("install-state").textContent="Starting remote installation.";
+ try{await api("/api/install",{profile:"basic"});pollHandle=setInterval(refreshStatus,1500);await refreshStatus()}
+ catch(e){document.getElementById("install-state").textContent=e.message;button.disabled=false}
+}
+async function refreshStatus(){
+ try{
+  const r=await api("/api/status");const s=r.data;
+  document.getElementById("logs").textContent=s.logs.join("
+")||"No installer output yet.";
+  const box=document.getElementById("install-state");
+  if(s.installing)box.textContent="Installation is running on "+(s.target.host||"the remote server")+".";
+  else if(s.installed){box.className="notice good";box.textContent="Installation completed and remote Master health check passed.";clearInterval(pollHandle)}
+  else if(s.last_error){box.className="notice bad";box.textContent=s.last_error;clearInterval(pollHandle);document.getElementById("install-button").disabled=false}
+ }catch(e){document.getElementById("install-state").textContent=e.message}
+}
+</script>
+</body></html>
