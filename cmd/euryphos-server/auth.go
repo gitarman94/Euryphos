@@ -1,0 +1,642 @@
+package main
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+)
+
+const (
+	passwordHashIterations = 600000
+	adminSessionLifetime   = 8 * time.Hour
+	maxLoginFailures       = 12
+)
+
+type setupAdminInput struct {
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+	Password    string `json:"password"`
+}
+
+type authUser struct {
+	ID           string
+	Username     string
+	DisplayName  string
+	PasswordHash string
+	Role         string
+	Disabled     bool
+}
+
+func runSetupCLI(command string) error {
+	db, err := openDatabase(env("EURYPHOS_DB_PATH", "./data/euryphos.db"))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		return fmt.Errorf("initialize SQLite schema: %w", err)
+	}
+
+	var count int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM users").Scan(&count); err != nil {
+		return err
+	}
+	if command == "setup-status" {
+		if count == 0 {
+			fmt.Println("required")
+		} else {
+			fmt.Println("configured")
+		}
+		return nil
+	}
+	if command != "setup-admin" {
+		return fmt.Errorf("unknown setup command %q", command)
+	}
+	if count != 0 {
+		return errors.New("local administrator setup has already been completed")
+	}
+
+	var in setupAdminInput
+	decoder := json.NewDecoder(io.LimitReader(os.Stdin, 16*1024))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&in); err != nil {
+		return fmt.Errorf("read initial administrator details from stdin: %w", err)
+	}
+	id, err := createFirstAdmin(ctx, db, in)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Created the initial Euryphos administrator account (%s).\n", id)
+	return nil
+}
+
+func createFirstAdmin(ctx context.Context, db *sql.DB, in setupAdminInput) (string, error) {
+	username := strings.TrimSpace(in.Username)
+	displayName := strings.TrimSpace(in.DisplayName)
+	if !validUsername(username) {
+		return "", errors.New("username must be 3-64 characters and contain only letters, numbers, dot, underscore, hyphen, or @")
+	}
+	if displayName == "" {
+		displayName = username
+	}
+	if len(displayName) > 120 {
+		return "", errors.New("display name must be 120 characters or fewer")
+	}
+	if err := validatePassword(in.Password); err != nil {
+		return "", err
+	}
+	passwordHash, err := hashPassword(in.Password)
+	if err != nil {
+		return "", err
+	}
+	id := uuid()
+	result, err := db.ExecContext(ctx, `INSERT INTO users(id,username,display_name,password_hash,role)
+		SELECT ?,?,?,?,'admin' WHERE NOT EXISTS (SELECT 1 FROM users)`,
+		id, username, displayName, passwordHash)
+	if err != nil {
+		return "", fmt.Errorf("create initial administrator: %w", err)
+	}
+	created, err := result.RowsAffected()
+	if err != nil {
+		return "", err
+	}
+	if created != 1 {
+		return "", errors.New("an administrator account already exists; refusing to replace it")
+	}
+	return id, nil
+}
+
+func validUsername(username string) bool {
+	if len(username) < 3 || len(username) > 64 {
+		return false
+	}
+	for _, r := range username {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-' || r == '@' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func validatePassword(password string) error {
+	if len(password) < 12 {
+		return errors.New("password must contain at least 12 characters")
+	}
+	if len(password) > 1024 {
+		return errors.New("password must be 1024 bytes or fewer")
+	}
+	return nil
+}
+
+// hashPassword uses PBKDF2-HMAC-SHA256 with a fresh random salt. Passwords are
+// deliberately one-way hashed; they are never encrypted or stored reversibly.
+func hashPassword(password string) (string, error) {
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		return "", fmt.Errorf("generate password salt: %w", err)
+	}
+	derived := pbkdf2SHA256([]byte(password), salt, passwordHashIterations, 32)
+	return fmt.Sprintf("pbkdf2-sha256$%d$%s$%s",
+		passwordHashIterations,
+		base64.RawStdEncoding.EncodeToString(salt),
+		base64.RawStdEncoding.EncodeToString(derived)), nil
+}
+
+func verifyPassword(encoded, password string) bool {
+	parts := strings.Split(encoded, "$")
+	if len(parts) != 4 || parts[0] != "pbkdf2-sha256" {
+		return false
+	}
+	var iterations int
+	if _, err := fmt.Sscanf(parts[1], "%d", &iterations); err != nil ||
+		iterations < 100000 || iterations > 2000000 {
+		return false
+	}
+	salt, err := base64.RawStdEncoding.DecodeString(parts[2])
+	if err != nil || len(salt) < 16 || len(salt) > 64 {
+		return false
+	}
+	expected, err := base64.RawStdEncoding.DecodeString(parts[3])
+	if err != nil || len(expected) != 32 {
+		return false
+	}
+	actual := pbkdf2SHA256([]byte(password), salt, iterations, len(expected))
+	return subtle.ConstantTimeCompare(actual, expected) == 1
+}
+
+func pbkdf2SHA256(password, salt []byte, iterations, keyLength int) []byte {
+	const hashLength = sha256.Size
+	blocks := (keyLength + hashLength - 1) / hashLength
+	out := make([]byte, 0, blocks*hashLength)
+	for block := 1; block <= blocks; block++ {
+		mac := hmac.New(sha256.New, password)
+		_, _ = mac.Write(salt)
+		var counter [4]byte
+		binary.BigEndian.PutUint32(counter[:], uint32(block))
+		_, _ = mac.Write(counter[:])
+		u := mac.Sum(nil)
+		t := append([]byte(nil), u...)
+		for i := 1; i < iterations; i++ {
+			mac = hmac.New(sha256.New, password)
+			_, _ = mac.Write(u)
+			u = mac.Sum(nil)
+			for j := range t {
+				t[j] ^= u[j]
+			}
+		}
+		out = append(out, t...)
+	}
+	return out[:keyLength]
+}
+
+func loginFailures(ctx context.Context, db *sql.DB, r *http.Request, event string) (int, error) {
+	sourceIP := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		sourceIP = host
+	}
+	since := time.Now().UTC().Add(-15 * time.Minute).Format(time.RFC3339Nano)
+	var count int
+	err := db.QueryRowContext(ctx,
+		"SELECT count(*) FROM audit_log WHERE event_type=? AND source_ip=? AND occurred_at>=?",
+		event, sourceIP, since).Scan(&count)
+	return count, err
+}
+
+func loadUserByUsername(ctx context.Context, db *sqlQuerier, username string) (authUser, error) {
+	var user authUser
+	var disabled int
+	err := db.QueryRowContext(ctx, `SELECT id,username,display_name,password_hash,role,disabled
+		FROM users WHERE username=? COLLATE NOCASE`, strings.TrimSpace(username)).
+		Scan(&user.ID, &user.Username, &user.DisplayName, &user.PasswordHash, &user.Role, &disabled)
+	user.Disabled = disabled != 0
+	return user, err
+}
+
+type sqlQuerier interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func (s *Server) setupStatus(w http.ResponseWriter, r *http.Request) {
+	var count int
+	if err := s.db.QueryRowContext(r.Context(), "SELECT count(*) FROM users").Scan(&count); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "setup_status_failed"})
+		return
+	}
+	write(w, http.StatusOK, response{"setup_required": count == 0})
+}
+
+func (s *Server) authSession(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	failures, err := loginFailures(r.Context(), s.db, r, "auth.login.failure")
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "login_check_failed"})
+		return
+	}
+	if failures >= maxLoginFailures {
+		write(w, http.StatusTooManyRequests, response{"error": "login_rate_limited"})
+		return
+	}
+
+	user, err := loadUserByUsername(r.Context(), s.db, in.Username)
+	if err != nil || user.Disabled || user.Role != "admin" || !verifyPassword(user.PasswordHash, in.Password) {
+		_ = auditEvent(r.Context(), s.db, r, "user", strings.TrimSpace(in.Username),
+			"auth.login.failure", "denied", "session", "", map[string]any{"reason": "invalid_credentials"})
+		write(w, http.StatusUnauthorized, response{"error": "invalid_credentials"})
+		return
+	}
+
+	sessionToken := randomToken()
+	csrfToken := randomToken()
+	now := time.Now().UTC()
+	expires := now.Add(adminSessionLifetime)
+	expiresText := expires.Format(time.RFC3339Nano)
+	sourceIP := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		sourceIP = host
+	}
+	tx, err := s.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "session_create_failed"})
+		return
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(r.Context(), "DELETE FROM admin_sessions WHERE expires_at<=?", now.Format(time.RFC3339Nano)); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "session_cleanup_failed"})
+		return
+	}
+	if _, err := tx.ExecContext(r.Context(),
+		"INSERT INTO admin_sessions(token_hash,csrf_hash,user_id,expires_at,source_ip) VALUES(?,?,?,?,?)",
+		hash(sessionToken), hash(csrfToken), user.ID, expiresText, sourceIP); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "session_create_failed"})
+		return
+	}
+	if _, err := tx.ExecContext(r.Context(), "UPDATE users SET last_login_at=?,updated_at=? WHERE id=?",
+		now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano), user.ID); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "session_user_update_failed"})
+		return
+	}
+	if err := auditEvent(r.Context(), tx, r, "user", user.ID, "auth.login.success", "success",
+		"session", "", map[string]any{"username": user.Username}); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "audit_write_failed"})
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "session_commit_failed"})
+		return
+	}
+	s.setSessionCookies(w, sessionToken, csrfToken, expires)
+	write(w, http.StatusOK, response{
+		"status": "authenticated",
+		"expires_at": expiresText,
+		"user": map[string]any{"id": user.ID, "username": user.Username, "display_name": user.DisplayName, "role": user.Role},
+	})
+}
+
+func (s *Server) setSessionCookies(w http.ResponseWriter, sessionToken, csrfToken string, expires time.Time) {
+	maxAge := int(time.Until(expires).Seconds())
+	if maxAge < 0 {
+		maxAge = 0
+	}
+	for _, cookie := range []*http.Cookie{
+		{Name: "euryphos_admin_session", Value: sessionToken, Path: "/", HttpOnly: true, Secure: s.cookieSecure, SameSite: http.SameSiteStrictMode, Expires: expires, MaxAge: maxAge},
+		{Name: "euryphos_csrf", Value: csrfToken, Path: "/", HttpOnly: false, Secure: s.cookieSecure, SameSite: http.SameSiteStrictMode, Expires: expires, MaxAge: maxAge},
+	} {
+		http.SetCookie(w, cookie)
+	}
+}
+
+func (s *Server) clearSessionCookies(w http.ResponseWriter) {
+	for _, cookie := range []*http.Cookie{
+		{Name: "euryphos_admin_session", Value: "", Path: "/", HttpOnly: true, Secure: s.cookieSecure, SameSite: http.SameSiteStrictMode, MaxAge: -1},
+		{Name: "euryphos_csrf", Value: "", Path: "/", HttpOnly: false, Secure: s.cookieSecure, SameSite: http.SameSiteStrictMode, MaxAge: -1},
+	} {
+		http.SetCookie(w, cookie)
+	}
+}
+
+func (s *Server) adminAuthorization(r *http.Request) (bool, bool) {
+	if s.testAdminToken != "" && bearer(r, s.testAdminToken) {
+		return true, false
+	}
+	sessionCookie, err := r.Cookie("euryphos_admin_session")
+	if err != nil || sessionCookie.Value == "" {
+		return false, false
+	}
+	var csrfHash, expiresText, userID string
+	if err := s.db.QueryRowContext(r.Context(), `SELECT s.csrf_hash,s.expires_at,s.user_id
+		FROM admin_sessions s JOIN users u ON u.id=s.user_id
+		WHERE s.token_hash=? AND u.disabled=0 AND u.role='admin'`,
+		hash(sessionCookie.Value)).Scan(&csrfHash, &expiresText, &userID); err != nil {
+		return false, false
+	}
+	expires, err := time.Parse(time.RFC3339Nano, expiresText)
+	if err != nil || !time.Now().Before(expires) {
+		_, _ = s.db.ExecContext(r.Context(), "DELETE FROM admin_sessions WHERE token_hash=?", hash(sessionCookie.Value))
+		return false, false
+	}
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return true, false
+	}
+	csrfCookie, cookieErr := r.Cookie("euryphos_csrf")
+	headerToken := r.Header.Get("X-Euryphos-CSRF")
+	if cookieErr != nil || headerToken == "" || !constantString(csrfCookie.Value, headerToken) ||
+		!constantHashMatch(csrfHash, headerToken) {
+		return true, true
+	}
+	return true, false
+}
+
+func (s *Server) logoutSession(w http.ResponseWriter, r *http.Request) {
+	if sessionCookie, err := r.Cookie("euryphos_admin_session"); err == nil && sessionCookie.Value != "" {
+		userID := ""
+		_ = s.db.QueryRowContext(r.Context(), "SELECT user_id FROM admin_sessions WHERE token_hash=?",
+			hash(sessionCookie.Value)).Scan(&userID)
+		tx, err := s.db.BeginTx(r.Context(), nil)
+		if err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "logout_failed"})
+			return
+		}
+		defer tx.Rollback()
+		if _, err := tx.ExecContext(r.Context(), "DELETE FROM admin_sessions WHERE token_hash=?", hash(sessionCookie.Value)); err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "logout_failed"})
+			return
+		}
+		if err := auditEvent(r.Context(), tx, r, "user", userID, "auth.logout", "success", "session", "", nil); err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "audit_write_failed"})
+			return
+		}
+		if err := tx.Commit(); err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "logout_commit_failed"})
+			return
+		}
+	}
+	s.clearSessionCookies(w)
+	write(w, http.StatusOK, response{"status": "logged_out"})
+}
+
+func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		authorized, csrfFailure := s.adminAuthorization(r)
+		if !authorized {
+			_ = auditEvent(r.Context(), s.db, r, "user", "", "auth.admin.failure", "denied", "api", r.URL.Path, map[string]any{"method": r.Method})
+			write(w, http.StatusUnauthorized, response{"error": "unauthorized"})
+			return
+		}
+		if csrfFailure {
+			_ = auditEvent(r.Context(), s.db, r, "user", "", "auth.csrf.failure", "denied", "api", r.URL.Path, map[string]any{"method": r.Method})
+			write(w, http.StatusForbidden, response{"error": "csrf_validation_failed"})
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
+	authorized, csrfFailure := s.adminAuthorization(r)
+	if !authorized {
+		_ = auditEvent(r.Context(), s.db, r, "user", "", "auth.admin.failure", "denied", "api", r.URL.Path, map[string]any{"method": r.Method})
+		write(w, http.StatusUnauthorized, response{"error": "unauthorized"})
+		return false
+	}
+	if csrfFailure {
+		_ = auditEvent(r.Context(), s.db, r, "user", "", "auth.csrf.failure", "denied", "api", r.URL.Path, map[string]any{"method": r.Method})
+		write(w, http.StatusForbidden, response{"error": "csrf_validation_failed"})
+		return false
+	}
+	return true
+}
+
+func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.db.QueryContext(r.Context(), `SELECT id,username,display_name,role,disabled,created_at,last_login_at
+		FROM users ORDER BY username COLLATE NOCASE`)
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "user_list_failed"})
+		return
+	}
+	defer rows.Close()
+	items := make([]map[string]any, 0)
+	for rows.Next() {
+		var id, username, displayName, role, createdAt string
+		var disabled int
+		var lastLogin sql.NullString
+		if err := rows.Scan(&id, &username, &displayName, &role, &disabled, &createdAt, &lastLogin); err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "user_list_failed"})
+			return
+		}
+		items = append(items, map[string]any{
+			"id": id, "username": username, "display_name": displayName, "role": role,
+			"disabled": disabled != 0, "created_at": createdAt, "last_login_at": lastLogin.String,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "user_list_failed"})
+		return
+	}
+	write(w, http.StatusOK, response{"items": items, "count": len(items)})
+}
+
+func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Username    string `json:"username"`
+		DisplayName string `json:"display_name"`
+		Password    string `json:"password"`
+		Role        string `json:"role"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	in.Username = strings.TrimSpace(in.Username)
+	in.DisplayName = strings.TrimSpace(in.DisplayName)
+	in.Role = strings.ToLower(strings.TrimSpace(in.Role))
+	if !validUsername(in.Username) {
+		write(w, http.StatusBadRequest, response{"error": "invalid_username"})
+		return
+	}
+	if in.DisplayName == "" {
+		in.DisplayName = in.Username
+	}
+	if len(in.DisplayName) > 120 || (in.Role != "admin" && in.Role != "enroller") {
+		write(w, http.StatusBadRequest, response{"error": "invalid_user_details"})
+		return
+	}
+	if err := validatePassword(in.Password); err != nil {
+		write(w, http.StatusBadRequest, response{"error": err.Error()})
+		return
+	}
+	passwordHash, err := hashPassword(in.Password)
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "password_hash_failed"})
+		return
+	}
+	id := uuid()
+	_, err = s.db.ExecContext(r.Context(),
+		"INSERT INTO users(id,username,display_name,password_hash,role) VALUES(?,?,?,?,?)",
+		id, in.Username, in.DisplayName, passwordHash, in.Role)
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			write(w, http.StatusConflict, response{"error": "username_already_exists"})
+			return
+		}
+		write(w, http.StatusInternalServerError, response{"error": "user_create_failed"})
+		return
+	}
+	actorID := sessionUserID(r, s.db)
+	_ = auditEvent(r.Context(), s.db, r, "user", actorID, "user.created", "success", "user", id,
+		map[string]any{"username": in.Username, "role": in.Role})
+	write(w, http.StatusCreated, response{"id": id, "username": in.Username, "display_name": in.DisplayName, "role": in.Role})
+}
+
+func (s *Server) disableUser(w http.ResponseWriter, r *http.Request) {
+	targetID := r.PathValue("id")
+	var role string
+	var disabled int
+	if err := s.db.QueryRowContext(r.Context(), "SELECT role,disabled FROM users WHERE id=?", targetID).Scan(&role, &disabled); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			write(w, http.StatusNotFound, response{"error": "user_not_found"})
+		} else {
+			write(w, http.StatusInternalServerError, response{"error": "user_lookup_failed"})
+		}
+		return
+	}
+	if disabled != 0 {
+		write(w, http.StatusOK, response{"status": "already_disabled"})
+		return
+	}
+	if role == "admin" {
+		var activeAdmins int
+		if err := s.db.QueryRowContext(r.Context(), "SELECT count(*) FROM users WHERE role='admin' AND disabled=0").Scan(&activeAdmins); err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "admin_count_failed"})
+			return
+		}
+		if activeAdmins <= 1 {
+			write(w, http.StatusConflict, response{"error": "cannot_disable_last_administrator"})
+			return
+		}
+	}
+	tx, err := s.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "user_disable_failed"})
+		return
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(r.Context(), "UPDATE users SET disabled=1,updated_at=? WHERE id=?",
+		time.Now().UTC().Format(time.RFC3339Nano), targetID); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "user_disable_failed"})
+		return
+	}
+	if _, err := tx.ExecContext(r.Context(), "DELETE FROM admin_sessions WHERE user_id=?", targetID); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "user_session_revoke_failed"})
+		return
+	}
+	actorID := sessionUserID(r, s.db)
+	if err := auditEvent(r.Context(), tx, r, "user", actorID, "user.disabled", "success", "user", targetID, nil); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "audit_write_failed"})
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "user_disable_commit_failed"})
+		return
+	}
+	write(w, http.StatusOK, response{"status": "disabled"})
+}
+
+func sessionUserID(r *http.Request, db *sql.DB) string {
+	cookie, err := r.Cookie("euryphos_admin_session")
+	if err != nil || cookie.Value == "" {
+		return ""
+	}
+	var id string
+	_ = db.QueryRowContext(r.Context(), "SELECT user_id FROM admin_sessions WHERE token_hash=?", hash(cookie.Value)).Scan(&id)
+	return id
+}
+
+func authenticateEnrollment(ctx context.Context, db *sql.DB, username, password string) (authUser, error) {
+	failures, err := loginFailures(ctx, db, &http.Request{RemoteAddr: "unknown"}, "auth.enrollment.failure")
+	_ = failures
+	_ = err
+	user, err := loadUserByUsername(ctx, db, username)
+	if err != nil || user.Disabled || (user.Role != "admin" && user.Role != "enroller") || !verifyPassword(user.PasswordHash, password) {
+		return authUser{}, errors.New("invalid enrollment credentials")
+	}
+	return user, nil
+}
+
+func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Username  string `json:"username"`
+		Password  string `json:"password"`
+		Hostname  string `json:"hostname"`
+		OSFamily  string `json:"os_family"`
+		OSVersion string `json:"os_version"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	failures, err := loginFailures(r.Context(), s.db, r, "auth.enrollment.failure")
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "enrollment_check_failed"})
+		return
+	}
+	if failures >= maxLoginFailures {
+		write(w, http.StatusTooManyRequests, response{"error": "enrollment_rate_limited"})
+		return
+	}
+	user, err := loadUserByUsername(r.Context(), s.db, in.Username)
+	if err != nil || user.Disabled || (user.Role != "admin" && user.Role != "enroller") || !verifyPassword(user.PasswordHash, in.Password) {
+		_ = auditEvent(r.Context(), s.db, r, "user", strings.TrimSpace(in.Username),
+			"auth.enrollment.failure", "denied", "enrollment", "", map[string]any{"reason": "invalid_credentials"})
+		write(w, http.StatusUnauthorized, response{"error": "invalid_enrollment_credentials"})
+		return
+	}
+
+	id := uuid()
+	secret := randomToken()
+	tx, err := s.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "database_error"})
+		return
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(r.Context(),
+		"INSERT INTO devices(id, hostname, os_family, os_version, token_hash) VALUES (?, ?, ?, ?, ?)",
+		id, in.Hostname, in.OSFamily, in.OSVersion, hash(secret)); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "enrollment_failed"})
+		return
+	}
+	if err := auditEvent(r.Context(), tx, r, "user", user.ID, "device.enrolled", "pending_approval",
+		"device", id, map[string]any{"hostname": in.Hostname, "os_family": in.OSFamily}); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "audit_write_failed"})
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "enrollment_commit_failed"})
+		return
+	}
+	write(w, http.StatusCreated, response{"device_id": id, "device_token": secret, "status": "pending_approval"})
+}
