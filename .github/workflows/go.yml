@@ -39,6 +39,18 @@ jobs:
               if (!preflight || !approval || preflight >= approval) exit 1
             }
           ' scripts/install.sh
+      - name: Verify one maintenance approval covers activation
+        shell: bash
+        run: |
+          awk '
+            /^confirm_service_activation\(\)/ { inside = 1 }
+            inside && /read -r/ { extra_prompt = 1 }
+            inside && /^}/ { inside = 0 }
+            END {
+              if (extra_prompt || inside) exit 1
+            }
+          ' scripts/install.sh
+          grep -Fq 'EURYPHOS_CONFIRM_UPGRADE=1' scripts/cluster-update.sh
       - name: Build server
         run: go build -trimpath ./cmd/euryphos-server
       - name: Upload resolved module metadata
