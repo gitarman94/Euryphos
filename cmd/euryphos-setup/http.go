@@ -16,7 +16,6 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf8"
-	"regexp"
 	"time"
 
 	"golang.org/x/crypto/ssh"
