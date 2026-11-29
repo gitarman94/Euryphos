@@ -238,7 +238,7 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 
 	refreshed := target.state
-	if err := inspectTargetPreflight(target.client, &refreshed, target.useSudo); err != nil {
+	if err := inspectTargetPreflight(target.client, &refreshed, target.useSudo, true); err != nil {
 		a.setError(err)
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
 		return
@@ -374,7 +374,7 @@ func (a *setupApp) install(w http.ResponseWriter, r *http.Request) {
 	// Recheck blockers immediately before execution. These checks do not change
 	// the approved plan or its pinned installer.
 	refreshed := target.state
-	if err := inspectTargetPreflight(target.client, &refreshed, target.useSudo); err != nil {
+	if err := inspectTargetPreflight(target.client, &refreshed, target.useSudo, true); err != nil {
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
 		return
 	}
