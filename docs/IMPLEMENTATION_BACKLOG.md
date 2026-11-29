@@ -36,7 +36,7 @@ The following is the baseline to preserve and verify against source before each 
 - The Master now owns a version-1 deployment manifest at `/var/lib/euryphos/deployment/manifest.json`; the authenticated manifest API reads it. The Debian installer creates/preserves it on first install/upgrades.
 - `cmd/euryphos-setup` is an initial workstation-driven Setup app: local loopback browser UI, SSH password/private-key/agent authentication, first-use host-key verification, Debian 13/root preflight, Basic Master + SQLite install, health check and first primary-admin bootstrap. It measures cgroup-aware CPU/RAM, `/var/lib` disk capacity and TCP 80/8080; occupied ports and unreachable GitHub access block installation. Plan generation checks the exact pinned GitHub source-archive endpoint (HTTPS where target `curl` is available; otherwise TCP-only reachability is explicitly reported) and checks configured Debian APT repositories by downloading signed indexes into temporary state/cache directories with APT update hooks disabled. The review screen displays a SHA-256-bound plan (target, actions, source commit and installer checksum); approval rechecks the remote blockers and executes the exact installer bytes held in memory. Plans expire after 15 minutes and are consumed once. Custom remains disabled, and existing Euryphos installations are not overwritten.
 - `scripts/cluster-update.sh` remains an interim HTTPS-based helper for an existing one-Master deployment; it is not the fresh-install path and requires a trusted HTTPS certificate.
-- Main Server now has a separate Maintenance navigation area. Local account creation, role changes, enable/disable, administrator-driven password resets and the audit log have moved there; the primary administrator cannot be disabled or demoted, role/password/disable actions revoke active sessions where applicable, and operations are audited. Password self-service/recovery, certificate lifecycle, service controls, backup/restore, database maintenance and launching Setup from Maintenance are still outstanding.
+- Main Server now has a separate Maintenance navigation area. Local account creation, role changes, enable/disable, administrator-driven password resets, authenticated self-service password changes and the audit log are available there. Self-service change requires the current password, enforces the 15-character minimum, revokes all active sessions and is audited; failed current-password attempts are audited. The primary administrator cannot be disabled or demoted. Forgotten-password recovery, certificate lifecycle, service controls, backup/restore, database maintenance and launching Setup from Maintenance are still outstanding.
 - NATS, external database backend, certificate/PKI and HTTPS runtime, Custom/multi-node Setup, the remaining Maintenance modules (recovery, certificate/service/database/backup/deployment controls), full lifecycle orchestration, telemetry pipeline and full fleet-management actions are not implemented.
 
 Re-check source and latest CI before relying on this list. Do not treat an earlier successful CI run as evidence for code changed afterward.
@@ -77,13 +77,13 @@ These are prerequisites for implementation because they define safe boundaries a
 
 Implemented in the current increment:
 - Persistent Maintenance navigation and a Maintenance landing page are served by the always-running Main Server, separate from fleet navigation.
-- Account administration is in Maintenance → Accounts: list/create accounts, set administrator or enrollment-only role, enable/disable accounts and reset another user's password.
+- Account administration is in Maintenance → Accounts: list/create accounts, set administrator or enrollment-only role, enable/disable accounts and reset another user's password. A signed-in administrator can also change their own password from Maintenance using the current password.
 - The primary administrator cannot be disabled or demoted. Active administrator-count checks protect the last active administrator.
-- Role changes, password resets and disablement revoke the target user's active browser sessions. Account create/role/enable/disable/reset operations are written to the audit log.
+- Role changes, password resets, self-service password changes and disablement revoke the target user's active browser sessions. Account create/role/enable/disable/reset/change operations are written to the audit log; rejected current-password attempts are also recorded.
 - The audit log is reachable from Maintenance.
 
 Remaining:
-- Add authenticated self-service password change/recovery and complete host-administrator break-glass documentation/testing. Preserve the existing root/installer primary-password reset CLI until a replacement recovery path is proven.
+- Add a secure forgotten-password recovery flow for administrators who cannot use their normal session, and complete host-administrator break-glass documentation/testing. Preserve the existing root/installer primary-password reset CLI until an alternative browser-independent recovery path is proven.
 - Add certificate inventory, renewal/replacement and TLS trust status after the certificate runtime exists.
 - Add server component health and narrowly allowlisted service controls.
 - Add database connectivity/health, integrity/maintenance, backup and restore operations; do not expose arbitrary SQL or shell commands.
@@ -93,7 +93,7 @@ Remaining:
 
 Acceptance:
 - Routine account administration is exposed only from Maintenance, not the fleet navigation.
-- Role, enablement, password-reset and account creation operations are permission checked, audited and covered by tests; disabling/demoting protected administrators is rejected.
+- Role, enablement, administrator-driven password reset, self-service password change and account creation operations are permission checked, audited and covered by tests; disabling/demoting protected administrators is rejected.
 - Password recovery works when the administrator's normal browser session cannot be used, without reinstalling or destroying customer data.
 - Certificate, service, database, backup and deployment actions are offered only after their underlying runtime and safety/rollback behavior are implemented and tested.
 
