@@ -330,7 +330,7 @@ func inspectTarget(client *ssh.Client, host string, port int, username string) (
 		Host: host, Port: port, Username: username, OS: "Debian", Version: version,
 		Architecture: arch, CanRoot: true, Connected: true, ExistingInstallation: existing,
 	}
-	if err := inspectTargetPreflight(client, &state, uid != "0", false); err != nil {
+	if err := inspectTargetPreflight(client, &state, uid != "0", false, ""); err != nil {
 		return targetState{}, false, err
 	}
 	return state, uid != "0", nil
@@ -338,6 +338,7 @@ func inspectTarget(client *ssh.Client, host string, port int, username string) (
 
 const targetPreflightScript = `set -euo pipefail
 verify_apt="${1:-0}"
+source_sha="${2:-}"
 
 detect_cpu_count() {
   local count quota period limited quota_file period_file
@@ -399,9 +400,13 @@ port_80_state="$(port_state 80)"
 port_8080_state="$(port_state 8080)"
 
 github_access="unreachable"
+source_url="https://codeload.github.com/gitarman94/Euryphos/tar.gz/refs/heads/main"
+if [[ "$source_sha" =~ ^[a-fA-F0-9]{40}$ ]]; then
+  source_url="https://api.github.com/repos/gitarman94/Euryphos/tarball/$source_sha"
+fi
 if command -v curl >/dev/null 2>&1; then
   if curl -fsSL --connect-timeout 4 --max-time 12 https://api.github.com/zen >/dev/null 2>&1 &&
-     curl -fsSL --connect-timeout 4 --max-time 20 https://codeload.github.com/gitarman94/Euryphos/tar.gz/refs/heads/main -o /dev/null 2>&1; then
+     curl -fsSL --connect-timeout 4 --max-time 30 "$source_url" -o /dev/null 2>&1; then
     github_access="https_verified"
   elif timeout 5 bash -c 'exec 3<>/dev/tcp/api.github.com/443 && exec 4<>/dev/tcp/codeload.github.com/443' >/dev/null 2>&1; then
     github_access="tcp_only"
@@ -436,6 +441,7 @@ if [[ "$verify_apt" == "1" ]]; then
     -o "Acquire::Retries=0" \
     -o "Acquire::http::Timeout=12" \
     -o "Acquire::https::Timeout=12" \
+    -o "APT::Update::Error-Mode=any" \
     -o "APT::Get::List-Cleanup=0" \
     -o "APT::Update::Pre-Invoke::=" \
     -o "APT::Update::Post-Invoke::=" \
@@ -451,7 +457,7 @@ fi
 printf '__EURYPHOS_APT_MIRRORS__=%s\n' "$apt_mirrors"
 printf '__EURYPHOS_APT_DETAIL__=%s\n' "$apt_detail"`;
 
-func inspectTargetPreflight(client *ssh.Client, state *targetState, useSudo, verifyMirrors bool) error {
+func inspectTargetPreflight(client *ssh.Client, state *targetState, useSudo, verifyMirrors bool, sourceSHA string) error {
 	prefix := ""
 	if useSudo {
 		prefix = "sudo -n "
@@ -460,7 +466,10 @@ func inspectTargetPreflight(client *ssh.Client, state *targetState, useSudo, ver
 	if verifyMirrors {
 		verifyArg = "1"
 	}
-	command := prefix + "bash -s -- " + verifyArg + " <<'EURYPHOS_SETUP_PREFLIGHT'\n" + targetPreflightScript + "\nEURYPHOS_SETUP_PREFLIGHT"
+	if sourceSHA != "" && !regexp.MustCompile(`^[a-fA-F0-9]{40}$`).MatchString(sourceSHA) {
+		return errors.New("invalid source commit provided to target preflight")
+	}
+	command := prefix + "bash -s -- " + verifyArg + " " + sourceSHA + " <<'EURYPHOS_SETUP_PREFLIGHT'\n" + targetPreflightScript + "\nEURYPHOS_SETUP_PREFLIGHT"
 	output, err := remoteOutput(client, command)
 	if err != nil {
 		return fmt.Errorf("could not complete the target resource, package-mirror and network preflight: %w", err)
