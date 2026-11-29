@@ -1163,3 +1163,82 @@ Not yet implemented:
 - Multi-Master HA and rolling upgrades; the current application is single-Master and SQLite-only.
 
 Do not broaden the remote updater to update a role until that component has a real installer/update path, compatible-version policy, backups, health checks and rollback tests. Current Basic profile code does not install NATS; the manifest accurately records only Master and embedded SQLite.
+
+
+---
+
+## 23. Workstation-driven Setup bootstrap (current implementation)
+
+This section supersedes the earlier planned wording that described Setup as a web UI hosted by the Master. **Initial Setup runs on the administrator's workstation.** It can bootstrap a remote Debian server that has no Euryphos installation and no Euryphos HTTPS endpoint yet.
+
+### Execution model
+
+New Go application:
+- `cmd/euryphos-setup/main.go`: local launcher, random loopback port, random local API token, browser launch and shutdown cleanup.
+- `cmd/euryphos-setup/http.go`: local UI/API controller, pinned installer download, remote install orchestration, streamed logs and first-admin creation.
+- `cmd/euryphos-setup/ssh.go`: SSH authentication, known-host verification, target preflight and remote system inspection.
+- `cmd/euryphos-setup/ui.html`: browser-based wizard rendered on the workstation.
+- `cmd/euryphos-setup/setup_test.go`: loopback/API, username and local known-host permissions tests.
+
+Run from the repository root on the workstation (requires local Go toolchain for this development build):
+
+```bash
+go run ./cmd/euryphos-setup
+```
+
+It binds to `127.0.0.1:0`, prints the random local URL, and opens the default browser. Use `--no-browser` to suppress automatic browser launch. The app only accepts loopback peers and requires a random per-run header token for its local API. It does not listen on a network interface and does not require the remote server to host a GUI.
+
+### Initial remote connection
+
+- Operator enters target hostname/IP, SSH port, SSH username and one of password, workstation private-key file or SSH agent authentication.
+- SSH usernames accept UPN/down-level AD-style forms such as `user@domain` and `DOMAIN\\user` when the remote sshd/PAM policy is configured to authenticate them.
+- GSSAPI/Kerberos and Microsoft Entra/Azure-specific SSH authentication are not integrated in this first build. Do not claim federation support based only on accepting a domain-qualified username.
+- On unknown host key, Setup displays its SHA-256 fingerprint and requires the operator to verify it via the remote console or another trusted channel before trusting it. Accepted key is added to the workstation's `~/.ssh/known_hosts`; changed/mismatched existing keys fail closed.
+- Inspects `/etc/os-release`, architecture, systemd, apt and root privilege. Current supported target is Debian 13, and the account must be root or have non-interactive sudo to root.
+- Requires the remote SSH service to already be installed, enabled and reachable. A server with no SSH daemon/reachable management channel cannot be bootstrapped over the network; use the hosting console to enable SSH first.
+- Checks for an existing Euryphos binary at `/opt/euryphos/current/euryphos-server` and refuses to treat an existing deployment as a clean first install.
+
+No Master URL, service HTTPS certificate or remote Setup port is used during this bootstrap. The workstation's SSH connection is the initial secure channel.
+
+### Current executable profile and installation
+
+The UI currently offers an executable Basic profile only: **Master + embedded SQLite on the connected Debian 13 host**. Custom is a visible design option, but installation is disabled for it because NATS, remote SQL Server, multiple Master and multi-node installer/rollback paths do not exist yet. Do not describe NATS as installed by Basic.
+
+On approval the workstation controller:
+1. Resolves the current GitHub `main` commit SHA.
+2. Downloads `scripts/install.sh` pinned to that exact SHA.
+3. Transfers the script over the authenticated SSH session to a uniquely scoped temporary file.
+4. Runs it on the target with `EURYPHOS_SOURCE_BUILD=1` and the pinned `EURYPHOS_SOURCE_SHA`, as root or with `sudo -n`.
+5. Collects remote output and checks `http://127.0.0.1:80/api/health` from the target over SSH after install.
+6. Uses the installer's existing local manifest creation path. Master manifest default remains `/var/lib/euryphos/deployment/manifest.json`.
+
+The local controller requires workstation and remote host connectivity to GitHub and Debian package repositories for this source-build workflow. A packaged signed workstation binary and offline artifact bundle are future release work.
+
+### First primary administrator creation
+
+The Main Server-hosted `GET /setup` page and `/assets/setup.js` route have been removed. After the Master health check succeeds, the workstation Setup UI asks for the first primary administrator and posts the JSON request through SSH to the Master localhost endpoint `http://127.0.0.1:80/api/v1/auth/setup`. The request body is streamed to remote `curl` stdin; the password is not placed in the shell command, persisted in the manifest or stored in remote config.
+
+The server-side `POST /api/v1/auth/setup` endpoint now rejects non-loopback source addresses. It still checks that no administrator exists and uses the existing password validation/hash/audit behavior. Login UI for an uninitialized server explains that initial Setup must be run from the workstation.
+
+Ongoing account creation, role/disablement changes, password resets and recovery still require the separate persistent Main Server → Maintenance implementation. Do not confuse first-admin bootstrap with ongoing account administration.
+
+### TLS/certificates and limitations
+
+- No HTTPS Master URL is needed to bootstrap a blank target. SSH encrypts the workstation-to-host connection before Euryphos is present.
+- The current Euryphos Main Server still does not implement its own TLS listener or consume the future imported/generated certificate configuration. Setup currently warns about this and does not claim HTTPS/mTLS is installed.
+- Certificate upload, self-signed service/web certificate generation, private CA, certificate renewal/rotation, and internal mTLS remain unimplemented.
+- Custom topology layout, node addition/removal, remote SQL Server, NATS, multi-Master, Windows remoting, coordinated multi-node upgrades and persistent Setup operation journal remain unimplemented.
+- Existing-cluster updates/reconfiguration are not yet handled by this local GUI. It detects existing Euryphos and refuses the clean-install path instead of overwriting it.
+- `scripts/cluster-update.sh` is an interim CLI helper for an already-running single Master. It retrieves the manifest using the Master HTTPS API, so it requires a valid, workstation-trusted HTTPS certificate. It is not the clean-install bootstrap path, and it is not a multi-node updater.
+
+### Current validation and safe next increments
+
+CI builds the new `cmd/euryphos-setup` package alongside the server and runs its tests. Relevant server tests verify that the old Main Server Setup page is absent and that non-loopback callers cannot invoke first-admin bootstrap.
+
+Next Setup increments should be separate and testable:
+1. Certificate management and actual Master HTTPS/TLS listener integration (upload/import, locally generated self-signed certificate, CA trust, renewal/rotation).
+2. Add a manifest view/editor in the workstation UI and read the existing Master manifest over SSH; support adding/reconfiguring nodes without local config files.
+3. Component-aware, dependency-ordered orchestration with per-host credentials and identity references, durable operation journal, approval, health checks, resume and rollback.
+4. Enable Custom topologies only when their NATS/database component installers and runtime integrations are complete.
+5. Package signed workstation binaries for Windows, macOS and Linux; add Entra/GSSAPI-specific authentication adapters where required.
+
