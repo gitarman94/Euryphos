@@ -1,0 +1,259 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type configExecutor interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+type settingDefinition struct {
+	Key         string
+	Default     string
+	ValueType   string
+	Category    string
+	Description string
+	MinInt      int64
+	MaxInt      int64
+}
+
+var serverSettingDefaults = []settingDefinition{
+	{Key: "retention.default_days", Default: "90", ValueType: "integer", Category: "retention", Description: "Default age in days for historical operational data before it becomes eligible for cleanup.", MinInt: 1, MaxInt: 3650},
+	{Key: "database.maintenance.enabled", Default: "true", ValueType: "boolean", Category: "database", Description: "Enables scheduled SQLite maintenance tasks."},
+	{Key: "database.maintenance.optimize_interval_seconds", Default: "86400", ValueType: "integer", Category: "database", Description: "Minimum interval between SQLite query-planner optimization runs.", MinInt: 3600, MaxInt: 604800},
+	{Key: "database.maintenance.wal_monitor_interval_seconds", Default: "300", ValueType: "integer", Category: "database", Description: "Interval for collecting SQLite WAL and database health measurements.", MinInt: 30, MaxInt: 3600},
+	{Key: "database.maintenance.integrity_check_interval_seconds", Default: "604800", ValueType: "integer", Category: "database", Description: "Interval between routine SQLite integrity checks.", MinInt: 86400, MaxInt: 2592000},
+	{Key: "database.maintenance.deep_check_interval_seconds", Default: "2592000", ValueType: "integer", Category: "database", Description: "Interval between full SQLite integrity checks.", MinInt: 604800, MaxInt: 7776000},
+	{Key: "database.maintenance.cleanup_batch_size", Default: "1000", ValueType: "integer", Category: "database", Description: "Maximum historical rows removed by one retention-cleanup batch.", MinInt: 100, MaxInt: 10000},
+	{Key: "agents.default_checkin_interval_seconds", Default: "30", ValueType: "integer", Category: "agents", Description: "Suggested default agent check-in interval; local agent policy and configuration remain authoritative.", MinInt: 5, MaxInt: 3600},
+	{Key: "jobs.default_timeout_seconds", Default: "14400", ValueType: "integer", Category: "jobs", Description: "Default endpoint job execution timeout.", MinInt: 60, MaxInt: 86400},
+	{Key: "jobs.default_retry_limit", Default: "3", ValueType: "integer", Category: "jobs", Description: "Default retry limit for actions explicitly marked safe to retry.", MinInt: 0, MaxInt: 20},
+}
+
+type ServerSetting struct {
+	Key          string `json:"key"`
+	Value        any    `json:"value"`
+	DefaultValue any    `json:"default_value"`
+	ValueType    string `json:"value_type"`
+	Category     string `json:"category"`
+	Description  string `json:"description"`
+	UpdatedAt    string `json:"updated_at"`
+	UpdatedBy    string `json:"updated_by"`
+}
+
+// ConfigManager is the single read/write path for persisted server settings.
+// Its short-lived cache is refreshed periodically so direct, authorized database
+// edits are detected without requiring a server restart.
+type ConfigManager struct {
+	db          *sql.DB
+	mu          sync.RWMutex
+	values      map[string]string
+	updatedAt   map[string]string
+	updatedBy   map[string]string
+	loadedAt    time.Time
+	refreshAge  time.Duration
+}
+
+func seedServerConfig(ctx context.Context, exec configExecutor) error {
+	for _, def := range serverSettingDefaults {
+		if _, err := exec.ExecContext(ctx, `INSERT OR IGNORE INTO server_config
+			(setting_key, setting_value, default_value, value_type, category, description)
+			VALUES (?, ?, ?, ?, ?, ?)`, def.Key, def.Default, def.Default, def.ValueType, def.Category, def.Description); err != nil {
+			return fmt.Errorf("seed server setting %s: %w", def.Key, err)
+		}
+	}
+	return nil
+}
+
+func NewConfigManager(ctx context.Context, db *sql.DB) (*ConfigManager, error) {
+	manager := &ConfigManager{
+		db: db, values: make(map[string]string), updatedAt: make(map[string]string),
+		updatedBy: make(map[string]string), refreshAge: 10 * time.Second,
+	}
+	if err := manager.Reload(ctx); err != nil {
+		return nil, err
+	}
+	return manager, nil
+}
+
+func (m *ConfigManager) Reload(ctx context.Context) error {
+	rows, err := m.db.QueryContext(ctx, `SELECT setting_key, setting_value, updated_at, updated_by
+		FROM server_config`)
+	if err != nil {
+		return fmt.Errorf("read server configuration: %w", err)
+	}
+	defer rows.Close()
+	values := make(map[string]string)
+	updatedAt := make(map[string]string)
+	updatedBy := make(map[string]string)
+	for rows.Next() {
+		var key, value, at, by string
+		if err := rows.Scan(&key, &value, &at, &by); err != nil {
+			return fmt.Errorf("scan server configuration: %w", err)
+		}
+		values[key], updatedAt[key], updatedBy[key] = value, at, by
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate server configuration: %w", err)
+	}
+	m.mu.Lock()
+	m.values, m.updatedAt, m.updatedBy, m.loadedAt = values, updatedAt, updatedBy, time.Now()
+	m.mu.Unlock()
+	return nil
+}
+
+func (m *ConfigManager) refreshIfStale(ctx context.Context) error {
+	m.mu.RLock()
+	stale := m.loadedAt.IsZero() || time.Since(m.loadedAt) >= m.refreshAge
+	m.mu.RUnlock()
+	if stale {
+		return m.Reload(ctx)
+	}
+	return nil
+}
+
+func settingDefinitionFor(key string) (settingDefinition, bool) {
+	for _, def := range serverSettingDefaults {
+		if def.Key == key {
+			return def, true
+		}
+	}
+	return settingDefinition{}, false
+}
+
+func normalizeSettingValue(def settingDefinition, value any) (string, error) {
+	switch def.ValueType {
+	case "integer":
+		var parsed int64
+		switch v := value.(type) {
+		case json.Number:
+			n, err := v.Int64()
+			if err != nil { return "", errors.New("setting value must be an integer") }
+			parsed = n
+		case int:
+			parsed = int64(v)
+		case int64:
+			parsed = v
+		case float64:
+			if v != float64(int64(v)) { return "", errors.New("setting value must be an integer") }
+			parsed = int64(v)
+		case string:
+			n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			if err != nil { return "", errors.New("setting value must be an integer") }
+			parsed = n
+		default:
+			return "", errors.New("setting value must be an integer")
+		}
+		if parsed < def.MinInt || parsed > def.MaxInt {
+			return "", fmt.Errorf("setting must be between %d and %d", def.MinInt, def.MaxInt)
+		}
+		return strconv.FormatInt(parsed, 10), nil
+	case "boolean":
+		v, ok := value.(bool)
+		if !ok { return "", errors.New("setting value must be a boolean") }
+		return strconv.FormatBool(v), nil
+	case "string":
+		v, ok := value.(string)
+		if !ok || len(v) > 4096 { return "", errors.New("setting value must be a string no longer than 4096 bytes") }
+		return v, nil
+	default:
+		return "", errors.New("unsupported server setting type")
+	}
+}
+
+func settingJSONValue(valueType, raw string) any {
+	switch valueType {
+	case "integer":
+		value, err := strconv.ParseInt(raw, 10, 64)
+		if err == nil { return value }
+	case "boolean":
+		value, err := strconv.ParseBool(raw)
+		if err == nil { return value }
+	}
+	return raw
+}
+
+func (m *ConfigManager) Set(ctx context.Context, key string, value any, actor string) (ServerSetting, error) {
+	def, ok := settingDefinitionFor(key)
+	if !ok {
+		return ServerSetting{}, errors.New("setting is not customer-configurable")
+	}
+	raw, err := normalizeSettingValue(def, value)
+	if err != nil { return ServerSetting{}, fmt.Errorf("%s: %w", key, err) }
+	result, err := m.db.ExecContext(ctx, `UPDATE server_config
+		SET setting_value=?, updated_at=CURRENT_TIMESTAMP, updated_by=?
+		WHERE setting_key=?`, raw, actor, key)
+	if err != nil { return ServerSetting{}, fmt.Errorf("save server setting: %w", err) }
+	if count, _ := result.RowsAffected(); count == 0 {
+		return ServerSetting{}, errors.New("server setting has not been initialized; run the database schema upgrade")
+	}
+	if err := m.Reload(ctx); err != nil { return ServerSetting{}, err }
+	items, err := m.List(ctx)
+	if err != nil { return ServerSetting{}, err }
+	for _, item := range items {
+		if item.Key == key { return item, nil }
+	}
+	return ServerSetting{}, errors.New("updated server setting could not be reloaded")
+}
+
+func (m *ConfigManager) List(ctx context.Context) ([]ServerSetting, error) {
+	if err := m.refreshIfStale(ctx); err != nil { return nil, err }
+	m.mu.RLock()
+	values := make(map[string]string, len(m.values))
+	updatedAt := make(map[string]string, len(m.updatedAt))
+	updatedBy := make(map[string]string, len(m.updatedBy))
+	for key, value := range m.values { values[key] = value }
+	for key, value := range m.updatedAt { updatedAt[key] = value }
+	for key, value := range m.updatedBy { updatedBy[key] = value }
+	m.mu.RUnlock()
+	items := make([]ServerSetting, 0, len(serverSettingDefaults))
+	for _, def := range serverSettingDefaults {
+		raw, ok := values[def.Key]
+		if !ok { raw = def.Default }
+		items = append(items, ServerSetting{
+			Key: def.Key, Value: settingJSONValue(def.ValueType, raw),
+			DefaultValue: settingJSONValue(def.ValueType, def.Default), ValueType: def.ValueType,
+			Category: def.Category, Description: def.Description,
+			UpdatedAt: updatedAt[def.Key], UpdatedBy: updatedBy[def.Key],
+		})
+	}
+	return items, nil
+}
+
+func (m *ConfigManager) Int(ctx context.Context, key string) (int, error) {
+	def, ok := settingDefinitionFor(key)
+	if !ok || def.ValueType != "integer" { return 0, errors.New("integer setting is not defined") }
+	if err := m.refreshIfStale(ctx); err != nil { return 0, err }
+	m.mu.RLock()
+	raw, found := m.values[key]
+	m.mu.RUnlock()
+	if !found { raw = def.Default }
+	value, err := strconv.Atoi(raw)
+	if err != nil { return 0, fmt.Errorf("invalid stored setting %s: %w", key, err) }
+	if int64(value) < def.MinInt || int64(value) > def.MaxInt {
+		return 0, fmt.Errorf("stored setting %s is outside its supported range", key)
+	}
+	return value, nil
+}
+
+func (m *ConfigManager) Bool(ctx context.Context, key string) (bool, error) {
+	def, ok := settingDefinitionFor(key)
+	if !ok || def.ValueType != "boolean" { return false, errors.New("boolean setting is not defined") }
+	if err := m.refreshIfStale(ctx); err != nil { return false, err }
+	m.mu.RLock()
+	raw, found := m.values[key]
+	m.mu.RUnlock()
+	if !found { raw = def.Default }
+	value, err := strconv.ParseBool(raw)
+	if err != nil { return false, fmt.Errorf("invalid stored setting %s: %w", key, err) }
+	return value, nil
+}
