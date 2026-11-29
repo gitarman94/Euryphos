@@ -1711,20 +1711,19 @@ func TestInitialAdministratorSetupRouteLifecycle(t *testing.T) {
 	}
 }
 
-func TestResetPrimaryAdminPasswordRevokesSessionsAndRecoveryTokens(t *testing.T) {
+func TestResetPrimaryAdminPasswordRevokesSessions(t *testing.T) {
 	db, err := openDatabase(filepath.Join(t.TempDir(), "password-reset.db"))
 	if err != nil { t.Fatal(err) }
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
-		server := &Server{db: db}
+	server := &Server{db: db}
 	setupBody := `{"username":"reset-admin","password":"original-admin-password"}`
 	performRequest(t, apiRoutes(server), http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
 	user, err := loadUserByUsername(ctx, db, "reset-admin")
 	if err != nil { t.Fatal(err) }
 	if _, err := db.ExecContext(ctx, "INSERT INTO admin_sessions(token_hash,csrf_hash,user_id,expires_at) VALUES(?,?,?,?)", hash("session-token"), hash("csrf-token"), user.ID, time.Now().UTC().Add(time.Hour).Format(time.RFC3339Nano)); err != nil { t.Fatal(err) }
-	if _, _, err := issueSetupToken(ctx, db, 1); err != nil { t.Fatal(err) }
 
 	newPassword := "a-new-strong-admin-password"
 	if err := resetPrimaryAdminPassword(ctx, db, newPassword); err != nil { t.Fatal(err) }
@@ -1733,12 +1732,11 @@ func TestResetPrimaryAdminPasswordRevokesSessionsAndRecoveryTokens(t *testing.T)
 	if !verifyPassword(updated.PasswordHash, newPassword) || verifyPassword(updated.PasswordHash, "original-admin-password") {
 		t.Fatal("primary administrator password was not replaced correctly")
 	}
-	var sessions, tokens, auditEvents int
+	var sessions, auditEvents int
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM admin_sessions WHERE user_id=?", user.ID).Scan(&sessions); err != nil { t.Fatal(err) }
-	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM setup_tokens").Scan(&tokens); err != nil { t.Fatal(err) }
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM audit_log WHERE event_type='auth.admin.password_reset' AND target_id=? AND outcome='success'", user.ID).Scan(&auditEvents); err != nil { t.Fatal(err) }
-	if sessions != 0 || tokens != 0 || auditEvents != 1 {
-		t.Fatalf("reset side effects incorrect: remaining sessions=%d recovery tokens=%d audit events=%d", sessions, tokens, auditEvents)
+	if sessions != 0 || auditEvents != 1 {
+		t.Fatalf("reset side effects incorrect: remaining sessions=%d audit events=%d", sessions, auditEvents)
 	}
 }
 
@@ -1788,50 +1786,55 @@ func TestSplitListenersAndBrowserCORS(t *testing.T) {
 }
 
 
-func TestOneTimeSetupCodeIsConsumedAndRecoveryResetsExistingAdmin(t *testing.T) {
-	db, err := openDatabase(filepath.Join(t.TempDir(), "auth-recovery.db"))
+func TestInitialAdministratorSetupRequiresNoCodeAndLocksAfterFirstAccount(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "initial-admin.db"))
 	if err != nil { t.Fatal(err) }
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
 
-	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "test-admin-token", cookieSecure: false}))
-	
-	firstSetup := `{"username":"primary-admin","password":"first-password-123"}`
-	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", firstSetup, http.StatusOK)
-	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", firstSetup, http.StatusUnauthorized)
+	server := &Server{db: db}
+	ui := uiRoutes(server)
+	setupPage := httptest.NewRecorder()
+	ui.ServeHTTP(setupPage, httptest.NewRequest(http.MethodGet, "/setup", nil))
+	if setupPage.Code != http.StatusOK ||
+		strings.Contains(setupPage.Body.String(), "One-time setup code") ||
+		strings.Contains(setupPage.Body.String(), "setupCode") {
+		t.Fatalf("initial setup page should not request a setup code: status=%d", setupPage.Code)
+	}
+	setupScript := httptest.NewRecorder()
+	ui.ServeHTTP(setupScript, httptest.NewRequest(http.MethodGet, "/assets/setup.js", nil))
+	if setupScript.Code != http.StatusOK ||
+		strings.Contains(setupScript.Body.String(), "token") ||
+		strings.Contains(setupScript.Body.String(), "setupCode") {
+		t.Fatalf("initial setup script should not use a setup token: status=%d", setupScript.Code)
+	}
 
-	var userID, oldHash string
-	if err := db.QueryRow("SELECT id,password_hash FROM users WHERE username='primary-admin'").Scan(&userID, &oldHash); err != nil { t.Fatal(err) }
-	if !verifyPassword(oldHash, "first-password-123") || verifyPassword(oldHash, "different-password-123") {
+	handler := apiRoutes(server)
+	setupBody := `{"username":"primary-admin","password":"first-password-123"}`
+	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
+	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusConflict)
+
+	var userID, displayName, passwordHash string
+	if err := db.QueryRow("SELECT id,display_name,password_hash FROM users WHERE username='primary-admin'").Scan(&userID, &displayName, &passwordHash); err != nil { t.Fatal(err) }
+	if displayName != "primary-admin" {
+		t.Fatalf("display name should default to username, got %q", displayName)
+	}
+	if !verifyPassword(passwordHash, "first-password-123") || verifyPassword(passwordHash, "different-password-123") {
 		t.Fatal("initial administrator password was not stored as a verifiable one-way hash")
 	}
-	var remaining int
-	if err := db.QueryRow("SELECT count(*) FROM setup_tokens").Scan(&remaining); err != nil || remaining != 0 {
-		t.Fatalf("setup code hash remained after successful use: count=%d err=%v", remaining, err)
+	var primaryCount, setupTableCount int
+	if err := db.QueryRow("SELECT count(*) FROM users WHERE is_primary=1 AND role='admin'").Scan(&primaryCount); err != nil { t.Fatal(err) }
+	if err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='setup_tokens'").Scan(&setupTableCount); err != nil { t.Fatal(err) }
+	if primaryCount != 1 || setupTableCount != 0 {
+		t.Fatalf("unexpected initial setup state: primary admins=%d setup token tables=%d", primaryCount, setupTableCount)
 	}
 
-	// Reinstall with preserved data replaces the single-use code with a recovery code.
-	if _, err := db.Exec("INSERT INTO admin_sessions(token_hash,csrf_hash,user_id,expires_at) VALUES(?,?,?,?)",
-		hash("existing-session"), hash("csrf"), userID, time.Now().UTC().Add(time.Hour).Format(time.RFC3339Nano)); err != nil { t.Fatal(err) }
-	recoveryCode, purpose, err := issueSetupToken(ctx, db, 1)
-	if err != nil { t.Fatal(err) }
-	if purpose != "account_recovery" { t.Fatalf("recovery token has purpose %q", purpose) }
-	recoveryBody := `{"token":"`+recoveryCode+`","password":"recovered-password-456"}`
-	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", recoveryBody, http.StatusOK)
-	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", recoveryBody, http.StatusUnauthorized)
-
-	var newHash string
-	if err := db.QueryRow("SELECT password_hash FROM users WHERE id=?", userID).Scan(&newHash); err != nil { t.Fatal(err) }
-	if verifyPassword(newHash, "first-password-123") || !verifyPassword(newHash, "recovered-password-456") {
-		t.Fatal("recovery did not replace the old administrator password")
-	}
-	if err := db.QueryRow("SELECT count(*) FROM admin_sessions WHERE user_id=?", userID).Scan(&remaining); err != nil || remaining != 0 {
-		t.Fatalf("recovery did not revoke active sessions: count=%d err=%v", remaining, err)
-	}
-	if err := db.QueryRow("SELECT count(*) FROM setup_tokens").Scan(&remaining); err != nil || remaining != 0 {
-		t.Fatalf("recovery code hash remained after successful use: count=%d err=%v", remaining, err)
+	setupAfter := httptest.NewRecorder()
+	ui.ServeHTTP(setupAfter, httptest.NewRequest(http.MethodGet, "/setup", nil))
+	if setupAfter.Code != http.StatusSeeOther || setupAfter.Header().Get("Location") != "/login" {
+		t.Fatalf("setup page should be disabled after first admin creation: status=%d location=%q", setupAfter.Code, setupAfter.Header().Get("Location"))
 	}
 }
 
