@@ -1122,7 +1122,7 @@ The Master is the sole authoritative location for the deployment layout. A works
 - File ownership is the `euryphos` service account and permissions are 0600. The parent deployment directory is private to that account.
 - On upgrade, the installer validates the existing manifest, stages a replacement next to it, updates the Master version/observation timestamp, preserves the existing node list and custom connection/topology fields, and atomically publishes the new file only after service health checks pass. Invalid/symlinked manifests are not overwritten.
 
-The server has a new authenticated read-only endpoint: `GET /api/v1/deployment/manifest`. It reads the Master-held file, validates schema version, node identity uniqueness and Master membership, rejects linked/non-regular or group/world-readable files, applies `Cache-Control: no-store`, and returns the manifest only to an authenticated administrator. The default file path is configurable with `EURYPHOS_DEPLOYMENT_MANIFEST` for controlled deployments.
+The server has a new authenticated read-only endpoint: `GET /api/v1/deployment/manifest`. It reads the Master-held file, validates schema version, node identity uniqueness and Master membership, rejects linked/non-regular or group/world-readable files, applies `Cache-Control: no-store`, and returns the manifest only to an authenticated administrator. The path is fixed in the current installer/server contract so the local installer and API cannot silently disagree about the authoritative file location.
 
 ### Remote updater client
 
