@@ -14,7 +14,7 @@ DATA_DIR="/var/lib/euryphos"
 BACKUP_DIR="${DATA_DIR}/backups"
 SERVICE="euryphos.service"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-11-29.11"
+INSTALLER_REVISION="2026-11-29.12"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -100,7 +100,7 @@ preflight_resources() {
   local cpu_count memory_info memory_bytes memory_source disk_probe disk_stats
   local disk_total_kib disk_free_kib disk_total_bytes disk_free_bytes
   local warnings=0
-  ui_section "1/6  System and resource pre-flight"
+  ui_section "PRE-FLIGHT  System and resource checks"
   ui_ok "Operating system: Debian ${VERSION_ID}; systemd is running."
   ui_ok "Architecture: $(uname -m)."
   cpu_count="$(detect_cpu_count)"
@@ -192,7 +192,7 @@ show_web_access() {
   api_addr="${api_addr:-:80}"
   api_port="${api_addr##*:}"
   cookie_secure="$(read_env_value EURYPHOS_COOKIE_SECURE)"
-  ui_section "6/6  Installation complete"
+  ui_section "5/5  Installation complete"
   if systemctl is-active --quiet "$SERVICE" 2>/dev/null; then
     ui_ok "Euryphos service is active; API and web UI health checks passed."
   else
@@ -428,7 +428,7 @@ if [[ "$MODE" == "upgrade" ]]; then
   confirm_upgrade_window
 fi
 
-ui_section "2/6  Install operating-system dependencies"
+ui_section "1/5  Install operating-system dependencies"
 export DEBIAN_FRONTEND=noninteractive
 log "Refreshing Debian package indexes."
 apt-get update
@@ -510,7 +510,7 @@ TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 ARCHIVE="euryphos-linux-${ARCH}.tar.gz"
 
-ui_section "3/6  Obtain server software"
+ui_section "2/5  Obtain server software"
 if [[ "${EURYPHOS_SOURCE_BUILD:-0}" == "1" ]]; then
   log "Source-build mode enabled; resolving the current main commit."
   apt-get install -y --no-install-recommends golang-go
@@ -591,7 +591,7 @@ else
   EXPECTED_SHA="$(awk -v name="$ARCHIVE" '$2 == name { print $1; exit }' "${TMP_DIR}/SHA256SUMS")"
 fi
 
-ui_section "4/6  Verify and stage server package"
+ui_section "3/5  Verify and stage server package"
 [[ "$EXPECTED_SHA" =~ ^[[:xdigit:]]{64}$ ]] || die "The expected SHA-256 checksum is missing or invalid."
 printf '%s  %s\n' "$EXPECTED_SHA" "$ARCHIVE" | (cd "$TMP_DIR" && sha256sum -c -) || die "Package checksum verification failed."
 
@@ -640,7 +640,7 @@ if ! su -s /bin/sh euryphos -c 'test -x "$1" && test -r "$1"' sh "${NEW_RELEASE}
 fi
 log "Verified that the euryphos service account can access the server binary."
 
-ui_section "5/6  Preserve data and activate service"
+ui_section "4/5  Preserve data and activate service"
 OLD_TARGET="$(readlink -f "$CURRENT_LINK" 2>/dev/null || true)"
 if [[ -e "$CURRENT_LINK" && ! -L "$CURRENT_LINK" ]]; then
   die "$CURRENT_LINK exists but is not a symbolic link; refusing to replace it."
