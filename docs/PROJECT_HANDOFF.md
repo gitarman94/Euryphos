@@ -713,7 +713,7 @@ Linux currently has an initial systemd unit and installer; the agent service run
 - Settings UI: not implemented.
 - Configurable retention enforcement and archive-before-purge jobs: requirements documented; not implemented.
 - Automated SQLite maintenance scheduler and metrics: requirements documented; not implemented.
-- Client encrypted segment format/key wrapping: requirements documented; implementation is beginning.
+- Client encrypted segment format/key wrapping: architecture documented; no implementation committed yet.
 - Client metric collection, hierarchical rollups, local retention cleanup and upload: not implemented.
 - Device certificate issuance/rotation and dedicated server data-encryption certificate delivery: not implemented.
 - Persistent connector tier, broker and connection failover: architecture required; not implemented.
