@@ -332,7 +332,7 @@ reset_primary_password() {
   primary_count="$(sqlite3 -readonly "$db_path" "SELECT count(*) FROM users WHERE is_primary=1 AND role='admin' AND disabled=0;" 2>/dev/null)" || die "Could not inspect the primary administrator account."
   [[ "$primary_count" == "1" ]] || die "Exactly one active primary administrator account must exist before its password can be reset."
   [[ -r /dev/tty && -w /dev/tty ]] || die "Password reset requires an interactive terminal."
-  printf '\n[euryphos] Reset the primary administrator password. The service will remain running; current sessions for this administrator will be revoked.\n' > /dev/tty
+  printf '\n[euryphos] Reset the primary administrator password. This action does not stop or restart euryphos.service; current sessions for this administrator will be revoked.\n' > /dev/tty
   printf '[euryphos] New password (at least 12 characters): ' > /dev/tty
   IFS= read -r -s new_password < /dev/tty || new_password=""
   printf '\n[euryphos] Confirm new password: ' > /dev/tty
