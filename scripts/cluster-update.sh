@@ -118,7 +118,8 @@ HTTP_STATUS="$(curl --silent --show-error --output "$MANIFEST_FILE" --write-out 
   --connect-timeout 10 --max-time 30 --cookie "$COOKIE_JAR" \
   "$MASTER_URL/api/v1/deployment/manifest")" || die "Could not retrieve the deployment manifest."
 [[ "$HTTP_STATUS" == "200" ]] || die "The Master did not return a deployment manifest (HTTP ${HTTP_STATUS}). Upgrade the Master installer/server first."
-[[ -s "$MANIFEST_FILE" && "$(stat -c '%s' "$MANIFEST_FILE" 2>/dev/null || wc -c < "$MANIFEST_FILE")" -le 1048576 ]] || die "The deployment manifest is empty or exceeds the 1 MiB limit."
+MANIFEST_SIZE="$(wc -c < "$MANIFEST_FILE" | tr -d '[:space:]')"
+[[ -s "$MANIFEST_FILE" && "$MANIFEST_SIZE" =~ ^[0-9]+$ && "$MANIFEST_SIZE" -le 1048576 ]] || die "The deployment manifest is empty or exceeds the 1 MiB limit."
 jq -e '
   type == "object" and
   .schema_version == 1 and
