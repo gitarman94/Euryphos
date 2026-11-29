@@ -183,8 +183,6 @@ func uiRoutes(s *Server) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.root)
 	mux.HandleFunc("GET /login", s.loginPage)
-	mux.HandleFunc("GET /setup", s.setupPage)
-	mux.HandleFunc("GET /assets/setup.js", s.setupJS)
 	mux.HandleFunc("GET /console", s.admin(s.consolePage))
 	mux.HandleFunc("GET /console/", s.admin(s.consolePage))
 	mux.HandleFunc("GET /assets/login.js", s.loginJS)
