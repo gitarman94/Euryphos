@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -71,7 +72,7 @@ func TestDeploymentManifestEndpointRequiresAdmin(t *testing.T) {
 		t.Fatalf("open test database: %v", err)
 	}
 	defer db.Close()
-	if err := migrate(t.Context(), db); err != nil {
+	if err := migrate(context.Background(), db); err != nil {
 		t.Fatalf("initialize test database: %v", err)
 	}
 	s := &Server{db: db, deploymentManifestPath: path, testAdminToken: "test-admin"}
