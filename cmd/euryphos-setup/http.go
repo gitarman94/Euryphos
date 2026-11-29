@@ -1,0 +1,427 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+//go:embed ui.html
+var uiFiles embed.FS
+
+type setupApp struct {
+	mu             sync.Mutex
+	token          string
+	knownHostsPath string
+	pending        *pendingTarget
+	pendingKey     ssh.PublicKey
+	pendingKeyHost string
+	target         *targetConnection
+	installing     bool
+	installed      bool
+	lastError      string
+	logs           []string
+}
+
+type apiResponse map[string]any
+
+type setupStatus struct {
+	Target     targetState `json:"target"`
+	Connected  bool        `json:"connected"`
+	Installing bool        `json:"installing"`
+	Installed  bool        `json:"installed"`
+	LastError  string      `json:"last_error"`
+	Logs       []string    `json:"logs"`
+}
+
+func newSetupApp(token string) *setupApp {
+	return &setupApp{token: token, logs: []string{}}
+}
+
+func (a *setupApp) page(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" {
+		http.NotFound(w, r)
+		return
+	}
+	data, err := uiFiles.ReadFile("ui.html")
+	if err != nil {
+		http.Error(w, "Setup UI unavailable", http.StatusInternalServerError)
+		return
+	}
+	page := strings.ReplaceAll(string(data), "__EURYPHOS_SETUP_TOKEN__", a.token)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+	_, _ = w.Write([]byte(page))
+}
+
+func (a *setupApp) localOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
+			http.Error(w, "local access only", http.StatusForbidden)
+			return
+		}
+		if origin := r.Header.Get("Origin"); origin != "" {
+			u, err := http.NewRequest(http.MethodGet, origin, nil)
+			if err != nil || u.URL.Host != r.Host || (u.URL.Scheme != "http" && u.URL.Scheme != "https") {
+				http.Error(w, "origin not allowed", http.StatusForbidden)
+				return
+			}
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("X-Frame-Options", "DENY")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (a *setupApp) requireLocalToken(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Euryphos-Setup-Token") != a.token {
+			http.Error(w, "unauthorized local Setup request", http.StatusUnauthorized)
+			return
+		}
+		next(w, r)
+	}
+}
+
+func decodeSetupJSON(w http.ResponseWriter, r *http.Request, target any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return false
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		http.Error(w, "request must contain one JSON object", http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
+func (a *setupApp) connect(w http.ResponseWriter, r *http.Request) {
+	var req connectRequest
+	if !decodeSetupJSON(w, r, &req) {
+		return
+	}
+	state, err := a.connectTarget(req)
+	if errors.Is(err, errHostKeyApprovalRequired) {
+		writeSetup(w, http.StatusAccepted, apiResponse{
+			"status": "host_key_confirmation_required",
+			"target": state,
+			"message": "Verify this fingerprint against the remote server console or another trusted source before accepting it.",
+		})
+		return
+	}
+	if err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": err.Error()})
+		return
+	}
+	a.appendLog(fmt.Sprintf("SSH connection verified to %s:%d as %s. Target is %s %s, architecture %s.", state.Host, state.Port, state.Username, state.OS, state.Version, state.Architecture))
+	writeSetup(w, http.StatusOK, apiResponse{"status": "connected", "target": state})
+}
+
+func (a *setupApp) trustHostKey(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Fingerprint string `json:"fingerprint"`
+	}
+	if !decodeSetupJSON(w, r, &req) {
+		return
+	}
+	if err := a.approvePendingHostKey(req.Fingerprint); err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": err.Error()})
+		return
+	}
+	state := a.statusSnapshot().Target
+	a.appendLog("SSH host fingerprint explicitly approved and saved to the workstation's known_hosts file.")
+	writeSetup(w, http.StatusOK, apiResponse{"status": "connected", "target": state})
+}
+
+func (a *setupApp) install(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Profile string `json:"profile"`
+	}
+	if !decodeSetupJSON(w, r, &req) {
+		return
+	}
+	if req.Profile != "basic" {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "only the Basic all-in-one profile is currently executable; Custom layouts require the remote database and NATS runtimes to be implemented"})
+		return
+	}
+	a.mu.Lock()
+	if a.target == nil || !a.target.state.Connected {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "connect and verify a remote Debian 13 host first"})
+		return
+	}
+	if a.installing {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "an installation is already in progress"})
+		return
+	}
+	a.installing = true
+	a.lastError = ""
+	a.mu.Unlock()
+
+	go a.runInitialInstall()
+	writeSetup(w, http.StatusAccepted, apiResponse{"status": "install_started"})
+}
+
+func (a *setupApp) runInitialInstall() {
+	defer func() {
+		a.mu.Lock()
+		a.installing = false
+		a.mu.Unlock()
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
+	defer cancel()
+	if err := a.executeInitialInstall(ctx); err != nil {
+		a.setError(err)
+		a.appendLog("Installation failed. Review the remote installer output and service diagnostics before retrying.")
+		return
+	}
+	a.mu.Lock()
+	a.installed = true
+	a.mu.Unlock()
+	a.appendLog("Initial Euryphos Master installation completed. The Master deployment manifest was created on the remote host.")
+}
+
+func (a *setupApp) executeInitialInstall(ctx context.Context) error {
+	a.mu.Lock()
+	target := a.target
+	if target == nil {
+		a.mu.Unlock()
+		return errors.New("remote SSH session is no longer connected")
+	}
+	client := target.client
+	useSudo := target.useSudo
+	a.mu.Unlock()
+
+	a.appendLog("Resolving the current Euryphos source commit.")
+	sha, err := currentMainSHA(ctx)
+	if err != nil {
+		return err
+	}
+	script, err := downloadInstaller(ctx, sha)
+	if err != nil {
+		return err
+	}
+	a.appendLog(fmt.Sprintf("Installer source pinned to Git commit %s.", sha[:12]))
+
+	tempName := "/tmp/euryphos-setup-" + sha[:12] + ".sh"
+	upload, err := client.NewSession()
+	if err != nil {
+		return fmt.Errorf("open remote upload session: %w", err)
+	}
+	stdin, err := upload.StdinPipe()
+	if err != nil {
+		_ = upload.Close()
+		return fmt.Errorf("open remote installer transfer: %w", err)
+	}
+	var transferErr bytes.Buffer
+	upload.Stderr = &transferErr
+	if err := upload.Start("umask 077; cat > " + tempName); err != nil {
+		_ = upload.Close()
+		return fmt.Errorf("start remote installer transfer: %w", err)
+	}
+	if _, err := io.Copy(stdin, bytes.NewReader(script)); err != nil {
+		_ = stdin.Close()
+		_ = upload.Close()
+		return fmt.Errorf("transfer installer to remote host: %w", err)
+	}
+	if err := stdin.Close(); err != nil {
+		_ = upload.Close()
+		return fmt.Errorf("finish installer transfer: %w", err)
+	}
+	if err := upload.Wait(); err != nil {
+		return fmt.Errorf("remote installer transfer failed: %w %s", err, strings.TrimSpace(transferErr.String()))
+	}
+	a.appendLog("Pinned installer transferred over the authenticated SSH connection.")
+
+	command := "chmod 700 " + tempName + " && "
+	prefix := "env EURYPHOS_SOURCE_BUILD=1 EURYPHOS_SOURCE_SHA=" + sha + " bash " + tempName + " install"
+	if useSudo {
+		command += "sudo -n " + prefix
+	} else {
+		command += prefix
+	}
+	command += "; status=$?; rm -f " + tempName + "; exit $status"
+
+	session, err := client.NewSession()
+	if err != nil {
+		return fmt.Errorf("open remote installation session: %w", err)
+	}
+	defer session.Close()
+	logWriter := &setupLogWriter{app: a}
+	session.Stdout = logWriter
+	session.Stderr = logWriter
+	if err := session.Start(command); err != nil {
+		return fmt.Errorf("start remote installer: %w", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- session.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			return fmt.Errorf("remote installer failed: %w", err)
+		}
+	case <-ctx.Done():
+		_ = session.Close()
+		return fmt.Errorf("remote installation timed out: %w", ctx.Err())
+	}
+
+	health, err := remoteOutput(client, "curl -fsS --connect-timeout 3 --max-time 8 http://127.0.0.1:80/api/health")
+	if err != nil || !strings.Contains(health, ""status":"ok"") {
+		return fmt.Errorf("remote Master did not pass its post-install health check: %s %v", strings.TrimSpace(health), err)
+	}
+	return nil
+}
+
+func currentMainSHA(ctx context.Context) (string, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/gitarman94/Euryphos/commits/main", nil)
+	if err != nil {
+		return "", err
+	}
+	request.Header.Set("Accept", "application/vnd.github+json")
+	request.Header.Set("User-Agent", "Euryphos-Setup")
+	client := &http.Client{Timeout: 20 * time.Second}
+	response, err := client.Do(request)
+	if err != nil {
+		return "", fmt.Errorf("resolve installer source: %w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("resolve installer source: GitHub returned HTTP %d", response.StatusCode)
+	}
+	var data struct {
+		SHA string `json:"sha"`
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&data); err != nil {
+		return "", fmt.Errorf("decode installer source commit: %w", err)
+	}
+	if len(data.SHA) != 40 {
+		return "", errors.New("GitHub returned an invalid source commit")
+	}
+	return data.SHA, nil
+}
+
+func downloadInstaller(ctx context.Context, sha string) ([]byte, error) {
+	if len(sha) != 40 {
+		return nil, errors.New("invalid source commit")
+	}
+	url := "https://raw.githubusercontent.com/gitarman94/Euryphos/" + sha + "/scripts/install.sh"
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("User-Agent", "Euryphos-Setup")
+	client := &http.Client{Timeout: 30 * time.Second}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, fmt.Errorf("download pinned installer: %w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("download pinned installer: GitHub returned HTTP %d", response.StatusCode)
+	}
+	content, err := io.ReadAll(io.LimitReader(response.Body, 2<<20))
+	if err != nil {
+		return nil, fmt.Errorf("read pinned installer: %w", err)
+	}
+	if len(content) == 0 || len(content) >= 2<<20 || !bytes.HasPrefix(content, []byte("#!/usr/bin/env bash")) {
+		return nil, errors.New("downloaded installer is empty, too large or has an unexpected format")
+	}
+	return content, nil
+}
+
+type setupLogWriter struct{ app *setupApp }
+
+func (w *setupLogWriter) Write(data []byte) (int, error) {
+	for _, line := range strings.Split(string(data), "
+") {
+		line = strings.TrimSpace(line)
+		if line != "" {
+			w.app.appendLog(line)
+		}
+	}
+	return len(data), nil
+}
+
+func (a *setupApp) statusSnapshot() setupStatus {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	snapshot := setupStatus{Installing: a.installing, Installed: a.installed, LastError: a.lastError, Logs: append([]string(nil), a.logs...)}
+	if a.target != nil {
+		snapshot.Target = a.target.state
+		snapshot.Connected = a.target.client != nil
+	}
+	if snapshot.Logs == nil {
+		snapshot.Logs = []string{}
+	}
+	return snapshot
+}
+
+func (a *setupApp) status(w http.ResponseWriter, r *http.Request) {
+	writeSetup(w, http.StatusOK, a.statusSnapshot())
+}
+
+func (a *setupApp) disconnect(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	if a.installing {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "cannot disconnect while an installation is running"})
+		return
+	}
+	a.closeTargetLocked()
+	a.pending = nil
+	a.pendingKey = nil
+	a.pendingKeyHost = ""
+	a.mu.Unlock()
+	a.appendLog("Remote SSH session closed.")
+	writeSetup(w, http.StatusOK, apiResponse{"status": "disconnected"})
+}
+
+func (a *setupApp) appendLog(line string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.logs = append(a.logs, line)
+	if len(a.logs) > 500 {
+		a.logs = append([]string(nil), a.logs[len(a.logs)-500:]...)
+	}
+}
+
+func (a *setupApp) setError(err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.lastError = err.Error()
+}
+
+func (a *setupApp) close() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.closeTargetLocked()
+	a.pending = nil
+	a.pendingKey = nil
+}
+
+func writeSetup(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
