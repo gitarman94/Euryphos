@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -1835,6 +1837,89 @@ func TestInitialAdministratorSetupRequiresNoCodeAndLocksAfterFirstAccount(t *tes
 	ui.ServeHTTP(setupAfter, httptest.NewRequest(http.MethodGet, "/setup", nil))
 	if setupAfter.Code != http.StatusSeeOther || setupAfter.Header().Get("Location") != "/login" {
 		t.Fatalf("setup page should be disabled after first admin creation: status=%d location=%q", setupAfter.Code, setupAfter.Header().Get("Location"))
+	}
+}
+
+func TestPasswordHashUsesArgon2idAndUniqueSalts(t *testing.T) {
+	password := "this-is-a-long-test-passphrase"
+	first, err := hashPassword(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := hashPassword(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(first, "$argon2id$v=19$m=19456,t=2,p=1$") {
+		t.Fatalf("new password verifier does not use the selected Argon2id profile: %q", first)
+	}
+	if first == second {
+		t.Fatal("identical passwords received identical stored verifiers; salts must be unique")
+	}
+	if !verifyPassword(first, password) || verifyPassword(first, "incorrect-test-passphrase") {
+		t.Fatal("Argon2id password verification accepted the wrong credential or rejected the correct one")
+	}
+	if strings.Contains(first, password) {
+		t.Fatal("stored password verifier contains the original password")
+	}
+}
+
+func TestLegacyPBKDF2PasswordIsUpgradedAfterSuccessfulVerification(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "legacy-password.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+
+	server := &Server{db: db}
+	handler := apiRoutes(server)
+	password := "legacy-account-password-passphrase"
+	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
+		`{"username":"legacy-admin","password":"legacy-account-password-passphrase"}`, http.StatusOK)
+
+	var userID string
+	if err := db.QueryRowContext(ctx, "SELECT id FROM users WHERE username='legacy-admin'").Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
+	salt := []byte("legacy-test-salt-16")
+	legacyDerived := pbkdf2SHA256([]byte(password), salt, 600000, 32)
+	legacyHash := fmt.Sprintf("pbkdf2-sha256$600000$%s$%s",
+		base64.RawStdEncoding.EncodeToString(salt),
+		base64.RawStdEncoding.EncodeToString(legacyDerived))
+	if _, err := db.ExecContext(ctx, "UPDATE users SET password_hash=? WHERE id=?", legacyHash, userID); err != nil {
+		t.Fatal(err)
+	}
+
+	verified, err := verifyAndUpgradePassword(ctx, db, userID, legacyHash, password)
+	if err != nil || !verified {
+		t.Fatalf("legacy password verification/upgrade failed: verified=%v err=%v", verified, err)
+	}
+	var upgradedHash string
+	if err := db.QueryRowContext(ctx, "SELECT password_hash FROM users WHERE id=?", userID).Scan(&upgradedHash); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(upgradedHash, "$argon2id$") || !verifyPassword(upgradedHash, password) {
+		t.Fatal("successful legacy authentication did not replace the PBKDF2 verifier with Argon2id")
+	}
+	if verifyPassword(upgradedHash, "incorrect-legacy-password") {
+		t.Fatal("upgraded verifier accepted an incorrect password")
+	}
+}
+
+func TestPasswordMinimumLengthUsesCharacters(t *testing.T) {
+	if err := validatePassword("12345678901234"); err == nil {
+		t.Fatal("14-character password was accepted")
+	}
+	if err := validatePassword("123456789012345"); err != nil {
+		t.Fatalf("15-character passphrase was rejected: %v", err)
+	}
+	if err := validatePassword(strings.Repeat("界", 15)); err != nil {
+		t.Fatalf("15-character Unicode passphrase was rejected: %v", err)
 	}
 }
 
