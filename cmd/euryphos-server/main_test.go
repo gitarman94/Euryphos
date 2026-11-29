@@ -185,7 +185,7 @@ func TestSQLiteServerAgentProtocol(t *testing.T) {
 	handler := securityHeaders(routes(server))
 		setupBody := `{"username":"test-admin","password":"correct-horse-battery"}`
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
-	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusUnauthorized)
+	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusConflict)
 
 	// Agent enrollment uses a named user credential and receives a per-device secret.
 	enrollResponse := performRequest(t, handler, http.MethodPost, "/api/v1/enrollment", "", `{"username":"test-admin","password":"correct-horse-battery","hostname":"test-linux","os_family":"linux","os_version":"Debian 13"}`, http.StatusCreated)
