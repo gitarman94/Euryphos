@@ -787,6 +787,127 @@ func (s *Server) disableUser(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusOK, response{"status": "disabled"})
 }
 
+func (s *Server) updateUserRole(w http.ResponseWriter, r *http.Request) {
+	targetID := r.PathValue("id")
+	var in struct {
+		Role string `json:"role"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	in.Role = strings.ToLower(strings.TrimSpace(in.Role))
+	if in.Role != "admin" && in.Role != "enroller" {
+		write(w, http.StatusBadRequest, response{"error": "invalid_role"})
+		return
+	}
+
+	tx, err := s.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "user_role_update_failed"})
+		return
+	}
+	defer tx.Rollback()
+
+	var username, currentRole string
+	var disabled, isPrimary int
+	if err := tx.QueryRowContext(r.Context(),
+		"SELECT username,role,disabled,is_primary FROM users WHERE id=?", targetID).
+		Scan(&username, &currentRole, &disabled, &isPrimary); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			write(w, http.StatusNotFound, response{"error": "user_not_found"})
+		} else {
+			write(w, http.StatusInternalServerError, response{"error": "user_lookup_failed"})
+		}
+		return
+	}
+	if isPrimary != 0 && in.Role != "admin" {
+		write(w, http.StatusConflict, response{"error": "cannot_change_primary_administrator_role"})
+		return
+	}
+	if currentRole == in.Role {
+		write(w, http.StatusOK, response{"status": "unchanged", "role": currentRole})
+		return
+	}
+	if disabled == 0 && currentRole == "admin" && in.Role != "admin" {
+		var activeAdmins int
+		if err := tx.QueryRowContext(r.Context(),
+			"SELECT count(*) FROM users WHERE role='admin' AND disabled=0").Scan(&activeAdmins); err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "admin_count_failed"})
+			return
+		}
+		if activeAdmins <= 1 {
+			write(w, http.StatusConflict, response{"error": "cannot_demote_last_active_administrator"})
+			return
+		}
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := tx.ExecContext(r.Context(),
+		"UPDATE users SET role=?,updated_at=? WHERE id=?", in.Role, now, targetID); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "user_role_update_failed"})
+		return
+	}
+	// A role change invalidates every existing browser session for the target.
+	if _, err := tx.ExecContext(r.Context(), "DELETE FROM admin_sessions WHERE user_id=?", targetID); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "user_session_revoke_failed"})
+		return
+	}
+	actorID := sessionUserID(r, s.db)
+	if err := auditEvent(r.Context(), tx, r, "user", actorID, "user.role_changed", "success",
+		"user", targetID, map[string]any{"username": username, "previous_role": currentRole, "new_role": in.Role}); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "audit_write_failed"})
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "user_role_update_commit_failed"})
+		return
+	}
+	write(w, http.StatusOK, response{"status": "role_updated", "role": in.Role, "sessions_revoked": true})
+}
+
+func (s *Server) enableUser(w http.ResponseWriter, r *http.Request) {
+	targetID := r.PathValue("id")
+	tx, err := s.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "user_enable_failed"})
+		return
+	}
+	defer tx.Rollback()
+
+	var username string
+	var disabled int
+	if err := tx.QueryRowContext(r.Context(),
+		"SELECT username,disabled FROM users WHERE id=?", targetID).Scan(&username, &disabled); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			write(w, http.StatusNotFound, response{"error": "user_not_found"})
+		} else {
+			write(w, http.StatusInternalServerError, response{"error": "user_lookup_failed"})
+		}
+		return
+	}
+	if disabled == 0 {
+		write(w, http.StatusOK, response{"status": "already_enabled"})
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := tx.ExecContext(r.Context(),
+		"UPDATE users SET disabled=0,updated_at=? WHERE id=?", now, targetID); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "user_enable_failed"})
+		return
+	}
+	actorID := sessionUserID(r, s.db)
+	if err := auditEvent(r.Context(), tx, r, "user", actorID, "user.enabled", "success",
+		"user", targetID, map[string]any{"username": username}); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "audit_write_failed"})
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "user_enable_commit_failed"})
+		return
+	}
+	write(w, http.StatusOK, response{"status": "enabled"})
+}
+
 func sessionUserID(r *http.Request, db *sql.DB) string {
 	cookie, err := r.Cookie("euryphos_admin_session")
 	if err != nil || cookie.Value == "" {
