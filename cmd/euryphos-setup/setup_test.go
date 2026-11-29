@@ -50,12 +50,14 @@ func TestTargetInputValidation(t *testing.T) {
 	}{
 		{name: "hostname", host: "debian01.example.test", port: 22, user: "root", valid: true},
 		{name: "IPv4", host: "192.0.2.10", port: 22, user: "root", valid: true},
+		{name: "AD UPN", host: "server.example", port: 22, user: "admin@example.test", valid: true},
+		{name: "AD down-level username", host: "server.example", port: 22, user: "EXAMPLE\\admin", valid: true},
 		{name: "invalid host", host: "bad host", port: 22, user: "root"},
 		{name: "invalid port", host: "server.example", port: 70000, user: "root"},
 		{name: "invalid user", host: "server.example", port: 22, user: "bad user"},
 	}
 	for _, test := range tests {
-		valid := hostPattern.MatchString(test.host) && test.port >= 1 && test.port <= 65535 && userPattern.MatchString(test.user)
+		valid := hostPattern.MatchString(test.host) && test.port >= 1 && test.port <= 65535 && validSSHUsername(test.user)
 		if valid != test.valid {
 			t.Errorf("%s validation = %v, want %v", test.name, valid, test.valid)
 		}
