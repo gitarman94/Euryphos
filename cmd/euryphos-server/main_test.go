@@ -1173,21 +1173,23 @@ func TestBrowserSessionRequiresCSRFAndSupportsConsole(t *testing.T) {
 
 	loginPage := httptest.NewRecorder()
 	handler.ServeHTTP(loginPage, httptest.NewRequest(http.MethodGet, "/login", nil))
-	if loginPage.Code != http.StatusSeeOther || loginPage.Header().Get("Location") != "/setup" {
-		t.Fatalf("login should redirect to initial setup while no administrator exists: status=%d location=%q", loginPage.Code, loginPage.Header().Get("Location"))
+	if loginPage.Code != http.StatusSeeOther || loginPage.Header().Get("Location") != "/login?setup-required=1" {
+		t.Fatalf("login should direct an uninitialized server to workstation Setup: status=%d location=%q", loginPage.Code, loginPage.Header().Get("Location"))
+	}
+	setupNotice := httptest.NewRecorder()
+	handler.ServeHTTP(setupNotice, httptest.NewRequest(http.MethodGet, "/login?setup-required=1", nil))
+	if setupNotice.Code != http.StatusOK || !strings.Contains(setupNotice.Body.String(), "Run Euryphos Setup from an administrator workstation") {
+		t.Fatalf("login page should explain that initial setup is performed from the workstation: status=%d", setupNotice.Code)
 	}
 	setupPage := httptest.NewRecorder()
 	handler.ServeHTTP(setupPage, httptest.NewRequest(http.MethodGet, "/setup", nil))
-	if setupPage.Code != http.StatusOK || !strings.Contains(setupPage.Body.String(), "Initial administrator setup") {
-		t.Fatalf("initial administrator setup page did not render: status=%d", setupPage.Code)
-	}
-	if strings.Contains(setupPage.Body.String(), "Display name") || strings.Contains(setupPage.Body.String(), "newAdminDisplayName") {
-		t.Fatal("initial administrator setup should not ask for a display name")
+	if setupPage.Code != http.StatusNotFound {
+		t.Fatalf("main server must not host the initial Setup UI: status=%d", setupPage.Code)
 	}
 	setupScript := httptest.NewRecorder()
 	handler.ServeHTTP(setupScript, httptest.NewRequest(http.MethodGet, "/assets/setup.js", nil))
-	if setupScript.Code != http.StatusOK || strings.Contains(setupScript.Body.String(), "display_name") || strings.Contains(setupScript.Body.String(), "newAdminDisplayName") {
-		t.Fatalf("setup script still submits a display name: status=%d", setupScript.Code)
+	if setupScript.Code != http.StatusNotFound {
+		t.Fatalf("main server must not host the initial Setup script: status=%d", setupScript.Code)
 	}
 	loginScript := httptest.NewRecorder()
 	handler.ServeHTTP(loginScript, httptest.NewRequest(http.MethodGet, "/assets/login.js", nil))
@@ -1661,6 +1663,10 @@ func performRequest(t *testing.T, handler http.Handler, method, path, token, bod
 	var requestBody *bytes.Reader
 	requestBody = bytes.NewReader([]byte(body))
 	req := httptest.NewRequest(method, path, requestBody)
+	if path == "/api/v1/auth/setup" {
+		// First-admin bootstrap is intentionally restricted to the target host's loopback.
+		req.RemoteAddr = "127.0.0.1:54321"
+	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -1687,29 +1693,27 @@ func TestInitialAdministratorSetupRouteLifecycle(t *testing.T) {
 
 	loginBefore := httptest.NewRecorder()
 	ui.ServeHTTP(loginBefore, httptest.NewRequest(http.MethodGet, "/login", nil))
-	if loginBefore.Code != http.StatusSeeOther || loginBefore.Header().Get("Location") != "/setup" {
-		t.Fatalf("login without an administrator should redirect to setup: status=%d location=%q", loginBefore.Code, loginBefore.Header().Get("Location"))
+	if loginBefore.Code != http.StatusSeeOther || loginBefore.Header().Get("Location") != "/login?setup-required=1" {
+		t.Fatalf("login without an administrator should direct the operator to workstation Setup: status=%d location=%q", loginBefore.Code, loginBefore.Header().Get("Location"))
 	}
 	setupBefore := httptest.NewRecorder()
 	ui.ServeHTTP(setupBefore, httptest.NewRequest(http.MethodGet, "/setup", nil))
-	if setupBefore.Code != http.StatusOK || !strings.Contains(setupBefore.Body.String(), "Initial administrator setup") ||
-		!strings.Contains(setupBefore.Body.String(), "Create the primary administrator account to finish setting up this server.") ||
-		!strings.Contains(setupBefore.Body.String(), "Sessions expire after eight hours. Use HTTPS for remote access.") {
-		t.Fatalf("initial setup page did not render expected content: status=%d body=%s", setupBefore.Code, setupBefore.Body.String())
+	if setupBefore.Code != http.StatusNotFound {
+		t.Fatalf("main server must not host the Setup UI: status=%d", setupBefore.Code)
 	}
 
-		setupBody := `{"username":"first-admin","password":"first-admin-password-long"}`
+	setupBody := `{"username":"first-admin","password":"first-admin-password-long"}`
 	performRequest(t, apiRoutes(server), http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
 
 	loginAfter := httptest.NewRecorder()
 	ui.ServeHTTP(loginAfter, httptest.NewRequest(http.MethodGet, "/login", nil))
 	if loginAfter.Code != http.StatusOK || !strings.Contains(loginAfter.Body.String(), "Sign in to Euryphos") {
-		t.Fatalf("login should be the only available page after setup: status=%d body=%s", loginAfter.Code, loginAfter.Body.String())
+		t.Fatalf("login should be the only available page after Setup bootstrap: status=%d body=%s", loginAfter.Code, loginAfter.Body.String())
 	}
 	setupAfter := httptest.NewRecorder()
 	ui.ServeHTTP(setupAfter, httptest.NewRequest(http.MethodGet, "/setup", nil))
-	if setupAfter.Code != http.StatusSeeOther || setupAfter.Header().Get("Location") != "/login" {
-		t.Fatalf("setup page should be disabled after first admin creation: status=%d location=%q", setupAfter.Code, setupAfter.Header().Get("Location"))
+	if setupAfter.Code != http.StatusNotFound {
+		t.Fatalf("Setup route must remain unavailable on the Main Server UI: status=%d", setupAfter.Code)
 	}
 }
 
@@ -1800,17 +1804,13 @@ func TestInitialAdministratorSetupRequiresNoCodeAndLocksAfterFirstAccount(t *tes
 	ui := uiRoutes(server)
 	setupPage := httptest.NewRecorder()
 	ui.ServeHTTP(setupPage, httptest.NewRequest(http.MethodGet, "/setup", nil))
-	if setupPage.Code != http.StatusOK ||
-		strings.Contains(setupPage.Body.String(), "One-time setup code") ||
-		strings.Contains(setupPage.Body.String(), "setupCode") {
-		t.Fatalf("initial setup page should not request a setup code: status=%d", setupPage.Code)
+	if setupPage.Code != http.StatusNotFound {
+		t.Fatalf("initial administrator Setup must live on the workstation, not the Main Server: status=%d", setupPage.Code)
 	}
 	setupScript := httptest.NewRecorder()
 	ui.ServeHTTP(setupScript, httptest.NewRequest(http.MethodGet, "/assets/setup.js", nil))
-	if setupScript.Code != http.StatusOK ||
-		strings.Contains(setupScript.Body.String(), "token") ||
-		strings.Contains(setupScript.Body.String(), "setupCode") {
-		t.Fatalf("initial setup script should not use a setup token: status=%d", setupScript.Code)
+	if setupScript.Code != http.StatusNotFound {
+		t.Fatalf("Main Server must not host workstation Setup assets: status=%d", setupScript.Code)
 	}
 
 	handler := apiRoutes(server)
