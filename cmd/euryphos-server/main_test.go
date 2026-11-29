@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1705,6 +1706,10 @@ func TestAdministratorCanResetAnotherAdministratorsPassword(t *testing.T) {
 	setupBody := `{"token":"`+setupCode+`","username":"first-admin","display_name":"First Admin","password":"first-admin-password"}`
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
 
+	var primaryID string
+	if err := db.QueryRow("SELECT id FROM users WHERE is_primary=1 AND role='admin'").Scan(&primaryID); err != nil { t.Fatal(err) }
+	performRequest(t, handler, http.MethodPost, "/api/v1/users/"+primaryID+"/disable", "test-admin-token", "{}", http.StatusConflict)
+
 	created := performRequest(t, handler, http.MethodPost, "/api/v1/users", "test-admin-token",
 		`{"username":"second-admin","display_name":"Second Admin","role":"admin","password":"second-admin-password"}`,
 		http.StatusCreated)
@@ -1732,5 +1737,17 @@ func TestAdministratorCanResetAnotherAdministratorsPassword(t *testing.T) {
 	var auditCount int
 	if err := db.QueryRow("SELECT count(*) FROM audit_log WHERE event_type='user.password_reset' AND target_id=?", account.ID).Scan(&auditCount); err != nil || auditCount != 1 {
 		t.Fatalf("password reset was not audited: count=%d err=%v", auditCount, err)
+	}
+}
+
+func TestServerListenerUsesIPv4Only(t *testing.T) {
+	listener, err := net.Listen(serverListenNetwork, "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen on IPv4 failed: %v", err)
+	}
+	defer listener.Close()
+	tcpAddress, ok := listener.Addr().(*net.TCPAddr)
+	if !ok || tcpAddress.IP.To4() == nil {
+		t.Fatalf("listener did not bind an IPv4 address: %#v", listener.Addr())
 	}
 }
