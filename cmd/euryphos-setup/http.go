@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"unicode/utf8"
+	"regexp"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -30,9 +32,12 @@ type setupApp struct {
 	target         *targetConnection
 	installing     bool
 	installed      bool
+	adminCreated   bool
 	lastError      string
 	logs           []string
 }
+
+var setupAdminUsernamePattern = regexp.MustCompile("^[A-Za-z0-9._@-]{3,64}$")
 
 type apiResponse map[string]any
 
@@ -41,6 +46,7 @@ type setupStatus struct {
 	Connected  bool        `json:"connected"`
 	Installing bool        `json:"installing"`
 	Installed  bool        `json:"installed"`
+	AdminCreated bool      `json:"admin_created"`
 	LastError  string      `json:"last_error"`
 	Logs       []string    `json:"logs"`
 }
@@ -180,6 +186,99 @@ func (a *setupApp) install(w http.ResponseWriter, r *http.Request) {
 
 	go a.runInitialInstall()
 	writeSetup(w, http.StatusAccepted, apiResponse{"status": "install_started"})
+}
+
+func (a *setupApp) bootstrapAdmin(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if !decodeSetupJSON(w, r, &req) {
+		return
+	}
+	req.Username = strings.TrimSpace(req.Username)
+	if !setupAdminUsernamePattern.MatchString(req.Username) {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "username must be 3–64 characters using letters, numbers, dot, underscore, dash or @; no spaces"})
+		return
+	}
+	if utf8.RuneCountInString(req.Password) < 15 || len(req.Password) > 1024 {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "password must contain at least 15 characters and be 1024 bytes or fewer"})
+		return
+	}
+
+	a.mu.Lock()
+	if !a.installed || a.target == nil || !a.target.state.Connected {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "complete the remote server installation first"})
+		return
+	}
+	if a.adminCreated {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the initial administrator has already been created"})
+		return
+	}
+	client := a.target.client
+	a.mu.Unlock()
+
+	payload, err := json.Marshal(map[string]string{"username": req.Username, "password": req.Password})
+	if err != nil {
+		writeSetup(w, http.StatusInternalServerError, apiResponse{"error": "could not encode administrator bootstrap request"})
+		return
+	}
+	defer func() { for i := range payload { payload[i] = 0 } }()
+
+	session, err := client.NewSession()
+	if err != nil {
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "could not open the secure bootstrap channel to the remote Master"})
+		return
+	}
+	defer session.Close()
+	stdin, err := session.StdinPipe()
+	if err != nil {
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "could not open the remote bootstrap input stream"})
+		return
+	}
+	var stdout, stderr bytes.Buffer
+	session.Stdout = &stdout
+	session.Stderr = &stderr
+	command := "curl --silent --show-error --max-time 30 --header 'Content-Type: application/json' --data-binary @- --write-out '\n__EURYPHOS_HTTP_STATUS__:%{http_code}' http://127.0.0.1:80/api/v1/auth/setup"
+	if err := session.Start(command); err != nil {
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "could not start the remote primary-administrator bootstrap request"})
+		return
+	}
+	if _, err := stdin.Write(payload); err != nil {
+		_ = stdin.Close()
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "could not transmit the bootstrap request through SSH"})
+		return
+	}
+	if err := stdin.Close(); err != nil {
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "could not finish the bootstrap request"})
+		return
+	}
+	if err := session.Wait(); err != nil {
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "remote bootstrap request failed: " + strings.TrimSpace(stderr.String())})
+		return
+	}
+
+	output := stdout.String()
+	marker := "__EURYPHOS_HTTP_STATUS__:"
+	index := strings.LastIndex(output, marker)
+	if index < 0 {
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "remote bootstrap returned an invalid response"})
+		return
+	}
+	body := strings.TrimSpace(output[:index])
+	code := strings.TrimSpace(output[index+len(marker):])
+	if code != "200" || !strings.Contains(body, "account_created") {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "remote primary-administrator creation was rejected: " + body})
+		return
+	}
+
+	a.mu.Lock()
+	a.adminCreated = true
+	a.mu.Unlock()
+	a.appendLog("The first primary server administrator was created through the workstation Setup UI.")
+	writeSetup(w, http.StatusOK, apiResponse{"status": "admin_created", "username": req.Username})
 }
 
 func (a *setupApp) runInitialInstall() {
@@ -364,7 +463,7 @@ func (w *setupLogWriter) Write(data []byte) (int, error) {
 func (a *setupApp) statusSnapshot() setupStatus {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	snapshot := setupStatus{Installing: a.installing, Installed: a.installed, LastError: a.lastError, Logs: append([]string(nil), a.logs...)}
+	snapshot := setupStatus{Installing: a.installing, Installed: a.installed, AdminCreated: a.adminCreated, LastError: a.lastError, Logs: append([]string(nil), a.logs...)}
 	if a.target != nil {
 		snapshot.Target = a.target.state
 		snapshot.Connected = a.target.client != nil
