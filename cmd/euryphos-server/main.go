@@ -1635,7 +1635,7 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
 	if search != "" {
 		escaped := strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(search)
 		pattern := "%" + escaped + "%"
-		where = append(where, "(hostname LIKE ? ESCAPE '\\\\' OR fqdn LIKE ? ESCAPE '\\\\' OR os_family LIKE ? ESCAPE '\\\\' OR os_version LIKE ? ESCAPE '\\\\' OR os_distribution LIKE ? ESCAPE '\\\\' OR directory_domain LIKE ? ESCAPE '\\\\' OR organizational_unit LIKE ? ESCAPE '\\\\')")
+		where = append(where, "(hostname LIKE ? ESCAPE '\\' OR fqdn LIKE ? ESCAPE '\\' OR os_family LIKE ? ESCAPE '\\' OR os_version LIKE ? ESCAPE '\\' OR os_distribution LIKE ? ESCAPE '\\' OR directory_domain LIKE ? ESCAPE '\\' OR organizational_unit LIKE ? ESCAPE '\\')")
 		args = append(args, pattern, pattern, pattern, pattern, pattern, pattern, pattern)
 	}
 
@@ -1649,7 +1649,7 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		escaped := strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(value)
-		where = append(where, "COALESCE(CAST("+column+" AS TEXT),'') LIKE ? ESCAPE '\\\\'")
+		where = append(where, "COALESCE(CAST("+column+" AS TEXT),'') LIKE ? ESCAPE '\\'")
 		args = append(args, "%"+escaped+"%")
 	}
 	connectionFilter := strings.TrimSpace(r.URL.Query().Get("filter_connection_state"))
