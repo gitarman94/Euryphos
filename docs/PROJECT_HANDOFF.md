@@ -45,7 +45,7 @@ A command being accepted, queued, dispatched, received, started, completed, and 
 These decisions come from the project owner and must not be silently changed:
 
 - **Implementation language:** Go. Do not introduce Python or Rust dependencies, helper services, installer runtimes, or build requirements.
-- **Database:** SQLite, using the pure-Go `modernc.org/sqlite` driver. Do not reintroduce PostgreSQL.
+- **Database:** Embedded SQLite is the default all-in-one option, using the pure-Go `modernc.org/sqlite` driver. Large deployments must be able to use a customer-provided network database engine on a separate host. Microsoft SQL Server is the leading external-backend candidate, subject to an explicit implementation decision and customer-provided installation/licensing. Do not treat SQLite as a network database or place its WAL file on a shared network filesystem. Do not reintroduce PostgreSQL or MariaDB without explicit approval.
 - **Repository split:** server and endpoint agent remain separate repositories. The server repository must not contain the agent source or binary; the agent repository must not contain the server, admin UI, migrations, or a SQLite runtime.
 - **Server deployment target:** first production deployment is intended for a Debian 13 Proxmox LXC container.
 - **Endpoint targets:** Linux distributions in the Arch, Debian, and Fedora families, Windows client/server, and a native macOS client in a later phase.
@@ -735,3 +735,77 @@ The master/control plane is a separate availability problem. NATS can remain con
 - Device certificate issuance/rotation and dedicated server data-encryption certificate delivery: not implemented.
 - Persistent connector tier, broker and connection failover: architecture required; not implemented.
 - Linux systemd service: initial implementation exists. Windows service and macOS launchd: not implemented.
+
+
+---
+
+## 18. Modular deployment roles and scale profiles
+
+### Logical components
+
+Euryphos must be modular enough to deploy its three workload roles together or independently:
+
+1. **Master / control plane:** web console, public API, administrator/device authentication, policy and configuration management, job orchestration, authorization, reporting and administrative workflows.
+2. **Database / persistence:** durable devices, inventory, users, sessions, jobs, audit records, policies, telemetry indexes/metadata, server configuration and maintenance state.
+3. **Connection / messaging plane:** NATS Server maintains persistent agent connections, subscriptions and live message routing. The NATS role can run on the master host initially and later be moved to its own host or cluster.
+
+These are logical roles and service boundaries. They must not require separate physical machines in a small deployment.
+
+### Supported deployment profiles (target architecture)
+
+**Profile A — All-in-one (default):**
+- One VM runs Euryphos Master, embedded SQLite and NATS Server.
+- Installer configures all three services locally.
+- SQLite database, WAL and SHM files remain on local persistent storage.
+- No database server installation, license or separate VM is required.
+- Appropriate for smaller deployments whose measured write rate and availability requirements fit a single host.
+
+**Profile B — Split database:**
+- Master runs on its own application VM.
+- NATS may remain alongside Master or run on independent node(s).
+- A customer-provided network database engine runs on a dedicated database VM or managed database service.
+- Master connects over a private network using authenticated TLS and a least-privilege database identity.
+- Microsoft SQL Server is the leading external-backend candidate, but is not implemented yet. It is installed, operated and licensed by the customer; Euryphos does not bundle or pay for it.
+- SQLite remains embedded/local only; it is not the remote database option.
+
+**Profile C — Separated enterprise / HA:**
+- Multiple Master application instances behind an application load balancer.
+- NATS cluster across independent hosts/failure zones.
+- External database service with its own availability, backup, recovery, sizing and monitoring plan.
+- All Master instances use the same supported external database and NATS service.
+- Requires stateless/shared session behavior, distributed-safe background scheduling, singleton/lease-based task ownership, idempotent event processing, schema coordination and tested leader/failover behavior.
+- Do not run multiple active Master instances against one SQLite file or a network-shared SQLite database.
+
+### Database backend boundary
+
+Current source has a useful initial `database/sql` dependency but is SQLite-only in reality: `openDatabase`, schema setup, PRAGMA statements, SQLite-specific DDL, and SQL constructs (including `INSERT OR IGNORE`, `AUTOINCREMENT`, `rowid`, `COLLATE NOCASE`, SQLite time functions and conflict behavior) are embedded in the consolidated server source. Switching only the driver or DSN is not enough.
+
+Before implementing a remote engine:
+- Introduce a defined database/repository boundary while preserving clear transaction ownership.
+- Separate dialect-specific schema creation/upgrades from application services.
+- Replace SQLite-only SQL with portable operations where practical and isolate necessary dialect differences.
+- Define backend capability/version checks and safe connection-pool defaults.
+- Move bootstrap database driver/DSN/credentials and TLS trust into protected deployment configuration (the service must read these before querying `server_config`).
+- Keep runtime-adjustable operational settings in `server_config`; never store the only database connection credentials in that table.
+- Add backend-specific integration tests for migrations, transactions, constraints, indexes, concurrency, backup/restore and failure handling.
+- The installer must support a local SQLite option without prompting for a remote DB. External mode should validate connectivity/permissions and must never silently create or switch to a local database if the configured external DB is unavailable.
+
+Euryphos remains a free product. External database software is customer-provided; the applicable database license, subscription and infrastructure costs are borne by the customer. Microsoft SQL Server is the current candidate because the product owner has experience with it. Do not bundle SQL Server binaries, credentials or extensions, and do not represent SQL Server Express as sufficient for the highest scale target without benchmarking and checking its edition limits.
+
+### NATS separation
+
+NATS Server is an independently configurable service role. Initial installation can start it on the Master host. Larger deployments can move it to a dedicated host or cluster without requiring endpoint re-enrollment, provided the customer-facing NATS DNS identity and certificate trust remain stable. Master connects to NATS through an authenticated internal endpoint. Agents know only the logical connection service and their device identity; they must not know where the database or Master instances are physically located.
+
+### Configuration boundary
+
+- `server_config` holds customer-adjustable application settings such as retention, maintenance cadence, agent defaults and job limits.
+- Bootstrap configuration (database driver/DSN/secret, NATS URLs/credentials, service listen addresses, certificate/key paths and storage paths) must remain in protected deployment files/environment or a secret provider. The application needs these before the database-backed configuration table is accessible.
+- The admin UI should eventually expose only safe operational settings. Database credentials, private keys and bootstrap topology are not editable as ordinary settings-table values.
+
+### Current status
+
+- All-in-one Master + SQLite is the only implemented deployment.
+- NATS is documented as the selected live connection tier but has not been integrated into executable code yet.
+- Remote database support is not implemented. Microsoft SQL Server is a candidate only; no external database backend, installer mode or HA master mode should be advertised as available.
+- Multiple active Master instances are not supported with the current SQLite-only code.
+- The project needs load tests to publish supported device counts and server sizing for each deployment profile.
