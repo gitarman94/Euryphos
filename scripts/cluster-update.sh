@@ -70,12 +70,25 @@ for required in curl jq ssh bash; do
 done
 
 TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT
 COOKIE_JAR="${TMP_DIR}/cookies.txt"
 LOGIN_RESPONSE="${TMP_DIR}/login.json"
 MANIFEST_FILE="${TMP_DIR}/manifest.json"
 REMOTE_INSTALLER="${TMP_DIR}/install.sh"
 chmod 0600 "$TMP_DIR"
+
+cleanup() {
+  if [[ -s "$COOKIE_JAR" && -n "$MASTER_URL" ]]; then
+    local csrf_token
+    csrf_token="$(awk '$6 == "euryphos_csrf" { value=$7 } END { print value }' "$COOKIE_JAR" 2>/dev/null || true)"
+    if [[ -n "$csrf_token" ]]; then
+      curl --silent --show-error --max-time 10 --cookie "$COOKIE_JAR" --cookie-jar "$COOKIE_JAR" \
+        --header "X-Euryphos-CSRF: $csrf_token" --request POST \
+        "$MASTER_URL/api/v1/auth/logout" >/dev/null 2>&1 || true
+    fi
+  fi
+  rm -rf "$TMP_DIR"
+}
+trap cleanup EXIT
 
 if [[ -z "$USERNAME" ]]; then
   [[ -r /dev/tty && -w /dev/tty ]] || die "Interactive authentication is required; supply --username and run from a terminal."
