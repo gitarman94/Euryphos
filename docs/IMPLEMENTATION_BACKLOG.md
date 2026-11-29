@@ -34,7 +34,7 @@ The following is the baseline to preserve and verify against source before each 
 - A central server configuration service and initial persisted settings defaults.
 - Separate Go endpoint-agent repository; current agent uses HTTP heartbeat and 30-second job polling, 15-minute inventory refresh and a pending-job journal.
 - The Master now owns a version-1 deployment manifest at `/var/lib/euryphos/deployment/manifest.json`; the authenticated manifest API reads it. The Debian installer creates/preserves it on first install/upgrades.
-- `cmd/euryphos-setup` is an initial workstation-driven Setup app: local loopback browser UI, SSH password/private-key/agent authentication, first-use host-key verification, Debian 13/root preflight, Basic Master + SQLite install, health check and first primary-admin bootstrap. Its target preflight reports cgroup-aware CPU/RAM, `/var/lib` disk capacity, TCP 80/8080 availability and GitHub access; occupied service ports or unreachable GitHub egress block execution, with the hard blockers rechecked server-side immediately before installation. The Custom topology selector is disabled. It refuses to overwrite an existing Euryphos install.
+- `cmd/euryphos-setup` is an initial workstation-driven Setup app: local loopback browser UI, SSH password/private-key/agent authentication, first-use host-key verification, Debian 13/root preflight, Basic Master + SQLite install, health check and first primary-admin bootstrap. It measures cgroup-aware CPU/RAM, `/var/lib` disk capacity and TCP 80/8080; occupied ports and unreachable GitHub access block installation. Plan generation verifies the exact pinned GitHub source archive and checks configured Debian APT repositories by downloading signed indexes into temporary state/cache directories with APT update hooks disabled. The review screen displays a SHA-256-bound plan (target, actions, source commit and installer checksum); approval rechecks the remote blockers and executes the exact installer bytes held in memory. Plans expire after 15 minutes and are consumed once. Custom remains disabled, and existing Euryphos installations are not overwritten.
 - `scripts/cluster-update.sh` remains an interim HTTPS-based helper for an existing one-Master deployment; it is not the fresh-install path and requires a trusted HTTPS certificate.
 - Current account setup and user-management/reset routes are transitional and do not yet match the target Setup/Maintenance boundaries.
 - NATS, external database backend, certificate/PKI and HTTPS runtime, Custom/multi-node Setup, persistent Maintenance UI, full lifecycle orchestration, telemetry pipeline and full fleet-management actions are not implemented.
@@ -65,13 +65,13 @@ These are prerequisites for implementation because they define safe boundaries a
 
 ## P1 — Separate Setup, Maintenance and fleet management
 
-### P1.2 Initial installation and topology selection
-- Keep the currently executable profile limited to a single Master with embedded SQLite; do not claim local NATS is present until the P3.1 broker/runtime integration is implemented.
-- Keep Custom and all unimplemented component-placement choices disabled. Enable a choice only after its target preflight, installer, runtime integration, health check and rollback path are tested together.
-- After NATS and the external database adapter exist, add component placement for colocated or remote roles, with explicit target identity, SSH authorization, port, TLS identity and health-check configuration.
+### P1.2 Additional topology and deployment-profile support
+- Keep the currently executable profile limited to one Master with embedded SQLite; do not claim local NATS is present until the P3.1 broker/runtime integration is implemented.
+- Keep Custom and all unimplemented component-placement choices disabled. Enable a choice only after its installer, runtime integration, certificate/trust handling, health checks, update path and rollback behavior are implemented and tested together.
+- After NATS and the external database adapter exist, add supported colocated and remote component placement with explicit host identity, SSH authorization, port, TLS identity and health-check configuration.
 - Complete multi-node validation for DNS, package-repository and inter-node connectivity, resource capacity, certificate trust and component/version compatibility before any host is mutated.
 - Do not silently SSH to remote hosts, copy their private keys or provision them without a separately approved remote-host workflow.
-- Acceptance: every selectable topology maps to a tested implementation; unsupported combinations remain disabled or are rejected before mutation.
+- Acceptance: every selectable deployment profile and component placement has an end-to-end installation, verification and rollback test; unsupported combinations remain disabled or are rejected before mutation.
 
 ### P1.4 Main Server → Maintenance
 - Add a persistent, clearly separate Server → Maintenance navigation area in the always-running Main Server.
