@@ -8,6 +8,7 @@ GITHUB_API="https://api.github.com/repos/${OWNER}/${REPO}"
 MASTER_URL=""
 USERNAME=""
 VERSION="${EURYPHOS_VERSION:-}"
+SOURCE_BUILD=0
 PLAN_ONLY=0
 
 log() { printf '[euryphos-cluster-update] %s\n' "$*"; }
@@ -22,6 +23,7 @@ Options:
   --master-url URL   HTTPS base URL for the Euryphos Master API/reverse proxy.
   --username NAME    Master administrator username (password is prompted).
   --version TAG      Install a specific published Euryphos release.
+  --source-build     Build the selected pinned main commit on the remote Debian host (development mode).
   --plan-only        Authenticate and display the Master deployment plan without changes.
   --help             Show this help.
 
@@ -47,6 +49,8 @@ while [[ "$#" -gt 0 ]]; do
     --version)
       [[ "$#" -ge 2 ]] || die "--version requires a value"
       VERSION="$2"; shift 2 ;;
+    --source-build)
+      SOURCE_BUILD=1; shift ;;
     --plan-only)
       PLAN_ONLY=1; shift ;;
     --help|-h)
@@ -65,6 +69,7 @@ esac
 while [[ "$MASTER_URL" == */ ]]; do MASTER_URL="${MASTER_URL%/}"; done
 
 [[ "$VERSION" == "" || "$VERSION" =~ ^[A-Za-z0-9._-]{1,80}$ ]] || die "The release version contains unsupported characters."
+[[ "$SOURCE_BUILD" == "0" || -z "$VERSION" ]] || die "--source-build cannot be combined with --version."
 for required in curl jq ssh scp bash; do
   command -v "$required" >/dev/null 2>&1 || die "Required workstation command not found: $required"
 done
@@ -191,21 +196,18 @@ if ! scp "${SCP_ARGS[@]}" "$REMOTE_INSTALLER" "$REMOTE_HOST:$REMOTE_SCRIPT"; the
 fi
 
 REMOTE_COMMAND="chmod 700 '$REMOTE_SCRIPT' || exit 1; "
+REMOTE_ENV="EURYPHOS_CONFIRM_UPGRADE=1"
+if [[ "$SOURCE_BUILD" == "1" ]]; then
+  REMOTE_ENV+=" EURYPHOS_SOURCE_BUILD=1 EURYPHOS_SOURCE_SHA=$SOURCE_SHA"
+elif [[ -n "$VERSION" ]]; then
+  REMOTE_ENV+=" EURYPHOS_VERSION=$VERSION"
+fi
 if [[ "$ELEVATION" == "sudo" ]]; then
-  if [[ -n "$VERSION" ]]; then
-    REMOTE_COMMAND+="sudo env EURYPHOS_CONFIRM_UPGRADE=1 EURYPHOS_VERSION=$VERSION bash '$REMOTE_SCRIPT' upgrade; "
-  else
-    REMOTE_COMMAND+="sudo env EURYPHOS_CONFIRM_UPGRADE=1 bash '$REMOTE_SCRIPT' upgrade; "
-  fi
+  REMOTE_COMMAND+="sudo env $REMOTE_ENV bash '$REMOTE_SCRIPT' upgrade; "
 else
-  if [[ -n "$VERSION" ]]; then
-    REMOTE_COMMAND+="env EURYPHOS_CONFIRM_UPGRADE=1 EURYPHOS_VERSION=$VERSION bash '$REMOTE_SCRIPT' upgrade; "
-  else
-    REMOTE_COMMAND+="EURYPHOS_CONFIRM_UPGRADE=1 bash '$REMOTE_SCRIPT' upgrade; "
-  fi
+  REMOTE_COMMAND+="$REMOTE_ENV bash '$REMOTE_SCRIPT' upgrade; "
 fi
 REMOTE_COMMAND+="status=\$?; rm -f '$REMOTE_SCRIPT'; exit \$status"
-
 log "Connecting to $REMOTE_HOST over SSH. Host-key verification is required; an interactive terminal is allocated only for remote administrator/sudo prompts."
 SSH_ARGS=(-tt -o StrictHostKeyChecking=yes -o BatchMode=no -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -p "$REMOTE_PORT")
 if ! ssh "${SSH_ARGS[@]}" "$REMOTE_HOST" "$REMOTE_COMMAND"; then
