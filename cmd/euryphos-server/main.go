@@ -99,7 +99,7 @@ func run() error {
 	}
 	s := &Server{db: db, config: config, onlineGrace: time.Duration(graceSeconds) * time.Second,
 		jobStaleAfter: time.Duration(jobStaleSeconds) * time.Second,
-		deploymentManifestPath: env("EURYPHOS_DEPLOYMENT_MANIFEST", defaultDeploymentManifestPath),
+		deploymentManifestPath: defaultDeploymentManifestPath,
 		cookieSecure: !strings.EqualFold(env("EURYPHOS_COOKIE_SECURE", "true"), "false"),
 		uiPort: listenPort(uiAddr, "8080")}
 
