@@ -165,7 +165,8 @@ func parseArgon2idHash(encoded string) (salt, expected []byte, memoryKiB, timeCo
 		if !strings.HasPrefix(value, prefix) {
 			return 0, false
 		}
-		return strconv.ParseUint(strings.TrimPrefix(value, prefix), 10, 32)
+		parsed, err := strconv.ParseUint(strings.TrimPrefix(value, prefix), 10, 32)
+		return parsed, err == nil
 	}
 	memory, memoryOK := parseParameter(parameters[0], "m=")
 	iterations, timeOK := parseParameter(parameters[1], "t=")
