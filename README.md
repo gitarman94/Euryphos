@@ -62,7 +62,7 @@ From the repository root, run:
 go run ./cmd/euryphos-setup
 ```
 
-The local Go application starts a browser-based wizard on a random `127.0.0.1` port and opens the default browser. Use `--no-browser` to print the URL without launching a browser. The local UI binds only to loopback and is not exposed on the LAN; keep the terminal running while Setup is open.
+The local Go application (Go 1.23 or later on the workstation) starts a browser-based wizard on a random `127.0.0.1` port and opens the default browser. Use `go run ./cmd/euryphos-setup --no-browser` to print the URL without launching a browser. The local UI binds only to loopback and is not exposed on the LAN; keep the terminal running while Setup is open.
 
 The wizard asks for the remote Debian server's hostname/IP, SSH port, username and authentication method (password, workstation private-key file or SSH agent). It connects directly over SSH, shows an unknown host-key fingerprint for out-of-band verification, and saves an explicitly approved key to the workstation's `~/.ssh/known_hosts`. A changed or mismatched key is rejected. The target account must be root or have non-interactive sudo access. AD-style usernames (UPN or `DOMAIN\\user`) are accepted when the target's SSH/PAM authentication is configured to validate them. GSSAPI/Kerberos and Microsoft Entra/Azure-specific SSH authentication are not implemented by this Setup client.
 
