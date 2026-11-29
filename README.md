@@ -79,7 +79,6 @@ Also not production-ready:
 
 - Real Linux agent install/upgrade/uninstall qualification; Windows installer and native service integration; signed, versioned releases.
 - Real-platform server/agent end-to-end qualification.
-- Real-platform server/agent end-to-end qualification.
 - Patch discovery and installation.
 - Software deployment and configuration enforcement.
 - Enterprise identity controls such as RBAC, MFA, and SSO.
