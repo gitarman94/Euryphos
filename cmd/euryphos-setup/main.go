@@ -72,7 +72,7 @@ mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapA
 		Handler:           app.localOnly(mux),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      2 * time.Minute,
+		WriteTimeout:      10 * time.Minute,
 		IdleTimeout:       60 * time.Second,
 	}
 
