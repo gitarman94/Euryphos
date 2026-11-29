@@ -1214,6 +1214,7 @@ func TestBrowserSessionRequiresCSRFAndSupportsConsole(t *testing.T) {
 
 		setupBody := `{"username":"browser-admin","password":"correct-horse-battery"}`
 	setupRequest := httptest.NewRequest(http.MethodPost, "/api/v1/auth/setup", strings.NewReader(setupBody))
+	setupRequest.RemoteAddr = "127.0.0.1:54322"
 	setupResponse := httptest.NewRecorder()
 	handler.ServeHTTP(setupResponse, setupRequest)
 	if setupResponse.Code != http.StatusOK { t.Fatalf("initial administrator setup failed: %d %s", setupResponse.Code, setupResponse.Body.String()) }
@@ -1224,8 +1225,8 @@ func TestBrowserSessionRequiresCSRFAndSupportsConsole(t *testing.T) {
 	}
 	setupPageAfterSetup := httptest.NewRecorder()
 	handler.ServeHTTP(setupPageAfterSetup, httptest.NewRequest(http.MethodGet, "/setup", nil))
-	if setupPageAfterSetup.Code != http.StatusSeeOther || setupPageAfterSetup.Header().Get("Location") != "/login" {
-		t.Fatalf("initial setup route should be disabled after first admin creation: status=%d location=%q", setupPageAfterSetup.Code, setupPageAfterSetup.Header().Get("Location"))
+	if setupPageAfterSetup.Code != http.StatusNotFound {
+		t.Fatalf("Main Server must not expose initial administrator Setup: status=%d", setupPageAfterSetup.Code)
 	}
 	loginRequest := httptest.NewRequest(http.MethodPost, "/api/v1/auth/session", strings.NewReader(`{"username":"browser-admin","password":"correct-horse-battery"}`))
 	loginRequest.Header.Set("Content-Type", "application/json")
