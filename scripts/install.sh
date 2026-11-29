@@ -275,6 +275,34 @@ case "$MODE" in
 esac
 log "Installer revision ${INSTALLER_REVISION}."
 
+confirm_service_activation() {
+  local answer
+  [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]] || return 0
+
+  printf '\n[euryphos] NEW RELEASE STAGED — SERVICE RESTART APPROVAL\n'
+  printf '[euryphos] New release: %s\n' "$VERSION"
+  printf '[euryphos] Current service: %s (still running on the existing release)\n' "$SERVICE"
+  printf '[euryphos] Restarting now will briefly interrupt the web UI and API, create/validate the final SQLite backup, and activate the staged release.\n'
+  printf '[euryphos] This will restart only %s; it will not reboot Debian or Proxmox.\n' "$SERVICE"
+  if [[ -r /dev/tty && -w /dev/tty ]]; then
+    printf '\n[euryphos] Restart %s now to activate this release? [y/N] ' "$SERVICE" > /dev/tty
+    read -r answer < /dev/tty || answer=""
+    case "$answer" in
+      y|Y|yes|YES)
+        log "Operator approved the staged release activation and service restart."
+        ;;
+      *)
+        DEFER_ACTIVATION=1
+        log "Operator deferred service restart; the current release remains active and the new release remains staged."
+        ;;
+    esac
+  elif [[ "${EURYPHOS_CONFIRM_UPGRADE:-0}" == "1" ]]; then
+    log "Non-interactive change-control approval authorizes the staged service restart."
+  else
+    die "Service activation requires interactive approval. For controlled automation only, set EURYPHOS_CONFIRM_UPGRADE=1."
+  fi
+}
+
 confirm_data_purge() {
   local answer
   [[ -r /dev/tty && -w /dev/tty ]] || die "Destructive purge requires an interactive terminal."
@@ -630,6 +658,21 @@ case "$UNIT_ACTIVE_STATE" in
     die "Cannot safely determine whether $SERVICE is running (load state: $UNIT_LOAD_STATE; active state: $UNIT_ACTIVE_STATE)."
     ;;
 esac
+
+DEFER_ACTIVATION=0
+confirm_service_activation
+if [[ "$DEFER_ACTIVATION" -eq 1 ]]; then
+  ui_section "6/6  Release staged; activation deferred"
+  ui_ok "The existing Euryphos service was left running; no restart was performed."
+  ui_ok "Staged release: $NEW_RELEASE"
+  ui_warn "The staged version is not active yet. Rerun the same upgrade command during an approved maintenance window to activate it."
+  ui_ok "Service status: systemctl status $SERVICE"
+  ui_ok "Logs: journalctl -u $SERVICE -f"
+  if [[ -e /run/reboot-required || -e /var/run/reboot-required ]]; then
+    ui_warn "Debian also reports a pending container reboot. No reboot was attempted because service activation was deferred."
+  fi
+  exit 0
+fi
 
 # Binary download, checksum validation, build, and release staging are complete.
 # Now stop only the Euryphos application service. SQLite is embedded in this
