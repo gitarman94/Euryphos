@@ -648,10 +648,15 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := uuid()
-	_, err = s.db.ExecContext(r.Context(),
-		"INSERT INTO users(id,username,display_name,password_hash,role) VALUES(?,?,?,?,?)",
-		id, in.Username, in.DisplayName, passwordHash, in.Role)
+	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "user_create_failed"})
+		return
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(r.Context(),
+		"INSERT INTO users(id,username,display_name,password_hash,role) VALUES(?,?,?,?,?)",
+		id, in.Username, in.DisplayName, passwordHash, in.Role); err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
 			write(w, http.StatusConflict, response{"error": "username_already_exists"})
 			return
@@ -660,8 +665,15 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actorID := sessionUserID(r, s.db)
-	_ = auditEvent(r.Context(), s.db, r, "user", actorID, "user.created", "success", "user", id,
-		map[string]any{"username": in.Username, "role": in.Role})
+	if err := auditEvent(r.Context(), tx, r, "user", actorID, "user.created", "success", "user", id,
+		map[string]any{"username": in.Username, "role": in.Role}); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "audit_write_failed"})
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "user_create_commit_failed"})
+		return
+	}
 	write(w, http.StatusCreated, response{"id": id, "username": in.Username, "display_name": in.DisplayName, "role": in.Role})
 }
 
