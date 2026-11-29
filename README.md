@@ -109,7 +109,9 @@ These are initial test figures, not a fleet-capacity guarantee. Actual requireme
 
 ### Secure access
 
-The server uses two listeners: **web UI on TCP 8080** and **agent/API on TCP 80**. Agents should use `http://<server-host>` as their server URL; `/api/health` is available on the API listener. The browser console at `http://<server-host>:8080` sends authenticated API requests to port 80, with credentialed CORS restricted to the same hostname and configured UI port.\n\nThe installed default is `EURYPHOS_COOKIE_SECURE=true`. Authenticated browser sessions require HTTPS. Configure a trusted HTTPS reverse proxy before normal use or external exposure. For temporary isolated-LAN testing only, `EURYPHOS_COOKIE_SECURE=false` permits HTTP cookies; do not expose that configuration to untrusted networks. Do not expose either raw HTTP listener directly to the public internet.
+The server uses two listeners: **web UI on TCP 8080** and **agent/API on TCP 80**. Agents should use `http://<server-host>` as their server URL; `/api/health` is available on the API listener. The browser console at `http://<server-host>:8080` sends authenticated API requests to port 80, with credentialed CORS restricted to the same hostname and configured UI port.
+
+The installed default is `EURYPHOS_COOKIE_SECURE=true`. Authenticated browser sessions require HTTPS. Configure a trusted HTTPS reverse proxy before normal use or external exposure. For temporary isolated-LAN testing only, `EURYPHOS_COOKIE_SECURE=false` permits HTTP cookies; do not expose that configuration to untrusted networks. Do not expose either raw HTTP listener directly to the public internet.
 
 ## Enrolling computers
 
