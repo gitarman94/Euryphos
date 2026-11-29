@@ -127,7 +127,12 @@ async function trustHost(fingerprint){
  catch(e){showConnectError(e.message)}
 }
 function connected(){
- const box=document.getElementById("connect-result");box.className="notice good";box.textContent="Connected to "+targetState.host+":"+targetState.port+" · "+targetState.os+" "+targetState.version+" · "+targetState.architecture+" · root access verified.";
+ const box=document.getElementById("connect-result");
+ if(targetState.existing_installation){
+  box.className="notice warn";box.textContent="An Euryphos installation already exists on "+targetState.host+". This initial-install wizard will not overwrite it. Existing deployment upgrades and reconfiguration will use the manifest-driven lifecycle workflow.";
+  box.classList.remove("hidden");clearCredentials();return;
+ }
+ box.className="notice good";box.textContent="Connected to "+targetState.host+":"+targetState.port+" · "+targetState.os+" "+targetState.version+" · "+targetState.architecture+" · root access verified.";
  document.getElementById("layout").classList.remove("hidden");show("layout");step(2);clearCredentials();
 }
 function showConnectError(message){const box=document.getElementById("connect-result");box.className="notice bad";box.textContent=message;box.classList.remove("hidden")}
