@@ -80,7 +80,7 @@ mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapA
 	setupURL := "http://" + listener.Addr().String() + "/"
 	if !*noBrowser {
 		if err := openSetupBrowser(setupURL); err != nil {
-			fmt.Printf("Could not open a browser automatically; open this URL manually: %s\\n", setupURL)
+			fmt.Printf("Could not open a browser automatically; open this URL manually: %s\n", setupURL)
 		}
 	}
 	fmt.Println("The UI is bound to loopback only. The remote Debian server is managed through SSH; no remote desktop or pre-existing Master URL is required.")
