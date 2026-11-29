@@ -61,6 +61,7 @@ func run() error {
 	mux.HandleFunc("POST /api/connect", app.requireLocalToken(app.connect))
 	mux.HandleFunc("POST /api/trust-host-key", app.requireLocalToken(app.trustHostKey))
 	mux.HandleFunc("POST /api/install", app.requireLocalToken(app.install))
+mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapAdmin))
 	mux.HandleFunc("GET /api/status", app.requireLocalToken(app.status))
 	mux.HandleFunc("POST /api/disconnect", app.requireLocalToken(app.disconnect))
 
