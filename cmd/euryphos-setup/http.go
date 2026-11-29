@@ -175,6 +175,11 @@ func (a *setupApp) install(w http.ResponseWriter, r *http.Request) {
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "connect and verify a remote Debian 13 host first"})
 		return
 	}
+	if a.target.state.ExistingInstallation {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "an Euryphos installation already exists on this host; this first-install wizard will not overwrite it"})
+		return
+	}
 	if a.installing {
 		a.mu.Unlock()
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "an installation is already in progress"})
