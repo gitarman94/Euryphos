@@ -330,13 +330,14 @@ func inspectTarget(client *ssh.Client, host string, port int, username string) (
 		Host: host, Port: port, Username: username, OS: "Debian", Version: version,
 		Architecture: arch, CanRoot: true, Connected: true, ExistingInstallation: existing,
 	}
-	if err := inspectTargetPreflight(client, &state, uid != "0"); err != nil {
+	if err := inspectTargetPreflight(client, &state, uid != "0", false); err != nil {
 		return targetState{}, false, err
 	}
 	return state, uid != "0", nil
 }
 
 const targetPreflightScript = `set -euo pipefail
+verify_apt="${1:-0}"
 
 detect_cpu_count() {
   local count quota period limited quota_file period_file
@@ -418,37 +419,48 @@ printf '__EURYPHOS_PORT_80__=%s\n' "$port_80_state"
 printf '__EURYPHOS_PORT_8080__=%s\n' "$port_8080_state"
 printf '__EURYPHOS_GITHUB_ACCESS__=%s\n' "$github_access"
 
-# Download and verify package indexes using only temporary state/cache paths.
-# This validates configured Debian mirrors and signature checks without
-# refreshing or replacing the system's live APT package lists.
-apt_tmp="$(mktemp -d /tmp/euryphos-apt-preflight.XXXXXX)"
-trap 'rm -rf "$apt_tmp"' EXIT
-mkdir -p "$apt_tmp/lists/partial" "$apt_tmp/cache/archives/partial"
-if apt-get \
-  -o "Dir::State::lists=$apt_tmp/lists" \
-  -o "Dir::Cache=$apt_tmp/cache" \
-  -o "Dir::Cache::archives=$apt_tmp/cache/archives" \
-  -o "Dir::State::status=/var/lib/dpkg/status" \
-  -o "Acquire::Retries=0" \
-  -o "Acquire::http::Timeout=12" \
-  -o "Acquire::https::Timeout=12" \
-  -o "APT::Get::List-Cleanup=0" \
-  update >"$apt_tmp/update.log" 2>&1; then
-  apt_mirrors="verified"
-  apt_detail="Repository indexes downloaded and APT signature verification passed"
-else
-  apt_mirrors="failed"
-  apt_detail="$(tail -n 4 "$apt_tmp/update.log" | tr '\n' ' ' | cut -c1-320)"
+# APT is exercised only when a plan is generated or approved. Use private,
+# temporary package-index and cache directories and disable configured update
+# hooks so this check does not change the system's live APT state.
+apt_mirrors="not_checked"
+apt_detail="Package mirrors are checked when the deployment plan is generated"
+if [[ "$verify_apt" == "1" ]]; then
+  apt_tmp="$(mktemp -d /tmp/euryphos-apt-preflight.XXXXXX)"
+  trap 'rm -rf "$apt_tmp"' EXIT
+  mkdir -p "$apt_tmp/lists/partial" "$apt_tmp/cache/archives/partial"
+  if apt-get \
+    -o "Dir::State::lists=$apt_tmp/lists" \
+    -o "Dir::Cache=$apt_tmp/cache" \
+    -o "Dir::Cache::archives=$apt_tmp/cache/archives" \
+    -o "Dir::State::status=/var/lib/dpkg/status" \
+    -o "Acquire::Retries=0" \
+    -o "Acquire::http::Timeout=12" \
+    -o "Acquire::https::Timeout=12" \
+    -o "APT::Get::List-Cleanup=0" \
+    -o "APT::Update::Pre-Invoke::=" \
+    -o "APT::Update::Post-Invoke::=" \
+    -o "APT::Update::Post-Invoke-Success::=" \
+    update >"$apt_tmp/update.log" 2>&1; then
+    apt_mirrors="verified"
+    apt_detail="Repository indexes downloaded and APT signature verification passed"
+  else
+    apt_mirrors="failed"
+    apt_detail="$(tail -n 4 "$apt_tmp/update.log" | tr '\n' ' ' | cut -c1-320)"
+  fi
 fi
 printf '__EURYPHOS_APT_MIRRORS__=%s\n' "$apt_mirrors"
 printf '__EURYPHOS_APT_DETAIL__=%s\n' "$apt_detail"`;
 
-func inspectTargetPreflight(client *ssh.Client, state *targetState, useSudo bool) error {
+func inspectTargetPreflight(client *ssh.Client, state *targetState, useSudo, verifyMirrors bool) error {
 	prefix := ""
 	if useSudo {
 		prefix = "sudo -n "
 	}
-	command := prefix + "bash -s <<'EURYPHOS_SETUP_PREFLIGHT'\n" + targetPreflightScript + "\nEURYPHOS_SETUP_PREFLIGHT"
+	verifyArg := "0"
+	if verifyMirrors {
+		verifyArg = "1"
+	}
+	command := prefix + "bash -s -- " + verifyArg + " <<'EURYPHOS_SETUP_PREFLIGHT'\n" + targetPreflightScript + "\nEURYPHOS_SETUP_PREFLIGHT"
 	output, err := remoteOutput(client, command)
 	if err != nil {
 		return fmt.Errorf("could not complete the target resource, package-mirror and network preflight: %w", err)
@@ -492,7 +504,7 @@ func parseTargetPreflight(output string, state *targetState) error {
 	}
 	state.PackageMirrors = captureValue(output, "__EURYPHOS_APT_MIRRORS__=")
 	state.PackageMirrorDetail = captureValue(output, "__EURYPHOS_APT_DETAIL__=")
-	if state.PackageMirrors != "verified" && state.PackageMirrors != "failed" {
+	if state.PackageMirrors != "not_checked" && state.PackageMirrors != "verified" && state.PackageMirrors != "failed" {
 		return errors.New("target preflight did not return a valid package-mirror result")
 	}
 	return nil
