@@ -1673,7 +1673,7 @@ func TestOneTimeSetupCodeIsConsumedAndRecoveryResetsExistingAdmin(t *testing.T) 
 	recoveryCode, purpose, err := issueSetupToken(ctx, db, 1)
 	if err != nil { t.Fatal(err) }
 	if purpose != "account_recovery" { t.Fatalf("recovery token has purpose %q", purpose) }
-	recoveryBody := `{"token":"`+recoveryCode+`","username":"primary-admin","display_name":"Primary Admin","password":"recovered-password-456"}`
+	recoveryBody := `{"token":"`+recoveryCode+`","password":"recovered-password-456"}`
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", recoveryBody, http.StatusOK)
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", recoveryBody, http.StatusUnauthorized)
 
