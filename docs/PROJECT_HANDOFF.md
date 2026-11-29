@@ -146,7 +146,7 @@ Treat this section as a snapshot, not a substitute for checking current source a
 ### Enrollment, identity, and API security
 
 - Local accounts are stored in SQLite. Each account has a unique case-insensitive username, display name, salted Argon2id password verifier, role (`admin` or `enroller`), enabled/disabled state, and last-login timestamp. New verifiers use a 16-byte random salt, 32-byte derived value, and OWASP baseline parameters (19 MiB memory, 2 passes, 1 lane), encoded in a PHC string with algorithm/version/parameters. Existing PBKDF2-HMAC-SHA256 verifiers (600,000 iterations) are still accepted and upgraded to Argon2id after successful sign-in or enrollment authentication. Passwords are never stored in plaintext or reversibly encrypted. New/reset passwords require at least 15 characters, following the NIST SP 800-63B-4 single-factor minimum; no composition rules are imposed. This is not a FIPS 140 validated implementation and is not a compliance certification.
-- The first administrator is created from the dedicated `/setup` page without a setup code. While the account database is empty, `/login` redirects to `/setup`; the first trusted operator enters a username and password. The API creates a protected primary administrator only while the users table is empty, in a transaction, and rejects every later attempt. A unique SQLite index permits only one primary administrator. After creation, `/setup` redirects to `/login`; the login page contains no account-creation or recovery form.
+- Transitional current behavior: the first administrator is created from /setup on the main server listener, and the main UI currently includes Access account creation/password reset controls. Target architecture moves bootstrap administrator creation, all server-account provisioning and password reset/recovery to the separate Setup & Maintenance UI. The first trusted operator can create the primary admin only while the users table is empty; a unique SQLite index still permits only one primary administrator. The Setup UI bootstrap route permanently closes after successful creation. The Main Console must not expose account creation or password-reset endpoints.
 - The installer `reset-password` action prompts for a new primary administrator password twice with terminal echo disabled, changes the password hash in SQLite without restarting the service, revokes the primary administrator's sessions, and adds an `auth.admin.password_reset` audit event. It requires an existing active primary administrator and a server binary that supports the reset CLI; the installer checks for that capability and refuses to proceed with older binaries. Upgrade the server once before using `reset-password` if the currently installed binary predates this feature. There is no web-based password recovery flow; use the installer `reset-password` action when primary administrator access must be restored. `reinstall --preserve-data` only reinstalls software and preserves the database; it does not reset account passwords.
 - Administrators can create additional administrators or reusable enrollment-only accounts in the console's **Access** section. An `enroller` can enroll endpoints but cannot sign in to the management console. An administrator can reset another user's password or disable an account; resetting/disabling revokes that user's browser sessions. The primary administrator cannot be disabled, and the last enabled administrator cannot be disabled.
 - Enrollment uses the enrolling account's username/password once. Both `admin` and `enroller` roles can enroll endpoints. The agent installer does not persist that account password; the server returns a unique per-device bearer credential and stores only its hash.
@@ -241,7 +241,7 @@ Endpoint/device-authenticated routes:
 
 Administrator-authenticated routes use an individual administrator's server-side session cookie and CSRF protection for state-changing requests:
 
-- `POST /api/v1/auth/setup` — creates the first administrator only while the users table is empty; no setup code or public password-recovery action is accepted.
+- POST /api/v1/auth/setup — transitional current main-server route; it creates the first administrator only while the users table is empty. It must move to the isolated Setup & Maintenance listener; remove it from the Main Console API when that service is implemented.
 - `POST /api/v1/auth/session`, `POST /api/v1/auth/logout` — authenticate with username/password and end an individual user session.
 - `GET /api/v1/users`, `POST /api/v1/users`, `POST /api/v1/users/{id}/password`, `POST /api/v1/users/{id}/disable` — list/create accounts, reset another user's password, or disable an account.
 - `POST /api/v1/devices/{id}/approve`, `POST /api/v1/devices/{id}/revoke`.
@@ -882,3 +882,109 @@ Do not imply that any protocol becomes HTTP-compatible simply because it listens
 - External SQL Server backend: not implemented; customer installation remains future option.
 - Private service CA, node CSR enrollment, mTLS enforcement, certificate rotation/revocation: architecture specified, not implemented.
 - Existing agent HTTP polling remains the only working connection protocol; persistent NATS transport is not implemented.
+
+---
+
+## 20. Separate Setup & Maintenance UI and Main Console
+
+### Product boundary
+
+Euryphos must have two separate browser interfaces, not a single console with a Setup tab.
+
+**Setup & Maintenance UI** is a separate server-side management plane. It handles:
+- Initial installation and Basic/Custom deployment profile selection.
+- Granular Master, Database and NATS placement and remote hostname/IP/port configuration.
+- Certificate/CA import, self-signed service CA generation, service certificate issuance/CSR workflow, expiry, renewal and revocation.
+- First primary administrator creation, administrator/enroller account provisioning, password reset and account recovery.
+- Server process/service start/stop/restart and health.
+- Database connectivity, backups, restoration, maintenance and integrity operations.
+- Setup-plane audit records and configuration export/backup.
+
+**Main Euryphos Console** is the ordinary systems-management plane. It handles:
+- Device inventory, discovery, groups, policies and configuration assignment.
+- Fleet jobs, command dispatch, approvals, execution results and audit.
+- Endpoint performance and status dashboards.
+- Ordinary fleet administration and operational reporting.
+
+The Main Console must not create server administrator/enroller accounts or expose administrator password-reset/recovery functions. These belong exclusively to Setup & Maintenance. The Access page's current user-create/reset controls must be moved out; a read-only account/role reference may remain only if it helps explain audit or authorization.
+
+The Main Console may have a narrowly scoped **System → Certificates** operational page, as explicitly requested, to view certificate metadata/expiry and initiate approved certificate replacement/renewal. It must not become a second Setup UI. The certificate UI must invoke the same validated certificate-management service/helper and cannot read/export private keys.
+
+### Separate service and listener
+
+- Implement a separately managed **euryphos-setup.service** (or equivalently isolated server binary/process) with separate routes/assets and a separate listener from the Main Console UI and agent API.
+- Proposed default listener: **127.0.0.1:8090**, not exposed on public interfaces. The operator can use the Proxmox/local console or SSH port forwarding to reach it.
+- Remote setup access is an explicit opt-in, limited to a management interface/VLAN or trusted reverse proxy, with HTTPS/mTLS and host-administrator authorization. Do not expose an unauthenticated setup/maintenance service to the public internet.
+- The setup UI process must not run as root. Use a narrow privileged helper/service with an allowlist for protected operations (install/update certificate files, write approved configuration files, start/stop/reload named Euryphos services, run vetted backup/restore/maintenance operations). Never provide arbitrary shell execution.
+- The UI and helper use separate Unix socket/IPC authorization. Validate operation schemas, paths, certificate roles, service names and file permissions. Audit every privileged action. Do not trust UI-supplied paths or arbitrary command strings.
+- Main application, setup UI, and helper must have separate responsibilities and least-privilege systemd units. Setup-plane access logs and configuration-change audit are distinct from endpoint/fleet audit events.
+- Setup UI remains installed/available after the initial install; it is not a temporary first-run page.
+
+Authentication and local privilege enforcement need an explicit security design. Loopback binding alone is not authentication: any local process may be able to reach a loopback TCP port. Prefer a host-administrator authenticated session (OS-integrated/PAM or a root-authorized setup session) and/or a protected local bootstrap mechanism. Password recovery must require host-level administrator/root authority, not merely network reachability or a main-console session. The precise browser-to-OS authorization mechanism must be selected and threat-reviewed before implementing password reset.
+
+### First administrator and account lifecycle
+
+- First-run bootstrap creation occurs only in Setup & Maintenance while no primary administrator exists.
+- After the primary administrator is created, bootstrap creation closes permanently.
+- All administrator/enroller account creation and password reset/recovery are handled through Setup & Maintenance, not the Main Console.
+- The Main Console no longer exposes POST /api/v1/auth/setup, POST /api/v1/users, or POST /api/v1/users/{id}/password. Move these routes to authenticated Setup API endpoints/listener.
+- Existing installer reset-password CLI is transitional. Once the Setup UI replacement is complete and validated, password reset should be performed through Setup & Maintenance with host-admin authorization; retain a separate documented break-glass recovery method only if the UI/service is unavailable.
+- Do not silently add a new one-time setup code, shared fleet secret, or public recovery URL. The setup access mechanism must be deliberately designed and documented.
+- Keep existing password hashing, minimum length and session revocation guarantees. Passwords remain Argon2id verifiers. Password reset revokes sessions and emits an audit record.
+
+### Certificate workflows
+
+The Setup UI offers two major paths:
+
+**Import customer PKI:**
+- Upload customer CA certificate chain and service-role certificate chain.
+- Prefer generating each service's private key on its destination host and creating a CSR. Upload/submit the CSR for signing, then import the signed leaf certificate and issuer chain.
+- Support an explicit PEM workflow first. Encrypted PKCS#8 or PKCS#12 support can be added with careful passphrase handling.
+- If a customer must import a pre-existing key, accept only protected key formats, never display or log key material, write it with strict ownership/modes, and clear upload buffers. Do not upload an enterprise CA root private key to every service.
+
+**Generate Euryphos internal CA:**
+- Generate a dedicated self-signed root CA for internal Euryphos service trust (primarily lab/small private deployments), protect its private key in a dedicated root-owned directory, and never distribute it.
+- Generate unique service private keys locally and issue unique leaf certificates with role/hostname SANs and proper EKUs for Master, NATS client/cluster, and database server as applicable.
+- Distribute only the CA public certificate and each service's individual leaf certificate.
+- Do not reuse one self-signed leaf certificate/private key across all roles.
+- Show certificate fingerprints, issuers, SANs, EKUs, expiry, status and rotation history. Warn when self-signed service CA trust must be installed on each participant.
+- Certificate renewal has an overlap period: deploy new trust/leaf certificate, verify communication, then retire the old leaf/CA as scheduled. CA replacement requires a planned trust migration across all nodes.
+
+Distinct certificate purposes:
+- Public/browser HTTPS certificate.
+- Internal service CA and service role certificates (Master↔NATS, NATS cluster, external DB server trust).
+- Agent/device client identity CA/certificates.
+- Server public data-encryption certificate used to wrap agent telemetry file keys.
+Never conflate these purposes or share one private key between them.
+
+### Certificate changes in the Main Console
+
+As requested, the normal Main Console may later expose a limited certificate operations view:
+- Read-only certificate inventory, fingerprint, issuer, SAN/EKU, expiration and health.
+- Upload/replace a previously approved service certificate/chain or initiate renewal.
+- Validate key/chain match, hostname/SAN, EKU, CA trust and expiry before activation.
+- Stage the new files atomically, reload only the affected service, verify health, and roll back to the previous certificate if the connection check fails.
+- Do not export private keys, replace the CA root, change deployment topology, or perform general server maintenance through the Main Console. High-risk CA changes remain in Setup & Maintenance.
+- Every certificate operation is audited and requires a privileged administrator confirmation.
+
+### UI layout and install flow
+
+The first install launches/serves Setup & Maintenance, not the Main Console:
+1. Select Basic or Custom.
+2. Select each role's placement and enter remote hostnames/IPs/ports.
+3. Select certificate mode: import customer PKI or generate internal self-signed Euryphos service CA.
+4. Generate/import CSR and service certificates, validate trust and component reachability.
+5. Install/start selected services and validate TLS connectivity.
+6. Create the initial primary administrator in the Setup UI.
+7. Complete the setup summary and then provide the separate Main Console URL.
+
+The Setup UI then remains available for server configuration, account lifecycle, certificate administration and maintenance. The Main Console handles fleet operations only.
+
+### Current implementation status and migration constraints
+
+- Current source has only one main server process and an in-process /setup route; the /setup and /api/v1/auth/setup routes are transitional.
+- Current main Access UI/API can create users and reset user passwords; these controls/routes must move to Setup & Maintenance.
+- Current root installer has a CLI reset-password action. It is transitional until the protected Setup UI workflow is complete.
+- Current installer does not install or run euryphos-setup.service; Setup & Maintenance UI, dedicated listener/process, helper IPC, OS-admin authorization, certificate UI, and granular install wizard are not implemented.
+- Do not remove or disable the existing first-admin or reset mechanisms until the replacement Setup UI has equivalent tested workflows and an upgrade-safe transition. Prevent lockout during conversion.
+- Current NATS connection tier and external database support remain unimplemented; the setup wizard must only offer a role/engine as selectable when the corresponding runtime package and adapter are available.
