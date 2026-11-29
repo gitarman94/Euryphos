@@ -61,8 +61,8 @@ The authenticated, read-only API endpoint is `GET /api/v1/deployment/manifest`. 
 A first remote updater client is available at `scripts/cluster-update.sh`. Run it from a Linux/macOS administrator workstation or WSL environment with Bash, curl, jq and OpenSSH:
 
 ```bash
-bash scripts/cluster-update.sh --master-url https://euryphos.example.com --plan-only
-bash scripts/cluster-update.sh --master-url https://euryphos.example.com
+bash scripts/cluster-update.sh --master-url https://euryphos.example.com --source-build --plan-only
+bash scripts/cluster-update.sh --master-url https://euryphos.example.com --source-build
 ```
 
 It authenticates with a current Euryphos administrator account, reads the Master manifest, shows the proposed target, requires explicit approval, and connects using the workstation's OpenSSH configuration/agent. SSH host-key verification is mandatory. The remote account must be able to perform the configured privileged operation (sudo or root). Configure SSH users, keys, proxy jumps and supported AD/Kerberos authentication in the workstation's normal SSH configuration. No remote password or private key is copied into the manifest.
