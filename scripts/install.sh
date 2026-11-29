@@ -505,7 +505,7 @@ stage_deployment_manifest() {
   esac
 
   STAGED_MANIFEST_FILE="$(mktemp "${MANIFEST_DIR}/.manifest.json.XXXXXX")"
-  if [[ -f "$MANIFEST_FILE" ]]; then
+  if [[ -e "$MANIFEST_FILE" || -L "$MANIFEST_FILE" ]]; then
     validate_deployment_manifest
     master_node_id="$(jq -er '.master_node_id' "$MANIFEST_FILE")" || die "Could not read the master node identity from the deployment manifest."
     jq -e --arg master "$master_node_id" '.nodes | any(.[]; .id == $master)' "$MANIFEST_FILE" >/dev/null || die "The deployment manifest does not contain its declared master node."
