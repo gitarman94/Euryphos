@@ -28,8 +28,8 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Could not check initial administrator setup state.", http.StatusInternalServerError)
 		return
 	}
-	if required {
-		http.Redirect(w, r, "/setup", http.StatusSeeOther)
+	if required && r.URL.Query().Get("setup-required") != "1" {
+		http.Redirect(w, r, "/login?setup-required=1", http.StatusSeeOther)
 		return
 	}
 	if authorized, csrfFailure := s.adminAuthorization(r); authorized && !csrfFailure {
