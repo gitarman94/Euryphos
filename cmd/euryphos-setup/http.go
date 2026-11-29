@@ -282,7 +282,8 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 		Target: refreshed,
 		Actions: []string{
 			"Use the already verified SSH host identity and the connected root/non-interactive-sudo account.",
-			"Refresh Debian package indexes and install ca-certificates, curl, jq, sqlite3, util-linux and the Debian Go toolchain using the configured APT sources.",
+			"Verify all configured Debian APT mirrors by downloading signed repository indexes into a temporary isolated index/cache directory, then remove that temporary state.",
+			"During installation, refresh the system package indexes and install ca-certificates, curl, jq, sqlite3, util-linux and the Debian Go toolchain using the configured APT sources.",
 			"Download the Euryphos source archive at commit "+sha+" and build the Linux "+refreshed.Architecture+" Master binary.",
 			"Install the Euryphos systemd service and protected server configuration on this host.",
 			"Initialize or preserve the local SQLite database and create/preserve the Master deployment manifest.",
