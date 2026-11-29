@@ -42,7 +42,7 @@ The server does not need to open inbound management ports on every computer. Age
 
 ### Server
 
-- Individual administrator and enrollment-only user accounts, with salted one-way password hashes.
+- Individual administrator and enrollment-only user accounts, with salted Argon2id password verifiers. Existing PBKDF2 verifiers are upgraded after successful authentication.
 - First-run administrator creation is available only while the local account database is empty; the setup endpoint closes immediately after the first account is created.
 - Per-device enrollment credentials; the server stores only each device token hash.
 - Pending device approval, identity, revocation, and duplicate review.
@@ -96,7 +96,7 @@ Run inside the container as root. The installer builds the Go server from the cu
 apt-get update && apt-get install -y ca-certificates curl && curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | EURYPHOS_SOURCE_BUILD=1 bash -s -- install
 ```
 
-On first installation, until an administrator exists, requests to `/login` redirect to the dedicated `/setup` page. The first trusted operator creates the primary administrator with a username and password; no setup or recovery code is required. The API accepts initial creation only while the account database is empty, and the `/setup` page redirects to `/login` immediately after the first account is created. Passwords are salted and hashed, not encrypted or stored in recoverable form. An administrator can reset another user's password from Access.
+On first installation, until an administrator exists, requests to `/login` redirect to the dedicated `/setup` page. The first trusted operator creates the primary administrator with a username and password; no setup or recovery code is required. The API accepts initial creation only while the account database is empty, and the `/setup` page redirects to `/login` immediately after the first account is created. New passwords must be at least 15 characters. Passwords are salted and hashed with Argon2id, not encrypted or stored in recoverable form. An administrator can reset another user's password from Access.
 
 The installer supports the following command-line actions. Run all commands inside the Debian 13 CT as `root`. The installer requires an interactive terminal for password reset, destructive purge confirmation, and normal upgrade approvals.
 
@@ -194,6 +194,16 @@ These are initial test figures, not a fleet-capacity guarantee. Actual requireme
 ### Secure access
 
 The server uses two **IPv4-only** listeners: **web UI on TCP 8080** and **agent/API on TCP 80**. It does not bind the IPv6 stack or print IPv6 access URLs. Agents should use `http://<server-host>` as their server URL; `/api/health` is available on the API listener. The browser console at `http://<server-host>:8080` sends authenticated API requests to port 80, with credentialed CORS restricted to the same hostname and configured UI port.
+
+### Password storage and database protection
+
+Euryphos stores account password verifiers in the SQLite `users.password_hash` column. New passwords use **Argon2id** with a unique 16-byte cryptographically random salt, a 32-byte derived verifier, and the OWASP baseline parameters of 19 MiB memory, 2 passes, and 1 lane. The stored PHC string includes the algorithm, version, parameters, salt, and derived verifier. Passwords are never stored in plaintext or encrypted reversibly. Existing PBKDF2-HMAC-SHA256 verifiers (600,000 iterations) remain valid; after a successful sign-in or enrollment authentication, Euryphos upgrades that account's verifier to Argon2id without requiring a password reset.
+
+New and reset passwords require at least 15 characters, supporting long passphrases without composition rules. This follows the NIST SP 800-63B-4 minimum for single-factor passwords. Existing accounts are not locked out by this policy change; their stored PBKDF2 verifier is upgraded when they next authenticate.
+
+**The SQLite database is not encrypted by the application.** On Unix, Euryphos creates the data directory with mode `0700`, the database file with mode `0600`, and the systemd service runs with `UMask=0077`. These controls restrict local access but do not encrypt a powered-off disk or copied backup. For deployments requiring encryption at rest, use encrypted Proxmox host storage (for example, LUKS-backed storage) and an encrypted, access-controlled backup destination. Keep encryption keys separate from the data they protect.
+
+Argon2id is selected in line with OWASP's general recommendation. This implementation is **not FIPS 140 validated** and must not be represented as FIPS compliant. A deployment with a formal FIPS requirement needs a separately validated cryptographic module and an approved password-hashing configuration before production use. Euryphos is still early development and has not completed a full security or compliance assessment.
 
 The installed default is `EURYPHOS_COOKIE_SECURE=true`. Authenticated browser sessions require HTTPS. Configure a trusted HTTPS reverse proxy before normal use or external exposure. For temporary isolated-LAN testing only, `EURYPHOS_COOKIE_SECURE=false` permits HTTP cookies; do not expose that configuration to untrusted networks. Do not expose either raw HTTP listener directly to the public internet.
 
