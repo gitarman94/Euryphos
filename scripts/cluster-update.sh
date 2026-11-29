@@ -212,5 +212,5 @@ if ! ssh "${SSH_ARGS[@]}" "$REMOTE_HOST" "$REMOTE_COMMAND"; then
   ssh "${SSH_ARGS[@]}" "$REMOTE_HOST" "rm -f '$REMOTE_SCRIPT'" >/dev/null 2>&1 || true
   die "Remote upgrade failed on $REMOTE_HOST. The remote installer reports its backup, health-check and rollback result; no additional nodes were changed."
 fi
-log "The remote Master installer completed successfully. Check Server → Maintenance for the deployment state."
+log "The remote Master installer completed successfully. Verify service health with the Master health endpoint and systemd journal."
 log "This early updater currently upgrades the single Master only. NATS and external database component updaters will be enabled after those runtimes are implemented."
