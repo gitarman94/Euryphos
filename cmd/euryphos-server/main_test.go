@@ -1835,8 +1835,8 @@ func TestInitialAdministratorSetupRequiresNoCodeAndLocksAfterFirstAccount(t *tes
 
 	setupAfter := httptest.NewRecorder()
 	ui.ServeHTTP(setupAfter, httptest.NewRequest(http.MethodGet, "/setup", nil))
-	if setupAfter.Code != http.StatusSeeOther || setupAfter.Header().Get("Location") != "/login" {
-		t.Fatalf("setup page should be disabled after first admin creation: status=%d location=%q", setupAfter.Code, setupAfter.Header().Get("Location"))
+	if setupAfter.Code != http.StatusNotFound {
+		t.Fatalf("Main Server must never host the workstation Setup page: status=%d", setupAfter.Code)
 	}
 }
 
