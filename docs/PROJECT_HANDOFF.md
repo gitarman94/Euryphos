@@ -63,8 +63,8 @@ These decisions come from the project owner and must not be silently changed:
 - `cmd/euryphos-server/ui.go` — Go-served browser console and UI assets.
 - `cmd/euryphos-server/main_test.go` — SQLite-backed server integration and regression tests.
 - SQLite schema creation and compatibility upgrades are defined in `migrate()` and its helpers in `cmd/euryphos-server/main.go`. This is the single canonical schema source; there is no separate SQL migration file.
-- `scripts/install.sh` — root-run Debian 13 Proxmox CT installer/updater; downloads and verifies GitHub release assets, preserves configuration, backs up SQLite, and rolls back a failed upgrade.
-- `deploy/euryphos.service` — native systemd unit for the unprivileged `euryphos` account.
+- `scripts/install.sh` — root-run Debian 13 Proxmox CT installer/updater; supports source builds and release assets, preserves configuration, backs up SQLite, verifies both listeners, and rolls back a failed upgrade.
+- `deploy/euryphos.service` — native systemd unit for the unprivileged `euryphos` account, with only `CAP_NET_BIND_SERVICE` granted so the API can bind TCP 80.
 - `.github/workflows/release.yml` — validates tagged source and publishes Linux amd64/arm64 release archives with SHA-256 checksums.
 - There is no Dockerfile, Docker Compose deployment, standalone SQL migration file, or separate database service.
 - `go.mod`, `go.sum` — Go module and dependency lock.
@@ -80,7 +80,7 @@ These decisions come from the project owner and must not be silently changed:
 - `cmd/euryphos-agent/inventory_windows.go` — Windows providers.
 - `cmd/euryphos-agent/inventory_other.go` — unsupported-platform behavior.
 - `deploy/euryphos-agent.service` — initial Linux systemd unit; currently runs as root and is not yet least-privilege.
-- `scripts/install.sh` — initial Linux source/prebuilt-binary installer with enrollment, upgrade, repair, preserving uninstall, and explicit purge.
+- `scripts/install.sh` — root-run Debian 13 Proxmox CT installer/updater; supports source builds and release assets, preserves configuration, backs up SQLite, verifies both listeners, and rolls back a failed upgrade.
 - `.github/workflows/release.yml` — tag-triggered Linux amd64/arm64 and Windows amd64 packages with checksums; no tagged agent release has been published.
 - Files named `*_test.go` — agent and provider tests.
 - Its only detailed Markdown handoff is `docs/PROJECT_HANDOFF.md`.
@@ -292,20 +292,20 @@ The overdue-job workflow, administrator resolution paths, restricted retry logic
 
 The corresponding agent commits are `f8122ac58801f8e286ac7e30c2a1989e4d2aa5b3`, `f786a4faad149f0a6f3ae4d04f1f20fb0f8d6898`, `602a41f5c76c7bac95dc2c06aaea22b59249a2bc`, and `cebed6eb687530ada40c4c5385bd02e20bafcacc`.
 
-**Current verified server result:** [GitHub Actions run 45641090250](https://github.com/gitarman94/Euryphos/actions/runs/45641090250) completed successfully on 2026-11-25 against current main commit `dfca0912ab8dfdf10df092cb858e7ff76254c3b5`. The `validate` job passed module normalization, `go test ./...`, `go vet ./...`, installer shell syntax validation, and server build. Earlier source validation [run 45638559694](https://github.com/gitarman94/Euryphos/actions/runs/45638559694) also passed on the denied-retry test commit.
+**Current split-listener CI result (2026-11-29):** The separate UI/API implementation passed the repository's Go validation workflow, including `go test ./...`, `go vet ./...`, installer shell syntax, and server build. Passing runs: [route/listener split](https://github.com/gitarman94/Euryphos/actions/runs/46284658401), [browser API URL and credentials](https://github.com/gitarman94/Euryphos/actions/runs/46284695665), [listener and CORS tests](https://github.com/gitarman94/Euryphos/actions/runs/46284725767), [installer port-80 health checks](https://github.com/gitarman94/Euryphos/actions/runs/46284777849), and [systemd bind capability](https://github.com/gitarman94/Euryphos/actions/runs/46284785314).
 
 These are CI results, not evidence of a live Debian 13 installation or a real endpoint operation.
 ### What has not been demonstrated
 
-No real running server + installed agent end-to-end test has been completed. No actual Linux or Windows service operation has been runtime-tested. Cross-compilation does not certify runtime compatibility. No first tagged GitHub server release has been published. A Debian 13 Proxmox CT fresh install passed its local health check with installer revision `2026-11-25.4`; an upgrade using revision `2026-11-25.7` has now also completed and its local service health was verified, but populated-data preservation, backup contents, failed-upgrade rollback, reboot recovery, and restore have not yet been independently validated. Cryptographic release signing/provenance, fleet load benchmarks, penetration testing, and supported-OS certification remain incomplete.
+No real running server + installed agent end-to-end test has been completed. No actual Linux or Windows endpoint service operation has been runtime-tested. Cross-compilation and GitHub CI do not certify runtime compatibility. No first tagged GitHub server release has been published. The operator's Debian 13 CT was last runtime-verified on installer revision `2026-11-25.7`, before the split-listener change. The new source binds the web UI on TCP 8080 and agent/API on TCP 80; Go tests and CI pass, but this layout has not yet been installed or verified in the live CT. Populated-data upgrade preservation, backup contents, failed-upgrade rollback, reboot recovery, and restore remain to be independently validated. Cryptographic release signing/provenance, fleet load benchmarks, penetration testing, and supported-OS certification remain incomplete.
 
 ### Current operator CT — 2026-11-25
 
-The operator reports the test CT is configured with 4 vCPU, 4 GiB RAM, and a 20 GB disk. The revision `2026-11-25.7` upgrade completed with the installer reporting that the service was active and passed its local health check. Follow-up verification returned `systemctl is-active=euryphos`, `ActiveState=active`, `SubState=running`, `NRestarts=0`, and `GET /api/health` returned `{"database":"sqlite","runtime":"go","service":"Euryphos","status":"ok"}`. A token-safe local API check using the configured administrator bearer returned HTTP 200, and the operator subsequently confirmed browser login works.
+The operator reports the test CT is configured with 4 vCPU, 4 GiB RAM, and a 20 GB disk. The previous revision `2026-11-25.7` upgrade completed with the service active, zero restarts, and a successful `/api/health` check; a token-safe API request returned HTTP 200, and the operator confirmed browser login worked. That verification predates the two-listener implementation. The current GitHub `main` source and installer implement API on TCP 80 plus UI on TCP 8080; the operator must run the new data-preserving upgrade before the CT has that behavior.
 
 For this LAN-only browser test, the operator temporarily changed `EURYPHOS_COOKIE_SECURE=false` because a Secure cookie is not sent by browsers over plain HTTP. The setting is currently a temporary insecure exception, not a production configuration. Restore `EURYPHOS_COOKIE_SECURE=true` after configuring and testing a trusted HTTPS reverse proxy; do not expose the raw HTTP listener outside a trusted isolated network. The current server has no enrolled endpoints yet.
 
-The revision .7 installer upgrade and service health are verified. Do not claim that pre/post token equality, a populated-data upgrade, the SQLite backup/restore path, proxy/TLS, or purge lifecycle have been tested unless separate evidence is recorded.
+The earlier revision .7 installer upgrade and single-listener service health are verified. The split-listener upgrade is published in GitHub but has not yet been run on the CT. Do not claim that pre/post token equality, a populated-data upgrade, port-80 runtime binding, SQLite backup/restore, proxy/TLS, or purge lifecycle have been tested without separate evidence.
 
 When writing status, distinguish:
 - source code exists;
@@ -445,7 +445,7 @@ Store updates per device with source, version, applicability, severity, timestam
 
 **Server first target — implementation started:** the repository now contains a Debian 13-only Proxmox CT installer/updater at `scripts/install.sh`, a systemd unit at `deploy/euryphos.service`, and a tag-triggered release workflow at `.github/workflows/release.yml`. GitHub releases contain static Go server archives for Linux amd64/arm64 and a SHA-256 manifest. Installation creates the `euryphos` unprivileged account, keeps configuration at `/etc/euryphos/euryphos.env`, stores SQLite at `/var/lib/euryphos/euryphos.db`, and runs directly under systemd. Upgrade stages a versioned binary, stops the service, creates and integrity-checks a SQLite backup, atomically switches the binary, and health-checks startup. A failed upgrade restores the previous binary and the pre-upgrade database. The server now handles SIGTERM/SIGINT with graceful HTTP shutdown and closes SQLite before systemd completes stopping it.
 
-**Still required before calling this deployment production-ready:** publish the first tagged release and execute the tag-triggered release workflow (including archive and checksum verification); repeat fresh install; test the `upgrade` action with populated device/inventory/group/job/audit data and verify tokens/data survive; test failed-upgrade rollback; reboot/startup; manual backup/restore; disk-full/backup-failure; verify data-preserving uninstall; and test destructive purge/reinstall only in a disposable CT. One source-build installation has passed the local health check after the release-directory permission correction. Revision `2026-11-25.7` passed CI but its new terminal UI, resource pre-flight, and lifecycle operations have not yet been exercised in a live CT. Confirm credentials and device tokens remain unchanged on upgrades. Add cryptographic release signing/provenance verification; the installer currently validates SHA-256 checksums against the release manifest but does not establish a separate signing trust root. Do not add Docker or Docker Compose deployment files.
+**Still required before calling this deployment production-ready:** publish the first tagged release and execute the tag-triggered workflow; install the new split-listener revision on the test CT and verify API TCP 80, UI TCP 8080, CORS login, and agent enrollment; repeat fresh install; test upgrade with populated fleet data and verify tokens/data survive; test failed-upgrade rollback, reboot/startup, manual backup/restore, disk-full/backup-failure, data-preserving uninstall, and destructive purge/reinstall in a disposable CT. Installer revision `2026-11-29.1` and the two-listener source passed CI, but have not yet been runtime-tested on the CT. Add cryptographic release signing/provenance verification; the installer currently validates SHA-256 checksums against the release manifest but does not establish a separate signing trust root. Do not add Docker or Docker Compose deployment files.
 
 **Linux agent:** signed immutable Go releases and checksum manifest; client-only installers/service lifecycle for Arch/CachyOS, Debian/Ubuntu/Mint/LMDE, Fedora/Nobara, and a separate image-aware Bazzite/rpm-ostree approach. Preserve config/credentials on upgrade; support repair/uninstall/rollback.
 
@@ -496,32 +496,32 @@ Each OS/release/architecture is independently qualified. Shared package-manager 
 
 ### Install, upgrade, uninstall, and clean reinstall
 
-The server repository is public. No GitHub token is needed to retrieve the installer or public source. The separate `Euryphos-Agent` repository is currently private and has no supported endpoint installer/release; endpoint installation remains manual source-build and integration testing work.
+Both the server and `Euryphos-Agent` repositories are public. No GitHub token is needed to retrieve either public installer or source. The agent has an initial Linux systemd installer with install, upgrade, repair, and uninstall actions; it has not yet been runtime-qualified on a physical or virtual endpoint, and there is no Windows installer/service or versioned agent release.
 
-All installer actions run as root inside the supported Debian 13 systemd CT. The current installer revision is `2026-11-25.7`; download it by the pinned commit below and verify the revision string before execution.
+All installer actions run as root inside the supported Debian 13 systemd CT. The current installer revision is `2026-11-29.1`; download it by the pinned installer commit below and verify the revision string before execution.
 
 **Initial install:**
 
 ```bash
-apt-get update && apt-get install -y ca-certificates curl && f="$(mktemp)" && curl --retry 3 --retry-all-errors -fsSL "https://raw.githubusercontent.com/gitarman94/Euryphos/39bd57efc27907612e74c26506fe9dc2da8a4522/scripts/install.sh" -o "$f" && grep -Fq 'INSTALLER_REVISION="2026-11-25.7"' "$f" && bash -n "$f" && EURYPHOS_SOURCE_BUILD=1 bash "$f" install; result=$?; [[ -z "${f:-}" ]] || rm -f "$f"; exit "$result"
+apt-get update && apt-get install -y ca-certificates curl && f="$(mktemp)" && curl --retry 3 --retry-all-errors -fsSL "https://raw.githubusercontent.com/gitarman94/Euryphos/a2de717b06b1f8d0c89b0f2fe10e138099d1f85b/scripts/install.sh" -o "$f" && grep -Fq 'INSTALLER_REVISION="2026-11-29.1"' "$f" && bash -n "$f" && EURYPHOS_SOURCE_BUILD=1 bash "$f" install; result=$?; [[ -z "${f:-}" ]] || rm -f "$f"; exit "$result"
 ```
 
 **Upgrade an existing server** (keeps config, administrator/enrollment tokens, and database; takes an integrity-checked pre-upgrade SQLite backup):
 
 ```bash
-f="$(mktemp)" && curl --retry 3 --retry-all-errors -fsSL "https://raw.githubusercontent.com/gitarman94/Euryphos/39bd57efc27907612e74c26506fe9dc2da8a4522/scripts/install.sh" -o "$f" && grep -Fq 'INSTALLER_REVISION="2026-11-25.7"' "$f" && bash -n "$f" && EURYPHOS_SOURCE_BUILD=1 bash "$f" upgrade; result=$?; [[ -z "${f:-}" ]] || rm -f "$f"; exit "$result"
+f="$(mktemp)" && curl --retry 3 --retry-all-errors -fsSL "https://raw.githubusercontent.com/gitarman94/Euryphos/a2de717b06b1f8d0c89b0f2fe10e138099d1f85b/scripts/install.sh" -o "$f" && grep -Fq 'INSTALLER_REVISION="2026-11-29.1"' "$f" && bash -n "$f" && EURYPHOS_SOURCE_BUILD=1 bash "$f" upgrade; result=$?; [[ -z "${f:-}" ]] || rm -f "$f"; exit "$result"
 ```
 
 With `EURYPHOS_SOURCE_BUILD=1`, the installer installs Debian's `golang-go`, resolves the current public `main` commit by SHA, downloads that source archive, builds for the CT architecture, and packages the server, systemd unit, and license locally. The Go toolchain remains in the CT. The current pre-release source-build path is for test deployment, not an immutable release.
 
 The Bash terminal UI checks effective CPU capacity (including cgroup quota when exposed), container RAM (cgroup v2/v1 limit, falling back to `/proc/meminfo` with a warning when the LXC ceiling is unavailable), and total/free bytes on the filesystem containing `/var/lib/euryphos`. It prints findings before apt or Go build work and prompts before continuing with resource warnings. It does not modify Proxmox resource settings. Baseline guidance: 2 vCPU, 2 GiB RAM, 10 GiB disk with 5 GiB free; recommended starting point: 4 vCPU for larger fleets/concurrent work, 4 GiB RAM, 20 GiB disk with 10 GiB free. These are small-test starting points, not a production capacity guarantee.
 
-After health check succeeds, the installer prints the CT IP login address, systemd status/log commands, and root-only token file. The default `EURYPHOS_COOKIE_SECURE=true` means authenticated browser sessions require HTTPS even though the HTTP login page can be viewed directly. Configure a trusted HTTPS reverse proxy and access `https://<your-hostname>/login`; the installer does not configure DNS, TLS, firewall rules, or the proxy.
+The server uses `EURYPHOS_LISTEN=:8080` for the web UI and `EURYPHOS_API_LISTEN=:80` for the agent/API listener. The installer verifies `/api/health` on the API listener and `/login` on the UI listener, then prints both URLs. The agent's `ServerURL` must be the API base URL, `http://<server-host>` when the API uses port 80. Browser API requests use credentialed CORS restricted to the same hostname and configured UI port. The default `EURYPHOS_COOKIE_SECURE=true` means authenticated browser sessions require HTTPS. Configure a trusted HTTPS reverse proxy before normal use or external exposure; the installer does not configure DNS, TLS, firewall rules, or the proxy.
 
 **Uninstall while preserving data:**
 
 ```bash
-f="$(mktemp)" && curl --retry 3 --retry-all-errors -fsSL "https://raw.githubusercontent.com/gitarman94/Euryphos/39bd57efc27907612e74c26506fe9dc2da8a4522/scripts/install.sh" -o "$f" && grep -Fq 'INSTALLER_REVISION="2026-11-25.7"' "$f" && bash -n "$f" && bash "$f" uninstall; result=$?; [[ -z "${f:-}" ]] || rm -f "$f"; exit "$result"
+f="$(mktemp)" && curl --retry 3 --retry-all-errors -fsSL "https://raw.githubusercontent.com/gitarman94/Euryphos/a2de717b06b1f8d0c89b0f2fe10e138099d1f85b/scripts/install.sh" -o "$f" && grep -Fq 'INSTALLER_REVISION="2026-11-29.1"' "$f" && bash -n "$f" && bash "$f" uninstall; result=$?; [[ -z "${f:-}" ]] || rm -f "$f"; exit "$result"
 ```
 
 This removes the systemd unit and `/opt/euryphos` binaries, but intentionally retains `/etc/euryphos`, `/var/lib/euryphos`, the SQLite database and backups, all tokens, and the `euryphos` service account. A later `install` can reuse this state.
@@ -529,13 +529,13 @@ This removes the systemd unit and `/opt/euryphos` binaries, but intentionally re
 **Full uninstall and data purge:**
 
 ```bash
-f="$(mktemp)" && curl --retry 3 --retry-all-errors -fsSL "https://raw.githubusercontent.com/gitarman94/Euryphos/39bd57efc27907612e74c26506fe9dc2da8a4522/scripts/install.sh" -o "$f" && grep -Fq 'INSTALLER_REVISION="2026-11-25.7"' "$f" && bash -n "$f" && bash "$f" uninstall --purge; result=$?; [[ -z "${f:-}" ]] || rm -f "$f"; exit "$result"
+f="$(mktemp)" && curl --retry 3 --retry-all-errors -fsSL "https://raw.githubusercontent.com/gitarman94/Euryphos/a2de717b06b1f8d0c89b0f2fe10e138099d1f85b/scripts/install.sh" -o "$f" && grep -Fq 'INSTALLER_REVISION="2026-11-29.1"' "$f" && bash -n "$f" && bash "$f" uninstall --purge; result=$?; [[ -z "${f:-}" ]] || rm -f "$f"; exit "$result"
 ```
 
 **Clean reinstall, deliberately discarding all prior data and secrets:**
 
 ```bash
-f="$(mktemp)" && curl --retry 3 --retry-all-errors -fsSL "https://raw.githubusercontent.com/gitarman94/Euryphos/39bd57efc27907612e74c26506fe9dc2da8a4522/scripts/install.sh" -o "$f" && grep -Fq 'INSTALLER_REVISION="2026-11-25.7"' "$f" && bash -n "$f" && EURYPHOS_SOURCE_BUILD=1 bash "$f" reinstall --purge; result=$?; [[ -z "${f:-}" ]] || rm -f "$f"; exit "$result"
+f="$(mktemp)" && curl --retry 3 --retry-all-errors -fsSL "https://raw.githubusercontent.com/gitarman94/Euryphos/a2de717b06b1f8d0c89b0f2fe10e138099d1f85b/scripts/install.sh" -o "$f" && grep -Fq 'INSTALLER_REVISION="2026-11-29.1"' "$f" && bash -n "$f" && EURYPHOS_SOURCE_BUILD=1 bash "$f" reinstall --purge; result=$?; [[ -z "${f:-}" ]] || rm -f "$f"; exit "$result"
 ```
 
 Both purge actions require an interactive terminal and the exact typed phrase `DELETE EURYPHOS DATA`. The purge removes `/etc/euryphos`, `/var/lib/euryphos` (SQLite, WAL files, and backups), `/opt/euryphos`, the systemd unit, and the `euryphos` service account. The clean-reinstall mode runs resource pre-flight before asking for destructive confirmation. Purging is irreversible; do not use it for an ordinary upgrade.
@@ -547,11 +547,11 @@ The installer requires root, Debian 13, and systemd. It installs `curl`, `jq`, `
 ### Non-data-destructive upgrade contract
 
 1. Download and checksum-verify the release before stopping the active service.
-2. Stop systemd service and wait for process exit; the server handles SIGTERM/SIGINT, finishes active HTTP requests within its graceful timeout, and closes SQLite.
+2. Stop systemd service and wait for both HTTP listeners to stop; the server handles SIGTERM/SIGINT, gracefully shuts down the UI and API servers, and closes SQLite.
 3. Use the SQLite backup API via `sqlite3 .backup` to create a consistent pre-upgrade snapshot; validate it with `PRAGMA integrity_check`.
 4. Never overwrite the live DB, config file, generated tokens, or agent device credentials as part of binary installation.
 5. Install the release into a new immutable version directory and switch `current` using an atomic symlink rename.
-6. Start the service and verify `GET /api/health` locally.
+6. Start the service and verify `GET http://127.0.0.1:80/api/health` plus `GET http://127.0.0.1:8080/login` locally (or the configured listener ports).
 7. If startup/health fails, stop the new process, restore the prior symlink and service unit, remove stale WAL/SHM sidecars, restore the SQLite backup, and restart the old version.
 8. Keep the pre-upgrade backup for manual recovery even after a successful upgrade.
 
@@ -559,7 +559,8 @@ A version's Go schema initializer may only make compatible additive changes auto
 
 ### Environment configuration
 
-- `EURYPHOS_LISTEN` — HTTP listen address; default `:8080`.
+- `EURYPHOS_LISTEN` — browser web UI listen address; default `:8080`.
+- `EURYPHOS_API_LISTEN` — agent/API listen address; default `:80`. The installer adds this setting to existing configuration without changing tokens or database settings.
 - `EURYPHOS_DB_PATH` — SQLite file; installer default `/var/lib/euryphos/euryphos.db`.
 - `EURYPHOS_ADMIN_TOKEN` — generated first-install admin bearer secret; never rotate automatically.
 - `EURYPHOS_ENROLLMENT_TOKEN` — generated first-install enrollment secret; never rotate automatically.
@@ -587,12 +588,12 @@ When continuing this work after chat history loss:
 
 ### Immediate next task
 
-1. On a disposable Debian 13 or Ubuntu Linux endpoint, clone the private `Euryphos-Agent` repository with an authorized GitHub account and run `sudo ./scripts/install.sh install`. Enter the test server URL and the enrollment token from the CT's root-only `/etc/euryphos/euryphos.env` directly into the hidden installer prompt; do not share the token. Approve the pending device in the console and verify heartbeat, all five inventory categories, observation times, normalized server records, and device detail. Then run `inventory.refresh` and one safe service-control action.
+1. On a disposable Debian 13 or Ubuntu Linux endpoint, run the public `Euryphos-Agent` installer as root. Supply `http://<server-host>` as the server URL while the API listener uses port 80, and provide the enrollment token from the server CT's root-only `/etc/euryphos/euryphos.env` directly through the hidden prompt or environment; do not share the token. Approve the pending device in the console and verify heartbeat, all five inventory categories, observation times, normalized server records, and device detail. Then run `inventory.refresh` and one safe service-control action.
 2. Test the Linux agent's restart, reboot persistence, upgrade identity preservation, failed-upgrade rollback, repair, preserving uninstall, and purge only in a disposable VM. The installer is new and none of these runtime paths is yet qualified.
 3. Repeat the end-to-end server-agent workflow on a disposable Windows VM. There is no Windows installer/service integration yet; use a controlled development launch and record exact OS/commit evidence.
 4. Complete the remaining server CT lifecycle qualification: independently verify pre/post token preservation, SQLite backup contents and restore, data-preserving uninstall/reinstall, failed-upgrade rollback, reboot persistence, and disk-full/backup-failure handling. Test purge only in a disposable CT.
 5. Implement the distinct performance telemetry collection/ingestion/storage path and only then add the Performance UI. Keep this separate from 15-minute inventory snapshots and the 30-second heartbeat.
-6. Finish signed agent releases/installers and decide when the currently private agent repository is ready to become public. Publish the first tagged server release only after deployment qualification.
+6. Finish signed agent releases and runtime qualification. The agent repository is already public; its Linux installer still needs real endpoint testing, and Windows installer/service support remains unimplemented. Publish the first tagged server release only after deployment qualification.
 7. Keep patch discovery and installation deferred until real Linux/Windows collection and job lifecycle behavior is verified.
 ---
 
