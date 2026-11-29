@@ -81,7 +81,7 @@ cleanup() {
     local csrf_token
     csrf_token="$(awk '$6 == "euryphos_csrf" { value=$7 } END { print value }' "$COOKIE_JAR" 2>/dev/null || true)"
     if [[ -n "$csrf_token" ]]; then
-      printf 'header = "X-Euryphos-CSRF: %s"\\n' "$csrf_token" | \
+      printf 'header = "X-Euryphos-CSRF: %s"\n' "$csrf_token" | \
         curl --config - --silent --show-error --max-time 10 --cookie "$COOKIE_JAR" --cookie-jar "$COOKIE_JAR" \
           --request POST "$MASTER_URL/api/v1/auth/logout" >/dev/null 2>&1 || true
       unset csrf_token
@@ -105,10 +105,10 @@ printf '\n' > /dev/tty
 
 # Build the JSON request through a pipe so the password is not placed in jq's
 # command-line arguments. The temporary cookie jar is private and removed on exit.
-HTTP_STATUS="$(printf '%s\\0%s' "$USERNAME" "$PASSWORD" | jq -Rs 'split("\\u0000") | {username:.[0],password:.[1]}' | \\
-  curl --silent --show-error --output "$LOGIN_RESPONSE" --write-out '%{http_code}' \\
-    --connect-timeout 10 --max-time 30 --cookie-jar "$COOKIE_JAR" --cookie "$COOKIE_JAR" \\
-    --header 'Content-Type: application/json' --data-binary @- \\
+HTTP_STATUS="$(printf '%s\0%s' "$USERNAME" "$PASSWORD" | jq -Rs 'split("\u0000") | {username:.[0],password:.[1]}' | \
+  curl --silent --show-error --output "$LOGIN_RESPONSE" --write-out '%{http_code}' \
+    --connect-timeout 10 --max-time 30 --cookie-jar "$COOKIE_JAR" --cookie "$COOKIE_JAR" \
+    --header 'Content-Type: application/json' --data-binary @- \
     "$MASTER_URL/api/v1/auth/session")" || die "Could not connect to the Master login API."
 unset PASSWORD
 [[ "$HTTP_STATUS" == "200" ]] || die "Master authentication failed (HTTP ${HTTP_STATUS}). Check credentials and the configured identity provider."
