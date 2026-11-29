@@ -1178,8 +1178,13 @@ func TestBrowserSessionRequiresCSRFAndSupportsConsole(t *testing.T) {
 	}
 	setupNotice := httptest.NewRecorder()
 	handler.ServeHTTP(setupNotice, httptest.NewRequest(http.MethodGet, "/login?setup-required=1", nil))
-	if setupNotice.Code != http.StatusOK || !strings.Contains(setupNotice.Body.String(), "Run Euryphos Setup from an administrator workstation") {
-		t.Fatalf("login page should explain that initial setup is performed from the workstation: status=%d", setupNotice.Code)
+	if setupNotice.Code != http.StatusOK || !strings.Contains(setupNotice.Body.String(), "login.js") {
+		t.Fatalf("login page should render for a not-yet-initialized server: status=%d", setupNotice.Code)
+	}
+	loginSetupScript := httptest.NewRecorder()
+	handler.ServeHTTP(loginSetupScript, httptest.NewRequest(http.MethodGet, "/assets/login.js", nil))
+	if loginSetupScript.Code != http.StatusOK || !strings.Contains(loginSetupScript.Body.String(), "Run Euryphos Setup from an administrator workstation") {
+		t.Fatalf("login script should explain that initial setup is performed from the workstation: status=%d", loginSetupScript.Code)
 	}
 	setupPage := httptest.NewRecorder()
 	handler.ServeHTTP(setupPage, httptest.NewRequest(http.MethodGet, "/setup", nil))
