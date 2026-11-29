@@ -470,7 +470,7 @@ func inspectTargetPreflight(client *ssh.Client, state *targetState, useSudo, ver
 	if verifyMirrors {
 		verifyArg = "1"
 	}
-	if sourceSHA != "" && !regexp.MustCompile(`^[a-fA-F0-9]{40}$`).MatchString(sourceSHA) {
+	if sourceSHA != "" && !setupCommitPattern.MatchString(sourceSHA) {
 		return errors.New("invalid source commit provided to target preflight")
 	}
 	command := prefix + "bash -s -- " + verifyArg + " " + sourceSHA + " <<'EURYPHOS_SETUP_PREFLIGHT'\n" + targetPreflightScript + "\nEURYPHOS_SETUP_PREFLIGHT"
