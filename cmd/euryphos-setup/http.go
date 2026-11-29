@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"embed"
 	"encoding/json"
@@ -32,6 +33,7 @@ type setupApp struct {
 	pendingKey     ssh.PublicKey
 	pendingKeyHost string
 	target         *targetConnection
+	plan           *setupPlan
 	installing     bool
 	installed      bool
 	adminCreated   bool
@@ -41,8 +43,50 @@ type setupApp struct {
 
 var setupAdminUsernamePattern = regexp.MustCompile("^[A-Za-z0-9._@-]{3,64}$")
 var setupCommitPattern = regexp.MustCompile("^[a-fA-F0-9]{40}$")
+var setupPlanIDPattern = regexp.MustCompile("^[a-f0-9]{32}$")
+var setupPlanDigestPattern = regexp.MustCompile("^[a-f0-9]{64}$")
 
 type apiResponse map[string]any
+
+type setupPlan struct {
+	ID              string      `json:"id"`
+	Digest          string      `json:"digest"`
+	CreatedAt       time.Time   `json:"created_at"`
+	ExpiresAt       time.Time   `json:"expires_at"`
+	Profile         string      `json:"profile"`
+	SourceCommit    string      `json:"source_commit"`
+	InstallerSHA256 string      `json:"installer_sha256"`
+	Target          targetState `json:"target"`
+	Actions         []string    `json:"actions"`
+	targetRef       *targetConnection
+	installer       []byte
+}
+
+type setupPlanDigestPayload struct {
+	ID              string      `json:"id"`
+	CreatedAt       time.Time   `json:"created_at"`
+	ExpiresAt       time.Time   `json:"expires_at"`
+	Profile         string      `json:"profile"`
+	SourceCommit    string      `json:"source_commit"`
+	InstallerSHA256 string      `json:"installer_sha256"`
+	Target          targetState `json:"target"`
+	Actions         []string    `json:"actions"`
+}
+
+func calculateSetupPlanDigest(plan *setupPlan) (string, error) {
+	payload := setupPlanDigestPayload{
+		ID: plan.ID, CreatedAt: plan.CreatedAt, ExpiresAt: plan.ExpiresAt,
+		Profile: plan.Profile, SourceCommit: plan.SourceCommit,
+		InstallerSHA256: plan.InstallerSHA256, Target: plan.Target,
+		Actions: plan.Actions,
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return "", fmt.Errorf("encode deployment plan: %w", err)
+	}
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:]), nil
+}
 
 type setupStatus struct {
 	Target     targetState `json:"target"`
@@ -161,7 +205,7 @@ func (a *setupApp) trustHostKey(w http.ResponseWriter, r *http.Request) {
 	writeSetup(w, http.StatusOK, apiResponse{"status": "connected", "target": state})
 }
 
-func (a *setupApp) install(w http.ResponseWriter, r *http.Request) {
+func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Profile string `json:"profile"`
 	}
@@ -169,19 +213,20 @@ func (a *setupApp) install(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Profile != "basic" {
-		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "only the Basic all-in-one profile is currently executable; Custom layouts require the remote database and NATS runtimes to be implemented"})
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "only the Basic Master + embedded SQLite profile is currently executable"})
 		return
 	}
+
 	a.mu.Lock()
 	target := a.target
-	if target == nil || !target.state.Connected || target.client == nil {
+	if target == nil || target.client == nil || !target.state.Connected {
 		a.mu.Unlock()
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "connect and verify a remote Debian 13 host first"})
 		return
 	}
 	if target.state.ExistingInstallation {
 		a.mu.Unlock()
-		writeSetup(w, http.StatusConflict, apiResponse{"error": "an Euryphos installation already exists on this host; this first-install wizard will not overwrite it"})
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "an Euryphos installation already exists on this host; the clean-install path will not overwrite it"})
 		return
 	}
 	if a.installing {
@@ -189,10 +234,147 @@ func (a *setupApp) install(w http.ResponseWriter, r *http.Request) {
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "an installation is already in progress"})
 		return
 	}
+	a.plan = nil
 	a.mu.Unlock()
 
 	refreshed := target.state
-	if err := inspectTargetPreflight(target.client, &refreshed); err != nil {
+	if err := inspectTargetPreflight(target.client, &refreshed, target.useSudo); err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
+		return
+	}
+	if err := validateBasicInstallTarget(refreshed); err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	a.appendLog("Resolving and downloading the exact installer revision for deployment review.")
+	sha, err := currentMainSHA(ctx)
+	if err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
+		return
+	}
+	script, err := downloadInstaller(ctx, sha)
+	if err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
+		return
+	}
+	installerHash := sha256.Sum256(script)
+	idBytes := make([]byte, 16)
+	if _, err := rand.Read(idBytes); err != nil {
+		writeSetup(w, http.StatusInternalServerError, apiResponse{"error": "could not create a unique deployment plan identity"})
+		return
+	}
+
+	created := time.Now().UTC()
+	plan := &setupPlan{
+		ID: hex.EncodeToString(idBytes),
+		CreatedAt: created,
+		ExpiresAt: created.Add(15*time.Minute),
+		Profile: "basic",
+		SourceCommit: sha,
+		InstallerSHA256: hex.EncodeToString(installerHash[:]),
+		Target: refreshed,
+		Actions: []string{
+			"Use the already verified SSH host identity and the connected root/non-interactive-sudo account.",
+			"Refresh Debian package indexes and install ca-certificates, curl, jq, sqlite3, util-linux and the Debian Go toolchain using the configured APT sources.",
+			"Download the Euryphos source archive at commit "+sha+" and build the Linux "+refreshed.Architecture+" Master binary.",
+			"Install the Euryphos systemd service and protected server configuration on this host.",
+			"Initialize or preserve the local SQLite database and create/preserve the Master deployment manifest.",
+			"Start or restart the Master service and verify its local health endpoint at http://127.0.0.1:80/api/health.",
+			"Return to Setup to create the first primary administrator through the SSH-protected localhost bootstrap endpoint.",
+		},
+		targetRef: target,
+		installer: append([]byte(nil), script...),
+	}
+	plan.Digest, err = calculateSetupPlanDigest(plan)
+	if err != nil {
+		writeSetup(w, http.StatusInternalServerError, apiResponse{"error": "could not calculate the deployment plan digest"})
+		return
+	}
+
+	a.mu.Lock()
+	if a.target != target || target.client == nil || a.installing {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the remote connection changed while the deployment plan was being prepared; reconnect and review again"})
+		return
+	}
+	target.state = refreshed
+	a.plan = plan
+	a.lastError = ""
+	a.mu.Unlock()
+
+	a.appendLog(fmt.Sprintf("Created deployment plan %s, pinned to source commit %s and installer SHA-256 %s.", plan.ID, plan.SourceCommit[:12], plan.InstallerSHA256))
+	writeSetup(w, http.StatusOK, apiResponse{"status": "plan_ready", "plan": plan})
+}
+
+func (a *setupApp) install(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PlanID string `json:"plan_id"`
+		Digest string `json:"digest"`
+	}
+	if !decodeSetupJSON(w, r, &req) {
+		return
+	}
+	if !setupPlanIDPattern.MatchString(req.PlanID) || !setupPlanDigestPattern.MatchString(req.Digest) {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "a valid deployment plan identity and digest are required"})
+		return
+	}
+
+	a.mu.Lock()
+	target := a.target
+	plan := a.plan
+	if target == nil || target.client == nil || !target.state.Connected {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "connect and verify a remote Debian 13 host first"})
+		return
+	}
+	if a.installing {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "an installation is already in progress"})
+		return
+	}
+	if plan == nil || plan.targetRef != target || plan.ID != req.PlanID || plan.Digest != req.Digest {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the deployment plan is missing, changed or belongs to another target; generate a new plan"})
+		return
+	}
+	if time.Now().UTC().After(plan.ExpiresAt) {
+		a.plan = nil
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the deployment plan expired; generate and review a new plan"})
+		return
+	}
+	calculatedDigest, digestErr := calculateSetupPlanDigest(plan)
+	if digestErr != nil || calculatedDigest != plan.Digest {
+		a.plan = nil
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the stored deployment plan failed its integrity check; generate a new plan"})
+		return
+	}
+	if plan.Profile != "basic" || plan.SourceCommit == "" || len(plan.installer) == 0 {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the deployment plan is incomplete; generate a new plan"})
+		return
+	}
+	installerHash := sha256.Sum256(plan.installer)
+	if hex.EncodeToString(installerHash[:]) != plan.InstallerSHA256 {
+		a.plan = nil
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the pinned installer no longer matches the reviewed plan; generate a new plan"})
+		return
+	}
+	a.mu.Unlock()
+
+	// Recheck blockers immediately before execution. These checks do not change
+	// the approved plan or its pinned installer.
+	refreshed := target.state
+	if err := inspectTargetPreflight(target.client, &refreshed, target.useSudo); err != nil {
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
 		return
 	}
@@ -202,23 +384,19 @@ func (a *setupApp) install(w http.ResponseWriter, r *http.Request) {
 	}
 
 	a.mu.Lock()
-	if a.target != target || target.client == nil {
+	if a.target != target || a.plan != plan || target.client == nil || a.installing {
 		a.mu.Unlock()
-		writeSetup(w, http.StatusConflict, apiResponse{"error": "the remote SSH connection changed during preflight; reconnect before installing"})
-		return
-	}
-	if a.installing {
-		a.mu.Unlock()
-		writeSetup(w, http.StatusConflict, apiResponse{"error": "an installation is already in progress"})
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the target or plan changed before approval could be applied; generate and review a new plan"})
 		return
 	}
 	target.state = refreshed
 	a.installing = true
 	a.lastError = ""
+	a.plan = nil
 	a.mu.Unlock()
 
-	go a.runInitialInstall()
-	writeSetup(w, http.StatusAccepted, apiResponse{"status": "install_started"})
+	go a.runInitialInstall(plan)
+	writeSetup(w, http.StatusAccepted, apiResponse{"status": "install_started", "plan_id": plan.ID, "source_commit": plan.SourceCommit})
 }
 
 func (a *setupApp) bootstrapAdmin(w http.ResponseWriter, r *http.Request) {
@@ -314,7 +492,7 @@ func (a *setupApp) bootstrapAdmin(w http.ResponseWriter, r *http.Request) {
 	writeSetup(w, http.StatusOK, apiResponse{"status": "admin_created", "username": req.Username})
 }
 
-func (a *setupApp) runInitialInstall() {
+func (a *setupApp) runInitialInstall(plan *setupPlan) {
 	defer func() {
 		a.mu.Lock()
 		a.installing = false
@@ -322,7 +500,7 @@ func (a *setupApp) runInitialInstall() {
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
 	defer cancel()
-	if err := a.executeInitialInstall(ctx); err != nil {
+	if err := a.executeInitialInstall(ctx, plan); err != nil {
 		a.setError(err)
 		a.appendLog("Installation failed. Review the remote installer output and service diagnostics before retrying.")
 		return
@@ -333,27 +511,26 @@ func (a *setupApp) runInitialInstall() {
 	a.appendLog("Initial Euryphos Master installation completed. The Master deployment manifest was created on the remote host.")
 }
 
-func (a *setupApp) executeInitialInstall(ctx context.Context) error {
-	a.mu.Lock()
-	target := a.target
-	if target == nil {
-		a.mu.Unlock()
+func (a *setupApp) executeInitialInstall(ctx context.Context, plan *setupPlan) error {
+	if plan == nil || plan.targetRef == nil || len(plan.installer) == 0 {
+		return errors.New("approved deployment plan is incomplete")
+	}
+	target := plan.targetRef
+	client := target.client
+	if client == nil {
 		return errors.New("remote SSH session is no longer connected")
 	}
-	client := target.client
 	useSudo := target.useSudo
-	a.mu.Unlock()
-
-	a.appendLog("Resolving the current Euryphos source commit.")
-	sha, err := currentMainSHA(ctx)
-	if err != nil {
-		return err
+	sha := plan.SourceCommit
+	script := plan.installer
+	if !setupCommitPattern.MatchString(sha) {
+		return errors.New("approved plan contains an invalid source commit SHA")
 	}
-	script, err := downloadInstaller(ctx, sha)
-	if err != nil {
-		return err
+	installerHash := sha256.Sum256(script)
+	if hex.EncodeToString(installerHash[:]) != plan.InstallerSHA256 {
+		return errors.New("approved installer content does not match the deployment plan digest")
 	}
-	a.appendLog(fmt.Sprintf("Installer source pinned to Git commit %s.", sha[:12]))
+	a.appendLog(fmt.Sprintf("Executing approved plan %s using pinned source commit %s (installer SHA-256 %s).", plan.ID, sha[:12], plan.InstallerSHA256))
 
 	randomSuffix := make([]byte, 12)
 	if _, err := rand.Read(randomSuffix); err != nil {
