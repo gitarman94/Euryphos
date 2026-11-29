@@ -1578,3 +1578,48 @@ func performRequest(t *testing.T, handler http.Handler, method, path, token, bod
 	}
 	return response.Body.Bytes()
 }
+
+func TestSplitListenersAndBrowserCORS(t *testing.T) {
+	server := &Server{uiPort: "8080"}
+	uiHandler := uiRoutes(server)
+	apiHandler := apiHandler(server)
+
+	uiRecorder := httptest.NewRecorder()
+	uiRequest := httptest.NewRequest(http.MethodGet, "http://node.example/api/health", nil)
+	uiHandler.ServeHTTP(uiRecorder, uiRequest)
+	if uiRecorder.Code != http.StatusNotFound {
+		t.Fatalf("web UI listener exposed API route: status=%d", uiRecorder.Code)
+	}
+
+	apiRecorder := httptest.NewRecorder()
+	apiRequest := httptest.NewRequest(http.MethodGet, "http://node.example/login", nil)
+	apiHandler.ServeHTTP(apiRecorder, apiRequest)
+	if apiRecorder.Code != http.StatusNotFound {
+		t.Fatalf("API listener exposed web UI route: status=%d", apiRecorder.Code)
+	}
+
+	preflightRecorder := httptest.NewRecorder()
+	preflightRequest := httptest.NewRequest(http.MethodOptions, "http://node.example/api/v1/auth/session", nil)
+	preflightRequest.Header.Set("Origin", "http://node.example:8080")
+	preflightRequest.Header.Set("Access-Control-Request-Method", "POST")
+	preflightRequest.Header.Set("Access-Control-Request-Headers", "authorization,content-type")
+	apiHandler.ServeHTTP(preflightRecorder, preflightRequest)
+	if preflightRecorder.Code != http.StatusNoContent {
+		t.Fatalf("valid UI preflight rejected: status=%d body=%s", preflightRecorder.Code, preflightRecorder.Body.String())
+	}
+	if got := preflightRecorder.Header().Get("Access-Control-Allow-Origin"); got != "http://node.example:8080" {
+		t.Fatalf("unexpected allowed origin: %q", got)
+	}
+	if got := preflightRecorder.Header().Get("Access-Control-Allow-Credentials"); got != "true" {
+		t.Fatalf("credentialed browser requests not enabled: %q", got)
+	}
+
+	badRecorder := httptest.NewRecorder()
+	badRequest := httptest.NewRequest(http.MethodOptions, "http://node.example/api/v1/auth/session", nil)
+	badRequest.Header.Set("Origin", "http://untrusted.example:8080")
+	badRequest.Header.Set("Access-Control-Request-Method", "POST")
+	apiHandler.ServeHTTP(badRecorder, badRequest)
+	if badRecorder.Code != http.StatusForbidden {
+		t.Fatalf("untrusted origin was not rejected: status=%d", badRecorder.Code)
+	}
+}
