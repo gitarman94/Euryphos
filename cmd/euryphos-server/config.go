@@ -4,6 +4,7 @@ import (
 	"context"
 	"bytes"
 	"net/http"
+	"log"
 	"database/sql"
 	"encoding/json"
 	"errors"
