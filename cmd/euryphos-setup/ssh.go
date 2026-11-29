@@ -1,0 +1,335 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/agent"
+	"golang.org/x/crypto/ssh/knownhosts"
+)
+
+var (
+	errHostKeyApprovalRequired = errors.New("remote SSH host key requires explicit approval")
+	hostPattern                = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._:-]{0,252}$")
+	userPattern                = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_.-]{0,63}$")
+)
+
+type targetState struct {
+	Host         string `json:"host"`
+	Port         int    `json:"port"`
+	Username     string `json:"username"`
+	OS           string `json:"os"`
+	Version      string `json:"version"`
+	Architecture string `json:"architecture"`
+	CanRoot      bool   `json:"can_root"`
+	Connected    bool   `json:"connected"`
+	Fingerprint  string `json:"fingerprint,omitempty"`
+	NeedsTrust   bool   `json:"needs_trust"`
+}
+
+type targetConnection struct {
+	client  *ssh.Client
+	state   targetState
+	useSudo bool
+}
+
+type pendingTarget struct {
+	host        string
+	port        int
+	username    string
+	auth        []ssh.AuthMethod
+	publicKey   ssh.PublicKey
+	fingerprint string
+}
+
+type connectRequest struct {
+	Host           string `json:"host"`
+	Port           int    `json:"port"`
+	Username       string `json:"username"`
+	AuthMethod     string `json:"auth_method"`
+	Password       string `json:"password"`
+	PrivateKeyPath string `json:"private_key_path"`
+	KeyPassphrase  string `json:"key_passphrase"`
+}
+
+func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
+	req.Host = strings.TrimSpace(req.Host)
+	req.Username = strings.TrimSpace(req.Username)
+	if !hostPattern.MatchString(req.Host) || strings.Contains(req.Host, "..") {
+		return targetState{}, errors.New("enter a valid hostname or IP address")
+	}
+	if req.Port == 0 {
+		req.Port = 22
+	}
+	if req.Port < 1 || req.Port > 65535 {
+		return targetState{}, errors.New("SSH port must be between 1 and 65535")
+	}
+	if !userPattern.MatchString(req.Username) {
+		return targetState{}, errors.New("enter a valid SSH username")
+	}
+
+	auth, err := buildAuthMethods(req)
+	if err != nil {
+		return targetState{}, err
+	}
+	address := net.JoinHostPort(req.Host, fmt.Sprint(req.Port))
+	client, err := dialSSH(address, &ssh.ClientConfig{
+		User: req.Username, Auth: auth, HostKeyCallback: a.knownHostCallback(),
+		Timeout: 15 * time.Second,
+	})
+	if err != nil {
+		a.mu.Lock()
+		pendingKey := a.pendingKey
+		pendingHost := a.pendingKeyHost
+		a.mu.Unlock()
+		if pendingKey != nil && pendingHost != "" {
+			a.mu.Lock()
+			a.pending = &pendingTarget{
+				host: req.Host, port: req.Port, username: req.Username,
+				auth: auth, publicKey: pendingKey,
+				fingerprint: ssh.FingerprintSHA256(pendingKey),
+			}
+			a.mu.Unlock()
+			return targetState{
+				Host: req.Host, Port: req.Port, Username: req.Username,
+				Fingerprint: ssh.FingerprintSHA256(pendingKey), NeedsTrust: true,
+			}, errHostKeyApprovalRequired
+		}
+		return targetState{}, fmt.Errorf("SSH connection failed: %w", err)
+	}
+
+	state, useSudo, err := inspectTarget(client, req.Host, req.Port, req.Username)
+	if err != nil {
+		_ = client.Close()
+		return targetState{}, err
+	}
+	a.mu.Lock()
+	a.closeTargetLocked()
+	a.target = &targetConnection{client: client, state: state, useSudo: useSudo}
+	a.pending = nil
+	a.pendingKey = nil
+	a.pendingKeyHost = ""
+	a.mu.Unlock()
+	return state, nil
+}
+
+func buildAuthMethods(req connectRequest) ([]ssh.AuthMethod, error) {
+	switch req.AuthMethod {
+	case "password":
+		if req.Password == "" || len(req.Password) > 4096 {
+			return nil, errors.New("enter the SSH account password")
+		}
+		return []ssh.AuthMethod{ssh.Password(req.Password)}, nil
+	case "private_key":
+		path := strings.TrimSpace(req.PrivateKeyPath)
+		if path == "" || !filepath.IsAbs(path) {
+			return nil, errors.New("private key path must be an absolute path on this workstation")
+		}
+		keyBytes, err := os.ReadFile(filepath.Clean(path))
+		if err != nil {
+			return nil, fmt.Errorf("read workstation private key: %w", err)
+		}
+		var signer ssh.Signer
+		if req.KeyPassphrase != "" {
+			signer, err = ssh.ParsePrivateKeyWithPassphrase(keyBytes, []byte(req.KeyPassphrase))
+		} else {
+			signer, err = ssh.ParsePrivateKey(keyBytes)
+		}
+		wipe(keyBytes)
+		if err != nil {
+			return nil, fmt.Errorf("parse workstation private key: %w", err)
+		}
+		return []ssh.AuthMethod{ssh.PublicKeys(signer)}, nil
+	case "agent":
+		socket := os.Getenv("SSH_AUTH_SOCK")
+		if socket == "" {
+			return nil, errors.New("SSH_AUTH_SOCK is not set; start your workstation SSH agent and load an identity")
+		}
+		conn, err := net.DialTimeout("unix", socket, 3*time.Second)
+		if err != nil {
+			return nil, fmt.Errorf("connect to workstation SSH agent: %w", err)
+		}
+		agentClient := agent.NewClient(conn)
+		signers, err := agentClient.Signers()
+		if err != nil || len(signers) == 0 {
+			_ = conn.Close()
+			if err != nil {
+				return nil, fmt.Errorf("read workstation SSH agent identities: %w", err)
+			}
+			return nil, errors.New("workstation SSH agent has no loaded identities")
+		}
+		return []ssh.AuthMethod{ssh.PublicKeysCallback(agentClient.Signers)}, nil
+	default:
+		return nil, errors.New("select password, private key, or SSH agent authentication")
+	}
+}
+
+func dialSSH(address string, config *ssh.ClientConfig) (*ssh.Client, error) {
+	conn, err := net.DialTimeout("tcp", address, 10*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
+	clientConn, chans, reqs, err := ssh.NewClientConn(conn, address, config)
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	_ = conn.SetDeadline(time.Time{})
+	return ssh.NewClient(clientConn, chans, reqs), nil
+}
+
+func (a *setupApp) knownHostCallback() ssh.HostKeyCallback {
+	callback, err := knownhosts.New(a.knownHostsPath)
+	if err != nil {
+		return func(string, net.Addr, ssh.PublicKey) error {
+			return fmt.Errorf("load workstation known-hosts file: %w", err)
+		}
+	}
+	return func(host string, remote net.Addr, key ssh.PublicKey) error {
+		err := callback(host, remote, key)
+		if err == nil {
+			return nil
+		}
+		var keyErr *knownhosts.KeyError
+		if errors.As(err, &keyErr) && len(keyErr.Want) == 0 {
+			a.mu.Lock()
+			a.pendingKey = key
+			a.pendingKeyHost = host
+			a.mu.Unlock()
+			return errHostKeyApprovalRequired
+		}
+		return fmt.Errorf("SSH host-key verification failed (a changed or invalid host key is not accepted): %w", err)
+	}
+}
+
+func (a *setupApp) approvePendingHostKey(fingerprint string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.pending == nil || a.pending.publicKey == nil || a.pendingKeyHost == "" {
+		return errors.New("there is no pending SSH host key to approve")
+	}
+	expected := ssh.FingerprintSHA256(a.pending.publicKey)
+	if fingerprint == "" || fingerprint != expected || fingerprint != a.pending.fingerprint {
+		return errors.New("host-key fingerprint did not match the pending remote server")
+	}
+	line := knownhosts.Line([]string{a.pendingKeyHost}, a.pending.publicKey) + "
+"
+	file, err := os.OpenFile(a.knownHostsPath, os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		return fmt.Errorf("save trusted SSH host key: %w", err)
+	}
+	if _, err := io.WriteString(file, line); err != nil {
+		_ = file.Close()
+		return fmt.Errorf("save trusted SSH host key: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("close trusted SSH host key file: %w", err)
+	}
+
+	address := net.JoinHostPort(a.pending.host, fmt.Sprint(a.pending.port))
+	cfg := &ssh.ClientConfig{
+		User: a.pending.username, Auth: a.pending.auth,
+		HostKeyCallback: a.knownHostCallback(), Timeout: 15 * time.Second,
+	}
+	client, err := dialSSH(address, cfg)
+	if err != nil {
+		return fmt.Errorf("SSH connection failed after host-key approval: %w", err)
+	}
+	state, useSudo, err := inspectTarget(client, a.pending.host, a.pending.port, a.pending.username)
+	if err != nil {
+		_ = client.Close()
+		return err
+	}
+	a.closeTargetLocked()
+	a.target = &targetConnection{client: client, state: state, useSudo: useSudo}
+	a.pending = nil
+	a.pendingKey = nil
+	a.pendingKeyHost = ""
+	return nil
+}
+
+func inspectTarget(client *ssh.Client, host string, port int, username string) (targetState, bool, error) {
+	command := "printf '__EURYPHOS_UID__='; id -u; " +
+		"printf '__EURYPHOS_SUDO_UID__='; sudo -n id -u 2>/dev/null || true; " +
+		"printf '__EURYPHOS_OS_RELEASE__\n'; cat /etc/os-release; " +
+		"printf '__EURYPHOS_SYSTEMD__='; command -v systemctl || true; " +
+		"printf '__EURYPHOS_APT__='; command -v apt-get || true"
+	output, err := remoteOutput(client, command)
+	if err != nil {
+		return targetState{}, false, fmt.Errorf("could not inspect the remote server: %w", err)
+	}
+	uid := captureValue(output, "__EURYPHOS_UID__")
+	sudoUID := captureValue(output, "__EURYPHOS_SUDO_UID__")
+	canRoot := uid == "0" || sudoUID == "0"
+	id := captureValue(output, "ID")
+	version := captureValue(output, "VERSION_ID")
+	archOut, err := remoteOutput(client, "uname -m")
+	if err != nil {
+		return targetState{}, false, fmt.Errorf("could not read remote architecture: %w", err)
+	}
+	arch := strings.TrimSpace(archOut)
+	if id != "debian" || version != "13" {
+		return targetState{}, false, fmt.Errorf("unsupported target: found %s %s; the current server installer targets Debian 13", id, version)
+	}
+	if !strings.Contains(output, "__EURYPHOS_SYSTEMD__=/") || !strings.Contains(output, "__EURYPHOS_APT__=/") {
+		return targetState{}, false, errors.New("target must have systemd and apt-get available")
+	}
+	if !canRoot {
+		return targetState{}, false, errors.New("the SSH account must be root or have non-interactive sudo access to root")
+	}
+	return targetState{
+		Host: host, Port: port, Username: username, OS: "Debian", Version: version,
+		Architecture: arch, CanRoot: true, Connected: true,
+	}, uid != "0", nil
+}
+
+func captureValue(output, marker string) string {
+	for _, line := range strings.Split(output, "
+") {
+		if strings.HasPrefix(line, marker) {
+			return strings.Trim(strings.TrimSpace(strings.TrimPrefix(line, marker)), """)
+		}
+	}
+	return ""
+}
+
+func remoteOutput(client *ssh.Client, command string) (string, error) {
+	session, err := client.NewSession()
+	if err != nil {
+		return "", err
+	}
+	defer session.Close()
+	var stdout, stderr bytes.Buffer
+	session.Stdout = &stdout
+	session.Stderr = &stderr
+	if err := session.Run(command); err != nil {
+		if stderr.Len() > 0 {
+			return stdout.String(), fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+		}
+		return stdout.String(), err
+	}
+	return stdout.String(), nil
+}
+
+func (a *setupApp) closeTargetLocked() {
+	if a.target != nil {
+		_ = a.target.client.Close()
+		a.target = nil
+	}
+}
+
+func wipe(value []byte) {
+	for i := range value {
+		value[i] = 0
+	}
+}
