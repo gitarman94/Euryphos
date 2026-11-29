@@ -201,7 +201,7 @@ offer_container_reboot() {
       ui_warn "No interactive terminal is available; no reboot was attempted. Schedule it during an approved maintenance window with: systemctl reboot"
     fi
   else
-    ui_ok "No Debian container reboot is required. Only the Euryphos service was restarted."
+    ui_ok "No Debian container reboot is required; the approved application maintenance has completed."
   fi
 }
 
