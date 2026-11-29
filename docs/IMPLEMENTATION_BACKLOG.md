@@ -36,8 +36,8 @@ The following is the baseline to preserve and verify against source before each 
 - The Master now owns a version-1 deployment manifest at `/var/lib/euryphos/deployment/manifest.json`; the authenticated manifest API reads it. The Debian installer creates/preserves it on first install/upgrades.
 - `cmd/euryphos-setup` is an initial workstation-driven Setup app: local loopback browser UI, SSH password/private-key/agent authentication, first-use host-key verification, Debian 13/root preflight, Basic Master + SQLite install, health check and first primary-admin bootstrap. It measures cgroup-aware CPU/RAM, `/var/lib` disk capacity and TCP 80/8080; occupied ports and unreachable GitHub access block installation. Plan generation checks the exact pinned GitHub source-archive endpoint (HTTPS where target `curl` is available; otherwise TCP-only reachability is explicitly reported) and checks configured Debian APT repositories by downloading signed indexes into temporary state/cache directories with APT update hooks disabled. The review screen displays a SHA-256-bound plan (target, actions, source commit and installer checksum); approval rechecks the remote blockers and executes the exact installer bytes held in memory. Plans expire after 15 minutes and are consumed once. Custom remains disabled, and existing Euryphos installations are not overwritten.
 - `scripts/cluster-update.sh` remains an interim HTTPS-based helper for an existing one-Master deployment; it is not the fresh-install path and requires a trusted HTTPS certificate.
-- Current account setup and user-management/reset routes are transitional and do not yet match the target Setup/Maintenance boundaries.
-- NATS, external database backend, certificate/PKI and HTTPS runtime, Custom/multi-node Setup, persistent Maintenance UI, full lifecycle orchestration, telemetry pipeline and full fleet-management actions are not implemented.
+- Main Server now has a separate Maintenance navigation area. Local account creation, role changes, enable/disable, administrator-driven password resets and the audit log have moved there; the primary administrator cannot be disabled or demoted, role/password/disable actions revoke active sessions where applicable, and operations are audited. Password self-service/recovery, certificate lifecycle, service controls, backup/restore, database maintenance and launching Setup from Maintenance are still outstanding.
+- NATS, external database backend, certificate/PKI and HTTPS runtime, Custom/multi-node Setup, the remaining Maintenance modules (recovery, certificate/service/database/backup/deployment controls), full lifecycle orchestration, telemetry pipeline and full fleet-management actions are not implemented.
 
 Re-check source and latest CI before relying on this list. Do not treat an earlier successful CI run as evidence for code changed afterward.
 
@@ -73,15 +73,29 @@ These are prerequisites for implementation because they define safe boundaries a
 - Do not silently SSH to remote hosts, copy their private keys or provision them without a separately approved remote-host workflow.
 - Acceptance: every selectable deployment profile and component placement has an end-to-end installation, verification and rollback test; unsupported combinations remain disabled or are rejected before mutation.
 
-### P1.4 Main Server → Maintenance
-- Add a persistent, clearly separate Server → Maintenance navigation area in the always-running Main Server.
-- Move ongoing account creation, disablement, role changes and password reset to this area.
-- Add secure authenticated password recovery and a host-administrator break-glass recovery path.
-- Add certificate inventory/renewal/replacement, server component health, approved service controls, database operations, backups, operational settings and maintenance audit.
-- Add a deployment status view and explicit actions to launch Setup for reinstall, repair, expansion, reconfiguration and upgrades.
-- Remove account-management forms from fleet pages; retain API authorization and audit even if routes share the same Go process.
-- Keep the installer CLI reset-password path as break-glass until its replacement is proven; do not remove the only recovery mechanism prematurely.
-- Acceptance: normal account administration and password resets are available only in Maintenance; the fleet console has no account-management controls; recovery works when the browser admin session is unavailable.
+### P1.4 Main Server → Maintenance (partially implemented)
+
+Implemented in the current increment:
+- Persistent Maintenance navigation and a Maintenance landing page are served by the always-running Main Server, separate from fleet navigation.
+- Account administration is in Maintenance → Accounts: list/create accounts, set administrator or enrollment-only role, enable/disable accounts and reset another user's password.
+- The primary administrator cannot be disabled or demoted. Active administrator-count checks protect the last active administrator.
+- Role changes, password resets and disablement revoke the target user's active browser sessions. Account create/role/enable/disable/reset operations are written to the audit log.
+- The audit log is reachable from Maintenance.
+
+Remaining:
+- Add authenticated self-service password change/recovery and complete host-administrator break-glass documentation/testing. Preserve the existing root/installer primary-password reset CLI until a replacement recovery path is proven.
+- Add certificate inventory, renewal/replacement and TLS trust status after the certificate runtime exists.
+- Add server component health and narrowly allowlisted service controls.
+- Add database connectivity/health, integrity/maintenance, backup and restore operations; do not expose arbitrary SQL or shell commands.
+- Add operational settings and a deployment status/manifest view, plus authorized launching of workstation Setup for repair, expansion, reconfiguration and upgrades.
+- Separate or filter maintenance audit views from fleet audit as the audit model evolves; retain audit coverage for every mutation.
+- Continue authorization checks on every endpoint, CSRF protection for browser mutations, and safe last-administrator/primary-account invariants.
+
+Acceptance:
+- Routine account administration is exposed only from Maintenance, not the fleet navigation.
+- Role, enablement, password-reset and account creation operations are permission checked, audited and covered by tests; disabling/demoting protected administrators is rejected.
+- Password recovery works when the administrator's normal browser session cannot be used, without reinstalling or destroying customer data.
+- Certificate, service, database, backup and deployment actions are offered only after their underlying runtime and safety/rollback behavior are implemented and tested.
 
 ### P1.5 Manifest-driven reconfiguration and remote update orchestration
 
