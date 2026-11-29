@@ -12,9 +12,11 @@ CONFIG_DIR="/etc/euryphos"
 ENV_FILE="${CONFIG_DIR}/euryphos.env"
 DATA_DIR="/var/lib/euryphos"
 BACKUP_DIR="${DATA_DIR}/backups"
+MANIFEST_DIR="${DATA_DIR}/deployment"
+MANIFEST_FILE="${MANIFEST_DIR}/manifest.json"
 SERVICE="euryphos.service"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-11-29.14"
+INSTALLER_REVISION="2026-11-29.15"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -444,6 +446,7 @@ fi
 install -d -o root -g root -m 0755 "$INSTALL_ROOT" "$RELEASES_DIR"
 install -d -o root -g root -m 0750 "$CONFIG_DIR"
 install -d -o euryphos -g euryphos -m 0700 "$DATA_DIR"
+install -d -o euryphos -g euryphos -m 0700 "$MANIFEST_DIR"
 install -d -o root -g root -m 0700 "$BACKUP_DIR"
 
 if [[ -f "$ENV_FILE" ]]; then
@@ -470,6 +473,112 @@ fi
 read_env_value() {
   local key="$1"
   awk -F= -v key="$key" '$1 == key { value=substr($0,index($0,"=")+1) } END { print value }' "$ENV_FILE"
+}
+
+validate_deployment_manifest() {
+  [[ -e "$MANIFEST_FILE" ]] || return 0
+  [[ -f "$MANIFEST_FILE" && ! -L "$MANIFEST_FILE" ]] || die "The deployment manifest must be a regular file, not a symlink or special file."
+  local manifest_size
+  manifest_size="$(stat -c '%s' -- "$MANIFEST_FILE" 2>/dev/null || printf '0')"
+  [[ "$manifest_size" =~ ^[0-9]+$ && "$manifest_size" -gt 0 && "$manifest_size" -le 1048576 ]] || die "The existing deployment manifest is empty or exceeds the 1 MiB safety limit."
+  jq -e '
+    type == "object" and
+    .schema_version == 1 and
+    (.deployment_id | type == "string" and length > 0) and
+    (.master_node_id | type == "string" and length > 0) and
+    (.nodes | type == "array" and length > 0 and length <= 1024) and
+    (.master_node_id as $master | any(.nodes[]; .id == $master)) and
+    ([.nodes[].id] | length == (unique | length))
+  ' "$MANIFEST_FILE" >/dev/null 2>&1 || die "The existing deployment manifest is invalid or uses an unsupported schema. It was not overwritten."
+}
+
+stage_deployment_manifest() {
+  local now hostname_value fqdn_value addresses_json architecture node_id deployment_id master_node_id
+  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  hostname_value="$(hostname 2>/dev/null || printf 'unknown')"
+  fqdn_value="$(hostname -f 2>/dev/null || printf '%s' "$hostname_value")"
+  addresses_json="$(hostname -I 2>/dev/null | awk '{$1=$1; print}' | jq -Rsc 'split(" ") | map(select(length > 0))')"
+  architecture="$(uname -m)"
+  case "$architecture" in
+    x86_64|amd64) architecture="amd64" ;;
+    aarch64|arm64) architecture="arm64" ;;
+  esac
+
+  STAGED_MANIFEST_FILE="$(mktemp "${MANIFEST_DIR}/.manifest.json.XXXXXX")"
+  if [[ -f "$MANIFEST_FILE" ]]; then
+    validate_deployment_manifest
+    master_node_id="$(jq -er '.master_node_id' "$MANIFEST_FILE")" || die "Could not read the master node identity from the deployment manifest."
+    jq -e --arg master "$master_node_id" '.nodes | any(.[]; .id == $master)' "$MANIFEST_FILE" >/dev/null || die "The deployment manifest does not contain its declared master node."
+    jq --arg master "$master_node_id" --arg now "$now" --arg version "$VERSION" '
+      .updated_at = $now
+      | .nodes |= map(
+          if .id == $master then
+            .last_observed_at = $now
+            | .components = (
+                (.components // [])
+                | if any(.[]; .name == "master") then
+                    map(if .name == "master" then .state = "installed" | .version = $version else . end)
+                  else
+                    . + [{"name":"master","state":"installed","version":$version}]
+                  end
+              )
+          else . end
+        )
+    ' "$MANIFEST_FILE" > "$STAGED_MANIFEST_FILE" || die "Could not stage the updated deployment manifest."
+  else
+    deployment_id="$(cat /proc/sys/kernel/random/uuid 2>/dev/null)" || die "Could not generate a deployment identity."
+    node_id="$(cat /proc/sys/kernel/random/uuid 2>/dev/null)" || die "Could not generate a master node identity."
+    jq -n \
+      --arg deployment_id "$deployment_id" \
+      --arg node_id "$node_id" \
+      --arg now "$now" \
+      --arg hostname "$hostname_value" \
+      --arg fqdn "$fqdn_value" \
+      --arg architecture "$architecture" \
+      --arg version "$VERSION" \
+      --argjson addresses "$addresses_json" '
+      {
+        schema_version: 1,
+        deployment_id: $deployment_id,
+        profile: "single-node-sqlite",
+        created_at: $now,
+        updated_at: $now,
+        master_node_id: $node_id,
+        nodes: [{
+          id: $node_id,
+          hostname: $hostname,
+          fqdn: $fqdn,
+          addresses: $addresses,
+          platform: {family:"debian", version:"13", architecture:$architecture},
+          roles: ["master", "database"],
+          management: {
+            transport:"ssh",
+            host:$fqdn,
+            port:22,
+            auth_method:"ssh_agent_or_client_config",
+            privilege_escalation:"sudo"
+          },
+          components: [
+            {name:"master", state:"installed", version:$version},
+            {name:"database", state:"active", engine:"sqlite", placement:"embedded"}
+          ],
+          last_observed_at: $now
+        }]
+      }
+    ' > "$STAGED_MANIFEST_FILE" || die "Could not create the initial deployment manifest."
+  fi
+
+  jq -e '
+    type == "object" and
+    .schema_version == 1 and
+    (.deployment_id | type == "string" and length > 0) and
+    (.master_node_id | type == "string" and length > 0) and
+    (.nodes | type == "array" and length > 0) and
+    (.master_node_id as $master | any(.nodes[]; .id == $master))
+  ' "$STAGED_MANIFEST_FILE" >/dev/null 2>&1 || die "The staged deployment manifest failed validation."
+  chown euryphos:euryphos "$STAGED_MANIFEST_FILE"
+  chmod 0600 "$STAGED_MANIFEST_FILE"
+  log "Deployment manifest staged with the installed Master version; cluster topology and credentials remain untouched."
 }
 
 # Retire legacy server-wide bearer secrets when upgrading from older versions.
@@ -505,7 +614,8 @@ case "$ARCH" in
 esac
 
 TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT
+STAGED_MANIFEST_FILE=""
+trap '[[ -z "${STAGED_MANIFEST_FILE:-}" ]] || rm -f -- "$STAGED_MANIFEST_FILE"; rm -rf "$TMP_DIR"' EXIT
 ARCHIVE="euryphos-linux-${ARCH}.tar.gz"
 
 ui_section "2/5  Obtain server software"
@@ -637,6 +747,10 @@ if ! su -s /bin/sh euryphos -c 'test -x "$1" && test -r "$1"' sh "${NEW_RELEASE}
   die "The euryphos service account cannot traverse to or execute the staged server binary; refusing to switch the active installation."
 fi
 log "Verified that the euryphos service account can access the server binary."
+
+# Stage the authoritative cluster manifest before the maintenance window. The
+# live file is replaced only after the updated Master passes its health checks.
+stage_deployment_manifest
 
 ui_section "4/5  Preserve data and activate service"
 OLD_TARGET="$(readlink -f "$CURRENT_LINK" 2>/dev/null || true)"
@@ -837,11 +951,18 @@ fi
 chown euryphos:euryphos "$DATA_DIR"
 chmod 0700 "$DATA_DIR"
 log "Euryphos $VERSION is active and passed its local SQLite health check."
+if [[ -n "$STAGED_MANIFEST_FILE" && -s "$STAGED_MANIFEST_FILE" ]]; then
+  chown euryphos:euryphos "$STAGED_MANIFEST_FILE"
+  chmod 0600 "$STAGED_MANIFEST_FILE"
+  mv -f -- "$STAGED_MANIFEST_FILE" "$MANIFEST_FILE" || die "Could not atomically publish the updated deployment manifest."
+  STAGED_MANIFEST_FILE=""
+  log "Deployment manifest updated at $MANIFEST_FILE; existing cluster node and connection entries were preserved."
+fi
 if [[ -n "$BACKUP_PATH" ]]; then
   log "Pre-upgrade database backup retained at $BACKUP_PATH."
 fi
 log "Sign in with a local administrator username and password."
-log "Manage additional administrators and enrollment-only accounts from Access."
+log "Administrator account management is currently transitional; the target location is Main Server → Maintenance."
 log "Service status: systemctl status $SERVICE"
 log "Logs: journalctl -u $SERVICE -f"
 show_web_access
