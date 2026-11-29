@@ -74,7 +74,7 @@ COOKIE_JAR="${TMP_DIR}/cookies.txt"
 LOGIN_RESPONSE="${TMP_DIR}/login.json"
 MANIFEST_FILE="${TMP_DIR}/manifest.json"
 REMOTE_INSTALLER="${TMP_DIR}/install.sh"
-chmod 0600 "$TMP_DIR"
+chmod 0700 "$TMP_DIR"
 
 cleanup() {
   if [[ -s "$COOKIE_JAR" && -n "$MASTER_URL" ]]; then
