@@ -275,14 +275,14 @@ confirm_upgrade_window() {
   fi
   printf '\n[euryphos] MAINTENANCE IMPACT REVIEW\n'
   printf '[euryphos] Operation: %s\n' "$MODE"
-  printf '[euryphos] Current service state: %s\n' "\${active_state:-unknown}"
+  printf '[euryphos] Current service state: %s\n' "${active_state:-unknown}"
   printf '[euryphos] - System and resource pre-flight checks are complete; review the results above before approving.\n'
   printf '[euryphos] - Approval authorizes dependency installation, download, build, release staging, verified database backup, service restart, health checks and automatic rollback if activation fails.\n'
   printf '[euryphos] - The web UI/API will be briefly unavailable during the service restart.\n'
   printf '[euryphos] - The Debian container and Proxmox host will NOT be rebooted by this installer.\n'
   printf '[euryphos] - Existing accounts, browser sessions, device records, configuration, and history are to be preserved.\n'
   printf '[euryphos] - %s\n' "$reboot_note"
-  if [[ "\${EURYPHOS_CONFIRM_UPGRADE:-0}" == "1" ]]; then
+  if [[ "${EURYPHOS_CONFIRM_UPGRADE:-0}" == "1" ]]; then
     log "Maintenance approval supplied by the authorized controller; staging and service activation are approved."
   elif [[ -r /dev/tty && -w /dev/tty ]]; then
     printf '\n[euryphos] Proceed with this maintenance operation? [y/N] ' > /dev/tty
