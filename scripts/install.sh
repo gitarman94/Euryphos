@@ -631,17 +631,31 @@ case "$UNIT_ACTIVE_STATE" in
     ;;
 esac
 
+# Binary download, checksum validation, build, and release staging are complete.
+# Now stop only the Euryphos application service. SQLite is embedded in this
+# process, so it has no separate daemon to restart or maintain independently.
+if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+  log "Stopping $SERVICE for the final database backup and release activation."
+  systemctl stop "$SERVICE" || die "Could not stop active $SERVICE; the active release link was not changed."
+fi
+
 BACKUP_PATH=""
 if [[ -s "$DB_PATH" ]]; then
   BACKUP_PATH="${BACKUP_DIR}/euryphos-$(date -u +%Y%m%dT%H%M%SZ)-${VERSION_DIR_NAME}.sqlite"
-  log "Creating a consistent SQLite backup at $BACKUP_PATH."
+  log "Creating the final pre-upgrade SQLite backup with the application stopped: $BACKUP_PATH."
   if ! sqlite3 "$DB_PATH" ".backup '$BACKUP_PATH'"; then
-    die "SQLite backup failed; the active service and application version were not intentionally changed."
+    if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+      systemctl start "$SERVICE" || log "WARNING: the previous Euryphos service could not be restarted after backup failure."
+    fi
+    die "SQLite backup failed; the previous release remains active."
   fi
   BACKUP_CHECK="$(sqlite3 "$BACKUP_PATH" 'PRAGMA integrity_check;' 2>/dev/null || true)"
   if [[ "$BACKUP_CHECK" != "ok" ]]; then
     rm -f "$BACKUP_PATH"
-    die "SQLite backup integrity check failed; the active service and application version were not intentionally changed."
+    if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+      systemctl start "$SERVICE" || log "WARNING: the previous Euryphos service could not be restarted after backup validation failure."
+    fi
+    die "SQLite backup integrity check failed; the previous release remains active."
   fi
   chown root:root "$BACKUP_PATH"
   chmod 0600 "$BACKUP_PATH"
@@ -651,23 +665,24 @@ fi
 # explicit reinstall --preserve-data request. Only its hash is stored in SQLite.
 ISSUED_SETUP_TOKEN=""
 SETUP_STATE="$(runuser -u euryphos -- env EURYPHOS_DB_PATH="$DB_PATH" "${NEW_RELEASE}/euryphos-server" setup-status)" || {
-  if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then systemctl start "$SERVICE" || true; fi
-  die "Could not inspect local account setup state; the previous server was not replaced."
+  if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+    systemctl start "$SERVICE" || log "WARNING: the previous Euryphos service could not be restarted after setup-state inspection failed."
+  fi
+  die "Could not inspect local account setup state; the previous release remains in place."
 }
 if [[ "$SETUP_STATE" == "required" || "$FORCE_AUTH_RECOVERY" -eq 1 ]]; then
   ISSUED_SETUP_TOKEN="$(runuser -u euryphos -- env EURYPHOS_DB_PATH="$DB_PATH" "${NEW_RELEASE}/euryphos-server" issue-setup-token)" || {
-    die "Could not create the one-time setup/recovery code; the previous server was not replaced."
+    if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+      systemctl start "$SERVICE" || log "WARNING: the previous Euryphos service could not be restarted after recovery-code issuance failed."
+    fi
+    die "Could not create the one-time setup/recovery code; the previous release remains in place."
   }
   [[ -n "$ISSUED_SETUP_TOKEN" ]] || {
-    die "The server did not return a one-time setup/recovery code."
+    if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+      systemctl start "$SERVICE" || log "WARNING: the previous Euryphos service could not be restarted after recovery-code issuance failed."
+    fi
+    die "The server did not return a one-time setup/recovery code; the previous release remains in place."
   }
-fi
-
-# Keep downtime until release staging and backup validation are complete.
-# SQLite is embedded; schema compatibility work runs when this service starts.
-if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
-  log "Stopping $SERVICE after the new release and verified SQLite backup are ready."
-  systemctl stop "$SERVICE" || die "Could not stop active $SERVICE; the active release link was not changed."
 fi
 
 atomic_link() {
