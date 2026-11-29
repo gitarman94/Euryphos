@@ -75,7 +75,8 @@ The five inventory categories above are real agent collection and upload paths, 
 
 Also not production-ready:
 
-- Linux/Windows agent installers, service integration, signed releases, self-update, and rollback.
+- Real Linux agent install/upgrade/uninstall qualification; Windows installer and native service integration; signed, versioned releases.
+- Real-platform server/agent end-to-end qualification.
 - Real-platform server/agent end-to-end qualification.
 - Patch discovery and installation.
 - Software deployment and configuration enforcement.
@@ -91,7 +92,7 @@ The first deployment target is a **Debian 13 Proxmox LXC container** with system
 Run inside the container as root. This pre-release source-build command downloads a pinned installer revision, verifies its revision and Bash syntax, and builds the current public server source:
 
 ```bash
-apt-get update && apt-get install -y ca-certificates curl && f="$(mktemp)" && curl --retry 3 --retry-all-errors -fsSL "https://raw.githubusercontent.com/gitarman94/Euryphos/39bd57efc27907612e74c26506fe9dc2da8a4522/scripts/install.sh" -o "$f" && grep -Fq 'INSTALLER_REVISION="2026-11-25.7"' "$f" && bash -n "$f" && EURYPHOS_SOURCE_BUILD=1 bash "$f" install; result=$?; [[ -z "${f:-}" ]] || rm -f "$f"; exit "$result"
+apt-get update && apt-get install -y ca-certificates curl && f="$(mktemp)" && curl --retry 3 --retry-all-errors -fsSL "https://raw.githubusercontent.com/gitarman94/Euryphos/a2de717b06b1f8d0c89b0f2fe10e138099d1f85b/scripts/install.sh" -o "$f" && grep -Fq 'INSTALLER_REVISION="2026-11-29.1"' "$f" && bash -n "$f" && EURYPHOS_SOURCE_BUILD=1 bash "$f" install; result=$?; [[ -z "${f:-}" ]] || rm -f "$f"; exit "$result"
 ```
 
 The same installer supports `upgrade`, data-preserving `uninstall`, destructive `uninstall --purge`, and `reinstall --purge`. Read the [server deployment and recovery instructions](docs/PROJECT_HANDOFF.md#11-server-deployment-configuration-reference) before using lifecycle commands. Purge permanently deletes the local database, configuration, backups, and tokens.
@@ -108,13 +109,13 @@ These are initial test figures, not a fleet-capacity guarantee. Actual requireme
 
 ### Secure access
 
-The installed default is `EURYPHOS_COOKIE_SECURE=true`. Browser authentication requires HTTPS even though the HTTP login page can be viewed. Configure a trusted HTTPS reverse proxy and use `https://<your-hostname>/login` before normal use. Do not expose the raw port 8080 listener to the public internet.
+The server uses two listeners: **web UI on TCP 8080** and **agent/API on TCP 80**. Agents should use `http://<server-host>` as their server URL; `/api/health` is available on the API listener. The browser console at `http://<server-host>:8080` sends authenticated API requests to port 80, with credentialed CORS restricted to the same hostname and configured UI port.\n\nThe installed default is `EURYPHOS_COOKIE_SECURE=true`. Authenticated browser sessions require HTTPS. Configure a trusted HTTPS reverse proxy before normal use or external exposure. For temporary isolated-LAN testing only, `EURYPHOS_COOKIE_SECURE=false` permits HTTP cookies; do not expose that configuration to untrusted networks. Do not expose either raw HTTP listener directly to the public internet.
 
 ## Enrolling computers
 
 The server does not discover or install agents automatically. Each endpoint needs a separately installed Euryphos-Agent, configured with the server URL and enrollment secret. Enrollment creates a pending device; an administrator must approve it before the endpoint's normal heartbeat and inventory operations are accepted.
 
-The agent repository is currently private. It now contains an initial Linux systemd installer that builds from a source checkout or uses a packaged Linux binary. It prompts for the server URL and hidden enrollment token, installs the agent service, and preserves its device identity during upgrades. This installer has not yet been qualified on real endpoint machines; no versioned release has been published, and there is no Windows installer yet. The enrollment secret is stored in the root-only server file `/etc/euryphos/euryphos.env`; enter it directly into the agent installer and do not share it. See the agent [README](https://github.com/gitarman94/Euryphos-Agent) and [project handoff](https://github.com/gitarman94/Euryphos-Agent/blob/main/docs/PROJECT_HANDOFF.md) for current installation steps and limitations.
+The [agent repository is public](https://github.com/gitarman94/Euryphos-Agent). It contains an initial Linux systemd installer with install, upgrade, repair, and uninstall actions. It prompts for the server URL and hidden enrollment token, installs the agent service, and preserves device identity during upgrades. The installer and agent have passed repository validation, but have not yet been qualified on a real endpoint; no versioned release has been published, and there is no Windows installer/service yet. The enrollment secret is stored in the root-only server file `/etc/euryphos/euryphos.env`; enter it directly into the agent installer and do not share it. See the agent [README](https://github.com/gitarman94/Euryphos-Agent) and [project handoff](https://github.com/gitarman94/Euryphos-Agent/blob/main/docs/PROJECT_HANDOFF.md) for current installation steps and limitations.
 
 ## Project status and next work
 
