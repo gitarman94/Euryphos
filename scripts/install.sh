@@ -16,7 +16,7 @@ MANIFEST_DIR="${DATA_DIR}/deployment"
 MANIFEST_FILE="${MANIFEST_DIR}/manifest.json"
 SERVICE="euryphos.service"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-11-29.15"
+INSTALLER_REVISION="2026-11-29.16"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
