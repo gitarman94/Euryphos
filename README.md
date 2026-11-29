@@ -98,12 +98,86 @@ apt-get update && apt-get install -y ca-certificates curl && curl -fsSL https://
 
 On first installation, until an administrator exists, requests to `/login` redirect to the dedicated `/setup` page. The first trusted operator creates the primary administrator with a username and password; no setup or recovery code is required. The API accepts initial creation only while the account database is empty, and the `/setup` page redirects to `/login` immediately after the first account is created. Passwords are salted and hashed, not encrypted or stored in recoverable form. An administrator can reset another user's password from Access.
 
-The installer supports `upgrade`, `reset-password`, data-preserving `uninstall`, destructive `uninstall --purge`, and `reinstall --preserve-data`. Run `reset-password` inside the CT to set a new primary administrator password interactively. It does not restart the service; the primary administrator's active sessions are revoked and the reset is recorded in the audit log. `reinstall --preserve-data` reinstalls the server software while preserving accounts, device records, inventory, jobs, and audit history; it does not reset or recover accounts. Use `reset-password` when the primary administrator password must be replaced. `reinstall --purge` remains destructive and permanently deletes the local database, configuration, and backups. See the [server deployment and recovery instructions](docs/PROJECT_HANDOFF.md#11-server-deployment-configuration-reference).
+The installer supports the following command-line actions. Run all commands inside the Debian 13 CT as `root`. The installer requires an interactive terminal for password reset, destructive purge confirmation, and normal upgrade approvals.
 
-Reset the primary administrator password without reinstalling or interrupting the service:
+| Command | Purpose | Data impact |
+| --- | --- | --- |
+| `install` | First installation. This is also the default action if no action is supplied. | Creates the service, configuration, and SQLite database location. |
+| `upgrade` | Stage and activate a newer server build. | Preserves the existing configuration, accounts, sessions, devices, inventory, jobs, and audit history. Creates a verified SQLite backup before activating the new release. |
+| `reset-password` | Interactively replace the primary administrator password. | Preserves all data. Revokes that administrator's active browser sessions; does not restart the service. |
+| `uninstall` | Remove the server binaries and systemd service. | Preserves configuration, accounts, device credentials, database, backups, and the service account. |
+| `uninstall --purge` | Remove the server and all local Euryphos data. | Deletes the configuration, SQLite database, backups, and service account after an explicit typed confirmation. |
+| `reinstall --preserve-data` | Reinstall/upgrade the server software without resetting the database. | Preserves all existing data and accounts. Does not issue a recovery code or reset passwords. |
+| `reinstall --purge` | Delete the existing installation and perform a clean install. | Destructive: removes the configuration, database, backups, and service account before installing. Requires explicit typed confirmation. |
+
+#### Installation commands
+
+For the current untagged development build, build from GitHub source:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | EURYPHOS_SOURCE_BUILD=1 bash -s -- install
+```
+
+For a published release (once release assets are available), omit `EURYPHOS_SOURCE_BUILD=1`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | bash -s -- install
+```
+
+Upgrade an existing installation using the current source:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | EURYPHOS_SOURCE_BUILD=1 bash -s -- upgrade
+```
+
+Reset the primary administrator password if it is forgotten:
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | bash -s -- reset-password
 ```
+
+Remove only the application and service while retaining its data:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | bash -s -- uninstall
+```
+
+Completely remove Euryphos and its local data (irreversible):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | bash -s -- uninstall --purge
+```
+
+Reinstall the software while preserving the existing database and configuration:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | EURYPHOS_SOURCE_BUILD=1 bash -s -- reinstall --preserve-data
+```
+
+Completely erase the existing installation and perform a clean install:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | EURYPHOS_SOURCE_BUILD=1 bash -s -- reinstall --purge
+```
+
+#### Installer environment switches
+
+| Variable | Accepted value / default | Effect |
+| --- | --- | --- |
+| `EURYPHOS_SOURCE_BUILD` | `1` / default `0` | Builds the server from the current public GitHub `main` source. Requires Go 1.23 or later. Without this switch, the installer downloads a published GitHub release and its checksum assets. |
+| `EURYPHOS_VERSION` | Release tag / unset | Selects a specific published release tag instead of the latest release. Applies to release-download mode; it is not used to select a source commit. |
+| `EURYPHOS_CONFIRM_UPGRADE` | `1` / default `0` | For controlled non-interactive automation, approves both upgrade confirmation stages. Use only when the maintenance window and brief service interruption are already authorized. |
+| `GITHUB_TOKEN` | Token / unset | Optional GitHub token used for API and release/source downloads, for example when authenticated access or higher API limits are needed. Do not place the token directly in a shared command or commit it to a file. |
+
+Environment variables are set before the installer command, as shown in the source-build examples. The action and its flags are passed after `bash -s --`.
+
+**Password recovery:** there is no web-based password-reset or recovery-code flow. If the only primary administrator is locked out, an operator with root access to the Debian CT can run `reset-password`. The script prompts for the new password twice without displaying it, verifies that exactly one active primary administrator exists, and delegates the password update to the installed server. It does not require the old password, stop the service, or change other accounts or data.
+
+**First administrator:** on a fresh install, the first trusted operator creates the primary administrator from the dedicated `/setup` page using a username and password. No setup code is issued. The setup endpoint accepts account creation only while the account database is empty and closes after the first account is created.
+
+The installer runs a read-only operating-system and resource pre-flight before package changes. The pre-flight reports CPU, memory, and disk capacity; warnings do not automatically block a small test deployment. The installer targets Debian 13 with systemd on Linux amd64 or arm64.
+
+
 
 **Enterprise upgrade maintenance:** an existing-server upgrade has two approvals at distinct stages. First, the maintenance impact review approves pre-flight, dependency installation, download, build, and staging. After the release is built and verified, a second prompt appears immediately before service interruption; approving it authorizes the final SQLite backup, release activation, and restart of only `euryphos.service`. Declining the second prompt leaves the current service running and the verified release staged for a later maintenance window. The API and web UI are briefly unavailable during the one service restart. The installer never reboots the Debian container or Proxmox host; if Debian reports that a reboot is required, it displays the reason and the manual `systemctl reboot` command for a separately scheduled maintenance window. Browser sessions are stored in SQLite and should survive a service restart. For explicitly approved unattended change control, set `EURYPHOS_CONFIRM_UPGRADE=1`; this acknowledges both approval stages.
 
