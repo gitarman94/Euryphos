@@ -52,6 +52,23 @@ For internal service trust, the target supports either customer-provided PKI or 
 - Euryphos itself is intended to be free. Optional customer-provided infrastructure and third-party software may have their own costs and licenses.
 - Keep the product and documentation compact, preserve customer data across upgrades, and prioritize bounded resource use and truthful operational status.
 
+## Cluster manifest and remote updates
+
+The server installer creates a versioned cluster manifest on the Master at `/var/lib/euryphos/deployment/manifest.json`. It records deployment identity, node addresses, logical roles, platform details, component versions and remote-management connection metadata. It contains **no passwords, SSH private keys, API tokens or reusable credentials**. The file is owned by the Euryphos service account and is not stored on the administrator workstation.
+
+The authenticated, read-only API endpoint is `GET /api/v1/deployment/manifest`. Remote updater clients retrieve the current manifest from the Master over HTTPS; they do not require a local copy of the cluster layout.
+
+A first remote updater client is available at `scripts/cluster-update.sh`. Run it from a Linux/macOS administrator workstation or WSL environment with Bash, curl, jq and OpenSSH:
+
+```bash
+bash scripts/cluster-update.sh --master-url https://euryphos.example.com --plan-only
+bash scripts/cluster-update.sh --master-url https://euryphos.example.com
+```
+
+It authenticates with a current Euryphos administrator account, reads the Master manifest, shows the proposed target, requires explicit approval, and connects using the workstation's OpenSSH configuration/agent. SSH host-key verification is mandatory. The remote account must be able to perform the configured privileged operation (sudo or root). Configure SSH users, keys, proxy jumps and supported AD/Kerberos authentication in the workstation's normal SSH configuration. No remote password or private key is copied into the manifest.
+
+**Current limitation:** this first updater supports one Debian 13 Master node only. Multi-Master/HA, NATS node upgrades, external database adapters, Windows remoting and coordinated multi-role upgrades are not yet supported and are rejected rather than partially executed. The current Master login is local-account authentication; AD/Entra ID federation and the browser-based remote Setup UI remain future work. The persistent Main Server Maintenance area is also not implemented yet.
+
 ## Current server capabilities
 
 The current server includes:
