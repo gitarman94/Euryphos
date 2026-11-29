@@ -2038,6 +2038,107 @@ func TestMaintenanceAccountRoleAndEnableLifecycle(t *testing.T) {
 	performRequest(t, handler, http.MethodPost, "/api/v1/users/"+account.ID+"/enable", "maintenance-admin-token", "{}", http.StatusOK)
 }
 
+
+func TestSelfServicePasswordChangeVerifiesCurrentPasswordAndRevokesSessions(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "self-service-password.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
+
+	server := &Server{db: db, cookieSecure: false, testAdminToken: "test-admin-token"}
+	handler := securityHeaders(apiRoutes(server))
+	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
+		`{"username":"password-owner","password":"original-password-long"}`, http.StatusOK)
+	user, err := loadUserByUsername(ctx, db, "password-owner")
+	if err != nil { t.Fatal(err) }
+
+	sessionToken := "current-password-change-session"
+	csrfToken := "current-password-change-csrf"
+	otherSessionToken := "other-browser-password-change-session"
+	expires := time.Now().UTC().Add(time.Hour).Format(time.RFC3339Nano)
+	for _, token := range []string{sessionToken, otherSessionToken} {
+		if _, err := db.ExecContext(ctx,
+			"INSERT INTO admin_sessions(token_hash,csrf_hash,user_id,expires_at) VALUES(?,?,?,?)",
+			hash(token), hash(csrfToken), user.ID, expires); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	request := func(body string, includeCSRF bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/password", bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(&http.Cookie{Name: "euryphos_admin_session", Value: sessionToken})
+		req.AddCookie(&http.Cookie{Name: "euryphos_csrf", Value: csrfToken})
+		if includeCSRF { req.Header.Set("X-Euryphos-CSRF", csrfToken) }
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, req)
+		return recorder
+	}
+
+	missingCSRF := request(`{"current_password":"original-password-long","new_password":"new-password-long-123"}`, false)
+	if missingCSRF.Code != http.StatusForbidden {
+		t.Fatalf("password change without CSRF proof returned %d, want %d", missingCSRF.Code, http.StatusForbidden)
+	}
+	wrongCurrent := request(`{"current_password":"incorrect-password","new_password":"new-password-long-123"}`, true)
+	if wrongCurrent.Code != http.StatusForbidden || !strings.Contains(wrongCurrent.Body.String(), "current_password_incorrect") {
+		t.Fatalf("incorrect current password was not rejected: status=%d body=%s", wrongCurrent.Code, wrongCurrent.Body.String())
+	}
+	shortPassword := request(`{"current_password":"original-password-long","new_password":"too-short"}`, true)
+	if shortPassword.Code != http.StatusBadRequest {
+		t.Fatalf("weak new password returned %d, want %d: %s", shortPassword.Code, http.StatusBadRequest, shortPassword.Body.String())
+	}
+	samePassword := request(`{"current_password":"original-password-long","new_password":"original-password-long"}`, true)
+	if samePassword.Code != http.StatusBadRequest || !strings.Contains(samePassword.Body.String(), "new_password_must_differ") {
+		t.Fatalf("unchanged password was not rejected: status=%d body=%s", samePassword.Code, samePassword.Body.String())
+	}
+	var sessionsBefore int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM admin_sessions WHERE user_id=?", user.ID).Scan(&sessionsBefore); err != nil {
+		t.Fatal(err)
+	}
+	if sessionsBefore != 2 {
+		t.Fatalf("failed attempts unexpectedly changed sessions: %d remain", sessionsBefore)
+	}
+
+	success := request(`{"current_password":"original-password-long","new_password":"replacement-password-long-456"}`, true)
+	if success.Code != http.StatusOK || !strings.Contains(success.Body.String(), `"status":"password_changed"`) {
+		t.Fatalf("valid password change failed: status=%d body=%s", success.Code, success.Body.String())
+	}
+	updated, err := loadUserByUsername(ctx, db, "password-owner")
+	if err != nil { t.Fatal(err) }
+	if !verifyPassword(updated.PasswordHash, "replacement-password-long-456") ||
+		verifyPassword(updated.PasswordHash, "original-password-long") {
+		t.Fatal("self-service password change did not replace the password verifier")
+	}
+	var sessionsAfter, successAudits, failureAudits int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM admin_sessions WHERE user_id=?", user.ID).Scan(&sessionsAfter); err != nil { t.Fatal(err) }
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM audit_log WHERE event_type='user.password_changed' AND target_id=? AND outcome='success'", user.ID).Scan(&successAudits); err != nil { t.Fatal(err) }
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM audit_log WHERE event_type='auth.password_change.failure' AND actor_id=? AND outcome='denied'", user.ID).Scan(&failureAudits); err != nil { t.Fatal(err) }
+	if sessionsAfter != 0 || successAudits != 1 || failureAudits != 1 {
+		t.Fatalf("password-change side effects incorrect: sessions=%d success audits=%d failure audits=%d", sessionsAfter, successAudits, failureAudits)
+	}
+	clearedCookies := 0
+	for _, cookie := range success.Result().Cookies() {
+		if (cookie.Name == "euryphos_admin_session" || cookie.Name == "euryphos_csrf") && cookie.MaxAge < 0 {
+			clearedCookies++
+		}
+	}
+	if clearedCookies != 2 {
+		t.Fatalf("successful password change did not clear both browser cookies: cleared=%d", clearedCookies)
+	}
+
+	bearerOnly := httptest.NewRequest(http.MethodPost, "/api/v1/auth/password",
+		strings.NewReader(`{"current_password":"replacement-password-long-456","new_password":"another-replacement-password-long"}`))
+	bearerOnly.Header.Set("Authorization", "Bearer test-admin-token")
+	bearerOnly.Header.Set("Content-Type", "application/json")
+	bearerResult := httptest.NewRecorder()
+	handler.ServeHTTP(bearerResult, bearerOnly)
+	if bearerResult.Code != http.StatusUnauthorized {
+		t.Fatalf("test-only bearer authorization must not substitute for a user session: status=%d body=%s", bearerResult.Code, bearerResult.Body.String())
+	}
+}
+
 func TestMainConsoleSeparatesMaintenanceFromFleetNavigation(t *testing.T) {
 	if strings.Contains(consoleHTML, `data-nav="access"`) {
 		t.Fatal("account administration must not remain in fleet management navigation")
