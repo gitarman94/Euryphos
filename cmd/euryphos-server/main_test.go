@@ -1279,6 +1279,72 @@ func TestBrowserSessionRequiresCSRFAndSupportsConsole(t *testing.T) {
 	}
 }
 
+func TestAdminSessionPersistsAcrossDatabaseReopen(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "session-restart.db")
+	db, err := openDatabase(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+
+	handler := securityHeaders(routes(&Server{db: db, cookieSecure: false}))
+	setupCode, _, err := issueSetupToken(ctx, db, 0)
+	if err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	setupBody := `{"token":"` + setupCode + `","username":"restart-admin","display_name":"Restart Admin","password":"restart-test-password"}`
+	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
+
+	loginRequest := httptest.NewRequest(http.MethodPost, "/api/v1/auth/session",
+		strings.NewReader(`{"username":"restart-admin","password":"restart-test-password"}`))
+	loginRequest.Header.Set("Content-Type", "application/json")
+	loginResponse := httptest.NewRecorder()
+	handler.ServeHTTP(loginResponse, loginRequest)
+	if loginResponse.Code != http.StatusOK {
+		_ = db.Close()
+		t.Fatalf("login failed before simulated restart: %d %s", loginResponse.Code, loginResponse.Body.String())
+	}
+	var sessionCookie *http.Cookie
+	for _, cookie := range loginResponse.Result().Cookies() {
+		if cookie.Name == "euryphos_admin_session" {
+			sessionCookie = cookie
+			break
+		}
+	}
+	if sessionCookie == nil {
+		_ = db.Close()
+		t.Fatal("login did not issue an administrator session cookie")
+	}
+
+	// A service restart closes the process's database handles. Reopen the same
+	// SQLite file and build a fresh handler to prove authorization is persistent.
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restartedDB, err := openDatabase(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restartedDB.Close()
+	if err := migrate(ctx, restartedDB); err != nil {
+		t.Fatal(err)
+	}
+	restartedHandler := securityHeaders(routes(&Server{db: restartedDB, cookieSecure: false}))
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/groups", nil)
+	request.AddCookie(sessionCookie)
+	response := httptest.NewRecorder()
+	restartedHandler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("administrator session did not survive SQLite reopen: status=%d body=%s", response.Code, response.Body.String())
+	}
+}
+ 
 func TestStaticGroupMembershipAddAndRemove(t *testing.T) {
 	db, err := openDatabase(filepath.Join(t.TempDir(), "static-groups.db"))
 	if err != nil { t.Fatal(err) }
