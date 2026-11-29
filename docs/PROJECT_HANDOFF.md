@@ -255,7 +255,7 @@ Administrator-authenticated routes use an individual administrator's server-side
 - `GET /api/v1/groups/{id}/members`, `POST /api/v1/groups/{id}/members`, `DELETE /api/v1/groups/{id}/members/{deviceID}`.
 - `POST /api/v1/auth/session`, `POST /api/v1/auth/logout`, `GET /api/v1/audit`.
 
-Also `GET /api/health`, `GET /login`, `GET /console`, and Go-served assets.
+Also `GET /api/health`, `GET /api/v1/setup/status`, `POST /api/v1/auth/setup`, `POST /api/v1/auth/session`, `POST /api/v1/auth/logout`, `GET /login`, `GET /console`, and Go-served assets. User management includes `GET /api/v1/users`, `POST /api/v1/users`, `POST /api/v1/users/{id}/password`, and `POST /api/v1/users/{id}/disable`.
 
 Keep `Euryphos-Agent/docs/PROJECT_HANDOFF.md` synchronized with actual handler behavior if a protocol contract changes. Do not create a separate API Markdown file; this route summary and the agent handoff are the documentation source.
 
@@ -263,7 +263,7 @@ Keep `Euryphos-Agent/docs/PROJECT_HANDOFF.md` synchronized with actual handler b
 
 ### Server CI
 
-The following server CI runs completed successfully on 2026-11-25. Each passed `go mod tidy`, `go test ./...`, `go vet ./...`, `bash -n scripts/install.sh`, and `go build -trimpath ./cmd/euryphos-server`:
+The following older server CI runs completed successfully on 2026-11-25. Each passed `go mod tidy`, `go test ./...`, `go vet ./...`, `bash -n scripts/install.sh`, and `go build -trimpath ./cmd/euryphos-server`:
 
 - **[45631229526](https://github.com/gitarman94/Euryphos/actions/runs/45631229526)** — stale-running heartbeat classification and API output on commit `752bb1e08643686d197ab62a3fdd40a1c19027d6`.
 - **[45631313260](https://github.com/gitarman94/Euryphos/actions/runs/45631313260)** — regression test proving overdue is distinct from execution status and does not mutate a running target, commit `9eb2f91de43099c75a6425fee0571f16ad3969ac`.
@@ -280,9 +280,7 @@ These checks do not by themselves qualify a live server/agent deployment. A fres
 
 ### Agent CI
 
-Agent source/installer revision `60b7364705e8a68fe376a11536d0a023c6f5f334` passed [GitHub Actions run 45667491352](https://github.com/gitarman94/Euryphos-Agent/actions/runs/45667491352) on 2026-11-25. The validate job passed `bash -n scripts/install.sh`, `go test ./...`, `go vet ./...`, Linux build, Windows amd64 cross-build, and macOS arm64 cross-build. This validates source, installer syntax, and cross-compilation only; the initial Linux systemd installer has not been run on a real endpoint and Windows has no installer.
-
-The agent repository subsequently received documentation-only commits, currently through `70e1400d904cecf40fbf9e024c5eea4f9b189a1d`. The latest README/handoff CI run was not yet complete at the time of this snapshot. No tagged agent release has been published; the tag-triggered release workflow has not been exercised. Cross-builds do not certify runtime support on those systems.
+The latest named-account enrollment implementation and installer passed repository CI on 2026-11-29: [agent source validation](https://github.com/gitarman94/Euryphos-Agent/actions/runs/46286506919) and [installer validation](https://github.com/gitarman94/Euryphos-Agent/actions/runs/46286557766). The validation covered tests, vet, Bash syntax, Linux amd64 build, Windows amd64 cross-build, and macOS arm64 cross-build. The new account-based install/enrollment has not yet been run on a real endpoint; Windows still has no installer/service. No tagged agent release has been published; cross-builds do not certify runtime support.
 
 ### Overdue-job workflow CI validation
 
@@ -298,20 +296,18 @@ The overdue-job workflow, administrator resolution paths, restricted retry logic
 
 The corresponding agent commits are `f8122ac58801f8e286ac7e30c2a1989e4d2aa5b3`, `f786a4faad149f0a6f3ae4d04f1f20fb0f8d6898`, `602a41f5c76c7bac95dc2c06aaea22b59249a2bc`, and `cebed6eb687530ada40c4c5385bd02e20bafcacc`.
 
-**Current split-listener CI result (2026-11-29):** The separate UI/API implementation passed the repository's Go validation workflow, including `go test ./...`, `go vet ./...`, installer shell syntax, and server build. Passing runs: [route/listener split](https://github.com/gitarman94/Euryphos/actions/runs/46284658401), [browser API URL and credentials](https://github.com/gitarman94/Euryphos/actions/runs/46284695665), [listener and CORS tests](https://github.com/gitarman94/Euryphos/actions/runs/46284725767), [installer port-80 health checks](https://github.com/gitarman94/Euryphos/actions/runs/46284777849), and [systemd bind capability](https://github.com/gitarman94/Euryphos/actions/runs/46284785314).
-
-These are CI results, not evidence of a live Debian 13 installation or a real endpoint operation.
+**Current account-authentication CI result (2026-11-29):** The local-account, one-time recovery, password-reset, updated UI, and installer changes passed the server validation workflow at [run 46286714771](https://github.com/gitarman94/Euryphos/actions/runs/46286714771). The run passed `go test ./...`, `go vet ./...`, `bash -n scripts/install.sh`, and `go build -trimpath ./cmd/euryphos-server`. The earlier split-listener implementation also passed its own CI runs listed above. These are CI results, not evidence that the newly changed account-authentication installer has been deployed on the live CT or that a real endpoint has enrolled.
 ### What has not been demonstrated
 
-No real running server + installed agent end-to-end test has been completed. No actual Linux or Windows endpoint service operation has been runtime-tested. Cross-compilation and GitHub CI do not certify runtime compatibility. No first tagged GitHub server release has been published. The operator's Debian 13 CT was last runtime-verified on installer revision `2026-11-25.7`, before the split-listener change. The new source binds the web UI on TCP 8080 and agent/API on TCP 80; Go tests and CI pass, but this layout has not yet been installed or verified in the live CT. Populated-data upgrade preservation, backup contents, failed-upgrade rollback, reboot recovery, and restore remain to be independently validated. Cryptographic release signing/provenance, fleet load benchmarks, penetration testing, and supported-OS certification remain incomplete.
+No real running server + installed agent end-to-end test has been completed. No actual Linux or Windows endpoint service operation has been runtime-tested. Cross-compilation and GitHub CI do not certify runtime compatibility. No first tagged GitHub server release has been published. The split-listener implementation has been installed on the operator's Debian 13 CT and the installer reported the service active with both API and web UI health checks passing. The **new local-account authentication version** has only been validated in CI and has not yet been deployed on the CT. Populated-data upgrade preservation, backup contents, failed-upgrade rollback, reboot recovery, and restore remain to be independently validated. Cryptographic release signing/provenance, fleet load benchmarks, penetration testing, and supported-OS certification remain incomplete.
 
-### Current operator CT — 2026-11-25
+### Current operator CT — 2026-11-29
 
-The operator reports the test CT is configured with 4 vCPU, 4 GiB RAM, and a 20 GB disk. The previous revision `2026-11-25.7` upgrade completed with the service active, zero restarts, and a successful `/api/health` check; a token-safe API request returned HTTP 200, and the operator confirmed browser login worked. That verification predates the two-listener implementation. The current GitHub `main` source and installer implement API on TCP 80 plus UI on TCP 8080; the operator must run the new data-preserving upgrade before the CT has that behavior.
+The operator reports the test CT is configured with 4 vCPU, 4 GiB RAM, and a 20 GB disk. The split-listener upgrade completed successfully: the installer reported the Euryphos service active, API and web UI health checks passed, the API listening on TCP 80, and the web UI on TCP 8080. The reported UI address is `http://192.168.0.202:8080/login`, and the API address is `http://192.168.0.202`. This verifies the split listeners on the CT at the runtime level; it does not verify the new user-account authentication version, since that version has not yet been installed.
 
-For this LAN-only browser test, the operator temporarily changed `EURYPHOS_COOKIE_SECURE=false` because a Secure cookie is not sent by browsers over plain HTTP. The setting is currently a temporary insecure exception, not a production configuration. Restore `EURYPHOS_COOKIE_SECURE=true` after configuring and testing a trusted HTTPS reverse proxy; do not expose the raw HTTP listener outside a trusted isolated network. The current server has no enrolled endpoints yet.
+For the LAN-only browser test, the operator previously changed `EURYPHOS_COOKIE_SECURE=false` because a Secure cookie is not sent by browsers over plain HTTP. Treat this as a temporary insecure exception, not a production configuration. Restore `EURYPHOS_COOKIE_SECURE=true` after configuring and testing an appropriate HTTPS deployment; do not expose the raw HTTP listeners outside a trusted isolated network. No end-to-end server/agent enrollment has yet been reported.
 
-The earlier revision .7 installer upgrade and single-listener service health are verified. The split-listener upgrade is published in GitHub but has not yet been run on the CT. Do not claim that pre/post token equality, a populated-data upgrade, port-80 runtime binding, SQLite backup/restore, proxy/TLS, or purge lifecycle have been tested without separate evidence.
+Do not claim that the new account-authentication upgrade, a populated-fleet database upgrade, backup restore, failed-upgrade rollback, proxy/TLS, or purge lifecycle has been runtime-tested until there is separate evidence.
 
 When writing status, distinguish:
 - source code exists;
@@ -502,59 +498,59 @@ Each OS/release/architecture is independently qualified. Shared package-manager 
 
 ### Install, upgrade, uninstall, and recovery
 
-Both the server and \`Euryphos-Agent\` repositories are public. No GitHub token is needed to retrieve either public installer or source. The Linux agent installer now authenticates enrollment using a named local account; the administrator or a reusable \`enroller\` user supplies a username and password interactively. The password is not written to the agent configuration.
+Both the server and `Euryphos-Agent` repositories are public. No GitHub token is needed to retrieve either public installer or source. The Linux agent installer now authenticates enrollment using a named local account; the administrator or a reusable `enroller` user supplies a username and password interactively. The password is not written to the agent configuration.
 
-All server installer actions run as root inside the supported Debian 13 systemd CT. The current installer revision is \`2026-11-29.2\`. Source-build mode downloads the current public server source, builds it locally with Debian's Go toolchain, and keeps the Go toolchain in the CT.
+All server installer actions run as root inside the supported Debian 13 systemd CT. The current installer revision is `2026-11-29.2`. Source-build mode downloads the current public server source, builds it locally with Debian's Go toolchain, and keeps the Go toolchain in the CT.
 
 **Initial install:**
 
-\`\`\`bash
+```bash
 apt-get update && apt-get install -y ca-certificates curl && curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | EURYPHOS_SOURCE_BUILD=1 bash -s -- install
-\`\`\`
+```
 
 On a clean install, the installer detects the empty account database, creates a random one-time initial-setup code, stores only its hash in SQLite, and prints the plaintext code once at the end of installation. Open the web UI and enter the code in the initial-setup panel to create the first administrator account. Choose a username and a password of at least 12 characters. The code expires in 60 minutes and is consumed after one successful use; it is not a sign-in password and does not remain in the server environment file.
 
 **Upgrade an existing server** (preserves the database, users, device credentials, inventory, jobs, audit history, and listener/configuration settings; takes an integrity-checked SQLite backup):
 
-\`\`\`bash
+```bash
 curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | EURYPHOS_SOURCE_BUILD=1 bash -s -- upgrade
-\`\`\`
+```
 
-A normal upgrade does not issue a new recovery code and does not reset user passwords. When upgrading from the previous global-token version, the installer removes the retired \`EURYPHOS_ADMIN_TOKEN\` and \`EURYPHOS_ENROLLMENT_TOKEN\` entries from \`/etc/euryphos/euryphos.env\`; account and per-device credentials replace those global secrets.
+A normal upgrade does not issue a new recovery code and does not reset user passwords. When upgrading from the previous global-token version, the installer removes the retired `EURYPHOS_ADMIN_TOKEN` and `EURYPHOS_ENROLLMENT_TOKEN` entries from `/etc/euryphos/euryphos.env`; account and per-device credentials replace those global secrets.
 
 **Recover when every administrator account is inaccessible, preserving all data:**
 
-\`\`\`bash
+```bash
 curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | EURYPHOS_SOURCE_BUILD=1 bash -s -- reinstall --preserve-data
-\`\`\`
+```
 
 This is a software reinstall, not a database purge. It preserves the SQLite database and all existing accounts, devices, inventory, job history, and audit history, while rotating a new one-time recovery code. The installer prints the code once. Use it at the login page with the username of an existing active administrator and choose a new password. Successful use consumes the code and revokes that administrator's browser sessions. If another administrator can still sign in, they can instead reset the affected user's password from **Access**; no reinstall is required.
 
 **Uninstall while preserving data:**
 
-\`\`\`bash
+```bash
 curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | bash -s -- uninstall
-\`\`\`
+```
 
-This removes the systemd unit and \`/opt/euryphos\` binaries, but intentionally retains \`/etc/euryphos\`, \`/var/lib/euryphos\`, the SQLite database and backups, user accounts, and the \`euryphos\` service account. A later \`install\` can reuse this state.
+This removes the systemd unit and `/opt/euryphos` binaries, but intentionally retains `/etc/euryphos`, `/var/lib/euryphos`, the SQLite database and backups, user accounts, and the `euryphos` service account. A later `install` can reuse this state.
 
 **Full uninstall and data purge:**
 
-\`\`\`bash
+```bash
 curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | bash -s -- uninstall --purge
-\`\`\`
+```
 
 **Clean reinstall, deliberately discarding all prior data and accounts:**
 
-\`\`\`bash
+```bash
 curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | EURYPHOS_SOURCE_BUILD=1 bash -s -- reinstall --purge
-\`\`\`
+```
 
-Both purge actions require an interactive terminal and the exact typed phrase \`DELETE EURYPHOS DATA\`. Purge removes \`/etc/euryphos\`, \`/var/lib/euryphos\` (SQLite, WAL files, backups, users, and recovery state), \`/opt/euryphos\`, the systemd unit, and the \`euryphos\` service account. Purging is irreversible; do not use it for an ordinary upgrade or password recovery.
+Both purge actions require an interactive terminal and the exact typed phrase `DELETE EURYPHOS DATA`. Purge removes `/etc/euryphos`, `/var/lib/euryphos` (SQLite, WAL files, backups, users, and recovery state), `/opt/euryphos`, the systemd unit, and the `euryphos` service account. Purging is irreversible; do not use it for an ordinary upgrade or password recovery.
 
-The Bash terminal UI checks effective CPU capacity (including cgroup quota when exposed), container RAM (cgroup v2/v1 limit, falling back to \`/proc/meminfo\` with a warning when the LXC ceiling is unavailable), and total/free bytes on the filesystem containing \`/var/lib/euryphos\`. It prints findings before apt or Go build work and prompts before continuing with resource warnings. It does not modify Proxmox resource settings. Baseline guidance: 2 vCPU, 2 GiB RAM, 10 GiB disk with 5 GiB free; recommended starting point: 4 vCPU for larger fleets/concurrent work, 4 GiB RAM, 20 GiB disk with 10 GiB free. These are small-test starting points, not a production capacity guarantee.
+The Bash terminal UI checks effective CPU capacity (including cgroup quota when exposed), container RAM (cgroup v2/v1 limit, falling back to `/proc/meminfo` with a warning when the LXC ceiling is unavailable), and total/free bytes on the filesystem containing `/var/lib/euryphos`. It prints findings before apt or Go build work and prompts before continuing with resource warnings. It does not modify Proxmox resource settings. Baseline guidance: 2 vCPU, 2 GiB RAM, 10 GiB disk with 5 GiB free; recommended starting point: 4 vCPU for larger fleets/concurrent work, 4 GiB RAM, 20 GiB disk with 10 GiB free. These are small-test starting points, not a production capacity guarantee.
 
-The server uses \`EURYPHOS_LISTEN=:8080\` for the web UI and \`EURYPHOS_API_LISTEN=:80\` for the agent/API listener. The installer verifies \`/api/health\` on the API listener and \`/login\` on the UI listener, then prints both URLs. The agent's \`ServerURL\` must be the API base URL, \`http://<server-host>\` when the API uses port 80. Browser API requests use credentialed CORS restricted to the same hostname and configured UI port. The default \`EURYPHOS_COOKIE_SECURE=true\` means authenticated browser sessions require HTTPS. Configure a trusted HTTPS reverse proxy before normal use or external exposure; the installer does not configure DNS, TLS, firewall rules, or the proxy.
+The server uses `EURYPHOS_LISTEN=:8080` for the web UI and `EURYPHOS_API_LISTEN=:80` for the agent/API listener. The installer verifies `/api/health` on the API listener and `/login` on the UI listener, then prints both URLs. The agent's `ServerURL` must be the API base URL, `http://<server-host>` when the API uses port 80. Browser API requests use credentialed CORS restricted to the same hostname and configured UI port. The default `EURYPHOS_COOKIE_SECURE=true` means authenticated browser sessions require HTTPS. Configure a trusted HTTPS reverse proxy before normal use or external exposure; the installer does not configure DNS, TLS, firewall rules, or the proxy.
 
 ### Non-data-destructive upgrade contract
 
