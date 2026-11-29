@@ -234,7 +234,6 @@ func (a *setupApp) approvePendingHostKey(fingerprint string) error {
 	if fingerprint == "" || fingerprint != expected || fingerprint != a.pending.fingerprint {
 		return errors.New("host-key fingerprint did not match the pending remote server")
 	}
-	line := knownhosts.Line([]string{a.pendingKeyHost}, a.pending.publicKey) + "
 	line := knownhosts.Line([]string{a.pendingKeyHost}, a.pending.publicKey) + string([]byte{10})
 	file, err := os.OpenFile(a.knownHostsPath, os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
