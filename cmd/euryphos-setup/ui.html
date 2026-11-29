@@ -69,6 +69,17 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="actions"><button id="install-button" onclick="startInstall()">Approve and install</button><button class="secondary" onclick="backToLayout()">Back</button></div>
 </section>
 
+<section id="admin" class="hidden">
+<h2>Create the primary server administrator</h2><p class="help">The first Euryphos administrator is created here, during initial Setup. The Main Console will not provide this first-run setup flow.</p>
+<div class="grid">
+<div class="field full"><label for="admin-username">Administrator username</label><input id="admin-username" minlength="3" maxlength="64" autocomplete="username" placeholder="euryphos-admin"></div>
+<div class="field"><label for="admin-password">Password (minimum 15 characters)</label><input id="admin-password" type="password" minlength="15" maxlength="1024" autocomplete="new-password"></div>
+<div class="field"><label for="admin-password-confirm">Confirm password</label><input id="admin-password-confirm" type="password" minlength="15" maxlength="1024" autocomplete="new-password"></div>
+</div>
+<div class="notice">The password is sent from this local Setup UI through the encrypted SSH session to the Master’s localhost-only bootstrap API. It is not written to the deployment manifest or remote command line.</div>
+<div class="actions"><button id="admin-create-button" onclick="createPrimaryAdmin()">Create primary administrator</button></div>
+<div id="admin-result" class="notice hidden"></div>
+</section>
 <section id="progress" class="hidden">
 <h2>Installation progress</h2><p class="help">Output is collected from the remote installer over the authenticated SSH session.</p>
 <div id="install-state" class="notice">Waiting to start.</div>
@@ -85,7 +96,7 @@ async function api(path,body){
  if(!response.ok && response.status!==202)throw new Error(data.error||"Request failed");
  return {status:response.status,data};
 }
-function show(id){for(const x of ["connect","layout","review","progress"])document.getElementById(x).classList.toggle("hidden",x!==id)}
+function show(id){for(const x of ["connect","layout","review","progress","admin"])document.getElementById(x).classList.toggle("hidden",x!==id)}
 function step(n){for(let i=1;i<=4;i++)document.getElementById("step-"+i).classList.toggle("active",i===n)}
 document.getElementById("auth").addEventListener("change",()=>{
  const method=document.getElementById("auth").value;
@@ -139,6 +150,24 @@ async function startInstall(){
  try{await api("/api/install",{profile:"basic"});pollHandle=setInterval(refreshStatus,1500);await refreshStatus()}
  catch(e){document.getElementById("install-state").textContent=e.message;button.disabled=false}
 }
+async function createPrimaryAdmin(){
+ const username=document.getElementById("admin-username").value.trim();
+ const password=document.getElementById("admin-password").value;
+ const confirm=document.getElementById("admin-password-confirm").value;
+ const result=document.getElementById("admin-result");
+ if(password!==confirm){result.className="notice bad";result.textContent="The passwords do not match.";result.classList.remove("hidden");return}
+ if(password.length<15){result.className="notice bad";result.textContent="The password must be at least 15 characters.";result.classList.remove("hidden");return}
+ const button=document.getElementById("admin-create-button");button.disabled=true;
+ try{
+  await api("/api/bootstrap-admin",{username,password});
+  document.getElementById("admin-password").value="";
+  document.getElementById("admin-password-confirm").value="";
+  result.className="notice good";result.textContent="Primary administrator created. You can now sign in to the Euryphos Main Console.";
+  result.classList.remove("hidden");
+  await refreshStatus();
+ }catch(e){result.className="notice bad";result.textContent=e.message;result.classList.remove("hidden")}
+ finally{button.disabled=false}
+}
 async function refreshStatus(){
  try{
   const r=await api("/api/status");const s=r.data;
@@ -146,7 +175,8 @@ async function refreshStatus(){
 ")||"No installer output yet.";
   const box=document.getElementById("install-state");
   if(s.installing)box.textContent="Installation is running on "+(s.target.host||"the remote server")+".";
-  else if(s.installed){box.className="notice good";box.textContent="Installation completed and remote Master health check passed.";clearInterval(pollHandle)}
+  else if(s.installed && s.admin_created){box.className="notice good";box.textContent="Installation completed and the primary administrator has been created.";clearInterval(pollHandle)}
+  else if(s.installed){box.className="notice good";box.textContent="Installation completed and remote Master health check passed. Create the primary administrator to finish Setup.";clearInterval(pollHandle);show("admin");step(4)}
   else if(s.last_error){box.className="notice bad";box.textContent=s.last_error;clearInterval(pollHandle);document.getElementById("install-button").disabled=false}
  }catch(e){document.getElementById("install-state").textContent=e.message}
 }
