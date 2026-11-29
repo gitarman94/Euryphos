@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-11-25
+**Snapshot date:** 2026-11-29
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -625,3 +625,86 @@ When continuing this work after chat history loss:
 ## 13. Product completion definition
 
 Euryphos is not enterprise-ready until an operator can securely enroll a declared-supported endpoint, see accurate fresh inventory, find every endpoint matching a fleet query, preview and approve a target set, dispatch work promptly, durably queue eligible offline work, observe receipt/progress/failure/retry, verify the actual endpoint state, and export authorized evidence/audit records. This must work across the published platform matrix at a measured and documented fleet scale with tested backup, restore, upgrade, rollback, and security controls.
+
+
+---
+
+## 15. Server configuration, retention and database operations
+
+### Authoritative server configuration
+
+The SQLite `server_config` table is the authoritative persisted store for customer-adjustable server-wide settings. It uses typed key/value records with a stable key, current value, original default, value type, category, description, update timestamp and updating administrator. New defaults are inserted with `INSERT OR IGNORE`; schema upgrades must never overwrite customer values.
+
+The central Go `ConfigManager` is the application read/write boundary. It validates supported keys, types and ranges, caches settings briefly, and refreshes them so authorized direct database edits are observed without restart. System services and scheduled jobs must obtain customer-adjustable settings through this manager, not embed policy values as constants.
+
+Initial settings:
+- `retention.default_days`: 90 days (valid range 1–3650).
+- `database.maintenance.enabled`: true.
+- `database.maintenance.optimize_interval_seconds`: 86400.
+- `database.maintenance.wal_monitor_interval_seconds`: 300.
+- `database.maintenance.integrity_check_interval_seconds`: 604800.
+- `database.maintenance.deep_check_interval_seconds`: 2592000.
+- `database.maintenance.cleanup_batch_size`: 1000.
+- `agents.default_checkin_interval_seconds`: 30.
+- `jobs.default_timeout_seconds`: 14400.
+- `jobs.default_retry_limit`: 3.
+
+Authenticated administrator API:
+- `GET /api/v1/settings`
+- `PUT /api/v1/settings/{key}` with JSON `{"value": ...}`
+
+Updates are type/range checked and audited. The browser settings page and full server task scheduler are still outstanding. The settings table, central service and API are the first implementation increment, not a complete settings experience.
+
+### Retention contract
+
+The default server historical-data retention is 90 days and can be changed by the customer (including 60 or 45 days) through `retention.default_days`. Retention is rolling and applies to historical operational data, including inventory history, resolved alerts, completed job results/history, audit/authentication events and telemetry history when those tables are introduced.
+
+Do not delete durable/current state as part of general retention: device identities and current inventory, current policies and groups, administrator accounts, unresolved alerts, and queued/running/retryable jobs are preserved. Device retirement/deletion is a separate explicit lifecycle operation.
+
+Cleanup must be bounded and restart-safe, use indexed date columns, and avoid long write transactions that monopolize SQLite's single writer. If an offload/archive job is configured for a record class, it must write a manifest and checksums, verify the archive, and only then purge corresponding live rows. Archive failure must never cause data deletion. If no archive is configured, expired historical data becomes eligible for purge.
+
+### SQLite maintenance scope
+
+A server-side maintenance scheduler, separate from the endpoint job engine, will run configured tasks for query-planner optimization, WAL monitoring/checkpointing, bounded retention cleanup, routine/deep integrity checks, foreign-key checks and conditional space reclamation. Full VACUUM is not a routine daily action; use thresholds and an appropriate maintenance window. Track DB/WAL size, freelist pages, write contention, query latency, slow queries and task outcomes. Online backups and tested restore procedures remain mandatory.
+
+The settings service/API has been added, but maintenance scheduling, retention deletion, archive/offload workflows, database metrics and the administration dashboard are not yet implemented.
+
+## 16. Endpoint local state, telemetry and trusted command delivery
+
+The agent's local JSON configuration remains a protected settings file, not a client database. It will hold server/connector URL and trust configuration, reconnect/backoff settings, local data-retention days, data directory, sample cadence/rollup policy and privacy controls. Local security/privacy restrictions take precedence over server policy; GPS remains locally opt-in and disabled by default.
+
+### Protected local data files
+
+The agent will maintain encrypted flat-file segments for versioned policies, offline commands, durable job state/results, boot events and performance telemetry. The client must be able to keep collecting bounded telemetry and execute explicitly authorized offline-safe tasks while disconnected, then upload queued results after reconnection.
+
+Telemetry tiers are live/current, second-level, minute, hourly, daily and monthly. Metric rollups should preserve sample count, minimum, maximum, average, first and last values (and sum where meaningful). Average-only rollups hide short spikes. Monotonic counters must be converted to rates/deltas where appropriate. Discrete events (boot, shutdown, service change, job execution, policy application) remain timestamped event records and are never averaged. All tiers and local retention must be bounded by local configuration.
+
+### Encryption and certificates
+
+Use authenticated encryption (AES-256-GCM) with unique per-segment data-encryption keys. Wrap each segment key separately for (1) the local agent's protected key, so it can decrypt/aggregate offline files, and (2) a dedicated server data-encryption certificate, so the server can decrypt uploaded files. The corresponding server private key remains on the server or in its managed secret/HSM service and is never distributed to endpoints.
+
+TLS trust is separate: clients validate the server TLS certificate/CA, and each endpoint receives a unique revocable device identity/certificate for mutual TLS. The data-encryption certificate must not be confused with the HTTPS listener certificate. Policies and commands also require server authenticity protection through signed, versioned payloads; transport encryption alone does not protect stored commands against local tampering.
+
+This protects against ordinary local users and offline media theft. It cannot make data absolutely inaccessible to a fully privileged local root/Administrator while the service is running: such an administrator can inspect process memory or keys available to the agent. TPM/OS-backed key storage and least-privilege service execution reduce exposure but do not provide an absolute secrecy guarantee against the host owner.
+
+### Persistent connection and connector tier
+
+For low-latency bidirectional command delivery at large fleet sizes, agents will initiate persistent outbound TLS connections to a horizontally scalable connector tier. Agents do not listen for inbound connections. Connectors authenticate per-device identities, maintain live connection routing and carry command/policy/result messages. Durable jobs/policies remain server-controlled so offline agents can catch up after disconnects. A broker/message bus may distribute messages across connector instances.
+
+The connector protocol, broker, capacity sizing and HA/failover design must be selected and load-tested. Up to 300,000 concurrent clients is a design requirement, not a current verified capacity claim. The existing agent uses a 30-second HTTP heartbeat/job-poll cycle; this is not yet a persistent connection implementation.
+
+### Endpoint service lifecycle
+
+Linux currently has an initial systemd unit and installer; the agent service runs as root for current host-wide inventory and service operations. Move toward least privilege or narrowly scoped privileged helpers as feature requirements are established. Windows native service installation/upgrade and ACL enforcement are not yet implemented. macOS launchd integration remains a later platform phase. Services must start at boot, recover after process failure, persist offline work and shut down cleanly.
+
+## 17. Current implementation status for this scope
+
+- Server configuration table, initial defaults, validated central Go configuration manager and administrator settings API: implemented in the development branch; CI passed for commit `d4e69a77492c7b660eb5cb77845539b043bc32e0`.
+- Settings UI: not implemented.
+- Configurable retention enforcement and archive-before-purge jobs: requirements documented; not implemented.
+- Automated SQLite maintenance scheduler and metrics: requirements documented; not implemented.
+- Client encrypted segment format/key wrapping: requirements documented; implementation is beginning.
+- Client metric collection, hierarchical rollups, local retention cleanup and upload: not implemented.
+- Device certificate issuance/rotation and dedicated server data-encryption certificate delivery: not implemented.
+- Persistent connector tier, broker and connection failover: architecture required; not implemented.
+- Linux systemd service: initial implementation exists. Windows service and macOS launchd: not implemented.
