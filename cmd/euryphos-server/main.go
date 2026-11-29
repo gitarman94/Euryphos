@@ -27,6 +27,8 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+const serverListenNetwork = "tcp4"
+
 type Server struct {
 	db                      *sql.DB
 	testAdminToken          string // Set only by tests; production startup never configures a bearer administrator.
@@ -94,11 +96,11 @@ func run() error {
 		cookieSecure: !strings.EqualFold(env("EURYPHOS_COOKIE_SECURE", "true"), "false"),
 		uiPort: listenPort(uiAddr, "8080")}
 
-	uiListener, err := net.Listen("tcp4", uiAddr)
+	uiListener, err := net.Listen(serverListenNetwork, uiAddr)
 	if err != nil {
 		return fmt.Errorf("listen for Euryphos web UI on %s: %w", uiAddr, err)
 	}
-	apiListener, err := net.Listen("tcp4", apiAddr)
+	apiListener, err := net.Listen(serverListenNetwork, apiAddr)
 	if err != nil {
 		_ = uiListener.Close()
 		return fmt.Errorf("listen for Euryphos API on %s: %w", apiAddr, err)
