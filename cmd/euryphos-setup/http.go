@@ -353,7 +353,6 @@ type setupLogWriter struct{ app *setupApp }
 
 func (w *setupLogWriter) Write(data []byte) (int, error) {
 	for _, line := range strings.Split(string(data), string([]byte{10})) {
-") {
 		line = strings.TrimSpace(line)
 		if line != "" {
 			w.app.appendLog(line)
