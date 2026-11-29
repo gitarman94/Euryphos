@@ -108,9 +108,9 @@ The installer supports `upgrade`, data-preserving `uninstall`, destructive `unin
 | --- | ---: | ---: |
 | CPU | 2 vCPU | 4 vCPU |
 | RAM | 2 GiB for source-build testing | 4 GiB |
-| Disk | 10 GiB total / 5 GiB free | 20 GiB total / 10 GiB free |
+| Disk | 10 GB total / 5 GB free | 20 GB total / 10 GB free |
 
-These are initial test figures, not a fleet-capacity guarantee. Actual requirements depend on endpoint count, inventory volume, collection cadence, history retention, and job concurrency.
+These are initial test figures, not a fleet-capacity guarantee. Actual requirements depend on endpoint count, inventory volume, collection cadence, history retention, and job concurrency. The installer uses decimal GB for disk thresholds, matching Proxmox disk allocations. If the LXC memory cgroup limit is not exposed, visible RAM is reported as informational rather than counted as a resource warning; minimum CPU, RAM, and disk shortfalls remain warnings.
 
 ### Secure access
 
