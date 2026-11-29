@@ -1,0 +1,296 @@
+# Euryphos — Implementation Backlog
+
+**Purpose:** Consolidated inventory of work required to turn the current early-development codebase into the intended Euryphos product. This is not yet the execution plan. The project owner will later select and sequence bounded implementation phases from this backlog.
+
+**Status date:** 2026-11-29  
+**Server repository:** `gitarman94/Euryphos`  
+**Agent repository:** `gitarman94/Euryphos-Agent`
+
+## How to use this document
+
+- This file records **what remains to be implemented**, not claims that it already exists.
+- The [Project Handoff](PROJECT_HANDOFF.md) is the authority for detailed architecture decisions, current source paths, API contracts, constraints and validation history.
+- When implementation begins, convert selected backlog items into a separate, explicit phase plan with scope, dependencies, acceptance criteria, test evidence and rollback conditions. Do not try to implement this entire backlog in one change.
+- Mark an item complete only when code, tests and required documentation are present. A design note or placeholder UI is not completion.
+- Keep the README concise. Do not create another roadmap/status document that duplicates this backlog.
+
+## Product boundaries
+
+| Experience | Responsibility | Lifetime |
+| --- | --- | --- |
+| **Setup** | Install, reinstall/repair, expand, reconfigure and upgrade the Euryphos server deployment and its managed components. | Invoked on demand for a lifecycle operation; exits afterward. |
+| **Main Server → Maintenance** | Ongoing server administration: accounts/recovery, certificates, service health/controls, database operations, backups, settings, audit and launching Setup. | Persistent part of the always-running Main Server. |
+| **Main Console** | Endpoint/fleet inventory, groups, policies, jobs, status, performance and reporting. | Persistent part of the Main Server. |
+
+Setup is not a permanent maintenance daemon. Maintenance is not a second installer. Fleet pages must not contain server-management functions.
+
+## Current implementation baseline
+
+The following is the baseline to preserve and verify against source before each implementation phase:
+
+- Go server with SQLite only; schema creation and additive compatibility updates are in Go code.
+- Debian 13 systemd server installer with install/upgrade/uninstall/reinstall/reset-password actions.
+- SQLite-backed authentication, enrollment, device inventory/history, groups, job queue/claims/results, audit, initial alert handling and browser console.
+- A central server configuration service and initial persisted settings defaults.
+- Separate Go endpoint-agent repository; current agent uses HTTP heartbeat and 30-second job polling, 15-minute inventory refresh and a pending-job journal.
+- Current account setup and user-management/reset routes are transitional and do not yet match the target Setup/Maintenance boundaries.
+- NATS, external database backend, service PKI, Setup lifecycle UI, Maintenance UI, telemetry pipeline and full fleet-management actions are not implemented.
+
+Re-check source and latest CI before relying on this list. Do not treat an earlier successful CI run as evidence for code changed afterward.
+
+---
+
+## P0 — Define and lock the lifecycle/security contracts
+
+These are prerequisites for implementation because they define safe boundaries across the installer, server, UI and operating system.
+
+### P0.1 Deployment manifest and lifecycle state
+- Define a versioned deployment manifest describing node identity, role placement, component versions, endpoints, ports, data paths, trust roots, certificate references and deployment profile.
+- Store bootstrap-only secrets and connection material in protected host configuration/secret storage, not in the application settings table.
+- Define durable lifecycle operation records: requested operation, initiating principal, plan, approval, completed steps, current state, errors, backup references and rollback/resume state.
+- Make lifecycle steps idempotent or explicitly detect when they have already run.
+- Define compatibility rules for mixed component versions and schema/application combinations.
+- Acceptance: Setup can inspect and render a read-only deployment plan from a manifest without changing the live deployment.
+
+### P0.2 Privilege and trust boundaries
+- Define which process owns each privileged operation and the narrow allowlist of operations it may perform.
+- Browser-facing Setup and Main Server processes must not run as root.
+- Use a constrained host-level helper for package installation, protected file writes and systemd operations; never expose arbitrary shell execution.
+- Define authorization for local console, SSH tunnel, Maintenance-launched Setup and break-glass operations.
+- Threat-model CSRF, session theft, local privilege escalation, malicious upload paths, symlinks, file replacement, command injection and replay.
+- Acceptance: security review approves the process/privilege diagram and every privileged operation has an explicit authorization and audit requirement.
+
+## P1 — Separate Setup, Maintenance and fleet management
+
+### P1.1 On-demand Setup application
+- Implement a dedicated Setup UI launched by the installer for first installation and explicitly by Main Server → Maintenance for later lifecycle work.
+- Provide a text/terminal fallback and equivalent noninteractive CLI flags for headless Debian/Proxmox/cloud environments.
+- Default the temporary listener to loopback-only and support SSH port forwarding; do not expose unauthenticated Setup to the public internet.
+- Scope each Setup session to one approved lifecycle operation; stop the listener on success, safe failure or cancellation.
+- Do not silently alter an existing deployment. Detect it, summarize differences and require explicit review/approval.
+- Acceptance: first-run Setup is usable over an SSH tunnel on a headless Debian 13 host, and its listener is stopped after the operation.
+
+### P1.2 Initial installation and topology selection
+- Basic profile: Master + SQLite + local NATS when NATS integration is implemented. Until then, do not claim NATS is installed or operational.
+- Custom profile: choose supported component placement and configure remote hostname/FQDN/IP, port, TLS identity and health-check behavior.
+- Support components being colocated in any supported combination; separate hosts are optional, not mandatory.
+- Validate platform, DNS, ports, connectivity, resources, TLS trust and component compatibility before applying changes.
+- Do not silently SSH to remote hosts, copy their private keys or provision them without a separately approved remote-host workflow.
+- Reject unsupported external database/NATS selections before making changes.
+- Acceptance: every visible topology option maps to a tested implementation; unsupported combinations are clearly disabled or rejected before mutation.
+
+### P1.3 Initial administrator bootstrap
+- Create the first primary server administrator in Setup after deployment configuration is validated.
+- Permit bootstrap only when no primary administrator exists; close the bootstrap path permanently after successful creation.
+- Preserve Argon2id password hashing, password policy, session security and audit.
+- Remove the transitional Main Server `/setup` page/API only after the new bootstrap flow is tested on fresh installs and upgrades.
+- Acceptance: fresh install can create exactly one first administrator; subsequent visits cannot reopen bootstrap or create another primary administrator.
+
+### P1.4 Main Server → Maintenance
+- Add a persistent, clearly separate Server → Maintenance navigation area in the always-running Main Server.
+- Move ongoing account creation, disablement, role changes and password reset to this area.
+- Add secure authenticated password recovery and a host-administrator break-glass recovery path.
+- Add certificate inventory/renewal/replacement, server component health, approved service controls, database operations, backups, operational settings and maintenance audit.
+- Add a deployment status view and explicit actions to launch Setup for reinstall, repair, expansion, reconfiguration and upgrades.
+- Remove account-management forms from fleet pages; retain API authorization and audit even if routes share the same Go process.
+- Keep the installer CLI reset-password path as break-glass until its replacement is proven; do not remove the only recovery mechanism prematurely.
+- Acceptance: normal account administration and password resets are available only in Maintenance; the fleet console has no account-management controls; recovery works when the browser admin session is unavailable.
+
+## P2 — Certificate and service trust infrastructure
+
+### P2.1 Certificate purposes and identities
+- Maintain separate certificate purposes for browser HTTPS, internal service identity, endpoint/device identity and telemetry data encryption.
+- Use customer-provided PKI or an Euryphos-generated private service CA.
+- Generate each service private key on its destination host; issue a unique leaf certificate with correct SAN and EKU.
+- Distribute only public CA certificates to trust participants. Never share service private keys or distribute the CA private key to service nodes.
+- Define CA custody, backup, renewal, rotation, revocation, expiry monitoring and recovery.
+- Acceptance: each service has a unique identity; private keys remain local and permissions are verified.
+
+### P2.2 Setup certificate workflows
+- Upload CA/public certificate chains and signed leaf certificates through protected upload handling.
+- Generate local keys and CSRs, export CSRs for customer signing and import the signed response.
+- Offer generation of an internal self-signed private service CA for deployments that need a quick internal trust setup.
+- Validate PEM parsing, key/certificate match, chain, validity period, SAN, EKU, algorithm and file permissions before activation.
+- Stage replacements atomically, test the affected connections and roll back on failure.
+- Never log, display, return or place private key material in ordinary application settings.
+- Acceptance: malformed, mismatched, expired or wrong-role certificates are rejected without changing the active certificate.
+
+### P2.3 Runtime trust enforcement and Maintenance lifecycle
+- Enforce verified TLS and mTLS where required; do not provide a trust-all or `TrustServerCertificate` bypass.
+- Master↔NATS uses mTLS plus NATS authentication and subject-level authorization.
+- NATS cluster routes use separately configured cluster TLS/mTLS.
+- Master↔SQL Server uses verified server TLS/hostname plus least-privilege database credentials; do not assume ordinary SQL Server TDS uses the same client-certificate mTLS model as NATS.
+- Maintenance monitors expiry and supports leaf renewal/replacement; CA-root/topology migrations invoke a reviewed Setup operation.
+- Acceptance: invalid, untrusted, wrong-host and expired peer certificates fail closed; renewal can be completed without exposing private keys.
+
+## P3 — Modular server deployment and persistent messaging
+
+### P3.1 NATS integration
+- Add NATS Server lifecycle/configuration and a Go NATS client integration for the Master.
+- Implement agent persistent outbound connections over TLS or WSS, device identity, authorization and per-device subjects.
+- Keep the database as the durable source of truth for jobs/policies/results. NATS Core is a notification/transport path; reconnect synchronization recovers missed notifications.
+- Add reconnect backoff/jitter, keepalive, connection limits, graceful shutdown, authorization and observability.
+- Do not create per-device durable JetStream consumers without a demonstrated need.
+- Add local NATS for Basic profile and supported remote/clustered NATS for Custom profiles.
+- Acceptance: disconnected agents reconnect and recover durable work; broker restart/failover does not lose database-backed jobs or allow cross-device command delivery.
+
+### P3.2 Database abstraction and external backend
+- Keep SQLite as the zero-setup all-in-one default.
+- Introduce a deliberate dialect-aware data-access/schema layer; the current SQLite-specific schema/query implementation cannot be switched to another driver by changing a DSN.
+- SQL Server is the leading external backend candidate. Confirm the supported SQL Server versions, Go driver, licensing/provenance, migration strategy, query semantics, transaction behavior, locking and backup/restore contract before implementation.
+- Customer installs, secures, operates and licenses its database engine; Euryphos provides connection/configuration and schema operations only.
+- Keep DB endpoint, credentials and TLS trust in protected bootstrap configuration/secret storage.
+- Add integration tests against actual supported SQL Server versions and ensure SQLite remains covered.
+- Acceptance: the same application workflows pass the backend conformance suite against SQLite and the supported external backend; unsupported engines are rejected before deployment mutation.
+
+### P3.3 Distributed Master and high availability
+- Define shared state/session requirements, leader/lease ownership for scheduler and maintenance tasks, distributed locks, idempotency and split-brain prevention.
+- Support multiple Master instances only with an external shared database and tested coordination.
+- Define NATS cluster membership, routing, client reconnect, load-balancer behavior and failure domains.
+- Add deployment health and recovery procedures; distinguish broker availability from Master/database availability.
+- Acceptance: documented and tested failure scenarios demonstrate which operations continue, pause or recover; no zero-downtime claim without evidence.
+
+## P4 — Durable data, retention and database operations
+
+### P4.1 Automated database maintenance
+- Implement a bounded background scheduler that consumes validated settings from the central configuration service.
+- SQLite: PRAGMA optimize, WAL/checkpoint monitoring, quick_check, scheduled integrity_check, foreign-key checks, cleanup batches, and conditional VACUUM/space reclamation.
+- Record last-run time, duration, result, rows/pages affected, errors and database size/write-contention metrics.
+- Ensure only one maintenance owner executes each task; distributed deployments require lease/lock ownership.
+- Acceptance: tasks survive restart, do not block normal fleet work, are auditable and can be disabled/configured safely.
+
+### P4.2 Historical retention and archive/offload
+- Implement configurable retention (default 90 days) for historical/event data only.
+- Preserve current device identities, current inventory/state, active accounts, groups, policies, open alerts and queued/running/retryable jobs.
+- Add optional customer-configured archive/offload jobs with manifest/checksum and post-write verification; never purge archived records before verification.
+- Without archive configured, purge expired eligible history in bounded indexed batches.
+- Add preview/estimate, audit and recovery handling.
+- Acceptance: tests prove a disconnected device and its current state are retained beyond 90 days while eligible historical rows are purged correctly.
+
+### P4.3 Backup and restore
+- Implement consistent SQLite backup and verified restore, including WAL handling and configuration/certificate metadata references.
+- Define external database backup integration as customer-operated or explicitly supported integration; do not imply Euryphos can safely back up every remote engine generically.
+- Provide backup schedule, retention, destination, encryption, status and restore testing in Maintenance.
+- Acceptance: documented restore drills recover a known test deployment and validate schema, device identities, admin access, jobs and audit records.
+
+## P5 — Endpoint agent reliability, security and capabilities
+
+### P5.1 Agent identity and secure enrollment
+- Separate agent/device trust from internal service trust.
+- Implement unique revocable device certificates or an equivalent reviewed identity model, secure enrollment/approval and rotation.
+- Support revocation and compromised endpoint containment.
+- Acceptance: one endpoint cannot impersonate another; revocation blocks subsequent authenticated communication.
+
+### P5.2 Protected local durable state
+- Implement bounded encrypted segment files rather than a client-side SQLite database.
+- Encrypt offline jobs/results, policy state, boot events and telemetry with authenticated encryption and unique segment keys.
+- Wrap segment keys for local recovery and server-side recovery using the distinct telemetry data-encryption certificate.
+- Move the pending-job journal from the JSON config into the protected durable store with verified migration.
+- Document limits: encryption at rest does not prevent privileged root/Administrator from inspecting a running process or process-accessible keys.
+- Acceptance: crash/reboot recovery, corruption handling, key rotation and bounded disk usage are tested on Linux and Windows.
+
+### P5.3 Least privilege and platform services
+- Reduce Linux root execution through narrowly scoped helpers/capabilities where possible.
+- Implement and qualify Windows native service lifecycle and installer/updater.
+- Add Linux installer qualification across target Arch, Debian and Fedora families, including CachyOS, Bazzite, Nobara, Ubuntu and Mint where compatible.
+- Plan native macOS launchd client as a later platform phase.
+- Sign releases and validate installer/update artifacts.
+- Acceptance: supported platform matrix is backed by automated and real-machine installation, upgrade, restart and uninstall tests.
+
+### P5.4 Agent inventory and typed operations
+- Expand and normalize inventory coverage while preserving collection-quality states and last-known-good data.
+- Implement typed, validated executors for patching, software lifecycle, configuration enforcement, service/process controls and approved system operations.
+- Each action requires explicit authorization, bounded output, timeout, cancellation semantics, idempotency classification, audit and post-action verification.
+- Never present an action as supported until the corresponding agent executor exists on that platform.
+- Acceptance: per-action/platform contract tests plus end-to-end execution and verification evidence.
+
+## P6 — Performance telemetry and fleet experience
+
+### P6.1 Telemetry pipeline
+- Add timestamped CPU utilization, memory/swap, load/pressure, disk I/O and network throughput metrics where supported.
+- Handle counter deltas, resets, suspend/resume, missing permissions and interface/disk identity changes.
+- Batch ingestion separately from heartbeat/inventory; bound payloads and sampling.
+- Store time-series data with indexed retention and multi-tier rollups (live/current, second, minute, hour, day, month as justified).
+- Preserve count/min/max/avg/first/last/sum where meaningful; do not hide spikes with averages alone.
+- Acceptance: sampling overhead, storage growth, ingestion load and data correctness are measured on representative Linux and Windows systems.
+
+### P6.2 Performance and fleet UI
+- Add fleet performance overview, device time-series charts, stale/unsupported/error states and bounded filters.
+- Complete comprehensive device details and searchable fleet inventory.
+- Add policy drift, patch compliance, software deployment status and fleet reporting when underlying data is real.
+- Acceptance: all charts and status claims derive from actual timestamped backend data and remain responsive at tested fleet sizes.
+
+## P7 — Job safety, patching and configuration management
+
+### P7.1 Job lifecycle contract
+- Complete delivery/claim/lease/acknowledgement/result/verification semantics.
+- Define action-specific idempotency and retry classification; never blindly retry uncertain side effects.
+- Support cancellation, bounded concurrency, rate limits, maintenance windows, staged rings and approvals.
+- Recover safely after server/agent restart, disconnect, late result and ambiguous completion.
+- Acceptance: failure-injection tests cover duplicate delivery, stale claim, agent crash, server restart, reconnect and uncertain side effects.
+
+### P7.2 Patch lifecycle
+- Discover available updates from native package/update mechanisms.
+- Normalize update identity, severity, reboot requirement, supersedence and applicability.
+- Support approval, maintenance windows, staged rollout, concurrency caps, pause/stop, verification and rollback where native platform supports it.
+- Acceptance: end-to-end Linux and Windows patch workflows with truthful per-device outcomes and recovery evidence.
+
+### P7.3 Software and configuration lifecycle
+- Implement software install/update/remove from approved sources and package manifests.
+- Implement versioned desired-state policies, assignment, drift detection, remediation and verification.
+- Include preflight, package signature validation, source allowlists, rollback limits and audit.
+- Acceptance: repeat application is safe/idempotent where possible and reports partial/failed state accurately.
+
+## P8 — Enterprise security and release qualification
+
+- Implement fine-grained RBAC and authorization tests; add MFA and SSO only with a defined identity architecture.
+- Review session management, CSRF, API authentication, enrollment, secrets, certificate handling, uploads, privilege boundaries and audit integrity.
+- Add dependency and release provenance checks, signed artifacts and supported upgrade paths.
+- Conduct threat modeling and independent security review before production claims.
+- Load test incrementally (for example 10k, 50k, 100k, then 300k connected agents) and measure memory/client, file descriptors, TLS CPU, throughput, reconnect storms, p95/p99 dispatch latency, database contention and failover.
+- Validate backups, restores, certificate rotation, CA loss, broker loss, Master loss, DB loss and disaster recovery.
+- Acceptance: documented security, reliability, scale and recovery gates pass on the exact supported release topology.
+
+## Suggested implementation sequencing
+
+This is a dependency-oriented order, not a final sprint plan:
+
+1. **Contracts first:** deployment manifest, lifecycle journal, role/privilege boundaries, security threat model and explicit supported topology matrix.
+2. **Safe setup foundation:** temporary Setup invocation, host helper, Basic profile using only currently supported components, initial admin bootstrap and lifecycle preview.
+3. **Persistent Maintenance foundation:** distinct navigation/API authorization, account lifecycle/recovery and operational audit.
+4. **PKI foundation:** local key/CSR generation, CA import/generation, certificate validation and atomic activation; then runtime TLS enforcement and renewal.
+5. **Reliability foundations:** job safety, agent durable state and real end-to-end Linux/Windows qualification.
+6. **Messaging and database scale:** NATS integration and external database adapter, each with conformance/failure tests.
+7. **Lifecycle automation:** supported reinstall/repair, expansion, topology changes and component upgrades after each managed component has a reliable installer/health contract.
+8. **Operations and product depth:** database maintenance/retention/archive, telemetry, patching, software/configuration management and richer fleet UX.
+9. **Enterprise release gates:** RBAC/MFA/SSO, security review, scale, HA and disaster recovery.
+
+The exact order may change when implementation exposes dependencies. A feature must not be exposed as selectable in Setup until the underlying component, installer, health checks, upgrade/rollback path and tests exist.
+
+## Cross-cutting acceptance rules
+
+Every implementation phase must include:
+
+- Scope limited to a coherent, testable set of changes.
+- Source changes in the correct repository (server vs agent).
+- Unit and integration tests for success, invalid input, permission failure and interrupted operation.
+- Installer/configuration validation where affected (`bash -n`, platform checks, service lifecycle).
+- CI results from the changed commit; do not cite stale CI as validation.
+- Upgrade compatibility and preservation tests for existing data/configuration.
+- Security review of new trust boundaries, secrets and privileged operations.
+- Documentation updates to README, Project Handoff and this backlog only where needed.
+- Explicit list of what remains unimplemented and any operational limitations.
+- No claims of production readiness, capacity, zero downtime or full platform support without measured evidence.
+
+## Not in scope unless explicitly approved
+
+- Python or Rust runtime/dependencies.
+- Docker Compose as a required deployment method.
+- PostgreSQL or MariaDB as a database direction.
+- SQLite on NFS/shared network storage.
+- Agent-side SQLite.
+- A permanent separate Setup daemon.
+- Arbitrary remote shell execution through either UI.
+- Automatic SSH access to remote component hosts or copying private keys.
+- Automatically upgrading customer-managed database engines.
+- Treating a 300,000-agent target as achieved capacity before testing.
