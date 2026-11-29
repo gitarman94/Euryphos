@@ -289,7 +289,7 @@ func inspectTarget(client *ssh.Client, host string, port int, username string) (
 		"printf '__EURYPHOS_OS_RELEASE__\n'; cat /etc/os-release; " +
 		"printf '__EURYPHOS_SYSTEMD__='; command -v systemctl || true; " +
 		"printf '__EURYPHOS_APT__='; command -v apt-get || true; " +
-		"printf '__EURYPHOS_EXISTING__='; if [ -x /opt/euryphos/current/euryphos-server ]; then echo yes; else echo no; fi"
+		"printf '__EURYPHOS_EXISTING__='; if [ -x /opt/euryphos/current/euryphos-server ] || [ -f /etc/systemd/system/euryphos.service ] || [ -s /var/lib/euryphos/deployment/manifest.json ]; then echo yes; else echo no; fi"
 	output, err := remoteOutput(client, command)
 	if err != nil {
 		return targetState{}, false, fmt.Errorf("could not inspect the remote server: %w", err)
