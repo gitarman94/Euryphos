@@ -2002,6 +2002,10 @@ func TestMaintenanceAccountRoleAndEnableLifecycle(t *testing.T) {
 	if err := db.QueryRow("SELECT role FROM users WHERE id=?", account.ID).Scan(&role); err != nil || role != "admin" {
 		t.Fatalf("account promotion failed: role=%q err=%v", role, err)
 	}
+	var creationAudit int
+	if err := db.QueryRow("SELECT count(*) FROM audit_log WHERE event_type='user.created' AND target_id=? AND outcome='success'", account.ID).Scan(&creationAudit); err != nil || creationAudit != 1 {
+		t.Fatalf("account creation audit missing: count=%d err=%v", creationAudit, err)
+	}
 
 	if _, err := db.Exec("INSERT INTO admin_sessions(token_hash,csrf_hash,user_id,expires_at) VALUES(?,?,?,?)",
 		hash("maintenance-role-session"), hash("maintenance-role-csrf"), account.ID, time.Now().UTC().Add(time.Hour).Format(time.RFC3339Nano)); err != nil {
