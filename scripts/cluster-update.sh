@@ -193,15 +193,15 @@ fi
 REMOTE_COMMAND="chmod 700 '$REMOTE_SCRIPT' || exit 1; "
 if [[ "$ELEVATION" == "sudo" ]]; then
   if [[ -n "$VERSION" ]]; then
-    REMOTE_COMMAND+="sudo env EURYPHOS_VERSION=$VERSION bash '$REMOTE_SCRIPT' upgrade; "
+    REMOTE_COMMAND+="sudo env EURYPHOS_CONFIRM_UPGRADE=1 EURYPHOS_VERSION=$VERSION bash '$REMOTE_SCRIPT' upgrade; "
   else
-    REMOTE_COMMAND+="sudo bash '$REMOTE_SCRIPT' upgrade; "
+    REMOTE_COMMAND+="sudo env EURYPHOS_CONFIRM_UPGRADE=1 bash '$REMOTE_SCRIPT' upgrade; "
   fi
 else
   if [[ -n "$VERSION" ]]; then
-    REMOTE_COMMAND+="env EURYPHOS_VERSION=$VERSION bash '$REMOTE_SCRIPT' upgrade; "
+    REMOTE_COMMAND+="env EURYPHOS_CONFIRM_UPGRADE=1 EURYPHOS_VERSION=$VERSION bash '$REMOTE_SCRIPT' upgrade; "
   else
-    REMOTE_COMMAND+="bash '$REMOTE_SCRIPT' upgrade; "
+    REMOTE_COMMAND+="EURYPHOS_CONFIRM_UPGRADE=1 bash '$REMOTE_SCRIPT' upgrade; "
   fi
 fi
 REMOTE_COMMAND+="status=\$?; rm -f '$REMOTE_SCRIPT'; exit \$status"
