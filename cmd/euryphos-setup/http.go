@@ -286,7 +286,7 @@ func (a *setupApp) executeInitialInstall(ctx context.Context) error {
 	}
 
 	health, err := remoteOutput(client, "curl -fsS --connect-timeout 3 --max-time 8 http://127.0.0.1:80/api/health")
-	if err != nil || !strings.Contains(health, ""status":"ok"") {
+	if err != nil || !strings.Contains(health, "status") || !strings.Contains(health, "ok") {
 		return fmt.Errorf("remote Master did not pass its post-install health check: %s %v", strings.TrimSpace(health), err)
 	}
 	return nil
@@ -352,7 +352,7 @@ func downloadInstaller(ctx context.Context, sha string) ([]byte, error) {
 type setupLogWriter struct{ app *setupApp }
 
 func (w *setupLogWriter) Write(data []byte) (int, error) {
-	for _, line := range strings.Split(string(data), "
+	for _, line := range strings.Split(string(data), string([]byte{10})) {
 ") {
 		line = strings.TrimSpace(line)
 		if line != "" {
