@@ -1077,11 +1077,11 @@ func TestAdminSessionAuditSuccessAndFailure(t *testing.T) {
 	ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second)
 	defer cancel()
 	if err:=migrate(ctx,db);err!=nil { t.Fatal(err) }
+	handler:=securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
 	setupToken, _, err := issueSetupToken(ctx, db, 0)
 	if err != nil { t.Fatal(err) }
 	setupBody := "{\"token\":\"" + setupToken + "\",\"username\":\"audit-admin\",\"display_name\":\"Audit Admin\",\"password\":\"correct-horse-battery\"}"
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
-	handler:=securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
 	performRequest(t,handler,http.MethodPost,"/api/v1/auth/session","bad-token",`{"username":"audit-admin","password":"incorrect-password"}`,http.StatusUnauthorized)
 	performRequest(t,handler,http.MethodGet,"/api/v1/groups","bad-token","",http.StatusUnauthorized)
 	performRequest(t,handler,http.MethodPost,"/api/v1/auth/session","",`{"username":"audit-admin","password":"correct-horse-battery"}`,http.StatusOK)
