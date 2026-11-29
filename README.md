@@ -100,6 +100,8 @@ On first installation, the installer prints a **one-time setup code** at the end
 
 The installer supports `upgrade`, data-preserving `uninstall`, destructive `uninstall --purge`, and `reinstall --preserve-data`. The last command reinstalls the server software and issues a fresh one-time administrator recovery code while preserving accounts, device records, inventory, jobs, and audit history. Use it only if every administrator has lost access. `reinstall --purge` remains destructive and permanently deletes the local database, configuration, and backups. See the [server deployment and recovery instructions](docs/PROJECT_HANDOFF.md#11-server-deployment-configuration-reference).
 
+**Enterprise upgrade maintenance:** an existing-server upgrade displays the service impact and asks for operator approval before package changes. It stages the binary and verifies a live SQLite backup while Euryphos remains online, then restarts only `euryphos.service` to activate the Go binary and run startup-time schema compatibility checks. The API and web UI are briefly unavailable during that service restart; the Debian container and Proxmox host are not rebooted for an ordinary application update. Browser sessions are stored in SQLite and should survive a service restart. After a successful upgrade, the installer checks Debian's reboot-required marker and asks before rebooting the Debian container; it never reboots automatically. For unattended change control, explicitly set `EURYPHOS_CONFIRM_UPGRADE=1` to approve the maintenance window.
+
 ### Initial sizing guidance
 
 | Resource | Small test baseline | Recommended starting point |
