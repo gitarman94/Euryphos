@@ -30,31 +30,13 @@ jobs:
       - name: Verify upgrade pre-flight precedes approval
         shell: bash
         run: |
-          last_preflight_line="$(grep -nE '^[[:space:]]+preflight_resources      - name: Build server
-        run: go build -trimpath ./cmd/euryphos-server
-      - name: Upload resolved module metadata
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: euryphos-go-module-metadata
-          path: |
-            go.mod
-            go.sum
- scripts/install.sh | tail -n 1 | cut -d: -f1)"
-          approval_line="$(grep -nE '^[[:space:]]+confirm_upgrade_window      - name: Build server
-        run: go build -trimpath ./cmd/euryphos-server
-      - name: Upload resolved module metadata
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: euryphos-go-module-metadata
-          path: |
-            go.mod
-            go.sum
- scripts/install.sh | tail -n 1 | cut -d: -f1)"
-          test -n "$last_preflight_line"
-          test -n "$approval_line"
-          test "$last_preflight_line" -lt "$approval_line"
+          awk '
+            /^[[:space:]]+preflight_resources$/ { preflight = NR }
+            /^[[:space:]]+confirm_upgrade_window$/ { approval = NR }
+            END {
+              if (!preflight || !approval || preflight >= approval) exit 1
+            }
+          ' scripts/install.sh
       - name: Build server
         run: go build -trimpath ./cmd/euryphos-server
       - name: Upload resolved module metadata
