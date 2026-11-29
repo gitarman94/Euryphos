@@ -129,7 +129,7 @@ jq -e '
   (.master_node_id as $id | any(.nodes[]; .id == $id))
 ' "$MANIFEST_FILE" >/dev/null || die "The Master returned an invalid or unsupported deployment manifest."
 
-MASTER_COUNT="$(jq '[.nodes[] | select(any(.components[]?; .name == "master" and .state == "installed"))] | length' "$MANIFEST_FILE")"
+MASTER_COUNT="$(jq '[.nodes[] | select(any(.components[]?; .name == "master" and (.state == "installed" or .state == "active")) )] | length' "$MANIFEST_FILE")"
 [[ "$MASTER_COUNT" == "1" ]] || die "This updater currently supports one active Master node. Multi-Master/HA rolling upgrades are not supported by the current server."
 
 MASTER_NODE="$(jq -c '.nodes[] | select(any(.components[]?; .name == "master" and .state == "installed"))' "$MANIFEST_FILE")"
@@ -152,7 +152,7 @@ esac
 # Never attempt to update a separate messaging/database service until its
 # component-specific installer and runtime integration have shipped.
 UNSUPPORTED_COMPONENTS="$(jq -r '
-  [.nodes[].components[]? | select(.state == "installed") | select(.name != "master")] | map(.name) | unique | join(",")
+  [.nodes[].components[]? | select(.state == "installed" or .state == "active") | select(((.name == "database") and (.engine == "sqlite") and (.placement == "embedded")) | not) | select(.name != "master")] | map(.name) | unique | join(",")
 ' "$MANIFEST_FILE")"
 [[ -z "$UNSUPPORTED_COMPONENTS" ]] || die "The manifest contains server components without an implemented updater: ${UNSUPPORTED_COMPONENTS}. No hosts were changed."
 
