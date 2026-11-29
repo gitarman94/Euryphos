@@ -53,7 +53,7 @@ These decisions come from the project owner and must not be silently changed:
 - **Performance matters:** bound request sizes, work concurrency, memory, database connections, inventory collection, and UI result sets. Do not load the whole fleet or repository into memory/context.
 - **Preserve data and identity:** database-generated internal device IDs and the agent-facing UUID must remain distinct. Duplicate merges must preserve history and old agent-token continuity.
 - **GPS:** must stay disabled by default and be locally controlled. A server policy must never override a local disabled state. Timezone collection is separate from GPS.
-- **Licensing intent:** free individual personal/home-lab use; corporate/business use requires a separate written commercial license only for material the rights holder can license. Previously granted GPL-3.0 and third-party rights remain intact. Do not claim the entire agent repository is exclusively EPUL-licensed before file-level provenance is audited.
+- **Product cost:** Euryphos is intended to be 100% free. Do not introduce per-device, per-server, per-connection, feature, broker, or database licensing fees for Euryphos itself. Customer-provided infrastructure and optional third-party products may have their own costs and licenses. Preserve all third-party and existing source-license obligations; do not misrepresent the license of code whose provenance has not been audited.
 
 ## 3. Repository ownership and source map
 
@@ -1046,3 +1046,62 @@ Initial certificate generation/import and trust topology changes belong in Setup
 - Existing first-admin and password recovery mechanisms must not be removed until their respective replacements are tested and an upgrade-safe transition is available. Prevent administrator lockout.
 - Do not leave the temporary Setup listener running after a lifecycle operation completes. A subsequent operation requires explicit authorized invocation.
 - Current NATS connection tier and external database support remain unimplemented; Setup must not offer a role or engine as operational until its corresponding runtime integration is implemented and qualified.
+
+
+---
+
+## 21. Documentation authority and consolidated implementation backlog
+
+The repository documentation has three distinct jobs:
+
+- `README.md`: short public-facing overview, product boundaries, architecture direction and current limitations.
+- `docs/PROJECT_HANDOFF.md`: canonical detailed continuation context, source map, architecture decisions, API behavior, current implementation facts and engineering constraints.
+- `docs/IMPLEMENTATION_BACKLOG.md`: consolidated outstanding implementation inventory, dependency-oriented sequencing and acceptance criteria. This is not yet the owner's final phased implementation plan.
+
+### Final product boundary: Setup, Maintenance and Main Console
+
+These responsibilities are intentionally separate and this section supersedes any earlier wording in this handoff that conflates them:
+
+1. **Setup — deployment lifecycle, invoked on demand.** Initial install, reinstall/repair, expansion, component placement, topology and deployment configuration changes, trust topology changes, and coordinated upgrades of Euryphos-managed server components. It performs a selected lifecycle operation and exits. It is not a permanent daemon or day-to-day maintenance UI.
+2. **Main Server → Maintenance — persistent server operations.** Always available as part of the running Main Server. It handles ongoing server administrator account creation/disablement/role changes, password resets and recovery, certificate inventory and routine leaf renewal/replacement, service health and approved controls, database maintenance/backup/restore, operational settings, audit, deployment status and explicit launch of Setup for lifecycle work. Retain a host-administrator break-glass recovery path.
+3. **Main Console — fleet operations.** Endpoint inventory, discovery, groups, policies, jobs, device status, performance and fleet reporting. Do not put server administration or server service/database controls in endpoint workflows.
+
+The first primary administrator is created only during initial Setup, after deployment configuration is validated and only while no primary administrator exists. Bootstrap closes after success. Ongoing account administration and password reset/recovery belong in Main Server → Maintenance, not Setup and not fleet pages. Existing routes and CLI recovery must remain until their replacements have passed fresh-install, upgrade and recovery tests.
+
+### Setup lifecycle scope
+
+Setup is a temporary workflow launched by the initial installer or explicitly by an authorized host operator / Main Server → Maintenance action. It must support the following as their underlying component integrations become available:
+
+- Basic all-in-one and supported Custom role placement; colocating roles remains valid.
+- Initial install, reinstall, repair and replacement of Euryphos-managed components.
+- Adding/removing nodes and expanding supported Master/NATS deployments.
+- Changing endpoints, role placement, listeners, ports, data paths and deployment trust.
+- Coordinated upgrade of Euryphos-managed Master, NATS integration/broker, API/web assets and Euryphos-owned schema/adapter components.
+- Compatibility and resource checks, pre-change snapshots/backups, review/approval, staged operations, health checks, durable progress and rollback/recovery.
+- Customer PKI import or Euryphos private service CA generation, initial role certificate provisioning and trust topology changes.
+
+A feature/topology must not be selectable until its component runtime, installer, health check, upgrade/rollback contract and tests exist. Remote hosts are separately provisioned through an explicit host-local role installer or approved workflow; Setup must not silently SSH into them or copy private keys. Customer-managed database engine upgrades remain the customer's responsibility.
+
+### Implementation backlog is authoritative for remaining work
+
+See [IMPLEMENTATION_BACKLOG.md](IMPLEMENTATION_BACKLOG.md). It consolidates the outstanding work across:
+- Lifecycle contracts, deployment manifest, privilege boundaries and Setup invocation.
+- Setup UI and initial administrator bootstrap.
+- Persistent Main Server Maintenance and safe transition of existing account/recovery functions.
+- PKI, certificate upload/generation, service identity, TLS/mTLS and renewal.
+- NATS runtime and agent persistent connectivity.
+- SQLite maintenance, retention/archive and backup/restore.
+- External SQL Server backend, distributed Master/HA and cluster operations.
+- Agent durable local state, endpoint identity, least privilege and platform installers.
+- Job safety, patch/software/configuration management and telemetry/performance UI.
+- RBAC/MFA/SSO, security review, scale, failover and disaster-recovery qualification.
+
+The suggested sequence in the backlog is dependency-oriented only. The project owner will later create a concrete phase plan with scope, testable deliverables and acceptance gates. Keep each implementation increment small enough to build, test and review independently.
+
+### Documentation and implementation discipline
+
+- Keep this handoff synchronized with actual code, CI and deployment behavior.
+- Do not describe planned Setup, Maintenance, PKI, NATS, SQL Server, retention, telemetry or agent functionality as implemented.
+- Do not remove transitional administrator bootstrap or password-reset routes until their replacement and upgrade path are tested.
+- The Euryphos product is intended to be 100% free. Optional infrastructure/database software may be separately licensed by its vendor/customer; do not introduce Euryphos per-device, per-server, per-connection or feature licensing fees.
+- Use the backlog as the source for future phase planning rather than creating another overlapping roadmap document.
