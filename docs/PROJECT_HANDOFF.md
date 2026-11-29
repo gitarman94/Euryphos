@@ -242,7 +242,7 @@ Endpoint/device-authenticated routes:
 
 Administrator-authenticated routes use an individual administrator's server-side session cookie and CSRF protection for state-changing requests:
 
-- POST /api/v1/auth/setup — transitional current main-server route; it creates the first administrator only while the users table is empty. It must move to the isolated Setup & Maintenance listener; remove it from the Main Console API when that service is implemented.
+- `POST /api/v1/auth/setup` — loopback-only bootstrap endpoint called over SSH by workstation Setup after the clean installation health check. It creates the first administrator only while the users table is empty; it is not available to remote browser clients.
 - `POST /api/v1/auth/session`, `POST /api/v1/auth/logout` — authenticate with username/password and end an individual user session.
 - `GET /api/v1/users`, `POST /api/v1/users`, `PUT /api/v1/users/{id}`, `POST /api/v1/users/{id}/password`, `POST /api/v1/users/{id}/disable`, `POST /api/v1/users/{id}/enable` — list/create accounts, change administrator/enroller role, reset another user's password, or disable/enable an account. Role and account-state mutations are audited; role/password/disable operations revoke target sessions where applicable.
 - `POST /api/v1/devices/{id}/approve`, `POST /api/v1/devices/{id}/revoke`.
@@ -878,7 +878,7 @@ Do not imply that any protocol becomes HTTP-compatible simply because it listens
 ### Current status
 
 - Current installer: all-in-one Master + SQLite only.
-- On-demand browser Setup UI for install/reinstall/repair/expansion/reconfiguration/component upgrades and equivalent lifecycle CLI: not implemented.
+- Workstation-driven local browser Setup UI for clean Debian 13 Basic-profile installation and first-admin bootstrap: implemented. Existing-deployment repair/reinstall, expansion, reconfiguration, component upgrades and equivalent lifecycle automation: not implemented.
 - Remote NATS install/configuration and Master connection: NATS not yet integrated in Go code or installer.
 - External SQL Server backend: not implemented; customer installation remains future option.
 - Private service CA, node CSR enrollment, mTLS enforcement, certificate rotation/revocation: architecture specified, not implemented.
@@ -1236,7 +1236,7 @@ The Main Server-hosted `GET /setup` page and `/assets/setup.js` route have been 
 
 The server-side `POST /api/v1/auth/setup` endpoint now rejects non-loopback source addresses. It still checks that no administrator exists and uses the existing password validation/hash/audit behavior. Login UI for an uninitialized server explains that initial Setup must be run from the workstation.
 
-Ongoing account creation, role/disablement changes, password resets and recovery still require the separate persistent Main Server → Maintenance implementation. Do not confuse first-admin bootstrap with ongoing account administration.
+Ongoing account creation, role/enablement changes and administrator-driven password resets are now provided under Main Server → Maintenance → Accounts. Self-service/forgotten-password recovery and the broader certificate, service, database, backup and deployment-management functions remain unimplemented. Do not confuse first-admin bootstrap with ongoing account administration.
 
 ### TLS/certificates and limitations
 
@@ -1249,14 +1249,14 @@ Ongoing account creation, role/disablement changes, password resets and recovery
 
 ### Current validation and safe next increments
 
-The Setup package tests now cover target-preflight marker parsing, package-mirror failure handling, temporary APT-state/hook isolation, digest changes when plan target/actions change, rejection of direct install requests without a reviewed plan, SSH target validation, loopback-only API access and UI plan requirements. CI builds the local Setup application and cross-compiles Windows amd64 and macOS arm64. Server tests continue to verify that the old Main Server Setup page is absent and non-loopback callers cannot invoke first-admin bootstrap.
+The Setup package tests cover target-preflight marker parsing, package-mirror failure handling, temporary APT-state/hook isolation, digest changes when plan target/actions change, rejection of direct install requests without a reviewed plan, SSH target validation, loopback-only API access and UI plan requirements. Server tests cover first-admin loopback restrictions, Maintenance account role/enablement safeguards, session revocation, audit events and separation of Maintenance navigation from fleet navigation. CI builds the server and workstation Setup application and cross-compiles Setup for Windows amd64 and macOS arm64.
 
 The Basic single-node P1.2 increment is implemented: the Layout screen presents measured CPU/RAM/disk, required-port and GitHub facts; plan generation verifies the exact pinned source archive and configured APT repositories using isolated temporary APT state; Review displays the explicit action plan and SHA-256 digest; approval is tied to that plan, expires after 15 minutes, rechecks target blockers and executes the same pinned installer bytes. CPU/RAM/disk shortfalls remain warnings consistent with the installer. Custom and multi-node choices stay disabled.
 
-Next work should move to the remaining product requirements:
-1. Implement the persistent Main Server → Maintenance experience for ongoing account, recovery and service administration (P1.4).
+Next work should continue the remaining product requirements:
+1. Finish P1.4: authenticated self-service/forgotten-password recovery, certificate/PKI lifecycle, Master HTTPS/TLS, service health/controls, database operations, backups/restore, operational settings and a deployment status/Setup launcher.
 2. Add manifest-driven existing-deployment inspection and SSH-based reconfiguration/upgrade orchestration (P1.5), including a durable operation journal, per-node results, resume and rollback contracts.
-3. Implement certificate/PKI workflows and the actual Master HTTPS/TLS listener, then internal service mTLS and secure device identity.
+3. Implement internal service mTLS and secure device identity once the certificate runtime exists.
 4. Integrate NATS and the external database backend; only then enable Custom/remote component layouts and multi-node deployment.
 5. Package signed workstation binaries for Windows, macOS and Linux; add Entra/GSSAPI adapters as separately scoped authentication work.
 
