@@ -132,7 +132,7 @@ jq -e '
 MASTER_COUNT="$(jq '[.nodes[] | select(any(.components[]?; .name == "master" and (.state == "installed" or .state == "active")) )] | length' "$MANIFEST_FILE")"
 [[ "$MASTER_COUNT" == "1" ]] || die "This updater currently supports one active Master node. Multi-Master/HA rolling upgrades are not supported by the current server."
 
-MASTER_NODE="$(jq -c '.nodes[] | select(any(.components[]?; .name == "master" and .state == "installed"))' "$MANIFEST_FILE")"
+MASTER_NODE="$(jq -c '.nodes[] | select(any(.components[]?; .name == "master" and (.state == "installed" or .state == "active")))' "$MANIFEST_FILE")"
 NODE_ID="$(jq -r '.id' <<< "$MASTER_NODE")"
 NODE_NAME="$(jq -r '.fqdn // .hostname // empty' <<< "$MASTER_NODE")"
 REMOTE_HOST="$(jq -r '.management.host // .fqdn // .hostname // empty' <<< "$MASTER_NODE")"
