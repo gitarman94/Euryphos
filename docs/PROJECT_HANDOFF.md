@@ -100,7 +100,7 @@ The historical `CommandPilot-Agent` repository is not the current maintained age
 
 ### SQLite behavior and constraints
 
-The server configures WAL, foreign keys, a 10-second busy timeout, `synchronous=NORMAL`, a bounded eight-connection pool, and restrictive Unix database/data-directory permissions.
+The server configures WAL, foreign keys, a 10-second busy timeout, `synchronous=NORMAL`, a bounded eight-connection pool, and restrictive Unix database/data-directory permissions (`0700` directory, `0600` database, systemd `UMask=0077`). SQLite is not encrypted by the application; production deployments requiring encryption at rest must use encrypted Proxmox host storage and separately encrypted backups.
 
 SQLite supports concurrent readers in WAL mode but serializes writes. This is a single-node/single-host design: **do not run multiple server replicas against the same SQLite file**. Do not describe SQLite as universally faster than a server database. Benchmark the real workload and define a supported fleet scale before making performance claims.
 
@@ -145,7 +145,7 @@ Treat this section as a snapshot, not a substitute for checking current source a
 
 ### Enrollment, identity, and API security
 
-- Local accounts are stored in SQLite. Each account has a unique case-insensitive username, display name, salted PBKDF2-HMAC-SHA256 password hash, role (`admin` or `enroller`), enabled/disabled state, and last-login timestamp. Passwords are never stored reversibly.
+- Local accounts are stored in SQLite. Each account has a unique case-insensitive username, display name, salted Argon2id password verifier, role (`admin` or `enroller`), enabled/disabled state, and last-login timestamp. New verifiers use a 16-byte random salt, 32-byte derived value, and OWASP baseline parameters (19 MiB memory, 2 passes, 1 lane), encoded in a PHC string with algorithm/version/parameters. Existing PBKDF2-HMAC-SHA256 verifiers (600,000 iterations) are still accepted and upgraded to Argon2id after successful sign-in or enrollment authentication. Passwords are never stored in plaintext or reversibly encrypted. New/reset passwords require at least 15 characters, following the NIST SP 800-63B-4 single-factor minimum; no composition rules are imposed. This is not a FIPS 140 validated implementation and is not a compliance certification.
 - The first administrator is created from the dedicated `/setup` page without a setup code. While the account database is empty, `/login` redirects to `/setup`; the first trusted operator enters a username and password. The API creates a protected primary administrator only while the users table is empty, in a transaction, and rejects every later attempt. A unique SQLite index permits only one primary administrator. After creation, `/setup` redirects to `/login`; the login page contains no account-creation or recovery form.
 - The installer `reset-password` action prompts for a new primary administrator password twice with terminal echo disabled, changes the password hash in SQLite without restarting the service, revokes the primary administrator's sessions, and adds an `auth.admin.password_reset` audit event. It requires an existing active primary administrator and a server binary that supports the reset CLI; the installer checks for that capability and refuses to proceed with older binaries. Upgrade the server once before using `reset-password` if the currently installed binary predates this feature. There is no web-based password recovery flow; use the installer `reset-password` action when primary administrator access must be restored. `reinstall --preserve-data` only reinstalls software and preserves the database; it does not reset account passwords.
 - Administrators can create additional administrators or reusable enrollment-only accounts in the console's **Access** section. An `enroller` can enroll endpoints but cannot sign in to the management console. An administrator can reset another user's password or disable an account; resetting/disabling revokes that user's browser sessions. The primary administrator cannot be disabled, and the last enabled administrator cannot be disabled.
@@ -531,7 +531,7 @@ A normal upgrade does not create setup/recovery codes or reset user passwords. T
 curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | bash -s -- reset-password
 ```
 
-The installer securely prompts for the new password twice. The Go server updates the salted password hash in a single SQLite transaction, revokes the primary administrator's existing sessions, and writes an audit event. It does not stop or restart `euryphos.service`.
+The installer securely prompts for the new password twice. The Go server updates the Argon2id password verifier in a single SQLite transaction, revokes the primary administrator's existing sessions, and writes an audit event. New/reset passwords require at least 15 characters. It does not stop or restart `euryphos.service`.
 
 **Recover when every administrator account is inaccessible, preserving all data:**
 
