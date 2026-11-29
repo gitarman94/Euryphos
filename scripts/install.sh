@@ -621,7 +621,7 @@ fi
 case "$UNIT_ACTIVE_STATE" in
   active|activating|reloading|deactivating)
     SERVICE_WAS_ACTIVE=1
-    log "The active Euryphos service will remain online while the release is staged and SQLite is backed up."
+    log "The active Euryphos service remains online until release staging is complete and the final maintenance window begins."
     ;;
   inactive|failed|dead|not-loaded)
     log "The Euryphos service is not active (systemd state: $UNIT_ACTIVE_STATE); its inactive state will be preserved."
