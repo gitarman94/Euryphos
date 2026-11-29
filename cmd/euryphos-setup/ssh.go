@@ -44,6 +44,8 @@ type targetState struct {
 	Port80Available      bool   `json:"port_80_available"`
 	Port8080Available    bool   `json:"port_8080_available"`
 	GitHubAccess         string `json:"github_access"`
+	PackageMirrors       string `json:"package_mirrors"`
+	PackageMirrorDetail  string `json:"package_mirror_detail,omitempty"`
 }
 
 type targetConnection struct {
@@ -327,7 +329,7 @@ func inspectTarget(client *ssh.Client, host string, port int, username string) (
 		Host: host, Port: port, Username: username, OS: "Debian", Version: version,
 		Architecture: arch, CanRoot: true, Connected: true, ExistingInstallation: existing,
 	}
-	if err := inspectTargetPreflight(client, &state); err != nil {
+	if err := inspectTargetPreflight(client, &state, uid != "0"); err != nil {
 		return targetState{}, false, err
 	}
 	return state, uid != "0", nil
@@ -413,12 +415,42 @@ printf '__EURYPHOS_DISK_TOTAL_BYTES__=%s\n' "$disk_total_bytes"
 printf '__EURYPHOS_DISK_FREE_BYTES__=%s\n' "$disk_free_bytes"
 printf '__EURYPHOS_PORT_80__=%s\n' "$port_80_state"
 printf '__EURYPHOS_PORT_8080__=%s\n' "$port_8080_state"
-printf '__EURYPHOS_GITHUB_ACCESS__=%s\n' "$github_access"`;
+printf '__EURYPHOS_GITHUB_ACCESS__=%s\n' "$github_access"
 
-func inspectTargetPreflight(client *ssh.Client, state *targetState) error {
-	output, err := remoteOutput(client, "bash -s <<'EURYPHOS_SETUP_PREFLIGHT'\n"+targetPreflightScript+"\nEURYPHOS_SETUP_PREFLIGHT")
+# Download and verify package indexes using only temporary state/cache paths.
+# This validates configured Debian mirrors and signature checks without
+# refreshing or replacing the system's live APT package lists.
+apt_tmp="$(mktemp -d /tmp/euryphos-apt-preflight.XXXXXX)"
+trap 'rm -rf "$apt_tmp"' EXIT
+mkdir -p "$apt_tmp/lists/partial" "$apt_tmp/cache/archives/partial"
+if apt-get \
+  -o "Dir::State::lists=$apt_tmp/lists" \
+  -o "Dir::Cache=$apt_tmp/cache" \
+  -o "Dir::Cache::archives=$apt_tmp/cache/archives" \
+  -o "Dir::State::status=/var/lib/dpkg/status" \
+  -o "Acquire::Retries=0" \
+  -o "Acquire::http::Timeout=12" \
+  -o "Acquire::https::Timeout=12" \
+  -o "APT::Get::List-Cleanup=0" \
+  update >"$apt_tmp/update.log" 2>&1; then
+  apt_mirrors="verified"
+  apt_detail="Repository indexes downloaded and APT signature verification passed"
+else
+  apt_mirrors="failed"
+  apt_detail="$(tail -n 4 "$apt_tmp/update.log" | tr '\n' ' ' | cut -c1-320)"
+fi
+printf '__EURYPHOS_APT_MIRRORS__=%s\n' "$apt_mirrors"
+printf '__EURYPHOS_APT_DETAIL__=%s\n' "$apt_detail"`;
+
+func inspectTargetPreflight(client *ssh.Client, state *targetState, useSudo bool) error {
+	prefix := ""
+	if useSudo {
+		prefix = "sudo -n "
+	}
+	command := prefix + "bash -s <<'EURYPHOS_SETUP_PREFLIGHT'\n" + targetPreflightScript + "\nEURYPHOS_SETUP_PREFLIGHT"
+	output, err := remoteOutput(client, command)
 	if err != nil {
-		return fmt.Errorf("could not complete the target resource and network preflight: %w", err)
+		return fmt.Errorf("could not complete the target resource, package-mirror and network preflight: %w", err)
 	}
 	return parseTargetPreflight(output, state)
 }
@@ -457,6 +489,11 @@ func parseTargetPreflight(output string, state *targetState) error {
 	if state.GitHubAccess != "https_verified" && state.GitHubAccess != "tcp_only" && state.GitHubAccess != "unreachable" {
 		return errors.New("target preflight did not return a valid GitHub connectivity result")
 	}
+	state.PackageMirrors = captureValue(output, "__EURYPHOS_APT_MIRRORS__=")
+	state.PackageMirrorDetail = captureValue(output, "__EURYPHOS_APT_DETAIL__=")
+	if state.PackageMirrors != "verified" && state.PackageMirrors != "failed" {
+		return errors.New("target preflight did not return a valid package-mirror result")
+	}
 	return nil
 }
 
@@ -469,6 +506,13 @@ func validateBasicInstallTarget(state targetState) error {
 	}
 	if state.GitHubAccess == "unreachable" {
 		return errors.New("the target cannot reach GitHub over TCP 443; allow outbound access to api.github.com and codeload.github.com before installation")
+	}
+	if state.PackageMirrors != "verified" {
+		detail := strings.TrimSpace(state.PackageMirrorDetail)
+		if detail == "" {
+			detail = "no package mirror details were returned"
+		}
+		return fmt.Errorf("the target could not download and verify Debian package indexes: %s", detail)
 	}
 	return nil
 }
