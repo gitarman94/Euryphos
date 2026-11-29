@@ -127,6 +127,7 @@ func openSetupBrowser(url string) error {
 	if err := command.Start(); err != nil {
 		return err
 	}
+	go func() { _ = command.Wait() }()
 	return nil
 }
 
