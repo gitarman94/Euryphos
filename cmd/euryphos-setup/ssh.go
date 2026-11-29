@@ -20,7 +20,7 @@ import (
 var (
 	errHostKeyApprovalRequired = errors.New("remote SSH host key requires explicit approval")
 	hostPattern                = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._:-]{0,252}$")
-	userPattern                = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_.-]{0,63}$")
+	
 )
 
 type targetState struct {
@@ -63,6 +63,19 @@ type connectRequest struct {
 	KeyPassphrase  string `json:"key_passphrase"`
 }
 
+func validSSHUsername(username string) bool {
+	if len(username) < 1 || len(username) > 128 || strings.HasPrefix(username, "-") {
+		return false
+	}
+	for _, r := range username {
+		if strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.@\\-$", r) {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 	a.mu.Lock()
 	if a.pending != nil && a.pending.authCloser != nil {
@@ -83,7 +96,7 @@ func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 	if req.Port < 1 || req.Port > 65535 {
 		return targetState{}, errors.New("SSH port must be between 1 and 65535")
 	}
-	if !userPattern.MatchString(req.Username) {
+	if !validSSHUsername(req.Username) {
 		return targetState{}, errors.New("enter a valid SSH username")
 	}
 
