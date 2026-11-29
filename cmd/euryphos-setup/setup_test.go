@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLocalSetupTokenRequired(t *testing.T) {
@@ -72,7 +73,9 @@ func TestParseTargetPreflight(t *testing.T) {
 		"__EURYPHOS_DISK_FREE_BYTES__=10737418240\n" +
 		"__EURYPHOS_PORT_80__=free\n" +
 		"__EURYPHOS_PORT_8080__=free\n" +
-		"__EURYPHOS_GITHUB_ACCESS__=https_verified\n"
+		"__EURYPHOS_GITHUB_ACCESS__=https_verified\n" +
+		"__EURYPHOS_APT_MIRRORS__=verified\n" +
+		"__EURYPHOS_APT_DETAIL__=Repository indexes downloaded and APT signature verification passed\n"
 	var state targetState
 	if err := parseTargetPreflight(output, &state); err != nil {
 		t.Fatalf("parseTargetPreflight returned error: %v", err)
@@ -80,7 +83,7 @@ func TestParseTargetPreflight(t *testing.T) {
 	if state.CPUCount != 4 || state.MemoryBytes != 4294967296 || state.DiskTotalBytes != 21474836480 || state.DiskFreeBytes != 10737418240 {
 		t.Fatalf("resource values were not parsed correctly: %+v", state)
 	}
-	if !state.Port80Available || !state.Port8080Available || state.GitHubAccess != "https_verified" {
+	if !state.Port80Available || !state.Port8080Available || state.GitHubAccess != "https_verified" || state.PackageMirrors != "verified" {
 		t.Fatalf("connectivity values were not parsed correctly: %+v", state)
 	}
 }
@@ -93,19 +96,88 @@ func TestParseTargetPreflightRejectsMissingOrInvalidValues(t *testing.T) {
 }
 
 func TestValidateBasicInstallTarget(t *testing.T) {
-	base := targetState{Port80Available:true, Port8080Available:true, GitHubAccess:"https_verified"}
+	base := targetState{Port80Available:true, Port8080Available:true, GitHubAccess:"https_verified", PackageMirrors:"verified"}
 	if err := validateBasicInstallTarget(base); err != nil {
 		t.Fatalf("valid target rejected: %v", err)
 	}
 	tests := []struct{name string; state targetState}{
 		{name:"port 80 conflict", state:targetState{Port80Available:false,Port8080Available:true,GitHubAccess:"https_verified"}},
 		{name:"port 8080 conflict", state:targetState{Port80Available:true,Port8080Available:false,GitHubAccess:"https_verified"}},
-		{name:"GitHub unreachable", state:targetState{Port80Available:true,Port8080Available:true,GitHubAccess:"unreachable"}},
+		{name:"GitHub unreachable", state:targetState{Port80Available:true,Port8080Available:true,GitHubAccess:"unreachable",PackageMirrors:"verified"}},
+		{name:"APT mirrors failed", state:targetState{Port80Available:true,Port8080Available:true,GitHubAccess:"https_verified",PackageMirrors:"failed",PackageMirrorDetail:"APT signature check failed"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := validateBasicInstallTarget(tc.state); err == nil { t.Fatal("expected target to be rejected") }
 		})
+	}
+}
+
+func TestSetupPlanDigestBindsReviewedPlan(t *testing.T) {
+	plan := &setupPlan{
+		ID: "0123456789abcdef0123456789abcdef",
+		CreatedAt: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC),
+		ExpiresAt: time.Date(2026, 11, 29, 12, 15, 0, 0, time.UTC),
+		Profile: "basic",
+		SourceCommit: "0123456789abcdef0123456789abcdef01234567",
+		InstallerSHA256: "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+		Target: targetState{Host:"debian01.example.test",Port:22,Username:"root",PackageMirrors:"verified"},
+		Actions: []string{"install Master", "verify health"},
+	}
+	first, err := calculateSetupPlanDigest(plan)
+	if err != nil { t.Fatal(err) }
+	second, err := calculateSetupPlanDigest(plan)
+	if err != nil { t.Fatal(err) }
+	if first != second { t.Fatal("the same plan must have a stable digest") }
+	plan.Actions[0] = "install a different component"
+	changed, err := calculateSetupPlanDigest(plan)
+	if err != nil { t.Fatal(err) }
+	if changed == first { t.Fatal("changing an approved action must change the plan digest") }
+	plan.Actions[0] = "install Master"
+	plan.Target.Host = "other.example.test"
+	changedTarget, err := calculateSetupPlanDigest(plan)
+	if err != nil { t.Fatal(err) }
+	if changedTarget == first { t.Fatal("changing the target must change the plan digest") }
+}
+
+func TestInstallRequiresReviewedPlan(t *testing.T) {
+	app := newSetupApp("local-token")
+	request := httptest.NewRequest(http.MethodPost, "/api/install", strings.NewReader(`{"profile":"basic"}`))
+	request.RemoteAddr = "127.0.0.1:5000"
+	request.Header.Set("X-Euryphos-Setup-Token", "local-token")
+	recorder := httptest.NewRecorder()
+	app.localOnly(app.requireLocalToken(app.install)).ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("direct install request status = %d, want %d", recorder.Code, http.StatusBadRequest)
+	}
+
+	request = httptest.NewRequest(http.MethodPost, "/api/install", strings.NewReader(`{"plan_id":"0123456789abcdef0123456789abcdef","digest":"abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"}`))
+	request.RemoteAddr = "127.0.0.1:5000"
+	request.Header.Set("X-Euryphos-Setup-Token", "local-token")
+	recorder = httptest.NewRecorder()
+	app.localOnly(app.requireLocalToken(app.install)).ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusConflict {
+		t.Fatalf("approval without a connected target/plan status = %d, want %d", recorder.Code, http.StatusConflict)
+	}
+}
+
+func TestAPTPreflightUsesTemporaryStateAndRunsOnlyOnDemand(t *testing.T) {
+	if !strings.Contains(targetPreflightScript, `verify_apt="${1:-0}"`) {
+		t.Fatal("APT preflight must remain opt-in until plan generation")
+	}
+	for _, required := range []string{
+		"Dir::State::lists=$apt_tmp/lists",
+		"Dir::Cache=$apt_tmp/cache",
+		"APT::Update::Post-Invoke::=",
+		"APT::Update::Error-Mode=any",
+		"mktemp -d /tmp/euryphos-apt-preflight",
+	} {
+		if !strings.Contains(targetPreflightScript, required) {
+			t.Fatalf("APT preflight missing isolated or fail-closed setting %q", required)
+		}
+	}
+	if strings.Contains(targetPreflightScript, `tail -n 4 "$apt_tmp/update.log"`) {
+		t.Fatal("APT error output must not expose private mirror URLs or embedded credentials")
 	}
 }
 
@@ -144,5 +216,10 @@ func TestSetupUIExplainsLocalControllerAndSSH(t *testing.T) {
 	}
 	if !strings.Contains(content, "layout-preflight") || !strings.Contains(content, "review-preflight") {
 		t.Fatal("Setup UI must display target preflight results in layout and review")
+	}
+	for _, required := range []string{"Check package mirrors and generate plan", "/api/plan", "source_commit", "installer_sha256", "plan_id", "15 minutes"} {
+		if !strings.Contains(content, required) {
+			t.Fatalf("Setup UI missing reviewed-plan element %q", required)
+		}
 	}
 }
