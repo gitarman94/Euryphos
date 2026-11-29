@@ -21,7 +21,7 @@ Euryphos has three deliberately separate operator experiences:
 | Area | Responsibility |
 | --- | --- |
 | **Setup** | On-demand deployment lifecycle: initial installation, reinstall/repair, expansion, topology/configuration changes and coordinated Euryphos component upgrades. |
-| **Main Server → Maintenance** | Persistent day-to-day administration of the running Euryphos server: administrator accounts and recovery, certificates, service health/controls, database operations, backups, operational settings and audit. |
+| **Main Server → Maintenance** | Persistent administration of the running Euryphos server. Account creation, role/enablement, administrator-driven password resets and audit navigation are implemented; certificates, recovery, service controls, database/backup operations and Setup launch remain future work. |
 | **Main Console** | Fleet management: endpoint inventory, groups, policies, jobs, endpoint status, performance and fleet reporting. |
 
 Setup is not the maintenance console and is not a permanent daemon. It is invoked for a specific deployment lifecycle operation, performs validation and controlled changes, records the outcome, and exits. It can be launched during initial installation or explicitly from the Main Server's Maintenance area. The Main Server remains running and provides the persistent Maintenance experience.
@@ -72,6 +72,12 @@ The current executable profile is **Basic: Master + embedded local SQLite**. Bef
 
 **Custom layout is disabled.** NATS, remote SQL Server, multi-Master and additional-node deployment remain unavailable until their runtime, installer, trust, health-check and rollback support exists. Certificate upload/self-signed certificate provisioning and the Master HTTPS/TLS listener are also not implemented yet. SSH protects the workstation-to-target bootstrap channel; it does not mean the installed Main Console has HTTPS. Do not expose the current HTTP listeners directly to an untrusted network.
 
+## Main Server → Maintenance
+
+The always-running Main Server now has a separate **Maintenance** navigation area; account management is no longer presented as a fleet **Access** page. Maintenance → Accounts supports local account listing and creation, administrator/enroller role changes, enable/disable, and administrator-driven password reset. The primary administrator cannot be disabled or demoted. Role changes, password resets and disablement revoke the target's active browser sessions; account mutations are audited.
+
+The Maintenance landing page also links to the audit log. The remaining Maintenance work is not implemented yet: self-service/forgotten-password recovery, certificate/PKI lifecycle, TLS status, Euryphos service health and controls, database maintenance, backup/restore, operational settings, and deployment status/launching workstation Setup. The existing host-administrator `reset-primary-password` CLI remains the break-glass recovery path.
+
 ## Master-held cluster manifest and remote updates
 
 The Master is the source of truth for deployment layout. Its versioned manifest records deployment/node identity, hostnames and addresses, platform, roles, component state/version and non-secret remote-management metadata. It never stores passwords, SSH private keys, session cookies or reusable credentials.
@@ -98,7 +104,7 @@ The endpoint agent currently collects system, network, storage, service and soft
 
 The following are not yet implemented or production-qualified:
 - Full Setup lifecycle workflows for existing deployments (reinstall/repair, node expansion, topology changes and multi-component orchestration), plus a durable operation journal with resume/rollback (the Basic first-install preflight, pinned plan, single approval and bootstrap path are implemented).
-- Persistent Main Server → Maintenance area and the final separation of account-management routes.
+- Complete Main Server → Maintenance scope beyond implemented account administration and audit entry points: self-service/forgotten-password recovery, certificate/PKI management, service controls, database maintenance, backup/restore, operational settings and deployment/Setup launch.
 - Certificate upload/generation/renewal, Master HTTPS/TLS, internal service mTLS and secure node enrollment.
 - NATS integration and persistent agent connections.
 - Remote SQL Server database backend.
