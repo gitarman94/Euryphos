@@ -1587,8 +1587,8 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
 	}
 	if raw := r.URL.Query().Get("page_size"); raw != "" {
 		value, err := strconv.Atoi(raw)
-		if err != nil || value < 1 || value > 250 {
-			write(w, http.StatusBadRequest, response{"error": "invalid_page_size", "max": 250})
+		if err != nil || value < 1 || value > 200 {
+			write(w, http.StatusBadRequest, response{"error": "invalid_page_size", "max": 200})
 			return
 		}
 		pageSize = value
