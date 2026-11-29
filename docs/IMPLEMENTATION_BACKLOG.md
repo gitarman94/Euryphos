@@ -34,7 +34,7 @@ The following is the baseline to preserve and verify against source before each 
 - A central server configuration service and initial persisted settings defaults.
 - Separate Go endpoint-agent repository; current agent uses HTTP heartbeat and 30-second job polling, 15-minute inventory refresh and a pending-job journal.
 - The Master now owns a version-1 deployment manifest at `/var/lib/euryphos/deployment/manifest.json`; the authenticated manifest API reads it. The Debian installer creates/preserves it on first install/upgrades.
-- `cmd/euryphos-setup` is an initial workstation-driven Setup app: local loopback browser UI, SSH password/private-key/agent authentication, first-use host-key verification, Debian 13/root preflight, Basic Master + SQLite install, health check and first primary-admin bootstrap. It refuses to overwrite an existing Euryphos install.
+- `cmd/euryphos-setup` is an initial workstation-driven Setup app: local loopback browser UI, SSH password/private-key/agent authentication, first-use host-key verification, Debian 13/root preflight, Basic Master + SQLite install, health check and first primary-admin bootstrap. Its target preflight reports cgroup-aware CPU/RAM, `/var/lib` disk capacity, TCP 80/8080 availability and GitHub access; occupied service ports or unreachable GitHub egress block execution, with the hard blockers rechecked server-side immediately before installation. The Custom topology selector is disabled. It refuses to overwrite an existing Euryphos install.
 - `scripts/cluster-update.sh` remains an interim HTTPS-based helper for an existing one-Master deployment; it is not the fresh-install path and requires a trusted HTTPS certificate.
 - Current account setup and user-management/reset routes are transitional and do not yet match the target Setup/Maintenance boundaries.
 - NATS, external database backend, certificate/PKI and HTTPS runtime, Custom/multi-node Setup, persistent Maintenance UI, full lifecycle orchestration, telemetry pipeline and full fleet-management actions are not implemented.
@@ -65,35 +65,13 @@ These are prerequisites for implementation because they define safe boundaries a
 
 ## P1 — Separate Setup, Maintenance and fleet management
 
-### P1.1 Workstation-driven Setup application
-
-- Implement a cross-platform Go Setup controller that runs on the administrator workstation and opens a local browser UI.
-- Bind the UI only to 127.0.0.1 with a per-run local API token. Do not serve the first-run UI from an empty remote server or require a remote desktop.
-- The operator enters target hostname/IP, SSH port, username and credential method (password, private-key file or supported SSH agent).
-- Verify first-use SSH host fingerprints with explicit out-of-band confirmation; persist approved host keys in workstation known_hosts and reject changed keys.
-- Inspect OS, architecture, systemd, package manager and root/non-interactive sudo before mutation.
-- Require the target SSH daemon to be installed/running/reachable. Support Debian 13 in the first increment; do not silently fall back to unverified SSH.
-- Keep credentials in memory only; never serialize passwords or private keys into the manifest, local config, command arguments or remote files.
-- Provide a terminal fallback for launching/stopping Setup and print the local URL when a browser cannot be opened.
-- Detect an existing Euryphos installation and refuse to run the clean-install path over it.
-- Acceptance: from a separate workstation with no Euryphos HTTPS endpoint available, an operator can connect to a clean Debian 13 server over SSH, verify its identity and view the installation wizard.
-
 ### P1.2 Initial installation and topology selection
-- Basic profile: Master + SQLite + local NATS when NATS integration is implemented. Until then, do not claim NATS is installed or operational.
-- Custom profile: choose supported component placement and configure remote hostname/FQDN/IP, port, TLS identity and health-check behavior.
-- Support components being colocated in any supported combination; separate hosts are optional, not mandatory.
-- Validate platform, DNS, ports, connectivity, resources, TLS trust and component compatibility before applying changes.
+- Keep the currently executable profile limited to a single Master with embedded SQLite; do not claim local NATS is present until the P3.1 broker/runtime integration is implemented.
+- Keep Custom and all unimplemented component-placement choices disabled. Enable a choice only after its target preflight, installer, runtime integration, health check and rollback path are tested together.
+- After NATS and the external database adapter exist, add component placement for colocated or remote roles, with explicit target identity, SSH authorization, port, TLS identity and health-check configuration.
+- Complete multi-node validation for DNS, package-repository and inter-node connectivity, resource capacity, certificate trust and component/version compatibility before any host is mutated.
 - Do not silently SSH to remote hosts, copy their private keys or provision them without a separately approved remote-host workflow.
-- Reject unsupported external database/NATS selections before making changes.
-- Acceptance: every visible topology option maps to a tested implementation; unsupported combinations are clearly disabled or rejected before mutation.
-
-### P1.3 Initial administrator bootstrap
-
-- Create the first primary server administrator in the workstation Setup UI after the remote Master passes its health check.
-- Send the bootstrap request through the authenticated SSH session to a localhost-only Master API endpoint; never require an HTTPS Master URL or expose an unauthenticated bootstrap route to remote clients.
-- Permit bootstrap only while no primary administrator exists; preserve Argon2id hashing, password policy and audit; close bootstrap permanently after success.
-- Remove the Main Server-hosted /setup page and setup assets. Keep the bootstrap API restricted to loopback.
-- Acceptance: first install creates exactly one primary administrator from workstation Setup; remote network callers cannot invoke bootstrap; subsequent attempts are rejected.
+- Acceptance: every selectable topology maps to a tested implementation; unsupported combinations remain disabled or are rejected before mutation.
 
 ### P1.4 Main Server → Maintenance
 - Add a persistent, clearly separate Server → Maintenance navigation area in the always-running Main Server.

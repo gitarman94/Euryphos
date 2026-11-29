@@ -173,12 +173,13 @@ func (a *setupApp) install(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.mu.Lock()
-	if a.target == nil || !a.target.state.Connected {
+	target := a.target
+	if target == nil || !target.state.Connected || target.client == nil {
 		a.mu.Unlock()
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "connect and verify a remote Debian 13 host first"})
 		return
 	}
-	if a.target.state.ExistingInstallation {
+	if target.state.ExistingInstallation {
 		a.mu.Unlock()
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "an Euryphos installation already exists on this host; this first-install wizard will not overwrite it"})
 		return
@@ -188,6 +189,30 @@ func (a *setupApp) install(w http.ResponseWriter, r *http.Request) {
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "an installation is already in progress"})
 		return
 	}
+	a.mu.Unlock()
+
+	refreshed := target.state
+	if err := inspectTargetPreflight(target.client, &refreshed); err != nil {
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
+		return
+	}
+	if err := validateBasicInstallTarget(refreshed); err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
+		return
+	}
+
+	a.mu.Lock()
+	if a.target != target || target.client == nil {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the remote SSH connection changed during preflight; reconnect before installing"})
+		return
+	}
+	if a.installing {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "an installation is already in progress"})
+		return
+	}
+	target.state = refreshed
 	a.installing = true
 	a.lastError = ""
 	a.mu.Unlock()

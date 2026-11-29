@@ -40,21 +40,23 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 </section>
 
 <section id="layout" class="hidden">
-<h2>Deployment layout</h2><p class="help">Choose the arrangement for this deployment. The first supported install path is a single Master with embedded SQLite. Additional roles become selectable when their runtime and update/rollback paths are available.</p>
+<h2>Deployment layout</h2><p class="help">The only executable layout in this build is a single Master with embedded SQLite. Other component arrangements remain unavailable until their installers, runtime integrations and recovery paths are tested.</p>
+<h3>Target preflight</h3><div class="plan" id="layout-preflight"></div><div class="notice" id="layout-preflight-note"></div>
 <div class="grid">
-<div class="field full"><label for="profile">Deployment profile</label><select id="profile"><option value="basic">Basic · all-in-one</option><option value="custom">Custom · multi-node (design only; not executable yet)</option></select></div>
+<div class="field full"><label for="profile">Deployment profile</label><select id="profile"><option value="basic">Basic · single-node Master + SQLite</option><option value="custom" disabled>Custom · multi-node (not available yet)</option></select></div>
 <div class="notice good field full" id="basic-note">Executable now: Master + local SQLite on the connected Debian server.</div>
 <div class="field"><label>Master / control plane</label><input value="Connected remote Debian server" disabled></div>
 <div class="field"><label>Database</label><select disabled><option>Embedded SQLite · available</option></select></div>
 <div class="field"><label>NATS messaging</label><select disabled><option>Not integrated yet</option></select></div>
 <div class="field"><label>Additional Master nodes</label><input value="Not supported yet" disabled></div>
 </div>
-<div class="notice warn" id="custom-note">Custom is shown for planning only. Remote SQL Server, NATS nodes, multi-Master and coordinated multi-node installation cannot be applied until their server components and recovery paths are implemented.</div>
+<div class="notice warn" id="custom-note">Custom topology is disabled. Remote SQL Server, NATS nodes, multiple Masters and coordinated multi-node installation are not implemented and cannot be selected.</div>
 <div class="actions"><button onclick="goReview()">Review deployment</button><button class="secondary" onclick="backToConnect()">Back</button></div>
 </section>
 
 <section id="review" class="hidden">
 <h2>Review installation</h2><p class="help">The action below installs only the currently supported Basic profile. It does not install NATS, configure external SQL Server or enable a cluster topology.</p>
+<h3>Refreshed target preflight</h3><div class="plan" id="review-preflight"></div><div class="notice" id="review-preflight-note"></div>
 <div class="plan">
 <div class="muted">Target</div><div id="review-target" class="mono">—</div>
 <div class="muted">Operating system</div><div id="review-os">—</div>
@@ -126,6 +128,39 @@ async function trustHost(fingerprint){
  try{const r=await api("/api/trust-host-key",{fingerprint});targetState=r.data.target;connected()}
  catch(e){showConnectError(e.message)}
 }
+function formatGiB(bytes){return (Number(bytes)/1073741824).toFixed(1)+" GiB"}
+function renderPreflight(id){
+ const root=document.getElementById(id);root.replaceChildren();
+ const port80=targetState.port_80_available,port8080=targetState.port_8080_available;
+ const github=targetState.github_access==="https_verified"?"HTTPS verified":targetState.github_access==="tcp_only"?"TCP 443 reachable; HTTPS not verified":"unreachable";
+ const rows=[
+  ["CPU",targetState.cpu_count+" vCPU"],
+  ["Memory",formatGiB(targetState.memory_bytes)+" ("+targetState.memory_source+")"],
+  ["Disk on /var/lib",formatGiB(targetState.disk_total_bytes)+" total / "+formatGiB(targetState.disk_free_bytes)+" free"],
+  ["TCP 80 · Agent/API",port80?"Available":"IN USE"],
+  ["TCP 8080 · Web UI",port8080?"Available":"IN USE"],
+  ["GitHub source access",github]
+ ];
+ for(const [label,value] of rows){
+  const key=document.createElement("div"),val=document.createElement("div");
+  key.className="muted";key.textContent=label;val.textContent=value;
+  root.append(key,val);
+ }
+ const warnings=[];
+ if(targetState.cpu_count<2)warnings.push("CPU is below the installer baseline of 2 vCPU.");
+ else if(targetState.cpu_count<4)warnings.push("2 vCPU baseline met; 4 vCPU is recommended for larger fleets.");
+ const memory=Number(targetState.memory_bytes),total=Number(targetState.disk_total_bytes),free=Number(targetState.disk_free_bytes);
+ if(memory<2147483648)warnings.push("Memory is below the installer baseline of 2 GiB.");
+ else if(memory<4294967296)warnings.push("2 GiB memory baseline met; 4 GiB is recommended.");
+ if(total<10000000000||free<5000000000)warnings.push("Disk is below the installer baseline of 10 GB total and 5 GB free.");
+ else if(total<20000000000||free<10000000000)warnings.push("Disk baseline met; 20 GB total and 10 GB free are recommended.");
+ if(!port80||!port8080)warnings.push("Both TCP ports 80 and 8080 must be free before installation.");
+ if(targetState.github_access==="unreachable")warnings.push("The target cannot reach GitHub on TCP 443; installation is blocked.");
+ else if(targetState.github_access==="tcp_only")warnings.push("TCP 443 is reachable, but HTTPS/TLS access could not be verified before package installation.");
+ const note=document.getElementById(id.replace("preflight","preflight-note"));
+ note.className="notice "+((!port80||!port8080||targetState.github_access==="unreachable")?"bad":warnings.length?"warn":"good");
+ note.textContent=warnings.length?warnings.join(" "):"Resource, required-port and GitHub HTTPS checks passed.";
+}
 function connected(){
  const box=document.getElementById("connect-result");
  if(targetState.existing_installation){
@@ -133,23 +168,23 @@ function connected(){
   box.classList.remove("hidden");clearCredentials();return;
  }
  box.className="notice good";box.textContent="Connected to "+targetState.host+":"+targetState.port+" · "+targetState.os+" "+targetState.version+" · "+targetState.architecture+" · root access verified.";
+ renderPreflight("layout-preflight");
  document.getElementById("layout").classList.remove("hidden");show("layout");step(2);clearCredentials();
 }
 function showConnectError(message){const box=document.getElementById("connect-result");box.className="notice bad";box.textContent=message;box.classList.remove("hidden")}
 function clearCredentials(){document.getElementById("password").value="";document.getElementById("keypass").value=""}
 function goReview(){
  if(!targetState){showConnectError("Connect to a remote server first.");return}
- const custom=document.getElementById("profile").value==="custom";
- document.getElementById("custom-note").classList.toggle("hidden",!custom);
+ renderPreflight("review-preflight");
  document.getElementById("review-target").textContent=targetState.host+":"+targetState.port;
  document.getElementById("review-os").textContent=targetState.os+" "+targetState.version+" ("+targetState.architecture+")";
- document.getElementById("install-button").disabled=custom;
+ document.getElementById("install-button").disabled=!targetState.port_80_available||!targetState.port_8080_available||targetState.github_access==="unreachable";
  show("review");step(3);
 }
 function backToConnect(){show("connect");step(1)}
 function backToLayout(){show("layout");step(2)}
 async function startInstall(){
- if(document.getElementById("profile").value!=="basic")return;
+ if(document.getElementById("profile").value!=="basic"||!targetState||!targetState.port_80_available||!targetState.port_8080_available||targetState.github_access==="unreachable")return;
  const button=document.getElementById("install-button");button.disabled=true;
  show("progress");step(4);document.getElementById("install-state").textContent="Starting remote installation.";
  try{await api("/api/install",{profile:"basic"});pollHandle=setInterval(refreshStatus,1500);await refreshStatus()}

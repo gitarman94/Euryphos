@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,17 +25,25 @@ var (
 )
 
 type targetState struct {
-	Host         string `json:"host"`
-	Port         int    `json:"port"`
-	Username     string `json:"username"`
-	OS           string `json:"os"`
-	Version      string `json:"version"`
-	Architecture string `json:"architecture"`
-	CanRoot      bool   `json:"can_root"`
-	Connected    bool   `json:"connected"`
-	Fingerprint  string `json:"fingerprint,omitempty"`
-	NeedsTrust   bool   `json:"needs_trust"`
-	ExistingInstallation bool `json:"existing_installation"`
+	Host                 string `json:"host"`
+	Port                 int    `json:"port"`
+	Username             string `json:"username"`
+	OS                   string `json:"os"`
+	Version              string `json:"version"`
+	Architecture         string `json:"architecture"`
+	CanRoot              bool   `json:"can_root"`
+	Connected            bool   `json:"connected"`
+	Fingerprint          string `json:"fingerprint,omitempty"`
+	NeedsTrust           bool   `json:"needs_trust"`
+	ExistingInstallation bool   `json:"existing_installation"`
+	CPUCount             int    `json:"cpu_count"`
+	MemoryBytes          uint64 `json:"memory_bytes"`
+	MemorySource         string `json:"memory_source"`
+	DiskTotalBytes       uint64 `json:"disk_total_bytes"`
+	DiskFreeBytes        uint64 `json:"disk_free_bytes"`
+	Port80Available      bool   `json:"port_80_available"`
+	Port8080Available    bool   `json:"port_8080_available"`
+	GitHubAccess         string `json:"github_access"`
 }
 
 type targetConnection struct {
@@ -314,10 +323,154 @@ func inspectTarget(client *ssh.Client, host string, port int, username string) (
 		return targetState{}, false, errors.New("the SSH account must be root or have non-interactive sudo access to root")
 	}
 	existing := captureValue(output, "__EURYPHOS_EXISTING__") == "yes"
-	return targetState{
+	state := targetState{
 		Host: host, Port: port, Username: username, OS: "Debian", Version: version,
 		Architecture: arch, CanRoot: true, Connected: true, ExistingInstallation: existing,
-	}, uid != "0", nil
+	}
+	if err := inspectTargetPreflight(client, &state); err != nil {
+		return targetState{}, false, err
+	}
+	return state, uid != "0", nil
+}
+
+const targetPreflightScript = String.raw`set -euo pipefail
+
+detect_cpu_count() {
+  local count quota period limited quota_file period_file
+  count="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || printf '1')"
+  [[ "$count" =~ ^[0-9]+$ ]] || count=1
+  if [[ -r /sys/fs/cgroup/cpu.max ]]; then
+    read -r quota period < /sys/fs/cgroup/cpu.max || true
+    if [[ "$quota" != "max" && "$quota" =~ ^[0-9]+$ && "$period" =~ ^[0-9]+$ && "$period" -gt 0 ]]; then
+      limited=$(( (quota + period - 1) / period ))
+      (( limited < 1 )) && limited=1
+      (( limited < count )) && count="$limited"
+    fi
+  else
+    for quota_file in /sys/fs/cgroup/cpu/cpu.cfs_quota_us /sys/fs/cgroup/cpu,cpuacct/cpu.cfs_quota_us; do
+      [[ -r "$quota_file" ]] || continue
+      quota="$(cat "$quota_file" 2>/dev/null || true)"
+      period_file="$(dirname "$quota_file")/cpu.cfs_period_us"
+      period="$(cat "$period_file" 2>/dev/null || true)"
+      if [[ "$quota" =~ ^[0-9]+$ && "$period" =~ ^[0-9]+$ && "$period" -gt 0 ]]; then
+        limited=$(( (quota + period - 1) / period ))
+        (( limited < 1 )) && limited=1
+        (( limited < count )) && count="$limited"
+      fi
+      break
+    done
+  fi
+  printf '%s' "$count"
+}
+detect_memory_bytes() {
+  local value memory_file
+  for memory_file in /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes /sys/fs/cgroup/memory.limit_in_bytes; do
+    [[ -r "$memory_file" ]] || continue
+    value="$(cat "$memory_file" 2>/dev/null || true)"
+    if [[ "$value" =~ ^[0-9]+$ ]] && (( value > 0 && value < 1152921504606846976 )); then
+      printf '%s|cgroup memory limit' "$value"
+      return 0
+    fi
+  done
+  value="$(awk '/^MemTotal:/ { printf "%.0f", $2 * 1024; exit }' /proc/meminfo 2>/dev/null || true)"
+  if [[ "$value" =~ ^[0-9]+$ && "$value" -gt 0 ]]; then
+    printf '%s|visible system memory (container limit not exposed)' "$value"
+    return 0
+  fi
+  return 1
+}
+port_state() {
+  local port_hex
+  port_hex="$(printf '%04X' "$1")"
+  awk -v port="$port_hex" 'NR > 1 { split($2, endpoint, ":"); if (toupper(endpoint[2]) == port && $4 == "0A") occupied=1 } END { print occupied ? "busy" : "free" }' /proc/net/tcp /proc/net/tcp6
+}
+
+cpu_count="$(detect_cpu_count)"
+memory_info="$(detect_memory_bytes || true)"
+memory_bytes="$(printf '%s' "$memory_info" | cut -d'|' -f1)"
+memory_source="$(printf '%s' "$memory_info" | cut -d'|' -f2-)"
+disk_stats="$(df -Pk /var/lib 2>/dev/null | awk 'END { if (NF >= 4) printf "%.0f %.0f", $2 * 1024, $4 * 1024 }')"
+read -r disk_total_bytes disk_free_bytes <<< "$disk_stats"
+port_80_state="$(port_state 80)"
+port_8080_state="$(port_state 8080)"
+
+github_access="unreachable"
+if command -v curl >/dev/null 2>&1; then
+  if curl -fsSL --connect-timeout 4 --max-time 12 https://api.github.com/zen >/dev/null 2>&1 &&
+     curl -fsSL --connect-timeout 4 --max-time 20 https://codeload.github.com/gitarman94/Euryphos/tar.gz/refs/heads/main -o /dev/null 2>&1; then
+    github_access="https_verified"
+  elif timeout 5 bash -c 'exec 3<>/dev/tcp/api.github.com/443 && exec 4<>/dev/tcp/codeload.github.com/443' >/dev/null 2>&1; then
+    github_access="tcp_only"
+  fi
+elif timeout 5 bash -c 'exec 3<>/dev/tcp/api.github.com/443 && exec 4<>/dev/tcp/codeload.github.com/443' >/dev/null 2>&1; then
+  github_access="tcp_only"
+fi
+
+printf '__EURYPHOS_CPU_COUNT__=%s\n' "$cpu_count"
+printf '__EURYPHOS_MEMORY_BYTES__=%s\n' "$memory_bytes"
+printf '__EURYPHOS_MEMORY_SOURCE__=%s\n' "$memory_source"
+printf '__EURYPHOS_DISK_TOTAL_BYTES__=%s\n' "$disk_total_bytes"
+printf '__EURYPHOS_DISK_FREE_BYTES__=%s\n' "$disk_free_bytes"
+printf '__EURYPHOS_PORT_80__=%s\n' "$port_80_state"
+printf '__EURYPHOS_PORT_8080__=%s\n' "$port_8080_state"
+printf '__EURYPHOS_GITHUB_ACCESS__=%s\n' "$github_access"`;
+
+func inspectTargetPreflight(client *ssh.Client, state *targetState) error {
+	output, err := remoteOutput(client, "bash -s <<'EURYPHOS_SETUP_PREFLIGHT'\n"+targetPreflightScript+"\nEURYPHOS_SETUP_PREFLIGHT")
+	if err != nil {
+		return fmt.Errorf("could not complete the target resource and network preflight: %w", err)
+	}
+	return parseTargetPreflight(output, state)
+}
+
+func parseTargetPreflight(output string, state *targetState) error {
+	parseInt := func(marker string) (int, error) {
+		value := captureValue(output, marker)
+		parsed, err := strconv.Atoi(value)
+		if err != nil || parsed <= 0 {
+			return 0, fmt.Errorf("target preflight returned an invalid %s value", strings.TrimSuffix(marker, "="))
+		}
+		return parsed, nil
+	}
+	parseUint := func(marker string) (uint64, error) {
+		value := captureValue(output, marker)
+		parsed, err := strconv.ParseUint(value, 10, 64)
+		if err != nil || parsed == 0 {
+			return 0, fmt.Errorf("target preflight returned an invalid %s value", strings.TrimSuffix(marker, "="))
+		}
+		return parsed, nil
+	}
+	var err error
+	if state.CPUCount, err = parseInt("__EURYPHOS_CPU_COUNT__="); err != nil { return err }
+	if state.MemoryBytes, err = parseUint("__EURYPHOS_MEMORY_BYTES__="); err != nil { return err }
+	if state.DiskTotalBytes, err = parseUint("__EURYPHOS_DISK_TOTAL_BYTES__="); err != nil { return err }
+	if state.DiskFreeBytes, err = parseUint("__EURYPHOS_DISK_FREE_BYTES__="); err != nil { return err }
+	state.MemorySource = captureValue(output, "__EURYPHOS_MEMORY_SOURCE__=")
+	if state.MemorySource == "" { return errors.New("target preflight did not identify the memory measurement source") }
+	port80 := captureValue(output, "__EURYPHOS_PORT_80__=")
+	port8080 := captureValue(output, "__EURYPHOS_PORT_8080__=")
+	if port80 != "free" && port80 != "busy" { return errors.New("target preflight could not determine whether TCP port 80 is available") }
+	if port8080 != "free" && port8080 != "busy" { return errors.New("target preflight could not determine whether TCP port 8080 is available") }
+	state.Port80Available = port80 == "free"
+	state.Port8080Available = port8080 == "free"
+	state.GitHubAccess = captureValue(output, "__EURYPHOS_GITHUB_ACCESS__=")
+	if state.GitHubAccess != "https_verified" && state.GitHubAccess != "tcp_only" && state.GitHubAccess != "unreachable" {
+		return errors.New("target preflight did not return a valid GitHub connectivity result")
+	}
+	return nil
+}
+
+func validateBasicInstallTarget(state targetState) error {
+	if !state.Port80Available {
+		return errors.New("TCP port 80 is already in use on the target; stop the conflicting listener before installation")
+	}
+	if !state.Port8080Available {
+		return errors.New("TCP port 8080 is already in use on the target; stop the conflicting listener before installation")
+	}
+	if state.GitHubAccess == "unreachable" {
+		return errors.New("the target cannot reach GitHub over TCP 443; allow outbound access to api.github.com and codeload.github.com before installation")
+	}
+	return nil
 }
 
 func captureValue(output, marker string) string {

@@ -1195,6 +1195,10 @@ It binds to `127.0.0.1:0`, prints the random local URL, and opens the default br
 - GSSAPI/Kerberos and Microsoft Entra/Azure-specific SSH authentication are not integrated in this first build. Do not claim federation support based only on accepting a domain-qualified username.
 - On unknown host key, Setup displays its SHA-256 fingerprint and requires the operator to verify it via the remote console or another trusted channel before trusting it. Accepted key is added to the workstation's `~/.ssh/known_hosts`; changed/mismatched existing keys fail closed.
 - Inspects `/etc/os-release`, architecture, systemd, apt and root privilege. Current supported target is Debian 13, and the account must be root or have non-interactive sudo to root.
+- Measures CPU using the visible cgroup quota where available, memory using the cgroup limit where exposed (otherwise labels it as visible system memory), and total/free capacity on the `/var/lib` filesystem. It surfaces the same CPU, RAM and disk baselines used by the installer; undersized resources warn but do not automatically block a small test deployment.
+- Checks TCP 80 (Agent/API) and TCP 8080 (web UI) from the target's listening sockets. Either occupied port blocks Setup before install mutation.
+- Tests outbound access to the GitHub API and source-archive endpoints. HTTPS success is distinguished from TCP-only reachability; no TCP 443 access blocks installation. Package-repository reachability is still ultimately verified by the installer's `apt-get` step.
+- Repeats resource, port and GitHub checks server-side when the install request arrives; UI-side disabled controls are not the enforcement boundary.
 - Requires the remote SSH service to already be installed, enabled and reachable. A server with no SSH daemon/reachable management channel cannot be bootstrapped over the network; use the hosting console to enable SSH first.
 - Checks for an existing Euryphos binary at `/opt/euryphos/current/euryphos-server` and refuses to treat an existing deployment as a clean first install.
 
@@ -1202,7 +1206,7 @@ No Master URL, service HTTPS certificate or remote Setup port is used during thi
 
 ### Current executable profile and installation
 
-The UI currently offers an executable Basic profile only: **Master + embedded SQLite on the connected Debian 13 host**. Custom is a visible design option, but installation is disabled for it because NATS, remote SQL Server, multiple Master and multi-node installer/rollback paths do not exist yet. Do not describe NATS as installed by Basic.
+The UI currently offers an executable Basic profile only: **Master + embedded SQLite on the connected Debian 13 host**. The Custom selector is disabled, not merely blocked at the final install button, because NATS, remote SQL Server, multiple Master and multi-node installer/rollback paths do not exist yet. Do not describe NATS as installed by Basic.
 
 On approval the workstation controller:
 1. Resolves the current GitHub `main` commit SHA.
@@ -1233,12 +1237,14 @@ Ongoing account creation, role/disablement changes, password resets and recovery
 
 ### Current validation and safe next increments
 
-CI builds the new `cmd/euryphos-setup` package alongside the server and runs its tests. Relevant server tests verify that the old Main Server Setup page is absent and that non-loopback callers cannot invoke first-admin bootstrap.
+The Setup package tests cover SSH target validation, target-preflight marker parsing, port and GitHub blockers, loopback-only API access and UI capability guards. CI builds the local Setup application and cross-compiles Windows amd64 and macOS arm64. Server tests also verify that the old Main Server Setup page is absent and non-loopback callers cannot invoke first-admin bootstrap.
 
-Next Setup increments should be separate and testable:
-1. Certificate management and actual Master HTTPS/TLS listener integration (upload/import, locally generated self-signed certificate, CA trust, renewal/rotation).
-2. Add a manifest view/editor in the workstation UI and read the existing Master manifest over SSH; support adding/reconfiguring nodes without local config files.
-3. Component-aware, dependency-ordered orchestration with per-host credentials and identity references, durable operation journal, approval, health checks, resume and rollback.
-4. Enable Custom topologies only when their NATS/database component installers and runtime integrations are complete.
-5. Package signed workstation binaries for Windows, macOS and Linux; add Entra/GSSAPI-specific authentication adapters where required.
+P1.2 is in progress: the supported Basic path presents measured CPU/RAM/disk, service-port and GitHub connectivity results in the Layout and Review screens. The controller rechecks hard blockers immediately before starting. Resource undersizing remains a warning, consistent with the installer; occupied service ports and unreachable GitHub egress block execution. Package-mirror access is still verified by the installer's package step, not by the workstation preflight.
+
+Next Setup increments should remain separate and testable:
+1. Finish validating package-mirror connectivity before mutation and make the Basic deployment review render an explicit immutable operation plan.
+2. Implement the persistent Main Server → Maintenance experience for ongoing account, recovery and service administration (P1.4).
+3. Add manifest-driven existing-deployment inspection and SSH-based reconfiguration/upgrade orchestration (P1.5), with an operation journal and per-node results.
+4. Implement certificate/PKI workflows and actual Master HTTPS/TLS listener integration.
+5. Enable Custom topology only after NATS, external database and component recovery paths are implemented; package signed workstation binaries and add Entra/GSSAPI adapters as separately scoped work.
 

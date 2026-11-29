@@ -64,6 +64,51 @@ func TestTargetInputValidation(t *testing.T) {
 	}
 }
 
+func TestParseTargetPreflight(t *testing.T) {
+	output := "__EURYPHOS_CPU_COUNT__=4\n" +
+		"__EURYPHOS_MEMORY_BYTES__=4294967296\n" +
+		"__EURYPHOS_MEMORY_SOURCE__=cgroup memory limit\n" +
+		"__EURYPHOS_DISK_TOTAL_BYTES__=21474836480\n" +
+		"__EURYPHOS_DISK_FREE_BYTES__=10737418240\n" +
+		"__EURYPHOS_PORT_80__=free\n" +
+		"__EURYPHOS_PORT_8080__=free\n" +
+		"__EURYPHOS_GITHUB_ACCESS__=https_verified\n"
+	var state targetState
+	if err := parseTargetPreflight(output, &state); err != nil {
+		t.Fatalf("parseTargetPreflight returned error: %v", err)
+	}
+	if state.CPUCount != 4 || state.MemoryBytes != 4294967296 || state.DiskTotalBytes != 21474836480 || state.DiskFreeBytes != 10737418240 {
+		t.Fatalf("resource values were not parsed correctly: %+v", state)
+	}
+	if !state.Port80Available || !state.Port8080Available || state.GitHubAccess != "https_verified" {
+		t.Fatalf("connectivity values were not parsed correctly: %+v", state)
+	}
+}
+
+func TestParseTargetPreflightRejectsMissingOrInvalidValues(t *testing.T) {
+	var state targetState
+	if err := parseTargetPreflight("__EURYPHOS_CPU_COUNT__=0\n", &state); err == nil {
+		t.Fatal("expected invalid/incomplete preflight output to be rejected")
+	}
+}
+
+func TestValidateBasicInstallTarget(t *testing.T) {
+	base := targetState{Port80Available:true, Port8080Available:true, GitHubAccess:"https_verified"}
+	if err := validateBasicInstallTarget(base); err != nil {
+		t.Fatalf("valid target rejected: %v", err)
+	}
+	tests := []struct{name string; state targetState}{
+		{name:"port 80 conflict", state:targetState{Port80Available:false,Port8080Available:true,GitHubAccess:"https_verified"}},
+		{name:"port 8080 conflict", state:targetState{Port80Available:true,Port8080Available:false,GitHubAccess:"https_verified"}},
+		{name:"GitHub unreachable", state:targetState{Port80Available:true,Port8080Available:true,GitHubAccess:"unreachable"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := validateBasicInstallTarget(tc.state); err == nil { t.Fatal("expected target to be rejected") }
+		})
+	}
+}
+
 func TestKnownHostsFileUsesPrivatePermissions(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".ssh", "known_hosts")
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -93,5 +138,11 @@ func TestSetupUIExplainsLocalControllerAndSSH(t *testing.T) {
 	content := string(page)
 	if !strings.Contains(content, "loopback") || !strings.Contains(content, "SSH") {
 		t.Fatal("Setup UI must explain the local controller and initial SSH channel")
+	}
+	if !strings.Contains(content, "value=\"custom\" disabled") {
+		t.Fatal("unsupported Custom topology must be disabled in the Setup UI")
+	}
+	if !strings.Contains(content, "layout-preflight") || !strings.Contains(content, "review-preflight") {
+		t.Fatal("Setup UI must display target preflight results in layout and review")
 	}
 }
