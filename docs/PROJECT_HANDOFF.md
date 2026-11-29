@@ -1145,7 +1145,7 @@ There are separate identities and authorization steps:
 2. **Operator workstation → Linux host:** OpenSSH uses the operator's own configured host identity/agent/configuration. AD/Kerberos via GSSAPI can be configured by the customer's SSH environment; Entra ID SSH integration is provider/environment-specific and is not claimed as built in.
 3. **Privileged operation on host:** the connected account must be root or have the manifest-approved sudo capability. The updater does not transmit the Master password to the remote host and does not copy private keys or inject arbitrary remote shell commands from manifest fields.
 
-The browser-based Setup UI is still a planned remote web interface hosted through the Master, not implemented by this CLI. When added, administrators will access it from their workstation over HTTPS; the Linux servers themselves do not need a graphical desktop. The browser Setup backend must use a constrained privileged operation broker rather than running as root or using a person's domain password as a universal host credential.
+The current first-install Setup UI is the workstation-local browser application documented in Section 23, not a web UI hosted by the Master. It uses SSH to bootstrap a blank target and does not require an HTTPS Master URL. Its later cluster-management operations will also be workstation-driven; the `cluster-update.sh` helper above is an interim HTTPS-based path for an already-running Master only.
 
 ### Current scope and next steps
 
