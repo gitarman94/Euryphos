@@ -181,7 +181,11 @@ func TestSQLiteServerAgentProtocol(t *testing.T) {
 	}
 
 	server := &Server{db: db, testAdminToken: "admin-test-token"}
-	if _, err := createFirstAdmin(ctx, db, setupAdminInput{Username: "test-admin", DisplayName: "Test Admin", Password: "correct-horse-battery"}); err != nil { t.Fatal(err) }
+	setupToken, _, err := issueSetupToken(ctx, db, 0)
+	if err != nil { t.Fatal(err) }
+	setupBody := "{\"token\":\"" + setupToken + "\",\"username\":\"test-admin\",\"display_name\":\"Test Admin\",\"password\":\"correct-horse-battery\"}"
+	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
+	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusUnauthorized)
 	handler := securityHeaders(routes(server))
 
 	// Agent enrollment uses a named user credential and receives a per-device secret.
@@ -1073,7 +1077,10 @@ func TestAdminSessionAuditSuccessAndFailure(t *testing.T) {
 	ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second)
 	defer cancel()
 	if err:=migrate(ctx,db);err!=nil { t.Fatal(err) }
-	if _, err := createFirstAdmin(ctx, db, setupAdminInput{Username: "audit-admin", DisplayName: "Audit Admin", Password: "correct-horse-battery"}); err != nil { t.Fatal(err) }
+	setupToken, _, err := issueSetupToken(ctx, db, 0)
+	if err != nil { t.Fatal(err) }
+	setupBody := "{\"token\":\"" + setupToken + "\",\"username\":\"audit-admin\",\"display_name\":\"Audit Admin\",\"password\":\"correct-horse-battery\"}"
+	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
 	handler:=securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
 	performRequest(t,handler,http.MethodPost,"/api/v1/auth/session","bad-token",`{"username":"audit-admin","password":"incorrect-password"}`,http.StatusUnauthorized)
 	performRequest(t,handler,http.MethodGet,"/api/v1/groups","bad-token","",http.StatusUnauthorized)
@@ -1186,7 +1193,13 @@ func TestBrowserSessionRequiresCSRFAndSupportsConsole(t *testing.T) {
 		t.Fatalf("console stylesheet was not served: status=%d",consoleStyle.Code)
 	}
 
-	if _, err := createFirstAdmin(ctx, db, setupAdminInput{Username: "browser-admin", DisplayName: "Browser Admin", Password: "correct-horse-battery"}); err != nil { t.Fatal(err) }
+	setupToken, _, err := issueSetupToken(ctx, db, 0)
+	if err != nil { t.Fatal(err) }
+	setupBody := "{\"token\":\"" + setupToken + "\",\"username\":\"browser-admin\",\"display_name\":\"Browser Admin\",\"password\":\"correct-horse-battery\"}"
+	setupRequest := httptest.NewRequest(http.MethodPost, "/api/v1/auth/setup", strings.NewReader(setupBody))
+	setupResponse := httptest.NewRecorder()
+	handler.ServeHTTP(setupResponse, setupRequest)
+	if setupResponse.Code != http.StatusOK { t.Fatalf("initial administrator setup failed: %d %s", setupResponse.Code, setupResponse.Body.String()) }
 	loginRequest := httptest.NewRequest(http.MethodPost, "/api/v1/auth/session", strings.NewReader(`{"username":"browser-admin","password":"correct-horse-battery"}`))
 	loginRequest.Header.Set("Content-Type", "application/json")
 	loginResponse := httptest.NewRecorder()
