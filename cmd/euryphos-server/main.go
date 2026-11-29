@@ -37,6 +37,7 @@ type Server struct {
 	cookieSecure            bool
 	uiPort                  string
 	config                  *ConfigManager
+	deploymentManifestPath  string
 }
 
 type response map[string]any
@@ -98,6 +99,7 @@ func run() error {
 	}
 	s := &Server{db: db, config: config, onlineGrace: time.Duration(graceSeconds) * time.Second,
 		jobStaleAfter: time.Duration(jobStaleSeconds) * time.Second,
+		deploymentManifestPath: env("EURYPHOS_DEPLOYMENT_MANIFEST", defaultDeploymentManifestPath),
 		cookieSecure: !strings.EqualFold(env("EURYPHOS_COOKIE_SECURE", "true"), "false"),
 		uiPort: listenPort(uiAddr, "8080")}
 
@@ -199,6 +201,7 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/logout", s.admin(s.logoutSession))
 	mux.HandleFunc("GET /api/v1/audit", s.admin(s.auditList))
 	mux.HandleFunc("GET /api/v1/settings", s.admin(s.listServerSettings))
+	mux.HandleFunc("GET /api/v1/deployment/manifest", s.admin(s.deploymentManifest))
 	mux.HandleFunc("PUT /api/v1/settings/{key}", s.admin(s.updateServerSetting))
 	mux.HandleFunc("GET /api/v1/users", s.admin(s.listUsers))
 	mux.HandleFunc("POST /api/v1/users", s.admin(s.createUser))
