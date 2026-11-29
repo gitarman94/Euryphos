@@ -16,7 +16,7 @@ MANIFEST_DIR="${DATA_DIR}/deployment"
 MANIFEST_FILE="${MANIFEST_DIR}/manifest.json"
 SERVICE="euryphos.service"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-11-29.16"
+INSTALLER_REVISION="2026-11-29.17"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -767,7 +767,7 @@ case "$UNIT_ACTIVE_STATE" in
 esac
 
 # Binary download, checksum validation, build, and release staging are complete.
-# Ask for the second approval at the end of staging, before any service interruption.
+# The single operator approval authorizes activation after a verified backup; do not prompt again.
 confirm_service_activation
 
 # Stop only the Euryphos application service after the operator approves activation.
