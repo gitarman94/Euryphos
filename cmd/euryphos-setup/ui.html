@@ -145,7 +145,7 @@ function renderPreflight(id){
   ["TCP 80 · Agent/API",port80?"Available":"IN USE"],
   ["TCP 8080 · Web UI",port8080?"Available":"IN USE"],
   ["GitHub source access",github],
-  ["Debian package mirrors",targetState.package_mirrors==="verified"?"Verified":"FAILED"],
+  ["Debian package mirrors",targetState.package_mirrors==="verified"?"Verified":targetState.package_mirrors==="failed"?"FAILED":"Not checked until plan generation"],
  ];
  if(targetState.package_mirror_detail)rows.push(["APT result",targetState.package_mirror_detail]);
  for(const [label,value] of rows){
@@ -164,10 +164,10 @@ function renderPreflight(id){
  if(!port80||!port8080)warnings.push("Both TCP ports 80 and 8080 must be free before installation.");
  if(targetState.github_access==="unreachable")warnings.push("The target cannot reach GitHub on TCP 443; installation is blocked.");
  else if(targetState.github_access==="tcp_only")warnings.push("TCP 443 is reachable, but HTTPS/TLS access could not be verified before package installation.");
- if(targetState.package_mirrors!=="verified")warnings.push("The configured Debian APT mirrors could not be refreshed with signature verification; installation is blocked.");
+ if(targetState.package_mirrors==="failed")warnings.push("The configured Debian APT mirrors could not be refreshed with signature verification; installation is blocked.");
  const note=document.getElementById(id.replace("preflight","preflight-note"));
- note.className="notice "+((!port80||!port8080||targetState.github_access==="unreachable"||targetState.package_mirrors!=="verified")?"bad":warnings.length?"warn":"good");
- note.textContent=warnings.length?warnings.join(" "):"Resource, required-port and GitHub HTTPS checks passed.";
+ note.className="notice "+((!port80||!port8080||targetState.github_access==="unreachable"||targetState.package_mirrors==="failed")?"bad":warnings.length?"warn":"good");
+ note.textContent=warnings.length?warnings.join(" "):(targetState.package_mirrors==="verified"?"Resource, port, GitHub and package-mirror checks passed.":"Resource and network checks passed; package mirrors will be checked when the plan is generated.");
 }
 function renderPlan(plan){
  planState=plan;
