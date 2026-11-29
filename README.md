@@ -15,6 +15,18 @@ A Go-based systems-management platform for discovering, understanding, and safel
 > [!WARNING]
 > **Early development — not production-ready.** The server has been installed and health-checked in a Debian 13 Proxmox LXC test container. The endpoint agent has not yet completed a real server-to-agent deployment test. Do not use Euryphos for unattended patching or security-critical fleet operations.
 
+## Modular deployment profiles
+
+Euryphos is designed as three independently configurable roles: **Master** (web/API, authorization, policies and job orchestration), **Database** (durable system state), and **NATS** (live agent connections and message routing). They are logical modules/services, not three mandatory physical servers.
+
+- **All-in-one:** Master + embedded SQLite + NATS on one VM. This is the default and simplest installation; no separate database server is required.
+- **Split database:** Master + NATS on one host, with a customer-provided network database engine on a separate database VM. SQLite remains a local-file database and must not be placed on a shared network filesystem. Microsoft SQL Server is the leading external-backend candidate; it is not currently implemented or bundled, and the customer supplies, installs, secures and licenses it.
+- **Separated scale/HA:** Master application instances, NATS cluster nodes and the database run independently on appropriately sized hosts/services. This requires an external network database, distributed-safe scheduling/locking, shared durable state and tested failover. The current SQLite-only implementation cannot run multiple active masters against one database.
+
+The Euryphos product remains free; optional external database software is not bundled or licensed by Euryphos. Customer-installed database licensing and infrastructure are the customer's responsibility. The server must expose a consistent data-access layer so the all-in-one SQLite mode and future external database mode use the same application services. Database connection credentials, TLS material and bootstrap connection settings belong in protected server deployment configuration, not the `server_config` table, because the application must connect before it can read that table.
+
+The current code supports SQLite only. Although it uses Go's `database/sql` package, its schema and many queries use SQLite-specific syntax. External database support requires a deliberate dialect-aware schema/query implementation, integration tests and backup/restore procedures; changing only the connection string or driver is not sufficient.
+
 ## What it is
 
 Euryphos is being built to provide one reliable view of an organization's managed computers, followed by controlled, auditable operations across individual devices, groups, or the fleet.
