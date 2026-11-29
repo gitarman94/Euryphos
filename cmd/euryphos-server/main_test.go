@@ -183,9 +183,7 @@ func TestSQLiteServerAgentProtocol(t *testing.T) {
 
 	server := &Server{db: db, testAdminToken: "admin-test-token"}
 	handler := securityHeaders(routes(server))
-	setupToken, _, err := issueSetupToken(ctx, db, 0)
-	if err != nil { t.Fatal(err) }
-	setupBody := "{\"token\":\"" + setupToken + "\",\"username\":\"test-admin\",\"display_name\":\"Test Admin\",\"password\":\"correct-horse-battery\"}"
+		setupBody := `{"username":"test-admin","password":"correct-horse-battery"}`
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusUnauthorized)
 
@@ -1079,9 +1077,7 @@ func TestAdminSessionAuditSuccessAndFailure(t *testing.T) {
 	defer cancel()
 	if err:=migrate(ctx,db);err!=nil { t.Fatal(err) }
 	handler:=securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
-	setupToken, _, err := issueSetupToken(ctx, db, 0)
-	if err != nil { t.Fatal(err) }
-	setupBody := "{\"token\":\"" + setupToken + "\",\"username\":\"audit-admin\",\"display_name\":\"Audit Admin\",\"password\":\"correct-horse-battery\"}"
+		setupBody := `{"username":"audit-admin","password":"correct-horse-battery"}`
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
 	performRequest(t,handler,http.MethodPost,"/api/v1/auth/session","bad-token",`{"username":"audit-admin","password":"incorrect-password"}`,http.StatusUnauthorized)
 	performRequest(t,handler,http.MethodGet,"/api/v1/groups","bad-token","",http.StatusUnauthorized)
@@ -1207,9 +1203,7 @@ func TestBrowserSessionRequiresCSRFAndSupportsConsole(t *testing.T) {
 		t.Fatalf("console stylesheet was not served: status=%d",consoleStyle.Code)
 	}
 
-	setupToken, _, err := issueSetupToken(ctx, db, 0)
-	if err != nil { t.Fatal(err) }
-	setupBody := "{\"token\":\"" + setupToken + "\",\"username\":\"browser-admin\",\"password\":\"correct-horse-battery\"}"
+		setupBody := `{"username":"browser-admin","password":"correct-horse-battery"}`
 	setupRequest := httptest.NewRequest(http.MethodPost, "/api/v1/auth/setup", strings.NewReader(setupBody))
 	setupResponse := httptest.NewRecorder()
 	handler.ServeHTTP(setupResponse, setupRequest)
@@ -1316,12 +1310,7 @@ func TestAdminSessionPersistsAcrossDatabaseReopen(t *testing.T) {
 	}
 
 	handler := securityHeaders(routes(&Server{db: db, cookieSecure: false}))
-	setupCode, _, err := issueSetupToken(ctx, db, 0)
-	if err != nil {
-		_ = db.Close()
-		t.Fatal(err)
-	}
-	setupBody := `{"token":"` + setupCode + `","username":"restart-admin","display_name":"Restart Admin","password":"restart-test-password"}`
+		setupBody := `{"username":"restart-admin","password":"restart-test-password"}`
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
 
 	loginRequest := httptest.NewRequest(http.MethodPost, "/api/v1/auth/session",
@@ -1707,9 +1696,7 @@ func TestInitialAdministratorSetupRouteLifecycle(t *testing.T) {
 		t.Fatalf("initial setup page did not render expected content: status=%d body=%s", setupBefore.Code, setupBefore.Body.String())
 	}
 
-	setupCode, _, err := issueSetupToken(ctx, db, 0)
-	if err != nil { t.Fatal(err) }
-	setupBody := `{"token":"` + setupCode + `","username":"first-admin","display_name":"First Admin","password":"first-admin-password-long"}`
+		setupBody := `{"username":"first-admin","password":"first-admin-password-long"}`
 	performRequest(t, apiRoutes(server), http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
 
 	loginAfter := httptest.NewRecorder()
@@ -1731,10 +1718,8 @@ func TestResetPrimaryAdminPasswordRevokesSessionsAndRecoveryTokens(t *testing.T)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
-	setupCode, _, err := issueSetupToken(ctx, db, 0)
-	if err != nil { t.Fatal(err) }
-	server := &Server{db: db}
-	setupBody := `{"token":"` + setupCode + `","username":"reset-admin","display_name":"Reset Admin","password":"original-admin-password"}`
+		server := &Server{db: db}
+	setupBody := `{"username":"reset-admin","password":"original-admin-password"}`
 	performRequest(t, apiRoutes(server), http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
 	user, err := loadUserByUsername(ctx, db, "reset-admin")
 	if err != nil { t.Fatal(err) }
@@ -1812,11 +1797,8 @@ func TestOneTimeSetupCodeIsConsumedAndRecoveryResetsExistingAdmin(t *testing.T) 
 	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
 
 	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "test-admin-token", cookieSecure: false}))
-	setupCode, purpose, err := issueSetupToken(ctx, db, 0)
-	if err != nil { t.Fatal(err) }
-	if purpose != "initial_setup" { t.Fatalf("initial token has purpose %q", purpose) }
-
-	firstSetup := `{"token":"`+setupCode+`","username":"primary-admin","display_name":"Primary Admin","password":"first-password-123"}`
+	
+	firstSetup := `{"username":"primary-admin","password":"first-password-123"}`
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", firstSetup, http.StatusOK)
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", firstSetup, http.StatusUnauthorized)
 
@@ -1861,11 +1843,9 @@ func TestAdministratorCanResetAnotherAdministratorsPassword(t *testing.T) {
 	defer cancel()
 	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
 
-	setupCode, _, err := issueSetupToken(ctx, db, 0)
-	if err != nil { t.Fatal(err) }
-	server := &Server{db: db, testAdminToken: "test-admin-token"}
+		server := &Server{db: db, testAdminToken: "test-admin-token"}
 	handler := securityHeaders(routes(server))
-	setupBody := `{"token":"`+setupCode+`","username":"first-admin","display_name":"First Admin","password":"first-admin-password"}`
+	setupBody := `{"username":"first-admin","password":"first-admin-password"}`
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
 
 	var primaryID string
