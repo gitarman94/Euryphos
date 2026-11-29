@@ -34,6 +34,7 @@ type targetState struct {
 	Connected    bool   `json:"connected"`
 	Fingerprint  string `json:"fingerprint,omitempty"`
 	NeedsTrust   bool   `json:"needs_trust"`
+	ExistingInstallation bool `json:"existing_installation"`
 }
 
 type targetConnection struct {
@@ -287,7 +288,8 @@ func inspectTarget(client *ssh.Client, host string, port int, username string) (
 		"printf '__EURYPHOS_SUDO_UID__='; sudo -n id -u 2>/dev/null || true; " +
 		"printf '__EURYPHOS_OS_RELEASE__\n'; cat /etc/os-release; " +
 		"printf '__EURYPHOS_SYSTEMD__='; command -v systemctl || true; " +
-		"printf '__EURYPHOS_APT__='; command -v apt-get || true"
+		"printf '__EURYPHOS_APT__='; command -v apt-get || true; " +
+		"printf '__EURYPHOS_EXISTING__='; if [ -x /opt/euryphos/current/euryphos-server ]; then echo yes; else echo no; fi"
 	output, err := remoteOutput(client, command)
 	if err != nil {
 		return targetState{}, false, fmt.Errorf("could not inspect the remote server: %w", err)
@@ -311,9 +313,10 @@ func inspectTarget(client *ssh.Client, host string, port int, username string) (
 	if !canRoot {
 		return targetState{}, false, errors.New("the SSH account must be root or have non-interactive sudo access to root")
 	}
+	existing := captureValue(output, "__EURYPHOS_EXISTING__") == "yes"
 	return targetState{
 		Host: host, Port: port, Username: username, OS: "Debian", Version: version,
-		Architecture: arch, CanRoot: true, Connected: true,
+		Architecture: arch, CanRoot: true, Connected: true, ExistingInstallation: existing,
 	}, uid != "0", nil
 }
 
