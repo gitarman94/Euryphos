@@ -170,7 +170,7 @@ preflight_resources() {
   fi
 }
 offer_container_reboot() {
-  local answer reboot_file=""
+  local reboot_file=""
   if [[ -e /run/reboot-required ]]; then
     reboot_file="/run/reboot-required"
   elif [[ -e /var/run/reboot-required ]]; then
@@ -178,30 +178,15 @@ offer_container_reboot() {
   fi
   if [[ -n "$reboot_file" ]]; then
     printf '\n'
-    ui_warn "Debian has marked this container as requiring a reboot after package maintenance."
+    ui_warn "Debian reports that this container requires a reboot after package maintenance."
     if [[ -s "$reboot_file" ]]; then
       printf '[euryphos] Reboot marker details:\n'
       sed 's/^/[euryphos]   /' "$reboot_file"
     fi
-    ui_warn "This affects the entire Debian container and interrupts every service in it. It does not reboot the Proxmox hypervisor."
-    if [[ -r /dev/tty && -w /dev/tty ]]; then
-      printf '[euryphos] Reboot this Debian container now? [y/N] ' > /dev/tty
-      read -r answer < /dev/tty || answer=""
-      case "$answer" in
-        y|Y|yes|YES)
-          log "Operator approved Debian container reboot."
-          sync
-          systemctl reboot
-          ;;
-        *)
-          ui_warn "Container reboot deferred. Schedule it during an approved maintenance window with: systemctl reboot"
-          ;;
-      esac
-    else
-      ui_warn "No interactive terminal is available; no reboot was attempted. Schedule it during an approved maintenance window with: systemctl reboot"
-    fi
+    ui_warn "No reboot was performed. A reboot interrupts every service in this Debian container, but does not reboot the Proxmox hypervisor."
+    ui_warn "Schedule a separate maintenance window and reboot manually with: systemctl reboot"
   else
-    ui_ok "No Debian container reboot is required; the approved application maintenance has completed."
+    ui_ok "No Debian container reboot is currently required."
   fi
 }
 
@@ -275,34 +260,6 @@ case "$MODE" in
 esac
 log "Installer revision ${INSTALLER_REVISION}."
 
-confirm_service_activation() {
-  local answer
-  [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]] || return 0
-
-  printf '\n[euryphos] NEW RELEASE STAGED — SERVICE RESTART APPROVAL\n'
-  printf '[euryphos] New release: %s\n' "$VERSION"
-  printf '[euryphos] Current service: %s (still running on the existing release)\n' "$SERVICE"
-  printf '[euryphos] Restarting now will briefly interrupt the web UI and API, create/validate the final SQLite backup, and activate the staged release.\n'
-  printf '[euryphos] This will restart only %s; it will not reboot Debian or Proxmox.\n' "$SERVICE"
-  if [[ -r /dev/tty && -w /dev/tty ]]; then
-    printf '\n[euryphos] Restart %s now to activate this release? [y/N] ' "$SERVICE" > /dev/tty
-    read -r answer < /dev/tty || answer=""
-    case "$answer" in
-      y|Y|yes|YES)
-        log "Operator approved the staged release activation and service restart."
-        ;;
-      *)
-        DEFER_ACTIVATION=1
-        log "Operator deferred service restart; the current release remains active and the new release remains staged."
-        ;;
-    esac
-  elif [[ "${EURYPHOS_CONFIRM_UPGRADE:-0}" == "1" ]]; then
-    log "Non-interactive change-control approval authorizes the staged service restart."
-  else
-    die "Service activation requires interactive approval. For controlled automation only, set EURYPHOS_CONFIRM_UPGRADE=1."
-  fi
-}
-
 confirm_data_purge() {
   local answer
   [[ -r /dev/tty && -w /dev/tty ]] || die "Destructive purge requires an interactive terminal."
@@ -321,11 +278,9 @@ confirm_upgrade_window() {
   printf '\n[euryphos] MAINTENANCE IMPACT REVIEW\n'
   printf '[euryphos] Operation: %s\n' "$MODE"
   printf '[euryphos] Current service state: %s\n' "${active_state:-unknown}"
-  printf '[euryphos] - The new Go application will be staged before the maintenance interruption.\n'
-  printf '[euryphos] - SQLite will be backed up and integrity-checked before activation.\n'
-  printf '[euryphos] - Only %s will be stopped/restarted to load the new application and run startup schema checks.\n' "$SERVICE"
-  printf '[euryphos] - The web UI and API will be briefly unavailable during that service restart.\n'
-  printf '[euryphos] - The Debian container and Proxmox host will NOT be rebooted by a normal upgrade.\n'
+  printf '[euryphos] - Approval authorizes staging the new Go application and restarting %s once staging and backup checks pass.\n' "$SERVICE"
+  printf '[euryphos] - The web UI and API will be briefly unavailable during that single service restart.\n'
+  printf '[euryphos] - The Debian container and Proxmox host will NOT be rebooted by this installer.\n'
   printf '[euryphos] - Existing accounts, browser sessions, device records, configuration, and history are to be preserved.\n'
   printf '[euryphos] - %s\n' "$reboot_note"
   if [[ -r /dev/tty && -w /dev/tty ]]; then
@@ -336,7 +291,7 @@ confirm_upgrade_window() {
       *) die "Upgrade cancelled before package changes; the running service was not intentionally interrupted." ;;
     esac
   elif [[ "${EURYPHOS_CONFIRM_UPGRADE:-0}" == "1" ]]; then
-    ui_warn "Upgrade confirmation supplied non-interactively via EURYPHOS_CONFIRM_UPGRADE=1."
+    ui_warn "Non-interactive maintenance approval supplied via EURYPHOS_CONFIRM_UPGRADE=1; staging and the single service restart are authorized."
   else
     die "Upgrade requires an interactive maintenance approval. For controlled automation only, set EURYPHOS_CONFIRM_UPGRADE=1."
   fi
@@ -658,21 +613,6 @@ case "$UNIT_ACTIVE_STATE" in
     die "Cannot safely determine whether $SERVICE is running (load state: $UNIT_LOAD_STATE; active state: $UNIT_ACTIVE_STATE)."
     ;;
 esac
-
-DEFER_ACTIVATION=0
-confirm_service_activation
-if [[ "$DEFER_ACTIVATION" -eq 1 ]]; then
-  ui_section "6/6  Release staged; activation deferred"
-  ui_ok "The existing Euryphos service was left running; no restart was performed."
-  ui_ok "Staged release: $NEW_RELEASE"
-  ui_warn "The staged version is not active yet. Rerun the same upgrade command during an approved maintenance window to activate it."
-  ui_ok "Service status: systemctl status $SERVICE"
-  ui_ok "Logs: journalctl -u $SERVICE -f"
-  if [[ -e /run/reboot-required || -e /var/run/reboot-required ]]; then
-    ui_warn "Debian also reports a pending container reboot. No reboot was attempted because service activation was deferred."
-  fi
-  exit 0
-fi
 
 # Binary download, checksum validation, build, and release staging are complete.
 # Now stop only the Euryphos application service. SQLite is embedded in this
