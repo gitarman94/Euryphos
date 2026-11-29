@@ -244,6 +244,34 @@ func (s *Server) completeSetup(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusBadRequest, response{"error": err.Error()})
 		return
 	}
+	failures, err := loginFailures(r.Context(), s.db, r, "auth.setup.failure")
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "setup_check_failed"})
+		return
+	}
+	if failures >= maxLoginFailures {
+		write(w, http.StatusTooManyRequests, response{"error": "setup_rate_limited"})
+		return
+	}
+	var preflightHash, preflightPurpose, preflightExpiry string
+	if err := s.db.QueryRowContext(r.Context(),
+		"SELECT token_hash,purpose,expires_at FROM setup_tokens WHERE id=1").
+		Scan(&preflightHash, &preflightPurpose, &preflightExpiry); err != nil || !constantHashMatch(preflightHash, in.Token) {
+		_ = auditEvent(r.Context(), s.db, r, "setup-token", "", "auth.setup.failure", "denied",
+			"account", in.Username, map[string]any{"reason": "invalid_or_used_token"})
+		write(w, http.StatusUnauthorized, response{"error": "invalid_or_used_setup_code"})
+		return
+	}
+	preflightExpires, err := time.Parse(time.RFC3339Nano, preflightExpiry)
+	if err != nil || !time.Now().Before(preflightExpires) {
+		_, _ = s.db.ExecContext(r.Context(), "DELETE FROM setup_tokens WHERE id=1")
+		_ = auditEvent(r.Context(), s.db, r, "setup-token", "", "auth.setup.failure", "denied",
+			"account", in.Username, map[string]any{"reason": "expired_token"})
+		write(w, http.StatusUnauthorized, response{"error": "setup_code_expired"})
+		return
+	}
+	_ = preflightPurpose // Re-read and validate the purpose inside the transaction below.
+
 	passwordHash, err := hashPassword(in.Password)
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "password_hash_failed"})
