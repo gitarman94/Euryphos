@@ -275,50 +275,30 @@ confirm_upgrade_window() {
   fi
   printf '\n[euryphos] MAINTENANCE IMPACT REVIEW\n'
   printf '[euryphos] Operation: %s\n' "$MODE"
-  printf '[euryphos] Current service state: %s\n' "${active_state:-unknown}"
+  printf '[euryphos] Current service state: %s\n' "\${active_state:-unknown}"
   printf '[euryphos] - System and resource pre-flight checks are complete; review the results above before approving.\n'
-  printf '[euryphos] - Approval authorizes dependency installation, download, build, and staging of the new Go application.\n'
-  printf '[euryphos] - A second approval will be requested after staging, immediately before interrupting the service.\n'
+  printf '[euryphos] - Approval authorizes dependency installation, download, build, release staging, verified database backup, service restart, health checks and automatic rollback if activation fails.\n'
+  printf '[euryphos] - The web UI/API will be briefly unavailable during the service restart.\n'
   printf '[euryphos] - The Debian container and Proxmox host will NOT be rebooted by this installer.\n'
   printf '[euryphos] - Existing accounts, browser sessions, device records, configuration, and history are to be preserved.\n'
   printf '[euryphos] - %s\n' "$reboot_note"
-  if [[ -r /dev/tty && -w /dev/tty ]]; then
+  if [[ "\${EURYPHOS_CONFIRM_UPGRADE:-0}" == "1" ]]; then
+    log "Maintenance approval supplied by the authorized controller; staging and service activation are approved."
+  elif [[ -r /dev/tty && -w /dev/tty ]]; then
     printf '\n[euryphos] Proceed with this maintenance operation? [y/N] ' > /dev/tty
     read -r answer < /dev/tty || answer=""
     case "$answer" in
-      y|Y|yes|YES) log "Maintenance approved by the operator." ;;
+      y|Y|yes|YES) log "Maintenance approved by the operator; this single approval covers service activation." ;;
       *) die "Upgrade cancelled before package changes; the running service was not intentionally interrupted." ;;
     esac
-  elif [[ "${EURYPHOS_CONFIRM_UPGRADE:-0}" == "1" ]]; then
-    ui_warn "Non-interactive maintenance approval supplied via EURYPHOS_CONFIRM_UPGRADE=1; staging and service activation are authorized."
   else
-    die "Upgrade requires an interactive maintenance approval. For controlled automation only, set EURYPHOS_CONFIRM_UPGRADE=1."
+    die "Upgrade requires interactive approval or an explicit EURYPHOS_CONFIRM_UPGRADE=1 approval from a trusted controller."
   fi
 }
 
 confirm_service_activation() {
-  local answer
   [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]] || return 0
-  if [[ -r /dev/tty && -w /dev/tty ]]; then
-    printf '\n[euryphos] RELEASE STAGED — SERVICE ACTIVATION REVIEW\n'
-    printf '[euryphos] The new release has been downloaded, built, and verified.\n'
-    printf '[euryphos] Proceeding will stop %s, create and validate the final SQLite backup, switch the active release, and restart %s.\n' "$SERVICE" "$SERVICE"
-    printf '[euryphos] The API and web UI will be briefly unavailable during this service restart. The Debian CT and Proxmox host will not be rebooted.\n'
-    printf '\n[euryphos] Activate the staged release and restart the service now? [y/N] ' > /dev/tty
-    read -r answer < /dev/tty || answer=""
-    case "$answer" in
-      y|Y|yes|YES) log "Service activation approved by the operator." ;;
-      *)
-        log "Service activation declined. The current service remains running; the verified release remains staged at $NEW_RELEASE."
-        log "Run the upgrade command again during the next maintenance window to activate the staged release."
-        exit 0
-        ;;
-    esac
-  elif [[ "${EURYPHOS_CONFIRM_UPGRADE:-0}" == "1" ]]; then
-    log "Non-interactive service activation approved via EURYPHOS_CONFIRM_UPGRADE=1."
-  else
-    die "Service activation requires an interactive approval. For controlled automation only, set EURYPHOS_CONFIRM_UPGRADE=1."
-  fi
+  log "Using the existing maintenance approval for service activation; no second approval is required."
 }
 
 reset_primary_password() {
