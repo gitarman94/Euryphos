@@ -1981,3 +1981,26 @@ func TestServerListenerUsesIPv4Only(t *testing.T) {
 		t.Fatalf("listener did not bind an IPv4 address: %#v", listener.Addr())
 	}
 }
+
+func TestInitialAdministratorBootstrapRejectsRemoteCallers(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "bootstrap-loopback.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	server := &Server{db: db}
+	body := strings.NewReader(`{"username":"bootstrap-admin","password":"a-long-enough-bootstrap-password"}`)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/setup", body)
+	request.RemoteAddr = "192.0.2.25:43210"
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	apiRoutes(server).ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("remote bootstrap request status = %d, want %d: %s", recorder.Code, http.StatusForbidden, recorder.Body.String())
+	}
+}
