@@ -1130,7 +1130,7 @@ New client: `scripts/cluster-update.sh`.
 
 - Runs from an administrator workstation rather than requiring a display or terminal session on every target server. It requires Bash, curl, jq and OpenSSH; WSL and macOS environments can use their installed command-line tools.
 - Connects to the Master through HTTPS, authenticates using the current Euryphos administrator login API, retrieves the manifest and creates a plan. `--plan-only` performs discovery without changing a host.
-- Requires a separate explicit typed approval before update execution.
+- Requires one explicit typed approval before update execution. The remote installer receives the approved-operation flag so it does not request duplicate maintenance/activation approval; a remote sudo password prompt, when required by the host, is still an authentication challenge.
 - Downloads the current installer script pinned to a resolved Git commit, validates its Bash syntax, then runs the existing `upgrade` action on the remote target using SSH.
 - Requires strict SSH host-key checking. It uses the operator's existing OpenSSH config/agent; the remote target's SSH user, SSH certificate/key, proxy jump and supported GSSAPI/Kerberos behavior are configured on the workstation, not stored in the manifest.
 - The manifest's privilege setting is currently limited to `sudo` or `none`. The remote installer performs its own preflight, maintenance approvals, backup, release verification, service-health check and rollback logic.
