@@ -92,7 +92,7 @@ func (s *Server) deploymentManifest(w http.ResponseWriter, r *http.Request) {
 	if path == "" {
 		path = defaultDeploymentManifestPath
 	}
-	info, err := os.Stat(path)
+	info, err := os.Lstat(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			write(w, http.StatusNotFound, response{"error": "deployment_manifest_not_initialized"})
@@ -101,7 +101,7 @@ func (s *Server) deploymentManifest(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusInternalServerError, response{"error": "deployment_manifest_unavailable"})
 		return
 	}
-	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > 1<<20 {
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() <= 0 || info.Size() > 1<<20 {
 		write(w, http.StatusInternalServerError, response{"error": "deployment_manifest_invalid"})
 		return
 	}
