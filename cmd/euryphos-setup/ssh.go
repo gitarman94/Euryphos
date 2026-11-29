@@ -90,6 +90,7 @@ func validSSHUsername(username string) bool {
 
 func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 	a.mu.Lock()
+	a.plan = nil
 	if a.pending != nil && a.pending.authCloser != nil {
 		_ = a.pending.authCloser.Close()
 	}
@@ -545,6 +546,7 @@ func remoteOutput(client *ssh.Client, command string) (string, error) {
 }
 
 func (a *setupApp) closeTargetLocked() {
+	a.plan = nil
 	if a.target != nil {
 		_ = a.target.client.Close()
 		if a.target.authCloser != nil { _ = a.target.authCloser.Close() }
