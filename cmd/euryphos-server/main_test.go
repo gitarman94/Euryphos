@@ -1183,6 +1183,14 @@ func TestBrowserSessionRequiresCSRFAndSupportsConsole(t *testing.T) {
 	if setupPage.Code != http.StatusOK || !strings.Contains(setupPage.Body.String(), "Initial administrator setup") {
 		t.Fatalf("initial administrator setup page did not render: status=%d", setupPage.Code)
 	}
+	if strings.Contains(setupPage.Body.String(), "Display name") || strings.Contains(setupPage.Body.String(), "newAdminDisplayName") {
+		t.Fatal("initial administrator setup should not ask for a display name")
+	}
+	setupScript := httptest.NewRecorder()
+	handler.ServeHTTP(setupScript, httptest.NewRequest(http.MethodGet, "/assets/setup.js", nil))
+	if setupScript.Code != http.StatusOK || strings.Contains(setupScript.Body.String(), "display_name") || strings.Contains(setupScript.Body.String(), "newAdminDisplayName") {
+		t.Fatalf("setup script still submits a display name: status=%d", setupScript.Code)
+	}
 	loginScript := httptest.NewRecorder()
 	handler.ServeHTTP(loginScript, httptest.NewRequest(http.MethodGet, "/assets/login.js", nil))
 	if loginScript.Code != http.StatusOK || !strings.Contains(loginScript.Body.String(), "username") {
@@ -1201,7 +1209,7 @@ func TestBrowserSessionRequiresCSRFAndSupportsConsole(t *testing.T) {
 
 	setupToken, _, err := issueSetupToken(ctx, db, 0)
 	if err != nil { t.Fatal(err) }
-	setupBody := "{\"token\":\"" + setupToken + "\",\"username\":\"browser-admin\",\"display_name\":\"Browser Admin\",\"password\":\"correct-horse-battery\"}"
+	setupBody := "{\"token\":\"" + setupToken + "\",\"username\":\"browser-admin\",\"password\":\"correct-horse-battery\"}"
 	setupRequest := httptest.NewRequest(http.MethodPost, "/api/v1/auth/setup", strings.NewReader(setupBody))
 	setupResponse := httptest.NewRecorder()
 	handler.ServeHTTP(setupResponse, setupRequest)
