@@ -229,12 +229,9 @@ func (s *Server) completeSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	in.Username = strings.TrimSpace(in.Username)
 	in.DisplayName = strings.TrimSpace(in.DisplayName)
-	if !validUsername(in.Username) {
+	if in.Username != "" && !validUsername(in.Username) {
 		write(w, http.StatusBadRequest, response{"error": "invalid_username"})
 		return
-	}
-	if in.DisplayName == "" {
-		in.DisplayName = in.Username
 	}
 	if len(in.DisplayName) > 120 {
 		write(w, http.StatusBadRequest, response{"error": "display_name_too_long"})
@@ -308,6 +305,13 @@ func (s *Server) completeSetup(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	switch purpose {
 	case "initial_setup":
+		if !validUsername(in.Username) {
+			write(w, http.StatusBadRequest, response{"error": "invalid_username"})
+			return
+		}
+		if in.DisplayName == "" {
+			in.DisplayName = in.Username
+		}
 		var count int
 		if err := tx.QueryRowContext(r.Context(), "SELECT count(*) FROM users").Scan(&count); err != nil {
 			write(w, http.StatusInternalServerError, response{"error": "setup_failed"})
@@ -318,19 +322,21 @@ func (s *Server) completeSetup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, err = tx.ExecContext(r.Context(),
-			"INSERT INTO users(id,username,display_name,password_hash,role) VALUES(?,?,?,?, 'admin')",
+			"INSERT INTO users(id,username,display_name,password_hash,role,is_primary) VALUES(?,?,?,?, 'admin',1)",
 			uuid(), in.Username, in.DisplayName, passwordHash)
 	case "account_recovery":
-		var userID string
+		var primaryID string
+		var primaryUsername string
 		err = tx.QueryRowContext(r.Context(),
-			"SELECT id FROM users WHERE username=? COLLATE NOCASE AND role='admin' AND disabled=0",
-			in.Username).Scan(&userID)
+			"SELECT id,username FROM users WHERE is_primary=1 AND role='admin' AND disabled=0").
+			Scan(&primaryID, &primaryUsername)
 		if err == nil {
 			_, err = tx.ExecContext(r.Context(),
 				"UPDATE users SET password_hash=?,updated_at=? WHERE id=?",
-				passwordHash, now, userID)
+				passwordHash, now, primaryID)
 			if err == nil {
-				_, err = tx.ExecContext(r.Context(), "DELETE FROM admin_sessions WHERE user_id=?", userID)
+				_, err = tx.ExecContext(r.Context(), "DELETE FROM admin_sessions WHERE user_id=?", primaryID)
+				in.Username = primaryUsername
 			}
 		}
 	default:
@@ -556,8 +562,8 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.db.QueryContext(r.Context(), `SELECT id,username,display_name,role,disabled,created_at,last_login_at
-		FROM users ORDER BY username COLLATE NOCASE`)
+	rows, err := s.db.QueryContext(r.Context(), `SELECT id,username,display_name,role,disabled,created_at,last_login_at,is_primary
+		FROM users ORDER BY is_primary DESC, username COLLATE NOCASE`)
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "user_list_failed"})
 		return
@@ -566,15 +572,16 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 	items := make([]map[string]any, 0)
 	for rows.Next() {
 		var id, username, displayName, role, createdAt string
-		var disabled int
+		var disabled, isPrimary int
 		var lastLogin sql.NullString
-		if err := rows.Scan(&id, &username, &displayName, &role, &disabled, &createdAt, &lastLogin); err != nil {
+		if err := rows.Scan(&id, &username, &displayName, &role, &disabled, &createdAt, &lastLogin, &isPrimary); err != nil {
 			write(w, http.StatusInternalServerError, response{"error": "user_list_failed"})
 			return
 		}
 		items = append(items, map[string]any{
 			"id": id, "username": username, "display_name": displayName, "role": role,
 			"disabled": disabled != 0, "created_at": createdAt, "last_login_at": lastLogin.String,
+			"is_primary": isPrimary != 0,
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -702,8 +709,8 @@ func (s *Server) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 func (s *Server) disableUser(w http.ResponseWriter, r *http.Request) {
 	targetID := r.PathValue("id")
 	var role string
-	var disabled int
-	if err := s.db.QueryRowContext(r.Context(), "SELECT role,disabled FROM users WHERE id=?", targetID).Scan(&role, &disabled); err != nil {
+	var disabled, isPrimary int
+	if err := s.db.QueryRowContext(r.Context(), "SELECT role,disabled,is_primary FROM users WHERE id=?", targetID).Scan(&role, &disabled, &isPrimary); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			write(w, http.StatusNotFound, response{"error": "user_not_found"})
 		} else {
@@ -713,6 +720,10 @@ func (s *Server) disableUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if disabled != 0 {
 		write(w, http.StatusOK, response{"status": "already_disabled"})
+		return
+	}
+	if isPrimary != 0 {
+		write(w, http.StatusConflict, response{"error": "cannot_disable_primary_administrator"})
 		return
 	}
 	if role == "admin" {
