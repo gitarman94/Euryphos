@@ -33,6 +33,7 @@ type Server struct {
 	onlineGrace             time.Duration
 	jobStaleAfter           time.Duration
 	cookieSecure            bool
+	uiPort                  string
 }
 
 type response map[string]any
@@ -83,43 +84,78 @@ func run() error {
 		}
 		jobStaleSeconds = parsed
 	}
+	uiAddr := env("EURYPHOS_LISTEN", ":8080")
+	apiAddr := env("EURYPHOS_API_LISTEN", ":80")
+	if uiAddr == apiAddr {
+		return errors.New("EURYPHOS_LISTEN and EURYPHOS_API_LISTEN must use different addresses")
+	}
 	s := &Server{db: db, adminToken: admin, enrollToken: enroll, onlineGrace: time.Duration(graceSeconds) * time.Second,
 		jobStaleAfter: time.Duration(jobStaleSeconds) * time.Second,
-		cookieSecure: !strings.EqualFold(env("EURYPHOS_COOKIE_SECURE", "true"), "false")}
-	addr := env("EURYPHOS_LISTEN", ":8080")
-	log.Printf("Euryphos Go server listening on %s (SQLite: %s)", addr, env("EURYPHOS_DB_PATH", "./data/euryphos.db"))
-	server := &http.Server{
-		Addr:              addr,
-		Handler:           securityHeaders(routes(s)),
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      60 * time.Second,
-		IdleTimeout:       120 * time.Second,
+		cookieSecure: !strings.EqualFold(env("EURYPHOS_COOKIE_SECURE", "true"), "false"),
+		uiPort: listenPort(uiAddr, "8080")}
+
+	uiListener, err := net.Listen("tcp", uiAddr)
+	if err != nil {
+		return fmt.Errorf("listen for Euryphos web UI on %s: %w", uiAddr, err)
 	}
+	apiListener, err := net.Listen("tcp", apiAddr)
+	if err != nil {
+		_ = uiListener.Close()
+		return fmt.Errorf("listen for Euryphos API on %s: %w", apiAddr, err)
+	}
+	log.Printf("Euryphos web UI listening on %s; API listening on %s (SQLite: %s)", uiAddr, apiAddr, env("EURYPHOS_DB_PATH", "./data/euryphos.db"))
+
+	serverTimeouts := func(addr string, handler http.Handler) *http.Server {
+		return &http.Server{
+			Addr:              addr,
+			Handler:           handler,
+			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       30 * time.Second,
+			WriteTimeout:      60 * time.Second,
+			IdleTimeout:       120 * time.Second,
+		}
+	}
+	uiServer := serverTimeouts(uiAddr, securityHeaders(uiRoutes(s)))
+	apiServer := serverTimeouts(apiAddr, securityHeaders(apiCORS(apiRoutes(s), s.uiPort)))
 
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(signals)
-	serverErrors := make(chan error, 1)
-	go func() {
-		serverErrors <- server.ListenAndServe()
-	}()
+	serverErrors := make(chan error, 2)
+	go func() { serverErrors <- uiServer.Serve(uiListener) }()
+	go func() { serverErrors <- apiServer.Serve(apiListener) }()
+
+	shutdown := func() error {
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer shutdownCancel()
+		var shutdownErrors []error
+		for _, server := range []*http.Server{uiServer, apiServer} {
+			if err := server.Shutdown(shutdownCtx); err != nil {
+				_ = server.Close()
+				shutdownErrors = append(shutdownErrors, err)
+			}
+		}
+		return errors.Join(shutdownErrors...)
+	}
 
 	select {
 	case serveErr := <-serverErrors:
+		shutdownErr := shutdown()
 		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-			return serveErr
+			return fmt.Errorf("Euryphos HTTP listener failed: %w", serveErr)
+		}
+		if shutdownErr != nil {
+			return fmt.Errorf("shut down Euryphos HTTP listeners: %w", shutdownErr)
 		}
 	case sig := <-signals:
-		log.Printf("Received %s; gracefully shutting down HTTP server", sig)
-		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer shutdownCancel()
-		if err := server.Shutdown(shutdownCtx); err != nil {
-			_ = server.Close()
+		log.Printf("Received %s; gracefully shutting down web UI and API listeners", sig)
+		if err := shutdown(); err != nil {
 			return fmt.Errorf("graceful HTTP shutdown: %w", err)
 		}
-		if serveErr := <-serverErrors; serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-			return serveErr
+		for i := 0; i < 2; i++ {
+			if serveErr := <-serverErrors; serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+				return serveErr
+			}
 		}
 	}
 
@@ -129,14 +165,26 @@ func run() error {
 
 func routes(s *Server) http.Handler {
 	mux := http.NewServeMux()
+	mux.Handle("/api/", apiHandler(s))
+	mux.Handle("/", uiRoutes(s))
+	return mux
+}
+
+func uiRoutes(s *Server) http.Handler {
+	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.root)
-	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("GET /console", s.admin(s.consolePage))
 	mux.HandleFunc("GET /console/", s.admin(s.consolePage))
 	mux.HandleFunc("GET /assets/login.js", s.loginJS)
 	mux.HandleFunc("GET /assets/app.js", s.consoleJS)
 	mux.HandleFunc("GET /assets/app.css", s.consoleCSS)
+	return mux
+}
+
+func apiRoutes(s *Server) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("POST /api/v1/auth/session", s.authSession)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.admin(s.logoutSession))
 	mux.HandleFunc("GET /api/v1/audit", s.admin(s.auditList))
@@ -167,6 +215,82 @@ func routes(s *Server) http.Handler {
 	mux.HandleFunc("POST /api/v1/groups/{id}/members", s.admin(s.addGroupMembers))
 	mux.HandleFunc("DELETE /api/v1/groups/{id}/members/{deviceID}", s.admin(s.removeGroupMember))
 	return mux
+}
+
+func apiHandler(s *Server) http.Handler {
+	port := s.uiPort
+	if port == "" {
+		port = "8080"
+	}
+	return securityHeaders(apiCORS(apiRoutes(s), port))
+}
+
+func listenPort(address, fallback string) string {
+	_, port, err := net.SplitHostPort(address)
+	if err != nil || port == "" || port == "0" {
+		return fallback
+	}
+	return port
+}
+
+func requestHostname(hostport string) string {
+	if hostname, _, err := net.SplitHostPort(hostport); err == nil {
+		return strings.Trim(hostname, "[]")
+	}
+	return strings.Trim(hostport, "[]")
+}
+
+func originIsUI(originValue, requestHost string, requestTLS bool, uiPort string) bool {
+	origin, err := url.Parse(originValue)
+	if err != nil || origin.User != nil || origin.RawQuery != "" || origin.Fragment != "" || origin.Path != "" {
+		return false
+	}
+	if origin.Scheme != "http" && origin.Scheme != "https" {
+		return false
+	}
+	if (origin.Scheme == "https") != requestTLS {
+		return false
+	}
+	if !strings.EqualFold(origin.Hostname(), requestHostname(requestHost)) {
+		return false
+	}
+	port := origin.Port()
+	if port == "" {
+		if origin.Scheme == "https" {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	return port == uiPort
+}
+
+func apiCORS(next http.Handler, uiPort string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := strings.TrimSpace(r.Header.Get("Origin"))
+		allowed := origin != "" && originIsUI(origin, r.Host, r.TLS != nil, uiPort)
+		if origin != "" {
+			w.Header().Add("Vary", "Origin")
+		}
+		if allowed {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+		}
+		if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
+			w.Header().Add("Vary", "Access-Control-Request-Method")
+			w.Header().Add("Vary", "Access-Control-Request-Headers")
+			if !allowed {
+				http.Error(w, "origin not allowed", http.StatusForbidden)
+				return
+			}
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Accept, Authorization, Content-Type, X-Euryphos-CSRF")
+			w.Header().Set("Access-Control-Max-Age", "600")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // openDatabase uses the pure-Go modernc SQLite driver. SQLite WAL permits concurrent
@@ -3535,7 +3659,16 @@ func securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
+		host := requestHostname(r.Host)
+		if net.ParseIP(host) != nil && strings.Contains(host, ":") {
+			host = "[" + host + "]"
+		}
+		connectSources := "'self'"
+		if host != "" {
+			connectSources += " http://" + host + " https://" + host
+		}
+		policy := "default-src 'self'; script-src 'self'; style-src 'self'; connect-src " + connectSources + "; img-src 'self' data:; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		w.Header().Set("Content-Security-Policy", policy)
 		next.ServeHTTP(w, r)
 	})
 }
