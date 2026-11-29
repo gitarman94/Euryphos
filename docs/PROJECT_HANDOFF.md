@@ -1197,7 +1197,7 @@ It binds to `127.0.0.1:0`, prints the random local URL, and opens the default br
 - Inspects `/etc/os-release`, architecture, systemd, apt and root privilege. Current supported target is Debian 13, and the account must be root or have non-interactive sudo to root.
 - Measures CPU using the visible cgroup quota where available, memory using the cgroup limit where exposed (otherwise labels it as visible system memory), and total/free capacity on the `/var/lib` filesystem. It surfaces the same CPU, RAM and disk baselines used by the installer; undersized resources warn but do not automatically block a small test deployment.
 - Checks TCP 80 (Agent/API) and TCP 8080 (web UI) from the target's listening sockets. Either occupied port blocks Setup before install mutation.
-- Tests outbound access to GitHub and distinguishes verified HTTPS from TCP-only reachability. During plan generation and approval it requests the exact GitHub tarball URL for the pinned source commit; lack of a usable source route blocks installation.
+- Tests outbound access to GitHub and distinguishes verified HTTPS from TCP-only reachability. When target `curl` is available, plan generation and approval request the exact GitHub tarball URL for the pinned source commit. If `curl` is absent, the preflight can only report TCP-only reachability; the actual installer later downloads the archive after installing `curl`. No TCP 443 path blocks installation.
 - APT repository preflight is deferred until plan generation. It runs `apt-get update` against the configured Debian source lists using private temporary `Dir::State::lists` and `Dir::Cache` paths, verifies signed repository indexes, disables APT update hooks, and deletes the temporary state afterward. It does not modify system package lists or install packages. Failure blocks plan generation.
 - Server-side plan generation and approval both repeat the hard checks. Resource shortfalls remain warnings; occupied service ports, unreachable GitHub source and failed APT index/signature checks are blockers.
 - Requires the remote SSH service to already be installed, enabled and reachable. A server with no SSH daemon/reachable management channel cannot be bootstrapped over the network; use the hosting console to enable SSH first.
@@ -1209,14 +1209,14 @@ No Master URL, service HTTPS certificate or remote Setup port is used during thi
 
 The Layout screen's **Check package mirrors and generate plan** action invokes the local `POST /api/plan` endpoint. The controller then:
 1. Resolves the current GitHub `main` commit and downloads `scripts/install.sh` from that exact commit to the workstation.
-2. Verifies the target can reach the API tarball endpoint for that exact source commit.
+2. Verifies the target can reach the API tarball endpoint for that exact source commit when `curl` is available; otherwise it records the TCP-only fallback status rather than claiming an HTTPS verification.
 3. Runs the isolated Debian APT mirror/index/signature check described above.
 4. Captures the current target facts and the exact Basic-profile actions.
 5. Creates a 128-bit random plan ID, a SHA-256 digest over the plan metadata/actions/target/source/checksum, and a 15-minute expiry. The exact installer bytes and target SSH connection are held in memory for this Setup process.
 
 The Review screen displays the plan ID/digest, target, profile, source commit, installer SHA-256, timestamps and action list. The **Approve this plan and install** request must present the matching plan ID and digest. Before accepting, the controller verifies plan expiry/integrity and installer bytes, then rechecks target ports, the exact source archive and APT mirrors. It executes the same in-memory installer bytes that were reviewed; it does not resolve `main` again or download a different installer during approval. Approval consumes the plan once. Reconnecting to another target invalidates the plan.
 
-This is an in-memory initial-install plan, not yet a durable Setup operation journal. A Setup-process exit loses the plan; persistent progress, resume, per-node results and recovery metadata remain part of P1.5.
+This is an in-memory initial-install plan, not yet a durable Setup operation journal. A Setup-process exit loses the plan; persistent progress, resume, per-node results and recovery metadata remain part of P1.5. Debian package versions are not snapshot-pinned by this plan: the check verifies configured APT index/signature access, while the installer refreshes the live indexes and installs the versions then offered by those repositories.
 
 ### Current executable profile and installation
 
