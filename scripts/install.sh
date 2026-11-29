@@ -14,7 +14,7 @@ DATA_DIR="/var/lib/euryphos"
 BACKUP_DIR="${DATA_DIR}/backups"
 SERVICE="euryphos.service"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-11-29.5"
+INSTALLER_REVISION="2026-11-29.6"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -98,7 +98,7 @@ detect_memory_bytes() {
 preflight_resources() {
   local cpu_count memory_info memory_bytes memory_source disk_probe disk_stats
   local disk_total_kib disk_free_kib disk_total_bytes disk_free_bytes
-  local warnings=0 reply
+  local warnings=0
   ui_section "1/6  System and resource pre-flight"
   ui_ok "Operating system: Debian ${VERSION_ID}; systemd is running."
   ui_ok "Architecture: $(uname -m)."
@@ -155,16 +155,7 @@ preflight_resources() {
   if (( warnings > 0 )); then
     printf '\n'
     ui_warn "Pre-flight found ${warnings} warning(s). They do not automatically block a small test deployment, but undersized resources can make builds, startup, and database operations unreliable."
-    if [[ -r /dev/tty && -w /dev/tty ]]; then
-      printf 'Continue with installation using the detected resources? [y/N] ' > /dev/tty
-      read -r reply < /dev/tty || reply=""
-      case "$reply" in
-        y|Y|yes|YES) ui_warn "Continuing despite resource warnings, as requested." ;;
-        *) die "Pre-flight stopped before package installation. Increase CT resources in Proxmox and rerun the installer." ;;
-      esac
-    else
-      ui_warn "No interactive terminal is available; continuing non-interactively with the warnings shown."
-    fi
+    ui_warn "Continuing without another confirmation; review the resource warnings above and size the CT appropriately."
   else
     ui_ok "Resource pre-flight passed the baseline checks."
   fi
