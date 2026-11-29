@@ -234,7 +234,7 @@ case "$MODE" in
     [[ "$#" -eq 2 && ( "${2:-}" == "--purge" || "${2:-}" == "--preserve-data" ) ]] || die "Usage: install.sh reinstall --preserve-data|--purge"
     ;;
   *)
-    die "Usage: install.sh [install|upgrade|uninstall [--purge]|reinstall --purge]"
+    die "Usage: install.sh install|upgrade|uninstall [--purge]|reinstall --preserve-data|--purge"
     ;;
 esac
 log "Installer revision ${INSTALLER_REVISION}."
@@ -272,7 +272,7 @@ remove_installation() {
     ui_ok "Euryphos and all local data have been removed."
   else
     ui_ok "Euryphos binaries and systemd service have been removed."
-    ui_warn "Configuration, tokens, SQLite database, backups, and the euryphos service account were preserved."
+    ui_warn "Configuration, local accounts, device credentials, SQLite database, backups, and the euryphos service account were preserved."
     printf '  Preserved configuration: %s\n  Preserved data:          %s\n' "$CONFIG_DIR" "$DATA_DIR"
   fi
 }
