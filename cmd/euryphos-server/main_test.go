@@ -1661,6 +1661,79 @@ func performRequest(t *testing.T, handler http.Handler, method, path, token, bod
 	return response.Body.Bytes()
 }
 
+func TestInitialAdministratorSetupRouteLifecycle(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "initial-setup.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
+	server := &Server{db: db}
+	ui := uiRoutes(server)
+
+	loginBefore := httptest.NewRecorder()
+	ui.ServeHTTP(loginBefore, httptest.NewRequest(http.MethodGet, "/login", nil))
+	if loginBefore.Code != http.StatusSeeOther || loginBefore.Header().Get("Location") != "/setup" {
+		t.Fatalf("login without an administrator should redirect to setup: status=%d location=%q", loginBefore.Code, loginBefore.Header().Get("Location"))
+	}
+	setupBefore := httptest.NewRecorder()
+	ui.ServeHTTP(setupBefore, httptest.NewRequest(http.MethodGet, "/setup", nil))
+	if setupBefore.Code != http.StatusOK || !strings.Contains(setupBefore.Body.String(), "Initial administrator setup") ||
+		!strings.Contains(setupBefore.Body.String(), "Create the primary administrator account to finish setting up this server.") ||
+		!strings.Contains(setupBefore.Body.String(), "Sessions expire after eight hours. Use HTTPS for remote access.") {
+		t.Fatalf("initial setup page did not render expected content: status=%d body=%s", setupBefore.Code, setupBefore.Body.String())
+	}
+
+	setupCode, _, err := issueSetupToken(ctx, db, 0)
+	if err != nil { t.Fatal(err) }
+	setupBody := `{"token":"` + setupCode + `","username":"first-admin","display_name":"First Admin","password":"first-admin-password-long"}`
+	performRequest(t, apiRoutes(server), http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
+
+	loginAfter := httptest.NewRecorder()
+	ui.ServeHTTP(loginAfter, httptest.NewRequest(http.MethodGet, "/login", nil))
+	if loginAfter.Code != http.StatusOK || !strings.Contains(loginAfter.Body.String(), "Sign in to Euryphos") {
+		t.Fatalf("login should be the only available page after setup: status=%d body=%s", loginAfter.Code, loginAfter.Body.String())
+	}
+	setupAfter := httptest.NewRecorder()
+	ui.ServeHTTP(setupAfter, httptest.NewRequest(http.MethodGet, "/setup", nil))
+	if setupAfter.Code != http.StatusSeeOther || setupAfter.Header().Get("Location") != "/login" {
+		t.Fatalf("setup page should be disabled after first admin creation: status=%d location=%q", setupAfter.Code, setupAfter.Header().Get("Location"))
+	}
+}
+
+func TestResetPrimaryAdminPasswordRevokesSessionsAndRecoveryTokens(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "password-reset.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
+	setupCode, _, err := issueSetupToken(ctx, db, 0)
+	if err != nil { t.Fatal(err) }
+	server := &Server{db: db}
+	setupBody := `{"token":"` + setupCode + `","username":"reset-admin","display_name":"Reset Admin","password":"original-admin-password"}`
+	performRequest(t, apiRoutes(server), http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
+	user, err := loadUserByUsername(ctx, db, "reset-admin")
+	if err != nil { t.Fatal(err) }
+	if _, err := db.ExecContext(ctx, "INSERT INTO admin_sessions(token_hash,csrf_hash,user_id,expires_at) VALUES(?,?,?,?)", hash("session-token"), hash("csrf-token"), user.ID, time.Now().UTC().Add(time.Hour).Format(time.RFC3339Nano)); err != nil { t.Fatal(err) }
+	if _, _, err := issueSetupToken(ctx, db, 1); err != nil { t.Fatal(err) }
+
+	newPassword := "a-new-strong-admin-password"
+	if err := resetPrimaryAdminPassword(ctx, db, newPassword); err != nil { t.Fatal(err) }
+	updated, err := loadUserByUsername(ctx, db, "reset-admin")
+	if err != nil { t.Fatal(err) }
+	if !verifyPassword(updated.PasswordHash, newPassword) || verifyPassword(updated.PasswordHash, "original-admin-password") {
+		t.Fatal("primary administrator password was not replaced correctly")
+	}
+	var sessions, tokens, auditEvents int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM admin_sessions WHERE user_id=?", user.ID).Scan(&sessions); err != nil { t.Fatal(err) }
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM setup_tokens").Scan(&tokens); err != nil { t.Fatal(err) }
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM audit_log WHERE event_type='auth.admin.password_reset' AND target_id=? AND outcome='success'", user.ID).Scan(&auditEvents); err != nil { t.Fatal(err) }
+	if sessions != 0 || tokens != 0 || auditEvents != 1 {
+		t.Fatalf("reset side effects incorrect: remaining sessions=%d recovery tokens=%d audit events=%d", sessions, tokens, auditEvents)
+	}
+}
+
 func TestSplitListenersAndBrowserCORS(t *testing.T) {
 	server := &Server{uiPort: "8080"}
 	uiHandler := uiRoutes(server)
