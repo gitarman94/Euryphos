@@ -36,6 +36,7 @@ type Server struct {
 	jobStaleAfter           time.Duration
 	cookieSecure            bool
 	uiPort                  string
+	config                  *ConfigManager
 }
 
 type response map[string]any
@@ -69,6 +70,10 @@ func run() error {
 			return fmt.Errorf("SQLite schema initialization/upgrade failed: %w", err)
 		}
 	}
+	config, err := NewConfigManager(ctx, db)
+	if err != nil {
+		return fmt.Errorf("load server configuration: %w", err)
+	}
 
 	graceSeconds := 90
 	if raw := os.Getenv("EURYPHOS_ONLINE_GRACE_SECONDS"); raw != "" {
@@ -91,7 +96,7 @@ func run() error {
 	if uiAddr == apiAddr {
 		return errors.New("EURYPHOS_LISTEN and EURYPHOS_API_LISTEN must use different addresses")
 	}
-	s := &Server{db: db, onlineGrace: time.Duration(graceSeconds) * time.Second,
+	s := &Server{db: db, config: config, onlineGrace: time.Duration(graceSeconds) * time.Second,
 		jobStaleAfter: time.Duration(jobStaleSeconds) * time.Second,
 		cookieSecure: !strings.EqualFold(env("EURYPHOS_COOKIE_SECURE", "true"), "false"),
 		uiPort: listenPort(uiAddr, "8080")}
@@ -193,6 +198,8 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/setup", s.completeSetup)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.admin(s.logoutSession))
 	mux.HandleFunc("GET /api/v1/audit", s.admin(s.auditList))
+	mux.HandleFunc("GET /api/v1/settings", s.admin(s.listServerSettings))
+	mux.HandleFunc("PUT /api/v1/settings/{key}", s.admin(s.updateServerSetting))
 	mux.HandleFunc("GET /api/v1/users", s.admin(s.listUsers))
 	mux.HandleFunc("POST /api/v1/users", s.admin(s.createUser))
 	mux.HandleFunc("POST /api/v1/users/{id}/password", s.admin(s.resetUserPassword))
@@ -364,6 +371,17 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			version INTEGER PRIMARY KEY,
 			applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)`,
+		`CREATE TABLE IF NOT EXISTS server_config (
+			setting_key TEXT PRIMARY KEY,
+			setting_value TEXT NOT NULL,
+			default_value TEXT NOT NULL,
+			value_type TEXT NOT NULL CHECK(value_type IN ('integer','boolean','string','json')),
+			category TEXT NOT NULL,
+			description TEXT NOT NULL DEFAULT '',
+			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_by TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_server_config_category ON server_config(category, setting_key)`,
 		`CREATE TABLE IF NOT EXISTS devices (
 			id TEXT PRIMARY KEY,
 			database_id INTEGER,
@@ -662,6 +680,9 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return err
 		}
+	}
+	if err := seedServerConfig(ctx, tx); err != nil {
+		return err
 	}
 	for _, column := range []struct {
 		name string
