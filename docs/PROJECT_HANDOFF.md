@@ -500,7 +500,7 @@ Each OS/release/architecture is independently qualified. Shared package-manager 
 
 Both the server and `Euryphos-Agent` repositories are public. No GitHub token is needed to retrieve either public installer or source. The Linux agent installer now authenticates enrollment using a named local account; the administrator or a reusable `enroller` user supplies a username and password interactively. The password is not written to the agent configuration.
 
-All server installer actions run as root inside the supported Debian 13 systemd CT. The current installer revision is `2026-11-29.3`. Source-build mode downloads the current public server source, builds it locally with Debian's Go toolchain, and keeps the Go toolchain in the CT.
+All server installer actions run as root inside the supported Debian 13 systemd CT. The current installer revision is `2026-11-29.4`. Source-build mode downloads the current public server source, builds it locally with Debian's Go toolchain, and keeps the Go toolchain in the CT.
 
 **Initial install:**
 
@@ -515,6 +515,12 @@ On a clean install, the installer detects the empty account database, creates a 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | EURYPHOS_SOURCE_BUILD=1 bash -s -- upgrade
 ```
+
+Before changing files or packages, revision 2026-11-29.4 shows a maintenance impact review and requires approval from the operator. It explains that the API and UI will be briefly interrupted and that a normal software upgrade does not reboot the Debian CT or Proxmox host. The installer stages/downloads/builds the new release while the running service remains online, creates a live SQLite `.backup` snapshot, and validates it with `PRAGMA integrity_check`. Only after those checks does it stop and restart `euryphos.service`. SQLite is embedded; it is not a separate daemon, and schema compatibility changes run as part of Euryphos startup. If the service was inactive before the update, the installer preserves that inactive state.
+
+At completion, the installer checks for Debian's `/run/reboot-required` marker. If present, it displays the marker details and asks whether to reboot the Debian container. The default is no; declining defers the reboot. This operation never reboots the Proxmox hypervisor. If no marker exists, it reports that no container reboot is required. For an explicitly approved non-interactive change window, set `EURYPHOS_CONFIRM_UPGRADE=1`; without a TTY or this explicit override, an upgrade stops before package changes.
+
+Browser sessions are persisted in SQLite and have an eight-hour lifetime. A normal service restart must not invalidate them. The upgrade path does not clear `admin_sessions`; an unexpected forced sign-in after a routine upgrade should be treated as an authentication/session defect and investigated, not as intended maintenance behavior.
 
 A normal upgrade does not issue a new recovery code and does not reset user passwords. When upgrading from the previous global-token version, the installer removes the retired `EURYPHOS_ADMIN_TOKEN` and `EURYPHOS_ENROLLMENT_TOKEN` entries from `/etc/euryphos/euryphos.env`; account and per-device credentials replace those global secrets.
 
@@ -554,14 +560,16 @@ The server uses `EURYPHOS_LISTEN=0.0.0.0:8080` for the IPv4-only web UI and `EUR
 
 ### Non-data-destructive upgrade contract
 
-1. Download and checksum-verify the release before stopping the active service.
-2. Stop systemd service and wait for both HTTP listeners to stop; the server handles SIGTERM/SIGINT, gracefully shuts down the UI and API servers, and closes SQLite.
-3. Use the SQLite backup API via `sqlite3 .backup` to create a consistent pre-upgrade snapshot; validate it with `PRAGMA integrity_check`.
+1. Download, checksum-verify, build (when source-build mode is selected), and stage the release while the current service remains online.
+2. Create a consistent online SQLite snapshot with `sqlite3 .backup`; validate it with `PRAGMA integrity_check`. Do not stop the application merely to create the backup.
+3. Inspect setup/recovery state, then stop only `euryphos.service` immediately before activation. The server handles SIGTERM/SIGINT, gracefully shuts down the UI and API listeners, and closes its SQLite handles.
 4. Never overwrite the live DB, config file, generated tokens, or agent device credentials as part of binary installation.
-5. Install the release into a new immutable version directory and switch `current` using an atomic symlink rename.
-6. Start the service and verify `GET http://127.0.0.1:80/api/health` plus `GET http://127.0.0.1:8080/login` locally (or the configured listener ports).
-7. If startup/health fails, stop the new process, restore the prior symlink and service unit, remove stale WAL/SHM sidecars, restore the SQLite backup, and restart the old version.
-8. Keep the pre-upgrade backup for manual recovery even after a successful upgrade.
+5. Install the release into a new immutable version directory, switch `current` using an atomic symlink rename, and reload systemd's unit definitions.
+6. Restart only `euryphos.service` when it was active before the update. If it was inactive, preserve that state. A first install starts the new service.
+7. On an active service, verify `GET http://127.0.0.1:80/api/health` plus `GET http://127.0.0.1:8080/login` locally (or the configured listener ports).
+8. If startup/health fails, stop the new process, restore the prior symlink and service unit, remove stale WAL/SHM sidecars, restore the SQLite backup, and restart the old version.
+9. Keep the pre-upgrade backup for manual recovery even after a successful upgrade.
+10. Do not reboot the Debian container or Proxmox hypervisor for an application-only change. Prompt before rebooting the Debian container only when the OS reports `/run/reboot-required`; never reboot automatically.
 
 A version's Go schema initializer may only make compatible additive changes automatically. Never use an application upgrade to wipe/reseed populated data. Before shipping any schema change, test it against a copy of a populated prior-version DB and prove devices, credentials, history, groups, jobs, audit, and sessions are preserved.
 
