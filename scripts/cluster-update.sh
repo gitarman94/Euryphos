@@ -65,7 +65,7 @@ esac
 while [[ "$MASTER_URL" == */ ]]; do MASTER_URL="${MASTER_URL%/}"; done
 
 [[ "$VERSION" == "" || "$VERSION" =~ ^[A-Za-z0-9._-]{1,80}$ ]] || die "The release version contains unsupported characters."
-for required in curl jq ssh bash; do
+for required in curl jq ssh scp bash; do
   command -v "$required" >/dev/null 2>&1 || die "Required workstation command not found: $required"
 done
 
@@ -183,24 +183,34 @@ curl --silent --show-error --fail --location --connect-timeout 10 --max-time 60 
   "https://raw.githubusercontent.com/${OWNER}/${REPO}/${SOURCE_SHA}/scripts/install.sh" -o "$REMOTE_INSTALLER" || die "Could not download the pinned server installer."
 bash -n "$REMOTE_INSTALLER" || die "The downloaded installer did not pass Bash syntax validation."
 
-REMOTE_COMMAND="bash -s -- upgrade"
+REMOTE_SCRIPT="/tmp/euryphos-installer-$SOURCE_SHA-$$.sh"
+SCP_ARGS=(-o StrictHostKeyChecking=yes -o BatchMode=no -o ConnectTimeout=15 -P "$REMOTE_PORT")
+log "Transferring the pinned installer to $REMOTE_HOST using SCP with strict host-key verification."
+if ! scp "${SCP_ARGS[@]}" "$REMOTE_INSTALLER" "$REMOTE_HOST:$REMOTE_SCRIPT"; then
+  die "Could not transfer the installer to $REMOTE_HOST. No update was started."
+fi
+
+REMOTE_COMMAND="chmod 700 '$REMOTE_SCRIPT' || exit 1; "
 if [[ "$ELEVATION" == "sudo" ]]; then
   if [[ -n "$VERSION" ]]; then
-    REMOTE_COMMAND="sudo env EURYPHOS_VERSION=$VERSION bash -s -- upgrade"
+    REMOTE_COMMAND+="sudo env EURYPHOS_VERSION=$VERSION bash '$REMOTE_SCRIPT' upgrade; "
   else
-    REMOTE_COMMAND="sudo bash -s -- upgrade"
+    REMOTE_COMMAND+="sudo bash '$REMOTE_SCRIPT' upgrade; "
   fi
 else
   if [[ -n "$VERSION" ]]; then
-    REMOTE_COMMAND="env EURYPHOS_VERSION=$VERSION bash -s -- upgrade"
+    REMOTE_COMMAND+="env EURYPHOS_VERSION=$VERSION bash '$REMOTE_SCRIPT' upgrade; "
+  else
+    REMOTE_COMMAND+="bash '$REMOTE_SCRIPT' upgrade; "
   fi
 fi
+REMOTE_COMMAND+="status=\$?; rm -f '$REMOTE_SCRIPT'; exit \$status"
 
-log "Connecting to $REMOTE_HOST over SSH. Host-key verification is required; unknown or changed host keys will fail closed."
+log "Connecting to $REMOTE_HOST over SSH. Host-key verification is required; an interactive terminal is allocated only for remote administrator/sudo prompts."
 SSH_ARGS=(-tt -o StrictHostKeyChecking=yes -o BatchMode=no -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -p "$REMOTE_PORT")
-if ! ssh "${SSH_ARGS[@]}" "$REMOTE_HOST" "$REMOTE_COMMAND" < "$REMOTE_INSTALLER"; then
+if ! ssh "${SSH_ARGS[@]}" "$REMOTE_HOST" "$REMOTE_COMMAND"; then
+  ssh "${SSH_ARGS[@]}" "$REMOTE_HOST" "rm -f '$REMOTE_SCRIPT'" >/dev/null 2>&1 || true
   die "Remote upgrade failed on $REMOTE_HOST. The remote installer reports its backup, health-check and rollback result; no additional nodes were changed."
 fi
-
 log "The remote Master installer completed successfully. Check Server → Maintenance for the deployment state."
 log "This early updater currently upgrades the single Master only. NATS and external database component updaters will be enabled after those runtimes are implemented."
