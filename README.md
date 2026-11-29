@@ -96,7 +96,7 @@ Run inside the container as root. The installer builds the Go server from the cu
 apt-get update && apt-get install -y ca-certificates curl && curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | EURYPHOS_SOURCE_BUILD=1 bash -s -- install
 ```
 
-On first installation, the installer prints a **one-time setup code** at the end. Enter it at the web UI to create the first administrator username and password. The code expires after 60 minutes and is consumed when used; only its hash is stored in SQLite. Passwords are salted and hashed, not encrypted or stored in recoverable form.
+On first installation, the installer prints a **one-time setup code** at the end. At the sign-in page, choose **Create administrator** and enter the code to create the primary administrator username and password. After creation, the page returns to normal sign-in. The code expires after 60 minutes and is consumed when used; only its hash is stored in SQLite. Passwords are salted and hashed, not encrypted or stored in recoverable form. An administrator can reset another user's password from Access. The **Reset primary administrator password** recovery option appears only after a data-preserving reinstall issues a fresh recovery code.
 
 The installer supports `upgrade`, data-preserving `uninstall`, destructive `uninstall --purge`, and `reinstall --preserve-data`. The last command reinstalls the server software and issues a fresh one-time administrator recovery code while preserving accounts, device records, inventory, jobs, and audit history. Use it only if every administrator has lost access. `reinstall --purge` remains destructive and permanently deletes the local database, configuration, and backups. See the [server deployment and recovery instructions](docs/PROJECT_HANDOFF.md#11-server-deployment-configuration-reference).
 
@@ -112,7 +112,7 @@ These are initial test figures, not a fleet-capacity guarantee. Actual requireme
 
 ### Secure access
 
-The server uses two listeners: **web UI on TCP 8080** and **agent/API on TCP 80**. Agents should use `http://<server-host>` as their server URL; `/api/health` is available on the API listener. The browser console at `http://<server-host>:8080` sends authenticated API requests to port 80, with credentialed CORS restricted to the same hostname and configured UI port.
+The server uses two **IPv4-only** listeners: **web UI on TCP 8080** and **agent/API on TCP 80**. It does not bind the IPv6 stack or print IPv6 access URLs. Agents should use `http://<server-host>` as their server URL; `/api/health` is available on the API listener. The browser console at `http://<server-host>:8080` sends authenticated API requests to port 80, with credentialed CORS restricted to the same hostname and configured UI port.
 
 The installed default is `EURYPHOS_COOKIE_SECURE=true`. Authenticated browser sessions require HTTPS. Configure a trusted HTTPS reverse proxy before normal use or external exposure. For temporary isolated-LAN testing only, `EURYPHOS_COOKIE_SECURE=false` permits HTTP cookies; do not expose that configuration to untrusted networks. Do not expose either raw HTTP listener directly to the public internet.
 
