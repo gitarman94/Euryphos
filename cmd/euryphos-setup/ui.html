@@ -171,6 +171,7 @@ function renderPreflight(id){
 }
 function renderPlan(plan){
  planState=plan;
+ targetState=plan.target;
  const meta=document.getElementById("operation-plan-meta");meta.replaceChildren();
  const rows=[
   ["Plan ID",plan.id],
@@ -188,6 +189,8 @@ function renderPlan(plan){
  }
  const actions=document.getElementById("operation-plan-actions");actions.replaceChildren();
  for(const item of plan.actions){const li=document.createElement("li");li.textContent=item;actions.append(li)}
+ document.getElementById("review-target").textContent=plan.target.host+":"+plan.target.port;
+ document.getElementById("review-os").textContent=plan.target.os+" "+plan.target.version+" ("+plan.target.architecture+")";
  renderPreflight("review-preflight");
  document.getElementById("install-button").disabled=false;
  document.getElementById("plan-approval-result").classList.add("hidden");
