@@ -14,7 +14,7 @@ DATA_DIR="/var/lib/euryphos"
 BACKUP_DIR="${DATA_DIR}/backups"
 SERVICE="euryphos.service"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-11-25.7"
+INSTALLER_REVISION="2026-11-29.1"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -170,40 +170,57 @@ preflight_resources() {
   fi
 }
 show_web_access() {
-  local listen_addr port addresses ip found=0 cookie_secure
+  local listen_addr port api_addr api_port addresses ip found=0 cookie_secure api_host api_base
   listen_addr="$(read_env_value EURYPHOS_LISTEN)"
   listen_addr="${listen_addr:-:8080}"
   port="${listen_addr##*:}"
+  api_addr="$(read_env_value EURYPHOS_API_LISTEN)"
+  api_addr="${api_addr:-:80}"
+  api_port="${api_addr##*:}"
   cookie_secure="$(read_env_value EURYPHOS_COOKIE_SECURE)"
   ui_section "6/6  Installation complete"
-  ui_ok "Euryphos service is active and passed its local health check."
+  ui_ok "Euryphos service is active; API and web UI health checks passed."
   printf '  Service:  systemctl status %s\n' "$SERVICE"
   printf '  Logs:     journalctl -u %s -f\n' "$SERVICE"
   printf '  Tokens:   %s (root-only; do not share)\n' "$ENV_FILE"
-  printf '  %sWeb access%s\n' "$UI_BOLD" "$UI_RESET"
+  printf '  %sWeb and API access%s\n' "$UI_BOLD" "$UI_RESET"
   addresses="$(hostname -I 2>/dev/null || true)"
   for ip in $addresses; do
     case "$ip" in 127.*|::1|fe80:*) continue ;; esac
     if [[ "$ip" == *:* ]]; then
-      printf '  HTTP login page: http://[%s]:%s/login\n' "$ip" "$port"
+      api_host="[$ip]"
+      printf '  Web UI:   http://[%s]:%s/login\n' "$ip" "$port"
     else
-      printf '  HTTP login page: http://%s:%s/login\n' "$ip" "$port"
+      api_host="$ip"
+      printf '  Web UI:   http://%s:%s/login\n' "$ip" "$port"
     fi
+    if [[ "$api_port" == "80" ]]; then
+      api_base="http://${api_host}"
+    else
+      api_base="http://${api_host}:${api_port}"
+    fi
+    printf '  Agent API: %s\n' "$api_base"
     found=1
   done
   if (( found == 0 )); then
-    printf '  HTTP login page: http://<CT-IP>:%s/login\n' "$port"
+    printf '  Web UI:   http://<CT-IP>:%s/login\n' "$port"
+    if [[ "$api_port" == "80" ]]; then
+      printf '  Agent API: http://<CT-IP>\n'
+    else
+      printf '  Agent API: http://<CT-IP>:%s\n' "$api_port"
+    fi
     printf '  Find the CT address in Proxmox or run: hostname -I\n'
   fi
   if [[ "$cookie_secure" == "true" ]]; then
     printf '\n'
-    ui_warn "Secure cookies are enabled. The login page can be viewed over HTTP, but authenticated browser sessions require HTTPS."
-    ui_warn "Configure a trusted HTTPS reverse proxy and use https://<your-hostname>/login. This installer does not configure TLS."
+    ui_warn "Secure cookies are enabled. Authenticated browser sessions require HTTPS."
+    ui_warn "Use a trusted HTTPS reverse proxy before normal browser login or external exposure."
   else
     printf '\n'
-    ui_warn "Secure cookies are disabled in the existing configuration. Use this HTTP URL only on an isolated trusted network; HTTPS is required before exposure."
+    ui_warn "Secure cookies are disabled. Use the HTTP UI/API only on an isolated trusted network; enable HTTPS before exposure."
   fi
-  ui_warn "Do not expose the raw HTTP listener on port ${port} directly to the public internet."
+  ui_warn "The web UI listens on TCP ${port}; the agent/API listener listens on TCP ${api_port}."
+  ui_warn "Do not expose either raw HTTP listener directly to the public internet."
 }
 
 case "$MODE" in
@@ -325,6 +342,7 @@ EURYPHOS_ADMIN_TOKEN=$(openssl rand -hex 32)
 EURYPHOS_ENROLLMENT_TOKEN=$(openssl rand -hex 32)
 EURYPHOS_DB_PATH=${DATA_DIR}/euryphos.db
 EURYPHOS_LISTEN=:8080
+EURYPHOS_API_LISTEN=:80
 EURYPHOS_AUTO_MIGRATE=true
 EURYPHOS_COOKIE_SECURE=true
 EURYPHOS_ONLINE_GRACE_SECONDS=90
@@ -340,6 +358,13 @@ read_env_value() {
   local key="$1"
   awk -F= -v key="$key" '$1 == key { value=substr($0,index($0,"=")+1) } END { print value }' "$ENV_FILE"
 }
+
+if ! grep -q '^EURYPHOS_API_LISTEN=' "$ENV_FILE"; then
+  printf '\nEURYPHOS_API_LISTEN=:80\n' >> "$ENV_FILE"
+  chown root:root "$ENV_FILE"
+  chmod 0600 "$ENV_FILE"
+  log "Added the API listener on TCP port 80; existing secrets and database settings were preserved."
+fi
 
 DB_PATH="$(read_env_value EURYPHOS_DB_PATH)"
 DB_PATH="${DB_PATH:-${DATA_DIR}/euryphos.db}"
@@ -598,25 +623,30 @@ if ! systemctl start --no-block "$SERVICE"; then
   die "systemd could not queue the new service start. The previous installation was restored when available."
 fi
 
-LISTEN_ADDR="$(read_env_value EURYPHOS_LISTEN)"
-LISTEN_ADDR="${LISTEN_ADDR:-:8080}"
-PORT="${LISTEN_ADDR##*:}"
-[[ "$PORT" =~ ^[0-9]{1,5}$ && "$PORT" -gt 0 && "$PORT" -le 65535 ]] || {
-  show_service_diagnostics
-  restore_previous_installation
-  die "EURYPHOS_LISTEN must end in a TCP port number for the installer health check."
-}
-log "Waiting for the local health endpoint on 127.0.0.1:${PORT} (up to 120 seconds)."
+API_LISTEN_ADDR="$(read_env_value EURYPHOS_API_LISTEN)"
+API_LISTEN_ADDR="${API_LISTEN_ADDR:-:80}"
+API_PORT="${API_LISTEN_ADDR##*:}"
+UI_LISTEN_ADDR="$(read_env_value EURYPHOS_LISTEN)"
+UI_LISTEN_ADDR="${UI_LISTEN_ADDR:-:8080}"
+UI_PORT="${UI_LISTEN_ADDR##*:}"
+for listener in "$API_PORT" "$UI_PORT"; do
+  [[ "$listener" =~ ^[0-9]{1,5}$ && "$listener" -gt 0 && "$listener" -le 65535 ]] || {
+    show_service_diagnostics
+    restore_previous_installation
+    die "Both EURYPHOS_API_LISTEN and EURYPHOS_LISTEN must end in valid TCP port numbers."
+  }
+done
+log "Waiting for API health on 127.0.0.1:${API_PORT} (up to 120 seconds)."
 HEALTHY=0
 for attempt in {1..120}; do
-  if curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:${PORT}/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null 2>&1; then
+  if curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:${API_PORT}/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null 2>&1; then
     HEALTHY=1
     break
   fi
   if (( attempt % 10 == 0 )); then
     ACTIVE_STATE="$(systemctl show "$SERVICE" --property=ActiveState --value 2>/dev/null || true)"
     SUB_STATE="$(systemctl show "$SERVICE" --property=SubState --value 2>/dev/null || true)"
-    log "Health check pending (${attempt}/120 seconds; systemd state: ${ACTIVE_STATE:-unknown}/${SUB_STATE:-unknown})."
+    log "API health check pending (${attempt}/120 seconds; systemd state: ${ACTIVE_STATE:-unknown}/${SUB_STATE:-unknown})."
     if [[ "$ACTIVE_STATE" == "failed" ]]; then
       break
     fi
@@ -627,8 +657,14 @@ done
 if [[ "$HEALTHY" -ne 1 ]]; then
   show_service_diagnostics
   restore_previous_installation
-  die "Health check failed for $VERSION. The diagnostics above show why the service did not become healthy."
+  die "API health check failed for $VERSION. The diagnostics above show why the service did not become healthy."
 fi
+if ! curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:${UI_PORT}/login" >/dev/null 2>&1; then
+  show_service_diagnostics
+  restore_previous_installation
+  die "Web UI check failed on TCP port ${UI_PORT}; the previous installation was restored when available."
+fi
+log "API and web UI listener checks passed."
 
 chown euryphos:euryphos "$DATA_DIR"
 chmod 0700 "$DATA_DIR"
