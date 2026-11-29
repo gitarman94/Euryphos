@@ -451,7 +451,7 @@ if [[ "$verify_apt" == "1" ]]; then
     apt_detail="Repository indexes downloaded and APT signature verification passed"
   else
     apt_mirrors="failed"
-    apt_detail="$(tail -n 4 "$apt_tmp/update.log" | tr '\n' ' ' | cut -c1-320)"
+    apt_detail="APT repository index download or signature verification failed; review the target's APT sources, repository credentials, outbound access and CA trust."
   fi
 fi
 printf '__EURYPHOS_APT_MIRRORS__=%s\n' "$apt_mirrors"
