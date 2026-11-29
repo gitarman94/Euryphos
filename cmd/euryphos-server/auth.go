@@ -22,7 +22,6 @@ import (
 const (
 	passwordHashIterations = 600000
 	adminSessionLifetime   = 8 * time.Hour
-	setupTokenLifetime     = 60 * time.Minute
 	maxLoginFailures       = 12
 )
 
@@ -89,9 +88,6 @@ func resetPrimaryAdminPassword(ctx context.Context, db *sql.DB, password string)
 	if _, err := tx.ExecContext(ctx, "DELETE FROM admin_sessions WHERE user_id=?", primaryID); err != nil {
 		return fmt.Errorf("revoke primary administrator sessions: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM setup_tokens WHERE id=1"); err != nil {
-		return fmt.Errorf("invalidate outstanding setup/recovery tokens: %w", err)
-	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO audit_log (occurred_at,actor_type,actor_id,event_type,outcome,target_type,target_id,source_ip,user_agent,details_json) VALUES(?,?,?,?,?,?,?,?,?,?)",
 		now, "installer", "root", "auth.admin.password_reset", "success", "user", primaryID, "local-installer", "", "{\"method\":\"installer_cli\"}"); err != nil {
 		return fmt.Errorf("record administrator password reset audit event: %w", err)
@@ -101,63 +97,6 @@ func resetPrimaryAdminPassword(ctx context.Context, db *sql.DB, password string)
 	}
 	fmt.Println("Primary administrator password updated. Existing administrator sessions were revoked.")
 	return nil
-}
-
-func runSetupCLI(command string) error {
-	db, err := openDatabase(env("EURYPHOS_DB_PATH", "./data/euryphos.db"))
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if err := migrate(ctx, db); err != nil {
-		return fmt.Errorf("initialize SQLite schema: %w", err)
-	}
-
-	var count int
-	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM users").Scan(&count); err != nil {
-		return err
-	}
-	switch command {
-	case "setup-status":
-		if count == 0 {
-			fmt.Println("required")
-		} else {
-			fmt.Println("configured")
-		}
-		return nil
-	case "issue-setup-token":
-		token, purpose, err := issueSetupToken(ctx, db, count)
-		if err != nil {
-			return err
-		}
-		_ = purpose // The installer prints the one-time code but never stores its plaintext.
-		fmt.Println(token)
-		return nil
-	default:
-		return fmt.Errorf("unknown setup command %q", command)
-	}
-}
-
-func issueSetupToken(ctx context.Context, db *sql.DB, userCount int) (string, string, error) {
-	purpose := "initial_setup"
-	if userCount > 0 {
-		purpose = "account_recovery"
-	}
-	token := randomToken()
-	now := time.Now().UTC()
-	expires := now.Add(setupTokenLifetime).Format(time.RFC3339Nano)
-	_, err := db.ExecContext(ctx, `INSERT INTO setup_tokens(id,token_hash,purpose,expires_at,created_at)
-		VALUES(1,?,?,?,?)
-		ON CONFLICT(id) DO UPDATE SET token_hash=excluded.token_hash,
-			purpose=excluded.purpose,expires_at=excluded.expires_at,created_at=excluded.created_at`,
-		hash(token), purpose, expires, now.Format(time.RFC3339Nano))
-	if err != nil {
-		return "", "", fmt.Errorf("store one-time setup/recovery token hash: %w", err)
-	}
-	return token, purpose, nil
 }
 
 func validUsername(username string) bool {
@@ -275,49 +214,24 @@ func setupRequired(ctx context.Context, db *sql.DB) (bool, error) {
 	}
 	return users == 0, nil
 }
-func (s *Server) setupStatus(w http.ResponseWriter, r *http.Request) {
-	required, err := setupRequired(r.Context(), s.db)
-	if err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "setup_status_failed"})
-		return
-	}
-	var recoveryAvailable int
-	if err := s.db.QueryRowContext(r.Context(),
-		"SELECT count(*) FROM setup_tokens WHERE id=1 AND expires_at>?",
-		time.Now().UTC().Format(time.RFC3339Nano)).Scan(&recoveryAvailable); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "setup_status_failed"})
-		return
-	}
-	write(w, http.StatusOK, response{
-		"setup_required": required,
-		"recovery_available": recoveryAvailable == 1,
-	})
-}
-
 func (s *Server) completeSetup(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Token       string `json:"token"`
-		Username    string `json:"username"`
-		DisplayName string `json:"display_name"`
-		Password    string `json:"password"`
+		Username string `json:"username"`
+		Password string `json:"password"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
 	in.Username = strings.TrimSpace(in.Username)
-	in.DisplayName = strings.TrimSpace(in.DisplayName)
-	if in.Username != "" && !validUsername(in.Username) {
+	if !validUsername(in.Username) {
 		write(w, http.StatusBadRequest, response{"error": "invalid_username"})
-		return
-	}
-	if len(in.DisplayName) > 120 {
-		write(w, http.StatusBadRequest, response{"error": "display_name_too_long"})
 		return
 	}
 	if err := validatePassword(in.Password); err != nil {
 		write(w, http.StatusBadRequest, response{"error": err.Error()})
 		return
 	}
+
 	failures, err := loginFailures(r.Context(), s.db, r, "auth.setup.failure")
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "setup_check_failed"})
@@ -327,31 +241,12 @@ func (s *Server) completeSetup(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusTooManyRequests, response{"error": "setup_rate_limited"})
 		return
 	}
-	var preflightHash, preflightPurpose, preflightExpiry string
-	if err := s.db.QueryRowContext(r.Context(),
-		"SELECT token_hash,purpose,expires_at FROM setup_tokens WHERE id=1").
-		Scan(&preflightHash, &preflightPurpose, &preflightExpiry); err != nil || !constantHashMatch(preflightHash, in.Token) {
-		_ = auditEvent(r.Context(), s.db, r, "setup-token", "", "auth.setup.failure", "denied",
-			"account", in.Username, map[string]any{"reason": "invalid_or_used_token"})
-		write(w, http.StatusUnauthorized, response{"error": "invalid_or_used_setup_code"})
-		return
-	}
-	preflightExpires, err := time.Parse(time.RFC3339Nano, preflightExpiry)
-	if err != nil || !time.Now().Before(preflightExpires) {
-		_, _ = s.db.ExecContext(r.Context(), "DELETE FROM setup_tokens WHERE id=1")
-		_ = auditEvent(r.Context(), s.db, r, "setup-token", "", "auth.setup.failure", "denied",
-			"account", in.Username, map[string]any{"reason": "expired_token"})
-		write(w, http.StatusUnauthorized, response{"error": "setup_code_expired"})
-		return
-	}
-	_ = preflightPurpose // Re-read and validate the purpose inside the transaction below.
 
 	passwordHash, err := hashPassword(in.Password)
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "password_hash_failed"})
 		return
 	}
-
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "setup_failed"})
@@ -359,89 +254,33 @@ func (s *Server) completeSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 
-	var storedHash, purpose, expiresText string
-	err = tx.QueryRowContext(r.Context(),
-		"SELECT token_hash,purpose,expires_at FROM setup_tokens WHERE id=1").Scan(&storedHash, &purpose, &expiresText)
-	if err != nil || !constantHashMatch(storedHash, in.Token) {
-		_ = auditEvent(r.Context(), tx, r, "setup-token", "", "auth.setup.failure", "denied",
-			"account", in.Username, map[string]any{"reason": "invalid_or_used_token"})
-		_ = tx.Commit()
-		write(w, http.StatusUnauthorized, response{"error": "invalid_or_used_setup_code"})
+	var count int
+	if err := tx.QueryRowContext(r.Context(), "SELECT count(*) FROM users").Scan(&count); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "setup_failed"})
 		return
 	}
-	expires, err := time.Parse(time.RFC3339Nano, expiresText)
-	if err != nil || !time.Now().Before(expires) {
-		_, _ = tx.ExecContext(r.Context(), "DELETE FROM setup_tokens WHERE id=1")
-		_ = auditEvent(r.Context(), tx, r, "setup-token", "", "auth.setup.failure", "denied",
-			"account", in.Username, map[string]any{"reason": "expired_token"})
+	if count != 0 {
+		_ = auditEvent(r.Context(), tx, r, "bootstrap", "", "auth.setup.failure", "denied",
+			"account", in.Username, map[string]any{"reason": "initial_setup_already_completed"})
 		_ = tx.Commit()
-		write(w, http.StatusUnauthorized, response{"error": "setup_code_expired"})
+		write(w, http.StatusConflict, response{"error": "initial_setup_already_completed"})
 		return
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	switch purpose {
-	case "initial_setup":
-		if !validUsername(in.Username) {
-			write(w, http.StatusBadRequest, response{"error": "invalid_username"})
-			return
-		}
-		if in.DisplayName == "" {
-			in.DisplayName = in.Username
-		}
-		var count int
-		if err := tx.QueryRowContext(r.Context(), "SELECT count(*) FROM users").Scan(&count); err != nil {
-			write(w, http.StatusInternalServerError, response{"error": "setup_failed"})
-			return
-		}
-		if count != 0 {
-			write(w, http.StatusConflict, response{"error": "initial_setup_already_completed"})
-			return
-		}
-		_, err = tx.ExecContext(r.Context(),
-			"INSERT INTO users(id,username,display_name,password_hash,role,is_primary) VALUES(?,?,?,?, 'admin',1)",
-			uuid(), in.Username, in.DisplayName, passwordHash)
-	case "account_recovery":
-		var primaryID string
-		var primaryUsername string
-		err = tx.QueryRowContext(r.Context(),
-			"SELECT id,username FROM users WHERE is_primary=1 AND role='admin' AND disabled=0").
-			Scan(&primaryID, &primaryUsername)
-		if err == nil {
-			_, err = tx.ExecContext(r.Context(),
-				"UPDATE users SET password_hash=?,updated_at=? WHERE id=?",
-				passwordHash, now, primaryID)
-			if err == nil {
-				_, err = tx.ExecContext(r.Context(), "DELETE FROM admin_sessions WHERE user_id=?", primaryID)
-				in.Username = primaryUsername
-			}
-		}
-	default:
-		write(w, http.StatusInternalServerError, response{"error": "invalid_setup_token_state"})
-		return
-	}
+	_, err = tx.ExecContext(r.Context(),
+		"INSERT INTO users(id,username,display_name,password_hash,role,is_primary,created_at,updated_at) VALUES(?,?,?,?,'admin',1,?,?)",
+		uuid(), in.Username, in.Username, passwordHash, now, now)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
 			write(w, http.StatusConflict, response{"error": "username_already_exists"})
-		} else if errors.Is(err, sql.ErrNoRows) {
-			write(w, http.StatusNotFound, response{"error": "administrator_account_not_found"})
 		} else {
 			write(w, http.StatusInternalServerError, response{"error": "account_setup_failed"})
 		}
 		return
 	}
-	// Successful use is one-shot: remove the only stored hash in the same transaction
-	// as account creation/password reset, so concurrent requests cannot replay it.
-	if _, err := tx.ExecContext(r.Context(), "DELETE FROM setup_tokens WHERE id=1 AND token_hash=?", storedHash); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "setup_token_consume_failed"})
-		return
-	}
-	event := "auth.initial_admin.created"
-	if purpose == "account_recovery" {
-		event = "auth.admin.password_recovered"
-	}
-	if err := auditEvent(r.Context(), tx, r, "setup-token", "", event, "success",
-		"user", in.Username, map[string]any{"purpose": purpose}); err != nil {
+	if err := auditEvent(r.Context(), tx, r, "bootstrap", "", "auth.initial_admin.created", "success",
+		"user", in.Username, map[string]any{"username": in.Username}); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "audit_write_failed"})
 		return
 	}
@@ -449,7 +288,7 @@ func (s *Server) completeSetup(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusInternalServerError, response{"error": "setup_commit_failed"})
 		return
 	}
-	write(w, http.StatusOK, response{"status": "password_set", "next": "sign_in"})
+	write(w, http.StatusOK, response{"status": "account_created", "next": "sign_in"})
 }
 
 func (s *Server) authSession(w http.ResponseWriter, r *http.Request) {
