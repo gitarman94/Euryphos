@@ -17,7 +17,7 @@ A Go-based systems-management platform for discovering, understanding, and safel
 
 ## Server installer experience and inter-service trust
 
-The planned installer launches a dedicated browser-based **Setup & Maintenance UI** (separate from the Main Console) for granular installation and ongoing server administration. It works in headless environments: the installer prints a setup URL for access through the Proxmox console or an SSH tunnel. Equivalent command-line options remain available for unattended automation; a desktop GUI on the server itself is not required.
+The planned installer launches a temporary browser-based **Setup UI** for granular initial installation and deployment configuration. It works in headless environments: the installer prints a setup URL for access through the Proxmox console or an SSH tunnel. The Setup UI closes after initial setup. Ongoing administration is provided separately by Server → Maintenance in the always-running Main Server UI. Equivalent command-line options remain available for unattended automation; a desktop GUI on the server itself is not required.
 
 - **Basic / all-in-one:** installs Master + local SQLite + local NATS on one host.
 - **Custom:** lets the customer place Master, NATS and the database independently. It asks for the hostname/FQDN or IP and port of every remote service, verifies DNS/connectivity/TLS before activation, and writes protected service configuration. Each remote role is installed/configured on its own host; the Master installer does not silently SSH into other machines or copy private keys to them.
@@ -28,7 +28,7 @@ For custom deployments, Euryphos will establish a private service trust domain. 
 
 Agent/device identity uses a separate device trust domain from server-to-server service certificates. The Euryphos data-encryption certificate is separate again. This prevents one shared server certificate from becoming a fleet-wide credential and separates the consequences of certificate compromise.
 
-**Implementation status:** the current installer still installs only the all-in-one SQLite-based Master. The dedicated Setup & Maintenance UI/service, Basic/Custom browser wizard, remote NATS configuration, external database adapter, service CA issuance/join/renewal, and role-specific installation are planned work and must not be advertised as available yet.
+**Implementation status:** the current installer still installs only the all-in-one SQLite-based Master. The temporary Setup UI, persistent Server → Maintenance area, Basic/Custom browser wizard, remote NATS configuration, external database adapter, service CA issuance/join/renewal, and role-specific installation are planned work and must not be advertised as available yet.
 
 ## Modular deployment profiles
 
@@ -249,9 +249,9 @@ curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/in
 
 Environment variables are set before the installer command, as shown in the source-build examples. The action and its flags are passed after `bash -s --`.
 
-**Current password recovery:** there is no main-console password recovery flow. An operator with root access to the Debian CT can currently run `reset-password`; it prompts twice without echo and updates the primary admin without restarting the service. This CLI recovery path is transitional and is planned to move into Setup & Maintenance, with host-administrator authorization. The Main Console will not expose administrator password resets.
+**Current password recovery:** there is no main-console password recovery flow. An operator with root access to the Debian CT can currently run `reset-password`; it prompts twice without echo and updates the primary admin without restarting the service. This CLI recovery path is transitional. The target browser-based reset/recovery function belongs in the persistent Server → Maintenance area, with host-administrator authorization for break-glass recovery. It must not be mixed into the fleet-management pages.
 
-**First administrator:** current builds still use the main server's `/setup` page. The target installer will launch the separate Setup & Maintenance UI, where the first trusted operator creates the primary administrator. Bootstrap account creation is available only while no administrator exists and closes after successful creation.
+**First administrator:** current builds still use the main server's `/setup` page. The target installer will launch the temporary Setup UI, where the first trusted operator creates the primary administrator. Bootstrap account creation is available only while no administrator exists and closes after successful creation.
 
 The installer runs a read-only operating-system and resource pre-flight before package changes. The pre-flight reports CPU, memory, and disk capacity; warnings do not automatically block a small test deployment. The installer targets Debian 13 with systemd on Linux amd64 or arm64.
 
