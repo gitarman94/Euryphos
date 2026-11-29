@@ -96,6 +96,18 @@ These are prerequisites for implementation because they define safe boundaries a
 - Keep the installer CLI reset-password path as break-glass until its replacement is proven; do not remove the only recovery mechanism prematurely.
 - Acceptance: normal account administration and password resets are available only in Maintenance; the fleet console has no account-management controls; recovery works when the browser admin session is unavailable.
 
+### P1.5 Remote Setup access and manifest-driven updater expansion
+
+- Keep the deployment manifest on the Master; the updater must retrieve it over authenticated HTTPS at execution time. Do not require operators to carry or maintain a separate cluster layout file.
+- Implement a remote browser-based Setup UI hosted by the Master and reachable from an administrator workstation; target Linux servers do not require a graphical environment.
+- Add a durable Setup operation journal on the Master with plan, approval, per-node steps, progress, results, retry/resume state and rollback metadata.
+- Expand the current `scripts/cluster-update.sh` into a component-aware orchestrator as each server role becomes real. It must resolve supported nodes from the manifest, order dependencies, verify all nodes before mutation, enforce concurrency limits, stop on unsafe partial state and resume/rollback only where component contracts allow.
+- Continue using the administrator workstation's configured host identity or an explicitly enrolled machine identity. Do not store a user's reusable AD/Entra/local password or private SSH key in the manifest.
+- Separate operator authentication to Euryphos from host authorization. Implement AD/Entra/OIDC federation and role mapping for the Setup/Maintenance surfaces; the current Master API login is local-account-only.
+- Support Linux remoting through OpenSSH with host-key verification and host-local privilege elevation. Add Windows remoting only through a separately designed and tested WinRM/PowerShell path; do not treat SSH as universal Windows administration.
+- Make host access configurable per node through Setup (SSH host/DNS/IP, port, transport, privilege mode and non-secret credential reference). Keep private credentials in workstation agents, OS credential stores or a dedicated secret provider.
+- Acceptance: from a separate admin workstation with no local cluster file, an authenticated operator can retrieve the Master manifest, preview target/impact, explicitly approve, execute supported component updates, and inspect per-node results. Unsupported roles/topologies fail before any target is changed.
+
 ## P2 — Certificate and service trust infrastructure
 
 ### P2.1 Certificate purposes and identities
@@ -291,6 +303,6 @@ Every implementation phase must include:
 - Agent-side SQLite.
 - A permanent separate Setup daemon.
 - Arbitrary remote shell execution through either UI.
-- Automatic SSH access to remote component hosts or copying private keys.
+- Unattended remote access that bypasses operator-configured identities and host-key verification, or copying private keys between nodes/workstations.
 - Automatically upgrading customer-managed database engines.
 - Treating a 300,000-agent target as achieved capacity before testing.
