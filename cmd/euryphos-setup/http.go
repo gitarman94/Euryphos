@@ -486,6 +486,7 @@ func (a *setupApp) disconnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.closeTargetLocked()
+	if a.pending != nil && a.pending.authCloser != nil { _ = a.pending.authCloser.Close() }
 	a.pending = nil
 	a.pendingKey = nil
 	a.pendingKeyHost = ""
@@ -513,8 +514,10 @@ func (a *setupApp) close() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.closeTargetLocked()
+	if a.pending != nil && a.pending.authCloser != nil { _ = a.pending.authCloser.Close() }
 	a.pending = nil
 	a.pendingKey = nil
+	a.pendingKeyHost = ""
 }
 
 func writeSetup(w http.ResponseWriter, status int, value any) {
