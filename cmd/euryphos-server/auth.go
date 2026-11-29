@@ -204,9 +204,8 @@ func verifyPassword(encoded, password string) bool {
 	if len(parts) != 4 || parts[0] != "pbkdf2-sha256" {
 		return false
 	}
-	var iterations int
-	if _, err := fmt.Sscanf(parts[1], "%d", &iterations); err != nil ||
-		iterations < 100000 || iterations > 2000000 {
+	iterations, err := strconv.Atoi(parts[1])
+	if err != nil || iterations < 100000 || iterations > 2000000 {
 		return false
 	}
 	salt, err := base64.RawStdEncoding.DecodeString(parts[2])
