@@ -47,12 +47,6 @@ func main() {
 		}
 		return
 	}
-	if len(os.Args) > 1 && (os.Args[1] == "setup-status" || os.Args[1] == "issue-setup-token") {
-		if err := runSetupCLI(os.Args[1]); err != nil {
-			log.Fatal(err)
-		}
-		return
-	}
 	if err := run(); err != nil {
 		log.Fatal(err)
 	}
@@ -195,7 +189,6 @@ func uiRoutes(s *Server) http.Handler {
 func apiRoutes(s *Server) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", s.health)
-	mux.HandleFunc("GET /api/v1/setup/status", s.setupStatus)
 	mux.HandleFunc("POST /api/v1/auth/session", s.authSession)
 	mux.HandleFunc("POST /api/v1/auth/setup", s.completeSetup)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.admin(s.logoutSession))
@@ -577,13 +570,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			ON device_inventory_history(device_id, category, id DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_inventory_history_device_received
 			ON device_inventory_history(device_id, received_at DESC)`,
-		`CREATE TABLE IF NOT EXISTS setup_tokens (
-			id INTEGER PRIMARY KEY CHECK(id=1),
-			token_hash TEXT NOT NULL,
-			purpose TEXT NOT NULL CHECK(purpose IN ('initial_setup','account_recovery')),
-			expires_at TEXT NOT NULL,
-			created_at TEXT NOT NULL
-		)`,
+		`DROP TABLE IF EXISTS setup_tokens`,
 		`CREATE TABLE IF NOT EXISTS users (
 			id TEXT PRIMARY KEY,
 			username TEXT NOT NULL COLLATE NOCASE UNIQUE,
@@ -597,6 +584,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			is_primary INTEGER NOT NULL DEFAULT 0
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_users_role_disabled ON users(role, disabled)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_single_primary_admin ON users(is_primary) WHERE is_primary=1`,
 		`CREATE TABLE IF NOT EXISTS admin_sessions (
 			token_hash TEXT PRIMARY KEY,
 			csrf_hash TEXT NOT NULL,
