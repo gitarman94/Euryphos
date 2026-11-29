@@ -33,8 +33,11 @@ The following is the baseline to preserve and verify against source before each 
 - SQLite-backed authentication, enrollment, device inventory/history, groups, job queue/claims/results, audit, initial alert handling and browser console.
 - A central server configuration service and initial persisted settings defaults.
 - Separate Go endpoint-agent repository; current agent uses HTTP heartbeat and 30-second job polling, 15-minute inventory refresh and a pending-job journal.
+- The Master now owns a version-1 deployment manifest at `/var/lib/euryphos/deployment/manifest.json`; the authenticated manifest API reads it. The Debian installer creates/preserves it on first install/upgrades.
+- `cmd/euryphos-setup` is an initial workstation-driven Setup app: local loopback browser UI, SSH password/private-key/agent authentication, first-use host-key verification, Debian 13/root preflight, Basic Master + SQLite install, health check and first primary-admin bootstrap. It refuses to overwrite an existing Euryphos install.
+- `scripts/cluster-update.sh` remains an interim HTTPS-based helper for an existing one-Master deployment; it is not the fresh-install path and requires a trusted HTTPS certificate.
 - Current account setup and user-management/reset routes are transitional and do not yet match the target Setup/Maintenance boundaries.
-- NATS, external database backend, service PKI, Setup lifecycle UI, Maintenance UI, telemetry pipeline and full fleet-management actions are not implemented.
+- NATS, external database backend, certificate/PKI and HTTPS runtime, Custom/multi-node Setup, persistent Maintenance UI, full lifecycle orchestration, telemetry pipeline and full fleet-management actions are not implemented.
 
 Re-check source and latest CI before relying on this list. Do not treat an earlier successful CI run as evidence for code changed afterward.
 
@@ -62,13 +65,18 @@ These are prerequisites for implementation because they define safe boundaries a
 
 ## P1 — Separate Setup, Maintenance and fleet management
 
-### P1.1 On-demand Setup application
-- Implement a dedicated Setup UI launched by the installer for first installation and explicitly by Main Server → Maintenance for later lifecycle work.
-- Provide a text/terminal fallback and equivalent noninteractive CLI flags for headless Debian/Proxmox/cloud environments.
-- Default the temporary listener to loopback-only and support SSH port forwarding; do not expose unauthenticated Setup to the public internet.
-- Scope each Setup session to one approved lifecycle operation; stop the listener on success, safe failure or cancellation.
-- Do not silently alter an existing deployment. Detect it, summarize differences and require explicit review/approval.
-- Acceptance: first-run Setup is usable over an SSH tunnel on a headless Debian 13 host, and its listener is stopped after the operation.
+### P1.1 Workstation-driven Setup application
+
+- Implement a cross-platform Go Setup controller that runs on the administrator workstation and opens a local browser UI.
+- Bind the UI only to 127.0.0.1 with a per-run local API token. Do not serve the first-run UI from an empty remote server or require a remote desktop.
+- The operator enters target hostname/IP, SSH port, username and credential method (password, private-key file or supported SSH agent).
+- Verify first-use SSH host fingerprints with explicit out-of-band confirmation; persist approved host keys in workstation known_hosts and reject changed keys.
+- Inspect OS, architecture, systemd, package manager and root/non-interactive sudo before mutation.
+- Require the target SSH daemon to be installed/running/reachable. Support Debian 13 in the first increment; do not silently fall back to unverified SSH.
+- Keep credentials in memory only; never serialize passwords or private keys into the manifest, local config, command arguments or remote files.
+- Provide a terminal fallback for launching/stopping Setup and print the local URL when a browser cannot be opened.
+- Detect an existing Euryphos installation and refuse to run the clean-install path over it.
+- Acceptance: from a separate workstation with no Euryphos HTTPS endpoint available, an operator can connect to a clean Debian 13 server over SSH, verify its identity and view the installation wizard.
 
 ### P1.2 Initial installation and topology selection
 - Basic profile: Master + SQLite + local NATS when NATS integration is implemented. Until then, do not claim NATS is installed or operational.
@@ -80,11 +88,12 @@ These are prerequisites for implementation because they define safe boundaries a
 - Acceptance: every visible topology option maps to a tested implementation; unsupported combinations are clearly disabled or rejected before mutation.
 
 ### P1.3 Initial administrator bootstrap
-- Create the first primary server administrator in Setup after deployment configuration is validated.
-- Permit bootstrap only when no primary administrator exists; close the bootstrap path permanently after successful creation.
-- Preserve Argon2id password hashing, password policy, session security and audit.
-- Remove the transitional Main Server `/setup` page/API only after the new bootstrap flow is tested on fresh installs and upgrades.
-- Acceptance: fresh install can create exactly one first administrator; subsequent visits cannot reopen bootstrap or create another primary administrator.
+
+- Create the first primary server administrator in the workstation Setup UI after the remote Master passes its health check.
+- Send the bootstrap request through the authenticated SSH session to a localhost-only Master API endpoint; never require an HTTPS Master URL or expose an unauthenticated bootstrap route to remote clients.
+- Permit bootstrap only while no primary administrator exists; preserve Argon2id hashing, password policy and audit; close bootstrap permanently after success.
+- Remove the Main Server-hosted /setup page and setup assets. Keep the bootstrap API restricted to loopback.
+- Acceptance: first install creates exactly one primary administrator from workstation Setup; remote network callers cannot invoke bootstrap; subsequent attempts are rejected.
 
 ### P1.4 Main Server → Maintenance
 - Add a persistent, clearly separate Server → Maintenance navigation area in the always-running Main Server.
@@ -96,17 +105,17 @@ These are prerequisites for implementation because they define safe boundaries a
 - Keep the installer CLI reset-password path as break-glass until its replacement is proven; do not remove the only recovery mechanism prematurely.
 - Acceptance: normal account administration and password resets are available only in Maintenance; the fleet console has no account-management controls; recovery works when the browser admin session is unavailable.
 
-### P1.5 Remote Setup access and manifest-driven updater expansion
+### P1.5 Manifest-driven reconfiguration and remote update orchestration
 
-- Keep the deployment manifest on the Master; the updater must retrieve it over authenticated HTTPS at execution time. Do not require operators to carry or maintain a separate cluster layout file.
-- Implement a remote browser-based Setup UI hosted by the Master and reachable from an administrator workstation; target Linux servers do not require a graphical environment.
-- Add a durable Setup operation journal on the Master with plan, approval, per-node steps, progress, results, retry/resume state and rollback metadata.
-- Expand the current `scripts/cluster-update.sh` into a component-aware orchestrator as each server role becomes real. It must resolve supported nodes from the manifest, order dependencies, verify all nodes before mutation, enforce concurrency limits, stop on unsafe partial state and resume/rollback only where component contracts allow.
-- Continue using the administrator workstation's configured host identity or an explicitly enrolled machine identity. Do not store a user's reusable AD/Entra/local password or private SSH key in the manifest.
-- Separate operator authentication to Euryphos from host authorization. Implement AD/Entra/OIDC federation and role mapping for the Setup/Maintenance surfaces; the current Master API login is local-account-only.
-- Support Linux remoting through OpenSSH with host-key verification and host-local privilege elevation. Add Windows remoting only through a separately designed and tested WinRM/PowerShell path; do not treat SSH as universal Windows administration.
-- Make host access configurable per node through Setup (SSH host/DNS/IP, port, transport, privilege mode and non-secret credential reference). Keep private credentials in workstation agents, OS credential stores or a dedicated secret provider.
-- Acceptance: from a separate admin workstation with no local cluster file, an authenticated operator can retrieve the Master manifest, preview target/impact, explicitly approve, execute supported component updates, and inspect per-node results. Unsupported roles/topologies fail before any target is changed.
+- Keep the deployment manifest on the Master as the sole source of truth; do not require operators to maintain or carry a local cluster layout file.
+- Extend the workstation Setup UI to connect to existing nodes over authenticated SSH and read the Master manifest from /var/lib/euryphos/deployment/manifest.json. The clean-install bootstrap must not depend on the Master HTTPS endpoint.
+- Add a durable Setup operation journal with plan, approval, per-node steps, progress, results, retry/resume state and rollback metadata.
+- Expand Setup to handle reinstall/repair, adding/removing nodes, topology changes and coordinated Euryphos component upgrades.
+- The orchestration engine must order dependencies, verify all nodes before mutation, enforce concurrency limits, stop on unsafe partial state and resume/rollback only where component contracts allow.
+- Continue to separate operator authentication from host authorization. Current workstation app uses SSH password, key or agent; AD-style usernames work only when the target SSH/PAM authentication accepts them. GSSAPI/Kerberos and Entra/Azure-specific SSH auth remain future adapters.
+- Support Linux remoting through OpenSSH with host-key verification and host-local privilege elevation. Add Windows remoting only through a separately designed and tested WinRM/PowerShell path.
+- Keep private credentials in workstation agents, OS credential stores or a dedicated secret provider. Never store passwords/private keys in the Master manifest.
+- Acceptance: from an admin workstation with no local cluster file or Master HTTPS dependency, an authenticated operator can retrieve the Master manifest over SSH, preview target/impact, approve once, execute supported component updates, and inspect per-node results. Unsupported roles/topologies fail before any target is changed.
 
 ## P2 — Certificate and service trust infrastructure
 
