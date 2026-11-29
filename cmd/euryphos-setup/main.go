@@ -1,0 +1,123 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+)
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	listenAddr := flag.String("listen", "127.0.0.1:0", "local browser UI listen address (loopback only)")
+	flag.Parse()
+
+	host, _, err := net.SplitHostPort(*listenAddr)
+	if err != nil {
+		return fmt.Errorf("invalid listen address: %w", err)
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	if ip == nil || !ip.IsLoopback() {
+		return errors.New("Euryphos Setup only listens on a loopback address; remote administration is performed through SSH")
+	}
+
+	tokenBytes := make([]byte, 32)
+	if _, err := rand.Read(tokenBytes); err != nil {
+		return fmt.Errorf("generate local setup token: %w", err)
+	}
+	app := newSetupApp(hex.EncodeToString(tokenBytes))
+
+	knownHostsPath, err := localKnownHostsPath()
+	if err != nil {
+		return err
+	}
+	app.knownHostsPath = knownHostsPath
+
+	listener, err := net.Listen("tcp", *listenAddr)
+	if err != nil {
+		return fmt.Errorf("listen for local Setup UI: %w", err)
+	}
+	defer listener.Close()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /", app.page)
+	mux.HandleFunc("POST /api/connect", app.requireLocalToken(app.connect))
+	mux.HandleFunc("POST /api/trust-host-key", app.requireLocalToken(app.trustHostKey))
+	mux.HandleFunc("POST /api/install", app.requireLocalToken(app.install))
+	mux.HandleFunc("GET /api/status", app.requireLocalToken(app.status))
+	mux.HandleFunc("POST /api/disconnect", app.requireLocalToken(app.disconnect))
+
+	server := &http.Server{
+		Handler:           app.localOnly(mux),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      2 * time.Minute,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	fmt.Println("Euryphos Setup is running on this workstation.")
+	fmt.Printf("Open this address in your browser: http://%s/\n", listener.Addr().String())
+	fmt.Println("The UI is bound to loopback only. The remote Debian server is managed through SSH; no remote desktop or pre-existing Master URL is required.")
+	fmt.Printf("Local SSH known-hosts file: %s\n", filepath.Clean(knownHostsPath))
+	if runtime.GOOS == "windows" {
+		fmt.Println("Keep this terminal open while using Setup.")
+	}
+
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(signals)
+	serverErrors := make(chan error, 1)
+	go func() { serverErrors <- server.Serve(listener) }()
+
+	select {
+	case sig := <-signals:
+		log.Printf("Received %s; stopping local Setup UI.", sig)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := server.Shutdown(ctx); err != nil {
+			_ = server.Close()
+			return fmt.Errorf("stop local Setup UI: %w", err)
+		}
+	case err := <-serverErrors:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			return fmt.Errorf("local Setup UI stopped unexpectedly: %w", err)
+		}
+	}
+	app.close()
+	fmt.Println("Euryphos Setup closed. Temporary credentials and SSH sessions have been cleared.")
+	return nil
+}
+
+func localKnownHostsPath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("locate workstation home directory: %w", err)
+	}
+	sshDir := filepath.Join(home, ".ssh")
+	if err := os.MkdirAll(sshDir, 0700); err != nil {
+		return "", fmt.Errorf("create workstation SSH directory: %w", err)
+	}
+	path := filepath.Join(sshDir, "known_hosts")
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		return "", fmt.Errorf("open workstation known-hosts file: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		return "", fmt.Errorf("close workstation known-hosts file: %w", err)
+	}
+	return path, nil
+}
