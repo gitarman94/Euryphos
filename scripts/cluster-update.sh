@@ -31,10 +31,13 @@ The client runs on an administrator workstation. It retrieves the authoritative
 cluster manifest from the Master over HTTPS, then connects to supported Linux
 Master nodes through the workstation's OpenSSH configuration and agent.
 
-Remote credentials are not saved by this script. Configure host keys, SSH user,
-identity and any AD/Kerberos authentication in the workstation's normal SSH
-configuration. The remote account must have the configured privilege level
-(root, or sudo access where the manifest requests sudo).
+The Master login currently uses a local Euryphos administrator account;
+AD/Entra federation is not implemented yet. Remote host credentials are not
+saved by this script. Configure host keys, SSH user, identity and supported
+AD/Kerberos authentication in the workstation's normal OpenSSH configuration.
+Entra/Azure SSH authentication requires a customer-specific SSH integration.
+The remote account must have the configured privilege level (root, or sudo
+access where the manifest requests sudo).
 EOF
 }
 
