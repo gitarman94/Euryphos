@@ -14,7 +14,7 @@ DATA_DIR="/var/lib/euryphos"
 BACKUP_DIR="${DATA_DIR}/backups"
 SERVICE="euryphos.service"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-11-29.6"
+INSTALLER_REVISION="2026-11-29.7"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -45,6 +45,7 @@ ui_header() {
 ui_section() { printf '\n%s== %s ==%s\n' "$UI_BOLD" "$*" "$UI_RESET"; }
 ui_ok() { printf '  %s[OK]%s   %s\n' "$UI_GREEN" "$UI_RESET" "$*"; }
 ui_warn() { printf '  %s[WARN]%s %s\n' "$UI_YELLOW" "$UI_RESET" "$*"; }
+ui_info() { printf '  %s[INFO]%s %s\n' "$UI_CYAN" "$UI_RESET" "$*"; }
 ui_fail() { printf '  %s[FAIL]%s %s\n' "$UI_RED" "$UI_RESET" "$*"; }
 format_gib() { awk -v bytes="$1" 'BEGIN { printf "%.1f GiB", bytes/1073741824 }'; }
 
@@ -123,9 +124,7 @@ preflight_resources() {
       ui_ok "RAM: $(format_gib "$memory_bytes") detected."
     fi
     if [[ "$memory_source" == *"not exposed"* ]]; then
-      ui_warn "The LXC memory ceiling is not exposed to this installer. The displayed figure may be host-visible RAM, not the CT allocation."
-      ui_warn "Verify Proxmox memory explicitly: allocate at least 2 GiB for this source-build test; 4 GiB is recommended for routine use."
-      warnings=$((warnings + 1))
+      ui_info "The CT memory limit is not exposed through cgroups; the displayed RAM value is the visible-memory fallback, not a verified container limit."
     fi
   else
     ui_warn "RAM: unable to determine memory from cgroups or /proc/meminfo."
@@ -138,13 +137,16 @@ preflight_resources() {
   if [[ "${disk_total_kib:-}" =~ ^[0-9]+$ && "${disk_free_kib:-}" =~ ^[0-9]+$ ]]; then
     disk_total_bytes=$((disk_total_kib * 1024))
     disk_free_bytes=$((disk_free_kib * 1024))
-    if (( disk_total_bytes < 10737418240 || disk_free_bytes < 5368709120 )); then
+    # Proxmox storage allocations are conventionally stated in decimal GB;
+    # compare decimal byte thresholds so a 20 GB CT disk is not misreported
+    # as undersized merely because the filesystem reports fewer than 20 GiB.
+    if (( disk_total_bytes < 10000000000 || disk_free_bytes < 5000000000 )); then
       ui_warn "Disk at ${disk_probe}: $(format_gib "$disk_total_bytes") total, $(format_gib "$disk_free_bytes") available."
-      ui_warn "Baseline: at least 10 GiB total and 5 GiB free. Recommended: 20 GiB total and 10 GiB free."
+      ui_warn "Baseline: at least 10 GB total and 5 GB free. Recommended: 20 GB total and 10 GB free."
       warnings=$((warnings + 1))
-    elif (( disk_total_bytes < 21474836480 || disk_free_bytes < 10737418240 )); then
+    elif (( disk_total_bytes < 20000000000 || disk_free_bytes < 10000000000 )); then
       ui_ok "Disk at ${disk_probe}: $(format_gib "$disk_total_bytes") total, $(format_gib "$disk_free_bytes") available (baseline met)."
-      ui_warn "Recommended: 20 GiB total and 10 GiB free; fleet inventory growth depends on device count and retention."
+      ui_warn "Recommended: 20 GB total and 10 GB free; fleet inventory growth depends on device count and retention."
     else
       ui_ok "Disk at ${disk_probe}: $(format_gib "$disk_total_bytes") total, $(format_gib "$disk_free_bytes") available."
     fi
