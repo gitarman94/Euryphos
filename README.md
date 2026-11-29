@@ -42,6 +42,21 @@ The Euryphos product remains free; optional external database software is not bu
 
 The current code supports SQLite only. Although it uses Go's `database/sql` package, its schema and many queries use SQLite-specific syntax. External database support requires a deliberate dialect-aware schema/query implementation, integration tests and backup/restore procedures; changing only the connection string or driver is not sufficient.
 
+## Setup & Maintenance UI
+
+The server has two deliberately separate browser interfaces:
+
+- **Euryphos Setup & Maintenance UI:** a separate management-plane service for installation and topology selection, Master/Database/NATS placement, server-side certificate and trust configuration, first administrator provisioning, administrator account lifecycle and password recovery, service control, server health, database backup/restore and maintenance. It is available during installation and remains available after installation.
+- **Euryphos Main Console:** the everyday systems-management application for devices, inventory, groups, policies, jobs, command execution, performance views and fleet audit. It does not create server administrator accounts or perform administrator password resets.
+
+The Setup & Maintenance UI should have its own service, listener, authentication boundary and permission model; it must not simply appear as another navigation section in the Main Console. Its default listener is loopback-only (proposed `127.0.0.1:8090`) with access through the host console or SSH port forwarding. Remote management-network exposure is an explicit opt-in and requires HTTPS/mTLS and host-administrator authorization. It must never be exposed as an unauthenticated public setup endpoint.
+
+The UI provides two certificate paths: import customer-provided certificate chains/leaf certificates (with local private-key generation and CSR upload preferred), or generate a dedicated self-signed Euryphos private service CA for labs/internal deployments and issue separate certificates for each service role. The CA public certificate is shared as the trust anchor; private CA and service keys are not shared between machines. A narrow privileged helper performs protected file installation and service reloads; the web UI itself must not run as root.
+
+After installation, the Main Console may expose a tightly scoped **System → Certificates** page for viewing expiry/fingerprint and initiating approved certificate renewal/replacement. It must not become a general server-maintenance console or allow administrator account creation/password resets. Full deployment topology changes, emergency recovery, account provisioning and server maintenance remain in Setup & Maintenance.
+
+**Current implementation is transitional:** the existing primary-admin setup route is still served by the main server, additional users can currently be created/reset from Access, and the root installer has a CLI password-reset action. Those existing paths must be moved into Setup & Maintenance and removed from the Main Console when the new service is implemented. The separate Setup & Maintenance service/UI is not available yet.
+
 ## What it is
 
 Euryphos is being built to provide one reliable view of an organization's managed computers, followed by controlled, auditable operations across individual devices, groups, or the fleet.
@@ -70,7 +85,7 @@ The server does not need to open inbound management ports on every computer. Age
 ### Server
 
 - Individual administrator and enrollment-only user accounts, with salted Argon2id password verifiers. Existing PBKDF2 verifiers are upgraded after successful authentication.
-- First-run administrator creation is available only while the local account database is empty; the setup endpoint closes immediately after the first account is created.
+- Current transitional code serves first-run administrator creation from the main server's `/setup` route while the account database is empty. The target architecture moves all server administrator provisioning and password recovery to the separate Setup & Maintenance UI.
 - Per-device enrollment credentials; the server stores only each device token hash.
 - Pending device approval, identity, revocation, and duplicate review.
 - Device inventory API with latest snapshots and change history.
@@ -133,7 +148,7 @@ Run inside the container as root. The installer builds the Go server from the cu
 apt-get update && apt-get install -y ca-certificates curl && curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | EURYPHOS_SOURCE_BUILD=1 bash -s -- install
 ```
 
-On first installation, until an administrator exists, requests to `/login` redirect to the dedicated `/setup` page. The first trusted operator creates the primary administrator with a username and password; no setup or recovery code is required. The API accepts initial creation only while the account database is empty, and the `/setup` page redirects to `/login` immediately after the first account is created. New passwords must be at least 15 characters. Passwords are salted and hashed with Argon2id, not encrypted or stored in recoverable form. An administrator can reset another user's password from Access.
+Current implementation note: first-run administrator creation is still served by the main server's `/setup` route and administrator passwords can currently be reset from Access or the installer CLI. The target design replaces these transitional paths with the separate Setup & Maintenance UI. On first install, that interface provisions the primary administrator; once created, the bootstrap operation permanently closes. All server administrator account creation and password resets/recovery move to Setup & Maintenance. New passwords remain salted Argon2id verifiers, never reversible encryption.
 
 The installer supports the following command-line actions. Run all commands inside the Debian 13 CT as `root`. The installer requires an interactive terminal for password reset, destructive purge confirmation, and normal upgrade approvals.
 
@@ -208,9 +223,9 @@ curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/in
 
 Environment variables are set before the installer command, as shown in the source-build examples. The action and its flags are passed after `bash -s --`.
 
-**Password recovery:** there is no web-based password-reset or recovery-code flow. If the only primary administrator is locked out, an operator with root access to the Debian CT can run `reset-password`. The script prompts for the new password twice without displaying it, verifies that exactly one active primary administrator exists, and delegates the password update to the installed server. It does not require the old password, stop the service, or change other accounts or data.
+**Current password recovery:** there is no main-console password recovery flow. An operator with root access to the Debian CT can currently run `reset-password`; it prompts twice without echo and updates the primary admin without restarting the service. This CLI recovery path is transitional and is planned to move into Setup & Maintenance, with host-administrator authorization. The Main Console will not expose administrator password resets.
 
-**First administrator:** on a fresh install, the first trusted operator creates the primary administrator from the dedicated `/setup` page using a username and password. No setup code is issued. The setup endpoint accepts account creation only while the account database is empty and closes after the first account is created.
+**First administrator:** current builds still use the main server's `/setup` page. The target installer will launch the separate Setup & Maintenance UI, where the first trusted operator creates the primary administrator. Bootstrap account creation is available only while no administrator exists and closes after successful creation.
 
 The installer runs a read-only operating-system and resource pre-flight before package changes. The pre-flight reports CPU, memory, and disk capacity; warnings do not automatically block a small test deployment. The installer targets Debian 13 with systemd on Linux amd64 or arm64.
 
