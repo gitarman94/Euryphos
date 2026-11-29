@@ -1638,3 +1638,99 @@ func TestSplitListenersAndBrowserCORS(t *testing.T) {
 		t.Fatalf("untrusted origin was not rejected: status=%d", badRecorder.Code)
 	}
 }
+
+
+func TestOneTimeSetupCodeIsConsumedAndRecoveryResetsExistingAdmin(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "auth-recovery.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
+
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "test-admin-token", cookieSecure: false}))
+	setupCode, purpose, err := issueSetupToken(ctx, db, 0)
+	if err != nil { t.Fatal(err) }
+	if purpose != "initial_setup" { t.Fatalf("initial token has purpose %q", purpose) }
+
+	firstSetup := `{"token":"`+setupCode+`","username":"primary-admin","display_name":"Primary Admin","password":"first-password-123"}`
+	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", firstSetup, http.StatusOK)
+	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", firstSetup, http.StatusUnauthorized)
+
+	var userID, oldHash string
+	if err := db.QueryRow("SELECT id,password_hash FROM users WHERE username='primary-admin'").Scan(&userID, &oldHash); err != nil { t.Fatal(err) }
+	if !verifyPassword(oldHash, "first-password-123") || verifyPassword(oldHash, "different-password-123") {
+		t.Fatal("initial administrator password was not stored as a verifiable one-way hash")
+	}
+	var remaining int
+	if err := db.QueryRow("SELECT count(*) FROM setup_tokens").Scan(&remaining); err != nil || remaining != 0 {
+		t.Fatalf("setup code hash remained after successful use: count=%d err=%v", remaining, err)
+	}
+
+	// Reinstall with preserved data replaces the single-use code with a recovery code.
+	if _, err := db.Exec("INSERT INTO admin_sessions(token_hash,csrf_hash,user_id,expires_at) VALUES(?,?,?,?)",
+		hash("existing-session"), hash("csrf"), userID, time.Now().UTC().Add(time.Hour).Format(time.RFC3339Nano)); err != nil { t.Fatal(err) }
+	recoveryCode, purpose, err := issueSetupToken(ctx, db, 1)
+	if err != nil { t.Fatal(err) }
+	if purpose != "account_recovery" { t.Fatalf("recovery token has purpose %q", purpose) }
+	recoveryBody := `{"token":"`+recoveryCode+`","username":"primary-admin","display_name":"Primary Admin","password":"recovered-password-456"}`
+	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", recoveryBody, http.StatusOK)
+	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", recoveryBody, http.StatusUnauthorized)
+
+	var newHash string
+	if err := db.QueryRow("SELECT password_hash FROM users WHERE id=?", userID).Scan(&newHash); err != nil { t.Fatal(err) }
+	if verifyPassword(newHash, "first-password-123") || !verifyPassword(newHash, "recovered-password-456") {
+		t.Fatal("recovery did not replace the old administrator password")
+	}
+	if err := db.QueryRow("SELECT count(*) FROM admin_sessions WHERE user_id=?", userID).Scan(&remaining); err != nil || remaining != 0 {
+		t.Fatalf("recovery did not revoke active sessions: count=%d err=%v", remaining, err)
+	}
+	if err := db.QueryRow("SELECT count(*) FROM setup_tokens").Scan(&remaining); err != nil || remaining != 0 {
+		t.Fatalf("recovery code hash remained after successful use: count=%d err=%v", remaining, err)
+	}
+}
+
+func TestAdministratorCanResetAnotherAdministratorsPassword(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "admin-password-reset.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
+
+	setupCode, _, err := issueSetupToken(ctx, db, 0)
+	if err != nil { t.Fatal(err) }
+	server := &Server{db: db, testAdminToken: "test-admin-token"}
+	handler := securityHeaders(routes(server))
+	setupBody := `{"token":"`+setupCode+`","username":"first-admin","display_name":"First Admin","password":"first-admin-password"}`
+	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
+
+	created := performRequest(t, handler, http.MethodPost, "/api/v1/users", "test-admin-token",
+		`{"username":"second-admin","display_name":"Second Admin","role":"admin","password":"second-admin-password"}`,
+		http.StatusCreated)
+	var account struct { ID string }
+	if err := json.Unmarshal(created, &account); err != nil || account.ID == "" {
+		t.Fatalf("could not decode second administrator ID: %s (%v)", created, err)
+	}
+	var oldHash string
+	if err := db.QueryRow("SELECT password_hash FROM users WHERE id=?", account.ID).Scan(&oldHash); err != nil { t.Fatal(err) }
+	if !verifyPassword(oldHash, "second-admin-password") { t.Fatal("second administrator was not created with the supplied password") }
+	if _, err := db.Exec("INSERT INTO admin_sessions(token_hash,csrf_hash,user_id,expires_at) VALUES(?,?,?,?)",
+		hash("second-admin-session"), hash("second-csrf"), account.ID, time.Now().UTC().Add(time.Hour).Format(time.RFC3339Nano)); err != nil { t.Fatal(err) }
+
+	performRequest(t, handler, http.MethodPost, "/api/v1/users/"+account.ID+"/password", "test-admin-token",
+		`{"password":"second-admin-new-password"}`, http.StatusOK)
+	var newHash string
+	if err := db.QueryRow("SELECT password_hash FROM users WHERE id=?", account.ID).Scan(&newHash); err != nil { t.Fatal(err) }
+	if verifyPassword(newHash, "second-admin-password") || !verifyPassword(newHash, "second-admin-new-password") {
+		t.Fatal("administrator password reset did not replace the previous password")
+	}
+	var sessions int
+	if err := db.QueryRow("SELECT count(*) FROM admin_sessions WHERE user_id=?", account.ID).Scan(&sessions); err != nil || sessions != 0 {
+		t.Fatalf("administrator password reset left active sessions: count=%d err=%v", sessions, err)
+	}
+	var auditCount int
+	if err := db.QueryRow("SELECT count(*) FROM audit_log WHERE event_type='user.password_reset' AND target_id=?", account.ID).Scan(&auditCount); err != nil || auditCount != 1 {
+		t.Fatalf("password reset was not audited: count=%d err=%v", auditCount, err)
+	}
+}
