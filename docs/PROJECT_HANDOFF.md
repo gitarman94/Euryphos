@@ -1175,7 +1175,7 @@ This section supersedes the earlier planned wording that described Setup as a we
 
 New Go application:
 - `cmd/euryphos-setup/main.go`: local launcher, random loopback port, random local API token, browser launch and shutdown cleanup.
-- `cmd/euryphos-setup/http.go`: local UI/API controller, pinned installer download, remote install orchestration, streamed logs and first-admin creation.
+- `cmd/euryphos-setup/http.go`: local UI/API controller, APT/source preflight orchestration, immutable plan creation and digest-based single approval, pinned installer transfer, remote install, streamed logs and first-admin creation.
 - `cmd/euryphos-setup/ssh.go`: SSH authentication, known-host verification, target preflight and remote system inspection.
 - `cmd/euryphos-setup/ui.html`: browser-based wizard rendered on the workstation.
 - `cmd/euryphos-setup/setup_test.go`: loopback/API, username and local known-host permissions tests.
@@ -1197,24 +1197,36 @@ It binds to `127.0.0.1:0`, prints the random local URL, and opens the default br
 - Inspects `/etc/os-release`, architecture, systemd, apt and root privilege. Current supported target is Debian 13, and the account must be root or have non-interactive sudo to root.
 - Measures CPU using the visible cgroup quota where available, memory using the cgroup limit where exposed (otherwise labels it as visible system memory), and total/free capacity on the `/var/lib` filesystem. It surfaces the same CPU, RAM and disk baselines used by the installer; undersized resources warn but do not automatically block a small test deployment.
 - Checks TCP 80 (Agent/API) and TCP 8080 (web UI) from the target's listening sockets. Either occupied port blocks Setup before install mutation.
-- Tests outbound access to the GitHub API and source-archive endpoints. HTTPS success is distinguished from TCP-only reachability; no TCP 443 access blocks installation. Package-repository reachability is still ultimately verified by the installer's `apt-get` step.
-- Repeats resource, port and GitHub checks server-side when the install request arrives; UI-side disabled controls are not the enforcement boundary.
+- Tests outbound access to GitHub and distinguishes verified HTTPS from TCP-only reachability. During plan generation and approval it requests the exact GitHub tarball URL for the pinned source commit; lack of a usable source route blocks installation.
+- APT repository preflight is deferred until plan generation. It runs `apt-get update` against the configured Debian source lists using private temporary `Dir::State::lists` and `Dir::Cache` paths, verifies signed repository indexes, disables APT update hooks, and deletes the temporary state afterward. It does not modify system package lists or install packages. Failure blocks plan generation.
+- Server-side plan generation and approval both repeat the hard checks. Resource shortfalls remain warnings; occupied service ports, unreachable GitHub source and failed APT index/signature checks are blockers.
 - Requires the remote SSH service to already be installed, enabled and reachable. A server with no SSH daemon/reachable management channel cannot be bootstrapped over the network; use the hosting console to enable SSH first.
 - Checks for an existing Euryphos binary at `/opt/euryphos/current/euryphos-server` and refuses to treat an existing deployment as a clean first install.
 
 No Master URL, service HTTPS certificate or remote Setup port is used during this bootstrap. The workstation's SSH connection is the initial secure channel.
 
+### Deployment plan and explicit approval
+
+The Layout screen's **Check package mirrors and generate plan** action invokes the local `POST /api/plan` endpoint. The controller then:
+1. Resolves the current GitHub `main` commit and downloads `scripts/install.sh` from that exact commit to the workstation.
+2. Verifies the target can reach the API tarball endpoint for that exact source commit.
+3. Runs the isolated Debian APT mirror/index/signature check described above.
+4. Captures the current target facts and the exact Basic-profile actions.
+5. Creates a 128-bit random plan ID, a SHA-256 digest over the plan metadata/actions/target/source/checksum, and a 15-minute expiry. The exact installer bytes and target SSH connection are held in memory for this Setup process.
+
+The Review screen displays the plan ID/digest, target, profile, source commit, installer SHA-256, timestamps and action list. The **Approve this plan and install** request must present the matching plan ID and digest. Before accepting, the controller verifies plan expiry/integrity and installer bytes, then rechecks target ports, the exact source archive and APT mirrors. It executes the same in-memory installer bytes that were reviewed; it does not resolve `main` again or download a different installer during approval. Approval consumes the plan once. Reconnecting to another target invalidates the plan.
+
+This is an in-memory initial-install plan, not yet a durable Setup operation journal. A Setup-process exit loses the plan; persistent progress, resume, per-node results and recovery metadata remain part of P1.5.
+
 ### Current executable profile and installation
 
 The UI currently offers an executable Basic profile only: **Master + embedded SQLite on the connected Debian 13 host**. The Custom selector is disabled, not merely blocked at the final install button, because NATS, remote SQL Server, multiple Master and multi-node installer/rollback paths do not exist yet. Do not describe NATS as installed by Basic.
 
-On approval the workstation controller:
-1. Resolves the current GitHub `main` commit SHA.
-2. Downloads `scripts/install.sh` pinned to that exact SHA.
-3. Transfers the script over the authenticated SSH session to a uniquely scoped temporary file.
-4. Runs it on the target with `EURYPHOS_SOURCE_BUILD=1` and the pinned `EURYPHOS_SOURCE_SHA`, as root or with `sudo -n`.
-5. Collects remote output and checks `http://127.0.0.1:80/api/health` from the target over SSH after install.
-6. Uses the installer's existing local manifest creation path. Master manifest default remains `/var/lib/euryphos/deployment/manifest.json`.
+After the operator approves the reviewed plan, the workstation controller:
+1. Transfers the exact installer bytes held by the plan over the authenticated SSH session to a uniquely scoped temporary file.
+2. Runs those bytes on the target with `EURYPHOS_SOURCE_BUILD=1` and the reviewed `EURYPHOS_SOURCE_SHA`, as root or with `sudo -n`.
+3. Collects remote output and checks `http://127.0.0.1:80/api/health` from the target over SSH after install.
+4. Uses the installer's existing local manifest creation path. Master manifest default remains `/var/lib/euryphos/deployment/manifest.json`.
 
 The local controller requires workstation and remote host connectivity to GitHub and Debian package repositories for this source-build workflow. A packaged signed workstation binary and offline artifact bundle are future release work.
 
@@ -1237,14 +1249,14 @@ Ongoing account creation, role/disablement changes, password resets and recovery
 
 ### Current validation and safe next increments
 
-The Setup package tests cover SSH target validation, target-preflight marker parsing, port and GitHub blockers, loopback-only API access and UI capability guards. CI builds the local Setup application and cross-compiles Windows amd64 and macOS arm64. Server tests also verify that the old Main Server Setup page is absent and non-loopback callers cannot invoke first-admin bootstrap.
+The Setup package tests now cover target-preflight marker parsing, package-mirror failure handling, temporary APT-state/hook isolation, digest changes when plan target/actions change, rejection of direct install requests without a reviewed plan, SSH target validation, loopback-only API access and UI plan requirements. CI builds the local Setup application and cross-compiles Windows amd64 and macOS arm64. Server tests continue to verify that the old Main Server Setup page is absent and non-loopback callers cannot invoke first-admin bootstrap.
 
-P1.2 is in progress: the supported Basic path presents measured CPU/RAM/disk, service-port and GitHub connectivity results in the Layout and Review screens. The controller rechecks hard blockers immediately before starting. Resource undersizing remains a warning, consistent with the installer; occupied service ports and unreachable GitHub egress block execution. Package-mirror access is still verified by the installer's package step, not by the workstation preflight.
+The Basic single-node P1.2 increment is implemented: the Layout screen presents measured CPU/RAM/disk, required-port and GitHub facts; plan generation verifies the exact pinned source archive and configured APT repositories using isolated temporary APT state; Review displays the explicit action plan and SHA-256 digest; approval is tied to that plan, expires after 15 minutes, rechecks target blockers and executes the same pinned installer bytes. CPU/RAM/disk shortfalls remain warnings consistent with the installer. Custom and multi-node choices stay disabled.
 
-Next Setup increments should remain separate and testable:
-1. Finish validating package-mirror connectivity before mutation and make the Basic deployment review render an explicit immutable operation plan.
-2. Implement the persistent Main Server → Maintenance experience for ongoing account, recovery and service administration (P1.4).
-3. Add manifest-driven existing-deployment inspection and SSH-based reconfiguration/upgrade orchestration (P1.5), with an operation journal and per-node results.
-4. Implement certificate/PKI workflows and actual Master HTTPS/TLS listener integration.
-5. Enable Custom topology only after NATS, external database and component recovery paths are implemented; package signed workstation binaries and add Entra/GSSAPI adapters as separately scoped work.
+Next work should move to the remaining product requirements:
+1. Implement the persistent Main Server → Maintenance experience for ongoing account, recovery and service administration (P1.4).
+2. Add manifest-driven existing-deployment inspection and SSH-based reconfiguration/upgrade orchestration (P1.5), including a durable operation journal, per-node results, resume and rollback contracts.
+3. Implement certificate/PKI workflows and the actual Master HTTPS/TLS listener, then internal service mTLS and secure device identity.
+4. Integrate NATS and the external database backend; only then enable Custom/remote component layouts and multi-node deployment.
+5. Package signed workstation binaries for Windows, macOS and Linux; add Entra/GSSAPI adapters as separately scoped authentication work.
 
