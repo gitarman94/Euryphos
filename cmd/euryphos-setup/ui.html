@@ -51,12 +51,16 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="field"><label>Additional Master nodes</label><input value="Not supported yet" disabled></div>
 </div>
 <div class="notice warn" id="custom-note">Custom topology is disabled. Remote SQL Server, NATS nodes, multiple Masters and coordinated multi-node installation are not implemented and cannot be selected.</div>
-<div class="actions"><button onclick="goReview()">Review deployment</button><button class="secondary" onclick="backToConnect()">Back</button></div>
+<div class="actions"><button id="review-plan-button" onclick="goReview()">Check package mirrors and generate plan</button><button class="secondary" onclick="backToConnect()">Back</button></div>
+<div id="plan-build-result" class="notice hidden"></div>
 </section>
 
 <section id="review" class="hidden">
-<h2>Review installation</h2><p class="help">The action below installs only the currently supported Basic profile. It does not install NATS, configure external SQL Server or enable a cluster topology.</p>
-<h3>Refreshed target preflight</h3><div class="plan" id="review-preflight"></div><div class="notice" id="review-preflight-note"></div>
+<h2>Review installation</h2><p class="help">This immutable plan pins the target, installer commit and downloaded installer checksum. Approval authorizes only the plan shown here; it expires after 15 minutes.</p>
+<h3>Deployment plan identity</h3><div class="plan" id="operation-plan-meta"></div>
+<h3>Actions to be performed</h3><ol id="operation-plan-actions"></ol>
+<h3>Target preflight</h3><div class="plan" id="review-preflight"></div><div class="notice" id="review-preflight-note"></div>
+<div id="plan-approval-result" class="notice hidden"></div>
 <div class="plan">
 <div class="muted">Target</div><div id="review-target" class="mono">—</div>
 <div class="muted">Operating system</div><div id="review-os">—</div>
@@ -68,7 +72,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="muted">Manifest</div><div>Written to the Master after successful installation</div>
 </div>
 <div class="notice warn">The current server does not yet expose a TLS listener or consume uploaded/self-generated service certificates. This first installation path does not claim HTTPS or internal mTLS is configured. Certificate installation will be enabled after the server TLS and service-trust runtime is implemented.</div>
-<div class="actions"><button id="install-button" onclick="startInstall()">Approve and install</button><button class="secondary" onclick="backToLayout()">Back</button></div>
+<div class="actions"><button id="install-button" onclick="startInstall()" disabled>Approve this plan and install</button><button class="secondary" onclick="backToLayout()">Back</button></div>
 </section>
 
 <section id="admin" class="hidden">
@@ -91,6 +95,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <script>
 const setupToken="__EURYPHOS_SETUP_TOKEN__";
 let targetState=null;
+let planState=null;
 let pollHandle=null;
 async function api(path,body){
  const response=await fetch(path,{method:body===undefined?"GET":"POST",headers:{"Content-Type":"application/json","X-Euryphos-Setup-Token":setupToken},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store"});
@@ -139,8 +144,10 @@ function renderPreflight(id){
   ["Disk on /var/lib",formatGiB(targetState.disk_total_bytes)+" total / "+formatGiB(targetState.disk_free_bytes)+" free"],
   ["TCP 80 · Agent/API",port80?"Available":"IN USE"],
   ["TCP 8080 · Web UI",port8080?"Available":"IN USE"],
-  ["GitHub source access",github]
+  ["GitHub source access",github],
+  ["Debian package mirrors",targetState.package_mirrors==="verified"?"Verified":"FAILED"],
  ];
+ if(targetState.package_mirror_detail)rows.push(["APT result",targetState.package_mirror_detail]);
  for(const [label,value] of rows){
   const key=document.createElement("div"),val=document.createElement("div");
   key.className="muted";key.textContent=label;val.textContent=value;
@@ -157,9 +164,33 @@ function renderPreflight(id){
  if(!port80||!port8080)warnings.push("Both TCP ports 80 and 8080 must be free before installation.");
  if(targetState.github_access==="unreachable")warnings.push("The target cannot reach GitHub on TCP 443; installation is blocked.");
  else if(targetState.github_access==="tcp_only")warnings.push("TCP 443 is reachable, but HTTPS/TLS access could not be verified before package installation.");
+ if(targetState.package_mirrors!=="verified")warnings.push("The configured Debian APT mirrors could not be refreshed with signature verification; installation is blocked.");
  const note=document.getElementById(id.replace("preflight","preflight-note"));
- note.className="notice "+((!port80||!port8080||targetState.github_access==="unreachable")?"bad":warnings.length?"warn":"good");
+ note.className="notice "+((!port80||!port8080||targetState.github_access==="unreachable"||targetState.package_mirrors!=="verified")?"bad":warnings.length?"warn":"good");
  note.textContent=warnings.length?warnings.join(" "):"Resource, required-port and GitHub HTTPS checks passed.";
+}
+function renderPlan(plan){
+ planState=plan;
+ const meta=document.getElementById("operation-plan-meta");meta.replaceChildren();
+ const rows=[
+  ["Plan ID",plan.id],
+  ["Plan digest (SHA-256)",plan.digest],
+  ["Target",plan.target.host+":"+plan.target.port+" · "+plan.target.username],
+  ["Profile",plan.profile],
+  ["Source commit",plan.source_commit],
+  ["Installer SHA-256",plan.installer_sha256],
+  ["Created",new Date(plan.created_at).toLocaleString()],
+  ["Expires",new Date(plan.expires_at).toLocaleString()]
+ ];
+ for(const [label,value] of rows){
+  const key=document.createElement("div"),val=document.createElement("div");
+  key.className="muted";key.textContent=label;val.className="mono";val.textContent=value;meta.append(key,val);
+ }
+ const actions=document.getElementById("operation-plan-actions");actions.replaceChildren();
+ for(const item of plan.actions){const li=document.createElement("li");li.textContent=item;actions.append(li)}
+ renderPreflight("review-preflight");
+ document.getElementById("install-button").disabled=false;
+ document.getElementById("plan-approval-result").classList.add("hidden");
 }
 function connected(){
  const box=document.getElementById("connect-result");
@@ -173,23 +204,41 @@ function connected(){
 }
 function showConnectError(message){const box=document.getElementById("connect-result");box.className="notice bad";box.textContent=message;box.classList.remove("hidden")}
 function clearCredentials(){document.getElementById("password").value="";document.getElementById("keypass").value=""}
-function goReview(){
+async function goReview(){
  if(!targetState){showConnectError("Connect to a remote server first.");return}
- renderPreflight("review-preflight");
- document.getElementById("review-target").textContent=targetState.host+":"+targetState.port;
- document.getElementById("review-os").textContent=targetState.os+" "+targetState.version+" ("+targetState.architecture+")";
- document.getElementById("install-button").disabled=!targetState.port_80_available||!targetState.port_8080_available||targetState.github_access==="unreachable";
- show("review");step(3);
+ const button=document.getElementById("review-plan-button");
+ const note=document.getElementById("plan-build-result");
+ button.disabled=true;button.textContent="Checking APT mirrors and preparing pinned installer…";
+ note.className="notice";note.textContent="The target's configured APT sources are being refreshed into a temporary directory. No system package-index files or packages are being changed by this check.";note.classList.remove("hidden");
+ planState=null;
+ try{
+  const result=await api("/api/plan",{profile:"basic"});
+  renderPlan(result.data.plan);
+  show("review");step(3);
+ }catch(e){
+  note.className="notice bad";note.textContent=e.message;
+ }finally{
+  button.disabled=false;button.textContent="Check package mirrors and generate plan";
+ }
 }
+
 function backToConnect(){show("connect");step(1)}
 function backToLayout(){show("layout");step(2)}
 async function startInstall(){
- if(document.getElementById("profile").value!=="basic"||!targetState||!targetState.port_80_available||!targetState.port_8080_available||targetState.github_access==="unreachable")return;
+ if(!planState)return;
  const button=document.getElementById("install-button");button.disabled=true;
- show("progress");step(4);document.getElementById("install-state").textContent="Starting remote installation.";
- try{await api("/api/install",{profile:"basic"});pollHandle=setInterval(refreshStatus,1500);await refreshStatus()}
- catch(e){document.getElementById("install-state").textContent=e.message;button.disabled=false}
+ const result=document.getElementById("plan-approval-result");
+ result.className="notice";result.textContent="Rechecking ports, GitHub access and Debian package mirrors against the reviewed plan.";result.classList.remove("hidden");
+ try{
+  await api("/api/install",{plan_id:planState.id,digest:planState.digest});
+  result.className="notice good";result.textContent="Approval accepted for plan "+planState.id+". Executing pinned source commit "+planState.source_commit+".";
+  show("progress");step(4);document.getElementById("install-state").textContent="Starting approved deployment plan.";
+  pollHandle=setInterval(refreshStatus,1500);await refreshStatus();
+ }catch(e){
+  result.className="notice bad";result.textContent=e.message;button.disabled=false;
+ }
 }
+
 async function createPrimaryAdmin(){
  const username=document.getElementById("admin-username").value.trim();
  const password=document.getElementById("admin-password").value;
