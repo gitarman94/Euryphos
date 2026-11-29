@@ -54,9 +54,8 @@ func runResetPasswordCLI() error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := migrate(ctx, db); err != nil {
-		return fmt.Errorf("initialize SQLite schema: %w", err)
-	}
+	// The running application owns schema lifecycle. Password reset touches
+	// existing authentication tables only and must not run migrations alongside it.
 	return resetPrimaryAdminPassword(ctx, db, password)
 }
 
