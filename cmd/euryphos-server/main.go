@@ -858,8 +858,6 @@ func auditEvent(ctx context.Context, exec auditExecutor, r *http.Request, actorT
 	return err
 }
 
-const adminSessionLifetime = 8 * time.Hour
-
 func (s *Server) deviceAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var storedHash, status, mergedInto string
@@ -893,7 +891,7 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
 	if err != nil { write(w, http.StatusInternalServerError, response{"error":"database_error"}); return }
 	count, _ := result.RowsAffected()
 	if count == 0 { write(w,http.StatusNotFound,response{"error":"pending_device_not_found"});return }
-	if err:=auditEvent(r.Context(),tx,r,"admin","configured-admin","device.approved","success","device",r.PathValue("id"),nil);err!=nil {
+	if err:=auditEvent(r.Context(),tx,r,"user",sessionUserID(r,s.db),"device.approved","success","device",r.PathValue("id"),nil);err!=nil {
 		write(w,http.StatusInternalServerError,response{"error":"audit_write_failed"});return
 	}
 	if err:=tx.Commit();err!=nil { write(w,http.StatusInternalServerError,response{"error":"device_approval_commit_failed"});return }
@@ -911,26 +909,11 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
 	if err != nil { write(w,http.StatusInternalServerError,response{"error":"database_error"});return }
 	count, _ := result.RowsAffected()
 	if count == 0 { write(w,http.StatusNotFound,response{"error":"device_not_found"});return }
-	if err:=auditEvent(r.Context(),tx,r,"admin","configured-admin","device.revoked","success","device",r.PathValue("id"),nil);err!=nil {
+	if err:=auditEvent(r.Context(),tx,r,"user",sessionUserID(r,s.db),"device.revoked","success","device",r.PathValue("id"),nil);err!=nil {
 		write(w,http.StatusInternalServerError,response{"error":"audit_write_failed"});return
 	}
 	if err:=tx.Commit();err!=nil { write(w,http.StatusInternalServerError,response{"error":"device_revocation_commit_failed"});return }
 	write(w, http.StatusOK, response{"status": "revoked"})
-}
-
-func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
-	authorized, csrfFailure := s.adminAuthorization(r)
-	if !authorized {
-		_ = auditEvent(r.Context(), s.db, r, "admin", "", "auth.admin.failure", "denied", "api", r.URL.Path, map[string]any{"method": r.Method})
-		write(w, http.StatusUnauthorized, response{"error": "unauthorized"})
-		return false
-	}
-	if csrfFailure {
-		_ = auditEvent(r.Context(), s.db, r, "admin", "configured-admin", "auth.csrf.failure", "denied", "api", r.URL.Path, map[string]any{"method": r.Method})
-		write(w, http.StatusForbidden, response{"error": "csrf_validation_failed"})
-		return false
-	}
-	return true
 }
 
 func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
@@ -2074,7 +2057,7 @@ func (s *Server) createGroup(w http.ResponseWriter, r *http.Request) {
 			write(w,http.StatusInternalServerError,response{"error":"group_member_refresh_failed"});return
 		}
 	}
-	if err:=auditEvent(r.Context(),tx,r,"admin","configured-admin","group.created","success","group",strconv.FormatInt(id,10),map[string]any{"name":in.Name,"group_type":in.Type,"rules":in.Rules});err!=nil {
+	if err:=auditEvent(r.Context(),tx,r,"user",sessionUserID(r,s.db),"group.created","success","group",strconv.FormatInt(id,10),map[string]any{"name":in.Name,"group_type":in.Type,"rules":in.Rules});err!=nil {
 		write(w,http.StatusInternalServerError,response{"error":"audit_write_failed"});return
 	}
 	if err:=tx.Commit();err!=nil { write(w,http.StatusInternalServerError,response{"error":"group_commit_failed"});return }
@@ -2152,7 +2135,7 @@ func (s *Server) updateGroup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := auditEvent(r.Context(), tx, r, "admin", "configured-admin", "group.updated", "success", "group", strconv.FormatInt(id, 10),
+	if err := auditEvent(r.Context(), tx, r, "user", sessionUserID(r, s.db), "group.updated", "success", "group", strconv.FormatInt(id, 10),
 		map[string]any{"name": in.Name, "group_type": in.Type, "rules": in.Rules}); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "audit_write_failed"})
 		return
@@ -2185,7 +2168,7 @@ func (s *Server) deleteGroup(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusInternalServerError, response{"error": "group_delete_failed"})
 		return
 	}
-	if err := auditEvent(r.Context(), tx, r, "admin", "configured-admin", "group.deleted", "success", "group", strconv.FormatInt(id, 10),
+	if err := auditEvent(r.Context(), tx, r, "user", sessionUserID(r, s.db), "group.deleted", "success", "group", strconv.FormatInt(id, 10),
 		map[string]any{"name": name}); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "audit_write_failed"})
 		return
@@ -2257,7 +2240,7 @@ func (s *Server) addGroupMembers(w http.ResponseWriter, r *http.Request) {
 		if err!=nil { write(w,http.StatusInternalServerError,response{"error":"group_membership_write_failed"});return }
 		count,_:=result.RowsAffected();added+=int(count)
 	}
-	if err:=auditEvent(r.Context(),tx,r,"admin","configured-admin","group.members.added","success","group",strconv.FormatInt(id,10),map[string]any{"requested":len(in.DeviceIDs),"added":added});err!=nil {
+	if err:=auditEvent(r.Context(),tx,r,"user",sessionUserID(r,s.db),"group.members.added","success","group",strconv.FormatInt(id,10),map[string]any{"requested":len(in.DeviceIDs),"added":added});err!=nil {
 		write(w,http.StatusInternalServerError,response{"error":"audit_write_failed"});return
 	}
 	if err:=tx.Commit();err!=nil { write(w,http.StatusInternalServerError,response{"error":"group_membership_commit_failed"});return }
@@ -2279,7 +2262,7 @@ func (s *Server) removeGroupMember(w http.ResponseWriter, r *http.Request) {
 	result,err:=tx.ExecContext(r.Context(),"DELETE FROM device_group_memberships WHERE group_id=? AND device_id=?",id,deviceID)
 	if err!=nil { write(w,http.StatusInternalServerError,response{"error":"group_membership_write_failed"});return }
 	count,_:=result.RowsAffected()
-	if err:=auditEvent(r.Context(),tx,r,"admin","configured-admin","group.member.removed","success","device",deviceID,map[string]any{"group_id":id});err!=nil {
+	if err:=auditEvent(r.Context(),tx,r,"user",sessionUserID(r,s.db),"group.member.removed","success","device",deviceID,map[string]any{"group_id":id});err!=nil {
 		write(w,http.StatusInternalServerError,response{"error":"audit_write_failed"});return
 	}
 	if err:=tx.Commit();err!=nil { write(w,http.StatusInternalServerError,response{"error":"group_membership_commit_failed"});return }
@@ -2475,7 +2458,7 @@ func (s *Server) mergeDevice(w http.ResponseWriter, r *http.Request) {
 	if err:=s.refreshDynamicMemberships(r.Context(),tx,in.CanonicalDeviceID);err!=nil {
 		write(w,http.StatusInternalServerError,response{"error":"device_merge_group_refresh_failed"});return
 	}
-	if err:=auditEvent(r.Context(),tx,r,"admin","configured-admin","device.merged","success","device",sourceID,map[string]any{"canonical_device_id":in.CanonicalDeviceID});err!=nil {
+	if err:=auditEvent(r.Context(),tx,r,"user",sessionUserID(r,s.db),"device.merged","success","device",sourceID,map[string]any{"canonical_device_id":in.CanonicalDeviceID});err!=nil {
 		write(w,http.StatusInternalServerError,response{"error":"audit_write_failed"});return
 	}
 	if err:=tx.Commit();err!=nil { write(w,http.StatusInternalServerError,response{"error":"device_merge_commit_failed"});return }
@@ -2590,7 +2573,7 @@ func (s *Server) createJob(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusBadRequest, response{"error": "no_approved_targets"})
 		return
 	}
-	if err := auditEvent(r.Context(), tx, r, "admin", "configured-admin", "job.created", "success", "job", id,
+	if err := auditEvent(r.Context(), tx, r, "user", sessionUserID(r, s.db), "job.created", "success", "job", id,
 		map[string]any{"action": in.Action, "target_count": count, "device_target_count": len(in.DeviceIDs), "group_ids": in.GroupIDs}); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "audit_write_failed"})
 		return
@@ -3158,7 +3141,7 @@ func (s *Server) acknowledgeJobAlert(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusInternalServerError, response{"error": "job_alert_acknowledge_failed"})
 		return
 	}
-	if err := auditEvent(r.Context(), tx, r, "admin", "configured-admin", "job.alert.acknowledged",
+	if err := auditEvent(r.Context(), tx, r, "user", sessionUserID(r, s.db), "job.alert.acknowledged",
 		"success", "job_target", jobID+"/"+deviceID,
 		map[string]any{"alert_id":alertID,"claim_id":claimID,"reason":in.Reason}); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "audit_write_failed"})
@@ -3240,7 +3223,7 @@ func (s *Server) resolveJobAlert(w http.ResponseWriter, r *http.Request) {
 	if in.Decision == "retry" {
 		retryAllowed, retryReason := safeJobRetry(action,payload)
 		if !retryAllowed {
-			if err := auditEvent(r.Context(), tx, r, "admin", "configured-admin",
+			if err := auditEvent(r.Context(), tx, r, "user", sessionUserID(r, s.db),
 				"job.target.retry_rejected", "denied", "job_target", jobID+"/"+deviceID,
 				map[string]any{"alert_id":alertID,"claim_id":claimID,"action":action,
 					"reason":retryReason,"administrator_reason":in.Reason}); err != nil {
@@ -3309,7 +3292,7 @@ func (s *Server) resolveJobAlert(w http.ResponseWriter, r *http.Request) {
 		details["previous_execution_confirmed_stopped"] = true
 		details["retry_class"] = "idempotent_or_read_only"
 	}
-	if err := auditEvent(r.Context(), tx, r, "admin", "configured-admin", event, "success",
+	if err := auditEvent(r.Context(), tx, r, "user", sessionUserID(r, s.db), event, "success",
 		"job_target", jobID+"/"+deviceID, details); err != nil {
 		write(w, http.StatusInternalServerError, response{"error":"audit_write_failed"})
 		return
