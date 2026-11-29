@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"flag"
+	"os/exec"
 	"fmt"
 	"log"
 	"net"
@@ -27,6 +28,7 @@ func main() {
 
 func run() error {
 	listenAddr := flag.String("listen", "127.0.0.1:0", "local browser UI listen address (loopback only)")
+	noBrowser := flag.Bool("no-browser", false, "do not open the local Setup UI in the default browser")
 	flag.Parse()
 
 	host, _, err := net.SplitHostPort(*listenAddr)
@@ -75,6 +77,12 @@ mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapA
 
 	fmt.Println("Euryphos Setup is running on this workstation.")
 	fmt.Printf("Open this address in your browser: http://%s/\n", listener.Addr().String())
+	setupURL := "http://" + listener.Addr().String() + "/"
+	if !*noBrowser {
+		if err := openSetupBrowser(setupURL); err != nil {
+			fmt.Printf("Could not open a browser automatically; open this URL manually: %s\\n", setupURL)
+		}
+	}
 	fmt.Println("The UI is bound to loopback only. The remote Debian server is managed through SSH; no remote desktop or pre-existing Master URL is required.")
 	fmt.Printf("Local SSH known-hosts file: %s\n", filepath.Clean(knownHostsPath))
 	if runtime.GOOS == "windows" {
@@ -103,6 +111,22 @@ mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapA
 	}
 	app.close()
 	fmt.Println("Euryphos Setup closed. Temporary credentials and SSH sessions have been cleared.")
+	return nil
+}
+
+func openSetupBrowser(url string) error {
+	var command *exec.Cmd
+	switch runtime.GOOS {
+	case "windows":
+		command = exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", url)
+	case "darwin":
+		command = exec.Command("open", url)
+	default:
+		command = exec.Command("xdg-open", url)
+	}
+	if err := command.Start(); err != nil {
+		return err
+	}
 	return nil
 }
 
