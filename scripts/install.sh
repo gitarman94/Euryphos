@@ -14,7 +14,7 @@ DATA_DIR="/var/lib/euryphos"
 BACKUP_DIR="${DATA_DIR}/backups"
 SERVICE="euryphos.service"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-11-29.3"
+INSTALLER_REVISION="2026-11-29.4"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -169,6 +169,42 @@ preflight_resources() {
     ui_ok "Resource pre-flight passed the baseline checks."
   fi
 }
+offer_container_reboot() {
+  local answer reboot_file=""
+  if [[ -e /run/reboot-required ]]; then
+    reboot_file="/run/reboot-required"
+  elif [[ -e /var/run/reboot-required ]]; then
+    reboot_file="/var/run/reboot-required"
+  fi
+  if [[ -n "$reboot_file" ]]; then
+    printf '\n'
+    ui_warn "Debian has marked this container as requiring a reboot after package maintenance."
+    if [[ -s "$reboot_file" ]]; then
+      printf '[euryphos] Reboot marker details:\n'
+      sed 's/^/[euryphos]   /' "$reboot_file"
+    fi
+    ui_warn "This affects the entire Debian container and interrupts every service in it. It does not reboot the Proxmox hypervisor."
+    if [[ -r /dev/tty && -w /dev/tty ]]; then
+      printf '[euryphos] Reboot this Debian container now? [y/N] ' > /dev/tty
+      read -r answer < /dev/tty || answer=""
+      case "$answer" in
+        y|Y|yes|YES)
+          log "Operator approved Debian container reboot."
+          sync
+          systemctl reboot
+          ;;
+        *)
+          ui_warn "Container reboot deferred. Schedule it during an approved maintenance window with: systemctl reboot"
+          ;;
+      esac
+    else
+      ui_warn "No interactive terminal is available; no reboot was attempted. Schedule it during an approved maintenance window with: systemctl reboot"
+    fi
+  else
+    ui_ok "No Debian container reboot is required. Only the Euryphos service was restarted."
+  fi
+}
+
 show_web_access() {
   local listen_addr port api_addr api_port addresses ip found=0 cookie_secure api_host api_base
   listen_addr="$(read_env_value EURYPHOS_LISTEN)"
@@ -179,7 +215,12 @@ show_web_access() {
   api_port="${api_addr##*:}"
   cookie_secure="$(read_env_value EURYPHOS_COOKIE_SECURE)"
   ui_section "6/6  Installation complete"
-  ui_ok "Euryphos service is active; API and web UI health checks passed."
+  if systemctl is-active --quiet "$SERVICE" 2>/dev/null; then
+    ui_ok "Euryphos service is active; API and web UI health checks passed."
+  else
+    ui_warn "The update is staged; the service was inactive before upgrade and remains stopped."
+    ui_warn "Start it when ready with: systemctl start $SERVICE"
+  fi
   printf '  Service:  systemctl status %s\n' "$SERVICE"
   printf '  Logs:     journalctl -u %s -f\n' "$SERVICE"
   printf '  Accounts: local user accounts; manage them in Access.\n'
@@ -243,6 +284,36 @@ confirm_data_purge() {
   [[ "$answer" == "DELETE EURYPHOS DATA" ]] || die "Purge cancelled; no Euryphos data was removed."
 }
 
+confirm_upgrade_window() {
+  local answer active_state reboot_note="No Debian reboot is currently flagged."
+  active_state="$(systemctl show "$SERVICE" --property=ActiveState --value 2>/dev/null || true)"
+  if [[ -e /run/reboot-required || -e /var/run/reboot-required ]]; then
+    reboot_note="Debian already has a pending reboot flag; the installer will not reboot automatically."
+  fi
+  printf '\n[euryphos] MAINTENANCE IMPACT REVIEW\n'
+  printf '[euryphos] Operation: %s\n' "$MODE"
+  printf '[euryphos] Current service state: %s\n' "${active_state:-unknown}"
+  printf '[euryphos] - The new Go application will be staged before the maintenance interruption.\n'
+  printf '[euryphos] - SQLite will be backed up and integrity-checked before activation.\n'
+  printf '[euryphos] - Only %s will be stopped/restarted to load the new application and run startup schema checks.\n' "$SERVICE"
+  printf '[euryphos] - The web UI and API will be briefly unavailable during that service restart.\n'
+  printf '[euryphos] - The Debian container and Proxmox host will NOT be rebooted by a normal upgrade.\n'
+  printf '[euryphos] - Existing accounts, browser sessions, device records, configuration, and history are to be preserved.\n'
+  printf '[euryphos] - %s\n' "$reboot_note"
+  if [[ -r /dev/tty && -w /dev/tty ]]; then
+    printf '\n[euryphos] Proceed with this maintenance operation? [y/N] ' > /dev/tty
+    read -r answer < /dev/tty || answer=""
+    case "$answer" in
+      y|Y|yes|YES) log "Maintenance approved by the operator." ;;
+      *) die "Upgrade cancelled before package changes; the running service was not intentionally interrupted." ;;
+    esac
+  elif [[ "${EURYPHOS_CONFIRM_UPGRADE:-0}" == "1" ]]; then
+    ui_warn "Upgrade confirmation supplied non-interactively via EURYPHOS_CONFIRM_UPGRADE=1."
+  else
+    die "Upgrade requires an interactive maintenance approval. For controlled automation only, set EURYPHOS_CONFIRM_UPGRADE=1."
+  fi
+}
+
 remove_installation() {
   local purge="${1:-0}"
   ui_section "Removing Euryphos server"
@@ -281,6 +352,10 @@ remove_installation() {
 
 ui_header
 log "Requested action: ${MODE}"
+
+if [[ "$MODE" == "upgrade" || ( "$MODE" == "reinstall" && "${2:-}" == "--preserve-data" ) ]]; then
+  confirm_upgrade_window
+fi
 
 if [[ "$MODE" == "uninstall" ]]; then
   if [[ "${2:-}" == "--purge" ]]; then
@@ -546,11 +621,10 @@ fi
 case "$UNIT_ACTIVE_STATE" in
   active|activating|reloading|deactivating)
     SERVICE_WAS_ACTIVE=1
-    log "Stopping the active Euryphos service before backing up SQLite."
-    systemctl stop "$SERVICE" || die "Could not stop active $SERVICE; the existing installation was left in place."
+    log "The active Euryphos service will remain online while the release is staged and SQLite is backed up."
     ;;
   inactive|failed|dead|not-loaded)
-    log "No running Euryphos service needs to be stopped (systemd state: $UNIT_ACTIVE_STATE)."
+    log "The Euryphos service is not active (systemd state: $UNIT_ACTIVE_STATE); its inactive state will be preserved."
     ;;
   *)
     die "Cannot safely determine whether $SERVICE is running (load state: $UNIT_LOAD_STATE; active state: $UNIT_ACTIVE_STATE)."
@@ -562,14 +636,12 @@ if [[ -s "$DB_PATH" ]]; then
   BACKUP_PATH="${BACKUP_DIR}/euryphos-$(date -u +%Y%m%dT%H%M%SZ)-${VERSION_DIR_NAME}.sqlite"
   log "Creating a consistent SQLite backup at $BACKUP_PATH."
   if ! sqlite3 "$DB_PATH" ".backup '$BACKUP_PATH'"; then
-    if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then systemctl start "$SERVICE" || true; fi
-    die "SQLite backup failed; the active application version was not changed."
+    die "SQLite backup failed; the active service and application version were not intentionally changed."
   fi
   BACKUP_CHECK="$(sqlite3 "$BACKUP_PATH" 'PRAGMA integrity_check;' 2>/dev/null || true)"
   if [[ "$BACKUP_CHECK" != "ok" ]]; then
     rm -f "$BACKUP_PATH"
-    if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then systemctl start "$SERVICE" || true; fi
-    die "SQLite backup integrity check failed; the active application version was not changed."
+    die "SQLite backup integrity check failed; the active service and application version were not intentionally changed."
   fi
   chown root:root "$BACKUP_PATH"
   chmod 0600 "$BACKUP_PATH"
@@ -584,13 +656,18 @@ SETUP_STATE="$(runuser -u euryphos -- env EURYPHOS_DB_PATH="$DB_PATH" "${NEW_REL
 }
 if [[ "$SETUP_STATE" == "required" || "$FORCE_AUTH_RECOVERY" -eq 1 ]]; then
   ISSUED_SETUP_TOKEN="$(runuser -u euryphos -- env EURYPHOS_DB_PATH="$DB_PATH" "${NEW_RELEASE}/euryphos-server" issue-setup-token)" || {
-    if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then systemctl start "$SERVICE" || true; fi
     die "Could not create the one-time setup/recovery code; the previous server was not replaced."
   }
   [[ -n "$ISSUED_SETUP_TOKEN" ]] || {
-    if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then systemctl start "$SERVICE" || true; fi
     die "The server did not return a one-time setup/recovery code."
   }
+fi
+
+# Keep downtime until release staging and backup validation are complete.
+# SQLite is embedded; schema compatibility work runs when this service starts.
+if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+  log "Stopping $SERVICE after the new release and verified SQLite backup are ready."
+  systemctl stop "$SERVICE" || die "Could not stop active $SERVICE; the active release link was not changed."
 fi
 
 atomic_link() {
@@ -640,12 +717,26 @@ atomic_link "$NEW_RELEASE"
 install -o root -g root -m 0644 "${NEW_RELEASE}/euryphos.service" "/etc/systemd/system/${SERVICE}"
 log "Reloading systemd and enabling ${SERVICE}."
 systemctl daemon-reload || die "systemd could not reload the Euryphos service definition."
-systemctl enable "$SERVICE" || die "systemd could not enable ${SERVICE}."
-log "Requesting service startup (non-blocking); the installer will report health-check progress."
-if ! systemctl start --no-block "$SERVICE"; then
-  show_service_diagnostics
-  restore_previous_installation
-  die "systemd could not queue the new service start. The previous installation was restored when available."
+systemctl enable "$SERVICE" || die "systemd could not enable the Euryphos service."
+
+VERIFY_SERVICE=1
+if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+  log "Restarting only $SERVICE to activate $VERSION."
+  if ! systemctl restart "$SERVICE"; then
+    show_service_diagnostics
+    restore_previous_installation
+    die "The updated Euryphos service failed to restart. The previous installation was restored when available."
+  fi
+elif [[ "$WAS_INSTALLED" -eq 1 ]]; then
+  VERIFY_SERVICE=0
+  log "Preserving the previously inactive service state; the updated release will be used on its next start."
+else
+  log "Starting $SERVICE for the first installation."
+  if ! systemctl start "$SERVICE"; then
+    show_service_diagnostics
+    restore_previous_installation
+    die "The initial Euryphos service start failed."
+  fi
 fi
 
 API_LISTEN_ADDR="$(read_env_value EURYPHOS_API_LISTEN)"
@@ -661,35 +752,36 @@ for listener in "$API_PORT" "$UI_PORT"; do
     die "Both EURYPHOS_API_LISTEN and EURYPHOS_LISTEN must end in valid TCP port numbers."
   }
 done
-log "Waiting for API health on 127.0.0.1:${API_PORT} (up to 120 seconds)."
-HEALTHY=0
-for attempt in {1..120}; do
-  if curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:${API_PORT}/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null 2>&1; then
-    HEALTHY=1
-    break
-  fi
-  if (( attempt % 10 == 0 )); then
-    ACTIVE_STATE="$(systemctl show "$SERVICE" --property=ActiveState --value 2>/dev/null || true)"
-    SUB_STATE="$(systemctl show "$SERVICE" --property=SubState --value 2>/dev/null || true)"
-    log "API health check pending (${attempt}/120 seconds; systemd state: ${ACTIVE_STATE:-unknown}/${SUB_STATE:-unknown})."
-    if [[ "$ACTIVE_STATE" == "failed" ]]; then
+if [[ "$VERIFY_SERVICE" -eq 1 ]]; then
+  log "Waiting for API health on 127.0.0.1:${API_PORT} (up to 120 seconds)."
+  HEALTHY=0
+  for attempt in {1..120}; do
+    if curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:${API_PORT}/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null 2>&1; then
+      HEALTHY=1
       break
     fi
+    if (( attempt % 10 == 0 )); then
+      ACTIVE_STATE="$(systemctl show "$SERVICE" --property=ActiveState --value 2>/dev/null || true)"
+      SUB_STATE="$(systemctl show "$SERVICE" --property=SubState --value 2>/dev/null || true)"
+      log "API health check pending (${attempt}/120 seconds; systemd state: ${ACTIVE_STATE:-unknown}/${SUB_STATE:-unknown})."
+      if [[ "$ACTIVE_STATE" == "failed" ]]; then break; fi
+    fi
+    sleep 1
+  done
+  if [[ "$HEALTHY" -ne 1 ]]; then
+    show_service_diagnostics
+    restore_previous_installation
+    die "API health check failed for $VERSION. The diagnostics above show why the service did not become healthy."
   fi
-  sleep 1
-done
-
-if [[ "$HEALTHY" -ne 1 ]]; then
-  show_service_diagnostics
-  restore_previous_installation
-  die "API health check failed for $VERSION. The diagnostics above show why the service did not become healthy."
+  if ! curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:${UI_PORT}/login" >/dev/null 2>&1; then
+    show_service_diagnostics
+    restore_previous_installation
+    die "Web UI check failed on TCP port ${UI_PORT}; the previous installation was restored when available."
+  fi
+  log "API and web UI listener checks passed."
+else
+  ui_warn "The service was inactive before this upgrade and remains inactive; listener checks were skipped to preserve operator intent."
 fi
-if ! curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:${UI_PORT}/login" >/dev/null 2>&1; then
-  show_service_diagnostics
-  restore_previous_installation
-  die "Web UI check failed on TCP port ${UI_PORT}; the previous installation was restored when available."
-fi
-log "API and web UI listener checks passed."
 
 chown euryphos:euryphos "$DATA_DIR"
 chmod 0700 "$DATA_DIR"
@@ -709,3 +801,4 @@ log "Manage additional administrators and enrollment-only accounts from Access."
 log "Service status: systemctl status $SERVICE"
 log "Logs: journalctl -u $SERVICE -f"
 show_web_access
+offer_container_reboot
