@@ -197,6 +197,7 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/session", s.authSession)
 	mux.HandleFunc("POST /api/v1/auth/setup", s.completeSetup)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.admin(s.logoutSession))
+	mux.HandleFunc("POST /api/v1/auth/password", s.admin(s.changeOwnPassword))
 	mux.HandleFunc("GET /api/v1/audit", s.admin(s.auditList))
 	mux.HandleFunc("GET /api/v1/settings", s.admin(s.listServerSettings))
 	mux.HandleFunc("GET /api/v1/deployment/manifest", s.admin(s.deploymentManifest))
