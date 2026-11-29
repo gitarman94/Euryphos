@@ -516,7 +516,7 @@ On a clean install, the installer detects the empty account database, creates a 
 curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | EURYPHOS_SOURCE_BUILD=1 bash -s -- upgrade
 ```
 
-Before changing files or packages, revision 2026-11-29.4 shows a maintenance impact review and requires approval from the operator. It explains that the API and UI will be briefly interrupted and that a normal software upgrade does not reboot the Debian CT or Proxmox host. The installer stages/downloads/builds the new release while the running service remains online, creates a live SQLite `.backup` snapshot, and validates it with `PRAGMA integrity_check`. Only after those checks does it stop and restart `euryphos.service`. SQLite is embedded; it is not a separate daemon, and schema compatibility changes run as part of Euryphos startup. If the service was inactive before the update, the installer preserves that inactive state.
+Before changing files or packages, revision 2026-11-29.4 shows a maintenance impact review and requires approval from the operator. It explains that the API and UI will be briefly interrupted and that a normal software upgrade does not reboot the Debian CT or Proxmox host. The installer downloads/builds and stages the new release while the running service remains online. It then stops only `euryphos.service`, creates the final SQLite `.backup` snapshot while the database is quiescent, validates it with `PRAGMA integrity_check`, and proceeds with activation. If backup or setup-state checks fail, it attempts to restart the previous service. SQLite is embedded; it is not a separate daemon, and schema compatibility changes run as part of Euryphos startup. If the service was inactive before the update, the installer preserves that inactive state.
 
 At completion, the installer checks for Debian's `/run/reboot-required` marker. If present, it displays the marker details and asks whether to reboot the Debian container. The default is no; declining defers the reboot. This operation never reboots the Proxmox hypervisor. If no marker exists, it reports that no container reboot is required. For an explicitly approved non-interactive change window, set `EURYPHOS_CONFIRM_UPGRADE=1`; without a TTY or this explicit override, an upgrade stops before package changes.
 
@@ -561,15 +561,16 @@ The server uses `EURYPHOS_LISTEN=0.0.0.0:8080` for the IPv4-only web UI and `EUR
 ### Non-data-destructive upgrade contract
 
 1. Download, checksum-verify, build (when source-build mode is selected), and stage the release while the current service remains online.
-2. Create a consistent online SQLite snapshot with `sqlite3 .backup`; validate it with `PRAGMA integrity_check`. Do not stop the application merely to create the backup.
-3. Inspect setup/recovery state, then stop only `euryphos.service` immediately before activation. The server handles SIGTERM/SIGINT, gracefully shuts down the UI and API listeners, and closes its SQLite handles.
-4. Never overwrite the live DB, config file, generated tokens, or agent device credentials as part of binary installation.
-5. Install the release into a new immutable version directory, switch `current` using an atomic symlink rename, and reload systemd's unit definitions.
-6. Restart only `euryphos.service` when it was active before the update. If it was inactive, preserve that state. A first install starts the new service.
-7. On an active service, verify `GET http://127.0.0.1:80/api/health` plus `GET http://127.0.0.1:8080/login` locally (or the configured listener ports).
-8. If startup/health fails, stop the new process, restore the prior symlink and service unit, remove stale WAL/SHM sidecars, restore the SQLite backup, and restart the old version.
-9. Keep the pre-upgrade backup for manual recovery even after a successful upgrade.
-10. Do not reboot the Debian container or Proxmox hypervisor for an application-only change. Prompt before rebooting the Debian container only when the OS reports `/run/reboot-required`; never reboot automatically.
+2. Stop only `euryphos.service` to begin the short application maintenance window. The server handles SIGTERM/SIGINT, gracefully shuts down the UI and API listeners, and closes its SQLite handles.
+3. Create the final pre-upgrade SQLite snapshot with `sqlite3 .backup` while the application is stopped; validate it with `PRAGMA integrity_check`. If backup validation fails, restart the previous service and leave the active release unchanged.
+4. Inspect setup/recovery state and issue any explicit one-time recovery code only after the backup is safe. A failed pre-activation check restarts the previous service.
+5. Never overwrite the live DB, config file, generated tokens, or agent device credentials as part of binary installation.
+6. Install the release into a new immutable version directory, switch `current` using an atomic symlink rename, and reload systemd's unit definitions.
+7. Restart only `euryphos.service` when it was active before the update. If it was inactive, preserve that state. A first install starts the new service.
+8. On an active service, verify `GET http://127.0.0.1:80/api/health` plus `GET http://127.0.0.1:8080/login` locally (or the configured listener ports).
+9. If startup/health fails, stop the new process, restore the prior symlink and service unit, remove stale WAL/SHM sidecars, restore the SQLite backup, and restart the old version.
+10. Keep the pre-upgrade backup for manual recovery even after a successful upgrade.
+11. Do not reboot the Debian container or Proxmox hypervisor for an application-only change. Prompt before rebooting the Debian container only when the OS reports `/run/reboot-required`; never reboot automatically.
 
 A version's Go schema initializer may only make compatible additive changes automatically. Never use an application upgrade to wipe/reseed populated data. Before shipping any schema change, test it against a copy of a populated prior-version DB and prove devices, credentials, history, groups, jobs, audit, and sessions are preserved.
 
