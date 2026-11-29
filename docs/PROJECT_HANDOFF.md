@@ -518,13 +518,21 @@ curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/in
 
 Installer revision 2026-11-29.9 uses two approvals for an existing-server upgrade. The first maintenance impact review appears before pre-flight and package changes; approval authorizes pre-flight, dependency installation, source download/build, and release staging. After the new release is built and verified, a second approval appears immediately before stopping the active service. Approval authorizes the final SQLite backup, atomic release activation, and restart of only `euryphos.service`. Declining the first prompt cancels before changes; declining the second leaves the existing service running and the verified release staged. The API and UI are briefly interrupted only during the service restart. Resource findings do not create separate prompts. The installer never reboots the Debian CT or Proxmox host. If Debian sets `/run/reboot-required`, the installer displays the reason and manual `systemctl reboot` command, leaving the reboot to a separately scheduled maintenance window. If backup or setup-state checks fail, it attempts to restart the previous service. SQLite is embedded; it is not a separate daemon, and schema compatibility changes run as part of Euryphos startup. If the service was inactive before the update, the installer preserves that inactive state.
 
-The initial approval is the only interactive upgrade approval. For approved non-interactive change control, `EURYPHOS_CONFIRM_UPGRADE=1` supplies that single approval. If the service was already inactive, its inactive state is preserved and no service restart occurs.
+For approved non-interactive change control, `EURYPHOS_CONFIRM_UPGRADE=1` acknowledges both approval stages. When the service was already inactive, the installer preserves that state and skips the second activation approval because no service interruption is required.
 
 At completion, the installer checks for Debian's `/run/reboot-required` marker. If present, it displays the marker details and a manual `systemctl reboot` command. It does not prompt again or reboot the container automatically. A container reboot interrupts all services in the Debian CT and must be scheduled separately; the Proxmox hypervisor is never rebooted by this installer.
 
 Browser sessions are persisted in SQLite and have an eight-hour lifetime. A normal service restart must not invalidate them. The upgrade path does not clear `admin_sessions`; an unexpected forced sign-in after a routine upgrade should be treated as an authentication/session defect and investigated, not as intended maintenance behavior.
 
 A normal upgrade does not issue a new recovery code and does not reset user passwords. When upgrading from the previous global-token version, the installer removes the retired `EURYPHOS_ADMIN_TOKEN` and `EURYPHOS_ENROLLMENT_TOKEN` entries from `/etc/euryphos/euryphos.env`; account and per-device credentials replace those global secrets.
+
+**Reset the primary administrator password without reinstalling or restarting the service:**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | bash -s -- reset-password
+```
+
+The installer securely prompts for the new password twice. The Go server updates the salted password hash in a single SQLite transaction, revokes the primary administrator's existing sessions, invalidates any outstanding setup/recovery code, and writes an audit event. It does not stop or restart `euryphos.service`.
 
 **Recover when every administrator account is inaccessible, preserving all data:**
 
