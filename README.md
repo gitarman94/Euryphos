@@ -17,7 +17,7 @@ A Go-based systems-management platform for discovering, understanding, and safel
 
 ## Server installer experience and inter-service trust
 
-The planned server installer will offer an interactive terminal wizard (suitable for Proxmox consoles and SSH) and equivalent non-interactive command-line options. A desktop GUI is not required for headless Linux servers.
+The planned installer launches a dedicated browser-based **Setup & Maintenance UI** (separate from the Main Console) for granular installation and ongoing server administration. It works in headless environments: the installer prints a setup URL for access through the Proxmox console or an SSH tunnel. Equivalent command-line options remain available for unattended automation; a desktop GUI on the server itself is not required.
 
 - **Basic / all-in-one:** installs Master + local SQLite + local NATS on one host.
 - **Custom:** lets the customer place Master, NATS and the database independently. It asks for the hostname/FQDN or IP and port of every remote service, verifies DNS/connectivity/TLS before activation, and writes protected service configuration. Each remote role is installed/configured on its own host; the Master installer does not silently SSH into other machines or copy private keys to them.
@@ -28,7 +28,7 @@ For custom deployments, Euryphos will establish a private service trust domain. 
 
 Agent/device identity uses a separate device trust domain from server-to-server service certificates. The Euryphos data-encryption certificate is separate again. This prevents one shared server certificate from becoming a fleet-wide credential and separates the consequences of certificate compromise.
 
-**Implementation status:** the current installer still installs only the all-in-one SQLite-based Master. The Basic/Custom topology wizard, remote NATS configuration, external database adapter, service CA issuance/join/renewal, and role-specific installation are planned work and must not be advertised as available yet.
+**Implementation status:** the current installer still installs only the all-in-one SQLite-based Master. The dedicated Setup & Maintenance UI/service, Basic/Custom browser wizard, remote NATS configuration, external database adapter, service CA issuance/join/renewal, and role-specific installation are planned work and must not be advertised as available yet.
 
 ## Modular deployment profiles
 
@@ -140,7 +140,7 @@ A server action being accepted or displayed does not prove that an agent executo
 
 ## Server installation
 
-The first deployment target is a **Debian 13 Proxmox LXC container** with systemd. The installer supports Linux amd64 and arm64.
+The first deployment target is a **Debian 13 Proxmox LXC container** with systemd. The installer supports Linux amd64 and arm64. The target setup experience is a separate browser UI launched by the installer and kept available as a separate service after installation.
 
 Run inside the container as root. The installer builds the Go server from the current public source and preserves the SQLite database during an upgrade:
 
