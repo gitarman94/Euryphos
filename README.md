@@ -15,6 +15,21 @@ A Go-based systems-management platform for discovering, understanding, and safel
 > [!WARNING]
 > **Early development — not production-ready.** The server has been installed and health-checked in a Debian 13 Proxmox LXC test container. The endpoint agent has not yet completed a real server-to-agent deployment test. Do not use Euryphos for unattended patching or security-critical fleet operations.
 
+## Server installer experience and inter-service trust
+
+The planned server installer will offer an interactive terminal wizard (suitable for Proxmox consoles and SSH) and equivalent non-interactive command-line options. A desktop GUI is not required for headless Linux servers.
+
+- **Basic / all-in-one:** installs Master + local SQLite + local NATS on one host.
+- **Custom:** lets the customer place Master, NATS and the database independently. It asks for the hostname/FQDN or IP and port of every remote service, verifies DNS/connectivity/TLS before activation, and writes protected service configuration. Each remote role is installed/configured on its own host; the Master installer does not silently SSH into other machines or copy private keys to them.
+- **External database:** the customer installs and licenses the selected database. SQL Server is the leading candidate, but remote database support is not available until a non-SQLite backend is implemented. The installer must not present it as operational before then.
+- **NATS placement:** local on the Master host or remote/clustered, with the customer-facing connection URL, internal cluster routes and TLS settings configured separately.
+
+For custom deployments, Euryphos will establish a private service trust domain. The public CA certificate is distributed to participating service nodes, but the CA private key stays protected at the designated trust authority. Each Master/NATS/database service receives its own private key and role-specific certificate; private keys are never shared between hosts. Internal Master↔NATS and NATS cluster connections require mutually authenticated TLS. Database connections require TLS with server certificate/hostname validation and separate least-privilege database authentication. SQL Server's TLS setup is not assumed to provide mutual client-certificate authentication.
+
+Agent/device identity uses a separate device trust domain from server-to-server service certificates. The Euryphos data-encryption certificate is separate again. This prevents one shared server certificate from becoming a fleet-wide credential and separates the consequences of certificate compromise.
+
+**Implementation status:** the current installer still installs only the all-in-one SQLite-based Master. The Basic/Custom topology wizard, remote NATS configuration, external database adapter, service CA issuance/join/renewal, and role-specific installation are planned work and must not be advertised as available yet.
+
 ## Modular deployment profiles
 
 Euryphos is designed as three independently configurable roles: **Master** (web/API, authorization, policies and job orchestration), **Database** (durable system state), and **NATS** (live agent connections and message routing). They are logical modules/services, not three mandatory physical servers.
