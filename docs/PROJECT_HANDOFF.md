@@ -809,3 +809,76 @@ NATS Server is an independently configurable service role. Initial installation 
 - Remote database support is not implemented. Microsoft SQL Server is a candidate only; no external database backend, installer mode or HA master mode should be advertised as available.
 - Multiple active Master instances are not supported with the current SQLite-only code.
 - The project needs load tests to publish supported device counts and server sizing for each deployment profile.
+
+
+---
+
+## 19. Server installer: Basic/Custom topology wizard and private trust
+
+### Installer interaction
+
+The server installer should offer an interactive terminal wizard, not require a desktop/X11 graphical session. The primary targets are Debian 13 Proxmox containers, cloud VMs, and headless machines administered over SSH. Use readable terminal menus/prompts and provide equivalent explicit flags for unattended installation. If a text UI helper is used, it must be optional; preserve a plain-terminal fallback.
+
+**Basic — all-in-one (default):**
+- Master application on the current host.
+- SQLite database file on local persistent storage.
+- NATS Server on the same host.
+- Installer configures local service processes, loopback/private listeners, startup dependencies, service accounts, local certs and health checks.
+- A clean installation should not ask the operator to provision or locate an external database or NATS host.
+
+**Custom — distributed placement:**
+- Master application host is the machine where the Master installer is run.
+- Database placement: local SQLite (supported) or customer-provided external SQL Server (future; reject selection until SQL Server adapter is implemented and qualified).
+- NATS placement: same host as Master or a separately provisioned NATS host/cluster.
+- For each remote component, prompt for a hostname/FQDN or IP, port, TLS identity and trust configuration. Validate hostname/SAN and certificate chain; test connection and authentication before enabling/restarting Master.
+- If the component is installed on a different machine, the installer runs there separately in a role-specific mode. Do not use an implicit SSH remote installer and do not transfer private keys between hosts.
+- Include a review screen showing the exact role placement, endpoint URLs, ports, trust CA identity and unsupported/unavailable features before writing configuration.
+- Support command-line flags/environment variables for non-interactive automation, with secrets read from protected files/stdin or a secret manager, not echoed or placed in process command lines.
+
+Proposed interface (not yet implemented):
+- `install --profile basic`
+- `install --profile custom --role master`
+- `install --role nats` on each NATS host/cluster member
+- Custom Master configuration values: `EURYPHOS_NATS_URLS`, `EURYPHOS_DB_DRIVER`, `EURYPHOS_DB_HOST`, `EURYPHOS_DB_PORT`, `EURYPHOS_DB_NAME`, and protected secret/certificate paths.
+- Database engine selection must be constrained to supported implementations. For the current source, only local SQLite is valid. A Custom choice pointing at SQL Server must fail clearly before making changes until an actual SQL Server backend ships.
+
+The current `scripts/install.sh` accepts install/upgrade/reset-password/uninstall/reinstall actions and installs only the current SQLite-based Master. Do not alter existing upgrade/purge semantics while adding the new wizard. Profile/topology selection applies to first-time installation; upgrades must preserve the saved topology and ask before any topology change. A topology migration is a separate reviewed operation with backup/rollback.
+
+### Private Euryphos service trust
+
+The user's intent is to allow only authorized Euryphos servers/services to communicate, preventing an intermediary from impersonating or silently intercepting a service.
+
+Implement a private service PKI with these rules:
+
+1. A customer can either import an existing private enterprise CA chain or initialize a dedicated Euryphos service CA.
+2. The CA public certificate is installed on the services that must trust it. The CA private signing key is retained on the designated protected trust authority (preferably offline/HSM-backed or under a restricted CA service). It is not copied to every server.
+3. Each Master instance and each NATS server/node generates its own private key locally and receives its own signed leaf certificate. A SQL Server host receives a server-authentication certificate configured in SQL Server's certificate store.
+4. Certificates contain role/hostname DNS or IP SANs and narrowly scoped EKUs. NATS cluster route certificates need both serverAuth and clientAuth because each node acts as both TLS server and client on cluster links. Master-to-NATS clients use client identity; NATS presents its server identity. Do not reuse the agent device cert or data-encryption cert.
+5. Master↔NATS client connections require TLS with client certificate validation (mTLS), plus NATS authentication and subject-level authorization. A certificate trusted by the CA must not automatically receive arbitrary publish/subscribe permissions.
+6. NATS↔NATS cluster routes have their own TLS configuration and require mTLS. NATS documentation explicitly distinguishes client TLS, WebSocket TLS, and cluster TLS; enabling one does not secure the others.
+7. Master↔SQL Server uses encrypted TLS with validation of the SQL Server certificate chain and hostname/SAN, plus separate least-privilege DB authentication and network ACLs. Do not claim ordinary SQL Server TDS connections support the same client-certificate mutual authentication model as the NATS service links.
+8. Public/browser HTTPS certificate, internal service CA, agent/device identity CA, and server data-encryption certificate are distinct roles. They may be chained to customer-approved roots only with deliberately defined EKU/SAN/policy and separation-of-purpose; default to distinct signing intermediates.
+9. Enrollment/join flow must never accept arbitrary self-signed peers or disable verification. Preferred remote-node flow: generate private key/CSR on the node, authenticate the join request with a one-time scoped bootstrap authorization or controlled offline CSR transfer, approve the role/hostname on Master, sign the CSR, and return only the leaf certificate + chain. The node private key never leaves that node.
+10. Support certificate expiry monitoring, renewal before expiry, overlap during rotation, revocation/disablement, and audit records for node enrollment and trust changes. CA compromise procedures must permit replacement of the CA and rotation of every dependent leaf.
+
+The private CA certificate is the common trust anchor, not a common shared private key/certificate. Sharing one service private key across Master, NATS and DB would make any one host compromise compromise all identities and make per-node revocation impossible.
+
+### Installer ports and topology checks
+
+The installer must display required inbound/outbound connections per selected role. At minimum:
+- Agent→NATS customer-facing TLS/WSS endpoint: typically TCP 443 if configured there.
+- Master→NATS internal client endpoint: private network, TLS/mTLS.
+- NATS↔NATS cluster routes: private network, TLS/mTLS (default route port must be explicitly documented/configured).
+- Master→database: private network, TLS certificate verification and DB authentication (SQL Server default instance commonly uses TCP 1433, but the customer may configure another port).
+- Administrator→Master web/API: configured HTTPS endpoint or customer-managed trusted reverse proxy.
+
+Do not imply that any protocol becomes HTTP-compatible simply because it listens on TCP 443. NATS native TLS on port 443 may be blocked by HTTP-only proxies. Offer WSS on TCP 443 for environments that permit WebSocket upgrades, and test the customer's proxy/load balancer path. NATS's client, WebSocket and cluster TLS blocks must all be configured independently.
+
+### Current status
+
+- Current installer: all-in-one Master + SQLite only.
+- Terminal Basic/Custom wizard and CLI flags: not implemented.
+- Remote NATS install/configuration and Master connection: NATS not yet integrated in Go code or installer.
+- External SQL Server backend: not implemented; customer installation remains future option.
+- Private service CA, node CSR enrollment, mTLS enforcement, certificate rotation/revocation: architecture specified, not implemented.
+- Existing agent HTTP polling remains the only working connection protocol; persistent NATS transport is not implemented.
