@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -10,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -38,6 +41,7 @@ type setupApp struct {
 }
 
 var setupAdminUsernamePattern = regexp.MustCompile("^[A-Za-z0-9._@-]{3,64}$")
+var setupCommitPattern = regexp.MustCompile("^[a-fA-F0-9]{40}$")
 
 type apiResponse map[string]any
 
@@ -327,7 +331,11 @@ func (a *setupApp) executeInitialInstall(ctx context.Context) error {
 	}
 	a.appendLog(fmt.Sprintf("Installer source pinned to Git commit %s.", sha[:12]))
 
-	tempName := "/tmp/euryphos-setup-" + sha[:12] + ".sh"
+	randomSuffix := make([]byte, 12)
+	if _, err := rand.Read(randomSuffix); err != nil {
+		return fmt.Errorf("generate temporary remote installer name: %w", err)
+	}
+	tempName := "/tmp/euryphos-setup-" + sha[:12] + "-" + hex.EncodeToString(randomSuffix) + ".sh"
 	upload, err := client.NewSession()
 	if err != nil {
 		return fmt.Errorf("open remote upload session: %w", err)
@@ -339,7 +347,7 @@ func (a *setupApp) executeInitialInstall(ctx context.Context) error {
 	}
 	var transferErr bytes.Buffer
 	upload.Stderr = &transferErr
-	if err := upload.Start("umask 077; cat > " + tempName); err != nil {
+	if err := upload.Start("umask 077; set -C; cat > " + tempName); err != nil {
 		_ = upload.Close()
 		return fmt.Errorf("start remote installer transfer: %w", err)
 	}
@@ -390,7 +398,10 @@ func (a *setupApp) executeInitialInstall(ctx context.Context) error {
 	}
 
 	health, err := remoteOutput(client, "curl -fsS --connect-timeout 3 --max-time 8 http://127.0.0.1:80/api/health")
-	if err != nil || !strings.Contains(health, "status") || !strings.Contains(health, "ok") {
+	var healthResult struct {
+		Status string `json:"status"`
+	}
+	if err != nil || json.Unmarshal([]byte(health), &healthResult) != nil || healthResult.Status != "ok" {
 		return fmt.Errorf("remote Master did not pass its post-install health check: %s %v", strings.TrimSpace(health), err)
 	}
 	return nil
@@ -418,7 +429,7 @@ func currentMainSHA(ctx context.Context) (string, error) {
 	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&data); err != nil {
 		return "", fmt.Errorf("decode installer source commit: %w", err)
 	}
-	if len(data.SHA) != 40 {
+	if !setupCommitPattern.MatchString(data.SHA) {
 		return "", errors.New("GitHub returned an invalid source commit")
 	}
 	return data.SHA, nil
