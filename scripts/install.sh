@@ -14,7 +14,7 @@ DATA_DIR="/var/lib/euryphos"
 BACKUP_DIR="${DATA_DIR}/backups"
 SERVICE="euryphos.service"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-11-29.10"
+INSTALLER_REVISION="2026-11-29.11"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -274,7 +274,8 @@ confirm_upgrade_window() {
   printf '\n[euryphos] MAINTENANCE IMPACT REVIEW\n'
   printf '[euryphos] Operation: %s\n' "$MODE"
   printf '[euryphos] Current service state: %s\n' "${active_state:-unknown}"
-  printf '[euryphos] - Approval authorizes pre-flight, dependency installation, download, build, and staging of the new Go application.\n'
+  printf '[euryphos] - System and resource pre-flight checks are complete; review the results above before approving.\n'
+  printf '[euryphos] - Approval authorizes dependency installation, download, build, and staging of the new Go application.\n'
   printf '[euryphos] - A second approval will be requested after staging, immediately before interrupting the service.\n'
   printf '[euryphos] - The Debian container and Proxmox host will NOT be rebooted by this installer.\n'
   printf '[euryphos] - Existing accounts, browser sessions, device records, configuration, and history are to be preserved.\n'
@@ -393,10 +394,6 @@ if [[ "$MODE" == "reset-password" ]]; then
   exit 0
 fi
 
-if [[ "$MODE" == "upgrade" || ( "$MODE" == "reinstall" && "${2:-}" == "--preserve-data" ) ]]; then
-  confirm_upgrade_window
-fi
-
 if [[ "$MODE" == "uninstall" ]]; then
   if [[ "${2:-}" == "--purge" ]]; then
     confirm_data_purge
@@ -423,6 +420,12 @@ elif [[ "$MODE" == "reinstall" && "${2:-}" == "--preserve-data" ]]; then
 else
   log "Install mode: ${MODE}"
   preflight_resources
+fi
+
+# Resource and operating-system pre-flight is read-only. Complete it before
+# asking the operator to authorize package changes and release staging.
+if [[ "$MODE" == "upgrade" ]]; then
+  confirm_upgrade_window
 fi
 
 ui_section "2/6  Install operating-system dependencies"
