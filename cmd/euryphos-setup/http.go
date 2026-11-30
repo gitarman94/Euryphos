@@ -1004,7 +1004,11 @@ func (a *setupApp) inspectDeployment(w http.ResponseWriter, r *http.Request) {
 
 func (a *setupApp) statusSnapshot() setupStatus {
 	a.mu.Lock()
-	snapshot := setupStatus{Installing: a.installing, Installed: a.installed, AdminCreated: a.adminCreated, LastError: a.lastError, Logs: append([]string(nil), a.logs...)}
+	snapshot := setupStatus{
+		Installing: a.installing, Installed: a.installed, AdminCreated: a.adminCreated,
+		LastError: a.lastError, Logs: append([]string(nil), a.logs...),
+		Deployment: a.deployment, DeploymentError: a.deploymentErr,
+	}
 	if a.target != nil {
 		snapshot.Target = a.target.state
 		snapshot.Connected = a.target.client != nil
@@ -1218,6 +1222,8 @@ func (a *setupApp) disconnect(w http.ResponseWriter, r *http.Request) {
 	a.pending = nil
 	a.pendingKey = nil
 	a.pendingKeyHost = ""
+	a.deployment = nil
+	a.deploymentErr = ""
 	a.mu.Unlock()
 	a.appendLog("Remote SSH session closed.")
 	writeSetup(w, http.StatusOK, apiResponse{"status": "disconnected"})
