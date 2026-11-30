@@ -34,6 +34,8 @@ type Server struct {
 	testAdminToken          string // Set only by tests; production startup never configures a bearer administrator.
 	onlineGrace             time.Duration
 	jobStaleAfter           time.Duration
+	onlineGraceEnvOverride  bool
+	jobStaleEnvOverride     bool
 	cookieSecure            bool
 	uiPort                  string
 	config                  *ConfigManager
@@ -84,21 +86,31 @@ func run() error {
 		return fmt.Errorf("load server configuration: %w", err)
 	}
 
-	graceSeconds := 90
+	graceSeconds, err := config.Int(ctx, "devices.online_grace_seconds")
+	if err != nil {
+		return fmt.Errorf("load device online grace setting: %w", err)
+	}
+	onlineGraceEnvOverride := false
 	if raw := os.Getenv("EURYPHOS_ONLINE_GRACE_SECONDS"); raw != "" {
 		parsed, parseErr := strconv.Atoi(raw)
 		if parseErr != nil || parsed < 15 || parsed > 3600 {
 			return errors.New("EURYPHOS_ONLINE_GRACE_SECONDS must be between 15 and 3600")
 		}
 		graceSeconds = parsed
+		onlineGraceEnvOverride = true
 	}
-	jobStaleSeconds := 180
+	jobStaleSeconds, err := config.Int(ctx, "jobs.stale_after_seconds")
+	if err != nil {
+		return fmt.Errorf("load job stale-after setting: %w", err)
+	}
+	jobStaleEnvOverride := false
 	if raw := os.Getenv("EURYPHOS_JOB_STALE_SECONDS"); raw != "" {
 		parsed, parseErr := strconv.Atoi(raw)
 		if parseErr != nil || parsed < 60 || parsed > 86400 {
 			return errors.New("EURYPHOS_JOB_STALE_SECONDS must be between 60 and 86400")
 		}
 		jobStaleSeconds = parsed
+		jobStaleEnvOverride = true
 	}
 	uiAddr := env("EURYPHOS_LISTEN", ":8080")
 	apiAddr := env("EURYPHOS_API_LISTEN", ":80")
@@ -109,6 +121,7 @@ func run() error {
 		backupDir: env("EURYPHOS_BACKUP_DIR", "/var/lib/euryphos/backups"),
 		config: config, onlineGrace: time.Duration(graceSeconds) * time.Second,
 		jobStaleAfter: time.Duration(jobStaleSeconds) * time.Second,
+		onlineGraceEnvOverride: onlineGraceEnvOverride, jobStaleEnvOverride: jobStaleEnvOverride,
 		deploymentManifestPath: defaultDeploymentManifestPath,
 		cookieSecure: !strings.EqualFold(env("EURYPHOS_COOKIE_SECURE", "true"), "false"),
 		uiPort: listenPort(uiAddr, "8080"), startedAt: time.Now().UTC()}
