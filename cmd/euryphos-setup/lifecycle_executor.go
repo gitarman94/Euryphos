@@ -509,6 +509,11 @@ func (a *setupApp) runApprovedUpgrade(operationID string, target *targetConnecti
 	if err := a.setOperationStep(operationID, "verify_result", "running", "Verifying the new release, manifest, SQLite integrity and preserved listener endpoints."); err != nil {
 		a.markUpgradeNeedsReconciliation(operationID, "installer completed, but post-upgrade verification could not be journaled: "+safeOperationError(err)); return
 	}
+	record, err = a.journal.Get(operationID)
+	if err != nil {
+		a.markUpgradeNeedsReconciliation(operationID, "installer completed but the latest backup journal record could not be read: "+safeOperationError(err))
+		return
+	}
 	outcome, err := a.inspectUpgradeOutcome(record, target)
 	if err != nil || outcome != "upgraded" {
 		detail := "post-upgrade verification did not establish the approved release"
@@ -675,6 +680,13 @@ func (a *setupApp) reconcileUpgradeRemote(operationID string, target *targetConn
 	}
 	facts, err := inspectExistingUpgradeFacts(record)
 	if err != nil { a.markUpgradeNeedsReconciliation(operationID, reason+"; "+safeOperationError(err)); return }
+	backupScript, err := existingUpgradeConfigBackupVerificationScript(operationID, facts.ConfigSHA256, facts.ConfigSizeBytes)
+	if err != nil { a.markUpgradeNeedsReconciliation(operationID, reason+"; "+safeOperationError(err)); return }
+	backupOutput, err := runLifecycleRemoteScript(target.client, target.useSudo, backupScript, 20*time.Second, 8<<10)
+	if err != nil { a.markUpgradeNeedsReconciliation(operationID, reason+"; retained protected configuration backup failed verification: "+safeOperationError(err)); return }
+	if err := parseLifecycleBackupVerificationOutput(backupOutput, operationID, facts.ConfigSHA256, facts.ConfigSizeBytes); err != nil {
+		a.markUpgradeNeedsReconciliation(operationID, reason+"; "+safeOperationError(err)); return
+	}
 	manifest, _, err := inspectDeploymentManifestOverSSH(target.client, target.useSudo)
 	if err != nil { a.markUpgradeNeedsReconciliation(operationID, reason+"; could not inspect the deployment manifest: "+safeOperationError(err)); return }
 	service, err := inspectExistingServiceOverSSH(target.client, target.useSudo)
