@@ -422,11 +422,16 @@ async function refreshStatus(){
   if(s.journal_error){const warning=document.createElement("p");warning.textContent="Operation journal error: "+s.journal_error;document.getElementById("operation-history").appendChild(warning)}
   document.getElementById("logs").textContent=s.logs.join("\n")||"No installer output yet.";
   const box=document.getElementById("install-state");
-  if(s.installing)box.textContent="Installation is running on "+(s.target.host||"the remote server")+".";
+  if(s.installing){
+   const running=(s.operations||[]).find(operation=>operation.state==="running");
+   box.textContent=running&&running.type==="single_node_repair"
+    ?"Single-node repair is running on "+(s.target.host||"the remote server")+"."
+    :"Installation is running on "+(s.target.host||"the remote server")+".";
+  }
   else if(s.installed && s.admin_created){box.className="notice good";box.textContent="Installation completed and the primary administrator has been created.";clearInterval(pollHandle)}
   else if(s.installed){box.className="notice good";box.textContent="Installation completed and remote Master health check passed. Create the primary administrator to finish Setup.";clearInterval(pollHandle);show("admin");step(4)}
   else if(s.last_operation_result){box.className="notice good";box.textContent=s.last_operation_result;clearInterval(pollHandle)}
-  else if(s.last_error){box.className="notice bad";box.textContent=s.last_error;clearInterval(pollHandle);document.getElementById("install-button").disabled=false}
+  else if(s.last_error){box.className="notice bad";box.textContent=s.last_error;clearInterval(pollHandle);document.getElementById("install-button").disabled=true}
  }catch(e){document.getElementById("install-state").textContent=e.message}
 }
 refreshStatus();
