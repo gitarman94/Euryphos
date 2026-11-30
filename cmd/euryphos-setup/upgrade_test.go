@@ -6,6 +6,8 @@ import (
 	"compress/gzip"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +21,9 @@ func validUpgradeBaseline() upgradeBaseline {
 		ReleaseVersion: inspection.InstalledVersion,
 		DatabasePath: "/var/lib/euryphos/euryphos.db",
 		DatabaseCheck: "ok",
+		DatabaseSchemaVersion: 14,
+		TargetSchemaVersion: 14,
+		BuildGoVersion: "go1.23.0",
 		ServiceEnabled: "enabled",
 	}
 }
@@ -111,13 +116,16 @@ func TestParseUpgradeHostFactsRequiresCompleteUniqueMarkers(t *testing.T) {
 		"__EURYPHOS_UPGRADE_VERSION__=v1.2.3\n" +
 		"__EURYPHOS_UPGRADE_DATABASE__=/var/lib/euryphos/euryphos.db\n" +
 		"__EURYPHOS_UPGRADE_DATABASE_CHECK__=ok\n" +
+		"__EURYPHOS_UPGRADE_DATABASE_SCHEMA__=14\n" +
+		"__EURYPHOS_UPGRADE_GO_VERSION__=go1.24.1\n" +
 		"__EURYPHOS_UPGRADE_SERVICE_STATE__=active\n" +
 		"__EURYPHOS_UPGRADE_SERVICE_ENABLED__=enabled\n"
 	facts, err := parseUpgradeHostFacts(output)
 	if err != nil {
 		t.Fatalf("valid host facts rejected: %v", err)
 	}
-	if facts.ReleaseVersion != "v1.2.3" || facts.DatabaseCheck != "ok" || facts.ServiceState != "active" {
+	if facts.ReleaseVersion != "v1.2.3" || facts.DatabaseCheck != "ok" ||
+		facts.DatabaseSchemaVersion != 14 || facts.BuildGoVersion != "go1.24.1" || facts.ServiceState != "active" {
 		t.Fatalf("parsed host facts are incomplete: %+v", facts)
 	}
 	if _, err := parseUpgradeHostFacts(strings.Replace(output, "__EURYPHOS_UPGRADE_DATABASE_CHECK__=ok\n", "", 1)); err == nil {
@@ -151,10 +159,27 @@ func makeUpgradeTestArchive(t *testing.T, entries map[string][]byte) []byte {
 	return buffer.Bytes()
 }
 
+func upgradeMigrationFixture(destructive bool) []byte {
+	statement := "INSERT OR IGNORE INTO schema_migrations(version) VALUES (14)"
+	if destructive {
+		statement += "; DROP TABLE IF EXISTS legacy_tokens"
+	}
+	return []byte(
+		"package main\n" +
+			"func migrate(ctx context.Context, db *sql.DB) error {\n" +
+			" statements := []string{\"" + statement + "\"}\n" +
+			" _ = statements\n return nil\n}\n" +
+			"func ensureDeviceColumn(ctx context.Context, tx *sql.Tx, name, definition string) error { return nil }\n" +
+			"func ensureTableColumn(ctx context.Context, tx *sql.Tx, tableName, columnName, definition string) error {\n" +
+			" _, err := tx.ExecContext(ctx, \"ALTER TABLE \"+tableName+\" ADD COLUMN \"+columnName+\" \"+definition)\n return err\n}\n" +
+			"func archiveFixtureEnd() {}\n",
+	)
+}
+
 func TestValidateUpgradeSourceArchiveRequiresSafePinnedSourceLayout(t *testing.T) {
 	valid := map[string][]byte{
 		"repo-01234567/go.mod": []byte("module example"),
-		"repo-01234567/cmd/euryphos-server/main.go": []byte("package main"),
+		"repo-01234567/cmd/euryphos-server/main.go": upgradeMigrationFixture(false),
 		"repo-01234567/deploy/euryphos.service": []byte("[Unit]"),
 		"repo-01234567/LICENSE": []byte("license"),
 	}
@@ -167,7 +192,7 @@ func TestValidateUpgradeSourceArchiveRequiresSafePinnedSourceLayout(t *testing.T
 	}
 	unsafe := map[string][]byte{
 		"repo/go.mod": []byte("module example"),
-		"repo/cmd/euryphos-server/main.go": []byte("package main"),
+		"repo/cmd/euryphos-server/main.go": upgradeMigrationFixture(false),
 		"repo/deploy/euryphos.service": []byte("[Unit]"),
 		"repo/LICENSE": []byte("license"),
 		"repo/../../escape": []byte("bad"),
@@ -277,3 +302,84 @@ func TestUpgradeRouteRequiresLocalTokenAndExistingTarget(t *testing.T) {
 		t.Fatalf("upgrade plan without an SSH target status = %d, want %d", recorder.Code, http.StatusConflict)
 	}
 }
+func TestSourceArchiveSchemaVersionAllowsOnlyAdditiveMigrationOperations(t *testing.T) {
+	version, err := sourceArchiveSchemaVersion(upgradeMigrationFixture(false))
+	if err != nil {
+		t.Fatalf("additive migration fixture rejected: %v", err)
+	}
+	if version != 14 {
+		t.Fatalf("schema version = %d, want 14", version)
+	}
+	if _, err := sourceArchiveSchemaVersion(upgradeMigrationFixture(true)); err == nil {
+		t.Fatal("destructive migration source was accepted")
+	}
+}
+
+func TestUpgradeInstallerModeProvidesBackupActivationAndDatabasePreservation(t *testing.T) {
+	installer, err := os.ReadFile(filepath.Join("..", "..", "scripts", "install.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(installer)
+	start := strings.Index(source, "upgrade_installation() {")
+	end := strings.Index(source[start:], "\nrepair_installation() {")
+	if start < 0 || end < 0 {
+		t.Fatal("dedicated Setup upgrade installer mode is missing")
+	}
+	upgrade := source[start : start+end]
+	for _, required := range []string{
+		"EURYPHOS_SOURCE_ARCHIVE_PATH", "EURYPHOS_SOURCE_ARCHIVE_SHA256",
+		"EURYPHOS_CONFIRM_UPGRADE", "sha256sum -c -", "go build",
+		"PRAGMA integrity_check", "database.sqlite.sha256",
+		"upgrade_rollback", "daemon-reload",
+		"__EURYPHOS_UPGRADE_ROLLBACK__=application_restored_database_preserved",
+		"__EURYPHOS_UPGRADE_ROLLBACK__=incomplete",
+		"__EURYPHOS_UPGRADE_RESULT__=ok",
+		"__EURYPHOS_UPGRADE_DATABASE_POLICY__=verified_backup_retained_live_database_not_replaced",
+		"PRAGMA quick_check", "systemctl is-enabled", "/api/health", "/login",
+	} {
+		if !strings.Contains(upgrade, required) {
+			t.Fatalf("upgrade installer transaction is missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{"apt-get", "restore-database", "rm -f -- \"$db_path\"", "install -m 0600 \"$backup_path/database.sqlite\" \"$db_path\""} {
+		if strings.Contains(upgrade, forbidden) {
+			t.Fatalf("upgrade transaction contains unsafe automatic data replacement %q", forbidden)
+		}
+	}
+	if !strings.Contains(source, "if [[ \"$MODE\" == \"setup-upgrade\" ]]; then") {
+		t.Fatal("dedicated setup-upgrade mode is not dispatched before the legacy installer modes")
+	}
+}
+
+func TestUpgradeExecutionOutputRequiresExactBackupAndRollbackPolicy(t *testing.T) {
+	base := validUpgradeBaseline()
+	plan := &setupPlan{
+		SourceCommit: strings.Repeat("a", 40),
+		SourceArchiveSHA256: strings.Repeat("b", 64),
+		UpgradeBaseline: &base,
+	}
+	output := strings.Join([]string{
+		"__EURYPHOS_UPGRADE_RESULT__=ok",
+		"__EURYPHOS_UPGRADE_VERSION__=main-aaaaaaaaaaaa",
+		"__EURYPHOS_UPGRADE_RELEASE_PATH__=/opt/euryphos/releases/main-aaaaaaaaaaaa-bbbbbbbbbbbb",
+		"__EURYPHOS_UPGRADE_BACKUP_PATH__=/var/lib/euryphos/backups/upgrades/20261130T120000Z-0123456789abcdef0123456789abcdef/database.sqlite",
+		"__EURYPHOS_UPGRADE_BACKUP_SHA256__=" + strings.Repeat("c", 64),
+		"__EURYPHOS_UPGRADE_DATABASE_SCHEMA__=14",
+		"__EURYPHOS_UPGRADE_SERVICE_STATE__=active",
+		"__EURYPHOS_UPGRADE_SERVICE_ENABLED__=enabled",
+		"__EURYPHOS_UPGRADE_DATABASE_POLICY__=verified_backup_retained_live_database_not_replaced",
+	}, "\n")
+	result, err := parseUpgradeExecutionOutput(output)
+	if err != nil {
+		t.Fatalf("valid upgrade result rejected: %v", err)
+	}
+	if err := validateUpgradeExecutionResult(plan, result); err != nil {
+		t.Fatalf("valid upgrade result failed validation: %v", err)
+	}
+	result.BackupSHA256 = "not-a-hash"
+	if err := validateUpgradeExecutionResult(plan, result); err == nil {
+		t.Fatal("invalid database backup digest was accepted")
+	}
+}
+
