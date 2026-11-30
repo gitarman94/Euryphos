@@ -65,6 +65,9 @@ func TestOperationJournalPersistsProgressAndMarksRunningWorkInterrupted(t *testi
 		t.Fatalf("start installer step: %v", err)
 	}
 
+	if err := journal.close(); err != nil {
+		t.Fatalf("close original journal: %v", err)
+	}
 	reopened, err := openOperationJournal(path)
 	if err != nil {
 		t.Fatalf("reopen journal: %v", err)
@@ -150,6 +153,9 @@ func TestOperationJournalFailureRequiresManualReview(t *testing.T) {
 	if err := journal.failStep(plan.ID, "run_installer", "remote installer returned a nonzero status"); err != nil {
 		t.Fatal(err)
 	}
+	if err := journal.close(); err != nil {
+		t.Fatal(err)
+	}
 	reopened, err := openOperationJournal(path)
 	if err != nil {
 		t.Fatal(err)
@@ -220,6 +226,23 @@ func TestOperationJournalUsesPrivateFilesAndDoesNotPersistCredentials(t *testing
 		if dirInfo.Mode().Perm()&0077 != 0 {
 			t.Fatalf("journal directory mode = %o, want owner-only", dirInfo.Mode().Perm())
 		}
+	}
+}
+
+func TestOperationJournalAllowsOnlyOneSetupProcessPerJournal(t *testing.T) {
+	journal, path := newTestOperationJournal(t)
+	if _, err := openOperationJournal(path); err == nil {
+		t.Fatal("a second Setup process must not open the same journal concurrently")
+	}
+	if err := journal.close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := openOperationJournal(path)
+	if err != nil {
+		t.Fatalf("journal lock was not released after close: %v", err)
+	}
+	if err := reopened.close(); err != nil {
+		t.Fatal(err)
 	}
 }
 
