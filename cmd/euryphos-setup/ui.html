@@ -43,6 +43,16 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <button id="inspect-deployment-button" onclick="inspectExistingDeployment()">Inspect deployment manifest over SSH</button>
 <div id="existing-manifest-status" class="notice hidden"></div>
 <pre id="existing-manifest-detail">No manifest loaded.</pre>
+<div class="field">
+<label for="existing-operation">Lifecycle operation to review</label>
+<select id="existing-operation">
+<option value="master_upgrade">Master upgrade readiness</option>
+<option value="master_repair">Master repair readiness</option>
+</select>
+</div>
+<div class="actions"><button id="existing-plan-button" onclick="buildExistingDeploymentPlan()">Generate read-only change plan</button></div>
+<div id="existing-plan-status" class="notice hidden"></div>
+<pre id="existing-plan-detail">No change plan generated.</pre>
 </div>
 <h3>Recent Setup operations</h3><div id="operation-history" class="notice">Loading local operation history…</div>
 </section>
@@ -267,6 +277,70 @@ async function inspectExistingDeployment(){
   status.className="notice bad";status.textContent=e.message;
  }finally{
   button.disabled=false;button.textContent="Inspect deployment manifest over SSH";
+ }
+}
+function renderExistingDeploymentPlan(plan){
+ const lines=[
+  plan.operation_label,
+  "Plan ID: "+plan.id,
+  "SHA-256: "+plan.digest,
+  "Generated: "+new Date(plan.generated_at).toLocaleString(),
+  "Valid for review until: "+new Date(plan.valid_until).toLocaleString(),
+  "Disposition: "+plan.disposition,
+  "Readiness: "+plan.readiness,
+  "Execution enabled: "+plan.execution_enabled,
+  "Approval enabled: "+plan.approval_enabled,
+  "",
+  "Deployment",
+  "ID: "+plan.deployment_id,
+  "Profile: "+plan.deployment_profile,
+  "Manifest schema: "+plan.manifest_schema_version,
+  "Master node ID: "+plan.master_node_id,
+  "SSH target: "+plan.target.host+":"+plan.target.port+" · "+plan.target.username,
+  "",
+  "Nodes"
+ ];
+ for(const node of (plan.nodes||[])){
+  lines.push("- "+(node.hostname||node.fqdn||node.id)+" ("+node.id+")");
+  lines.push("  Roles: "+((node.roles||[]).join(", ")||"none"));
+  lines.push("  Platform: "+[node.platform?.family,node.platform?.version,node.platform?.architecture].filter(Boolean).join(" "));
+  for(const component of (node.components||[])){
+   lines.push("  Component: "+component.name+" · "+component.state+(component.version?" · "+component.version:"")+(component.engine?" · "+component.engine:"")+(component.placement?" · "+component.placement:""));
+  }
+ }
+ lines.push("","Findings");
+ for(const item of (plan.findings||[]))lines.push("["+item.level.toUpperCase()+"] "+item.code+": "+item.message);
+ if((plan.unsupported_reasons||[]).length){
+  lines.push("","Unsupported deployment reasons");
+  for(const item of plan.unsupported_reasons)lines.push("- "+item);
+ }
+ lines.push("","Potential operational impact");
+ for(const item of (plan.impact||[]))lines.push("- "+item);
+ lines.push("","Required checks before any future change");
+ for(const item of (plan.required_checks||[]))lines.push(item.number+". "+item.title+" ["+item.status+"]", "   "+item.requirement);
+ lines.push("","This is a read-only assessment. It does not approve, execute, resume or roll back a lifecycle operation.");
+ document.getElementById("existing-plan-detail").textContent=lines.join(String.fromCharCode(10));
+ const status=document.getElementById("existing-plan-status");
+ status.className="notice "+(plan.readiness==="blocked_unsupported_topology"?"warn":"good");
+ status.textContent=plan.readiness==="blocked_unsupported_topology"
+  ?"The manifest contains unsupported roles, components or topology. Review the blockers below; execution is unavailable."
+  :"The manifest matches the current Basic deployment profile. The change remains preview-only; execution and approval are not implemented.";
+ status.classList.remove("hidden");
+}
+async function buildExistingDeploymentPlan(){
+ const button=document.getElementById("existing-plan-button");
+ const status=document.getElementById("existing-plan-status");
+ button.disabled=true;button.textContent="Re-reading manifest and generating review…";
+ status.className="notice";status.textContent="Refreshing the manifest over the verified SSH connection and classifying supported/unsupported deployment details.";
+ status.classList.remove("hidden");
+ document.getElementById("existing-plan-detail").textContent="Generating plan…";
+ try{
+  const result=await api("/api/plan-existing-deployment",{operation:document.getElementById("existing-operation").value});
+  renderExistingDeploymentPlan(result.data.plan);
+ }catch(e){
+  status.className="notice bad";status.textContent=e.message;
+ }finally{
+  button.disabled=false;button.textContent="Generate read-only change plan";
  }
 }
 function clearCredentials(){document.getElementById("password").value="";document.getElementById("keypass").value=""}
