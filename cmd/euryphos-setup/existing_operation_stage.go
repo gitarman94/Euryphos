@@ -53,7 +53,7 @@ fi
 [[ -d "$operation_dir" && ! -L "$operation_dir" ]] || exit 27
 [[ "$(stat -c '%U:%G:%a' -- "$operation_dir" 2>/dev/null || true)" == 'root:root:700' ]] || exit 28
 shopt -s nullglob
-partials=("$operation_dir"/.*.partial)
+partials=("$operation_dir"/."$asset_name".*.partial)
 if (("${#partials[@]}" > 0)); then
   printf '__EURYPHOS_STAGE_STATE__=partial\n'
   exit 0
