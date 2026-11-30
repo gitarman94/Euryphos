@@ -370,6 +370,20 @@ func TestUpgradeRouteRequiresLocalTokenAndExistingTarget(t *testing.T) {
 		t.Fatalf("upgrade execution without an SSH target status = %d, want %d", recorder.Code, http.StatusConflict)
 	}
 }
+func TestRepositoryServerSQLiteMigrationRemainsAdditiveForUpgrade(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join("..", "euryphos-server", "main.go"))
+	if err != nil {
+		t.Fatalf("read repository server migration source: %v", err)
+	}
+	version, err := sourceArchiveSchemaVersion(source)
+	if err != nil {
+		t.Fatalf("current repository migration failed the upgrade additive-only gate: %v", err)
+	}
+	if version < 1 {
+		t.Fatalf("current source schema version = %d, want a positive version", version)
+	}
+}
+
 func TestSourceArchiveSchemaVersionAllowsOnlyAdditiveMigrationOperations(t *testing.T) {
 	version, err := sourceArchiveSchemaVersion(upgradeMigrationFixture(false))
 	if err != nil {
