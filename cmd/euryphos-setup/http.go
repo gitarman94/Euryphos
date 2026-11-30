@@ -910,7 +910,7 @@ func buildRecoveryVerificationCommand(sourceCommit string, useSudo bool) (string
 	processPattern := "[e]uryphos-setup-" + sourceCommit[:12] + "-[0-9a-f]{24}\\.sh install"
 	command := "set -eu; command -v pgrep >/dev/null 2>&1 || exit 127; " +
 		"if " + pgrep + " -f '" + processPattern + "' >/dev/null 2>&1; then " +
-		"echo '__EURYPHOS_INSTALLER_RUNNING__=yes'; exit 29; " +
+		"echo '__EURYPHOS_INSTALLER_RUNNING__=yes'; exit 0; " +
 		"else status=$?; if [ \"$status\" -ne 1 ]; then exit \"$status\"; fi; fi; " +
 		privileged + "test -s /var/lib/euryphos/deployment/manifest.json; " +
 		privileged + "jq -e 'type == \"object\" and .schema_version == 1 and (.deployment_id | type == \"string\" and length > 0) and (.master_node_id | type == \"string\" and length > 0) and (.nodes | type == \"array\" and length > 0) and (.master_node_id as $master | any(.nodes[]; .id == $master))' /var/lib/euryphos/deployment/manifest.json >/dev/null; " +
@@ -926,6 +926,9 @@ func buildRecoveryVerificationCommand(sourceCommit string, useSudo bool) (string
 func validateRecoveryOutput(output, sourceCommit string) (string, error) {
 	if !setupCommitPattern.MatchString(sourceCommit) {
 		return "", errors.New("invalid pinned source commit")
+	}
+	if captureValue(output, "__EURYPHOS_INSTALLER_RUNNING__=") == "yes" {
+		return "", errors.New("the matching remote installer process is still running; retry the read-only check after it exits")
 	}
 	expectedVersion := "main-" + sourceCommit[:12]
 	actualVersion := captureValue(output, "__EURYPHOS_VERSION__=")
