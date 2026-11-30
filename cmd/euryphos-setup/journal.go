@@ -15,8 +15,9 @@ import (
 )
 
 const (
-	setupJournalVersion       = 2
-	setupJournalPreviousVersion = 1
+	setupJournalVersion       = 3
+	setupJournalPreviousVersion = 2
+	setupJournalLegacyVersion   = 1
 	setupJournalMaxBytes      = 512 << 10
 	setupJournalMaxOperations = 40
 	setupJournalMaxEvents     = 80
@@ -64,6 +65,10 @@ type setupOperation struct {
 	BackupName         string                `json:"backup_name,omitempty"`
 	BackupSHA256       string                `json:"backup_sha256,omitempty"`
 	BackupSizeBytes    uint64                `json:"backup_size_bytes,omitempty"`
+	OffHostVerifiedAt  *time.Time            `json:"off_host_verified_at,omitempty"`
+	OffHostSHA256      string                `json:"off_host_sha256,omitempty"`
+	OffHostSizeBytes   uint64                `json:"off_host_size_bytes,omitempty"`
+	OffHostDestination string                `json:"off_host_destination,omitempty"`
 	Readiness          string                `json:"readiness,omitempty"`
 	Status             string                `json:"status"`
 	CreatedAt          time.Time             `json:"created_at"`
@@ -152,7 +157,7 @@ func openSetupJournalStoreAt(configDir string) (*setupJournalStore, error) {
 		if err := decoder.Decode(new(any)); err != io.EOF {
 			return nil, errors.New("Setup journal contains trailing data")
 		}
-		if document.Version == setupJournalPreviousVersion {
+		if document.Version == setupJournalLegacyVersion || document.Version == setupJournalPreviousVersion {
 			migrated = true
 		} else if document.Version != setupJournalVersion {
 			return nil, fmt.Errorf("unsupported Setup journal version %d", document.Version)
@@ -298,8 +303,36 @@ func newExistingReviewOperation(plan existingDeploymentPlan) setupOperation {
 			{Name: "live_preflight_capture", Status: preflightState, Detail: preflightDetail},
 			{Name: "readiness_assessment", Status: "succeeded", Detail: "Review digest: " + plan.Digest + "; readiness: " + plan.Readiness},
 			{Name: "recovery_backup", Status: "pending", Detail: "No recovery backup has been created for this review."},
+			{Name: "offhost_copy_verification", Status: "pending", Detail: "Download the current verified snapshot through Main Server Maintenance, then select the downloaded file here to compare its size and SHA-256."},
 		},
 		Events: []setupOperationEvent{{At: now, Message: "Read-only existing-deployment review persisted locally; this record is not approval and cannot be replayed."}},
+	}
+}
+
+func clearExistingReviewOffHostVerification(op *setupOperation) {
+	if op == nil {
+		return
+	}
+	op.OffHostVerifiedAt = nil
+	op.OffHostSHA256 = ""
+	op.OffHostSizeBytes = 0
+	op.OffHostDestination = ""
+	found := false
+	for i := range op.Steps {
+		if op.Steps[i].Name == "offhost_copy_verification" {
+			found = true
+			op.Steps[i].Status = "pending"
+			op.Steps[i].StartedAt = nil
+			op.Steps[i].FinishedAt = nil
+			op.Steps[i].Detail = "Download the current verified snapshot through Main Server Maintenance, move it to separate storage, then select that copy here to compare its size and SHA-256."
+		}
+	}
+	// Journal schema v2 review records predate the off-host verification step.
+	if !found && len(op.Steps) < 20 {
+		op.Steps = append(op.Steps, setupOperationStep{
+			Name: "offhost_copy_verification", Status: "pending",
+			Detail: "Download the current verified snapshot through Main Server Maintenance, move it to separate storage, then select that copy here to compare its size and SHA-256.",
+		})
 	}
 }
 
@@ -365,10 +398,13 @@ func validateSetupOperation(op setupOperation) error {
 			return errors.New("invalid existing-deployment backup metadata")
 		}
 		backupStepState := ""
+		offHostStepState := ""
 		for _, step := range op.Steps {
-			if step.Name == "recovery_backup" {
+			switch step.Name {
+			case "recovery_backup":
 				backupStepState = step.Status
-				break
+			case "offhost_copy_verification":
+				offHostStepState = step.Status
 			}
 		}
 		if op.RequiresInspection {
@@ -384,6 +420,22 @@ func validateSetupOperation(op setupOperation) error {
 			}
 			if op.BackupName != "" && backupStepState != "succeeded" {
 				return errors.New("verified backup metadata requires a successful recovery-backup step")
+			}
+		}
+		if op.OffHostVerifiedAt == nil {
+			if op.OffHostSHA256 != "" || op.OffHostSizeBytes != 0 || op.OffHostDestination != "" ||
+				offHostStepState == "succeeded" {
+				return errors.New("off-host copy verification metadata is incomplete")
+			}
+		} else {
+			if op.BackupName == "" || op.RequiresInspection ||
+				!existingLiveHashPattern.MatchString(op.OffHostSHA256) ||
+				op.OffHostSHA256 != op.BackupSHA256 || op.OffHostSizeBytes == 0 ||
+				op.OffHostSizeBytes != op.BackupSizeBytes || offHostStepState != "succeeded" {
+				return errors.New("off-host copy verification does not match the verified same-host backup")
+			}
+			if !validOffHostDestinationLabel(op.OffHostDestination) {
+				return errors.New("invalid off-host destination label")
 			}
 		}
 	default:

@@ -123,6 +123,7 @@ func (a *setupApp) createExistingDeploymentBackup(w http.ResponseWriter, r *http
 		if operation.BackupName != "" && operation.BackupName != name {
 			return errors.New("the review already records a different recovery backup name")
 		}
+		clearExistingReviewOffHostVerification(operation)
 		operation.RequiresInspection = true
 		operation.LastError = ""
 		operation.UpdatedAt = now

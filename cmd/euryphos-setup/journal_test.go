@@ -283,7 +283,7 @@ func TestSetupJournalMigratesVersionOneRecords(t *testing.T) {
 	}
 	legacy := newSetupOperationFromPlan(journalTestPlan())
 	legacy.Kind = ""
-	document := setupJournalDocument{Version: setupJournalPreviousVersion, Operations: []setupOperation{legacy}}
+	document := setupJournalDocument{Version: setupJournalLegacyVersion, Operations: []setupOperation{legacy}}
 	encoded, err := json.Marshal(document)
 	if err != nil {
 		t.Fatalf("encode version-one journal: %v", err)
@@ -309,6 +309,69 @@ func TestSetupJournalMigratesVersionOneRecords(t *testing.T) {
 	}
 	if upgraded.Version != setupJournalVersion {
 		t.Fatalf("journal version = %d, want %d", upgraded.Version, setupJournalVersion)
+	}
+}
+
+func TestSetupJournalMigratesVersionTwoReviewWithoutOffHostStep(t *testing.T) {
+	configDir := t.TempDir()
+	store, err := openSetupJournalStoreAt(configDir)
+	if err != nil {
+		t.Fatalf("initialize journal path: %v", err)
+	}
+	plan := existingDeploymentPlan{
+		ID: strings.Repeat("e", 32),
+		Digest: strings.Repeat("f", 64),
+		GeneratedAt: testTime(),
+		OperationLabel: "Master upgrade readiness review",
+		DeploymentProfile: "single-node-sqlite",
+		ManifestSHA256: strings.Repeat("a", 64),
+		LiveIdentitySHA256: strings.Repeat("b", 64),
+		Readiness: "reviewable_profile",
+		Target: setupOperationTarget{Host:"debian01.example.test",Port:22,Username:"root",Fingerprint:"SHA256:verified-host-key"},
+	}
+	legacyReview := newExistingReviewOperation(plan)
+	legacyReview.Steps = legacyReview.Steps[:len(legacyReview.Steps)-1]
+	document := setupJournalDocument{Version: setupJournalPreviousVersion, Operations: []setupOperation{legacyReview}}
+	encoded, err := json.Marshal(document)
+	if err != nil {
+		t.Fatalf("encode version-two journal: %v", err)
+	}
+	if err := os.WriteFile(store.path, encoded, 0600); err != nil {
+		t.Fatalf("write version-two journal: %v", err)
+	}
+	reloaded, err := openSetupJournalStoreAt(configDir)
+	if err != nil {
+		t.Fatalf("migrate version-two journal: %v", err)
+	}
+	items := reloaded.list()
+	if len(items) != 1 || items[0].Kind != "existing_review" || items[0].PlanDigest != plan.Digest {
+		t.Fatalf("version-two existing review was not preserved: %+v", items)
+	}
+	data, err := os.ReadFile(reloaded.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var migrated setupJournalDocument
+	if err := json.Unmarshal(data, &migrated); err != nil {
+		t.Fatal(err)
+	}
+	if migrated.Version != setupJournalVersion {
+		t.Fatalf("migrated journal version=%d want=%d", migrated.Version, setupJournalVersion)
+	}
+	if err := reloaded.update(legacyReview.ID, func(op *setupOperation) error {
+		clearExistingReviewOffHostVerification(op)
+		return nil
+	}); err != nil {
+		t.Fatalf("add off-host verification step to migrated review: %v", err)
+	}
+	found := false
+	for _, step := range reloaded.list()[0].Steps {
+		if step.Name == "offhost_copy_verification" && step.Status == "pending" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("legacy review did not receive a pending off-host copy verification step")
 	}
 }
 

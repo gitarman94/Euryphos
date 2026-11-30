@@ -506,6 +506,28 @@ function renderOperationHistory(items,available,error){
     const backup=document.createElement("p");
     backup.textContent="Verified same-host backup: "+op.backup_name+" · "+formatGiB(op.backup_size_bytes)+" · SHA-256 "+op.backup_sha256;
     entry.append(backup);
+    if(op.off_host_verified_at){
+     const verified=document.createElement("p");
+     verified.textContent="Downloaded copy fingerprint matched "+new Date(op.off_host_verified_at).toLocaleString()+
+      " · destination label: "+(op.off_host_destination||"not recorded")+
+      ". The file bytes matched; Setup does not independently inspect the physical destination.";
+     entry.append(verified);
+    }else{
+     const instructions=document.createElement("p");
+     instructions.textContent="Download this backup from Main Server → Maintenance → Database, move it to separate storage, then browse to and select the copy from that separate location below. Setup streams the selected file through the local workstation app to compare its exact size and SHA-256; it discards the file data and does not save another copy. The destination label is your attestation; Setup cannot inspect the physical storage location.";
+     entry.append(instructions);
+     const file=document.createElement("input");
+     file.type="file";file.accept=".sqlite,application/octet-stream";
+     file.setAttribute("aria-label","Downloaded Euryphos SQLite backup file");
+     const destination=document.createElement("input");
+     destination.type="text";destination.maxLength=128;
+     destination.placeholder="Non-secret destination label (for example: off-site backup vault)";
+     const verify=document.createElement("button");
+     verify.type="button";verify.textContent="Verify downloaded copy";
+     const result=document.createElement("p");result.className="notice hidden";
+     verify.onclick=()=>verifyExistingBackupOffHostCopy(op,file,destination,result,verify);
+     entry.append(file,destination,verify,result);
+    }
    }
    for(const step of (op.steps||[])){
     const detail=document.createElement("p");
@@ -521,6 +543,39 @@ function renderOperationHistory(items,available,error){
    const detail=document.createElement("p");detail.textContent=op.last_error;entry.append(detail);
   }
   root.append(entry);
+ }
+}
+async function verifyExistingBackupOffHostCopy(operation,fileInput,destinationInput,status,button){
+ const file=fileInput.files&&fileInput.files[0];
+ const destination=destinationInput.value.trim();
+ if(!file){status.className="notice bad";status.textContent="Select the downloaded SQLite backup file first.";return}
+ if(file.name!==operation.backup_name){status.className="notice bad";status.textContent="The selected filename must match "+operation.backup_name+".";return}
+ if(Number(file.size)!==Number(operation.backup_size_bytes)){status.className="notice bad";status.textContent="The selected file size does not match the journaled snapshot size.";return}
+ if(destination.length<3||destination.length>128){status.className="notice bad";status.textContent="Enter a non-secret destination label between 3 and 128 characters.";return}
+ const body=new FormData();
+ body.append("backup_file",file,file.name);
+ body.append("destination",destination);
+ const url="/api/confirm-existing-backup-copy?review_id="+encodeURIComponent(operation.id)+
+  "&digest="+encodeURIComponent(operation.plan_digest);
+ button.disabled=true;button.textContent="Streaming file and checking SHA-256…";
+ status.className="notice";status.textContent="The selected file is streamed to the local Setup process for a size and SHA-256 comparison. File bytes are discarded after hashing.";
+ status.classList.remove("hidden");
+ try{
+  const response=await fetch(url,{
+   method:"POST",
+   headers:{"X-Euryphos-Setup-Token":setupToken},
+   body,cache:"no-store"
+  });
+  const data=await response.json().catch(()=>({error:"Unexpected local Setup response"}));
+  if(!response.ok)throw new Error(data.error||"Off-host copy verification failed");
+  status.className="notice good";
+  status.textContent="Downloaded file size and SHA-256 match the journaled snapshot. Destination label saved: "+
+   data.destination_label+". Setup does not independently inspect or verify that destination's physical location.";
+  await refreshStatus();
+ }catch(e){
+  status.className="notice bad";status.textContent=e.message;
+ }finally{
+  button.disabled=false;button.textContent="Verify downloaded copy";
  }
 }
 async function refreshStatus(){

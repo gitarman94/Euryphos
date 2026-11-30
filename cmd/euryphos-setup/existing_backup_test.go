@@ -1,12 +1,17 @@
 package main
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
-	"net/http"
-	"net/http/httptest"
 )
 
 func TestExistingDatabaseBackupNameIsDeterministicAndSafe(t *testing.T) {
@@ -216,6 +221,141 @@ func TestExistingBackupEndpointRefusesWhenJournalUnavailable(t *testing.T) {
 	}
 }
 
+
+func offHostTestReview(t *testing.T, backup []byte) (*setupJournalStore, setupOperation) {
+	t.Helper()
+	store, err := openSetupJournalStoreAt(t.TempDir())
+	if err != nil {
+		t.Fatalf("open journal: %v", err)
+	}
+	sum := sha256.Sum256(backup)
+	plan := existingDeploymentPlan{
+		ID: strings.Repeat("e", 32),
+		Digest: strings.Repeat("f", 64),
+		GeneratedAt: testTime(),
+		OperationLabel: "Master upgrade readiness review",
+		DeploymentProfile: "single-node-sqlite",
+		ManifestSHA256: strings.Repeat("a", 64),
+		LiveIdentitySHA256: strings.Repeat("b", 64),
+		Readiness: "reviewable_profile",
+		Target: setupOperationTarget{Host:"debian01.example.test",Port:22,Username:"root",Fingerprint:"SHA256:verified-host-key"},
+	}
+	op := newExistingReviewOperation(plan)
+	op.BackupName = "euryphos-backup-20261130T120000Z-eeeeeeee.sqlite"
+	op.BackupSHA256 = hex.EncodeToString(sum[:])
+	op.BackupSizeBytes = uint64(len(backup))
+	for i := range op.Steps {
+		if op.Steps[i].Name == "recovery_backup" {
+			op.Steps[i].Status = "succeeded"
+			finished := testTime()
+			op.Steps[i].FinishedAt = &finished
+			op.Steps[i].Detail = "Verified same-host test snapshot."
+		}
+	}
+	if err := store.upsert(op); err != nil {
+		t.Fatalf("persist review with same-host backup: %v", err)
+	}
+	return store, op
+}
+
+func TestConfirmExistingBackupOffHostCopyPersistsExactFileFingerprint(t *testing.T) {
+	fileBytes := []byte("verified SQLite backup bytes for test")
+	store, op := offHostTestReview(t, fileBytes)
+	app := &setupApp{token:"local-token",journal:store}
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	if err := writer.WriteField("destination","Off-site encrypted backup vault"); err != nil { t.Fatal(err) }
+	part,err:=writer.CreateFormFile("backup_file",op.BackupName)
+	if err!=nil { t.Fatal(err) }
+	if _,err:=part.Write(fileBytes);err!=nil { t.Fatal(err) }
+	if err:=writer.Close();err!=nil { t.Fatal(err) }
+	request:=httptest.NewRequest(http.MethodPost,
+		"/api/confirm-existing-backup-copy?review_id="+op.ID+"&digest="+op.PlanDigest,&body)
+	request.RemoteAddr="127.0.0.1:5000"
+	request.Header.Set("X-Euryphos-Setup-Token","local-token")
+	request.Header.Set("Content-Type",writer.FormDataContentType())
+	recorder:=httptest.NewRecorder()
+	app.localOnly(app.requireLocalToken(app.confirmExistingBackupOffHostCopy)).ServeHTTP(recorder,request)
+	if recorder.Code!=http.StatusOK {
+		t.Fatalf("off-host copy verification status=%d body=%s",recorder.Code,recorder.Body.String())
+	}
+	var response map[string]any
+	if err:=json.Unmarshal(recorder.Body.Bytes(),&response);err!=nil { t.Fatal(err) }
+	if response["destination_location_independently_verified"]!=false {
+		t.Fatal("endpoint must disclose that the supplied destination label is not independently verified")
+	}
+	saved:=store.list()[0]
+	if saved.OffHostVerifiedAt==nil || saved.OffHostSHA256!=op.BackupSHA256 ||
+		saved.OffHostSizeBytes!=op.BackupSizeBytes || saved.OffHostDestination!="Off-site encrypted backup vault" {
+		t.Fatalf("off-host file fingerprint was not persisted: %+v",saved)
+	}
+	found:=false
+	for _,step:=range saved.Steps {
+		if step.Name=="offhost_copy_verification" && step.Status=="succeeded" { found=true }
+	}
+	if !found { t.Fatalf("off-host verification step did not succeed: %+v",saved.Steps) }
+}
+
+func TestConfirmExistingBackupOffHostCopyRejectsMismatchedFile(t *testing.T) {
+	expected:=[]byte("expected verified snapshot")
+	store,op:=offHostTestReview(t,expected)
+	app:=&setupApp{token:"local-token",journal:store}
+	var body bytes.Buffer
+	writer:=multipart.NewWriter(&body)
+	_ = writer.WriteField("destination","Remote backup vault")
+	part,_:=writer.CreateFormFile("backup_file",op.BackupName)
+	_,_=part.Write([]byte("different file bytes"))
+	_ = writer.Close()
+	request:=httptest.NewRequest(http.MethodPost,
+		"/api/confirm-existing-backup-copy?review_id="+op.ID+"&digest="+op.PlanDigest,&body)
+	request.RemoteAddr="127.0.0.1:5000"
+	request.Header.Set("X-Euryphos-Setup-Token","local-token")
+	request.Header.Set("Content-Type",writer.FormDataContentType())
+	recorder:=httptest.NewRecorder()
+	app.localOnly(app.requireLocalToken(app.confirmExistingBackupOffHostCopy)).ServeHTTP(recorder,request)
+	if recorder.Code!=http.StatusConflict {
+		t.Fatalf("mismatched file status=%d, want conflict; body=%s",recorder.Code,recorder.Body.String())
+	}
+	saved:=store.list()[0]
+	if saved.OffHostVerifiedAt!=nil || saved.OffHostSHA256!="" {
+		t.Fatalf("mismatched downloaded file was persisted as verified: %+v",saved)
+	}
+}
+
+func TestConfirmExistingBackupOffHostCopyRejectsWrongFilename(t *testing.T) {
+	fileBytes:=[]byte("verified SQLite backup bytes")
+	store,op:=offHostTestReview(t,fileBytes)
+	app:=&setupApp{token:"local-token",journal:store}
+	var body bytes.Buffer
+	writer:=multipart.NewWriter(&body)
+	_ = writer.WriteField("destination","Off-site backup vault")
+	part,err:=writer.CreateFormFile("backup_file","renamed-backup.sqlite")
+	if err!=nil { t.Fatal(err) }
+	_,_=part.Write(fileBytes)
+	_ = writer.Close()
+	request:=httptest.NewRequest(http.MethodPost,
+		"/api/confirm-existing-backup-copy?review_id="+op.ID+"&digest="+op.PlanDigest,&body)
+	request.RemoteAddr="127.0.0.1:5000"
+	request.Header.Set("X-Euryphos-Setup-Token","local-token")
+	request.Header.Set("Content-Type",writer.FormDataContentType())
+	recorder:=httptest.NewRecorder()
+	app.localOnly(app.requireLocalToken(app.confirmExistingBackupOffHostCopy)).ServeHTTP(recorder,request)
+	if recorder.Code!=http.StatusConflict {
+		t.Fatalf("wrong filename status=%d, want conflict; body=%s",recorder.Code,recorder.Body.String())
+	}
+	if saved:=store.list()[0]; saved.OffHostVerifiedAt!=nil {
+		t.Fatalf("wrong filename was persisted as verified: %+v",saved)
+	}
+}
+
+func TestValidOffHostDestinationLabel(t *testing.T) {
+	for _,value:=range []string{"Encrypted backup vault","NAS backup share","S3 cold-storage bucket"} {
+		if !validOffHostDestinationLabel(value) { t.Errorf("valid destination label rejected: %q",value) }
+	}
+	for _,value:=range []string{"","  ","ab",strings.Repeat("x",129),"line one\nline two","bad\x00label"} {
+		if validOffHostDestinationLabel(value) { t.Errorf("invalid destination label accepted: %q",value) }
+	}
+}
 
 func TestExistingBackupScriptShellSyntax(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
