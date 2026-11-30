@@ -119,3 +119,165 @@ func TestExistingOperationStageReceiptRejectsWrongRemoteSize(t *testing.T) {
 		t.Fatal("remote stage receipt with a different size was accepted")
 	}
 }
+
+
+func TestRecordExistingOperationStageReceiptPersistsVerifiedNonLiveArtifact(t *testing.T) {
+	review, evidence, now := existingOperationTestInputs(t)
+	operation, err := newExistingDeploymentOperation(review, evidence, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approvedAt := now.Add(time.Minute)
+	if err := approveExistingDeploymentOperation(&operation, "root", "APPROVE EURYPHOS OPERATION "+operation.ID, approvedAt); err != nil {
+		t.Fatal(err)
+	}
+	preflightAt := approvedAt.Add(time.Minute)
+	offHost := existingOperationOffHostFingerprint{
+		SizeBytes: operation.BackupSizeBytes,
+		SHA256: operation.BackupSHA256,
+		Destination: operation.OffHostDestination,
+	}
+	if err := recordExistingOperationPreflight(&operation, evidence, offHost, preflightAt); err != nil {
+		t.Fatal(err)
+	}
+	startedAt := preflightAt.Add(time.Second)
+	operation.Steps = append(operation.Steps, setupOperationStep{
+		Name: "artifact_staging", Status: "running", StartedAt: &startedAt,
+		Detail: "Test-only non-live transfer.",
+	})
+	receipt := existingOperationStageReceipt{
+		State: "created",
+		Path: "/var/lib/euryphos/staging/" + operation.ID + "/" + evidence.AssetName,
+		SizeBytes: uint64(evidence.AssetSizeBytes),
+		SHA256: evidence.AssetSHA256,
+		StagedAt: startedAt.Add(time.Second),
+	}
+	receipt.ReceiptSHA256, err = calculateExistingOperationStageReceiptDigest(operation, receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := recordExistingOperationStageReceipt(&operation, receipt, receipt.StagedAt.Add(time.Second), false); err != nil {
+		t.Fatalf("record verified stage receipt: %v", err)
+	}
+	if operation.ExistingOperation.StagedAt == nil ||
+		operation.ExistingOperation.StagedPath != receipt.Path ||
+		operation.ExistingOperation.StagedSizeBytes != receipt.SizeBytes ||
+		operation.ExistingOperation.StagedSHA256 != receipt.SHA256 ||
+		operation.ExistingOperation.StagedReceiptSHA256 != receipt.ReceiptSHA256 {
+		t.Fatal("staged artifact receipt was not persisted exactly")
+	}
+	if operation.Status != setupOperationApproved || operation.RequiresInspection ||
+		!successfulExistingOperationStep(operation, "artifact_staging") ||
+		!blockedExistingOperationExecutionStep(operation) {
+		t.Fatal("recording a staged artifact enabled execution or changed approval state")
+	}
+	if err := validateSetupOperation(operation); err != nil {
+		t.Fatalf("staged operation failed journal validation: %v", err)
+	}
+	if err := recordExistingOperationStageReceipt(&operation, receipt, receipt.StagedAt.Add(time.Second), false); err == nil {
+		t.Fatal("a second stage receipt was accepted for the same operation")
+	}
+}
+
+func TestRecordExistingOperationStageReceiptCanRequireInspection(t *testing.T) {
+	review, evidence, now := existingOperationTestInputs(t)
+	operation, err := newExistingDeploymentOperation(review, evidence, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approvedAt := now.Add(time.Minute)
+	if err := approveExistingDeploymentOperation(&operation, "root", "APPROVE EURYPHOS OPERATION "+operation.ID, approvedAt); err != nil {
+		t.Fatal(err)
+	}
+	preflightAt := approvedAt.Add(time.Minute)
+	offHost := existingOperationOffHostFingerprint{
+		SizeBytes: operation.BackupSizeBytes, SHA256: operation.BackupSHA256,
+		Destination: operation.OffHostDestination,
+	}
+	if err := recordExistingOperationPreflight(&operation, evidence, offHost, preflightAt); err != nil {
+		t.Fatal(err)
+	}
+	startedAt := preflightAt.Add(time.Second)
+	operation.Steps = append(operation.Steps, setupOperationStep{
+		Name: "artifact_staging", Status: "running", StartedAt: &startedAt,
+	})
+	receipt := existingOperationStageReceipt{
+		State: "existing", Path: "/var/lib/euryphos/staging/" + operation.ID + "/" + evidence.AssetName,
+		SizeBytes: uint64(evidence.AssetSizeBytes), SHA256: evidence.AssetSHA256,
+		StagedAt: startedAt.Add(time.Second),
+	}
+	receipt.ReceiptSHA256, err = calculateExistingOperationStageReceiptDigest(operation, receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := recordExistingOperationStageReceipt(&operation, receipt, receipt.StagedAt.Add(time.Second), true); err != nil {
+		t.Fatal(err)
+	}
+	if operation.Status != setupOperationInterrupted || !operation.RequiresInspection || operation.LastError == "" {
+		t.Fatal("changed SSH target did not leave the staged operation in an inspection-required state")
+	}
+	if !successfulExistingOperationStep(operation, "artifact_staging") || !blockedExistingOperationExecutionStep(operation) {
+		t.Fatal("interrupted staged operation did not preserve the receipt or keep execution blocked")
+	}
+	if err := validateSetupOperation(operation); err != nil {
+		t.Fatalf("interrupted staged operation failed journal validation: %v", err)
+	}
+}
+
+func TestMarkExistingOperationStageUnknownPreventsAutomaticReplay(t *testing.T) {
+	review, evidence, now := existingOperationTestInputs(t)
+	operation, err := newExistingDeploymentOperation(review, evidence, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approvedAt := now.Add(time.Minute)
+	if err := approveExistingDeploymentOperation(&operation, "root", "APPROVE EURYPHOS OPERATION "+operation.ID, approvedAt); err != nil {
+		t.Fatal(err)
+	}
+	preflightAt := approvedAt.Add(time.Minute)
+	offHost := existingOperationOffHostFingerprint{
+		SizeBytes: operation.BackupSizeBytes, SHA256: operation.BackupSHA256,
+		Destination: operation.OffHostDestination,
+	}
+	if err := recordExistingOperationPreflight(&operation, evidence, offHost, preflightAt); err != nil {
+		t.Fatal(err)
+	}
+	startedAt := preflightAt.Add(time.Second)
+	operation.Steps = append(operation.Steps, setupOperationStep{
+		Name: "artifact_staging", Status: "running", StartedAt: &startedAt,
+	})
+	dir := t.TempDir()
+	store, err := openSetupJournalStoreAt(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.upsert(operation); err != nil {
+		t.Fatal(err)
+	}
+	app := &setupApp{journal: store}
+	app.markExistingOperationStageUnknown(operation.ID, "SSH stream ended before the remote receipt arrived")
+	var got setupOperation
+	for _, item := range store.list() {
+		if item.ID == operation.ID {
+			got = item
+		}
+	}
+	if got.Status != setupOperationInterrupted || !got.RequiresInspection || got.LastError == "" {
+		t.Fatalf("uncertain transfer was not marked for inspection: %+v", got)
+	}
+	foundUnknown := false
+	for _, step := range got.Steps {
+		if step.Name == "artifact_staging" && step.Status == "unknown" && step.FinishedAt != nil {
+			foundUnknown = true
+		}
+	}
+	if !foundUnknown {
+		t.Fatal("uncertain transfer step was not journaled as unknown")
+	}
+	if err := validateSetupOperation(got); err != nil {
+		t.Fatalf("uncertain operation failed journal validation: %v", err)
+	}
+	if err := validateApprovedExistingOperationForPreflight(got, preflightAt.Add(time.Second)); err == nil {
+		t.Fatal("interrupted operation remained eligible for a new preflight or automatic replay")
+	}
+}
