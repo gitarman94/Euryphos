@@ -344,3 +344,194 @@ func recordExistingOperationPreflight(
 		"Fresh read-only execution preflight passed; no release files were transferred and no service, configuration or database state was changed.")
 	return validateSetupOperation(*operation)
 }
+
+
+func (a *setupApp) preflightExistingDeploymentOperation(w http.ResponseWriter, r *http.Request) {
+	if a.journal == nil {
+		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable"})
+		return
+	}
+	operationID := strings.TrimSpace(r.URL.Query().Get("operation_id"))
+	if !setupPlanIDPattern.MatchString(operationID) {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "a valid operation ID is required"})
+		return
+	}
+	var operation setupOperation
+	found := false
+	for _, candidate := range a.journal.list() {
+		if candidate.ID == operationID {
+			operation, found = candidate, true
+			break
+		}
+	}
+	now := time.Now().UTC()
+	if !found {
+		writeSetup(w, http.StatusNotFound, apiResponse{"error": "the saved existing-deployment operation was not found"})
+		return
+	}
+	if err := validateApprovedExistingOperationForPreflight(operation, now); err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
+		return
+	}
+
+	// A new attempt invalidates any older preflight result before it starts.
+	// If the workstation exits or a later check fails, staging cannot rely on
+	// an earlier result as if it described the current target and recovery copy.
+	if err := a.journal.update(operationID, func(current *setupOperation) error {
+		if current.Kind != "existing_operation" || current.Status != setupOperationApproved ||
+			current.PlanDigest != operation.PlanDigest || current.ExistingOperation == nil ||
+			current.ExistingOperation.ExpiresAt != operation.ExistingOperation.ExpiresAt {
+			return errors.New("the approved operation changed before preflight started")
+		}
+		current.ExistingOperation.PreflightAt = nil
+		current.ExistingOperation.PreflightSHA256 = ""
+		for i := range current.Steps {
+			if current.Steps[i].Name == "execution_preflight" {
+				current.Steps[i].Status = "pending"
+				current.Steps[i].StartedAt = nil
+				current.Steps[i].FinishedAt = nil
+				current.Steps[i].Detail = "A new read-only execution preflight is required before artifact staging."
+			}
+		}
+		current.Events = appendSetupOperationEvent(current.Events, now, "A new read-only execution preflight was requested; any previous preflight fingerprint was invalidated.")
+		return nil
+	}); err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
+		return
+	}
+
+	a.mu.Lock()
+	target := a.target
+	if target == nil || target.client == nil || !target.state.Connected || !target.state.ExistingInstallation {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "reconnect to the approved existing server through its verified SSH session"})
+		return
+	}
+	if target.state.Host != operation.Target.Host || target.state.Port != operation.Target.Port ||
+		target.state.Username != operation.Target.Username || target.state.Fingerprint != operation.Target.Fingerprint ||
+		target.state.Username != operation.ExistingOperation.InitiatingPrincipal ||
+		!strings.EqualFold(target.state.OS, operation.Target.OS) ||
+		target.state.Version != operation.Target.Version ||
+		target.state.Architecture != operation.Target.Architecture {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the active SSH target, initiating account, platform or host-key fingerprint differs from the approved operation"})
+		return
+	}
+	client := target.client
+	useSudo := target.useSudo
+	a.mu.Unlock()
+
+	offHost, err := hashExistingOperationOffHostUpload(w, r, operation)
+	if err != nil {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": err.Error()})
+		return
+	}
+
+	manifest, err := inspectRemoteDeploymentManifest(client, useSudo)
+	if err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "could not re-read the Master manifest over the verified SSH connection"})
+		return
+	}
+	if calculateDeploymentManifestFingerprint(manifest) != operation.ManifestSHA256 {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the Master manifest changed after approval; this operation cannot proceed and requires a fresh review"})
+		return
+	}
+	master, ok := setupManifestMasterNode(manifest)
+	if !ok {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the current manifest no longer identifies exactly one supported Master node"})
+		return
+	}
+	database, ok := setupManifestComponent(master, "database")
+	if !ok || database.Engine != "sqlite" || database.Placement != "embedded" {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the current manifest no longer declares the approved embedded SQLite profile"})
+		return
+	}
+	live, err := inspectRemoteExistingDeployment(client, useSudo, true)
+	if err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "could not recheck live service, release, storage and SQLite state over SSH"})
+		return
+	}
+	if calculateExistingLiveIdentityFingerprint(live) != operation.LiveIdentitySHA256 {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the installed release, executable, database path or live identity changed after approval; generate a fresh review"})
+		return
+	}
+	if live.DatabaseHealth.Status != "passed" || len(live.Storage) != 2 || !existingBackupHasHeadroom(live) {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "fresh SQLite integrity, foreign-key and recovery-headroom checks must pass before staging"})
+		return
+	}
+
+	remoteBackup, err := verifyRemoteExistingOperationBackup(client, operation, useSudo)
+	if err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the actual same-host recovery snapshot did not pass the approved filename, ownership, mode, size, hash and SQLite checks"})
+		return
+	}
+	if remoteBackup.SHA256 != offHost.SHA256 || remoteBackup.SizeBytes != offHost.SizeBytes {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the same-host and freshly selected off-host recovery fingerprints do not match"})
+		return
+	}
+
+	verifier := a.releaseVerifier
+	if verifier == nil {
+		verifier = newSetupReleaseVerifier()
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), setupReleaseVerifierTimeout)
+	defer cancel()
+	evidence, err := verifier.Verify(ctx, operation.ExistingOperation.Artifact.VersionTag, operation.Target.Architecture)
+	if err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "the selected release could not be re-verified immediately before staging: " + err.Error()})
+		return
+	}
+	if !existingOperationReleaseEvidenceMatches(operation.ExistingOperation.Artifact, evidence) {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the freshly verified release no longer matches the approved tag, source commit, archive checksum or signer identity"})
+		return
+	}
+
+	a.mu.Lock()
+	stillConnected := a.target == target && target.client == client && target.state.Connected &&
+		target.state.Host == operation.Target.Host && target.state.Port == operation.Target.Port &&
+		target.state.Username == operation.Target.Username && target.state.Fingerprint == operation.Target.Fingerprint &&
+		strings.EqualFold(target.state.OS, operation.Target.OS) &&
+		target.state.Version == operation.Target.Version && target.state.Architecture == operation.Target.Architecture
+	a.mu.Unlock()
+	if !stillConnected {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the verified SSH session changed during preflight; reconnect and perform a new preflight"})
+		return
+	}
+
+	preflightAt := time.Now().UTC()
+	err = a.journal.update(operationID, func(current *setupOperation) error {
+		if current.Status != setupOperationApproved || current.RequiresInspection ||
+			current.PlanDigest != operation.PlanDigest || current.ManifestSHA256 != operation.ManifestSHA256 ||
+			current.LiveIdentitySHA256 != operation.LiveIdentitySHA256 || current.BackupName != operation.BackupName ||
+			current.BackupSHA256 != operation.BackupSHA256 || current.BackupSizeBytes != operation.BackupSizeBytes ||
+			current.ExistingOperation == nil || current.ExistingOperation.ExpiresAt != operation.ExistingOperation.ExpiresAt {
+			return errors.New("the approved operation or its bindings changed while the execution preflight was running")
+		}
+		return recordExistingOperationPreflight(current, evidence, offHost, preflightAt)
+	})
+	if err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
+		return
+	}
+	var updated setupOperation
+	for _, candidate := range a.journal.list() {
+		if candidate.ID == operationID {
+			updated = candidate
+			break
+		}
+	}
+	a.appendLog("Read-only execution preflight passed for approved operation " + operationID + ". No artifact was transferred and no remote service, configuration or database state was changed.")
+	writeSetup(w, http.StatusOK, apiResponse{
+		"status": "preflight_passed",
+		"operation": updated,
+		"preflight_sha256": updated.ExistingOperation.PreflightSHA256,
+		"preflight_at": updated.ExistingOperation.PreflightAt,
+		"staging_enabled": false,
+		"execution_enabled": false,
+		"message": "Fresh recovery, target, database and release checks passed. Artifact transfer, activation and rollback remain disabled pending the next implementation stage.",
+	})
+}
