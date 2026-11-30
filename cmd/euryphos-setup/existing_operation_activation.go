@@ -47,8 +47,11 @@ type existingOperationActivationBaseline struct {
 }
 
 type existingOperationActivationInspection struct {
-	PreviousReleasePath    string
-	PreviousReleaseVersion string
+	TargetReleasePath       string
+	TargetReleaseVersion    string
+	TargetReleaseManifest   string
+	PreviousReleasePath     string
+	PreviousReleaseVersion  string
 	PreviousBinarySize     uint64
 	PreviousBinarySHA256   string
 	ServiceLoadState       string
@@ -353,10 +356,13 @@ func parseExistingOperationActivationInspection(output string) (existingOperatio
 	if result.SQLiteUserVersion, err = strconv.ParseUint(userVersion, 10, 32); err != nil {
 		return result, errors.New("activation-state inspection returned an invalid SQLite user_version")
 	}
-	targetPath, err := value("TARGET_RELEASE_PATH"); if err != nil { return result, err }
-	targetVersion, err := value("TARGET_RELEASE_VERSION"); if err != nil { return result, err }
-	targetManifest, err := value("TARGET_RELEASE_MANIFEST"); if err != nil { return result, err }
-	if targetPath != "" || targetVersion != "" || !setupPlanDigestPattern.MatchString(targetManifest) {
+	if result.TargetReleasePath, err = value("TARGET_RELEASE_PATH"); err != nil { return result, err }
+	if result.TargetReleaseVersion, err = value("TARGET_RELEASE_VERSION"); err != nil { return result, err }
+	if result.TargetReleaseManifest, err = value("TARGET_RELEASE_MANIFEST"); err != nil { return result, err }
+	if !strings.HasPrefix(filepath.Clean(result.TargetReleasePath), existingOperationReleaseRoot+"/") ||
+		strings.Contains(result.TargetReleasePath, "/../") ||
+		!existingLiveVersionPattern.MatchString(result.TargetReleaseVersion) ||
+		!setupPlanDigestPattern.MatchString(result.TargetReleaseManifest) {
 		return result, errors.New("activation-state inspection returned an invalid target-release marker")
 	}
 	return result, nil
@@ -427,6 +433,11 @@ func buildExistingOperationActivationBaseline(
 		(inspection.ServiceEnabledState != "enabled" && inspection.ServiceEnabledState != "disabled") {
 		return existingOperationActivationBaseline{}, errors.New("service state is not stable enough for activation planning")
 	}
+	if inspection.TargetReleasePath != operation.ExistingOperation.PublishedReleasePath ||
+		inspection.TargetReleaseVersion != operation.ExistingOperation.PublishedVersion ||
+		inspection.TargetReleaseManifest != operation.ExistingOperation.PublishedManifestSHA256 {
+		return existingOperationActivationBaseline{}, errors.New("the published inactive release does not match the approved release receipt")
+	}
 	expectedLivePayload := struct {
 		InstalledReleaseVersion string `json:"installed_release_version"`
 		InstalledBinarySHA256 string `json:"installed_binary_sha256"`
@@ -482,8 +493,12 @@ func recordExistingOperationActivationBaseline(
 	if operation == nil || operation.ExistingOperation == nil ||
 		operation.Status != setupOperationApproved || operation.RequiresInspection ||
 		operation.ExistingOperation.ActivationBaseline != nil ||
+		operation.ExistingOperation.PublishedAt == nil ||
+		operation.ExistingOperation.PreflightAt == nil ||
+		!setupPlanDigestPattern.MatchString(operation.ExistingOperation.PreflightSHA256) ||
 		baseline.CapturedAt.IsZero() || baseline.CapturedAt.After(now) ||
-		!baseline.CapturedAt.After(*operation.ExistingOperation.PublishedAt) {
+		!baseline.CapturedAt.After(*operation.ExistingOperation.PublishedAt) ||
+		!baseline.CapturedAt.After(*operation.ExistingOperation.PreflightAt) {
 		return errors.New("approved operation is not ready to record an activation baseline")
 	}
 	digest, err := calculateExistingOperationActivationBaselineDigest(*operation, baseline)
@@ -516,4 +531,79 @@ func inspectRemoteExistingOperationActivation(client *ssh.Client, operation setu
 	output, err := remoteOutputWithTimeout(client, command, existingOperationActivationInspectTimeout, existingOperationActivationOutputMax)
 	if err != nil { return existingOperationActivationInspection{}, fmt.Errorf("inspect activation baseline over verified SSH: %w", err) }
 	return parseExistingOperationActivationInspection(output)
+}
+
+
+func validateExistingOperationActivationBaseline(
+	operation setupOperation,
+	baseline existingOperationActivationBaseline,
+) error {
+	record := operation.ExistingOperation
+	if record == nil || record.PublishedAt == nil ||
+		baseline.CapturedAt.IsZero() || !baseline.CapturedAt.After(*record.PublishedAt) ||
+		record.PreflightAt == nil || !baseline.CapturedAt.After(*record.PreflightAt) ||
+		baseline.PreflightSHA256 != record.PreflightSHA256 ||
+		!setupPlanDigestPattern.MatchString(baseline.PreflightSHA256) {
+		return errors.New("activation baseline is not bound to a fresh preflight after release publication")
+	}
+	expectedDir := existingOperationVersionDirectoryName(record.Artifact.VersionTag, record.Artifact.AssetSHA256)
+	if baseline.TargetReleasePath != existingOperationReleaseRoot+"/"+expectedDir ||
+		baseline.TargetReleasePath != record.PublishedReleasePath ||
+		baseline.TargetReleaseVersion != record.PublishedVersion ||
+		baseline.TargetReleaseManifest != record.PublishedManifestSHA256 {
+		return errors.New("activation baseline target release does not match the published inactive release receipt")
+	}
+	if baseline.PreviousReleasePath == "" ||
+		!strings.HasPrefix(filepath.Clean(baseline.PreviousReleasePath), existingOperationReleaseRoot+"/") ||
+		baseline.PreviousReleasePath == baseline.TargetReleasePath ||
+		!existingLiveVersionPattern.MatchString(baseline.PreviousReleaseVersion) ||
+		baseline.PreviousBinarySize == 0 || baseline.PreviousBinarySize > 268435456 ||
+		!setupPlanDigestPattern.MatchString(baseline.PreviousBinarySHA256) {
+		return errors.New("activation baseline previous release identity is invalid")
+	}
+	if baseline.ServiceLoadState != "loaded" ||
+		(baseline.ServiceActiveState != "active" && baseline.ServiceActiveState != "inactive") ||
+		(baseline.ServiceEnabledState != "enabled" && baseline.ServiceEnabledState != "disabled") ||
+		(baseline.ServiceActiveState == "active" && baseline.ServiceMainPID == 0) ||
+		(baseline.ServiceActiveState == "inactive" && baseline.ServiceMainPID != 0) ||
+		!setupPlanDigestPattern.MatchString(baseline.ServiceUnitSHA256) ||
+		!setupPlanDigestPattern.MatchString(baseline.ConfigSHA256) {
+		return errors.New("activation baseline service or unit/configuration identity is invalid")
+	}
+	if !strings.HasPrefix(filepath.Clean(baseline.DatabasePath), "/var/lib/euryphos/") ||
+		strings.Contains(baseline.DatabasePath, "/../") || len(baseline.DatabasePath) > 512 ||
+		baseline.DatabaseSizeBytes == 0 ||
+		!setupPlanDigestPattern.MatchString(baseline.DatabaseSHA256) ||
+		(baseline.DatabaseWALSizeBytes == 0 && baseline.DatabaseWALSHA256 != "") ||
+		(baseline.DatabaseWALSizeBytes > 0 && !setupPlanDigestPattern.MatchString(baseline.DatabaseWALSHA256)) ||
+		(baseline.DatabaseSHMSizeBytes == 0 && baseline.DatabaseSHMSHA256 != "") ||
+		(baseline.DatabaseSHMSizeBytes > 0 && !setupPlanDigestPattern.MatchString(baseline.DatabaseSHMSHA256)) {
+		return errors.New("activation baseline SQLite file identity is invalid")
+	}
+	livePayload := struct {
+		InstalledReleaseVersion string `json:"installed_release_version"`
+		InstalledBinarySHA256 string `json:"installed_binary_sha256"`
+		DatabasePath string `json:"database_path"`
+	}{
+		InstalledReleaseVersion: baseline.PreviousReleaseVersion,
+		InstalledBinarySHA256: strings.ToLower(baseline.PreviousBinarySHA256),
+		DatabasePath: baseline.DatabasePath,
+	}
+	encoded, err := json.Marshal(livePayload)
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256(encoded)
+	if hex.EncodeToString(sum[:]) != operation.LiveIdentitySHA256 {
+		return errors.New("activation baseline no longer matches the operation's approved live identity")
+	}
+	digest, err := calculateExistingOperationActivationBaselineDigest(operation, baseline)
+	if err != nil {
+		return err
+	}
+	if !setupPlanDigestPattern.MatchString(baseline.Digest) || baseline.Digest != digest ||
+		!successfulExistingOperationStep(operation, "activation_preflight") {
+		return errors.New("activation baseline digest or journal step is invalid")
+	}
+	return nil
 }
