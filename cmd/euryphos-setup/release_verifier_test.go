@@ -45,7 +45,7 @@ func (f *fakeSetupGHRunner) Run(_ context.Context, executable string, args ...st
 	case len(args) == 1 && args[0] == "version":
 		return []byte("gh version 2.63.1 (2026-11-30)\nhttps://github.com/cli/cli"), nil
 	case len(args) == 3 && args[0] == "attestation" && args[1] == "verify" && args[2] == "--help":
-		return []byte("--signer-workflow --source-ref --deny-self-hosted-runners"), nil
+		return []byte("--signer-workflow --source-ref --source-digest --deny-self-hosted-runners"), nil
 	case len(args) >= 3 && args[0] == "attestation" && args[1] == "verify":
 		if f.reject {
 			return nil, fmt.Errorf("verification rejected")
@@ -88,6 +88,7 @@ func makeGHAttestationOutput(subjectName, subjectSHA, repositoryID, sourceRef, s
 				"predicateType": euryphosReleasePredicate,
 				"predicate": map[string]any{
 					"buildDefinition": map[string]any{
+						"buildType": euryphosGitHubActionsBuildType,
 						"externalParameters": map[string]any{
 							"workflow": map[string]string{
 								"ref": sourceRef,
@@ -218,6 +219,7 @@ func TestSetupReleaseVerifierChecksBothAttestationSubjectsAndChecksum(t *testing
 			"--predicate-type " + euryphosReleasePredicate,
 			"--cert-oidc-issuer " + euryphosReleaseOIDCIssuer,
 			"--source-ref refs/tags/" + versionTag,
+			"--source-digest " + strings.Repeat("1", 40),
 			"--deny-self-hosted-runners",
 			"--format json",
 		} {
