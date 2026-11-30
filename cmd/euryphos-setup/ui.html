@@ -47,6 +47,12 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <p class="help">Setup reads the Master deployment manifest through this verified SSH connection. This inspection does not alter files, services, databases or deployment configuration.</p>
 <div id="deployment-inspection-error" class="notice bad hidden"></div>
 <div id="deployment-inspection"></div>
+<h4>Supported repair configuration</h4>
+<p class="help">Only the API and Web UI TCP ports can be reconfigured in this repair step. Existing bind addresses are preserved; ports are checked for conflicts before approval. Other server settings are not changed.</p>
+<div class="grid" id="repair-listener-settings">
+<div class="field"><label for="repair-api-port">API port</label><input id="repair-api-port" type="number" min="1" max="65535" inputmode="numeric"></div>
+<div class="field"><label for="repair-ui-port">Web UI port</label><input id="repair-ui-port" type="number" min="1" max="65535" inputmode="numeric"></div>
+</div>
 <div class="actions"><button class="secondary" onclick="inspectExistingDeployment()">Refresh read-only inspection</button><button id="repair-plan-button" onclick="goRepairReview()">Review single-node repair plan</button></div><div id="repair-plan-result" class="notice hidden"></div>
 </div>
 </section>
@@ -191,6 +197,10 @@ function renderPlan(plan){
   ["Plan digest (SHA-256)",plan.digest],
   ["Target",plan.target.host+":"+plan.target.port+" · "+plan.target.username],
   ["Profile",plan.profile],
+  ...(plan.repair_settings?[
+   ["Approved API listener",plan.repair_settings.api_listen],
+   ["Approved Web UI listener",plan.repair_settings.ui_listen]
+  ]:[]),
   ["Source commit",plan.source_commit],
   ["Installer SHA-256",plan.installer_sha256],
   ["Created",new Date(plan.created_at).toLocaleString()],
@@ -247,6 +257,12 @@ function renderDeploymentInspection(inspection){
  addRow("Recorded platform",master.platform?master.platform.family+" "+master.platform.version+" · "+master.platform.architecture:"Not recorded");
  addRow("Observed service",inspection.service_state);
  addRow("Installed Master version",inspection.installed_version);
+ addRow("Current API listener",inspection.api_listen);
+ addRow("Current Web UI listener",inspection.ui_listen);
+ const apiPort=String(inspection.api_listen||"").split(":").pop();
+ const uiPort=String(inspection.ui_listen||"").split(":").pop();
+ document.getElementById("repair-api-port").value=/^\\d+$/.test(apiPort)?apiPort:"";
+ document.getElementById("repair-ui-port").value=/^\\d+$/.test(uiPort)?uiPort:"";
  const identity=document.createElement("p");
  identity.className=inspection.target_matches_master?"notice good":"notice warn";
  identity.textContent=inspection.identity_summary||"Master identity has not been verified.";
@@ -292,7 +308,12 @@ async function goRepairReview(){
  button.disabled=true;button.textContent="Inspecting deployment and preparing repair plan…";
  note.className="notice";note.textContent="Refreshing the protected deployment manifest and verifying that the connected host is the single-node SQLite Master.";note.classList.remove("hidden");
  try{
-  const result=await api("/api/repair-plan",{});
+  const apiPort=document.getElementById("repair-api-port").value.trim();
+  const uiPort=document.getElementById("repair-ui-port").value.trim();
+  if(!/^[0-9]{1,5}$/.test(apiPort)||Number(apiPort)<1||Number(apiPort)>65535)throw new Error("API port must be an integer from 1 to 65535.");
+  if(!/^[0-9]{1,5}$/.test(uiPort)||Number(uiPort)<1||Number(uiPort)>65535)throw new Error("Web UI port must be an integer from 1 to 65535.");
+  if(Number(apiPort)===Number(uiPort))throw new Error("API and Web UI must use different TCP ports.");
+  const result=await api("/api/repair-plan",{api_port:apiPort,ui_port:uiPort});
   if(result.data.status!=="repair_plan_ready")throw new Error("The repair plan was not created.");
   renderPlan(result.data.plan);
   show("review");step(3);
