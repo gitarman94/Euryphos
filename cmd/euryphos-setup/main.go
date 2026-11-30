@@ -72,6 +72,7 @@ mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapA
 	mux.HandleFunc("POST /api/inspect-deployment", app.requireLocalToken(app.inspectDeployment))
 	mux.HandleFunc("POST /api/repair-plan", app.requireLocalToken(app.createRepairPlan))
 	mux.HandleFunc("POST /api/repair", app.requireLocalToken(app.repair))
+	mux.HandleFunc("POST /api/upgrade-plan", app.requireLocalToken(app.createUpgradePlan))
 	mux.HandleFunc("POST /api/recover-verify", app.requireLocalToken(app.recoverVerify))
 	mux.HandleFunc("POST /api/disconnect", app.requireLocalToken(app.disconnect))
 
