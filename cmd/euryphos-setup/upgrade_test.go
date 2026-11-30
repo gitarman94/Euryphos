@@ -88,7 +88,7 @@ func TestUpgradeFactsCommandIsReadOnlyAndValidatesSQLite(t *testing.T) {
 	for _, required := range []string{
 		"readlink -e", "/opt/euryphos/releases/", "EURYPHOS_UPGRADE_RELEASE",
 		"EURYPHOS_UPGRADE_VERSION", "EURYPHOS_UPGRADE_DATABASE",
-		"sqlite3 -readonly", "PRAGMA quick_check", "systemctl show",
+		"test -s \"$db_path\"", "sqlite3 -readonly", "PRAGMA quick_check", "systemctl show",
 		"systemctl is-enabled",
 	} {
 		if !strings.Contains(command, required) {
