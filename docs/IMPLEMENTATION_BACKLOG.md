@@ -2,7 +2,7 @@
 
 **Purpose:** Consolidated inventory of work required to turn the current early-development codebase into the intended Euryphos product. This is not yet the execution plan. The project owner will later select and sequence bounded implementation phases from this backlog.
 
-**Status date:** 2026-11-29  
+**Status date:** 2026-11-30  
 **Server repository:** `gitarman94/Euryphos`  
 **Agent repository:** `gitarman94/Euryphos-Agent`
 
@@ -89,7 +89,7 @@ Implemented in the current increment:
 Remaining (dependency-gated or separately sequenced):
 - Add certificate inventory, renewal/replacement and TLS trust status after P2 certificate/PKI and Master TLS runtime support exists.
 - Add start/stop/restart/reload controls only after a constrained host-level helper, explicit service allowlist, authorization model and rollback/audit contract exist. The current Main Server and SQLite health can be observed through the Maintenance page/API; no privileged systemd controls are exposed.
-- Connect a safe launcher for existing-deployment workstation Setup after P1.5.4 upgrade/recovery has explicit approval, host authorization, backup and rollback contracts, and after the local-process launch/shutdown boundary is implemented. P1.5.3 single-node repair/reconfiguration is implemented in workstation Setup; P1.5.1 journaling and P1.5.2 read-only SSH manifest inspection are complete. The first P1.5.4 increment prepares a read-only, digest-bound single-node upgrade plan that inspects the active release, systemd enablement and SQLite quick_check and pins the exact GitHub source archive. Upgrade execution is deliberately disabled: verified backup, transaction staging, config/unit preservation, schema-aware rollback and operator-approved interrupted recovery remain outstanding. The Maintenance deployment view remains read-only. Multi-node launch/lifecycle also requires P1.5.5 and its P1.2/P2/P3 prerequisites.
+- Connect a safe launcher for existing-deployment workstation Setup after P1.5.4 upgrade/recovery has explicit approval, host authorization, backup and rollback contracts, and after the local-process launch/shutdown boundary is implemented. P1.5.3 single-node repair/reconfiguration is implemented in workstation Setup; P1.5.1 journaling and P1.5.2 read-only SSH manifest inspection are complete. P1.5.4 now has a digest-approved single-node upgrade transaction for the existing SQLite Master: exact source-artifact transfer/checksum, additive-only schema gate, protected SQLite/configuration/manifest/systemd snapshot, staged release activation, active-service health checks, inactive-service preservation and application-only rollback with the database retained. Interrupted-upgrade inspection/recovery and destructive Debian 13 host qualification remain outstanding. The Maintenance deployment view remains read-only. Multi-node launch/lifecycle also requires P1.5.5 and its P1.2/P2/P3 prerequisites.
 - Scheduled background database maintenance, automatic retention, offload/archive and restore-drill automation remain in P4; the current Maintenance tools are operator-triggered and SQLite-specific.
 - Preserve the host root/installer `reset-password` route as the browser-independent break-glass path. An unauthenticated login reset remains intentionally absent until a verified external recovery provider/channel is configured.
 - Continue authorization checks on every endpoint, CSRF protection for browser mutations, safe last-administrator/primary-account invariants, and tamper-evident/off-host audit protection as a separate security requirement.
@@ -103,9 +103,9 @@ Acceptance:
 
 ### P1.5 Manifest-driven reconfiguration and remote update orchestration
 
-P1.5 is divided into **five bounded implementation parts**. P1.5.1, P1.5.2 and P1.5.3 are implemented. P1.5.3 is complete for the explicitly supported single-node repair scope below; broader arbitrary configuration editing, damaged-binary/database recovery and multi-node changes are intentionally outside that scope. Two P1.5 parts remain: P1.5.4 and P1.5.5.
+P1.5 is divided into **five bounded implementation parts**. P1.5.1 and P1.5.2 are complete. P1.5.3 is implemented for its explicitly bounded single-node repair scope. P1.5.4 has its single-node upgrade transaction implemented; interrupted-upgrade recovery and real-host destructive qualification remain open. P1.5.5 multi-node orchestration is not implemented and remains dependency-gated. Two P1.5 parts remain in progress: P1.5.4 and P1.5.5.
 
-See [docs/P1.5_FILE_MAP.md](P1.5_FILE_MAP.md) for the current source-file inventory, implemented P1.5.4 read-only planning paths and remaining upgrade/orchestration work.
+See [docs/P1.5_FILE_MAP.md](P1.5_FILE_MAP.md) for the current source-file inventory, implemented P1.5.4 transaction and the remaining recovery/qualification and orchestration work.
 
 #### P1.5.1 — Durable workstation operation journal (implemented)
 
@@ -149,21 +149,24 @@ Explicit P1.5.3 exclusions:
 - Real customer-host qualification on Debian 13 systemd/SQLite (including disk-full, abrupt power loss and SSH termination at every mutation boundary) remains a release/operations validation task. GitHub CI validates unit/static contracts and builds; it cannot substitute for destructive fault-injection against an actual customer deployment.
 - Do not enable NATS, external SQL backends or remote nodes until their installers and runtime integrations exist.
 
-#### P1.5.4 — Single-node upgrade, safe resume and rollback (read-only planning/preflight implemented; remote execution, verified backup, activation, rollback and recovery remain)
+#### P1.5.4 — Single-node upgrade, safe resume and rollback (transaction implemented; interrupted recovery and host qualification remain)
 
-Implemented planning boundary:
-- Workstation Setup exposes a local-token-protected `POST /api/upgrade-plan` for an existing, verified single-node SQLite Master only.
-- Read-only SSH preflight verifies the active release path/binary/unit/version, the protected SQLite database path, `PRAGMA quick_check`, service ActiveState and systemd enablement.
-- Setup downloads the installer and source archive from one exact pinned commit, verifies the archive has the required source files and safe bounded tar layout, and binds both installer and archive SHA-256 values plus the entire inspected baseline into the reviewed plan digest.
-- The operation journal records the pinned artifact/baseline and upgrade transfer/run/verify steps. The UI shows these details but explicitly disables upgrade activation; the initial-install endpoint also rejects upgrade plans.
-- This increment makes no remote changes. It does not transfer the source archive, create a database backup, stage/activate a new release or perform rollback.
+Implemented in workstation Setup:
+- `POST /api/upgrade-plan` and `POST /api/upgrade` are protected by the local Setup token. The immutable plan binds the complete inspected single-node Master baseline, exact source commit, installer SHA-256, source archive SHA-256 and target SQLite schema version.
+- Read-only preflight verifies the active release and unit, version marker, managed SQLite path, `PRAGMA quick_check`, current schema version, target Go compiler version (Go 1.23+), systemd active state and enablement state. Setup re-inspects the complete baseline immediately before execution.
+- The exact pinned installer and source archive are transferred over the verified SSH connection. The target rechecks the archive SHA-256 and path structure before building; no moving branch or different artifact is fetched during execution.
+- The source archive is rejected when the SQLite migration source contains destructive schema operations such as DROP or RENAME, or when the column migration helper is not additive-only. The legacy `setup_tokens` table is retained to avoid a destructive migration that would break older application releases after rollback.
+- The installer builds and validates a separate candidate release before the maintenance window. It snapshots the prior configuration, deployment manifest, installed systemd unit, active-release path, service active/enablement state and a protected SQLite online backup; the backup is checked with `PRAGMA integrity_check` and SHA-256 before activation.
+- Activation uses an atomic current-release link and systemd unit replacement. An initially active service must pass API/UI health checks and reach the pinned schema version. An initially inactive service remains inactive; schema migration is deferred until the operator next starts it.
+- Post-activation checks verify SQLite integrity/schema, Master identity/topology, listener values, active release and systemd state. Rollback restores the prior application release, configuration, manifest, unit and active/inactive state. It deliberately never overwrites the live SQLite database; the verified pre-upgrade backup is retained for operator recovery.
+- The journal records pinned artifacts, transfer/run/verify steps, backup path/hash, candidate release/version and rollback outcome. Failed/interrupted remote mutations are not automatically replayed.
 
-- Pin the server source/release and artifact checksums in the reviewed plan. Verify the artifact before staging or stopping the service.
-- Check current and target application/schema compatibility; create and verify the SQLite backup and preserve the current binary/configuration/manifest before activation.
-- Journal each step and its postconditions. Separate safe read-only checks from mutations. Resume only after operator approval and only when a step's idempotency and remote postconditions prove it is safe.
-- On failed activation or health checks, restore the previous known-good binary/configuration/database snapshot as allowed by a tested rollback contract. Never claim rollback if the database/schema transition is not reversible.
-- Test service-active and service-inactive starting states, interruption at every step boundary, disk-full, SSH-loss, package/source failure, migration failure and health-check failure.
-- Record final per-step output, backup references, installed version and rollback result in the operation journal.
+Tests added cover archive path traversal, additive-only migration acceptance, target schema/Go preflight, service-state/schema semantics, backup/result metadata, plan digest/journal persistence, route authorization, installer backup/activation/rollback contracts and post-upgrade state validation.
+
+Still required before P1.5.4 is complete:
+- Add read-only inspection of interrupted-upgrade postconditions and an explicit operator-approved recovery decision; do not replay remote mutations.
+- Add fault-injection tests for disk-full, SSH loss, abrupt process/host termination, stop/start failures and API/UI health failures at every mutation boundary.
+- Qualify on a real Debian 13 systemd/SQLite host and verify operator backup retention/restore procedures. GitHub CI and static contracts are not a substitute for destructive host qualification.
 
 #### P1.5.5 — Multi-node orchestration and node lifecycle (dependency-gated; not implemented)
 
