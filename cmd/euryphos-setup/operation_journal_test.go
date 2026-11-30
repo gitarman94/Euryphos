@@ -73,6 +73,7 @@ func TestOperationJournalPersistsProgressAndMarksRunningWorkInterrupted(t *testi
 	if err != nil {
 		t.Fatalf("reopen journal: %v", err)
 	}
+	t.Cleanup(func() { _ = reopened.close() })
 	records, err := reopened.list()
 	if err != nil {
 		t.Fatalf("list recovered journal: %v", err)
@@ -161,6 +162,7 @@ func TestOperationJournalFailureRequiresManualReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = reopened.close() })
 	records, err := reopened.list()
 	if err != nil {
 		t.Fatal(err)
