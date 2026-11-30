@@ -124,6 +124,26 @@ func TestInspectExistingUpgradeFactsRejectsJournalTampering(t *testing.T) {
 	}
 }
 
+func TestLifecycleExecutorRejectsUnsafeStagingPathsAndInvalidDigests(t *testing.T) {
+	validID := "/tmp/euryphos-upgrade-1123456789abcdef0123456789abcdef.sh"
+	validSHA := strings.Repeat("a", 64)
+	if err := verifyLifecycleInstallerStaging(nil, validID, validSHA); err == nil {
+		t.Fatal("installer verification accepted a missing SSH client")
+	}
+	if err := verifyLifecycleInstallerStaging(nil, "/tmp/euryphos-upgrade-foo;id", validSHA); err == nil {
+		t.Fatal("installer verification accepted shell metacharacters in a staging path")
+	}
+	if err := verifyLifecycleInstallerStaging(nil, validID, "not-a-digest"); err == nil {
+		t.Fatal("installer verification accepted an invalid expected digest")
+	}
+	if err := uploadLifecycleInstaller(nil, validID, []byte("#!/usr/bin/env bash\n")); err == nil {
+		t.Fatal("installer upload accepted a missing SSH client")
+	}
+	if err := uploadLifecycleInstaller(nil, "/tmp/euryphos-upgrade-foo;id", []byte("#!/usr/bin/env bash\n")); err == nil {
+		t.Fatal("installer upload accepted shell metacharacters in a staging path")
+	}
+}
+
 func TestLifecycleExecutionAndReconcileEndpointsRequireVerifiedSSHTarget(t *testing.T) {
 	app := newSetupApp("local-token")
 	requestBody := `{"operation_id":"1123456789abcdef0123456789abcdef"}`
