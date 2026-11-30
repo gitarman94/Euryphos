@@ -45,6 +45,7 @@ func TestValidateUpgradeBaselineRequiresVerifiedSingleNodeSQLite(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			value := base
+			value.Inspection = cloneRepairInspection(t, base.Inspection)
 			test.change(&value)
 			if err := validateUpgradeBaseline(value); err == nil {
 				t.Fatal("unsafe upgrade baseline was accepted")
@@ -73,6 +74,7 @@ func TestSameUpgradeBaselineRejectsReleaseDatabaseAndServiceDrift(t *testing.T) 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			current := base
+			current.Inspection = cloneRepairInspection(t, base.Inspection)
 			test.change(&current)
 			if err := sameUpgradeBaseline(base, current); err == nil {
 				t.Fatal("baseline drift was accepted")
