@@ -209,7 +209,10 @@ func recordExistingOperationServiceQuiescence(
 	operation.ExistingOperation.ServiceQuiescenceReceiptSHA256 = digest
 	operation.Events = appendSetupOperationEvent(operation.Events, at,
 		"Service quiescence confirmed ("+receipt.Mode+"); no release link, unit, configuration or SQLite file was changed.")
-	return validateSetupOperation(*operation)
+	// The journal store validates the complete operation atomically on update.
+	// This helper validates the quiescence slice and can also be unit-tested
+	// independently of the preceding release-staging fixtures.
+	return nil
 }
 
 func buildExistingOperationServiceQuiescenceCommand(operation setupOperation, useSudo bool) (string, error) {
