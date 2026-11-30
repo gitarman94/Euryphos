@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -261,7 +262,7 @@ func (s *setupOperationStore) Get(id string) (setupOperationRecord, error) {
 	if info.Size() <= 0 || info.Size() > setupOperationJournalMaxBytes {
 		return setupOperationRecord{}, errors.New("Setup operation journal record has an invalid size")
 	}
-	if info.Mode().Perm()&0077 != 0 {
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
 		return setupOperationRecord{}, errors.New("Setup operation journal record permissions are too broad")
 	}
 	file, err := os.Open(path)
@@ -434,6 +435,13 @@ func (a *setupApp) setOperationState(id, state, detail string) error {
 		}
 		if state == "needs_reconciliation" || state == "interrupted" || state == "rollback_required" {
 			record.Reconcile = true
+			for i := range record.Steps {
+				if record.Steps[i].State == "running" {
+					record.Steps[i].State = "interrupted"
+					record.Steps[i].FinishedAt = record.FinishedAt
+					record.Steps[i].Detail = "The operation stopped before this step could be confirmed."
+				}
+			}
 		}
 	})
 }
