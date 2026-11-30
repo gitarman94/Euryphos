@@ -2317,6 +2317,11 @@ func TestRestoreRejectsSQLiteSidecarSymlinkBeforeOpeningLiveDatabase(t *testing.
 	if string(afterTarget) != string(targetContents) {
 		t.Fatalf("SQLite touched the symlink target before rejecting the sidecar: %q", afterTarget)
 	}
+	// Remove the deliberately planted unsafe path before proving the database
+	// remains readable; the restore routine must not remove it itself.
+	if err := os.Remove(dbPath + "-wal"); err != nil {
+		t.Fatalf("remove injected WAL symlink after rejection: %v", err)
+	}
 
 	restored, err := openDatabase(dbPath)
 	if err != nil {
