@@ -366,6 +366,29 @@ func (a *setupApp) verifyFinalRollbackSnapshotOffHost(w http.ResponseWriter, r *
 		return
 	}
 
+	a.mu.Lock()
+	stillConnected := a.target == target && target.client == client && target.state.Connected &&
+		target.state.ExistingInstallation && target.state.Host == operation.Target.Host &&
+		target.state.Port == operation.Target.Port && target.state.Username == operation.Target.Username &&
+		target.state.Fingerprint == operation.Target.Fingerprint &&
+		strings.EqualFold(target.state.OS, operation.Target.OS) &&
+		target.state.Version == operation.Target.Version && target.state.Architecture == operation.Target.Architecture
+	a.mu.Unlock()
+	if !stillConnected {
+		_ = a.journal.update(operationID, func(current *setupOperation) error {
+			for i := range current.Steps {
+				if current.Steps[i].Name == "final_recovery_offhost_verification" && current.Steps[i].Status == "running" {
+					current.Steps[i].Status = "failed"
+					finishedAt := time.Now().UTC()
+					current.Steps[i].FinishedAt = &finishedAt
+				}
+			}
+			return nil
+		})
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the verified SSH session changed during off-host verification; reconnect and repeat the file check"})
+		return
+	}
+
 	now := time.Now().UTC()
 	err = a.journal.update(operationID, func(current *setupOperation) error {
 		if current.ExistingOperation == nil || current.ExistingOperation.FinalRollbackBackupAt == nil ||
