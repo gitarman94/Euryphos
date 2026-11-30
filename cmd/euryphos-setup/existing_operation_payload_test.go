@@ -117,6 +117,8 @@ func TestPayloadOutputParserAndReceiptDigestBindFourExactFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	operation.ExistingOperation.PayloadPreflightSHA256 = operation.ExistingOperation.PreflightSHA256
+	operation.ExistingOperation.PayloadPreflightAt = &preflightAt
 	digest, err := calculateExistingOperationPayloadReceiptDigest(operation, receipt)
 	if err != nil {
 		t.Fatal(err)
