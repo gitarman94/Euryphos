@@ -29,14 +29,14 @@ upgrade_installation() {
   local tmp_dir="" source_dir stage_dir new_release version archive_root member required
   local go_version go_major go_minor arch backup_root backup_path backup_sha version_check healthy=0
   local attempt current_state current_enabled rollback_failed=0 rollback_healthy=0 service_stopped=0 snapshot_complete=0 committed=0
-  local temp_link VERSION STAGED_MANIFEST_FILE=""
+  local temp_link VERSION STAGED_MANIFEST_FILE="" restore_tmp
   [[ "$EUID" -eq 0 ]] || die "Setup upgrade must run as root."
   [[ -d /run/systemd/system ]] || die "systemd is not running."
   [[ "${EURYPHOS_CONFIRM_UPGRADE:-}" == "1" ]] || die "Explicit Setup upgrade approval is required."
   [[ "$source_sha" =~ ^[[:xdigit:]]{40}$ && "$archive_sha" =~ ^[[:xdigit:]]{64}$ ]] || die "Pinned source or archive checksum is invalid."
   [[ "$schema_version" =~ ^[0-9]+$ && "$operation_id" =~ ^[[:xdigit:]]{32}$ ]] || die "Pinned schema version or operation ID is invalid."
   [[ "$archive" == /tmp/euryphos-setup-upgrade-*.tar.gz && -f "$archive" && ! -L "$archive" && -s "$archive" ]] || die "The transferred pinned source archive is missing or unsafe."
-  for required in jq sqlite3 curl systemctl su runuser sha256sum awk stat readlink mktemp tar gzip go; do
+  for required in jq sqlite3 curl systemctl su runuser sha256sum awk stat readlink mktemp tar gzip go flock cmp; do
     command -v "$required" >/dev/null 2>&1 || die "Required upgrade utility is missing: $required. Packages are not installed automatically."
   done
   getent passwd euryphos >/dev/null 2>&1 || die "The Euryphos service account is missing."
@@ -47,6 +47,9 @@ upgrade_installation() {
   [[ -f "$ENV_FILE" && ! -L "$ENV_FILE" && -s "$ENV_FILE" && -f "$MANIFEST_FILE" && ! -L "$MANIFEST_FILE" && -s "$MANIFEST_FILE" ]] || die "Existing configuration or manifest is missing or unsafe."
   [[ -f "/etc/systemd/system/$SERVICE" && ! -L "/etc/systemd/system/$SERVICE" ]] || die "Installed systemd unit is missing or unsafe."
   [[ -d "$BACKUP_DIR" && ! -L "$BACKUP_DIR" && -d "$DATA_DIR" && ! -L "$DATA_DIR" ]] || die "Managed data or backup path is unsafe."
+  [[ -d /run/lock && ! -L /run/lock ]] || die "The system lock directory is missing or unsafe."
+  exec 9>/run/lock/euryphos-setup-upgrade.lock
+  flock -n 9 || die "Another Euryphos Setup upgrade is already running on this host."
   jq -e 'type == "object" and .schema_version == 1 and .profile == "single-node-sqlite" and (.nodes | type == "array" and length == 1) and (.master_node_id as $master | any(.nodes[]; .id == $master))' "$MANIFEST_FILE" >/dev/null 2>&1 || die "Upgrade supports only a valid single-node SQLite Master."
   active_state="$(systemctl show "$SERVICE" --property=ActiveState --value 2>/dev/null || true)"
   [[ "$active_state" == "active" || "$active_state" == "inactive" ]] || die "Service must be active or inactive before upgrade; found '$active_state'."
@@ -86,6 +89,22 @@ upgrade_installation() {
   [[ "$ui_probe_host" != *:* ]] || ui_probe_host="[$ui_probe_host]"
   api_probe_base="http://$api_probe_host:$api_port"; ui_probe_base="http://$ui_probe_host:$ui_port"
 
+  restore_upgrade_file() {
+    local source="$1" destination="$2" directory base
+    directory="$(dirname "$destination")"
+    base="$(basename "$destination")"
+    restore_tmp="$(mktemp "$directory/.$base.upgrade-rollback.XXXXXX")" || return 1
+    if ! cp -a -- "$source" "$restore_tmp"; then
+      rm -f -- "$restore_tmp"
+      return 1
+    fi
+    if ! mv -f -- "$restore_tmp" "$destination"; then
+      rm -f -- "$restore_tmp"
+      return 1
+    fi
+    return 0
+  }
+
   upgrade_rollback() {
     set +e
     log "Restoring prior release and server configuration; the live database will not be overwritten."
@@ -106,9 +125,9 @@ upgrade_installation() {
     esac
     temp_link="$CURRENT_LINK.rollback.$"; rm -f "$temp_link"
     ln -s "$old_target" "$temp_link" && mv -Tf "$temp_link" "$CURRENT_LINK" || rollback_failed=1
-    cp -a "$backup_path/euryphos.env" "$ENV_FILE" || rollback_failed=1
-    cp -a "$backup_path/manifest.json" "$MANIFEST_FILE" || rollback_failed=1
-    cp -a "$backup_path/euryphos.service" "/etc/systemd/system/$SERVICE" || rollback_failed=1
+    restore_upgrade_file "$backup_path/euryphos.env" "$ENV_FILE" || rollback_failed=1
+    restore_upgrade_file "$backup_path/manifest.json" "$MANIFEST_FILE" || rollback_failed=1
+    restore_upgrade_file "$backup_path/euryphos.service" "/etc/systemd/system/$SERVICE" || rollback_failed=1
     systemctl daemon-reload >/dev/null 2>&1 || rollback_failed=1
     if [[ "$active_state" == "active" ]]; then
       systemctl start "$SERVICE" >/dev/null 2>&1
@@ -197,6 +216,10 @@ upgrade_installation() {
   printf '%s\n' "$enabled_state" > "$backup_path/service-enabled-state"
   chown -R root:root "$backup_path"; chmod 0700 "$backup_path"
   find "$backup_path" -type f -exec chmod go-rwx {} +
+  cmp -s "$ENV_FILE" "$backup_path/euryphos.env" || die "Configuration snapshot verification failed."
+  cmp -s "$MANIFEST_FILE" "$backup_path/manifest.json" || die "Deployment manifest snapshot verification failed."
+  cmp -s "/etc/systemd/system/$SERVICE" "$backup_path/euryphos.service" || die "Systemd unit snapshot verification failed."
+  [[ "$(cat "$backup_path/previous-release")" == "$old_target" ]] || die "Previous release snapshot verification failed."
 
   if [[ "$active_state" == "active" ]]; then
     systemctl stop "$SERVICE" || die "Could not stop Master for consistent backup."
