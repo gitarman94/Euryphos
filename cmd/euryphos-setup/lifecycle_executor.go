@@ -89,8 +89,9 @@ func existingUpgradeConfigBackupScript(operationID, expectedSHA, expectedMode st
 	script := `set -euo pipefail
 config_dir="/etc/euryphos"
 config="$config_dir/euryphos.env"
-data_root="/var/lib/euryphos"
-backup_dir="$data_root/backups"
+var_dir="/var"
+backups_root="$var_dir/backups"
+backup_dir="$backups_root/euryphos-setup"
 backup="$backup_dir/euryphos-config-__OPERATION_ID__.env"
 expected_sha="__EXPECTED_SHA__"
 expected_size="__EXPECTED_SIZE__"
@@ -108,13 +109,17 @@ config_dir_mode_value=$((8#$config_dir_mode))
 [[ "$(stat -c '%s' -- "$config")" == "$expected_size" ]] || { printf '__MARKER__config_size_changed\n'; exit 25; }
 actual_sha="$(sha256sum -- "$config" | awk '{print $1}')"
 [[ "$actual_sha" == "$expected_sha" ]] || { printf '__MARKER__config_digest_changed\n'; exit 26; }
-[[ -d "$data_root" && ! -L "$data_root" ]] || { printf '__MARKER__unsafe_data_directory\n'; exit 27; }
-service_uid="$(id -u euryphos)"
-service_gid="$(id -g euryphos)"
-[[ "$(stat -c '%u:%g:%a' -- "$data_root")" == "$service_uid:$service_gid:700" ]] || { printf '__MARKER__unsafe_data_directory_permissions\n'; exit 28; }
-[[ -d "$backup_dir" && ! -L "$backup_dir" ]] || { printf '__MARKER__unsafe_backup_directory\n'; exit 29; }
-[[ "$(stat -c '%u:%g' -- "$backup_dir")" == "$service_uid:$service_gid" ]] || { printf '__MARKER__backup_directory_owner\n'; exit 30; }
-[[ "$(stat -c '%a' -- "$backup_dir")" == "700" ]] || { printf '__MARKER__backup_directory_mode\n'; exit 29; }
+[[ -d "$var_dir" && ! -L "$var_dir" && "$(stat -c '%u:%g' -- "$var_dir")" == "0:0" ]] || { printf '__MARKER__unsafe_var_directory\\n'; exit 27; }
+var_mode="$(stat -c '%a' -- "$var_dir")"
+var_mode_value=$((8#$var_mode))
+(( (var_mode_value & 0022) == 0 )) || { printf '__MARKER__unsafe_var_directory_mode\\n'; exit 27; }
+if [[ -L "$backups_root" ]]; then printf '__MARKER__unsafe_backups_root\\n'; exit 28; elif [[ ! -d "$backups_root" ]]; then install -d -o root -g root -m 0755 "$backups_root"; fi
+[[ "$(stat -c '%u:%g' -- "$backups_root")" == "0:0" ]] || { printf '__MARKER__unsafe_backups_root_owner\\n'; exit 28; }
+backups_root_mode="$(stat -c '%a' -- "$backups_root")"
+backups_root_mode_value=$((8#$backups_root_mode))
+(( (backups_root_mode_value & 0022) == 0 )) || { printf '__MARKER__unsafe_backups_root_mode\\n'; exit 28; }
+if [[ -L "$backup_dir" ]]; then printf '__MARKER__unsafe_backup_directory\\n'; exit 29; elif [[ ! -d "$backup_dir" ]]; then install -d -o root -g root -m 0700 "$backup_dir"; fi
+[[ "$(stat -c '%u:%g:%a' -- "$backup_dir")" == "0:0:700" ]] || { printf '__MARKER__backup_directory_permissions\\n'; exit 30; }
 
 if [[ -e "$backup" || -L "$backup" ]]; then
   [[ -f "$backup" && ! -L "$backup" ]] || { printf '__MARKER__unsafe_existing_backup\n'; exit 30; }
@@ -151,7 +156,7 @@ func parseLifecycleBackupOutput(output, operationID, expectedSHA string, expecte
 		return "", errors.New("remote configuration backup returned incomplete or unexpected output")
 	}
 	fields := strings.Split(strings.TrimSuffix(output[:lineEnd], "\r"), "|")
-	expectedPath := "/var/lib/euryphos/backups/euryphos-config-" + operationID + ".env"
+	expectedPath := "/var/backups/euryphos-setup/euryphos-config-" + operationID + ".env"
 	if len(fields) != 5 || fields[0] != lifecycleHelperMarker+"ready" ||
 		fields[1] != expectedPath || fields[2] != expectedSHA ||
 		fields[3] != strconv.FormatInt(expectedSize, 10) || fields[4] != "600" {
@@ -165,20 +170,21 @@ func existingUpgradeConfigBackupVerificationScript(operationID, expectedSHA stri
 		return "", errors.New("invalid protected configuration backup verification request")
 	}
 	script := `set -euo pipefail
-data_root="/var/lib/euryphos"
-backup_dir="$data_root/backups"
+var_dir="/var"
+backups_root="$var_dir/backups"
+backup_dir="$backups_root/euryphos-setup"
 backup="$backup_dir/euryphos-config-__OPERATION_ID__.env"
 expected_sha="__EXPECTED_SHA__"
 expected_size="__EXPECTED_SIZE__"
-[[ -d "$data_root" && ! -L "$data_root" ]] || { printf '__MARKER__unsafe_data_directory\n'; exit 60; }
-service_uid="$(id -u euryphos)"
-service_gid="$(id -g euryphos)"
-[[ "$(stat -c '%u:%g:%a' -- "$data_root")" == "$service_uid:$service_gid:700" ]] || { printf '__MARKER__unsafe_data_directory_permissions\n'; exit 60; }
-[[ -d "$backup_dir" && ! -L "$backup_dir" ]] || { printf '__MARKER__unsafe_backup_directory\n'; exit 61; }
-service_uid="$(id -u euryphos)"
-service_gid="$(id -g euryphos)"
-[[ "$(stat -c '%u:%g' -- "$backup_dir")" == "$service_uid:$service_gid" ]] || { printf '__MARKER__backup_directory_owner\n'; exit 62; }
-[[ "$(stat -c '%a' -- "$backup_dir")" == "700" ]] || { printf '__MARKER__backup_directory_mode\n'; exit 63; }
+[[ -d "$var_dir" && ! -L "$var_dir" && "$(stat -c '%u:%g' -- "$var_dir")" == "0:0" ]] || { printf '__MARKER__unsafe_var_directory\\n'; exit 60; }
+var_mode="$(stat -c '%a' -- "$var_dir")"
+var_mode_value=$((8#$var_mode))
+(( (var_mode_value & 0022) == 0 )) || { printf '__MARKER__unsafe_var_directory_mode\\n'; exit 60; }
+[[ -d "$backups_root" && ! -L "$backups_root" && "$(stat -c '%u:%g' -- "$backups_root")" == "0:0" ]] || { printf '__MARKER__unsafe_backups_root\\n'; exit 61; }
+backups_root_mode="$(stat -c '%a' -- "$backups_root")"
+backups_root_mode_value=$((8#$backups_root_mode))
+(( (backups_root_mode_value & 0022) == 0 )) || { printf '__MARKER__unsafe_backups_root_mode\\n'; exit 61; }
+[[ -d "$backup_dir" && ! -L "$backup_dir" && "$(stat -c '%u:%g:%a' -- "$backup_dir")" == "0:0:700" ]] || { printf '__MARKER__backup_directory_permissions\\n'; exit 62; }
 [[ -f "$backup" && ! -L "$backup" && -s "$backup" ]] || { printf '__MARKER__backup_missing\n'; exit 64; }
 [[ "$(stat -c '%u:%g:%a' -- "$backup")" == "0:0:600" ]] || { printf '__MARKER__backup_permissions\n'; exit 65; }
 [[ "$(stat -c '%s' -- "$backup")" == "$expected_size" ]] || { printf '__MARKER__backup_size_mismatch\n'; exit 66; }
@@ -200,7 +206,7 @@ func parseLifecycleBackupVerificationOutput(output, operationID, expectedSHA str
 		return errors.New("remote configuration backup verification returned incomplete or unexpected output")
 	}
 	fields := strings.Split(strings.TrimSuffix(output[:lineEnd], "\r"), "|")
-	expectedPath := "/var/lib/euryphos/backups/euryphos-config-" + operationID + ".env"
+	expectedPath := "/var/backups/euryphos-setup/euryphos-config-" + operationID + ".env"
 	if len(fields) != 4 || fields[0] != lifecycleHelperMarker+"verified" ||
 		fields[1] != expectedPath || fields[2] != expectedSHA ||
 		fields[3] != strconv.FormatInt(expectedSize, 10) {
@@ -217,8 +223,9 @@ func existingUpgradeConfigRestoreScript(operationID, expectedSHA, originalMode s
 	script := `set -euo pipefail
 config_dir="/etc/euryphos"
 config="$config_dir/euryphos.env"
-data_root="/var/lib/euryphos"
-backup_dir="$data_root/backups"
+var_dir="/var"
+backups_root="$var_dir/backups"
+backup_dir="$backups_root/euryphos-setup"
 backup="$backup_dir/euryphos-config-__OPERATION_ID__.env"
 expected_sha="__EXPECTED_SHA__"
 expected_size="__EXPECTED_SIZE__"
@@ -230,12 +237,15 @@ config_dir_mode="$(stat -c '%a' -- "$config_dir")"
 [[ "$config_dir_owner" == "0:0" && "$config_dir_mode" =~ ^[0-7]{3,4}$ ]] || { printf '__MARKER__unsafe_config_directory_permissions\n'; exit 41; }
 config_dir_mode_value=$((8#$config_dir_mode))
 (( (config_dir_mode_value & 0700) == 0700 && (config_dir_mode_value & 0022) == 0 )) || { printf '__MARKER__unsafe_config_directory_permissions\n'; exit 41; }
-[[ -d "$data_root" && ! -L "$data_root" ]] || { printf '__MARKER__unsafe_data_directory\n'; exit 41; }
-service_uid="$(id -u euryphos)"
-service_gid="$(id -g euryphos)"
-[[ "$(stat -c '%u:%g:%a' -- "$data_root")" == "$service_uid:$service_gid:700" ]] || { printf '__MARKER__unsafe_data_directory_permissions\n'; exit 41; }
-[[ -d "$backup_dir" && ! -L "$backup_dir" ]] || { printf '__MARKER__unsafe_backup_directory\n'; exit 41; }
-[[ "$(stat -c '%u:%g:%a' -- "$backup_dir")" == "$service_uid:$service_gid:700" ]] || { printf '__MARKER__unsafe_backup_directory_permissions\n'; exit 41; }
+[[ -d "$var_dir" && ! -L "$var_dir" && "$(stat -c '%u:%g' -- "$var_dir")" == "0:0" ]] || { printf '__MARKER__unsafe_var_directory\\n'; exit 41; }
+var_mode="$(stat -c '%a' -- "$var_dir")"
+var_mode_value=$((8#$var_mode))
+(( (var_mode_value & 0022) == 0 )) || { printf '__MARKER__unsafe_var_directory_mode\\n'; exit 41; }
+[[ -d "$backups_root" && ! -L "$backups_root" && "$(stat -c '%u:%g' -- "$backups_root")" == "0:0" ]] || { printf '__MARKER__unsafe_backups_root\\n'; exit 41; }
+backups_root_mode="$(stat -c '%a' -- "$backups_root")"
+backups_root_mode_value=$((8#$backups_root_mode))
+(( (backups_root_mode_value & 0022) == 0 )) || { printf '__MARKER__unsafe_backups_root_mode\\n'; exit 41; }
+[[ -d "$backup_dir" && ! -L "$backup_dir" && "$(stat -c '%u:%g:%a' -- "$backup_dir")" == "0:0:700" ]] || { printf '__MARKER__backup_directory_permissions\\n'; exit 41; }
 [[ -f "$backup" && ! -L "$backup" && -s "$backup" ]] || { printf '__MARKER__config_backup_missing\n'; exit 42; }
 [[ "$(stat -c '%u:%g:%a' -- "$backup")" == "0:0:600" ]] || { printf '__MARKER__config_backup_permissions\n'; exit 43; }
 [[ "$(stat -c '%s' -- "$backup")" == "$expected_size" ]] || { printf '__MARKER__config_backup_size\n'; exit 44; }
