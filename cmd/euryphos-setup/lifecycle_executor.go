@@ -166,17 +166,17 @@ backup_dir="/var/lib/euryphos/backups"
 backup="$backup_dir/euryphos-config-__OPERATION_ID__.env"
 expected_sha="__EXPECTED_SHA__"
 expected_size="__EXPECTED_SIZE__"
-[[ -d "$backup_dir" && ! -L "$backup_dir" ]] || { printf '__MARKER__unsafe_backup_directory\\n'; exit 61; }
+[[ -d "$backup_dir" && ! -L "$backup_dir" ]] || { printf '__MARKER__unsafe_backup_directory\n'; exit 61; }
 service_uid="$(id -u euryphos)"
 service_gid="$(id -g euryphos)"
-[[ "$(stat -c '%u:%g' -- "$backup_dir")" == "$service_uid:$service_gid" ]] || { printf '__MARKER__backup_directory_owner\\n'; exit 62; }
-[[ "$(stat -c '%a' -- "$backup_dir")" == "700" ]] || { printf '__MARKER__backup_directory_mode\\n'; exit 63; }
-[[ -f "$backup" && ! -L "$backup" && -s "$backup" ]] || { printf '__MARKER__backup_missing\\n'; exit 64; }
-[[ "$(stat -c '%u:%g:%a' -- "$backup")" == "0:0:600" ]] || { printf '__MARKER__backup_permissions\\n'; exit 65; }
-[[ "$(stat -c '%s' -- "$backup")" == "$expected_size" ]] || { printf '__MARKER__backup_size_mismatch\\n'; exit 66; }
+[[ "$(stat -c '%u:%g' -- "$backup_dir")" == "$service_uid:$service_gid" ]] || { printf '__MARKER__backup_directory_owner\n'; exit 62; }
+[[ "$(stat -c '%a' -- "$backup_dir")" == "700" ]] || { printf '__MARKER__backup_directory_mode\n'; exit 63; }
+[[ -f "$backup" && ! -L "$backup" && -s "$backup" ]] || { printf '__MARKER__backup_missing\n'; exit 64; }
+[[ "$(stat -c '%u:%g:%a' -- "$backup")" == "0:0:600" ]] || { printf '__MARKER__backup_permissions\n'; exit 65; }
+[[ "$(stat -c '%s' -- "$backup")" == "$expected_size" ]] || { printf '__MARKER__backup_size_mismatch\n'; exit 66; }
 actual_sha="$(sha256sum -- "$backup" | awk '{print $1}')"
-[[ "$actual_sha" == "$expected_sha" ]] || { printf '__MARKER__backup_digest_mismatch\\n'; exit 67; }
-printf '__MARKER__verified|%s|%s|%s\\n' "$backup" "$actual_sha" "$expected_size"
+[[ "$actual_sha" == "$expected_sha" ]] || { printf '__MARKER__backup_digest_mismatch\n'; exit 67; }
+printf '__MARKER__verified|%s|%s|%s\n' "$backup" "$actual_sha" "$expected_size"
 `
 	return strings.NewReplacer(
 		"__OPERATION_ID__", operationID,
@@ -187,11 +187,11 @@ printf '__MARKER__verified|%s|%s|%s\\n' "$backup" "$actual_sha" "$expected_size"
 }
 
 func parseLifecycleBackupVerificationOutput(output, operationID, expectedSHA string, expectedSize int64) error {
-	lineEnd := strings.IndexByte(output, '\\n')
+	lineEnd := strings.IndexByte(output, '\n')
 	if lineEnd < 0 || strings.TrimSpace(output[lineEnd+1:]) != "" {
 		return errors.New("remote configuration backup verification returned incomplete or unexpected output")
 	}
-	fields := strings.Split(strings.TrimSuffix(output[:lineEnd], "\\r"), "|")
+	fields := strings.Split(strings.TrimSuffix(output[:lineEnd], "\r"), "|")
 	expectedPath := "/var/lib/euryphos/backups/euryphos-config-" + operationID + ".env"
 	if len(fields) != 4 || fields[0] != lifecycleHelperMarker+"verified" ||
 		fields[1] != expectedPath || fields[2] != expectedSHA ||
