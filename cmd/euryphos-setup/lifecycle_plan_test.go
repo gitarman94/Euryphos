@@ -316,7 +316,7 @@ func TestRetainedConfigBackupVerificationScriptAndParser(t *testing.T) {
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("backup verification script has invalid Bash syntax: %v: %s", err, output)
 	}
-	output := lifecycleHelperMarker + "verified|/var/lib/euryphos/backups/euryphos-config-" + id + ".env|" + hash + "|256\n"
+	output := lifecycleHelperMarker + "verified|/var/backups/euryphos-setup/euryphos-config-" + id + ".env|" + hash + "|256\n"
 	if err := parseLifecycleBackupVerificationOutput(output, id, hash, 256); err != nil {
 		t.Fatalf("valid retained backup response rejected: %v", err)
 	}
@@ -331,7 +331,7 @@ func TestRetainedConfigBackupVerificationScriptAndParser(t *testing.T) {
 func TestLifecycleRemoteBackupAndRestoreParsersFailClosed(t *testing.T) {
 	id := "0123456789abcdef0123456789abcdef"
 	hash := strings.Repeat("a", 64)
-	output := lifecycleHelperMarker + "ready|/var/lib/euryphos/backups/euryphos-config-" + id + ".env|" + hash + "|256|600\n"
+	output := lifecycleHelperMarker + "ready|/var/backups/euryphos-setup/euryphos-config-" + id + ".env|" + hash + "|256|600\n"
 	path, err := parseLifecycleBackupOutput(output, id, hash, 256)
 	if err != nil || path == "" { t.Fatalf("valid config backup response rejected: %v", err) }
 	if _, err := parseLifecycleBackupOutput(strings.ReplaceAll(output, "|600", "|640"), id, hash, 256); err == nil {
