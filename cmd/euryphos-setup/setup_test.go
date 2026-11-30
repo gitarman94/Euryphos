@@ -217,7 +217,7 @@ func TestSetupUIExplainsLocalControllerAndSSH(t *testing.T) {
 	if !strings.Contains(content, "layout-preflight") || !strings.Contains(content, "review-preflight") {
 		t.Fatal("Setup UI must display target preflight results in layout and review")
 	}
-	for _, required := range []string{"Check package mirrors and generate plan", "/api/plan", "source_commit", "installer_sha256", "plan_id", "15 minutes", "/api/recover-verify", "Verify installed Master and recover completion", "/api/inspect-deployment", "Existing deployment · read-only inspection", "Refresh read-only inspection"} {
+	for _, required := range []string{"Check package mirrors and generate plan", "/api/plan", "source_commit", "installer_sha256", "plan_id", "15 minutes", "/api/recover-verify", "Verify installed Master and recover completion", "/api/inspect-deployment", "Existing deployment · read-only inspection", "Refresh read-only inspection", "Review single-node repair plan", "/api/repair-plan", "/api/repair", "Review single-node repair"} {
 		if !strings.Contains(content, required) {
 			t.Fatalf("Setup UI missing reviewed-plan element %q", required)
 		}
@@ -226,7 +226,13 @@ func TestSetupUIExplainsLocalControllerAndSSH(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(mainSource), `mux.HandleFunc("POST /api/inspect-deployment", app.requireLocalToken(app.inspectDeployment))`) {
-		t.Fatal("read-only deployment inspection route must require the workstation's local API token")
+	for _, route := range []string{
+		`mux.HandleFunc("POST /api/inspect-deployment", app.requireLocalToken(app.inspectDeployment))`,
+		`mux.HandleFunc("POST /api/repair-plan", app.requireLocalToken(app.createRepairPlan))`,
+		`mux.HandleFunc("POST /api/repair", app.requireLocalToken(app.repair))`,
+	} {
+		if !strings.Contains(string(mainSource), route) {
+			t.Fatalf("Setup route must require the workstation's local API token: %s", route)
+		}
 	}
 }
