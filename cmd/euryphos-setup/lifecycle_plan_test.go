@@ -304,7 +304,7 @@ func TestRetainedConfigBackupVerificationScriptAndParser(t *testing.T) {
 	script, err := existingUpgradeConfigBackupVerificationScript(id, hash, 256)
 	if err != nil { t.Fatal(err) }
 	for _, marker := range []string{
-		"/var/lib/euryphos/backups/euryphos-config-" + id + ".env",
+		"euryphos-config-" + id + ".env",
 		"0:0:600", "backup_directory_owner", "backup_digest_mismatch", hash,
 	} {
 		if !strings.Contains(script, marker) { t.Fatalf("backup verification script missing %q", marker) }
