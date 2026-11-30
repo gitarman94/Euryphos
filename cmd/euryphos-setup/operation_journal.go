@@ -367,7 +367,7 @@ func (j *operationJournal) createPlan(plan *setupPlan) error {
 		RecoveryNotes: "No remote changes have been approved or started.",
 		Steps: []operationStep{
 			{ID: "transfer_installer", TargetID: target.ID, Name: "Transfer pinned installer over verified SSH", State: operationStepPending, ResumePolicy: "inspect_before_retry", RollbackPolicy: "not_applicable"},
-			{ID: "run_installer", TargetID: target.ID, Name: "Run approved installer and capture its outcome", State: operationStepPending, ResumePolicy: "manual_review", RollbackPolicy: "installer_managed_rollback"},
+			{ID: "run_installer", TargetID: target.ID, Name: "Run approved installer and capture its outcome", State: operationStepPending, ResumePolicy: "manual_review", RollbackPolicy: "manual_review"},
 			{ID: "verify_master", TargetID: target.ID, Name: "Verify the Master health endpoint", State: operationStepPending, ResumePolicy: "safe_after_reconnect", RollbackPolicy: "not_applicable"},
 		},
 		Events: []operationEvent{{At: now, State: string(operationPlanned), Message: "Reviewed deployment plan recorded on this workstation."}},
@@ -582,6 +582,51 @@ func (j *operationJournal) update(id string, mutate func(*operationRecord, time.
 		return err
 	}
 	return nil
+}
+
+func (j *operationJournal) get(id string) (operationRecord, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	index := findOperationRecord(j.records, id)
+	if index < 0 {
+		return operationRecord{}, fmt.Errorf("operation %q was not found in the journal", id)
+	}
+	return cloneOperationRecord(j.records[index])
+}
+
+// recoverByVerifiedPostconditions completes an interrupted initial install only
+// after the caller has independently verified the expected release and health.
+// It never launches, retries or rolls back a remote command.
+func (j *operationJournal) recoverByVerifiedPostconditions(id string) error {
+	return j.update(id, func(record *operationRecord, now time.Time) error {
+		if record.Type != "initial_install" || record.State != operationInterrupted {
+			return fmt.Errorf("operation cannot be recovered from state %q", record.State)
+		}
+		if !setupCommitPattern.MatchString(record.SourceCommit) {
+			return errors.New("operation has no valid pinned source commit for postcondition verification")
+		}
+		for stepIndex := range record.Steps {
+			step := &record.Steps[stepIndex]
+			if step.State == operationStepFailed {
+				return fmt.Errorf("failed step %q requires manual review and cannot be recovered automatically", step.ID)
+			}
+			if step.State != operationStepCompleted {
+				step.State = operationStepCompleted
+				step.CompletedAt = timePointer(now)
+				step.Error = ""
+				addOperationEvent(record, now, string(operationCompleted), step.ID, "Step completion inferred from verified remote release and health postconditions; no step was replayed.")
+			}
+		}
+		record.State = operationCompleted
+		record.CompletedAt = timePointer(now)
+		record.UpdatedAt = now
+		record.RecoveryState = operationRecoveryNotRequired
+		record.RecoveryNotes = "Recovered after reconnect by verifying the exact pinned Euryphos release, active systemd service and Master health endpoint. No installer action was repeated."
+		record.Result = "Initial installation completion recovered through read-only remote postcondition verification."
+		record.Failure = ""
+		addOperationEvent(record, now, string(record.State), "", "Operator-confirmed recovery completed using read-only remote postconditions.")
+		return nil
+	})
 }
 
 func (j *operationJournal) list() ([]operationRecord, error) {
