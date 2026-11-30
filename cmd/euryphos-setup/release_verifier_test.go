@@ -338,3 +338,38 @@ func TestReleaseVerifierAttestationRejectsWrongSubjectDigestAndWorkflow(t *testi
 		t.Fatal("attestation for a different subject digest was accepted")
 	}
 }
+
+
+func TestSetupReleaseVerifierRetainsOnlyVerifiedPrivateArchiveUntilClosed(t *testing.T) {
+	verifier, _, versionTag, expectedSHA := releaseVerifierFixture(t, "amd64", true)
+	artifact, err := verifier.VerifyRetained(context.Background(), versionTag, "amd64")
+	if err != nil {
+		t.Fatalf("verify and retain signed release: %v", err)
+	}
+	defer artifact.Close()
+	if artifact.Evidence.AssetSHA256 != expectedSHA || artifact.Evidence.VersionTag != versionTag {
+		t.Fatalf("retained artifact evidence mismatch: %+v", artifact.Evidence)
+	}
+	info, err := os.Stat(artifact.ArchivePath)
+	if err != nil {
+		t.Fatalf("stat retained archive: %v", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+		t.Fatalf("retained archive mode = %v, want regular 0600", info.Mode())
+	}
+	data, err := os.ReadFile(artifact.ArchivePath)
+	if err != nil {
+		t.Fatalf("read retained archive: %v", err)
+	}
+	sum := sha256.Sum256(data)
+	if hex.EncodeToString(sum[:]) != expectedSHA {
+		t.Fatal("retained archive bytes do not match the attested SHA-256")
+	}
+	path := artifact.ArchivePath
+	if err := artifact.Close(); err != nil {
+		t.Fatalf("close retained artifact: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("retained archive still exists after Close: %v", err)
+	}
+}
