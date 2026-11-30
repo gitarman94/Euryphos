@@ -123,7 +123,7 @@ upgrade_installation() {
       set -e
       return 0
     esac
-    temp_link="$CURRENT_LINK.rollback.$"; rm -f "$temp_link"
+    temp_link="$CURRENT_LINK.rollback.${BASHPID}"; rm -f "$temp_link"
     ln -s "$old_target" "$temp_link" && mv -Tf "$temp_link" "$CURRENT_LINK" || rollback_failed=1
     restore_upgrade_file "$backup_path/euryphos.env" "$ENV_FILE" || rollback_failed=1
     restore_upgrade_file "$backup_path/manifest.json" "$MANIFEST_FILE" || rollback_failed=1
