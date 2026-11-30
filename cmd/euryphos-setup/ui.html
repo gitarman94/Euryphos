@@ -670,6 +670,11 @@ function renderOperationHistory(items,available,error){
          " · SHA-256 "+record.activation_baseline.digest+
          ". No live changes were made; activation remains disabled.";
         entry.append(baseline);
+        const quiescenceInspect=document.createElement("button");
+        quiescenceInspect.type="button";quiescenceInspect.textContent="Inspect service-quiescence state (read-only)";
+        const quiescenceResult=document.createElement("p");quiescenceResult.className="notice hidden";
+        quiescenceInspect.onclick=()=>inspectExistingDeploymentServiceQuiescenceFromUI(op,quiescenceResult,quiescenceInspect);
+        entry.append(quiescenceInspect,quiescenceResult);
         if(record.final_rollback_backup_at){
          const finalBackup=document.createElement("p");
          finalBackup.textContent="Final stopped-service SQLite rollback snapshot "+record.final_rollback_backup_name+
@@ -993,6 +998,27 @@ async function quiesceExistingDeploymentServiceFromUI(operation,fileInput,destin
    ". If the stop may have started, inspect the target before retrying; Setup will not replay an uncertain stop.";
  }finally{
   button.disabled=false;button.textContent="Confirm and quiesce Euryphos service";
+ }
+}
+async function inspectExistingDeploymentServiceQuiescenceFromUI(operation,status,button){
+ button.disabled=true;button.textContent="Inspecting service state…";
+ status.className="notice";status.textContent="Read-only inspection of systemd state, release link, unit/config and SQLite identity. No service command will be run.";
+ status.classList.remove("hidden");
+ try{
+  const result=await api("/api/inspect-existing-deployment-service-quiescence",{operation_id:operation.id});
+  const data=result.data||{};
+  if(data.activation_enabled!==false||data.execution_enabled!==false)throw new Error("The server returned an unexpected activation/execution state.");
+  status.className=data.requires_manual_inspection?"notice bad":"notice good";
+  status.textContent=(data.message||"Service-quiescence inspection completed.")+
+   " · systemd "+(data.service_active_state||"unknown")+
+   " · MainPID "+(data.service_main_pid??"unknown")+
+   " · enabled "+(data.service_enabled_state||"unknown")+
+   (data.quiescence_receipt_verified?" · saved receipt verified":"");
+  await refreshStatus();
+ }catch(e){
+  status.className="notice bad";status.textContent=e.message;
+ }finally{
+  button.disabled=false;button.textContent="Inspect service-quiescence state (read-only)";
  }
 }
 async function createFinalRollbackSnapshotFromUI(operation,status,button){
