@@ -80,7 +80,14 @@ func openDefaultSetupOperationStore() (*setupOperationStore, error) {
 	if err != nil {
 		return nil, fmt.Errorf("locate workstation configuration directory: %w", err)
 	}
-	return openSetupOperationStore(filepath.Join(configDir, "Euryphos", "Setup", "operations"))
+	store, err := openSetupOperationStore(filepath.Join(configDir, "Euryphos", "Setup", "operations"))
+	if err != nil {
+		return nil, err
+	}
+	if err := store.RecoverActive(); err != nil {
+		return nil, fmt.Errorf("reconcile interrupted workstation Setup operations: %w", err)
+	}
+	return store, nil
 }
 
 func openSetupOperationStore(directory string) (*setupOperationStore, error) {
@@ -321,6 +328,53 @@ func (s *setupOperationStore) List(limit int) ([]setupOperationRecord, error) {
 		records = records[:limit]
 	}
 	return records, nil
+}
+
+
+ // RecoverActive treats operations that were approved or running when the
+ // previous Setup process disappeared as uncertain. It never retries or
+ // repeats a remote action; it only records that remote inspection is needed.
+func (s *setupOperationStore) RecoverActive() error {
+	if s == nil {
+		return nil
+	}
+	entries, err := os.ReadDir(s.directory)
+	if err != nil {
+		return fmt.Errorf("read Setup operation journal directory: %w", err)
+	}
+	for _, entry := range entries {
+		if !setupOperationFilenamePattern.MatchString(entry.Name()) {
+			continue
+		}
+		if entry.Type()&os.ModeSymlink != 0 || entry.IsDir() {
+			return fmt.Errorf("unsafe entry in Setup operation journal: %s", entry.Name())
+		}
+		id := strings.TrimSuffix(entry.Name(), ".json")
+		record, err := s.Get(id)
+		if err != nil {
+			return err
+		}
+		if record.State != "approved" && record.State != "running" {
+			continue
+		}
+		now := time.Now().UTC()
+		record.State = "needs_reconciliation"
+		record.Reconcile = true
+		record.FinishedAt = &now
+		record.UpdatedAt = now
+		record.LastError = "The previous Setup process ended before the operation outcome was confirmed. Inspect the remote host before retrying."
+		for i := range record.Steps {
+			if record.Steps[i].State == "running" {
+				record.Steps[i].State = "interrupted"
+				record.Steps[i].FinishedAt = &now
+				record.Steps[i].Detail = "The previous Setup process ended before this step could be confirmed."
+			}
+		}
+		if err := s.Update(record); err != nil {
+			return fmt.Errorf("save interrupted Setup operation %s: %w", id, err)
+		}
+	}
+	return nil
 }
 
 func validateSetupOperationRecord(record setupOperationRecord) error {
