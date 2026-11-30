@@ -482,7 +482,13 @@ func validateSetupOperationRecord(record setupOperationRecord) error {
 		}
 	}
 	if record.Kind == "upgrade" {
-		if record.ApprovedAt == nil || record.ApprovedAt.Before(record.Plan.CreatedAt) || record.ApprovedAt.After(record.Plan.ExpiresAt) {
+		approvalRequired := record.State == "approved_pending_execution" || record.State == "running" ||
+			record.State == "needs_reconciliation" || record.State == "succeeded" ||
+			record.State == "failed" || record.State == "rolled_back"
+		if approvalRequired && (record.ApprovedAt == nil || record.ApprovedAt.Before(record.Plan.CreatedAt) || record.ApprovedAt.After(record.Plan.ExpiresAt)) {
+			return errors.New("existing-deployment upgrade approval timestamp is invalid")
+		}
+		if !approvalRequired && record.ApprovedAt != nil && (record.ApprovedAt.Before(record.Plan.CreatedAt) || record.ApprovedAt.After(record.Plan.ExpiresAt)) {
 			return errors.New("existing-deployment upgrade approval timestamp is invalid")
 		}
 		if record.RemoteConfigBackupPath != "" {
@@ -579,6 +585,9 @@ func (a *setupApp) setOperationState(id, state, detail string) error {
 		case "succeeded", "failed", "interrupted", "needs_reconciliation", "cancelled", "rollback_required", "rolled_back":
 			now := time.Now().UTC()
 			record.FinishedAt = &now
+		}
+		if state == "succeeded" || state == "failed" || state == "rolled_back" || state == "cancelled" {
+			record.Reconcile = false
 		}
 		if state == "needs_reconciliation" || state == "interrupted" || state == "rollback_required" {
 			record.Reconcile = true
