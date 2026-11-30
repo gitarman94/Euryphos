@@ -85,6 +85,8 @@ type operationRecord struct {
 	Profile         string                 `json:"profile"`
 	SourceCommit    string                 `json:"source_commit"`
 	InstallerSHA256 string                 `json:"installer_sha256"`
+	SourceArchiveSHA256 string             `json:"source_archive_sha256,omitempty"`
+	UpgradeBaseline *upgradeBaseline       `json:"upgrade_baseline,omitempty"`
 	Actions         []string               `json:"actions"`
 	Targets         []operationTarget      `json:"targets"`
 	Steps           []operationStep        `json:"steps"`
@@ -273,6 +275,16 @@ func validateOperationRecord(record operationRecord) error {
 	if !setupPlanIDPattern.MatchString(record.ID) || record.Type == "" || !setupPlanDigestPattern.MatchString(record.PlanDigest) {
 		return errors.New("record identity, type or plan digest is missing")
 	}
+	if record.Type == upgradeOperationType {
+		if !setupCommitPattern.MatchString(record.SourceCommit) ||
+			!setupPlanDigestPattern.MatchString(record.SourceArchiveSHA256) ||
+			record.UpgradeBaseline == nil {
+			return errors.New("upgrade journal record is missing its pinned source archive or inspected baseline")
+		}
+		if err := validateUpgradeBaseline(*record.UpgradeBaseline); err != nil {
+			return fmt.Errorf("upgrade journal baseline is invalid: %w", err)
+		}
+	}
 	switch record.State {
 	case operationPlanned, operationApproved, operationRunning, operationInterrupted, operationFailed, operationCompleted, operationExpired:
 	default:
@@ -384,6 +396,13 @@ func (j *operationJournal) createPlan(plan *setupPlan) error {
 			{ID: "run_repair", TargetID: "target-1", Name: "Run the approved bounded repair mode", State: operationStepPending, ResumePolicy: "manual_review", RollbackPolicy: "manual_review"},
 			{ID: "verify_repair", TargetID: "target-1", Name: "Re-verify deployment identity, release and service state", State: operationStepPending, ResumePolicy: "safe_after_reconnect", RollbackPolicy: "not_applicable"},
 		}
+	case upgradeOperationType:
+		steps = []operationStep{
+			{ID: "transfer_installer", TargetID: "target-1", Name: "Transfer the exact pinned installer", State: operationStepPending, ResumePolicy: "inspect_before_retry", RollbackPolicy: "not_applicable"},
+			{ID: "transfer_source_archive", TargetID: "target-1", Name: "Transfer and verify the exact pinned source archive", State: operationStepPending, ResumePolicy: "inspect_before_retry", RollbackPolicy: "not_applicable"},
+			{ID: "run_upgrade", TargetID: "target-1", Name: "Run the approved single-node upgrade transaction", State: operationStepPending, ResumePolicy: "manual_review", RollbackPolicy: "manual_review"},
+			{ID: "verify_upgrade", TargetID: "target-1", Name: "Re-inspect the upgraded release, database and service", State: operationStepPending, ResumePolicy: "safe_after_reconnect", RollbackPolicy: "not_applicable"},
+		}
 	default:
 		return fmt.Errorf("unsupported Setup operation type %q", operationType)
 	}
@@ -397,7 +416,8 @@ func (j *operationJournal) createPlan(plan *setupPlan) error {
 		ID: plan.ID, Type: operationType, State: operationPlanned,
 		CreatedAt: plan.CreatedAt.UTC(), UpdatedAt: now, ExpiresAt: plan.ExpiresAt.UTC(),
 		PlanDigest: plan.Digest, Profile: plan.Profile, SourceCommit: plan.SourceCommit,
-		InstallerSHA256: plan.InstallerSHA256, Actions: append([]string(nil), plan.Actions...),
+		InstallerSHA256: plan.InstallerSHA256, SourceArchiveSHA256: plan.SourceArchiveSHA256,
+		UpgradeBaseline: plan.UpgradeBaseline, Actions: append([]string(nil), plan.Actions...),
 		Targets: []operationTarget{target},
 		RecoveryState: operationRecoveryNotRequired,
 		RecoveryNotes: "No remote changes have been approved or started.",
