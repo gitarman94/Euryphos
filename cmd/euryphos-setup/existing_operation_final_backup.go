@@ -262,18 +262,6 @@ func existingOperationFinalBackupInspectCommand(operation setupOperation, useSud
 		existingOperationFinalBackupInspectScript+"\\nEURYPHOS_FINAL_BACKUP_INSPECT",nil
 }
 
-func inspectRemoteExistingOperationFinalBackup(
-	client *ssh.Client,
-	operation setupOperation,
-	useSudo bool,
-) (existingBackupMetadata,error) {
-	command,err:=existingOperationFinalBackupInspectCommand(operation,useSudo)
-	if err!=nil{return existingBackupMetadata{},err}
-	output,err:=remoteOutputWithTimeout(client,command,existingBackupTimeout,existingBackupOutputLimit)
-	if err!=nil{return existingBackupMetadata{},fmt.Errorf("inspect final SQLite rollback snapshot: %w",err)}
-	return parseExistingBackupOutput(output,operation.ExistingOperation.FinalRollbackBackupName)
-}
-
 type existingOperationFinalBackupInspection struct {
 	State string
 	Metadata existingBackupMetadata
