@@ -1,0 +1,88 @@
+package main
+
+import (
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestActivationTransactionScriptIncludesAutomaticRollbackAndPreservesOriginalState(t *testing.T) {
+	for _, required := range []string{
+		"atomic_link", "systemctl start euryphos.service", "wait_health",
+		"systemctl stop euryphos.service", "rollback_activation",
+		"rollback_inputs/euryphos.service", "rollback_inputs/euryphos.env",
+		"mv -Tf", "PRAGMA quick_check", "PRAGMA foreign_key_check",
+		"old_user_version", "enabled_expected", "activated_running",
+		"activated_inactive", "rolled_back", "rollback_failed",
+		"/api/health", "/login", "Final rollback",
+	} {
+		if !strings.Contains(existingOperationActivationTransactionScript, required) {
+			t.Errorf("activation transaction script is missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{"systemctl enable", "systemctl disable", "apt-get", "curl -fsSL", "gh attestation verify"} {
+		if strings.Contains(existingOperationActivationTransactionScript, forbidden) {
+			t.Errorf("activation transaction script contains an unapproved install or enablement action %q", forbidden)
+		}
+	}
+}
+
+func TestActivationTransactionCommandRequiresEveryRecoveryGateAndExactPublishedFiles(t *testing.T) {
+	review,evidence,now:=existingOperationTestInputs(t)
+	operation,err:=newExistingDeploymentOperation(review,evidence,now);if err!=nil{t.Fatal(err)}
+	operation.Status=setupOperationApproved
+	operation.ExistingOperation.ActivationBaseline=&existingOperationActivationBaseline{
+		CapturedAt:now.Add(2*time.Minute),PreflightAt:now.Add(time.Minute),
+		TargetReleasePath:"/opt/euryphos/releases/v1.2.3-"+strings.Repeat("a",12),
+		TargetReleaseVersion:evidence.VersionTag,TargetReleaseManifest:strings.Repeat("b",64),
+		PreviousReleasePath:"/opt/euryphos/releases/v1.0.0-"+strings.Repeat("c",12),
+		PreviousReleaseVersion:"v1.0.0",PreviousBinarySize:2048,PreviousBinarySHA256:strings.Repeat("d",64),
+		ServiceActiveState:"active",ServiceEnabledState:"enabled",ServiceUnitSHA256:strings.Repeat("e",64),
+		ConfigSHA256:strings.Repeat("f",64),DatabasePath:"/var/lib/euryphos/euryphos.db",
+		DatabaseSizeBytes:4096,DatabaseSHA256:strings.Repeat("1",64),SQLiteUserVersion:4,Digest:strings.Repeat("2",64),
+	}
+	op:=operation.ExistingOperation
+	op.ServiceQuiescedAt=ptrTime(now.Add(3*time.Minute))
+	op.ServiceQuiescenceReceiptSHA256=strings.Repeat("3",64)
+	op.RollbackInputsAt=ptrTime(now.Add(4*time.Minute))
+	op.RollbackInputsPath="/var/lib/euryphos/staging/"+operation.ID+"/rollback-inputs"
+	op.RollbackInputsUnitSizeBytes=2048;op.RollbackInputsUnitSHA256=op.ActivationBaseline.ServiceUnitSHA256
+	op.RollbackInputsConfigSizeBytes=4096;op.RollbackInputsConfigSHA256=op.ActivationBaseline.ConfigSHA256
+	op.RollbackInputsReceiptSHA256=strings.Repeat("4",64)
+	op.FinalRollbackBackupAt=ptrTime(now.Add(5*time.Minute))
+	op.FinalRollbackBackupName="euryphos-final-rollback-20261130T230000Z-12345678.sqlite"
+	op.FinalRollbackBackupSizeBytes=5000;op.FinalRollbackBackupSHA256=strings.Repeat("5",64)
+	op.FinalRollbackBackupReceiptSHA256=strings.Repeat("6",64)
+	op.FinalRollbackOffHostVerifiedAt=ptrTime(now.Add(6*time.Minute))
+	op.FinalRollbackOffHostSizeBytes=5000;op.FinalRollbackOffHostSHA256=op.FinalRollbackBackupSHA256
+	op.FinalRollbackOffHostDestination=operation.OffHostDestination
+	op.PublishedAt=ptrTime(now.Add(90*time.Second))
+	op.PublishedReleasePath=op.ActivationBaseline.TargetReleasePath
+	op.PublishedVersionDirName=existingOperationVersionDirectoryName(evidence.VersionTag,evidence.AssetSHA256)
+	op.PublishedVersion=evidence.VersionTag
+	op.PublishedManifestSHA256=strings.Repeat("7",64)
+	op.PublishedReceiptSHA256=strings.Repeat("8",64)
+	op.PayloadManifestSHA256=op.PublishedManifestSHA256
+	files:=[]existingOperationPayloadFile{
+		{Name:"euryphos-server",SizeBytes:100000,SHA256:strings.Repeat("9",64)},
+		{Name:"euryphos.service",SizeBytes:2048,SHA256:strings.Repeat("a",64)},
+		{Name:"LICENSE",SizeBytes:1024,SHA256:strings.Repeat("b",64)},
+		{Name:"VERSION",SizeBytes:uint64(len(evidence.VersionTag)+1),SHA256:strings.Repeat("c",64)},
+	}
+	manifest,err:=calculateExistingOperationPayloadManifestDigest(files);if err!=nil{t.Fatal(err)}
+	op.PayloadManifestSHA256=manifest;op.PublishedManifestSHA256=manifest
+	command,err:=buildExistingOperationActivationTransactionCommand(operation,files,strings.Repeat("d",16),true)
+	if err!=nil{t.Fatal(err)}
+	for _,required:=range []string{
+		"sudo -n bash -s --",operation.ID,op.ActivationBaseline.PreviousReleasePath,op.PublishedReleasePath,
+		strconv.FormatUint(files[0].SizeBytes,10),files[0].SHA256,op.FinalRollbackBackupName,op.FinalRollbackBackupSHA256,
+		"rollback-inputs","EURYPHOS_ACTIVATION_TRANSACTION",
+	}{
+		if !strings.Contains(command,required){t.Errorf("activation transaction command is missing %q",required)}
+	}
+	op.ActivationTransactionAt=ptrTime(now.Add(7*time.Minute))
+	if _,err:=buildExistingOperationActivationTransactionCommand(operation,files,strings.Repeat("d",16),true);err==nil{
+		t.Fatal("activation transaction replay was accepted")
+	}
+}
