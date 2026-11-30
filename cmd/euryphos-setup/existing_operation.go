@@ -616,6 +616,7 @@ func validateExistingOperationRecord(operation setupOperation) error {
 			record.RollbackInputsAt == nil || !successfulExistingOperationStep(operation, "rollback_inputs_capture") ||
 			!setupPlanDigestPattern.MatchString(record.RollbackInputsReceiptSHA256) ||
 			!successfulExistingOperationStep(operation, "service_quiescence") ||
+			!record.FinalRollbackBackupAt.After(record.RollbackInputsAt.UTC()) ||
 			!record.FinalRollbackBackupAt.After(record.ServiceQuiescedAt.UTC()) ||
 			!record.FinalRollbackBackupAt.After(record.ActivationBaseline.CapturedAt) ||
 			!existingBackupNamePattern.MatchString(record.FinalRollbackBackupName) ||
