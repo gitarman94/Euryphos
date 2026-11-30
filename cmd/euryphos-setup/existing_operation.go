@@ -13,8 +13,9 @@ import (
 
 const (
 	euryphosReleaseRepository = "gitarman94/Euryphos"
-	euryphosReleaseWorkflow   = ".github/workflows/release.yml"
-	euryphosReleasePredicate  = "https://slsa.dev/provenance/v1"
+	euryphosReleaseWorkflowPath = ".github/workflows/release.yml"
+	euryphosReleaseSignerWorkflow = "github.com/gitarman94/Euryphos/.github/workflows/release.yml"
+	euryphosReleasePredicate = "https://slsa.dev/provenance/v1"
 	euryphosReleaseOIDCIssuer = "https://token.actions.githubusercontent.com"
 	euryphosReleaseChecksums  = "SHA256SUMS"
 	existingOperationMaxReviewAge = 15 * time.Minute
@@ -42,8 +43,10 @@ type setupReleaseVerificationEvidence struct {
 	AssetAttestationReportSHA256     string    `json:"asset_attestation_report_sha256"`
 	ChecksumsName                    string    `json:"checksums_name"`
 	ChecksumsSHA256                  string    `json:"checksums_sha256"`
+	ChecksumsDeclaredAssetSHA256     string    `json:"checksums_declared_asset_sha256"`
 	ChecksumsAttestationReportSHA256 string    `json:"checksums_attestation_report_sha256"`
-	Workflow                         string    `json:"workflow"`
+	WorkflowPath                     string    `json:"workflow_path"`
+	SignerWorkflow                   string    `json:"signer_workflow"`
 	PredicateType                    string    `json:"predicate_type"`
 	OIDCIssuer                       string    `json:"oidc_issuer"`
 	RunnerEnvironment                string    `json:"runner_environment"`
@@ -88,7 +91,9 @@ func newExistingDeploymentOperation(review setupOperation, artifact setupRelease
 	}
 	if review.BackupName == "" || !existingBackupNamePattern.MatchString(review.BackupName) ||
 		!setupPlanDigestPattern.MatchString(review.BackupSHA256) || review.BackupSizeBytes == 0 ||
-		review.OffHostVerifiedAt == nil || review.OffHostSHA256 != review.BackupSHA256 ||
+		review.OffHostVerifiedAt == nil || review.OffHostVerifiedAt.IsZero() ||
+		review.OffHostVerifiedAt.After(now) || review.OffHostVerifiedAt.Before(review.CreatedAt) ||
+		review.OffHostSHA256 != review.BackupSHA256 ||
 		review.OffHostSizeBytes != review.BackupSizeBytes ||
 		!validOffHostDestinationLabel(review.OffHostDestination) {
 		return setupOperation{}, errors.New("a fingerprint-matched off-host recovery-copy confirmation is required")
@@ -255,11 +260,13 @@ func validateSetupReleaseVerificationEvidence(evidence setupReleaseVerificationE
 	if evidence.ChecksumsName != euryphosReleaseChecksums ||
 		!setupPlanDigestPattern.MatchString(evidence.AssetSHA256) ||
 		!setupPlanDigestPattern.MatchString(evidence.ChecksumsSHA256) ||
+		evidence.ChecksumsDeclaredAssetSHA256 != evidence.AssetSHA256 ||
 		!setupPlanDigestPattern.MatchString(evidence.AssetAttestationReportSHA256) ||
 		!setupPlanDigestPattern.MatchString(evidence.ChecksumsAttestationReportSHA256) {
-		return errors.New("release asset and checksum-attestation fingerprints are incomplete")
+		return errors.New("release asset, checksum entry or checksum-attestation fingerprints are incomplete")
 	}
-	if evidence.Workflow != euryphosReleaseWorkflow ||
+	if evidence.WorkflowPath != euryphosReleaseWorkflowPath ||
+		evidence.SignerWorkflow != euryphosReleaseSignerWorkflow ||
 		evidence.PredicateType != euryphosReleasePredicate ||
 		evidence.OIDCIssuer != euryphosReleaseOIDCIssuer ||
 		evidence.RunnerEnvironment != "github-hosted" ||
@@ -281,12 +288,17 @@ func releaseAssetArchitecture(targetArchitecture string) (string, bool) {
 }
 
 func successfulExistingOperationStep(operation setupOperation, name string) bool {
+	found := false
 	for _, step := range operation.Steps {
-		if step.Name == name {
-			return step.Status == "succeeded" && step.FinishedAt != nil && !step.FinishedAt.IsZero()
+		if step.Name != name {
+			continue
 		}
+		if found || step.Status != "succeeded" || step.FinishedAt == nil || step.FinishedAt.IsZero() {
+			return false
+		}
+		found = true
 	}
-	return false
+	return found
 }
 
 // approveExistingDeploymentOperation records an explicit typed approval. It
@@ -367,7 +379,9 @@ func validateExistingOperationRecord(operation setupOperation) error {
 	}
 	if operation.BackupName == "" || !existingBackupNamePattern.MatchString(operation.BackupName) ||
 		!setupPlanDigestPattern.MatchString(operation.BackupSHA256) || operation.BackupSizeBytes == 0 ||
-		operation.OffHostVerifiedAt == nil || operation.OffHostSHA256 != operation.BackupSHA256 ||
+		operation.OffHostVerifiedAt == nil || operation.OffHostVerifiedAt.IsZero() ||
+		operation.OffHostVerifiedAt.After(operation.CreatedAt) ||
+		operation.OffHostSHA256 != operation.BackupSHA256 ||
 		operation.OffHostSizeBytes != operation.BackupSizeBytes ||
 		!validOffHostDestinationLabel(operation.OffHostDestination) ||
 		!successfulExistingOperationStep(operation, "recovery_backup_binding") {
@@ -405,6 +419,8 @@ func validateExistingOperationRecord(operation setupOperation) error {
 		}
 	} else {
 		if operation.ApprovedAt == nil || operation.ApprovedAt.IsZero() ||
+			!operation.ApprovedAt.After(operation.CreatedAt) ||
+			!operation.ApprovedAt.Before(record.ExpiresAt) ||
 			record.ApprovedBy != record.InitiatingPrincipal ||
 			record.ApprovalConfirmationSHA256 != expectedHashText ||
 			!successfulExistingOperationStep(operation, "operator_approval") {
@@ -415,19 +431,29 @@ func validateExistingOperationRecord(operation setupOperation) error {
 }
 
 func pendingExistingOperationApprovalStep(operation setupOperation) bool {
+	found := false
 	for _, step := range operation.Steps {
-		if step.Name == "operator_approval" {
-			return step.Status == "pending" && step.FinishedAt == nil
+		if step.Name != "operator_approval" {
+			continue
 		}
+		if found || step.Status != "pending" || step.FinishedAt != nil {
+			return false
+		}
+		found = true
 	}
-	return false
+	return found
 }
 
 func blockedExistingOperationExecutionStep(operation setupOperation) bool {
+	found := false
 	for _, step := range operation.Steps {
-		if step.Name == "staged_execution" {
-			return step.Status == "blocked" && step.StartedAt == nil && step.FinishedAt == nil
+		if step.Name != "staged_execution" {
+			continue
 		}
+		if found || step.Status != "blocked" || step.StartedAt != nil || step.FinishedAt != nil {
+			return false
+		}
+		found = true
 	}
-	return false
+	return found
 }
