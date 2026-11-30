@@ -458,7 +458,7 @@ func validateSetupOperationRecord(record setupOperationRecord) error {
 			record.Plan.DatabaseSizeBytes <= 0 ||
 			!setupPlanDigestPattern.MatchString(record.Plan.ConfigSHA256) ||
 			record.Plan.ConfigSizeBytes <= 0 ||
-			record.Plan.ConfigMode == "" {
+			(record.Plan.ConfigMode != "400" && record.Plan.ConfigMode != "600") {
 			return errors.New("existing-deployment upgrade journal metadata is incomplete")
 		}
 	}
