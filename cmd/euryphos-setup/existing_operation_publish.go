@@ -385,7 +385,7 @@ func parseExistingOperationPublishedReleaseOutput(
 	publishedAt time.Time,
 ) (existingOperationPublishedReleaseReceipt, error) {
 	fields := map[string]string{}
-	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
+	for _, line := range strings.Fields(output) {
 		parts := strings.SplitN(line, "=", 2)
 		if len(parts) != 2 || !strings.HasPrefix(parts[0], "__EURYPHOS_PUBLISH_") {
 			continue
