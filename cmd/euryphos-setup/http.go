@@ -286,8 +286,15 @@ func (a *setupApp) createExistingDeploymentPlan(w http.ResponseWriter, r *http.R
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
 		return
 	}
-	a.appendLog("Inspecting the live Master service, installed release, storage, HTTP health and SQLite integrity over the verified SSH connection.")
-	liveInspection, err := inspectRemoteExistingDeployment(client, useSudo)
+	useSQLite := false
+	if master, ok := setupManifestMasterNode(manifest); ok {
+		if database, found := setupManifestComponent(master, "database"); found &&
+			database.Engine == "sqlite" && database.Placement == "embedded" {
+			useSQLite = true
+		}
+	}
+	a.appendLog("Inspecting the live Master service, installed release, storage and HTTP health over the verified SSH connection; database checks follow the validated manifest backend.")
+	liveInspection, err := inspectRemoteExistingDeployment(client, useSudo, useSQLite)
 	if err != nil {
 		a.setError(err)
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})

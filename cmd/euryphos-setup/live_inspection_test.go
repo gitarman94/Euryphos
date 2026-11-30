@@ -54,6 +54,19 @@ func TestParseExistingLiveInspectionDistinguishesUnavailableChecks(t *testing.T)
 	}
 }
 
+func TestParseExistingLiveInspectionMarksUnsupportedDatabaseAsNotApplicable(t *testing.T) {
+	output := strings.ReplaceAll(validExistingLiveOutput, "__EURYPHOS_LIVE_DATABASE_HEALTH__=healthy", "__EURYPHOS_LIVE_DATABASE_HEALTH__=not_applicable")
+	output = strings.ReplaceAll(output, "__EURYPHOS_LIVE_DATABASE_PATH__=/var/lib/euryphos/euryphos.db", "__EURYPHOS_LIVE_DATABASE_PATH__=")
+	output = strings.ReplaceAll(output, "__EURYPHOS_LIVE_DATABASE_SIZE_BYTES__=104857600", "__EURYPHOS_LIVE_DATABASE_SIZE_BYTES__=0")
+	got, err := parseExistingLiveInspectionOutput(output, time.Now())
+	if err != nil {
+		t.Fatalf("parse unsupported database result: %v", err)
+	}
+	if got.DatabaseHealth.Status != "unknown" || got.DatabaseHealth.Value != "not_applicable" {
+		t.Fatalf("unsupported backend must not be reported as a SQLite pass: %+v", got.DatabaseHealth)
+	}
+}
+
 func TestParseExistingLiveInspectionRejectsUnsafePathsAndMalformedData(t *testing.T) {
 	for _, test := range []struct {
 		name string
@@ -82,7 +95,7 @@ func TestParseExistingLiveInspectionRejectsUnsafePathsAndMalformedData(t *testin
 
 func TestExistingLiveInspectionCommandIsReadOnlyAndUsesFixedTargets(t *testing.T) {
 	for _, useSudo := range []bool{false, true} {
-		command := existingLiveInspectionCommand(useSudo)
+		command := existingLiveInspectionCommand(useSudo, true)
 		for _, required := range []string{
 			"/opt/euryphos/current",
 			"/opt/euryphos/releases/",
@@ -106,9 +119,14 @@ func TestExistingLiveInspectionCommandIsReadOnlyAndUsesFixedTargets(t *testing.T
 				t.Fatalf("live inspection command contains mutating or external action %q", forbidden)
 			}
 		}
-		if useSudo && !strings.HasPrefix(command, "sudo -n bash -s") {
-			t.Fatalf("privileged live inspection command does not use non-interactive sudo: %q", command[:32])
+		if useSudo && !strings.HasPrefix(command, "sudo -n bash -s -- embedded_sqlite") {
+			t.Fatalf("privileged live inspection command does not use non-interactive sudo: %q", command[:48])
 		}
+	}
+	unsupported := existingLiveInspectionCommand(false, false)
+	if !strings.Contains(unsupported, "bash -s -- unsupported") ||
+		!strings.Contains(unsupported, `if [[ "$database_mode" == 'embedded_sqlite' ]]`) {
+		t.Fatal("unsupported database manifest must not activate SQLite probes")
 	}
 }
 

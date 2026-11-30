@@ -45,6 +45,7 @@ type existingLiveInspection struct {
 }
 
 const existingLiveInspectionScript = `set -uo pipefail
+database_mode="${1:-unsupported}"
 
 emit() {
   local name="$1" value="$2"
@@ -109,6 +110,10 @@ if command -v curl >/dev/null 2>&1; then
   fi
 fi
 
+database_health='not_applicable'
+database_size='0'
+database_path=''
+if [[ "$database_mode" == 'embedded_sqlite' ]]; then
 db_path='/var/lib/euryphos/euryphos.db'
 if [[ -r /etc/euryphos/euryphos.env ]]; then
   configured_db_path="$(awk -F= '$1 == "EURYPHOS_DB_PATH" { sub(/^[^=]*=/, ""); print; exit }' /etc/euryphos/euryphos.env 2>/dev/null || true)"
@@ -121,7 +126,7 @@ if [[ -r /etc/euryphos/euryphos.env ]]; then
 fi
 
 database_health='unavailable'
-database_size='0'
+database_path="$db_path"
 if [[ "$db_path" =~ ^/var/lib/euryphos/[A-Za-z0-9._/-]+$ &&
       "$db_path" != *'/../'* && "$db_path" != */.. ]]; then
   if [[ -f "$db_path" && ! -L "$db_path" ]]; then
@@ -153,27 +158,33 @@ emit 'PROCESS_EXE' "$process_exe"
 emit 'STORAGE_VARLIB' "$varlib_storage"
 emit 'STORAGE_OPT' "$opt_storage"
 emit 'MASTER_HEALTH' "$health"
+fi
+
 emit 'DATABASE_HEALTH' "$database_health"
-emit 'DATABASE_PATH' "$db_path"
+emit 'DATABASE_PATH' "$database_path"
 emit 'DATABASE_SIZE_BYTES' "$database_size"
 `
 
 var existingLiveHashPattern = regexp.MustCompile(`^[a-fA-F0-9]{64}$`)
 var existingLiveVersionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+:-]{0,127}$`)
 
-func existingLiveInspectionCommand(useSudo bool) string {
+func existingLiveInspectionCommand(useSudo, useSQLite bool) string {
 	prefix := ""
 	if useSudo {
 		prefix = "sudo -n "
 	}
-	return prefix + "bash -s <<'EURYPHOS_LIVE_INSPECTION'\n" + existingLiveInspectionScript + "\nEURYPHOS_LIVE_INSPECTION"
+	databaseMode := "unsupported"
+	if useSQLite {
+		databaseMode = "embedded_sqlite"
+	}
+	return prefix + "bash -s -- " + databaseMode + " <<'EURYPHOS_LIVE_INSPECTION'\n" + existingLiveInspectionScript + "\nEURYPHOS_LIVE_INSPECTION"
 }
 
-func inspectRemoteExistingDeployment(client *ssh.Client, useSudo bool) (existingLiveInspection, error) {
+func inspectRemoteExistingDeployment(client *ssh.Client, useSudo, useSQLite bool) (existingLiveInspection, error) {
 	if client == nil {
 		return existingLiveInspection{}, errors.New("remote SSH session is not connected")
 	}
-	output, err := remoteOutputWithTimeout(client, existingLiveInspectionCommand(useSudo), existingLiveInspectionTimeout, existingLiveInspectionOutputLimit)
+	output, err := remoteOutputWithTimeout(client, existingLiveInspectionCommand(useSudo, useSQLite), existingLiveInspectionTimeout, existingLiveInspectionOutputLimit)
 	if err != nil {
 		return existingLiveInspection{}, fmt.Errorf("inspect live Euryphos service, release, storage and health over SSH: %w", err)
 	}
@@ -283,6 +294,9 @@ func parseExistingLiveInspectionOutput(output string, inspectedAt time.Time) (ex
 	}
 	inspection.MasterHealth = mapLiveHealth(health, "ok", "The local Master health endpoint returned status=ok.", "The local Master health endpoint did not return status=ok.")
 	inspection.DatabaseHealth = mapLiveHealth(databaseHealth, "healthy", "SQLite quick_check and foreign_key_check passed in read-only mode.", "The SQLite health checks failed or reported integrity violations.")
+	if databaseHealth == "not_applicable" {
+		inspection.DatabaseHealth = existingLiveCheck{Status: "unknown", Value: databaseHealth, Detail: "SQLite checks were skipped because the validated manifest does not declare embedded SQLite; no external database health result is claimed."}
+	}
 	inspection.Storage = []existingLiveStorage{}
 	for _, item := range []struct{ path, raw string }{
 		{path: "/var/lib/euryphos", raw: varlibStats},
