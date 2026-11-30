@@ -235,7 +235,7 @@ function renderPlan(plan){
    :"This immutable plan pins the target, installer commit and downloaded installer checksum. Approval authorizes only the plan shown here; it expires after 15 minutes.";
  document.getElementById("install-button").textContent=upgrade?"Upgrade execution not enabled":repair?"Approve and run repair":"Approve this plan and install";
  document.getElementById("install-button").disabled=upgrade;
- document.getElementById("operation-progress-title").textContent=repair?"Single-node repair progress":"Installation progress";
+ document.getElementById("operation-progress-title").textContent=upgrade?"Upgrade planning":repair?"Single-node repair progress":"Installation progress";
  renderPreflight("review-preflight");
  document.getElementById("install-button").disabled=upgrade;
  document.getElementById("plan-approval-result").classList.add("hidden");
