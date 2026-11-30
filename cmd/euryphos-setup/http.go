@@ -42,6 +42,7 @@ type setupApp struct {
 	journal        *setupJournalStore
 	journalError   string
 	operationID    string
+	releaseVerifier *setupReleaseVerifier
 }
 
 var setupAdminUsernamePattern = regexp.MustCompile("^[A-Za-z0-9._@-]{3,64}$")
@@ -106,7 +107,7 @@ type setupStatus struct {
 
 func newSetupApp(token string) *setupApp {
 	journal, err := openSetupJournalStore()
-	app := &setupApp{token: token, logs: []string{}, journal: journal}
+	app := &setupApp{token: token, logs: []string{}, journal: journal, releaseVerifier: newSetupReleaseVerifier()}
 	if err != nil {
 		app.journalError = err.Error()
 	}
