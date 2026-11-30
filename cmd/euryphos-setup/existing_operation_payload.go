@@ -410,9 +410,6 @@ func buildExistingOperationPayloadPrepareCommand(
 		!existingOperationStageNoncePattern.MatchString(nonce) {
 		return "", errors.New("approved staged release is not ready for non-live payload preparation")
 	}
-	if err := validateFreshExistingOperationPreflight(operation, time.Now().UTC()); err != nil {
-		return "", err
-	}
 	evidence := operation.ExistingOperation.Artifact
 	if err := validateSetupReleaseVerificationEvidence(evidence, operation.Target.Architecture); err != nil {
 		return "", err
