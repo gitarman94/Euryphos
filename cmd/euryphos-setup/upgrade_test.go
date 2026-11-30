@@ -179,6 +179,7 @@ func upgradeMigrationFixture(destructive bool) []byte {
 func TestValidateUpgradeSourceArchiveRequiresSafePinnedSourceLayout(t *testing.T) {
 	valid := map[string][]byte{
 		"repo-01234567/go.mod": []byte("module example"),
+		"repo-01234567/go.sum": []byte("example checksum"),
 		"repo-01234567/cmd/euryphos-server/main.go": upgradeMigrationFixture(false),
 		"repo-01234567/deploy/euryphos.service": []byte("[Unit]"),
 		"repo-01234567/LICENSE": []byte("license"),
@@ -192,6 +193,7 @@ func TestValidateUpgradeSourceArchiveRequiresSafePinnedSourceLayout(t *testing.T
 	}
 	unsafe := map[string][]byte{
 		"repo/go.mod": []byte("module example"),
+		"repo/go.sum": []byte("checksum"),
 		"repo/cmd/euryphos-server/main.go": upgradeMigrationFixture(false),
 		"repo/deploy/euryphos.service": []byte("[Unit]"),
 		"repo/LICENSE": []byte("license"),
