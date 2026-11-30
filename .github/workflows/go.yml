@@ -61,6 +61,40 @@ jobs:
             test -s euryphos-linux-amd64.tar.gz
             test -s euryphos-linux-arm64.tar.gz
           )
+      - name: Verify installer enforces signed release provenance before extraction
+        shell: bash
+        run: |
+          grep -Fq 'gh attestation verify' scripts/install.sh
+          grep -Fq -- '--signer-workflow' scripts/install.sh
+          grep -Fq -- '--source-ref' scripts/install.sh
+          grep -Fq 'https://slsa.dev/provenance/v1' scripts/install.sh
+          grep -Fq 'if [[ "${EURYPHOS_SOURCE_BUILD:-0}" != "1" ]]' scripts/install.sh
+          attest_line="$(grep -n '^  verify_published_release_attestations
+          grep -Fq "attestations: write" .github/workflows/release.yml
+          grep -Fq "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6" .github/workflows/release.yml
+          grep -Fq "subject-path:" .github/workflows/release.yml
+          grep -Fq "euryphos-linux-amd64.tar.gz" .github/workflows/release.yml
+          grep -Fq "euryphos-linux-arm64.tar.gz" .github/workflows/release.yml
+          grep -Fq "SHA256SUMS" .github/workflows/release.yml
+      - name: Build server
+        run: go build -trimpath ./cmd/euryphos-server
+      - name: Build workstation Setup
+        run: go build -trimpath ./cmd/euryphos-setup
+      - name: Cross-compile workstation Setup
+        run: |
+          GOOS=windows GOARCH=amd64 go build -trimpath -o "$RUNNER_TEMP/euryphos-setup.exe" ./cmd/euryphos-setup
+          GOOS=darwin GOARCH=arm64 go build -trimpath -o "$RUNNER_TEMP/euryphos-setup-macos" ./cmd/euryphos-setup
+      - name: Upload resolved module metadata
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: euryphos-go-module-metadata
+          path: |
+            go.mod
+            go.sum
+ scripts/install.sh | cut -d: -f1)"
+          extract_line="$(grep -n 'tar -tzf "${TMP_DIR}/${ARCHIVE}"' scripts/install.sh | cut -d: -f1)"
+          [[ -n "$attest_line" && -n "$extract_line" && "$attest_line" -lt "$extract_line" ]]
       - name: Verify release provenance permissions and action pin
         run: |
           grep -Fq "id-token: write" .github/workflows/release.yml
