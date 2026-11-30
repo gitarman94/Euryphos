@@ -28,7 +28,7 @@ const (
 	setupReleaseMinimumGHVersion    = "2.63.0"
 )
 
-var setupReleaseGHVersionPattern = regexp.MustCompile("`^([0-9]+)\\.([0-9]+)\\.([0-9]+)$`")
+var setupReleaseGHVersionPattern = regexp.MustCompile("^([0-9]+)\\.([0-9]+)\\.([0-9]+)$")
 
 type setupGHCommandRunner interface {
 	LookPath(string) (string, error)
