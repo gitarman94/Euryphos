@@ -2040,6 +2040,17 @@ func (s *Server) auditList(w http.ResponseWriter, r *http.Request) {
 
 	where := []string{"1=1"}
 	args := []any{}
+	scope := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("scope")))
+	switch scope {
+	case "":
+	case "maintenance":
+		where = append(where, "(event_type LIKE 'auth.%' OR event_type LIKE 'user.%' OR event_type LIKE 'server.%' OR event_type LIKE 'database.%' OR event_type LIKE 'deployment.%')")
+	case "fleet":
+		where = append(where, "(event_type LIKE 'device.%' OR event_type LIKE 'job.%' OR event_type LIKE 'group.%' OR event_type LIKE 'inventory.%')")
+	default:
+		write(w, http.StatusBadRequest, response{"error": "invalid_audit_scope"})
+		return
+	}
 	for _, filter := range []struct{ key, column string; max int }{
 		{"event_type", "event_type", 100}, {"actor_type", "actor_type", 40},
 		{"target_type", "target_type", 40}, {"target_id", "target_id", 200},
