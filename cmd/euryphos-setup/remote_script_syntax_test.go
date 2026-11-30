@@ -19,6 +19,7 @@ func TestEmbeddedExistingDeploymentRemoteScriptsPassBashSyntax(t *testing.T) {
 		"payload inspection": existingOperationPayloadInspectScript,
 		"inactive release publication": existingOperationPublishReleaseScript,
 		"inactive release inspection": existingOperationInspectPublishedReleaseScript,
+		"read-only activation baseline inspection": existingOperationActivationInspectScript,
 	}
 	for name, script := range scripts {
 		t.Run(name, func(t *testing.T) {
