@@ -319,6 +319,7 @@ func (v *setupReleaseVerifier) VerifyRetained(ctx context.Context, versionTag, t
 		SourceCommit: sourceCommit,
 		Architecture: assetArchitecture,
 		AssetName: assetName,
+		AssetSizeBytes: asset.Size,
 		AssetSHA256: archiveSHA,
 		AssetAttestationReportSHA256: archiveAttestation.ReportSHA256,
 		ChecksumsName: euryphosReleaseChecksums,
