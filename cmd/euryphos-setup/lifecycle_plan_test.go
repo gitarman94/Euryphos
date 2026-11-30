@@ -74,6 +74,7 @@ func TestExistingServiceInspectionRejectsUnsafeOrIncompleteMetadata(t *testing.T
 		{"database traversal", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/../etc/passwd|4096|loaded|" + strings.Repeat("a", 64) + "|256|600\n"},
 		{"invalid database size", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|0|loaded|" + strings.Repeat("a", 64) + "|256|600\n"},
 		{"unknown service state", setupExistingServiceStatusMarker + "ready|unknown|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|loaded|" + strings.Repeat("a", 64) + "|256|600\n"},
+		{"service transitioning", setupExistingServiceStatusMarker + "ready|reloading|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|loaded|" + strings.Repeat("a", 64) + "|256|600\n"},
 		{"not systemd loaded", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|not-loaded|" + strings.Repeat("a", 64) + "|256|600\n"},
 		{"invalid config digest", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|loaded|bad|256|600\n"},
 		{"insecure config permissions", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|loaded|" + strings.Repeat("a", 64) + "|256|640\n"},
