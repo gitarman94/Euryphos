@@ -55,6 +55,8 @@ func TestExistingOperationStageReceiptBindsApprovedPreflightAndArchive(t *testin
 	if err := recordExistingOperationPreflight(&operation, evidence, offHost, preflightAt); err != nil {
 		t.Fatal(err)
 	}
+	operation.ExistingOperation.StagedPreflightSHA256 = operation.ExistingOperation.PreflightSHA256
+	operation.ExistingOperation.StagedPreflightAt = &preflightAt
 	receipt := existingOperationStageReceipt{
 		State: "created", Path: "/var/lib/euryphos/staging/" + operation.ID + "/" + evidence.AssetName,
 		SizeBytes: uint64(evidence.AssetSizeBytes), SHA256: evidence.AssetSHA256, StagedAt: preflightAt.Add(time.Second),
@@ -151,6 +153,8 @@ func TestRecordExistingOperationStageReceiptPersistsVerifiedNonLiveArtifact(t *t
 		SHA256: evidence.AssetSHA256,
 		StagedAt: startedAt.Add(time.Second),
 	}
+	operation.ExistingOperation.StagedPreflightSHA256 = operation.ExistingOperation.PreflightSHA256
+	operation.ExistingOperation.StagedPreflightAt = &preflightAt
 	receipt.ReceiptSHA256, err = calculateExistingOperationStageReceiptDigest(operation, receipt)
 	if err != nil {
 		t.Fatal(err)
@@ -205,6 +209,8 @@ func TestRecordExistingOperationStageReceiptCanRequireInspection(t *testing.T) {
 		SizeBytes: uint64(evidence.AssetSizeBytes), SHA256: evidence.AssetSHA256,
 		StagedAt: startedAt.Add(time.Second),
 	}
+	operation.ExistingOperation.StagedPreflightSHA256 = operation.ExistingOperation.PreflightSHA256
+	operation.ExistingOperation.StagedPreflightAt = &preflightAt
 	receipt.ReceiptSHA256, err = calculateExistingOperationStageReceiptDigest(operation, receipt)
 	if err != nil {
 		t.Fatal(err)
