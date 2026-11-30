@@ -72,10 +72,10 @@ repair_installation() {
     current_enabled="$(systemctl is-enabled "$SERVICE" 2>/dev/null || true)"
     [[ "$current_enabled" == "$enabled_state" ]] || rollback_failed=1
     if [[ "$rollback_failed" -eq 0 ]]; then
-      printf '__EURYPHOS_REPAIR_ROLLBACK__=ok\\n'
+      printf '__EURYPHOS_REPAIR_ROLLBACK__=ok\n'
       log "Rollback restored the prior configuration and service state. Snapshot retained at $backup_path."
     else
-      printf '__EURYPHOS_REPAIR_ROLLBACK__=incomplete\\n'
+      printf '__EURYPHOS_REPAIR_ROLLBACK__=incomplete\n'
       log "ERROR: rollback was incomplete. Preserve $backup_path and inspect the host manually."
     fi
     set -e
