@@ -71,7 +71,7 @@ fi
 
 db_value="$(awk -F= '$1 == "EURYPHOS_DB_PATH" { count++; value=substr($0,index($0,"=")+1) } END { if (count > 1) print "__duplicate__"; else if (count == 1) print value }' "$config")"
 if [[ "$db_value" == "__duplicate__" ]]; then
-  printf '__EURYPHOS_EXISTING_SERVICE__=duplicate_database_path\\n'
+  printf '__EURYPHOS_EXISTING_SERVICE__=duplicate_database_path\n'
   exit 0
 fi
 db_path="$db_value"
