@@ -591,73 +591,106 @@ func (a *setupApp) executeInitialInstall(ctx context.Context, plan *setupPlan) e
 		return fmt.Errorf("generate temporary remote installer name: %w", err)
 	}
 	tempName := "/tmp/euryphos-setup-" + sha[:12] + "-" + hex.EncodeToString(randomSuffix) + ".sh"
-	upload, err := client.NewSession()
-	if err != nil {
-		return fmt.Errorf("open remote upload session: %w", err)
-	}
-	stdin, err := upload.StdinPipe()
-	if err != nil {
-		_ = upload.Close()
-		return fmt.Errorf("open remote installer transfer: %w", err)
-	}
-	var transferErr bytes.Buffer
-	upload.Stderr = &transferErr
-	if err := upload.Start("umask 077; set -C; cat > " + tempName); err != nil {
-		_ = upload.Close()
-		return fmt.Errorf("start remote installer transfer: %w", err)
-	}
-	if _, err := io.Copy(stdin, bytes.NewReader(script)); err != nil {
-		_ = stdin.Close()
-		_ = upload.Close()
-		return fmt.Errorf("transfer installer to remote host: %w", err)
-	}
-	if err := stdin.Close(); err != nil {
-		_ = upload.Close()
-		return fmt.Errorf("finish installer transfer: %w", err)
-	}
-	if err := upload.Wait(); err != nil {
-		return fmt.Errorf("remote installer transfer failed: %w %s", err, strings.TrimSpace(transferErr.String()))
-	}
-	a.appendLog("Pinned installer transferred over the authenticated SSH connection.")
 
-	command := "chmod 700 " + tempName + " && "
-	prefix := "env EURYPHOS_SOURCE_BUILD=1 EURYPHOS_SOURCE_SHA=" + sha + " bash " + tempName + " install"
-	if useSudo {
-		command += "sudo -n " + prefix
-	} else {
-		command += prefix
-	}
-	command += "; status=$?; rm -f " + tempName + "; exit $status"
-
-	session, err := client.NewSession()
-	if err != nil {
-		return fmt.Errorf("open remote installation session: %w", err)
-	}
-	defer session.Close()
-	logWriter := &setupLogWriter{app: a}
-	session.Stdout = logWriter
-	session.Stderr = logWriter
-	if err := session.Start(command); err != nil {
-		return fmt.Errorf("start remote installer: %w", err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- session.Wait() }()
-	select {
-	case err := <-done:
+	if err := a.runJournaledStep(plan.ID, "transfer_installer", func() error {
+		upload, err := client.NewSession()
 		if err != nil {
-			return fmt.Errorf("remote installer failed: %w", err)
+			return fmt.Errorf("open remote upload session: %w", err)
 		}
-	case <-ctx.Done():
-		_ = session.Close()
-		return fmt.Errorf("remote installation timed out: %w", ctx.Err())
+		stdin, err := upload.StdinPipe()
+		if err != nil {
+			_ = upload.Close()
+			return fmt.Errorf("open remote installer transfer: %w", err)
+		}
+		var transferErr bytes.Buffer
+		upload.Stderr = &transferErr
+		if err := upload.Start("umask 077; set -C; cat > " + tempName); err != nil {
+			_ = upload.Close()
+			return fmt.Errorf("start remote installer transfer: %w", err)
+		}
+		if _, err := io.Copy(stdin, bytes.NewReader(script)); err != nil {
+			_ = stdin.Close()
+			_ = upload.Close()
+			return fmt.Errorf("transfer installer to remote host: %w", err)
+		}
+		if err := stdin.Close(); err != nil {
+			_ = upload.Close()
+			return fmt.Errorf("finish installer transfer: %w", err)
+		}
+		if err := upload.Wait(); err != nil {
+			return fmt.Errorf("remote installer transfer failed: %w %s", err, strings.TrimSpace(transferErr.String()))
+		}
+		a.appendLog("Pinned installer transferred over the authenticated SSH connection.")
+		return nil
+	}); err != nil {
+		return err
 	}
 
-	health, err := remoteOutput(client, "curl -fsS --connect-timeout 3 --max-time 8 http://127.0.0.1:80/api/health")
-	var healthResult struct {
-		Status string `json:"status"`
+	if err := a.runJournaledStep(plan.ID, "run_installer", func() error {
+		command := "chmod 700 " + tempName + " && "
+		prefix := "env EURYPHOS_SOURCE_BUILD=1 EURYPHOS_SOURCE_SHA=" + sha + " bash " + tempName + " install"
+		if useSudo {
+			command += "sudo -n " + prefix
+		} else {
+			command += prefix
+		}
+		command += "; status=$?; rm -f " + tempName + "; exit $status"
+
+		session, err := client.NewSession()
+		if err != nil {
+			return fmt.Errorf("open remote installation session: %w", err)
+		}
+		defer session.Close()
+		logWriter := &setupLogWriter{app: a}
+		session.Stdout = logWriter
+		session.Stderr = logWriter
+		if err := session.Start(command); err != nil {
+			return fmt.Errorf("start remote installer: %w", err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- session.Wait() }()
+		select {
+		case err := <-done:
+			if err != nil {
+				return fmt.Errorf("remote installer failed: %w", err)
+			}
+		case <-ctx.Done():
+			_ = session.Close()
+			return fmt.Errorf("remote installation timed out: %w", ctx.Err())
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
-	if err != nil || json.Unmarshal([]byte(health), &healthResult) != nil || healthResult.Status != "ok" {
-		return fmt.Errorf("remote Master did not pass its post-install health check: %s %v", strings.TrimSpace(health), err)
+
+	if err := a.runJournaledStep(plan.ID, "verify_master", func() error {
+		health, err := remoteOutput(client, "curl -fsS --connect-timeout 3 --max-time 8 http://127.0.0.1:80/api/health")
+		var healthResult struct {
+			Status string `json:"status"`
+		}
+		if err != nil || json.Unmarshal([]byte(health), &healthResult) != nil || healthResult.Status != "ok" {
+			return fmt.Errorf("remote Master did not pass its post-install health check: %s %v", strings.TrimSpace(health), err)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (a *setupApp) runJournaledStep(operationID, stepID string, run func() error) error {
+	if a.journal == nil {
+		return errors.New("the durable Setup operation journal is unavailable")
+	}
+	if err := a.journal.startStep(operationID, stepID); err != nil {
+		return fmt.Errorf("could not journal step %s before execution: %w", stepID, err)
+	}
+	if err := run(); err != nil {
+		_ = a.journal.failStep(operationID, stepID, err.Error())
+		return err
+	}
+	if err := a.journal.completeStep(operationID, stepID); err != nil {
+		return fmt.Errorf("step %s completed but its journal update failed: %w", stepID, err)
 	}
 	return nil
 }
