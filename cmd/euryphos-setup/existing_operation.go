@@ -82,7 +82,8 @@ func newExistingDeploymentOperation(review setupOperation, artifact setupRelease
 		now.Sub(review.CreatedAt) > existingOperationMaxReviewAge {
 		return setupOperation{}, errors.New("the existing-deployment review is stale; generate a fresh review")
 	}
-	if review.Target.Fingerprint == "" || !setupPlanDigestPattern.MatchString(review.ManifestSHA256) ||
+	if !strings.HasPrefix(review.Target.Fingerprint, "SHA256:") || len(review.Target.Fingerprint) > 128 ||
+		!setupPlanDigestPattern.MatchString(review.ManifestSHA256) ||
 		!setupPlanDigestPattern.MatchString(review.LiveIdentitySHA256) || len(review.Impact) == 0 {
 		return setupOperation{}, errors.New("the review is missing a verified host, manifest, live-state or impact binding")
 	}
@@ -154,7 +155,8 @@ func newExistingDeploymentOperation(review setupOperation, artifact setupRelease
 		Steps: []setupOperationStep{
 			{Name: "review_binding", Status: "succeeded", FinishedAt: &now, Detail: "Bound to review " + review.ID + " with manifest and live-state fingerprints."},
 			{Name: "release_attestation", Status: "succeeded", FinishedAt: &now, Detail: "Selected release asset and SHA256SUMS evidence are bound to the expected provenance identity."},
-			{Name: "recovery_backup_binding", Status: "succeeded", FinishedAt: &now, Detail: "Bound to the same-host snapshot and matching downloaded-file fingerprint; destination label is operator-attested."},
+			{Name: "recovery_backup_binding", Status: "succeeded", FinishedAt: &now, Detail: "Bound to the verified same-host SQLite snapshot filename, size and SHA-256."},
+			{Name: "offhost_copy_verification", Status: "succeeded", FinishedAt: &now, Detail: "Bound to the selected downloaded file's matching SHA-256 and size; destination label remains operator-attested."},
 			{Name: "operator_approval", Status: "pending", Detail: "Requires a fresh explicit typed approval from the SSH initiating principal."},
 			{Name: "staged_execution", Status: "blocked", Detail: "Execution is not implemented in this increment; no remote changes can be started from this record."},
 		},
@@ -369,7 +371,8 @@ func validateExistingOperationRecord(operation setupOperation) error {
 		return errors.New("existing-deployment operation is not bound to a valid review and supported profile")
 	}
 	if !strings.EqualFold(operation.Target.OS, "debian") || operation.Target.Version != "13" ||
-		operation.Target.Fingerprint == "" || record.InitiatingPrincipal == "" ||
+		!strings.HasPrefix(operation.Target.Fingerprint, "SHA256:") || len(operation.Target.Fingerprint) > 128 ||
+		record.InitiatingPrincipal == "" ||
 		record.InitiatingPrincipal != operation.Target.Username {
 		return errors.New("existing-deployment operation target or initiating principal is invalid")
 	}
@@ -384,7 +387,8 @@ func validateExistingOperationRecord(operation setupOperation) error {
 		operation.OffHostSHA256 != operation.BackupSHA256 ||
 		operation.OffHostSizeBytes != operation.BackupSizeBytes ||
 		!validOffHostDestinationLabel(operation.OffHostDestination) ||
-		!successfulExistingOperationStep(operation, "recovery_backup_binding") {
+		!successfulExistingOperationStep(operation, "recovery_backup_binding") ||
+		!successfulExistingOperationStep(operation, "offhost_copy_verification") {
 		return errors.New("existing-deployment operation is not bound to a verified recovery-copy fingerprint")
 	}
 	if err := validateSetupReleaseVerificationEvidence(record.Artifact, operation.Target.Architecture); err != nil {
