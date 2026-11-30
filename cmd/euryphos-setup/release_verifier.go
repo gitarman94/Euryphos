@@ -441,8 +441,14 @@ func (v *setupReleaseVerifier) getJSON(ctx context.Context, endpoint string, tar
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("GitHub API returned HTTP %d", response.StatusCode)
 	}
-	decoder := json.NewDecoder(io.LimitReader(response.Body, setupReleaseMaxAPIResponseBytes+1))
-	if err := decoder.Decode(target); err != nil {
+	data, err := io.ReadAll(io.LimitReader(response.Body, setupReleaseMaxAPIResponseBytes+1))
+	if err != nil {
+		return fmt.Errorf("read GitHub API response: %w", err)
+	}
+	if len(data) == 0 || len(data) > setupReleaseMaxAPIResponseBytes {
+		return errors.New("GitHub API response is empty or exceeds the supported size")
+	}
+	if err := json.Unmarshal(data, target); err != nil {
 		return fmt.Errorf("decode GitHub API response: %w", err)
 	}
 	return nil
@@ -467,6 +473,10 @@ func (v *setupReleaseVerifier) downloadReleaseAsset(ctx context.Context, asset g
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("GitHub release asset download returned HTTP %d", response.StatusCode)
+	}
+	if response.Request == nil || response.Request.URL.Scheme != "https" ||
+		!allowedGitHubReleaseHost(response.Request.URL.Hostname()) {
+		return "", errors.New("GitHub release asset response did not originate from an allowed HTTPS host")
 	}
 	if response.ContentLength >= 0 && response.ContentLength != asset.Size {
 		return "", errors.New("GitHub release asset size differs from its release metadata")
@@ -554,6 +564,7 @@ func (v *setupReleaseVerifier) verifyAttestation(
 	expectedRepositoryURL := "https://github.com/" + euryphosReleaseRepository
 	expectedSAN := euryphosReleaseSignerWorkflow + "@" + sourceRef
 	matched := false
+	actualSAN := ""
 	for _, entry := range entries {
 		result := entry.VerificationResult
 		certificate := result.Signature.Certificate
@@ -568,6 +579,10 @@ func (v *setupReleaseVerifier) verifyAttestation(
 			len(result.VerifiedTimestamps) == 0 {
 			return setupVerifiedAttestation{}, errors.New("verified attestation certificate does not match the trusted repository, signer, issuer or tag identity")
 		}
+		if actualSAN != "" && actualSAN != certificate.SubjectAlternativeName {
+			return setupVerifiedAttestation{}, errors.New("the verifier returned inconsistent certificate identities")
+		}
+		actualSAN = certificate.SubjectAlternativeName
 		workflow := result.Statement.Predicate.BuildDefinition.ExternalParameters.Workflow
 		if workflow.Ref != sourceRef || workflow.Path != euryphosReleaseWorkflowPath ||
 			workflow.Repository != expectedRepositoryURL {
@@ -606,10 +621,13 @@ func (v *setupReleaseVerifier) verifyAttestation(
 	if !matched {
 		return setupVerifiedAttestation{}, errors.New("no verified attestation subject matched the selected release asset")
 	}
+	if !strings.Contains(actualSAN, expectedSAN) {
+		return setupVerifiedAttestation{}, errors.New("the verified certificate subject does not bind the exact release workflow and tag")
+	}
 	reportHash := sha256.Sum256(output)
 	return setupVerifiedAttestation{
 		ReportSHA256: hex.EncodeToString(reportHash[:]),
-		CertificateSAN: expectedSAN,
+		CertificateSAN: actualSAN,
 	}, nil
 }
 
