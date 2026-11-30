@@ -81,6 +81,70 @@ func runLifecycleRemoteScript(client *ssh.Client, useSudo bool, script string, t
 	return stdout.buffer.String(), nil
 }
 
+func lifecycleUpgradeLockPath(operationID string) (string, error) {
+	if !setupOperationIDPattern.MatchString(operationID) {
+		return "", errors.New("invalid lifecycle operation identity for remote lock")
+	}
+	return "/run/lock/euryphos-setup-upgrade-" + operationID + ".lock", nil
+}
+
+func lifecycleUpgradeLockProbeScript(operationID string) (string, error) {
+	lockPath, err := lifecycleUpgradeLockPath(operationID)
+	if err != nil { return "", err }
+	script := `set -euo pipefail
+lock_dir="/run/lock"
+lock="__LOCK_PATH__"
+[[ -d "$lock_dir" && ! -L "$lock_dir" ]] || { printf '__MARKER__unsafe_lock_directory\\n'; exit 71; }
+[[ "$(stat -c '%u:%g' -- "$lock_dir")" == "0:0" ]] || { printf '__MARKER__unsafe_lock_directory_owner\\n'; exit 72; }
+command -v flock >/dev/null 2>&1 || { printf '__MARKER__flock_missing\\n'; exit 73; }
+[[ ! -L "$lock" ]] || { printf '__MARKER__unsafe_lock_file\\n'; exit 74; }
+[[ ! -e "$lock" || -f "$lock" ]] || { printf '__MARKER__unsafe_lock_file\\n'; exit 74; }
+if flock -n -- "$lock" -c true; then
+  [[ -f "$lock" && ! -L "$lock" && "$(stat -c '%u:%g' -- "$lock")" == "0:0" ]] || { printf '__MARKER__unsafe_lock_file_owner\\n'; exit 75; }
+  printf '__MARKER__idle|%s\\n' "$lock"
+else
+  status=$?
+  if [[ "$status" -eq 1 ]]; then
+    printf '__MARKER__busy|%s\\n' "$lock"
+  else
+    printf '__MARKER__lock_probe_failed\\n'
+    exit 76
+  fi
+fi
+`
+	return strings.ReplaceAll(script, "__LOCK_PATH__", lockPath), nil
+}
+
+func parseLifecycleUpgradeLockOutput(output, operationID string) (string, error) {
+	lockPath, err := lifecycleUpgradeLockPath(operationID)
+	if err != nil { return "", err }
+	lineEnd := strings.IndexByte(output, '\\n')
+	if lineEnd < 0 || strings.TrimSpace(output[lineEnd+1:]) != "" {
+		return "", errors.New("remote upgrade lock probe returned incomplete or unexpected output")
+	}
+	fields := strings.Split(strings.TrimSuffix(output[:lineEnd], "\\r"), "|")
+	if len(fields) == 2 && fields[0] == lifecycleHelperMarker+"busy" && fields[1] == lockPath {
+		return "busy", nil
+	}
+	if len(fields) == 2 && fields[0] == lifecycleHelperMarker+"idle" && fields[1] == lockPath {
+		return "idle", nil
+	}
+	return "", errors.New("remote upgrade lock probe did not return a valid lock state")
+}
+
+func ensureLifecycleUpgradeLockIdle(client *ssh.Client, useSudo bool, operationID string) error {
+	script, err := lifecycleUpgradeLockProbeScript(operationID)
+	if err != nil { return err }
+	output, err := runLifecycleRemoteScript(client, useSudo, script, 15*time.Second, 8<<10)
+	if err != nil { return fmt.Errorf("remote upgrade lock could not be inspected: %w", err) }
+	state, err := parseLifecycleUpgradeLockOutput(output, operationID)
+	if err != nil { return err }
+	if state != "idle" {
+		return errors.New("the previous approved upgrade is still running on the target; wait for it to release its operation lock before reconciling")
+	}
+	return nil
+}
+
 func existingUpgradeConfigBackupScript(operationID, expectedSHA, expectedMode string, expectedSize int64) (string, error) {
 	if !setupOperationIDPattern.MatchString(operationID) || !setupPlanDigestPattern.MatchString(expectedSHA) ||
 		(expectedMode != "400" && expectedMode != "600") || expectedSize <= 0 {
@@ -421,6 +485,10 @@ func (a *setupApp) runApprovedUpgrade(operationID string, target *targetConnecti
 		a.setError(errors.New(detail))
 		a.appendLog("Upgrade stopped before installer execution. No application release activation was started; create a fresh plan after reviewing the target.")
 	}
+	if err := ensureLifecycleUpgradeLockIdle(target.client, target.useSudo, operationID); err != nil {
+		failBeforeInstaller("verify_plan", "the target's per-operation upgrade lock is unavailable", err)
+		return
+	}
 	if err := a.setOperationStep(operationID, "verify_plan", "running", "Re-reading the manifest, protected config, active release and signed package repositories."); err != nil {
 		failBeforeInstaller("verify_plan", "could not journal the target revalidation step", err); return
 	}
@@ -504,9 +572,16 @@ func (a *setupApp) runApprovedUpgrade(operationID string, target *targetConnecti
 	if err := a.setOperationStep(operationID, "execute_installer", "running", "Executing upgrade mode with explicit workstation approval and the exact pinned source commit."); err != nil {
 		failBeforeInstaller("execute_installer", "could not journal the installer execution step", err); return
 	}
-	command := "set -u; trap 'rm -f -- " + tempName + "' EXIT; chmod 700 -- " + tempName + " && "
-	prefix := "env EURYPHOS_CONFIRM_UPGRADE=1 EURYPHOS_SOURCE_BUILD=1 EURYPHOS_SOURCE_SHA=" + sha + " bash " + tempName + " upgrade"
-	if target.useSudo { command += "sudo -n " + prefix } else { command += prefix }
+	lockPath, err := lifecycleUpgradeLockPath(operationID)
+	if err != nil {
+		a.markUpgradeNeedsReconciliation(operationID, "could not create the remote execution lock identity: "+safeOperationError(err)); return
+	}
+	installerScript := "trap 'rm -f -- " + shellSingleQuote(tempName) + "' EXIT; chmod 700 -- " + shellSingleQuote(tempName) +
+		" && env EURYPHOS_CONFIRM_UPGRADE=1 EURYPHOS_SOURCE_BUILD=1 EURYPHOS_SOURCE_SHA=" + sha +
+		" bash " + shellSingleQuote(tempName) + " upgrade"
+	prefix := "flock -n -- " + shellSingleQuote(lockPath) + " bash -c " + shellSingleQuote(installerScript)
+	command := prefix
+	if target.useSudo { command = "sudo -n " + prefix }
 	session, err := target.client.NewSession()
 	if err != nil {
 		a.markUpgradeNeedsReconciliation(operationID, "installer was staged, but SSH disconnected before its execution result could be determined: "+safeOperationError(err)); return
@@ -685,6 +760,10 @@ func (a *setupApp) reconcileUpgradeRemote(operationID string, target *targetConn
 	}
 	record, err := a.journal.Get(operationID)
 	if err != nil { a.markUpgradeNeedsReconciliation(operationID, "could not read the operation journal during reconciliation: "+safeOperationError(err)); return }
+	if err := ensureLifecycleUpgradeLockIdle(target.client, target.useSudo, operationID); err != nil {
+		a.markUpgradeNeedsReconciliation(operationID, reason+"; "+safeOperationError(err))
+		return
+	}
 	if record.RemoteConfigBackupPath == "" {
 		facts, factsErr := inspectExistingUpgradeFacts(record)
 		if factsErr != nil { a.markUpgradeNeedsReconciliation(operationID, reason+"; "+safeOperationError(factsErr)); return }
