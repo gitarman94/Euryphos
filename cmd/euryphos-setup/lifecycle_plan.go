@@ -85,6 +85,20 @@ if [[ "$db_value" == "__duplicate__" ]]; then
   printf '__EURYPHOS_EXISTING_SERVICE__=duplicate_database_path\n'
   exit 0
 fi
+api_addr="$(awk -F= '$1 == "EURYPHOS_API_LISTEN" { count++; value=substr($0,index($0,"=")+1) } END { if (count > 1) print "__duplicate__"; else if (count == 1) print value }' "$config")"
+ui_addr="$(awk -F= '$1 == "EURYPHOS_LISTEN" { count++; value=substr($0,index($0,"=")+1) } END { if (count > 1) print "__duplicate__"; else if (count == 1) print value }' "$config")"
+if [[ "$api_addr" == "__duplicate__" || "$ui_addr" == "__duplicate__" ]]; then
+  printf '__EURYPHOS_EXISTING_SERVICE__=duplicate_listener_config\n'
+  exit 0
+fi
+api_addr="${api_addr:-:80}"
+ui_addr="${ui_addr:-:8080}"
+api_port="${api_addr##*:}"
+ui_port="${ui_addr##*:}"
+if [[ ! "$api_port" =~ ^[0-9]{1,5}$ || ! "$ui_port" =~ ^[0-9]{1,5}$ ]] || (( 10#$api_port < 1 || 10#$api_port > 65535 || 10#$ui_port < 1 || 10#$ui_port > 65535 )); then
+  printf '__EURYPHOS_EXISTING_SERVICE__=invalid_listener_config\n'
+  exit 0
+fi
 db_path="$db_value"
 db_path="${db_path#\"}"
 db_path="${db_path%\"}"
@@ -108,7 +122,7 @@ case "$active_state" in
   active|activating|reloading|deactivating|inactive|failed|dead) ;;
   *) printf '__EURYPHOS_EXISTING_SERVICE__=unknown_service_state\n'; exit 0 ;;
 esac
-printf '__EURYPHOS_EXISTING_SERVICE__=ready|%s|%s|%s|%s|%s|%s|%s|%s\n' "$active_state" "$version" "$db_path" "$db_size" "$load_state" "$config_sha" "$config_size" "$config_mode"
+printf '__EURYPHOS_EXISTING_SERVICE__=ready|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' "$active_state" "$version" "$db_path" "$db_size" "$load_state" "$config_sha" "$config_size" "$config_mode" "$api_port" "$ui_port"
 `
 
 type setupExistingDeploymentFacts struct {
@@ -123,6 +137,8 @@ type setupExistingDeploymentFacts struct {
 	ConfigSHA256       string `json:"config_sha256"`
 	ConfigSizeBytes    int64  `json:"config_size_bytes"`
 	ConfigMode         string `json:"config_mode"`
+	APIListenPort      int    `json:"api_listen_port"`
+	UIListenPort       int    `json:"ui_listen_port"`
 }
 
 type setupExistingServiceInfo struct {
@@ -133,6 +149,8 @@ type setupExistingServiceInfo struct {
 	ConfigSHA256      string
 	ConfigSizeBytes   int64
 	ConfigMode        string
+	APIListenPort      int
+	UIListenPort       int
 }
 
 func deploymentManifestDigest(manifest setupDeploymentManifest, file setupManifestFileInfo) (string, error) {
@@ -192,6 +210,10 @@ func parseExistingServiceInspectionOutput(output string) (setupExistingServiceIn
 			return setupExistingServiceInfo{}, errors.New("the configured SQLite database path is outside /var/lib/euryphos")
 		case "duplicate_database_path":
 			return setupExistingServiceInfo{}, errors.New("the protected configuration contains duplicate EURYPHOS_DB_PATH entries")
+		case "duplicate_listener_config":
+			return setupExistingServiceInfo{}, errors.New("the protected configuration contains duplicate API or web listener entries")
+		case "invalid_listener_config":
+			return setupExistingServiceInfo{}, errors.New("the protected API or web listener must end in a valid TCP port")
 		case "invalid_database_file":
 			return setupExistingServiceInfo{}, errors.New("the configured SQLite database is missing, linked or not a regular file")
 		case "service_not_loaded":
@@ -202,7 +224,7 @@ func parseExistingServiceInspectionOutput(output string) (setupExistingServiceIn
 			return setupExistingServiceInfo{}, errors.New("remote service inspection rejected the existing installation")
 		}
 	}
-	if len(fields) != 9 || fields[0] != "ready" || fields[5] != "loaded" {
+	if len(fields) != 11 || fields[0] != "ready" || fields[5] != "loaded" {
 		return setupExistingServiceInfo{}, errors.New("remote service inspection returned incomplete metadata")
 	}
 	if !validOperationVersion(fields[2]) || !strings.HasPrefix(fields[3], "/var/lib/euryphos/") ||
@@ -224,6 +246,14 @@ func parseExistingServiceInspectionOutput(output string) (setupExistingServiceIn
 	if err != nil || (configMode != 0400 && configMode != 0600) {
 		return setupExistingServiceInfo{}, errors.New("remote configuration permissions are unsafe")
 	}
+	apiPort, err := strconv.Atoi(fields[9])
+	if err != nil || apiPort < 1 || apiPort > 65535 {
+		return setupExistingServiceInfo{}, errors.New("remote API listener port is invalid")
+	}
+	uiPort, err := strconv.Atoi(fields[10])
+	if err != nil || uiPort < 1 || uiPort > 65535 {
+		return setupExistingServiceInfo{}, errors.New("remote web listener port is invalid")
+	}
 	switch fields[1] {
 	case "active", "inactive", "failed", "dead":
 	default:
@@ -231,7 +261,7 @@ func parseExistingServiceInspectionOutput(output string) (setupExistingServiceIn
 	}
 	return setupExistingServiceInfo{
 		ActiveState: fields[1], Version: fields[2], DatabasePath: fields[3], DatabaseSizeBytes: size,
-		ConfigSHA256: strings.ToLower(fields[6]), ConfigSizeBytes: configSize, ConfigMode: fields[8],
+		ConfigSHA256: strings.ToLower(fields[6]), ConfigSizeBytes: configSize, ConfigMode: fields[8], APIListenPort: apiPort, UIListenPort: uiPort,
 	}, nil
 }
 func validOperationVersion(value string) bool {
