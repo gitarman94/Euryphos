@@ -70,6 +70,11 @@ type setupExistingOperationRecord struct {
 	ApprovalConfirmationSHA256 string                          `json:"approval_confirmation_sha256,omitempty"`
 	PreflightAt                 *time.Time                      `json:"preflight_at,omitempty"`
 	PreflightSHA256             string                          `json:"preflight_sha256,omitempty"`
+	StagedAt                    *time.Time                      `json:"staged_at,omitempty"`
+	StagedPath                  string                          `json:"staged_path,omitempty"`
+	StagedSizeBytes             uint64                          `json:"staged_size_bytes,omitempty"`
+	StagedSHA256                string                          `json:"staged_sha256,omitempty"`
+	StagedReceiptSHA256         string                          `json:"staged_receipt_sha256,omitempty"`
 }
 
 func newExistingDeploymentOperation(review setupOperation, artifact setupReleaseVerificationEvidence, now time.Time) (setupOperation, error) {
@@ -429,6 +434,23 @@ func validateExistingOperationRecord(operation setupOperation) error {
 		!record.PreflightAt.After(*operation.ApprovedAt) ||
 		!setupPlanDigestPattern.MatchString(record.PreflightSHA256) {
 		return errors.New("existing-deployment execution preflight metadata is invalid")
+	}
+
+	if record.StagedAt == nil {
+		if record.StagedPath != "" || record.StagedSizeBytes != 0 || record.StagedSHA256 != "" ||
+			record.StagedReceiptSHA256 != "" || successfulExistingOperationStep(operation, "artifact_staging") {
+			return errors.New("existing-deployment staged-artifact metadata is incomplete")
+		}
+	} else {
+		expectedPath := "/var/lib/euryphos/staging/" + operation.ID + "/" + record.Artifact.AssetName
+		if record.PreflightAt == nil || !record.StagedAt.After(*record.PreflightAt) ||
+			!record.StagedAt.After(*operation.ApprovedAt) || record.StagedPath != expectedPath ||
+			record.StagedSizeBytes == 0 || record.StagedSizeBytes > uint64(setupReleaseMaxArchiveBytes) ||
+			record.StagedSHA256 != record.Artifact.AssetSHA256 ||
+			!setupPlanDigestPattern.MatchString(record.StagedReceiptSHA256) ||
+			!successfulExistingOperationStep(operation, "artifact_staging") {
+			return errors.New("existing-deployment staged-artifact receipt is invalid")
+		}
 	}
 
 	expectedConfirmation := "APPROVE EURYPHOS OPERATION " + operation.ID
