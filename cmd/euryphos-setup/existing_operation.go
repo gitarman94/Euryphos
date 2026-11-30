@@ -92,6 +92,7 @@ type setupExistingOperationRecord struct {
 	PublishedReceiptSHA256     string                          `json:"published_receipt_sha256,omitempty"`
 	PublishedPreflightSHA256   string                          `json:"published_preflight_sha256,omitempty"`
 	PublishedPreflightAt       *time.Time                      `json:"published_preflight_at,omitempty"`
+	ActivationBaseline         *existingOperationActivationBaseline `json:"activation_baseline,omitempty"`
 }
 
 func newExistingDeploymentOperation(review setupOperation, artifact setupReleaseVerificationEvidence, now time.Time) (setupOperation, error) {
@@ -519,6 +520,16 @@ func validateExistingOperationRecord(operation setupOperation) error {
 			!setupPlanDigestPattern.MatchString(record.PublishedPreflightSHA256) ||
 			!successfulExistingOperationStep(operation, "release_publication") {
 			return errors.New("existing-deployment published-release receipt is invalid")
+		}
+	}
+
+	if record.ActivationBaseline == nil {
+		if successfulExistingOperationStep(operation, "activation_preflight") {
+			return errors.New("activation preflight step cannot succeed without its saved baseline")
+		}
+	} else {
+		if err := validateExistingOperationActivationBaseline(operation, *record.ActivationBaseline); err != nil {
+			return err
 		}
 	}
 
