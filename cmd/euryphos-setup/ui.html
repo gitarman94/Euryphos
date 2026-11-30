@@ -42,6 +42,13 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="actions"><button id="connect-button" onclick="connectTarget()">Connect and inspect server</button><button class="secondary" onclick="clearCredentials()">Clear credentials</button></div>
 <div id="host-key" class="notice warn hidden"></div>
 <div id="connect-result" class="notice hidden"></div>
+<div id="deployment-inspection-panel" class="plan hidden">
+<h3>Existing deployment · read-only inspection</h3>
+<p class="help">Setup reads the Master deployment manifest through this verified SSH connection. This inspection does not alter files, services, databases or deployment configuration.</p>
+<div id="deployment-inspection-error" class="notice bad hidden"></div>
+<div id="deployment-inspection"></div>
+<div class="actions"><button class="secondary" onclick="inspectExistingDeployment()">Refresh read-only inspection</button></div>
+</div>
 </section>
 
 <section id="layout" class="hidden">
@@ -204,12 +211,73 @@ function renderPlan(plan){
 function connected(){
  const box=document.getElementById("connect-result");
  if(targetState.existing_installation){
-  box.className="notice warn";box.textContent="An Euryphos installation already exists on "+targetState.host+". The clean-install wizard will not overwrite it. When a matching interrupted Setup operation exists in the journal, its history offers a read-only recovery check; existing-deployment changes remain unavailable.";
-  box.classList.remove("hidden");clearCredentials();refreshStatus();return;
+  box.className="notice warn";box.textContent="An Euryphos installation already exists on "+targetState.host+". The clean-install wizard will not overwrite it. Setup can inspect its manifest and offer read-only recovery for a matching interrupted operation.";
+  box.classList.remove("hidden");
+  document.getElementById("deployment-inspection-panel").classList.remove("hidden");
+  clearCredentials();refreshStatus();inspectExistingDeployment();return;
  }
  box.className="notice good";box.textContent="Connected to "+targetState.host+":"+targetState.port+" · "+targetState.os+" "+targetState.version+" · "+targetState.architecture+" · root access verified.";
+ document.getElementById("deployment-inspection-panel").classList.add("hidden");
  renderPreflight("layout-preflight");
  document.getElementById("layout").classList.remove("hidden");show("layout");step(2);clearCredentials();refreshStatus();
+}
+function renderDeploymentInspection(inspection){
+ const root=document.getElementById("deployment-inspection");
+ root.replaceChildren();
+ const manifest=inspection.manifest||{};
+ const master=inspection.master||{};
+ const addRow=(label,value)=>{
+  const row=document.createElement("div");row.className="plan";
+  const name=document.createElement("strong");name.textContent=label;
+  const detail=document.createElement("div");detail.textContent=String(value||"—");
+  row.append(name,detail);root.appendChild(row);
+ };
+ addRow("Deployment ID",manifest.deployment_id);
+ addRow("Profile",manifest.profile);
+ addRow("Manifest schema",manifest.schema_version);
+ addRow("Master node",master.hostname+" · "+master.fqdn+" · "+master.id);
+ addRow("Management endpoint",master.management?master.management.transport+" · "+master.management.host+":"+master.management.port:"Not recorded");
+ addRow("Recorded platform",master.platform?master.platform.family+" "+master.platform.version+" · "+master.platform.architecture:"Not recorded");
+ addRow("Observed service",inspection.service_state);
+ addRow("Installed Master version",inspection.installed_version);
+ const identity=document.createElement("p");
+ identity.className=inspection.target_matches_master?"notice good":"notice warn";
+ identity.textContent=inspection.identity_summary||"Master identity has not been verified.";
+ root.appendChild(identity);
+ const nodes=document.createElement("div");nodes.className="plan";
+ const title=document.createElement("strong");title.textContent="Deployment nodes ("+(manifest.nodes||[]).length+")";nodes.appendChild(title);
+ for(const node of (manifest.nodes||[])){
+  const item=document.createElement("p");
+  const components=(node.components||[]).map(component=>component.name+" "+component.state+(component.version?" · "+component.version:"")).join("; ");
+  item.textContent=node.hostname+" ("+node.fqdn+") · "+(node.roles||[]).join(", ")+" · "+(node.platform?node.platform.family+" "+node.platform.version+" "+node.platform.architecture:"platform unknown")+" · "+components;
+  nodes.appendChild(item);
+ }
+ root.appendChild(nodes);
+ for(const warningText of (inspection.warnings||[])){
+  const warning=document.createElement("p");warning.className="notice warn";warning.textContent=warningText;root.appendChild(warning);
+ }
+ if(!inspection.target_matches_master){
+  const stop=document.createElement("p");stop.className="notice bad";
+  stop.textContent="Identity is not confirmed. Future repair or upgrade plans must remain blocked until the connection is matched to the manifest Master node.";
+  root.appendChild(stop);
+ }
+}
+async function inspectExistingDeployment(){
+ const button=document.querySelector("#deployment-inspection-panel button");
+ const error=document.getElementById("deployment-inspection-error");
+ button.disabled=true;button.textContent="Reading manifest over SSH…";
+ error.classList.add("hidden");
+ document.getElementById("deployment-inspection").textContent="Reading the protected manifest and live service facts from the remote host.";
+ try{
+  const result=await api("/api/inspect-deployment",{});
+  if(result.data.status!=="deployment_inspected")throw new Error("The deployment inspection did not complete.");
+  renderDeploymentInspection(result.data.inspection);
+ }catch(e){
+  document.getElementById("deployment-inspection").replaceChildren();
+  error.textContent=e.message;error.classList.remove("hidden");
+ }finally{
+  button.disabled=false;button.textContent="Refresh read-only inspection";
+ }
 }
 function showConnectError(message){const box=document.getElementById("connect-result");box.className="notice bad";box.textContent=message;box.classList.remove("hidden")}
 function clearCredentials(){document.getElementById("password").value="";document.getElementById("keypass").value=""}
