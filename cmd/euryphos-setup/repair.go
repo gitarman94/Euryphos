@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gitarman94/euryphos/internal/deploymentmanifest"
 )
 
 const repairOperationType = "single_node_repair"
