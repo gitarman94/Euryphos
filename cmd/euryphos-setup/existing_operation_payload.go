@@ -331,11 +331,17 @@ func calculateExistingOperationPayloadReceiptDigest(
 		operation.ExistingOperation.StagedAt == nil ||
 		operation.ExistingOperation.PreflightAt == nil ||
 		!setupPlanDigestPattern.MatchString(operation.ExistingOperation.StagedReceiptSHA256) ||
-		!setupPlanDigestPattern.MatchString(operation.ExistingOperation.PreflightSHA256) ||
 		receipt.Path != existingOperationStageRoot+"/"+operation.ID+"/payload" ||
 		receipt.Version != operation.ExistingOperation.Artifact.VersionTag ||
 		receipt.PreparedAt.IsZero() {
 		return "", errors.New("prepared payload receipt is missing its stage, preflight or version binding")
+	}
+	preflightDigest := operation.ExistingOperation.PayloadPreflightSHA256
+	if preflightDigest == "" {
+		preflightDigest = operation.ExistingOperation.PreflightSHA256
+	}
+	if !setupPlanDigestPattern.MatchString(preflightDigest) {
+		return "", errors.New("prepared payload receipt is missing its original preflight fingerprint")
 	}
 	manifestDigest, err := calculateExistingOperationPayloadManifestDigest(receipt.Files)
 	if err != nil {
@@ -349,7 +355,7 @@ func calculateExistingOperationPayloadReceiptDigest(
 		Target: operation.Target,
 		ManifestSHA256: operation.ManifestSHA256,
 		LiveIdentitySHA256: operation.LiveIdentitySHA256,
-		PreflightSHA256: operation.ExistingOperation.PreflightSHA256,
+		PreflightSHA256: preflightDigest,
 		StageReceiptSHA256: operation.ExistingOperation.StagedReceiptSHA256,
 		PayloadPath: receipt.Path,
 		Version: receipt.Version,
@@ -381,8 +387,10 @@ func recordExistingOperationPayloadReceipt(
 		!receipt.PreparedAt.After(*operation.ExistingOperation.PreflightAt) {
 		return errors.New("prepared payload timestamp is missing, future-dated or outside the verified stage window")
 	}
+	operation.ExistingOperation.PayloadPreflightSHA256 = operation.ExistingOperation.PreflightSHA256
 	digest, err := calculateExistingOperationPayloadReceiptDigest(*operation, receipt)
 	if err != nil {
+		operation.ExistingOperation.PayloadPreflightSHA256 = ""
 		return err
 	}
 	if receipt.ReceiptSHA256 != "" && receipt.ReceiptSHA256 != digest {
