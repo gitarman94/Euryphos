@@ -860,12 +860,11 @@ func (a *setupApp) recoverVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	command := "set -eu; test \"$(systemctl is-active euryphos.service)\" = active; " +
-		"test -x /opt/euryphos/current/euryphos-server; " +
-		"version=\"$(cat /opt/euryphos/current/VERSION)\"; " +
-		"printf '__EURYPHOS_VERSION__=%s\\n' \"$version\"; " +
-		"health=\"$(curl -fsS --connect-timeout 3 --max-time 8 http://127.0.0.1:80/api/health)\"; " +
-		"printf '__EURYPHOS_HEALTH__=%s\\n' \"$health\""
+	command, err := buildRecoveryVerificationCommand(sourceCommit, target.useSudo)
+	if err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
+		return
+	}
 	output, err := remoteOutputWithContext(ctx, client, command)
 	if err != nil {
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "read-only recovery verification failed; the operation remains interrupted: " + err.Error()})
@@ -895,6 +894,30 @@ func (a *setupApp) recoverVerify(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 	a.appendLog(fmt.Sprintf("Recovered interrupted operation %s after read-only verification of release %s and Master health.", record.ID, expectedVersion))
 	writeSetup(w, http.StatusOK, apiResponse{"status": "operation_recovered", "operation_id": record.ID, "version": expectedVersion})
+}
+
+func buildRecoveryVerificationCommand(sourceCommit string, useSudo bool) (string, error) {
+	if !setupCommitPattern.MatchString(sourceCommit) {
+		return "", errors.New("invalid pinned source commit")
+	}
+	pgrep := "pgrep"
+	if useSudo {
+		pgrep = "sudo -n pgrep"
+	}
+	processPattern := "[e]uryphos-setup-" + sourceCommit[:12] + "-[0-9a-f]{24}\\.sh install"
+	command := "set -eu; command -v pgrep >/dev/null 2>&1 || exit 127; " +
+		"if " + pgrep + " -f '" + processPattern + "' >/dev/null 2>&1; then " +
+		"echo '__EURYPHOS_INSTALLER_RUNNING__=yes'; exit 29; " +
+		"else status=$?; if [ \"$status\" -ne 1 ]; then exit \"$status\"; fi; fi; " +
+		"test -s /var/lib/euryphos/deployment/manifest.json; " +
+		"jq -e 'type == \"object\" and .schema_version == 1 and (.deployment_id | type == \"string\" and length > 0) and (.master_node_id | type == \"string\" and length > 0) and (.nodes | type == \"array\" and length > 0) and (.master_node_id as $master | any(.nodes[]; .id == $master))' /var/lib/euryphos/deployment/manifest.json >/dev/null; " +
+		"test \"$(systemctl is-active euryphos.service)\" = active; " +
+		"test -x /opt/euryphos/current/euryphos-server; " +
+		"version=\"$(cat /opt/euryphos/current/VERSION)\"; " +
+		"printf '__EURYPHOS_VERSION__=%s\\n' \"$version\"; " +
+		"health=\"$(curl -fsS --connect-timeout 3 --max-time 8 http://127.0.0.1:80/api/health)\"; " +
+		"printf '__EURYPHOS_HEALTH__=%s\\n' \"$health\""
+	return command, nil
 }
 
 func validateRecoveryOutput(output, sourceCommit string) (string, error) {
