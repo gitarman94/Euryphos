@@ -120,7 +120,7 @@ func calculateExistingOperationRollbackInputsReceiptDigest(
 ) (string, error) {
 	record := operation.ExistingOperation
 	if operation.Kind != "existing_operation" || record == nil || record.ActivationBaseline == nil ||
-		record.ServiceQuiescedAt == nil ||
+		record.ServiceQuiescedAt == nil || receipt.State != "created" ||
 		!setupPlanDigestPattern.MatchString(record.ServiceQuiescenceReceiptSHA256) ||
 		receipt.Path != existingOperationStageRoot+"/"+operation.ID+"/"+existingOperationRollbackInputsPath ||
 		receipt.CapturedAt.IsZero() || !receipt.CapturedAt.After(*record.ServiceQuiescedAt) ||
