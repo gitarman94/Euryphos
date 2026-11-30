@@ -118,3 +118,34 @@ func TestSetupManifestReadCommandUsesOnlyFixedPath(t *testing.T) {
 		t.Fatalf("sudo manifest command = %q",privileged)
 	}
 }
+
+func TestSetupDeploymentManifestRejectsDuplicateRolesAndComponents(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		mutate func(*setupDeploymentManifest)
+	}{
+		{
+			name: "duplicate roles",
+			mutate: func(manifest *setupDeploymentManifest) {
+				manifest.Nodes[0].Roles = append(manifest.Nodes[0].Roles, "master")
+			},
+		},
+		{
+			name: "duplicate components",
+			mutate: func(manifest *setupDeploymentManifest) {
+				manifest.Nodes[0].Components = append(manifest.Nodes[0].Components, manifest.Nodes[0].Components[0])
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			manifest, err := parseSetupManifestOutput(setupManifestResponse(validSetupManifestJSON, "euryphos", "600", fmt.Sprint(len(validSetupManifestJSON))))
+			if err != nil {
+				t.Fatalf("parse fixture manifest: %v", err)
+			}
+			test.mutate(&manifest)
+			if err := manifest.validate(); err == nil {
+				t.Fatal("expected duplicate manifest records to be rejected")
+			}
+		})
+	}
+}
