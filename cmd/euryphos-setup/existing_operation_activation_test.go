@@ -12,7 +12,8 @@ import (
 func TestActivationInspectionScriptIsReadOnlyAndBindsInstallerPaths(t *testing.T) {
 	review,evidence,now:=existingOperationTestInputs(t)
 	op,err:=newExistingDeploymentOperation(review,evidence,now);if err!=nil{t.Fatal(err)}
-	op.ExistingOperation.PublishedAt=ptrTime(now.Add(time.Minute))
+	if err=approveExistingDeploymentOperation(&op,"root","APPROVE EURYPHOS OPERATION "+op.ID,now.Add(time.Minute));err!=nil{t.Fatal(err)}
+	op.ExistingOperation.PublishedAt=ptrTime(now.Add(2*time.Minute))
 	op.ExistingOperation.PublishedReleasePath="/opt/euryphos/releases/"+existingOperationVersionDirectoryName(evidence.VersionTag,evidence.AssetSHA256)
 	op.ExistingOperation.PublishedVersionDirName=existingOperationVersionDirectoryName(evidence.VersionTag,evidence.AssetSHA256)
 	op.ExistingOperation.PublishedVersion=evidence.VersionTag
