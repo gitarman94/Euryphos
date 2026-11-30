@@ -722,11 +722,43 @@ function renderOperationHistory(items,available,error){
           " · mode "+record.service_quiescence_mode+
           " · receipt SHA-256 "+record.service_quiescence_receipt_sha256+
           ". The old release, unit, configuration and enabled state remain unchanged.";
-         const finalButton=document.createElement("button");
-         finalButton.type="button";finalButton.textContent="Capture final SQLite rollback snapshot";
-         const finalResult=document.createElement("p");finalResult.className="notice hidden";
-         finalButton.onclick=()=>createFinalRollbackSnapshotFromUI(op,finalResult,finalButton);
-         entry.append(quiesced,finalButton,finalResult);
+         entry.append(quiesced);
+         if(record.rollback_inputs_at){
+          const rollbackInputs=document.createElement("p");
+          rollbackInputs.textContent="Exact unit/config rollback copies captured at "+new Date(record.rollback_inputs_at).toLocaleString()+
+           " · "+record.rollback_inputs_path+
+           " · unit SHA-256 "+record.rollback_inputs_unit_sha256+
+           " · config SHA-256 "+record.rollback_inputs_config_sha256+
+           ". The live files remain untouched.";
+          const inspectRollback=document.createElement("button");
+          inspectRollback.type="button";inspectRollback.textContent="Verify rollback-input copies (read-only)";
+          const inspectRollbackResult=document.createElement("p");inspectRollbackResult.className="notice hidden";
+          inspectRollback.onclick=()=>inspectExistingDeploymentRollbackInputsFromUI(op,inspectRollbackResult,inspectRollback);
+          const finalButton=document.createElement("button");
+          finalButton.type="button";finalButton.textContent="Capture final SQLite rollback snapshot";
+          const finalResult=document.createElement("p");finalResult.className="notice hidden";
+          finalButton.onclick=()=>createFinalRollbackSnapshotFromUI(op,finalResult,finalButton);
+          entry.append(rollbackInputs,inspectRollback,inspectRollbackResult,finalButton,finalResult);
+         }else{
+          const rollbackNote=document.createElement("p");
+          rollbackNote.textContent="Before the final SQLite snapshot, preserve the exact current systemd unit and Euryphos environment file. Setup verifies the saved hashes and inactive service, then copies both into the private operation directory. It does not alter the live files.";
+          const rollbackFile=document.createElement("input");
+          rollbackFile.type="file";rollbackFile.accept=".sqlite,application/octet-stream";
+          rollbackFile.setAttribute("aria-label","Reselect approved off-host SQLite recovery backup for rollback-input capture");
+          const rollbackDestination=document.createElement("input");
+          rollbackDestination.type="text";rollbackDestination.maxLength=128;
+          rollbackDestination.value=op.off_host_destination||"";
+          rollbackDestination.placeholder="Previously approved off-host destination label";
+          const rollbackButton=document.createElement("button");
+          rollbackButton.type="button";rollbackButton.textContent="Capture unit/config rollback copies";
+          const rollbackResult=document.createElement("p");rollbackResult.className="notice hidden";
+          rollbackButton.onclick=()=>captureExistingDeploymentRollbackInputsFromUI(op,rollbackFile,rollbackDestination,rollbackResult,rollbackButton);
+          const inspectRollback=document.createElement("button");
+          inspectRollback.type="button";inspectRollback.textContent="Inspect rollback-input capture (read-only)";
+          const inspectRollbackResult=document.createElement("p");inspectRollbackResult.className="notice hidden";
+          inspectRollback.onclick=()=>inspectExistingDeploymentRollbackInputsFromUI(op,inspectRollbackResult,inspectRollback);
+          entry.append(rollbackNote,rollbackFile,rollbackDestination,rollbackButton,inspectRollback,rollbackResult,inspectRollbackResult);
+         }
         }else{
          const quiesceNote=document.createElement("p");
          quiesceNote.textContent="The final rollback snapshot must be captured with euryphos.service inactive. Setup will verify the approved target, release, systemd unit, configuration, SQLite health and both recovery copies. If the baseline shows the service active, Setup will stop only euryphos.service after explicit typed confirmation; it will not switch releases, replace the unit, alter configuration, touch SQLite or restart the service.";
@@ -1019,6 +1051,56 @@ async function inspectExistingDeploymentServiceQuiescenceFromUI(operation,status
   status.className="notice bad";status.textContent=e.message;
  }finally{
   button.disabled=false;button.textContent="Inspect service-quiescence state (read-only)";
+ }
+}
+async function captureExistingDeploymentRollbackInputsFromUI(operation,fileInput,destinationInput,status,button){
+ const file=fileInput.files&&fileInput.files[0];
+ const destination=destinationInput.value.trim();
+ if(!file){status.className="notice bad";status.textContent="Reselect the exact approved off-host SQLite recovery backup.";status.classList.remove("hidden");return}
+ if(file.name!==operation.backup_name){status.className="notice bad";status.textContent="The selected filename must match "+operation.backup_name+".";status.classList.remove("hidden");return}
+ if(Number(file.size)!==Number(operation.backup_size_bytes)){status.className="notice bad";status.textContent="The selected file size does not match the approved same-host snapshot.";status.classList.remove("hidden");return}
+ if(destination!==(operation.off_host_destination||"")){status.className="notice bad";status.textContent="The destination label must match the approved recovery-copy record.";status.classList.remove("hidden");return}
+ const body=new FormData();body.append("backup_file",file,file.name);body.append("destination",destination);
+ const url="/api/capture-existing-deployment-rollback-inputs?operation_id="+encodeURIComponent(operation.id);
+ button.disabled=true;button.textContent="Capturing private rollback copies…";
+ status.className="notice";status.textContent="Rechecking the target, inactive service, baseline, SQLite health and both recovery copies. Capturing exact systemd unit/config files into the private operation directory.";
+ status.classList.remove("hidden");
+ try{
+  const response=await fetch(url,{method:"POST",headers:{"X-Euryphos-Setup-Token":setupToken},body,cache:"no-store"});
+  const data=await response.json().catch(()=>({error:"Unexpected local Setup response"}));
+  if(!response.ok)throw new Error(data.error||"Rollback-input capture failed");
+  if(data.activation_enabled!==false||data.execution_enabled!==false)throw new Error("The server returned an unexpected activation/execution state.");
+  status.className="notice good";
+  status.textContent="Private rollback copies captured at "+data.rollback_inputs_path+
+   " · unit SHA-256 "+data.unit_sha256+
+   " · config SHA-256 "+data.config_sha256+
+   ". Live files, service and SQLite were not changed.";
+  await refreshStatus();
+ }catch(e){
+  status.className="notice bad";status.textContent=e.message+
+   ". If the remote capture may have started, inspect its directory before retrying; Setup will not replay it automatically.";
+ }finally{
+  button.disabled=false;button.textContent="Capture unit/config rollback copies";
+ }
+}
+async function inspectExistingDeploymentRollbackInputsFromUI(operation,status,button){
+ button.disabled=true;button.textContent="Inspecting rollback-input directory…";
+ status.className="notice";status.textContent="Read-only verification of the private unit/config copies. No remote file will be changed.";
+ status.classList.remove("hidden");
+ try{
+  const result=await api("/api/inspect-existing-deployment-rollback-inputs",{operation_id:operation.id});
+  const data=result.data||{};
+  if(data.activation_enabled!==false||data.execution_enabled!==false)throw new Error("The server returned an unexpected activation/execution state.");
+  status.className=data.requires_manual_inspection?"notice bad":"notice good";
+  status.textContent=(data.message||"Rollback-input inspection completed.")+
+   (data.rollback_inputs_path?" · "+data.rollback_inputs_path:"")+
+   (data.unit_sha256?" · unit SHA-256 "+data.unit_sha256:"")+
+   (data.config_sha256?" · config SHA-256 "+data.config_sha256:"");
+  await refreshStatus();
+ }catch(e){
+  status.className="notice bad";status.textContent=e.message;
+ }finally{
+  button.disabled=false;button.textContent="Inspect rollback-input capture (read-only)";
  }
 }
 async function createFinalRollbackSnapshotFromUI(operation,status,button){
