@@ -270,7 +270,7 @@ func validateSetupReleaseVerificationEvidence(evidence setupReleaseVerificationE
 	if evidence.Architecture != assetArchitecture || evidence.AssetName != expectedAsset {
 		return errors.New("the selected release asset does not match the target architecture")
 	}
-	if evidence.AssetSizeBytes <= 0 || evidence.AssetSizeBytes > setupReleaseMaxArchiveBytes ||
+	if evidence.AssetSizeBytes < 0 || evidence.AssetSizeBytes > setupReleaseMaxArchiveBytes ||
 		evidence.ChecksumsName != euryphosReleaseChecksums ||
 		!setupPlanDigestPattern.MatchString(evidence.AssetSHA256) ||
 		!setupPlanDigestPattern.MatchString(evidence.ChecksumsSHA256) ||
