@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -200,4 +201,29 @@ func containsFinding(findings []existingPlanFinding, code string) bool {
 		}
 	}
 	return false
+}
+
+func TestExistingDeploymentPlanUIStaysPreviewOnly(t *testing.T) {
+	page, err := os.ReadFile("ui.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(page)
+	for _, required := range []string{
+		"/api/plan-existing-deployment",
+		"Generate read-only change plan",
+		"Execution enabled:",
+		"Approval enabled:",
+		"Potential operational impact",
+		"Required checks before any future change",
+	} {
+		if !strings.Contains(content, required) {
+			t.Fatalf("Setup UI missing existing-deployment plan element %q", required)
+		}
+	}
+	for _, forbidden := range []string{"Approve existing deployment", "Execute existing deployment", "Resume existing deployment"} {
+		if strings.Contains(content, forbidden) {
+			t.Fatalf("Setup UI must not expose unsupported action %q", forbidden)
+		}
+	}
 }
