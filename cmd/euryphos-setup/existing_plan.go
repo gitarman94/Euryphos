@@ -45,7 +45,6 @@ type existingDeploymentPlan struct {
 	ID                 string                 `json:"id"`
 	Digest             string                 `json:"digest"`
 	GeneratedAt        time.Time              `json:"generated_at"`
-	ValidUntil         time.Time              `json:"valid_until"`
 	Operation          string                 `json:"operation"`
 	OperationLabel     string                 `json:"operation_label"`
 	Disposition        string                 `json:"disposition"`
@@ -67,7 +66,6 @@ type existingDeploymentPlan struct {
 type existingDeploymentPlanDigestPayload struct {
 	ID                 string                 `json:"id"`
 	GeneratedAt        time.Time              `json:"generated_at"`
-	ValidUntil         time.Time              `json:"valid_until"`
 	Operation          string                 `json:"operation"`
 	OperationLabel     string                 `json:"operation_label"`
 	Disposition        string                 `json:"disposition"`
@@ -111,7 +109,6 @@ func buildExistingDeploymentPlan(manifest setupDeploymentManifest, target target
 	plan := existingDeploymentPlan{
 		ID:                hex.EncodeToString(idBytes),
 		GeneratedAt:       now,
-		ValidUntil:        now.Add(15 * time.Minute),
 		Operation:         operation,
 		OperationLabel:    label,
 		Disposition:       "preview_only",
@@ -251,7 +248,7 @@ func buildExistingDeploymentPlan(manifest setupDeploymentManifest, target target
 
 func calculateExistingDeploymentPlanDigest(plan existingDeploymentPlan) (string, error) {
 	payload := existingDeploymentPlanDigestPayload{
-		ID: plan.ID, GeneratedAt: plan.GeneratedAt, ValidUntil: plan.ValidUntil,
+		ID: plan.ID, GeneratedAt: plan.GeneratedAt,
 		Operation: plan.Operation, OperationLabel: plan.OperationLabel,
 		Disposition: plan.Disposition, ExecutionEnabled: plan.ExecutionEnabled,
 		ApprovalEnabled: plan.ApprovalEnabled, Readiness: plan.Readiness,
