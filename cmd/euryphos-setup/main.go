@@ -75,6 +75,8 @@ func run() error {
 	mux.HandleFunc("GET /api/deployment/manifest", app.requireLocalToken(app.inspectDeploymentManifest))
 	mux.HandleFunc("POST /api/deployment/plan", app.requireLocalToken(app.createExistingDeploymentPlan))
 	mux.HandleFunc("POST /api/deployment/approve", app.requireLocalToken(app.approveExistingDeploymentPlan))
+	mux.HandleFunc("POST /api/deployment/execute", app.requireLocalToken(app.executeApprovedUpgrade))
+	mux.HandleFunc("POST /api/deployment/reconcile", app.requireLocalToken(app.reconcileApprovedUpgrade))
 	mux.HandleFunc("POST /api/disconnect", app.requireLocalToken(app.disconnect))
 
 	server := &http.Server{
