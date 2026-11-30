@@ -61,6 +61,15 @@ jobs:
             test -s euryphos-linux-amd64.tar.gz
             test -s euryphos-linux-arm64.tar.gz
           )
+      - name: Verify release provenance permissions and action pin
+        run: |
+          grep -Fq "id-token: write" .github/workflows/release.yml
+          grep -Fq "attestations: write" .github/workflows/release.yml
+          grep -Fq "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6" .github/workflows/release.yml
+          grep -Fq "subject-path:" .github/workflows/release.yml
+          grep -Fq "euryphos-linux-amd64.tar.gz" .github/workflows/release.yml
+          grep -Fq "euryphos-linux-arm64.tar.gz" .github/workflows/release.yml
+          grep -Fq "SHA256SUMS" .github/workflows/release.yml
       - name: Build server
         run: go build -trimpath ./cmd/euryphos-server
       - name: Build workstation Setup

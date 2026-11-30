@@ -7,6 +7,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   publish:
@@ -33,6 +35,11 @@ jobs:
       - name: Build release archives and checksums
         run: |
           scripts/package-release.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/euryphos-release"
+
+      - name: Generate signed build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/euryphos-release/*
 
       - name: Publish GitHub Release
         env:
