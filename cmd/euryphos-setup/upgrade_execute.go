@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"path"
 	"reflect"
 	"strconv"
@@ -104,6 +103,9 @@ func parseUpgradeExecutionOutput(output string) (upgradeExecutionResult, error) 
 }
 
 func validateUpgradeExecutionResult(plan *setupPlan, result upgradeExecutionResult) error {
+	if result.Status != "ok" {
+		return errors.New("upgrade result status is not ok")
+	}
 	if plan == nil || plan.UpgradeBaseline == nil || !setupCommitPattern.MatchString(plan.SourceCommit) ||
 		!setupPlanDigestPattern.MatchString(plan.SourceArchiveSHA256) {
 		return errors.New("upgrade result has no complete approved baseline or artifact identity")
@@ -324,6 +326,10 @@ func (a *setupApp) runUpgradeOperation(plan *setupPlan) {
 	}()
 	fail := func(err error, output string) {
 		if a.journal != nil {
+			backupPath, backupSHA := captureUpgradeBackupMarkers(output)
+			if backupPath != "" && backupSHA != "" {
+				_ = a.journal.recordUpgradeBackupReference(plan.ID, backupPath, backupSHA)
+			}
 			rollback := captureUpgradeRollbackMarker(output)
 			if rollback != "" {
 				_ = a.journal.recordUpgradeRollbackOutcome(plan.ID, rollback)
@@ -508,6 +514,39 @@ func (j *operationJournal) recordUpgradeRollbackOutcome(id, outcome string) erro
 		}
 		record.UpdatedAt = now
 		addOperationEvent(record, now, string(record.State), "run_upgrade", "Upgrade rollback outcome recorded: "+outcome+".")
+		return nil
+	})
+}
+
+func captureUpgradeBackupMarkers(output string) (string, string) {
+	var backupPath, backupSHA string
+	for _, line := range strings.Split(output, "\n") {
+		if strings.HasPrefix(line, "__EURYPHOS_UPGRADE_BACKUP_PATH__=") {
+			backupPath = strings.TrimSpace(strings.TrimPrefix(line, "__EURYPHOS_UPGRADE_BACKUP_PATH__="))
+		}
+		if strings.HasPrefix(line, "__EURYPHOS_UPGRADE_BACKUP_SHA256__=") {
+			backupSHA = strings.TrimSpace(strings.TrimPrefix(line, "__EURYPHOS_UPGRADE_BACKUP_SHA256__="))
+		}
+	}
+	return backupPath, backupSHA
+}
+
+func (j *operationJournal) recordUpgradeBackupReference(id, backupPath, backupSHA string) error {
+	if !strings.HasPrefix(backupPath, "/var/lib/euryphos/backups/upgrades/") ||
+		!strings.HasSuffix(backupPath, "/database.sqlite") ||
+		path.Clean(backupPath) != backupPath ||
+		!setupPlanDigestPattern.MatchString(backupSHA) {
+		return errors.New("upgrade backup reference is invalid")
+	}
+	return j.update(id, func(record *operationRecord, now time.Time) error {
+		if record.Type != upgradeOperationType ||
+			(record.State != operationRunning && record.State != operationFailed && record.State != operationInterrupted) {
+			return errors.New("upgrade backup reference requires a running, failed or interrupted upgrade")
+		}
+		record.UpgradeBackupPath = backupPath
+		record.UpgradeBackupSHA256 = backupSHA
+		record.UpdatedAt = now
+		addOperationEvent(record, now, string(record.State), "run_upgrade", "Verified pre-upgrade database backup reference recorded.")
 		return nil
 	})
 }
