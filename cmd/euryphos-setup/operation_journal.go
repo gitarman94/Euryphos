@@ -299,11 +299,18 @@ func validateOperationRecord(record operationRecord) error {
 		if !setupPlanDigestPattern.MatchString(record.UpgradeBackupSHA256) {
 			return errors.New("upgrade journal contains an invalid database backup SHA-256")
 		}
+	}
+	if record.UpgradeReleasePath != "" || record.UpgradeVersion != "" {
 		if !strings.HasPrefix(record.UpgradeReleasePath, "/opt/euryphos/releases/") ||
 			filepath.Clean(record.UpgradeReleasePath) != record.UpgradeReleasePath ||
 			record.UpgradeVersion == "" {
 			return errors.New("upgrade journal contains an invalid release outcome")
 		}
+	}
+	if record.Type == upgradeOperationType && record.State == operationCompleted &&
+		(record.UpgradeBackupPath == "" || record.UpgradeBackupSHA256 == "" ||
+			record.UpgradeReleasePath == "" || record.UpgradeVersion == "") {
+		return errors.New("completed upgrade journal record is missing its verified backup or release outcome")
 	}
 	switch record.UpgradeRollbackOutcome {
 	case "", "not_needed", "application_restored_database_preserved", "incomplete":
@@ -617,6 +624,11 @@ func (j *operationJournal) complete(id string) error {
 				return fmt.Errorf("cannot complete operation while step %q is %q", step.ID, step.State)
 			}
 		}
+		if record.Type == upgradeOperationType &&
+			(record.UpgradeBackupPath == "" || record.UpgradeBackupSHA256 == "" ||
+				record.UpgradeReleasePath == "" || record.UpgradeVersion == "") {
+			return errors.New("cannot complete upgrade without a verified backup reference and release identity")
+		}
 		record.State = operationCompleted
 		record.CompletedAt = timePointer(now)
 		record.UpdatedAt = now
@@ -626,9 +638,6 @@ func (j *operationJournal) complete(id string) error {
 		case repairOperationType:
 			record.Result = "Single-node repair and listener reconfiguration completed; deployment identity, active release, service state and approved listener values were reverified."
 		case upgradeOperationType:
-			if record.UpgradeBackupPath == "" || record.UpgradeBackupSHA256 == "" || record.UpgradeReleasePath == "" || record.UpgradeVersion == "" {
-				return errors.New("cannot complete upgrade without a verified database backup reference and release identity")
-			}
 			record.Result = "Single-node upgrade completed and postconditions were reverified. Prior application release retained; verified SQLite backup preserved; live database was not replaced."
 		default:
 			record.Result = "Initial Master installation and local health verification completed."
