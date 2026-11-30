@@ -231,8 +231,8 @@ upgrade_installation() {
   printf '__EURYPHOS_UPGRADE_RESULT__=ok\n'
   printf '__EURYPHOS_UPGRADE_VERSION__=%s\n' "$version"
   printf '__EURYPHOS_UPGRADE_RELEASE_PATH__=%s\n' "$new_release"
-  printf '__EURYPHOS_UPGRADE_BACKUP_PATH__=%s\n' "$backup_path/database.sqlite"
-  printf '__EURYPHOS_UPGRADE_BACKUP_SHA256__=%s\n' "$backup_sha"
+
+
   printf '__EURYPHOS_UPGRADE_DATABASE_SCHEMA__=%s\n' "$version_check"
   printf '__EURYPHOS_UPGRADE_SERVICE_STATE__=%s\n' "$active_state"
   printf '__EURYPHOS_UPGRADE_SERVICE_ENABLED__=%s\n' "$enabled_state"
