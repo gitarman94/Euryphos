@@ -457,7 +457,7 @@ func (j *operationJournal) start(id string) error {
 		record.State = operationRunning
 		record.StartedAt = timePointer(now)
 		record.UpdatedAt = now
-		record.RecoveryNotes = "If Setup exits before completion, inspect the target before retrying; remote side effects are not replayed automatically."
+		record.RecoveryNotes = "If Setup exits before completion, reconnect to the same verified target. Use read-only postcondition recovery only if the expected release, valid manifest, active service and healthy Master can all be proven; otherwise inspect the target manually. Remote side effects are not replayed automatically."
 		addOperationEvent(record, now, string(record.State), "", "Execution started after the approved plan was revalidated.")
 		return nil
 	})
@@ -516,7 +516,7 @@ func (j *operationJournal) failStep(id, stepID, failure string) error {
 		record.State = operationFailed
 		record.Failure = step.Error
 		record.RecoveryState = operationRecoveryManualReview
-		record.RecoveryNotes = "Remote execution may have partially changed the target. Inspect the service and deployment manifest over verified SSH before attempting any further action. Do not rerun this operation automatically."
+		record.RecoveryNotes = "Remote execution may have partially changed the target. Reconnect over verified SSH and use the read-only postcondition check where the target contains an Euryphos installation; otherwise inspect the host manually. Never rerun the installer automatically."
 		record.UpdatedAt = now
 		addOperationEvent(record, now, string(record.State), stepID, "Step failed; manual target inspection is required.")
 		return nil
@@ -537,7 +537,7 @@ func (j *operationJournal) fail(id, failure string) error {
 			}
 		}
 		record.RecoveryState = operationRecoveryManualReview
-		record.RecoveryNotes = "The operation did not finish normally. Inspect the target over verified SSH before retrying; no automatic replay or rollback is available from this journal."
+		record.RecoveryNotes = "The operation did not finish normally. Reconnect over verified SSH and use read-only postcondition verification if an Euryphos installation is present; otherwise inspect the host manually. No installer retry or rollback is automatic."
 		record.UpdatedAt = now
 		addOperationEvent(record, now, string(record.State), "", "Operation failed; manual target inspection is required.")
 		return nil
