@@ -23,9 +23,9 @@ func existingOperationTestInputs(t *testing.T) (setupOperation, setupReleaseVeri
 			Host: "debian01.example.test",
 			Port: 22,
 			Username: "root",
-			OS: "debian",
+			OS: "Debian",
 			Version: "13",
-			Architecture: "amd64",
+			Architecture: "x86_64",
 			Fingerprint: "SHA256:verified-host-key",
 		},
 		Impact: []string{
@@ -130,6 +130,27 @@ func TestExistingDeploymentOperationRequiresFreshReviewAndOffHostMatch(t *testin
 	withoutBackup.OffHostDestination = ""
 	if _, err := newExistingDeploymentOperation(withoutBackup, evidence, now); err == nil {
 		t.Fatal("operation without an off-host copy confirmation was accepted")
+	}
+}
+
+func TestReleaseAssetArchitectureMapsKernelNamesToPublishedAssets(t *testing.T) {
+	cases := []struct {
+		input string
+		want string
+	}{
+		{input: "amd64", want: "amd64"},
+		{input: "x86_64", want: "amd64"},
+		{input: "arm64", want: "arm64"},
+		{input: "aarch64", want: "arm64"},
+	}
+	for _, test := range cases {
+		got, ok := releaseAssetArchitecture(test.input)
+		if !ok || got != test.want {
+			t.Errorf("releaseAssetArchitecture(%q) = %q, %v; want %q, true", test.input, got, ok, test.want)
+		}
+	}
+	if _, ok := releaseAssetArchitecture("i386"); ok {
+		t.Fatal("unsupported architecture was accepted")
 	}
 }
 
