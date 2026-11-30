@@ -124,8 +124,12 @@ func validateUpgradeExecutionResult(plan *setupPlan, result upgradeExecutionResu
 	if !setupPlanDigestPattern.MatchString(result.BackupSHA256) {
 		return errors.New("upgrade result backup SHA-256 is missing or invalid")
 	}
-	if result.SchemaVersion != plan.UpgradeBaseline.TargetSchemaVersion {
-		return fmt.Errorf("upgrade result schema version %d does not match the approved target version %d", result.SchemaVersion, plan.UpgradeBaseline.TargetSchemaVersion)
+	expectedSchema := plan.UpgradeBaseline.TargetSchemaVersion
+	if plan.UpgradeBaseline.Inspection.ServiceState == "inactive" {
+		expectedSchema = plan.UpgradeBaseline.DatabaseSchemaVersion
+	}
+	if result.SchemaVersion != expectedSchema {
+		return fmt.Errorf("upgrade result schema version %d does not match the expected post-upgrade version %d", result.SchemaVersion, expectedSchema)
 	}
 	if result.ServiceState != plan.UpgradeBaseline.Inspection.ServiceState ||
 		result.ServiceEnabled != plan.UpgradeBaseline.ServiceEnabled {
@@ -333,6 +337,7 @@ func (a *setupApp) runUpgradeOperation(plan *setupPlan) {
 	}()
 	fail := func(err error, output string) {
 		if a.journal != nil {
+			_ = a.journal.fail(plan.ID, err.Error())
 			backupPath, backupSHA := captureUpgradeBackupMarkers(output)
 			if backupPath != "" && backupSHA != "" {
 				_ = a.journal.recordUpgradeBackupReference(plan.ID, backupPath, backupSHA)
@@ -341,7 +346,6 @@ func (a *setupApp) runUpgradeOperation(plan *setupPlan) {
 			if rollback != "" {
 				_ = a.journal.recordUpgradeRollbackOutcome(plan.ID, rollback)
 			}
-			_ = a.journal.fail(plan.ID, err.Error())
 		}
 		a.setError(err)
 		a.appendLog("Single-node upgrade did not complete. The operation was not replayed; inspect the journal and remote snapshot before taking another action.")
@@ -479,7 +483,11 @@ func (a *setupApp) runUpgradeOperation(plan *setupPlan) {
 		return
 	}
 	a.mu.Lock()
-	a.lastOperationResult = fmt.Sprintf("Single-node upgrade to %s completed. The prior application release was retained and verified SQLite backup is stored at %s. The live database was not replaced during rollback.", executionResult.Version, executionResult.BackupPath)
+	if plan.UpgradeBaseline.Inspection.ServiceState == "inactive" {
+		a.lastOperationResult = fmt.Sprintf("Single-node upgrade to %s completed with the service left inactive. Verified SQLite backup is stored at %s. Database schema migration is deferred until the service is next started; the live database was not replaced.", executionResult.Version, executionResult.BackupPath)
+	} else {
+		a.lastOperationResult = fmt.Sprintf("Single-node upgrade to %s completed. Verified SQLite backup is stored at %s. Database schema migration and API/UI health were verified; the live database was not replaced during rollback.", executionResult.Version, executionResult.BackupPath)
+	}
 	a.lastError = ""
 	a.mu.Unlock()
 	a.appendLog("Single-node upgrade completed; active release, deployment identity, SQLite schema/integrity, listeners and service state were reverified.")
