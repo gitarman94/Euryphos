@@ -26,6 +26,7 @@ const (
 	setupReleaseMaxVerifierOutputBytes = 8 << 20
 	setupReleaseVerifierTimeout     = 3 * time.Minute
 	setupReleaseMinimumGHVersion    = "2.63.0"
+	euryphosGitHubActionsBuildType  = "https://actions.github.io/buildtypes/workflow/v1"
 )
 
 var setupReleaseGHVersionPattern = regexp.MustCompile("^([0-9]+)\\.([0-9]+)\\.([0-9]+)$")
@@ -144,6 +145,7 @@ type ghAttestationEntry struct {
 			PredicateType string `json:"predicateType"`
 			Predicate     struct {
 				BuildDefinition struct {
+					BuildType string `json:"buildType"`
 					ExternalParameters struct {
 						Workflow struct {
 							Ref        string `json:"ref"`
@@ -309,6 +311,7 @@ func (v *setupReleaseVerifier) checkGitHubCLI(ctx context.Context, ghPath string
 	helpOutput, err := v.gh.Run(ctx, ghPath, "attestation", "verify", "--help")
 	if err != nil || !strings.Contains(string(helpOutput), "--signer-workflow") ||
 		!strings.Contains(string(helpOutput), "--source-ref") ||
+		!strings.Contains(string(helpOutput), "--source-digest") ||
 		!strings.Contains(string(helpOutput), "--deny-self-hosted-runners") {
 		return errors.New("the installed GitHub CLI lacks required strict release-attestation verification flags")
 	}
@@ -550,6 +553,7 @@ func (v *setupReleaseVerifier) verifyAttestation(
 		"--predicate-type", euryphosReleasePredicate,
 		"--cert-oidc-issuer", euryphosReleaseOIDCIssuer,
 		"--source-ref", sourceRef,
+		"--source-digest", sourceCommit,
 		"--deny-self-hosted-runners",
 		"--format", "json",
 	}
@@ -583,14 +587,18 @@ func (v *setupReleaseVerifier) verifyAttestation(
 			return setupVerifiedAttestation{}, errors.New("the verifier returned inconsistent certificate identities")
 		}
 		actualSAN = certificate.SubjectAlternativeName
-		workflow := result.Statement.Predicate.BuildDefinition.ExternalParameters.Workflow
+		buildDefinition := result.Statement.Predicate.BuildDefinition
+		workflow := buildDefinition.ExternalParameters.Workflow
+		if buildDefinition.BuildType != euryphosGitHubActionsBuildType {
+			return setupVerifiedAttestation{}, errors.New("SLSA provenance build type is not the expected GitHub Actions workflow build type")
+		}
 		if workflow.Ref != sourceRef || workflow.Path != euryphosReleaseWorkflowPath ||
 			workflow.Repository != expectedRepositoryURL {
 			return setupVerifiedAttestation{}, errors.New("SLSA provenance workflow source ref, repository or path does not match the selected release")
 		}
 		githubParameters := result.Statement.Predicate.BuildDefinition.InternalParameters.GitHub
 		if githubParameters.RunnerEnvironment != "github-hosted" ||
-			githubParameters.RepositoryID != "" && githubParameters.RepositoryID != strconv.FormatInt(repositoryID, 10) {
+			githubParameters.RepositoryID != strconv.FormatInt(repositoryID, 10) {
 			return setupVerifiedAttestation{}, errors.New("SLSA provenance does not identify the expected GitHub-hosted runner and repository")
 		}
 		sourceMatched := false
