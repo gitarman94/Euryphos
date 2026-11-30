@@ -167,6 +167,7 @@ config_sha="$(sha256sum -- "$config_file" | awk '{print $1}')"
 db_path="$(awk -F= '$1 == "EURYPHOS_DB_PATH" {value=substr($0,index($0,"=")+1)} END {print value}' "$config_file")"
 db_path="${db_path#\"}"
 db_path="${db_path%\"}"
+db_path="${db_path:-${data_root}/euryphos.db}"
 [[ "$db_path" == "$data_root/"* && "$db_path" != *"'"* && "$db_path" != *$'\n'* ]] || exit 52
 [[ -d "$data_root" && ! -L "$data_root" ]] || exit 53
 [[ -f "$db_path" && ! -L "$db_path" ]] || exit 54
@@ -432,6 +433,9 @@ func buildExistingOperationActivationBaseline(
 		!setupPlanDigestPattern.MatchString(operation.ExistingOperation.PreflightSHA256) ||
 		capturedAt.IsZero() || capturedAt.Before(operation.ExistingOperation.PublishedAt.UTC()) {
 		return existingOperationActivationBaseline{}, errors.New("approved published release is not ready for activation-state capture")
+	}
+	if err := validateFreshExistingOperationPreflight(operation, capturedAt); err != nil {
+		return existingOperationActivationBaseline{}, err
 	}
 	if err := validateFreshExistingOperationPreflight(operation, capturedAt); err != nil {
 		return existingOperationActivationBaseline{}, err
