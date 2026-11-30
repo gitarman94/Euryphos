@@ -227,8 +227,9 @@ upgrade_installation() {
   printf '%s\n' "$old_target" > "$backup_path/previous-release"
   printf '%s\n' "$active_state" > "$backup_path/service-active-state"
   printf '%s\n' "$enabled_state" > "$backup_path/service-enabled-state"
-  chown -R root:root "$backup_path"; chmod 0700 "$backup_path"
-  find "$backup_path" -type f -exec chmod go-rwx {} +
+  chmod 0700 "$backup_path"
+  # The root-only directory protects the snapshot while cp -a preserves each
+  # original file owner and mode for exact rollback restoration.
   cmp -s "$ENV_FILE" "$backup_path/euryphos.env" || die "Configuration snapshot verification failed."
   cmp -s "$MANIFEST_FILE" "$backup_path/manifest.json" || die "Deployment manifest snapshot verification failed."
   cmp -s "/etc/systemd/system/$SERVICE" "$backup_path/euryphos.service" || die "Systemd unit snapshot verification failed."
