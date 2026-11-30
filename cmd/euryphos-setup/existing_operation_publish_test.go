@@ -89,3 +89,63 @@ func TestPublishedReleaseCommandUsesExactFourFileManifest(t *testing.T) {
 		t.Fatal("incomplete payload file manifest was accepted")
 	}
 }
+
+
+func TestPublishedReleaseInspectionScriptIsReadOnly(t *testing.T) {
+	review,evidence,now:=existingOperationTestInputs(t)
+	operation,err:=newExistingDeploymentOperation(review,evidence,now);if err!=nil{t.Fatal(err)}
+	files:=[]existingOperationPayloadFile{
+		{Name:"euryphos-server",SizeBytes:100000,SHA256:strings.Repeat("1",64)},
+		{Name:"euryphos.service",SizeBytes:2048,SHA256:strings.Repeat("2",64)},
+		{Name:"LICENSE",SizeBytes:1024,SHA256:strings.Repeat("3",64)},
+		{Name:"VERSION",SizeBytes:uint64(len(evidence.VersionTag)+1),SHA256:strings.Repeat("4",64)},
+	}
+	manifest,err:=calculateExistingOperationPayloadManifestDigest(files);if err!=nil{t.Fatal(err)}
+	operation.ExistingOperation.PayloadManifestSHA256=manifest
+	command,err:=buildExistingOperationInspectPublishedReleaseCommand(operation,files,true);if err!=nil{t.Fatal(err)}
+	for _,required:=range []string{"sudo -n bash -s --","/opt/euryphos/current","readlink -f","root:root:755",evidence.VersionTag,manifest,"sha256sum","published","partial","conflict"}{
+		if !strings.Contains(command,required){t.Errorf("read-only published release inspection is missing %q",required)}
+	}
+	for _,forbidden:=range []string{"install -d","mkdir","rm ","mv ","chmod","chown","ln -s","systemctl","sqlite3"}{
+		if strings.Contains(existingOperationInspectPublishedReleaseScript,forbidden){t.Errorf("read-only published release inspection contains %q",forbidden)}
+	}
+}
+
+func TestParsePublishedReleaseOutputBindsExactPathAndPayloadManifest(t *testing.T) {
+	review,evidence,now:=existingOperationTestInputs(t)
+	operation,err:=newExistingDeploymentOperation(review,evidence,now);if err!=nil{t.Fatal(err)}
+	files:=[]existingOperationPayloadFile{
+		{Name:"euryphos-server",SizeBytes:100000,SHA256:strings.Repeat("1",64)},
+		{Name:"euryphos.service",SizeBytes:2048,SHA256:strings.Repeat("2",64)},
+		{Name:"LICENSE",SizeBytes:1024,SHA256:strings.Repeat("3",64)},
+		{Name:"VERSION",SizeBytes:uint64(len(evidence.VersionTag)+1),SHA256:strings.Repeat("4",64)},
+	}
+	manifest,err:=calculateExistingOperationPayloadManifestDigest(files);if err!=nil{t.Fatal(err)}
+	operation.ExistingOperation.PayloadManifestSHA256=manifest
+	dir:=existingOperationVersionDirectoryName(evidence.VersionTag,evidence.AssetSHA256)
+	path:="/opt/euryphos/releases/"+dir
+	output:="__EURYPHOS_PUBLISH_STATE__=created\\n"+
+		"__EURYPHOS_PUBLISH_PATH__="+path+"\\n"+
+		"__EURYPHOS_PUBLISH_VERSION__="+evidence.VersionTag+"\\n"+
+		"__EURYPHOS_PUBLISH_MANIFEST_SHA256__="+manifest+"\\n"+
+		"__EURYPHOS_PUBLISH_SERVER_SIZE__=100000\\n"+
+		"__EURYPHOS_PUBLISH_SERVER_SHA256__="+strings.Repeat("1",64)+"\\n"+
+		"__EURYPHOS_PUBLISH_SERVICE_SIZE__=2048\\n"+
+		"__EURYPHOS_PUBLISH_SERVICE_SHA256__="+strings.Repeat("2",64)+"\\n"+
+		"__EURYPHOS_PUBLISH_LICENSE_SIZE__=1024\\n"+
+		"__EURYPHOS_PUBLISH_LICENSE_SHA256__="+strings.Repeat("3",64)+"\\n"+
+		"__EURYPHOS_PUBLISH_VERSION_SIZE__="+strconv.Itoa(len(evidence.VersionTag)+1)+"\\n"+
+		"__EURYPHOS_PUBLISH_VERSION_SHA256__="+strings.Repeat("4",64)+"\\n"
+	receipt,err:=parseExistingOperationPublishedReleaseOutput(output,operation,now);if err!=nil{t.Fatal(err)}
+	if receipt.Path!=path||receipt.VersionDirName!=dir||receipt.ManifestSHA256!=manifest{
+		t.Fatalf("unexpected published release receipt: %+v",receipt)
+	}
+	bad:=strings.Replace(output,"__EURYPHOS_PUBLISH_PATH__="+path,"__EURYPHOS_PUBLISH_PATH__=/opt/euryphos/releases/attacker",1)
+	if _,err:=parseExistingOperationPublishedReleaseOutput(bad,operation,now);err==nil{
+		t.Fatal("published release path outside deterministic version directory was accepted")
+	}
+	bad=strings.Replace(output,"__EURYPHOS_PUBLISH_MANIFEST_SHA256__="+manifest,"__EURYPHOS_PUBLISH_MANIFEST_SHA256__="+strings.Repeat("f",64),1)
+	if _,err:=parseExistingOperationPublishedReleaseOutput(bad,operation,now);err==nil{
+		t.Fatal("different published payload manifest was accepted")
+	}
+}
