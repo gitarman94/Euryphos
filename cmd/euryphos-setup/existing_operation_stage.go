@@ -376,9 +376,21 @@ func inspectRemoteExistingOperationStage(client *ssh.Client, operation setupOper
 	case "partial", "conflict":
 		return existingOperationStageReceipt{State: state}, nil
 	case "staged":
-		receipt, err := parseExistingOperationStageOutput(output, operation, operation.ExistingOperation.Artifact, 0, time.Time{})
+		stagedAt := time.Now().UTC()
+		recorded := operation.ExistingOperation.StagedAt != nil
+		if recorded {
+			stagedAt = operation.ExistingOperation.StagedAt.UTC()
+		}
+		receipt, err := parseExistingOperationStageOutput(output, operation, operation.ExistingOperation.Artifact, 0, stagedAt)
 		if err != nil {
 			return existingOperationStageReceipt{}, err
+		}
+		if recorded {
+			digest, err := calculateExistingOperationStageReceiptDigest(operation, receipt)
+			if err != nil {
+				return existingOperationStageReceipt{}, err
+			}
+			receipt.ReceiptSHA256 = digest
 		}
 		return receipt, nil
 	default:
