@@ -202,6 +202,17 @@ func TestValidateUpgradeSourceArchiveRequiresSafePinnedSourceLayout(t *testing.T
 	if err := validateUpgradeSourceArchive(makeUpgradeTestArchive(t, unsafe)); err == nil {
 		t.Fatal("archive path traversal was accepted")
 	}
+	maskedTraversal := map[string][]byte{
+		"repo/go.mod": []byte("module example"),
+		"repo/go.sum": []byte("checksum"),
+		"repo/cmd/euryphos-server/main.go": upgradeMigrationFixture(false),
+		"repo/deploy/euryphos.service": []byte("[Unit]"),
+		"repo/LICENSE": []byte("license"),
+		"repo/../repo/escape": []byte("bad"),
+	}
+	if err := validateUpgradeSourceArchive(makeUpgradeTestArchive(t, maskedTraversal)); err == nil {
+		t.Fatal("path traversal hidden by path.Clean was accepted")
+	}
 	var invalid bytes.Buffer
 	invalid.WriteString("not-gzip")
 	if err := validateUpgradeSourceArchive(invalid.Bytes()); err == nil {
