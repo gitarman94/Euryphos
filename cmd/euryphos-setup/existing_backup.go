@@ -66,7 +66,7 @@ verify_backup() {
   [[ -f "$file" && ! -L "$file" && -s "$file" ]] || return 1
   owner="$(stat -c '%U:%G' -- "$file" 2>/dev/null || true)"
   mode="$(stat -c '%a' -- "$file" 2>/dev/null || true)"
-  [[ "$owner" == 'root:root' && "$mode" == '600' ]] || return 1
+  [[ "$owner" == 'root:euryphos' && "$mode" == '640' ]] || return 1
   quick="$(timeout -k 5 600 sqlite3 -readonly "$file" 'PRAGMA quick_check;' 2>/dev/null)" || return 1
   [[ "$quick" == 'ok' ]] || return 1
   foreign_keys="$(timeout -k 5 600 sqlite3 -readonly "$file" 'PRAGMA foreign_key_check;' 2>/dev/null)" || return 1
@@ -99,8 +99,8 @@ else
   cleanup() { rm -f -- "$temporary"; }
   trap cleanup EXIT
   timeout -k 5 600 sqlite3 -readonly "$db_path" ".backup '$temporary'" || exit 31
-  chmod 0600 -- "$temporary"
-  chown root:root -- "$temporary"
+  chown root:euryphos -- "$temporary"
+  chmod 0640 -- "$temporary"
   verify_backup "$temporary" || exit 32
   # A hard link publishes the completed file atomically and never overwrites an existing backup.
   ln -- "$temporary" "$final" || {

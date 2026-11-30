@@ -54,6 +54,8 @@ func TestExistingDatabaseBackupCommandUsesFixedPathsAndVerification(t *testing.T
 			"schema_migrations",
 			"users WHERE role='admin' AND disabled=0",
 			"users WHERE is_primary=1 AND role='admin' AND disabled=0",
+			"root:euryphos",
+			"chmod 0640",
 			"sha256sum",
 			"ln --",
 			"stat -c",
