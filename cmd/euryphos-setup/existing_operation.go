@@ -72,7 +72,7 @@ func newExistingDeploymentOperation(review setupOperation, artifact setupRelease
 		review.Readiness != "reviewable_profile" || review.RequiresInspection || review.LastError != "" {
 		return setupOperation{}, errors.New("a fresh, unblocked existing-deployment review is required")
 	}
-	if review.Profile != "single-node-sqlite" || review.Target.OS != "debian" || review.Target.Version != "13" {
+	if review.Profile != "single-node-sqlite" || !strings.EqualFold(review.Target.OS, "debian") || review.Target.Version != "13" {
 		return setupOperation{}, errors.New("existing-deployment operation is limited to the supported Debian 13 single-node SQLite profile")
 	}
 	if review.CreatedAt.IsZero() || now.IsZero() || now.Before(review.CreatedAt) ||
@@ -171,11 +171,12 @@ func validateSetupReleaseVerificationEvidence(evidence setupReleaseVerificationE
 		!setupCommitPattern.MatchString(evidence.SourceCommit) {
 		return errors.New("release evidence does not identify an exact Euryphos version tag and source commit")
 	}
-	if targetArchitecture != "amd64" && targetArchitecture != "arm64" {
+	assetArchitecture, supported := releaseAssetArchitecture(targetArchitecture)
+	if !supported {
 		return errors.New("the target architecture is not supported for a published Linux release")
 	}
-	expectedAsset := "euryphos-linux-" + targetArchitecture + ".tar.gz"
-	if evidence.Architecture != targetArchitecture || evidence.AssetName != expectedAsset {
+	expectedAsset := "euryphos-linux-" + assetArchitecture + ".tar.gz"
+	if evidence.Architecture != assetArchitecture || evidence.AssetName != expectedAsset {
 		return errors.New("the selected release asset does not match the target architecture")
 	}
 	if evidence.ChecksumsName != euryphosReleaseChecksums ||
@@ -193,6 +194,17 @@ func validateSetupReleaseVerificationEvidence(evidence setupReleaseVerificationE
 		return errors.New("release provenance does not match the required Euryphos hosted release workflow identity")
 	}
 	return nil
+}
+
+func releaseAssetArchitecture(targetArchitecture string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(targetArchitecture)) {
+	case "amd64", "x86_64":
+		return "amd64", true
+	case "arm64", "aarch64":
+		return "arm64", true
+	default:
+		return "", false
+	}
 }
 
 func successfulExistingOperationStep(operation setupOperation, name string) bool {
@@ -271,7 +283,7 @@ func validateExistingOperationRecord(operation setupOperation) error {
 		operation.Profile != "single-node-sqlite" || operation.Readiness != "reviewable_profile" {
 		return errors.New("existing-deployment operation is not bound to a valid review and supported profile")
 	}
-	if operation.Target.OS != "debian" || operation.Target.Version != "13" ||
+	if !strings.EqualFold(operation.Target.OS, "debian") || operation.Target.Version != "13" ||
 		operation.Target.Fingerprint == "" || record.InitiatingPrincipal == "" ||
 		record.InitiatingPrincipal != operation.Target.Username {
 		return errors.New("existing-deployment operation target or initiating principal is invalid")
