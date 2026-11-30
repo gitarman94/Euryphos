@@ -237,7 +237,7 @@ function connected(){
   const previousManifest=document.getElementById("manifest-view");previousManifest.replaceChildren();previousManifest.classList.add("hidden");
   const previousResult=document.getElementById("manifest-inspection-result");previousResult.classList.add("hidden");
   box.classList.remove("hidden");
-  document.getElementById("existing-target").textContent="Connected to "+targetState.host+":"+targetState.port+" · "+targetState.os+" "+targetState.version+" · "+targetState.architecture+". Inspection is read-only.";
+  document.getElementById("existing-target").textContent="Connected to "+targetState.host+":"+targetState.port+" · "+targetState.os+" "+targetState.version+" · "+targetState.architecture+". Manifest inspection is read-only; upgrade execution requires a separate approved action.";
   show("existing");step(2);clearCredentials();return;
  }
  box.className="notice good";box.textContent="Connected to "+targetState.host+":"+targetState.port+" · "+targetState.os+" "+targetState.version+" · "+targetState.architecture+" · root access verified.";
@@ -442,6 +442,11 @@ function renderJournalRecords(root,items){
   const completed=(item.steps||[]).filter(x=>x.state==="succeeded").length;
   detail.textContent="Updated "+new Date(item.updated_at).toLocaleString()+" · "+completed+"/"+(item.steps||[]).length+" steps complete · operation "+item.id;
   entry.append(title,detail);
+  if(item.remote_config_backup_path){
+   const backup=document.createElement("div");backup.className="muted";
+   backup.textContent="Protected config backup: "+item.remote_config_backup_path+" · SHA-256 "+item.remote_config_backup_sha256;
+   entry.append(backup);
+  }
   if(item.kind==="upgrade"){
    const progress=document.createElement("div");progress.className="muted";
    progress.textContent=(item.steps||[]).map(x=>x.label+": "+x.state).join(" · ");
