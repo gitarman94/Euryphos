@@ -51,9 +51,10 @@ const (
 )
 
 type operationJournal struct {
-	mu      sync.Mutex
-	path    string
-	records []operationRecord
+	mu       sync.Mutex
+	path     string
+	lockFile *os.File
+	records  []operationRecord
 }
 
 type operationJournalFile struct {
@@ -138,13 +139,39 @@ func openOperationJournal(path string) (*operationJournal, error) {
 	if err := ensurePrivateJournalDirectory(dir); err != nil {
 		return nil, err
 	}
-	journal := &operationJournal{path: path, records: []operationRecord{}}
+	lockPath := path + ".lock"
+	if info, err := os.Lstat(lockPath); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return nil, errors.New("Setup operation journal lock must be a regular file, not a symlink")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("inspect Setup operation journal lock: %w", err)
+	}
+	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, fmt.Errorf("open Setup operation journal lock: %w", err)
+	}
+	if runtime.GOOS != "windows" {
+		if err := lockFile.Chmod(0600); err != nil {
+			_ = lockFile.Close()
+			return nil, fmt.Errorf("restrict Setup operation journal lock permissions: %w", err)
+		}
+	}
+	if err := acquireOperationJournalLock(lockFile); err != nil {
+		_ = lockFile.Close()
+		return nil, fmt.Errorf("another Euryphos Setup process is using this workstation operation journal: %w", err)
+	}
+	journal := &operationJournal{path: path, lockFile: lockFile, records: []operationRecord{}}
 	journal.mu.Lock()
 	defer journal.mu.Unlock()
 	if err := journal.loadLocked(); err != nil {
+		_ = releaseOperationJournalLock(lockFile)
+		_ = lockFile.Close()
 		return nil, err
 	}
 	if err := journal.recoverInterruptedLocked(time.Now().UTC()); err != nil {
+		_ = releaseOperationJournalLock(lockFile)
+		_ = lockFile.Close()
 		return nil, err
 	}
 	return journal, nil
@@ -164,6 +191,21 @@ func ensurePrivateJournalDirectory(path string) error {
 		}
 	}
 	return nil
+}
+
+func (j *operationJournal) close() error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.lockFile == nil {
+		return nil
+	}
+	unlockErr := releaseOperationJournalLock(j.lockFile)
+	closeErr := j.lockFile.Close()
+	j.lockFile = nil
+	if unlockErr != nil {
+		return unlockErr
+	}
+	return closeErr
 }
 
 func (j *operationJournal) loadLocked() error {
