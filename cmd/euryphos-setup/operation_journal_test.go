@@ -231,6 +231,7 @@ func TestValidateRecoveryOutputRequiresExactPinnedVersionAndHealthyMaster(t *tes
 		{name: "unhealthy response", output: "__EURYPHOS_VERSION__=" + expected + "\n__EURYPHOS_HEALTH__={\"status\":\"starting\"}\n", commit: commit},
 		{name: "malformed response", output: "__EURYPHOS_VERSION__=" + expected + "\n__EURYPHOS_HEALTH__=not-json\n", commit: commit},
 		{name: "missing response", output: "__EURYPHOS_VERSION__=" + expected + "\n", commit: commit},
+		{name: "installer still running", output: "__EURYPHOS_INSTALLER_RUNNING__=yes\n", commit: commit},
 		{name: "invalid commit", output: valid, commit: "not-a-commit"},
 	}
 	for _, test := range tests {
@@ -239,6 +240,36 @@ func TestValidateRecoveryOutputRequiresExactPinnedVersionAndHealthyMaster(t *tes
 				t.Fatal("invalid recovery evidence must be rejected")
 			}
 		})
+	}
+}
+
+func TestOperationJournalCanRecoverFailedOperationOnlyThroughPostconditions(t *testing.T) {
+	journal, _ := newTestOperationJournal(t)
+	plan := testJournalPlan(t)
+	if err := journal.createPlan(plan); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.approve(plan.ID, plan.Digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.start(plan.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.startStep(plan.ID, "run_installer"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.failStep(plan.ID, "run_installer", "SSH session ended while collecting installer result"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.recoverByVerifiedPostconditions(plan.ID); err != nil {
+		t.Fatalf("failed operation should recover only after the external read-only verifier succeeds: %v", err)
+	}
+	records, err := journal.list()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if records[0].State != operationCompleted || records[0].Failure != "" {
+		t.Fatalf("verified failed operation was not closed cleanly: state=%q failure=%q", records[0].State, records[0].Failure)
 	}
 }
 
