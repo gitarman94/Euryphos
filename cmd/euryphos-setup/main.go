@@ -44,7 +44,12 @@ func run() error {
 	if _, err := rand.Read(tokenBytes); err != nil {
 		return fmt.Errorf("generate local setup token: %w", err)
 	}
+	journal, err := openDefaultSetupOperationStore()
+	if err != nil {
+		return err
+	}
 	app := newSetupApp(hex.EncodeToString(tokenBytes))
+	app.journal = journal
 
 	knownHostsPath, err := localKnownHostsPath()
 	if err != nil {
@@ -66,6 +71,7 @@ func run() error {
 	mux.HandleFunc("POST /api/install", app.requireLocalToken(app.install))
 mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapAdmin))
 	mux.HandleFunc("GET /api/status", app.requireLocalToken(app.status))
+	mux.HandleFunc("GET /api/operations", app.requireLocalToken(app.operations))
 	mux.HandleFunc("POST /api/disconnect", app.requireLocalToken(app.disconnect))
 
 	server := &http.Server{
