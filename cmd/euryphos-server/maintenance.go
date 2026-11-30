@@ -136,7 +136,7 @@ func (s *Server) downloadMaintenanceBackup(w http.ResponseWriter, r *http.Reques
 	if err != nil { write(w, http.StatusInternalServerError, response{"error": "backup_unavailable"}); return }
 	defer file.Close()
 	w.Header().Set("Content-Type", "application/vnd.sqlite3")
-	w.Header().Set("Content-Disposition", "attachment; filename=""+name+""")
+	w.Header().Set("Content-Disposition", "attachment; filename=\\""+name+"\\"")
 	w.Header().Set("Cache-Control", "no-store")
 	http.ServeContent(w, r, name, info.ModTime(), file)
 }
