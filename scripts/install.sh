@@ -31,26 +31,28 @@ repair_installation() {
   local requested_api_probe_base requested_ui_probe_base repair_snapshot_complete=0 repair_committed=0
 
   repair_rollback() {
-    local path uid gid mode current rollback_healthy=0 attempt
+    local path uid gid mode current current_enabled rollback_healthy=0 attempt rollback_failed=0
     set +e
     log "Repair failed; restoring previous configuration, systemd unit, managed-path metadata and service state."
     config_tmp="$(mktemp "$CONFIG_DIR/.euryphos.env.rollback.XXXXXX")"
     if cp -a -- "$backup_path/euryphos.env" "$config_tmp" && mv -f -- "$config_tmp" "$ENV_FILE"; then :; else
+      rollback_failed=1
       log "ERROR: original environment file could not be restored."
     fi
     if [[ "$(cat "$backup_path/systemd-unit-state" 2>/dev/null)" == "present" ]]; then
       temp_unit="$(mktemp "/etc/systemd/system/.$SERVICE.rollback.XXXXXX")"
       if cp -a -- "$backup_path/euryphos.service" "$temp_unit" && mv -f -- "$temp_unit" "$unit_file"; then :; else
+        rollback_failed=1
         log "ERROR: previous systemd unit could not be restored."
       fi
     else
-      rm -f -- "$unit_file"
+      rm -f -- "$unit_file" || rollback_failed=1
     fi
-    systemctl daemon-reload >/dev/null 2>&1 || true
+    systemctl daemon-reload >/dev/null 2>&1 || rollback_failed=1
     while IFS=$'\t' read -r path uid gid mode; do
       [[ -n "$path" && -n "$uid" && -n "$gid" && -n "$mode" ]] || continue
-      chown "$uid:$gid" -- "$path" 2>/dev/null || true
-      chmod "$mode" -- "$path" 2>/dev/null || true
+      chown "$uid:$gid" -- "$path" 2>/dev/null || rollback_failed=1
+      chmod "$mode" -- "$path" 2>/dev/null || rollback_failed=1
     done < "$backup_path/path-metadata.tsv"
     if [[ "$active_state" == "active" ]]; then
       if systemctl restart "$SERVICE" >/dev/null 2>&1; then
@@ -62,12 +64,20 @@ repair_installation() {
           sleep 1
         done
       fi
-      [[ "$rollback_healthy" -eq 1 ]] || log "ERROR: prior active service failed its original API/UI health checks after rollback."
+      [[ "$rollback_healthy" -eq 1 ]] || { rollback_failed=1; log "ERROR: prior active service failed its original API/UI health checks after rollback."; }
     else
       current="$(systemctl show "$SERVICE" --property=ActiveState --value 2>/dev/null || true)"
-      [[ "$current" != "active" ]] || systemctl stop "$SERVICE" >/dev/null 2>&1 || true
+      [[ "$current" != "active" ]] || systemctl stop "$SERVICE" >/dev/null 2>&1 || rollback_failed=1
     fi
-    log "Rollback attempt finished. Snapshot retained at $backup_path."
+    current_enabled="$(systemctl is-enabled "$SERVICE" 2>/dev/null || true)"
+    [[ "$current_enabled" == "$enabled_state" ]] || rollback_failed=1
+    if [[ "$rollback_failed" -eq 0 ]]; then
+      printf '__EURYPHOS_REPAIR_ROLLBACK__=ok\\n'
+      log "Rollback restored the prior configuration and service state. Snapshot retained at $backup_path."
+    else
+      printf '__EURYPHOS_REPAIR_ROLLBACK__=incomplete\\n'
+      log "ERROR: rollback was incomplete. Preserve $backup_path and inspect the host manually."
+    fi
     set -e
   }
 
