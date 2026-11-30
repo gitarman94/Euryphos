@@ -99,7 +99,7 @@ func TestValidateRepairBaselineRequiresSingleNodeIdentityAndStableRuntime(t *tes
 		{name: "multiple nodes", change: func(v *deploymentInspection) { v.Manifest.Nodes = append(v.Manifest.Nodes, v.Manifest.Nodes[0]) }},
 		{name: "transitional service", change: func(v *deploymentInspection) { v.ServiceState = "activating" }},
 		{name: "unknown release", change: func(v *deploymentInspection) { v.InstalledVersion = "unknown" }},
-		{name: "unsupported architecture", change: func(v *deploymentInspection) { v.Master.Platform.Architecture = "riscv64" }},
+		{name: "unsupported architecture", change: func(v *deploymentInspection) { v.Manifest.Nodes[0].Platform.Architecture = "riscv64" }},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
