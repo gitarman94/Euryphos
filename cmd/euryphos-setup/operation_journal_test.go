@@ -173,6 +173,37 @@ func TestOperationJournalFailureRequiresManualReview(t *testing.T) {
 	}
 }
 
+func TestOperationJournalBlocksNewPlansOverUnresolvedTarget(t *testing.T) {
+	journal, _ := newTestOperationJournal(t)
+	first := testJournalPlan(t)
+	if err := journal.createPlan(first); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.approve(first.ID, first.Digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.start(first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.fail(first.ID, "remote outcome needs inspection"); err != nil {
+		t.Fatal(err)
+	}
+
+	sameTarget := testJournalPlan(t)
+	sameTarget.ID = "1123456789abcdef0123456789abcdef"
+	sameTarget.Digest, _ = calculateSetupPlanDigest(sameTarget)
+	if err := journal.createPlan(sameTarget); err == nil {
+		t.Fatal("a new plan for the unresolved target must be blocked")
+	}
+	differentTarget := testJournalPlan(t)
+	differentTarget.ID = "2123456789abcdef0123456789abcdef"
+	differentTarget.Target.Host = "debian02.example.test"
+	differentTarget.Digest, _ = calculateSetupPlanDigest(differentTarget)
+	if err := journal.createPlan(differentTarget); err != nil {
+		t.Fatalf("an unrelated target should not be blocked: %v", err)
+	}
+}
+
 func TestOperationJournalExpiryIsDurable(t *testing.T) {
 	journal, path := newTestOperationJournal(t)
 	plan := testJournalPlan(t)
