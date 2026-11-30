@@ -281,7 +281,46 @@ func TestUpgradeOperationJournalStoresPinnedArtifactAndManualMutationBoundary(t 
 		}
 	}
 	if record.RollbackEligibility != operationRollbackNotAvailable {
-		t.Fatalf("plan-only upgrade rollback eligibility = %q, want not available", record.RollbackEligibility)
+		t.Fatalf("upgrade plan rollback eligibility = %q, want not available", record.RollbackEligibility)
+	}
+	if err := journal.approve(plan.ID, plan.Digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.start(plan.ID); err != nil {
+		t.Fatal(err)
+	}
+	result := upgradeExecutionResult{
+		Status: "ok",
+		Version: "main-0123456789ab",
+		ReleasePath: "/opt/euryphos/releases/main-0123456789ab-aaaaaaaaaaaa",
+		BackupPath: "/var/lib/euryphos/backups/upgrades/20261130T120000Z-0123456789abcdef0123456789abcdef/database.sqlite",
+		BackupSHA256: strings.Repeat("c", 64),
+		SchemaVersion: baseline.TargetSchemaVersion,
+		ServiceState: baseline.Inspection.ServiceState,
+		ServiceEnabled: baseline.ServiceEnabled,
+		DatabasePolicy: "verified_backup_retained_live_database_not_replaced",
+	}
+	if err := journal.recordUpgradeOutcome(plan.ID, result); err != nil {
+		t.Fatalf("record verified upgrade outcome: %v", err)
+	}
+	for _, stepID := range want {
+		if err := journal.startStep(plan.ID, stepID); err != nil {
+			t.Fatalf("start %s: %v", stepID, err)
+		}
+		if err := journal.completeStep(plan.ID, stepID); err != nil {
+			t.Fatalf("complete %s: %v", stepID, err)
+		}
+	}
+	if err := journal.complete(plan.ID); err != nil {
+		t.Fatalf("complete upgrade journal: %v", err)
+	}
+	record, err = journal.get(plan.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.UpgradeBackupPath != result.BackupPath || record.UpgradeBackupSHA256 != result.BackupSHA256 ||
+		record.UpgradeReleasePath != result.ReleasePath || record.UpgradeVersion != result.Version {
+		t.Fatalf("completed upgrade journal omitted outcome metadata: %+v", record)
 	}
 }
 
@@ -303,6 +342,22 @@ func TestUpgradeRouteRequiresLocalTokenAndExistingTarget(t *testing.T) {
 	if recorder.Code != http.StatusConflict {
 		t.Fatalf("upgrade plan without an SSH target status = %d, want %d", recorder.Code, http.StatusConflict)
 	}
+	handler = app.localOnly(app.requireLocalToken(app.upgrade))
+	request = httptest.NewRequest(http.MethodPost, "/api/upgrade", strings.NewReader("{}"))
+	request.RemoteAddr = "127.0.0.1:5000"
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("upgrade execution without local token status = %d, want %d", recorder.Code, http.StatusUnauthorized)
+	}
+	request = httptest.NewRequest(http.MethodPost, "/api/upgrade", strings.NewReader("{}"))
+	request.RemoteAddr = "127.0.0.1:5000"
+	request.Header.Set("X-Euryphos-Setup-Token", "local-token")
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusConflict {
+		t.Fatalf("upgrade execution without an SSH target status = %d, want %d", recorder.Code, http.StatusConflict)
+	}
 }
 func TestSourceArchiveSchemaVersionAllowsOnlyAdditiveMigrationOperations(t *testing.T) {
 	version, err := sourceArchiveSchemaVersion(upgradeMigrationFixture(false))
@@ -314,6 +369,43 @@ func TestSourceArchiveSchemaVersionAllowsOnlyAdditiveMigrationOperations(t *test
 	}
 	if _, err := sourceArchiveSchemaVersion(upgradeMigrationFixture(true)); err == nil {
 		t.Fatal("destructive migration source was accepted")
+	}
+}
+
+func TestSameUpgradePostconditionsRequireVerifiedReleaseAndOnlyExpectedManifestChanges(t *testing.T) {
+	expected := validUpgradeBaseline()
+	current := expected
+	current.Inspection = cloneRepairInspection(t, expected.Inspection)
+	result := upgradeExecutionResult{
+		Status: "ok",
+		Version: "main-aaaaaaaaaaaa",
+		ReleasePath: "/opt/euryphos/releases/main-aaaaaaaaaaaa-bbbbbbbbbbbb",
+		BackupPath: "/var/lib/euryphos/backups/upgrades/20261130T120000Z-0123456789abcdef0123456789abcdef/database.sqlite",
+		BackupSHA256: strings.Repeat("c", 64),
+		SchemaVersion: expected.TargetSchemaVersion,
+		ServiceState: expected.Inspection.ServiceState,
+		ServiceEnabled: expected.ServiceEnabled,
+		DatabasePolicy: "verified_backup_retained_live_database_not_replaced",
+	}
+	current.ReleaseVersion = result.Version
+	current.ReleasePath = result.ReleasePath
+	current.Inspection.InstalledVersion = result.Version
+	current.Inspection.Manifest.UpdatedAt = "2026-11-30T12:00:00Z"
+	current.Inspection.Manifest.Nodes[0].LastObservedAt = "2026-11-30T12:00:00Z"
+	current.Inspection.Manifest.Nodes[0].Components[0].Version = result.Version
+	if err := sameUpgradePostconditions(expected, result, current); err != nil {
+		t.Fatalf("expected additive upgrade postconditions rejected: %v", err)
+	}
+	bad := current
+	bad.Inspection = cloneRepairInspection(t, current.Inspection)
+	bad.Inspection.Manifest.Nodes[0].Roles = append(bad.Inspection.Manifest.Nodes[0].Roles, "unexpected")
+	if err := sameUpgradePostconditions(expected, result, bad); err == nil {
+		t.Fatal("unexpected topology/role change was accepted")
+	}
+	bad = current
+	bad.DatabaseCheck = "corrupt"
+	if err := sameUpgradePostconditions(expected, result, bad); err == nil {
+		t.Fatal("post-upgrade SQLite integrity failure was accepted")
 	}
 }
 
