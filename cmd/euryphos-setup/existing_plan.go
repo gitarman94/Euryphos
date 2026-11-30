@@ -130,7 +130,7 @@ func buildExistingDeploymentPlan(manifest setupDeploymentManifest, target target
 		Nodes:              make([]existingPlanNode, 0, len(manifest.Nodes)),
 		Findings:           []existingPlanFinding{},
 		Impact:             existingPlanImpact(operation),
-		RequiredChecks:     existingPlanRequiredChecks(operation),
+		RequiredChecks:     existingPlanRequiredChecks(operation, manifest),
 		UnsupportedReasons: []string{},
 	}
 
@@ -175,6 +175,19 @@ func buildExistingDeploymentPlan(manifest setupDeploymentManifest, target target
 	}
 	if !containsExactString(master.Roles, "database") {
 		addFinding("blocker", "database_role_missing", "The single-node SQLite profile requires the database role on the Master node.")
+	}
+	if !setupManifestTargetMatches(master, target.Host) {
+		addFinding("warning", "ssh_target_differs_from_manifest", "The connected SSH target does not exactly match the Master hostname, FQDN, management host or recorded addresses. Confirm that the inspected SSH host is the declared Master before any future operation.")
+	} else {
+		addFinding("info", "ssh_target_matches_manifest", "The connected SSH target matches a hostname, FQDN, management host or address recorded for the Master node.")
+	}
+	for _, node := range manifest.Nodes {
+		if node.ID == manifest.MasterNodeID {
+			continue
+		}
+		if len(node.Roles) > 0 || len(node.Components) > 0 {
+			addFinding("blocker", "additional_node_roles", fmt.Sprintf("Additional node %q declares roles [%s] and %d component record(s); remote-node orchestration is not implemented.", node.ID, strings.Join(node.Roles, ", "), len(node.Components)))
+		}
 	}
 	for _, role := range master.Roles {
 		if role != "master" && role != "database" {
@@ -265,6 +278,24 @@ func setupManifestMasterNode(manifest setupDeploymentManifest) (setupDeploymentN
 	return setupDeploymentNode{}, false
 }
 
+func setupManifestTargetMatches(master setupDeploymentNode, host string) bool {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return false
+	}
+	for _, candidate := range []string{master.Hostname, master.FQDN, master.Management.Host} {
+		if candidate != "" && strings.EqualFold(strings.TrimSpace(candidate), host) {
+			return true
+		}
+	}
+	for _, address := range master.Addresses {
+		if address != "" && strings.EqualFold(strings.TrimSpace(address), host) {
+			return true
+		}
+	}
+	return false
+}
+
 func setupManifestComponent(node setupDeploymentNode, name string) (setupDeploymentComponent, bool) {
 	for _, component := range node.Components {
 		if component.Name == name {
@@ -302,16 +333,25 @@ func existingPlanImpact(operation string) []string {
 	}
 }
 
-func existingPlanRequiredChecks(operation string) []existingPlanStep {
+func existingPlanRequiredChecks(operation string, manifest setupDeploymentManifest) []existingPlanStep {
 	common := []existingPlanStep{
 		{Number: 1, Title: "Refresh remote deployment facts", Requirement: "Re-read the manifest and independently inspect service state, installed binary version, platform and free storage immediately before any future operation.", Status: "required"},
-		{Number: 2, Title: "Verify current service and database health", Requirement: "Capture the Master health response and run appropriate SQLite integrity and foreign-key checks; distinguish unavailable checks from successful checks.", Status: "required"},
+		{Number: 2, Title: "Verify current service and database health", Requirement: "Capture the Master health response and run backend-appropriate integrity/consistency checks; distinguish unavailable checks from successful checks.", Status: "required"},
 		{Number: 3, Title: "Create and verify a recovery backup", Requirement: "Create a consistent SQLite backup, verify schema/admin/data invariants and integrity, record its checksum, and confirm an off-host copy or an explicitly accepted recovery boundary.", Status: "required"},
 		{Number: 4, Title: "Pin and verify change artifacts", Requirement: "Resolve an exact Euryphos release/source revision, verify artifact checksum/signature and confirm target architecture and package prerequisites.", Status: "required"},
 		{Number: 5, Title: "Check compatibility before mutation", Requirement: "Validate application/database schema compatibility, supported component versions, required ports and available storage; fail closed on unknown combinations.", Status: "required"},
 		{Number: 6, Title: "Approve a bounded operation", Requirement: "Show exact files, services, data/schema effects, expected outage, per-node steps and rollback limits; require a fresh explicit operator approval.", Status: "required"},
 		{Number: 7, Title: "Verify after the change", Requirement: "Check service health, authenticated API behavior, SQLite integrity, preserved primary-admin/device/job/audit records and component versions.", Status: "required"},
 		{Number: 8, Title: "Apply a tested recovery path on failure", Requirement: "Stop further work on failure and restore the prior binary/configuration and database only through a tested, compatible rollback path.", Status: "required"},
+	}
+	master, foundMaster := setupManifestMasterNode(manifest)
+	if foundMaster {
+		database, hasDatabase := setupManifestComponent(master, "database")
+		if hasDatabase && database.Engine == "sqlite" && database.Placement == "embedded" {
+			common[1].Requirement = "Capture the Master health response and run SQLite quick_check plus foreign_key_check; distinguish unavailable checks from successful checks."
+		} else {
+			common[1].Requirement = "Capture the Master health response and validate the configured database engine, authenticated connectivity, schema compatibility and its supported integrity/consistency checks. Do not run SQLite-specific checks against another engine."
+		}
 	}
 	if operation == existingPlanRepair {
 		common[3].Title = "Pin and verify repair artifacts"
