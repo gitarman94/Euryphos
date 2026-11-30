@@ -27,12 +27,11 @@ var existingOperationVersionTagPattern = regexp.MustCompile(
 )
 var euryphosRepositoryIDPattern = regexp.MustCompile(`^[0-9]{1,20}$`)
 
-// setupReleaseVerificationEvidence is a persistence contract for a future
-// release-verifier integration. It is not proof by itself: callers must only
-// construct it after independently verifying both GitHub attestations. No
-// Setup API currently accepts this structure and no remote mutation path uses
-// it. Execution must re-verify the artifact and attestations immediately
-// before any remote change.
+// setupReleaseVerificationEvidence contains the exact release identity
+// produced by the workstation verifier after verifying the archive and
+// SHA256SUMS attestations. The journal stores bounded metadata only; no
+// artifact bytes or credentials are persisted. Future activation must still
+// re-verify the artifact and attestations immediately before any mutation.
 type setupReleaseVerificationEvidence struct {
 	Repository                       string    `json:"repository"`
 	RepositoryID                     string    `json:"repository_id"`
@@ -41,6 +40,7 @@ type setupReleaseVerificationEvidence struct {
 	SourceCommit                     string    `json:"source_commit"`
 	Architecture                     string    `json:"architecture"`
 	AssetName                        string    `json:"asset_name"`
+	AssetSizeBytes                   int64     `json:"asset_size_bytes"`
 	AssetSHA256                      string    `json:"asset_sha256"`
 	AssetAttestationReportSHA256     string    `json:"asset_attestation_report_sha256"`
 	ChecksumsName                    string    `json:"checksums_name"`
@@ -270,7 +270,8 @@ func validateSetupReleaseVerificationEvidence(evidence setupReleaseVerificationE
 	if evidence.Architecture != assetArchitecture || evidence.AssetName != expectedAsset {
 		return errors.New("the selected release asset does not match the target architecture")
 	}
-	if evidence.ChecksumsName != euryphosReleaseChecksums ||
+	if evidence.AssetSizeBytes <= 0 || evidence.AssetSizeBytes > setupReleaseMaxArchiveBytes ||
+		evidence.ChecksumsName != euryphosReleaseChecksums ||
 		!setupPlanDigestPattern.MatchString(evidence.AssetSHA256) ||
 		!setupPlanDigestPattern.MatchString(evidence.ChecksumsSHA256) ||
 		evidence.ChecksumsDeclaredAssetSHA256 != evidence.AssetSHA256 ||
