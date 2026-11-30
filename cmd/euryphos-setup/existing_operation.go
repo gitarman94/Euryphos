@@ -446,7 +446,9 @@ func validateExistingOperationRecord(operation setupOperation) error {
 		expectedPath := "/var/lib/euryphos/staging/" + operation.ID + "/" + record.Artifact.AssetName
 		if record.PreflightAt == nil || !record.StagedAt.After(*record.PreflightAt) ||
 			!record.StagedAt.After(*operation.ApprovedAt) || record.StagedPath != expectedPath ||
-			record.StagedSizeBytes == 0 || record.StagedSizeBytes > uint64(setupReleaseMaxArchiveBytes) ||
+			record.Artifact.AssetSizeBytes <= 0 ||
+			record.StagedSizeBytes != uint64(record.Artifact.AssetSizeBytes) ||
+			record.StagedSizeBytes > uint64(setupReleaseMaxArchiveBytes) ||
 			record.StagedSHA256 != record.Artifact.AssetSHA256 ||
 			!setupPlanDigestPattern.MatchString(record.StagedReceiptSHA256) ||
 			!successfulExistingOperationStep(operation, "artifact_staging") {
