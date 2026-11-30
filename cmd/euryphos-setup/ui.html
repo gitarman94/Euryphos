@@ -47,7 +47,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <p class="help">Setup reads the Master deployment manifest through this verified SSH connection. This inspection does not alter files, services, databases or deployment configuration.</p>
 <div id="deployment-inspection-error" class="notice bad hidden"></div>
 <div id="deployment-inspection"></div>
-<div class="actions"><button class="secondary" onclick="inspectExistingDeployment()">Refresh read-only inspection</button></div>
+<div class="actions"><button class="secondary" onclick="inspectExistingDeployment()">Refresh read-only inspection</button><button id="repair-plan-button" onclick="goRepairReview()">Review single-node repair plan</button></div><div id="repair-plan-result" class="notice hidden"></div>
 </div>
 </section>
 
@@ -68,7 +68,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 </section>
 
 <section id="review" class="hidden">
-<h2>Review installation</h2><p class="help">This immutable plan pins the target, installer commit and downloaded installer checksum. Approval authorizes only the plan shown here; it expires after 15 minutes.</p>
+<h2 id="review-title">Review installation</h2><p class="help" id="review-help">This immutable plan pins the target, installer commit and downloaded installer checksum. Approval authorizes only the plan shown here; it expires after 15 minutes.</p>
 <h3>Deployment plan identity</h3><div class="plan" id="operation-plan-meta"></div>
 <h3>Actions to be performed</h3><ol id="operation-plan-actions"></ol>
 <h3>Target preflight</h3><div class="plan" id="review-preflight"></div><div class="notice" id="review-preflight-note"></div>
@@ -99,7 +99,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div id="admin-result" class="notice hidden"></div>
 </section>
 <section id="progress" class="hidden">
-<h2>Installation progress</h2><p class="help">Output is collected from the remote installer over the authenticated SSH session.</p>
+<h2 id="operation-progress-title">Installation progress</h2><p class="help">Output is collected from the remote installer over the authenticated SSH session.</p>
 <div id="install-state" class="notice">Waiting to start.</div>
 <h3>Journaled operation steps</h3><div id="progress-operation-history"></div>
 <pre id="logs">No installer output yet.</pre>
@@ -202,8 +202,15 @@ function renderPlan(plan){
  }
  const actions=document.getElementById("operation-plan-actions");actions.replaceChildren();
  for(const item of plan.actions){const li=document.createElement("li");li.textContent=item;actions.append(li)}
- document.getElementById("review-target").textContent=plan.target.host+":"+plan.target.port;
+ document.getElementById("review-target").textContent=plan.target.host+":"+plan.target.port+" · "+plan.target.username;
  document.getElementById("review-os").textContent=plan.target.os+" "+plan.target.version+" ("+plan.target.architecture+")";
+ const repair=plan.operation_type==="single_node_repair";
+ document.getElementById("review-title").textContent=repair?"Review single-node repair":"Review installation";
+ document.getElementById("review-help").textContent=repair
+  ?"This immutable repair plan pins the target, current deployment baseline, installer commit and checksum. Approval is limited to the listed repair actions and expires after 15 minutes."
+  :"This immutable plan pins the target, installer commit and downloaded installer checksum. Approval authorizes only the plan shown here; it expires after 15 minutes.";
+ document.getElementById("install-button").textContent=repair?"Approve and run repair":"Approve this plan and install";
+ document.getElementById("operation-progress-title").textContent=repair?"Single-node repair progress":"Installation progress";
  renderPreflight("review-preflight");
  document.getElementById("install-button").disabled=false;
  document.getElementById("plan-approval-result").classList.add("hidden");
@@ -279,6 +286,23 @@ async function inspectExistingDeployment(){
   button.disabled=false;button.textContent="Refresh read-only inspection";
  }
 }
+async function goRepairReview(){
+ const button=document.getElementById("repair-plan-button");
+ const note=document.getElementById("repair-plan-result");
+ button.disabled=true;button.textContent="Inspecting deployment and preparing repair plan…";
+ note.className="notice";note.textContent="Refreshing the protected deployment manifest and verifying that the connected host is the single-node SQLite Master.";note.classList.remove("hidden");
+ try{
+  const result=await api("/api/repair-plan",{});
+  if(result.data.status!=="repair_plan_ready")throw new Error("The repair plan was not created.");
+  renderPlan(result.data.plan);
+  show("review");step(3);
+  note.className="notice good";note.textContent="Repair plan created and stored in the workstation journal. Review every action before approving.";
+ }catch(e){
+  note.className="notice bad";note.textContent=e.message;
+ }finally{
+  button.disabled=false;button.textContent="Review single-node repair plan";
+ }
+}
 function showConnectError(message){const box=document.getElementById("connect-result");box.className="notice bad";box.textContent=message;box.classList.remove("hidden")}
 function clearCredentials(){document.getElementById("password").value="";document.getElementById("keypass").value=""}
 async function goReview(){
@@ -305,11 +329,15 @@ async function startInstall(){
  if(!planState)return;
  const button=document.getElementById("install-button");button.disabled=true;
  const result=document.getElementById("plan-approval-result");
- result.className="notice";result.textContent="Rechecking ports, GitHub access and Debian package mirrors against the reviewed plan.";result.classList.remove("hidden");
+ const repair=planState.operation_type==="single_node_repair";
+ result.className="notice";
+ result.textContent=repair?"Rechecking the exact deployment identity, release version and service state against the reviewed repair baseline.":"Rechecking ports, GitHub access and Debian package mirrors against the reviewed installation plan.";
+ result.classList.remove("hidden");
  try{
-  await api("/api/install",{plan_id:planState.id,digest:planState.digest});
-  result.className="notice good";result.textContent="Approval accepted for plan "+planState.id+". Executing pinned source commit "+planState.source_commit+".";
-  show("progress");step(4);document.getElementById("install-state").textContent="Starting approved deployment plan.";
+  await api(repair?"/api/repair":"/api/install",{plan_id:planState.id,digest:planState.digest});
+  result.className="notice good";
+  result.textContent="Approval accepted for plan "+planState.id+". Executing pinned source commit "+planState.source_commit+".";
+  show("progress");step(4);document.getElementById("install-state").textContent=repair?"Starting approved single-node repair.":"Starting approved deployment plan.";
   pollHandle=setInterval(refreshStatus,1500);await refreshStatus();
  }catch(e){
   result.className="notice bad";result.textContent=e.message;button.disabled=false;
@@ -397,6 +425,7 @@ async function refreshStatus(){
   if(s.installing)box.textContent="Installation is running on "+(s.target.host||"the remote server")+".";
   else if(s.installed && s.admin_created){box.className="notice good";box.textContent="Installation completed and the primary administrator has been created.";clearInterval(pollHandle)}
   else if(s.installed){box.className="notice good";box.textContent="Installation completed and remote Master health check passed. Create the primary administrator to finish Setup.";clearInterval(pollHandle);show("admin");step(4)}
+  else if(s.last_operation_result){box.className="notice good";box.textContent=s.last_operation_result;clearInterval(pollHandle)}
   else if(s.last_error){box.className="notice bad";box.textContent=s.last_error;clearInterval(pollHandle);document.getElementById("install-button").disabled=false}
  }catch(e){document.getElementById("install-state").textContent=e.message}
 }
