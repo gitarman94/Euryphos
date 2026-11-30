@@ -111,6 +111,10 @@ func inspectExistingServiceOverSSH(clientSSH *ssh.Client, useSudo bool) (setupEx
 	if err != nil {
 		return setupExistingServiceInfo{}, err
 	}
+	return parseExistingServiceInspectionOutput(output)
+}
+
+func parseExistingServiceInspectionOutput(output string) (setupExistingServiceInfo, error) {
 	lineEnd := strings.IndexByte(output, '\n')
 	if lineEnd < 0 {
 		return setupExistingServiceInfo{}, errors.New("remote service inspection returned an incomplete status")
@@ -164,7 +168,6 @@ func inspectExistingServiceOverSSH(clientSSH *ssh.Client, useSudo bool) (setupEx
 		ActiveState: fields[1], Version: fields[2], DatabasePath: fields[3], DatabaseSizeBytes: size,
 	}, nil
 }
-
 func validOperationVersion(value string) bool {
 	if len(value) == 0 || len(value) > 128 {
 		return false
