@@ -423,10 +423,10 @@ expected_size="${3:-}"
 expected_sha="${4:-}"
 version_tag="${5:-}"
 [[ "$operation_id" =~ ^[a-f0-9]{32}$ ]] || exit 20
-[[ "$asset_name" =~ ^euryphos-linux-(amd64|arm64)\\.tar\\.gz$ ]] || exit 21
+[[ "$asset_name" =~ ^euryphos-linux-(amd64|arm64)\.tar\.gz$ ]] || exit 21
 [[ "$expected_size" =~ ^[1-9][0-9]{0,9}$ ]] || exit 22
 [[ "$expected_sha" =~ ^[a-f0-9]{64}$ ]] || exit 23
-[[ "$version_tag" =~ ^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$ ]] || exit 24
+[[ "$version_tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]] || exit 24
 operation_dir="/var/lib/euryphos/staging/$operation_id"
 archive="$operation_dir/$asset_name"
 payload="$operation_dir/payload"
@@ -443,55 +443,55 @@ if [[ ! -e "$payload" && ! -L "$payload" ]]; then
   shopt -s nullglob
   partials=("$operation_dir"/.payload.*.partial)
   if (("${#partials[@]}" > 0)); then
-    printf '__EURYPHOS_PAYLOAD_STATE__=partial\\n'
+    printf '__EURYPHOS_PAYLOAD_STATE__=partial\n'
   else
-    printf '__EURYPHOS_PAYLOAD_STATE__=missing\\n'
+    printf '__EURYPHOS_PAYLOAD_STATE__=missing\n'
   fi
   exit 0
 fi
 if [[ ! -d "$payload" || -L "$payload" ]]; then
-  printf '__EURYPHOS_PAYLOAD_STATE__=conflict\\n'
+  printf '__EURYPHOS_PAYLOAD_STATE__=conflict\n'
   exit 0
 fi
 [[ "$(stat -c '%U:%G:%a' -- "$payload" 2>/dev/null || true)" == 'root:root:700' ]] || {
-  printf '__EURYPHOS_PAYLOAD_STATE__=conflict\\n'; exit 0;
+  printf '__EURYPHOS_PAYLOAD_STATE__=conflict\n'; exit 0;
 }
 shopt -s nullglob dotglob
 entries=("$payload"/*)
 if (("${#entries[@]}" != 4)); then
-  printf '__EURYPHOS_PAYLOAD_STATE__=conflict\\n'
+  printf '__EURYPHOS_PAYLOAD_STATE__=conflict\n'
   exit 0
 fi
 for entry in "${entries[@]}"; do
   name="${entry##*/}"
-  case "$name" in euryphos-server|euryphos.service|LICENSE|VERSION) ;; *) printf '__EURYPHOS_PAYLOAD_STATE__=conflict\\n'; exit 0 ;; esac
-  [[ -f "$entry" && ! -L "$entry" ]] || { printf '__EURYPHOS_PAYLOAD_STATE__=conflict\\n'; exit 0; }
-  [[ "$(stat -c '%U:%G:%h' -- "$entry" 2>/dev/null || true)" == 'root:root:1' ]] || { printf '__EURYPHOS_PAYLOAD_STATE__=conflict\\n'; exit 0; }
+  case "$name" in euryphos-server|euryphos.service|LICENSE|VERSION) ;; *) printf '__EURYPHOS_PAYLOAD_STATE__=conflict\n'; exit 0 ;; esac
+  [[ -f "$entry" && ! -L "$entry" ]] || { printf '__EURYPHOS_PAYLOAD_STATE__=conflict\n'; exit 0; }
+  [[ "$(stat -c '%U:%G:%h' -- "$entry" 2>/dev/null || true)" == 'root:root:1' ]] || { printf '__EURYPHOS_PAYLOAD_STATE__=conflict\n'; exit 0; }
 done
-[[ -x "$payload/euryphos-server" && "$(stat -c '%a' -- "$payload/euryphos-server")" == '755' ]] || { printf '__EURYPHOS_PAYLOAD_STATE__=conflict\\n'; exit 0; }
+[[ -x "$payload/euryphos-server" && "$(stat -c '%a' -- "$payload/euryphos-server")" == '755' ]] || { printf '__EURYPHOS_PAYLOAD_STATE__=conflict\n'; exit 0; }
 for name in euryphos.service LICENSE VERSION; do
-  [[ "$(stat -c '%a' -- "$payload/$name")" == '644' ]] || { printf '__EURYPHOS_PAYLOAD_STATE__=conflict\\n'; exit 0; }
+  [[ "$(stat -c '%a' -- "$payload/$name")" == '644' ]] || { printf '__EURYPHOS_PAYLOAD_STATE__=conflict\n'; exit 0; }
 done
-[[ "$(cat -- "$payload/VERSION")" == "$version_tag" ]] || { printf '__EURYPHOS_PAYLOAD_STATE__=conflict\\n'; exit 0; }
+[[ "$(cat -- "$payload/VERSION")" == "$version_tag" ]] || { printf '__EURYPHOS_PAYLOAD_STATE__=conflict\n'; exit 0; }
 server_size="$(stat -c '%s' -- "$payload/euryphos-server")"
 service_size="$(stat -c '%s' -- "$payload/euryphos.service")"
 license_size="$(stat -c '%s' -- "$payload/LICENSE")"
 version_size="$(stat -c '%s' -- "$payload/VERSION")"
-[[ "$server_size" =~ ^[1-9][0-9]*$ && "$server_size" -le 268435456 ]] || { printf '__EURYPHOS_PAYLOAD_STATE__=conflict\\n'; exit 0; }
-[[ "$service_size" =~ ^[1-9][0-9]*$ && "$service_size" -le 65536 ]] || { printf '__EURYPHOS_PAYLOAD_STATE__=conflict\\n'; exit 0; }
-[[ "$license_size" =~ ^[1-9][0-9]*$ && "$license_size" -le 1048576 ]] || { printf '__EURYPHOS_PAYLOAD_STATE__=conflict\\n'; exit 0; }
-[[ "$version_size" =~ ^[1-9][0-9]*$ && "$version_size" -eq $(("${#version_tag}" + 1)) ]] || { printf '__EURYPHOS_PAYLOAD_STATE__=conflict\\n'; exit 0; }
-printf '__EURYPHOS_PAYLOAD_STATE__=prepared\\n'
-printf '__EURYPHOS_PAYLOAD_PATH__=%s\\n' "$payload"
-printf '__EURYPHOS_PAYLOAD_VERSION__=%s\\n' "$version_tag"
-printf '__EURYPHOS_PAYLOAD_SERVER_SIZE__=%s\\n' "$server_size"
-printf '__EURYPHOS_PAYLOAD_SERVER_SHA256__=%s\\n' "$(sha256sum -- "$payload/euryphos-server" | awk '{print $1}')"
-printf '__EURYPHOS_PAYLOAD_SERVICE_SIZE__=%s\\n' "$service_size"
-printf '__EURYPHOS_PAYLOAD_SERVICE_SHA256__=%s\\n' "$(sha256sum -- "$payload/euryphos.service" | awk '{print $1}')"
-printf '__EURYPHOS_PAYLOAD_LICENSE_SIZE__=%s\\n' "$license_size"
-printf '__EURYPHOS_PAYLOAD_LICENSE_SHA256__=%s\\n' "$(sha256sum -- "$payload/LICENSE" | awk '{print $1}')"
-printf '__EURYPHOS_PAYLOAD_VERSION_SIZE__=%s\\n' "$version_size"
-printf '__EURYPHOS_PAYLOAD_VERSION_SHA256__=%s\\n' "$(sha256sum -- "$payload/VERSION" | awk '{print $1}')"`
+[[ "$server_size" =~ ^[1-9][0-9]*$ && "$server_size" -le 268435456 ]] || { printf '__EURYPHOS_PAYLOAD_STATE__=conflict\n'; exit 0; }
+[[ "$service_size" =~ ^[1-9][0-9]*$ && "$service_size" -le 65536 ]] || { printf '__EURYPHOS_PAYLOAD_STATE__=conflict\n'; exit 0; }
+[[ "$license_size" =~ ^[1-9][0-9]*$ && "$license_size" -le 1048576 ]] || { printf '__EURYPHOS_PAYLOAD_STATE__=conflict\n'; exit 0; }
+[[ "$version_size" =~ ^[1-9][0-9]*$ && "$version_size" -eq $(("${#version_tag}" + 1)) ]] || { printf '__EURYPHOS_PAYLOAD_STATE__=conflict\n'; exit 0; }
+printf '__EURYPHOS_PAYLOAD_STATE__=prepared\n'
+printf '__EURYPHOS_PAYLOAD_PATH__=%s\n' "$payload"
+printf '__EURYPHOS_PAYLOAD_VERSION__=%s\n' "$version_tag"
+printf '__EURYPHOS_PAYLOAD_SERVER_SIZE__=%s\n' "$server_size"
+printf '__EURYPHOS_PAYLOAD_SERVER_SHA256__=%s\n' "$(sha256sum -- "$payload/euryphos-server" | awk '{print $1}')"
+printf '__EURYPHOS_PAYLOAD_SERVICE_SIZE__=%s\n' "$service_size"
+printf '__EURYPHOS_PAYLOAD_SERVICE_SHA256__=%s\n' "$(sha256sum -- "$payload/euryphos.service" | awk '{print $1}')"
+printf '__EURYPHOS_PAYLOAD_LICENSE_SIZE__=%s\n' "$license_size"
+printf '__EURYPHOS_PAYLOAD_LICENSE_SHA256__=%s\n' "$(sha256sum -- "$payload/LICENSE" | awk '{print $1}')"
+printf '__EURYPHOS_PAYLOAD_VERSION_SIZE__=%s\n' "$version_size"
+printf '__EURYPHOS_PAYLOAD_VERSION_SHA256__=%s\n' "$(sha256sum -- "$payload/VERSION" | awk '{print $1}')"`
 
 func buildExistingOperationPayloadInspectCommand(operation setupOperation, useSudo bool) (string, error) {
 	if operation.Kind != "existing_operation" || operation.ExistingOperation == nil ||
