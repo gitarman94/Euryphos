@@ -41,6 +41,7 @@ type setupApp struct {
 	installed      bool
 	adminCreated   bool
 	lastError      string
+	lastOperationResult string
 	logs           []string
 	journal        *operationJournal
 	journalPath    string
@@ -74,6 +75,8 @@ type setupPlan struct {
 	CreatedAt       time.Time   `json:"created_at"`
 	ExpiresAt       time.Time   `json:"expires_at"`
 	Profile         string      `json:"profile"`
+	OperationType   string      `json:"operation_type"`
+	Baseline        *deploymentInspection `json:"baseline,omitempty"`
 	SourceCommit    string      `json:"source_commit"`
 	InstallerSHA256 string      `json:"installer_sha256"`
 	Target          targetState `json:"target"`
@@ -87,6 +90,8 @@ type setupPlanDigestPayload struct {
 	CreatedAt       time.Time   `json:"created_at"`
 	ExpiresAt       time.Time   `json:"expires_at"`
 	Profile         string      `json:"profile"`
+	OperationType   string      `json:"operation_type"`
+	Baseline        *deploymentInspection `json:"baseline,omitempty"`
 	SourceCommit    string      `json:"source_commit"`
 	InstallerSHA256 string      `json:"installer_sha256"`
 	Target          targetState `json:"target"`
@@ -96,8 +101,8 @@ type setupPlanDigestPayload struct {
 func calculateSetupPlanDigest(plan *setupPlan) (string, error) {
 	payload := setupPlanDigestPayload{
 		ID: plan.ID, CreatedAt: plan.CreatedAt, ExpiresAt: plan.ExpiresAt,
-		Profile: plan.Profile, SourceCommit: plan.SourceCommit,
-		InstallerSHA256: plan.InstallerSHA256, Target: plan.Target,
+		Profile: plan.Profile, OperationType: plan.OperationType, Baseline: plan.Baseline,
+		SourceCommit: plan.SourceCommit, InstallerSHA256: plan.InstallerSHA256, Target: plan.Target,
 		Actions: plan.Actions,
 	}
 	encoded, err := json.Marshal(payload)
@@ -115,6 +120,7 @@ type setupStatus struct {
 	Installed    bool              `json:"installed"`
 	AdminCreated bool              `json:"admin_created"`
 	LastError    string            `json:"last_error"`
+	LastOperationResult string     `json:"last_operation_result,omitempty"`
 	Logs         []string          `json:"logs"`
 	Operations        []operationRecord      `json:"operations"`
 	JournalError      string                 `json:"journal_error,omitempty"`
@@ -314,6 +320,7 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 		CreatedAt: created,
 		ExpiresAt: created.Add(15*time.Minute),
 		Profile: "basic",
+		OperationType: "initial_install",
 		SourceCommit: sha,
 		InstallerSHA256: hex.EncodeToString(installerHash[:]),
 		Target: refreshed,
@@ -1006,7 +1013,7 @@ func (a *setupApp) statusSnapshot() setupStatus {
 	a.mu.Lock()
 	snapshot := setupStatus{
 		Installing: a.installing, Installed: a.installed, AdminCreated: a.adminCreated,
-		LastError: a.lastError, Logs: append([]string(nil), a.logs...),
+		LastError: a.lastError, LastOperationResult: a.lastOperationResult, Logs: append([]string(nil), a.logs...),
 		Deployment: a.deployment, DeploymentError: a.deploymentErr,
 	}
 	if a.target != nil {
