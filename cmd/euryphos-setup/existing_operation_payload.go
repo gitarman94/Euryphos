@@ -220,6 +220,7 @@ type existingOperationPayloadReceiptPayload struct {
 	ManifestSHA256     string
 	LiveIdentitySHA256 string
 	PreflightSHA256    string
+	PreflightAt        time.Time
 	StageReceiptSHA256 string
 	PayloadPath        string
 	Version            string
@@ -329,8 +330,9 @@ func calculateExistingOperationPayloadReceiptDigest(
 ) (string, error) {
 	if operation.Kind != "existing_operation" || operation.ExistingOperation == nil ||
 		operation.ExistingOperation.StagedAt == nil ||
-		operation.ExistingOperation.PreflightAt == nil ||
 		!setupPlanDigestPattern.MatchString(operation.ExistingOperation.StagedReceiptSHA256) ||
+		operation.ExistingOperation.PayloadPreflightAt == nil ||
+		operation.ExistingOperation.PayloadPreflightAt.IsZero() ||
 		receipt.Path != existingOperationStageRoot+"/"+operation.ID+"/payload" ||
 		receipt.Version != operation.ExistingOperation.Artifact.VersionTag ||
 		receipt.PreparedAt.IsZero() {
@@ -356,6 +358,7 @@ func calculateExistingOperationPayloadReceiptDigest(
 		ManifestSHA256: operation.ManifestSHA256,
 		LiveIdentitySHA256: operation.LiveIdentitySHA256,
 		PreflightSHA256: preflightDigest,
+		PreflightAt: operation.ExistingOperation.PayloadPreflightAt.UTC(),
 		StageReceiptSHA256: operation.ExistingOperation.StagedReceiptSHA256,
 		PayloadPath: receipt.Path,
 		Version: receipt.Version,
