@@ -29,6 +29,17 @@ if [[ -L "/etc/euryphos" || ! -d "/etc/euryphos" ]]; then
   printf '__EURYPHOS_EXISTING_SERVICE__=unsafe_config_directory\n'
   exit 0
 fi
+config_dir_owner="$(stat -c '%u:%g' -- "/etc/euryphos")"
+config_dir_mode="$(stat -c '%a' -- "/etc/euryphos")"
+if [[ "$config_dir_owner" != "0:0" || ! "$config_dir_mode" =~ ^[0-7]{3,4}$ ]]; then
+  printf '__EURYPHOS_EXISTING_SERVICE__=unsafe_config_directory_permissions\n'
+  exit 0
+fi
+config_dir_mode_value=$((8#$config_dir_mode))
+if (( (config_dir_mode_value & 0700) != 0700 || (config_dir_mode_value & 0022) != 0 )); then
+  printf '__EURYPHOS_EXISTING_SERVICE__=unsafe_config_directory_permissions\n'
+  exit 0
+fi
 if [[ -L "$config" || ! -f "$config" || ! -s "$config" ]]; then
   printf '__EURYPHOS_EXISTING_SERVICE__=unsafe_config\n'
   exit 0
@@ -160,6 +171,8 @@ func parseExistingServiceInspectionOutput(output string) (setupExistingServiceIn
 			return setupExistingServiceInfo{}, errors.New("the protected Euryphos configuration file is missing or unsafe")
 		case "unsafe_config_directory":
 			return setupExistingServiceInfo{}, errors.New("the Euryphos configuration directory is missing or is a symlink")
+		case "unsafe_config_directory_permissions":
+			return setupExistingServiceInfo{}, errors.New("the Euryphos configuration directory must be root-owned, root-accessible and not group/world-writable")
 		case "unsafe_config_permissions":
 			return setupExistingServiceInfo{}, errors.New("the protected Euryphos configuration file must be root-owned, owner-readable and inaccessible to group/other users")
 		case "unsafe_config_digest":
