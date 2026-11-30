@@ -895,7 +895,7 @@ func (s *Server) connectionState(lastSeen sql.NullString) string {
 	if !lastSeen.Valid || lastSeen.String == "" { return "never_connected" }
 	observed, err := time.Parse(time.RFC3339Nano, lastSeen.String)
 	if err != nil { return "unknown" }
-	grace := s.onlineGraceDuration()Duration()
+	grace := s.onlineGraceDuration()
 	if grace <= 0 { grace = 90 * time.Second }
 	age := time.Since(observed)
 	if age < -30*time.Second { return "unknown" }
@@ -1737,7 +1737,7 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
 	if connectionFilter == "" {
 		connectionFilter = strings.TrimSpace(r.URL.Query().Get("connection_state"))
 	}
-	grace := s.onlineGrace
+	grace := s.onlineGraceDuration()
 	if grace <= 0 { grace = 90 * time.Second }
 	switch connectionFilter {
 	case "online":
