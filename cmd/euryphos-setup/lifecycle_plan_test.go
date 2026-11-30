@@ -20,6 +20,7 @@ func existingUpgradeFixture() (targetState, setupDeploymentManifest, setupExisti
 	service := setupExistingServiceInfo{
 		ActiveState: "active", Version: "1.0.0",
 		DatabasePath: "/var/lib/euryphos/euryphos.db", DatabaseSizeBytes: 4096,
+		ConfigSHA256: strings.Repeat("a", 64), ConfigSizeBytes: 256, ConfigMode: "600",
 	}
 	return state, manifest, service
 }
@@ -40,7 +41,7 @@ pre-upgrade SQLite backup
 }
 
 func TestExistingServiceInspectionParsesReadOnlyMetadata(t *testing.T) {
-	output := setupExistingServiceStatusMarker + "ready|active|main-0123456789ab|/var/lib/euryphos/euryphos.db|4096|loaded\n"
+	output := setupExistingServiceStatusMarker + "ready|active|main-0123456789ab|/var/lib/euryphos/euryphos.db|4096|loaded|" + strings.Repeat("a", 64) + "|256|600\n"
 	got, err := parseExistingServiceInspectionOutput(output)
 	if err != nil {
 		t.Fatalf("parse valid service status: %v", err)
@@ -62,8 +63,10 @@ func TestExistingServiceInspectionRejectsUnsafeOrIncompleteMetadata(t *testing.T
 		{"database traversal", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/../etc/passwd|4096|loaded\n"},
 		{"invalid database size", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|0|loaded\n"},
 		{"unknown service state", setupExistingServiceStatusMarker + "ready|unknown|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|loaded\n"},
-		{"not systemd loaded", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|not-loaded\n"},
-		{"trailing metadata", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|loaded|secret\n"},
+		{"not systemd loaded", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|not-loaded|" + strings.Repeat("a", 64) + "|256|600\n"},
+		{"invalid config digest", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|loaded|bad|256|600\n"},
+		{"insecure config permissions", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|loaded|" + strings.Repeat("a", 64) + "|256|640\n"},
+		{"trailing metadata", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|loaded|" + strings.Repeat("a", 64) + "|256|600|extra\n"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -195,7 +198,9 @@ func TestExistingUpgradeOperationJournalPersistsExplicitApproval(t *testing.T) {
 	if err != nil { t.Fatalf("read approved journal record: %v", err) }
 	if got.State != "approved_pending_execution" || got.ApprovedAt == nil ||
 		got.Plan.ManifestSHA256 != manifestHash || got.Plan.BeforeMasterVersion != "1.0.0" ||
-		got.Plan.AfterMasterVersion != "main-0123456789ab" {
+		got.Plan.AfterMasterVersion != "main-0123456789ab" ||
+		got.Plan.ConfigSHA256 != strings.Repeat("a", 64) ||
+		got.Plan.ConfigSizeBytes != 256 || got.Plan.ConfigMode != "600" {
 		t.Fatalf("approved upgrade state was not durable: %+v", got)
 	}
 }
