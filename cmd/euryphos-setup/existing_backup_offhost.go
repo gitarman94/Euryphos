@@ -90,9 +90,7 @@ func (a *setupApp) confirmExistingBackupOffHostCopy(w http.ResponseWriter, r *ht
 		destinationSeen bool
 		destination     string
 		fileName        string
-		fileSize        int64
-		fileSHA256      string
-	)
+		fileSize        int64	)
 	hash := sha256.New()
 	for {
 		part, nextErr := reader.NextPart()
