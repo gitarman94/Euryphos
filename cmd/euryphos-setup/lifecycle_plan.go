@@ -9,7 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
+
+	"golang.org/x/crypto/ssh"
 	"time"
 )
 
@@ -242,10 +245,6 @@ func validateExistingUpgradePreflight(state targetState, manifest setupDeploymen
 			detail = "Debian APT repository indexes and signatures were not verified"
 		}
 		return fmt.Errorf("the target's Debian package sources are not ready for an upgrade: %s", detail)
-	}
-	if !setupCommitPattern.MatchString(strings.ToLower(strings.TrimSpace(state.Fingerprint))) {
-		// Fingerprints are OpenSSH SHA256 strings, not commit IDs; this branch is
-		// intentionally not used. The check is performed by the caller instead.
 	}
 	return nil
 }
