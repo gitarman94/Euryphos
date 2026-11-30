@@ -206,6 +206,69 @@ printf '__EURYPHOS_FINAL_BACKUP_SHA256__=%s\n' "$checksum"
 printf '__EURYPHOS_FINAL_BACKUP_USER_VERSION__=%s\n' "$user_version"
 `
 
+const existingOperationFinalBackupInspectScript = `set -euo pipefail
+umask 077
+name="${1:-}"
+expected_user_version="${2:-}"
+[[ "$name" =~ ^euryphos-backup-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}\\.sqlite$ ]] || exit 20
+[[ "$expected_user_version" =~ ^[0-9]{1,9}$ ]] || exit 21
+data_root='/var/lib/euryphos'
+backup_dir="$data_root/backups"
+file="$backup_dir/$name"
+[[ -d "$data_root" && ! -L "$data_root" ]] || exit 22
+[[ -d "$backup_dir" && ! -L "$backup_dir" ]] || exit 23
+[[ "$(stat -c '%U:%G:%a' -- "$backup_dir" 2>/dev/null || true)" == 'euryphos:euryphos:700' ]] || exit 24
+[[ -f "$file" && ! -L "$file" && -s "$file" ]] || exit 25
+[[ "$(stat -c '%U:%G:%a:%h' -- "$file" 2>/dev/null || true)" == 'root:euryphos:640:1' ]] || exit 26
+command -v sqlite3 >/dev/null 2>&1 || exit 27
+command -v timeout >/dev/null 2>&1 || exit 28
+quick="$(timeout -k 5 600 sqlite3 -readonly "$file" 'PRAGMA quick_check;' 2>/dev/null)" || exit 29
+[[ "$quick" == ok ]] || exit 30
+foreign_keys="$(timeout -k 5 600 sqlite3 -readonly "$file" 'PRAGMA foreign_key_check;' 2>/dev/null)" || exit 31
+[[ -z "$foreign_keys" ]] || exit 32
+user_version="$(timeout -k 5 30 sqlite3 -readonly "$file" 'PRAGMA user_version;' 2>/dev/null)" || exit 33
+[[ "$user_version" == "$expected_user_version" ]] || exit 34
+tables="$(timeout -k 5 30 sqlite3 -readonly "$file" "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('schema_migrations','users','devices','audit_log');" 2>/dev/null)" || exit 35
+[[ "$tables" == 4 ]] || exit 36
+active_admins="$(timeout -k 5 30 sqlite3 -readonly "$file" "SELECT count(*) FROM users WHERE role='admin' AND disabled=0;" 2>/dev/null)" || exit 37
+[[ "$active_admins" =~ ^[0-9]+$ && "$active_admins" -ge 1 ]] || exit 38
+primary_admins="$(timeout -k 5 30 sqlite3 -readonly "$file" "SELECT count(*) FROM users WHERE is_primary=1 AND role='admin' AND disabled=0;" 2>/dev/null)" || exit 39
+[[ "$primary_admins" == 1 ]] || exit 40
+size="$(stat -c '%s' -- "$file")"
+checksum="$(sha256sum -- "$file" | awk '{print $1}')"
+[[ "$size" =~ ^[1-9][0-9]{0,14}$ && "$checksum" =~ ^[a-f0-9]{64}$ ]] || exit 41
+printf '__EURYPHOS_BACKUP_NAME__=%s\\n' "$name"
+printf '__EURYPHOS_BACKUP_SIZE__=%s\\n' "$size"
+printf '__EURYPHOS_BACKUP_SHA256__=%s\\n' "$checksum"
+`
+
+func existingOperationFinalBackupInspectCommand(operation setupOperation, useSudo bool) (string, error) {
+	record := operation.ExistingOperation
+	if operation.Kind != "existing_operation" || record == nil ||
+		record.ActivationBaseline == nil || !existingBackupNamePattern.MatchString(record.FinalRollbackBackupName) {
+		return "", errors.New("final rollback snapshot filename or activation baseline is unavailable")
+	}
+	args := []string{record.FinalRollbackBackupName,strconv.FormatUint(record.ActivationBaseline.SQLiteUserVersion,10)}
+	quoted := make([]string,len(args))
+	for i,value := range args { quoted[i]=existingOperationShellQuote(value) }
+	prefix := ""
+	if useSudo { prefix="sudo -n " }
+	return prefix+"bash -s -- "+strings.Join(quoted," ")+" <<'EURYPHOS_FINAL_BACKUP_INSPECT'\\n"+
+		existingOperationFinalBackupInspectScript+"\\nEURYPHOS_FINAL_BACKUP_INSPECT",nil
+}
+
+func inspectRemoteExistingOperationFinalBackup(
+	client *ssh.Client,
+	operation setupOperation,
+	useSudo bool,
+) (existingBackupMetadata,error) {
+	command,err:=existingOperationFinalBackupInspectCommand(operation,useSudo)
+	if err!=nil{return existingBackupMetadata{},err}
+	output,err:=remoteOutputWithTimeout(client,command,existingBackupTimeout,existingBackupOutputLimit)
+	if err!=nil{return existingBackupMetadata{},fmt.Errorf("inspect final SQLite rollback snapshot: %w",err)}
+	return parseExistingBackupOutput(output,operation.ExistingOperation.FinalRollbackBackupName)
+}
+
 func existingOperationFinalBackupName(operation setupOperation, at time.Time) (string, error) {
 	if !setupPlanIDPattern.MatchString(operation.ID) || at.IsZero() {
 		return "", errors.New("final recovery snapshot identity or timestamp is invalid")
