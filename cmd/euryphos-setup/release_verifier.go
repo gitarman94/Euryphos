@@ -189,98 +189,128 @@ type setupVerifiedAttestation struct {
 	CertificateSAN string
 }
 
+type setupVerifiedReleaseArtifact struct {
+	Evidence   setupReleaseVerificationEvidence
+	ArchivePath string
+	cleanup    func()
+}
+
+func (a *setupVerifiedReleaseArtifact) Close() error {
+	if a == nil || a.cleanup == nil {
+		return nil
+	}
+	cleanup := a.cleanup
+	a.cleanup = nil
+	cleanup()
+	return nil
+}
+
 func (v *setupReleaseVerifier) Verify(ctx context.Context, versionTag, targetArchitecture string) (setupReleaseVerificationEvidence, error) {
+	artifact, err := v.VerifyRetained(ctx, versionTag, targetArchitecture)
+	if err != nil {
+		return setupReleaseVerificationEvidence{}, err
+	}
+	defer artifact.Close()
+	return artifact.Evidence, nil
+}
+
+func (v *setupReleaseVerifier) VerifyRetained(ctx context.Context, versionTag, targetArchitecture string) (setupVerifiedReleaseArtifact, error) {
 	if v == nil || v.client == nil || v.gh == nil {
-		return setupReleaseVerificationEvidence{}, errors.New("the workstation release verifier is not configured")
+		return setupVerifiedReleaseArtifact{}, errors.New("the workstation release verifier is not configured")
 	}
 	if !existingOperationVersionTagPattern.MatchString(versionTag) {
-		return setupReleaseVerificationEvidence{}, errors.New("enter an exact semantic version tag such as v1.2.3")
+		return setupVerifiedReleaseArtifact{}, errors.New("enter an exact semantic version tag such as v1.2.3")
 	}
 	assetArchitecture, ok := releaseAssetArchitecture(targetArchitecture)
 	if !ok {
-		return setupReleaseVerificationEvidence{}, errors.New("the connected Debian target architecture is unsupported for signed releases")
+		return setupVerifiedReleaseArtifact{}, errors.New("the connected Debian target architecture is unsupported for signed releases")
 	}
 	assetName := "euryphos-linux-" + assetArchitecture + ".tar.gz"
 
 	ghPath, err := v.gh.LookPath("gh")
 	if err != nil {
-		return setupReleaseVerificationEvidence{}, errors.New("GitHub CLI (gh) is required on this workstation to verify signed release provenance")
+		return setupVerifiedReleaseArtifact{}, errors.New("GitHub CLI (gh) is required on this workstation to verify signed release provenance")
 	}
 	if err := v.checkGitHubCLI(ctx, ghPath); err != nil {
-		return setupReleaseVerificationEvidence{}, err
+		return setupVerifiedReleaseArtifact{}, err
 	}
 
 	repositoryID, err := v.fetchRepositoryID(ctx)
 	if err != nil {
-		return setupReleaseVerificationEvidence{}, err
+		return setupVerifiedReleaseArtifact{}, err
 	}
 	release, err := v.fetchRelease(ctx, versionTag)
 	if err != nil {
-		return setupReleaseVerificationEvidence{}, err
+		return setupVerifiedReleaseArtifact{}, err
 	}
 	sourceCommit, err := v.resolveTagCommit(ctx, versionTag)
 	if err != nil {
-		return setupReleaseVerificationEvidence{}, err
+		return setupVerifiedReleaseArtifact{}, err
 	}
 
 	asset, err := uniqueReleaseAsset(release, assetName)
 	if err != nil {
-		return setupReleaseVerificationEvidence{}, err
+		return setupVerifiedReleaseArtifact{}, err
 	}
 	checksums, err := uniqueReleaseAsset(release, euryphosReleaseChecksums)
 	if err != nil {
-		return setupReleaseVerificationEvidence{}, err
+		return setupVerifiedReleaseArtifact{}, err
 	}
 	if asset.Size <= 0 || asset.Size > setupReleaseMaxArchiveBytes ||
 		checksums.Size <= 0 || checksums.Size > setupReleaseMaxChecksumsBytes {
-		return setupReleaseVerificationEvidence{}, errors.New("the release asset size is outside the supported verification limits")
+		return setupVerifiedReleaseArtifact{}, errors.New("the release asset size is outside the supported verification limits")
 	}
 
 	tempDir, err := os.MkdirTemp(v.tempRoot, "euryphos-release-verify-")
 	if err != nil {
-		return setupReleaseVerificationEvidence{}, fmt.Errorf("create private release verification directory: %w", err)
+		return setupVerifiedReleaseArtifact{}, fmt.Errorf("create private release verification directory: %w", err)
 	}
-	defer os.RemoveAll(tempDir)
+	keepTempDir := false
+	defer func() {
+		if !keepTempDir {
+			_ = os.RemoveAll(tempDir)
+		}
+	}()
 	if err := os.Chmod(tempDir, 0700); err != nil {
-		return setupReleaseVerificationEvidence{}, fmt.Errorf("protect release verification directory: %w", err)
+		return setupVerifiedReleaseArtifact{}, fmt.Errorf("protect release verification directory: %w", err)
 	}
 
 	archivePath := filepath.Join(tempDir, assetName)
 	checksumsPath := filepath.Join(tempDir, euryphosReleaseChecksums)
 	archiveSHA, err := v.downloadReleaseAsset(ctx, asset, archivePath, setupReleaseMaxArchiveBytes)
 	if err != nil {
-		return setupReleaseVerificationEvidence{}, fmt.Errorf("download selected release archive: %w", err)
+		return setupVerifiedReleaseArtifact{}, fmt.Errorf("download selected release archive: %w", err)
 	}
 	checksumsSHA, err := v.downloadReleaseAsset(ctx, checksums, checksumsPath, setupReleaseMaxChecksumsBytes)
 	if err != nil {
-		return setupReleaseVerificationEvidence{}, fmt.Errorf("download release checksum manifest: %w", err)
+		return setupVerifiedReleaseArtifact{}, fmt.Errorf("download release checksum manifest: %w", err)
 	}
 	declaredArchiveSHA, err := parseReleaseChecksumManifest(checksumsPath, assetName)
 	if err != nil {
-		return setupReleaseVerificationEvidence{}, err
+		return setupVerifiedReleaseArtifact{}, err
 	}
 	if declaredArchiveSHA != archiveSHA {
-		return setupReleaseVerificationEvidence{}, errors.New("the downloaded archive does not match its SHA-256 entry in SHA256SUMS")
+		return setupVerifiedReleaseArtifact{}, errors.New("the downloaded archive does not match its SHA-256 entry in SHA256SUMS")
 	}
 
 	sourceRef := "refs/tags/" + versionTag
 	archiveAttestation, err := v.verifyAttestation(ctx, ghPath, archivePath, assetName, archiveSHA, versionTag, sourceRef, sourceCommit, repositoryID)
 	if err != nil {
-		return setupReleaseVerificationEvidence{}, fmt.Errorf("release archive provenance verification failed: %w", err)
+		return setupVerifiedReleaseArtifact{}, fmt.Errorf("release archive provenance verification failed: %w", err)
 	}
 	checksumsAttestation, err := v.verifyAttestation(ctx, ghPath, checksumsPath, euryphosReleaseChecksums, checksumsSHA, versionTag, sourceRef, sourceCommit, repositoryID)
 	if err != nil {
-		return setupReleaseVerificationEvidence{}, fmt.Errorf("SHA256SUMS provenance verification failed: %w", err)
+		return setupVerifiedReleaseArtifact{}, fmt.Errorf("SHA256SUMS provenance verification failed: %w", err)
 	}
 	if archiveAttestation.CertificateSAN != checksumsAttestation.CertificateSAN {
-		return setupReleaseVerificationEvidence{}, errors.New("the release archive and SHA256SUMS were not signed by the same exact workflow identity")
+		return setupVerifiedReleaseArtifact{}, errors.New("the release archive and SHA256SUMS were not signed by the same exact workflow identity")
 	}
 
 	now := time.Now().UTC()
 	if v.now != nil {
 		now = v.now().UTC()
 	}
-	return setupReleaseVerificationEvidence{
+	evidence := setupReleaseVerificationEvidence{
 		Repository: euryphosReleaseRepository,
 		RepositoryID: strconv.FormatInt(repositoryID, 10),
 		VersionTag: versionTag,
@@ -301,6 +331,12 @@ func (v *setupReleaseVerifier) Verify(ctx context.Context, versionTag, targetArc
 		RunnerEnvironment: "github-hosted",
 		CertificateSAN: archiveAttestation.CertificateSAN,
 		VerifiedAt: now,
+	}, nil
+	keepTempDir = true
+	return setupVerifiedReleaseArtifact{
+		Evidence: evidence,
+		ArchivePath: archivePath,
+		cleanup: func() { _ = os.RemoveAll(tempDir) },
 	}, nil
 }
 
