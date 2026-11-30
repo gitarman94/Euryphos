@@ -599,7 +599,7 @@ func (j *operationJournal) get(id string) (operationRecord, error) {
 // It never launches, retries or rolls back a remote command.
 func (j *operationJournal) recoverByVerifiedPostconditions(id string) error {
 	return j.update(id, func(record *operationRecord, now time.Time) error {
-		if record.Type != "initial_install" || record.State != operationInterrupted {
+		if record.Type != "initial_install" || (record.State != operationInterrupted && record.State != operationFailed) {
 			return fmt.Errorf("operation cannot be recovered from state %q", record.State)
 		}
 		if !setupCommitPattern.MatchString(record.SourceCommit) {
@@ -607,9 +607,6 @@ func (j *operationJournal) recoverByVerifiedPostconditions(id string) error {
 		}
 		for stepIndex := range record.Steps {
 			step := &record.Steps[stepIndex]
-			if step.State == operationStepFailed {
-				return fmt.Errorf("failed step %q requires manual review and cannot be recovered automatically", step.ID)
-			}
 			if step.State != operationStepCompleted {
 				step.State = operationStepCompleted
 				step.CompletedAt = timePointer(now)
@@ -621,7 +618,7 @@ func (j *operationJournal) recoverByVerifiedPostconditions(id string) error {
 		record.CompletedAt = timePointer(now)
 		record.UpdatedAt = now
 		record.RecoveryState = operationRecoveryNotRequired
-		record.RecoveryNotes = "Recovered after reconnect by verifying the exact pinned Euryphos release, active systemd service and Master health endpoint. No installer action was repeated."
+		record.RecoveryNotes = "Recovered after reconnect by verifying the exact pinned Euryphos release, valid deployment manifest, completed installer process, active systemd service and Master health endpoint. No installer action was repeated."
 		record.Result = "Initial installation completion recovered through read-only remote postcondition verification."
 		record.Failure = ""
 		addOperationEvent(record, now, string(record.State), "", "Operator-confirmed recovery completed using read-only remote postconditions.")
