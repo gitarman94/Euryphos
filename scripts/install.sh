@@ -26,7 +26,9 @@ repair_installation() {
   local api_host ui_host requested_api_host requested_ui_host requested_api_port requested_ui_port
   local backup_path unit_file="/etc/systemd/system/$SERVICE" active_state enabled_state final_active final_enabled
   local unit_changed=0 config_changed=0 restart_required=0 was_active=0 healthy=0 attempt
-  local temp_unit config_tmp path uid gid mode sidecar listener host repair_snapshot_complete=0 repair_committed=0
+  local temp_unit config_tmp path uid gid mode sidecar listener host api_probe_host ui_probe_host
+  local requested_api_probe_host requested_ui_probe_host api_probe_base ui_probe_base
+  local requested_api_probe_base requested_ui_probe_base repair_snapshot_complete=0 repair_committed=0
 
   repair_rollback() {
     local path uid gid mode current rollback_healthy=0 attempt
@@ -53,8 +55,8 @@ repair_installation() {
     if [[ "$active_state" == "active" ]]; then
       if systemctl restart "$SERVICE" >/dev/null 2>&1; then
         for attempt in $(seq 1 45); do
-          if curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:$api_port/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null 2>&1 &&
-             curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:$ui_port/login" >/dev/null 2>&1; then
+          if curl -fsS --connect-timeout 2 --max-time 3 "$api_probe_base/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null 2>&1 &&
+             curl -fsS --connect-timeout 2 --max-time 3 "$ui_probe_base/login" >/dev/null 2>&1; then
             rollback_healthy=1; break
           fi
           sleep 1
@@ -120,6 +122,14 @@ repair_installation() {
   for host in "$api_host" "$ui_host"; do
     [[ "$host" =~ ^([A-Za-z0-9._-]*|\[[0-9A-Fa-f:.]+\])$ ]] || die "The existing bind address is unsupported; repair will not rewrite it."
   done
+  api_probe_host="$api_host"
+  ui_probe_host="$ui_host"
+  case "$api_probe_host" in ""|"0.0.0.0"|"::"|"[::]") api_probe_host="127.0.0.1" ;; esac
+  case "$ui_probe_host" in ""|"0.0.0.0"|"::"|"[::]") ui_probe_host="127.0.0.1" ;; esac
+  if [[ "$api_probe_host" == *:* && "$api_probe_host" != \[*\] ]]; then api_probe_host="[$api_probe_host]"; fi
+  if [[ "$ui_probe_host" == *:* && "$ui_probe_host" != \[*\] ]]; then ui_probe_host="[$ui_probe_host]"; fi
+  api_probe_base="http://$api_probe_host:$api_port"
+  ui_probe_base="http://$ui_probe_host:$ui_port"
 
   requested_api="$EURYPHOS_REPAIR_API_LISTEN"
   requested_ui="$EURYPHOS_REPAIR_UI_LISTEN"
@@ -129,6 +139,14 @@ repair_installation() {
   requested_api_port="$(printf '%s' "$requested_api" | awk -F: '{print $NF}')"
   requested_ui_port="$(printf '%s' "$requested_ui" | awk -F: '{print $NF}')"
   [[ "$requested_api_host" == "$api_host" && "$requested_ui_host" == "$ui_host" ]] || die "Repair may change listener ports only; bind addresses must remain unchanged."
+  requested_api_probe_host="$requested_api_host"
+  requested_ui_probe_host="$requested_ui_host"
+  case "$requested_api_probe_host" in ""|"0.0.0.0"|"::"|"[::]") requested_api_probe_host="127.0.0.1" ;; esac
+  case "$requested_ui_probe_host" in ""|"0.0.0.0"|"::"|"[::]") requested_ui_probe_host="127.0.0.1" ;; esac
+  if [[ "$requested_api_probe_host" == *:* && "$requested_api_probe_host" != \[*\] ]]; then requested_api_probe_host="[$requested_api_probe_host]"; fi
+  if [[ "$requested_ui_probe_host" == *:* && "$requested_ui_probe_host" != \[*\] ]]; then requested_ui_probe_host="[$requested_ui_probe_host]"; fi
+  requested_api_probe_base="http://$requested_api_probe_host:$requested_api_port"
+  requested_ui_probe_base="http://$requested_ui_probe_host:$requested_ui_port"
   for listener in "$requested_api_port" "$requested_ui_port"; do
     [[ "$listener" =~ ^[0-9]{1,5}$ && "$listener" -gt 0 && "$listener" -le 65535 ]] || die "Approved listener ports must be from 1 to 65535."
   done
@@ -233,12 +251,12 @@ repair_installation() {
 
   restart_required="$((unit_changed + config_changed))"
   if [[ "$was_active" -eq 1 ]]; then
-    if ! curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:$requested_api_port/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null 2>&1; then restart_required=1; fi
+    if ! curl -fsS --connect-timeout 2 --max-time 3 "$requested_api_probe_base/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null 2>&1; then restart_required=1; fi
     if [[ "$restart_required" -gt 0 ]]; then systemctl restart "$SERVICE" || die "The repaired service failed to restart."; fi
     healthy=0
     for attempt in $(seq 1 45); do
       if curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:$requested_api_port/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null 2>&1 &&
-         curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:$requested_ui_port/login" >/dev/null 2>&1; then healthy=1; break; fi
+         curl -fsS --connect-timeout 2 --max-time 3 "$requested_ui_probe_base/login" >/dev/null 2>&1; then healthy=1; break; fi
       sleep 1
     done
     [[ "$healthy" -eq 1 ]] || die "The API/UI health checks failed after repair."
