@@ -106,6 +106,43 @@ func TestBuildExistingDeploymentRepairPlanIncludesPreservationRequirements(t *te
 	}
 }
 
+func TestExistingDeploymentPlanUsesBackendAppropriateHealthChecks(t *testing.T) {
+	manifest := validReviewManifest(t)
+	plan, err := buildExistingDeploymentPlan(manifest, reviewTarget(), existingPlanUpgrade, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(plan.RequiredChecks[1].Requirement, "SQLite quick_check") {
+		t.Fatalf("embedded SQLite plan has incorrect health checks: %q", plan.RequiredChecks[1].Requirement)
+	}
+
+	manifest.Nodes[0].Components[1].Engine = "sqlserver"
+	manifest.Nodes[0].Components[1].Placement = "remote"
+	external, err := buildExistingDeploymentPlan(manifest, reviewTarget(), existingPlanUpgrade, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(external.RequiredChecks[1].Requirement, "SQLite quick_check") ||
+		!strings.Contains(external.RequiredChecks[1].Requirement, "configured database engine") {
+		t.Fatalf("external database plan has SQLite-specific health checks: %q", external.RequiredChecks[1].Requirement)
+	}
+	if external.Readiness != "blocked_unsupported_topology" {
+		t.Fatalf("external database readiness = %q, want blocked_unsupported_topology", external.Readiness)
+	}
+}
+
+func TestExistingDeploymentPlanWarnsWhenSSHHostDoesNotMatchMaster(t *testing.T) {
+	target := reviewTarget()
+	target.Host = "different.example.test"
+	plan, err := buildExistingDeploymentPlan(validReviewManifest(t), target, existingPlanUpgrade, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !containsFinding(plan.Findings, "ssh_target_differs_from_manifest") {
+		t.Fatalf("plan did not flag SSH/manifest host mismatch: %+v", plan.Findings)
+	}
+}
+
 func TestBuildExistingDeploymentPlanRejectsInvalidOperationAndTarget(t *testing.T) {
 	manifest := validReviewManifest(t)
 	if _, err := buildExistingDeploymentPlan(manifest, reviewTarget(), "run-shell", time.Now()); err == nil {
