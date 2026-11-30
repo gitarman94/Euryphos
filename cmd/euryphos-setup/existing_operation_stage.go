@@ -203,6 +203,7 @@ type existingOperationStagePayload struct {
 	ManifestSHA256    string
 	LiveIdentitySHA256 string
 	PreflightSHA256   string
+	PreflightAt       time.Time
 	ReleaseTag        string
 	ReleaseCommit     string
 	AssetName         string
@@ -453,8 +454,9 @@ func parseExistingOperationStageOutput(
 func calculateExistingOperationStageReceiptDigest(operation setupOperation, receipt existingOperationStageReceipt) (string, error) {
 	if operation.Kind != "existing_operation" || operation.ExistingOperation == nil || receipt.StagedAt.IsZero() ||
 		receipt.SizeBytes == 0 || !setupPlanDigestPattern.MatchString(receipt.SHA256) ||
-		operation.ExistingOperation.PreflightAt == nil {
-		return "", errors.New("staged-artifact receipt is missing its preflight, path or checksum binding")
+		operation.ExistingOperation.StagedPreflightAt == nil ||
+		operation.ExistingOperation.StagedPreflightAt.IsZero() {
+		return "", errors.New("staged-artifact receipt is missing its original preflight timestamp binding")
 	}
 	preflightDigest := operation.ExistingOperation.StagedPreflightSHA256
 	if preflightDigest == "" {
@@ -479,6 +481,7 @@ func calculateExistingOperationStageReceiptDigest(operation setupOperation, rece
 		ManifestSHA256: operation.ManifestSHA256,
 		LiveIdentitySHA256: operation.LiveIdentitySHA256,
 		PreflightSHA256: preflightDigest,
+		PreflightAt: operation.ExistingOperation.StagedPreflightAt.UTC(),
 		ReleaseTag: operation.ExistingOperation.Artifact.VersionTag,
 		ReleaseCommit: operation.ExistingOperation.Artifact.SourceCommit,
 		AssetName: operation.ExistingOperation.Artifact.AssetName,
