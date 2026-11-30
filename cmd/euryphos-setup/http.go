@@ -216,6 +216,41 @@ func (a *setupApp) trustHostKey(w http.ResponseWriter, r *http.Request) {
 	writeSetup(w, http.StatusOK, apiResponse{"status": "connected", "target": state})
 }
 
+func (a *setupApp) inspectDeployment(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	target := a.target
+	if target == nil || target.client == nil || !target.state.Connected {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "connect to and verify the existing server over SSH first"})
+		return
+	}
+	if !target.state.ExistingInstallation {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the connected host is not identified as an existing Euryphos installation"})
+		return
+	}
+	client := target.client
+	useSudo := target.useSudo
+	a.mu.Unlock()
+
+	manifest, err := inspectRemoteDeploymentManifest(client, useSudo)
+	if err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
+		return
+	}
+
+	a.mu.Lock()
+	stillConnected := a.target == target && target.client == client && target.state.Connected
+	a.mu.Unlock()
+	if !stillConnected {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the SSH target changed during inspection; reconnect and inspect again"})
+		return
+	}
+	a.appendLog(fmt.Sprintf("Read-only deployment manifest inspection succeeded for deployment %s (%d node(s)).", manifest.DeploymentID, len(manifest.Nodes)))
+	writeSetup(w, http.StatusOK, apiResponse{"status": "inspected", "read_only": true, "manifest": manifest})
+}
+
 func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Profile string `json:"profile"`
