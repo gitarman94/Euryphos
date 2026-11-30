@@ -19,6 +19,7 @@ func TestEmbeddedExistingDeploymentRemoteScriptsPassBashSyntax(t *testing.T) {
 		"payload inspection": existingOperationPayloadInspectScript,
 		"inactive release publication": existingOperationPublishReleaseScript,
 		"inactive release inspection": existingOperationInspectPublishedReleaseScript,
+		"service quiescence": existingOperationServiceQuiescenceScript,
 		"read-only activation baseline inspection": existingOperationActivationInspectScript,
 		"final stopped-service rollback snapshot": existingOperationFinalBackupScript,
 		"read-only final rollback snapshot inspection": existingOperationFinalBackupInspectScript,
