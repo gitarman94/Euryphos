@@ -145,6 +145,7 @@ if [[ "$db_path" =~ ^/var/lib/euryphos/[A-Za-z0-9._/-]+$ &&
     database_health='failed'
   fi
 fi
+fi
 
 emit 'SERVICE_LOAD' "$service_load"
 emit 'SERVICE_ACTIVE' "$service_active"
@@ -158,7 +159,6 @@ emit 'PROCESS_EXE' "$process_exe"
 emit 'STORAGE_VARLIB' "$varlib_storage"
 emit 'STORAGE_OPT' "$opt_storage"
 emit 'MASTER_HEALTH' "$health"
-fi
 
 emit 'DATABASE_HEALTH' "$database_health"
 emit 'DATABASE_PATH' "$database_path"

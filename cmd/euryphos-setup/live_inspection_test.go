@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"os/exec"
 )
 
 const validExistingLiveOutput = `__EURYPHOS_LIVE_SERVICE_LOAD__=loaded
@@ -127,6 +128,33 @@ func TestExistingLiveInspectionCommandIsReadOnlyAndUsesFixedTargets(t *testing.T
 	if !strings.Contains(unsupported, "bash -s -- unsupported") ||
 		!strings.Contains(unsupported, `if [[ "$database_mode" == 'embedded_sqlite' ]]`) {
 		t.Fatal("unsupported database manifest must not activate SQLite probes")
+	}
+}
+
+func TestExistingLiveInspectionShellSyntax(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash is unavailable; remote script syntax is validated in the Linux CI environment")
+	}
+	command := exec.Command("bash", "-n")
+	command.Stdin = strings.NewReader(existingLiveInspectionScript)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("live inspection shell script is not valid Bash: %v: %s", err, output)
+	}
+}
+
+func TestExistingLiveInspectionKeepsCoreChecksOutsideDatabaseGate(t *testing.T) {
+	databaseGate := strings.Index(existingLiveInspectionScript, `if [[ "$database_mode" == 'embedded_sqlite' ]]`)
+	serviceChecks := strings.Index(existingLiveInspectionScript, `emit 'SERVICE_LOAD' "$service_load"`)
+	databaseChecks := strings.Index(existingLiveInspectionScript, `emit 'DATABASE_HEALTH' "$database_health"`)
+	if databaseGate < 0 || serviceChecks < 0 || databaseChecks < 0 {
+		t.Fatal("live inspection script is missing a required output block")
+	}
+	if serviceChecks <= databaseGate || databaseChecks <= serviceChecks {
+		t.Fatal("service, release, process and storage checks must run for every database backend; only SQLite checks belong inside the database-specific block")
+	}
+	unsupported := existingLiveInspectionCommand(false, false)
+	if !strings.Contains(unsupported, "bash -s -- unsupported") {
+		t.Fatal("unsupported manifest backend must be passed explicitly to the remote script")
 	}
 }
 
