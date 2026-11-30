@@ -1346,7 +1346,6 @@ The off-host flag is an operator attestation; Maintenance does not independently
 ## 26. P1.5 — Setup journal, review planning and approval-record foundation
 
 **Implementation date:** 2026-11-30  
-**Implementation date:** 2026-11-30  
 **Scope delivered:** (1) durable local journal for the Basic initial-install workflow, (2) read-only inspection of an existing Master-held manifest over verified SSH, (3) SHA-256-bound, manifest-derived Master upgrade/repair review plans, (4) bounded live preflight of an existing target, (5) a protected, verified same-host SQLite recovery snapshot, (6) workstation-side size/SHA-256 verification of the downloaded recovery copy, and (7) a schema-v4, approval-bound existing-deployment operation-record foundation that remains non-executable. Real tagged-release qualification, trusted release-verifier integration, approval UI/API, staged mutation and rollback remain incomplete.
 
 ### Source files
