@@ -11,9 +11,9 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/ssh"
-	"time"
 )
 
 const setupExistingServiceStatusMarker = "__EURYPHOS_EXISTING_SERVICE__="
@@ -546,7 +546,10 @@ func (a *setupApp) approveExistingDeploymentPlan(w http.ResponseWriter, r *http.
 	a.existingPlan = nil
 	a.inspecting = false
 	a.lastError = ""
-	a.appendLog(fmt.Sprintf("Recorded explicit approval for existing-deployment upgrade plan %s. Execution is deferred to P1.5.4; no remote changes were made.", plan.ID))
+	a.logs = append(a.logs, fmt.Sprintf("Recorded explicit approval for existing-deployment upgrade plan %s. Execution is deferred to P1.5.4; no remote changes were made.", plan.ID))
+	if len(a.logs) > 500 {
+		a.logs = append([]string(nil), a.logs[len(a.logs)-500:]...)
+	}
 	writeSetup(w, http.StatusOK, apiResponse{
 		"status": "approval_recorded",
 		"plan_id": plan.ID,
