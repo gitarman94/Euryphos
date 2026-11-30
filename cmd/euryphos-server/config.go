@@ -27,9 +27,12 @@ type settingDefinition struct {
 	Description string
 	MinInt      int64
 	MaxInt      int64
+	RuntimeBound bool
 }
 
 var serverSettingDefaults = []settingDefinition{
+	{Key: "devices.online_grace_seconds", Default: "90", ValueType: "integer", Category: "devices", Description: "Seconds without a heartbeat before an approved endpoint is marked offline.", MinInt: 15, MaxInt: 3600, RuntimeBound: true},
+	{Key: "jobs.stale_after_seconds", Default: "180", ValueType: "integer", Category: "jobs", Description: "Seconds without a valid job heartbeat/result before a running job target is marked overdue for review.", MinInt: 60, MaxInt: 86400, RuntimeBound: true},
 	{Key: "retention.default_days", Default: "90", ValueType: "integer", Category: "retention", Description: "Default age in days for historical operational data before it becomes eligible for cleanup.", MinInt: 1, MaxInt: 3650},
 	{Key: "database.maintenance.enabled", Default: "true", ValueType: "boolean", Category: "database", Description: "Enables scheduled SQLite maintenance tasks."},
 	{Key: "database.maintenance.optimize_interval_seconds", Default: "86400", ValueType: "integer", Category: "database", Description: "Minimum interval between SQLite query-planner optimization runs.", MinInt: 3600, MaxInt: 604800},
@@ -51,6 +54,8 @@ type ServerSetting struct {
 	Description  string `json:"description"`
 	UpdatedAt    string `json:"updated_at"`
 	UpdatedBy    string `json:"updated_by"`
+	Editable     bool   `json:"editable"`
+	RuntimeStatus string `json:"runtime_status"`
 }
 
 // ConfigManager is the single read/write path for persisted server settings.
@@ -222,10 +227,15 @@ func (m *ConfigManager) List(ctx context.Context) ([]ServerSetting, error) {
 	for _, def := range serverSettingDefaults {
 		raw, ok := values[def.Key]
 		if !ok { raw = def.Default }
+		runtimeStatus := "planned"
+		if def.RuntimeBound {
+			runtimeStatus = "active"
+		}
 		items = append(items, ServerSetting{
 			Key: def.Key, Value: settingJSONValue(def.ValueType, raw),
 			DefaultValue: settingJSONValue(def.ValueType, def.Default), ValueType: def.ValueType,
-			Category: def.Category, Description: def.Description,
+			Category: def.Category, Description: def.Description, Editable: def.RuntimeBound,
+			RuntimeStatus: runtimeStatus,
 			UpdatedAt: updatedAt[def.Key], UpdatedBy: updatedBy[def.Key],
 		})
 	}
@@ -271,6 +281,16 @@ func (s *Server) listServerSettings(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusInternalServerError, response{"error": "server_configuration_read_failed"})
 		return
 	}
+	for i := range items {
+		switch {
+		case items[i].Key == "devices.online_grace_seconds" && s.onlineGraceEnvOverride:
+			items[i].Editable = false
+			items[i].RuntimeStatus = "environment_override"
+		case items[i].Key == "jobs.stale_after_seconds" && s.jobStaleEnvOverride:
+			items[i].Editable = false
+			items[i].RuntimeStatus = "environment_override"
+		}
+	}
 	write(w, http.StatusOK, response{"items": items})
 }
 
@@ -297,11 +317,35 @@ func (s *Server) updateServerSetting(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := r.PathValue("key")
+	definition, exists := settingDefinitionFor(key)
+	if !exists {
+		write(w, http.StatusBadRequest, response{"error": "setting_update_rejected", "detail": "setting is not customer-configurable"})
+		return
+	}
+	if !definition.RuntimeBound {
+		write(w, http.StatusBadRequest, response{"error": "setting_not_runtime_connected"})
+		return
+	}
+	if (key == "devices.online_grace_seconds" && s.onlineGraceEnvOverride) ||
+		(key == "jobs.stale_after_seconds" && s.jobStaleEnvOverride) {
+		write(w, http.StatusConflict, response{"error": "setting_overridden_by_environment"})
+		return
+	}
 	actor := sessionUserID(r, s.db)
 	setting, err := s.config.Set(r.Context(), key, value, actor)
 	if err != nil {
 		write(w, http.StatusBadRequest, response{"error": "setting_update_rejected", "detail": err.Error()})
 		return
+	}
+	switch key {
+	case "devices.online_grace_seconds":
+		seconds, ok := setting.Value.(int64)
+		if !ok { write(w, http.StatusInternalServerError, response{"error": "setting_runtime_apply_failed"}); return }
+		s.onlineGrace = time.Duration(seconds) * time.Second
+	case "jobs.stale_after_seconds":
+		seconds, ok := setting.Value.(int64)
+		if !ok { write(w, http.StatusInternalServerError, response{"error": "setting_runtime_apply_failed"}); return }
+		s.jobStaleAfter = time.Duration(seconds) * time.Second
 	}
 	if err := auditEvent(r.Context(), s.db, r, "user", actor, "server.setting.updated", "success", "setting", key, map[string]any{"key": key}); err != nil {
 		log.Printf("server setting %s changed but audit event failed: %v", key, err)
