@@ -287,7 +287,6 @@ function renderExistingDeploymentPlan(plan){
   "Plan ID: "+plan.id,
   "SHA-256: "+plan.digest,
   "Generated: "+new Date(plan.generated_at).toLocaleString(),
-  "Valid for review until: "+new Date(plan.valid_until).toLocaleString(),
   "Disposition: "+plan.disposition,
   "Readiness: "+plan.readiness,
   "Execution enabled: "+plan.execution_enabled,
