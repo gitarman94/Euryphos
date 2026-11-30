@@ -839,9 +839,9 @@ func (a *setupApp) operations(w http.ResponseWriter, r *http.Request) {
 
 func (a *setupApp) disconnect(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
-	if a.installing {
+	if a.installing || a.inspecting {
 		a.mu.Unlock()
-		writeSetup(w, http.StatusConflict, apiResponse{"error": "cannot disconnect while an installation is running"})
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "cannot disconnect while a Setup operation is running"})
 		return
 	}
 	a.closeTargetLocked()
