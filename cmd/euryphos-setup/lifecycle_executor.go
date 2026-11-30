@@ -96,6 +96,11 @@ expected_size="__EXPECTED_SIZE__"
 expected_mode="__EXPECTED_MODE__"
 
 [[ -d "$config_dir" && ! -L "$config_dir" ]] || { printf '__MARKER__unsafe_config_directory\n'; exit 21; }
+config_dir_owner="$(stat -c '%u:%g' -- "$config_dir")"
+config_dir_mode="$(stat -c '%a' -- "$config_dir")"
+[[ "$config_dir_owner" == "0:0" && "$config_dir_mode" =~ ^[0-7]{3,4}$ ]] || { printf '__MARKER__unsafe_config_directory_permissions\n'; exit 22; }
+config_dir_mode_value=$((8#$config_dir_mode))
+(( (config_dir_mode_value & 0700) == 0700 && (config_dir_mode_value & 0022) == 0 )) || { printf '__MARKER__unsafe_config_directory_permissions\n'; exit 22; }
 [[ -f "$config" && ! -L "$config" && -s "$config" ]] || { printf '__MARKER__unsafe_config_file\n'; exit 22; }
 [[ "$(stat -c '%u:%g' -- "$config")" == "0:0" ]] || { printf '__MARKER__unsafe_config_owner\n'; exit 23; }
 [[ "$(stat -c '%a' -- "$config")" == "$expected_mode" ]] || { printf '__MARKER__config_mode_changed\n'; exit 24; }
@@ -166,11 +171,19 @@ expected_size="__EXPECTED_SIZE__"
 original_mode="__ORIGINAL_MODE__"
 
 [[ -d "$config_dir" && ! -L "$config_dir" ]] || { printf '__MARKER__unsafe_config_directory\n'; exit 41; }
+config_dir_owner="$(stat -c '%u:%g' -- "$config_dir")"
+config_dir_mode="$(stat -c '%a' -- "$config_dir")"
+[[ "$config_dir_owner" == "0:0" && "$config_dir_mode" =~ ^[0-7]{3,4}$ ]] || { printf '__MARKER__unsafe_config_directory_permissions\n'; exit 41; }
+config_dir_mode_value=$((8#$config_dir_mode))
+(( (config_dir_mode_value & 0700) == 0700 && (config_dir_mode_value & 0022) == 0 )) || { printf '__MARKER__unsafe_config_directory_permissions\n'; exit 41; }
 [[ -f "$backup" && ! -L "$backup" && -s "$backup" ]] || { printf '__MARKER__config_backup_missing\n'; exit 42; }
 [[ "$(stat -c '%u:%g:%a' -- "$backup")" == "0:0:600" ]] || { printf '__MARKER__config_backup_permissions\n'; exit 43; }
 [[ "$(stat -c '%s' -- "$backup")" == "$expected_size" ]] || { printf '__MARKER__config_backup_size\n'; exit 44; }
 [[ "$(sha256sum -- "$backup" | awk '{print $1}')" == "$expected_sha" ]] || { printf '__MARKER__config_backup_digest\n'; exit 45; }
 [[ -f "$config" && ! -L "$config" ]] || { printf '__MARKER__config_file_missing\n'; exit 46; }
+[[ "$(stat -c '%u:%g' -- "$config")" == "0:0" ]] || { printf '__MARKER__config_file_owner\n'; exit 46; }
+current_mode="$(stat -c '%a' -- "$config")"
+[[ "$current_mode" == "400" || "$current_mode" == "600" ]] || { printf '__MARKER__config_file_mode\n'; exit 46; }
 
 current_sha="$(sha256sum -- "$config" | awk '{print $1}')"
 if [[ "$current_sha" == "$expected_sha" ]]; then
@@ -193,7 +206,6 @@ if ! grep -q '^EURYPHOS_API_LISTEN=' "$backup"; then
 fi
 expected_current_sha="$(sha256sum -- "$expected_tmp" | awk '{print $1}')"
 [[ "$current_sha" == "$expected_current_sha" ]] || { printf '__MARKER__config_differs_from_installer_edits\n'; exit 47; }
-current_mode="$(stat -c '%a' -- "$config")"
 [[ "$current_mode" == "600" || "$current_mode" == "$original_mode" ]] || { printf '__MARKER__config_mode_changed_unexpectedly\n'; exit 48; }
 restore_tmp="$(mktemp "$config_dir/.euryphos-restore-__OPERATION_ID__.XXXXXX")"
 install -o root -g root -m "$original_mode" -- "$backup" "$restore_tmp"
