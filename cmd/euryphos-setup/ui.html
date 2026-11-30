@@ -649,6 +649,38 @@ function renderOperationHistory(items,available,error){
       const payloadInspectResult=document.createElement("p");payloadInspectResult.className="notice hidden";
       payloadInspect.onclick=()=>inspectExistingDeploymentPayloadFromUI(op,payloadInspectResult,payloadInspect);
       entry.append(payload,payloadInspect,payloadInspectResult);
+      if(record.published_at){
+       const published=document.createElement("p");
+       published.textContent="Inactive release directory published at "+record.published_release_path+
+        " · version "+record.published_version+
+        " · manifest SHA-256 "+record.published_manifest_sha256+
+        " · "+new Date(record.published_at).toLocaleString()+
+        ". The /opt/euryphos/current symlink and service were not changed.";
+       const publishedInspect=document.createElement("button");
+       publishedInspect.type="button";publishedInspect.textContent="Verify inactive release directory on target (read-only)";
+       const publishedResult=document.createElement("p");publishedResult.className="notice hidden";
+       publishedInspect.onclick=()=>inspectExistingDeploymentPublishedReleaseFromUI(op,publishedResult,publishedInspect);
+       entry.append(published,publishedInspect,publishedResult);
+      }else{
+       const publishInstructions=document.createElement("p");
+       publishInstructions.textContent="Publish the prepared files into the installer-compatible versioned release directory. Setup rechecks the target, both recovery copies, live SQLite state, prepared payload and release provenance. The current symlink, systemd unit, running service, configuration and database remain unchanged.";
+       const publishFile=document.createElement("input");
+       publishFile.type="file";publishFile.accept=".sqlite,application/octet-stream";
+       publishFile.setAttribute("aria-label","Re-select approved off-host SQLite recovery backup for release publication");
+       const publishDestination=document.createElement("input");
+       publishDestination.type="text";publishDestination.maxLength=128;
+       publishDestination.value=op.off_host_destination||"";
+       publishDestination.placeholder="Previously approved off-host destination label";
+       const publishButton=document.createElement("button");
+       publishButton.type="button";publishButton.textContent="Publish inactive release directory (no activation)";
+       const publishResult=document.createElement("p");publishResult.className="notice hidden";
+       publishButton.onclick=()=>publishExistingDeploymentReleaseFromUI(op,publishFile,publishDestination,publishResult,publishButton);
+       const publishInspect=document.createElement("button");
+       publishInspect.type="button";publishInspect.textContent="Inspect inactive release directory state (read-only)";
+       const publishInspectResult=document.createElement("p");publishInspectResult.className="notice hidden";
+       publishInspect.onclick=()=>inspectExistingDeploymentPublishedReleaseFromUI(op,publishInspectResult,publishInspect);
+       entry.append(publishInstructions,publishFile,publishDestination,publishButton,publishInspect,publishResult,publishInspectResult);
+      }
      }else{
       const payloadInstructions=document.createElement("p");
       payloadInstructions.textContent="To prepare the verified release without activating it, re-select the exact off-host SQLite backup. Setup repeats target, manifest, live SQLite, recovery and signed-release checks, then extracts only the four allowlisted release files into a separate private payload directory.";
@@ -712,6 +744,13 @@ function renderOperationHistory(items,available,error){
       const payloadResult=document.createElement("p");payloadResult.className="notice hidden";
       payloadInspect.onclick=()=>inspectExistingDeploymentPayloadFromUI(op,payloadResult,payloadInspect);
       entry.append(payloadInspect,payloadResult);
+     }
+     if(record.payload_prepared_at){
+      const publishedInspect=document.createElement("button");
+      publishedInspect.type="button";publishedInspect.textContent="Inspect inactive release directory state (read-only)";
+      const publishedResult=document.createElement("p");publishedResult.className="notice hidden";
+      publishedInspect.onclick=()=>inspectExistingDeploymentPublishedReleaseFromUI(op,publishedResult,publishedInspect);
+      entry.append(publishedInspect,publishedResult);
      }
     }
    }
@@ -821,6 +860,57 @@ async function preflightExistingDeploymentOperation(operation,fileInput,destinat
   status.className="notice bad";status.textContent=e.message;
  }finally{
   button.disabled=false;button.textContent="Re-verify recovery and release before staging";
+ }
+}
+async function inspectExistingDeploymentPublishedReleaseFromUI(operation,status,button){
+ button.disabled=true;button.textContent="Inspecting inactive release directory…";
+ status.className="notice";status.textContent="Checking the exact versioned release directory and current-link layout over the verified SSH connection. No files or symlinks will be changed.";
+ status.classList.remove("hidden");
+ try{
+  const result=await api("/api/inspect-existing-deployment-published-release",{operation_id:operation.id});
+  const data=result.data||{};
+  if(data.activation_enabled!==false||data.execution_enabled!==false)throw new Error("The server returned an unexpected execution state.");
+  status.className=data.requires_manual_inspection?"notice bad":"notice good";
+  status.textContent=(data.message||"Inactive release inspection completed.")+
+   (data.published_release_path?" · "+data.published_release_path:"")+
+   (data.published_manifest_sha256?" · manifest SHA-256 "+data.published_manifest_sha256:"");
+  await refreshStatus();
+ }catch(e){
+  status.className="notice bad";status.textContent=e.message;
+ }finally{
+  button.disabled=false;button.textContent="Inspect inactive release directory state (read-only)";
+ }
+}
+async function publishExistingDeploymentReleaseFromUI(operation,fileInput,destinationInput,status,button){
+ const file=fileInput.files&&fileInput.files[0];
+ const destination=destinationInput.value.trim();
+ if(!file){status.className="notice bad";status.textContent="Select the exact approved off-host SQLite backup file.";return}
+ if(file.name!==operation.backup_name){status.className="notice bad";status.textContent="The selected filename must match "+operation.backup_name+".";return}
+ if(Number(file.size)!==Number(operation.backup_size_bytes)){status.className="notice bad";status.textContent="The selected file size does not match the approved snapshot size.";return}
+ if(destination!==(operation.off_host_destination||"")){status.className="notice bad";status.textContent="The destination label must match the approved record.";return}
+ const body=new FormData();
+ body.append("backup_file",file,file.name);
+ body.append("destination",destination);
+ const url="/api/publish-existing-deployment-release?operation_id="+encodeURIComponent(operation.id);
+ button.disabled=true;button.textContent="Rechecking and publishing inactive release…";
+ status.className="notice";status.textContent="Rechecking the approved target, live state, both recovery copies, prepared payload and signed release before creating the inactive versioned release directory.";
+ status.classList.remove("hidden");
+ try{
+  const response=await fetch(url,{method:"POST",headers:{"X-Euryphos-Setup-Token":setupToken},body,cache:"no-store"});
+  const data=await response.json().catch(()=>({error:"Unexpected local Setup response"}));
+  if(!response.ok)throw new Error(data.error||"Inactive release publication failed");
+  if(data.activation_enabled!==false||data.execution_enabled!==false)throw new Error("The server returned an unexpected activation or execution state.");
+  status.className="notice good";
+  status.textContent="Inactive release directory published at "+data.published_release_path+
+   " · version "+data.published_version+
+   " · manifest SHA-256 "+data.published_manifest_sha256+
+   ". The active symlink, service, configuration and SQLite database were not changed.";
+  await refreshStatus();
+ }catch(e){
+  status.className="notice bad";status.textContent=e.message+
+   ". If publication may have started, inspect the target release directory; Setup will not retry automatically.";
+ }finally{
+  button.disabled=false;button.textContent="Publish inactive release directory (no activation)";
  }
 }
 async function inspectExistingDeploymentPayloadFromUI(operation,status,button){
