@@ -1322,3 +1322,66 @@ The `euryphos-pre-restore-*.sqlite` snapshot is retained after success for recov
 - The Main Server API health endpoint and SQLite status provide current process/database health. Systemd start/stop/restart controls are not exposed; those require a separately implemented constrained host helper and service allowlist.
 - The workstation Setup application is not launched by the browser. Existing-deployment inspection, repair/reconfiguration and upgrade launch require the P1.5 durable operation journal and workstation orchestration.
 
+
+
+---
+
+## 26. P1.5 — durable workstation Setup operation journal foundation
+
+**Implementation date:** 2026-11-30  
+**Scope delivered:** durable local journal for the currently executable Basic initial-install workflow. This is the first P1.5 implementation increment; it does not complete existing-deployment orchestration.
+
+### Source files
+
+- `cmd/euryphos-setup/journal.go`: versioned journal document, operation/step/event models, validation, bounded retention, atomic persistence and interrupted-operation recovery classification.
+- `cmd/euryphos-setup/journal_test.go`: persistence/permission tests, restart interruption tests and symlink rejection.
+- `cmd/euryphos-setup/http.go`: create-plan, approval, install, health-check and first-admin bootstrap paths now update journal state. The local status API exposes journal availability, errors and recent operations.
+- `cmd/euryphos-setup/ui.html`: local Setup UI displays recent operation records and flags entries that require remote inspection.
+
+### Local storage and protection
+
+The journal is stored on the administrator workstation under:
+
+```
+<OS application-config directory>/Euryphos/Setup/operations.json
+```
+
+The path is resolved using Go's `os.UserConfigDir()`; the exact parent is platform-dependent. The Euryphos and Setup directories are created with mode 0700, and the journal file is protected with mode 0600 where the operating system supports POSIX permissions. Updates are written to a private temporary file, synced, and atomically renamed into place. The directory is synced after publication where supported.
+
+The format is versioned. It has a 512 KiB size ceiling, keeps at most 40 operations, and bounds per-operation events. The store rejects symlink/special-file journal paths, unsupported schema versions, duplicate operation IDs, malformed integrity metadata, oversized records and trailing JSON data. If the store cannot be opened safely, Setup reports the journal error and refuses to issue a new plan or accept approval.
+
+### What is persisted
+
+Each operation records:
+- A random operation ID, profile, target hostname/port/account and observed platform summary.
+- The reviewed plan digest, pinned source commit and installer SHA-256.
+- The reviewed action summary and timestamps.
+- Approval and operation status.
+- Step status/timestamps for preflight, approval, installer transfer, installer execution, Master health check and first administrator bootstrap.
+- Bounded event messages and an error/inspection-required flag.
+
+The journal deliberately does **not** store SSH passwords, private keys, SSH agent credentials, private-key passphrases, administrator passwords, session cookies, bearer tokens, installer bytes or raw remote command output. SSH authentication material and exact installer bytes remain in the active Setup process/session only. The operation record is local workstation state; it is not uploaded to the Master and is not a substitute for the Master-held deployment manifest or a future server-side audit record.
+
+### State and restart behavior
+
+The Basic initial-install path records the reviewed plan before returning it to the UI. Approval is durably recorded after final preflight and before remote mutation. Execution records start/completion for installer transfer, installer execution and Master health verification. The first-admin bootstrap is marked complete only after the Master confirms that the account was created.
+
+On Setup startup, records left in planned, approved, running or installed state are converted to `interrupted`, their `requires_inspection` flag is set, and any in-progress step is set to `unknown`. The UI explicitly instructs the operator to inspect the remote host. **No interrupted operation is automatically resumed or replayed.** An uncertain installer or bootstrap outcome must not be repeated blindly.
+
+This is an intentional safety boundary. A local journal can report what the workstation last confirmed; it cannot prove what happened on a remote host after a lost connection or process crash. Loss of the workstation's configuration directory also means loss of this local journal. Keep normal host/database backups and do not treat this journal as a disaster-recovery backup.
+
+### Validation
+
+The GitHub Actions Go validation workflow passed for commit `93e5bbb06ea94b610a95aa0f9a8ed2d45d89a509` (run [46450240289](https://github.com/gitarman94/Euryphos/actions/runs/46450240289)). That workflow runs `go mod tidy`, `go test ./...`, `go vet ./...`, shell validation, server and Setup builds, and Windows/macOS Setup cross-compilation.
+
+### Remaining P1.5 work
+
+This increment does not yet:
+- Connect to an existing deployment and read/validate `/var/lib/euryphos/deployment/manifest.json` over authenticated SSH.
+- Render a manifest-derived read-only plan for an existing deployment.
+- Persist or reconcile remote per-node execution state.
+- Implement resumable operation steps, idempotency contracts, safe retry, compensating actions or component rollback.
+- Add/remove nodes, change topology or coordinate component upgrades.
+- Connect the Main Server Maintenance page to launch an authorized workstation Setup lifecycle session.
+
+The next P1.5 implementation step is **existing-deployment SSH inspection**: reuse the verified OpenSSH trust boundary, inspect the existing Master manifest without requiring Master HTTPS, validate its schema and node identity, and render a read-only plan. It must not mutate the host or enable upgrade/reconfigure actions. After that inspection path is tested, continue with a durable operation/step model that can safely support supported lifecycle operations. Keep Custom, NATS, external SQL Server, multi-Master and unsupported component roles disabled until their runtime and rollback contracts exist.
