@@ -161,6 +161,9 @@ func parseExistingServiceInspectionOutput(output string) (setupExistingServiceIn
 		return setupExistingServiceInfo{}, errors.New("remote service inspection returned an incomplete status")
 	}
 	header := strings.TrimSuffix(output[:lineEnd], "\r")
+	if strings.TrimSpace(output[lineEnd+1:]) != "" {
+		return setupExistingServiceInfo{}, errors.New("remote service inspection returned unexpected trailing output")
+	}
 	if !strings.HasPrefix(header, setupExistingServiceStatusMarker) {
 		return setupExistingServiceInfo{}, errors.New("remote service inspection returned an invalid status marker")
 	}
