@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -410,11 +409,51 @@ func safeOperationError(err error) string {
 	return message
 }
 
-func operationRecordJSON(record setupOperationRecord) ([]byte, error) {
-	if err := validateSetupOperationRecord(record); err != nil {
-		return nil, err
+
+func (a *setupApp) updateOperation(id string, update func(*setupOperationRecord)) error {
+	if a == nil || a.journal == nil || id == "" {
+		return nil
 	}
-	return json.MarshalIndent(record, "", "  ")
+	record, err := a.journal.Get(id)
+	if err != nil {
+		return err
+	}
+	update(&record)
+	record.UpdatedAt = time.Now().UTC()
+	return a.journal.Update(record)
 }
 
-var _ = bytes.MinRead
+func (a *setupApp) setOperationState(id, state, detail string) error {
+	return a.updateOperation(id, func(record *setupOperationRecord) {
+		record.State = state
+		record.LastError = safeOperationError(errors.New(detail))
+		switch state {
+		case "succeeded", "failed", "interrupted", "needs_reconciliation", "cancelled", "rollback_required", "rolled_back":
+			now := time.Now().UTC()
+			record.FinishedAt = &now
+		}
+		if state == "needs_reconciliation" || state == "interrupted" || state == "rollback_required" {
+			record.Reconcile = true
+		}
+	})
+}
+
+func (a *setupApp) setOperationStep(id, stepID, state, detail string) error {
+	return a.updateOperation(id, func(record *setupOperationRecord) {
+		now := time.Now().UTC()
+		for i := range record.Steps {
+			if record.Steps[i].ID != stepID {
+				continue
+			}
+			record.Steps[i].State = state
+			record.Steps[i].Detail = safeOperationError(errors.New(detail))
+			if state == "running" {
+				record.Steps[i].StartedAt = &now
+				record.Steps[i].FinishedAt = nil
+			} else if state == "succeeded" || state == "failed" || state == "skipped" || state == "interrupted" {
+				record.Steps[i].FinishedAt = &now
+			}
+			return
+		}
+	})
+}
