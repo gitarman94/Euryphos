@@ -54,6 +54,10 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="field"><label for="repair-ui-port">Web UI port</label><input id="repair-ui-port" type="number" min="1" max="65535" inputmode="numeric"></div>
 </div>
 <div class="actions"><button class="secondary" onclick="inspectExistingDeployment()">Refresh read-only inspection</button><button id="repair-plan-button" onclick="goRepairReview()">Review single-node repair plan</button></div><div id="repair-plan-result" class="notice hidden"></div>
+<h4>Single-node upgrade</h4>
+<p class="help">Prepare a read-only upgrade plan for this verified single-node SQLite Master. The plan pins the exact source archive, inspects the active release and SQLite integrity, and records the pre-upgrade service state. This increment does not execute an upgrade or change the remote host.</p>
+<div class="actions"><button id="upgrade-plan-button" class="secondary" onclick="goUpgradeReview()">Prepare read-only upgrade plan</button></div>
+<div id="upgrade-plan-result" class="notice hidden"></div>
 </div>
 </section>
 
@@ -201,6 +205,13 @@ function renderPlan(plan){
    ["Approved API listener",plan.repair_settings.api_listen],
    ["Approved Web UI listener",plan.repair_settings.ui_listen]
   ]:[]),
+  ...(plan.upgrade_baseline?[
+   ["Current release",plan.upgrade_baseline.release_version+" · "+plan.upgrade_baseline.release_path],
+   ["SQLite database",plan.upgrade_baseline.database_path],
+   ["SQLite quick_check",plan.upgrade_baseline.database_check],
+   ["Service state",plan.upgrade_baseline.inspection.service_state+" · "+plan.upgrade_baseline.service_enabled],
+   ["Source archive SHA-256",plan.source_archive_sha256]
+  ]:[]),
   ["Source commit",plan.source_commit],
   ["Installer SHA-256",plan.installer_sha256],
   ["Created",new Date(plan.created_at).toLocaleString()],
@@ -215,11 +226,15 @@ function renderPlan(plan){
  document.getElementById("review-target").textContent=plan.target.host+":"+plan.target.port+" · "+plan.target.username;
  document.getElementById("review-os").textContent=plan.target.os+" "+plan.target.version+" ("+plan.target.architecture+")";
  const repair=plan.operation_type==="single_node_repair";
- document.getElementById("review-title").textContent=repair?"Review single-node repair":"Review installation";
- document.getElementById("review-help").textContent=repair
-  ?"This immutable repair plan pins the target, current deployment baseline, installer commit and checksum. Approval is limited to the listed repair actions and expires after 15 minutes."
-  :"This immutable plan pins the target, installer commit and downloaded installer checksum. Approval authorizes only the plan shown here; it expires after 15 minutes.";
- document.getElementById("install-button").textContent=repair?"Approve and run repair":"Approve this plan and install";
+ const upgrade=plan.operation_type==="single_node_upgrade";
+ document.getElementById("review-title").textContent=upgrade?"Review single-node upgrade plan":repair?"Review single-node repair":"Review installation";
+ document.getElementById("review-help").textContent=upgrade
+  ?"Planning only: this review records the exact source artifact and inspected baseline. Upgrade execution remains disabled until transactional activation, configuration/unit preservation and schema-aware rollback are implemented and tested."
+  :repair
+   ?"This immutable repair plan pins the target, current deployment baseline, installer commit and checksum. Approval is limited to the listed repair actions and expires after 15 minutes."
+   :"This immutable plan pins the target, installer commit and downloaded installer checksum. Approval authorizes only the plan shown here; it expires after 15 minutes.";
+ document.getElementById("install-button").textContent=upgrade?"Upgrade execution not enabled":repair?"Approve and run repair":"Approve this plan and install";
+ document.getElementById("install-button").disabled=upgrade;
  document.getElementById("operation-progress-title").textContent=repair?"Single-node repair progress":"Installation progress";
  renderPreflight("review-preflight");
  document.getElementById("install-button").disabled=false;
@@ -302,6 +317,23 @@ async function inspectExistingDeployment(){
   button.disabled=false;button.textContent="Refresh read-only inspection";
  }
 }
+async function goUpgradeReview(){
+ const button=document.getElementById("upgrade-plan-button");
+ const note=document.getElementById("upgrade-plan-result");
+ button.disabled=true;button.textContent="Inspecting current release and SQLite…";
+ note.className="notice";note.textContent="Reading the existing deployment, active release, service enablement and SQLite quick_check over the verified SSH connection. No remote changes will be made.";note.classList.remove("hidden");
+ try{
+  const result=await api("/api/upgrade-plan",{});
+  if(result.data.status!=="upgrade_plan_ready")throw new Error("The read-only upgrade plan was not created.");
+  renderPlan(result.data.plan);
+  show("review");step(3);
+  note.className="notice good";note.textContent="Read-only upgrade plan created and stored in the workstation journal. Upgrade execution is not enabled in this increment.";
+ }catch(e){
+  note.className="notice bad";note.textContent=e.message;
+ }finally{
+  button.disabled=false;button.textContent="Prepare read-only upgrade plan";
+ }
+}
 async function goRepairReview(){
  const button=document.getElementById("repair-plan-button");
  const note=document.getElementById("repair-plan-result");
@@ -348,6 +380,11 @@ function backToConnect(){show("connect");step(1)}
 function backToLayout(){show("layout");step(2)}
 async function startInstall(){
  if(!planState)return;
+ if(planState.operation_type==="single_node_upgrade"){
+  const result=document.getElementById("plan-approval-result");
+  result.className="notice warn";result.textContent="This is a read-only upgrade plan. Activation is disabled until transactional rollback and database compatibility checks are implemented.";
+  result.classList.remove("hidden");return;
+ }
  const button=document.getElementById("install-button");button.disabled=true;
  const result=document.getElementById("plan-approval-result");
  const repair=planState.operation_type==="single_node_repair";
