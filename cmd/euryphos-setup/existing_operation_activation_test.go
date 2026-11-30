@@ -1,7 +1,9 @@
 package main
 
 import (
-	"strconv"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -10,7 +12,13 @@ import (
 func TestActivationInspectionScriptIsReadOnlyAndBindsInstallerPaths(t *testing.T) {
 	review,evidence,now:=existingOperationTestInputs(t)
 	op,err:=newExistingDeploymentOperation(review,evidence,now);if err!=nil{t.Fatal(err)}
-	cmd,err:=existingOperationActivationInspectCommandForTest(op);if err!=nil{t.Fatal(err)}
+	op.ExistingOperation.PublishedAt=ptrTime(now.Add(time.Minute))
+	op.ExistingOperation.PublishedReleasePath="/opt/euryphos/releases/"+existingOperationVersionDirectoryName(evidence.VersionTag,evidence.AssetSHA256)
+	op.ExistingOperation.PublishedVersionDirName=existingOperationVersionDirectoryName(evidence.VersionTag,evidence.AssetSHA256)
+	op.ExistingOperation.PublishedVersion=evidence.VersionTag
+	op.ExistingOperation.PublishedManifestSHA256=strings.Repeat("d",64)
+	op.ExistingOperation.PublishedReceiptSHA256=strings.Repeat("e",64)
+	cmd,err:=existingOperationActivationInspectCommand(op,false);if err!=nil{t.Fatal(err)}
 	for _,required:=range []string{"current_link='/opt/euryphos/current'","/etc/systemd/system/euryphos.service","/etc/euryphos/euryphos.env","/var/lib/euryphos","systemctl show","readlink -f","sqlite3 -readonly","PRAGMA quick_check","PRAGMA foreign_key_check","sha256sum"}{
 		if !strings.Contains(cmd,required){t.Errorf("activation inspection command is missing %q",required)}
 	}
@@ -45,6 +53,8 @@ func TestActivationBaselineMustMatchApprovedLiveIdentityAndPublication(t *testin
 	op.ExistingOperation.PublishedReceiptSHA256=strings.Repeat("e",64)
 	op.ExistingOperation.PublishedPreflightSHA256=strings.Repeat("f",64)
 	op.ExistingOperation.PublishedPreflightAt=ptrTime(now.Add(time.Minute+time.Second))
+	op.ExistingOperation.PreflightSHA256=strings.Repeat("f",64)
+	op.ExistingOperation.PreflightAt=ptrTime(now.Add(2*time.Minute+30*time.Second))
 	op.Steps=append(op.Steps,setupOperationStep{Name:"release_publication",Status:"succeeded",StartedAt:ptrTime(now.Add(time.Minute)),FinishedAt:op.ExistingOperation.PublishedAt})
 	// The baseline's live identity must match the review's exact release version,
 	// executable digest and DB path. Use the same digest construction as production.
@@ -61,12 +71,15 @@ func TestActivationBaselineMustMatchApprovedLiveIdentityAndPublication(t *testin
 		ServiceUnitSHA256:strings.Repeat("1",64),ConfigSHA256:strings.Repeat("2",64),
 		DatabasePath:"/var/lib/euryphos/euryphos.db",DatabaseSizeBytes:8192,DatabaseSHA256:strings.Repeat("3",64),
 		SQLiteUserVersion:4,
+		TargetReleasePath:op.ExistingOperation.PublishedReleasePath,
+		TargetReleaseVersion:op.ExistingOperation.PublishedVersion,
+		TargetReleaseManifest:op.ExistingOperation.PublishedManifestSHA256,
 	}
-	baseline,err:=buildExistingOperationActivationBaseline(op,inspection,now.Add(3*time.Minute));if err!=nil{t.Fatal(err)}
+	baseline,err:=buildExistingOperationActivationBaseline(op,inspection,now.Add(4*time.Minute));if err!=nil{t.Fatal(err)}
 	digest,err:=calculateExistingOperationActivationBaselineDigest(op,baseline);if err!=nil{t.Fatal(err)}
 	if digest!=baseline.Digest||baseline.TargetReleasePath!=op.ExistingOperation.PublishedReleasePath{t.Fatal("activation baseline digest or target release binding is invalid")}
 	inspection.ServiceActiveState="activating"
-	if _,err:=buildExistingOperationActivationBaseline(op,inspection,now.Add(3*time.Minute));err==nil{t.Fatal("transitional service state was accepted")}
+	if _,err:=buildExistingOperationActivationBaseline(op,inspection,now.Add(4*time.Minute));err==nil{t.Fatal("transitional service state was accepted")}
 }
 
 func activationInspectionTestOutput() string {
@@ -95,5 +108,3 @@ func activationInspectionTestOutput() string {
 
 func ptrTime(v time.Time) *time.Time { return &v }
 
-// Keep strconv referenced as the synthetic metadata uses numeric marker fields.
-var _ = strconv.Itoa
