@@ -1,0 +1,420 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	setupOperationJournalVersion = 1
+	setupOperationJournalMaxBytes = 1 << 20
+)
+
+var setupOperationIDPattern = regexp.MustCompile("^[a-f0-9]{32}$")
+var setupOperationFilenamePattern = regexp.MustCompile("^[a-f0-9]{32}\\.json$")
+
+// setupOperationStore keeps workstation-side lifecycle evidence. It never
+// stores SSH credentials, private keys, access tokens, or installer bytes.
+type setupOperationStore struct {
+	mu        sync.Mutex
+	directory string
+}
+
+type setupOperationRecord struct {
+	Version      int                    `json:"version"`
+	ID           string                 `json:"id"`
+	Kind         string                 `json:"kind"`
+	State        string                 `json:"state"`
+	CreatedAt    time.Time              `json:"created_at"`
+	UpdatedAt    time.Time              `json:"updated_at"`
+	ApprovedAt   *time.Time             `json:"approved_at,omitempty"`
+	FinishedAt   *time.Time             `json:"finished_at,omitempty"`
+	Target       setupOperationTarget   `json:"target"`
+	Plan         setupOperationPlan    `json:"plan"`
+	Steps        []setupOperationStep   `json:"steps"`
+	LastError    string                 `json:"last_error,omitempty"`
+	Reconcile    bool                   `json:"reconcile_required,omitempty"`
+}
+
+type setupOperationTarget struct {
+	Host         string `json:"host"`
+	Port         int    `json:"port"`
+	Username     string `json:"username"`
+	Fingerprint  string `json:"host_key_fingerprint,omitempty"`
+	OS           string `json:"os,omitempty"`
+	Version      string `json:"os_version,omitempty"`
+	Architecture string `json:"architecture,omitempty"`
+}
+
+type setupOperationPlan struct {
+	Digest          string    `json:"digest"`
+	Profile         string    `json:"profile"`
+	SourceCommit    string    `json:"source_commit"`
+	InstallerSHA256 string    `json:"installer_sha256"`
+	CreatedAt       time.Time `json:"created_at"`
+	ExpiresAt       time.Time `json:"expires_at"`
+	Actions         []string  `json:"actions"`
+}
+
+type setupOperationStep struct {
+	ID         string     `json:"id"`
+	Label      string     `json:"label"`
+	State      string     `json:"state"`
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	Detail     string     `json:"detail,omitempty"`
+}
+
+func openDefaultSetupOperationStore() (*setupOperationStore, error) {
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		return nil, fmt.Errorf("locate workstation configuration directory: %w", err)
+	}
+	return openSetupOperationStore(filepath.Join(configDir, "Euryphos", "Setup", "operations"))
+}
+
+func openSetupOperationStore(directory string) (*setupOperationStore, error) {
+	if strings.TrimSpace(directory) == "" {
+		return nil, errors.New("operation journal directory is required")
+	}
+	absolute, err := filepath.Abs(directory)
+	if err != nil {
+		return nil, fmt.Errorf("resolve operation journal directory: %w", err)
+	}
+	if err := os.MkdirAll(absolute, 0700); err != nil {
+		return nil, fmt.Errorf("create operation journal directory: %w", err)
+	}
+	info, err := os.Lstat(absolute)
+	if err != nil {
+		return nil, fmt.Errorf("inspect operation journal directory: %w", err)
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return nil, errors.New("operation journal path must be a real directory, not a symlink or special file")
+	}
+	if err := os.Chmod(absolute, 0700); err != nil {
+		return nil, fmt.Errorf("restrict operation journal directory permissions: %w", err)
+	}
+	return &setupOperationStore{directory: absolute}, nil
+}
+
+func newSetupOperationRecord(plan *setupPlan, kind string) (setupOperationRecord, error) {
+	if plan == nil || plan.targetRef == nil {
+		return setupOperationRecord{}, errors.New("cannot journal an incomplete Setup plan")
+	}
+	target := plan.Target
+	record := setupOperationRecord{
+		Version: setupOperationJournalVersion,
+		ID:      plan.ID,
+		Kind:    kind,
+		State:   "planned",
+		CreatedAt: plan.CreatedAt.UTC(),
+		UpdatedAt: time.Now().UTC(),
+		Target: setupOperationTarget{
+			Host: target.Host, Port: target.Port, Username: target.Username,
+			Fingerprint: target.Fingerprint, OS: target.OS, Version: target.Version,
+			Architecture: target.Architecture,
+		},
+		Plan: setupOperationPlan{
+			Digest: plan.Digest, Profile: plan.Profile, SourceCommit: plan.SourceCommit,
+			InstallerSHA256: plan.InstallerSHA256, CreatedAt: plan.CreatedAt.UTC(),
+			ExpiresAt: plan.ExpiresAt.UTC(), Actions: append([]string(nil), plan.Actions...),
+		},
+		Steps: []setupOperationStep{
+			{ID: "preflight", Label: "Inspect target and validate package sources", State: "succeeded", Detail: "The target passed the reviewed Basic-profile preflight."},
+			{ID: "transfer_installer", Label: "Transfer pinned installer over SSH", State: "pending"},
+			{ID: "run_installer", Label: "Install the Master and embedded SQLite", State: "pending"},
+			{ID: "verify_master_health", Label: "Verify the installed Master", State: "pending"},
+			{ID: "create_primary_admin", Label: "Create the first primary administrator", State: "pending"},
+		},
+	}
+	if err := validateSetupOperationRecord(record); err != nil {
+		return setupOperationRecord{}, err
+	}
+	return record, nil
+}
+
+func (s *setupOperationStore) operationPath(id string) (string, error) {
+	if s == nil || !setupOperationIDPattern.MatchString(id) {
+		return "", errors.New("invalid Setup operation identity")
+	}
+	return filepath.Join(s.directory, id+".json"), nil
+}
+
+func (s *setupOperationStore) Create(record setupOperationRecord) error {
+	if err := validateSetupOperationRecord(record); err != nil {
+		return err
+	}
+	path, err := s.operationPath(record.ID)
+	if err != nil {
+		return err
+	}
+	encoded, err := json.MarshalIndent(record, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode Setup operation journal: %w", err)
+	}
+	if len(encoded) > setupOperationJournalMaxBytes {
+		return errors.New("Setup operation journal record exceeds the size limit")
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return errors.New("Setup operation journal identity already exists")
+		}
+		return fmt.Errorf("create Setup operation journal record: %w", err)
+	}
+	_, writeErr := file.Write(encoded)
+	if writeErr == nil {
+		writeErr = file.Sync()
+	}
+	closeErr := file.Close()
+	if writeErr != nil {
+		_ = os.Remove(path)
+		return fmt.Errorf("write Setup operation journal record: %w", writeErr)
+	}
+	if closeErr != nil {
+		_ = os.Remove(path)
+		return fmt.Errorf("close Setup operation journal record: %w", closeErr)
+	}
+	return nil
+}
+
+func (s *setupOperationStore) Update(record setupOperationRecord) error {
+	if err := validateSetupOperationRecord(record); err != nil {
+		return err
+	}
+	path, err := s.operationPath(record.ID)
+	if err != nil {
+		return err
+	}
+	encoded, err := json.MarshalIndent(record, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode Setup operation journal: %w", err)
+	}
+	if len(encoded) > setupOperationJournalMaxBytes {
+		return errors.New("Setup operation journal record exceeds the size limit")
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	info, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("inspect existing Setup operation journal record: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("Setup operation journal record is not a regular file")
+	}
+	return s.writeAtomic(path, encoded)
+}
+
+func (s *setupOperationStore) writeAtomic(path string, encoded []byte) error {
+	file, err := os.CreateTemp(s.directory, ".operation-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temporary Setup journal file: %w", err)
+	}
+	tempPath := file.Name()
+	defer os.Remove(tempPath)
+	if err := file.Chmod(0600); err != nil {
+		_ = file.Close()
+		return fmt.Errorf("restrict temporary Setup journal permissions: %w", err)
+	}
+	if _, err := file.Write(encoded); err != nil {
+		_ = file.Close()
+		return fmt.Errorf("write temporary Setup journal: %w", err)
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return fmt.Errorf("sync temporary Setup journal: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("close temporary Setup journal: %w", err)
+	}
+	if err := os.Rename(tempPath, path); err != nil {
+		return fmt.Errorf("atomically replace Setup journal record: %w", err)
+	}
+	return nil
+}
+
+func (s *setupOperationStore) Get(id string) (setupOperationRecord, error) {
+	path, err := s.operationPath(id)
+	if err != nil {
+		return setupOperationRecord{}, err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return setupOperationRecord{}, fmt.Errorf("read Setup operation journal record: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return setupOperationRecord{}, errors.New("Setup operation journal record is not a regular file")
+	}
+	if info.Size() <= 0 || info.Size() > setupOperationJournalMaxBytes {
+		return setupOperationRecord{}, errors.New("Setup operation journal record has an invalid size")
+	}
+	if info.Mode().Perm()&0077 != 0 {
+		return setupOperationRecord{}, errors.New("Setup operation journal record permissions are too broad")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return setupOperationRecord{}, fmt.Errorf("open Setup operation journal record: %w", err)
+	}
+	defer file.Close()
+	decoder := json.NewDecoder(io.LimitReader(file, setupOperationJournalMaxBytes+1))
+	decoder.DisallowUnknownFields()
+	var record setupOperationRecord
+	if err := decoder.Decode(&record); err != nil {
+		return setupOperationRecord{}, fmt.Errorf("decode Setup operation journal record: %w", err)
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return setupOperationRecord{}, errors.New("Setup operation journal record contains trailing data")
+	}
+	if err := validateSetupOperationRecord(record); err != nil {
+		return setupOperationRecord{}, fmt.Errorf("validate Setup operation journal record: %w", err)
+	}
+	if record.ID != id {
+		return setupOperationRecord{}, errors.New("Setup operation journal filename does not match its identity")
+	}
+	return record, nil
+}
+
+func (s *setupOperationStore) List(limit int) ([]setupOperationRecord, error) {
+	if s == nil {
+		return []setupOperationRecord{}, nil
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	entries, err := os.ReadDir(s.directory)
+	if err != nil {
+		return nil, fmt.Errorf("list Setup operation journal: %w", err)
+	}
+	records := make([]setupOperationRecord, 0, len(entries))
+	for _, entry := range entries {
+		if !setupOperationFilenamePattern.MatchString(entry.Name()) {
+			continue
+		}
+		if entry.Type()&os.ModeSymlink != 0 || entry.IsDir() {
+			return nil, fmt.Errorf("unsafe entry in Setup operation journal: %s", entry.Name())
+		}
+		id := strings.TrimSuffix(entry.Name(), ".json")
+		record, err := s.Get(id)
+		if err != nil {
+			return nil, err
+		}
+		records = append(records, record)
+	}
+	sort.Slice(records, func(i, j int) bool {
+		return records[i].CreatedAt.After(records[j].CreatedAt)
+	})
+	if len(records) > limit {
+		records = records[:limit]
+	}
+	return records, nil
+}
+
+func validateSetupOperationRecord(record setupOperationRecord) error {
+	if record.Version != setupOperationJournalVersion {
+		return fmt.Errorf("unsupported Setup operation journal version %d", record.Version)
+	}
+	if !setupOperationIDPattern.MatchString(record.ID) {
+		return errors.New("invalid Setup operation identity")
+	}
+	switch record.Kind {
+	case "initial_install", "repair", "upgrade", "reconfigure", "add_node", "remove_node", "component_upgrade":
+	default:
+		return errors.New("invalid Setup operation kind")
+	}
+	switch record.State {
+	case "planned", "approved", "running", "awaiting_admin", "succeeded", "failed", "interrupted", "needs_reconciliation", "cancelled", "rollback_required", "rolled_back":
+	default:
+		return errors.New("invalid Setup operation state")
+	}
+	if record.CreatedAt.IsZero() || record.UpdatedAt.IsZero() || record.UpdatedAt.Before(record.CreatedAt) {
+		return errors.New("invalid Setup operation timestamps")
+	}
+	if strings.TrimSpace(record.Target.Host) == "" || len(record.Target.Host) > 253 ||
+		record.Target.Port < 1 || record.Target.Port > 65535 ||
+		strings.TrimSpace(record.Target.Username) == "" || len(record.Target.Username) > 128 {
+		return errors.New("invalid Setup operation target")
+	}
+	if record.Plan.Digest == "" || !setupPlanDigestPattern.MatchString(record.Plan.Digest) ||
+		!setupCommitPattern.MatchString(record.Plan.SourceCommit) ||
+		!setupPlanDigestPattern.MatchString(record.Plan.InstallerSHA256) ||
+		record.Plan.CreatedAt.IsZero() || record.Plan.ExpiresAt.Before(record.Plan.CreatedAt) {
+		return errors.New("invalid Setup operation plan metadata")
+	}
+	if len(record.Plan.Actions) == 0 || len(record.Plan.Actions) > 100 {
+		return errors.New("invalid Setup operation action list")
+	}
+	for _, action := range record.Plan.Actions {
+		if strings.TrimSpace(action) == "" || len(action) > 2000 {
+			return errors.New("invalid Setup operation action")
+		}
+	}
+	if len(record.Steps) == 0 || len(record.Steps) > 100 {
+		return errors.New("invalid Setup operation steps")
+	}
+	seen := make(map[string]bool, len(record.Steps))
+	for _, step := range record.Steps {
+		if strings.TrimSpace(step.ID) == "" || len(step.ID) > 64 || seen[step.ID] ||
+			strings.TrimSpace(step.Label) == "" || len(step.Label) > 256 {
+			return errors.New("invalid Setup operation step")
+		}
+		seen[step.ID] = true
+		switch step.State {
+		case "pending", "running", "succeeded", "failed", "skipped", "interrupted":
+		default:
+			return errors.New("invalid Setup operation step state")
+		}
+		if len(step.Detail) > 1000 {
+			return errors.New("Setup operation step detail exceeds the size limit")
+		}
+	}
+	if len(record.LastError) > 2000 {
+		return errors.New("Setup operation error exceeds the size limit")
+	}
+	return nil
+}
+
+func safeOperationError(err error) string {
+	if err == nil {
+		return ""
+	}
+	message := strings.TrimSpace(err.Error())
+	lower := strings.ToLower(message)
+	for _, marker := range []string{"password", "passphrase", "private key", "authorization:", "bearer ", "token="} {
+		if strings.Contains(lower, marker) {
+			return "Operation failed. Sensitive diagnostic text was omitted from the durable journal."
+		}
+	}
+	message = strings.Map(func(r rune) rune {
+		if r < 0x20 && r != '\\t' {
+			return -1
+		}
+		return r
+	}, message)
+	if len(message) > 2000 {
+		message = message[:2000]
+	}
+	return message
+}
+
+func operationRecordJSON(record setupOperationRecord) ([]byte, error) {
+	if err := validateSetupOperationRecord(record); err != nil {
+		return nil, err
+	}
+	return json.MarshalIndent(record, "", "  ")
+}
+
+var _ = bytes.MinRead
