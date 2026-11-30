@@ -23,7 +23,56 @@ const (
 )
 
 var existingOperationVersionTagPattern = regexp.MustCompile(
-	`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$`,
+	`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?package main
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+)
+
+const (
+	euryphosReleaseRepository = "gitarman94/Euryphos"
+	euryphosReleaseWorkflowPath = ".github/workflows/release.yml"
+	euryphosReleaseSignerWorkflow = "github.com/gitarman94/Euryphos/.github/workflows/release.yml"
+	euryphosReleasePredicate = "https://slsa.dev/provenance/v1"
+	euryphosReleaseOIDCIssuer = "https://token.actions.githubusercontent.com"
+	euryphosReleaseChecksums  = "SHA256SUMS"
+	existingOperationMaxReviewAge = 15 * time.Minute
+	existingOperationApprovalTTL = 15 * time.Minute
+)
+
+,
+)
+var euryphosRepositoryIDPattern = regexp.MustCompile(`^[0-9]{1,20}package main
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+)
+
+const (
+	euryphosReleaseRepository = "gitarman94/Euryphos"
+	euryphosReleaseWorkflowPath = ".github/workflows/release.yml"
+	euryphosReleaseSignerWorkflow = "github.com/gitarman94/Euryphos/.github/workflows/release.yml"
+	euryphosReleasePredicate = "https://slsa.dev/provenance/v1"
+	euryphosReleaseOIDCIssuer = "https://token.actions.githubusercontent.com"
+	euryphosReleaseChecksums  = "SHA256SUMS"
+	existingOperationMaxReviewAge = 15 * time.Minute
+	existingOperationApprovalTTL = 15 * time.Minute
+)
+
 )
 
 // setupReleaseVerificationEvidence is a persistence contract for a future
@@ -34,6 +83,7 @@ var existingOperationVersionTagPattern = regexp.MustCompile(
 // before any remote change.
 type setupReleaseVerificationEvidence struct {
 	Repository                       string    `json:"repository"`
+	RepositoryID                     string    `json:"repository_id"`
 	VersionTag                       string    `json:"version_tag"`
 	SourceRef                        string    `json:"source_ref"`
 	SourceCommit                     string    `json:"source_commit"`
@@ -50,6 +100,7 @@ type setupReleaseVerificationEvidence struct {
 	PredicateType                    string    `json:"predicate_type"`
 	OIDCIssuer                       string    `json:"oidc_issuer"`
 	RunnerEnvironment                string    `json:"runner_environment"`
+	CertificateSAN                   string    `json:"certificate_san"`
 	VerifiedAt                       time.Time `json:"verified_at"`
 }
 
@@ -246,6 +297,7 @@ func (s *setupJournalStore) createExistingDeploymentOperationFromJournal(
 
 func validateSetupReleaseVerificationEvidence(evidence setupReleaseVerificationEvidence, targetArchitecture string) error {
 	if evidence.Repository != euryphosReleaseRepository ||
+		!euryphosRepositoryIDPattern.MatchString(evidence.RepositoryID) ||
 		!existingOperationVersionTagPattern.MatchString(evidence.VersionTag) ||
 		evidence.SourceRef != "refs/tags/"+evidence.VersionTag ||
 		!setupCommitPattern.MatchString(evidence.SourceCommit) {
@@ -267,11 +319,13 @@ func validateSetupReleaseVerificationEvidence(evidence setupReleaseVerificationE
 		!setupPlanDigestPattern.MatchString(evidence.ChecksumsAttestationReportSHA256) {
 		return errors.New("release asset, checksum entry or checksum-attestation fingerprints are incomplete")
 	}
+	expectedSANFragment := evidence.SignerWorkflow + "@refs/tags/" + evidence.VersionTag
 	if evidence.WorkflowPath != euryphosReleaseWorkflowPath ||
 		evidence.SignerWorkflow != euryphosReleaseSignerWorkflow ||
 		evidence.PredicateType != euryphosReleasePredicate ||
 		evidence.OIDCIssuer != euryphosReleaseOIDCIssuer ||
 		evidence.RunnerEnvironment != "github-hosted" ||
+		!strings.Contains(evidence.CertificateSAN, expectedSANFragment) ||
 		evidence.VerifiedAt.IsZero() {
 		return errors.New("release provenance does not match the required Euryphos hosted release workflow identity")
 	}
