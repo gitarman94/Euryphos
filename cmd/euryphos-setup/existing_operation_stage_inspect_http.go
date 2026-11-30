@@ -67,7 +67,8 @@ func (a *setupApp) inspectExistingDeploymentStage(w http.ResponseWriter, r *http
 		if operation.ExistingOperation.StagedAt != nil {
 			verified = operation.ExistingOperation.StagedPath == receipt.Path &&
 				operation.ExistingOperation.StagedSizeBytes == receipt.SizeBytes &&
-				operation.ExistingOperation.StagedSHA256 == receipt.SHA256
+				operation.ExistingOperation.StagedSHA256 == receipt.SHA256 &&
+				operation.ExistingOperation.StagedReceiptSHA256 == receipt.ReceiptSHA256
 			if verified {
 				message = "The remote archive matches the previously journaled staged-artifact receipt. No transfer or other remote change was performed."
 			} else {
