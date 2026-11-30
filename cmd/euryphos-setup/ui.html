@@ -40,13 +40,13 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div id="journal-panel" class="plan">
 <div class="muted">Durable Setup operation history</div>
 <div id="journal-records">Loading local operation history…</div>
-<p class="help">The journal is stored on this workstation with private file permissions. It records plans, approvals and step outcomes, not SSH credentials or installer payloads. Automatic resume and rollback are not enabled yet; interrupted operations require remote inspection before retry.</p>
+<p class="help">The journal is stored on this workstation with private file permissions. It records plan, approval, remote configuration-backup identity and step outcomes, but never SSH credentials or installer payloads. Interrupted operations require a fresh verified SSH connection and explicit reconciliation; the installer is never blindly repeated.</p>
 </div>
 </section>
 
 <section id="existing" class="hidden">
 <h2>Existing Euryphos deployment</h2>
-<p class="help">The remote host already contains Euryphos. Setup can inspect the protected manifest and prepare a digest-bound upgrade plan for the supported single-node Master + embedded SQLite profile. This increment records approval only; it does not execute the upgrade or change the remote server.</p>
+<p class="help">The remote host already contains Euryphos. Setup can inspect the protected manifest, prepare a digest-bound plan, explicitly approve and execute the supported single-node Master + embedded SQLite upgrade. An approved operation stays in the workstation journal; after a restart, reconnect to the same verified host with fresh SSH authentication before execution or reconciliation.</p>
 <div class="notice warn" id="existing-target">Existing installation detected. Clean installation is disabled for this target.</div>
 <div class="actions">
 <button id="inspect-manifest-button" onclick="inspectExistingDeployment()">Inspect deployment manifest (read-only)</button>
