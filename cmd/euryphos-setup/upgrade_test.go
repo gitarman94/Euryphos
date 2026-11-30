@@ -354,7 +354,7 @@ func TestUpgradeRouteRequiresLocalTokenAndExistingTarget(t *testing.T) {
 		t.Fatalf("upgrade plan without an SSH target status = %d, want %d", recorder.Code, http.StatusConflict)
 	}
 	handler = app.localOnly(app.requireLocalToken(app.upgrade))
-	request = httptest.NewRequest(http.MethodPost, "/api/upgrade", strings.NewReader("{}"))
+	request = httptest.NewRequest(http.MethodPost, "/api/upgrade", strings.NewReader(`{"plan_id":"0123456789abcdef0123456789abcdef","digest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`))
 	request.RemoteAddr = "127.0.0.1:5000"
 	recorder = httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
