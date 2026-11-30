@@ -1,0 +1,142 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func journalTestPlan() *setupPlan {
+	return &setupPlan{
+		ID: strings.Repeat("a", 32),
+		Digest: strings.Repeat("b", 64),
+		CreatedAt: testTime(),
+		ExpiresAt: testTime().Add(15 * 60 * 1e9),
+		Profile: "basic",
+		SourceCommit: strings.Repeat("c", 40),
+		InstallerSHA256: strings.Repeat("d", 64),
+		Target: targetState{
+			Host: "debian01.example.test",
+			Port: 22,
+			Username: "root",
+			OS: "debian",
+			Version: "13",
+			Architecture: "amd64",
+			Fingerprint: "SHA256:trusted-host-fingerprint",
+		},
+		Actions: []string{"install Master and embedded SQLite"},
+	}
+}
+
+func testTime() time.Time { return time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC) }
+
+func TestSetupJournalPersistsOperationAndRestrictsPermissions(t *testing.T) {
+	store, err := openSetupJournalStoreAt(t.TempDir())
+	if err != nil {
+		t.Fatalf("open journal: %v", err)
+	}
+	op := newSetupOperationFromPlan(journalTestPlan())
+	if err := store.upsert(op); err != nil {
+		t.Fatalf("persist operation: %v", err)
+	}
+	if err := store.update(op.ID, func(current *setupOperation) error {
+		current.Status = setupOperationApproved
+		now := testTime()
+		current.ApprovedAt = &now
+		return nil
+	}); err != nil {
+		t.Fatalf("update operation: %v", err)
+	}
+
+	info, err := os.Stat(store.path)
+	if err != nil {
+		t.Fatalf("stat journal: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0600 {
+		t.Fatalf("journal mode = %04o, want 0600", got)
+	}
+	dirInfo, err := os.Stat(store.dir)
+	if err != nil {
+		t.Fatalf("stat journal directory: %v", err)
+	}
+	if got := dirInfo.Mode().Perm(); got != 0700 {
+		t.Fatalf("journal directory mode = %04o, want 0700", got)
+	}
+
+	reloaded, err := openSetupJournalStoreAt(filepath.Dir(filepath.Dir(store.dir)))
+	if err != nil {
+		t.Fatalf("reload journal: %v", err)
+	}
+	items := reloaded.list()
+	if len(items) != 1 {
+		t.Fatalf("journal operation count = %d, want 1", len(items))
+	}
+	if items[0].ID != op.ID || items[0].Status != setupOperationApproved {
+		t.Fatalf("reloaded operation = %+v", items[0])
+	}
+	encoded, err := json.Marshal(items[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{"password", "installer_bytes", "private_key", "auth_method"} {
+		if strings.Contains(strings.ToLower(string(encoded)), forbidden) {
+			t.Fatalf("journal record unexpectedly contains %q", forbidden)
+		}
+	}
+}
+
+func TestSetupJournalMarksUnfinishedOperationForInspection(t *testing.T) {
+	configDir := t.TempDir()
+	store, err := openSetupJournalStoreAt(configDir)
+	if err != nil {
+		t.Fatalf("open journal: %v", err)
+	}
+	op := newSetupOperationFromPlan(journalTestPlan())
+	op.Status = setupOperationRunning
+	op.Steps[2].Status = "running"
+	if err := store.upsert(op); err != nil {
+		t.Fatalf("persist running operation: %v", err)
+	}
+
+	reloaded, err := openSetupJournalStoreAt(configDir)
+	if err != nil {
+		t.Fatalf("reopen journal: %v", err)
+	}
+	items := reloaded.list()
+	if len(items) != 1 {
+		t.Fatalf("journal operation count = %d, want 1", len(items))
+	}
+	got := items[0]
+	if got.Status != setupOperationInterrupted || !got.RequiresInspection {
+		t.Fatalf("operation status = %q, inspection required = %v", got.Status, got.RequiresInspection)
+	}
+	if got.Steps[2].Status != "unknown" {
+		t.Fatalf("interrupted step status = %q, want unknown", got.Steps[2].Status)
+	}
+	if !strings.Contains(got.LastError, "will not be replayed automatically") {
+		t.Fatalf("unexpected interruption guidance: %q", got.LastError)
+	}
+}
+
+func TestSetupJournalRejectsSymlink(t *testing.T) {
+	configDir := t.TempDir()
+	store, err := openSetupJournalStoreAt(configDir)
+	if err != nil {
+		t.Fatalf("open journal: %v", err)
+	}
+	if err := os.Remove(store.path); err != nil {
+		t.Fatalf("remove journal: %v", err)
+	}
+	outside := filepath.Join(t.TempDir(), "external.json")
+	if err := os.WriteFile(outside, []byte("{}"), 0600); err != nil {
+		t.Fatalf("create external file: %v", err)
+	}
+	if err := os.Symlink(outside, store.path); err != nil {
+		t.Skipf("symlinks are unavailable on this platform: %v", err)
+	}
+	if _, err := openSetupJournalStoreAt(configDir); err == nil {
+		t.Fatal("expected symlinked journal to be rejected")
+	}
+}
