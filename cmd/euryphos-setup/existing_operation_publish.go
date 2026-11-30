@@ -56,18 +56,13 @@ payload="$operation_dir/payload"
 final="$release_root/$release_dir_name"
 [[ -d /opt && ! -L /opt ]] || exit 33
 [[ "$(stat -c '%U:%G:%a' -- /opt 2>/dev/null || true)" == 'root:root:755' ]] || exit 34
-
-if [[ ! -e "$install_root" && ! -L "$install_root" ]]; then
-  install -d -o root -g root -m 0755 -- "$install_root"
-fi
 [[ -d "$install_root" && ! -L "$install_root" ]] || exit 35
 [[ "$(stat -c '%U:%G:%a' -- "$install_root" 2>/dev/null || true)" == 'root:root:755' ]] || exit 36
-
-if [[ ! -e "$release_root" && ! -L "$release_root" ]]; then
-  install -d -o root -g root -m 0755 -- "$release_root"
-fi
 [[ -d "$release_root" && ! -L "$release_root" ]] || exit 37
 [[ "$(stat -c '%U:%G:%a' -- "$release_root" 2>/dev/null || true)" == 'root:root:755' ]] || exit 38
+[[ -L "$install_root/current" ]] || exit 39
+active_target="$(readlink -f -- "$install_root/current" 2>/dev/null || true)"
+[[ "$active_target" == "$release_root/"* && -d "$active_target" && ! -L "$active_target" ]] || exit 40
 
 [[ -d "$operation_dir" && ! -L "$operation_dir" ]] || exit 39
 [[ "$(stat -c '%U:%G:%a' -- "$operation_dir" 2>/dev/null || true)" == 'root:root:700' ]] || exit 40
