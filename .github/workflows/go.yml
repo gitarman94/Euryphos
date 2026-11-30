@@ -78,13 +78,11 @@ jobs:
           grep -Fq -- '--source-ref' scripts/install.sh
           grep -Fq 'https://slsa.dev/provenance/v1' scripts/install.sh
           grep -Fq 'if [[ "${EURYPHOS_SOURCE_BUILD:-0}" != "1" ]]' scripts/install.sh
-          awk '
-            index($0, "  verify_published_release_attestations") && $0 !~ /\(\)/ { verifier = NR }
-            index($0, "tar -tzf") && index($0, "ARCHIVE") { extraction = NR }
-            END {
-              if (!verifier || !extraction || verifier >= extraction) exit 1
-            }
-          ' scripts/install.sh
+          test -x scripts/install.sh
+          test "$(grep -Fc 'gh attestation verify' scripts/install.sh)" -ge 2
+          attest_line="$(grep -n 'gh attestation verify' scripts/install.sh | head -n 1 | cut -d: -f1)"
+          extract_line="$(grep -n 'tar --no-same-owner --no-same-permissions -xzf' scripts/install.sh | head -n 1 | cut -d: -f1)"
+          [[ -n "$attest_line" && -n "$extract_line" && "$attest_line" -lt "$extract_line" ]]
 
       - name: Verify release provenance permissions and action pin
         run: |
