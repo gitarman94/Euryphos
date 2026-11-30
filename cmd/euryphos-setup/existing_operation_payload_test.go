@@ -133,6 +133,21 @@ func TestPayloadOutputParserAndReceiptDigestBindFourExactFiles(t *testing.T) {
 	if err := validateSetupOperation(operation); err != nil {
 		t.Fatalf("operation with prepared payload failed validation: %v", err)
 	}
+	originalPreflight := operation.ExistingOperation.PayloadPreflightSHA256
+	if originalPreflight == "" {
+		t.Fatal("payload receipt did not save the exact extraction preflight")
+	}
+	if err := recordExistingOperationPreflight(&operation, evidence, offHost, preparedAt.Add(time.Minute)); err != nil {
+		t.Fatalf("refresh preflight after payload preparation: %v", err)
+	}
+	recheckReceipt := receipt
+	recomputed, err := calculateExistingOperationPayloadReceiptDigest(operation, recheckReceipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recomputed != digest || operation.ExistingOperation.PayloadPreflightSHA256 != originalPreflight {
+		t.Fatal("payload receipt changed after a later preflight")
+	}
 	if _, err := parseExistingOperationPayloadOutput(strings.Replace(output, "__EURYPHOS_PAYLOAD_VERSION__="+evidence.VersionTag, "__EURYPHOS_PAYLOAD_VERSION__=v9.9.9", 1), operation, preparedAt); err == nil {
 		t.Fatal("payload with a different embedded version was accepted")
 	}
