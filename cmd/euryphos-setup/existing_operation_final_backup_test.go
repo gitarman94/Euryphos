@@ -2,6 +2,7 @@ package main
 
 import (
 	"strings"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -10,8 +11,20 @@ func TestFinalRollbackBackupScriptRequiresStoppedServiceAndMatchesBaseline(t *te
 	review,evidence,now:=existingOperationTestInputs(t)
 	op,err:=newExistingDeploymentOperation(review,evidence,now);if err!=nil{t.Fatal(err)}
 	if err=approveExistingDeploymentOperation(&op,"root","APPROVE EURYPHOS OPERATION "+op.ID,now.Add(time.Minute));err!=nil{t.Fatal(err)}
+	op.ExistingOperation.PublishedAt=ptrTime(now.Add(90*time.Second))
+	op.ExistingOperation.PublishedReleasePath="/opt/euryphos/releases/"+existingOperationVersionDirectoryName(evidence.VersionTag,evidence.AssetSHA256)
+	op.ExistingOperation.PublishedVersionDirName=existingOperationVersionDirectoryName(evidence.VersionTag,evidence.AssetSHA256)
+	op.ExistingOperation.PublishedVersion=evidence.VersionTag
+	op.ExistingOperation.PublishedManifestSHA256=strings.Repeat("d",64)
+	op.ExistingOperation.PublishedReceiptSHA256=strings.Repeat("e",64)
+	op.Steps=append(op.Steps,
+		setupOperationStep{Name:"release_publication",Status:"succeeded",StartedAt:ptrTime(now.Add(time.Minute)),FinishedAt:op.ExistingOperation.PublishedAt},
+	)
 	baseline:=activationBaselineFixture(op,now.Add(2*time.Minute))
+	op.ExistingOperation.PreflightAt=ptrTime(now.Add(time.Minute+30*time.Second))
+	op.ExistingOperation.PreflightSHA256=baseline.PreflightSHA256
 	op.ExistingOperation.ActivationBaseline=&baseline
+	op.Steps=append(op.Steps,setupOperationStep{Name:"activation_preflight",Status:"succeeded",StartedAt:ptrTime(now.Add(time.Minute+31*time.Second)),FinishedAt:ptrTime(now.Add(2*time.Minute))})
 	name,err:=existingOperationFinalBackupName(op,now.Add(3*time.Minute));if err!=nil{t.Fatal(err)}
 	command,err:=existingOperationFinalBackupCommand(op,name,true);if err!=nil{t.Fatal(err)}
 	for _,required:=range []string{"ActiveState","inactive","MainPID","/opt/euryphos/current","/etc/systemd/system/euryphos.service","/etc/euryphos/euryphos.env","/var/lib/euryphos/backups","root:euryphos:640:1","sqlite3 -readonly",".backup","PRAGMA quick_check","PRAGMA foreign_key_check","PRAGMA user_version","is_primary=1","sync -f"}{
