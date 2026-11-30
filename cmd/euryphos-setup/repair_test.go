@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,6 +10,15 @@ import (
 	"testing"
 	"time"
 )
+
+func cloneRepairInspection(t *testing.T, value deploymentInspection) deploymentInspection {
+	t.Helper()
+	encoded, err := json.Marshal(value)
+	if err != nil { t.Fatal(err) }
+	var cloned deploymentInspection
+	if err := json.Unmarshal(encoded, &cloned); err != nil { t.Fatal(err) }
+	return cloned
+}
 
 func validRepairInspection() deploymentInspection {
 	manifest := inspectionTestManifest()
@@ -85,6 +95,10 @@ func TestRepairOperationJournalUsesDedicatedStepsAndResult(t *testing.T) {
 	if record.Type != repairOperationType {
 		t.Fatalf("journal type = %q, want %q", record.Type, repairOperationType)
 	}
+	if !strings.Contains(strings.Join(record.Actions, " "), "0.0.0.0:8081") ||
+		!strings.Contains(strings.Join(record.Actions, " "), "0.0.0.0:8082") {
+		t.Fatalf("journal omitted the exact approved listener values: %#v", record.Actions)
+	}
 	wantSteps := []string{"transfer_installer", "run_repair", "verify_repair"}
 	if len(record.Steps) != len(wantSteps) {
 		t.Fatalf("repair steps = %d, want %d", len(record.Steps), len(wantSteps))
@@ -115,7 +129,7 @@ func TestRepairOperationJournalUsesDedicatedStepsAndResult(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if record.Result != "Single-node repair completed and deployment identity, active release and service state were reverified." {
+	if record.Result != "Single-node repair and listener reconfiguration completed; deployment identity, active release, service state and approved listener values were reverified." {
 		t.Fatalf("unexpected repair result: %q", record.Result)
 	}
 }
@@ -138,7 +152,7 @@ func TestValidateRepairBaselineRequiresSingleNodeIdentityAndStableRuntime(t *tes
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			value := base
+			value := cloneRepairInspection(t, base)
 			test.change(&value)
 			if err := validateRepairBaseline(value); err == nil {
 				t.Fatal("unsafe repair baseline was accepted")
@@ -162,7 +176,7 @@ func TestSameRepairBaselineRejectsDriftAfterReview(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			current := base
+			current := cloneRepairInspection(t, base)
 			test.change(&current)
 			if err := sameRepairBaseline(base, current); err == nil {
 				t.Fatal("changed deployment baseline was accepted")
@@ -228,7 +242,7 @@ func TestRepairPlanDigestBindsOperationAndObservedBaseline(t *testing.T) {
 func TestSameRepairPostconditionsRequireApprovedListenersAndStableManifest(t *testing.T) {
 	base := validRepairInspection()
 	settings := &repairSettings{APIListen: "0.0.0.0:8081", UIListen: "0.0.0.0:8082"}
-	current := base
+	current := cloneRepairInspection(t, base)
 	current.APIListen = settings.APIListen
 	current.UIListen = settings.UIListen
 	if err := sameRepairPostconditions(base, settings, current); err != nil {
@@ -238,7 +252,7 @@ func TestSameRepairPostconditionsRequireApprovedListenersAndStableManifest(t *te
 	if err := sameRepairPostconditions(base, settings, current); err == nil {
 		t.Fatal("unapproved API listener postcondition was accepted")
 	}
-	current = base
+	current = cloneRepairInspection(t, base)
 	current.APIListen = settings.APIListen
 	current.UIListen = settings.UIListen
 	current.Manifest.Nodes[0].Components[0].Version = "main-deadbeefdead"
@@ -290,6 +304,12 @@ func TestRepairInstallerModeIsBoundedAndExplicitlyApproved(t *testing.T) {
 		"$CURRENT_LINK",
 		"__EURYPHOS_REPAIR_RESULT__=ok",
 		"systemctl daemon-reload",
+		"EURYPHOS_REPAIR_API_LISTEN",
+		"EURYPHOS_REPAIR_UI_LISTEN",
+		"ss -H -ltn",
+		"path-metadata.tsv",
+		"repair_rollback()",
+		"trap 'repair_exit_trap",
 	} {
 		if !strings.Contains(repair, required) {
 			t.Fatalf("repair mode is missing required safeguard %q", required)
