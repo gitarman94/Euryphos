@@ -21,6 +21,7 @@ func TestEmbeddedExistingDeploymentRemoteScriptsPassBashSyntax(t *testing.T) {
 		"inactive release inspection": existingOperationInspectPublishedReleaseScript,
 		"read-only activation baseline inspection": existingOperationActivationInspectScript,
 		"final stopped-service rollback snapshot": existingOperationFinalBackupScript,
+		"read-only final rollback snapshot inspection": existingOperationFinalBackupInspectScript,
 	}
 	for name, script := range scripts {
 		t.Run(name, func(t *testing.T) {
