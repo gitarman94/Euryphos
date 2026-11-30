@@ -251,6 +251,58 @@ func (a *setupApp) inspectDeployment(w http.ResponseWriter, r *http.Request) {
 	writeSetup(w, http.StatusOK, apiResponse{"status": "inspected", "read_only": true, "manifest": manifest})
 }
 
+func (a *setupApp) createExistingDeploymentPlan(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Operation string `json:"operation"`
+	}
+	if !decodeSetupJSON(w, r, &req) {
+		return
+	}
+	if req.Operation != existingPlanUpgrade && req.Operation != existingPlanRepair {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "select a supported Master upgrade or repair review"})
+		return
+	}
+
+	a.mu.Lock()
+	target := a.target
+	if target == nil || target.client == nil || !target.state.Connected {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "connect to and verify the existing server over SSH first"})
+		return
+	}
+	if !target.state.ExistingInstallation {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the connected host is not identified as an existing Euryphos installation"})
+		return
+	}
+	client := target.client
+	useSudo := target.useSudo
+	targetSnapshot := target.state
+	a.mu.Unlock()
+
+	manifest, err := inspectRemoteDeploymentManifest(client, useSudo)
+	if err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
+		return
+	}
+	plan, err := buildExistingDeploymentPlan(manifest, targetSnapshot, req.Operation, time.Now().UTC())
+	if err != nil {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": err.Error()})
+		return
+	}
+
+	a.mu.Lock()
+	stillConnected := a.target == target && target.client == client && target.state.Connected
+	a.mu.Unlock()
+	if !stillConnected {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the SSH target changed during planning; reconnect and generate a fresh plan"})
+		return
+	}
+	a.appendLog(fmt.Sprintf("Generated read-only %s for deployment %s (%d node(s)); execution and approval remain disabled.", plan.OperationLabel, plan.DeploymentID, len(plan.Nodes)))
+	writeSetup(w, http.StatusOK, apiResponse{"status": "preview_ready", "read_only": true, "plan": plan})
+}
+
 func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Profile string `json:"profile"`
