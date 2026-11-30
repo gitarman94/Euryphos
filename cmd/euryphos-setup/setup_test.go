@@ -217,7 +217,7 @@ func TestSetupUIExplainsLocalControllerAndSSH(t *testing.T) {
 	if !strings.Contains(content, "layout-preflight") || !strings.Contains(content, "review-preflight") {
 		t.Fatal("Setup UI must display target preflight results in layout and review")
 	}
-	for _, required := range []string{"Check package mirrors and generate plan", "/api/plan", "source_commit", "installer_sha256", "plan_id", "15 minutes"} {
+	for _, required := range []string{"Check package mirrors and generate plan", "/api/plan", "source_commit", "installer_sha256", "plan_id", "15 minutes", "journal-panel", "/api/operations", "refreshJournal"} {
 		if !strings.Contains(content, required) {
 			t.Fatalf("Setup UI missing reviewed-plan element %q", required)
 		}
@@ -331,7 +331,7 @@ func TestSetupOperationJournalRejectsUnknownCredentialFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	injected := strings.Replace(string(raw), "\"version": 1,", "\"version": 1,\n  \"password\": \"must-not-be-persisted\",", 1)
+	injected := strings.Replace(string(raw), "\"version\": 1,", "\"version\": 1,\n  \"password\": \"must-not-be-persisted\",", 1)
 	if injected == string(raw) {
 		t.Fatal("could not inject the test-only unknown credential field")
 	}
