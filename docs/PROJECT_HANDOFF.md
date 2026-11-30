@@ -1236,7 +1236,7 @@ The Main Server-hosted `GET /setup` page and `/assets/setup.js` route have been 
 
 The server-side `POST /api/v1/auth/setup` endpoint now rejects non-loopback source addresses. It still checks that no administrator exists and uses the existing password validation/hash/audit behavior. Login UI for an uninitialized server explains that initial Setup must be run from the workstation.
 
-Ongoing account creation, role/enablement changes and administrator-driven password resets are now provided under Main Server → Maintenance → Accounts. Self-service/forgotten-password recovery and the broader certificate, service, database, backup and deployment-management functions remain unimplemented. Do not confuse first-admin bootstrap with ongoing account administration.
+Ongoing account creation, role/enablement changes and administrator-driven password resets are provided under Main Server → Maintenance → Accounts. The login page directs a locked-out primary administrator to the root installer `reset-password` path; signed-in administrators can change their own passwords in Maintenance. Database maintenance/backup/restore, validated operational settings, read-only deployment status and Maintenance audit filtering are available for the current SQLite Master. Do not confuse first-admin bootstrap with ongoing account administration.
 
 ### TLS/certificates and limitations
 
@@ -1253,8 +1253,8 @@ The Setup package tests cover target-preflight marker parsing, package-mirror fa
 
 The Basic single-node P1.2 increment is implemented: the Layout screen presents measured CPU/RAM/disk, required-port and GitHub facts; plan generation verifies the exact pinned source archive and configured APT repositories using isolated temporary APT state; Review displays the explicit action plan and SHA-256 digest; approval is tied to that plan, expires after 15 minutes, rechecks target blockers and executes the same pinned installer bytes. CPU/RAM/disk shortfalls remain warnings consistent with the installer. Custom and multi-node choices stay disabled.
 
-Next work should continue the remaining product requirements:
-1. Finish P1.4: authenticated self-service/forgotten-password recovery, certificate/PKI lifecycle, Master HTTPS/TLS, service health/controls, database operations, backups/restore, operational settings and a deployment status/Setup launcher.
+Next work should continue the dependency-ordered product requirements:
+1. Complete P1.4 dependency gates: add certificate/PKI/TLS inventory and renewal when the P2 runtime exists; add systemd service controls only with a constrained host helper and allowlist; connect existing-deployment Setup launch only after P1.5's approved operation journal and workstation orchestration exist. Scheduled SQLite maintenance/retention/archive remains P4 work.
 2. Add manifest-driven existing-deployment inspection and SSH-based reconfiguration/upgrade orchestration (P1.5), including a durable operation journal, per-node results, resume and rollback contracts.
 3. Implement internal service mTLS and secure device identity once the certificate runtime exists.
 4. Integrate NATS and the external database backend; only then enable Custom/remote component layouts and multi-node deployment.
