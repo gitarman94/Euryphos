@@ -544,7 +544,22 @@ func inspectRemoteExistingOperationPayload(
 	}
 	switch state {
 	case "prepared":
-		return parseExistingOperationPayloadOutput(output, operation, time.Now().UTC())
+		preparedAt := time.Now().UTC()
+		if operation.ExistingOperation.PayloadPreparedAt != nil {
+			preparedAt = operation.ExistingOperation.PayloadPreparedAt.UTC()
+		}
+		receipt, err := parseExistingOperationPayloadOutput(output, operation, preparedAt)
+		if err != nil {
+			return existingOperationPayloadReceipt{}, err
+		}
+		if operation.ExistingOperation.PayloadPreparedAt != nil {
+			digest, err := calculateExistingOperationPayloadReceiptDigest(operation, receipt)
+			if err != nil {
+				return existingOperationPayloadReceipt{}, err
+			}
+			receipt.ReceiptSHA256 = digest
+		}
+		return receipt, nil
 	case "missing", "partial", "conflict":
 		return existingOperationPayloadReceipt{State: state}, nil
 	default:
