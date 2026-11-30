@@ -73,6 +73,8 @@ func run() error {
 	mux.HandleFunc("POST /api/inspect-existing-deployment-stage", app.requireLocalToken(app.inspectExistingDeploymentStage))
 	mux.HandleFunc("POST /api/prepare-existing-deployment-payload", app.requireLocalToken(app.prepareExistingDeploymentPayload))
 	mux.HandleFunc("POST /api/inspect-existing-deployment-payload", app.requireLocalToken(app.inspectExistingDeploymentPayload))
+	mux.HandleFunc("POST /api/publish-existing-deployment-release", app.requireLocalToken(app.publishExistingDeploymentRelease))
+	mux.HandleFunc("POST /api/inspect-existing-deployment-published-release", app.requireLocalToken(app.inspectExistingDeploymentPublishedRelease))
 	mux.HandleFunc("POST /api/inspect-existing-deployment-payload", app.requireLocalToken(app.inspectExistingDeploymentPayload))
 	mux.HandleFunc("POST /api/plan", app.requireLocalToken(app.createPlan))
 	mux.HandleFunc("POST /api/install", app.requireLocalToken(app.install))
