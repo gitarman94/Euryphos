@@ -66,6 +66,7 @@ func existingOperationTestInputs(t *testing.T) (setupOperation, setupReleaseVeri
 		SourceCommit: strings.Repeat("1", 40),
 		Architecture: "amd64",
 		AssetName: "euryphos-linux-amd64.tar.gz",
+		AssetSizeBytes: 4096,
 		AssetSHA256: strings.Repeat("2", 64),
 		AssetAttestationReportSHA256: strings.Repeat("3", 64),
 		ChecksumsName: euryphosReleaseChecksums,
