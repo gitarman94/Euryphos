@@ -37,6 +37,7 @@ type setupApp struct {
 	journal        *setupOperationStore
 	operationID    string
 	installing     bool
+	inspecting     bool
 	installed      bool
 	adminCreated   bool
 	lastError      string
@@ -94,6 +95,7 @@ type setupStatus struct {
 	Target     targetState `json:"target"`
 	Connected  bool        `json:"connected"`
 	Installing bool        `json:"installing"`
+	Inspecting bool        `json:"inspecting"`
 	Installed  bool        `json:"installed"`
 	AdminCreated bool      `json:"admin_created"`
 	LastError  string      `json:"last_error"`
@@ -760,7 +762,7 @@ func (w *setupLogWriter) Write(data []byte) (int, error) {
 func (a *setupApp) statusSnapshot() setupStatus {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	snapshot := setupStatus{Installing: a.installing, Installed: a.installed, AdminCreated: a.adminCreated, LastError: a.lastError, Logs: append([]string(nil), a.logs...)}
+	snapshot := setupStatus{Installing: a.installing, Inspecting: a.inspecting, Installed: a.installed, AdminCreated: a.adminCreated, LastError: a.lastError, Logs: append([]string(nil), a.logs...)}
 	if a.target != nil {
 		snapshot.Target = a.target.state
 		snapshot.Connected = a.target.client != nil
@@ -773,6 +775,53 @@ func (a *setupApp) statusSnapshot() setupStatus {
 
 func (a *setupApp) status(w http.ResponseWriter, r *http.Request) {
 	writeSetup(w, http.StatusOK, a.statusSnapshot())
+}
+
+func (a *setupApp) inspectDeploymentManifest(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	if a.installing || a.inspecting {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "another Setup operation is already using the remote SSH connection"})
+		return
+	}
+	target := a.target
+	if target == nil || target.client == nil || !target.state.Connected {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "connect to the existing Euryphos server over verified SSH first"})
+		return
+	}
+	if !target.state.ExistingInstallation {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the connected host does not appear to contain an existing Euryphos installation"})
+		return
+	}
+	a.inspecting = true
+	a.mu.Unlock()
+
+	defer func() {
+		a.mu.Lock()
+		a.inspecting = false
+		a.mu.Unlock()
+	}()
+
+	manifest, fileInfo, err := inspectDeploymentManifestOverSSH(target.client, target.useSudo)
+	if err != nil {
+		if errors.Is(err, errSetupManifestMissing) {
+			writeSetup(w, http.StatusNotFound, apiResponse{"error": "deployment_manifest_missing", "message": "An Euryphos installation was detected, but its deployment manifest is missing. Inspection did not change the server."})
+			return
+		}
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "deployment_manifest_inspection_failed", "message": err.Error()})
+		return
+	}
+
+	a.appendLog(fmt.Sprintf("Read-only deployment manifest inspected over verified SSH for %s:%d; schema %d, profile %s, %d node(s).", target.state.Host, target.state.Port, manifest.SchemaVersion, manifest.Profile, len(manifest.Nodes)))
+	writeSetup(w, http.StatusOK, apiResponse{
+		"status": "inspected",
+		"target": target.state,
+		"file": fileInfo,
+		"manifest": manifest,
+		"read_only": true,
+	})
 }
 
 func (a *setupApp) operations(w http.ResponseWriter, r *http.Request) {
