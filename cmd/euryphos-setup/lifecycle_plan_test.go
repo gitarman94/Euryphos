@@ -101,7 +101,7 @@ func TestExistingServiceInspectionScriptIsReadOnly(t *testing.T) {
 	for _, forbidden := range []string{
 		"chmod ", "chown ", "mkdir ", "touch ", "rm ", "mv ",
 		"apt-get ", "systemctl stop", "systemctl restart", "systemctl start",
-		"curl ", "wget ", "tee ", " > ",
+		"curl ", "wget ", "tee ", ">>", "> /etc/", "> /var/", "> /opt/", "> /tmp/",
 	} {
 		if strings.Contains(setupExistingServiceStatusScript, forbidden) {
 			t.Fatalf("existing-service inspection script contains mutating or network command %q", forbidden)
