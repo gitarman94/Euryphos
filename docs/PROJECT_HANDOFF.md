@@ -1422,7 +1422,7 @@ This is an intentional safety boundary. A local journal can report what the work
 
 ### Validation
 
-The GitHub Actions Go validation workflow passed for live preflight at commit `a5b355b9a41898c47426363732a311dfac00c24a` (run [46475596411](https://github.com/gitarman94/Euryphos/actions/runs/46475596411)). That workflow runs `go mod tidy`, `go test ./...`, `go vet ./...`, shell validation, server and Setup builds, and Windows/macOS Setup cross-compilation. The live-inspection unit tests also run `bash -n` against the fixed remote inspection script when Bash is available. The subsequent journal-v2/existing-review persistence increment is being validated separately; record its run here after it passes.
+The GitHub Actions Go validation workflow passed for live preflight at commit `a5b355b9a41898c47426363732a311dfac00c24a` (run [46475596411](https://github.com/gitarman94/Euryphos/actions/runs/46475596411)). That workflow runs `go mod tidy`, `go test ./...`, `go vet ./...`, shell validation, server and Setup builds, and Windows/macOS Setup cross-compilation. The live-inspection unit tests also run `bash -n` against the fixed remote inspection script when Bash is available. The subsequent journal-v2/existing-review persistence implementation also passed the full GitHub Actions workflow at commit `24575783383429f27768827388768d1fca4b2a06` (run [46477334876](https://github.com/gitarman94/Euryphos/actions/runs/46477334876)); Go tests, vet, shell checks, server/Setup builds and Windows/macOS Setup cross-compilation all succeeded.
 
 ### Remaining P1.5 work
 
