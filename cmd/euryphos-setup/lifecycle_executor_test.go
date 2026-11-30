@@ -63,7 +63,7 @@ func approvedUpgradeJournalFixture(t *testing.T) (*setupOperationStore, setupOpe
 
 func TestInterruptedApprovedUpgradeRecoversToReconciliationWithoutRetry(t *testing.T) {
 	store, record := approvedUpgradeJournalFixture(t)
-	started := time.Now().UTC().Add(time.Millisecond)
+	started := time.Now().UTC()
 	record.State = "running"
 	record.ExecutionStartedAt = &started
 	record.UpdatedAt = started
