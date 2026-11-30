@@ -851,6 +851,7 @@ func (a *setupApp) recoverVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	client := target.client
+	useSudo := target.useSudo
 	sourceCommit := record.SourceCommit
 	a.mu.Unlock()
 
@@ -860,7 +861,7 @@ func (a *setupApp) recoverVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	command, err := buildRecoveryVerificationCommand(sourceCommit, target.useSudo)
+	command, err := buildRecoveryVerificationCommand(sourceCommit, useSudo)
 	if err != nil {
 		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
 		return
