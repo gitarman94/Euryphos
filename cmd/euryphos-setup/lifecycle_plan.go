@@ -155,10 +155,6 @@ func parseExistingServiceInspectionOutput(output string) (setupExistingServiceIn
 			return setupExistingServiceInfo{}, errors.New("the protected Euryphos configuration file must be root-owned, owner-readable and inaccessible to group/other users")
 		case "unsafe_config_digest":
 			return setupExistingServiceInfo{}, errors.New("the protected Euryphos configuration file could not be fingerprinted safely")
-		case "unsafe_config_permissions":
-			return setupExistingServiceInfo{}, errors.New("the protected Euryphos configuration file must be root-owned, owner-readable and inaccessible to group/other users")
-		case "unsafe_config_digest":
-			return setupExistingServiceInfo{}, errors.New("the protected Euryphos configuration file could not be fingerprinted safely")
 		case "missing_release_link":
 			return setupExistingServiceInfo{}, errors.New("the active Euryphos release link is missing")
 		case "unsafe_release_path":
