@@ -434,6 +434,10 @@ func parseExistingOperationPublishedReleaseOutput(
 	if err != nil {
 		return existingOperationPublishedReleaseReceipt{}, err
 	}
+	if fields["__EURYPHOS_PUBLISH_MANIFEST_SHA256__"] != manifestDigest ||
+		manifestDigest != operation.ExistingOperation.PayloadManifestSHA256 {
+		return existingOperationPublishedReleaseReceipt{}, errors.New("published-release file manifest differs from the verified prepared payload")
+	}
 	return existingOperationPublishedReleaseReceipt{
 		State: state, Path: path, VersionDirName: dirName,
 		Version: operation.ExistingOperation.Artifact.VersionTag,
