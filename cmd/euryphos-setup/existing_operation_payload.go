@@ -510,8 +510,8 @@ func buildExistingOperationPayloadInspectCommand(operation setupOperation, useSu
 	if useSudo {
 		prefix = "sudo -n "
 	}
-	return prefix + "bash -s -- " + strings.Join(args, " ") + " <<'EURYPHOS_PAYLOAD_INSPECT'\\n" +
-		existingOperationPayloadInspectScript + "\\nEURYPHOS_PAYLOAD_INSPECT", nil
+	return prefix + "bash -s -- " + strings.Join(args, " ") + " <<'EURYPHOS_PAYLOAD_INSPECT'\n" +
+		existingOperationPayloadInspectScript + "\nEURYPHOS_PAYLOAD_INSPECT", nil
 }
 
 func inspectRemoteExistingOperationPayload(
@@ -528,7 +528,7 @@ func inspectRemoteExistingOperationPayload(
 		return existingOperationPayloadReceipt{}, fmt.Errorf("inspect the private non-live payload directory: %w", err)
 	}
 	state := ""
-	for _, line := range strings.Split(strings.TrimSpace(output), "\\n") {
+	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
 		if strings.HasPrefix(line, "__EURYPHOS_PAYLOAD_STATE__=") {
 			state = strings.TrimPrefix(line, "__EURYPHOS_PAYLOAD_STATE__=")
 			break
