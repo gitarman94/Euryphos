@@ -21,6 +21,224 @@ INSTALLER_REVISION="2026-11-30.1"
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
 
+upgrade_installation() {
+  local archive="${EURYPHOS_SOURCE_ARCHIVE_PATH:-}" archive_sha="${EURYPHOS_SOURCE_ARCHIVE_SHA256:-}" source_sha="${EURYPHOS_SOURCE_SHA:-}"
+  local schema_version="${EURYPHOS_SOURCE_SCHEMA_VERSION:-}" operation_id="${EURYPHOS_UPGRADE_OPERATION_ID:-}"
+  local active_state enabled_state old_target db_path db_schema api_addr ui_addr
+  local api_port ui_port api_host ui_host api_probe_host ui_probe_host api_probe_base ui_probe_base
+  local tmp_dir="" source_dir stage_dir new_release version archive_root member required
+  local go_version go_major go_minor arch backup_root backup_path backup_sha version_check healthy=0
+  local attempt current_state current_enabled rollback_failed=0 rollback_healthy=0 service_stopped=0 snapshot_complete=0 committed=0
+  local temp_link VERSION STAGED_MANIFEST_FILE=""
+  [[ "$EUID" -eq 0 ]] || die "Setup upgrade must run as root."
+  [[ -d /run/systemd/system ]] || die "systemd is not running."
+  [[ "${EURYPHOS_CONFIRM_UPGRADE:-}" == "1" ]] || die "Explicit Setup upgrade approval is required."
+  [[ "$source_sha" =~ ^[[:xdigit:]]{40}$ && "$archive_sha" =~ ^[[:xdigit:]]{64}$ ]] || die "Pinned source or archive checksum is invalid."
+  [[ "$schema_version" =~ ^[0-9]+$ && "$operation_id" =~ ^[[:xdigit:]]{32}$ ]] || die "Pinned schema version or operation ID is invalid."
+  [[ "$archive" == /tmp/euryphos-setup-upgrade-*.tar.gz && -f "$archive" && ! -L "$archive" && -s "$archive" ]] || die "The transferred pinned source archive is missing or unsafe."
+  for required in jq sqlite3 curl systemctl su runuser sha256sum awk stat readlink mktemp tar gzip go; do
+    command -v "$required" >/dev/null 2>&1 || die "Required upgrade utility is missing: $required. Packages are not installed automatically."
+  done
+  getent passwd euryphos >/dev/null 2>&1 || die "The Euryphos service account is missing."
+  [[ -d "$INSTALL_ROOT" && ! -L "$INSTALL_ROOT" && -d "$RELEASES_DIR" && ! -L "$RELEASES_DIR" ]] || die "Managed release directories are missing or unsafe."
+  [[ -L "$CURRENT_LINK" ]] || die "Active release link is missing or unsafe."
+  old_target="$(readlink -e -- "$CURRENT_LINK" 2>/dev/null || true)"
+  [[ "$old_target" == "$RELEASES_DIR/"* && -x "$old_target/euryphos-server" && -s "$old_target/VERSION" && -s "$old_target/euryphos.service" ]] || die "Active release identity is not safe."
+  [[ -f "$ENV_FILE" && ! -L "$ENV_FILE" && -s "$ENV_FILE" && -f "$MANIFEST_FILE" && ! -L "$MANIFEST_FILE" && -s "$MANIFEST_FILE" ]] || die "Existing configuration or manifest is missing or unsafe."
+  [[ -f "/etc/systemd/system/$SERVICE" && ! -L "/etc/systemd/system/$SERVICE" ]] || die "Installed systemd unit is missing or unsafe."
+  [[ -d "$BACKUP_DIR" && ! -L "$BACKUP_DIR" && -d "$DATA_DIR" && ! -L "$DATA_DIR" ]] || die "Managed data or backup path is unsafe."
+  jq -e 'type == "object" and .schema_version == 1 and .profile == "single-node-sqlite" and (.nodes | type == "array" and length == 1) and (.master_node_id as $master | any(.nodes[]; .id == $master))' "$MANIFEST_FILE" >/dev/null 2>&1 || die "Upgrade supports only a valid single-node SQLite Master."
+  active_state="$(systemctl show "$SERVICE" --property=ActiveState --value 2>/dev/null || true)"
+  [[ "$active_state" == "active" || "$active_state" == "inactive" ]] || die "Service must be active or inactive before upgrade; found '$active_state'."
+  enabled_state="$(systemctl is-enabled "$SERVICE" 2>/dev/null || true)"
+  [[ "$enabled_state" == "enabled" || "$enabled_state" == "disabled" ]] || die "Service enablement must be enabled or disabled; found '$enabled_state'."
+  go_version="$(go env GOVERSION 2>/dev/null || true)"
+  [[ "$go_version" =~ ^go[0-9]+\.[0-9]+ ]] || die "Could not determine the installed Go version."
+  go_major="$(printf '%s' "$go_version" | sed -E 's/^go([0-9]+)\..*/\1/')"
+  go_minor="$(printf '%s' "$go_version" | sed -E 's/^go[0-9]+\.([0-9]+).*/\1/')"
+  (( go_major > 1 || (go_major == 1 && go_minor >= 23) )) || die "Upgrade requires Go 1.23 or later; found $go_version."
+
+  db_path="$(awk -F= '$1 == "EURYPHOS_DB_PATH" {count++; value=substr($0,index($0,"=")+1)} END {if (count>1) exit 42; print value}' "$ENV_FILE")" || die "Duplicate SQLite path settings exist."
+  db_path="$(printf '%s' "$db_path" | sed -e 's/^"//' -e 's/"$//')"
+  [[ -n "$db_path" ]] || db_path="$DATA_DIR/euryphos.db"
+  [[ "$db_path" == "$DATA_DIR/"* && "$db_path" != *"'"* && "$db_path" != *" "* && -f "$db_path" && ! -L "$db_path" && -s "$db_path" ]] || die "Configured SQLite database is missing or outside managed data."
+  [[ "$(readlink -e -- "$db_path" 2>/dev/null || true)" == "$db_path" ]] || die "SQLite database path resolves through a symlink."
+  [[ "$(sqlite3 -readonly "$db_path" 'PRAGMA quick_check;' 2>/dev/null || true)" == "ok" ]] || die "SQLite quick_check failed."
+  db_schema="$(sqlite3 -readonly "$db_path" 'SELECT COALESCE(MAX(version),0) FROM schema_migrations;' 2>/dev/null || printf '0')"
+  [[ "$db_schema" =~ ^[0-9]+$ ]] || die "Could not read the current schema version."
+  (( db_schema <= schema_version )) || die "Live schema is newer than the pinned source; downgrade is blocked."
+
+  api_addr="$(awk -F= '$1=="EURYPHOS_API_LISTEN"{count++;value=substr($0,index($0,"=")+1)} END{if(count>1)exit 42;gsub(/^"|"$/,"",value);print value}' "$ENV_FILE")" || die "Duplicate API listener settings exist."
+  ui_addr="$(awk -F= '$1=="EURYPHOS_LISTEN"{count++;value=substr($0,index($0,"=")+1)} END{if(count>1)exit 42;gsub(/^"|"$/,"",value);print value}' "$ENV_FILE")" || die "Duplicate UI listener settings exist."
+  [[ -n "$api_addr" ]] || api_addr=":80"
+  [[ -n "$ui_addr" ]] || ui_addr=":8080"
+  api_port="$(printf '%s' "$api_addr" | awk -F: '{print $NF}')"
+  ui_port="$(printf '%s' "$ui_addr" | awk -F: '{print $NF}')"
+  [[ "$api_port" =~ ^[0-9]{1,5}$ && "$api_port" -gt 0 && "$api_port" -le 65535 ]] || die "API port is invalid."
+  [[ "$ui_port" =~ ^[0-9]{1,5}$ && "$ui_port" -gt 0 && "$ui_port" -le 65535 ]] || die "UI port is invalid."
+  api_host="$(printf '%s' "$api_addr" | sed 's/:[^:]*$//;s/^\[//;s/\]$//')"
+  ui_host="$(printf '%s' "$ui_addr" | sed 's/:[^:]*$//;s/^\[//;s/\]$//')"
+  for required in "$api_host" "$ui_host"; do [[ "$required" =~ ^[A-Za-z0-9._:-]*$ ]] || die "Unsupported listener bind address."; done
+  api_probe_host="$api_host"; ui_probe_host="$ui_host"
+  case "$api_probe_host" in ""|"0.0.0.0"|"::") api_probe_host="127.0.0.1";; esac
+  case "$ui_probe_host" in ""|"0.0.0.0"|"::") ui_probe_host="127.0.0.1";; esac
+  [[ "$api_probe_host" != *:* ]] || api_probe_host="[$api_probe_host]"
+  [[ "$ui_probe_host" != *:* ]] || ui_probe_host="[$ui_probe_host]"
+  api_probe_base="http://$api_probe_host:$api_port"; ui_probe_base="http://$ui_probe_host:$ui_port"
+
+  upgrade_rollback() {
+    set +e
+    log "Restoring prior release and server configuration; the live database will not be overwritten."
+    systemctl stop "$SERVICE" >/dev/null 2>&1
+    temp_link="$CURRENT_LINK.rollback.$$"; rm -f "$temp_link"
+    ln -s "$old_target" "$temp_link" && mv -Tf "$temp_link" "$CURRENT_LINK" || rollback_failed=1
+    cp -a "$backup_path/euryphos.env" "$ENV_FILE" || rollback_failed=1
+    cp -a "$backup_path/manifest.json" "$MANIFEST_FILE" || rollback_failed=1
+    cp -a "$backup_path/euryphos.service" "/etc/systemd/system/$SERVICE" || rollback_failed=1
+    systemctl daemon-reload >/dev/null 2>&1 || rollback_failed=1
+    if [[ "$active_state" == "active" ]]; then
+      systemctl start "$SERVICE" >/dev/null 2>&1
+      for attempt in $(seq 1 60); do
+        if curl -fsS --connect-timeout 2 --max-time 3 "$api_probe_base/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null 2>&1 && curl -fsS --connect-timeout 2 --max-time 3 "$ui_probe_base/login" >/dev/null 2>&1; then rollback_healthy=1; break; fi
+        sleep 1
+      done
+      [[ "$rollback_healthy" -eq 1 ]] || rollback_failed=1
+    else
+      current_state="$(systemctl show "$SERVICE" --property=ActiveState --value 2>/dev/null || true)"
+      [[ "$current_state" != "active" ]] || systemctl stop "$SERVICE" >/dev/null 2>&1 || rollback_failed=1
+    fi
+    current_enabled="$(systemctl is-enabled "$SERVICE" 2>/dev/null || true)"
+    [[ "$current_enabled" == "$enabled_state" ]] || rollback_failed=1
+    if [[ "$rollback_failed" -eq 0 ]]; then
+      printf '__EURYPHOS_UPGRADE_ROLLBACK__=application_restored_database_preserved\n'
+    else
+      printf '__EURYPHOS_UPGRADE_ROLLBACK__=incomplete\n'
+      log "ERROR: application rollback is incomplete; backup retained at $backup_path."
+    fi
+    set -e
+  }
+  upgrade_exit_trap() {
+    local status=$?
+    trap - EXIT
+    if [[ "$status" -ne 0 ]]; then
+      if [[ "$snapshot_complete" -eq 1 && "$committed" -ne 1 ]]; then upgrade_rollback
+      elif [[ "$service_stopped" -eq 1 && "$active_state" == "active" ]]; then systemctl start "$SERVICE" >/dev/null 2>&1 || log "ERROR: previous service could not be restarted."
+      fi
+    fi
+    [[ -z "$tmp_dir" ]] || rm -rf "$tmp_dir"
+    [[ -z "$STAGED_MANIFEST_FILE" ]] || rm -f "$STAGED_MANIFEST_FILE"
+    exit "$status"
+  }
+
+  tmp_dir="$(mktemp -d /var/tmp/euryphos-upgrade.XXXXXX)"
+  chmod 0700 "$tmp_dir"
+  trap upgrade_exit_trap EXIT
+  printf '%s  %s\n' "$archive_sha" "$archive" | sha256sum -c - >/dev/null || die "Transferred source archive checksum does not match the approved plan."
+  tar -tzf "$archive" > "$tmp_dir/archive.list" || die "Pinned source archive is not a valid gzip/tar archive."
+  archive_root=""
+  while IFS= read -r member; do
+    member="$(printf '%s' "$member" | sed 's#/$##')"
+    [[ -n "$member" ]] || die "Archive contains an empty path."
+    case "$member" in /*|../*|*/../*|*/..|..) die "Archive contains unsafe path '$member'.";; esac
+    [[ "$member" != *$'\\'* ]] || die "Archive contains unsupported path."
+    if [[ -z "$archive_root" ]]; then IFS=/ read -r archive_root _ <<< "$member"; fi
+    [[ "$member" == "$archive_root" || "$member" == "$archive_root/"* ]] || die "Archive contains multiple top-level directories."
+  done < "$tmp_dir/archive.list"
+  for required in go.mod go.sum cmd/euryphos-server/main.go deploy/euryphos.service LICENSE; do
+    grep -Fxq "$archive_root/$required" "$tmp_dir/archive.list" || die "Pinned source archive is missing $required."
+  done
+
+  source_dir="$tmp_dir/source"; mkdir -m 0700 "$source_dir"
+  tar --no-same-owner --no-same-permissions -xzf "$archive" --strip-components=1 -C "$source_dir" || die "Could not extract pinned source archive."
+  for required in go.mod go.sum cmd/euryphos-server/main.go deploy/euryphos.service LICENSE; do [[ -f "$source_dir/$required" && ! -L "$source_dir/$required" ]] || die "Extracted source is missing safe file $required."; done
+  case "$(uname -m)" in x86_64) arch="amd64";; aarch64) arch="arm64";; *) die "Unsupported server architecture.";; esac
+  log "Building source commit $(printf '%.12s' "$source_sha") using $go_version."
+  if ! (cd "$source_dir" && GOTOOLCHAIN=local GOMODCACHE="$tmp_dir/gomodcache" GOCACHE="$tmp_dir/gocache" CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "$tmp_dir/euryphos-server" ./cmd/euryphos-server); then die "Pinned server source build failed."; fi
+  version="main-$(printf '%.12s' "$source_sha")"; VERSION="$version"
+  archive_prefix="$(printf '%.12s' "$archive_sha")"
+  new_release="$RELEASES_DIR/$version-$archive_prefix"
+  [[ ! -e "$new_release" && ! -L "$new_release" ]] || die "Candidate release path already exists; inspect a previous attempt before proceeding."
+  stage_dir="$RELEASES_DIR/.$version-$archive_prefix.upgrade.$$"
+  mkdir -m 0700 "$stage_dir"
+  install -m 0755 "$tmp_dir/euryphos-server" "$stage_dir/euryphos-server"
+  install -m 0644 "$source_dir/deploy/euryphos.service" "$stage_dir/euryphos.service"
+  install -m 0644 "$source_dir/LICENSE" "$stage_dir/LICENSE"
+  printf '%s\n' "$version" > "$stage_dir/VERSION"
+  chown -R root:root "$stage_dir"; chmod 0755 "$stage_dir" "$stage_dir/euryphos-server"
+  su -s /bin/sh euryphos -c 'test -x "$1" && test -r "$1"' sh "$stage_dir/euryphos-server" || die "Service account cannot access staged release."
+  mv "$stage_dir" "$new_release" || die "Could not publish staged release."
+
+  backup_root="$BACKUP_DIR/upgrades"
+  [[ ! -L "$backup_root" ]] || die "Upgrade backup path is a symlink."
+  install -d -o root -g root -m 0700 "$backup_root"
+  backup_path="$backup_root/$(date -u +%Y%m%dT%H%M%SZ)-$operation_id"
+  mkdir -m 0700 "$backup_path" || die "Could not create protected upgrade snapshot."
+  cp -a "$ENV_FILE" "$backup_path/euryphos.env" || die "Could not snapshot configuration."
+  cp -a "$MANIFEST_FILE" "$backup_path/manifest.json" || die "Could not snapshot deployment manifest."
+  cp -a "/etc/systemd/system/$SERVICE" "$backup_path/euryphos.service" || die "Could not snapshot systemd unit."
+  printf '%s\n' "$old_target" > "$backup_path/previous-release"
+  printf '%s\n' "$active_state" > "$backup_path/service-active-state"
+  printf '%s\n' "$enabled_state" > "$backup_path/service-enabled-state"
+  chown -R root:root "$backup_path"; chmod 0700 "$backup_path"
+  find "$backup_path" -type f -exec chmod go-rwx {} +
+
+  if [[ "$active_state" == "active" ]]; then
+    systemctl stop "$SERVICE" || die "Could not stop Master for consistent backup."
+    service_stopped=1
+  fi
+  [[ "$(sqlite3 -readonly "$db_path" 'PRAGMA quick_check;' 2>/dev/null || true)" == "ok" ]] || die "SQLite quick_check failed before backup."
+  sqlite3 "$db_path" ".backup '$backup_path/database.sqlite'" || die "Pre-upgrade SQLite backup failed."
+  [[ -s "$backup_path/database.sqlite" && "$(sqlite3 -readonly "$backup_path/database.sqlite" 'PRAGMA integrity_check;' 2>/dev/null || true)" == "ok" ]] || die "Pre-upgrade SQLite backup failed integrity_check."
+  backup_sha="$(sha256sum "$backup_path/database.sqlite" | awk '{print $1}')"
+  chmod 0600 "$backup_path/database.sqlite"; chown root:root "$backup_path/database.sqlite"
+  printf '%s\n' "$backup_sha" > "$backup_path/database.sqlite.sha256"
+  printf '%s\n' "$db_schema" > "$backup_path/database-schema-before"
+  snapshot_complete=1
+
+  temp_link="$CURRENT_LINK.upgrade.$$"; ln -s "$new_release" "$temp_link"; mv -Tf "$temp_link" "$CURRENT_LINK" || die "Could not switch active release."
+  install -o root -g root -m 0644 "$new_release/euryphos.service" "/etc/systemd/system/$SERVICE" || die "Could not install updated systemd unit."
+  systemctl daemon-reload || die "systemd daemon-reload failed after release switch."
+  if [[ "$active_state" == "active" ]]; then
+    systemctl start "$SERVICE" || die "Upgraded Master did not start."
+    for attempt in $(seq 1 120); do
+      if curl -fsS --connect-timeout 2 --max-time 3 "$api_probe_base/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null 2>&1 && curl -fsS --connect-timeout 2 --max-time 3 "$ui_probe_base/login" >/dev/null 2>&1; then healthy=1; break; fi
+      current_state="$(systemctl show "$SERVICE" --property=ActiveState --value 2>/dev/null || true)"
+      [[ "$current_state" != "failed" ]] || break
+      sleep 1
+    done
+    [[ "$healthy" -eq 1 ]] || die "Upgraded Master failed API/UI health checks."
+  else
+    current_state="$(systemctl show "$SERVICE" --property=ActiveState --value 2>/dev/null || true)"
+    [[ "$current_state" == "inactive" ]] || die "Previously inactive service unexpectedly became active."
+  fi
+  db_after="$(sqlite3 -readonly "$db_path" 'PRAGMA quick_check;' 2>/dev/null || true)"
+  [[ "$db_after" == "ok" ]] || die "SQLite quick_check failed after upgrade."
+  version_check="$(sqlite3 -readonly "$db_path" 'SELECT COALESCE(MAX(version),0) FROM schema_migrations;' 2>/dev/null || printf '0')"
+  [[ "$version_check" =~ ^[0-9]+$ && "$version_check" -eq "$schema_version" ]] || die "Database schema $version_check does not match pinned source schema $schema_version."
+
+  stage_deployment_manifest
+  [[ -s "$STAGED_MANIFEST_FILE" ]] || die "Updated deployment manifest staging failed."
+  chown euryphos:euryphos "$STAGED_MANIFEST_FILE"; chmod 0600 "$STAGED_MANIFEST_FILE"
+  mv -f "$STAGED_MANIFEST_FILE" "$MANIFEST_FILE" || die "Could not publish updated deployment manifest."
+  STAGED_MANIFEST_FILE=""
+  current_state="$(systemctl show "$SERVICE" --property=ActiveState --value 2>/dev/null || true)"
+  [[ "$current_state" == "$active_state" ]] || die "Original active/inactive state was not preserved."
+  current_enabled="$(systemctl is-enabled "$SERVICE" 2>/dev/null || true)"
+  [[ "$current_enabled" == "$enabled_state" ]] || die "Original service enablement was not preserved."
+
+  printf '__EURYPHOS_UPGRADE_RESULT__=ok\n'
+  printf '__EURYPHOS_UPGRADE_VERSION__=%s\n' "$version"
+  printf '__EURYPHOS_UPGRADE_RELEASE_PATH__=%s\n' "$new_release"
+  printf '__EURYPHOS_UPGRADE_BACKUP_PATH__=%s\n' "$backup_path/database.sqlite"
+  printf '__EURYPHOS_UPGRADE_BACKUP_SHA256__=%s\n' "$backup_sha"
+  printf '__EURYPHOS_UPGRADE_DATABASE_SCHEMA__=%s\n' "$version_check"
+  printf '__EURYPHOS_UPGRADE_SERVICE_STATE__=%s\n' "$active_state"
+  printf '__EURYPHOS_UPGRADE_SERVICE_ENABLED__=%s\n' "$enabled_state"
+  printf '__EURYPHOS_UPGRADE_DATABASE_POLICY__=verified_backup_retained_live_database_not_replaced\n'
+  committed=1
+  log "Upgrade to $version completed; verified SQLite backup retained at $backup_path/database.sqlite."
+}
+
 repair_installation() {
   local active_release db_path db_parent api_addr api_port ui_addr ui_port requested_api requested_ui
   local api_host ui_host requested_api_host requested_ui_host requested_api_port requested_ui_port
@@ -714,6 +932,11 @@ remove_installation() {
 
 ui_header
 log "Requested action: ${MODE}"
+
+if [[ "$MODE" == "setup-upgrade" ]]; then
+  upgrade_installation
+  exit 0
+fi
 
 if [[ "$MODE" == "repair" ]]; then
   repair_installation
