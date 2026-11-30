@@ -287,6 +287,22 @@ func validateApprovedExistingOperationForPreflight(operation setupOperation, now
 	return nil
 }
 
+func validateFreshExistingOperationPreflight(operation setupOperation, now time.Time) error {
+	if operation.Kind != "existing_operation" || operation.ExistingOperation == nil ||
+		operation.ExistingOperation.PreflightAt == nil ||
+		!setupPlanDigestPattern.MatchString(operation.ExistingOperation.PreflightSHA256) {
+		return errors.New("a successful execution preflight is required before artifact staging")
+	}
+	at := *operation.ExistingOperation.PreflightAt
+	if now.IsZero() || at.IsZero() || at.After(now) || now.Sub(at) > existingOperationPreflightTTL {
+		return errors.New("the execution preflight expired; re-verify the target, release and recovery copies before staging")
+	}
+	if operation.Status != setupOperationApproved || operation.RequiresInspection || operation.LastError != "" {
+		return errors.New("the approved operation is no longer eligible for staging")
+	}
+	return nil
+}
+
 func recordExistingOperationPreflight(
 	operation *setupOperation,
 	artifact setupReleaseVerificationEvidence,
