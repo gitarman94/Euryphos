@@ -5,13 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"mime/multipart"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 )
 
-func buildExistingOperationOffHostRequest(t *testing.T, name, destination string, contents []byte) (*httptest.ResponseRecorder, *httptest.Request) {
+func buildExistingOperationOffHostRequest(t *testing.T, name, destination string, contents []byte) (*httptest.ResponseRecorder, *http.Request) {
 	t.Helper()
 	body := &bytes.Buffer{}
 	writer := multipart.NewWriter(body)
