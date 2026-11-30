@@ -39,7 +39,8 @@ func TestExistingDatabaseBackupCommandUsesFixedPathsAndVerification(t *testing.T
 			t.Fatal(err)
 		}
 		for _, required := range []string{
-			"/var/lib/euryphos/backups",
+			"data_dir='/var/lib/euryphos'",
+			`backup_dir="$data_dir/backups"`,
 			"euryphos:euryphos",
 			"readlink -f",
 			"${db_path}-wal",
@@ -123,8 +124,9 @@ func TestParseExistingBackupOutputRejectsMalformedOrAmbiguousResults(t *testing.
 }
 
 func TestExistingBackupHeadroomCalculation(t *testing.T) {
-	required, ok := existingBackupRequiredFreeBytes(1024 * 1024 * 1024)
-	if !ok || required != 1024*1024*1024+1024*1024*102 {
+	databaseSize := uint64(1024 * 1024 * 1024)
+	required, ok := existingBackupRequiredFreeBytes(databaseSize)
+	if !ok || required != databaseSize+databaseSize/10 {
 		t.Fatalf("required free bytes = %d, ok=%v", required, ok)
 	}
 	small, ok := existingBackupRequiredFreeBytes(1024)
