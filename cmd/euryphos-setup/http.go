@@ -871,17 +871,10 @@ func (a *setupApp) recoverVerify(w http.ResponseWriter, r *http.Request) {
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "read-only recovery verification failed; the operation remains interrupted: " + err.Error()})
 		return
 	}
-	expectedVersion := "main-" + sourceCommit[:12]
-	actualVersion := captureValue(output, "__EURYPHOS_VERSION__=")
-	healthJSON := captureValue(output, "__EURYPHOS_HEALTH__=")
-	var health struct {
-		Status string `json:"status"`
-	}
-	if actualVersion != expectedVersion || json.Unmarshal([]byte(healthJSON), &health) != nil || health.Status != "ok" {
+	expectedVersion, verificationErr := validateRecoveryOutput(output, sourceCommit)
+	if verificationErr != nil {
 		writeSetup(w, http.StatusConflict, apiResponse{
-			"error": "the target does not prove the approved release is fully active and healthy; the operation remains interrupted for manual inspection",
-			"expected_version": expectedVersion,
-			"observed_version": actualVersion,
+			"error": "the target does not prove the approved release is fully active and healthy; the operation remains interrupted for manual inspection: " + verificationErr.Error(),
 		})
 		return
 	}
@@ -902,6 +895,25 @@ func (a *setupApp) recoverVerify(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 	a.appendLog(fmt.Sprintf("Recovered interrupted operation %s after read-only verification of release %s and Master health.", record.ID, expectedVersion))
 	writeSetup(w, http.StatusOK, apiResponse{"status": "operation_recovered", "operation_id": record.ID, "version": expectedVersion})
+}
+
+func validateRecoveryOutput(output, sourceCommit string) (string, error) {
+	if !setupCommitPattern.MatchString(sourceCommit) {
+		return "", errors.New("invalid pinned source commit")
+	}
+	expectedVersion := "main-" + sourceCommit[:12]
+	actualVersion := captureValue(output, "__EURYPHOS_VERSION__=")
+	if actualVersion != expectedVersion {
+		return expectedVersion, fmt.Errorf("installed version %q does not match expected version %q", actualVersion, expectedVersion)
+	}
+	healthJSON := captureValue(output, "__EURYPHOS_HEALTH__=")
+	var health struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal([]byte(healthJSON), &health); err != nil || health.Status != "ok" {
+		return expectedVersion, errors.New("Master health response is missing or not healthy")
+	}
+	return expectedVersion, nil
 }
 
 func remoteOutputWithContext(ctx context.Context, client *ssh.Client, command string) (string, error) {
