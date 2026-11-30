@@ -39,6 +39,9 @@ type setupApp struct {
 	adminCreated   bool
 	lastError      string
 	logs           []string
+	journal        *setupJournalStore
+	journalError   string
+	operationID    string
 }
 
 var setupAdminUsernamePattern = regexp.MustCompile("^[A-Za-z0-9._@-]{3,64}$")
@@ -89,17 +92,25 @@ func calculateSetupPlanDigest(plan *setupPlan) (string, error) {
 }
 
 type setupStatus struct {
-	Target     targetState `json:"target"`
-	Connected  bool        `json:"connected"`
-	Installing bool        `json:"installing"`
-	Installed  bool        `json:"installed"`
-	AdminCreated bool      `json:"admin_created"`
-	LastError  string      `json:"last_error"`
-	Logs       []string    `json:"logs"`
+	Target          targetState      `json:"target"`
+	Connected       bool             `json:"connected"`
+	Installing      bool             `json:"installing"`
+	Installed       bool             `json:"installed"`
+	AdminCreated    bool             `json:"admin_created"`
+	LastError       string           `json:"last_error"`
+	Logs            []string         `json:"logs"`
+	Operations      []setupOperation `json:"operations"`
+	JournalAvailable bool            `json:"journal_available"`
+	JournalError    string           `json:"journal_error,omitempty"`
 }
 
 func newSetupApp(token string) *setupApp {
-	return &setupApp{token: token, logs: []string{}}
+	journal, err := openSetupJournalStore()
+	app := &setupApp{token: token, logs: []string{}, journal: journal}
+	if err != nil {
+		app.journalError = err.Error()
+	}
+	return app
 }
 
 func (a *setupApp) page(w http.ResponseWriter, r *http.Request) {
@@ -216,6 +227,10 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "only the Basic Master + embedded SQLite profile is currently executable"})
 		return
 	}
+	if a.journal == nil {
+		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "durable Setup journal is unavailable; no deployment plan can be approved safely"})
+		return
+	}
 
 	a.mu.Lock()
 	target := a.target
@@ -296,6 +311,10 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 	plan.Digest, err = calculateSetupPlanDigest(plan)
 	if err != nil {
 		writeSetup(w, http.StatusInternalServerError, apiResponse{"error": "could not calculate the deployment plan digest"})
+		return
+	}
+	if err := a.journal.upsert(newSetupOperationFromPlan(plan)); err != nil {
+		writeSetup(w, http.StatusInternalServerError, apiResponse{"error": "could not persist the deployment operation journal; no plan was issued"})
 		return
 	}
 
@@ -384,15 +403,45 @@ func (a *setupApp) install(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := a.updateOperation(plan.ID, func(op *setupOperation) error {
+		if op.Status != setupOperationPlanned || op.PlanDigest != plan.Digest {
+			return errors.New("the durable operation no longer matches the reviewed plan")
+		}
+		now := time.Now().UTC()
+		op.Status = setupOperationApproved
+		op.ApprovedAt = &now
+		for i := range op.Steps {
+			if op.Steps[i].Name == "plan_approval" {
+				op.Steps[i].Status = "succeeded"
+				op.Steps[i].StartedAt = &now
+				op.Steps[i].FinishedAt = &now
+				op.Steps[i].Detail = "The operator approved the exact SHA-256-bound plan."
+				break
+			}
+		}
+		op.Events = appendSetupOperationEvent(op.Events, now, "Operator approved the reviewed plan.")
+		return nil
+	}); err != nil {
+		writeSetup(w, http.StatusInternalServerError, apiResponse{"error": "could not durably record plan approval; no remote changes were started"})
+		return
+	}
+
 	a.mu.Lock()
 	if a.target != target || a.plan != plan || target.client == nil || a.installing {
 		a.mu.Unlock()
-		writeSetup(w, http.StatusConflict, apiResponse{"error": "the target or plan changed before approval could be applied; generate and review a new plan"})
+		_ = a.updateOperation(plan.ID, func(op *setupOperation) error {
+			op.Status = setupOperationNeedsInspection
+			op.RequiresInspection = true
+			op.LastError = "Approval was recorded but the workstation connection changed before execution. Inspect the target before retrying."
+			return nil
+		})
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the target or plan changed before approval could be applied; inspect the target and generate a new plan"})
 		return
 	}
 	target.state = refreshed
 	a.installing = true
 	a.lastError = ""
+	a.operationID = plan.ID
 	a.plan = nil
 	a.mu.Unlock()
 
@@ -430,7 +479,28 @@ func (a *setupApp) bootstrapAdmin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	client := a.target.client
+	operationID := a.operationID
 	a.mu.Unlock()
+
+	if operationID == "" {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the completed installation has no active local Setup operation record"})
+		return
+	}
+	if err := a.setOperationStep(operationID, "primary_admin_bootstrap", "running", "Sending the one-time first-administrator request through the authenticated SSH channel."); err != nil {
+		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "could not persist the administrator bootstrap step; no request was sent"})
+		return
+	}
+	bootstrapConfirmed := false
+	defer func() {
+		if !bootstrapConfirmed {
+			_ = a.updateOperation(operationID, func(op *setupOperation) error {
+				op.Status = setupOperationNeedsInspection
+				op.RequiresInspection = true
+				op.LastError = "The primary-administrator bootstrap did not reach a confirmed response. Inspect the remote account state before retrying."
+				return nil
+			})
+		}
+	}()
 
 	payload, err := json.Marshal(map[string]string{"username": req.Username, "password": req.Password})
 	if err != nil {
@@ -486,6 +556,11 @@ func (a *setupApp) bootstrapAdmin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := a.setOperationStep(operationID, "primary_admin_bootstrap", "succeeded", "The Master confirmed that the first primary administrator was created."); err != nil {
+		writeSetup(w, http.StatusInternalServerError, apiResponse{"error": "the Master created the administrator, but the local journal could not record completion; inspect the operation before taking further action"})
+		return
+	}
+	bootstrapConfirmed = true
 	a.mu.Lock()
 	a.adminCreated = true
 	a.mu.Unlock()
@@ -499,11 +574,50 @@ func (a *setupApp) runInitialInstall(plan *setupPlan) {
 		a.installing = false
 		a.mu.Unlock()
 	}()
+	if err := a.updateOperation(plan.ID, func(op *setupOperation) error {
+		if op.Status != setupOperationApproved {
+			return errors.New("operation was not durably approved")
+		}
+		now := time.Now().UTC()
+		op.Status = setupOperationRunning
+		op.StartedAt = &now
+		op.RequiresInspection = false
+		op.LastError = ""
+		return nil
+	}); err != nil {
+		a.setError(err)
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
 	defer cancel()
 	if err := a.executeInitialInstall(ctx, plan); err != nil {
 		a.setError(err)
-		a.appendLog("Installation failed. Review the remote installer output and service diagnostics before retrying.")
+		a.appendLog("Installation stopped before final verification. Inspect the remote host before any retry.")
+		_ = a.updateOperation(plan.ID, func(op *setupOperation) error {
+			op.Status = setupOperationNeedsInspection
+			op.RequiresInspection = true
+			op.LastError = "Execution stopped before final verification. Inspect the remote host before any retry."
+			for i := range op.Steps {
+				if op.Steps[i].Status == "running" {
+					op.Steps[i].Status = "unknown"
+					now := time.Now().UTC()
+					op.Steps[i].FinishedAt = &now
+					op.Steps[i].Detail = "The remote outcome could not be confirmed."
+				}
+			}
+			return nil
+		})
+		return
+	}
+	now := time.Now().UTC()
+	if err := a.updateOperation(plan.ID, func(op *setupOperation) error {
+		op.Status = setupOperationInstalled
+		op.InstalledAt = &now
+		op.RequiresInspection = false
+		op.LastError = ""
+		return nil
+	}); err != nil {
+		a.setError(err)
 		return
 	}
 	a.mu.Lock()
@@ -532,6 +646,9 @@ func (a *setupApp) executeInitialInstall(ctx context.Context, plan *setupPlan) e
 		return errors.New("approved installer content does not match the deployment plan digest")
 	}
 	a.appendLog(fmt.Sprintf("Executing approved plan %s using pinned source commit %s (installer SHA-256 %s).", plan.ID, sha[:12], plan.InstallerSHA256))
+	if err := a.setOperationStep(plan.ID, "installer_transfer", "running", "Transferring the pinned installer over the verified SSH session."); err != nil {
+		return fmt.Errorf("record installer transfer start: %w", err)
+	}
 
 	randomSuffix := make([]byte, 12)
 	if _, err := rand.Read(randomSuffix); err != nil {
@@ -566,6 +683,12 @@ func (a *setupApp) executeInitialInstall(ctx context.Context, plan *setupPlan) e
 		return fmt.Errorf("remote installer transfer failed: %w %s", err, strings.TrimSpace(transferErr.String()))
 	}
 	a.appendLog("Pinned installer transferred over the authenticated SSH connection.")
+	if err := a.setOperationStep(plan.ID, "installer_transfer", "succeeded", "The exact reviewed installer bytes were transferred over the verified SSH session."); err != nil {
+		return fmt.Errorf("record installer transfer completion: %w", err)
+	}
+	if err := a.setOperationStep(plan.ID, "installer_execution", "running", "Executing the reviewed installer pinned to the recorded source commit."); err != nil {
+		return fmt.Errorf("record installer execution start: %w", err)
+	}
 
 	command := "chmod 700 " + tempName + " && "
 	prefix := "env EURYPHOS_SOURCE_BUILD=1 EURYPHOS_SOURCE_SHA=" + sha + " bash " + tempName + " install"
@@ -598,6 +721,12 @@ func (a *setupApp) executeInitialInstall(ctx context.Context, plan *setupPlan) e
 		_ = session.Close()
 		return fmt.Errorf("remote installation timed out: %w", ctx.Err())
 	}
+	if err := a.setOperationStep(plan.ID, "installer_execution", "succeeded", "The remote installer exited successfully."); err != nil {
+		return fmt.Errorf("record installer execution completion: %w", err)
+	}
+	if err := a.setOperationStep(plan.ID, "master_health_check", "running", "Checking the Master health endpoint over the authenticated SSH session."); err != nil {
+		return fmt.Errorf("record Master health-check start: %w", err)
+	}
 
 	health, err := remoteOutput(client, "curl -fsS --connect-timeout 3 --max-time 8 http://127.0.0.1:80/api/health")
 	var healthResult struct {
@@ -605,6 +734,9 @@ func (a *setupApp) executeInitialInstall(ctx context.Context, plan *setupPlan) e
 	}
 	if err != nil || json.Unmarshal([]byte(health), &healthResult) != nil || healthResult.Status != "ok" {
 		return fmt.Errorf("remote Master did not pass its post-install health check: %s %v", strings.TrimSpace(health), err)
+	}
+	if err := a.setOperationStep(plan.ID, "master_health_check", "succeeded", "The Master returned status=ok from its local health endpoint."); err != nil {
+		return fmt.Errorf("record Master health-check completion: %w", err)
 	}
 	return nil
 }
@@ -681,7 +813,14 @@ func (w *setupLogWriter) Write(data []byte) (int, error) {
 func (a *setupApp) statusSnapshot() setupStatus {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	snapshot := setupStatus{Installing: a.installing, Installed: a.installed, AdminCreated: a.adminCreated, LastError: a.lastError, Logs: append([]string(nil), a.logs...)}
+	snapshot := setupStatus{
+		Installing: a.installing, Installed: a.installed, AdminCreated: a.adminCreated,
+		LastError: a.lastError, Logs: append([]string(nil), a.logs...),
+		Operations: []setupOperation{}, JournalAvailable: a.journal != nil, JournalError: a.journalError,
+	}
+	if a.journal != nil {
+		snapshot.Operations = a.journal.list()
+	}
 	if a.target != nil {
 		snapshot.Target = a.target.state
 		snapshot.Connected = a.target.client != nil
