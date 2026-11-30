@@ -68,6 +68,8 @@ type setupExistingOperationRecord struct {
 	Artifact                    setupReleaseVerificationEvidence `json:"artifact"`
 	ApprovedBy                  string                          `json:"approved_by,omitempty"`
 	ApprovalConfirmationSHA256 string                          `json:"approval_confirmation_sha256,omitempty"`
+	PreflightAt                 *time.Time                      `json:"preflight_at,omitempty"`
+	PreflightSHA256             string                          `json:"preflight_sha256,omitempty"`
 }
 
 func newExistingDeploymentOperation(review setupOperation, artifact setupReleaseVerificationEvidence, now time.Time) (setupOperation, error) {
@@ -417,6 +419,16 @@ func validateExistingOperationRecord(operation setupOperation) error {
 		}
 	} else if operation.LastError != "" {
 		return errors.New("existing-deployment operation error requires manual inspection")
+	}
+
+	if record.PreflightAt == nil {
+		if record.PreflightSHA256 != "" {
+			return errors.New("existing-deployment preflight fingerprint is incomplete")
+		}
+	} else if record.PreflightAt.IsZero() || operation.ApprovedAt == nil ||
+		!record.PreflightAt.After(*operation.ApprovedAt) ||
+		!setupPlanDigestPattern.MatchString(record.PreflightSHA256) {
+		return errors.New("existing-deployment execution preflight metadata is invalid")
 	}
 
 	expectedConfirmation := "APPROVE EURYPHOS OPERATION " + operation.ID
