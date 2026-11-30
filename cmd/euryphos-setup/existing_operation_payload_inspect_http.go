@@ -75,7 +75,8 @@ func (a *setupApp) inspectExistingDeploymentPayload(w http.ResponseWriter, r *ht
 		if operation.ExistingOperation.PayloadPreparedAt != nil {
 			verified = operation.ExistingOperation.PayloadPath == receipt.Path &&
 				operation.ExistingOperation.PayloadVersion == receipt.Version &&
-				operation.ExistingOperation.PayloadManifestSHA256 == digest
+				operation.ExistingOperation.PayloadManifestSHA256 == digest &&
+				operation.ExistingOperation.PayloadReceiptSHA256 == receipt.ReceiptSHA256
 			if verified {
 				message = "The prepared payload matches the saved four-file receipt. No remote files were changed."
 			} else {
