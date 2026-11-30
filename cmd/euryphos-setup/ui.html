@@ -266,7 +266,7 @@ async function createPrimaryAdmin(){
  }catch(e){result.className="notice bad";result.textContent=e.message;result.classList.remove("hidden")}
  finally{button.disabled=false}
 }
-function renderOperationHistory(operations,targetId){
+function renderOperationHistory(operations,targetId,connected,currentTarget){
  const root=document.getElementById(targetId);
  if(!root)return;
  root.replaceChildren();
@@ -290,14 +290,36 @@ function renderOperationHistory(operations,targetId){
   if(operation.recovery_notes&&(operation.state==="interrupted"||operation.state==="failed")){
    const recovery=document.createElement("p");recovery.textContent=operation.recovery_notes;card.appendChild(recovery);
   }
+  if(operation.state==="interrupted"&&node){
+   const sameTarget=!!connected&&!!currentTarget&&
+    node.host.toLowerCase()===String(currentTarget.host||"").toLowerCase()&&
+    Number(node.port)===Number(currentTarget.port)&&
+    node.username===currentTarget.username;
+   const button=document.createElement("button");
+   button.className="secondary";
+   button.textContent=sameTarget?"Verify installed Master and recover completion":"Reconnect to the original target to recover";
+   button.disabled=!sameTarget;
+   button.addEventListener("click",()=>recoverInterruptedOperation(operation.id));
+   card.appendChild(button);
+  }
   root.appendChild(card);
+ }
+}
+async function recoverInterruptedOperation(operationID){
+ if(!window.confirm("This checks the original target over the verified SSH connection. It verifies the pinned Euryphos release, active service and health endpoint. It does not rerun the installer or change the target. Continue?"))return;
+ try{
+  const result=await api("/api/recover-verify",{operation_id:operationID});
+  if(result.data.status!=="operation_recovered")throw new Error("The operation was not recovered.");
+  await refreshStatus();
+ }catch(e){
+  window.alert(e.message);
  }
 }
 async function refreshStatus(){
  try{
   const r=await api("/api/status");const s=r.data;
-  renderOperationHistory(s.operations,"operation-history");
-  renderOperationHistory(s.operations,"progress-operation-history");
+  renderOperationHistory(s.operations,"operation-history",s.connected,s.target);
+  renderOperationHistory(s.operations,"progress-operation-history",s.connected,s.target);
   if(s.journal_error){const warning=document.createElement("p");warning.textContent="Operation journal error: "+s.journal_error;document.getElementById("operation-history").appendChild(warning)}
   document.getElementById("logs").textContent=s.logs.join("\n")||"No installer output yet.";
   const box=document.getElementById("install-state");
