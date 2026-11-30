@@ -92,6 +92,7 @@ func lifecycleUpgradeLockProbeScript(operationID string) (string, error) {
 	lockPath, err := lifecycleUpgradeLockPath(operationID)
 	if err != nil { return "", err }
 	script := `set -euo pipefail
+umask 077
 lock_dir="/run/lock"
 lock="__LOCK_PATH__"
 [[ -d "$lock_dir" && ! -L "$lock_dir" ]] || { printf '__MARKER__unsafe_lock_directory\\n'; exit 71; }
@@ -100,7 +101,7 @@ command -v flock >/dev/null 2>&1 || { printf '__MARKER__flock_missing\\n'; exit 
 [[ ! -L "$lock" ]] || { printf '__MARKER__unsafe_lock_file\\n'; exit 74; }
 [[ ! -e "$lock" || -f "$lock" ]] || { printf '__MARKER__unsafe_lock_file\\n'; exit 74; }
 if flock -n -- "$lock" -c true; then
-  [[ -f "$lock" && ! -L "$lock" && "$(stat -c '%u:%g' -- "$lock")" == "0:0" ]] || { printf '__MARKER__unsafe_lock_file_owner\\n'; exit 75; }
+  [[ -f "$lock" && ! -L "$lock" && "$(stat -c '%u:%g:%a' -- "$lock")" == "0:0:600" ]] || { printf '__MARKER__unsafe_lock_file_owner\\n'; exit 75; }
   printf '__MARKER__idle|%s\\n' "$lock"
 else
   status=$?
@@ -118,11 +119,11 @@ fi
 func parseLifecycleUpgradeLockOutput(output, operationID string) (string, error) {
 	lockPath, err := lifecycleUpgradeLockPath(operationID)
 	if err != nil { return "", err }
-	lineEnd := strings.IndexByte(output, '\\n')
+	lineEnd := strings.IndexByte(output, '\n')
 	if lineEnd < 0 || strings.TrimSpace(output[lineEnd+1:]) != "" {
 		return "", errors.New("remote upgrade lock probe returned incomplete or unexpected output")
 	}
-	fields := strings.Split(strings.TrimSuffix(output[:lineEnd], "\\r"), "|")
+	fields := strings.Split(strings.TrimSuffix(output[:lineEnd], "\r"), "|")
 	if len(fields) == 2 && fields[0] == lifecycleHelperMarker+"busy" && fields[1] == lockPath {
 		return "busy", nil
 	}
@@ -579,9 +580,9 @@ func (a *setupApp) runApprovedUpgrade(operationID string, target *targetConnecti
 	installerScript := "trap 'rm -f -- " + shellSingleQuote(tempName) + "' EXIT; chmod 700 -- " + shellSingleQuote(tempName) +
 		" && env EURYPHOS_CONFIRM_UPGRADE=1 EURYPHOS_SOURCE_BUILD=1 EURYPHOS_SOURCE_SHA=" + sha +
 		" bash " + shellSingleQuote(tempName) + " upgrade"
-	prefix := "flock -n -- " + shellSingleQuote(lockPath) + " bash -c " + shellSingleQuote(installerScript)
-	command := prefix
-	if target.useSudo { command = "sudo -n " + prefix }
+	lockCommand := "umask 077; exec flock -n -- " + shellSingleQuote(lockPath) + " bash -c " + shellSingleQuote(installerScript)
+	command := "sh -c " + shellSingleQuote(lockCommand)
+	if target.useSudo { command = "sudo -n " + command }
 	session, err := target.client.NewSession()
 	if err != nil {
 		a.markUpgradeNeedsReconciliation(operationID, "installer was staged, but SSH disconnected before its execution result could be determined: "+safeOperationError(err)); return
