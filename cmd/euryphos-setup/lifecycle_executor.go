@@ -495,7 +495,7 @@ func verifyLifecycleInstallerStaging(client *ssh.Client, remotePath, expectedSHA
 
 func uploadLifecycleInstaller(client *ssh.Client, remotePath string, script []byte) error {
 	if client == nil || !strings.HasPrefix(remotePath, "/tmp/euryphos-upgrade-") ||
-		strings.ContainsAny(remotePath, " '\\r\\n;$"+string(rune(96))) || len(script) == 0 || len(script) > 2<<20 {
+		strings.ContainsAny(remotePath, " '\r\n;$"+string(rune(96))) || len(script) == 0 || len(script) > 2<<20 {
 		return errors.New("invalid pinned installer transfer request")
 	}
 	upload, err := client.NewSession()
