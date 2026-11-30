@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -307,6 +308,9 @@ func parseSetupDeploymentManifestOutput(output string) (setupDeploymentManifest,
 	}
 
 	data := output[lineEnd+1:]
+	if !utf8.ValidString(data) {
+		return setupDeploymentManifest{}, setupManifestFileInfo{}, errors.New("deployment manifest is not valid UTF-8 JSON")
+	}
 	if int64(len(data)) != fileSize {
 		return setupDeploymentManifest{}, setupManifestFileInfo{}, errors.New("retrieved deployment manifest length did not match the remote file size")
 	}
@@ -451,7 +455,11 @@ func validManifestTimestamp(value string) bool {
 }
 
 func validManifestHost(value string) bool {
-	value = strings.TrimSpace(value)
-	return value != "" && len(value) <= 253 && value == strings.TrimSpace(value) &&
-		!strings.ContainsAny(value, " \t\r\n/\\")
+	if value == "" || len(value) > 253 || value != strings.TrimSpace(value) {
+		return false
+	}
+	if net.ParseIP(value) != nil {
+		return true
+	}
+	return hostPattern.MatchString(value)
 }
