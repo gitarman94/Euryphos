@@ -218,6 +218,10 @@ file="$backup_dir/$name"
 [[ -d "$data_root" && ! -L "$data_root" ]] || exit 22
 [[ -d "$backup_dir" && ! -L "$backup_dir" ]] || exit 23
 [[ "$(stat -c '%U:%G:%a' -- "$backup_dir" 2>/dev/null || true)" == 'euryphos:euryphos:700' ]] || exit 24
+if [[ ! -e "$file" && ! -L "$file" ]]; then
+  printf '__EURYPHOS_FINAL_BACKUP_INSPECT_STATE__=missing\\n'
+  exit 0
+fi
 [[ -f "$file" && ! -L "$file" && -s "$file" ]] || exit 25
 [[ "$(stat -c '%U:%G:%a:%h' -- "$file" 2>/dev/null || true)" == 'root:euryphos:640:1' ]] || exit 26
 command -v sqlite3 >/dev/null 2>&1 || exit 27
@@ -237,6 +241,7 @@ primary_admins="$(timeout -k 5 30 sqlite3 -readonly "$file" "SELECT count(*) FRO
 size="$(stat -c '%s' -- "$file")"
 checksum="$(sha256sum -- "$file" | awk '{print $1}')"
 [[ "$size" =~ ^[1-9][0-9]{0,14}$ && "$checksum" =~ ^[a-f0-9]{64}$ ]] || exit 41
+printf '__EURYPHOS_FINAL_BACKUP_INSPECT_STATE__=present\\n'
 printf '__EURYPHOS_BACKUP_NAME__=%s\\n' "$name"
 printf '__EURYPHOS_BACKUP_SIZE__=%s\\n' "$size"
 printf '__EURYPHOS_BACKUP_SHA256__=%s\\n' "$checksum"
@@ -267,6 +272,50 @@ func inspectRemoteExistingOperationFinalBackup(
 	output,err:=remoteOutputWithTimeout(client,command,existingBackupTimeout,existingBackupOutputLimit)
 	if err!=nil{return existingBackupMetadata{},fmt.Errorf("inspect final SQLite rollback snapshot: %w",err)}
 	return parseExistingBackupOutput(output,operation.ExistingOperation.FinalRollbackBackupName)
+}
+
+type existingOperationFinalBackupInspection struct {
+	State string
+	Metadata existingBackupMetadata
+}
+
+func inspectRemoteExistingOperationFinalBackup(
+	client *ssh.Client,
+	operation setupOperation,
+	useSudo bool,
+) (existingOperationFinalBackupInspection, error) {
+	var result existingOperationFinalBackupInspection
+	record := operation.ExistingOperation
+	if operation.Kind != "existing_operation" || record == nil || record.ActivationBaseline == nil ||
+		!existingBackupNamePattern.MatchString(record.FinalRollbackBackupName) {
+		return result, errors.New("final rollback snapshot inspection has no deterministic operation filename")
+	}
+	args := []string{record.FinalRollbackBackupName,strconv.FormatUint(record.ActivationBaseline.SQLiteUserVersion,10)}
+	quoted := make([]string,len(args))
+	for i,value := range args { quoted[i]=existingOperationShellQuote(value) }
+	prefix := ""
+	if useSudo { prefix="sudo -n " }
+	command := prefix+"bash -s -- "+strings.Join(quoted," ")+" <<'EURYPHOS_FINAL_BACKUP_INSPECT'\\n"+
+		existingOperationFinalBackupInspectScript+"\\nEURYPHOS_FINAL_BACKUP_INSPECT"
+	output,err:=remoteOutputWithTimeout(client,command,existingBackupTimeout,existingBackupOutputLimit)
+	if err!=nil{return result,fmt.Errorf("inspect final SQLite rollback snapshot: %w",err)}
+	for _,line:=range strings.Split(strings.TrimSpace(output),"\\n"){
+		if strings.HasPrefix(line,"__EURYPHOS_FINAL_BACKUP_INSPECT_STATE__="){
+			result.State=strings.TrimPrefix(line,"__EURYPHOS_FINAL_BACKUP_INSPECT_STATE__=")
+			break
+		}
+	}
+	switch result.State {
+	case "missing":
+		return result,nil
+	case "present":
+		metadata,parseErr:=parseExistingBackupOutput(output,record.FinalRollbackBackupName)
+		if parseErr!=nil{return result,parseErr}
+		result.Metadata=metadata
+		return result,nil
+	default:
+		return result,errors.New("final rollback snapshot inspection returned an unknown state")
+	}
 }
 
 func existingOperationFinalBackupName(operation setupOperation, at time.Time) (string, error) {
