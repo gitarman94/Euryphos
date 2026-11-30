@@ -124,6 +124,7 @@ config_file='/etc/euryphos/euryphos.env'
 data_root='/var/lib/euryphos'
 backup_dir="$data_root/backups"
 backup_path="$backup_dir/$backup_name"
+# Final rollback snapshot and private unit/config inputs are mandatory before any activation mutation.
 
 [[ -d /opt && ! -L /opt ]] || exit 45
 [[ -d "$install_root" && ! -L "$install_root" ]] || exit 46
@@ -159,6 +160,10 @@ verify_release() {
   [[ "$(stat -c '%s' -- "$dir/VERSION")" == "$version_size" ]] || return 1
   [[ "$(sha256sum -- "$dir/VERSION" | awk '{print $1}')" == "$version_sha" ]] || return 1
   [[ "$(cat -- "$dir/VERSION")" == "$version" ]] || return 1
+  grep -Fxq 'User=euryphos' "$dir/euryphos.service" || return 1
+  grep -Fxq 'Group=euryphos' "$dir/euryphos.service" || return 1
+  grep -Fxq 'EnvironmentFile=/etc/euryphos/euryphos.env' "$dir/euryphos.service" || return 1
+  grep -Fxq 'ExecStart=/opt/euryphos/current/euryphos-server' "$dir/euryphos.service" || return 1
   return 0
 }
 
@@ -252,12 +257,34 @@ verify_live_database() {
   [[ -z "$foreign" ]] || return 1
   return 0
 }
+verify_activated_state() {
+  local active_state pid process_exe
+  [[ "$(readlink -f -- "$current_link" 2>/dev/null || true)" == "$new_release" ]] || return 1
+  [[ "$(sha256sum -- "$unit_file" | awk '{print $1}')" == "$new_unit_sha" ]] || return 1
+  [[ "$(sha256sum -- "$config_file" | awk '{print $1}')" == "$old_config_sha" ]] || return 1
+  [[ "$(systemctl show euryphos.service --property=LoadState --value 2>/dev/null || true)" == loaded ]] || return 1
+  [[ "$(systemctl show euryphos.service --property=UnitFileState --value 2>/dev/null || true)" == "$enabled_expected" ]] || return 1
+  active_state="$(systemctl show euryphos.service --property=ActiveState --value 2>/dev/null || true)"
+  pid="$(systemctl show euryphos.service --property=MainPID --value 2>/dev/null || true)"
+  if [[ "$service_was_active" == active ]]; then
+    [[ "$active_state" == active && "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+    process_exe="$(readlink -f -- "/proc/$pid/exe" 2>/dev/null || true)"
+    [[ "$process_exe" == "$new_release/euryphos-server" ]] || return 1
+  else
+    [[ "$active_state" == inactive && "$pid" == 0 ]] || return 1
+  fi
+  verify_live_database
+}
 
 rollback_activation() {
   local db_temp db_quick db_foreign db_version wal_path shm_path
-  timeout -k 5 45 systemctl stop euryphos.service >/dev/null 2>&1 || {
+  if [[ "$service_was_active" == active ]]; then
+    timeout -k 5 45 systemctl stop euryphos.service >/dev/null 2>&1 || {
+      [[ "$(systemctl show euryphos.service --property=ActiveState --value 2>/dev/null || true)" == inactive ]] || return 1
+    }
+  else
     [[ "$(systemctl show euryphos.service --property=ActiveState --value 2>/dev/null || true)" == inactive ]] || return 1
-  }
+  fi
   [[ "$(systemctl show euryphos.service --property=MainPID --value 2>/dev/null || true)" == 0 ]] || return 1
   atomic_link "$old_release" || return 1
 
@@ -330,7 +357,7 @@ if [[ "$activation_mutated" -eq 1 ]]; then
       if systemctl start euryphos.service && wait_health; then
         api_state=passed
         ui_state=passed
-        if verify_live_database; then
+        if verify_activated_state; then
           transaction_state=activated_running
         else
           failure_reason=sqlite_post_activation_check_failed
@@ -339,8 +366,7 @@ if [[ "$activation_mutated" -eq 1 ]]; then
         failure_reason=service_or_health_check_failed
       fi
     else
-      if [[ "$(systemctl show euryphos.service --property=ActiveState --value 2>/dev/null || true)" == inactive &&
-            "$(systemctl show euryphos.service --property=MainPID --value 2>/dev/null || true)" == 0 ]]; then
+      if verify_activated_state; then
         transaction_state=activated_inactive
         api_state=not_run_service_was_inactive
         ui_state=not_run_service_was_inactive
