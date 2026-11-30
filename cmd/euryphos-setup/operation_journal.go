@@ -333,6 +333,24 @@ func (s *setupOperationStore) Get(id string) (setupOperationRecord, error) {
 	if err := decoder.Decode(new(any)); err != io.EOF {
 		return setupOperationRecord{}, errors.New("Setup operation journal record contains trailing data")
 	}
+	if record.Kind == "upgrade" && record.Plan.Operation == "upgrade" &&
+		record.ExecutionStartedAt == nil &&
+		(record.Plan.TargetSnapshot.Host == "" || record.Plan.Existing == nil ||
+			record.Plan.APIListenPort == 0 || record.Plan.UIListenPort == 0) &&
+		(record.State == "planned" || record.State == "approved_pending_execution") {
+		// P1.5.3 approvals predate the P1.5.4 executor's listener binding,
+		// full target snapshot and digest reconstruction. They never executed
+		// remote work; invalidate them safely and require a fresh review.
+		now := time.Now().UTC()
+		record.State = "cancelled"
+		record.Reconcile = false
+		record.FinishedAt = &now
+		record.UpdatedAt = now
+		record.LastError = "This upgrade approval predates the current lifecycle plan format and cannot be executed. Re-inspect the deployment, prepare a new plan and approve it again."
+		if err := s.Update(record); err != nil {
+			return setupOperationRecord{}, fmt.Errorf("invalidate obsolete pre-executor upgrade approval: %w", err)
+		}
+	}
 	if err := validateSetupOperationRecord(record); err != nil {
 		return setupOperationRecord{}, fmt.Errorf("validate Setup operation journal record: %w", err)
 	}
@@ -459,7 +477,13 @@ func validateSetupOperationRecord(record setupOperationRecord) error {
 		return errors.New("invalid Setup operation action list")
 	}
 	if record.Kind == "upgrade" {
-		if record.Plan.Existing == nil ||
+		legacyCancelled := record.State == "cancelled" && record.ExecutionStartedAt == nil &&
+			record.Plan.Operation == "upgrade" && (record.Plan.TargetSnapshot.Host == "" || record.Plan.Existing == nil)
+		if legacyCancelled {
+			if record.FinishedAt == nil || record.LastError == "" {
+				return errors.New("legacy upgrade invalidation record is incomplete")
+			}
+		} else if record.Plan.Existing == nil ||
 			record.Plan.Existing.ManifestSHA256 != record.Plan.ManifestSHA256 ||
 			record.Plan.Existing.DeploymentID != record.Plan.DeploymentID ||
 			record.Plan.Existing.MasterNodeID != record.Plan.MasterNodeID ||
