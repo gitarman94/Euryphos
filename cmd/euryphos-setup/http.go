@@ -42,6 +42,7 @@ type setupApp struct {
 	journal        *operationJournal
 	journalPath    string
 	journalInitErr error
+	installWG      sync.WaitGroup
 }
 
 var setupAdminUsernamePattern = regexp.MustCompile("^[A-Za-z0-9._@-]{3,64}$")
@@ -437,6 +438,7 @@ func (a *setupApp) install(w http.ResponseWriter, r *http.Request) {
 	a.installing = true
 	a.lastError = ""
 	a.plan = nil
+	a.installWG.Add(1)
 	a.mu.Unlock()
 
 	go a.runInitialInstall(plan)
@@ -537,6 +539,7 @@ func (a *setupApp) bootstrapAdmin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *setupApp) runInitialInstall(plan *setupPlan) {
+	defer a.installWG.Done()
 	defer func() {
 		a.mu.Lock()
 		a.installing = false
@@ -836,6 +839,10 @@ func (a *setupApp) close() error {
 	a.pendingKeyHost = ""
 	journal := a.journal
 	a.mu.Unlock()
+
+	// Closing the SSH client interrupts an active remote session. Keep the
+	// exclusive journal lock until that goroutine records its final outcome.
+	a.installWG.Wait()
 	if journal != nil {
 		return journal.close()
 	}
