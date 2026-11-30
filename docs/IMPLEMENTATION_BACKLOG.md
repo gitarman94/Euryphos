@@ -122,13 +122,16 @@ Acceptance:
 - An installation detected without a readable valid manifest remains blocked from clean install and reports a read-only inspection error; it is never repaired or overwritten automatically.
 - Acceptance: tests cover a valid manifest, missing/symlink/non-regular paths, ownership/mode validation, unsupported schema/profile/roles/components/topology, bad IP/timestamps, unknown JSON fields, local API access guard and the script's non-mutating command allowlist. GitHub Actions passes Go tests, vet, server/Setup builds and Windows/macOS Setup cross-compiles.
 
-#### P1.5.3 Existing-deployment plan and approval — next
+#### P1.5.3 Existing-deployment plan and approval — implemented (approval only)
 
-- Add distinct operations for inspect, repair, reinstall, upgrade, reconfigure, add/remove node and component replacement; only expose an action when its installer and recovery contract are implemented.
-- Build a digest-bound plan from the freshly read Master manifest, target preflight, component compatibility and explicit operator selection.
-- Show exact nodes/components, before/after versions, dependencies, data paths, backups, service impact, outage/reconnect impact and rollback limits.
-- Require a single explicit approval bound to the plan, target identities and pinned artifacts; recheck all hard blockers immediately before mutation.
-- Acceptance: stale manifests, changed host keys, plan tampering, expired approval and incompatible versions block execution before remote changes.
+- The existing-deployment screen exposes **Inspect deployment manifest (read-only)** and, after successful inspection, **Prepare upgrade plan**. The local loopback/token-protected endpoints are `POST /api/deployment/plan` and `POST /api/deployment/approve`.
+- Only the current single-node Debian 13 Master + embedded SQLite profile can be planned for upgrade. The pinned `scripts/install.sh` is checked for its existing upgrade contract: explicit maintenance-window confirmation, source-build mode, verified pre-upgrade SQLite backup, service/API/UI health checks, manifest staging and previous-release/database rollback. Repair, reinstall, reconfigure, node add/remove, component replacement and multi-node operations are not offered.
+- Planning re-reads the protected manifest and inspects the active managed release, systemd state and SQLite path/size over verified SSH. It requires the live Master version to agree with the manifest, compatible Debian/architecture, verified HTTPS access to the pinned GitHub source and verified APT repository indexes/signatures.
+- The 15-minute plan digest binds the deployment manifest and protected file metadata, target/verified SSH host-key identity, deployment/node IDs, current and proposed Master versions, service state, SQLite path/size, pinned source commit, installer SHA-256 and reviewed actions.
+- The UI shows the exact upgrade actions, data preservation/backup path, expected service outage or prior inactive state, rollback behavior and the fact that Debian package changes are not rolled back. The plan never claims that the upgrade will reboot the Debian CT or Proxmox host.
+- Before approval, Setup repeats the read-only manifest, service/release/database and source/APT checks. A changed manifest, release, database path/size, service state, SSH host identity, expired/tampered plan or installer checksum mismatch blocks approval. Approval is one-time and persisted as `approved_pending_execution` in the workstation journal.
+- **Approval does not execute the upgrade.** No remote package installation, backup, file write, service stop/restart or other mutation occurs in P1.5.3. The pinned installer remains in memory only for this Setup process; the journal stores no credentials or installer bytes. The approved journal entry is an auditable hand-off for P1.5.4, not a resumable execution token.
+- Acceptance tests cover service-status parsing and fail-closed metadata validation, read-only inspection-script command checks, installer-contract validation, supported-profile/version/architecture/network preflight, manifest/file digest binding, durable approval state/step metadata, unsupported-action rejection and refusal to approve without a connected target. CI must pass Go tests/vet, server and Setup builds, cross-compiles and installer shell checks. No live customer deployment has been used for end-to-end upgrade verification yet.
 
 #### P1.5.4 Idempotent lifecycle executor, resume and recovery
 
@@ -152,7 +155,7 @@ Acceptance:
 - Show journal operation identity/state, target/node results and reconciliation requirements in Maintenance without moving fleet/server controls into the wrong navigation area.
 - Acceptance: only authorized server administrators can invoke the launch path; the local Setup session remains loopback-only and exits after its selected operation.
 
-**P1.5 ordering:** P1.5.1 (workstation journal) and P1.5.2 (read-only existing-deployment inspection) are implemented. P1.5.3 is next. P1.5.4–P1.5.6 remain open and are gated by the runtime/installer/recovery contracts above.
+**P1.5 ordering:** P1.5.1 (workstation journal), P1.5.2 (read-only existing-deployment inspection) and P1.5.3 (existing-deployment upgrade plan/approval) are implemented. P1.5.4 (idempotent execution and recovery) is next; P1.5.5–P1.5.6 remain open and are gated by the runtime/installer/recovery contracts above. Three of six P1.5 increments are complete.
 
 ## P2 — Certificate and service trust infrastructure
 
