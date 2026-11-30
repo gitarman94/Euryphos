@@ -8,7 +8,7 @@ import (
 
 func TestRollbackInputsCaptureScriptIsPrivateAndNonMutating(t *testing.T) {
 	for _, required := range []string{
-		"/var/lib/euryphos/staging", "root:root:700", "root:root:600:1",
+		"data_root='/var/lib/euryphos'", 'data_root"/staging' , "root:root:700", "root:root:600:1",
 		"/etc/systemd/system/euryphos.service", "/etc/euryphos/euryphos.env",
 		"systemctl show euryphos.service", "ActiveState", "MainPID",
 		"readlink -f", "sha256sum", "install -o root -g root -m 0600",
