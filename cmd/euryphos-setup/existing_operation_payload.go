@@ -110,9 +110,10 @@ if (("${#partials[@]}" > 0)); then
   exit 0
 fi
 
-listing="$(tar -tvzf "$archive" | head -n 6)"
+listing="$(timeout -k 5 120 tar -tvzf "$archive" | head -n 6)"
 entry_count=0
 root_directory_count=0
+total_uncompressed=0
 has_server=0
 has_service=0
 has_license=0
@@ -126,19 +127,35 @@ while IFS= read -r line; do
     continue
   fi
   [[ "$type" == '-' ]] || exit 36
+  entry_size="$(awk '{print $3}' <<< "$line")"
+  [[ "$entry_size" =~ ^[0-9]+$ ]] || exit 37
   case "$entry" in
-    './euryphos-server') has_server=1 ;;
-    './euryphos.service') has_service=1 ;;
-    './LICENSE') has_license=1 ;;
-    './VERSION') has_version=1 ;;
-    *) exit 37 ;;
+    './euryphos-server')
+      has_server=1
+      [[ "$entry_size" -gt 0 && "$entry_size" -le 268435456 ]] || exit 38
+      ;;
+    './euryphos.service')
+      has_service=1
+      [[ "$entry_size" -gt 0 && "$entry_size" -le 65536 ]] || exit 39
+      ;;
+    './LICENSE')
+      has_license=1
+      [[ "$entry_size" -gt 0 && "$entry_size" -le 1048576 ]] || exit 40
+      ;;
+    './VERSION')
+      has_version=1
+      [[ "$entry_size" -gt 0 && "$entry_size" -le 128 ]] || exit 41
+      ;;
+    *) exit 42 ;;
   esac
+  total_uncompressed=$((total_uncompressed + entry_size))
+  [[ "$total_uncompressed" -le 270000000 ]] || exit 43
   ((entry_count += 1))
-  ((entry_count <= 4)) || exit 38
+  ((entry_count <= 4)) || exit 44
 done <<< "$listing"
 [[ "$root_directory_count" -eq 1 && "$entry_count" -eq 4 &&
    "$has_server" -eq 1 && "$has_service" -eq 1 &&
-   "$has_license" -eq 1 && "$has_version" -eq 1 ]] || exit 39
+   "$has_license" -eq 1 && "$has_version" -eq 1 ]] || exit 45
 
 temporary="$operation_dir/.payload.$nonce.partial"
 [[ ! -e "$temporary" && ! -L "$temporary" ]] || exit 40
