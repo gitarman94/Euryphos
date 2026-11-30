@@ -445,7 +445,7 @@ func (v *setupReleaseVerifier) getJSON(ctx context.Context, endpoint string, tar
 	if err != nil {
 		return fmt.Errorf("read GitHub API response: %w", err)
 	}
-	if len(data) == 0 || len(data) > setupReleaseMaxAPIResponseBytes {
+	if len(data) == 0 || int64(len(data)) > setupReleaseMaxAPIResponseBytes {
 		return errors.New("GitHub API response is empty or exceeds the supported size")
 	}
 	if err := json.Unmarshal(data, target); err != nil {
