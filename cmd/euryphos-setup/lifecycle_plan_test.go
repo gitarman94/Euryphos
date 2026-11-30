@@ -298,6 +298,36 @@ func TestLifecycleBackupAndRestoreScriptsAreBoundAndValidBash(t *testing.T) {
 	}
 }
 
+func TestRetainedConfigBackupVerificationScriptAndParser(t *testing.T) {
+	id := "0123456789abcdef0123456789abcdef"
+	hash := strings.Repeat("a", 64)
+	script, err := existingUpgradeConfigBackupVerificationScript(id, hash, 256)
+	if err != nil { t.Fatal(err) }
+	for _, marker := range []string{
+		"/var/lib/euryphos/backups/euryphos-config-" + id + ".env",
+		"0:0:600", "backup_directory_owner", "backup_digest_mismatch", hash,
+	} {
+		if !strings.Contains(script, marker) { t.Fatalf("backup verification script missing %q", marker) }
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil { t.Skip("bash is unavailable") }
+	cmd := exec.Command(bash, "-n")
+	cmd.Stdin = strings.NewReader(script)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("backup verification script has invalid Bash syntax: %v: %s", err, output)
+	}
+	output := lifecycleHelperMarker + "verified|/var/lib/euryphos/backups/euryphos-config-" + id + ".env|" + hash + "|256\n"
+	if err := parseLifecycleBackupVerificationOutput(output, id, hash, 256); err != nil {
+		t.Fatalf("valid retained backup response rejected: %v", err)
+	}
+	if err := parseLifecycleBackupVerificationOutput(strings.ReplaceAll(output, hash, strings.Repeat("b", 64)), id, hash, 256); err == nil {
+		t.Fatal("retained backup response with wrong digest was accepted")
+	}
+	if _, err := existingUpgradeConfigBackupVerificationScript("../bad", hash, 256); err == nil {
+		t.Fatal("backup verification accepted invalid operation identity")
+	}
+}
+
 func TestLifecycleRemoteBackupAndRestoreParsersFailClosed(t *testing.T) {
 	id := "0123456789abcdef0123456789abcdef"
 	hash := strings.Repeat("a", 64)
