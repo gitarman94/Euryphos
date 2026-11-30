@@ -73,6 +73,9 @@ type setupOperationPlan struct {
 	ServiceState       string `json:"service_state,omitempty"`
 	DatabasePath       string `json:"database_path,omitempty"`
 	DatabaseSizeBytes  int64  `json:"database_size_bytes,omitempty"`
+	ConfigSHA256       string `json:"config_sha256,omitempty"`
+	ConfigSizeBytes    int64  `json:"config_size_bytes,omitempty"`
+	ConfigMode         string `json:"config_mode,omitempty"`
 }
 
 type setupOperationStep struct {
@@ -163,6 +166,9 @@ func newSetupOperationRecord(plan *setupPlan, kind string) (setupOperationRecord
 		record.Plan.ServiceState = plan.Existing.ServiceState
 		record.Plan.DatabasePath = plan.Existing.DatabasePath
 		record.Plan.DatabaseSizeBytes = plan.Existing.DatabaseSizeBytes
+		record.Plan.ConfigSHA256 = plan.Existing.ConfigSHA256
+		record.Plan.ConfigSizeBytes = plan.Existing.ConfigSizeBytes
+		record.Plan.ConfigMode = plan.Existing.ConfigMode
 	}
 	if kind == "upgrade" {
 		record.Steps = []setupOperationStep{
@@ -449,7 +455,10 @@ func validateSetupOperationRecord(record setupOperationRecord) error {
 			!validOperationVersion(record.Plan.AfterMasterVersion) ||
 			strings.TrimSpace(record.Plan.ServiceState) == "" ||
 			!strings.HasPrefix(record.Plan.DatabasePath, "/var/lib/euryphos/") ||
-			record.Plan.DatabaseSizeBytes <= 0 {
+			record.Plan.DatabaseSizeBytes <= 0 ||
+			!setupPlanDigestPattern.MatchString(record.Plan.ConfigSHA256) ||
+			record.Plan.ConfigSizeBytes <= 0 ||
+			record.Plan.ConfigMode == "" {
 			return errors.New("existing-deployment upgrade journal metadata is incomplete")
 		}
 	}
