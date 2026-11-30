@@ -186,6 +186,9 @@ func TestLifecycleUpgradeLockProbeBindsOperationAndParsesBusyState(t *testing.T)
 		!strings.Contains(script, "umask 077") || !strings.Contains(script, "0:0:600") {
 		t.Fatal("remote lock probe is not bound to the operation or private root-owned lock")
 	}
+	if strings.Contains(script, `\\n`) || !strings.Contains(script, `printf '__MARKER__idle|%s\n' "$lock"`) {
+		t.Fatal("remote lock probe must emit a real newline for the strict response parser")
+	}
 	bash, err := exec.LookPath("bash")
 	if err != nil { t.Skip("bash is unavailable") }
 	cmd := exec.Command(bash, "-n")
