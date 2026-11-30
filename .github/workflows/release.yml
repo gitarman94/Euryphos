@@ -1,4 +1,4 @@
-name: Server release
+name: Publish tagged release
 
 on:
   push:
@@ -9,12 +9,15 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Check out tagged source
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -22,49 +25,29 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Validate source
+      - name: Validate tagged source
         run: |
-          go mod tidy
           go test ./...
           go vet ./...
 
-      - name: Build Linux server archives
-        shell: bash
+      - name: Build release archives and checksums
         run: |
-          set -euo pipefail
-          mkdir -p dist
-          for arch in amd64 arm64; do
-            stage="$(mktemp -d)"
-            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "$stage/euryphos-server" ./cmd/euryphos-server
-            install -m 0644 deploy/euryphos.service "$stage/euryphos.service"
-            install -m 0644 LICENSE "$stage/LICENSE"
-            printf '%s\n' "$GITHUB_REF_NAME" > "$stage/VERSION"
-            archive="$PWD/dist/euryphos-linux-${arch}.tar.gz"
-            tar -C "$stage" -czf "$archive" .
-            rm -rf "$stage"
-          done
-          (cd dist && sha256sum euryphos-linux-*.tar.gz > SHA256SUMS)
+          scripts/package-release.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/euryphos-release"
 
-      - name: Verify release archive contents and checksums
-        shell: bash
-        run: |
-          set -euo pipefail
-          (cd dist && sha256sum -c SHA256SUMS)
-          for arch in amd64 arm64; do
-            archive="dist/euryphos-linux-${arch}.tar.gz"
-            listing="$(tar -tzf "$archive")"
-            for required_file in ./euryphos-server ./euryphos.service ./LICENSE ./VERSION; do
-              grep -Fxq "$required_file" <<< "$listing"
-            done
-          done
-
-      - name: Publish GitHub release
+      - name: Publish GitHub Release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            dist/euryphos-linux-amd64.tar.gz \
-            dist/euryphos-linux-arm64.tar.gz \
-            dist/SHA256SUMS \
-            --title "Euryphos $GITHUB_REF_NAME" \
+          release_args=(
+            "$GITHUB_REF_NAME"
+            "$RUNNER_TEMP/euryphos-release/euryphos-linux-amd64.tar.gz"
+            "$RUNNER_TEMP/euryphos-release/euryphos-linux-arm64.tar.gz"
+            "$RUNNER_TEMP/euryphos-release/SHA256SUMS"
+            --verify-tag
+            --title "$GITHUB_REF_NAME"
             --generate-notes
+          )
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            release_args+=(--prerelease)
+          fi
+          gh release create "${release_args[@]}"

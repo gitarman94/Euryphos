@@ -29,6 +29,7 @@ jobs:
         run: |
           bash -n scripts/install.sh
           bash -n scripts/cluster-update.sh
+          bash -n scripts/package-release.sh
       - name: Verify upgrade pre-flight precedes approval
         shell: bash
         run: |
@@ -51,6 +52,15 @@ jobs:
             }
           ' scripts/install.sh
           grep -Fq 'EURYPHOS_CONFIRM_UPGRADE=1' scripts/cluster-update.sh
+      - name: Test Linux release packaging
+        run: |
+          scripts/package-release.sh "v0.0.0-ci${GITHUB_RUN_NUMBER}" "$RUNNER_TEMP/euryphos-release-package"
+          (
+            cd "$RUNNER_TEMP/euryphos-release-package"
+            sha256sum --check SHA256SUMS
+            test -s euryphos-linux-amd64.tar.gz
+            test -s euryphos-linux-arm64.tar.gz
+          )
       - name: Build server
         run: go build -trimpath ./cmd/euryphos-server
       - name: Build workstation Setup
