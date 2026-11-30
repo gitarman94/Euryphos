@@ -21,6 +21,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -36,6 +37,7 @@ type Server struct {
 	jobStaleAfter           time.Duration
 	onlineGraceEnvOverride  bool
 	jobStaleEnvOverride     bool
+	runtimeSettingsMu       sync.RWMutex
 	cookieSecure            bool
 	uiPort                  string
 	config                  *ConfigManager
@@ -46,6 +48,31 @@ type Server struct {
 }
 
 type response map[string]any
+
+func (s *Server) onlineGraceDuration() time.Duration {
+	s.runtimeSettingsMu.RLock()
+	defer s.runtimeSettingsMu.RUnlock()
+	return s.onlineGrace
+}
+
+func (s *Server) setOnlineGraceDuration(value time.Duration) {
+	s.runtimeSettingsMu.Lock()
+	s.onlineGrace = value
+	s.runtimeSettingsMu.Unlock()
+}
+
+func (s *Server) jobStaleDuration() time.Duration {
+	s.runtimeSettingsMu.RLock()
+	defer s.runtimeSettingsMu.RUnlock()
+	return s.jobStaleAfter
+}
+
+func (s *Server) setJobStaleDuration(value time.Duration) {
+	s.runtimeSettingsMu.Lock()
+	s.jobStaleAfter = value
+	s.runtimeSettingsMu.Unlock()
+}
+
 
 func main() {
 	if len(os.Args) > 1 {
@@ -868,7 +895,7 @@ func (s *Server) connectionState(lastSeen sql.NullString) string {
 	if !lastSeen.Valid || lastSeen.String == "" { return "never_connected" }
 	observed, err := time.Parse(time.RFC3339Nano, lastSeen.String)
 	if err != nil { return "unknown" }
-	grace := s.onlineGrace
+	grace := s.onlineGraceDuration()Duration()
 	if grace <= 0 { grace = 90 * time.Second }
 	age := time.Since(observed)
 	if age < -30*time.Second { return "unknown" }
@@ -1674,7 +1701,7 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if sortField == "connection_state" {
-		grace := int64(s.onlineGrace.Seconds())
+		grace := int64(s.onlineGraceDuration().Seconds())
 		if grace <= 0 { grace = 90 }
 		sortExpression = fmt.Sprintf("CASE WHEN last_seen IS NULL OR last_seen='' THEN 0 WHEN julianday(last_seen)>=julianday('now','-%d seconds') AND julianday(last_seen)<=julianday('now','+30 seconds') THEN 1 ELSE 2 END", grace)
 	}
@@ -2970,7 +2997,7 @@ func (s *Server) jobResult(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) jobStaleCutoffModifier() string {
-	grace := s.jobStaleAfter
+	grace := s.jobStaleDuration()
 	if grace < time.Minute {
 		grace = 180 * time.Second
 	}
@@ -3049,7 +3076,7 @@ func (s *Server) syncJobAlerts(ctx context.Context, tx *sql.Tx, r *http.Request)
 			if err := auditEvent(ctx, tx, r, "system", "job-heartbeat-monitor",
 				"job.alert.overdue", "warning", "job_target", item.jobID+"/"+item.deviceID,
 				map[string]any{"job_id": item.jobID, "device_id": item.deviceID, "claim_id": item.claimID,
-					"last_activity_at": item.updatedAt, "stale_after_seconds": int(s.jobStaleAfter.Seconds())}); err != nil {
+					"last_activity_at": item.updatedAt, "stale_after_seconds": int(s.jobStaleDuration().Seconds())}); err != nil {
 				return err
 			}
 		}
@@ -3211,7 +3238,7 @@ func (s *Server) listJobAlerts(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusOK, response{
 		"items":items,"count":len(items),"total":total,"open_count":openCount,
 		"acknowledged_count":acknowledgedCount,"page":page,"page_size":pageSize,"has_more":offset+len(items)<total,
-		"stale_after_seconds":int(s.jobStaleAfter.Seconds()),
+		"stale_after_seconds":int(s.jobStaleDuration().Seconds()),
 	})
 }
 
