@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
