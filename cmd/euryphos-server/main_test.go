@@ -2253,6 +2253,60 @@ func TestRestoreSQLiteDatabaseValidatesAndPreservesRollbackSnapshot(t *testing.T
 	}
 }
 
+
+func TestAuditScopesSeparateMaintenanceAndFleetEvents(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "audit-scopes.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
+	for _, event := range []string{
+		"auth.login.success", "user.password_reset", "database.backup.created",
+		"device.enrolled", "job.execution.result", "group.created",
+	} {
+		if _, err := db.ExecContext(ctx, "INSERT INTO audit_log(occurred_at,actor_type,event_type,outcome,target_type,target_id) VALUES(?,?,?,?,?,?)",
+			time.Now().UTC().Format(time.RFC3339Nano), "test", event, "success", "test", event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handler := securityHeaders(apiRoutes(&Server{db: db, testAdminToken: "audit-scope-token"}))
+	maintenance := performRequest(t, handler, http.MethodGet, "/api/v1/audit?scope=maintenance&limit=50",
+		"audit-scope-token", "", http.StatusOK)
+	for _, expected := range []string{"auth.login.success", "user.password_reset", "database.backup.created"} {
+		if !strings.Contains(string(maintenance), expected) { t.Fatalf("Maintenance audit is missing %s: %s", expected, maintenance) }
+	}
+	for _, excluded := range []string{"device.enrolled", "job.execution.result", "group.created"} {
+		if strings.Contains(string(maintenance), excluded) { t.Fatalf("Maintenance audit leaked fleet event %s: %s", excluded, maintenance) }
+	}
+	fleet := performRequest(t, handler, http.MethodGet, "/api/v1/audit?scope=fleet&limit=50",
+		"audit-scope-token", "", http.StatusOK)
+	for _, expected := range []string{"device.enrolled", "job.execution.result", "group.created"} {
+		if !strings.Contains(string(fleet), expected) { t.Fatalf("Fleet audit is missing %s: %s", expected, fleet) }
+	}
+	for _, excluded := range []string{"auth.login.success", "user.password_reset", "database.backup.created"} {
+		if strings.Contains(string(fleet), excluded) { t.Fatalf("Fleet audit leaked Maintenance event %s: %s", excluded, fleet) }
+	}
+	performRequest(t, handler, http.MethodGet, "/api/v1/audit?scope=unknown",
+		"audit-scope-token", "", http.StatusBadRequest)
+}
+
+func TestMaintenanceUIExposesRecoveryAndImplementedModules(t *testing.T) {
+	if !strings.Contains(loginHTML, "reset-password") || !strings.Contains(loginHTML, "without reinstalling") {
+		t.Fatal("login page does not explain the host-administrator password recovery path")
+	}
+	for _, expected := range []string{
+		"maintenance/database", "maintenance/settings", "maintenance/deployment",
+		"function databaseView()", "function settingsView()", "function deploymentView()",
+		"/api/v1/maintenance/database/backups", "/api/v1/settings/",
+		"/api/v1/deployment/manifest", "scope=maintenance",
+	} {
+		if !strings.Contains(consoleJS, expected) {
+			t.Fatalf("Maintenance UI is missing %q", expected)
+		}
+	}
+}
+
 func TestMainConsoleSeparatesMaintenanceFromFleetNavigation(t *testing.T) {
 	if strings.Contains(consoleHTML, `data-nav="access"`) {
 		t.Fatal("account administration must not remain in fleet management navigation")
