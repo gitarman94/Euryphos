@@ -76,9 +76,6 @@ func TestParseExistingLiveInspectionRejectsUnsafePathsAndMalformedData(t *testin
 		{name: "release path traversal", mutate: func(s string) string {
 			return strings.ReplaceAll(s, "/opt/euryphos/releases/main-abc123-0123456789ab", "/opt/euryphos/releases/../etc")
 		}},
-		{name: "database path outside data root", mutate: func(s string) string {
-			return strings.ReplaceAll(s, "/var/lib/euryphos/euryphos.db", "/etc/shadow")
-		}},
 		{name: "invalid checksum", mutate: func(s string) string {
 			return strings.ReplaceAll(s, strings.Repeat("a", 64), "not-a-checksum")
 		}},
@@ -155,6 +152,22 @@ func TestExistingLiveInspectionKeepsCoreChecksOutsideDatabaseGate(t *testing.T) 
 	unsupported := existingLiveInspectionCommand(false, false)
 	if !strings.Contains(unsupported, "bash -s -- unsupported") {
 		t.Fatal("unsupported manifest backend must be passed explicitly to the remote script")
+	}
+}
+
+func TestParseExistingLiveInspectionRedactsDatabasePathOutsideDataRoot(t *testing.T) {
+	output := strings.ReplaceAll(validExistingLiveOutput,
+		"__EURYPHOS_LIVE_DATABASE_PATH__=/var/lib/euryphos/euryphos.db",
+		"__EURYPHOS_LIVE_DATABASE_PATH__=/etc/shadow")
+	output = strings.ReplaceAll(output,
+		"__EURYPHOS_LIVE_DATABASE_HEALTH__=healthy",
+		"__EURYPHOS_LIVE_DATABASE_HEALTH__=unavailable")
+	got, err := parseExistingLiveInspectionOutput(output, time.Now())
+	if err != nil {
+		t.Fatalf("unsafe database path should be redacted, not returned: %v", err)
+	}
+	if got.DatabasePath != "" || got.DatabaseHealth.Status != "unknown" {
+		t.Fatalf("unsafe database path was not redacted or check was incorrectly passed: %+v", got)
 	}
 }
 
