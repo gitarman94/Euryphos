@@ -1,0 +1,277 @@
+package main
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func validUpgradeBaseline() upgradeBaseline {
+	inspection := validRepairInspection()
+	return upgradeBaseline{
+		Inspection: inspection,
+		ReleasePath: "/opt/euryphos/releases/main-0123456789ab-abcdef123456",
+		ReleaseVersion: inspection.InstalledVersion,
+		DatabasePath: "/var/lib/euryphos/euryphos.db",
+		DatabaseCheck: "ok",
+		ServiceEnabled: "enabled",
+	}
+}
+
+func TestValidateUpgradeBaselineRequiresVerifiedSingleNodeSQLite(t *testing.T) {
+	base := validUpgradeBaseline()
+	if err := validateUpgradeBaseline(base); err != nil {
+		t.Fatalf("valid upgrade baseline rejected: %v", err)
+	}
+	tests := []struct {
+		name string
+		change func(*upgradeBaseline)
+	}{
+		{"unknown release marker", func(v *upgradeBaseline) { v.ReleaseVersion = "unknown" }},
+		{"release outside managed root", func(v *upgradeBaseline) { v.ReleasePath = "/tmp/euryphos-server" }},
+		{"release path traversal", func(v *upgradeBaseline) { v.ReleasePath = "/opt/euryphos/releases/../current" }},
+		{"database outside data root", func(v *upgradeBaseline) { v.DatabasePath = "/tmp/euryphos.db" }},
+		{"database path traversal", func(v *upgradeBaseline) { v.DatabasePath = "/var/lib/euryphos/../other/db" }},
+		{"failed SQLite integrity", func(v *upgradeBaseline) { v.DatabaseCheck = "malformed" }},
+		{"unsupported systemd enablement", func(v *upgradeBaseline) { v.ServiceEnabled = "masked" }},
+		{"identity mismatch", func(v *upgradeBaseline) { v.Inspection.TargetMatchesMaster = false }},
+		{"multiple nodes", func(v *upgradeBaseline) { v.Inspection.Manifest.Nodes = append(v.Inspection.Manifest.Nodes, v.Inspection.Manifest.Nodes[0]) }},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			value := base
+			test.change(&value)
+			if err := validateUpgradeBaseline(value); err == nil {
+				t.Fatal("unsafe upgrade baseline was accepted")
+			}
+		})
+	}
+}
+
+func TestSameUpgradeBaselineRejectsReleaseDatabaseAndServiceDrift(t *testing.T) {
+	base := validUpgradeBaseline()
+	if err := sameUpgradeBaseline(base, base); err != nil {
+		t.Fatalf("unchanged baseline rejected: %v", err)
+	}
+	tests := []struct {
+		name string
+		change func(*upgradeBaseline)
+	}{
+		{"release path", func(v *upgradeBaseline) { v.ReleasePath += "-other" }},
+		{"release version", func(v *upgradeBaseline) { v.ReleaseVersion = "main-deadbeefdead" }},
+		{"database path", func(v *upgradeBaseline) { v.DatabasePath = "/var/lib/euryphos/other.db" }},
+		{"database integrity", func(v *upgradeBaseline) { v.DatabaseCheck = "not-ok" }},
+		{"service enablement", func(v *upgradeBaseline) { v.ServiceEnabled = "disabled" }},
+		{"listener", func(v *upgradeBaseline) { v.Inspection.APIListen = ":81" }},
+		{"manifest component", func(v *upgradeBaseline) { v.Inspection.Manifest.Nodes[0].Components[0].Version = "main-deadbeefdead" }},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			current := base
+			test.change(&current)
+			if err := sameUpgradeBaseline(base, current); err == nil {
+				t.Fatal("baseline drift was accepted")
+			}
+		})
+	}
+}
+
+func TestUpgradeFactsCommandIsReadOnlyAndValidatesSQLite(t *testing.T) {
+	command := buildUpgradeFactsCommand(false)
+	for _, required := range []string{
+		"readlink -e", "/opt/euryphos/releases/", "EURYPHOS_UPGRADE_RELEASE",
+		"EURYPHOS_UPGRADE_VERSION", "EURYPHOS_UPGRADE_DATABASE",
+		"sqlite3 -readonly", "PRAGMA quick_check", "systemctl show",
+		"systemctl is-enabled",
+	} {
+		if !strings.Contains(command, required) {
+			t.Fatalf("read-only upgrade inspection is missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{"apt-get", "systemctl stop", "systemctl restart", "systemctl enable", "mv ", "rm "} {
+		if strings.Contains(command, forbidden) {
+			t.Fatalf("read-only upgrade inspection contains mutating command %q", forbidden)
+		}
+	}
+	sudoCommand := buildUpgradeFactsCommand(true)
+	if !strings.HasPrefix(sudoCommand, "sudo -n sh -c ") {
+		t.Fatal("sudo target must run upgrade facts through non-interactive sudo")
+	}
+}
+
+func TestParseUpgradeHostFactsRequiresCompleteUniqueMarkers(t *testing.T) {
+	output := "__EURYPHOS_UPGRADE_RELEASE__=/opt/euryphos/releases/r1\n" +
+		"__EURYPHOS_UPGRADE_VERSION__=v1.2.3\n" +
+		"__EURYPHOS_UPGRADE_DATABASE__=/var/lib/euryphos/euryphos.db\n" +
+		"__EURYPHOS_UPGRADE_DATABASE_CHECK__=ok\n" +
+		"__EURYPHOS_UPGRADE_SERVICE_STATE__=active\n" +
+		"__EURYPHOS_UPGRADE_SERVICE_ENABLED__=enabled\n"
+	facts, err := parseUpgradeHostFacts(output)
+	if err != nil {
+		t.Fatalf("valid host facts rejected: %v", err)
+	}
+	if facts.ReleaseVersion != "v1.2.3" || facts.DatabaseCheck != "ok" || facts.ServiceState != "active" {
+		t.Fatalf("parsed host facts are incomplete: %+v", facts)
+	}
+	if _, err := parseUpgradeHostFacts(strings.Replace(output, "__EURYPHOS_UPGRADE_DATABASE_CHECK__=ok\n", "", 1)); err == nil {
+		t.Fatal("missing database integrity marker was accepted")
+	}
+	duplicate := output + "__EURYPHOS_UPGRADE_VERSION__=v9\n"
+	if _, err := parseUpgradeHostFacts(duplicate); err == nil {
+		t.Fatal("duplicate version marker was accepted")
+	}
+}
+
+func makeUpgradeTestArchive(t *testing.T, entries map[string][]byte) []byte {
+	t.Helper()
+	var buffer bytes.Buffer
+	gz := gzip.NewWriter(&buffer)
+	tw := tar.NewWriter(gz)
+	for name, data := range entries {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0600, Size: int64(len(data)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buffer.Bytes()
+}
+
+func TestValidateUpgradeSourceArchiveRequiresSafePinnedSourceLayout(t *testing.T) {
+	valid := map[string][]byte{
+		"repo-01234567/go.mod": []byte("module example"),
+		"repo-01234567/cmd/euryphos-server/main.go": []byte("package main"),
+		"repo-01234567/deploy/euryphos.service": []byte("[Unit]"),
+		"repo-01234567/LICENSE": []byte("license"),
+	}
+	if err := validateUpgradeSourceArchive(makeUpgradeTestArchive(t, valid)); err != nil {
+		t.Fatalf("valid source archive rejected: %v", err)
+	}
+	missing := map[string][]byte{"repo/go.mod": []byte("module example")}
+	if err := validateUpgradeSourceArchive(makeUpgradeTestArchive(t, missing)); err == nil {
+		t.Fatal("archive missing required source files was accepted")
+	}
+	unsafe := map[string][]byte{
+		"repo/go.mod": []byte("module example"),
+		"repo/cmd/euryphos-server/main.go": []byte("package main"),
+		"repo/deploy/euryphos.service": []byte("[Unit]"),
+		"repo/LICENSE": []byte("license"),
+		"repo/../../escape": []byte("bad"),
+	}
+	if err := validateUpgradeSourceArchive(makeUpgradeTestArchive(t, unsafe)); err == nil {
+		t.Fatal("archive path traversal was accepted")
+	}
+	var invalid bytes.Buffer
+	invalid.WriteString("not-gzip")
+	if err := validateUpgradeSourceArchive(invalid.Bytes()); err == nil {
+		t.Fatal("invalid gzip stream was accepted")
+	}
+}
+
+func TestUpgradePlanDigestBindsSourceArchiveAndBaseline(t *testing.T) {
+	now := time.Now().UTC()
+	base := validUpgradeBaseline()
+	plan := &setupPlan{
+		ID: "0123456789abcdef0123456789abcdef",
+		CreatedAt: now, ExpiresAt: now.Add(15*time.Minute),
+		Profile: "single-node-sqlite", OperationType: upgradeOperationType,
+		UpgradeBaseline: &base,
+		SourceArchiveSHA256: strings.Repeat("a", 64),
+		SourceCommit: strings.Repeat("b", 40), InstallerSHA256: strings.Repeat("c", 64),
+		Target: targetState{Host: "192.0.2.10", Port: 22, Username: "root", OS: "Debian", Version: "13", Architecture: "amd64"},
+		Actions: []string{"Upgrade only the reviewed one-node SQLite Master"},
+	}
+	first, err := calculateSetupPlanDigest(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.SourceArchiveSHA256 = strings.Repeat("d", 64)
+	second, err := calculateSetupPlanDigest(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == second {
+		t.Fatal("changing the exact source archive did not change the plan digest")
+	}
+	plan.SourceArchiveSHA256 = strings.Repeat("a", 64)
+	changed := *plan.UpgradeBaseline
+	changed.DatabasePath = "/var/lib/euryphos/other.db"
+	plan.UpgradeBaseline = &changed
+	third, err := calculateSetupPlanDigest(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == third {
+		t.Fatal("changing the inspected upgrade baseline did not change the plan digest")
+	}
+}
+
+func TestUpgradeOperationJournalStoresPinnedArtifactAndManualMutationBoundary(t *testing.T) {
+	journal, _ := newTestOperationJournal(t)
+	plan := testJournalPlan(t)
+	baseline := validUpgradeBaseline()
+	plan.OperationType = upgradeOperationType
+	plan.Profile = "single-node-sqlite"
+	plan.UpgradeBaseline = &baseline
+	plan.SourceArchiveSHA256 = strings.Repeat("a", 64)
+	plan.Actions = []string{"Read-only planning only"}
+	digest, err := calculateSetupPlanDigest(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.Digest = digest
+	if err := journal.createPlan(plan); err != nil {
+		t.Fatal(err)
+	}
+	record, err := journal.get(plan.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.SourceArchiveSHA256 != plan.SourceArchiveSHA256 || record.UpgradeBaseline == nil {
+		t.Fatalf("journal did not retain pinned archive/baseline: %+v", record)
+	}
+	want := []string{"transfer_installer", "transfer_source_archive", "run_upgrade", "verify_upgrade"}
+	if len(record.Steps) != len(want) {
+		t.Fatalf("upgrade journal steps = %d, want %d", len(record.Steps), len(want))
+	}
+	for i, step := range record.Steps {
+		if step.ID != want[i] {
+			t.Fatalf("step %d = %q, want %q", i, step.ID, want[i])
+		}
+	}
+	if record.RollbackEligibility != operationRollbackNotAvailable {
+		t.Fatalf("plan-only upgrade rollback eligibility = %q, want not available", record.RollbackEligibility)
+	}
+}
+
+func TestUpgradeRouteRequiresLocalTokenAndExistingTarget(t *testing.T) {
+	app := newSetupApp("local-token")
+	handler := app.localOnly(app.requireLocalToken(app.createUpgradePlan))
+	request := httptest.NewRequest(http.MethodPost, "/api/upgrade-plan", strings.NewReader("{}"))
+	request.RemoteAddr = "127.0.0.1:5000"
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("request without local token status = %d, want %d", recorder.Code, http.StatusUnauthorized)
+	}
+	request = httptest.NewRequest(http.MethodPost, "/api/upgrade-plan", strings.NewReader("{}"))
+	request.RemoteAddr = "127.0.0.1:5000"
+	request.Header.Set("X-Euryphos-Setup-Token", "local-token")
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusConflict {
+		t.Fatalf("upgrade plan without an SSH target status = %d, want %d", recorder.Code, http.StatusConflict)
+	}
+}
