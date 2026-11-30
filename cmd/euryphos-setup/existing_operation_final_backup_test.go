@@ -40,6 +40,9 @@ func TestFinalRollbackBackupNameAndParserBindOperationBaseline(t *testing.T) {
 	op,err:=newExistingDeploymentOperation(review,evidence,now);if err!=nil{t.Fatal(err)}
 	if err=approveExistingDeploymentOperation(&op,"root","APPROVE EURYPHOS OPERATION "+op.ID,now.Add(time.Minute));err!=nil{t.Fatal(err)}
 	baseline:=activationBaselineFixture(op,now.Add(2*time.Minute))
+	baseline.Digest=""
+	digest,err:=calculateExistingOperationActivationBaselineDigest(op,baseline);if err!=nil{t.Fatal(err)}
+	baseline.Digest=digest
 	op.ExistingOperation.ActivationBaseline=&baseline
 	at:=now.Add(3*time.Minute)
 	name,err:=existingOperationFinalBackupName(op,at);if err!=nil{t.Fatal(err)}
