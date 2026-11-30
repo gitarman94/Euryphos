@@ -64,12 +64,11 @@ func TestExistingOperationStageReceiptBindsApprovedPreflightAndArchive(t *testin
 		t.Fatal(err)
 	}
 	receipt.Path += ".unexpected"
-	second, err := calculateExistingOperationStageReceiptDigest(operation, receipt)
-	if err != nil {
-		t.Fatal(err)
+	if _, err := calculateExistingOperationStageReceiptDigest(operation, receipt); err == nil {
+		t.Fatal("staged-artifact receipt accepted a path outside the deterministic private staging directory")
 	}
-	if first == second {
-		t.Fatal("stage receipt digest did not bind the exact remote path")
+	if first == "" {
+		t.Fatal("stage receipt digest was empty")
 	}
 }
 
