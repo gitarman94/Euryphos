@@ -298,7 +298,8 @@ func (a *setupApp) verifyFinalRollbackSnapshotOffHost(w http.ResponseWriter, r *
 				return errors.New("final rollback off-host verification is already running or complete")
 			}
 			current.Steps[i].Status = "running"
-			current.Steps[i].StartedAt = ptrTime(time.Now().UTC())
+			startedAt := time.Now().UTC()
+			current.Steps[i].StartedAt = &startedAt
 			current.Steps[i].FinishedAt = nil
 			return nil
 		}
@@ -318,7 +319,8 @@ func (a *setupApp) verifyFinalRollbackSnapshotOffHost(w http.ResponseWriter, r *
 			for i := range current.Steps {
 				if current.Steps[i].Name == "final_recovery_offhost_verification" && current.Steps[i].Status == "running" {
 					current.Steps[i].Status = "failed"
-					current.Steps[i].FinishedAt = ptrTime(time.Now().UTC())
+					finishedAt := time.Now().UTC()
+					current.Steps[i].FinishedAt = &finishedAt
 				}
 			}
 			return nil
