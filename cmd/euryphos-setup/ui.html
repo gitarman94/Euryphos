@@ -570,6 +570,35 @@ function renderOperationHistory(items,available,error){
    expiry.textContent="Approval expires: "+(record.expires_at?new Date(record.expires_at).toLocaleString():"unknown")+
     " · initiating SSH account: "+(record.initiating_principal||"unknown");
    entry.append(expiry);
+   const targetIdentity=document.createElement("p");
+   targetIdentity.textContent="Verified target: "+(op.target?.host||"unknown")+":"+(op.target?.port||"unknown")+
+    " · SSH account: "+(op.target?.username||"unknown")+
+    " · platform: "+(op.target?.os||"unknown")+" "+(op.target?.version||"unknown")+
+    " "+(op.target?.architecture||"unknown")+
+    " · host-key fingerprint: "+(op.target?.fingerprint||"not recorded");
+   entry.append(targetIdentity);
+   const stateBinding=document.createElement("p");
+   stateBinding.textContent="Manifest SHA-256: "+(op.manifest_sha256||"not recorded")+
+    " · live-state SHA-256: "+(op.live_identity_sha256||"not recorded");
+   entry.append(stateBinding);
+   const recovery=document.createElement("p");
+   recovery.textContent="Same-host backup: "+(op.backup_name||"not recorded")+
+    " · size: "+formatGiB(op.backup_size_bytes)+
+    " · SHA-256: "+(op.backup_sha256||"not recorded")+
+    " · selected off-host copy: "+(op.off_host_sha256||"not recorded")+
+    " · destination label: "+(op.off_host_destination||"not recorded");
+   entry.append(recovery);
+   if(Array.isArray(op.impact)&&op.impact.length){
+    const impactHeading=document.createElement("strong");
+    impactHeading.textContent="Declared operational impact";
+    const impactList=document.createElement("ul");
+    for(const item of op.impact){
+     const impactItem=document.createElement("li");
+     impactItem.textContent=item;
+     impactList.append(impactItem);
+    }
+    entry.append(impactHeading,impactList);
+   }
    if(op.status==="approval_pending"){
     const explanation=document.createElement("p");
     explanation.textContent="Review the release, impact and recovery-copy evidence above. Type the exact phrase to record approval. Approval does not execute or modify the remote server.";
