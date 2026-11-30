@@ -110,6 +110,13 @@ type setupExistingOperationRecord struct {
 	ActivationTransactionAPIHealth string `json:"activation_transaction_api_health,omitempty"`
 	ActivationTransactionUIHealth string `json:"activation_transaction_ui_health,omitempty"`
 	ActivationTransactionFailure string `json:"activation_transaction_failure,omitempty"`
+	ActivationTransactionAt *time.Time `json:"activation_transaction_at,omitempty"`
+	ActivationTransactionOutcome string `json:"activation_transaction_outcome,omitempty"`
+	ActivationTransactionCurrentPath string `json:"activation_transaction_current_path,omitempty"`
+	ActivationTransactionReceiptSHA256 string `json:"activation_transaction_receipt_sha256,omitempty"`
+	ActivationTransactionAPIHealth string `json:"activation_transaction_api_health,omitempty"`
+	ActivationTransactionUIHealth string `json:"activation_transaction_ui_health,omitempty"`
+	ActivationTransactionFailure string `json:"activation_transaction_failure,omitempty"`
 	FinalRollbackBackupAt             *time.Time `json:"final_rollback_backup_at,omitempty"`
 	FinalRollbackBackupName            string    `json:"final_rollback_backup_name,omitempty"`
 	FinalRollbackBackupSizeBytes       uint64    `json:"final_rollback_backup_size_bytes,omitempty"`
@@ -431,6 +438,25 @@ func successfulOrFailedExistingOperationStep(operation setupOperation, name, out
 	return false
 }
 
+func successfulOrFailedExistingOperationStep(operation setupOperation, name, outcome string) bool {
+	for _, step := range operation.Steps {
+		if step.Name != name {
+			continue
+		}
+		switch outcome {
+		case "activated_running", "activated_inactive":
+			return step.Status == "succeeded" && step.StartedAt != nil && step.FinishedAt != nil
+		case "rolled_back", "not_activated":
+			return step.Status == "failed" && step.StartedAt != nil && step.FinishedAt != nil
+		case "rollback_failed":
+			return step.Status == "unknown" && step.StartedAt != nil && step.FinishedAt != nil
+		default:
+			return false
+		}
+	}
+	return false
+}
+
 func validateExistingOperationRecord(operation setupOperation) error {
 	record := operation.ExistingOperation
 	if record == nil {
@@ -593,6 +619,61 @@ func validateExistingOperationRecord(operation setupOperation) error {
 			if operation.Status != setupOperationCompleted || operation.RequiresInspection ||
 				record.ActivationTransactionFailure == "" {
 				return errors.New("completed non-activation result is missing its failure classification")
+			}
+		case "rollback_failed":
+			if operation.Status != setupOperationInterrupted || !operation.RequiresInspection ||
+				operation.LastError == "" {
+				return errors.New("failed rollback must require manual inspection")
+			}
+		}
+	}
+
+	if record.ActivationTransactionAt == nil {
+		if record.ActivationTransactionOutcome != "" || record.ActivationTransactionCurrentPath != "" ||
+			record.ActivationTransactionReceiptSHA256 != "" || record.ActivationTransactionAPIHealth != "" ||
+			record.ActivationTransactionUIHealth != "" || record.ActivationTransactionFailure != "" ||
+			successfulExistingOperationStep(operation, "activation_transaction") {
+			return errors.New("activation transaction metadata is incomplete")
+		}
+	} else {
+		oldPath := ""
+		if record.ActivationBaseline != nil {
+			oldPath = record.ActivationBaseline.PreviousReleasePath
+		}
+		newPath := record.PublishedReleasePath
+		validOutcome := record.ActivationTransactionOutcome == "activated_running" ||
+			record.ActivationTransactionOutcome == "activated_inactive" ||
+			record.ActivationTransactionOutcome == "rolled_back" ||
+			record.ActivationTransactionOutcome == "not_activated" ||
+			record.ActivationTransactionOutcome == "rollback_failed"
+		validPath := record.ActivationTransactionCurrentPath == oldPath || record.ActivationTransactionCurrentPath == newPath
+		if record.ActivationBaseline == nil || record.RollbackInputsAt == nil ||
+			record.FinalRollbackBackupAt == nil || record.FinalRollbackOffHostVerifiedAt == nil ||
+			!record.ActivationTransactionAt.After(record.FinalRollbackOffHostVerifiedAt.UTC()) ||
+			!validOutcome || !validPath ||
+			!setupPlanDigestPattern.MatchString(record.ActivationTransactionReceiptSHA256) ||
+			!successfulOrFailedExistingOperationStep(operation, "activation_transaction", record.ActivationTransactionOutcome) {
+			return errors.New("activation transaction receipt is invalid or missing its recovery prerequisites")
+		}
+		switch record.ActivationTransactionOutcome {
+		case "activated_running":
+			if operation.Status != setupOperationCompleted || operation.RequiresInspection ||
+				record.ActivationTransactionCurrentPath != newPath ||
+				record.ActivationTransactionAPIHealth != "passed" ||
+				record.ActivationTransactionUIHealth != "passed" {
+				return errors.New("successful running activation state is inconsistent")
+			}
+		case "activated_inactive":
+			if operation.Status != setupOperationCompleted || operation.RequiresInspection ||
+				record.ActivationTransactionCurrentPath != newPath ||
+				record.ActivationTransactionAPIHealth != "not_run_service_was_inactive" ||
+				record.ActivationTransactionUIHealth != "not_run_service_was_inactive" {
+				return errors.New("inactive-preserving activation state is inconsistent")
+			}
+		case "rolled_back", "not_activated":
+			if operation.Status != setupOperationCompleted || operation.RequiresInspection ||
+				record.ActivationTransactionFailure == "" {
+				return errors.New("completed non-activation outcome is missing its failure classification")
 			}
 		case "rollback_failed":
 			if operation.Status != setupOperationInterrupted || !operation.RequiresInspection ||
