@@ -266,6 +266,32 @@ func TestOperationJournalUsesPrivateFilesAndDoesNotPersistCredentials(t *testing
 	}
 }
 
+func TestSetupShutdownWaitsForInstallerGoroutineBeforeClosingJournal(t *testing.T) {
+	app := newSetupApp("local-token")
+	release := make(chan struct{})
+	app.installWG.Add(1)
+	go func() {
+		defer app.installWG.Done()
+		<-release
+	}()
+	closed := make(chan error, 1)
+	go func() { closed <- app.close() }()
+	select {
+	case err := <-closed:
+		t.Fatalf("Setup close returned before the installer goroutine stopped: %v", err)
+	case <-time.After(25 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatalf("Setup close returned an error: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Setup close did not finish after the installer goroutine stopped")
+	}
+}
+
 func TestOperationJournalAllowsOnlyOneSetupProcessPerJournal(t *testing.T) {
 	journal, path := newTestOperationJournal(t)
 	if _, err := openOperationJournal(path); err == nil {
