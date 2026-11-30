@@ -520,11 +520,6 @@ func remoteExistingOperationPublishedReleaseOutput(
 	if err != nil {
 		return existingOperationPublishedReleaseReceipt{}, err
 	}
-	digest, err := calculateExistingOperationPublishedReleaseReceiptDigest(operation, receipt)
-	if err != nil {
-		return existingOperationPublishedReleaseReceipt{}, err
-	}
-	receipt.ReceiptSHA256 = digest
 	return receipt, nil
 }
 
