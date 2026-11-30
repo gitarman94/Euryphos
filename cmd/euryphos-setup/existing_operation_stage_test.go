@@ -280,3 +280,56 @@ func TestMarkExistingOperationStageUnknownPreventsAutomaticReplay(t *testing.T) 
 		t.Fatal("interrupted operation remained eligible for a new preflight or automatic replay")
 	}
 }
+
+
+func TestParseStageStateRecognizesOnlyExplicitStateMarker(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		output string
+		want string
+	}{
+		{name: "missing", output: "diagnostic\n__EURYPHOS_STAGE_STATE__=missing\n", want: "missing"},
+		{name: "staged", output: "__EURYPHOS_STAGE_STATE__=staged\n", want: "staged"},
+		{name: "partial", output: "__EURYPHOS_STAGE_STATE__=partial\n", want: "partial"},
+		{name: "conflict", output: "__EURYPHOS_STAGE_STATE__=conflict\n", want: "conflict"},
+		{name: "unknown", output: "__OTHER__=staged\n", want: ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := parseStageState(test.output); got != test.want {
+				t.Fatalf("parseStageState() = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestStageInspectionCommandBindsDeterministicPathAndPublishedDigest(t *testing.T) {
+	review, evidence, now := existingOperationTestInputs(t)
+	operation, err := newExistingDeploymentOperation(review, evidence, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command, err := buildExistingOperationStageInspectionCommand(operation, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{
+		"sudo -n bash -s --",
+		operation.ID,
+		evidence.AssetName,
+		strconv.FormatInt(evidence.AssetSizeBytes, 10),
+		evidence.AssetSHA256,
+		"root:root:700",
+		"root:root:600:1",
+		"partial",
+		"conflict",
+	} {
+		if !strings.Contains(command, expected) {
+			t.Errorf("inspection command does not bind %q", expected)
+		}
+	}
+	for _, forbidden := range []string{"systemctl", "rm ", "chmod", "chown", "tar -xzf"} {
+		if strings.Contains(command, forbidden) {
+			t.Errorf("read-only inspection command contains %q", forbidden)
+		}
+	}
+}
