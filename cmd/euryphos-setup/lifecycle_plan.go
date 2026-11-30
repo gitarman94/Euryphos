@@ -85,13 +85,19 @@ type setupExistingDeploymentFacts struct {
 	ServiceState       string `json:"service_state"`
 	DatabasePath       string `json:"database_path"`
 	DatabaseSizeBytes  int64  `json:"database_size_bytes"`
+	ConfigSHA256       string `json:"config_sha256"`
+	ConfigSizeBytes    int64  `json:"config_size_bytes"`
+	ConfigMode         string `json:"config_mode"`
 }
 
 type setupExistingServiceInfo struct {
-	ActiveState      string
-	Version          string
-	DatabasePath     string
+	ActiveState       string
+	Version           string
+	DatabasePath      string
 	DatabaseSizeBytes int64
+	ConfigSHA256      string
+	ConfigSizeBytes   int64
+	ConfigMode        string
 }
 
 func deploymentManifestDigest(manifest setupDeploymentManifest, file setupManifestFileInfo) (string, error) {
@@ -128,6 +134,10 @@ func parseExistingServiceInspectionOutput(output string) (setupExistingServiceIn
 		switch fields[0] {
 		case "unsafe_config":
 			return setupExistingServiceInfo{}, errors.New("the protected Euryphos configuration file is missing or unsafe")
+		case "unsafe_config_permissions":
+			return setupExistingServiceInfo{}, errors.New("the protected Euryphos configuration file must be root-owned, owner-readable and inaccessible to group/other users")
+		case "unsafe_config_digest":
+			return setupExistingServiceInfo{}, errors.New("the protected Euryphos configuration file could not be fingerprinted safely")
 		case "missing_release_link":
 			return setupExistingServiceInfo{}, errors.New("the active Euryphos release link is missing")
 		case "unsafe_release_path":
@@ -148,7 +158,7 @@ func parseExistingServiceInspectionOutput(output string) (setupExistingServiceIn
 			return setupExistingServiceInfo{}, errors.New("remote service inspection rejected the existing installation")
 		}
 	}
-	if len(fields) != 6 || fields[0] != "ready" || fields[5] != "loaded" {
+	if len(fields) != 9 || fields[0] != "ready" || fields[5] != "loaded" {
 		return setupExistingServiceInfo{}, errors.New("remote service inspection returned incomplete metadata")
 	}
 	if !validOperationVersion(fields[2]) || !strings.HasPrefix(fields[3], "/var/lib/euryphos/") ||
@@ -159,6 +169,17 @@ func parseExistingServiceInspectionOutput(output string) (setupExistingServiceIn
 	if err != nil || size <= 0 {
 		return setupExistingServiceInfo{}, errors.New("remote SQLite database size is invalid")
 	}
+	if !setupPlanDigestPattern.MatchString(strings.ToLower(fields[6])) {
+		return setupExistingServiceInfo{}, errors.New("remote configuration SHA-256 is invalid")
+	}
+	configSize, err := strconv.ParseInt(fields[7], 10, 64)
+	if err != nil || configSize <= 0 {
+		return setupExistingServiceInfo{}, errors.New("remote configuration file size is invalid")
+	}
+	configMode, err := strconv.ParseUint(fields[8], 8, 32)
+	if err != nil || configMode&0077 != 0 || configMode&0400 == 0 {
+		return setupExistingServiceInfo{}, errors.New("remote configuration permissions are unsafe")
+	}
 	switch fields[1] {
 	case "active", "activating", "reloading", "deactivating", "inactive", "failed", "dead":
 	default:
@@ -166,6 +187,7 @@ func parseExistingServiceInspectionOutput(output string) (setupExistingServiceIn
 	}
 	return setupExistingServiceInfo{
 		ActiveState: fields[1], Version: fields[2], DatabasePath: fields[3], DatabaseSizeBytes: size,
+		ConfigSHA256: strings.ToLower(fields[6]), ConfigSizeBytes: configSize, ConfigMode: fields[8],
 	}, nil
 }
 func validOperationVersion(value string) bool {
@@ -378,7 +400,8 @@ func (a *setupApp) createExistingDeploymentPlan(w http.ResponseWriter, r *http.R
 			fmt.Sprintf("Upgrade the existing deployment %s on Master node %s; preserve the single-node embedded SQLite profile.", manifest.DeploymentID, manifest.MasterNodeID),
 			fmt.Sprintf("Replace the Master release from %s with %s, built from pinned GitHub source commit %s for Linux %s.", masterVersion, afterVersion, sha, refreshed.Architecture),
 			"Install or refresh the required Debian packages and Go toolchain from the target's configured APT repositories; package changes are not rolled back by the application-release rollback.",
-			fmt.Sprintf("Preserve the existing protected server configuration and SQLite data at %s; create a verified pre-upgrade SQLite backup under /var/lib/euryphos/backups before activation.", serviceInfo.DatabasePath),
+			fmt.Sprintf("Preserve the existing database at %s and create a verified pre-upgrade SQLite backup under /var/lib/euryphos/backups before activation.", serviceInfo.DatabasePath),
+			"The installer preserves custom listener/database settings, but updates /etc/euryphos/euryphos.env: it removes only legacy default values EURYPHOS_ONLINE_GRACE_SECONDS=90 and EURYPHOS_JOB_STALE_SECONDS=180, retires legacy EURYPHOS_ADMIN_TOKEN/EURYPHOS_ENROLLMENT_TOKEN entries, and adds EURYPHOS_API_LISTEN=0.0.0.0:80 only if absent. These compatibility edits are not reverted by the application/SQLite rollback; any manual restoration must be reviewed separately.",
 			serviceImpact,
 			"If the new service, API health check or web UI check fails, restore the previous release and systemd unit, restore the verified pre-upgrade SQLite backup, and restore the prior active/inactive service state.",
 			"Update the deployment manifest only after the new release passes its required health checks. Do not reboot the Debian CT or Proxmox host.",
@@ -512,6 +535,9 @@ func (a *setupApp) approveExistingDeploymentPlan(w http.ResponseWriter, r *http.
 		serviceInfo.Version != plan.Existing.MasterVersion ||
 		serviceInfo.DatabasePath != plan.Existing.DatabasePath ||
 		serviceInfo.DatabaseSizeBytes != plan.Existing.DatabaseSizeBytes ||
+		serviceInfo.ConfigSHA256 != plan.Existing.ConfigSHA256 ||
+		serviceInfo.ConfigSizeBytes != plan.Existing.ConfigSizeBytes ||
+		serviceInfo.ConfigMode != plan.Existing.ConfigMode ||
 		serviceInfo.ActiveState != plan.Existing.ServiceState ||
 		refreshed.Fingerprint != plan.Target.Fingerprint {
 		a.mu.Lock()
