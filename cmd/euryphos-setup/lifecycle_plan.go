@@ -29,6 +29,23 @@ if [[ -L "$config" || ! -f "$config" ]]; then
   printf '__EURYPHOS_EXISTING_SERVICE__=unsafe_config\n'
   exit 0
 fi
+config_owner="$(stat -c '%u:%g' -- "$config")"
+config_mode="$(stat -c '%a' -- "$config")"
+config_size="$(stat -c '%s' -- "$config")"
+if [[ "$config_owner" != "0:0" || ! "$config_mode" =~ ^[0-7]{3,4}$ || ! "$config_size" =~ ^[0-9]+$ ]]; then
+  printf '__EURYPHOS_EXISTING_SERVICE__=unsafe_config_permissions\n'
+  exit 0
+fi
+config_mode_value=$((8#$config_mode))
+if (( (config_mode_value & 0077) != 0 || (config_mode_value & 0400) == 0 )); then
+  printf '__EURYPHOS_EXISTING_SERVICE__=unsafe_config_permissions\n'
+  exit 0
+fi
+config_sha="$(sha256sum -- "$config" | awk '{print $1}')"
+if [[ ! "$config_sha" =~ ^[[:xdigit:]]{64}$ ]]; then
+  printf '__EURYPHOS_EXISTING_SERVICE__=unsafe_config_digest\n'
+  exit 0
+fi
 if [[ ! -L "$current" ]]; then
   printf '__EURYPHOS_EXISTING_SERVICE__=missing_release_link\n'
   exit 0
@@ -73,7 +90,7 @@ case "$active_state" in
   active|activating|reloading|deactivating|inactive|failed|dead) ;;
   *) printf '__EURYPHOS_EXISTING_SERVICE__=unknown_service_state\n'; exit 0 ;;
 esac
-printf '__EURYPHOS_EXISTING_SERVICE__=ready|%s|%s|%s|%s|%s\n' "$active_state" "$version" "$db_path" "$db_size" "$load_state"
+printf '__EURYPHOS_EXISTING_SERVICE__=ready|%s|%s|%s|%s|%s|%s|%s|%s\n' "$active_state" "$version" "$db_path" "$db_size" "$load_state" "$config_sha" "$config_size" "$config_mode"
 `
 
 type setupExistingDeploymentFacts struct {
@@ -134,6 +151,10 @@ func parseExistingServiceInspectionOutput(output string) (setupExistingServiceIn
 		switch fields[0] {
 		case "unsafe_config":
 			return setupExistingServiceInfo{}, errors.New("the protected Euryphos configuration file is missing or unsafe")
+		case "unsafe_config_permissions":
+			return setupExistingServiceInfo{}, errors.New("the protected Euryphos configuration file must be root-owned, owner-readable and inaccessible to group/other users")
+		case "unsafe_config_digest":
+			return setupExistingServiceInfo{}, errors.New("the protected Euryphos configuration file could not be fingerprinted safely")
 		case "unsafe_config_permissions":
 			return setupExistingServiceInfo{}, errors.New("the protected Euryphos configuration file must be root-owned, owner-readable and inaccessible to group/other users")
 		case "unsafe_config_digest":
@@ -395,6 +416,9 @@ func (a *setupApp) createExistingDeploymentPlan(w http.ResponseWriter, r *http.R
 			ServiceState: serviceInfo.ActiveState,
 			DatabasePath: serviceInfo.DatabasePath,
 			DatabaseSizeBytes: serviceInfo.DatabaseSizeBytes,
+			ConfigSHA256: serviceInfo.ConfigSHA256,
+			ConfigSizeBytes: serviceInfo.ConfigSizeBytes,
+			ConfigMode: serviceInfo.ConfigMode,
 		},
 		Actions: []string{
 			fmt.Sprintf("Upgrade the existing deployment %s on Master node %s; preserve the single-node embedded SQLite profile.", manifest.DeploymentID, manifest.MasterNodeID),
