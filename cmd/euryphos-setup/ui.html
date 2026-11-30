@@ -661,6 +661,31 @@ function renderOperationHistory(items,available,error){
        const publishedResult=document.createElement("p");publishedResult.className="notice hidden";
        publishedInspect.onclick=()=>inspectExistingDeploymentPublishedReleaseFromUI(op,publishedResult,publishedInspect);
        entry.append(published,publishedInspect,publishedResult);
+       if(record.activation_baseline){
+        const baseline=document.createElement("p");
+        baseline.textContent="Read-only activation baseline captured "+new Date(record.activation_baseline.captured_at).toLocaleString()+
+         " · previous release "+record.activation_baseline.previous_release_version+
+         " · service "+record.activation_baseline.service_active_state+"/"+record.activation_baseline.service_enabled_state+
+         " · SQLite schema "+record.activation_baseline.sqlite_user_version+
+         " · SHA-256 "+record.activation_baseline.digest+
+         ". No live changes were made; activation remains disabled.";
+        entry.append(baseline);
+       }else{
+        const activationNote=document.createElement("p");
+        activationNote.textContent="Capture the current activation baseline before any future service change. Setup rechecks the target, recovery copies, signed release, current symlink, systemd state, configuration and SQLite/WAL identity. This action is read-only and does not stop the service.";
+        const activationFile=document.createElement("input");
+        activationFile.type="file";activationFile.accept=".sqlite,application/octet-stream";
+        activationFile.setAttribute("aria-label","Reselect approved off-host SQLite recovery backup for activation baseline");
+        const activationDestination=document.createElement("input");
+        activationDestination.type="text";activationDestination.maxLength=128;
+        activationDestination.value=op.off_host_destination||"";
+        activationDestination.placeholder="Previously approved off-host destination label";
+        const activationButton=document.createElement("button");
+        activationButton.type="button";activationButton.textContent="Capture read-only activation baseline";
+        const activationResult=document.createElement("p");activationResult.className="notice hidden";
+        activationButton.onclick=()=>captureExistingOperationActivationBaseline(op,activationFile,activationDestination,activationResult,activationButton);
+        entry.append(activationNote,activationFile,activationDestination,activationButton,activationResult);
+       }
       }else{
        const publishInstructions=document.createElement("p");
        publishInstructions.textContent="Publish the prepared files into the installer-compatible versioned release directory. Setup rechecks the target, both recovery copies, live SQLite state, prepared payload and release provenance. The current symlink, systemd unit, running service, configuration and database remain unchanged.";
@@ -860,6 +885,40 @@ async function preflightExistingDeploymentOperation(operation,fileInput,destinat
   status.className="notice bad";status.textContent=e.message;
  }finally{
   button.disabled=false;button.textContent="Re-verify recovery and release before staging";
+ }
+}
+async function captureExistingOperationActivationBaseline(operation,fileInput,destinationInput,status,button){
+ const file=fileInput.files&&fileInput.files[0];
+ const destination=destinationInput.value.trim();
+ if(!file){status.className="notice bad";status.textContent="Select the exact approved off-host SQLite recovery file.";return}
+ if(file.name!==operation.backup_name){status.className="notice bad";status.textContent="The selected filename must match "+operation.backup_name+".";return}
+ if(Number(file.size)!==Number(operation.backup_size_bytes)){status.className="notice bad";status.textContent="The selected file size does not match the approved backup.";return}
+ if(destination!==(operation.off_host_destination||"")){status.className="notice bad";status.textContent="The destination label must match the approved record.";return}
+ const body=new FormData();
+ body.append("backup_file",file,file.name);
+ body.append("destination",destination);
+ const url="/api/preflight-existing-deployment-activation?operation_id="+encodeURIComponent(operation.id);
+ button.disabled=true;button.textContent="Rechecking and capturing baseline…";
+ status.className="notice";status.textContent="Rechecking the target, both recovery copies, signed release, old active release, systemd state, config and SQLite/WAL identity. This is a read-only operation.";
+ status.classList.remove("hidden");
+ try{
+  const response=await fetch(url,{method:"POST",headers:{"X-Euryphos-Setup-Token":setupToken},body,cache:"no-store"});
+  const data=await response.json().catch(()=>({error:"Unexpected local Setup response"}));
+  if(!response.ok)throw new Error(data.error||"Activation baseline capture failed");
+  if(data.activation_enabled!==false||data.execution_enabled!==false)throw new Error("The server returned an unexpected activation/execution state.");
+  const baseline=data.activation_baseline||{};
+  status.className="notice good";
+  status.textContent="Read-only activation baseline saved at "+new Date(baseline.captured_at).toLocaleString()+
+   " · previous release "+baseline.previous_release_version+
+   " · service "+baseline.service_active_state+"/"+baseline.service_enabled_state+
+   " · SQLite schema "+baseline.sqlite_user_version+
+   " · baseline SHA-256 "+baseline.digest+
+   ". No live files, service state or database were changed. Activation remains disabled.";
+  await refreshStatus();
+ }catch(e){
+  status.className="notice bad";status.textContent=e.message;
+ }finally{
+  button.disabled=false;button.textContent="Capture read-only activation baseline";
  }
 }
 async function inspectExistingDeploymentPublishedReleaseFromUI(operation,status,button){
