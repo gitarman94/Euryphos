@@ -252,8 +252,12 @@ func (a *setupApp) stageExistingDeploymentOperation(w http.ResponseWriter, r *ht
 
 	a.mu.Lock()
 	stillConnected = a.target == target && target.client == client && target.state.Connected &&
+		target.state.ExistingInstallation &&
 		target.state.Host == operation.Target.Host && target.state.Port == operation.Target.Port &&
-		target.state.Username == operation.Target.Username && target.state.Fingerprint == operation.Target.Fingerprint
+		target.state.Username == operation.Target.Username && target.state.Fingerprint == operation.Target.Fingerprint &&
+		strings.EqualFold(target.state.OS, operation.Target.OS) &&
+		target.state.Version == operation.Target.Version &&
+		target.state.Architecture == operation.Target.Architecture
 	a.mu.Unlock()
 
 	err = a.journal.update(operationID, func(current *setupOperation) error {
