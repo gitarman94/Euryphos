@@ -384,3 +384,38 @@ func TestSetupOperationJournalRecordsStepTransitions(t *testing.T) {
 		t.Fatal("installer transfer step was not present in the journal")
 	}
 }
+
+func TestSetupOperationJournalRecoversUncleanProcessExit(t *testing.T) {
+	store, err := openSetupOperationStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := testSetupOperationRecord(t)
+	record.State = "running"
+	now := time.Now().UTC()
+	record.ApprovedAt = &now
+	record.UpdatedAt = now
+	record.Steps[1].State = "running"
+	record.Steps[1].StartedAt = &now
+	if err := store.Create(record); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := openSetupOperationStore(store.directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.RecoverActive(); err != nil {
+		t.Fatalf("recover unclean process exit: %v", err)
+	}
+	recovered, err := reopened.Get(record.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered.State != "needs_reconciliation" || !recovered.Reconcile || recovered.FinishedAt == nil {
+		t.Fatalf("interrupted operation not marked for reconciliation: %+v", recovered)
+	}
+	if recovered.Steps[1].State != "interrupted" || recovered.Steps[1].FinishedAt == nil {
+		t.Fatalf("running step was not marked interrupted: %+v", recovered.Steps[1])
+	}
+}
