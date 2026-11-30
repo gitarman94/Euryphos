@@ -119,18 +119,17 @@ func parseUpgradeHostFacts(output string) (upgradeHostFacts, error) {
 			return upgradeHostFacts{}, fmt.Errorf("remote upgrade inspection is missing %s", key)
 		}
 	}
+	schemaVersion, err := strconv.Atoi(values["DATABASE_SCHEMA"])
+	if err != nil || schemaVersion < 0 {
+		return upgradeHostFacts{}, errors.New("remote upgrade inspection returned an invalid SQLite schema version")
+	}
 	return upgradeHostFacts{
 		ReleasePath: values["RELEASE"], ReleaseVersion: values["VERSION"],
 		DatabasePath: values["DATABASE"], DatabaseCheck: values["DATABASE_CHECK"],
-		DatabaseSchemaVersion: mustUpgradeInt(values["DATABASE_SCHEMA"]),
+		DatabaseSchemaVersion: schemaVersion,
 		BuildGoVersion: values["GO_VERSION"],
 		ServiceState: values["SERVICE_STATE"], ServiceEnabled: values["SERVICE_ENABLED"],
 	}, nil
-}
-
-func mustUpgradeInt(value string) int {
-	parsed, _ := strconv.Atoi(value)
-	return parsed
 }
 
 func supportedUpgradeGoVersion(value string) bool {
