@@ -500,7 +500,7 @@ func validateSetupOperationRecord(record setupOperationRecord) error {
 				return errors.New("remote protected configuration backup metadata is invalid")
 			}
 		}
-		if record.ExecutionStartedAt != nil && record.ExecutionStartedAt.Before(*record.ApprovedAt) {
+		if record.ExecutionStartedAt != nil && (record.ApprovedAt == nil || record.ExecutionStartedAt.Before(*record.ApprovedAt)) {
 			return errors.New("upgrade execution timestamp predates explicit approval")
 		}
 		if record.State == "approved_pending_execution" && record.ExecutionStartedAt != nil {
