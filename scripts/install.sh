@@ -483,6 +483,50 @@ if [[ "$MODE" == "upgrade" ]]; then
   confirm_upgrade_window
 fi
 
+install_gh_attestation_verifier() {
+  local architecture keyring_tmp gh_version
+  architecture="$(dpkg --print-architecture)"
+  case "$architecture" in
+    amd64|arm64) ;;
+    *) die "GitHub CLI attestation verification is not configured for Debian architecture $architecture." ;;
+  esac
+
+  # Pin the official GitHub CLI repository keyring to the SHA-256 published by
+  # GitHub CLI. APT then verifies package metadata and package signatures.
+  keyring_tmp="$(mktemp)"
+  if ! curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o "$keyring_tmp"; then
+    rm -f -- "$keyring_tmp"
+    die "Could not download the official GitHub CLI signing keyring."
+  fi
+  if ! printf '%s  %s\n' \
+    "6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b" \
+    "$keyring_tmp" | sha256sum -c --status -; then
+    rm -f -- "$keyring_tmp"
+    die "The GitHub CLI signing keyring checksum does not match the published value."
+  fi
+
+  install -d -o root -g root -m 0755 /etc/apt/keyrings /etc/apt/sources.list.d
+  install -o root -g root -m 0644 "$keyring_tmp" /etc/apt/keyrings/githubcli-archive-keyring.gpg
+  rm -f -- "$keyring_tmp"
+  printf 'deb [arch=%s signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' \
+    "$architecture" > /etc/apt/sources.list.d/github-cli.list
+
+  log "Refreshing package indexes for the signed GitHub CLI repository."
+  apt-get update
+  log "Installing GitHub CLI for signed release-provenance verification."
+  apt-get install -y --no-install-recommends gh
+  command -v gh >/dev/null 2>&1 || die "GitHub CLI installation did not provide gh."
+  if ! gh attestation verify --help 2>&1 | grep -Fq -- "--signer-workflow"; then
+    die "The installed GitHub CLI does not support strict attestation signer-workflow verification."
+  fi
+  gh_version="$(gh version | awk 'NR == 1 { print $3 }')"
+  [[ "$gh_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Could not determine the installed GitHub CLI version."
+  if ! dpkg --compare-versions "$gh_version" ge "2.63.0"; then
+    die "GitHub CLI $gh_version is too old for the required SLSA attestation verification."
+  fi
+  ui_ok "GitHub CLI $gh_version is installed for SLSA provenance verification."
+}
+
 ui_section "1/5  Install operating-system dependencies"
 export DEBIAN_FRONTEND=noninteractive
 log "Refreshing Debian package indexes."
@@ -490,9 +534,13 @@ apt-get update
 log "Installing required runtime and verification tools."
 apt-get install -y --no-install-recommends ca-certificates curl jq sqlite3 util-linux
 
-for command_name in curl jq sqlite3 sha256sum systemctl su runuser; do
+for command_name in curl jq sqlite3 sha256sum systemctl su runuser dpkg; do
   command -v "$command_name" >/dev/null 2>&1 || die "Required command not found after package installation: $command_name"
 done
+
+if [[ "${EURYPHOS_SOURCE_BUILD:-0}" != "1" ]]; then
+  install_gh_attestation_verifier
+fi
 
 if ! getent passwd euryphos >/dev/null 2>&1; then
   useradd --system --home-dir "$DATA_DIR" --create-home --shell /usr/sbin/nologin --user-group euryphos
@@ -782,6 +830,35 @@ fi
 ui_section "3/5  Verify and stage server package"
 [[ "$EXPECTED_SHA" =~ ^[[:xdigit:]]{64}$ ]] || die "The expected SHA-256 checksum is missing or invalid."
 printf '%s  %s\n' "$EXPECTED_SHA" "$ARCHIVE" | (cd "$TMP_DIR" && sha256sum -c -) || die "Package checksum verification failed."
+
+if [[ "${EURYPHOS_SOURCE_BUILD:-0}" != "1" ]]; then
+  [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]] ||
+    die "The selected release tag is not a supported semantic version."
+  command -v gh >/dev/null 2>&1 || die "GitHub CLI is required to verify release provenance."
+  local_signer_workflow="github.com/${OWNER}/${REPO}/.github/workflows/release.yml"
+  expected_source_ref="refs/tags/${VERSION}"
+
+  log "Verifying signed SLSA provenance for the Linux package."
+  if ! gh attestation verify "${TMP_DIR}/${ARCHIVE}" \
+    --repo "${OWNER}/${REPO}" \
+    --signer-workflow "$local_signer_workflow" \
+    --source-ref "$expected_source_ref" \
+    --predicate-type "https://slsa.dev/provenance/v1" \
+    --cert-oidc-issuer "https://token.actions.githubusercontent.com" \
+    --deny-self-hosted-runners; then
+    die "The release archive does not have valid provenance from the expected Euryphos release workflow and tag."
+  fi
+  if ! gh attestation verify "${TMP_DIR}/SHA256SUMS" \
+    --repo "${OWNER}/${REPO}" \
+    --signer-workflow "$local_signer_workflow" \
+    --source-ref "$expected_source_ref" \
+    --predicate-type "https://slsa.dev/provenance/v1" \
+    --cert-oidc-issuer "https://token.actions.githubusercontent.com" \
+    --deny-self-hosted-runners; then
+    die "SHA256SUMS does not have valid provenance from the expected Euryphos release workflow and tag."
+  fi
+  ui_ok "Release archive and SHA256SUMS provenance are valid for ${VERSION}."
+fi
 
 VERSION_DIR_NAME="${VERSION//[^A-Za-z0-9._-]/_}-${EXPECTED_SHA:0:12}"
 NEW_RELEASE="${RELEASES_DIR}/${VERSION_DIR_NAME}"
