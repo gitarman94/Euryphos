@@ -796,6 +796,138 @@ func (a *setupApp) status(w http.ResponseWriter, r *http.Request) {
 	writeSetup(w, http.StatusOK, a.statusSnapshot())
 }
 
+func (a *setupApp) recoverVerify(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		OperationID string `json:"operation_id"`
+	}
+	if !decodeSetupJSON(w, r, &req) {
+		return
+	}
+	if !setupPlanIDPattern.MatchString(req.OperationID) {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "a valid operation ID is required"})
+		return
+	}
+
+	a.mu.Lock()
+	if a.installing {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "another Setup operation is already running"})
+		return
+	}
+	target := a.target
+	journal := a.journal
+	if target == nil || target.client == nil || !target.state.Connected || journal == nil {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "connect to the target using its verified SSH host key before recovering the operation"})
+		return
+	}
+	record, err := journal.get(req.OperationID)
+	if err != nil {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusNotFound, apiResponse{"error": err.Error()})
+		return
+	}
+	if record.Type != "initial_install" || record.State != operationInterrupted {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "only an interrupted initial-install operation can be recovered this way"})
+		return
+	}
+	if len(record.Targets) != 1 {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the operation does not contain exactly one supported recovery target"})
+		return
+	}
+	journalTarget := record.Targets[0]
+	if !strings.EqualFold(target.state.Host, journalTarget.Host) ||
+		target.state.Port != journalTarget.Port ||
+		target.state.Username != journalTarget.Username {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the connected SSH target does not match the interrupted operation; reconnect to the original host and account"})
+		return
+	}
+	if !target.state.ExistingInstallation {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the target inspection did not find an Euryphos installation; manual inspection is required"})
+		return
+	}
+	client := target.client
+	sourceCommit := record.SourceCommit
+	a.mu.Unlock()
+
+	if !setupCommitPattern.MatchString(sourceCommit) {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the journal does not contain a valid pinned source commit"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	command := "set -eu; test \"$(systemctl is-active euryphos.service)\" = active; " +
+		"test -x /opt/euryphos/current/euryphos-server; " +
+		"version=\"$(cat /opt/euryphos/current/VERSION)\"; " +
+		"printf '__EURYPHOS_VERSION__=%s\\n' \"$version\"; " +
+		"health=\"$(curl -fsS --connect-timeout 3 --max-time 8 http://127.0.0.1:80/api/health)\"; " +
+		"printf '__EURYPHOS_HEALTH__=%s\\n' \"$health\""
+	output, err := remoteOutputWithContext(ctx, client, command)
+	if err != nil {
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "read-only recovery verification failed; the operation remains interrupted: " + err.Error()})
+		return
+	}
+	expectedVersion := "main-" + sourceCommit[:12]
+	actualVersion := captureValue(output, "__EURYPHOS_VERSION__=")
+	healthJSON := captureValue(output, "__EURYPHOS_HEALTH__=")
+	var health struct {
+		Status string `json:"status"`
+	}
+	if actualVersion != expectedVersion || json.Unmarshal([]byte(healthJSON), &health) != nil || health.Status != "ok" {
+		writeSetup(w, http.StatusConflict, apiResponse{
+			"error": "the target does not prove the approved release is fully active and healthy; the operation remains interrupted for manual inspection",
+			"expected_version": expectedVersion,
+			"observed_version": actualVersion,
+		})
+		return
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.target != target || target.client != client || a.installing {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the SSH connection changed during verification; reconnect and verify again"})
+		return
+	}
+	if err := journal.recoverByVerifiedPostconditions(record.ID); err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
+		return
+	}
+	a.installed = true
+	a.lastError = ""
+	a.appendLog(fmt.Sprintf("Recovered interrupted operation %s after read-only verification of release %s and Master health.", record.ID, expectedVersion))
+	writeSetup(w, http.StatusOK, apiResponse{"status": "operation_recovered", "operation_id": record.ID, "version": expectedVersion})
+}
+
+func remoteOutputWithContext(ctx context.Context, client *ssh.Client, command string) (string, error) {
+	session, err := client.NewSession()
+	if err != nil {
+		return "", fmt.Errorf("open SSH verification session: %w", err)
+	}
+	defer session.Close()
+	var stdout, stderr bytes.Buffer
+	session.Stdout = &stdout
+	session.Stderr = &stderr
+	if err := session.Start(command); err != nil {
+		return "", fmt.Errorf("start read-only SSH verification: %w", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- session.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			return "", fmt.Errorf("remote verification command failed: %w", err)
+		}
+		return stdout.String(), nil
+	case <-ctx.Done():
+		_ = session.Close()
+		return "", fmt.Errorf("remote verification timed out: %w", ctx.Err())
+	}
+}
+
 func (a *setupApp) disconnect(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	if a.installing {
