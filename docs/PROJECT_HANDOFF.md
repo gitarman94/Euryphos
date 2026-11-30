@@ -1255,7 +1255,7 @@ The Basic single-node P1.2 increment is implemented: the Layout screen presents 
 
 Next work should continue the dependency-ordered product requirements:
 1. Complete P1.4 dependency gates: add certificate/PKI/TLS inventory and renewal when the P2 runtime exists; add systemd service controls only with a constrained host helper and allowlist; connect existing-deployment Setup launch only after P1.5's SSH manifest inspection, existing-deployment operation workflow and workstation orchestration are implemented. Scheduled SQLite maintenance/retention/archive remains P4 work.
-2. Add manifest-driven existing-deployment inspection and SSH-based reconfiguration/upgrade orchestration (P1.5), including a durable operation journal, per-node results, resume and rollback contracts.
+2. Build on the newly implemented read-only SSH manifest inspection to add manifest-derived existing-deployment plan generation, explicit approval and per-node durable execution state (P1.5). Safe resume, idempotency, rollback contracts and supported repair/upgrade operations remain future substeps.
 3. Implement internal service mTLS and secure device identity once the certificate runtime exists.
 4. Integrate NATS and the external database backend; only then enable Custom/remote component layouts and multi-node deployment.
 5. Package signed workstation binaries for Windows, macOS and Linux; add Entra/GSSAPI adapters as separately scoped authentication work.
@@ -1329,14 +1329,16 @@ The `euryphos-pre-restore-*.sqlite` snapshot is retained after success for recov
 ## 26. P1.5 — durable workstation Setup operation journal foundation
 
 **Implementation date:** 2026-11-30  
-**Scope delivered:** durable local journal for the currently executable Basic initial-install workflow. This is the first P1.5 implementation increment; it does not complete existing-deployment orchestration.
+**Scope delivered:** (1) durable local journal for the currently executable Basic initial-install workflow, and (2) read-only inspection of an existing Master-held manifest over verified SSH. These are P1.5 foundations; existing-deployment mutation orchestration is not complete.
 
 ### Source files
 
 - `cmd/euryphos-setup/journal.go`: versioned journal document, operation/step/event models, validation, bounded retention, atomic persistence and interrupted-operation recovery classification.
 - `cmd/euryphos-setup/journal_test.go`: persistence/permission tests, restart interruption tests and symlink rejection.
-- `cmd/euryphos-setup/http.go`: create-plan, approval, install, health-check and first-admin bootstrap paths now update journal state. The local status API exposes journal availability, errors and recent operations.
-- `cmd/euryphos-setup/ui.html`: local Setup UI displays recent operation records and flags entries that require remote inspection.
+- `cmd/euryphos-setup/manifest.go` and `manifest_test.go`: fixed-path SSH manifest retrieval, ownership/permission/size checks, schema and node-identity validation tests.
+- `cmd/euryphos-setup/http.go`: create-plan, approval, install, health-check and first-admin bootstrap paths update journal state; a separate read-only existing-deployment inspection endpoint uses the verified SSH session.
+- `cmd/euryphos-setup/main.go`: registers the local-token-protected inspection endpoint.
+- `cmd/euryphos-setup/ui.html`: displays recent operation records and a read-only existing-deployment summary; no repair or upgrade action is exposed.
 
 ### Local storage and protection
 
@@ -1349,6 +1351,12 @@ The journal is stored on the administrator workstation under:
 The path is resolved using Go's `os.UserConfigDir()`; the exact parent is platform-dependent. The Euryphos and Setup directories are created with mode 0700, and the journal file is protected with mode 0600 where the operating system supports POSIX permissions. Updates are written to a private temporary file, synced, and atomically renamed into place. The directory is synced after publication where supported.
 
 The format is versioned. It has a 512 KiB size ceiling, keeps at most 40 operations, and bounds per-operation events. The store rejects symlink/special-file journal paths, unsupported schema versions, duplicate operation IDs, malformed integrity metadata, oversized records and trailing JSON data. If the store cannot be opened safely, Setup reports the journal error and refuses to issue a new plan or accept approval.
+
+### Read-only existing-deployment manifest inspection
+
+When SSH preflight detects an existing Euryphos installation, Setup offers **Inspect existing deployment**. It reads only the fixed path `/var/lib/euryphos/deployment/manifest.json` through the already verified SSH connection; the path and command are constants, not user-controlled shell input. This does not use the Master HTTPS endpoint and does not modify the remote host.
+
+Before returning the file, the remote command verifies the Euryphos deployment directories and manifest are not symlinks, the manifest is a regular file owned by `euryphos`, its mode is exactly `0600`, and its size is between 1 byte and 1 MiB. The read is capped at 1 MiB plus one byte to detect a concurrent size change. The workstation verifies the reported metadata/byte count, parses schema version 1, checks deployment and Master IDs, bounds collection sizes, rejects duplicate node IDs and requires the declared Master node to exist. The UI renders hostname/FQDN, addresses, platform, roles and component state/version using text-only DOM assignment. An invalid/inaccessible manifest fails closed; no upgrade or repair controls are enabled.
 
 ### What is persisted
 
@@ -1377,11 +1385,10 @@ The GitHub Actions Go validation workflow passed for commit `93e5bbb06ea94b610a9
 ### Remaining P1.5 work
 
 This increment does not yet:
-- Connect to an existing deployment and read/validate `/var/lib/euryphos/deployment/manifest.json` over authenticated SSH.
-- Render a manifest-derived read-only plan for an existing deployment.
+- Render an approved manifest-derived impact/change plan for an existing deployment. Current inspection is a read-only summary, not a proposed change set.
 - Persist or reconcile remote per-node execution state.
 - Implement resumable operation steps, idempotency contracts, safe retry, compensating actions or component rollback.
 - Add/remove nodes, change topology or coordinate component upgrades.
 - Connect the Main Server Maintenance page to launch an authorized workstation Setup lifecycle session.
 
-The next P1.5 implementation step is **existing-deployment SSH inspection**: reuse the verified OpenSSH trust boundary, inspect the existing Master manifest without requiring Master HTTPS, validate its schema and node identity, and render a read-only plan. It must not mutate the host or enable upgrade/reconfigure actions. After that inspection path is tested, continue with a durable operation/step model that can safely support supported lifecycle operations. Keep Custom, NATS, external SQL Server, multi-Master and unsupported component roles disabled until their runtime and rollback contracts exist.
+The next P1.5 implementation step is **manifest-derived plan generation**: convert the validated existing-deployment manifest into a read-only plan that summarizes detected nodes, roles, component versions and unsupported placements, along with the impact/backup/health checks required by a requested lifecycle operation. It must remain preview-only until each supported operation has a tested execution, idempotency, rollback and recovery contract. The next later increment can persist approved per-node plans and execution outcomes in a way that does not mistake a workstation's last observation for remote completion. Keep Custom, NATS, external SQL Server, multi-Master and unsupported component roles disabled until their runtime and rollback contracts exist.
