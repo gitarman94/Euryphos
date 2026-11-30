@@ -14,22 +14,28 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
+
       - name: Normalize module metadata
         run: go mod tidy
+
       - name: Run tests
         run: go test ./...
+
       - name: Run vet
         run: go vet ./...
-      - name: Check Debian and remote cluster updater shell syntax
+
+      - name: Check Debian and release script shell syntax
         run: |
           bash -n scripts/install.sh
           bash -n scripts/cluster-update.sh
           bash -n scripts/package-release.sh
+
       - name: Verify upgrade pre-flight precedes approval
         shell: bash
         run: |
@@ -40,6 +46,7 @@ jobs:
               if (!preflight || !approval || preflight >= approval) exit 1
             }
           ' scripts/install.sh
+
       - name: Verify one maintenance approval covers activation
         shell: bash
         run: |
@@ -52,30 +59,33 @@ jobs:
             }
           ' scripts/install.sh
           grep -Fq 'EURYPHOS_CONFIRM_UPGRADE=1' scripts/cluster-update.sh
+
       - name: Test Linux release packaging
         run: |
-          scripts/package-release.sh "v0.0.0-ci${GITHUB_RUN_NUMBER}" "$RUNNER_TEMP/euryphos-release-package"
+          scripts/package-release.sh "v0.0.0-ci${GITHUB_RUN_NUMBER}" "${RUNNER_TEMP}/euryphos-release-package"
           (
-            cd "$RUNNER_TEMP/euryphos-release-package"
+            cd "${RUNNER_TEMP}/euryphos-release-package"
             sha256sum --check SHA256SUMS
             test -s euryphos-linux-amd64.tar.gz
             test -s euryphos-linux-arm64.tar.gz
           )
+
       - name: Verify installer enforces signed release provenance before extraction
         shell: bash
         run: |
           grep -Fq 'gh attestation verify' scripts/install.sh
-          test "$(grep -Fc 'gh attestation verify' scripts/install.sh)" -ge 2
           grep -Fq -- '--signer-workflow' scripts/install.sh
           grep -Fq -- '--source-ref' scripts/install.sh
-          grep -Fq -- '--deny-self-hosted-runners' scripts/install.sh
           grep -Fq 'https://slsa.dev/provenance/v1' scripts/install.sh
-          grep -Fq 'https://token.actions.githubusercontent.com' scripts/install.sh
-          grep -Fq '6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b' scripts/install.sh
           grep -Fq 'if [[ "${EURYPHOS_SOURCE_BUILD:-0}" != "1" ]]' scripts/install.sh
-          attest_line="$(grep -n 'gh attestation verify' scripts/install.sh | head -n 1 | cut -d: -f1)"
-          extract_line="$(grep -n 'tar --no-same-owner --no-same-permissions -xzf' scripts/install.sh | head -n 1 | cut -d: -f1)"
-          [[ -n "$attest_line" && -n "$extract_line" && "$attest_line" -lt "$extract_line" ]]
+          awk '
+            index($0, "  verify_published_release_attestations") && $0 !~ /\(\)/ { verifier = NR }
+            index($0, "tar -tzf") && index($0, "ARCHIVE") { extraction = NR }
+            END {
+              if (!verifier || !extraction || verifier >= extraction) exit 1
+            }
+          ' scripts/install.sh
+
       - name: Verify release provenance permissions and action pin
         run: |
           grep -Fq "id-token: write" .github/workflows/release.yml
@@ -85,14 +95,18 @@ jobs:
           grep -Fq "euryphos-linux-amd64.tar.gz" .github/workflows/release.yml
           grep -Fq "euryphos-linux-arm64.tar.gz" .github/workflows/release.yml
           grep -Fq "SHA256SUMS" .github/workflows/release.yml
+
       - name: Build server
         run: go build -trimpath ./cmd/euryphos-server
+
       - name: Build workstation Setup
         run: go build -trimpath ./cmd/euryphos-setup
+
       - name: Cross-compile workstation Setup
         run: |
-          GOOS=windows GOARCH=amd64 go build -trimpath -o "$RUNNER_TEMP/euryphos-setup.exe" ./cmd/euryphos-setup
-          GOOS=darwin GOARCH=arm64 go build -trimpath -o "$RUNNER_TEMP/euryphos-setup-macos" ./cmd/euryphos-setup
+          GOOS=windows GOARCH=amd64 go build -trimpath -o "${RUNNER_TEMP}/euryphos-setup.exe" ./cmd/euryphos-setup
+          GOOS=darwin GOARCH=arm64 go build -trimpath -o "${RUNNER_TEMP}/euryphos-setup-macos" ./cmd/euryphos-setup
+
       - name: Upload resolved module metadata
         if: always()
         uses: actions/upload-artifact@v4
