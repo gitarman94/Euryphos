@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-11-29
+**Snapshot date:** 2026-11-30
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -1040,7 +1040,7 @@ Initial certificate generation/import and trust topology changes belong in Setup
 
 - The Main Server now has a distinct Maintenance navigation area and landing page. Account administration and the audit-log link are separated from fleet navigation.
 - Maintenance → Accounts supports account listing/creation, administrator/enroller role change, enable/disable and admin-driven password reset. Primary-account and active-admin safeguards, session revocation and audit writes are enforced server-side.
-- The workstation-driven Setup UI remains an on-demand local application for clean bootstrap. Existing-deployment reconfiguration, Maintenance-launched Setup and durable lifecycle journaling are not implemented.
+- The workstation-driven Setup UI remains an on-demand local application for clean bootstrap. P1.5.1 now persists Basic first-install plan, approval and step history in a workstation-side journal. Existing-deployment manifest inspection/reconfiguration, Maintenance-launched Setup, safe resume and rollback remain unimplemented.
 - The root/installer `reset-password` action is the break-glass route for a forgotten primary password or unavailable browser session, and its command is shown on the login page. Self-service password change and administrator-driven resets are implemented for authenticated accounts.
 - The Maintenance area now includes SQLite database status, integrity/foreign-key checks, optimize/passive checkpoint, verified manual backups, host-side restore, validated operational settings, a read-only deployment manifest view and filtered Maintenance audit. It still lacks PKI/certificate/TLS lifecycle, privileged systemd controls and launching workstation Setup for existing-deployment lifecycle operations.
 - Existing first-admin and password recovery mechanisms must not be removed until replacements are tested and an upgrade-safe transition is available. Prevent administrator lockout.
@@ -1178,7 +1178,8 @@ New Go application:
 - `cmd/euryphos-setup/http.go`: local UI/API controller, APT/source preflight orchestration, immutable plan creation and digest-based single approval, pinned installer transfer, remote install, streamed logs and first-admin creation.
 - `cmd/euryphos-setup/ssh.go`: SSH authentication, known-host verification, target preflight and remote system inspection.
 - `cmd/euryphos-setup/ui.html`: browser-based wizard rendered on the workstation.
-- `cmd/euryphos-setup/setup_test.go`: loopback/API, username and local known-host permissions tests.
+- `cmd/euryphos-setup/setup_test.go`: loopback/API, username, local known-host permissions, operation journal persistence/strict decoding and step-transition tests.
+- `cmd/euryphos-setup/operation_journal.go`: versioned workstation-local operation journal; it stores plan metadata and progress, never SSH credentials or installer bytes.
 
 Run from the repository root on the workstation (requires local Go toolchain for this development build):
 
@@ -1216,7 +1217,11 @@ The Layout screen's **Check package mirrors and generate plan** action invokes t
 
 The Review screen displays the plan ID/digest, target, profile, source commit, installer SHA-256, timestamps and action list. The **Approve this plan and install** request must present the matching plan ID and digest. Before accepting, the controller verifies plan expiry/integrity and installer bytes, then rechecks target ports, the exact source archive and APT mirrors. It executes the same in-memory installer bytes that were reviewed; it does not resolve `main` again or download a different installer during approval. Approval consumes the plan once. Reconnecting to another target invalidates the plan.
 
-This is an in-memory initial-install plan, not yet a durable Setup operation journal. A Setup-process exit loses the plan; persistent progress, resume, per-node results and recovery metadata remain part of P1.5. Debian package versions are not snapshot-pinned by this plan: the check verifies configured APT index/signature access, while the installer refreshes the live indexes and installs the versions then offered by those repositories.
+The approved installer bytes and live SSH connection remain in memory for the active Setup process; the journal intentionally does not persist either. P1.5.1 adds durable metadata and progress records at `os.UserConfigDir()/Euryphos/Setup/operations/<operation-id>.json` on the administrator workstation. A record contains operation identity/kind/state, target host/port/username and verified host-key fingerprint, plan ID/digest/profile, source commit, installer SHA-256, reviewed actions, approval and lifecycle timestamps, bounded step states and sanitized failures. The Setup UI lists the latest 50 records through the token-protected loopback `GET /api/operations` endpoint.
+
+The journal is versioned, limited to 1 MiB per record, decoded with unknown-field rejection and uses private directory/file permissions (0700/0600 on POSIX; Windows relies on the current user's configuration-directory ACL). Updates use a same-directory temporary file and atomic rename. It deliberately excludes passwords, key passphrases, private keys, SSH-agent credentials/tokens and installer content. If Setup exits during an operation, the journal marks the operation as requiring reconciliation and any active step as interrupted. On a later launch the UI can show the record, but it does not reconnect, re-download or resume automatically. The operator must inspect the remote host before retrying. Automatic resume, rollback metadata/contracts, per-node results and existing-deployment operations remain future P1.5 work.
+
+Debian package versions are not snapshot-pinned by this plan: the check verifies configured APT index/signature access, while the installer refreshes the live indexes and installs the versions then offered by those repositories.
 
 ### Current executable profile and installation
 
@@ -1243,7 +1248,7 @@ Ongoing account creation, role/enablement changes and administrator-driven passw
 - No HTTPS Master URL is needed to bootstrap a blank target. SSH encrypts the workstation-to-host connection before Euryphos is present.
 - The current Euryphos Main Server still does not implement its own TLS listener or consume the future imported/generated certificate configuration. Setup currently warns about this and does not claim HTTPS/mTLS is installed.
 - Certificate upload, self-signed service/web certificate generation, private CA, certificate renewal/rotation, and internal mTLS remain unimplemented.
-- Custom topology layout, node addition/removal, remote SQL Server, NATS, multi-Master, Windows remoting, coordinated multi-node upgrades and persistent Setup operation journal remain unimplemented.
+- Existing-deployment manifest inspection, repair/reconfiguration/upgrade, node addition/removal, Custom topology, remote SQL Server, NATS, multi-Master, Windows remoting, coordinated multi-node upgrades, automatic resume and rollback remain unimplemented. The workstation journal covers only Basic first-install metadata/progress.
 - Existing-cluster updates/reconfiguration are not yet handled by this local GUI. It detects existing Euryphos and refuses the clean-install path instead of overwriting it.
 - `scripts/cluster-update.sh` is an interim CLI helper for an already-running single Master. It retrieves the manifest using the Master HTTPS API, so it requires a valid, workstation-trusted HTTPS certificate. It is not the clean-install bootstrap path, and it is not a multi-node updater.
 
@@ -1254,8 +1259,8 @@ The Setup package tests cover target-preflight marker parsing, package-mirror fa
 The Basic single-node P1.2 increment is implemented: the Layout screen presents measured CPU/RAM/disk, required-port and GitHub facts; plan generation verifies the exact pinned source archive and configured APT repositories using isolated temporary APT state; Review displays the explicit action plan and SHA-256 digest; approval is tied to that plan, expires after 15 minutes, rechecks target blockers and executes the same pinned installer bytes. CPU/RAM/disk shortfalls remain warnings consistent with the installer. Custom and multi-node choices stay disabled.
 
 Next work should continue the dependency-ordered product requirements:
-1. Complete P1.4 dependency gates: add certificate/PKI/TLS inventory and renewal when the P2 runtime exists; add systemd service controls only with a constrained host helper and allowlist; connect existing-deployment Setup launch only after P1.5's approved operation journal and workstation orchestration exist. Scheduled SQLite maintenance/retention/archive remains P4 work.
-2. Add manifest-driven existing-deployment inspection and SSH-based reconfiguration/upgrade orchestration (P1.5), including a durable operation journal, per-node results, resume and rollback contracts.
+1. Complete P1.4 dependency gates: add certificate/PKI/TLS inventory and renewal when the P2 runtime exists; add systemd service controls only with a constrained host helper and allowlist; connect existing-deployment Setup launch only after P1.5's SSH inspection/execution and recovery requirements pass. Scheduled SQLite maintenance/retention/archive remains P4 work.
+2. Continue P1.5 from P1.5.2: implement read-only manifest inspection over verified SSH, then existing-deployment plan/approval, idempotent execution/reconciliation, safe resume/rollback contracts, multi-node orchestration and the authorized Maintenance launch path. P1.5.1's clean-install journal is implemented, but does not resume or roll back.
 3. Implement internal service mTLS and secure device identity once the certificate runtime exists.
 4. Integrate NATS and the external database backend; only then enable Custom/remote component layouts and multi-node deployment.
 5. Package signed workstation binaries for Windows, macOS and Linux; add Entra/GSSAPI adapters as separately scoped authentication work.
@@ -1282,7 +1287,7 @@ The always-running Main Server now exposes a separate **Maintenance** area in it
 
 The P1.4 Maintenance work is implemented for the existing Master + SQLite deployment profile: account lifecycle and password recovery, authenticated self-service password change, SQLite health/integrity/optimization, operator-triggered verified backup, host-installer restore with rollback and service health verification, the live device-presence/job-staleness settings, read-only deployment manifest/status, and filtered Maintenance audit. The browser does not attempt to restore its own database while the server is running.
 
-Dependency-gated items are still open: certificate/PKI/TLS inventory and renewal (P2 runtime prerequisite), privileged systemd start/stop/restart (requires a constrained host helper and service allowlist), and existing-deployment Setup launch/reconfigure/upgrade (requires P1.5's operation journal and workstation orchestration). Scheduled maintenance/retention/archive belongs to P4. The absence of email/SMS reset remains deliberate: the login page explains the host-root installer reset; no unauthenticated reset endpoint is exposed.
+Dependency-gated items are still open: certificate/PKI/TLS inventory and renewal (P2 runtime prerequisite), privileged systemd start/stop/restart (requires a constrained host helper and service allowlist), and existing-deployment Setup launch/reconfigure/upgrade (requires P1.5.2–P1.5.6 SSH inspection, planning, execution and recovery work). Scheduled maintenance/retention/archive belongs to P4. The absence of email/SMS reset remains deliberate: the login page explains the host-root installer reset; no unauthenticated reset endpoint is exposed.
 
 Tests cover account lifecycle, password-reset/session invalidation, self-service password-change CSRF/current-password/policy/audit behavior, database status/check/optimize/backup/download, offline restore and pre-restore snapshot, scoped audit filtering, and Maintenance UI module/recovery links. Check the latest CI run before treating this implementation as validated.
 
@@ -1320,5 +1325,5 @@ The `euryphos-pre-restore-*.sqlite` snapshot is retained after success for recov
 - Maintenance → Deployment reads `GET /api/v1/deployment/manifest` and shows deployment identity/profile and node platform/roles/component state. It is read-only.
 - Audit filtering accepts `scope=maintenance` for authentication/user/server/database/deployment events and `scope=fleet` for device/job/group/inventory events. Omitting the scope retains combined historical review. Unknown scopes are rejected.
 - The Main Server API health endpoint and SQLite status provide current process/database health. Systemd start/stop/restart controls are not exposed; those require a separately implemented constrained host helper and service allowlist.
-- The workstation Setup application is not launched by the browser. Existing-deployment inspection, repair/reconfiguration and upgrade launch require the P1.5 durable operation journal and workstation orchestration.
+- The workstation Setup application is not launched by the browser. Existing-deployment inspection, repair/reconfiguration and upgrade launch remain unavailable until P1.5.2–P1.5.6 are implemented and tested. The initial-install journal alone is not an existing-deployment orchestration mechanism.
 
