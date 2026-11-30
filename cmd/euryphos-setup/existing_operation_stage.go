@@ -101,11 +101,13 @@ final="$operation_dir/$asset_name"
 partial="$operation_dir/.$asset_name.$nonce.partial"
 if [[ ! -e "$stage_root" && ! -L "$stage_root" ]]; then
   install -d -o root -g root -m 0700 -- "$stage_root"
+  sync -f /var/lib/euryphos
 fi
 [[ -d "$stage_root" && ! -L "$stage_root" ]] || exit 27
 [[ "$(stat -c '%U:%G:%a' -- "$stage_root" 2>/dev/null || true)" == 'root:root:700' ]] || exit 28
 if [[ ! -e "$operation_dir" && ! -L "$operation_dir" ]]; then
   install -d -o root -g root -m 0700 -- "$operation_dir"
+  sync -f "$stage_root"
 fi
 [[ -d "$operation_dir" && ! -L "$operation_dir" ]] || exit 29
 [[ "$(stat -c '%U:%G:%a' -- "$operation_dir" 2>/dev/null || true)" == 'root:root:700' ]] || exit 30
@@ -122,7 +124,7 @@ actual_size="$(stat -c '%s' -- "$partial")"
 actual_sha="$(sha256sum -- "$partial" | awk '{print $1}')"
 [[ "$actual_sha" == "$expected_sha" ]] || exit 35
 gzip -t -- "$partial"
-listing="$(tar -tzf "$partial")"
+listing="$(tar -tzf "$partial" | head -n 34)"
 entry_count=0
 has_server=0
 has_service=0
@@ -328,7 +330,20 @@ func remoteInputOutputWithTimeout(client *ssh.Client, command string, input io.R
 	defer timer.Stop()
 	select {
 	case waitErr := <-waitDone:
-		copyErr := <-copyDone
+		var copyErr error
+		copyTimer := time.NewTimer(5 * time.Second)
+		select {
+		case copyErr = <-copyDone:
+		case <-copyTimer.C:
+			_ = session.Close()
+			return "", errors.New("remote staging command ended before the SSH archive stream closed; transfer outcome is uncertain")
+		}
+		if !copyTimer.Stop() {
+			select {
+			case <-copyTimer.C:
+			default:
+			}
+		}
 		if copyErr != nil {
 			return "", fmt.Errorf("transfer verified release archive over SSH: %w", copyErr)
 		}
