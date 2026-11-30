@@ -213,7 +213,7 @@ The job lifecycle is still **not** exactly-once execution or a complete retry sy
 
 ### Browser console
 
-The initial console is served at `/login` and `/console`. Fleet views include overview, Devices, device detail, duplicate review/merge, Groups and Jobs/per-device outcomes. Server administration is separated under **Maintenance**, with a landing page, Accounts and an audit-log link. Device detail includes system/category payloads and normalized network interfaces, disks, volumes and services. There is no Performance page yet. Maintenance is a partial implementation: certificate/TLS management, service health/controls, database operations, backup/restore, password recovery and deployment/Setup launch actions remain outstanding. The UI is an initial operator foundation, not a completed enterprise UX.
+The initial console is served at `/login` and `/console`. Fleet views include overview, Devices, device detail, duplicate review/merge, Groups and Jobs/per-device outcomes. Server administration is separated under **Maintenance**, with account lifecycle and password recovery, SQLite health/integrity/optimization, verified manual backup and host-side restore, live settings, read-only deployment status and filtered Maintenance audit for the current Master + SQLite profile. Certificate/TLS management, privileged service controls and deployment/Setup launch for existing deployments remain dependency-gated. Device detail includes system/category payloads and normalized network interfaces, disks, volumes and services. There is no Performance page yet. The UI is an initial operator foundation, not a completed enterprise UX.
 
 ### Inventory and performance telemetry boundary
 
@@ -1323,5 +1323,5 @@ The `euryphos-pre-restore-*.sqlite` snapshot is retained after success for recov
 - Maintenance → Deployment reads `GET /api/v1/deployment/manifest` and shows deployment identity/profile and node platform/roles/component state. It is read-only.
 - Audit filtering accepts `scope=maintenance` for authentication/user/server/database/deployment events and `scope=fleet` for device/job/group/inventory events. Omitting the scope retains combined historical review. Unknown scopes are rejected.
 - The Main Server API health endpoint and SQLite status provide current process/database health. Systemd start/stop/restart controls are not exposed; those require a separately implemented constrained host helper and service allowlist.
-- The workstation Setup application is not launched by the browser. Existing-deployment inspection, repair/reconfiguration and upgrade launch require the P1.5 durable operation journal and workstation orchestration.
+- The workstation Setup application is not launched by the browser. Existing-deployment inspection, repair/reconfiguration and upgrade launch require the remaining P1.5 manifest-inspection and orchestration work. The durable journal foundation now covers the Basic initial-install workflow.
 
