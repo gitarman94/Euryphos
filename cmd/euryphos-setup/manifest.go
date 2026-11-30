@@ -102,20 +102,30 @@ func (m setupDeploymentManifest) validate() error {
 				return errors.New("deployment manifest contains an oversized node address")
 			}
 		}
+		seenRoles := make(map[string]struct{}, len(node.Roles))
 		for _, role := range node.Roles {
 			if len(role) == 0 || len(role) > 64 {
 				return errors.New("deployment manifest contains an invalid role")
 			}
+			if _, exists := seenRoles[role]; exists {
+				return errors.New("deployment manifest contains duplicate node roles")
+			}
+			seenRoles[role] = struct{}{}
 		}
 		if len(node.Platform.Family) > 64 || len(node.Platform.Version) > 64 || len(node.Platform.Architecture) > 64 {
 			return errors.New("deployment manifest contains invalid platform metadata")
 		}
+		seenComponents := make(map[string]struct{}, len(node.Components))
 		for _, component := range node.Components {
 			if len(component.Name) == 0 || len(component.Name) > 64 ||
 				len(component.State) > 64 || len(component.Version) > 64 ||
 				len(component.Engine) > 64 || len(component.Placement) > 64 {
 				return errors.New("deployment manifest contains invalid component metadata")
 			}
+			if _, exists := seenComponents[component.Name]; exists {
+				return errors.New("deployment manifest contains duplicate component records")
+			}
+			seenComponents[component.Name] = struct{}{}
 		}
 	}
 	if !foundMaster {
