@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"net/http"
 	"strings"
 )
@@ -156,4 +155,3 @@ func (a *setupApp) inspectExistingDeploymentServiceQuiescence(w http.ResponseWri
 	})
 }
 
-var _ = errors.New
