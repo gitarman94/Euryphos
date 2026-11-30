@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -195,6 +196,9 @@ func (j *operationJournal) loadLocked() error {
 	if err := decoder.Decode(&file); err != nil {
 		return fmt.Errorf("decode Setup operation journal: %w", err)
 	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return errors.New("Setup operation journal contains trailing data")
+	}
 	if file.Version != operationJournalVersion {
 		return fmt.Errorf("unsupported Setup operation journal version %d", file.Version)
 	}
@@ -214,7 +218,7 @@ func (j *operationJournal) loadLocked() error {
 }
 
 func validateOperationRecord(record operationRecord) error {
-	if len(record.ID) != 32 || record.Type == "" || record.PlanDigest == "" {
+	if !setupPlanIDPattern.MatchString(record.ID) || record.Type == "" || !setupPlanDigestPattern.MatchString(record.PlanDigest) {
 		return errors.New("record identity, type or plan digest is missing")
 	}
 	switch record.State {
@@ -336,9 +340,18 @@ func (j *operationJournal) createPlan(plan *setupPlan) error {
 			return fmt.Errorf("operation %s is already %s; inspect it before creating another approved operation", existing.ID, existing.State)
 		}
 	}
+	previous := append([]operationRecord(nil), j.records...)
 	j.records = append(j.records, record)
 	j.pruneLocked()
-	return j.persistLocked()
+	if len(j.records) > maxOperationRecords {
+		j.records = previous
+		return errors.New("operation journal is full; archive or remove completed records before creating another plan")
+	}
+	if err := j.persistLocked(); err != nil {
+		j.records = previous
+		return err
+	}
+	return nil
 }
 
 func (j *operationJournal) approve(id, digest string) error {
@@ -445,6 +458,12 @@ func (j *operationJournal) fail(id, failure string) error {
 		}
 		record.State = operationFailed
 		record.Failure = boundedJournalText(failure, 2000)
+		for stepIndex := range record.Steps {
+			if record.Steps[stepIndex].State == operationStepRunning {
+				record.Steps[stepIndex].State = operationStepInterrupted
+				record.Steps[stepIndex].Error = "Step outcome could not be recorded reliably; inspect the target before retrying."
+			}
+		}
 		record.RecoveryState = operationRecoveryManualReview
 		record.RecoveryNotes = "The operation did not finish normally. Inspect the target over verified SSH before retrying; no automatic replay or rollback is available from this journal."
 		record.UpdatedAt = now
