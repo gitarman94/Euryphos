@@ -80,6 +80,7 @@ type existingOperationPreflightPayload struct {
 	VersionTag        string
 	SourceCommit      string
 	AssetName         string
+	AssetSizeBytes    int64
 	AssetSHA256       string
 	ChecksumsSHA256   string
 	PreflightAt       time.Time
@@ -255,6 +256,7 @@ func calculateExistingOperationPreflightDigest(
 		VersionTag: artifact.VersionTag,
 		SourceCommit: artifact.SourceCommit,
 		AssetName: artifact.AssetName,
+		AssetSizeBytes: artifact.AssetSizeBytes,
 		AssetSHA256: artifact.AssetSHA256,
 		ChecksumsSHA256: artifact.ChecksumsSHA256,
 		PreflightAt: at.UTC(),
