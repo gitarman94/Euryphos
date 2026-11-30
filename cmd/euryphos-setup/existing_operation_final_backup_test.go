@@ -1,6 +1,9 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"strings"
 	"strconv"
 	"testing"
@@ -11,18 +14,12 @@ func TestFinalRollbackBackupScriptRequiresStoppedServiceAndMatchesBaseline(t *te
 	review,evidence,now:=existingOperationTestInputs(t)
 	op,err:=newExistingDeploymentOperation(review,evidence,now);if err!=nil{t.Fatal(err)}
 	if err=approveExistingDeploymentOperation(&op,"root","APPROVE EURYPHOS OPERATION "+op.ID,now.Add(time.Minute));err!=nil{t.Fatal(err)}
-	op.ExistingOperation.PublishedAt=ptrTime(now.Add(90*time.Second))
-	op.ExistingOperation.PublishedReleasePath="/opt/euryphos/releases/"+existingOperationVersionDirectoryName(evidence.VersionTag,evidence.AssetSHA256)
-	op.ExistingOperation.PublishedVersionDirName=existingOperationVersionDirectoryName(evidence.VersionTag,evidence.AssetSHA256)
-	op.ExistingOperation.PublishedVersion=evidence.VersionTag
-	op.ExistingOperation.PublishedManifestSHA256=strings.Repeat("d",64)
-	op.ExistingOperation.PublishedReceiptSHA256=strings.Repeat("e",64)
-	op.Steps=append(op.Steps,
-		setupOperationStep{Name:"release_publication",Status:"succeeded",StartedAt:ptrTime(now.Add(time.Minute)),FinishedAt:op.ExistingOperation.PublishedAt},
-	)
-	baseline:=activationBaselineFixture(op,now.Add(2*time.Minute))
+	baseline:=prepareFinalBackupPublishedFixture(&op,evidence,now)
 	op.ExistingOperation.PreflightAt=ptrTime(now.Add(time.Minute+30*time.Second))
 	op.ExistingOperation.PreflightSHA256=baseline.PreflightSHA256
+	baseline.Digest=""
+	baselineDigest,err:=calculateExistingOperationActivationBaselineDigest(op,baseline);if err!=nil{t.Fatal(err)}
+	baseline.Digest=baselineDigest
 	op.ExistingOperation.ActivationBaseline=&baseline
 	op.Steps=append(op.Steps,setupOperationStep{Name:"activation_preflight",Status:"succeeded",StartedAt:ptrTime(now.Add(time.Minute+31*time.Second)),FinishedAt:ptrTime(now.Add(2*time.Minute))})
 	name,err:=existingOperationFinalBackupName(op,now.Add(3*time.Minute));if err!=nil{t.Fatal(err)}
@@ -39,7 +36,7 @@ func TestFinalRollbackBackupNameAndParserBindOperationBaseline(t *testing.T) {
 	review,evidence,now:=existingOperationTestInputs(t)
 	op,err:=newExistingDeploymentOperation(review,evidence,now);if err!=nil{t.Fatal(err)}
 	if err=approveExistingDeploymentOperation(&op,"root","APPROVE EURYPHOS OPERATION "+op.ID,now.Add(time.Minute));err!=nil{t.Fatal(err)}
-	baseline:=activationBaselineFixture(op,now.Add(2*time.Minute))
+	baseline:=prepareFinalBackupPublishedFixture(&op,evidence,now)
 	baseline.Digest=""
 	digest,err:=calculateExistingOperationActivationBaselineDigest(op,baseline);if err!=nil{t.Fatal(err)}
 	baseline.Digest=digest
@@ -78,4 +75,34 @@ func activationBaselineFixture(op setupOperation,at time.Time) existingOperation
 		PreflightSHA256:strings.Repeat("f",64),PreflightAt:at.Add(-time.Second),
 		Digest:strings.Repeat("1",64),
 	}
+}
+
+func prepareFinalBackupPublishedFixture(op *setupOperation,evidence setupReleaseVerificationEvidence,now time.Time) existingOperationActivationBaseline {
+	record:=op.ExistingOperation
+	publishedAt:=now.Add(90*time.Second)
+	record.PublishedAt=&publishedAt
+	record.PublishedReleasePath="/opt/euryphos/releases/"+existingOperationVersionDirectoryName(evidence.VersionTag,evidence.AssetSHA256)
+	record.PublishedVersionDirName=existingOperationVersionDirectoryName(evidence.VersionTag,evidence.AssetSHA256)
+	record.PublishedVersion=evidence.VersionTag
+	record.PublishedManifestSHA256=strings.Repeat("d",64)
+	record.PublishedReceiptSHA256=strings.Repeat("e",64)
+	op.Steps=append(op.Steps,setupOperationStep{
+		Name:"release_publication",Status:"succeeded",
+		StartedAt:ptrTime(now.Add(time.Minute)),FinishedAt:&publishedAt,
+	})
+	baseline:=activationBaselineFixture(*op,now.Add(2*time.Minute))
+	livePayload:=struct{
+		InstalledReleaseVersion string `json:"installed_release_version"`
+		InstalledBinarySHA256 string `json:"installed_binary_sha256"`
+		DatabasePath string `json:"database_path"`
+	}{
+		InstalledReleaseVersion:baseline.PreviousReleaseVersion,
+		InstalledBinarySHA256:strings.ToLower(baseline.PreviousBinarySHA256),
+		DatabasePath:baseline.DatabasePath,
+	}
+	encoded,err:=json.Marshal(livePayload)
+	if err!=nil{panic(err)}
+	sum:=sha256.Sum256(encoded)
+	op.LiveIdentitySHA256=hex.EncodeToString(sum[:])
+	return baseline
 }
