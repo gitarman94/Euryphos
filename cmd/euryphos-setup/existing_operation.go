@@ -93,6 +93,16 @@ type setupExistingOperationRecord struct {
 	PublishedPreflightSHA256   string                          `json:"published_preflight_sha256,omitempty"`
 	PublishedPreflightAt       *time.Time                      `json:"published_preflight_at,omitempty"`
 	ActivationBaseline         *existingOperationActivationBaseline `json:"activation_baseline,omitempty"`
+	FinalRollbackBackupAt             *time.Time `json:"final_rollback_backup_at,omitempty"`
+	FinalRollbackBackupName            string    `json:"final_rollback_backup_name,omitempty"`
+	FinalRollbackBackupSizeBytes       uint64    `json:"final_rollback_backup_size_bytes,omitempty"`
+	FinalRollbackBackupSHA256          string    `json:"final_rollback_backup_sha256,omitempty"`
+	FinalRollbackBackupReceiptSHA256   string    `json:"final_rollback_backup_receipt_sha256,omitempty"`
+	FinalRollbackBackupBaselineSHA256  string    `json:"final_rollback_backup_baseline_sha256,omitempty"`
+	FinalRollbackOffHostVerifiedAt     *time.Time `json:"final_rollback_offhost_verified_at,omitempty"`
+	FinalRollbackOffHostSizeBytes      uint64    `json:"final_rollback_offhost_size_bytes,omitempty"`
+	FinalRollbackOffHostSHA256         string    `json:"final_rollback_offhost_sha256,omitempty"`
+	FinalRollbackOffHostDestination    string    `json:"final_rollback_offhost_destination,omitempty"`
 }
 
 func newExistingDeploymentOperation(review setupOperation, artifact setupReleaseVerificationEvidence, now time.Time) (setupOperation, error) {
@@ -530,6 +540,43 @@ func validateExistingOperationRecord(operation setupOperation) error {
 	} else {
 		if err := validateExistingOperationActivationBaseline(operation, *record.ActivationBaseline); err != nil {
 			return err
+		}
+	}
+
+	if record.FinalRollbackBackupAt == nil {
+		if record.FinalRollbackBackupName != "" || record.FinalRollbackBackupSizeBytes != 0 ||
+			record.FinalRollbackBackupSHA256 != "" || record.FinalRollbackBackupReceiptSHA256 != "" ||
+			record.FinalRollbackBackupBaselineSHA256 != "" || successfulExistingOperationStep(operation, "final_recovery_snapshot") {
+			return errors.New("final rollback snapshot metadata is incomplete")
+		}
+	} else {
+		if record.ActivationBaseline == nil ||
+			!record.FinalRollbackBackupAt.After(record.ActivationBaseline.CapturedAt) ||
+			!existingBackupNamePattern.MatchString(record.FinalRollbackBackupName) ||
+			record.FinalRollbackBackupSizeBytes == 0 ||
+			record.FinalRollbackBackupSizeBytes > uint64(existingOperationOffHostMaxBytes) ||
+			!setupPlanDigestPattern.MatchString(record.FinalRollbackBackupSHA256) ||
+			!setupPlanDigestPattern.MatchString(record.FinalRollbackBackupReceiptSHA256) ||
+			record.FinalRollbackBackupBaselineSHA256 != record.ActivationBaseline.Digest ||
+			!successfulExistingOperationStep(operation, "final_recovery_snapshot") {
+			return errors.New("final stopped-service rollback snapshot receipt is invalid")
+		}
+	}
+	if record.FinalRollbackOffHostVerifiedAt == nil {
+		if record.FinalRollbackOffHostSizeBytes != 0 || record.FinalRollbackOffHostSHA256 != "" ||
+			record.FinalRollbackOffHostDestination != "" ||
+			successfulExistingOperationStep(operation, "final_recovery_offhost_verification") {
+			return errors.New("final rollback off-host verification metadata is incomplete")
+		}
+	} else {
+		if record.FinalRollbackBackupAt == nil ||
+			!record.FinalRollbackOffHostVerifiedAt.After(*record.FinalRollbackBackupAt) ||
+			record.FinalRollbackOffHostSizeBytes != record.FinalRollbackBackupSizeBytes ||
+			record.FinalRollbackOffHostSHA256 != record.FinalRollbackBackupSHA256 ||
+			!validOffHostDestinationLabel(record.FinalRollbackOffHostDestination) ||
+			record.FinalRollbackOffHostDestination != operation.OffHostDestination ||
+			!successfulExistingOperationStep(operation, "final_recovery_offhost_verification") {
+			return errors.New("final rollback off-host recovery receipt is invalid")
 		}
 	}
 
