@@ -259,10 +259,10 @@ function renderDeploymentInspection(inspection){
  addRow("Installed Master version",inspection.installed_version);
  addRow("Current API listener",inspection.api_listen);
  addRow("Current Web UI listener",inspection.ui_listen);
- const apiPort=String(inspection.api_listen||"").split(":").pop();
- const uiPort=String(inspection.ui_listen||"").split(":").pop();
- document.getElementById("repair-api-port").value=/^\\d+$/.test(apiPort)?apiPort:"";
- document.getElementById("repair-ui-port").value=/^\\d+$/.test(uiPort)?uiPort:"";
+ const apiMatch=String(inspection.api_listen||"").match(/:([0-9]+)$/);
+ const uiMatch=String(inspection.ui_listen||"").match(/:([0-9]+)$/);
+ document.getElementById("repair-api-port").value=apiMatch?apiMatch[1]:"";
+ document.getElementById("repair-ui-port").value=uiMatch?uiMatch[1]:"";
  const identity=document.createElement("p");
  identity.className=inspection.target_matches_master?"notice good":"notice warn";
  identity.textContent=inspection.identity_summary||"Master identity has not been verified.";
