@@ -553,6 +553,6 @@ func (a *setupApp) createUpgradePlan(w http.ResponseWriter, r *http.Request) {
 	a.lastError = ""
 	a.lastOperationResult = ""
 	a.mu.Unlock()
-	a.appendLog(fmt.Sprintf("Created read-only single-node upgrade plan %s for %s, pinned to source commit %s and archive SHA-256 %s.", plan.ID, facts.ReleaseVersion, sha[:12], plan.SourceArchiveSHA256))
+	a.appendLog(fmt.Sprintf("Created single-node upgrade plan %s for %s, pinned to source commit %s, archive SHA-256 %s and SQLite schema %d → %d.", plan.ID, facts.ReleaseVersion, sha[:12], plan.SourceArchiveSHA256, baseline.DatabaseSchemaVersion, baseline.TargetSchemaVersion))
 	writeSetup(w, http.StatusOK, apiResponse{"status": "upgrade_plan_ready", "plan": plan})
 }
