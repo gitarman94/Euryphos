@@ -14,12 +14,15 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/gitarman94/euryphos/internal/deploymentmanifest"
 )
 
 //go:embed ui.html
@@ -42,6 +45,8 @@ type setupApp struct {
 	journal        *operationJournal
 	journalPath    string
 	journalInitErr error
+	deployment     *deploymentInspection
+	deploymentErr  string
 	installWG      sync.WaitGroup
 }
 
@@ -51,6 +56,17 @@ var setupPlanIDPattern = regexp.MustCompile("^[a-f0-9]{32}$")
 var setupPlanDigestPattern = regexp.MustCompile("^[a-f0-9]{64}$")
 
 type apiResponse map[string]any
+
+type deploymentInspection struct {
+	Manifest             deploymentmanifest.Manifest `json:"manifest"`
+	Master               deploymentmanifest.Node     `json:"master"`
+	TargetMatchesMaster  bool                         `json:"target_matches_master"`
+	IdentitySummary      string                       `json:"identity_summary"`
+	ServiceState         string                       `json:"service_state"`
+	InstalledVersion     string                       `json:"installed_version"`
+	InspectedAt          time.Time                    `json:"inspected_at"`
+	Warnings             []string                     `json:"warnings"`
+}
 
 type setupPlan struct {
 	ID              string      `json:"id"`
@@ -100,8 +116,10 @@ type setupStatus struct {
 	AdminCreated bool              `json:"admin_created"`
 	LastError    string            `json:"last_error"`
 	Logs         []string          `json:"logs"`
-	Operations   []operationRecord `json:"operations"`
-	JournalError string            `json:"journal_error,omitempty"`
+	Operations        []operationRecord      `json:"operations"`
+	JournalError      string                 `json:"journal_error,omitempty"`
+	Deployment        *deploymentInspection  `json:"deployment,omitempty"`
+	DeploymentError   string                 `json:"deployment_error,omitempty"`
 }
 
 func newSetupApp(token string) *setupApp {
