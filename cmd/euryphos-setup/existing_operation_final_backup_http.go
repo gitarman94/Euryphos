@@ -99,8 +99,11 @@ func (a *setupApp) createFinalRollbackSnapshot(w http.ResponseWriter, r *http.Re
 	}
 	if operation.Status != setupOperationApproved || operation.RequiresInspection ||
 		record.ActivationBaseline == nil ||
-		!successfulExistingOperationStep(operation, "activation_preflight") {
-		writeSetup(w, http.StatusConflict, apiResponse{"error": "a valid approved operation and saved read-only activation baseline are required"})
+		!successfulExistingOperationStep(operation, "activation_preflight") ||
+		record.ServiceQuiescedAt == nil ||
+		!setupPlanDigestPattern.MatchString(record.ServiceQuiescenceReceiptSHA256) ||
+		!successfulExistingOperationStep(operation, "service_quiescence") {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "a valid approved operation, saved activation baseline and confirmed inactive service are required"})
 		return
 	}
 	if record.FinalRollbackBackupAt != nil {
