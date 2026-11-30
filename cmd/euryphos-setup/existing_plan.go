@@ -52,6 +52,7 @@ type existingDeploymentPlan struct {
 	ApprovalEnabled    bool                   `json:"approval_enabled"`
 	Readiness          string                 `json:"readiness"`
 	DeploymentID       string                 `json:"deployment_id"`
+	ManifestSHA256     string                 `json:"manifest_sha256"`
 	DeploymentProfile  string                 `json:"deployment_profile"`
 	ManifestSchema     int                    `json:"manifest_schema_version"`
 	MasterNodeID       string                 `json:"master_node_id"`
@@ -75,6 +76,7 @@ type existingDeploymentPlanDigestPayload struct {
 	ApprovalEnabled    bool                   `json:"approval_enabled"`
 	Readiness          string                 `json:"readiness"`
 	DeploymentID       string                 `json:"deployment_id"`
+	ManifestSHA256     string                 `json:"manifest_sha256"`
 	DeploymentProfile  string                 `json:"deployment_profile"`
 	ManifestSchema     int                    `json:"manifest_schema_version"`
 	MasterNodeID       string                 `json:"master_node_id"`
@@ -120,6 +122,7 @@ func buildExistingDeploymentPlan(manifest setupDeploymentManifest, target target
 		ApprovalEnabled:   false,
 		Readiness:         "reviewable_profile",
 		DeploymentID:      manifest.DeploymentID,
+		ManifestSHA256:    calculateDeploymentManifestFingerprint(manifest),
 		DeploymentProfile: manifest.Profile,
 		ManifestSchema:    manifest.SchemaVersion,
 		MasterNodeID:      manifest.MasterNodeID,
@@ -314,13 +317,22 @@ func buildExistingDeploymentPlan(manifest setupDeploymentManifest, target target
 	return plan, nil
 }
 
+func calculateDeploymentManifestFingerprint(manifest setupDeploymentManifest) string {
+	encoded, err := json.Marshal(manifest)
+	if err != nil {
+		return ""
+	}
+	digest := sha256.Sum256(encoded)
+	return hex.EncodeToString(digest[:])
+}
+
 func calculateExistingDeploymentPlanDigest(plan existingDeploymentPlan) (string, error) {
 	payload := existingDeploymentPlanDigestPayload{
 		ID: plan.ID, GeneratedAt: plan.GeneratedAt,
 		Operation: plan.Operation, OperationLabel: plan.OperationLabel,
 		Disposition: plan.Disposition, ExecutionEnabled: plan.ExecutionEnabled,
 		ApprovalEnabled: plan.ApprovalEnabled, Readiness: plan.Readiness,
-		DeploymentID: plan.DeploymentID, DeploymentProfile: plan.DeploymentProfile,
+		DeploymentID: plan.DeploymentID, ManifestSHA256: plan.ManifestSHA256, DeploymentProfile: plan.DeploymentProfile,
 		ManifestSchema: plan.ManifestSchema, MasterNodeID: plan.MasterNodeID,
 		Target: plan.Target, Nodes: plan.Nodes, Findings: plan.Findings,
 		Impact: plan.Impact, RequiredChecks: plan.RequiredChecks,

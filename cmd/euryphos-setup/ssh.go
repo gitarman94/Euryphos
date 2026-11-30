@@ -122,8 +122,9 @@ func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 		return targetState{}, err
 	}
 	address := net.JoinHostPort(req.Host, fmt.Sprint(req.Port))
+	hostKeyCallback, verifiedFingerprint := a.knownHostCallback()
 	client, err := dialSSH(address, &ssh.ClientConfig{
-		User: req.Username, Auth: auth, HostKeyCallback: a.knownHostCallback(),
+		User: req.Username, Auth: auth, HostKeyCallback: hostKeyCallback,
 		Timeout: 15 * time.Second,
 	})
 	if err != nil {
@@ -154,6 +155,7 @@ func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 		if authCloser != nil { _ = authCloser.Close() }
 		return targetState{}, err
 	}
+	state.Fingerprint = *verifiedFingerprint
 	a.mu.Lock()
 	a.closeTargetLocked()
 	a.target = &targetConnection{client: client, state: state, useSudo: useSudo, authCloser: authCloser}
@@ -230,16 +232,18 @@ func dialSSH(address string, config *ssh.ClientConfig) (*ssh.Client, error) {
 	return ssh.NewClient(clientConn, chans, reqs), nil
 }
 
-func (a *setupApp) knownHostCallback() ssh.HostKeyCallback {
+func (a *setupApp) knownHostCallback() (ssh.HostKeyCallback, *string) {
+	var verifiedFingerprint string
 	callback, err := knownhosts.New(a.knownHostsPath)
 	if err != nil {
 		return func(string, net.Addr, ssh.PublicKey) error {
 			return fmt.Errorf("load workstation known-hosts file: %w", err)
-		}
+		}, &verifiedFingerprint
 	}
 	return func(host string, remote net.Addr, key ssh.PublicKey) error {
 		err := callback(host, remote, key)
 		if err == nil {
+			verifiedFingerprint = ssh.FingerprintSHA256(key)
 			return nil
 		}
 		var keyErr *knownhosts.KeyError
@@ -251,21 +255,28 @@ func (a *setupApp) knownHostCallback() ssh.HostKeyCallback {
 			return errHostKeyApprovalRequired
 		}
 		return fmt.Errorf("SSH host-key verification failed (a changed or invalid host key is not accepted): %w", err)
-	}
+	}, &verifiedFingerprint
 }
 
 func (a *setupApp) approvePendingHostKey(fingerprint string) error {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.pending == nil || a.pending.publicKey == nil || a.pendingKeyHost == "" {
+	pending := a.pending
+	pendingHost := a.pendingKeyHost
+	knownHostsPath := a.knownHostsPath
+	if pending == nil || pending.publicKey == nil || pendingHost == "" {
+		a.mu.Unlock()
 		return errors.New("there is no pending SSH host key to approve")
 	}
-	expected := ssh.FingerprintSHA256(a.pending.publicKey)
-	if fingerprint == "" || fingerprint != expected || fingerprint != a.pending.fingerprint {
+	expected := ssh.FingerprintSHA256(pending.publicKey)
+	if fingerprint == "" || fingerprint != expected || fingerprint != pending.fingerprint {
+		a.mu.Unlock()
 		return errors.New("host-key fingerprint did not match the pending remote server")
 	}
-	line := knownhosts.Line([]string{a.pendingKeyHost}, a.pending.publicKey) + string([]byte{10})
-	file, err := os.OpenFile(a.knownHostsPath, os.O_APPEND|os.O_WRONLY, 0600)
+	pendingCopy := *pending
+	a.mu.Unlock()
+
+	line := knownhosts.Line([]string{pendingHost}, pendingCopy.publicKey) + string([]byte{10})
+	file, err := os.OpenFile(knownHostsPath, os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
 		return fmt.Errorf("save trusted SSH host key: %w", err)
 	}
@@ -277,28 +288,41 @@ func (a *setupApp) approvePendingHostKey(fingerprint string) error {
 		return fmt.Errorf("close trusted SSH host key file: %w", err)
 	}
 
-	address := net.JoinHostPort(a.pending.host, fmt.Sprint(a.pending.port))
+	address := net.JoinHostPort(pendingCopy.host, fmt.Sprint(pendingCopy.port))
+	hostKeyCallback, verifiedFingerprint := a.knownHostCallback()
 	cfg := &ssh.ClientConfig{
-		User: a.pending.username, Auth: a.pending.auth,
-		HostKeyCallback: a.knownHostCallback(), Timeout: 15 * time.Second,
+		User: pendingCopy.username, Auth: pendingCopy.auth,
+		HostKeyCallback: hostKeyCallback, Timeout: 15 * time.Second,
 	}
 	client, err := dialSSH(address, cfg)
 	if err != nil {
 		return fmt.Errorf("SSH connection failed after host-key approval: %w", err)
 	}
-	state, useSudo, err := inspectTarget(client, a.pending.host, a.pending.port, a.pending.username)
+	state, useSudo, err := inspectTarget(client, pendingCopy.host, pendingCopy.port, pendingCopy.username)
 	if err != nil {
 		_ = client.Close()
 		return err
 	}
+	if *verifiedFingerprint == "" || *verifiedFingerprint != fingerprint {
+		_ = client.Close()
+		return errors.New("the established SSH host key did not match the explicitly approved fingerprint")
+	}
+	state.Fingerprint = *verifiedFingerprint
+
+	a.mu.Lock()
+	if a.pending != pending || a.pendingKeyHost != pendingHost {
+		a.mu.Unlock()
+		_ = client.Close()
+		return errors.New("the pending SSH target changed during host-key approval; reconnect and verify it again")
+	}
 	a.closeTargetLocked()
-	a.target = &targetConnection{client: client, state: state, useSudo: useSudo, authCloser: a.pending.authCloser}
+	a.target = &targetConnection{client: client, state: state, useSudo: useSudo, authCloser: pendingCopy.authCloser}
 	a.pending = nil
 	a.pendingKey = nil
 	a.pendingKeyHost = ""
+	a.mu.Unlock()
 	return nil
 }
-
 func inspectTarget(client *ssh.Client, host string, port int, username string) (targetState, bool, error) {
 	command := "printf '__EURYPHOS_UID__='; id -u; " +
 		"printf '__EURYPHOS_SUDO_UID__='; sudo -n id -u 2>/dev/null || true; " +

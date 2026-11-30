@@ -194,6 +194,106 @@ func TestExistingDeploymentPlanAPIRejectsUnsupportedOperation(t *testing.T) {
 	}
 }
  
+func healthyExistingLiveInspection(t *testing.T) existingLiveInspection {
+	t.Helper()
+	live, err := parseExistingLiveInspectionOutput(validExistingLiveOutput, time.Date(2026, 11, 30, 17, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("parse healthy live fixture: %v", err)
+	}
+	live.InstalledRelease.Value = "0.1.0"
+	return live
+}
+
+func TestExistingDeploymentPlanIncludesManifestFingerprint(t *testing.T) {
+	manifest := validReviewManifest(t)
+	plan, err := buildExistingDeploymentPlan(manifest, reviewTarget(), existingPlanUpgrade, time.Now(), healthyExistingLiveInspection(t))
+	if err != nil {
+		t.Fatalf("build plan: %v", err)
+	}
+	if !existingLiveHashPattern.MatchString(plan.ManifestSHA256) {
+		t.Fatalf("manifest fingerprint is not a SHA-256 value: %q", plan.ManifestSHA256)
+	}
+	changed := validReviewManifest(t)
+	changed.Nodes[0].Hostname = "renamed.example.test"
+	if got := calculateDeploymentManifestFingerprint(changed); got == plan.ManifestSHA256 {
+		t.Fatal("manifest fingerprint did not change when manifest content changed")
+	}
+	altered := plan
+	altered.ManifestSHA256 = strings.Repeat("1", 64)
+	alteredDigest, err := calculateExistingDeploymentPlanDigest(altered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if alteredDigest == plan.Digest {
+		t.Fatal("plan digest does not bind the full manifest fingerprint")
+	}
+}
+
+func TestExistingDeploymentPlanUsesLivePreflightAndBlocksUnsafeUpgrade(t *testing.T) {
+	live := healthyExistingLiveInspection(t)
+	plan, err := buildExistingDeploymentPlan(validReviewManifest(t), reviewTarget(), existingPlanUpgrade, time.Now(), live)
+	if err != nil {
+		t.Fatalf("build plan with healthy live preflight: %v", err)
+	}
+	if plan.Readiness != "reviewable_profile" || len(plan.PreflightBlockers) != 0 {
+		t.Fatalf("healthy live preflight should not introduce blockers: readiness=%s blockers=%v", plan.Readiness, plan.PreflightBlockers)
+	}
+	if !containsFinding(plan.Findings, "live_inspection_captured") ||
+		!containsFinding(plan.Findings, "target_release_not_selected") {
+		t.Fatalf("live inspection findings are missing: %+v", plan.Findings)
+	}
+	live.DatabaseHealth = existingLiveCheck{Status: "unknown", Value: "unavailable", Detail: "SQLite checks could not run."}
+	plan, err = buildExistingDeploymentPlan(validReviewManifest(t), reviewTarget(), existingPlanUpgrade, time.Now(), live)
+	if err != nil {
+		t.Fatalf("build plan with unknown database health: %v", err)
+	}
+	if plan.Readiness != "blocked_live_preflight" || len(plan.PreflightBlockers) == 0 ||
+		!containsFinding(plan.Findings, "live_database_health_not_verified") {
+		t.Fatalf("unknown database health must block the live preflight: %+v", plan)
+	}
+	if plan.ExecutionEnabled || plan.ApprovalEnabled {
+		t.Fatal("live preflight must not enable approval or execution")
+	}
+}
+
+func TestExistingDeploymentRepairCanReviewStoppedServiceButNotUnverifiedDatabase(t *testing.T) {
+	live := healthyExistingLiveInspection(t)
+	live.Service = existingLiveCheck{Status: "warning", Value: "inactive (dead)", Detail: "The service is stopped."}
+	live.RunningProcess = existingLiveCheck{Status: "warning", Value: "unknown", Detail: "No running service process."}
+	live.MasterHealth = existingLiveCheck{Status: "failed", Value: "failed", Detail: "The health endpoint is unavailable."}
+	plan, err := buildExistingDeploymentPlan(validReviewManifest(t), reviewTarget(), existingPlanRepair, time.Now(), live)
+	if err != nil {
+		t.Fatalf("build repair readiness review: %v", err)
+	}
+	if plan.Readiness != "reviewable_profile" || len(plan.PreflightBlockers) != 0 {
+		t.Fatalf("repair review should show unavailable service as a warning: %+v", plan)
+	}
+	live.DatabaseHealth = existingLiveCheck{Status: "failed", Value: "failed", Detail: "SQLite reported integrity errors."}
+	plan, err = buildExistingDeploymentPlan(validReviewManifest(t), reviewTarget(), existingPlanRepair, time.Now(), live)
+	if err != nil {
+		t.Fatalf("build repair review with database failure: %v", err)
+	}
+	if plan.Readiness != "blocked_live_preflight" || !containsFinding(plan.Findings, "live_database_health_not_verified") {
+		t.Fatalf("database integrity failure must block repair review: %+v", plan)
+	}
+}
+
+func TestExistingDeploymentPlanDigestBindsLiveInspection(t *testing.T) {
+	plan, err := buildExistingDeploymentPlan(validReviewManifest(t), reviewTarget(), existingPlanUpgrade, time.Now(), healthyExistingLiveInspection(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := plan
+	changed.LiveInspection.InstalledRelease = existingLiveCheck{Status: "passed", Value: "0.2.0", Detail: "Different installed release."}
+	altered, err := calculateExistingDeploymentPlanDigest(changed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if altered == plan.Digest {
+		t.Fatal("live installed-release facts are not bound to the review plan digest")
+	}
+}
+
 func containsFinding(findings []existingPlanFinding, code string) bool {
 	for _, finding := range findings {
 		if finding.Code == code {

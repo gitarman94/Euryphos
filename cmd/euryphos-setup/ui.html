@@ -297,7 +297,9 @@ function renderExistingDeploymentPlan(plan){
   "Profile: "+plan.deployment_profile,
   "Manifest schema: "+plan.manifest_schema_version,
   "Master node ID: "+plan.master_node_id,
+  "Manifest SHA-256: "+(plan.manifest_sha256||"not reported"),
   "SSH target: "+plan.target.host+":"+plan.target.port+" · "+plan.target.username,
+  "Verified SSH host-key fingerprint: "+(plan.target.fingerprint||"not available"),
   "",
   "Nodes"
  ];
@@ -361,6 +363,10 @@ async function buildExistingDeploymentPlan(){
  try{
   const result=await api("/api/plan-existing-deployment",{operation:document.getElementById("existing-operation").value});
   renderExistingDeploymentPlan(result.data.plan);
+  if(result.data.journaled===true){
+   status.textContent+=" A read-only review record was saved in this workstation's private operation journal.";
+   await refreshStatus();
+  }
  }catch(e){
   status.className="notice bad";status.textContent=e.message;
  }finally{
@@ -432,8 +438,16 @@ function renderOperationHistory(items,available,error){
   const heading=document.createElement("strong");
   heading.textContent=(op.status||"unknown").replaceAll("_"," ").toUpperCase()+" · "+(op.target.host||"unknown target")+":"+op.target.port;
   const summary=document.createElement("p");
-  summary.textContent="Created "+new Date(op.created_at).toLocaleString()+" · "+(op.profile||"profile")+" · source "+(op.source_commit||"not recorded").slice(0,12);
+  const kind=op.kind==="existing_review"?"existing-deployment review":"initial install";
+  summary.textContent="Created "+new Date(op.created_at).toLocaleString()+" · "+kind+" · "+(op.profile||"profile")+
+   (op.readiness?" · readiness "+op.readiness.replaceAll("_"," "):"")+
+   (op.source_commit?" · source "+op.source_commit.slice(0,12):"");
   entry.append(heading,summary);
+  if(op.kind==="existing_review"){
+   const digest=document.createElement("p");
+   digest.textContent="Manifest SHA-256: "+(op.manifest_sha256||"not recorded")+" · plan SHA-256: "+(op.plan_digest||"not recorded");
+   entry.append(digest);
+  }
   if(op.requires_inspection){
    const warning=document.createElement("p");warning.textContent="Remote inspection is required. This operation will not be automatically replayed.";
    entry.append(warning);

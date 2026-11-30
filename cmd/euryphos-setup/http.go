@@ -252,6 +252,10 @@ func (a *setupApp) inspectDeployment(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *setupApp) createExistingDeploymentPlan(w http.ResponseWriter, r *http.Request) {
+	if a.journal == nil {
+		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable; existing-deployment reviews cannot be persisted safely"})
+		return
+	}
 	var req struct {
 		Operation string `json:"operation"`
 	}
@@ -313,8 +317,14 @@ func (a *setupApp) createExistingDeploymentPlan(w http.ResponseWriter, r *http.R
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "the SSH target changed during planning; reconnect and generate a fresh plan"})
 		return
 	}
-	a.appendLog(fmt.Sprintf("Generated read-only %s for deployment %s (%d node(s)); live preflight was captured and execution/approval remain disabled.", plan.OperationLabel, plan.DeploymentID, len(plan.Nodes)))
-	writeSetup(w, http.StatusOK, apiResponse{"status": "preview_ready", "read_only": true, "plan": plan})
+	reviewRecord := newExistingReviewOperation(plan)
+	if err := a.journal.upsert(reviewRecord); err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusInsufficientStorage, apiResponse{"error": "could not persist the read-only deployment review to the private workstation journal: " + err.Error()})
+		return
+	}
+	a.appendLog(fmt.Sprintf("Generated and locally recorded read-only %s for deployment %s (%d node(s)); live preflight was captured and execution/approval remain disabled.", plan.OperationLabel, plan.DeploymentID, len(plan.Nodes)))
+	writeSetup(w, http.StatusOK, apiResponse{"status": "preview_ready", "read_only": true, "journaled": true, "plan": plan})
 }
 
 func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {

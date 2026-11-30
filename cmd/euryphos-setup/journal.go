@@ -15,7 +15,8 @@ import (
 )
 
 const (
-	setupJournalVersion       = 1
+	setupJournalVersion       = 2
+	setupJournalPreviousVersion = 1
 	setupJournalMaxBytes      = 512 << 10
 	setupJournalMaxOperations = 40
 	setupJournalMaxEvents     = 80
@@ -23,6 +24,7 @@ const (
 
 const (
 	setupOperationPlanned          = "planned"
+	setupOperationReviewed         = "reviewed"
 	setupOperationApproved         = "approved"
 	setupOperationRunning          = "running"
 	setupOperationInstalled        = "installed"
@@ -56,6 +58,9 @@ type setupOperationEvent struct {
 
 type setupOperation struct {
 	ID                 string                `json:"id"`
+	Kind               string                `json:"kind,omitempty"`
+	ManifestSHA256     string                `json:"manifest_sha256,omitempty"`
+	Readiness          string                `json:"readiness,omitempty"`
 	Status             string                `json:"status"`
 	CreatedAt          time.Time             `json:"created_at"`
 	UpdatedAt          time.Time             `json:"updated_at"`
@@ -118,6 +123,7 @@ func openSetupJournalStoreAt(configDir string) (*setupJournalStore, error) {
 	}
 
 	store := &setupJournalStore{dir: dir, path: filepath.Join(dir, "operations.json"), operations: []setupOperation{}}
+	migrated := false
 	info, err := os.Lstat(store.path)
 	if err == nil {
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
@@ -142,7 +148,9 @@ func openSetupJournalStoreAt(configDir string) (*setupJournalStore, error) {
 		if err := decoder.Decode(new(any)); err != io.EOF {
 			return nil, errors.New("Setup journal contains trailing data")
 		}
-		if document.Version != setupJournalVersion {
+		if document.Version == setupJournalPreviousVersion {
+			migrated = true
+		} else if document.Version != setupJournalVersion {
 			return nil, fmt.Errorf("unsupported Setup journal version %d", document.Version)
 		}
 		if len(document.Operations) > setupJournalMaxOperations {
@@ -164,6 +172,15 @@ func openSetupJournalStoreAt(configDir string) (*setupJournalStore, error) {
 	}
 
 	interrupted := false
+	if len(store.operations) > 0 {
+		// A version-1 journal is upgraded in memory when older entries have no kind.
+		for i := range store.operations {
+			if store.operations[i].Kind == "" {
+				store.operations[i].Kind = "initial_install"
+				migrated = true
+			}
+		}
+	}
 	now := time.Now().UTC()
 	for i := range store.operations {
 		op := &store.operations[i]
@@ -185,7 +202,7 @@ func openSetupJournalStoreAt(configDir string) (*setupJournalStore, error) {
 			interrupted = true
 		}
 	}
-	if interrupted {
+	if interrupted || migrated {
 		if err := store.persistLocked(store.operations); err != nil {
 			return nil, fmt.Errorf("persist interrupted Setup operation state: %w", err)
 		}
@@ -205,6 +222,7 @@ func newSetupOperationFromPlan(plan *setupPlan) setupOperation {
 	}
 	op := setupOperation{
 		ID: plan.ID,
+		Kind: "initial_install",
 		Status: setupOperationPlanned,
 		CreatedAt: now,
 		UpdatedAt: now,
@@ -231,25 +249,92 @@ func newSetupOperationFromPlan(plan *setupPlan) setupOperation {
 	return op
 }
 
+func newExistingReviewOperation(plan existingDeploymentPlan) setupOperation {
+	now := plan.GeneratedAt.UTC()
+	preflightState := "captured"
+	preflightDetail := "Read-only live facts were collected; individual passed, failed and unknown checks are shown in the review."
+	if len(plan.PreflightBlockers) > 0 || len(plan.UnsupportedReasons) > 0 {
+		preflightState = "captured_with_blockers"
+		preflightDetail = "Read-only live facts were collected; this review contains blockers and does not permit approval or execution."
+	}
+	target := plan.Target
+	return setupOperation{
+		ID: plan.ID,
+		Kind: "existing_review",
+		Status: setupOperationReviewed,
+		CreatedAt: now,
+		UpdatedAt: now,
+		Target: target,
+		Profile: plan.DeploymentProfile,
+		PlanDigest: plan.Digest,
+		ManifestSHA256: plan.ManifestSHA256,
+		Readiness: plan.Readiness,
+		Actions: []string{
+			plan.OperationLabel,
+			"Read-only existing-deployment review; no approval or remote mutation was performed.",
+		},
+		Steps: []setupOperationStep{
+			{Name: "manifest_inspection", Status: "succeeded", Detail: "Validated Master manifest fingerprint: " + plan.ManifestSHA256},
+			{Name: "live_preflight_capture", Status: preflightState, Detail: preflightDetail},
+			{Name: "readiness_assessment", Status: "succeeded", Detail: "Review digest: " + plan.Digest + "; readiness: " + plan.Readiness},
+		},
+		Events: []setupOperationEvent{{At: now, Message: "Read-only existing-deployment review persisted locally; this record is not approval and cannot be replayed."}},
+	}
+}
+
 func validateSetupOperation(op setupOperation) error {
 	if !setupPlanIDPattern.MatchString(op.ID) {
 		return errors.New("invalid operation ID")
 	}
-	if op.Status != setupOperationPlanned && op.Status != setupOperationApproved &&
-		op.Status != setupOperationRunning && op.Status != setupOperationInstalled &&
-		op.Status != setupOperationCompleted && op.Status != setupOperationNeedsInspection &&
-		op.Status != setupOperationInterrupted {
+	if op.Status != setupOperationPlanned && op.Status != setupOperationReviewed &&
+		op.Status != setupOperationApproved && op.Status != setupOperationRunning &&
+		op.Status != setupOperationInstalled && op.Status != setupOperationCompleted &&
+		op.Status != setupOperationNeedsInspection && op.Status != setupOperationInterrupted {
 		return errors.New("invalid operation status")
 	}
 	if strings.TrimSpace(op.Target.Host) == "" || len(op.Target.Host) > 253 || op.Target.Port < 1 || op.Target.Port > 65535 {
 		return errors.New("invalid operation target")
 	}
-	if len(op.Actions) > 32 || len(op.Steps) > 20 || len(op.Events) > setupJournalMaxEvents {
+	if len(op.Actions) > 32 || len(op.Steps) > 20 || len(op.Events) > setupJournalMaxEvents ||
+		len(op.Profile) > 128 || len(op.Readiness) > 64 {
 		return errors.New("operation exceeds journal collection limits")
 	}
-	if !setupPlanDigestPattern.MatchString(op.PlanDigest) || !setupCommitPattern.MatchString(op.SourceCommit) ||
-		len(op.InstallerSHA256) != 64 {
-		return errors.New("invalid operation plan integrity metadata")
+	for _, value := range op.Actions {
+		if len(value) > 512 {
+			return errors.New("journal action detail exceeds its size limit")
+		}
+	}
+	for _, step := range op.Steps {
+		if len(step.Name) > 64 || len(step.Status) > 32 || len(step.Detail) > 1024 {
+			return errors.New("journal step detail exceeds its size limit")
+		}
+	}
+	kind := op.Kind
+	if kind == "" {
+		kind = "initial_install"
+	}
+	switch kind {
+	case "initial_install":
+		if op.Status == setupOperationReviewed {
+			return errors.New("initial-install operation cannot use the read-only review status")
+		}
+		if !setupPlanDigestPattern.MatchString(op.PlanDigest) || !setupCommitPattern.MatchString(op.SourceCommit) ||
+			len(op.InstallerSHA256) != 64 {
+			return errors.New("invalid initial-install plan integrity metadata")
+		}
+	case "existing_review":
+		if op.Status != setupOperationReviewed || !setupPlanDigestPattern.MatchString(op.PlanDigest) ||
+			!existingLiveHashPattern.MatchString(op.ManifestSHA256) || op.SourceCommit != "" || op.InstallerSHA256 != "" ||
+			op.ApprovedAt != nil || op.StartedAt != nil || op.InstalledAt != nil || op.CompletedAt != nil ||
+			op.RequiresInspection || op.LastError != "" {
+			return errors.New("invalid existing-deployment review metadata")
+		}
+		if op.Readiness != "reviewable_profile" && op.Readiness != "blocked_live_preflight" &&
+			op.Readiness != "blocked_unsupported_topology" {
+			return errors.New("invalid existing-deployment review readiness")
+		}
+	default:
+		return errors.New("unsupported Setup journal operation kind")
 	}
 	return nil
 }
@@ -305,7 +390,7 @@ func (s *setupJournalStore) upsert(operation setupOperation) error {
 	for len(candidate) > setupJournalMaxOperations {
 		removeAt := -1
 		for i := range candidate {
-			if candidate[i].Status == setupOperationCompleted {
+			if candidate[i].Status == setupOperationReviewed || candidate[i].Status == setupOperationCompleted {
 				removeAt = i
 				break
 			}

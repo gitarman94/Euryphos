@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -118,6 +119,119 @@ func TestSetupJournalMarksUnfinishedOperationForInspection(t *testing.T) {
 	}
 	if !strings.Contains(got.LastError, "cannot be replayed automatically") {
 		t.Fatalf("unexpected interruption guidance: %q", got.LastError)
+	}
+}
+
+func TestExistingDeploymentReviewIsPersistedWithoutApprovalMetadata(t *testing.T) {
+	store, err := openSetupJournalStoreAt(t.TempDir())
+	if err != nil {
+		t.Fatalf("open journal: %v", err)
+	}
+	plan := existingDeploymentPlan{
+		ID: strings.Repeat("e", 32),
+		Digest: strings.Repeat("f", 64),
+		GeneratedAt: testTime(),
+		OperationLabel: "Master upgrade readiness review",
+		DeploymentProfile: "single-node-sqlite",
+		ManifestSHA256: strings.Repeat("a", 64),
+		Readiness: "reviewable_profile",
+		Target: setupOperationTarget{
+			Host: "debian01.example.test", Port: 22, Username: "root",
+			OS: "debian", Version: "13", Architecture: "amd64",
+			Fingerprint: "SHA256:verified-host-key",
+		},
+	}
+	op := newExistingReviewOperation(plan)
+	if op.Status != setupOperationReviewed || op.Kind != "existing_review" {
+		t.Fatalf("review operation state = %q/%q", op.Kind, op.Status)
+	}
+	if op.SourceCommit != "" || op.InstallerSHA256 != "" || op.ApprovedAt != nil {
+		t.Fatal("a read-only review must not imply a selected artifact or approval")
+	}
+	if err := store.upsert(op); err != nil {
+		t.Fatalf("persist existing review: %v", err)
+	}
+	reloaded, err := openSetupJournalStoreAt(filepath.Dir(filepath.Dir(store.dir)))
+	if err != nil {
+		t.Fatalf("reload review journal: %v", err)
+	}
+	items := reloaded.list()
+	if len(items) != 1 || items[0].Kind != "existing_review" ||
+		items[0].Status != setupOperationReviewed ||
+		items[0].ManifestSHA256 != plan.ManifestSHA256 ||
+		items[0].PlanDigest != plan.Digest {
+		t.Fatalf("persisted review record does not match the plan: %+v", items)
+	}
+	if items[0].RequiresInspection {
+		t.Fatal("a completed read-only review must not be flagged as an interrupted mutation")
+	}
+}
+
+func TestSetupJournalMigratesVersionOneRecords(t *testing.T) {
+	configDir := t.TempDir()
+	store, err := openSetupJournalStoreAt(configDir)
+	if err != nil {
+		t.Fatalf("initialize journal path: %v", err)
+	}
+	legacy := newSetupOperationFromPlan(journalTestPlan())
+	legacy.Kind = ""
+	document := setupJournalDocument{Version: setupJournalPreviousVersion, Operations: []setupOperation{legacy}}
+	encoded, err := json.Marshal(document)
+	if err != nil {
+		t.Fatalf("encode version-one journal: %v", err)
+	}
+	if err := os.WriteFile(store.path, encoded, 0600); err != nil {
+		t.Fatalf("write version-one journal: %v", err)
+	}
+	reloaded, err := openSetupJournalStoreAt(configDir)
+	if err != nil {
+		t.Fatalf("migrate version-one journal: %v", err)
+	}
+	items := reloaded.list()
+	if len(items) != 1 || items[0].Kind != "initial_install" {
+		t.Fatalf("legacy operation was not migrated: %+v", items)
+	}
+	data, err := os.ReadFile(reloaded.path)
+	if err != nil {
+		t.Fatalf("read migrated journal: %v", err)
+	}
+	var upgraded setupJournalDocument
+	if err := json.Unmarshal(data, &upgraded); err != nil {
+		t.Fatalf("decode upgraded journal: %v", err)
+	}
+	if upgraded.Version != setupJournalVersion {
+		t.Fatalf("journal version = %d, want %d", upgraded.Version, setupJournalVersion)
+	}
+}
+
+func TestSetupJournalEvictsOldestReadOnlyReviewWhenBoundIsReached(t *testing.T) {
+	store, err := openSetupJournalStoreAt(t.TempDir())
+	if err != nil {
+		t.Fatalf("open journal: %v", err)
+	}
+	for i := 0; i < setupJournalMaxOperations+1; i++ {
+		plan := existingDeploymentPlan{
+			ID: fmt.Sprintf("%032x", i+1),
+			Digest: strings.Repeat("f", 64),
+			GeneratedAt: testTime().Add(time.Duration(i) * time.Second),
+			OperationLabel: "Master repair readiness review",
+			DeploymentProfile: "single-node-sqlite",
+			ManifestSHA256: strings.Repeat("a", 64),
+			Readiness: "reviewable_profile",
+			Target: setupOperationTarget{Host: "debian01.example.test", Port: 22, Username: "root"},
+		}
+		if err := store.upsert(newExistingReviewOperation(plan)); err != nil {
+			t.Fatalf("persist review %d: %v", i, err)
+		}
+	}
+	items := store.list()
+	if len(items) != setupJournalMaxOperations {
+		t.Fatalf("journal contains %d reviews, want bounded %d", len(items), setupJournalMaxOperations)
+	}
+	for _, item := range items {
+		if item.ID == fmt.Sprintf("%032x", 1) {
+			t.Fatal("oldest read-only review was not evicted when the journal reached its bound")
+		}
 	}
 }
 
