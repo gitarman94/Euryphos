@@ -290,7 +290,7 @@ function renderOperationHistory(operations,targetId,connected,currentTarget){
   if(operation.recovery_notes&&(operation.state==="interrupted"||operation.state==="failed")){
    const recovery=document.createElement("p");recovery.textContent=operation.recovery_notes;card.appendChild(recovery);
   }
-  if(operation.state==="interrupted"&&node){
+  if((operation.state==="interrupted"||operation.state==="failed")&&node){
    const sameTarget=!!connected&&!!currentTarget&&
     node.host.toLowerCase()===String(currentTarget.host||"").toLowerCase()&&
     Number(node.port)===Number(currentTarget.port)&&
