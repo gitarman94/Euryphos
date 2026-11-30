@@ -21,7 +21,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <main>
 <div class="brand">EURYPHOS · DEPLOYMENT SETUP</div>
 <div class="intro"><h1>Install to a remote server</h1><p>Run Setup from your workstation. This browser UI is served only on the workstation loopback interface. The target Debian server does not need a desktop, browser or pre-installed Euryphos services. The initial management connection is SSH.</p></div>
-<div class="steps"><div class="step active" id="step-1">1 · Connect</div><div class="step" id="step-2">2 · Layout</div><div class="step" id="step-3">3 · Review</div><div class="step" id="step-4">4 · Install</div></div>
+<div class="steps"><div class="step active" id="step-1">1 · Connect</div><div class="step" id="step-2">2 · Inspect / layout</div><div class="step" id="step-3">3 · Review</div><div class="step" id="step-4">4 · Install</div></div>
 
 <section id="connect">
 <h2>Connect to the target server</h2><p class="help">Enter the SSH endpoint and credentials for an account with root access. Credentials are held in memory for this Setup session only.</p>
@@ -216,6 +216,8 @@ function connected(){
  const box=document.getElementById("connect-result");
  if(targetState.existing_installation){
   box.className="notice warn";box.textContent="An Euryphos installation already exists on "+targetState.host+". The clean-install workflow will not overwrite it.";
+  const previousManifest=document.getElementById("manifest-view");previousManifest.replaceChildren();previousManifest.classList.add("hidden");
+  const previousResult=document.getElementById("manifest-inspection-result");previousResult.classList.add("hidden");
   box.classList.remove("hidden");
   document.getElementById("existing-target").textContent="Connected to "+targetState.host+":"+targetState.port+" · "+targetState.os+" "+targetState.version+" · "+targetState.architecture+". Inspection is read-only.";
   show("existing");step(2);clearCredentials();return;
