@@ -312,6 +312,58 @@ func TestSetupJournalMigratesVersionOneRecords(t *testing.T) {
 	}
 }
 
+
+func TestSetupJournalMigratesVersionThreeRecords(t *testing.T) {
+	configDir := t.TempDir()
+	store, err := openSetupJournalStoreAt(configDir)
+	if err != nil {
+		t.Fatalf("initialize journal path: %v", err)
+	}
+	plan := existingDeploymentPlan{
+		ID: strings.Repeat("e", 32),
+		Digest: strings.Repeat("f", 64),
+		GeneratedAt: testTime(),
+		OperationLabel: "Master upgrade readiness review",
+		DeploymentProfile: "single-node-sqlite",
+		ManifestSHA256: strings.Repeat("a", 64),
+		LiveIdentitySHA256: strings.Repeat("b", 64),
+		Readiness: "reviewable_profile",
+		Target: setupOperationTarget{
+			Host: "debian01.example.test", Port: 22, Username: "root",
+			OS: "debian", Version: "13", Architecture: "amd64",
+			Fingerprint: "SHA256:verified-host-key",
+		},
+		Impact: []string{"The Master service may be unavailable during the approved maintenance window."},
+	}
+	review := newExistingReviewOperation(plan)
+	document := setupJournalDocument{Version: setupJournalPreviousVersion, Operations: []setupOperation{review}}
+	encoded, err := json.Marshal(document)
+	if err != nil {
+		t.Fatalf("encode version-three journal: %v", err)
+	}
+	if err := os.WriteFile(store.path, encoded, 0600); err != nil {
+		t.Fatalf("write version-three journal: %v", err)
+	}
+	reloaded, err := openSetupJournalStoreAt(configDir)
+	if err != nil {
+		t.Fatalf("migrate version-three journal: %v", err)
+	}
+	if items := reloaded.list(); len(items) != 1 || items[0].Kind != "existing_review" {
+		t.Fatalf("version-three review was not preserved: %+v", items)
+	}
+	data, err := os.ReadFile(reloaded.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var migrated setupJournalDocument
+	if err := json.Unmarshal(data, &migrated); err != nil {
+		t.Fatal(err)
+	}
+	if migrated.Version != setupJournalVersion {
+		t.Fatalf("migrated journal version=%d want=%d", migrated.Version, setupJournalVersion)
+	}
+}
+
 func TestSetupJournalMigratesVersionTwoReviewWithoutOffHostStep(t *testing.T) {
 	configDir := t.TempDir()
 	store, err := openSetupJournalStoreAt(configDir)
@@ -331,7 +383,7 @@ func TestSetupJournalMigratesVersionTwoReviewWithoutOffHostStep(t *testing.T) {
 	}
 	legacyReview := newExistingReviewOperation(plan)
 	legacyReview.Steps = legacyReview.Steps[:len(legacyReview.Steps)-1]
-	document := setupJournalDocument{Version: setupJournalPreviousVersion, Operations: []setupOperation{legacyReview}}
+	document := setupJournalDocument{Version: setupJournalVersionTwo, Operations: []setupOperation{legacyReview}}
 	encoded, err := json.Marshal(document)
 	if err != nil {
 		t.Fatalf("encode version-two journal: %v", err)
