@@ -56,6 +56,13 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <p class="help">The recovery snapshot is created on the target server using SQLite's online backup API, then checked for integrity, foreign-key violations, required schema tables and the active primary administrator. It is a same-host recovery copy only. Store a verified copy off-host before any future upgrade approval.</p>
 <div class="actions"><button id="existing-backup-button" onclick="createExistingDeploymentBackup()" disabled>Create verified same-host SQLite backup</button></div>
 <div id="existing-backup-status" class="notice hidden"></div>
+<div class="notice">Signed release verification requires GitHub CLI 2.63.0 or newer on this workstation. Setup verifies the selected Linux archive and SHA256SUMS separately before it records approval. This step does not change the target server.</div>
+<div class="field">
+<label for="existing-release-tag">Exact published version tag</label>
+<input id="existing-release-tag" type="text" maxlength="64" placeholder="v1.2.3" autocomplete="off">
+</div>
+<div class="actions"><button id="existing-operation-create-button" onclick="createExistingDeploymentOperationFromUI()" disabled>Verify signed release and prepare approval</button></div>
+<div id="existing-operation-create-status" class="notice hidden"></div>
 </div>
 <h3>Recent Setup operations</h3><div id="operation-history" class="notice">Loading local operation history…</div>
 </section>
@@ -118,6 +125,7 @@ const setupToken="__EURYPHOS_SETUP_TOKEN__";
 let targetState=null;
 let planState=null;
 let existingPlanState=null;
+let operationHistoryItems=[];
 let pollHandle=null;
 async function api(path,body){
  const response=await fetch(path,{method:body===undefined?"GET":"POST",headers:{"Content-Type":"application/json","X-Euryphos-Setup-Token":setupToken},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store"});
@@ -218,6 +226,10 @@ function renderPlan(plan){
  document.getElementById("plan-approval-result").classList.add("hidden");
 }
 function connected(){
+ const operationButton=document.getElementById("existing-operation-create-button");
+ if(operationButton)operationButton.disabled=true;
+ const operationStatus=document.getElementById("existing-operation-create-status");
+ if(operationStatus)operationStatus.classList.add("hidden");
  const box=document.getElementById("connect-result");
  const existingPanel=document.getElementById("existing-deployment-panel");
  existingPanel.classList.add("hidden");
@@ -409,6 +421,9 @@ async function createExistingDeploymentBackup(){
  }
 }
 async function buildExistingDeploymentPlan(){
+ existingPlanState=null;
+ document.getElementById("existing-operation-create-button").disabled=true;
+ document.getElementById("existing-operation-create-status").classList.add("hidden");
  const button=document.getElementById("existing-plan-button");
  const status=document.getElementById("existing-plan-status");
  button.disabled=true;button.textContent="Inspecting live server and generating review…";
@@ -483,6 +498,7 @@ async function createPrimaryAdmin(){
  finally{button.disabled=false}
 }
 function renderOperationHistory(items,available,error){
+ operationHistoryItems=Array.isArray(items)?items:[];
  const root=document.getElementById("operation-history");root.replaceChildren();
  if(!available){
   const p=document.createElement("p");p.textContent="Durable operation journal unavailable: "+(error||"local persistence could not be initialized")+". Plan approval is disabled until this is corrected.";root.append(p);return;
@@ -493,7 +509,8 @@ function renderOperationHistory(items,available,error){
   const heading=document.createElement("strong");
   heading.textContent=(op.status||"unknown").replaceAll("_"," ").toUpperCase()+" · "+(op.target.host||"unknown target")+":"+op.target.port;
   const summary=document.createElement("p");
-  const kind=op.kind==="existing_review"?"existing-deployment review":"initial install";
+  const kind=op.kind==="existing_review"?"existing-deployment review":
+   (op.kind==="existing_operation"?"existing-deployment operation":"initial install");
   summary.textContent="Created "+new Date(op.created_at).toLocaleString()+" · "+kind+" · "+(op.profile||"profile")+
    (op.readiness?" · readiness "+op.readiness.replaceAll("_"," "):"")+
    (op.source_commit?" · source "+op.source_commit.slice(0,12):"");
@@ -535,6 +552,50 @@ function renderOperationHistory(items,available,error){
     entry.append(detail);
    }
   }
+  if(op.kind==="existing_operation"){
+   const record=op.existing_operation||{};
+   const artifact=record.artifact||{};
+   const release=document.createElement("p");
+   release.textContent="Signed release: "+(artifact.version_tag||"unknown")+
+    " · "+(artifact.asset_name||"unknown asset")+
+    " · source commit "+(artifact.source_commit||"not recorded")+
+    " · archive SHA-256 "+(artifact.asset_sha256||"not recorded");
+   entry.append(release);
+   const provenance=document.createElement("p");
+   provenance.textContent="SHA256SUMS SHA-256: "+(artifact.checksums_sha256||"not recorded")+
+    " · repository ID: "+(artifact.repository_id||"not recorded")+
+    " · provenance verified: "+(artifact.verified_at?new Date(artifact.verified_at).toLocaleString():"not recorded");
+   entry.append(provenance);
+   const expiry=document.createElement("p");
+   expiry.textContent="Approval expires: "+(record.expires_at?new Date(record.expires_at).toLocaleString():"unknown")+
+    " · initiating SSH account: "+(record.initiating_principal||"unknown");
+   entry.append(expiry);
+   if(op.status==="approval_pending"){
+    const explanation=document.createElement("p");
+    explanation.textContent="Review the release, impact and recovery-copy evidence above. Type the exact phrase to record approval. Approval does not execute or modify the remote server.";
+    const phrase=document.createElement("code");
+    phrase.textContent="APPROVE EURYPHOS OPERATION "+op.id;
+    const input=document.createElement("input");
+    input.type="text";input.maxLength=128;input.autocomplete="off";
+    input.placeholder="Type the approval phrase exactly";
+    input.setAttribute("aria-label","Typed approval confirmation for operation "+op.id);
+    const approve=document.createElement("button");
+    approve.type="button";approve.textContent="Record explicit approval";
+    const result=document.createElement("p");result.className="notice hidden";
+    approve.onclick=()=>approveExistingDeploymentOperationFromUI(op,input,result,approve);
+    entry.append(explanation,phrase,input,approve,result);
+   }else if(op.status==="approved"){
+    const approval=document.createElement("p");
+    approval.textContent="Explicit approval recorded by "+(record.approved_by||"the initiating SSH account")+
+     " at "+(op.approved_at?new Date(op.approved_at).toLocaleString():"an unknown time")+
+     ". Remote execution remains disabled.";
+    entry.append(approval);
+   }else{
+    const state=document.createElement("p");
+    state.textContent="This operation is non-executable. Current state: "+(op.status||"unknown")+".";
+    entry.append(state);
+   }
+  }
   if(op.requires_inspection){
    const warning=document.createElement("p");warning.textContent="Remote inspection is required. This operation will not be automatically replayed.";
    entry.append(warning);
@@ -543,6 +604,65 @@ function renderOperationHistory(items,available,error){
    const detail=document.createElement("p");detail.textContent=op.last_error;entry.append(detail);
   }
   root.append(entry);
+ }
+ refreshExistingOperationControls();
+}
+function refreshExistingOperationControls(){
+ const button=document.getElementById("existing-operation-create-button");
+ if(!button)return;
+ const plan=existingPlanState;
+ if(!plan){button.disabled=true;return}
+ const saved=operationHistoryItems.find(op=>op.id===plan.id && op.kind==="existing_review");
+ const age=saved?Date.now()-new Date(saved.created_at).getTime():Infinity;
+ button.disabled=!(saved && saved.status==="reviewed" && saved.readiness==="reviewable_profile" &&
+  !saved.requires_inspection && !saved.last_error && saved.backup_name && saved.backup_sha256 &&
+  saved.off_host_verified_at && saved.off_host_sha256===saved.backup_sha256 &&
+  Number(saved.off_host_size_bytes)===Number(saved.backup_size_bytes) &&
+  age>=0 && age<=15*60*1000);
+}
+async function createExistingDeploymentOperationFromUI(){
+ const button=document.getElementById("existing-operation-create-button");
+ const status=document.getElementById("existing-operation-create-status");
+ if(!existingPlanState)return;
+ const versionTag=document.getElementById("existing-release-tag").value.trim();
+ button.disabled=true;button.textContent="Downloading release and verifying provenance…";
+ status.className="notice";status.textContent="Resolving the exact version tag, downloading the selected Linux archive and SHA256SUMS, and verifying both attestations. No target files are changed.";
+ status.classList.remove("hidden");
+ try{
+  const result=await api("/api/create-existing-deployment-operation",{
+   review_id:existingPlanState.id,
+   digest:existingPlanState.digest,
+   version_tag:versionTag
+  });
+  if(result.data.execution_enabled!==false)throw new Error("The server returned an unexpected execution state.");
+  status.className="notice good";
+  status.textContent="Both provenance checks passed. A separate approval-pending operation was saved. No remote changes were made.";
+  await refreshStatus();
+ }catch(e){
+  status.className="notice bad";status.textContent=e.message;
+ }finally{
+  button.textContent="Verify signed release and prepare approval";
+  refreshExistingOperationControls();
+ }
+}
+async function approveExistingDeploymentOperationFromUI(operation,input,status,button){
+ const confirmation=input.value;
+ button.disabled=true;button.textContent="Recording approval…";
+ status.className="notice";status.textContent="Checking the same verified SSH target, initiating account, operation expiry and typed confirmation.";
+ status.classList.remove("hidden");
+ try{
+  const result=await api("/api/approve-existing-deployment-operation",{
+   operation_id:operation.id,
+   confirmation
+  });
+  if(result.data.execution_enabled!==false)throw new Error("The server returned an unexpected execution state.");
+  status.className="notice good";
+  status.textContent="Explicit approval recorded. Remote execution remains disabled.";
+  input.value="";
+  await refreshStatus();
+ }catch(e){
+  status.className="notice bad";status.textContent=e.message;
+  button.disabled=false;button.textContent="Record explicit approval";
  }
 }
 async function verifyExistingBackupOffHostCopy(operation,fileInput,destinationInput,status,button){
