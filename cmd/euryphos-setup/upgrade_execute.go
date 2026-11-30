@@ -144,9 +144,15 @@ func sameUpgradePostconditions(expected upgradeBaseline, result upgradeExecution
 	if current.ReleasePath != result.ReleasePath || current.ReleaseVersion != result.Version {
 		return errors.New("active release path or version differs from the upgrade result")
 	}
+	expectedSchema := expected.TargetSchemaVersion
+	if expected.Inspection.ServiceState == "inactive" {
+		// The installer deliberately preserves the inactive state and does not
+		// start the candidate just to run automatic schema migrations.
+		expectedSchema = expected.DatabaseSchemaVersion
+	}
 	if current.DatabasePath != expected.DatabasePath || current.DatabaseCheck != "ok" ||
-		current.DatabaseSchemaVersion != expected.TargetSchemaVersion {
-		return errors.New("SQLite database path, integrity or schema postcondition failed")
+		current.DatabaseSchemaVersion != expectedSchema {
+		return fmt.Errorf("SQLite database path, integrity or schema postcondition failed (got schema %d, expected %d)", current.DatabaseSchemaVersion, expectedSchema)
 	}
 	if current.ServiceEnabled != expected.ServiceEnabled ||
 		current.Inspection.ServiceState != expected.Inspection.ServiceState {
