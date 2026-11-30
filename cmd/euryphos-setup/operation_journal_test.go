@@ -175,6 +175,39 @@ func TestOperationJournalFailureRequiresManualReview(t *testing.T) {
 	}
 }
 
+func TestBuildRecoveryVerificationCommandIsReadOnlyAndPinned(t *testing.T) {
+	commit := "0123456789abcdef0123456789abcdef01234567"
+	command, err := buildRecoveryVerificationCommand(commit, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, required := range []string{
+		"pgrep -f",
+		commit[:12],
+		"/var/lib/euryphos/deployment/manifest.json",
+		"systemctl is-active euryphos.service",
+		"/opt/euryphos/current/VERSION",
+		"/api/health",
+	} {
+		if !strings.Contains(command, required) {
+			t.Fatalf("recovery verification command is missing %q", required)
+		}
+	}
+	if strings.Contains(command, "EURYPHOS_SOURCE_BUILD") || strings.Contains(command, " bash ") || strings.Contains(command, " install") {
+		t.Fatal("recovery verification command must not re-run the installer or change the target")
+	}
+	sudoCommand, err := buildRecoveryVerificationCommand(commit, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(sudoCommand, "sudo -n pgrep") {
+		t.Fatal("sudo-capable target must inspect remote installer processes with non-interactive sudo")
+	}
+	if _, err := buildRecoveryVerificationCommand("invalid", false); err == nil {
+		t.Fatal("invalid source commit must not be interpolated into an SSH command")
+	}
+}
+
 func TestValidateRecoveryOutputRequiresExactPinnedVersionAndHealthyMaster(t *testing.T) {
 	commit := "0123456789abcdef0123456789abcdef01234567"
 	expected := "main-" + commit[:12]
