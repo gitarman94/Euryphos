@@ -2312,6 +2312,84 @@ func TestMaintenanceUIExposesRecoveryAndImplementedModules(t *testing.T) {
 	}
 }
 
+
+func TestMaintenanceRuntimeSettingsApplyImmediatelyAndRejectPlannedKeys(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "maintenance-settings.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
+	config, err := NewConfigManager(ctx, db)
+	if err != nil { t.Fatal(err) }
+
+	server := &Server{
+		db: db, config: config, testAdminToken: "runtime-settings-admin",
+		onlineGrace: 90*time.Second, jobStaleAfter: 180*time.Second,
+	}
+	handler := securityHeaders(apiRoutes(server))
+	performRequest(t, handler, http.MethodGet, "/api/v1/settings", "", "", http.StatusUnauthorized)
+
+	performRequest(t, handler, http.MethodPut, "/api/v1/settings/devices.online_grace_seconds",
+		"runtime-settings-admin", `{"value":120}`, http.StatusOK)
+	performRequest(t, handler, http.MethodPut, "/api/v1/settings/jobs.stale_after_seconds",
+		"runtime-settings-admin", `{"value":300}`, http.StatusOK)
+	if got := server.onlineGraceDuration(); got != 120*time.Second {
+		t.Fatalf("online grace was not applied immediately: got %s", got)
+	}
+	if got := server.jobStaleDuration(); got != 300*time.Second {
+		t.Fatalf("job stale threshold was not applied immediately: got %s", got)
+	}
+
+	performRequest(t, handler, http.MethodPut, "/api/v1/settings/retention.default_days",
+		"runtime-settings-admin", `{"value":45}`, http.StatusBadRequest)
+	var persistedRetention int
+	if err := db.QueryRowContext(ctx, "SELECT CAST(setting_value AS INTEGER) FROM server_config WHERE setting_key='retention.default_days'").Scan(&persistedRetention); err != nil {
+		t.Fatal(err)
+	}
+	if persistedRetention != 90 {
+		t.Fatalf("unimplemented retention setting was changed despite no runtime consumer: %d", persistedRetention)
+	}
+
+	settings := performRequest(t, handler, http.MethodGet, "/api/v1/settings", "runtime-settings-admin", "", http.StatusOK)
+	var result struct {
+		Items []ServerSetting `json:"items"`
+	}
+	if err := json.Unmarshal(settings, &result); err != nil { t.Fatal(err) }
+	found := map[string]ServerSetting{}
+	for _, item := range result.Items { found[item.Key] = item }
+	for _, key := range []string{"devices.online_grace_seconds","jobs.stale_after_seconds"} {
+		item, ok := found[key]
+		if !ok || !item.Editable || item.RuntimeStatus != "active" {
+			t.Fatalf("runtime setting %q is not marked active/editable: %#v", key, item)
+		}
+	}
+	retention, ok := found["retention.default_days"]
+	if !ok || retention.Editable || retention.RuntimeStatus != "planned" {
+		t.Fatalf("planned retention setting incorrectly appears active/editable: %#v", retention)
+	}
+
+	envOverrideServer := &Server{
+		db: db, config: config, testAdminToken: "runtime-settings-env-admin",
+		onlineGrace: 75*time.Second, onlineGraceEnvOverride: true,
+		jobStaleAfter: 180*time.Second,
+	}
+	envHandler := securityHeaders(apiRoutes(envOverrideServer))
+	envSettings := performRequest(t, envHandler, http.MethodGet, "/api/v1/settings", "runtime-settings-env-admin", "", http.StatusOK)
+	var envResult struct { Items []ServerSetting `json:"items"` }
+	if err := json.Unmarshal(envSettings, &envResult); err != nil { t.Fatal(err) }
+	for _, item := range envResult.Items {
+		if item.Key == "devices.online_grace_seconds" && (item.Editable || item.RuntimeStatus != "environment_override") {
+			t.Fatalf("environment-overridden setting should be read-only: %#v", item)
+		}
+	}
+	performRequest(t, envHandler, http.MethodPut, "/api/v1/settings/devices.online_grace_seconds",
+		"runtime-settings-env-admin", `{"value":150}`, http.StatusConflict)
+	if got := envOverrideServer.onlineGraceDuration(); got != 75*time.Second {
+		t.Fatalf("environment override was changed through UI: %s", got)
+	}
+}
+
 func TestMainConsoleSeparatesMaintenanceFromFleetNavigation(t *testing.T) {
 	if strings.Contains(consoleHTML, `data-nav="access"`) {
 		t.Fatal("account administration must not remain in fleet management navigation")
