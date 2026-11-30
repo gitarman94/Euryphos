@@ -9,13 +9,33 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
-
 )
 
 const repairOperationType = "single_node_repair"
+
+func normalizeRepairListenPort(address, requestedPort string) (string, error) {
+	host, currentPort, err := net.SplitHostPort(strings.TrimSpace(address))
+	if err != nil {
+		return "", fmt.Errorf("listener address %q is invalid: %w", address, err)
+	}
+	if _, err := strconv.Atoi(currentPort); err != nil {
+		return "", fmt.Errorf("listener address %q has an invalid current port", address)
+	}
+	port, err := strconv.Atoi(strings.TrimSpace(requestedPort))
+	if err != nil || port < 1 || port > 65535 {
+		return "", fmt.Errorf("listener port %q must be an integer from 1 to 65535", requestedPort)
+	}
+	if strings.ContainsAny(host, " 	
+'";$\x60|&<>\\") {
+		return "", errors.New("listener bind address contains unsupported characters")
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port)), nil
+}
 
 func validateRepairBaseline(inspection deploymentInspection) error {
 	if !inspection.TargetMatchesMaster {
@@ -44,6 +64,20 @@ func validateRepairBaseline(inspection deploymentInspection) error {
 	if inspection.InstalledVersion == "" || inspection.InstalledVersion == "unknown" {
 		return errors.New("the active release version could not be verified")
 	}
+	apiHost, apiPort, apiErr := net.SplitHostPort(inspection.APIListen)
+	uiHost, uiPort, uiErr := net.SplitHostPort(inspection.UIListen)
+	if apiErr != nil || uiErr != nil || apiHost == "" && inspection.APIListen == "" || uiHost == "" && inspection.UIListen == "" {
+		return errors.New("the current API or UI listener configuration could not be verified")
+	}
+	if apiPort == uiPort {
+		return errors.New("the current API and UI listeners use the same TCP port")
+	}
+	if _, err := strconv.Atoi(apiPort); err != nil {
+		return errors.New("the current API listener port is invalid")
+	}
+	if _, err := strconv.Atoi(uiPort); err != nil {
+		return errors.New("the current UI listener port is invalid")
+	}
 	return nil
 }
 
@@ -62,6 +96,32 @@ func sameRepairBaseline(expected, current deploymentInspection) error {
 	}
 	if expected.ServiceState != current.ServiceState {
 		return fmt.Errorf("service state changed from %q to %q after plan review", expected.ServiceState, current.ServiceState)
+	}
+	if expected.APIListen != current.APIListen || expected.UIListen != current.UIListen {
+		return errors.New("API/UI listener configuration changed after plan review")
+	}
+	return nil
+}
+
+func sameRepairPostconditions(expected deploymentInspection, settings *repairSettings, current deploymentInspection) error {
+	if err := validateRepairBaseline(current); err != nil {
+		return err
+	}
+	if settings == nil {
+		return errors.New("approved repair plan has no listener configuration")
+	}
+	if expected.Manifest.DeploymentID != current.Manifest.DeploymentID || expected.Master.ID != current.Master.ID {
+		return errors.New("deployment or Master identity changed during repair")
+	}
+	if expected.InstalledVersion != current.InstalledVersion {
+		return fmt.Errorf("active release changed from %q to %q during repair", expected.InstalledVersion, current.InstalledVersion)
+	}
+	if expected.ServiceState != current.ServiceState {
+		return fmt.Errorf("service state changed from %q to %q during repair", expected.ServiceState, current.ServiceState)
+	}
+	if current.APIListen != settings.APIListen || current.UIListen != settings.UIListen {
+		return fmt.Errorf("post-repair listener values %q / %q do not match approved values %q / %q",
+			current.APIListen, current.UIListen, settings.APIListen, settings.UIListen)
 	}
 	return nil
 }
@@ -86,7 +146,10 @@ func (a *setupApp) inspectExistingTarget(ctx context.Context, target *targetConn
 }
 
 func (a *setupApp) createRepairPlan(w http.ResponseWriter, r *http.Request) {
-	var req struct{}
+	var req struct {
+		APIPort string `json:"api_port"`
+		UIPort  string `json:"ui_port"`
+	}
 	if !decodeSetupJSON(w, r, &req) {
 		return
 	}
@@ -123,6 +186,23 @@ func (a *setupApp) createRepairPlan(w http.ResponseWriter, r *http.Request) {
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "repair plan blocked: " + err.Error()})
 		return
 	}
+	apiListen, err := normalizeRepairListenPort(inspection.APIListen, req.APIPort)
+	if err != nil {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "invalid API listener reconfiguration: " + err.Error()})
+		return
+	}
+	uiListen, err := normalizeRepairListenPort(inspection.UIListen, req.UIPort)
+	if err != nil {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "invalid UI listener reconfiguration: " + err.Error()})
+		return
+	}
+	_, apiPort, _ := net.SplitHostPort(apiListen)
+	_, uiPort, _ := net.SplitHostPort(uiListen)
+	if apiPort == uiPort {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "the API and UI listeners must use different TCP ports"})
+		return
+	}
+	settings := &repairSettings{APIListen: apiListen, UIListen: uiListen}
 
 	sha, err := currentMainSHA(ctx)
 	if err != nil {
@@ -155,18 +235,21 @@ func (a *setupApp) createRepairPlan(w http.ResponseWriter, r *http.Request) {
 		Profile: inspection.Manifest.Profile,
 		OperationType: repairOperationType,
 		Baseline: &inspection,
+		RepairSettings: settings,
 		SourceCommit: sha,
 		InstallerSHA256: hex.EncodeToString(installerHash[:]),
 		Target: target.state,
 		Actions: []string{
 			"Re-read the existing manifest over the verified SSH connection and require an exact single-node SQLite Master identity match.",
 			"Validate the active release, existing protected configuration, manifest, service state and SQLite database integrity before changing anything.",
-			"Create a protected snapshot of the current server configuration, systemd unit and prior service active/enabled state.",
+			"Create a protected snapshot of the current server configuration, systemd unit, managed path metadata and prior service active/enabled state.",
 			"Reapply only the documented ownership and permission settings for the managed Euryphos installation, configuration, manifest, backup and SQLite paths.",
+			"Reconcile the API/UI listener ports to the approved values while preserving the existing bind addresses; reject occupied ports and identical API/UI ports.",
 			"If needed, restore the systemd unit from the already-active release; do not download or replace the server binary.",
-			"Preserve the service's pre-repair active/inactive state; restart only an active service when unit reconciliation or failing health requires it.",
-			"Verify API/UI health and re-inspect deployment identity, active release and service state after repair.",
-			"Do not modify SQLite contents, restore a database, rewrite listener configuration, install packages, create accounts or change deployment topology.",
+			"Preserve the service's pre-repair active/inactive state; restart only a previously active service when unit/configuration reconciliation or failing health requires it.",
+			"On any post-snapshot failure, restore the previous configuration, systemd unit, managed-path ownership/modes and prior service active state, then verify the old listener health when the service was active.",
+			"Verify API/UI health and re-inspect deployment identity, active release, service state and the approved listener values after repair.",
+			"Do not modify SQLite contents, restore a database, change bind addresses, install packages, create accounts or change deployment topology.",
 		},
 		targetRef: target,
 		installer: append([]byte(nil), script...),
@@ -239,7 +322,7 @@ func (a *setupApp) repair(w http.ResponseWriter, r *http.Request) {
 	}
 	hash := sha256.Sum256(plan.installer)
 	if len(plan.installer) == 0 || hex.EncodeToString(hash[:]) != plan.InstallerSHA256 ||
-		plan.Baseline == nil || plan.SourceCommit == "" {
+		plan.Baseline == nil || plan.RepairSettings == nil || plan.SourceCommit == "" {
 		a.mu.Unlock()
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "the pinned repair installer or baseline is incomplete; generate and review a new plan"})
 		return
@@ -349,7 +432,12 @@ func (a *setupApp) runRepairOperation(plan *setupPlan) {
 
 	var repairOutput bytes.Buffer
 	if err := a.runJournaledStep(plan.ID, "run_repair", func() error {
-		prefix := "env EURYPHOS_CONFIRM_REPAIR=1 bash " + tempName + " repair"
+		if plan.RepairSettings == nil {
+			return errors.New("approved repair plan has no listener configuration")
+		}
+		prefix := "env EURYPHOS_CONFIRM_REPAIR=1 EURYPHOS_REPAIR_API_LISTEN=" +
+			quoteRemoteShell(plan.RepairSettings.APIListen) + " EURYPHOS_REPAIR_UI_LISTEN=" +
+			quoteRemoteShell(plan.RepairSettings.UIListen) + " bash " + tempName + " repair"
 		if target.useSudo {
 			prefix = "sudo -n " + prefix
 		}
@@ -392,8 +480,8 @@ func (a *setupApp) runRepairOperation(plan *setupPlan) {
 		if err != nil {
 			return fmt.Errorf("post-repair deployment inspection failed: %w", err)
 		}
-		if err := sameRepairBaseline(*plan.Baseline, inspection); err != nil {
-			return fmt.Errorf("post-repair state does not match the approved baseline: %w", err)
+		if err := sameRepairPostconditions(*plan.Baseline, plan.RepairSettings, inspection); err != nil {
+			return fmt.Errorf("post-repair state does not match the approved result: %w", err)
 		}
 		a.mu.Lock()
 		if a.target != target || target.client == nil {
@@ -413,8 +501,8 @@ func (a *setupApp) runRepairOperation(plan *setupPlan) {
 		return
 	}
 	a.mu.Lock()
-	a.lastOperationResult = "Single-node repair completed. Deployment identity, active release and pre-repair service state were reverified."
+	a.lastOperationResult = "Single-node repair completed. Deployment identity, active release, service state and approved API/UI listener values were reverified."
 	a.lastError = ""
 	a.mu.Unlock()
-	a.appendLog("Single-node repair completed; the deployment identity, active release and service state match the approved baseline.")
+	a.appendLog("Single-node repair completed; deployment identity, active release, service state and approved listener values match the reviewed result.")
 }
