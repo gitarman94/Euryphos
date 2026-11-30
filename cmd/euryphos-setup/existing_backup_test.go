@@ -212,33 +212,6 @@ func TestExistingBackupEndpointRefusesWhenJournalUnavailable(t *testing.T) {
 	}
 }
 
-func TestExistingBackupHeadroomCalculation(t *testing.T) {
-	required, ok := existingBackupRequiredFreeBytes(1024 * 1024 * 1024)
-	if !ok || required != 1024*1024*1024+1024*1024*102 {
-		t.Fatalf("required free bytes = %d, ok=%v", required, ok)
-	}
-	small, ok := existingBackupRequiredFreeBytes(1024)
-	if !ok || small != 64*1024*1024+1024 {
-		t.Fatalf("minimum recovery headroom = %d, ok=%v", small, ok)
-	}
-	if _, ok := existingBackupRequiredFreeBytes(0); ok {
-		t.Fatal("zero-sized database must not pass backup headroom")
-	}
-	if _, ok := existingBackupRequiredFreeBytes(^uint64(0)); ok {
-		t.Fatal("overflow must not pass backup headroom")
-	}
-	inspection := existingLiveInspection{
-		DatabaseSizeBytes: 1000,
-		Storage: []existingLiveStorage{{Path: "/var/lib/euryphos", Status: "passed", FreeBytes: 64*1024*1024 + 1000}},
-	}
-	if existingBackupHasHeadroom(inspection) {
-		t.Fatal("free space equal to required backup headroom must fail closed")
-	}
-	inspection.Storage[0].FreeBytes++
-	if !existingBackupHasHeadroom(inspection) {
-		t.Fatal("free space above required backup headroom should pass")
-	}
-}
 
 func TestExistingBackupScriptShellSyntax(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {

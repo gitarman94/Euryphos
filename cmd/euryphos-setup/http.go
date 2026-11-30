@@ -1,240 +1,996 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
+	"regexp"
+	"strings"
+	"sync"
+	"unicode/utf8"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 )
 
-type existingBackupRequest struct {
-	ReviewID string `json:"review_id"`
-	Digest   string `json:"digest"`
+//go:embed ui.html
+var uiFiles embed.FS
+
+type setupApp struct {
+	mu             sync.Mutex
+	token          string
+	knownHostsPath string
+	pending        *pendingTarget
+	pendingKey     ssh.PublicKey
+	pendingKeyHost string
+	target         *targetConnection
+	plan           *setupPlan
+	installing     bool
+	installed      bool
+	adminCreated   bool
+	lastError      string
+	logs           []string
+	journal        *setupJournalStore
+	journalError   string
+	operationID    string
 }
 
-func (a *setupApp) createExistingDeploymentBackup(w http.ResponseWriter, r *http.Request) {
-	if a.journal == nil {
-		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable; a recovery backup cannot be recorded safely"})
+var setupAdminUsernamePattern = regexp.MustCompile("^[A-Za-z0-9._@-]{3,64}$")
+var setupCommitPattern = regexp.MustCompile("^[a-fA-F0-9]{40}$")
+var setupPlanIDPattern = regexp.MustCompile("^[a-f0-9]{32}$")
+var setupPlanDigestPattern = regexp.MustCompile("^[a-f0-9]{64}$")
+
+type apiResponse map[string]any
+
+type setupPlan struct {
+	ID              string      `json:"id"`
+	Digest          string      `json:"digest"`
+	CreatedAt       time.Time   `json:"created_at"`
+	ExpiresAt       time.Time   `json:"expires_at"`
+	Profile         string      `json:"profile"`
+	SourceCommit    string      `json:"source_commit"`
+	InstallerSHA256 string      `json:"installer_sha256"`
+	Target          targetState `json:"target"`
+	Actions         []string    `json:"actions"`
+	targetRef       *targetConnection
+	installer       []byte
+}
+
+type setupPlanDigestPayload struct {
+	ID              string      `json:"id"`
+	CreatedAt       time.Time   `json:"created_at"`
+	ExpiresAt       time.Time   `json:"expires_at"`
+	Profile         string      `json:"profile"`
+	SourceCommit    string      `json:"source_commit"`
+	InstallerSHA256 string      `json:"installer_sha256"`
+	Target          targetState `json:"target"`
+	Actions         []string    `json:"actions"`
+}
+
+func calculateSetupPlanDigest(plan *setupPlan) (string, error) {
+	payload := setupPlanDigestPayload{
+		ID: plan.ID, CreatedAt: plan.CreatedAt, ExpiresAt: plan.ExpiresAt,
+		Profile: plan.Profile, SourceCommit: plan.SourceCommit,
+		InstallerSHA256: plan.InstallerSHA256, Target: plan.Target,
+		Actions: plan.Actions,
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return "", fmt.Errorf("encode deployment plan: %w", err)
+	}
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+type setupStatus struct {
+	Target          targetState      `json:"target"`
+	Connected       bool             `json:"connected"`
+	Installing      bool             `json:"installing"`
+	Installed       bool             `json:"installed"`
+	AdminCreated    bool             `json:"admin_created"`
+	LastError       string           `json:"last_error"`
+	Logs            []string         `json:"logs"`
+	Operations      []setupOperation `json:"operations"`
+	JournalAvailable bool            `json:"journal_available"`
+	JournalError    string           `json:"journal_error,omitempty"`
+}
+
+func newSetupApp(token string) *setupApp {
+	journal, err := openSetupJournalStore()
+	app := &setupApp{token: token, logs: []string{}, journal: journal}
+	if err != nil {
+		app.journalError = err.Error()
+	}
+	return app
+}
+
+func (a *setupApp) page(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" {
+		http.NotFound(w, r)
 		return
 	}
-	var req existingBackupRequest
+	data, err := uiFiles.ReadFile("ui.html")
+	if err != nil {
+		http.Error(w, "Setup UI unavailable", http.StatusInternalServerError)
+		return
+	}
+	page := strings.ReplaceAll(string(data), "__EURYPHOS_SETUP_TOKEN__", a.token)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+	_, _ = w.Write([]byte(page))
+}
+
+func (a *setupApp) localOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
+			http.Error(w, "local access only", http.StatusForbidden)
+			return
+		}
+		if origin := r.Header.Get("Origin"); origin != "" {
+			u, err := http.NewRequest(http.MethodGet, origin, nil)
+			if err != nil || u.URL.Host != r.Host || (u.URL.Scheme != "http" && u.URL.Scheme != "https") {
+				http.Error(w, "origin not allowed", http.StatusForbidden)
+				return
+			}
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("X-Frame-Options", "DENY")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (a *setupApp) requireLocalToken(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Euryphos-Setup-Token") != a.token {
+			http.Error(w, "unauthorized local Setup request", http.StatusUnauthorized)
+			return
+		}
+		next(w, r)
+	}
+}
+
+func decodeSetupJSON(w http.ResponseWriter, r *http.Request, target any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return false
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		http.Error(w, "request must contain one JSON object", http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
+func (a *setupApp) connect(w http.ResponseWriter, r *http.Request) {
+	var req connectRequest
 	if !decodeSetupJSON(w, r, &req) {
 		return
 	}
-	if !setupPlanIDPattern.MatchString(req.ReviewID) || !setupPlanDigestPattern.MatchString(req.Digest) {
-		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "a valid review ID and plan digest are required"})
+	state, err := a.connectTarget(req)
+	if errors.Is(err, errHostKeyApprovalRequired) {
+		writeSetup(w, http.StatusAccepted, apiResponse{
+			"status": "host_key_confirmation_required",
+			"target": state,
+			"message": "Verify this fingerprint against the remote server console or another trusted source before accepting it.",
+		})
 		return
 	}
+	if err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": err.Error()})
+		return
+	}
+	a.appendLog(fmt.Sprintf("SSH connection verified to %s:%d as %s. Target is %s %s, architecture %s.", state.Host, state.Port, state.Username, state.OS, state.Version, state.Architecture))
+	writeSetup(w, http.StatusOK, apiResponse{"status": "connected", "target": state})
+}
 
-	var review setupOperation
-	found := false
-	for _, operation := range a.journal.list() {
-		if operation.ID == req.ReviewID {
-			review = operation
-			found = true
-			break
-		}
+func (a *setupApp) trustHostKey(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Fingerprint string `json:"fingerprint"`
 	}
-	if !found || review.Kind != "existing_review" || review.Status != setupOperationReviewed ||
-		review.PlanDigest != req.Digest {
-		writeSetup(w, http.StatusConflict, apiResponse{"error": "the read-only review is not present, is not eligible, or its digest does not match; generate a fresh review"})
+	if !decodeSetupJSON(w, r, &req) {
 		return
 	}
-	if review.Readiness != "reviewable_profile" || !existingLiveHashPattern.MatchString(review.LiveIdentitySHA256) {
-		writeSetup(w, http.StatusConflict, apiResponse{"error": "the review does not identify a supported, verified Basic deployment with an installed SQLite database"})
+	if err := a.approvePendingHostKey(req.Fingerprint); err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": err.Error()})
 		return
 	}
-	now := time.Now().UTC()
-	age := now.Sub(review.CreatedAt)
-	if age < -time.Minute || age > existingReviewBackupMaxAge {
-		writeSetup(w, http.StatusConflict, apiResponse{"error": "the review is older than the recovery-backup window; generate a fresh live review before creating a backup"})
-		return
-	}
+	state := a.statusSnapshot().Target
+	a.appendLog("SSH host fingerprint explicitly approved and saved to the workstation's known_hosts file.")
+	writeSetup(w, http.StatusOK, apiResponse{"status": "connected", "target": state})
+}
 
+func (a *setupApp) inspectDeployment(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	target := a.target
-	if target == nil || target.client == nil || !target.state.Connected || !target.state.ExistingInstallation {
+	if target == nil || target.client == nil || !target.state.Connected {
 		a.mu.Unlock()
-		writeSetup(w, http.StatusConflict, apiResponse{"error": "connect to and verify the existing Euryphos server over SSH first"})
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "connect to and verify the existing server over SSH first"})
+		return
+	}
+	if !target.state.ExistingInstallation {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the connected host is not identified as an existing Euryphos installation"})
 		return
 	}
 	client := target.client
 	useSudo := target.useSudo
-	currentTarget := target.state
-	if currentTarget.Host != review.Target.Host || currentTarget.Port != review.Target.Port ||
-		currentTarget.Username != review.Target.Username || currentTarget.Fingerprint == "" ||
-		currentTarget.Fingerprint != review.Target.Fingerprint {
-		a.mu.Unlock()
-		writeSetup(w, http.StatusConflict, apiResponse{"error": "the current SSH target or verified host-key fingerprint differs from the saved review"})
-		return
-	}
 	a.mu.Unlock()
 
 	manifest, err := inspectRemoteDeploymentManifest(client, useSudo)
 	if err != nil {
 		a.setError(err)
-		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "could not revalidate the Master deployment manifest before backup"})
-		return
-	}
-	if calculateDeploymentManifestFingerprint(manifest) != review.ManifestSHA256 {
-		writeSetup(w, http.StatusConflict, apiResponse{"error": "the Master manifest changed after this review; generate a fresh review before creating a backup"})
-		return
-	}
-	master, ok := setupManifestMasterNode(manifest)
-	if !ok {
-		writeSetup(w, http.StatusConflict, apiResponse{"error": "the manifest no longer identifies one Master node"})
-		return
-	}
-	database, ok := setupManifestComponent(master, "database")
-	if !ok || database.Engine != "sqlite" || database.Placement != "embedded" {
-		writeSetup(w, http.StatusConflict, apiResponse{"error": "the Master manifest no longer declares embedded SQLite"})
-		return
-	}
-	live, err := inspectRemoteExistingDeployment(client, useSudo, true)
-	if err != nil {
-		a.setError(err)
-		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "could not revalidate live service, release, storage and SQLite state before backup"})
-		return
-	}
-	if calculateExistingLiveIdentityFingerprint(live) != review.LiveIdentitySHA256 {
-		writeSetup(w, http.StatusConflict, apiResponse{"error": "the installed release, binary or database path changed after this review; generate a fresh review"})
-		return
-	}
-	if live.DatabaseHealth.Status != "passed" || live.DatabasePath == "" || live.DatabaseSizeBytes == 0 {
-		writeSetup(w, http.StatusConflict, apiResponse{"error": "SQLite quick_check and foreign_key_check must pass and the active database file must be identified before backup"})
-		return
-	}
-	if len(live.Storage) != 2 || !existingBackupHasHeadroom(live) {
-		writeSetup(w, http.StatusConflict, apiResponse{"error": "available data-filesystem space must exceed the current database size plus at least 10% or 64 MiB of headroom"})
-		return
-	}
-
-	name, err := existingDatabaseBackupName(review)
-	if err != nil {
-		writeSetup(w, http.StatusBadRequest, apiResponse{"error": err.Error()})
-		return
-	}
-	err = a.journal.update(review.ID, func(operation *setupOperation) error {
-		if operation.Kind != "existing_review" || operation.PlanDigest != req.Digest ||
-			operation.ManifestSHA256 != review.ManifestSHA256 || operation.LiveIdentitySHA256 != review.LiveIdentitySHA256 {
-			return errors.New("the persisted review changed before backup execution")
-		}
-		if operation.BackupName != "" && operation.BackupName != name {
-			return errors.New("the review already records a different recovery backup name")
-		}
-		operation.RequiresInspection = true
-		operation.LastError = ""
-		operation.UpdatedAt = now
-		backupStep := -1
-		for i := range operation.Steps {
-			if operation.Steps[i].Name == "recovery_backup" {
-				backupStep = i
-				break
-			}
-		}
-		if backupStep < 0 {
-			if len(operation.Steps) >= 20 {
-				return errors.New("the persisted review has no room for a recovery-backup step")
-			}
-			operation.Steps = append(operation.Steps, setupOperationStep{Name: "recovery_backup", Status: "pending", Detail: "No recovery backup has been created for this review."})
-			backupStep = len(operation.Steps) - 1
-		}
-		operation.Steps[backupStep].Status = "running"
-		started := now
-		operation.Steps[backupStep].StartedAt = &started
-		operation.Steps[backupStep].FinishedAt = nil
-		operation.Steps[backupStep].Detail = "Creating or re-verifying " + name + " in the protected target backup directory. A repeated request verifies and reuses the same file; it never overwrites it."
-		operation.Events = appendSetupOperationEvent(operation.Events, now, "Explicit recovery-backup action started after fresh manifest and live-state revalidation.")
-		return nil
-	})
-	if err != nil {
-		a.setError(err)
-		writeSetup(w, http.StatusInsufficientStorage, apiResponse{"error": "could not persist the backup step before remote work"})
-		return
-	}
-
-	metadata, err := createRemoteExistingDatabaseBackup(client, name, useSudo)
-	if err != nil {
-		failedAt := time.Now().UTC()
-		_ = a.journal.update(review.ID, func(operation *setupOperation) error {
-			operation.RequiresInspection = true
-			operation.LastError = "The remote recovery-backup result was not confirmed. Reconnect and re-inspect before retrying."
-			operation.UpdatedAt = failedAt
-			for i := range operation.Steps {
-				if operation.Steps[i].Name == "recovery_backup" {
-					operation.Steps[i].Status = "unknown"
-					finished := failedAt
-					operation.Steps[i].FinishedAt = &finished
-					operation.Steps[i].Detail = "The SSH operation did not confirm backup metadata for " + name + ". The deterministic remote file may or may not exist; the next attempt must verify it before reuse."
-				}
-			}
-			operation.Events = appendSetupOperationEvent(operation.Events, failedAt, "Recovery-backup outcome is unknown; no database or service change was performed.")
-			return nil
-		})
-		a.setError(err)
-		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "the remote recovery backup could not be confirmed; the journal now requires inspection before retry"})
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
 		return
 	}
 
 	a.mu.Lock()
-	stillConnected := a.target != nil && a.target.client == client && a.target.state.Connected &&
-		a.target.state.Fingerprint == review.Target.Fingerprint
+	stillConnected := a.target == target && target.client == client && target.state.Connected
 	a.mu.Unlock()
 	if !stillConnected {
-		_ = a.journal.update(review.ID, func(operation *setupOperation) error {
-			operation.RequiresInspection = true
-			operation.LastError = "The remote backup was created, but the SSH target changed before the result was recorded."
-			operation.UpdatedAt = time.Now().UTC()
-			for i := range operation.Steps {
-				if operation.Steps[i].Name == "recovery_backup" {
-					operation.Steps[i].Status = "unknown"
-					finished := operation.UpdatedAt
-					operation.Steps[i].FinishedAt = &finished
-					operation.Steps[i].Detail = "Remote backup metadata was received but the connected target changed before journal confirmation."
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the SSH target changed during inspection; reconnect and inspect again"})
+		return
+	}
+	a.appendLog(fmt.Sprintf("Read-only deployment manifest inspection succeeded for deployment %s (%d node(s)).", manifest.DeploymentID, len(manifest.Nodes)))
+	writeSetup(w, http.StatusOK, apiResponse{"status": "inspected", "read_only": true, "manifest": manifest})
+}
+
+func (a *setupApp) createExistingDeploymentPlan(w http.ResponseWriter, r *http.Request) {
+	if a.journal == nil {
+		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable; existing-deployment reviews cannot be persisted safely"})
+		return
+	}
+	var req struct {
+		Operation string `json:"operation"`
+	}
+	if !decodeSetupJSON(w, r, &req) {
+		return
+	}
+	if req.Operation != existingPlanUpgrade && req.Operation != existingPlanRepair {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "select a supported Master upgrade or repair review"})
+		return
+	}
+
+	a.mu.Lock()
+	target := a.target
+	if target == nil || target.client == nil || !target.state.Connected {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "connect to and verify the existing server over SSH first"})
+		return
+	}
+	if !target.state.ExistingInstallation {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the connected host is not identified as an existing Euryphos installation"})
+		return
+	}
+	client := target.client
+	useSudo := target.useSudo
+	targetSnapshot := target.state
+	a.mu.Unlock()
+
+	manifest, err := inspectRemoteDeploymentManifest(client, useSudo)
+	if err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
+		return
+	}
+	useSQLite := false
+	if master, ok := setupManifestMasterNode(manifest); ok {
+		if database, found := setupManifestComponent(master, "database"); found &&
+			database.Engine == "sqlite" && database.Placement == "embedded" {
+			useSQLite = true
+		}
+	}
+	a.appendLog("Inspecting the live Master service, installed release, storage and HTTP health over the verified SSH connection; database checks follow the validated manifest backend.")
+	liveInspection, err := inspectRemoteExistingDeployment(client, useSudo, useSQLite)
+	if err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
+		return
+	}
+	plan, err := buildExistingDeploymentPlan(manifest, targetSnapshot, req.Operation, time.Now().UTC(), liveInspection)
+	if err != nil {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": err.Error()})
+		return
+	}
+
+	a.mu.Lock()
+	stillConnected := a.target == target && target.client == client && target.state.Connected
+	a.mu.Unlock()
+	if !stillConnected {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the SSH target changed during planning; reconnect and generate a fresh plan"})
+		return
+	}
+	reviewRecord := newExistingReviewOperation(plan)
+	if err := a.journal.upsert(reviewRecord); err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusInsufficientStorage, apiResponse{"error": "could not persist the read-only deployment review to the private workstation journal: " + err.Error()})
+		return
+	}
+	a.appendLog(fmt.Sprintf("Generated and locally recorded read-only %s for deployment %s (%d node(s)); live preflight was captured and execution/approval remain disabled.", plan.OperationLabel, plan.DeploymentID, len(plan.Nodes)))
+	writeSetup(w, http.StatusOK, apiResponse{"status": "preview_ready", "read_only": true, "journaled": true, "plan": plan})
+}
+
+func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Profile string `json:"profile"`
+	}
+	if !decodeSetupJSON(w, r, &req) {
+		return
+	}
+	if req.Profile != "basic" {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "only the Basic Master + embedded SQLite profile is currently executable"})
+		return
+	}
+	if a.journal == nil {
+		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "durable Setup journal is unavailable; no deployment plan can be approved safely"})
+		return
+	}
+
+	a.mu.Lock()
+	target := a.target
+	if target == nil || target.client == nil || !target.state.Connected {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "connect and verify a remote Debian 13 host first"})
+		return
+	}
+	if target.state.ExistingInstallation {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "an Euryphos installation already exists on this host; the clean-install path will not overwrite it"})
+		return
+	}
+	if a.installing {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "an installation is already in progress"})
+		return
+	}
+	a.plan = nil
+	a.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	a.appendLog("Resolving and downloading the exact installer revision for deployment review.")
+	sha, err := currentMainSHA(ctx)
+	if err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
+		return
+	}
+	script, err := downloadInstaller(ctx, sha)
+	if err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
+		return
+	}
+
+	refreshed := target.state
+	if err := inspectTargetPreflight(target.client, &refreshed, target.useSudo, true, sha); err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
+		return
+	}
+	if err := validateBasicInstallTarget(refreshed); err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
+		return
+	}
+	installerHash := sha256.Sum256(script)
+	idBytes := make([]byte, 16)
+	if _, err := rand.Read(idBytes); err != nil {
+		writeSetup(w, http.StatusInternalServerError, apiResponse{"error": "could not create a unique deployment plan identity"})
+		return
+	}
+
+	created := time.Now().UTC()
+	plan := &setupPlan{
+		ID: hex.EncodeToString(idBytes),
+		CreatedAt: created,
+		ExpiresAt: created.Add(15*time.Minute),
+		Profile: "basic",
+		SourceCommit: sha,
+		InstallerSHA256: hex.EncodeToString(installerHash[:]),
+		Target: refreshed,
+		Actions: []string{
+			"Use the already verified SSH host identity and the connected root/non-interactive-sudo account.",
+			"Verify all configured Debian APT mirrors by downloading signed repository indexes into a temporary isolated index/cache directory, then remove that temporary state.",
+			"During installation, refresh the system package indexes and install ca-certificates, curl, jq, sqlite3, util-linux and the Debian Go toolchain using the configured APT sources.",
+			"Download the Euryphos source archive at commit "+sha+" and build the Linux "+refreshed.Architecture+" Master binary.",
+			"Install the Euryphos systemd service and protected server configuration on this host.",
+			"Initialize or preserve the local SQLite database and create/preserve the Master deployment manifest.",
+			"Start or restart the Master service and verify its local health endpoint at http://127.0.0.1:80/api/health.",
+			"Return to Setup to create the first primary administrator through the SSH-protected localhost bootstrap endpoint.",
+		},
+		targetRef: target,
+		installer: append([]byte(nil), script...),
+	}
+	plan.Digest, err = calculateSetupPlanDigest(plan)
+	if err != nil {
+		writeSetup(w, http.StatusInternalServerError, apiResponse{"error": "could not calculate the deployment plan digest"})
+		return
+	}
+	if err := a.journal.upsert(newSetupOperationFromPlan(plan)); err != nil {
+		writeSetup(w, http.StatusInternalServerError, apiResponse{"error": "could not persist the deployment operation journal; no plan was issued"})
+		return
+	}
+
+	a.mu.Lock()
+	if a.target != target || target.client == nil || a.installing {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the remote connection changed while the deployment plan was being prepared; reconnect and review again"})
+		return
+	}
+	target.state = refreshed
+	a.plan = plan
+	a.lastError = ""
+	a.mu.Unlock()
+
+	a.appendLog(fmt.Sprintf("Created deployment plan %s, pinned to source commit %s and installer SHA-256 %s.", plan.ID, plan.SourceCommit[:12], plan.InstallerSHA256))
+	writeSetup(w, http.StatusOK, apiResponse{"status": "plan_ready", "plan": plan})
+}
+
+func (a *setupApp) install(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PlanID string `json:"plan_id"`
+		Digest string `json:"digest"`
+	}
+	if !decodeSetupJSON(w, r, &req) {
+		return
+	}
+	if !setupPlanIDPattern.MatchString(req.PlanID) || !setupPlanDigestPattern.MatchString(req.Digest) {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "a valid deployment plan identity and digest are required"})
+		return
+	}
+
+	a.mu.Lock()
+	target := a.target
+	plan := a.plan
+	if target == nil || target.client == nil || !target.state.Connected {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "connect and verify a remote Debian 13 host first"})
+		return
+	}
+	if a.installing {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "an installation is already in progress"})
+		return
+	}
+	if plan == nil || plan.targetRef != target || plan.ID != req.PlanID || plan.Digest != req.Digest {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the deployment plan is missing, changed or belongs to another target; generate a new plan"})
+		return
+	}
+	if time.Now().UTC().After(plan.ExpiresAt) {
+		a.plan = nil
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the deployment plan expired; generate and review a new plan"})
+		return
+	}
+	calculatedDigest, digestErr := calculateSetupPlanDigest(plan)
+	if digestErr != nil || calculatedDigest != plan.Digest {
+		a.plan = nil
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the stored deployment plan failed its integrity check; generate a new plan"})
+		return
+	}
+	if plan.Profile != "basic" || plan.SourceCommit == "" || len(plan.installer) == 0 {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the deployment plan is incomplete; generate a new plan"})
+		return
+	}
+	installerHash := sha256.Sum256(plan.installer)
+	if hex.EncodeToString(installerHash[:]) != plan.InstallerSHA256 {
+		a.plan = nil
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the pinned installer no longer matches the reviewed plan; generate a new plan"})
+		return
+	}
+	a.mu.Unlock()
+
+	// Recheck blockers immediately before execution. These checks do not change
+	// the approved plan or its pinned installer.
+	refreshed := target.state
+	if err := inspectTargetPreflight(target.client, &refreshed, target.useSudo, true, plan.SourceCommit); err != nil {
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
+		return
+	}
+	if err := validateBasicInstallTarget(refreshed); err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
+		return
+	}
+
+	if err := a.updateOperation(plan.ID, func(op *setupOperation) error {
+		if op.Status != setupOperationPlanned || op.PlanDigest != plan.Digest {
+			return errors.New("the durable operation no longer matches the reviewed plan")
+		}
+		now := time.Now().UTC()
+		op.Status = setupOperationApproved
+		op.ApprovedAt = &now
+		for i := range op.Steps {
+			if op.Steps[i].Name == "plan_approval" {
+				op.Steps[i].Status = "succeeded"
+				op.Steps[i].StartedAt = &now
+				op.Steps[i].FinishedAt = &now
+				op.Steps[i].Detail = "The operator approved the exact SHA-256-bound plan."
+				break
+			}
+		}
+		op.Events = appendSetupOperationEvent(op.Events, now, "Operator approved the reviewed plan.")
+		return nil
+	}); err != nil {
+		writeSetup(w, http.StatusInternalServerError, apiResponse{"error": "could not durably record plan approval; no remote changes were started"})
+		return
+	}
+
+	a.mu.Lock()
+	if a.target != target || a.plan != plan || target.client == nil || a.installing {
+		a.mu.Unlock()
+		_ = a.updateOperation(plan.ID, func(op *setupOperation) error {
+			op.Status = setupOperationNeedsInspection
+			op.RequiresInspection = true
+			op.LastError = "Approval was recorded but the workstation connection changed before execution. Inspect the target before retrying."
+			return nil
+		})
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the target or plan changed before approval could be applied; inspect the target and generate a new plan"})
+		return
+	}
+	target.state = refreshed
+	a.installing = true
+	a.lastError = ""
+	a.operationID = plan.ID
+	a.plan = nil
+	a.mu.Unlock()
+
+	go a.runInitialInstall(plan)
+	writeSetup(w, http.StatusAccepted, apiResponse{"status": "install_started", "plan_id": plan.ID, "source_commit": plan.SourceCommit})
+}
+
+func (a *setupApp) bootstrapAdmin(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if !decodeSetupJSON(w, r, &req) {
+		return
+	}
+	req.Username = strings.TrimSpace(req.Username)
+	if !setupAdminUsernamePattern.MatchString(req.Username) {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "username must be 3–64 characters using letters, numbers, dot, underscore, dash or @; no spaces"})
+		return
+	}
+	if utf8.RuneCountInString(req.Password) < 15 || len(req.Password) > 1024 {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "password must contain at least 15 characters and be 1024 bytes or fewer"})
+		return
+	}
+
+	a.mu.Lock()
+	if !a.installed || a.target == nil || !a.target.state.Connected {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "complete the remote server installation first"})
+		return
+	}
+	if a.adminCreated {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the initial administrator has already been created"})
+		return
+	}
+	client := a.target.client
+	operationID := a.operationID
+	a.mu.Unlock()
+
+	if operationID == "" {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the completed installation has no active local Setup operation record"})
+		return
+	}
+	if err := a.setOperationStep(operationID, "primary_admin_bootstrap", "running", "Sending the one-time first-administrator request through the authenticated SSH channel."); err != nil {
+		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "could not persist the administrator bootstrap step; no request was sent"})
+		return
+	}
+	bootstrapConfirmed := false
+	defer func() {
+		if !bootstrapConfirmed {
+			_ = a.updateOperation(operationID, func(op *setupOperation) error {
+				op.Status = setupOperationNeedsInspection
+				op.RequiresInspection = true
+				op.LastError = "The primary-administrator bootstrap did not reach a confirmed response. Inspect the remote account state before retrying."
+				return nil
+			})
+		}
+	}()
+
+	payload, err := json.Marshal(map[string]string{"username": req.Username, "password": req.Password})
+	if err != nil {
+		writeSetup(w, http.StatusInternalServerError, apiResponse{"error": "could not encode administrator bootstrap request"})
+		return
+	}
+	defer func() { for i := range payload { payload[i] = 0 } }()
+
+	session, err := client.NewSession()
+	if err != nil {
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "could not open the secure bootstrap channel to the remote Master"})
+		return
+	}
+	defer session.Close()
+	stdin, err := session.StdinPipe()
+	if err != nil {
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "could not open the remote bootstrap input stream"})
+		return
+	}
+	var stdout, stderr bytes.Buffer
+	session.Stdout = &stdout
+	session.Stderr = &stderr
+	command := "curl --silent --show-error --max-time 30 --header 'Content-Type: application/json' --data-binary @- --write-out '\n__EURYPHOS_HTTP_STATUS__:%{http_code}' http://127.0.0.1:80/api/v1/auth/setup"
+	if err := session.Start(command); err != nil {
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "could not start the remote primary-administrator bootstrap request"})
+		return
+	}
+	if _, err := stdin.Write(payload); err != nil {
+		_ = stdin.Close()
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "could not transmit the bootstrap request through SSH"})
+		return
+	}
+	if err := stdin.Close(); err != nil {
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "could not finish the bootstrap request"})
+		return
+	}
+	if err := session.Wait(); err != nil {
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "remote bootstrap request failed: " + strings.TrimSpace(stderr.String())})
+		return
+	}
+
+	output := stdout.String()
+	marker := "__EURYPHOS_HTTP_STATUS__:"
+	index := strings.LastIndex(output, marker)
+	if index < 0 {
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "remote bootstrap returned an invalid response"})
+		return
+	}
+	body := strings.TrimSpace(output[:index])
+	code := strings.TrimSpace(output[index+len(marker):])
+	if code != "200" || !strings.Contains(body, "account_created") {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "remote primary-administrator creation was rejected: " + body})
+		return
+	}
+
+	if err := a.setOperationStep(operationID, "primary_admin_bootstrap", "succeeded", "The Master confirmed that the first primary administrator was created."); err != nil {
+		writeSetup(w, http.StatusInternalServerError, apiResponse{"error": "the Master created the administrator, but the local journal could not record completion; inspect the operation before taking further action"})
+		return
+	}
+	bootstrapConfirmed = true
+	a.mu.Lock()
+	a.adminCreated = true
+	a.mu.Unlock()
+	a.appendLog("The first primary server administrator was created through the workstation Setup UI.")
+	writeSetup(w, http.StatusOK, apiResponse{"status": "admin_created", "username": req.Username})
+}
+
+func (a *setupApp) runInitialInstall(plan *setupPlan) {
+	defer func() {
+		a.mu.Lock()
+		a.installing = false
+		a.mu.Unlock()
+	}()
+	if err := a.updateOperation(plan.ID, func(op *setupOperation) error {
+		if op.Status != setupOperationApproved {
+			return errors.New("operation was not durably approved")
+		}
+		now := time.Now().UTC()
+		op.Status = setupOperationRunning
+		op.StartedAt = &now
+		op.RequiresInspection = false
+		op.LastError = ""
+		return nil
+	}); err != nil {
+		a.setError(err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
+	defer cancel()
+	if err := a.executeInitialInstall(ctx, plan); err != nil {
+		a.setError(err)
+		a.appendLog("Installation stopped before final verification. Inspect the remote host before any retry.")
+		_ = a.updateOperation(plan.ID, func(op *setupOperation) error {
+			op.Status = setupOperationNeedsInspection
+			op.RequiresInspection = true
+			op.LastError = "Execution stopped before final verification. Inspect the remote host before any retry."
+			for i := range op.Steps {
+				if op.Steps[i].Status == "running" {
+					op.Steps[i].Status = "unknown"
+					now := time.Now().UTC()
+					op.Steps[i].FinishedAt = &now
+					op.Steps[i].Detail = "The remote outcome could not be confirmed."
 				}
 			}
 			return nil
 		})
-		writeSetup(w, http.StatusConflict, apiResponse{"error": "the backup may exist on the original target, but the SSH target changed before the result could be confirmed"})
 		return
 	}
-
-	verifiedAt := time.Now().UTC()
-	if err := a.journal.update(review.ID, func(operation *setupOperation) error {
-		if operation.PlanDigest != req.Digest || operation.Kind != "existing_review" {
-			return errors.New("the review changed before backup metadata could be recorded")
-		}
-		operation.BackupName = metadata.Name
-		operation.BackupSHA256 = metadata.SHA256
-		operation.BackupSizeBytes = metadata.SizeBytes
-		operation.RequiresInspection = false
-		operation.LastError = ""
-		operation.UpdatedAt = verifiedAt
-		for i := range operation.Steps {
-			if operation.Steps[i].Name == "recovery_backup" {
-				operation.Steps[i].Status = "succeeded"
-				finished := verifiedAt
-				operation.Steps[i].FinishedAt = &finished
-				operation.Steps[i].Detail = fmt.Sprintf("Verified same-host SQLite snapshot %s · %d bytes · SHA-256 %s. An off-host copy is still required before any future upgrade approval.", metadata.Name, metadata.SizeBytes, metadata.SHA256)
-			}
-		}
-		operation.Events = appendSetupOperationEvent(operation.Events, verifiedAt, "SQLite recovery snapshot created or re-verified; checksum and required schema/data invariants passed. The backup remains on the target host.")
+	now := time.Now().UTC()
+	if err := a.updateOperation(plan.ID, func(op *setupOperation) error {
+		op.Status = setupOperationInstalled
+		op.InstalledAt = &now
+		op.RequiresInspection = false
+		op.LastError = ""
 		return nil
 	}); err != nil {
 		a.setError(err)
-		writeSetup(w, http.StatusInsufficientStorage, apiResponse{"error": "the remote backup was verified, but its result could not be persisted to the workstation journal; re-inspect before proceeding"})
 		return
 	}
-
-	a.appendLog("Verified SQLite recovery backup " + metadata.Name + " created or re-used on the existing target. No service restart or database mutation was performed.")
-	writeSetup(w, http.StatusOK, apiResponse{
-		"status": "backup_verified",
-		"backup": metadata,
-		"off_host_copy_required": true,
-		"approval_enabled": false,
-		"execution_enabled": false,
-	})
+	a.mu.Lock()
+	a.installed = true
+	a.mu.Unlock()
+	a.appendLog("Initial Euryphos Master installation completed. The Master deployment manifest was created on the remote host.")
 }
 
+func (a *setupApp) executeInitialInstall(ctx context.Context, plan *setupPlan) error {
+	if plan == nil || plan.targetRef == nil || len(plan.installer) == 0 {
+		return errors.New("approved deployment plan is incomplete")
+	}
+	target := plan.targetRef
+	client := target.client
+	if client == nil {
+		return errors.New("remote SSH session is no longer connected")
+	}
+	useSudo := target.useSudo
+	sha := plan.SourceCommit
+	script := plan.installer
+	if !setupCommitPattern.MatchString(sha) {
+		return errors.New("approved plan contains an invalid source commit SHA")
+	}
+	installerHash := sha256.Sum256(script)
+	if hex.EncodeToString(installerHash[:]) != plan.InstallerSHA256 {
+		return errors.New("approved installer content does not match the deployment plan digest")
+	}
+	a.appendLog(fmt.Sprintf("Executing approved plan %s using pinned source commit %s (installer SHA-256 %s).", plan.ID, sha[:12], plan.InstallerSHA256))
+	if err := a.setOperationStep(plan.ID, "installer_transfer", "running", "Transferring the pinned installer over the verified SSH session."); err != nil {
+		return fmt.Errorf("record installer transfer start: %w", err)
+	}
+
+	randomSuffix := make([]byte, 12)
+	if _, err := rand.Read(randomSuffix); err != nil {
+		return fmt.Errorf("generate temporary remote installer name: %w", err)
+	}
+	tempName := "/tmp/euryphos-setup-" + sha[:12] + "-" + hex.EncodeToString(randomSuffix) + ".sh"
+	upload, err := client.NewSession()
+	if err != nil {
+		return fmt.Errorf("open remote upload session: %w", err)
+	}
+	stdin, err := upload.StdinPipe()
+	if err != nil {
+		_ = upload.Close()
+		return fmt.Errorf("open remote installer transfer: %w", err)
+	}
+	var transferErr bytes.Buffer
+	upload.Stderr = &transferErr
+	if err := upload.Start("umask 077; set -C; cat > " + tempName); err != nil {
+		_ = upload.Close()
+		return fmt.Errorf("start remote installer transfer: %w", err)
+	}
+	if _, err := io.Copy(stdin, bytes.NewReader(script)); err != nil {
+		_ = stdin.Close()
+		_ = upload.Close()
+		return fmt.Errorf("transfer installer to remote host: %w", err)
+	}
+	if err := stdin.Close(); err != nil {
+		_ = upload.Close()
+		return fmt.Errorf("finish installer transfer: %w", err)
+	}
+	if err := upload.Wait(); err != nil {
+		return fmt.Errorf("remote installer transfer failed: %w %s", err, strings.TrimSpace(transferErr.String()))
+	}
+	a.appendLog("Pinned installer transferred over the authenticated SSH connection.")
+	if err := a.setOperationStep(plan.ID, "installer_transfer", "succeeded", "The exact reviewed installer bytes were transferred over the verified SSH session."); err != nil {
+		return fmt.Errorf("record installer transfer completion: %w", err)
+	}
+	if err := a.setOperationStep(plan.ID, "installer_execution", "running", "Executing the reviewed installer pinned to the recorded source commit."); err != nil {
+		return fmt.Errorf("record installer execution start: %w", err)
+	}
+
+	command := "chmod 700 " + tempName + " && "
+	prefix := "env EURYPHOS_SOURCE_BUILD=1 EURYPHOS_SOURCE_SHA=" + sha + " bash " + tempName + " install"
+	if useSudo {
+		command += "sudo -n " + prefix
+	} else {
+		command += prefix
+	}
+	command += "; status=$?; rm -f " + tempName + "; exit $status"
+
+	session, err := client.NewSession()
+	if err != nil {
+		return fmt.Errorf("open remote installation session: %w", err)
+	}
+	defer session.Close()
+	logWriter := &setupLogWriter{app: a}
+	session.Stdout = logWriter
+	session.Stderr = logWriter
+	if err := session.Start(command); err != nil {
+		return fmt.Errorf("start remote installer: %w", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- session.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			return fmt.Errorf("remote installer failed: %w", err)
+		}
+	case <-ctx.Done():
+		_ = session.Close()
+		return fmt.Errorf("remote installation timed out: %w", ctx.Err())
+	}
+	if err := a.setOperationStep(plan.ID, "installer_execution", "succeeded", "The remote installer exited successfully."); err != nil {
+		return fmt.Errorf("record installer execution completion: %w", err)
+	}
+	if err := a.setOperationStep(plan.ID, "master_health_check", "running", "Checking the Master health endpoint over the authenticated SSH session."); err != nil {
+		return fmt.Errorf("record Master health-check start: %w", err)
+	}
+
+	health, err := remoteOutput(client, "curl -fsS --connect-timeout 3 --max-time 8 http://127.0.0.1:80/api/health")
+	var healthResult struct {
+		Status string `json:"status"`
+	}
+	if err != nil || json.Unmarshal([]byte(health), &healthResult) != nil || healthResult.Status != "ok" {
+		return fmt.Errorf("remote Master did not pass its post-install health check: %s %v", strings.TrimSpace(health), err)
+	}
+	if err := a.setOperationStep(plan.ID, "master_health_check", "succeeded", "The Master returned status=ok from its local health endpoint."); err != nil {
+		return fmt.Errorf("record Master health-check completion: %w", err)
+	}
+	return nil
+}
+
+func currentMainSHA(ctx context.Context) (string, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/gitarman94/Euryphos/commits/main", nil)
+	if err != nil {
+		return "", err
+	}
+	request.Header.Set("Accept", "application/vnd.github+json")
+	request.Header.Set("User-Agent", "Euryphos-Setup")
+	client := &http.Client{Timeout: 20 * time.Second}
+	response, err := client.Do(request)
+	if err != nil {
+		return "", fmt.Errorf("resolve installer source: %w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("resolve installer source: GitHub returned HTTP %d", response.StatusCode)
+	}
+	var data struct {
+		SHA string `json:"sha"`
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&data); err != nil {
+		return "", fmt.Errorf("decode installer source commit: %w", err)
+	}
+	if !setupCommitPattern.MatchString(data.SHA) {
+		return "", errors.New("GitHub returned an invalid source commit")
+	}
+	return data.SHA, nil
+}
+
+func downloadInstaller(ctx context.Context, sha string) ([]byte, error) {
+	if len(sha) != 40 {
+		return nil, errors.New("invalid source commit")
+	}
+	url := "https://raw.githubusercontent.com/gitarman94/Euryphos/" + sha + "/scripts/install.sh"
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("User-Agent", "Euryphos-Setup")
+	client := &http.Client{Timeout: 30 * time.Second}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, fmt.Errorf("download pinned installer: %w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("download pinned installer: GitHub returned HTTP %d", response.StatusCode)
+	}
+	content, err := io.ReadAll(io.LimitReader(response.Body, 2<<20))
+	if err != nil {
+		return nil, fmt.Errorf("read pinned installer: %w", err)
+	}
+	if len(content) == 0 || len(content) >= 2<<20 || !bytes.HasPrefix(content, []byte("#!/usr/bin/env bash")) {
+		return nil, errors.New("downloaded installer is empty, too large or has an unexpected format")
+	}
+	return content, nil
+}
+
+type setupLogWriter struct{ app *setupApp }
+
+func (w *setupLogWriter) Write(data []byte) (int, error) {
+	for _, line := range strings.Split(string(data), string([]byte{10})) {
+		line = strings.TrimSpace(line)
+		if line != "" {
+			w.app.appendLog(line)
+		}
+	}
+	return len(data), nil
+}
+
+func (a *setupApp) statusSnapshot() setupStatus {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	snapshot := setupStatus{
+		Installing: a.installing, Installed: a.installed, AdminCreated: a.adminCreated,
+		LastError: a.lastError, Logs: append([]string(nil), a.logs...),
+		Operations: []setupOperation{}, JournalAvailable: a.journal != nil, JournalError: a.journalError,
+	}
+	if a.journal != nil {
+		snapshot.Operations = a.journal.list()
+	}
+	if a.target != nil {
+		snapshot.Target = a.target.state
+		snapshot.Connected = a.target.client != nil
+	}
+	if snapshot.Logs == nil {
+		snapshot.Logs = []string{}
+	}
+	return snapshot
+}
+
+func (a *setupApp) status(w http.ResponseWriter, r *http.Request) {
+	writeSetup(w, http.StatusOK, a.statusSnapshot())
+}
+
+func (a *setupApp) disconnect(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	if a.installing {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "cannot disconnect while an installation is running"})
+		return
+	}
+	a.closeTargetLocked()
+	if a.pending != nil && a.pending.authCloser != nil { _ = a.pending.authCloser.Close() }
+	a.pending = nil
+	a.pendingKey = nil
+	a.pendingKeyHost = ""
+	a.mu.Unlock()
+	a.appendLog("Remote SSH session closed.")
+	writeSetup(w, http.StatusOK, apiResponse{"status": "disconnected"})
+}
+
+func (a *setupApp) appendLog(line string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.logs = append(a.logs, line)
+	if len(a.logs) > 500 {
+		a.logs = append([]string(nil), a.logs[len(a.logs)-500:]...)
+	}
+}
+
+func (a *setupApp) setError(err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.lastError = err.Error()
+}
+
+func (a *setupApp) close() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.closeTargetLocked()
+	if a.pending != nil && a.pending.authCloser != nil { _ = a.pending.authCloser.Close() }
+	a.pending = nil
+	a.pendingKey = nil
+	a.pendingKeyHost = ""
+}
+
+func writeSetup(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
