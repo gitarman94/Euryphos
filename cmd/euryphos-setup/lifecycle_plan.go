@@ -669,7 +669,7 @@ func (a *setupApp) approveExistingDeploymentPlan(w http.ResponseWriter, r *http.
 		"plan_id": plan.ID,
 		"operation_id": plan.ID,
 		"state": record.State,
-		"execution_available": false,
-		"message": "Approval is durably recorded on this workstation. The upgrade has not been executed; lifecycle execution and recovery are the next implementation increment.",
+		"execution_available": true,
+		"message": "Approval is durably recorded on this workstation. Reconnect to the same verified target with fresh SSH authentication, then execute this approved operation from the journal.",
 	})
 }
