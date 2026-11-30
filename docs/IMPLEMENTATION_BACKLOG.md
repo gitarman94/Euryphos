@@ -89,7 +89,7 @@ Implemented in the current increment:
 Remaining (dependency-gated or separately sequenced):
 - Add certificate inventory, renewal/replacement and TLS trust status after P2 certificate/PKI and Master TLS runtime support exists.
 - Add start/stop/restart/reload controls only after a constrained host-level helper, explicit service allowlist, authorization model and rollback/audit contract exist. The current Main Server and SQLite health can be observed through the Maintenance page/API; no privileged systemd controls are exposed.
-- Connect a safe launcher for existing-deployment workstation Setup after P1.5.3 single-node repair/reconfiguration and P1.5.4 upgrade/recovery workflows have explicit approval, host authorization, backup and rollback contracts. P1.5.1 journaling and P1.5.2 read-only SSH manifest inspection are implemented; the Maintenance deployment view remains read-only.
+- Connect a safe launcher for existing-deployment workstation Setup after P1.5.4 upgrade/recovery has explicit approval, host authorization, backup and rollback contracts, and after the local-process launch/shutdown boundary is implemented. P1.5.3 single-node repair/reconfiguration is implemented in workstation Setup; P1.5.1 journaling and P1.5.2 read-only SSH manifest inspection are complete. The Maintenance deployment view remains read-only. Multi-node launch/lifecycle also requires P1.5.5 and its P1.2/P2/P3 prerequisites.
 - Scheduled background database maintenance, automatic retention, offload/archive and restore-drill automation remain in P4; the current Maintenance tools are operator-triggered and SQLite-specific.
 - Preserve the host root/installer `reset-password` route as the browser-independent break-glass path. An unauthenticated login reset remains intentionally absent until a verified external recovery provider/channel is configured.
 - Continue authorization checks on every endpoint, CSRF protection for browser mutations, safe last-administrator/primary-account invariants, and tamper-evident/off-host audit protection as a separate security requirement.
@@ -104,6 +104,8 @@ Acceptance:
 ### P1.5 Manifest-driven reconfiguration and remote update orchestration
 
 P1.5 is divided into **five bounded implementation parts**. P1.5.1, P1.5.2 and P1.5.3 are implemented. P1.5.3 is complete for the explicitly supported single-node repair scope below; broader arbitrary configuration editing, damaged-binary/database recovery and multi-node changes are intentionally outside that scope. Two P1.5 parts remain: P1.5.4 and P1.5.5.
+
+See [docs/P1.5_FILE_MAP.md](P1.5_FILE_MAP.md) for the current source-file inventory and the proposed files still needed for P1.5.4 and P1.5.5.
 
 #### P1.5.1 — Durable workstation operation journal (implemented)
 
