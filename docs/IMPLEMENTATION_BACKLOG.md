@@ -89,7 +89,7 @@ Implemented in the current increment:
 Remaining (dependency-gated or separately sequenced):
 - Add certificate inventory, renewal/replacement and TLS trust status after P2 certificate/PKI and Master TLS runtime support exists.
 - Add start/stop/restart/reload controls only after a constrained host-level helper, explicit service allowlist, authorization model and rollback/audit contract exist. The current Main Server and SQLite health can be observed through the Maintenance page/API; no privileged systemd controls are exposed.
-- Connect a safe launcher for existing-deployment workstation Setup after P1.5's durable approved operation journal and SSH-based inspection/execution are implemented. The current deployment manifest view is intentionally read-only.
+- Connect a safe launcher for existing-deployment workstation Setup after the remaining P1.5 manifest inspection, supported lifecycle planning and SSH-based execution workflows are implemented. The journal foundation for the current Basic initial-install flow is in place; the deployment manifest view remains intentionally read-only.
 - Scheduled background database maintenance, automatic retention, offload/archive and restore-drill automation remain in P4; the current Maintenance tools are operator-triggered and SQLite-specific.
 - Preserve the host root/installer `reset-password` route as the browser-independent break-glass path. An unauthenticated login reset remains intentionally absent until a verified external recovery provider/channel is configured.
 - Continue authorization checks on every endpoint, CSRF protection for browser mutations, safe last-administrator/primary-account invariants, and tamper-evident/off-host audit protection as a separate security requirement.
@@ -106,11 +106,11 @@ Acceptance:
 #### P1.5.1 Durable workstation operation journal foundation
 
 Implemented for the current workstation-driven Basic initial-install workflow:
-- Setup writes a versioned JSON operation journal under the current workstation account private configuration directory (\`Euryphos/setup/operations.json\`); the exact resolved path is printed at launch.
+- Setup writes a versioned JSON operation journal under the current workstation account private configuration directory (`Euryphos/setup/operations.json`); the exact resolved path is printed at launch.
 - A reviewed plan is persisted with its digest, expiry, source commit, installer SHA-256, actions and target identity. Operator approval is recorded against the exact plan digest before execution starts.
 - The journal records operation state, timestamps, bounded event history, per-target steps, attempt counts, step results and recovery metadata. The initial-install transfer, installer execution and Master health-check steps are persisted individually.
 - Journal updates use a same-directory temporary file, owner-only permissions, file flush and atomic rename. Malformed, oversized, unexpected-version and symlink journal files fail closed rather than being silently replaced.
-- The persistent Setup UI shows recent operations and their per-step status. A restarted Setup process converts any approved/running operation to \`interrupted\`, marks any active step accordingly, and requires manual inspection of the remote host.
+- The persistent Setup UI shows recent operations and their per-step status. A restarted Setup process converts any approved/running operation to `interrupted`, marks any active step accordingly, and requires manual inspection of the remote host.
 - SSH passwords, private keys, key passphrases, agent identities, session material and downloaded installer bytes are never stored in the journal. Only connection identity and integrity metadata are persisted.
 - Interrupted or failed operations are not replayed automatically. The current initial-install steps carry explicit safe/manual-review policies; the journal records recovery guidance but does not claim a general resume or rollback engine.
 
