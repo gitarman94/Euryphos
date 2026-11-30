@@ -424,12 +424,21 @@ func parseExistingOperationStageOutput(
 }
 
 func calculateExistingOperationStageReceiptDigest(operation setupOperation, receipt existingOperationStageReceipt) (string, error) {
-	if operation.ExistingOperation == nil || receipt.StagedAt.IsZero() ||
-		receipt.Path == "" || receipt.SizeBytes == 0 ||
-		!setupPlanDigestPattern.MatchString(receipt.SHA256) ||
+	if operation.Kind != "existing_operation" || operation.ExistingOperation == nil || receipt.StagedAt.IsZero() ||
+		receipt.SizeBytes == 0 || !setupPlanDigestPattern.MatchString(receipt.SHA256) ||
 		operation.ExistingOperation.PreflightAt == nil ||
 		!setupPlanDigestPattern.MatchString(operation.ExistingOperation.PreflightSHA256) {
 		return "", errors.New("staged-artifact receipt is missing its preflight, path or checksum binding")
+	}
+	expectedPath, err := existingOperationStagedArtifactPath(operation)
+	if err != nil {
+		return "", err
+	}
+	evidence := operation.ExistingOperation.Artifact
+	if receipt.Path != expectedPath || receipt.SizeBytes != uint64(evidence.AssetSizeBytes) ||
+		receipt.SHA256 != evidence.AssetSHA256 ||
+		(receipt.State != "created" && receipt.State != "existing" && receipt.State != "staged") {
+		return "", errors.New("staged-artifact receipt differs from the exact approved release archive")
 	}
 	payload := existingOperationStagePayload{
 		OperationID: operation.ID,
@@ -451,6 +460,64 @@ func calculateExistingOperationStageReceiptDigest(operation setupOperation, rece
 	}
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:]), nil
+}
+
+func recordExistingOperationStageReceipt(
+	operation *setupOperation,
+	receipt existingOperationStageReceipt,
+	now time.Time,
+	requiresInspection bool,
+) error {
+	if operation == nil || operation.ExistingOperation == nil ||
+		operation.Status != setupOperationApproved || operation.RequiresInspection ||
+		operation.ExistingOperation.StagedAt != nil ||
+		operation.ExistingOperation.PreflightAt == nil {
+		return errors.New("approved operation is not ready to record a staged-artifact receipt")
+	}
+	if now.IsZero() || receipt.StagedAt.IsZero() || receipt.StagedAt.After(now) ||
+		!receipt.StagedAt.After(*operation.ExistingOperation.PreflightAt) {
+		return errors.New("staged-artifact timestamp is missing, future-dated or outside the preflight window")
+	}
+	digest, err := calculateExistingOperationStageReceiptDigest(*operation, receipt)
+	if err != nil {
+		return err
+	}
+	if receipt.ReceiptSHA256 != "" && receipt.ReceiptSHA256 != digest {
+		return errors.New("staged-artifact receipt fingerprint does not match its contents")
+	}
+	foundStep := false
+	for i := range operation.Steps {
+		if operation.Steps[i].Name != "artifact_staging" {
+			continue
+		}
+		if foundStep || operation.Steps[i].Status != "running" || operation.Steps[i].StartedAt == nil {
+			return errors.New("artifact-staging journal step is missing, duplicated or not running")
+		}
+		foundStep = true
+		operation.Steps[i].Status = "succeeded"
+		operation.Steps[i].FinishedAt = &receipt.StagedAt
+		operation.Steps[i].Detail = "The exact signed Linux archive is present in the private non-live staging directory. Remote size and SHA-256 were rechecked; no extraction, activation, service stop or database/configuration change occurred."
+	}
+	if !foundStep {
+		return errors.New("artifact-staging journal step is missing")
+	}
+	stagedAt := receipt.StagedAt.UTC()
+	operation.ExistingOperation.StagedAt = &stagedAt
+	operation.ExistingOperation.StagedPath = receipt.Path
+	operation.ExistingOperation.StagedSizeBytes = receipt.SizeBytes
+	operation.ExistingOperation.StagedSHA256 = receipt.SHA256
+	operation.ExistingOperation.StagedReceiptSHA256 = digest
+	if requiresInspection {
+		operation.Status = setupOperationInterrupted
+		operation.RequiresInspection = true
+		operation.LastError = "The staging receipt was returned, but the verified SSH session changed before Setup could confirm the final target state. Reconnect and inspect before continuing."
+	}
+	operation.Events = appendSetupOperationEvent(operation.Events, stagedAt,
+		"Verified release artifact staged at "+receipt.Path+" with SHA-256 "+receipt.SHA256+"; activation remains blocked.")
+	if err := validateSetupOperation(*operation); err != nil {
+		return fmt.Errorf("validate staged-artifact journal receipt: %w", err)
+	}
+	return nil
 }
 
 func hashAndValidateVerifiedReleaseArchive(artifact *setupVerifiedReleaseArtifact) (*os.File, error) {
