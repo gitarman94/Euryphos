@@ -96,6 +96,13 @@ type setupExistingOperationRecord struct {
 	ServiceQuiescedAt          *time.Time `json:"service_quiesced_at,omitempty"`
 	ServiceQuiescenceMode      string    `json:"service_quiescence_mode,omitempty"`
 	ServiceQuiescenceReceiptSHA256 string `json:"service_quiescence_receipt_sha256,omitempty"`
+	RollbackInputsAt *time.Time `json:"rollback_inputs_at,omitempty"`
+	RollbackInputsPath string `json:"rollback_inputs_path,omitempty"`
+	RollbackInputsUnitSizeBytes uint64 `json:"rollback_inputs_unit_size_bytes,omitempty"`
+	RollbackInputsUnitSHA256 string `json:"rollback_inputs_unit_sha256,omitempty"`
+	RollbackInputsConfigSizeBytes uint64 `json:"rollback_inputs_config_size_bytes,omitempty"`
+	RollbackInputsConfigSHA256 string `json:"rollback_inputs_config_sha256,omitempty"`
+	RollbackInputsReceiptSHA256 string `json:"rollback_inputs_receipt_sha256,omitempty"`
 	FinalRollbackBackupAt             *time.Time `json:"final_rollback_backup_at,omitempty"`
 	FinalRollbackBackupName            string    `json:"final_rollback_backup_name,omitempty"`
 	FinalRollbackBackupSizeBytes       uint64    `json:"final_rollback_backup_size_bytes,omitempty"`
@@ -562,6 +569,27 @@ func validateExistingOperationRecord(operation setupOperation) error {
 			return errors.New("service-quiescence receipt is invalid or does not match the activation baseline")
 		}
 	}
+	if record.RollbackInputsAt == nil {
+		if record.RollbackInputsPath != "" || record.RollbackInputsUnitSizeBytes != 0 ||
+			record.RollbackInputsUnitSHA256 != "" || record.RollbackInputsConfigSizeBytes != 0 ||
+			record.RollbackInputsConfigSHA256 != "" || record.RollbackInputsReceiptSHA256 != "" ||
+			successfulExistingOperationStep(operation, "rollback_inputs_capture") {
+			return errors.New("rollback-input capture metadata is incomplete")
+		}
+	} else {
+		expectedPath := "/var/lib/euryphos/staging/" + operation.ID + "/rollback-inputs"
+		if record.ServiceQuiescedAt == nil || !record.RollbackInputsAt.After(*record.ServiceQuiescedAt) ||
+			record.RollbackInputsPath != expectedPath ||
+			record.RollbackInputsUnitSizeBytes == 0 || record.RollbackInputsUnitSizeBytes > 65536 ||
+			record.RollbackInputsConfigSizeBytes == 0 || record.RollbackInputsConfigSizeBytes > 1048576 ||
+			record.ActivationBaseline == nil ||
+			record.RollbackInputsUnitSHA256 != record.ActivationBaseline.ServiceUnitSHA256 ||
+			record.RollbackInputsConfigSHA256 != record.ActivationBaseline.ConfigSHA256 ||
+			!setupPlanDigestPattern.MatchString(record.RollbackInputsReceiptSHA256) ||
+			!successfulExistingOperationStep(operation, "rollback_inputs_capture") {
+			return errors.New("rollback-input capture receipt is invalid or differs from the activation baseline")
+		}
+	}
 	if record.FinalRollbackBackupAt == nil {
 		attemptNamePresent := record.FinalRollbackBackupName != ""
 		if record.FinalRollbackBackupSizeBytes != 0 || record.FinalRollbackBackupSHA256 != "" ||
@@ -585,6 +613,8 @@ func validateExistingOperationRecord(operation setupOperation) error {
 		}
 	} else {
 		if record.ActivationBaseline == nil || record.ServiceQuiescedAt == nil ||
+			record.RollbackInputsAt == nil || !successfulExistingOperationStep(operation, "rollback_inputs_capture") ||
+			!setupPlanDigestPattern.MatchString(record.RollbackInputsReceiptSHA256) ||
 			!successfulExistingOperationStep(operation, "service_quiescence") ||
 			!record.FinalRollbackBackupAt.After(record.ServiceQuiescedAt.UTC()) ||
 			!record.FinalRollbackBackupAt.After(record.ActivationBaseline.CapturedAt) ||
