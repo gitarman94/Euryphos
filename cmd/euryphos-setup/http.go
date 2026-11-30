@@ -39,6 +39,9 @@ type setupApp struct {
 	adminCreated   bool
 	lastError      string
 	logs           []string
+	journal        *operationJournal
+	journalPath    string
+	journalInitErr error
 }
 
 var setupAdminUsernamePattern = regexp.MustCompile("^[A-Za-z0-9._@-]{3,64}$")
@@ -89,17 +92,32 @@ func calculateSetupPlanDigest(plan *setupPlan) (string, error) {
 }
 
 type setupStatus struct {
-	Target     targetState `json:"target"`
-	Connected  bool        `json:"connected"`
-	Installing bool        `json:"installing"`
-	Installed  bool        `json:"installed"`
-	AdminCreated bool      `json:"admin_created"`
-	LastError  string      `json:"last_error"`
-	Logs       []string    `json:"logs"`
+	Target       targetState       `json:"target"`
+	Connected    bool              `json:"connected"`
+	Installing   bool              `json:"installing"`
+	Installed    bool              `json:"installed"`
+	AdminCreated bool              `json:"admin_created"`
+	LastError    string            `json:"last_error"`
+	Logs         []string          `json:"logs"`
+	Operations   []operationRecord `json:"operations"`
+	JournalError string            `json:"journal_error,omitempty"`
 }
 
 func newSetupApp(token string) *setupApp {
-	return &setupApp{token: token, logs: []string{}}
+	path, err := defaultOperationJournalPath()
+	return &setupApp{token: token, logs: []string{}, journalPath: path, journalInitErr: err}
+}
+
+func (a *setupApp) initializeJournal() error {
+	if a.journalInitErr != nil {
+		return a.journalInitErr
+	}
+	journal, err := openOperationJournal(a.journalPath)
+	if err != nil {
+		return err
+	}
+	a.journal = journal
+	return nil
 }
 
 func (a *setupApp) page(w http.ResponseWriter, r *http.Request) {
@@ -306,6 +324,16 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target.state = refreshed
+	if a.journal == nil {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusInternalServerError, apiResponse{"error": "the durable Setup operation journal is unavailable"})
+		return
+	}
+	if err := a.journal.createPlan(plan); err != nil {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusInternalServerError, apiResponse{"error": "could not persist the deployment plan: " + err.Error()})
+		return
+	}
 	a.plan = plan
 	a.lastError = ""
 	a.mu.Unlock()
@@ -388,6 +416,21 @@ func (a *setupApp) install(w http.ResponseWriter, r *http.Request) {
 	if a.target != target || a.plan != plan || target.client == nil || a.installing {
 		a.mu.Unlock()
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "the target or plan changed before approval could be applied; generate and review a new plan"})
+		return
+	}
+	if a.journal == nil {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusInternalServerError, apiResponse{"error": "the durable Setup operation journal is unavailable"})
+		return
+	}
+	if err := a.journal.approve(plan.ID, plan.Digest); err != nil {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
+		return
+	}
+	if err := a.journal.start(plan.ID); err != nil {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusInternalServerError, apiResponse{"error": "approval was recorded but execution could not be journaled: " + err.Error()})
 		return
 	}
 	target.state = refreshed
@@ -502,9 +545,19 @@ func (a *setupApp) runInitialInstall(plan *setupPlan) {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
 	defer cancel()
 	if err := a.executeInitialInstall(ctx, plan); err != nil {
+		if a.journal != nil {
+			_ = a.journal.fail(plan.ID, err.Error())
+		}
 		a.setError(err)
 		a.appendLog("Installation failed. Review the remote installer output and service diagnostics before retrying.")
 		return
+	}
+	if a.journal != nil {
+		if err := a.journal.complete(plan.ID); err != nil {
+			_ = a.journal.fail(plan.ID, "could not persist successful operation completion: "+err.Error())
+			a.setError(fmt.Errorf("installation passed its remote health check but journal completion failed: %w", err))
+			return
+		}
 	}
 	a.mu.Lock()
 	a.installed = true
@@ -680,14 +733,25 @@ func (w *setupLogWriter) Write(data []byte) (int, error) {
 
 func (a *setupApp) statusSnapshot() setupStatus {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	snapshot := setupStatus{Installing: a.installing, Installed: a.installed, AdminCreated: a.adminCreated, LastError: a.lastError, Logs: append([]string(nil), a.logs...)}
 	if a.target != nil {
 		snapshot.Target = a.target.state
 		snapshot.Connected = a.target.client != nil
 	}
+	a.mu.Unlock()
+	if a.journal != nil {
+		operations, err := a.journal.list()
+		if err != nil {
+			snapshot.JournalError = err.Error()
+		} else {
+			snapshot.Operations = operations
+		}
+	}
 	if snapshot.Logs == nil {
 		snapshot.Logs = []string{}
+	}
+	if snapshot.Operations == nil {
+		snapshot.Operations = []operationRecord{}
 	}
 	return snapshot
 }
