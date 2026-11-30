@@ -290,6 +290,9 @@ function renderOperationHistory(operations,targetId,connected,currentTarget){
   if(operation.recovery_notes&&(operation.state==="interrupted"||operation.state==="failed")){
    const recovery=document.createElement("p");recovery.textContent=operation.recovery_notes;card.appendChild(recovery);
   }
+  if(operation.rollback_notes&&(operation.state==="interrupted"||operation.state==="failed")){
+   const rollback=document.createElement("p");rollback.textContent="Rollback: "+operation.rollback_eligibility.replaceAll("_"," ")+". "+operation.rollback_notes;card.appendChild(rollback);
+  }
   if((operation.state==="interrupted"||operation.state==="failed")&&node){
    const sameTarget=!!connected&&!!currentTarget&&
     node.host.toLowerCase()===String(currentTarget.host||"").toLowerCase()&&
