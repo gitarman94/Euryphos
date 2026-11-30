@@ -95,6 +95,7 @@ func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 		return targetState{}, errors.New("cannot change the SSH target while a Setup operation is running")
 	}
 	a.plan = nil
+	a.existingPlan = nil
 	if a.pending != nil && a.pending.authCloser != nil {
 		_ = a.pending.authCloser.Close()
 	}
@@ -122,8 +123,9 @@ func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 		return targetState{}, err
 	}
 	address := net.JoinHostPort(req.Host, fmt.Sprint(req.Port))
+	var verifiedFingerprint string
 	client, err := dialSSH(address, &ssh.ClientConfig{
-		User: req.Username, Auth: auth, HostKeyCallback: a.knownHostCallback(),
+		User: req.Username, Auth: auth, HostKeyCallback: a.knownHostCallbackWithCapture(&verifiedFingerprint),
 		Timeout: 15 * time.Second,
 	})
 	if err != nil {
@@ -153,6 +155,12 @@ func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 		_ = client.Close()
 		if authCloser != nil { _ = authCloser.Close() }
 		return targetState{}, err
+	}
+	state.Fingerprint = verifiedFingerprint
+	if state.Fingerprint == "" {
+		_ = client.Close()
+		if authCloser != nil { _ = authCloser.Close() }
+		return targetState{}, errors.New("the verified SSH host-key fingerprint could not be captured")
 	}
 	a.mu.Lock()
 	a.closeTargetLocked()
@@ -231,6 +239,10 @@ func dialSSH(address string, config *ssh.ClientConfig) (*ssh.Client, error) {
 }
 
 func (a *setupApp) knownHostCallback() ssh.HostKeyCallback {
+	return a.knownHostCallbackWithCapture(nil)
+}
+
+func (a *setupApp) knownHostCallbackWithCapture(fingerprint *string) ssh.HostKeyCallback {
 	callback, err := knownhosts.New(a.knownHostsPath)
 	if err != nil {
 		return func(string, net.Addr, ssh.PublicKey) error {
@@ -240,6 +252,9 @@ func (a *setupApp) knownHostCallback() ssh.HostKeyCallback {
 	return func(host string, remote net.Addr, key ssh.PublicKey) error {
 		err := callback(host, remote, key)
 		if err == nil {
+			if fingerprint != nil {
+				*fingerprint = ssh.FingerprintSHA256(key)
+			}
 			return nil
 		}
 		var keyErr *knownhosts.KeyError
@@ -253,7 +268,6 @@ func (a *setupApp) knownHostCallback() ssh.HostKeyCallback {
 		return fmt.Errorf("SSH host-key verification failed (a changed or invalid host key is not accepted): %w", err)
 	}
 }
-
 func (a *setupApp) approvePendingHostKey(fingerprint string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -291,6 +305,7 @@ func (a *setupApp) approvePendingHostKey(fingerprint string) error {
 		_ = client.Close()
 		return err
 	}
+	state.Fingerprint = expected
 	a.closeTargetLocked()
 	a.target = &targetConnection{client: client, state: state, useSudo: useSudo, authCloser: a.pending.authCloser}
 	a.pending = nil
