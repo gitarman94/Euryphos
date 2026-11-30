@@ -155,3 +155,70 @@ func TestExistingOperationBackupVerifyCommandIsReadOnlyAndBound(t *testing.T) {
 		}
 	}
 }
+
+
+func TestExistingOperationPreflightMustBeRecentForStaging(t *testing.T) {
+	review, evidence, now := existingOperationTestInputs(t)
+	operation, err := newExistingDeploymentOperation(review, evidence, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approvedAt := now.Add(time.Minute)
+	if err := approveExistingDeploymentOperation(&operation, "root", "APPROVE EURYPHOS OPERATION "+operation.ID, approvedAt); err != nil {
+		t.Fatal(err)
+	}
+	preflightAt := approvedAt.Add(time.Minute)
+	offHost := existingOperationOffHostFingerprint{
+		SizeBytes: operation.BackupSizeBytes,
+		SHA256: operation.BackupSHA256,
+		Destination: operation.OffHostDestination,
+	}
+	if err := recordExistingOperationPreflight(&operation, evidence, offHost, preflightAt); err != nil {
+		t.Fatalf("record read-only preflight: %v", err)
+	}
+	if operation.ExistingOperation.PreflightAt == nil ||
+		!setupPlanDigestPattern.MatchString(operation.ExistingOperation.PreflightSHA256) {
+		t.Fatal("preflight timestamp and digest were not persisted")
+	}
+	if err := validateFreshExistingOperationPreflight(operation, preflightAt.Add(existingOperationPreflightTTL-time.Second)); err != nil {
+		t.Fatalf("fresh preflight was rejected: %v", err)
+	}
+	if err := validateFreshExistingOperationPreflight(operation, preflightAt.Add(existingOperationPreflightTTL+time.Second)); err == nil {
+		t.Fatal("expired preflight was accepted for staging")
+	}
+	if err := validateFreshExistingOperationPreflight(operation, preflightAt.Add(-time.Second)); err == nil {
+		t.Fatal("future preflight was accepted")
+	}
+	if err := validateSetupOperation(operation); err != nil {
+		t.Fatalf("operation with preflight evidence failed journal validation: %v", err)
+	}
+}
+
+func TestExistingOperationPreflightCannotBeReusedAfterInterruption(t *testing.T) {
+	review, evidence, now := existingOperationTestInputs(t)
+	operation, err := newExistingDeploymentOperation(review, evidence, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approvedAt := now.Add(time.Minute)
+	if err := approveExistingDeploymentOperation(&operation, "root", "APPROVE EURYPHOS OPERATION "+operation.ID, approvedAt); err != nil {
+		t.Fatal(err)
+	}
+	offHost := existingOperationOffHostFingerprint{
+		SizeBytes: operation.BackupSizeBytes,
+		SHA256: operation.BackupSHA256,
+		Destination: operation.OffHostDestination,
+	}
+	if err := recordExistingOperationPreflight(&operation, evidence, offHost, approvedAt.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	operation.Status = setupOperationInterrupted
+	operation.RequiresInspection = true
+	operation.LastError = "test interruption requires remote inspection"
+	if err := validateSetupOperation(operation); err != nil {
+		t.Fatalf("interrupted operation should remain a valid journal record: %v", err)
+	}
+	if err := validateFreshExistingOperationPreflight(operation, approvedAt.Add(2*time.Minute)); err == nil {
+		t.Fatal("preflight was reusable after operation interruption")
+	}
+}
