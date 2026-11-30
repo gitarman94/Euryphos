@@ -491,7 +491,7 @@ Each OS/release/architecture is independently qualified. Shared package-manager 
 - systemd unit: `/etc/systemd/system/euryphos.service`; use systemd drop-ins for local overrides rather than editing the release-managed unit.
 - Root-only configuration: `/etc/euryphos/euryphos.env` (mode 0600). Upgrades must never regenerate or overwrite this file.
 - Persistent state: `/var/lib/euryphos/euryphos.db`; SQLite WAL sidecars live beside it.
-- Pre-upgrade backups: `/var/lib/euryphos/backups/`, root-only and integrity-checked.
+- Pre-upgrade SQLite backups: `/var/lib/euryphos/backups/`, owned by `euryphos` with mode 0700; individual snapshots are root-owned mode-0600 files verified with SQLite integrity checks. The workstation Setup's protected environment-file backup is separate and lives under `/var/backups/euryphos-setup/`, root-owned mode 0700.
 - Service identity: unprivileged `euryphos:euryphos`.
 - Logs: systemd journal; inspect with `journalctl -u euryphos`.
 - No Docker, Compose, PostgreSQL, or separate database host.
