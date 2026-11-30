@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -84,8 +85,8 @@ func sameRepairBaseline(expected, current deploymentInspection) error {
 	if err := validateRepairBaseline(current); err != nil {
 		return err
 	}
-	if !expected.TargetMatchesMaster || expected.Manifest.DeploymentID != current.Manifest.DeploymentID {
-		return errors.New("deployment identity changed after the repair plan was reviewed")
+	if !expected.TargetMatchesMaster || !reflect.DeepEqual(expected.Manifest, current.Manifest) {
+		return errors.New("deployment manifest, identity, topology or component inventory changed after the repair plan was reviewed")
 	}
 	if expected.Master.ID != current.Master.ID {
 		return errors.New("Master node identity changed after the repair plan was reviewed")
@@ -243,7 +244,9 @@ func (a *setupApp) createRepairPlan(w http.ResponseWriter, r *http.Request) {
 			"Validate the active release, existing protected configuration, manifest, service state and SQLite database integrity before changing anything.",
 			"Create a protected snapshot of the current server configuration, systemd unit, managed path metadata and prior service active/enabled state.",
 			"Reapply only the documented ownership and permission settings for the managed Euryphos installation, configuration, manifest, backup and SQLite paths.",
-			"Reconcile the API/UI listener ports to the approved values while preserving the existing bind addresses; reject occupied ports and identical API/UI ports.",
+			fmt.Sprintf("Set the API listener to %s while preserving its existing bind address.", apiListen),
+			fmt.Sprintf("Set the Web UI listener to %s while preserving its existing bind address.", uiListen),
+			"Reject occupied TCP ports and identical API/UI ports before changing any managed file.",
 			"If needed, restore the systemd unit from the already-active release; do not download or replace the server binary.",
 			"Preserve the service's pre-repair active/inactive state; restart only a previously active service when unit/configuration reconciliation or failing health requires it.",
 			"On any post-snapshot failure, restore the previous configuration, systemd unit, managed-path ownership/modes and prior service active state, then verify the old listener health when the service was active.",
