@@ -901,16 +901,18 @@ func buildRecoveryVerificationCommand(sourceCommit string, useSudo bool) (string
 		return "", errors.New("invalid pinned source commit")
 	}
 	pgrep := "pgrep"
+	privileged := ""
 	if useSudo {
 		pgrep = "sudo -n pgrep"
+		privileged = "sudo -n "
 	}
 	processPattern := "[e]uryphos-setup-" + sourceCommit[:12] + "-[0-9a-f]{24}\\.sh install"
 	command := "set -eu; command -v pgrep >/dev/null 2>&1 || exit 127; " +
 		"if " + pgrep + " -f '" + processPattern + "' >/dev/null 2>&1; then " +
 		"echo '__EURYPHOS_INSTALLER_RUNNING__=yes'; exit 29; " +
 		"else status=$?; if [ \"$status\" -ne 1 ]; then exit \"$status\"; fi; fi; " +
-		"test -s /var/lib/euryphos/deployment/manifest.json; " +
-		"jq -e 'type == \"object\" and .schema_version == 1 and (.deployment_id | type == \"string\" and length > 0) and (.master_node_id | type == \"string\" and length > 0) and (.nodes | type == \"array\" and length > 0) and (.master_node_id as $master | any(.nodes[]; .id == $master))' /var/lib/euryphos/deployment/manifest.json >/dev/null; " +
+		privileged + "test -s /var/lib/euryphos/deployment/manifest.json; " +
+		privileged + "jq -e 'type == \"object\" and .schema_version == 1 and (.deployment_id | type == \"string\" and length > 0) and (.master_node_id | type == \"string\" and length > 0) and (.nodes | type == \"array\" and length > 0) and (.master_node_id as $master | any(.nodes[]; .id == $master))' /var/lib/euryphos/deployment/manifest.json >/dev/null; " +
 		"test \"$(systemctl is-active euryphos.service)\" = active; " +
 		"test -x /opt/euryphos/current/euryphos-server; " +
 		"version=\"$(cat /opt/euryphos/current/VERSION)\"; " +
