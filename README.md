@@ -42,6 +42,37 @@ The intended default is an all-in-one deployment: Master + embedded SQLite + loc
 
 For internal service trust, the target supports either customer-provided PKI or an Euryphos-generated private service CA. Each service has its own locally generated private key and unique role certificate; participating services trust the CA public certificate. Master↔NATS and NATS cluster links require appropriately configured mTLS and authorization. Browser HTTPS, internal service identity, agent identity and telemetry data-encryption certificates are separate purposes. Private keys must not be copied between hosts or exposed in the UI.
 
+## Deployment readiness and operator checklist
+
+The supported deployment target is a **Debian 13 server or Proxmox LXC container** using systemd and apt. The server can be installed on a conventional VM as well; Docker Compose is not required. The current executable profile is one Master with an embedded SQLite database on the same host.
+
+### Before initial installation
+
+- Run Setup from a trusted administrator workstation with Go 1.23 or later. Keep the local Setup process open for the entire operation; the browser UI binds only to loopback.
+- Prepare a Debian 13 target with SSH reachable, systemd, apt, a working root login or non-interactive sudo, and persistent local storage for /var/lib/euryphos.
+- Permit the target to reach the pinned GitHub source archive and the configured Debian APT repositories over verified HTTPS. Setup checks both before approval.
+- Verify that the workstation can reach the target SSH address and that the SSH host-key fingerprint can be verified through a trusted, separate channel.
+- Restrict inbound access to the current Master listeners (TCP 80 and 8080) to trusted management/application networks. Do not publish these HTTP listeners directly to the internet.
+
+### After installation
+
+- Confirm the euryphos.service systemd unit is active and the local API health endpoint reports healthy before onboarding agents.
+- Create and securely record the first primary administrator during Setup. Use individual accounts thereafter; do not share operator credentials.
+- Create a verified SQLite backup and copy it off the target host. A backup on the same CT/VM storage does not protect against storage loss.
+- Record the server hostname/IP, SSH port, listener ports, deployment ID, current release version and backup location in the customer's operations records.
+
+### Before upgrades or recovery
+
+- Schedule a maintenance window and warn administrators that the Master service may restart and agent/job delivery may pause.
+- Verify off-host copies of the SQLite database backup and protected server configuration, sufficient free disk space, working SSH/sudo access and signed APT repository availability.
+- Use workstation Setup to inspect, plan, approve and execute only the supported single-node Master + embedded SQLite upgrade. Reconnect with fresh SSH authentication for execution or reconciliation after Setup is restarted.
+- Never rerun an uncertain upgrade automatically. Reconcile the remote state first; unexpected configuration drift, backup problems or ambiguous health results require manual review.
+- Test upgrades, restores and failure recovery on a disposable Debian 13 system before using them on a production server.
+
+### Current deployment boundary
+
+Native Master HTTPS/TLS, service certificates and internal mTLS, NATS runtime integration, remote SQL Server, multi-node orchestration and distributed Master/HA are not implemented. The current server does not offer a secure TLS listener by default. Keep it on a trusted private network or behind an independently secured network boundary until the certificate and trust work is complete. The multi-node capability report in Setup is informational only; it does not enable remote component changes.
+
 ## Technology and product constraints
 
 - Go implementation; no Python or Rust runtime/dependency.

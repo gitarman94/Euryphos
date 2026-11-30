@@ -148,12 +148,28 @@ Acceptance:
 - Tests cover strict service/listener metadata, read-only and recovery shell syntax, backup/restore/backup-verification parsing, legacy approval invalidation, plan/journal tampering, interruption recovery from execution and reconciliation, pending-approval preservation, no-target API rejection and shell-safe staging path validation. CI must pass Go tests/vet, shell checks, server/Setup builds and workstation cross-compiles.
 - **Validation boundary:** CI uses deterministic fixtures; no live customer Debian deployment has yet been upgraded or failure-injected end to end. Run a disposable Debian 13 single-node SQLite upgrade/rollback drill before treating this workflow as production-validated.
 
-#### P1.5.5 Multi-node dependency orchestration
+#### P1.5.5 Multi-node dependency orchestration — in progress
 
-- Order components by dependency, validate every target before the first mutation, cap concurrent operations and stop rollout on unsafe partial state.
-- Support per-node operation outcomes and staged/coordinated rollout only after Master/NATS/database component runtime and installers are supported.
-- Keep remote-host provisioning explicit and separately approved; do not copy keys or silently fan out to nodes from a manifest.
-- Acceptance: supported topologies pass end-to-end upgrade/health/rollback tests; unsupported node roles and platforms fail before mutation.
+##### P1.5.5.1 Component capability registry and dependency ordering — implemented (read-only foundation)
+
+- cmd/euryphos-setup/topology_capabilities.go defines independent readiness gates for the distributed Master, remote SQL Server database and remote NATS components: runtime integration, component-specific installer, health verification and rollback contract.
+- The registry also gates the overall rollout coordinator and P2 service identity/internal mTLS readiness. A component being present or running is never treated as proof that its lifecycle is safe.
+- A deterministic topological sorter produces the candidate dependency order **remote database → NATS → Master** and rejects missing dependencies, duplicate component keys and dependency cycles.
+- Existing-deployment manifest inspection now returns a read-only multi_node_readiness report. The Setup UI displays observed component nodes, candidate dependency order and every unmet gate. The report is advisory only: it cannot create an approval, schedule work or execute remote changes.
+- All distributed runtime, installer, health and rollback gates remain false in the production capability catalog. The coordinator and P2 service-trust gates also remain false. The current single-node Master + embedded SQLite upgrade flow is unchanged.
+- Tests cover stable dependency ordering, missing/cyclic/duplicate dependencies, a blocked Basic topology, the complete set of component gates, missing rollback readiness and the minimum node count.
+
+##### Remaining P1.5.5 increments
+
+- **P1.5.5.2 — Manifest topology support:** define and version the Custom topology manifest contract; validate unique node/component identities, node roles, component placement, database engine, NATS membership and management metadata. Add read-only per-node inspection before any Custom topology can be planned.
+- **P1.5.5.3 — Per-node preflight and compatibility:** establish an independently verified SSH host identity and fresh authorization for every node; check platform, package sources, installed component versions, service state, available storage, listener conflicts and the supported component-version compatibility matrix before any mutation.
+- **P1.5.5.4 — Digest-bound coordinated plan and approval:** bind all node facts, component order, target versions, installer hashes, maintenance window, backup requirements and operator decisions into one immutable plan. Require explicit approval and do not copy credentials or keys between nodes.
+- **P1.5.5.5 — Bounded rollout coordinator:** journal each node/component step, cap concurrency, enforce dependency order, stop on unsafe partial state, and preserve per-node logs and outcomes. Interrupted execution must reconcile live state; it must never automatically replay an uncertain component upgrade.
+- **P1.5.5.6 — Component rollback and qualification:** implement and verify remote database backup/restore, NATS configuration/state recovery and Master release rollback contracts; run success, partial failure, host loss, coordinator restart and rollback drills on disposable multi-node deployments.
+
+**Hard dependencies:** P1.5.5 execution remains blocked until P2 service identity and mTLS trust, P3.1 NATS runtime/integration and installer, P3.2 external database abstraction/SQL Server backend and its backup contract, and the component compatibility/rollback contracts are complete. Multi-Master orchestration also requires the P3.3 shared-state/HA contract. Implementing the coordinator before those components are lifecycle-capable would create an unsafe shell around non-existent operations.
+
+**Acceptance:** all target nodes and component versions pass preflight before the first mutation; dependency order is deterministic; credentials remain node-local; concurrency and stop conditions are enforced; every component has an independently verified health and rollback contract; interrupted and partial rollouts reconcile without blind retries; supported topologies pass end-to-end upgrade, failover and failure-injected rollback tests. Unsupported roles, OS/platform combinations, components and versions fail before mutation.
 
 #### P1.5.6 Maintenance launch and lifecycle status
 
@@ -162,7 +178,7 @@ Acceptance:
 - Show journal operation identity/state, target/node results and reconciliation requirements in Maintenance without moving fleet/server controls into the wrong navigation area.
 - Acceptance: only authorized server administrators can invoke the launch path; the local Setup session remains loopback-only and exits after its selected operation.
 
-**P1.5 ordering:** P1.5.1 (workstation journal), P1.5.2 (read-only existing-deployment inspection) and P1.5.3 (existing-deployment upgrade plan/approval) are implemented. P1.5.4 (single-node execution and recovery) is implemented; P1.5.5 (multi-node orchestration) is next and P1.5.6 (Maintenance integration) remains open. Four of six P1.5 increments are complete (66.7%).
+**P1.5 ordering:** P1.5.1 (workstation journal), P1.5.2 (read-only existing-deployment inspection) and P1.5.3 (existing-deployment upgrade plan/approval) are implemented. P1.5.4 (single-node execution and recovery) is implemented. P1.5.5 multi-node orchestration is in progress: P1.5.5.1 (read-only capability registry and dependency ordering) is implemented, while P1.5.5.2–P1.5.5.6 remain blocked by the component, trust and rollback dependencies above. P1.5.6 (Maintenance integration) remains open. Four of six top-level P1.5 increments are complete (66.7%); P1.5.5 is not counted complete.
 
 ## P2 — Certificate and service trust infrastructure
 

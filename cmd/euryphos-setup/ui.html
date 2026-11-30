@@ -83,7 +83,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="field"><label>NATS messaging</label><select disabled><option>Not integrated yet</option></select></div>
 <div class="field"><label>Additional Master nodes</label><input value="Not supported yet" disabled></div>
 </div>
-<div class="notice warn" id="custom-note">Custom topology is disabled. Remote SQL Server, NATS nodes, multiple Masters and coordinated multi-node installation are not implemented and cannot be selected.</div>
+<div class="notice warn" id="custom-note">Custom topology remains disabled. The read-only capability report shows the proposed database → NATS → Master dependency order, but remote SQL Server/NATS runtime integration, component installers, component health checks, rollback contracts, internal mTLS trust and the rollout coordinator must all be implemented and validated before multi-node execution can be enabled.</div>
 <div class="actions"><button id="review-plan-button" onclick="goReview()">Check package mirrors and generate plan</button><button class="secondary" onclick="backToConnect()">Back</button></div>
 <div id="plan-build-result" class="notice hidden"></div>
 </section>
@@ -282,6 +282,23 @@ function renderManifestInspection(result){
    item.textContent=details.join(" · ");root.append(item);
   }
  }
+ const readiness=result.multi_node_readiness;
+ if(readiness){
+  const readinessHeading=document.createElement("h3");readinessHeading.textContent="Multi-node upgrade readiness (read-only)";root.append(readinessHeading);
+  addManifestRow(root,"Node count",readiness.node_count);
+  addManifestRow(root,"Multi-node execution enabled",readiness.execution_enabled?"Yes":"No");
+  addManifestRow(root,"Candidate dependency order",(readiness.dependency_order||[]).join(" → "));
+  for(const component of readiness.components||[]){
+   const label=document.createElement("div");label.className="muted";label.textContent=component.label+" · "+(component.ready?"ready":"blocked");root.append(label);
+   addManifestRow(root,"Observed node IDs",(component.observed_node_ids||[]).join(", ")||"Not present");
+   for(const reason of component.blocked_reasons||[]){
+    const item=document.createElement("div");item.className="help";item.textContent="Blocked: "+reason;root.append(item);
+   }
+  }
+  for(const reason of readiness.blocked_reasons||[]){
+   const item=document.createElement("div");item.className="notice warn";item.textContent=reason;root.append(item);
+  }
+ }
  document.getElementById("plan-upgrade-button").disabled=false;
 }
 async function inspectExistingDeployment(){
@@ -296,7 +313,7 @@ async function inspectExistingDeployment(){
   if(response.data.read_only!==true)throw new Error("The server did not confirm a read-only inspection response.");
   existingManifestState=response.data;
   renderManifestInspection(response.data);
-  result.className="notice good";result.textContent="Manifest inspected and validated. The remote deployment was not modified. The supported upgrade action can now be planned.";
+  result.className="notice good";result.textContent="Manifest inspected and validated. No remote changes were made. The report is read-only; multi-node execution remains disabled.";
  }catch(error){
   result.className="notice bad";result.textContent=error.message;
  }finally{button.disabled=false}

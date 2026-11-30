@@ -821,11 +821,13 @@ func (a *setupApp) inspectDeploymentManifest(w http.ResponseWriter, r *http.Requ
 	}
 
 	a.appendLog(fmt.Sprintf("Read-only deployment manifest inspected over verified SSH for %s:%d; schema %d, profile %s, %d node(s).", target.state.Host, target.state.Port, manifest.SchemaVersion, manifest.Profile, len(manifest.Nodes)))
+	readiness := evaluateSetupMultiNodeReadiness(manifest)
 	writeSetup(w, http.StatusOK, apiResponse{
 		"status": "inspected",
 		"target": target.state,
 		"file": fileInfo,
 		"manifest": manifest,
+		"multi_node_readiness": readiness.apiValue(),
 		"read_only": true,
 	})
 }

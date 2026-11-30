@@ -1320,6 +1320,20 @@ Next work should continue the dependency-ordered product requirements:
 
 
 
+### P1.5.5 multi-node capability and dependency-order foundation — current status
+
+The first P1.5.5 increment is implemented as a read-only readiness foundation:
+
+- cmd/euryphos-setup/topology_capabilities.go defines capability gates for the distributed Master, remote SQL Server and remote NATS roles. Runtime integration, component installer, health verification and rollback readiness are evaluated separately.
+- The component DAG is deterministic and produces the candidate order remote database → NATS → Master. Missing dependencies, duplicate capability keys and cycles are rejected.
+- GET /api/deployment/manifest now includes multi_node_readiness. The existing Setup manifest view shows component observations, candidate order and all unmet readiness gates.
+- The report is advisory only. It does not accept a Custom topology manifest, create a multi-node plan or approval, connect to additional hosts, install components or mutate any remote host. The existing manifest parser and P1.5.4 executor remain limited to the supported single-node Debian 13 Master + embedded SQLite profile.
+- The production catalog deliberately marks distributed Master runtime, SQL Server adapter, NATS runtime, component installers, component health/rollback contracts, internal mTLS trust and the rollout coordinator unavailable. The single-node Basic workflow is unchanged.
+
+Next increments: (1) version and validate a Custom topology manifest and read-only per-node inspection; (2) independently verify every node and preflight component versions/OS/packages/ports/storage; (3) create one digest-bound coordinated plan and explicit approval; (4) implement bounded dependency-aware rollout, per-node journaling and interruption reconciliation; (5) add component-specific backup/restore and failure-injection drills.
+
+**Sequencing dependency:** do not expose multi-node execution until P2 certificate/service identity and mTLS, P3.1 NATS runtime/integration/installer, P3.2 database abstraction and remote SQL Server adapter/backup contract, and component-version compatibility and rollback are implemented. Multi-Master also requires P3.3 shared-state/HA decisions. The registry is designed to keep these missing prerequisites visible rather than imply deployment readiness.
+
 ## 24. Main Server Maintenance — account administration increment
 
 The always-running Main Server now exposes a separate **Maintenance** area in its sidebar. Fleet navigation contains Overview, Devices, Groups and Jobs. Server Maintenance contains the Maintenance landing page and the audit-log view.
