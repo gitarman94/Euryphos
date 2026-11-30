@@ -18,8 +18,8 @@ import (
 
 const setupExistingServiceStatusMarker = "__EURYPHOS_EXISTING_SERVICE__="
 
-// This fixed script reports only the existing release, service state and
-// configured SQLite path. It does not print the protected configuration file.
+// This fixed script reports the existing release, service/SQLite metadata and
+// a hash of the protected configuration file. It never prints configuration values.
 const setupExistingServiceStatusScript = `set -euo pipefail
 config="/etc/euryphos/euryphos.env"
 current="/opt/euryphos/current"
@@ -564,7 +564,7 @@ func (a *setupApp) approveExistingDeploymentPlan(w http.ResponseWriter, r *http.
 		a.inspecting = false
 		a.existingPlan = nil
 		a.mu.Unlock()
-		writeSetup(w, http.StatusConflict, apiResponse{"error": "the manifest, release, data file or service state changed after review; the stale upgrade plan was discarded"})
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the manifest, configuration file, release, database or service state changed after review; the stale upgrade plan was discarded"})
 		return
 	}
 
