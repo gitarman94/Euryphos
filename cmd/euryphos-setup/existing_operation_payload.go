@@ -388,9 +388,12 @@ func recordExistingOperationPayloadReceipt(
 		return errors.New("prepared payload timestamp is missing, future-dated or outside the verified stage window")
 	}
 	operation.ExistingOperation.PayloadPreflightSHA256 = operation.ExistingOperation.PreflightSHA256
+	payloadPreflightAt := operation.ExistingOperation.PreflightAt.UTC()
+	operation.ExistingOperation.PayloadPreflightAt = &payloadPreflightAt
 	digest, err := calculateExistingOperationPayloadReceiptDigest(*operation, receipt)
 	if err != nil {
 		operation.ExistingOperation.PayloadPreflightSHA256 = ""
+		operation.ExistingOperation.PayloadPreflightAt = nil
 		return err
 	}
 	if receipt.ReceiptSHA256 != "" && receipt.ReceiptSHA256 != digest {
