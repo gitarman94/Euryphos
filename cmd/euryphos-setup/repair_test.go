@@ -310,6 +310,9 @@ func TestRepairInstallerModeIsBoundedAndExplicitlyApproved(t *testing.T) {
 		"path-metadata.tsv",
 		"repair_rollback()",
 		"trap 'repair_exit_trap",
+		"__EURYPHOS_REPAIR_ROLLBACK__=incomplete",
+		"api_probe_base",
+		"requested_api_probe_base",
 	} {
 		if !strings.Contains(repair, required) {
 			t.Fatalf("repair mode is missing required safeguard %q", required)
