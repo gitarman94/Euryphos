@@ -43,9 +43,9 @@ func TestSetupJournalPersistsOperationAndRestrictsPermissions(t *testing.T) {
 		t.Fatalf("persist operation: %v", err)
 	}
 	if err := store.update(op.ID, func(current *setupOperation) error {
-		current.Status = setupOperationApproved
+		current.Status = setupOperationCompleted
 		now := testTime()
-		current.ApprovedAt = &now
+		current.CompletedAt = &now
 		return nil
 	}); err != nil {
 		t.Fatalf("update operation: %v", err)
@@ -74,7 +74,7 @@ func TestSetupJournalPersistsOperationAndRestrictsPermissions(t *testing.T) {
 	if len(items) != 1 {
 		t.Fatalf("journal operation count = %d, want 1", len(items))
 	}
-	if items[0].ID != op.ID || items[0].Status != setupOperationApproved {
+	if items[0].ID != op.ID || items[0].Status != setupOperationCompleted {
 		t.Fatalf("reloaded operation = %+v", items[0])
 	}
 	encoded, err := json.Marshal(items[0])
@@ -116,7 +116,7 @@ func TestSetupJournalMarksUnfinishedOperationForInspection(t *testing.T) {
 	if got.Steps[2].Status != "unknown" {
 		t.Fatalf("interrupted step status = %q, want unknown", got.Steps[2].Status)
 	}
-	if !strings.Contains(got.LastError, "will not be replayed automatically") {
+	if !strings.Contains(got.LastError, "cannot be replayed automatically") {
 		t.Fatalf("unexpected interruption guidance: %q", got.LastError)
 	}
 }
@@ -126,6 +126,9 @@ func TestSetupJournalRejectsSymlink(t *testing.T) {
 	store, err := openSetupJournalStoreAt(configDir)
 	if err != nil {
 		t.Fatalf("open journal: %v", err)
+	}
+	if err := store.upsert(newSetupOperationFromPlan(journalTestPlan())); err != nil {
+		t.Fatalf("persist journal before symlink test: %v", err)
 	}
 	if err := os.Remove(store.path); err != nil {
 		t.Fatalf("remove journal: %v", err)
