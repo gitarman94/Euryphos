@@ -87,6 +87,11 @@ type operationRecord struct {
 	InstallerSHA256 string                 `json:"installer_sha256"`
 	SourceArchiveSHA256 string             `json:"source_archive_sha256,omitempty"`
 	UpgradeBaseline *upgradeBaseline       `json:"upgrade_baseline,omitempty"`
+	UpgradeBackupPath string                `json:"upgrade_backup_path,omitempty"`
+	UpgradeBackupSHA256 string              `json:"upgrade_backup_sha256,omitempty"`
+	UpgradeReleasePath string               `json:"upgrade_release_path,omitempty"`
+	UpgradeVersion string                   `json:"upgrade_version,omitempty"`
+	UpgradeRollbackOutcome string           `json:"upgrade_rollback_outcome,omitempty"`
 	Actions         []string               `json:"actions"`
 	Targets         []operationTarget      `json:"targets"`
 	Steps           []operationStep        `json:"steps"`
@@ -285,6 +290,27 @@ func validateOperationRecord(record operationRecord) error {
 			return fmt.Errorf("upgrade journal baseline is invalid: %w", err)
 		}
 	}
+	if record.UpgradeBackupPath != "" {
+		if !strings.HasPrefix(record.UpgradeBackupPath, "/var/lib/euryphos/backups/upgrades/") ||
+			!strings.HasSuffix(record.UpgradeBackupPath, "/database.sqlite") ||
+			filepath.Clean(record.UpgradeBackupPath) != record.UpgradeBackupPath {
+			return errors.New("upgrade journal contains an unsafe database backup path")
+		}
+		if !setupPlanDigestPattern.MatchString(record.UpgradeBackupSHA256) {
+			return errors.New("upgrade journal contains an invalid database backup SHA-256")
+		}
+		if !strings.HasPrefix(record.UpgradeReleasePath, "/opt/euryphos/releases/") ||
+			filepath.Clean(record.UpgradeReleasePath) != record.UpgradeReleasePath ||
+			record.UpgradeVersion == "" {
+			return errors.New("upgrade journal contains an invalid release outcome")
+		}
+	}
+	switch record.UpgradeRollbackOutcome {
+	case "", "not_needed", "application_restored_database_preserved", "incomplete":
+	default:
+		return fmt.Errorf("unknown upgrade rollback outcome %q", record.UpgradeRollbackOutcome)
+	}
+
 	switch record.State {
 	case operationPlanned, operationApproved, operationRunning, operationInterrupted, operationFailed, operationCompleted, operationExpired:
 	default:
@@ -599,6 +625,11 @@ func (j *operationJournal) complete(id string) error {
 		switch record.Type {
 		case repairOperationType:
 			record.Result = "Single-node repair and listener reconfiguration completed; deployment identity, active release, service state and approved listener values were reverified."
+		case upgradeOperationType:
+			if record.UpgradeBackupPath == "" || record.UpgradeBackupSHA256 == "" || record.UpgradeReleasePath == "" || record.UpgradeVersion == "" {
+				return errors.New("cannot complete upgrade without a verified database backup reference and release identity")
+			}
+			record.Result = "Single-node upgrade completed and postconditions were reverified. Prior application release retained; verified SQLite backup preserved; live database was not replaced."
 		default:
 			record.Result = "Initial Master installation and local health verification completed."
 		}
