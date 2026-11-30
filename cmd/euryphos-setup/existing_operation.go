@@ -75,11 +75,13 @@ type setupExistingOperationRecord struct {
 	StagedSizeBytes             uint64                          `json:"staged_size_bytes,omitempty"`
 	StagedSHA256                string                          `json:"staged_sha256,omitempty"`
 	StagedReceiptSHA256         string                          `json:"staged_receipt_sha256,omitempty"`
+	StagedPreflightSHA256       string                          `json:"staged_preflight_sha256,omitempty"`
 	PayloadPreparedAt           *time.Time                      `json:"payload_prepared_at,omitempty"`
 	PayloadPath                 string                          `json:"payload_path,omitempty"`
 	PayloadVersion              string                          `json:"payload_version,omitempty"`
 	PayloadManifestSHA256       string                          `json:"payload_manifest_sha256,omitempty"`
 	PayloadReceiptSHA256        string                          `json:"payload_receipt_sha256,omitempty"`
+	PayloadPreflightSHA256      string                          `json:"payload_preflight_sha256,omitempty"`
 }
 
 func newExistingDeploymentOperation(review setupOperation, artifact setupReleaseVerificationEvidence, now time.Time) (setupOperation, error) {
@@ -444,7 +446,8 @@ func validateExistingOperationRecord(operation setupOperation) error {
 
 	if record.StagedAt == nil {
 		if record.StagedPath != "" || record.StagedSizeBytes != 0 || record.StagedSHA256 != "" ||
-			record.StagedReceiptSHA256 != "" || successfulExistingOperationStep(operation, "artifact_staging") {
+			record.StagedReceiptSHA256 != "" || record.StagedPreflightSHA256 != "" ||
+			successfulExistingOperationStep(operation, "artifact_staging") {
 			return errors.New("existing-deployment staged-artifact metadata is incomplete")
 		}
 	} else {
@@ -456,6 +459,7 @@ func validateExistingOperationRecord(operation setupOperation) error {
 			record.StagedSizeBytes > uint64(setupReleaseMaxArchiveBytes) ||
 			record.StagedSHA256 != record.Artifact.AssetSHA256 ||
 			!setupPlanDigestPattern.MatchString(record.StagedReceiptSHA256) ||
+			!setupPlanDigestPattern.MatchString(record.StagedPreflightSHA256) ||
 			!successfulExistingOperationStep(operation, "artifact_staging") {
 			return errors.New("existing-deployment staged-artifact receipt is invalid")
 		}
@@ -464,6 +468,7 @@ func validateExistingOperationRecord(operation setupOperation) error {
 	if record.PayloadPreparedAt == nil {
 		if record.PayloadPath != "" || record.PayloadVersion != "" ||
 			record.PayloadManifestSHA256 != "" || record.PayloadReceiptSHA256 != "" ||
+			record.PayloadPreflightSHA256 != "" ||
 			successfulExistingOperationStep(operation, "payload_preparation") {
 			return errors.New("existing-deployment prepared-payload metadata is incomplete")
 		}
@@ -474,6 +479,7 @@ func validateExistingOperationRecord(operation setupOperation) error {
 			record.PayloadVersion != record.Artifact.VersionTag ||
 			!setupPlanDigestPattern.MatchString(record.PayloadManifestSHA256) ||
 			!setupPlanDigestPattern.MatchString(record.PayloadReceiptSHA256) ||
+			!setupPlanDigestPattern.MatchString(record.PayloadPreflightSHA256) ||
 			!successfulExistingOperationStep(operation, "payload_preparation") {
 			return errors.New("existing-deployment prepared-payload receipt is invalid")
 		}
