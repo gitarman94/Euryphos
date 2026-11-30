@@ -478,13 +478,13 @@ func (a *setupApp) runApprovedUpgrade(operationID string, target *targetConnecti
 
 func verifyLifecycleInstallerStaging(client *ssh.Client, remotePath, expectedSHA string) error {
 	if client == nil || !strings.HasPrefix(remotePath, "/tmp/euryphos-upgrade-") ||
-		strings.ContainsAny(remotePath, " '\\r\\n;$"+string(rune(96))) || !setupPlanDigestPattern.MatchString(expectedSHA) {
+		strings.ContainsAny(remotePath, " '\r\n;$"+string(rune(96))) || !setupPlanDigestPattern.MatchString(expectedSHA) {
 		return errors.New("invalid remote installer verification request")
 	}
-	command := "set -euo pipefail; test -f " + remotePath + " && test ! -L " + remotePath +
-		"; actual=\\\"$(sha256sum -- " + remotePath + " | awk '{print $1}')\\\"; " +
-		"[[ \\\"$actual\\\" == \\\"" + expectedSHA + "\\\" ]] && bash -n " + remotePath +
-		" && printf '" + lifecycleHelperMarker + "installer_verified|%s\\\\n' \\\"$actual\\\""
+	command := "set -euo pipefail; test -f " + shellSingleQuote(remotePath) + " && test ! -L " + shellSingleQuote(remotePath) +
+		"; actual=$(sha256sum -- " + shellSingleQuote(remotePath) + " | awk '{print $1}'); " +
+		"test \"$actual\" = \"" + expectedSHA + "\" && bash -n " + shellSingleQuote(remotePath) +
+		" && printf '" + lifecycleHelperMarker + "installer_verified|%s\\n' \"$actual\""
 	output, err := remoteOutput(client, command)
 	if err != nil { return fmt.Errorf("remote installer verification failed: %w", err) }
 	if strings.TrimSpace(output) != lifecycleHelperMarker+"installer_verified|"+expectedSHA {
