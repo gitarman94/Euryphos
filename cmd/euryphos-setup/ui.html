@@ -501,9 +501,9 @@ function renderOperationHistory(items,available,error){
  operationHistoryItems=Array.isArray(items)?items:[];
  const root=document.getElementById("operation-history");root.replaceChildren();
  if(!available){
-  const p=document.createElement("p");p.textContent="Durable operation journal unavailable: "+(error||"local persistence could not be initialized")+". Plan approval is disabled until this is corrected.";root.append(p);return;
+  const p=document.createElement("p");p.textContent="Durable operation journal unavailable: "+(error||"local persistence could not be initialized")+". Plan approval is disabled until this is corrected.";root.append(p);refreshExistingOperationControls();return;
  }
- if(!items.length){root.textContent="No previous Setup operations are recorded on this workstation.";return}
+ if(!items.length){root.textContent="No previous Setup operations are recorded on this workstation.";refreshExistingOperationControls();return}
  for(const op of items){
   const entry=document.createElement("div");
   const heading=document.createElement("strong");
@@ -611,12 +611,16 @@ function refreshExistingOperationControls(){
  const button=document.getElementById("existing-operation-create-button");
  if(!button)return;
  const plan=existingPlanState;
- if(!plan){button.disabled=true;return}
- const saved=operationHistoryItems.find(op=>op.id===plan.id && op.kind==="existing_review");
+ if(!plan || !targetState || !targetState.existing_installation){button.disabled=true;return}
+ const saved=operationHistoryItems.find(op=>op.id===plan.id && op.kind==="existing_review" &&
+  op.plan_digest===plan.digest);
  const age=saved?Date.now()-new Date(saved.created_at).getTime():Infinity;
- button.disabled=!(saved && saved.status==="reviewed" && saved.readiness==="reviewable_profile" &&
-  !saved.requires_inspection && !saved.last_error && saved.backup_name && saved.backup_sha256 &&
-  saved.off_host_verified_at && saved.off_host_sha256===saved.backup_sha256 &&
+ const alreadyPrepared=operationHistoryItems.some(op=>op.kind==="existing_operation" &&
+  op.existing_operation && op.existing_operation.review_id===plan.id);
+ button.disabled=!(saved && !alreadyPrepared && saved.status==="reviewed" &&
+  saved.readiness==="reviewable_profile" && !saved.requires_inspection && !saved.last_error &&
+  saved.backup_name && saved.backup_sha256 && saved.off_host_verified_at &&
+  saved.off_host_sha256===saved.backup_sha256 &&
   Number(saved.off_host_size_bytes)===Number(saved.backup_size_bytes) &&
   age>=0 && age<=15*60*1000);
 }
