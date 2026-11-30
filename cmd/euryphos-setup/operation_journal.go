@@ -475,7 +475,7 @@ func validateSetupOperationRecord(record setupOperationRecord) error {
 			record.Plan.Existing.UIListenPort != record.Plan.UIListenPort {
 			return errors.New("existing-deployment upgrade facts do not match the digest-bound plan")
 		}
-		if (record.State == "approved_pending_execution" || record.State == "running" || record.State == "needs_reconciliation" ||
+		if (record.State == "approved_pending_execution" || record.State == "running" || record.State == "reconciling" || record.State == "needs_reconciliation" ||
 			record.State == "succeeded" || record.State == "failed" || record.State == "rolled_back") &&
 			record.Plan.TargetSnapshot.Host == "" {
 			return errors.New("existing-deployment upgrade target snapshot is missing")
@@ -504,7 +504,7 @@ func validateSetupOperationRecord(record setupOperationRecord) error {
 	}
 	if record.Kind == "upgrade" {
 		approvalRequired := record.State == "approved_pending_execution" || record.State == "running" ||
-			record.State == "needs_reconciliation" || record.State == "succeeded" ||
+			record.State == "reconciling" || record.State == "needs_reconciliation" || record.State == "succeeded" ||
 			record.State == "failed" || record.State == "rolled_back"
 		if approvalRequired && (record.ApprovedAt == nil || record.ApprovedAt.Before(record.Plan.CreatedAt) || record.ApprovedAt.After(record.Plan.ExpiresAt)) {
 			return errors.New("existing-deployment upgrade approval timestamp is invalid")
