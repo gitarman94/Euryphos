@@ -73,29 +73,33 @@ These are prerequisites for implementation because they define safe boundaries a
 - Do not silently SSH to remote hosts, copy their private keys or provision them without a separately approved remote-host workflow.
 - Acceptance: every selectable deployment profile and component placement has an end-to-end installation, verification and rollback test; unsupported combinations remain disabled or are rejected before mutation.
 
-### P1.4 Main Server → Maintenance (partially implemented)
+### P1.4 Main Server → Maintenance (implemented for the current Master + SQLite profile; dependency-gated scope remains)
 
 Implemented in the current increment:
 - Persistent Maintenance navigation and a Maintenance landing page are served by the always-running Main Server, separate from fleet navigation.
 - Account administration is in Maintenance → Accounts: list/create accounts, set administrator or enrollment-only role, enable/disable accounts and reset another user's password. A signed-in administrator can also change their own password from Maintenance using the current password.
 - The primary administrator cannot be disabled or demoted. Active administrator-count checks protect the last active administrator.
 - Role changes, password resets, self-service password changes and disablement revoke the target user's active browser sessions. Account create/role/enable/disable/reset/change operations are written to the audit log; rejected current-password attempts are also recorded.
-- The audit log is reachable from Maintenance.
+- The authenticated host break-glass password reset is complete: `scripts/install.sh reset-password` securely prompts for a new primary-admin password, updates the verifier in SQLite, revokes sessions and audits the operation without restarting the service or deleting customer data. Login displays the recovery command; another active administrator can reset other users. No unauthenticated web reset endpoint is exposed.
+- Database Maintenance exposes SQLite connectivity/storage/WAL status and core row counts; quick/full integrity checks plus foreign-key validation; `PRAGMA optimize` and passive WAL checkpoint; and manual consistent backups created via SQLite `VACUUM INTO`. Backups are private, read-only verified (quick_check, foreign_key_check, expected schema and active administrator), SHA-256 hashed, audited and downloadable.
+- Restore is executed by the root installer while the service is stopped, not by the live server process. The operator must type an explicit confirmation; the selected backup and current database are checked; a verified pre-restore snapshot is retained; the replaced database is verified; the installer restarts and health-checks a previously active service and restores the pre-restore snapshot on a failed health probe.
+- Maintenance → Settings exposes only server-defined settings through the existing typed configuration service and validation. Maintenance → Deployment displays the Master-held manifest and node/component data read-only; existing-deployment actions are not presented as available.
+- Maintenance and Fleet audit pages now use separate, validated `scope=maintenance|fleet` filters. The unscoped audit API remains available for combined review.
 
-Remaining:
-- Add a secure forgotten-password recovery flow for administrators who cannot use their normal session, and complete host-administrator break-glass documentation/testing. Preserve the existing root/installer primary-password reset CLI until an alternative browser-independent recovery path is proven.
-- Add certificate inventory, renewal/replacement and TLS trust status after the certificate runtime exists.
-- Add server component health and narrowly allowlisted service controls.
-- Add database connectivity/health, integrity/maintenance, backup and restore operations; do not expose arbitrary SQL or shell commands.
-- Add operational settings and a deployment status/manifest view, plus authorized launching of workstation Setup for repair, expansion, reconfiguration and upgrades.
-- Separate or filter maintenance audit views from fleet audit as the audit model evolves; retain audit coverage for every mutation.
-- Continue authorization checks on every endpoint, CSRF protection for browser mutations, and safe last-administrator/primary-account invariants.
+Remaining (dependency-gated or separately sequenced):
+- Add certificate inventory, renewal/replacement and TLS trust status after P2 certificate/PKI and Master TLS runtime support exists.
+- Add start/stop/restart/reload controls only after a constrained host-level helper, explicit service allowlist, authorization model and rollback/audit contract exist. The current Main Server and SQLite health can be observed through the Maintenance page/API; no privileged systemd controls are exposed.
+- Connect a safe launcher for existing-deployment workstation Setup after P1.5's durable approved operation journal and SSH-based inspection/execution are implemented. The current deployment manifest view is intentionally read-only.
+- Scheduled background database maintenance, automatic retention, offload/archive and restore-drill automation remain in P4; the current Maintenance tools are operator-triggered and SQLite-specific.
+- Preserve the host root/installer `reset-password` route as the browser-independent break-glass path. An unauthenticated login reset remains intentionally absent until a verified external recovery provider/channel is configured.
+- Continue authorization checks on every endpoint, CSRF protection for browser mutations, safe last-administrator/primary-account invariants, and tamper-evident/off-host audit protection as a separate security requirement.
 
 Acceptance:
-- Routine account administration is exposed only from Maintenance, not the fleet navigation.
-- Role, enablement, administrator-driven password reset, self-service password change and account creation operations are permission checked, audited and covered by tests; disabling/demoting protected administrators is rejected.
-- Password recovery works when the administrator's normal browser session cannot be used, without reinstalling or destroying customer data.
-- Certificate, service, database, backup and deployment actions are offered only after their underlying runtime and safety/rollback behavior are implemented and tested.
+- Account administration and password changes/resets are only exposed through authorized Maintenance routes; protected administrator invariants, session revocation, audit and CSRF checks have tests.
+- The root installer reset works against an installed active primary account without stopping the service or discarding customer data; the recovery instructions appear on the login page.
+- SQLite health/integrity/foreign-key checks, optimize/checkpoint, consistent backup creation/list/download and root-only stopped-service restore are authenticated or host-authorized as appropriate, audited and tested. Restore retains a verified rollback snapshot and health-checks reactivation.
+- Validated operational settings, read-only deployment manifest inspection and filtered Maintenance audit are available to administrators.
+- PKI/TLS, privileged systemd operations and existing-deployment Setup launch remain disabled until their dependent runtimes and safety/rollback controls pass their own acceptance tests.
 
 ### P1.5 Manifest-driven reconfiguration and remote update orchestration
 
