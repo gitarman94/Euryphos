@@ -2387,8 +2387,18 @@ func TestRestoreAuditFailureRollsBackOriginalDatabase(t *testing.T) {
 		_ = backupDB.Close()
 		t.Fatalf("create restore-audit failure trigger: %v", err)
 	}
+	var busy, walPages, checkpointed int
+	if err := backupDB.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &walPages, &checkpointed); err != nil || busy != 0 {
+		_ = backupDB.Close()
+		t.Fatalf("checkpoint failure-injection backup before restore: busy=%d err=%v", busy, err)
+	}
 	if err := backupDB.Close(); err != nil {
 		t.Fatal(err)
+	}
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if err := os.Remove(backupPath + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("remove test backup sidecar %s: %v", suffix, err)
+		}
 	}
 	if err := os.Chmod(backupPath, 0640); err != nil {
 		t.Fatal(err)
