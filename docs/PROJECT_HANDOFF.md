@@ -1019,8 +1019,8 @@ Initial certificate generation/import and trust topology changes belong in Setup
 - Setup is not used for routine administrator creation, role changes, enablement or password resets.
 - Maintenance → Accounts now exposes authenticated account creation, administrator/enroller role changes, enable/disable and administrator-driven password reset. Maintenance also exposes a self-service password-change screen for a signed-in administrator.
 - The primary administrator cannot be disabled or demoted. Active administrator safeguards remain in force. Role/password/disable mutations revoke target sessions, and account creation/role/enable/disable/reset events are audited. Self-service password change requires the current password and a new password of at least 15 characters; it updates the Argon2id verifier, revokes every active session, clears the current browser cookies and writes a success audit event. Incorrect current-password attempts are audited; password-change requests require the signed-in session and CSRF proof.
-- The host-root break-glass password-reset path remains the installer/server `reset-primary-password` CLI. Keep it until a tested browser-independent recovery procedure supersedes it.
-- Authenticated self-service password change is implemented at `POST /api/v1/auth/password` and in Maintenance → Change my password. Forgotten-password recovery is not implemented because there is no configured, verified out-of-band delivery/recovery provider. Do not expose an unauthenticated reset endpoint; the host-root `reset-primary-password` CLI remains the browser-independent break-glass mechanism.
+- The host-root break-glass password-reset path is the installer `reset-password` action, which invokes the server's `reset-primary-password` CLI. It is the supported browser-independent recovery path; it does not stop/restart the server or remove customer data.
+- Authenticated self-service password change is implemented at `POST /api/v1/auth/password` and in Maintenance → Change my password. There is no email/SMS/identity-provider reset channel; the login page directs a locked-out primary administrator to the host-root installer `reset-password` action. Do not expose an unauthenticated web reset endpoint.
 - Reinstall/upgrade/expansion must preserve existing administrator accounts and credentials unless the operator explicitly selects a separately reviewed destructive reset. Setup must not silently create a second primary administrator.
 
 ### Typical Setup lifecycle flow
@@ -1041,8 +1041,8 @@ Initial certificate generation/import and trust topology changes belong in Setup
 - The Main Server now has a distinct Maintenance navigation area and landing page. Account administration and the audit-log link are separated from fleet navigation.
 - Maintenance → Accounts supports account listing/creation, administrator/enroller role change, enable/disable and admin-driven password reset. Primary-account and active-admin safeguards, session revocation and audit writes are enforced server-side.
 - The workstation-driven Setup UI remains an on-demand local application for clean bootstrap. Existing-deployment reconfiguration, Maintenance-launched Setup and durable lifecycle journaling are not implemented.
-- The root/installer `reset-primary-password` CLI remains the break-glass route for a forgotten password or unavailable browser session. Self-service password change is implemented for authenticated administrators; forgotten-password recovery from the login page is not.
-- The Maintenance area still lacks certificate/TLS management, server service controls, database maintenance, backup/restore, deployment status/Setup launch workflows and a full operational settings experience.
+- The root/installer `reset-password` action is the break-glass route for a forgotten primary password or unavailable browser session, and its command is shown on the login page. Self-service password change and administrator-driven resets are implemented for authenticated accounts.
+- The Maintenance area now includes SQLite database status, integrity/foreign-key checks, optimize/passive checkpoint, verified manual backups, host-side restore, validated operational settings, a read-only deployment manifest view and filtered Maintenance audit. It still lacks PKI/certificate/TLS lifecycle, privileged systemd controls and launching workstation Setup for existing-deployment lifecycle operations.
 - Existing first-admin and password recovery mechanisms must not be removed until replacements are tested and an upgrade-safe transition is available. Prevent administrator lockout.
 - Do not leave the workstation Setup process/listener running after a lifecycle operation completes. A subsequent operation requires explicit authorized invocation.
 - NATS connection tier and external database support remain unimplemented; Setup must not offer a role or engine as operational until its corresponding runtime integration is implemented and qualified.
@@ -1280,6 +1280,45 @@ The always-running Main Server now exposes a separate **Maintenance** area in it
 
 ### Deliberate limitations
 
-This does not complete P1.4. There is no user self-service password-change or forgotten-password flow. The host-administrator `reset-primary-password` CLI remains the break-glass path. Certificate/PKI management, TLS status, Euryphos service health and controls, database maintenance, backup/restore, operational server settings and deployment manifest/Setup launcher pages are not implemented in this increment. The Maintenance landing page identifies these as unavailable rather than offering nonfunctional controls.
+The P1.4 Maintenance work is implemented for the existing Master + SQLite deployment profile: account lifecycle and password recovery, authenticated self-service password change, SQLite health/integrity/optimization, operator-triggered verified backup, host-installer restore with rollback and service health verification, validated operational settings, read-only deployment manifest/status, and filtered Maintenance audit. The browser does not attempt to restore its own database while the server is running.
 
-Tests cover role promotion/demotion, session invalidation, rejected primary-admin demotion, account disable/re-enable audit, separation of Maintenance from fleet navigation, and self-service password change. Password-change tests cover CSRF enforcement, incorrect current password, minimum-length policy, rejecting reuse of the current password, revoking all sessions, clearing both browser cookies, success/failure audit events and rejection of bearer-only access. Check the latest CI run before treating this implementation as validated.
+Dependency-gated items are still open: certificate/PKI/TLS inventory and renewal (P2 runtime prerequisite), privileged systemd start/stop/restart (requires a constrained host helper and service allowlist), and existing-deployment Setup launch/reconfigure/upgrade (requires P1.5's operation journal and workstation orchestration). Scheduled maintenance/retention/archive belongs to P4. The absence of email/SMS reset remains deliberate: the login page explains the host-root installer reset; no unauthenticated reset endpoint is exposed.
+
+Tests cover account lifecycle, password-reset/session invalidation, self-service password-change CSRF/current-password/policy/audit behavior, database status/check/optimize/backup/download, offline restore and pre-restore snapshot, scoped audit filtering, and Maintenance UI module/recovery links. Check the latest CI run before treating this implementation as validated.
+
+## 25. Main Server Maintenance — SQLite, settings and deployment increment
+
+### Database status and maintenance APIs
+
+The current Master uses a local SQLite file. The authenticated Maintenance endpoints are:
+- `GET /api/v1/maintenance/database`: connection state, journal mode, page/free-page/page-size counts, database/WAL/SHM file sizes, busy timeout and key row counts.
+- `POST /api/v1/maintenance/database/check`: `quick` invokes `PRAGMA quick_check`; `full` invokes `PRAGMA integrity_check`. Both also run `PRAGMA foreign_key_check`; outcomes are audited.
+- `POST /api/v1/maintenance/database/optimize`: `PRAGMA optimize` followed by a passive WAL checkpoint. It reports busy/log/checkpointed page counts and does not run an unbounded VACUUM.
+- `GET/POST /api/v1/maintenance/database/backups`: list and create manual consistent database snapshots using `VACUUM INTO`.
+- `GET /api/v1/maintenance/database/backups/{name}`: authenticated binary download with a fixed generated filename allowlist and no-store response.
+
+The backup directory is `/var/lib/euryphos/backups`, owned by the service account with mode 0700; backup files use mode 0600. A created snapshot is opened read-only and checked for SQLite quick_check, zero foreign-key violations, the required Euryphos tables and at least one active administrator. It is SHA-256 hashed and the hash, size and generated filename are recorded in the creation audit event. The list/download endpoints reject symlinks, special files and arbitrary filenames.
+
+These are manual operator-triggered functions. Scheduled optimization, retention purging and archive/offload are separate P4 work. Keep another backup copy off-host; a backup stored on the same CT disk does not protect against loss of that storage.
+
+### Database restore
+
+Restore must never replace a live database underneath the running server. Maintenance shows the host command for each backup. Run `scripts/install.sh restore-database <backup-file-name>` from an interactive root terminal. The installer:
+1. Requires a fixed generated backup name, an existing install and a restore-capable server binary.
+2. Checks the selected SQLite file read-only (quick_check, required schema tables and at least one active administrator).
+3. Displays the destructive impact and requires the operator to type `RESTORE EURYPHOS DATABASE`.
+4. Stops the service if it was active and calls the root-only server `restore-database` command.
+5. The server makes and verifies a pre-restore snapshot, stages the selected file in the database directory with the original ownership/mode, swaps the file, verifies it and records the restore event in the restored audit table.
+6. The installer restarts a service that was active before restore and polls the local API health endpoint. If the probe fails, it stops the service, restores the verified pre-restore snapshot and restarts the original database.
+7. If the service was inactive before restore, it remains inactive.
+
+The `euryphos-pre-restore-*.sqlite` snapshot is retained after success for recovery. Test restore drills on a disposable deployment before using this operation as a production recovery procedure. The installer is the only supported web-adjacent restore workflow; there is no arbitrary SQL/file-path restore API.
+
+### Settings, manifest and audit
+
+- Maintenance → Settings lists only the keys declared in `config.go`, groups them by category and saves through the existing typed/validated configuration manager. It cannot create arbitrary setting keys or expose bootstrap secrets.
+- Maintenance → Deployment reads `GET /api/v1/deployment/manifest` and shows deployment identity/profile and node platform/roles/component state. It is read-only.
+- Audit filtering accepts `scope=maintenance` for authentication/user/server/database/deployment events and `scope=fleet` for device/job/group/inventory events. Omitting the scope retains combined historical review. Unknown scopes are rejected.
+- The Main Server API health endpoint and SQLite status provide current process/database health. Systemd start/stop/restart controls are not exposed; those require a separately implemented constrained host helper and service allowlist.
+- The workstation Setup application is not launched by the browser. Existing-deployment inspection, repair/reconfiguration and upgrade launch require the P1.5 durable operation journal and workstation orchestration.
+
