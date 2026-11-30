@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"time"
 
-	"golang.org/x/crypto/ssh"
 )
 
 type existingBackupRequest struct {
