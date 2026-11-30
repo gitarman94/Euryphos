@@ -69,7 +69,7 @@ func run() error {
 	mux.HandleFunc("POST /api/trust-host-key", app.requireLocalToken(app.trustHostKey))
 	mux.HandleFunc("POST /api/plan", app.requireLocalToken(app.createPlan))
 	mux.HandleFunc("POST /api/install", app.requireLocalToken(app.install))
-mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapAdmin))
+	mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapAdmin))
 	mux.HandleFunc("GET /api/status", app.requireLocalToken(app.status))
 	mux.HandleFunc("GET /api/operations", app.requireLocalToken(app.operations))
 	mux.HandleFunc("POST /api/disconnect", app.requireLocalToken(app.disconnect))
