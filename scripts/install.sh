@@ -154,8 +154,21 @@ upgrade_installation() {
     local status=$?
     trap - EXIT
     if [[ "$status" -ne 0 ]]; then
-      if [[ "$snapshot_complete" -eq 1 && "$committed" -ne 1 ]]; then upgrade_rollback
-      elif [[ "$service_stopped" -eq 1 && "$active_state" == "active" ]]; then systemctl start "$SERVICE" >/dev/null 2>&1 || log "ERROR: previous service could not be restarted."
+      if [[ "$snapshot_complete" -eq 1 && "$committed" -ne 1 ]]; then
+        upgrade_rollback
+      elif [[ "$service_stopped" -eq 1 && "$active_state" == "active" ]]; then
+        healthy=0
+        if systemctl start "$SERVICE" >/dev/null 2>&1; then
+          for attempt in $(seq 1 60); do
+            if curl -fsS --connect-timeout 2 --max-time 3 "$api_probe_base/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null 2>&1 &&
+               curl -fsS --connect-timeout 2 --max-time 3 "$ui_probe_base/login" >/dev/null 2>&1; then
+              healthy=1
+              break
+            fi
+            sleep 1
+          done
+        fi
+        [[ "$healthy" -eq 1 ]] || log "ERROR: previous service restart after pre-activation failure did not pass API/UI health checks."
       fi
     fi
     [[ -z "$tmp_dir" ]] || rm -rf "$tmp_dir"
