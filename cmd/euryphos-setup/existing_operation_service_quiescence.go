@@ -6,11 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
-
-	"golang.org/x/crypto/ssh"
 )
 
 const (
@@ -132,15 +129,13 @@ func calculateExistingOperationServiceQuiescenceReceiptDigest(
 		(record.ActivationBaseline.ServiceActiveState == "inactive" && receipt.Mode != "preserved_inactive") {
 		return "", errors.New("service-quiescence mode differs from the originally observed service state")
 	}
-	if inspection.PreviousReleasePath != record.ActivationBaseline.PreviousReleasePath ||
-		inspection.PreviousReleaseVersion != record.ActivationBaseline.PreviousReleaseVersion ||
+	if err := validateFinalRollbackSnapshotInspection(operation, inspection); err != nil {
+		return "", fmt.Errorf("validate post-quiescence service and data state: %w", err)
+	}
+	if inspection.PreviousReleaseVersion != record.ActivationBaseline.PreviousReleaseVersion ||
 		inspection.PreviousBinarySize != record.ActivationBaseline.PreviousBinarySize ||
-		inspection.PreviousBinarySHA256 != record.ActivationBaseline.PreviousBinarySHA256 ||
-		inspection.ServiceUnitSHA256 != record.ActivationBaseline.ServiceUnitSHA256 ||
-		inspection.ConfigSHA256 != record.ActivationBaseline.ConfigSHA256 ||
-		inspection.DatabasePath != record.ActivationBaseline.DatabasePath ||
-		inspection.SQLiteUserVersion != record.ActivationBaseline.SQLiteUserVersion {
-		return "", errors.New("the release, unit, configuration or SQLite schema identity changed during service quiescence")
+		inspection.PreviousBinarySHA256 != record.ActivationBaseline.PreviousBinarySHA256 {
+		return "", errors.New("the previous active release identity changed during service quiescence")
 	}
 	payload := existingOperationServiceQuiescenceDigestPayload{
 		OperationID: operation.ID,
@@ -307,7 +302,3 @@ func readOnlyQuiescedServiceReceipt(
 	}, nil
 }
 
-// buildExistingOperationServiceQuiescenceTimeout is intentionally kept local
-// to the SSH command; the remote script itself has a bounded stop and wait.
-var _ = strconv.Itoa
-var _ ssh.Channel
