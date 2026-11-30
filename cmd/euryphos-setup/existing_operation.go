@@ -23,57 +23,9 @@ const (
 )
 
 var existingOperationVersionTagPattern = regexp.MustCompile(
-	`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?package main
-
-import (
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
-	"errors"
-	"fmt"
-	"regexp"
-	"strings"
-	"time"
+	`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$`,
 )
-
-const (
-	euryphosReleaseRepository = "gitarman94/Euryphos"
-	euryphosReleaseWorkflowPath = ".github/workflows/release.yml"
-	euryphosReleaseSignerWorkflow = "github.com/gitarman94/Euryphos/.github/workflows/release.yml"
-	euryphosReleasePredicate = "https://slsa.dev/provenance/v1"
-	euryphosReleaseOIDCIssuer = "https://token.actions.githubusercontent.com"
-	euryphosReleaseChecksums  = "SHA256SUMS"
-	existingOperationMaxReviewAge = 15 * time.Minute
-	existingOperationApprovalTTL = 15 * time.Minute
-)
-
-,
-)
-var euryphosRepositoryIDPattern = regexp.MustCompile(`^[0-9]{1,20}package main
-
-import (
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
-	"errors"
-	"fmt"
-	"regexp"
-	"strings"
-	"time"
-)
-
-const (
-	euryphosReleaseRepository = "gitarman94/Euryphos"
-	euryphosReleaseWorkflowPath = ".github/workflows/release.yml"
-	euryphosReleaseSignerWorkflow = "github.com/gitarman94/Euryphos/.github/workflows/release.yml"
-	euryphosReleasePredicate = "https://slsa.dev/provenance/v1"
-	euryphosReleaseOIDCIssuer = "https://token.actions.githubusercontent.com"
-	euryphosReleaseChecksums  = "SHA256SUMS"
-	existingOperationMaxReviewAge = 15 * time.Minute
-	existingOperationApprovalTTL = 15 * time.Minute
-)
-
-)
+var euryphosRepositoryIDPattern = regexp.MustCompile(`^[0-9]{1,20}$`)
 
 // setupReleaseVerificationEvidence is a persistence contract for a future
 // release-verifier integration. It is not proof by itself: callers must only
