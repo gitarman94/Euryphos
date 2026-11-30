@@ -2267,6 +2267,97 @@ func TestRestoreSQLiteDatabaseValidatesAndPreservesRollbackSnapshot(t *testing.T
 }
 
 
+func TestRestoreAuditFailureRollsBackOriginalDatabase(t *testing.T) {
+	root := t.TempDir()
+	dbPath := filepath.Join(root, "restore-audit-failure.db")
+	backupDir := filepath.Join(root, "backups")
+	if err := os.MkdirAll(backupDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := openDatabase(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	performRequest(t, apiRoutes(&Server{db: db}), http.MethodPost, "/api/v1/auth/setup", "",
+		`{"username":"restore-admin","password":"restore-admin-password-long"}`, http.StatusOK)
+	if _, err := db.ExecContext(ctx,
+		"INSERT INTO machine_groups(name,description,group_type) VALUES('Before snapshot','snapshot row','static')"); err != nil {
+		t.Fatal(err)
+	}
+	backupName := "euryphos-backup-" + time.Now().UTC().Format("20060102T150405Z") + "-a11d1e01.sqlite"
+	backupPath := filepath.Join(backupDir, backupName)
+	if err := sqliteSnapshot(ctx, db, backupPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx,
+		"INSERT INTO machine_groups(name,description,group_type) VALUES('Current after snapshot','must survive failed restore','static')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Make the otherwise-valid selected backup reject the restore audit write.
+	backupDB, err := openDatabase(backupPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = backupDB.ExecContext(ctx, `CREATE TRIGGER reject_restore_audit
+		BEFORE INSERT ON audit_log
+		WHEN NEW.event_type='database.restore.completed'
+		BEGIN SELECT RAISE(ABORT, 'forced restore audit failure'); END;`)
+	if err != nil {
+		_ = backupDB.Close()
+		t.Fatalf("create restore-audit failure trigger: %v", err)
+	}
+	if err := backupDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(backupPath, 0640); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifySQLiteBackup(backupPath); err != nil {
+		t.Fatalf("failure-injection backup should pass preflight: %v", err)
+	}
+
+	if _, err := restoreSQLiteDatabase(dbPath, backupDir, backupName); err == nil ||
+		!strings.Contains(err.Error(), "record database restore audit event") {
+		t.Fatalf("expected injected audit failure after activation, got %v", err)
+	}
+
+	restored, err := openDatabase(dbPath)
+	if err != nil {
+		t.Fatalf("original database was not restored after audit failure: %v", err)
+	}
+	defer restored.Close()
+	var beforeSnapshot, currentAfterSnapshot, restoreAudit int
+	if err := restored.QueryRow("SELECT count(*) FROM machine_groups WHERE name='Before snapshot'").Scan(&beforeSnapshot); err != nil {
+		t.Fatal(err)
+	}
+	if err := restored.QueryRow("SELECT count(*) FROM machine_groups WHERE name='Current after snapshot'").Scan(&currentAfterSnapshot); err != nil {
+		t.Fatal(err)
+	}
+	if err := restored.QueryRow("SELECT count(*) FROM audit_log WHERE event_type='database.restore.completed'").Scan(&restoreAudit); err != nil {
+		t.Fatal(err)
+	}
+	if beforeSnapshot != 1 || currentAfterSnapshot != 1 || restoreAudit != 0 {
+		t.Fatalf("restore rollback did not preserve the original state: before=%d current=%d restore_audit=%d",
+			beforeSnapshot, currentAfterSnapshot, restoreAudit)
+	}
+	entries, err := os.ReadDir(backupDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != backupName {
+		t.Fatalf("failed restore left temporary rollback/staging files: %+v", entries)
+	}
+}
+
 func TestRestoreRejectsInvalidSnapshotWithoutChangingLiveDatabase(t *testing.T) {
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "restore-invalid.db")
