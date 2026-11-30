@@ -437,9 +437,6 @@ func buildExistingOperationActivationBaseline(
 	if err := validateFreshExistingOperationPreflight(operation, capturedAt); err != nil {
 		return existingOperationActivationBaseline{}, err
 	}
-	if err := validateFreshExistingOperationPreflight(operation, capturedAt); err != nil {
-		return existingOperationActivationBaseline{}, err
-	}
 	if inspection.ServiceLoadState != "loaded" ||
 		(inspection.ServiceActiveState != "active" && inspection.ServiceActiveState != "inactive") ||
 		(inspection.ServiceEnabledState != "enabled" && inspection.ServiceEnabledState != "disabled") {
