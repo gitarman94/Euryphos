@@ -176,6 +176,7 @@ func TestExistingUpgradeOperationJournalPersistsExplicitApproval(t *testing.T) {
 			MasterNodeID: manifest.MasterNodeID, MasterVersion: service.Version,
 			AfterMasterVersion: "main-0123456789ab", ServiceState: service.ActiveState,
 			DatabasePath: service.DatabasePath, DatabaseSizeBytes: service.DatabaseSizeBytes,
+			ConfigSHA256: service.ConfigSHA256, ConfigSizeBytes: service.ConfigSizeBytes, ConfigMode: service.ConfigMode,
 		},
 		Actions: []string{"Create a verified backup", "Activate a pinned upgrade and verify health"},
 	}
