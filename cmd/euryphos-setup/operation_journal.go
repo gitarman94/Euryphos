@@ -401,7 +401,7 @@ func (s *setupOperationStore) RecoverActive() error {
 		if err != nil {
 			return err
 		}
-		if record.State != "approved" && record.State != "running" {
+		if record.State != "approved" && record.State != "running" && record.State != "reconciling" {
 			continue
 		}
 		now := time.Now().UTC()
@@ -437,7 +437,7 @@ func validateSetupOperationRecord(record setupOperationRecord) error {
 		return errors.New("invalid Setup operation kind")
 	}
 	switch record.State {
-	case "planned", "approved", "approved_pending_execution", "running", "awaiting_admin", "succeeded", "failed", "interrupted", "needs_reconciliation", "cancelled", "rollback_required", "rolled_back":
+	case "planned", "approved", "approved_pending_execution", "running", "reconciling", "awaiting_admin", "succeeded", "failed", "interrupted", "needs_reconciliation", "cancelled", "rollback_required", "rolled_back":
 	default:
 		return errors.New("invalid Setup operation state")
 	}
@@ -531,7 +531,7 @@ func validateSetupOperationRecord(record setupOperationRecord) error {
 		if record.State == "approved_pending_execution" && record.ExecutionStartedAt != nil {
 			return errors.New("pending upgrade execution already has an execution start timestamp")
 		}
-		if (record.State == "running" || record.State == "needs_reconciliation" || record.State == "succeeded" || record.State == "failed" || record.State == "rolled_back") && record.ExecutionStartedAt == nil {
+		if (record.State == "running" || record.State == "reconciling" || record.State == "needs_reconciliation" || record.State == "succeeded" || record.State == "failed" || record.State == "rolled_back") && record.ExecutionStartedAt == nil {
 			return errors.New("upgrade execution state is missing its durable start timestamp")
 		}
 		if (record.State == "succeeded" || record.State == "failed" || record.State == "rolled_back") &&
