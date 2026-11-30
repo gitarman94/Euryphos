@@ -624,7 +624,7 @@ function renderOperationHistory(items,available,error){
      "Latest read-only execution preflight passed "+new Date(record.preflight_at).toLocaleString()+
       " · SHA-256 "+(record.preflight_sha256||"not recorded")+
       ". This is not artifact staging or activation.":
-     "Before artifact staging can be implemented, Setup must freshly re-check the target, live manifest, SQLite health, exact same-host snapshot, off-host file and signed release.";
+     "Before the next remote preparation step, Setup must freshly re-check the target, live manifest, SQLite health, exact same-host snapshot, off-host file and signed release.";
     entry.append(preflight);
     if(record.staged_at){
      const staged=document.createElement("p");
