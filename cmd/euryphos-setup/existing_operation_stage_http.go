@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -192,6 +191,18 @@ func (a *setupApp) stageExistingDeploymentOperation(w http.ResponseWriter, r *ht
 		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
 		return
 	}
+	for _, candidate := range a.journal.list() {
+		if candidate.ID == operationID {
+			operation = candidate
+			break
+		}
+	}
+
+	var nonceBytes [8]byte
+	if _, err := rand.Read(nonceBytes[:]); err != nil {
+		writeSetup(w, http.StatusInternalServerError, apiResponse{"error": "could not generate a unique staging transfer identifier; no remote transfer was started"})
+		return
+	}
 
 	if err := a.journal.update(operationID, func(current *setupOperation) error {
 		if current.Status != setupOperationApproved || current.RequiresInspection ||
@@ -225,12 +236,6 @@ func (a *setupApp) stageExistingDeploymentOperation(w http.ResponseWriter, r *ht
 		return
 	}
 
-	var nonceBytes [8]byte
-	if _, err := rand.Read(nonceBytes[:]); err != nil {
-		a.markExistingOperationStageUnknown(operationID, "Could not generate a unique staging transfer identifier.")
-		writeSetup(w, http.StatusInternalServerError, apiResponse{"error": "could not generate a unique staging transfer identifier; inspect the target staging directory"})
-		return
-	}
 	receipt, err := stageVerifiedReleaseArtifactOnRemote(
 		client, operation, &artifact, hex.EncodeToString(nonceBytes[:]), useSudo,
 	)
@@ -312,4 +317,3 @@ func boundedSetupDetail(value string, maximum int) string {
 	return value
 }
 
-var _ = fmt.Sprintf
