@@ -192,7 +192,7 @@ func TestOperationJournalExpiryIsDurable(t *testing.T) {
 func TestOperationJournalUsesPrivateFilesAndDoesNotPersistCredentials(t *testing.T) {
 	journal, path := newTestOperationJournal(t)
 	plan := testJournalPlan(t)
-	plan.Actions = append(plan.Actions, "Do not persist SSH passwords or private key material")
+	plan.Actions = append(plan.Actions, "Perform the approved health check")
 	if err := journal.createPlan(plan); err != nil {
 		t.Fatal(err)
 	}
