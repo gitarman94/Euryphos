@@ -90,9 +90,9 @@ func validSSHUsername(username string) bool {
 
 func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 	a.mu.Lock()
-	if a.installing {
+	if a.installing || a.inspecting {
 		a.mu.Unlock()
-		return targetState{}, errors.New("cannot change the SSH target while an installation is running")
+		return targetState{}, errors.New("cannot change the SSH target while a Setup operation is running")
 	}
 	a.plan = nil
 	if a.pending != nil && a.pending.authCloser != nil {
