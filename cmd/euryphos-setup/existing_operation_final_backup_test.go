@@ -28,6 +28,19 @@ func TestFinalRollbackBackupScriptRequiresStoppedServiceAndMatchesBaseline(t *te
 	op.ExistingOperation.ServiceQuiescedAt=ptrTime(now.Add(2*time.Minute+30*time.Second))
 	op.ExistingOperation.ServiceQuiescenceMode="stopped_active"
 	op.ExistingOperation.ServiceQuiescenceReceiptSHA256=strings.Repeat("6",64)
+	rollbackInputsAt:=now.Add(2*time.Minute+45*time.Second)
+	op.ExistingOperation.RollbackInputsAt=&rollbackInputsAt
+	op.ExistingOperation.RollbackInputsPath="/var/lib/euryphos/staging/"+op.ID+"/rollback-inputs"
+	op.ExistingOperation.RollbackInputsUnitSizeBytes=2048
+	op.ExistingOperation.RollbackInputsUnitSHA256=baseline.ServiceUnitSHA256
+	op.ExistingOperation.RollbackInputsConfigSizeBytes=4096
+	op.ExistingOperation.RollbackInputsConfigSHA256=baseline.ConfigSHA256
+	op.ExistingOperation.RollbackInputsReceiptSHA256=strings.Repeat("b",64)
+	op.Steps=append(op.Steps,setupOperationStep{
+		Name:"rollback_inputs_capture",Status:"succeeded",
+		StartedAt:ptrTime(now.Add(2*time.Minute+40*time.Second)),FinishedAt:&rollbackInputsAt,
+		Detail:"Test-only exact unit/config rollback inputs.",
+	})
 	name,err:=existingOperationFinalBackupName(op,now.Add(3*time.Minute));if err!=nil{t.Fatal(err)}
 	command,err:=existingOperationFinalBackupCommand(op,name,true);if err!=nil{t.Fatal(err)}
 	for _,required:=range []string{"ActiveState","inactive","MainPID","/opt/euryphos/current","/etc/systemd/system/euryphos.service","/etc/euryphos/euryphos.env",`backup_dir="$data_root/backups"`,"root:euryphos:640:1","sqlite3 -readonly",".backup","PRAGMA quick_check","PRAGMA foreign_key_check","PRAGMA user_version","is_primary=1","sync -f"}{
