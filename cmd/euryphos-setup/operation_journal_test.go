@@ -1,0 +1,248 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+func newTestOperationJournal(t *testing.T) (*operationJournal, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "private", "operations.json")
+	journal, err := openOperationJournal(path)
+	if err != nil {
+		t.Fatalf("open operation journal: %v", err)
+	}
+	return journal, path
+}
+
+func testJournalPlan(t *testing.T) *setupPlan {
+	t.Helper()
+	now := time.Now().UTC()
+	plan := &setupPlan{
+		ID: "0123456789abcdef0123456789abcdef",
+		CreatedAt: now,
+		ExpiresAt: now.Add(15 * time.Minute),
+		Profile: "basic",
+		SourceCommit: "0123456789abcdef0123456789abcdef01234567",
+		InstallerSHA256: "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+		Target: targetState{
+			Host: "debian01.example.test", Port: 22, Username: "root",
+			OS: "Debian", Version: "13", Architecture: "amd64",
+		},
+		Actions: []string{"Install the Master", "Verify local health"},
+	}
+	digest, err := calculateSetupPlanDigest(plan)
+	if err != nil {
+		t.Fatalf("calculate test plan digest: %v", err)
+	}
+	plan.Digest = digest
+	return plan
+}
+
+func TestOperationJournalPersistsProgressAndMarksRunningWorkInterrupted(t *testing.T) {
+	journal, path := newTestOperationJournal(t)
+	plan := testJournalPlan(t)
+	if err := journal.createPlan(plan); err != nil {
+		t.Fatalf("create plan: %v", err)
+	}
+	if err := journal.approve(plan.ID, plan.Digest); err != nil {
+		t.Fatalf("approve plan: %v", err)
+	}
+	if err := journal.start(plan.ID); err != nil {
+		t.Fatalf("start operation: %v", err)
+	}
+	if err := journal.startStep(plan.ID, "transfer_installer"); err != nil {
+		t.Fatalf("start transfer step: %v", err)
+	}
+	if err := journal.completeStep(plan.ID, "transfer_installer"); err != nil {
+		t.Fatalf("complete transfer step: %v", err)
+	}
+	if err := journal.startStep(plan.ID, "run_installer"); err != nil {
+		t.Fatalf("start installer step: %v", err)
+	}
+
+	reopened, err := openOperationJournal(path)
+	if err != nil {
+		t.Fatalf("reopen journal: %v", err)
+	}
+	records, err := reopened.list()
+	if err != nil {
+		t.Fatalf("list recovered journal: %v", err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("record count = %d, want 1", len(records))
+	}
+	record := records[0]
+	if record.State != operationInterrupted {
+		t.Fatalf("recovered operation state = %q, want %q", record.State, operationInterrupted)
+	}
+	if record.RecoveryState != operationRecoveryManualReview {
+		t.Fatalf("recovery state = %q, want manual review", record.RecoveryState)
+	}
+	if record.Steps[0].State != operationStepCompleted {
+		t.Fatalf("completed transfer step changed to %q", record.Steps[0].State)
+	}
+	if record.Steps[1].State != operationStepInterrupted {
+		t.Fatalf("running installer step recovered as %q, want interrupted", record.Steps[1].State)
+	}
+	if err := reopened.startStep(plan.ID, "run_installer"); err == nil {
+		t.Fatal("interrupted operation step must not be replayed automatically")
+	}
+	if err := reopened.start(plan.ID); err == nil {
+		t.Fatal("interrupted operation must not restart automatically")
+	}
+}
+
+func TestOperationJournalRequiresExactApprovalAndValidTransitions(t *testing.T) {
+	journal, _ := newTestOperationJournal(t)
+	plan := testJournalPlan(t)
+	if err := journal.createPlan(plan); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.approve(plan.ID, strings.Repeat("0", 64)); err == nil {
+		t.Fatal("approval with a different digest must fail")
+	}
+	if err := journal.start(plan.ID); err == nil {
+		t.Fatal("unapproved plan must not start")
+	}
+	if err := journal.approve(plan.ID, plan.Digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.start(plan.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.complete(plan.ID); err == nil {
+		t.Fatal("operation with pending steps must not complete")
+	}
+	if err := journal.startStep(plan.ID, "unknown"); err == nil {
+		t.Fatal("unknown step must be rejected")
+	}
+	if err := journal.startStep(plan.ID, "transfer_installer"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.completeStep(plan.ID, "transfer_installer"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.startStep(plan.ID, "transfer_installer"); err == nil {
+		t.Fatal("completed step must not be repeated")
+	}
+}
+
+func TestOperationJournalFailureRequiresManualReview(t *testing.T) {
+	journal, path := newTestOperationJournal(t)
+	plan := testJournalPlan(t)
+	if err := journal.createPlan(plan); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.approve(plan.ID, plan.Digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.start(plan.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.startStep(plan.ID, "run_installer"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.failStep(plan.ID, "run_installer", "remote installer returned a nonzero status"); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := openOperationJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, err := reopened.list()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if records[0].State != operationFailed || records[0].RecoveryState != operationRecoveryManualReview {
+		t.Fatalf("failed operation was not preserved for manual review: %+v", records[0])
+	}
+	if records[0].Steps[1].State != operationStepFailed {
+		t.Fatalf("failed step state = %q", records[0].Steps[1].State)
+	}
+}
+
+func TestOperationJournalExpiryIsDurable(t *testing.T) {
+	journal, path := newTestOperationJournal(t)
+	plan := testJournalPlan(t)
+	plan.ExpiresAt = time.Now().UTC().Add(-time.Minute)
+	if err := journal.createPlan(plan); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.approve(plan.ID, plan.Digest); err == nil {
+		t.Fatal("expired plan must not be approved")
+	}
+	reopened, err := openOperationJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, err := reopened.list()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if records[0].State != operationExpired {
+		t.Fatalf("expired plan state = %q, want %q", records[0].State, operationExpired)
+	}
+}
+
+func TestOperationJournalUsesPrivateFilesAndDoesNotPersistCredentials(t *testing.T) {
+	journal, path := newTestOperationJournal(t)
+	plan := testJournalPlan(t)
+	plan.Actions = append(plan.Actions, "Do not persist SSH passwords or private key material")
+	if err := journal.createPlan(plan); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{"password", "private_key_path", "key_passphrase", "installer_content"} {
+		if strings.Contains(strings.ToLower(string(data)), forbidden) {
+			t.Fatalf("journal unexpectedly contains credential field %q", forbidden)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm()&0077 != 0 {
+			t.Fatalf("journal mode = %o, want owner-only", info.Mode().Perm())
+		}
+		dirInfo, err := os.Stat(filepath.Dir(path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dirInfo.Mode().Perm()&0077 != 0 {
+			t.Fatalf("journal directory mode = %o, want owner-only", dirInfo.Mode().Perm())
+		}
+	}
+}
+
+func TestOperationJournalRejectsSymlinksAndCorruptFiles(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "target.json")
+	if err := os.WriteFile(target, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "linked.json")
+	if err := os.Symlink(target, link); err == nil {
+		if _, err := openOperationJournal(link); err == nil {
+			t.Fatal("journal symlink must be rejected")
+		}
+	}
+	corrupt := filepath.Join(root, "corrupt", "operations.json")
+	if err := os.MkdirAll(filepath.Dir(corrupt), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(corrupt, []byte(`{"version":1,"records":[]} trailing`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openOperationJournal(corrupt); err == nil {
+		t.Fatal("journal with trailing/corrupt data must be rejected")
+	}
+}
