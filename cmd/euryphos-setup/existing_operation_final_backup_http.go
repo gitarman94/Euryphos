@@ -397,7 +397,7 @@ func (a *setupApp) verifyFinalRollbackSnapshotOffHost(w http.ResponseWriter, r *
 	a.appendLog("Verified final rollback snapshot off-host copy for operation "+operationID+".")
 	writeSetup(w, http.StatusOK, apiResponse{
 		"status": "final_rollback_offhost_verified",
-		"backup_name": offHost.Name,
+		"backup_name": record.FinalRollbackBackupName,
 		"backup_size_bytes": offHost.SizeBytes,
 		"backup_sha256": offHost.SHA256,
 		"destination": offHost.Destination,
