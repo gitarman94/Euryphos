@@ -64,6 +64,15 @@ type setupOperationPlan struct {
 	CreatedAt       time.Time `json:"created_at"`
 	ExpiresAt       time.Time `json:"expires_at"`
 	Actions         []string  `json:"actions"`
+	Operation       string    `json:"operation,omitempty"`
+	ManifestSHA256  string    `json:"manifest_sha256,omitempty"`
+	DeploymentID    string    `json:"deployment_id,omitempty"`
+	MasterNodeID    string    `json:"master_node_id,omitempty"`
+	BeforeMasterVersion string `json:"before_master_version,omitempty"`
+	AfterMasterVersion  string `json:"after_master_version,omitempty"`
+	ServiceState       string `json:"service_state,omitempty"`
+	DatabasePath       string `json:"database_path,omitempty"`
+	DatabaseSizeBytes  int64  `json:"database_size_bytes,omitempty"`
 }
 
 type setupOperationStep struct {
@@ -135,6 +144,7 @@ func newSetupOperationRecord(plan *setupPlan, kind string) (setupOperationRecord
 			Digest: plan.Digest, Profile: plan.Profile, SourceCommit: plan.SourceCommit,
 			InstallerSHA256: plan.InstallerSHA256, CreatedAt: plan.CreatedAt.UTC(),
 			ExpiresAt: plan.ExpiresAt.UTC(), Actions: append([]string(nil), plan.Actions...),
+			Operation: plan.Operation,
 		},
 		Steps: []setupOperationStep{
 			{ID: "preflight", Label: "Inspect target and validate package sources", State: "succeeded", Detail: "The target passed the reviewed Basic-profile preflight."},
@@ -143,6 +153,25 @@ func newSetupOperationRecord(plan *setupPlan, kind string) (setupOperationRecord
 			{ID: "verify_master_health", Label: "Verify the installed Master", State: "pending"},
 			{ID: "create_primary_admin", Label: "Create the first primary administrator", State: "pending"},
 		},
+	}
+	if plan.Existing != nil {
+		record.Plan.ManifestSHA256 = plan.Existing.ManifestSHA256
+		record.Plan.DeploymentID = plan.Existing.DeploymentID
+		record.Plan.MasterNodeID = plan.Existing.MasterNodeID
+		record.Plan.BeforeMasterVersion = plan.Existing.MasterVersion
+		record.Plan.AfterMasterVersion = plan.Existing.AfterMasterVersion
+		record.Plan.ServiceState = plan.Existing.ServiceState
+		record.Plan.DatabasePath = plan.Existing.DatabasePath
+		record.Plan.DatabaseSizeBytes = plan.Existing.DatabaseSizeBytes
+	}
+	if kind == "upgrade" {
+		record.Steps = []setupOperationStep{
+			{ID: "preflight", Label: "Inspect deployment, service and SQLite state", State: "succeeded", Detail: "Manifest, running release, service state and database path were inspected read-only."},
+			{ID: "stage_installer", Label: "Stage pinned installer and source release", State: "pending"},
+			{ID: "backup_database", Label: "Create and verify pre-upgrade SQLite backup", State: "pending"},
+			{ID: "activate_release", Label: "Activate pinned Master release", State: "pending"},
+			{ID: "verify_health", Label: "Verify API, web UI and deployment manifest", State: "pending"},
+		}
 	}
 	if err := validateSetupOperationRecord(record); err != nil {
 		return setupOperationRecord{}, err
@@ -390,7 +419,7 @@ func validateSetupOperationRecord(record setupOperationRecord) error {
 		return errors.New("invalid Setup operation kind")
 	}
 	switch record.State {
-	case "planned", "approved", "running", "awaiting_admin", "succeeded", "failed", "interrupted", "needs_reconciliation", "cancelled", "rollback_required", "rolled_back":
+	case "planned", "approved", "approved_pending_execution", "running", "awaiting_admin", "succeeded", "failed", "interrupted", "needs_reconciliation", "cancelled", "rollback_required", "rolled_back":
 	default:
 		return errors.New("invalid Setup operation state")
 	}
@@ -410,6 +439,19 @@ func validateSetupOperationRecord(record setupOperationRecord) error {
 	}
 	if len(record.Plan.Actions) == 0 || len(record.Plan.Actions) > 100 {
 		return errors.New("invalid Setup operation action list")
+	}
+	if record.Kind == "upgrade" {
+		if record.Plan.Operation != "upgrade" ||
+			!setupPlanDigestPattern.MatchString(record.Plan.ManifestSHA256) ||
+			!setupManifestUUIDPattern.MatchString(record.Plan.DeploymentID) ||
+			!setupManifestUUIDPattern.MatchString(record.Plan.MasterNodeID) ||
+			!validOperationVersion(record.Plan.BeforeMasterVersion) ||
+			!validOperationVersion(record.Plan.AfterMasterVersion) ||
+			strings.TrimSpace(record.Plan.ServiceState) == "" ||
+			!strings.HasPrefix(record.Plan.DatabasePath, "/var/lib/euryphos/") ||
+			record.Plan.DatabaseSizeBytes <= 0 {
+			return errors.New("existing-deployment upgrade journal metadata is incomplete")
+		}
 	}
 	for _, action := range record.Plan.Actions {
 		if strings.TrimSpace(action) == "" || len(action) > 2000 {
