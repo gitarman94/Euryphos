@@ -201,6 +201,137 @@ func recordExistingOperationRollbackInputs(
 	return nil
 }
 
+const existingOperationRollbackInputsInspectScript = `set -euo pipefail
+umask 077
+operation_id="${1:-}"
+unit_sha="${2:-}"
+config_sha="${3:-}"
+[[ "$operation_id" =~ ^[a-f0-9]{32}$ ]] || exit 20
+[[ "$unit_sha" =~ ^[a-f0-9]{64}$ ]] || exit 21
+[[ "$config_sha" =~ ^[a-f0-9]{64}$ ]] || exit 22
+operation_dir="/var/lib/euryphos/staging/$operation_id"
+rollback_dir="$operation_dir/rollback-inputs"
+[[ -d /var/lib/euryphos/staging && ! -L /var/lib/euryphos/staging ]] || exit 23
+[[ "$(stat -c '%U:%G:%a' -- /var/lib/euryphos/staging 2>/dev/null || true)" == 'root:root:700' ]] || exit 24
+[[ -d "$operation_dir" && ! -L "$operation_dir" ]] || exit 25
+[[ "$(stat -c '%U:%G:%a' -- "$operation_dir" 2>/dev/null || true)" == 'root:root:700' ]] || exit 26
+if [[ ! -e "$rollback_dir" && ! -L "$rollback_dir" ]]; then
+  shopt -s nullglob
+  partials=("$operation_dir"/.rollback-inputs.*.partial)
+  if (("${#partials[@]}" > 0)); then
+    printf '__EURYPHOS_ROLLBACK_INPUTS_STATE__=partial\\n'
+  else
+    printf '__EURYPHOS_ROLLBACK_INPUTS_STATE__=missing\\n'
+  fi
+  exit 0
+fi
+if [[ ! -d "$rollback_dir" || -L "$rollback_dir" ]]; then
+  printf '__EURYPHOS_ROLLBACK_INPUTS_STATE__=conflict\\n'
+  exit 0
+fi
+[[ "$(stat -c '%U:%G:%a' -- "$rollback_dir" 2>/dev/null || true)" == 'root:root:700' ]] || {
+  printf '__EURYPHOS_ROLLBACK_INPUTS_STATE__=conflict\\n'; exit 0;
+}
+shopt -s nullglob dotglob
+entries=("$rollback_dir"/*)
+if (("${#entries[@]}" != 2)); then
+  printf '__EURYPHOS_ROLLBACK_INPUTS_STATE__=conflict\\n'; exit 0
+fi
+for file in "${entries[@]}"; do
+  name="${file##*/}"
+  case "$name" in euryphos.service|euryphos.env) ;; *) printf '__EURYPHOS_ROLLBACK_INPUTS_STATE__=conflict\\n'; exit 0 ;; esac
+  [[ -f "$file" && ! -L "$file" ]] || { printf '__EURYPHOS_ROLLBACK_INPUTS_STATE__=conflict\\n'; exit 0; }
+  [[ "$(stat -c '%U:%G:%a:%h' -- "$file" 2>/dev/null || true)" == 'root:root:600:1' ]] || { printf '__EURYPHOS_ROLLBACK_INPUTS_STATE__=conflict\\n'; exit 0; }
+done
+unit_size="$(stat -c '%s' -- "$rollback_dir/euryphos.service")"
+config_size="$(stat -c '%s' -- "$rollback_dir/euryphos.env")"
+unit_actual_sha="$(sha256sum -- "$rollback_dir/euryphos.service" | awk '{print $1}')"
+config_actual_sha="$(sha256sum -- "$rollback_dir/euryphos.env" | awk '{print $1}')"
+[[ "$unit_size" =~ ^[1-9][0-9]{0,5}$ && "$unit_size" -le 65536 ]] || { printf '__EURYPHOS_ROLLBACK_INPUTS_STATE__=conflict\\n'; exit 0; }
+[[ "$config_size" =~ ^[1-9][0-9]{0,6}$ && "$config_size" -le 1048576 ]] || { printf '__EURYPHOS_ROLLBACK_INPUTS_STATE__=conflict\\n'; exit 0; }
+[[ "$unit_actual_sha" == "$unit_sha" && "$config_actual_sha" == "$config_sha" ]] || { printf '__EURYPHOS_ROLLBACK_INPUTS_STATE__=conflict\\n'; exit 0; }
+printf '__EURYPHOS_ROLLBACK_INPUTS_STATE__=present\\n'
+printf '__EURYPHOS_ROLLBACK_INPUTS_PATH__=%s\\n' "$rollback_dir"
+printf '__EURYPHOS_ROLLBACK_INPUTS_UNIT_SIZE__=%s\\n' "$unit_size"
+printf '__EURYPHOS_ROLLBACK_INPUTS_UNIT_SHA256__=%s\\n' "$unit_actual_sha"
+printf '__EURYPHOS_ROLLBACK_INPUTS_CONFIG_SIZE__=%s\\n' "$config_size"
+printf '__EURYPHOS_ROLLBACK_INPUTS_CONFIG_SHA256__=%s\\n' "$config_actual_sha"`
+
+func buildExistingOperationRollbackInputsInspectCommand(operation setupOperation, useSudo bool) (string, error) {
+	if operation.Kind != "existing_operation" || operation.ExistingOperation == nil ||
+		operation.ExistingOperation.ActivationBaseline == nil ||
+		!setupPlanIDPattern.MatchString(operation.ID) {
+		return "", errors.New("rollback-input inspection is missing its activation baseline")
+	}
+	args := []string{
+		operation.ID,
+		operation.ExistingOperation.ActivationBaseline.ServiceUnitSHA256,
+		operation.ExistingOperation.ActivationBaseline.ConfigSHA256,
+	}
+	prefix := ""
+	if useSudo {
+		prefix = "sudo -n "
+	}
+	return prefix + "bash -s -- " + strings.Join(args, " ") + " <<'EURYPHOS_ROLLBACK_INPUTS_INSPECT'\\n" +
+		existingOperationRollbackInputsInspectScript + "\\nEURYPHOS_ROLLBACK_INPUTS_INSPECT", nil
+}
+
+func inspectRemoteExistingOperationRollbackInputs(
+	client *ssh.Client,
+	operation setupOperation,
+	useSudo bool,
+) (existingOperationRollbackInputsReceipt, error) {
+	command, err := buildExistingOperationRollbackInputsInspectCommand(operation, useSudo)
+	if err != nil {
+		return existingOperationRollbackInputsReceipt{}, err
+	}
+	output, err := remoteOutputWithTimeout(client, command, existingOperationRollbackInputsTimeout, existingOperationRollbackInputsOutput)
+	if err != nil {
+		return existingOperationRollbackInputsReceipt{}, fmt.Errorf("inspect private rollback-input directory: %w", err)
+	}
+	fields := make(map[string]string, 8)
+	for _, line := range strings.Split(strings.TrimSpace(output), "\\n") {
+		parts := strings.SplitN(line, "=", 2)
+		if len(parts) == 2 && strings.HasPrefix(parts[0], "__EURYPHOS_ROLLBACK_INPUTS_") {
+			if _, duplicate := fields[parts[0]]; duplicate {
+				return existingOperationRollbackInputsReceipt{}, errors.New("rollback-input inspection returned duplicate metadata")
+			}
+			fields[parts[0]] = parts[1]
+		}
+	}
+	state := fields["__EURYPHOS_ROLLBACK_INPUTS_STATE__"]
+	if state != "present" {
+		if state == "missing" || state == "partial" || state == "conflict" {
+			return existingOperationRollbackInputsReceipt{State: state}, nil
+		}
+		return existingOperationRollbackInputsReceipt{}, errors.New("rollback-input inspection returned an unsupported state")
+	}
+	unitSize, err := strconv.ParseUint(fields["__EURYPHOS_ROLLBACK_INPUTS_UNIT_SIZE__"], 10, 64)
+	if err != nil {
+		return existingOperationRollbackInputsReceipt{}, errors.New("inspected rollback unit file size is invalid")
+	}
+	configSize, err := strconv.ParseUint(fields["__EURYPHOS_ROLLBACK_INPUTS_CONFIG_SIZE__"], 10, 64)
+	if err != nil {
+		return existingOperationRollbackInputsReceipt{}, errors.New("inspected rollback configuration file size is invalid")
+	}
+	receipt := existingOperationRollbackInputsReceipt{
+		State: state,
+		Path: fields["__EURYPHOS_ROLLBACK_INPUTS_PATH__"],
+		UnitSizeBytes: unitSize,
+		UnitSHA256: fields["__EURYPHOS_ROLLBACK_INPUTS_UNIT_SHA256__"],
+		ConfigSizeBytes: configSize,
+		ConfigSHA256: fields["__EURYPHOS_ROLLBACK_INPUTS_CONFIG_SHA256__"],
+	}
+	if receipt.Path != existingOperationStageRoot+"/"+operation.ID+"/"+existingOperationRollbackInputsPath ||
+		!setupPlanDigestPattern.MatchString(receipt.UnitSHA256) ||
+		!setupPlanDigestPattern.MatchString(receipt.ConfigSHA256) ||
+		receipt.UnitSHA256 != operation.ExistingOperation.ActivationBaseline.ServiceUnitSHA256 ||
+		receipt.ConfigSHA256 != operation.ExistingOperation.ActivationBaseline.ConfigSHA256 {
+		return existingOperationRollbackInputsReceipt{}, errors.New("inspected rollback-input metadata differs from the saved activation baseline")
+	}
+	return receipt, nil
+}
+
 func buildExistingOperationRollbackInputsCommand(operation setupOperation, nonce string, useSudo bool) (string, error) {
 	if operation.Kind != "existing_operation" || operation.ExistingOperation == nil ||
 		operation.Status != setupOperationApproved || operation.RequiresInspection ||
