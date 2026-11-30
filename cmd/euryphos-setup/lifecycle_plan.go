@@ -37,7 +37,7 @@ if [[ "$config_owner" != "0:0" || ! "$config_mode" =~ ^[0-7]{3,4}$ || ! "$config
   exit 0
 fi
 config_mode_value=$((8#$config_mode))
-if (( (config_mode_value & 0077) != 0 || (config_mode_value & 0400) == 0 )); then
+if (( config_mode_value != 0400 && config_mode_value != 0600 )); then
   printf '__EURYPHOS_EXISTING_SERVICE__=unsafe_config_permissions\n'
   exit 0
 fi
@@ -194,7 +194,7 @@ func parseExistingServiceInspectionOutput(output string) (setupExistingServiceIn
 		return setupExistingServiceInfo{}, errors.New("remote configuration file size is invalid")
 	}
 	configMode, err := strconv.ParseUint(fields[8], 8, 32)
-	if err != nil || configMode&0077 != 0 || configMode&0400 == 0 {
+	if err != nil || (configMode != 0400 && configMode != 0600) {
 		return setupExistingServiceInfo{}, errors.New("remote configuration permissions are unsafe")
 	}
 	switch fields[1] {
