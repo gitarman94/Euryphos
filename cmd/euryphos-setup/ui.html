@@ -632,7 +632,11 @@ function renderOperationHistory(items,available,error){
       " · "+record.staged_size_bytes+" bytes · SHA-256 "+record.staged_sha256+
       " · "+new Date(record.staged_at).toLocaleString()+
       ". It has not been extracted or activated.";
-     entry.append(staged);
+     const inspect=document.createElement("button");
+     inspect.type="button";inspect.textContent="Verify staged archive on target (read-only)";
+     const inspectResult=document.createElement("p");inspectResult.className="notice hidden";
+     inspect.onclick=()=>inspectExistingDeploymentStageFromUI(op,inspectResult,inspect);
+     entry.append(staged,inspect,inspectResult);
     }else{
      const instructions=document.createElement("p");
      instructions.textContent="Select the same off-host SQLite backup file that was verified for approval. Setup streams and hashes it again, re-verifies the target-side backup and release provenance, and stores a five-minute preflight fingerprint. The backup is not saved again.";
@@ -654,12 +658,23 @@ function renderOperationHistory(items,available,error){
      stage.onclick=()=>stageExistingDeploymentOperationFromUI(op,file,destination,result,stage);
      const stageNote=document.createElement("p");
      stageNote.textContent="Staging transfers only the re-verified archive to a private, root-owned directory outside the active installation. It does not extract files, stop services, alter configuration or change SQLite.";
-     entry.append(instructions,file,destination,verify,stage,stageNote,result);
+     const inspect=document.createElement("button");
+     inspect.type="button";inspect.textContent="Inspect remote staging state (read-only)";
+     const inspectResult=document.createElement("p");inspectResult.className="notice hidden";
+     inspect.onclick=()=>inspectExistingDeploymentStageFromUI(op,inspectResult,inspect);
+     entry.append(instructions,file,destination,verify,stage,stageNote,inspect,inspectResult,result);
     }
    }else{
     const state=document.createElement("p");
     state.textContent="This operation is non-executable. Current state: "+(op.status||"unknown")+".";
     entry.append(state);
+    if(op.kind==="existing_operation"&&record.artifact&&record.artifact.asset_size_bytes){
+     const inspect=document.createElement("button");
+     inspect.type="button";inspect.textContent="Inspect remote staging state (read-only)";
+     const inspectResult=document.createElement("p");inspectResult.className="notice hidden";
+     inspect.onclick=()=>inspectExistingDeploymentStageFromUI(op,inspectResult,inspect);
+     entry.append(inspect,inspectResult);
+    }
    }
   }
   if(op.requires_inspection){
@@ -767,6 +782,26 @@ async function preflightExistingDeploymentOperation(operation,fileInput,destinat
   status.className="notice bad";status.textContent=e.message;
  }finally{
   button.disabled=false;button.textContent="Re-verify recovery and release before staging";
+ }
+}
+async function inspectExistingDeploymentStageFromUI(operation,status,button){
+ button.disabled=true;button.textContent="Inspecting target staging path…";
+ status.className="notice";status.textContent="Checking only the operation-specific remote staging directory over the verified SSH connection. No file will be changed.";
+ status.classList.remove("hidden");
+ try{
+  const result=await api("/api/inspect-existing-deployment-stage",{operation_id:operation.id});
+  const data=result.data||{};
+  if(data.activation_enabled!==false||data.execution_enabled!==false)throw new Error("The server returned an unexpected execution state.");
+  status.className=data.requires_manual_inspection?"notice bad":"notice good";
+  status.textContent=(data.message||"Staging inspection completed.")+
+   (data.staged_path?" · "+data.staged_path:"")+
+   (data.staged_size_bytes?" · "+data.staged_size_bytes+" bytes":"")+
+   (data.staged_sha256?" · SHA-256 "+data.staged_sha256:"");
+  await refreshStatus();
+ }catch(e){
+  status.className="notice bad";status.textContent=e.message;
+ }finally{
+  button.disabled=false;button.textContent="Inspect remote staging state (read-only)";
  }
 }
 async function stageExistingDeploymentOperationFromUI(operation,fileInput,destinationInput,status,button){
