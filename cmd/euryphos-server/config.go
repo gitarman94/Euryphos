@@ -341,11 +341,11 @@ func (s *Server) updateServerSetting(w http.ResponseWriter, r *http.Request) {
 	case "devices.online_grace_seconds":
 		seconds, ok := setting.Value.(int64)
 		if !ok { write(w, http.StatusInternalServerError, response{"error": "setting_runtime_apply_failed"}); return }
-		s.onlineGrace = time.Duration(seconds) * time.Second
+		s.setOnlineGraceDuration(time.Duration(seconds) * time.Second)
 	case "jobs.stale_after_seconds":
 		seconds, ok := setting.Value.(int64)
 		if !ok { write(w, http.StatusInternalServerError, response{"error": "setting_runtime_apply_failed"}); return }
-		s.jobStaleAfter = time.Duration(seconds) * time.Second
+		s.setJobStaleDuration(time.Duration(seconds) * time.Second)
 	}
 	if err := auditEvent(r.Context(), s.db, r, "user", actor, "server.setting.updated", "success", "setting", key, map[string]any{"key": key}); err != nil {
 		log.Printf("server setting %s changed but audit event failed: %v", key, err)
