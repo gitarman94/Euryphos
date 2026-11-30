@@ -289,6 +289,22 @@ func (a *setupApp) verifyFinalRollbackSnapshotOffHost(w http.ResponseWriter, r *
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "the final rollback off-host copy is already verified"})
 		return
 	}
+	a.mu.Lock()
+	target := a.target
+	if target == nil || target.client == nil || !target.state.Connected || !target.state.ExistingInstallation ||
+		target.state.Host != operation.Target.Host || target.state.Port != operation.Target.Port ||
+		target.state.Username != operation.Target.Username || target.state.Fingerprint != operation.Target.Fingerprint ||
+		target.state.Username != record.InitiatingPrincipal ||
+		!strings.EqualFold(target.state.OS, operation.Target.OS) ||
+		target.state.Version != operation.Target.Version || target.state.Architecture != operation.Target.Architecture {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "reconnect to the same verified SSH target before off-host final backup verification"})
+		return
+	}
+	client := target.client
+	useSudo := target.useSudo
+	a.mu.Unlock()
+
 	if err := a.journal.update(operationID, func(current *setupOperation) error {
 		for i := range current.Steps {
 			if current.Steps[i].Name != "final_recovery_offhost_verification" {
@@ -328,22 +344,6 @@ func (a *setupApp) verifyFinalRollbackSnapshotOffHost(w http.ResponseWriter, r *
 		writeSetup(w, http.StatusBadRequest, apiResponse{"error": err.Error()})
 		return
 	}
-
-	a.mu.Lock()
-	target := a.target
-	if target == nil || target.client == nil || !target.state.Connected || !target.state.ExistingInstallation ||
-		target.state.Host != operation.Target.Host || target.state.Port != operation.Target.Port ||
-		target.state.Username != operation.Target.Username || target.state.Fingerprint != operation.Target.Fingerprint ||
-		target.state.Username != record.InitiatingPrincipal ||
-		!strings.EqualFold(target.state.OS, operation.Target.OS) ||
-		target.state.Version != operation.Target.Version || target.state.Architecture != operation.Target.Architecture {
-		a.mu.Unlock()
-		writeSetup(w, http.StatusConflict, apiResponse{"error": "reconnect to the same verified SSH target before off-host final backup verification"})
-		return
-	}
-	client := target.client
-	useSudo := target.useSudo
-	a.mu.Unlock()
 
 	remoteOperation, err := newFinalRollbackOffHostOperation(operation)
 	if err != nil {
