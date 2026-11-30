@@ -28,6 +28,63 @@ func validRepairInspection() deploymentInspection {
 	return inspection
 }
 
+func TestRepairOperationJournalUsesDedicatedStepsAndResult(t *testing.T) {
+	journal, _ := newTestOperationJournal(t)
+	plan := testJournalPlan(t)
+	plan.OperationType = repairOperationType
+	plan.Profile = "single-node-sqlite"
+	baseline := validRepairInspection()
+	plan.Baseline = &baseline
+	digest, err := calculateSetupPlanDigest(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.Digest = digest
+	if err := journal.createPlan(plan); err != nil {
+		t.Fatal(err)
+	}
+	record, err := journal.get(plan.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.Type != repairOperationType {
+		t.Fatalf("journal type = %q, want %q", record.Type, repairOperationType)
+	}
+	wantSteps := []string{"transfer_installer", "run_repair", "verify_repair"}
+	if len(record.Steps) != len(wantSteps) {
+		t.Fatalf("repair steps = %d, want %d", len(record.Steps), len(wantSteps))
+	}
+	for i, step := range record.Steps {
+		if step.ID != wantSteps[i] {
+			t.Fatalf("step %d = %q, want %q", i, step.ID, wantSteps[i])
+		}
+	}
+	if err := journal.approve(plan.ID, plan.Digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.start(plan.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, stepID := range wantSteps {
+		if err := journal.startStep(plan.ID, stepID); err != nil {
+			t.Fatalf("start %s: %v", stepID, err)
+		}
+		if err := journal.completeStep(plan.ID, stepID); err != nil {
+			t.Fatalf("complete %s: %v", stepID, err)
+		}
+	}
+	if err := journal.complete(plan.ID); err != nil {
+		t.Fatal(err)
+	}
+	record, err = journal.get(plan.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.Result != "Single-node repair completed and deployment identity, active release and service state were reverified." {
+		t.Fatalf("unexpected repair result: %q", record.Result)
+	}
+}
+
 func TestValidateRepairBaselineRequiresSingleNodeIdentityAndStableRuntime(t *testing.T) {
 	base := validRepairInspection()
 	if err := validateRepairBaseline(base); err != nil {
@@ -160,7 +217,7 @@ func TestRepairInstallerModeIsBoundedAndExplicitlyApproved(t *testing.T) {
 		"EURYPHOS_CONFIRM_REPAIR",
 		"single-node-sqlite",
 		"PRAGMA quick_check;",
-		"/opt/euryphos/current",
+		"$CURRENT_LINK",
 		"__EURYPHOS_REPAIR_RESULT__=ok",
 		"systemctl daemon-reload",
 	} {
