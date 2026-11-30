@@ -257,8 +257,12 @@ func validateUpgradeSourceArchive(content []byte) error {
 			}
 		}
 	}
-	if err := gz.Close(); err != nil {
+	if _, err := io.Copy(io.Discard, gz); err != nil {
+		_ = gz.Close()
 		return fmt.Errorf("verify gzip stream: %w", err)
+	}
+	if err := gz.Close(); err != nil {
+		return fmt.Errorf("close gzip stream: %w", err)
 	}
 	if root == "" {
 		return errors.New("archive has no top-level source directory")
