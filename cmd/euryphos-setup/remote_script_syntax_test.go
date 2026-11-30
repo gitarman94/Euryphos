@@ -1,0 +1,30 @@
+package main
+
+import (
+	"os/exec"
+	"strings"
+	"testing"
+)
+
+func TestEmbeddedExistingDeploymentRemoteScriptsPassBashSyntax(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is not installed on this test host")
+	}
+	scripts := map[string]string{
+		"same-host backup verification": existingOperationBackupVerifyScript,
+		"release stage inspection": existingOperationStageInspectScript,
+		"release stage upload": existingOperationStageUploadScript,
+		"payload preparation": existingOperationPayloadPrepareScript,
+		"payload inspection": existingOperationPayloadInspectScript,
+	}
+	for name, script := range scripts {
+		t.Run(name, func(t *testing.T) {
+			command := exec.Command(bash, "-n")
+			command.Stdin = strings.NewReader(script)
+			if output, err := command.CombinedOutput(); err != nil {
+				t.Fatalf("embedded remote script has invalid bash syntax: %v\n%s", err, output)
+			}
+		})
+	}
+}
