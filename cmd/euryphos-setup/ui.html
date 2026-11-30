@@ -626,20 +626,36 @@ function renderOperationHistory(items,available,error){
       ". This is not artifact staging or activation.":
      "Before artifact staging can be implemented, Setup must freshly re-check the target, live manifest, SQLite health, exact same-host snapshot, off-host file and signed release.";
     entry.append(preflight);
-    const instructions=document.createElement("p");
-    instructions.textContent="Select the same off-host SQLite backup file that was verified for approval. Setup streams and hashes it again, re-verifies the target-side backup and release provenance, and stores a time-limited preflight fingerprint. The file is not saved again. No release file is transferred and no service is stopped.";
-    const file=document.createElement("input");
-    file.type="file";file.accept=".sqlite,application/octet-stream";
-    file.setAttribute("aria-label","Re-select the approved off-host SQLite backup");
-    const destination=document.createElement("input");
-    destination.type="text";destination.maxLength=128;
-    destination.value=op.off_host_destination||"";
-    destination.placeholder="Previously approved off-host destination label";
-    const verify=document.createElement("button");
-    verify.type="button";verify.textContent="Re-verify recovery and release before staging";
-    const result=document.createElement("p");result.className="notice hidden";
-    verify.onclick=()=>preflightExistingDeploymentOperation(op,file,destination,result,verify);
-    entry.append(instructions,file,destination,verify,result);
+    if(record.staged_at){
+     const staged=document.createElement("p");
+     staged.textContent="Signed release archive staged at "+record.staged_path+
+      " · "+record.staged_size_bytes+" bytes · SHA-256 "+record.staged_sha256+
+      " · "+new Date(record.staged_at).toLocaleString()+
+      ". It has not been extracted or activated.";
+     entry.append(staged);
+    }else{
+     const instructions=document.createElement("p");
+     instructions.textContent="Select the same off-host SQLite backup file that was verified for approval. Setup streams and hashes it again, re-verifies the target-side backup and release provenance, and stores a five-minute preflight fingerprint. The backup is not saved again.";
+     const file=document.createElement("input");
+     file.type="file";file.accept=".sqlite,application/octet-stream";
+     file.setAttribute("aria-label","Re-select the approved off-host SQLite backup");
+     const destination=document.createElement("input");
+     destination.type="text";destination.maxLength=128;
+     destination.value=op.off_host_destination||"";
+     destination.placeholder="Previously approved off-host destination label";
+     const verify=document.createElement("button");
+     verify.type="button";verify.textContent="Re-verify recovery and release";
+     const result=document.createElement("p");result.className="notice hidden";
+     verify.onclick=()=>preflightExistingDeploymentOperation(op,file,destination,result,verify);
+     const stage=document.createElement("button");
+     stage.type="button";stage.textContent="Stage signed release archive (no activation)";
+     stage.disabled=!record.preflight_at;
+     stage.title=record.preflight_at?"Staging rechecks all approvals, live state and recovery copies before transfer.":"Run a successful preflight before staging.";
+     stage.onclick=()=>stageExistingDeploymentOperationFromUI(op,file,destination,result,stage);
+     const stageNote=document.createElement("p");
+     stageNote.textContent="Staging transfers only the re-verified archive to a private, root-owned directory outside the active installation. It does not extract files, stop services, alter configuration or change SQLite.";
+     entry.append(instructions,file,destination,verify,stage,stageNote,result);
+    }
    }else{
     const state=document.createElement("p");
     state.textContent="This operation is non-executable. Current state: "+(op.status||"unknown")+".";
@@ -751,6 +767,41 @@ async function preflightExistingDeploymentOperation(operation,fileInput,destinat
   status.className="notice bad";status.textContent=e.message;
  }finally{
   button.disabled=false;button.textContent="Re-verify recovery and release before staging";
+ }
+}
+async function stageExistingDeploymentOperationFromUI(operation,fileInput,destinationInput,status,button){
+ const file=fileInput.files&&fileInput.files[0];
+ const destination=destinationInput.value.trim();
+ if(!file){status.className="notice bad";status.textContent="Select the exact off-host SQLite backup file that was approved.";return}
+ if(file.name!==operation.backup_name){status.className="notice bad";status.textContent="The selected filename must match "+operation.backup_name+".";return}
+ if(Number(file.size)!==Number(operation.backup_size_bytes)){status.className="notice bad";status.textContent="The selected file size does not match the approved snapshot size.";return}
+ if(destination!==(operation.off_host_destination||"")){status.className="notice bad";status.textContent="The destination label must match the label recorded at approval.";return}
+ const body=new FormData();
+ body.append("backup_file",file,file.name);
+ body.append("destination",destination);
+ const url="/api/stage-existing-deployment-operation?operation_id="+encodeURIComponent(operation.id);
+ button.disabled=true;button.textContent="Verifying and staging signed archive…";
+ status.className="notice";status.textContent="Rechecking the approved target, SQLite recovery evidence and signed release, then transferring the exact archive to its private non-live staging path.";
+ status.classList.remove("hidden");
+ try{
+  const response=await fetch(url,{
+   method:"POST",
+   headers:{"X-Euryphos-Setup-Token":setupToken},
+   body,cache:"no-store"
+  });
+  const data=await response.json().catch(()=>({error:"Unexpected local Setup response"}));
+  if(!response.ok)throw new Error(data.error||"Release staging failed");
+  if(data.activation_enabled!==false||data.execution_enabled!==false)throw new Error("The server returned an unexpected activation or execution state.");
+  status.className="notice good";
+  status.textContent="Archive staged at "+data.staged_path+
+   " · "+data.staged_size_bytes+" bytes · SHA-256 "+data.staged_sha256+
+   ". It has not been extracted or activated; the live server and SQLite database were not changed.";
+  await refreshStatus();
+ }catch(e){
+  status.className="notice bad";status.textContent=e.message+
+   ". When a remote transfer may have started, Setup requires manual inspection and will not replay it automatically.";
+ }finally{
+  button.disabled=false;button.textContent="Stage signed release archive (no activation)";
  }
 }
 async function verifyExistingBackupOffHostCopy(operation,fileInput,destinationInput,status,button){
