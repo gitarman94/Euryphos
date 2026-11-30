@@ -331,6 +331,8 @@ async function inspectExistingDeployment(){
    ["SQLite database",facts.database_path+" · "+Number(facts.database_size_bytes).toLocaleString()+" bytes"],
    ["Protected configuration SHA-256",facts.config_sha256],
    ["Configuration file",Number(facts.config_size_bytes).toLocaleString()+" bytes · mode "+facts.config_mode],
+   ["API listener", "TCP "+facts.api_listen_port],
+   ["Web listener", "TCP "+facts.ui_listen_port],
    ["Pinned source commit",plan.source_commit],
    ["Installer SHA-256",plan.installer_sha256],
    ["Created",new Date(plan.created_at).toLocaleString()],
