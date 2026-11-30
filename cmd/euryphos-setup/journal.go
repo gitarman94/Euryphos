@@ -15,17 +15,19 @@ import (
 )
 
 const (
-	setupJournalVersion       = 3
-	setupJournalPreviousVersion = 2
+	setupJournalVersion         = 4
+	setupJournalPreviousVersion = 3
+	setupJournalVersionTwo      = 2
 	setupJournalLegacyVersion   = 1
-	setupJournalMaxBytes      = 512 << 10
-	setupJournalMaxOperations = 40
-	setupJournalMaxEvents     = 80
+	setupJournalMaxBytes        = 512 << 10
+	setupJournalMaxOperations   = 40
+	setupJournalMaxEvents       = 80
 )
 
 const (
 	setupOperationPlanned          = "planned"
 	setupOperationReviewed         = "reviewed"
+	setupOperationApprovalPending  = "approval_pending"
 	setupOperationApproved         = "approved"
 	setupOperationRunning          = "running"
 	setupOperationInstalled        = "installed"
@@ -58,9 +60,11 @@ type setupOperationEvent struct {
 }
 
 type setupOperation struct {
-	ID                 string                `json:"id"`
-	Kind               string                `json:"kind,omitempty"`
-	ManifestSHA256     string                `json:"manifest_sha256,omitempty"`
+	ID                 string                         `json:"id"`
+	Kind               string                         `json:"kind,omitempty"`
+	ExistingOperation  *setupExistingOperationRecord  `json:"existing_operation,omitempty"`
+	Impact             []string                       `json:"impact,omitempty"`
+	ManifestSHA256     string                         `json:"manifest_sha256,omitempty"`
 	LiveIdentitySHA256 string                `json:"live_identity_sha256,omitempty"`
 	BackupName         string                `json:"backup_name,omitempty"`
 	BackupSHA256       string                `json:"backup_sha256,omitempty"`
@@ -157,9 +161,11 @@ func openSetupJournalStoreAt(configDir string) (*setupJournalStore, error) {
 		if err := decoder.Decode(new(any)); err != io.EOF {
 			return nil, errors.New("Setup journal contains trailing data")
 		}
-		if document.Version == setupJournalLegacyVersion || document.Version == setupJournalPreviousVersion {
+		switch document.Version {
+		case setupJournalLegacyVersion, setupJournalVersionTwo, setupJournalPreviousVersion:
 			migrated = true
-		} else if document.Version != setupJournalVersion {
+		case setupJournalVersion:
+		default:
 			return nil, fmt.Errorf("unsupported Setup journal version %d", document.Version)
 		}
 		if len(document.Operations) > setupJournalMaxOperations {
@@ -298,6 +304,7 @@ func newExistingReviewOperation(plan existingDeploymentPlan) setupOperation {
 			"Read-only existing-deployment review; no approval or remote mutation was performed.",
 		},
 		LiveIdentitySHA256: plan.LiveIdentitySHA256,
+		Impact:             append([]string(nil), plan.Impact...),
 		Steps: []setupOperationStep{
 			{Name: "manifest_inspection", Status: "succeeded", Detail: "Validated Master manifest fingerprint: " + plan.ManifestSHA256},
 			{Name: "live_preflight_capture", Status: preflightState, Detail: preflightDetail},
@@ -341,21 +348,27 @@ func validateSetupOperation(op setupOperation) error {
 		return errors.New("invalid operation ID")
 	}
 	if op.Status != setupOperationPlanned && op.Status != setupOperationReviewed &&
-		op.Status != setupOperationApproved && op.Status != setupOperationRunning &&
-		op.Status != setupOperationInstalled && op.Status != setupOperationCompleted &&
-		op.Status != setupOperationNeedsInspection && op.Status != setupOperationInterrupted {
+		op.Status != setupOperationApprovalPending && op.Status != setupOperationApproved &&
+		op.Status != setupOperationRunning && op.Status != setupOperationInstalled &&
+		op.Status != setupOperationCompleted && op.Status != setupOperationNeedsInspection &&
+		op.Status != setupOperationInterrupted {
 		return errors.New("invalid operation status")
 	}
 	if strings.TrimSpace(op.Target.Host) == "" || len(op.Target.Host) > 253 || op.Target.Port < 1 || op.Target.Port > 65535 {
 		return errors.New("invalid operation target")
 	}
-	if len(op.Actions) > 32 || len(op.Steps) > 20 || len(op.Events) > setupJournalMaxEvents ||
-		len(op.Profile) > 128 || len(op.Readiness) > 64 {
+	if len(op.Actions) > 32 || len(op.Impact) > 16 || len(op.Steps) > 20 ||
+		len(op.Events) > setupJournalMaxEvents || len(op.Profile) > 128 || len(op.Readiness) > 64 {
 		return errors.New("operation exceeds journal collection limits")
 	}
 	for _, value := range op.Actions {
 		if len(value) > 512 {
 			return errors.New("journal action detail exceeds its size limit")
+		}
+	}
+	for _, value := range op.Impact {
+		if len(value) == 0 || len(value) > 512 {
+			return errors.New("journal impact detail exceeds its size limit")
 		}
 	}
 	for _, step := range op.Steps {
@@ -369,7 +382,8 @@ func validateSetupOperation(op setupOperation) error {
 	}
 	switch kind {
 	case "initial_install":
-		if op.Status == setupOperationReviewed {
+		if op.ExistingOperation != nil || op.Status == setupOperationReviewed ||
+			op.Status == setupOperationApprovalPending {
 			return errors.New("initial-install operation cannot use the read-only review status")
 		}
 		if !setupPlanDigestPattern.MatchString(op.PlanDigest) || !setupCommitPattern.MatchString(op.SourceCommit) ||
@@ -377,7 +391,7 @@ func validateSetupOperation(op setupOperation) error {
 			return errors.New("invalid initial-install plan integrity metadata")
 		}
 	case "existing_review":
-		if op.Status != setupOperationReviewed || !setupPlanDigestPattern.MatchString(op.PlanDigest) ||
+		if op.ExistingOperation != nil || op.Status != setupOperationReviewed || !setupPlanDigestPattern.MatchString(op.PlanDigest) ||
 			!existingLiveHashPattern.MatchString(op.ManifestSHA256) || op.SourceCommit != "" || op.InstallerSHA256 != "" ||
 			op.ApprovedAt != nil || op.StartedAt != nil || op.InstalledAt != nil || op.CompletedAt != nil {
 			return errors.New("invalid existing-deployment review metadata")
@@ -437,6 +451,10 @@ func validateSetupOperation(op setupOperation) error {
 			if !validOffHostDestinationLabel(op.OffHostDestination) {
 				return errors.New("invalid off-host destination label")
 			}
+		}
+	case "existing_operation":
+		if err := validateExistingOperationRecord(op); err != nil {
+			return err
 		}
 	default:
 		return errors.New("unsupported Setup journal operation kind")
