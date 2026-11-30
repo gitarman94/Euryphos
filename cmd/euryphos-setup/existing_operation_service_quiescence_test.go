@@ -9,7 +9,7 @@ import (
 func TestServiceQuiescenceScriptStopsOnlyActiveServiceAndPreservesIdentity(t *testing.T) {
 	for _, required := range []string{
 		"systemctl stop euryphos.service", "ActiveState", "MainPID", "UnitFileState",
-		"readlink -f", "previous_release", "SERVICE_UNIT", "config_file", "timeout -k 5 60",
+		"readlink -f", "previous_release", "unit_file='/etc/systemd/system/euryphos.service'", "config_file", "timeout -k 5 60",
 		"root:root:644:1", "sha256sum", "inactive", "printf '__EURYPHOS_QUIESCENCE_STATE__=stopped",
 	} {
 		if !strings.Contains(existingOperationServiceQuiescenceScript, required) {
@@ -71,7 +71,8 @@ func TestServiceQuiescenceReceiptBindsBaselineAndInactiveState(t *testing.T) {
 		ServiceLoadState: "loaded", ServiceActiveState: "inactive",
 		ServiceEnabledState: baseline.ServiceEnabledState, ServiceMainPID: 0,
 		ServiceUnitSHA256: baseline.ServiceUnitSHA256, ConfigSHA256: baseline.ConfigSHA256,
-		DatabasePath: baseline.DatabasePath, SQLiteUserVersion: baseline.SQLiteUserVersion,
+		DatabasePath: baseline.DatabasePath, DatabaseSizeBytes: baseline.DatabaseSizeBytes,
+		DatabaseSHA256: baseline.DatabaseSHA256, SQLiteUserVersion: baseline.SQLiteUserVersion,
 	}
 	operation.Steps = append(operation.Steps, setupOperationStep{
 		Name:"service_quiescence",Status:"running",StartedAt:&at,
