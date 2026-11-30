@@ -231,6 +231,9 @@ func existingOperationFinalBackupCommand(operation setupOperation, name string, 
 		return "", errors.New("a verified read-only activation baseline is required before final rollback snapshot capture")
 	}
 	baseline := record.ActivationBaseline
+	if err := validateExistingOperationActivationBaseline(operation, *baseline); err != nil {
+		return "", fmt.Errorf("validate activation baseline before final recovery snapshot: %w", err)
+	}
 	args := []string{
 		operation.ID, name, baseline.Digest,
 		baseline.PreviousReleasePath, baseline.PreviousReleaseVersion, baseline.PreviousBinarySHA256,
