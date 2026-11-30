@@ -89,7 +89,7 @@ Implemented in the current increment:
 Remaining (dependency-gated or separately sequenced):
 - Add certificate inventory, renewal/replacement and TLS trust status after P2 certificate/PKI and Master TLS runtime support exists.
 - Add start/stop/restart/reload controls only after a constrained host-level helper, explicit service allowlist, authorization model and rollback/audit contract exist. The current Main Server and SQLite health can be observed through the Maintenance page/API; no privileged systemd controls are exposed.
-- Connect a safe launcher for existing-deployment workstation Setup after the remaining P1.5 manifest inspection, supported lifecycle planning and SSH-based execution workflows are implemented. The journal foundation for the current Basic initial-install flow is in place; the deployment manifest view remains intentionally read-only.
+- Connect a safe launcher for existing-deployment workstation Setup after P1.5.3 single-node repair/reconfiguration and P1.5.4 upgrade/recovery workflows have explicit approval, host authorization, backup and rollback contracts. P1.5.1 journaling and P1.5.2 read-only SSH manifest inspection are implemented; the Maintenance deployment view remains read-only.
 - Scheduled background database maintenance, automatic retention, offload/archive and restore-drill automation remain in P4; the current Maintenance tools are operator-triggered and SQLite-specific.
 - Preserve the host root/installer `reset-password` route as the browser-independent break-glass path. An unauthenticated login reset remains intentionally absent until a verified external recovery provider/channel is configured.
 - Continue authorization checks on every endpoint, CSRF protection for browser mutations, safe last-administrator/primary-account invariants, and tamper-evident/off-host audit protection as a separate security requirement.
@@ -103,7 +103,7 @@ Acceptance:
 
 ### P1.5 Manifest-driven reconfiguration and remote update orchestration
 
-P1.5 is divided into **five bounded implementation parts**. P1.5.1 and P1.5.2 are complete when their code, tests, documentation and current-head CI have passed. Three parts remain after P1.5.2.
+P1.5 is divided into **five bounded implementation parts**. P1.5.1 and P1.5.2 are implemented, documented and validated by current-head CI. Three parts remain.
 
 #### P1.5.1 — Durable workstation operation journal (implemented)
 
@@ -116,7 +116,7 @@ P1.5 is divided into **five bounded implementation parts**. P1.5.1 and P1.5.2 ar
 - SSH credentials, private keys, key passphrases, agent session material and installer bytes are never written to the journal.
 - The clean initial-install operation has no previous Euryphos release, so rollback eligibility is recorded as unavailable. General rollback execution is not claimed.
 
-#### P1.5.2 — Existing-deployment manifest inspection (implemented; validate current CI)
+#### P1.5.2 — Existing-deployment manifest inspection (implemented and CI-validated)
 
 - The version-1 deployment manifest contract is shared by Main Server and workstation Setup under `internal/deploymentmanifest`; both use the same decoder and validation rules.
 - Setup reads `/var/lib/euryphos/deployment/manifest.json` through the already authenticated, host-key-verified SSH connection. It does not depend on the Master HTTPS listener or send credentials to the target command line.
