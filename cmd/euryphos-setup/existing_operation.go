@@ -164,6 +164,79 @@ func newExistingDeploymentOperation(review setupOperation, artifact setupRelease
 	return operation, nil
 }
 
+// createExistingDeploymentOperationFromJournal atomically reads the saved
+// read-only review, verifies the caller's digest still matches it, creates a
+// separate approval-pending record and persists that record. A review cannot
+// be silently upgraded in place or used twice for separate approvals.
+func (s *setupJournalStore) createExistingDeploymentOperationFromJournal(
+	reviewID, reviewDigest string,
+	artifact setupReleaseVerificationEvidence,
+	now time.Time,
+) (setupOperation, error) {
+	if s == nil {
+		return setupOperation{}, errors.New("Setup journal is unavailable")
+	}
+	if !setupPlanIDPattern.MatchString(reviewID) || !setupPlanDigestPattern.MatchString(reviewDigest) {
+		return setupOperation{}, errors.New("a valid saved review ID and digest are required")
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var review *setupOperation
+	for i := range s.operations {
+		candidate := &s.operations[i]
+		if candidate.ID == reviewID {
+			review = candidate
+			break
+		}
+	}
+	if review == nil || review.Kind != "existing_review" ||
+		review.Status != setupOperationReviewed || review.PlanDigest != reviewDigest {
+		return setupOperation{}, errors.New("the exact read-only review is not present in the private journal")
+	}
+	for _, candidate := range s.operations {
+		if candidate.Kind == "existing_operation" && candidate.ExistingOperation != nil &&
+			candidate.ExistingOperation.ReviewID == reviewID {
+			return setupOperation{}, errors.New("this read-only review already has a bound existing-deployment operation")
+		}
+	}
+
+	operation, err := newExistingDeploymentOperation(*review, artifact, now)
+	if err != nil {
+		return setupOperation{}, err
+	}
+	candidate, err := cloneSetupOperations(s.operations)
+	if err != nil {
+		return setupOperation{}, fmt.Errorf("copy Setup journal: %w", err)
+	}
+	for _, existing := range candidate {
+		if existing.ID == operation.ID {
+			return setupOperation{}, errors.New("generated existing-deployment operation ID already exists")
+		}
+	}
+	candidate = append(candidate, operation)
+	for len(candidate) > setupJournalMaxOperations {
+		removeAt := -1
+		for i := range candidate {
+			if candidate[i].ID != reviewID &&
+				(candidate[i].Status == setupOperationReviewed || candidate[i].Status == setupOperationCompleted) {
+				removeAt = i
+				break
+			}
+		}
+		if removeAt < 0 {
+			return setupOperation{}, errors.New("Setup journal is full; complete or export an existing operation before creating another")
+		}
+		candidate = append(candidate[:removeAt], candidate[removeAt+1:]...)
+	}
+	if err := s.persistLocked(candidate); err != nil {
+		return setupOperation{}, fmt.Errorf("persist approval-pending existing-deployment operation: %w", err)
+	}
+	s.operations = candidate
+	return operation, nil
+}
+
 func validateSetupReleaseVerificationEvidence(evidence setupReleaseVerificationEvidence, targetArchitecture string) error {
 	if evidence.Repository != euryphosReleaseRepository ||
 		!existingOperationVersionTagPattern.MatchString(evidence.VersionTag) ||
