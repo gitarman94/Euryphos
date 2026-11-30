@@ -21,12 +21,12 @@ Euryphos has three deliberately separate operator experiences:
 | Area | Responsibility |
 | --- | --- |
 | **Setup** | On-demand deployment lifecycle: initial installation, reinstall/repair, expansion, topology/configuration changes and coordinated Euryphos component upgrades. |
-| **Main Server → Maintenance** | Persistent administration of the running Euryphos server. Account creation, role/enablement, administrator-driven password resets, authenticated self-service password changes and audit navigation are implemented; forgotten-password recovery, certificates, service controls, database/backup operations and Setup launch remain future work. |
+| **Main Server → Maintenance** | Account administration and password recovery, SQLite health/integrity/optimization, verified backups and host-side restore, validated operational settings, read-only deployment status and a separate Maintenance audit are implemented. PKI/TLS lifecycle, privileged service controls and existing-deployment Setup launch remain dependency-gated. |
 | **Main Console** | Fleet management: endpoint inventory, groups, policies, jobs, endpoint status, performance and fleet reporting. |
 
 Setup is not the maintenance console and is not a permanent daemon. It is invoked for a specific deployment lifecycle operation, performs validation and controlled changes, records the outcome, and exits. It can be launched during initial installation or explicitly from the Main Server's Maintenance area. The Main Server remains running and provides the persistent Maintenance experience.
 
-The first primary administrator is created during initial Setup. Subsequent administrator creation, role/enablement changes, administrator-driven resets and authenticated self-service password changes belong in Main Server → Maintenance. Self-service changes require the current password, enforce the 15-character minimum, revoke all active sessions and require a new sign-in. Forgotten-password recovery is not implemented; the host-administrator `reset-primary-password` CLI remains the break-glass path when the browser session is unavailable.
+The first primary administrator is created during initial Setup. Subsequent administrator creation, role/enablement changes, administrator-driven resets and authenticated self-service password changes belong in Main Server → Maintenance. Self-service changes require the current password, enforce the 15-character minimum, revoke all active sessions and require a new sign-in. When the primary administrator cannot sign in, the host administrator can run `scripts/install.sh reset-password` from an interactive root terminal; this changes the password in SQLite without restarting the service or removing customer data. Another active administrator can reset other accounts from Maintenance → Accounts.
 
 ## Deployment architecture
 
@@ -74,9 +74,15 @@ The current executable profile is **Basic: Master + embedded local SQLite**. Bef
 
 ## Main Server → Maintenance
 
-The always-running Main Server now has a separate **Maintenance** navigation area; account management is no longer presented as a fleet **Access** page. Maintenance → Accounts supports local account listing and creation, administrator/enroller role changes, enable/disable, and administrator-driven password reset. The primary administrator cannot be disabled or demoted. Role changes, password resets and disablement revoke the target's active browser sessions; account mutations are audited.
+The always-running Main Server has a separate **Maintenance** navigation area; server administration is not presented as a fleet **Access** page. Maintenance → Accounts supports local account listing and creation, administrator/enroller role changes, enable/disable, administrator-driven password resets and self-service password change. The primary administrator cannot be disabled or demoted. Role and password changes revoke the target's active browser sessions; account mutations are audited.
 
-The Maintenance landing page also links to the audit log. The remaining Maintenance work is not implemented yet: self-service/forgotten-password recovery, certificate/PKI lifecycle, TLS status, Euryphos service health and controls, database maintenance, backup/restore, operational settings, and deployment status/launching workstation Setup. The existing host-administrator `reset-primary-password` CLI remains the break-glass recovery path.
+When the primary administrator is locked out, the host administrator can run the installer's `reset-password` action from an interactive root terminal. It securely prompts twice, updates the primary account's password verifier, revokes that account's sessions and audits the reset without restarting Euryphos or purging data. This recovery path is also explained on the login page.
+
+Maintenance → Database displays SQLite storage/WAL details and row counts, runs quick/full integrity and foreign-key checks, runs `PRAGMA optimize` with a passive WAL checkpoint, and creates consistent SQLite snapshots. Backups are verified read-only, checked for required Euryphos tables and an active administrator, SHA-256 hashed, stored with private permissions and audited. They can be downloaded for off-host storage. Restore is a host-installer operation rather than an in-process web action: the installer stops the service, requires explicit typed confirmation, creates a verified pre-restore snapshot, validates the selected backup, replaces the database, checks health after restart and automatically restores the pre-restore snapshot if the local health probe fails. The UI gives the exact command for each backup. Keep another copy off-host; same-CT backups do not protect against host/storage loss.
+
+Maintenance also exposes the validated server settings already defined by the configuration service, a read-only view of the Master-held deployment manifest and node/component inventory, and an audit view filtered to server-maintenance events. The existing fleet audit remains separate.
+
+Still dependency-gated: certificate inventory/renewal and TLS status need the PKI/TLS runtime; privileged start/stop/restart controls need a narrowly scoped host helper and service allowlist; launching workstation Setup for existing-deployment repair/reconfiguration/upgrade depends on the P1.5 operation journal and workstation orchestration. The UI does not offer arbitrary shell/SQL commands or pretend those unavailable operations exist.
 
 ## Master-held cluster manifest and remote updates
 
@@ -104,11 +110,11 @@ The endpoint agent currently collects system, network, storage, service and soft
 
 The following are not yet implemented or production-qualified:
 - Full Setup lifecycle workflows for existing deployments (reinstall/repair, node expansion, topology changes and multi-component orchestration), plus a durable operation journal with resume/rollback (the Basic first-install preflight, pinned plan, single approval and bootstrap path are implemented).
-- Complete Main Server → Maintenance scope beyond implemented account administration and audit entry points: self-service/forgotten-password recovery, certificate/PKI management, service controls, database maintenance, backup/restore, operational settings and deployment/Setup launch.
+- Remaining Main Server → Maintenance dependencies: certificate/PKI/TLS lifecycle, narrowly allowlisted systemd service controls and launching workstation Setup for existing-deployment lifecycle operations. Database checks/optimization/manual verified backups and host-side restore, validated settings, read-only deployment status and Maintenance audit filtering are implemented for the current SQLite single-Master profile.
 - Certificate upload/generation/renewal, Master HTTPS/TLS, internal service mTLS and secure node enrollment.
 - NATS integration and persistent agent connections.
 - Remote SQL Server database backend.
-- Automated database maintenance, retention purge and archive/offload workflows.
+- Scheduled SQLite maintenance, retention purge and archive/offload workflows (separate P4 work); current Maintenance exposes operator-triggered integrity checks, optimize/passive checkpoint and verified backups.
 - Complete job execution/recovery safety and real end-to-end platform qualification.
 - Patch discovery/deployment, software deployment and configuration enforcement.
 - Performance telemetry ingestion, rollups and UI.
