@@ -215,6 +215,96 @@ type existingOperationPublishedReleasePayload struct {
 	PublishedAt        time.Time
 }
 
+const existingOperationInspectPublishedReleaseScript = `set -euo pipefail
+umask 077
+release_dir_name="${1:-}"
+version_tag="${2:-}"
+payload_manifest_sha="${3:-}"
+server_size="${4:-}"
+server_sha="${5:-}"
+service_size="${6:-}"
+service_sha="${7:-}"
+license_size="${8:-}"
+license_sha="${9:-}"
+version_size="${10:-}"
+version_sha="${11:-}"
+[[ "$release_dir_name" =~ ^[A-Za-z0-9._-]{1,120}-[a-f0-9]{12}$ ]] || exit 20
+[[ "$version_tag" =~ ^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$ ]] || exit 21
+[[ "$payload_manifest_sha" =~ ^[a-f0-9]{64}$ ]] || exit 22
+[[ "$server_size" =~ ^[1-9][0-9]{1,8}$ && "$server_size" -le 268435456 ]] || exit 23
+[[ "$server_sha" =~ ^[a-f0-9]{64}$ ]] || exit 24
+[[ "$service_size" =~ ^[1-9][0-9]{0,4}$ && "$service_size" -le 65536 ]] || exit 25
+[[ "$service_sha" =~ ^[a-f0-9]{64}$ ]] || exit 26
+[[ "$license_size" =~ ^[1-9][0-9]{0,6}$ && "$license_size" -le 1048576 ]] || exit 27
+[[ "$license_sha" =~ ^[a-f0-9]{64}$ ]] || exit 28
+[[ "$version_size" =~ ^[1-9][0-9]{0,2}$ && "$version_size" -le 128 ]] || exit 29
+[[ "$version_sha" =~ ^[a-f0-9]{64}$ ]] || exit 30
+release_root='/opt/euryphos/releases'
+final="$release_root/$release_dir_name"
+[[ -d /opt && ! -L /opt ]] || exit 31
+[[ "$(stat -c '%U:%G:%a' -- /opt 2>/dev/null || true)" == 'root:root:755' ]] || exit 32
+[[ -d /opt/euryphos && ! -L /opt/euryphos ]] || exit 33
+[[ "$(stat -c '%U:%G:%a' -- /opt/euryphos 2>/dev/null || true)" == 'root:root:755' ]] || exit 34
+[[ -d "$release_root" && ! -L "$release_root" ]] || exit 35
+[[ "$(stat -c '%U:%G:%a' -- "$release_root" 2>/dev/null || true)" == 'root:root:755' ]] || exit 36
+[[ -L /opt/euryphos/current ]] || exit 37
+active_target="$(readlink -f -- /opt/euryphos/current 2>/dev/null || true)"
+[[ "$active_target" == "$release_root/"* && -d "$active_target" && ! -L "$active_target" ]] || exit 38
+if [[ ! -e "$final" && ! -L "$final" ]]; then
+  shopt -s nullglob
+  partials=("$release_root/.$release_dir_name.tmp."*)
+  if (("${#partials[@]}" > 0)); then
+    printf '__EURYPHOS_PUBLISH_STATE__=partial\\n'
+  else
+    printf '__EURYPHOS_PUBLISH_STATE__=missing\\n'
+  fi
+  exit 0
+fi
+if [[ ! -d "$final" || -L "$final" ]]; then
+  printf '__EURYPHOS_PUBLISH_STATE__=conflict\\n'
+  exit 0
+fi
+[[ "$(stat -c '%U:%G:%a' -- "$final" 2>/dev/null || true)" == 'root:root:755' ]] || {
+  printf '__EURYPHOS_PUBLISH_STATE__=conflict\\n'; exit 0;
+}
+shopt -s nullglob dotglob
+entries=("$final"/*)
+if (("${#entries[@]}" != 4)); then
+  printf '__EURYPHOS_PUBLISH_STATE__=conflict\\n'
+  exit 0
+fi
+for entry in "${entries[@]}"; do
+  name="${entry##*/}"
+  case "$name" in euryphos-server|euryphos.service|LICENSE|VERSION) ;; *) printf '__EURYPHOS_PUBLISH_STATE__=conflict\\n'; exit 0 ;; esac
+  [[ -f "$entry" && ! -L "$entry" ]] || { printf '__EURYPHOS_PUBLISH_STATE__=conflict\\n'; exit 0; }
+  [[ "$(stat -c '%U:%G:%h' -- "$entry" 2>/dev/null || true)" == 'root:root:1' ]] || { printf '__EURYPHOS_PUBLISH_STATE__=conflict\\n'; exit 0; }
+done
+[[ "$(stat -c '%a' -- "$final/euryphos-server")" == '755' ]] || { printf '__EURYPHOS_PUBLISH_STATE__=conflict\\n'; exit 0; }
+for name in euryphos.service LICENSE VERSION; do
+  [[ "$(stat -c '%a' -- "$final/$name")" == '644' ]] || { printf '__EURYPHOS_PUBLISH_STATE__=conflict\\n'; exit 0; }
+done
+[[ "$(cat -- "$final/VERSION")" == "$version_tag" ]] || { printf '__EURYPHOS_PUBLISH_STATE__=conflict\\n'; exit 0; }
+[[ "$(stat -c '%s' -- "$final/euryphos-server")" == "$server_size" ]] || { printf '__EURYPHOS_PUBLISH_STATE__=conflict\\n'; exit 0; }
+[[ "$(sha256sum -- "$final/euryphos-server" | awk '{print $1}')" == "$server_sha" ]] || { printf '__EURYPHOS_PUBLISH_STATE__=conflict\\n'; exit 0; }
+[[ "$(stat -c '%s' -- "$final/euryphos.service")" == "$service_size" ]] || { printf '__EURYPHOS_PUBLISH_STATE__=conflict\\n'; exit 0; }
+[[ "$(sha256sum -- "$final/euryphos.service" | awk '{print $1}')" == "$service_sha" ]] || { printf '__EURYPHOS_PUBLISH_STATE__=conflict\\n'; exit 0; }
+[[ "$(stat -c '%s' -- "$final/LICENSE")" == "$license_size" ]] || { printf '__EURYPHOS_PUBLISH_STATE__=conflict\\n'; exit 0; }
+[[ "$(sha256sum -- "$final/LICENSE" | awk '{print $1}')" == "$license_sha" ]] || { printf '__EURYPHOS_PUBLISH_STATE__=conflict\\n'; exit 0; }
+[[ "$(stat -c '%s' -- "$final/VERSION")" == "$version_size" ]] || { printf '__EURYPHOS_PUBLISH_STATE__=conflict\\n'; exit 0; }
+[[ "$(sha256sum -- "$final/VERSION" | awk '{print $1}')" == "$version_sha" ]] || { printf '__EURYPHOS_PUBLISH_STATE__=conflict\\n'; exit 0; }
+printf '__EURYPHOS_PUBLISH_STATE__=published\\n'
+printf '__EURYPHOS_PUBLISH_PATH__=%s\\n' "$final"
+printf '__EURYPHOS_PUBLISH_VERSION__=%s\\n' "$version_tag"
+printf '__EURYPHOS_PUBLISH_MANIFEST_SHA256__=%s\\n' "$payload_manifest_sha"
+printf '__EURYPHOS_PUBLISH_SERVER_SIZE__=%s\\n' "$server_size"
+printf '__EURYPHOS_PUBLISH_SERVER_SHA256__=%s\\n' "$server_sha"
+printf '__EURYPHOS_PUBLISH_SERVICE_SIZE__=%s\\n' "$service_size"
+printf '__EURYPHOS_PUBLISH_SERVICE_SHA256__=%s\\n' "$service_sha"
+printf '__EURYPHOS_PUBLISH_LICENSE_SIZE__=%s\\n' "$license_size"
+printf '__EURYPHOS_PUBLISH_LICENSE_SHA256__=%s\\n' "$license_sha"
+printf '__EURYPHOS_PUBLISH_VERSION_SIZE__=%s\\n' "$version_size"
+printf '__EURYPHOS_PUBLISH_VERSION_SHA256__=%s\\n' "$version_sha"`
+
 func existingOperationVersionDirectoryName(versionTag, archiveSHA256 string) string {
 	if !existingOperationVersionTagPattern.MatchString(versionTag) ||
 		!setupPlanDigestPattern.MatchString(archiveSHA256) {
@@ -413,28 +503,6 @@ func recordExistingOperationPublishedRelease(
 	return validateSetupOperation(*operation)
 }
 
-func buildExistingOperationPublishReleaseCommand(
-	operation setupOperation,
-	nonce string,
-	useSudo bool,
-) (string, error) {
-	if operation.Kind != "existing_operation" || operation.ExistingOperation == nil ||
-		operation.Status != setupOperationApproved || operation.RequiresInspection ||
-		operation.ExistingOperation.PayloadPreparedAt == nil ||
-		!setupPlanDigestPattern.MatchString(operation.ExistingOperation.PayloadManifestSHA256) ||
-		!existingOperationStageNoncePattern.MatchString(nonce) {
-		return "", errors.New("approved prepared payload is not ready for release publication")
-	}
-	files := operation.ExistingOperation.PayloadManifestSHA256
-	_ = files
-	payloadPath := operation.ExistingOperation.PayloadPath
-	if payloadPath != existingOperationStageRoot+"/"+operation.ID+"/payload" {
-		return "", errors.New("prepared payload path does not match the operation-specific staging directory")
-	}
-	// File metadata is supplied from the durable payload receipt only after
-	// it has been independently inspected from the remote target.
-	return "", errors.New("published-release command requires its inspected payload file manifest")
-}
 
 func remoteExistingOperationPublishedReleaseOutput(
 	client *ssh.Client,
@@ -509,20 +577,54 @@ func inspectRemoteExistingOperationPublishedRelease(
 	files []existingOperationPayloadFile,
 	useSudo bool,
 ) (existingOperationPublishedReleaseReceipt, error) {
-	command, err := buildExistingOperationPublishReleaseCommandWithFiles(operation, files, strings.Repeat("0", 16), useSudo)
+	command, err := buildExistingOperationInspectPublishedReleaseCommand(operation, files, useSudo)
 	if err != nil {
 		return existingOperationPublishedReleaseReceipt{}, err
 	}
-	// Inspection mode is a separate, read-only invocation: publish script sees
-	// the deterministic destination already exists and returns "existing".
 	output, err := remoteOutputWithTimeout(client, command, 30*time.Second, existingOperationPublishOutputMax)
 	if err != nil {
 		return existingOperationPublishedReleaseReceipt{}, fmt.Errorf("inspect versioned release directory: %w", err)
 	}
-	if parsePublishState(output) == "created" {
-		return existingOperationPublishedReleaseReceipt{}, errors.New("release publication was invoked during a read-only inspection")
+	state := parsePublishState(output)
+	switch state {
+	case "missing", "partial", "conflict":
+		return existingOperationPublishedReleaseReceipt{State: state}, nil
+	case "published":
+		return parseExistingOperationPublishedReleaseOutput(output, operation, time.Now().UTC())
+	default:
+		return existingOperationPublishedReleaseReceipt{}, errors.New("read-only release inspection returned an unknown state")
 	}
-	return parseExistingOperationPublishedReleaseOutput(output, operation, time.Now().UTC())
+}
+
+func buildExistingOperationInspectPublishedReleaseCommand(
+	operation setupOperation,
+	files []existingOperationPayloadFile,
+	useSudo bool,
+) (string, error) {
+	if operation.Kind != "existing_operation" || operation.ExistingOperation == nil {
+		return "", errors.New("existing-deployment operation is unavailable")
+	}
+	manifestDigest, err := calculateExistingOperationPayloadManifestDigest(files)
+	if err != nil {
+		return "", err
+	}
+	if manifestDigest != operation.ExistingOperation.PayloadManifestSHA256 {
+		return "", errors.New("inspected payload manifest differs from the approved prepared payload")
+	}
+	args := []string{
+		existingOperationVersionDirectoryName(operation.ExistingOperation.Artifact.VersionTag, operation.ExistingOperation.Artifact.AssetSHA256),
+		operation.ExistingOperation.Artifact.VersionTag,
+		manifestDigest,
+	}
+	for _, file := range files {
+		args = append(args, strconv.FormatUint(file.SizeBytes, 10), file.SHA256)
+	}
+	prefix := ""
+	if useSudo {
+		prefix = "sudo -n "
+	}
+	return prefix + "bash -s -- " + strings.Join(args, " ") + " <<'EURYPHOS_INSPECT_PUBLISHED_RELEASE'\\n" +
+		existingOperationInspectPublishedReleaseScript + "\\nEURYPHOS_INSPECT_PUBLISHED_RELEASE", nil
 }
 
 func parsePublishState(output string) string {
