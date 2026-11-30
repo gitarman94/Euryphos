@@ -222,4 +222,11 @@ func TestSetupUIExplainsLocalControllerAndSSH(t *testing.T) {
 			t.Fatalf("Setup UI missing reviewed-plan element %q", required)
 		}
 	}
+	mainSource, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(mainSource), `mux.HandleFunc("POST /api/inspect-deployment", app.requireLocalToken(app.inspectDeployment))`) {
+		t.Fatal("read-only deployment inspection route must require the workstation's local API token")
+	}
 }
