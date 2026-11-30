@@ -1380,7 +1380,7 @@ This is an intentional safety boundary. A local journal can report what the work
 
 ### Validation
 
-The GitHub Actions Go validation workflow passed for commit `93e5bbb06ea94b610a95aa0f9a8ed2d45d89a509` (run [46450240289](https://github.com/gitarman94/Euryphos/actions/runs/46450240289)). That workflow runs `go mod tidy`, `go test ./...`, `go vet ./...`, shell validation, server and Setup builds, and Windows/macOS Setup cross-compilation.
+The GitHub Actions Go validation workflow passed for the journal and read-only manifest inspection implementation at commit `93f672dbed4ac7b96809f60b71ad300dba05fa9f` (run [46451641325](https://github.com/gitarman94/Euryphos/actions/runs/46451641325)). That workflow runs `go mod tidy`, `go test ./...`, `go vet ./...`, shell validation, server and Setup builds, and Windows/macOS Setup cross-compilation.
 
 ### Remaining P1.5 work
 
