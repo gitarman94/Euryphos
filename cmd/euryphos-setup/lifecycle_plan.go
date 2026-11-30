@@ -225,7 +225,7 @@ func parseExistingServiceInspectionOutput(output string) (setupExistingServiceIn
 		return setupExistingServiceInfo{}, errors.New("remote configuration permissions are unsafe")
 	}
 	switch fields[1] {
-	case "active", "activating", "reloading", "deactivating", "inactive", "failed", "dead":
+	case "active", "inactive", "failed", "dead":
 	default:
 		return setupExistingServiceInfo{}, errors.New("remote Euryphos service state is unsupported")
 	}
@@ -305,7 +305,7 @@ func validateExistingUpgradePreflight(state targetState, manifest setupDeploymen
 		return errors.New("the active release version does not match the Master version in the deployment manifest; reconcile the installation before upgrading")
 	}
 	switch service.ActiveState {
-	case "active", "activating", "reloading", "deactivating", "inactive", "failed", "dead":
+	case "active", "inactive", "failed", "dead":
 	default:
 		return errors.New("the current Euryphos service state cannot be safely preserved")
 	}
@@ -423,7 +423,7 @@ func (a *setupApp) createExistingDeploymentPlan(w http.ResponseWriter, r *http.R
 	now := time.Now().UTC()
 	serviceImpact := "The Euryphos API and web UI will be briefly unavailable while the installer stops and restarts euryphos.service for release activation."
 	if serviceInfo.ActiveState == "inactive" || serviceInfo.ActiveState == "failed" || serviceInfo.ActiveState == "dead" {
-		serviceImpact = "The Euryphos service is currently inactive. The installer preserves that state; the updated release is used on its next start."
+		serviceImpact = fmt.Sprintf("The Euryphos service is not active (current state: %s). The installer preserves the non-active state; the updated release is used on its next start.", serviceInfo.ActiveState)
 	}
 	plan := &setupPlan{
 		ID: hex.EncodeToString(idBytes),
@@ -449,8 +449,8 @@ func (a *setupApp) createExistingDeploymentPlan(w http.ResponseWriter, r *http.R
 		},
 		Actions: []string{
 			fmt.Sprintf("Upgrade the existing deployment %s on Master node %s; preserve the single-node embedded SQLite profile.", manifest.DeploymentID, manifest.MasterNodeID),
-			fmt.Sprintf("Replace the Master release from %s with %s, built from pinned GitHub source commit %s for Linux %s.", masterVersion, afterVersion, sha, refreshed.Architecture),
-			"Install or refresh the required Debian packages and Go toolchain from the target's configured APT repositories; package changes are not rolled back by the application-release rollback.",
+			fmt.Sprintf("Replace the Master release from %s with %s, built for Linux %s with EURYPHOS_SOURCE_BUILD=1 and EURYPHOS_SOURCE_SHA=%s pinned to GitHub commit %s.", masterVersion, afterVersion, refreshed.Architecture, sha, sha),
+			"Run apt-get update, then install ca-certificates, curl, jq, sqlite3 and util-linux from the configured Debian 13 APT repositories. The pinned source build additionally installs golang-go and requires Go 1.23 or later. These package changes are not rolled back by the application-release rollback.",
 			fmt.Sprintf("Preserve the existing database at %s and create a verified pre-upgrade SQLite backup under /var/lib/euryphos/backups before activation.", serviceInfo.DatabasePath),
 			"The installer preserves custom listener/database settings, but updates /etc/euryphos/euryphos.env: it removes only legacy default values EURYPHOS_ONLINE_GRACE_SECONDS=90 and EURYPHOS_JOB_STALE_SECONDS=180, retires legacy EURYPHOS_ADMIN_TOKEN/EURYPHOS_ENROLLMENT_TOKEN entries, and adds EURYPHOS_API_LISTEN=0.0.0.0:80 only if absent. These compatibility edits are not reverted by the application/SQLite rollback; any manual restoration must be reviewed separately.",
 			serviceImpact,
