@@ -193,6 +193,8 @@ upgrade_installation() {
   chmod 0600 "$backup_path/database.sqlite"; chown root:root "$backup_path/database.sqlite"
   printf '%s\n' "$backup_sha" > "$backup_path/database.sqlite.sha256"
   printf '%s\n' "$db_schema" > "$backup_path/database-schema-before"
+  printf '__EURYPHOS_UPGRADE_BACKUP_PATH__=%s\n' "$backup_path/database.sqlite"
+  printf '__EURYPHOS_UPGRADE_BACKUP_SHA256__=%s\n' "$backup_sha"
   snapshot_complete=1
 
   temp_link="$CURRENT_LINK.upgrade.$$"; ln -s "$new_release" "$temp_link"; mv -Tf "$temp_link" "$CURRENT_LINK" || die "Could not switch active release."
