@@ -361,7 +361,7 @@ func TestUpgradeRouteRequiresLocalTokenAndExistingTarget(t *testing.T) {
 	if recorder.Code != http.StatusUnauthorized {
 		t.Fatalf("upgrade execution without local token status = %d, want %d", recorder.Code, http.StatusUnauthorized)
 	}
-	request = httptest.NewRequest(http.MethodPost, "/api/upgrade", strings.NewReader("{}"))
+	request = httptest.NewRequest(http.MethodPost, "/api/upgrade", strings.NewReader(`{"plan_id":"0123456789abcdef0123456789abcdef","digest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`))
 	request.RemoteAddr = "127.0.0.1:5000"
 	request.Header.Set("X-Euryphos-Setup-Token", "local-token")
 	recorder = httptest.NewRecorder()
