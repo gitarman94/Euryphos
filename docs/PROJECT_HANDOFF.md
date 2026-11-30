@@ -1253,12 +1253,12 @@ The Setup package tests cover target-preflight marker parsing, package-mirror fa
 
 The Basic single-node P1.2 increment is implemented: the Layout screen presents measured CPU/RAM/disk, required-port and GitHub facts; plan generation verifies the exact pinned source archive and configured APT repositories using isolated temporary APT state; Review displays the explicit action plan and SHA-256 digest; approval is tied to that plan, expires after 15 minutes, rechecks target blockers and executes the same pinned installer bytes. CPU/RAM/disk shortfalls remain warnings consistent with the installer. Custom and multi-node choices stay disabled.
 
-Next work should continue the dependency-ordered product requirements:
-1. Complete P1.4 dependency gates: add certificate/PKI/TLS inventory and renewal when the P2 runtime exists; add systemd service controls only with a constrained host helper and allowlist; connect existing-deployment Setup launch only after P1.5's SSH manifest inspection, existing-deployment operation workflow and workstation orchestration are implemented. Scheduled SQLite maintenance/retention/archive remains P4 work.
-2. Build on the newly implemented read-only SSH manifest inspection to add manifest-derived existing-deployment plan generation, explicit approval and per-node durable execution state (P1.5). Safe resume, idempotency, rollback contracts and supported repair/upgrade operations remain future substeps.
-3. Implement internal service mTLS and secure device identity once the certificate runtime exists.
-4. Integrate NATS and the external database backend; only then enable Custom/remote component layouts and multi-node deployment.
-5. Package signed workstation binaries for Windows, macOS and Linux; add Entra/GSSAPI adapters as separately scoped authentication work.
+Next work should continue from the validated P1.5 checkpoint rather than repeating the already-delivered review and approval foundation:
+1. Capture and verify the final stopped-service SQLite rollback snapshot, including the matching off-host copy. Bind it to the read-only activation baseline and require unchanged target/manifest/live/recovery identity.
+2. Complete the separately journaled activation and rollback transaction. Preserve the previous active/enabled service state, atomically switch the installer-compatible release link only after the final recovery gate, verify service/API/UI/SQLite invariants, and inject failures at every transition. Keep activation blocked until rollback and uncertain-outcome inspection are proven.
+3. Qualify a real signed release only after explicit project-owner approval. Verify both published amd64/arm64 assets and SHA256SUMS, then test the normal installer on actual Debian 13 targets of both architectures. Do not create a production tag as an implementation side effect.
+4. Connect Main Server → Maintenance to launch workstation Setup only after P1.5 activation, recovery and audit controls pass.
+5. Continue the independent P2/P3 requirements: certificate/PKI/TLS and internal mTLS, NATS and external SQL Server integration, signed workstation binaries for additional host OSes, and Entra/GSSAPI adapters.
 
 
 
@@ -1500,6 +1500,8 @@ The GitHub Actions Go validation workflow passed for live preflight at commit `a
 
 The approval, signed-release verifier, read-only preflight, private archive staging, four-file payload preparation, inactive versioned-release publication and read-only activation-baseline capture passed the full GitHub Actions workflow at commit `57cf467e58176721695cd9b1c7f41e6a9146e0c2` (run [46531068861](https://github.com/gitarman94/Euryphos/actions/runs/46531068861)). It passed `go test ./...`, `go vet ./...`, embedded-script Bash syntax, Linux release packaging, signed-provenance installer guards, server/Setup builds and Windows/macOS Setup cross-compilation. It validates implementation and synthetic attestation fixtures; no published release has been tested and no live deployment has been changed.
 
+The inactive-release publication route and separate read-only published-release inspector were hardened and passed the full workflow again at commit `da6fb61409aea32cacf8697ce777a29f12d5292e` (run [46540304476](https://github.com/gitarman94/Euryphos/actions/runs/46540304476)). This run includes the publication-output parser regression, non-activation checks, approval-ordering guards, tests/vet, Bash syntax, Linux packaging, provenance installer guards, server/Setup builds and Windows/macOS cross-compilation. The Setup UI exposes publication only after the signed payload preparation step and exposes verification as a separate read-only action.
+
 ### Remaining P1.5 work
 
 This increment does not yet:
@@ -1513,8 +1515,8 @@ This increment does not yet:
 
 ### Next P1.5 implementation sequence
 
-1. **Activation-state and recovery capture.** Add a read-only snapshot of the old release/link, systemd state/unit, configuration, live SQLite file/WAL identity, and exact same-host/off-host recovery evidence. Define compatibility and rollback preconditions before stopping anything.
+1. **Final rollback snapshot and recovery proof.** Capture the final SQLite online-backup snapshot only after a read-only check confirms the Euryphos service is already inactive. Verify exact backup name, ownership/mode, SHA-256, quick_check, foreign_key_check, required schema/admin invariants and the matching off-host copy. Bind both copies to the saved activation baseline; never stop the service as part of the snapshot action.
 2. **Journaled activation and rollback.** Implement the stop/backup/switch/unit/restart/health sequence to match the existing Debian installer, preserve the original active/enabled state, and add per-transition failure injection and recovery inspection. Keep activation blocked until the complete rollback matrix passes.
 3. **Owner-approved real-release qualification.** Obtain explicit owner approval before creating a public version tag. Verify both real signed Linux assets and test the normal installer on Debian 13 amd64/arm64 targets; no release tag or live deployment is created as an implementation side effect.
-4. **Maintenance-to-Setup integration.** Add the Maintenance launcher only after activation, recovery and audit controls are proven.
+4. **Maintenance-to-Setup integration.** Add the Maintenance launcher only after the supported existing-deployment operation is safe, authorized, auditable and recoverable.
 Multi-node topology changes, NATS, external SQL Server, multi-Master and unsupported component roles remain disabled until their runtimes, trust configuration, installers, health checks and rollback contracts exist.
