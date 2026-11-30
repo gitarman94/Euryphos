@@ -223,3 +223,25 @@ func TestSetupUIExplainsLocalControllerAndSSH(t *testing.T) {
 		}
 	}
 }
+
+func TestSetupUIProvidesReadOnlyExistingDeploymentInspection(t *testing.T) {
+	page, err := os.ReadFile("ui.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(page)
+	for _, required := range []string{
+		"existing-deployment-panel",
+		"Inspect deployment manifest over SSH",
+		"/api/inspect-deployment",
+		"read-only",
+		"Manifest schema and deployment/node identities validated",
+	} {
+		if !strings.Contains(content, required) {
+			t.Fatalf("Setup UI missing existing-deployment inspection element %q", required)
+		}
+	}
+	if strings.Contains(content, "Upgrade existing deployment") || strings.Contains(content, "Repair existing deployment") {
+		t.Fatal("existing-deployment inspection must not expose unsupported mutation actions")
+	}
+}
