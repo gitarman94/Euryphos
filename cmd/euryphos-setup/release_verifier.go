@@ -164,12 +164,12 @@ type ghAttestationEntry struct {
 						Digest map[string]string `json:"digest"`
 					} `json:"resolvedDependencies"`
 				} `json:"buildDefinition"`
+				RunDetails struct {
+					Builder struct {
+						ID string `json:"id"`
+					} `json:"builder"`
+				} `json:"runDetails"`
 			} `json:"predicate"`
-			RunDetails struct {
-				Builder struct {
-					ID string `json:"id"`
-				} `json:"builder"`
-			} `json:"runDetails"`
 		} `json:"statement"`
 		Signature struct {
 			Certificate struct {
@@ -594,7 +594,7 @@ func (v *setupReleaseVerifier) verifyAttestation(
 		}
 		actualSAN = certificate.SubjectAlternativeName
 		expectedBuilderID := "https://" + euryphosReleaseSignerWorkflow + "@" + sourceRef
-		if result.Statement.RunDetails.Builder.ID != expectedBuilderID {
+		if result.Statement.Predicate.RunDetails.Builder.ID != expectedBuilderID {
 			return setupVerifiedAttestation{}, errors.New("SLSA provenance builder ID does not identify the selected Euryphos release workflow and tag")
 		}
 		buildDefinition := result.Statement.Predicate.BuildDefinition
