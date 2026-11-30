@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -160,7 +159,7 @@ func (a *setupApp) approveExistingDeploymentOperation(w http.ResponseWriter, r *
 		return approveExistingDeploymentOperation(operation, principal, request.Confirmation, time.Now().UTC())
 	})
 	if err != nil {
-		if errors.Is(err, ErrSetupOperationNotFound) {
+		if strings.Contains(err.Error(), "not found") {
 			writeSetup(w, http.StatusNotFound, apiResponse{"error": "the saved operation no longer exists"})
 			return
 		}
