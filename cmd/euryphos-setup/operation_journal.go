@@ -459,6 +459,27 @@ func validateSetupOperationRecord(record setupOperationRecord) error {
 		return errors.New("invalid Setup operation action list")
 	}
 	if record.Kind == "upgrade" {
+		if record.Plan.Existing == nil ||
+			record.Plan.Existing.ManifestSHA256 != record.Plan.ManifestSHA256 ||
+			record.Plan.Existing.DeploymentID != record.Plan.DeploymentID ||
+			record.Plan.Existing.MasterNodeID != record.Plan.MasterNodeID ||
+			record.Plan.Existing.MasterVersion != record.Plan.BeforeMasterVersion ||
+			record.Plan.Existing.AfterMasterVersion != record.Plan.AfterMasterVersion ||
+			record.Plan.Existing.ServiceState != record.Plan.ServiceState ||
+			record.Plan.Existing.DatabasePath != record.Plan.DatabasePath ||
+			record.Plan.Existing.DatabaseSizeBytes != record.Plan.DatabaseSizeBytes ||
+			record.Plan.Existing.ConfigSHA256 != record.Plan.ConfigSHA256 ||
+			record.Plan.Existing.ConfigSizeBytes != record.Plan.ConfigSizeBytes ||
+			record.Plan.Existing.ConfigMode != record.Plan.ConfigMode ||
+			record.Plan.Existing.APIListenPort != record.Plan.APIListenPort ||
+			record.Plan.Existing.UIListenPort != record.Plan.UIListenPort {
+			return errors.New("existing-deployment upgrade facts do not match the digest-bound plan")
+		}
+		if (record.State == "approved_pending_execution" || record.State == "running" || record.State == "needs_reconciliation" ||
+			record.State == "succeeded" || record.State == "failed" || record.State == "rolled_back") &&
+			record.Plan.TargetSnapshot.Host == "" {
+			return errors.New("existing-deployment upgrade target snapshot is missing")
+		}
 		if record.Plan.Operation != "upgrade" ||
 			!setupPlanDigestPattern.MatchString(record.Plan.ManifestSHA256) ||
 			!setupManifestUUIDPattern.MatchString(record.Plan.DeploymentID) ||
@@ -491,6 +512,10 @@ func validateSetupOperationRecord(record setupOperationRecord) error {
 		if !approvalRequired && record.ApprovedAt != nil && (record.ApprovedAt.Before(record.Plan.CreatedAt) || record.ApprovedAt.After(record.Plan.ExpiresAt)) {
 			return errors.New("existing-deployment upgrade approval timestamp is invalid")
 		}
+		if record.RemoteConfigBackupPath == "" &&
+			(record.RemoteConfigBackupSHA256 != "" || record.RemoteConfigBackupSizeBytes != 0 || record.RemoteConfigBackupMode != "") {
+			return errors.New("remote protected configuration backup metadata is incomplete")
+		}
 		if record.RemoteConfigBackupPath != "" {
 			expectedPath := "/var/lib/euryphos/backups/euryphos-config-" + record.ID + ".env"
 			if record.RemoteConfigBackupPath != expectedPath ||
@@ -508,6 +533,13 @@ func validateSetupOperationRecord(record setupOperationRecord) error {
 		}
 		if (record.State == "running" || record.State == "needs_reconciliation" || record.State == "succeeded" || record.State == "failed" || record.State == "rolled_back") && record.ExecutionStartedAt == nil {
 			return errors.New("upgrade execution state is missing its durable start timestamp")
+		}
+		if (record.State == "succeeded" || record.State == "failed" || record.State == "rolled_back") &&
+			(record.FinishedAt == nil || record.FinishedAt.Before(*record.ExecutionStartedAt)) {
+			return errors.New("completed upgrade is missing a valid finish timestamp")
+		}
+		if record.ExecutionStartedAt != nil && record.ExecutionStartedAt.After(record.UpdatedAt) {
+			return errors.New("upgrade execution timestamp is later than the journal update")
 		}
 	}
 	for _, action := range record.Plan.Actions {
