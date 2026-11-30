@@ -217,6 +217,7 @@ func existingOperationReleaseEvidenceMatches(
 		approved.SourceCommit == current.SourceCommit &&
 		approved.Architecture == current.Architecture &&
 		approved.AssetName == current.AssetName &&
+		approved.AssetSizeBytes == current.AssetSizeBytes &&
 		approved.AssetSHA256 == current.AssetSHA256 &&
 		approved.ChecksumsName == current.ChecksumsName &&
 		approved.ChecksumsSHA256 == current.ChecksumsSHA256 &&
