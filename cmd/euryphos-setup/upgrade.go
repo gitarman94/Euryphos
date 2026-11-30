@@ -56,6 +56,7 @@ db_path="$(awk -F= '$1 == "EURYPHOS_DB_PATH" { count++; value=substr($0,index($0
 case "$db_path" in /var/lib/euryphos/*) ;; *) exit 43 ;; esac
 case "$db_path" in *[!A-Za-z0-9/_.-]*|'') exit 44 ;; esac
 test -f "$db_path"
+test -s "$db_path"
 test ! -L "$db_path"
 resolved_db="$(readlink -e -- "$db_path")"
 case "$resolved_db" in /var/lib/euryphos/*) ;; *) exit 45 ;; esac
