@@ -827,9 +827,9 @@ func (a *setupApp) recoverVerify(w http.ResponseWriter, r *http.Request) {
 		writeSetup(w, http.StatusNotFound, apiResponse{"error": err.Error()})
 		return
 	}
-	if record.Type != "initial_install" || record.State != operationInterrupted {
+	if record.Type != "initial_install" || (record.State != operationInterrupted && record.State != operationFailed) {
 		a.mu.Unlock()
-		writeSetup(w, http.StatusConflict, apiResponse{"error": "only an interrupted initial-install operation can be recovered this way"})
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "only an interrupted or failed initial-install operation can be recovered this way"})
 		return
 	}
 	if len(record.Targets) != 1 {
@@ -874,7 +874,7 @@ func (a *setupApp) recoverVerify(w http.ResponseWriter, r *http.Request) {
 	expectedVersion, verificationErr := validateRecoveryOutput(output, sourceCommit)
 	if verificationErr != nil {
 		writeSetup(w, http.StatusConflict, apiResponse{
-			"error": "the target does not prove the approved release is fully active and healthy; the operation remains interrupted for manual inspection: " + verificationErr.Error(),
+			"error": "the target does not prove the approved release is fully active and healthy; the operation remains unresolved for manual inspection: " + verificationErr.Error(),
 		})
 		return
 	}
