@@ -13,6 +13,8 @@ import (
 	"io"
 	"net/http"
 	"path"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -25,6 +27,9 @@ type upgradeBaseline struct {
 	ReleaseVersion string                `json:"release_version"`
 	DatabasePath   string                `json:"database_path"`
 	DatabaseCheck  string                `json:"database_check"`
+	DatabaseSchemaVersion int            `json:"database_schema_version"`
+	TargetSchemaVersion int               `json:"target_schema_version"`
+	BuildGoVersion string                 `json:"build_go_version"`
 	ServiceEnabled string                `json:"service_enabled"`
 }
 
@@ -33,6 +38,8 @@ type upgradeHostFacts struct {
 	ReleaseVersion  string
 	DatabasePath    string
 	DatabaseCheck   string
+	DatabaseSchemaVersion int
+	BuildGoVersion string
 	ServiceState    string
 	ServiceEnabled  string
 }
@@ -64,12 +71,18 @@ test "$resolved_db" = "$db_path"
 command -v sqlite3 >/dev/null 2>&1
 quick_check="$(sqlite3 -readonly "$resolved_db" 'PRAGMA quick_check;')"
 test "$quick_check" = "ok"
+schema_version="$(sqlite3 -readonly "$resolved_db" 'SELECT COALESCE(MAX(version),0) FROM schema_migrations;' 2>/dev/null || printf '0')"
+case "$schema_version" in *[!0-9]*|'') exit 46 ;; esac
+go_version="$(go env GOVERSION)"
+test -n "$go_version"
 active="$(systemctl show euryphos.service --property=ActiveState --value)"
 enabled="$(systemctl is-enabled euryphos.service 2>/dev/null || true)"
 printf '__EURYPHOS_UPGRADE_RELEASE__=%s\n' "$release"
 printf '__EURYPHOS_UPGRADE_VERSION__=%s\n' "$version"
 printf '__EURYPHOS_UPGRADE_DATABASE__=%s\n' "$resolved_db"
 printf '__EURYPHOS_UPGRADE_DATABASE_CHECK__=%s\n' "$quick_check"
+printf '__EURYPHOS_UPGRADE_DATABASE_SCHEMA__=%s\n' "$schema_version"
+printf '__EURYPHOS_UPGRADE_GO_VERSION__=%s\n' "$go_version"
 printf '__EURYPHOS_UPGRADE_SERVICE_STATE__=%s\n' "$active"
 printf '__EURYPHOS_UPGRADE_SERVICE_ENABLED__=%s\n' "$enabled"`
 	if useSudo {
@@ -85,6 +98,8 @@ func parseUpgradeHostFacts(output string) (upgradeHostFacts, error) {
 		"__EURYPHOS_UPGRADE_VERSION__=",
 		"__EURYPHOS_UPGRADE_DATABASE__=",
 		"__EURYPHOS_UPGRADE_DATABASE_CHECK__=",
+		"__EURYPHOS_UPGRADE_DATABASE_SCHEMA__=",
+		"__EURYPHOS_UPGRADE_GO_VERSION__=",
 		"__EURYPHOS_UPGRADE_SERVICE_STATE__=",
 		"__EURYPHOS_UPGRADE_SERVICE_ENABLED__=",
 	}
@@ -99,7 +114,7 @@ func parseUpgradeHostFacts(output string) (upgradeHostFacts, error) {
 			}
 		}
 	}
-	for _, key := range []string{"RELEASE", "VERSION", "DATABASE", "DATABASE_CHECK", "SERVICE_STATE", "SERVICE_ENABLED"} {
+	for _, key := range []string{"RELEASE", "VERSION", "DATABASE", "DATABASE_CHECK", "DATABASE_SCHEMA", "GO_VERSION", "SERVICE_STATE", "SERVICE_ENABLED"} {
 		if values[key] == "" {
 			return upgradeHostFacts{}, fmt.Errorf("remote upgrade inspection is missing %s", key)
 		}
@@ -107,8 +122,28 @@ func parseUpgradeHostFacts(output string) (upgradeHostFacts, error) {
 	return upgradeHostFacts{
 		ReleasePath: values["RELEASE"], ReleaseVersion: values["VERSION"],
 		DatabasePath: values["DATABASE"], DatabaseCheck: values["DATABASE_CHECK"],
+		DatabaseSchemaVersion: mustUpgradeInt(values["DATABASE_SCHEMA"]),
+		BuildGoVersion: values["GO_VERSION"],
 		ServiceState: values["SERVICE_STATE"], ServiceEnabled: values["SERVICE_ENABLED"],
 	}, nil
+}
+
+func mustUpgradeInt(value string) int {
+	parsed, _ := strconv.Atoi(value)
+	return parsed
+}
+
+func supportedUpgradeGoVersion(value string) bool {
+	if !strings.HasPrefix(value, "go") {
+		return false
+	}
+	parts := strings.Split(strings.TrimPrefix(value, "go"), ".")
+	if len(parts) < 2 {
+		return false
+	}
+	major, errMajor := strconv.Atoi(parts[0])
+	minor, errMinor := strconv.Atoi(parts[1])
+	return errMajor == nil && errMinor == nil && (major > 1 || (major == 1 && minor >= 23))
 }
 
 func validateUpgradeBaseline(baseline upgradeBaseline) error {
@@ -130,6 +165,15 @@ func validateUpgradeBaseline(baseline upgradeBaseline) error {
 	if baseline.DatabaseCheck != "ok" {
 		return errors.New("SQLite PRAGMA quick_check did not return exactly ok")
 	}
+	if baseline.Inspection.ServiceState != "active" && baseline.Inspection.ServiceState != "inactive" {
+		return fmt.Errorf("service state %q must be active or inactive for an upgrade", baseline.Inspection.ServiceState)
+	}
+	if baseline.DatabaseSchemaVersion < 0 || baseline.TargetSchemaVersion < baseline.DatabaseSchemaVersion {
+		return errors.New("target SQLite schema is older than the inspected live schema")
+	}
+	if !supportedUpgradeGoVersion(baseline.BuildGoVersion) {
+		return fmt.Errorf("target Go compiler %q is below the required Go 1.23", baseline.BuildGoVersion)
+	}
 	if baseline.ServiceEnabled != "enabled" && baseline.ServiceEnabled != "disabled" {
 		return fmt.Errorf("systemd enablement state %q is unsupported or not settled", baseline.ServiceEnabled)
 	}
@@ -146,8 +190,15 @@ func sameUpgradeBaseline(expected, current upgradeBaseline) error {
 	if expected.ReleasePath != current.ReleasePath || expected.ReleaseVersion != current.ReleaseVersion {
 		return errors.New("active release path or version changed after the upgrade plan was reviewed")
 	}
-	if expected.DatabasePath != current.DatabasePath || expected.DatabaseCheck != current.DatabaseCheck {
-		return errors.New("SQLite database path or integrity result changed after the upgrade plan was reviewed")
+	if expected.DatabasePath != current.DatabasePath || expected.DatabaseCheck != current.DatabaseCheck ||
+		expected.DatabaseSchemaVersion != current.DatabaseSchemaVersion {
+		return errors.New("SQLite database path, schema version or integrity result changed after the upgrade plan was reviewed")
+	}
+	if expected.BuildGoVersion != current.BuildGoVersion {
+		return errors.New("target Go compiler version changed after the upgrade plan was reviewed")
+	}
+	if expected.TargetSchemaVersion != current.TargetSchemaVersion {
+		return errors.New("pinned target schema version changed after the upgrade plan was reviewed")
 	}
 	if expected.ServiceEnabled != current.ServiceEnabled {
 		return errors.New("systemd service enablement changed after the upgrade plan was reviewed")
@@ -206,6 +257,7 @@ func validateUpgradeSourceArchive(content []byte) error {
 	root := ""
 	var unpacked int64
 	entries := 0
+	var serverMain []byte
 	for {
 		header, nextErr := reader.Next()
 		if errors.Is(nextErr, io.EOF) {
@@ -246,6 +298,13 @@ func validateUpgradeSourceArchive(content []byte) error {
 			_ = gz.Close()
 			return fmt.Errorf("archive entry %q has a negative size", header.Name)
 		}
+		if path.Clean(clean) == path.Join(root, "cmd/euryphos-server/main.go") {
+			serverMain, err = io.ReadAll(io.LimitReader(reader, 4<<20))
+			if err != nil || len(serverMain) == 0 {
+				_ = gz.Close()
+				return errors.New("could not read the server migration source from the archive")
+			}
+		}
 		unpacked += header.Size
 		if unpacked > 128<<20 {
 			_ = gz.Close()
@@ -273,7 +332,85 @@ func validateUpgradeSourceArchive(content []byte) error {
 			return fmt.Errorf("archive is missing required source file %s", name)
 		}
 	}
+	if _, err := sourceArchiveSchemaVersion(serverMain); err != nil {
+		return err
+	}
 	return nil
+}
+
+func sourceArchiveSchemaVersion(serverMain []byte) (int, error) {
+	if len(serverMain) == 0 {
+		return 0, errors.New("server migration source is missing from the source archive")
+	}
+	text := string(serverMain)
+	migrateStart := strings.Index(text, "func migrate(ctx context.Context, db *sql.DB) error {")
+	migrateEnd := strings.Index(text, "func ensureDeviceColumn(")
+	if migrateStart < 0 || migrateEnd <= migrateStart {
+		return 0, errors.New("server source does not contain the expected SQLite migration contract")
+	}
+	migration := strings.ToUpper(text[migrateStart:migrateEnd])
+	for _, forbidden := range []string{"DROP TABLE", "DROP INDEX", "DROP TRIGGER", "DROP COLUMN", "RENAME TO", "RENAME COLUMN", "DELETE FROM"} {
+		if strings.Contains(migration, forbidden) {
+			return 0, fmt.Errorf("source migration contains unsupported destructive operation %q; automatic application rollback is blocked", forbidden)
+		}
+	}
+	helperStart := strings.Index(text, "func ensureTableColumn(")
+	if helperStart < 0 {
+		return 0, errors.New("source migration column helper is missing")
+	}
+	helperEnd := strings.Index(text[helperStart+1:], "\nfunc ")
+	if helperEnd < 0 {
+		return 0, errors.New("source migration column helper boundary is invalid")
+	}
+	helper := strings.ToUpper(text[helperStart : helperStart+1+helperEnd])
+	if strings.Contains(helper, "DROP ") || strings.Contains(helper, "RENAME ") ||
+		!strings.Contains(helper, "ALTER TABLE") || !strings.Contains(helper, "ADD COLUMN") {
+		return 0, errors.New("source migration column helper is not additive-only")
+	}
+	re := regexp.MustCompile(`(?i)INSERT\s+OR\s+IGNORE\s+INTO\s+schema_migrations\s*\(version\)\s+VALUES\s*\(\s*([0-9]+)\s*\)`)
+	matches := re.FindAllSubmatch(serverMain, -1)
+	maxVersion := 0
+	for _, match := range matches {
+		version, err := strconv.Atoi(string(match[1]))
+		if err != nil {
+			return 0, errors.New("source migration version is invalid")
+		}
+		if version > maxVersion {
+			maxVersion = version
+		}
+	}
+	if maxVersion < 1 {
+		return 0, errors.New("source archive has no versioned SQLite migration marker")
+	}
+	return maxVersion, nil
+}
+
+func upgradeArchiveSchemaVersion(content []byte) (int, error) {
+	gz, err := gzip.NewReader(bytes.NewReader(content))
+	if err != nil {
+		return 0, fmt.Errorf("open source archive for schema inspection: %w", err)
+	}
+	defer gz.Close()
+	reader := tar.NewReader(gz)
+	for {
+		header, err := reader.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return 0, err
+		}
+		name := path.Clean(strings.TrimSuffix(header.Name, "/"))
+		if strings.HasSuffix(name, "/cmd/euryphos-server/main.go") &&
+			(header.Typeflag == tar.TypeReg || header.Typeflag == tar.TypeRegA) {
+			data, err := io.ReadAll(io.LimitReader(reader, 4<<20))
+			if err != nil {
+				return 0, err
+			}
+			return sourceArchiveSchemaVersion(data)
+		}
+	}
+	return 0, errors.New("source archive does not contain cmd/euryphos-server/main.go")
 }
 
 func (a *setupApp) createUpgradePlan(w http.ResponseWriter, r *http.Request) {
@@ -322,7 +459,8 @@ func (a *setupApp) createUpgradePlan(w http.ResponseWriter, r *http.Request) {
 	baseline := upgradeBaseline{
 		Inspection: inspection, ReleasePath: facts.ReleasePath,
 		ReleaseVersion: facts.ReleaseVersion, DatabasePath: facts.DatabasePath,
-		DatabaseCheck: facts.DatabaseCheck, ServiceEnabled: facts.ServiceEnabled,
+		DatabaseCheck: facts.DatabaseCheck, DatabaseSchemaVersion: facts.DatabaseSchemaVersion,
+		BuildGoVersion: facts.BuildGoVersion, ServiceEnabled: facts.ServiceEnabled,
 	}
 	if facts.ServiceState != inspection.ServiceState {
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "systemd service state changed during read-only inspection; refresh and inspect again"})
@@ -342,13 +480,27 @@ func (a *setupApp) createUpgradePlan(w http.ResponseWriter, r *http.Request) {
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
 		return
 	}
-	if !bytes.Contains(script, []byte("upgrade")) || !bytes.Contains(script, []byte("EURYPHOS_SOURCE_BUILD")) {
-		writeSetup(w, http.StatusConflict, apiResponse{"error": "the pinned installer does not expose the expected Debian source-upgrade path"})
+	if !bytes.Contains(script, []byte("upgrade_installation()")) || !bytes.Contains(script, []byte(`"$MODE" == "setup-upgrade"`)) {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the pinned installer does not expose the dedicated Setup upgrade transaction"})
 		return
 	}
 	archive, err := downloadSourceArchive(ctx, sha)
 	if err != nil {
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
+		return
+	}
+	targetSchemaVersion, err := upgradeArchiveSchemaVersion(archive)
+	if err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "pinned source schema is not safe for application rollback: " + err.Error()})
+		return
+	}
+	baseline.TargetSchemaVersion = targetSchemaVersion
+	if targetSchemaVersion < baseline.DatabaseSchemaVersion {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "pinned source schema is older than the live SQLite database; downgrade is blocked"})
+		return
+	}
+	if err := validateUpgradeBaseline(baseline); err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "upgrade plan blocked by source schema or target build requirements: " + err.Error()})
 		return
 	}
 	installerHash := sha256.Sum256(script)
