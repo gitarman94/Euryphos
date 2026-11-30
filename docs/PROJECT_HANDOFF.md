@@ -1326,19 +1326,20 @@ The `euryphos-pre-restore-*.sqlite` snapshot is retained after success for recov
 
 ---
 
-## 26. P1.5 — durable workstation Setup operation journal foundation
+## 26. P1.5 — durable Setup journal and manifest-derived review planning
 
 **Implementation date:** 2026-11-30  
-**Scope delivered:** (1) durable local journal for the currently executable Basic initial-install workflow, and (2) read-only inspection of an existing Master-held manifest over verified SSH. These are P1.5 foundations; existing-deployment mutation orchestration is not complete.
+**Scope delivered:** (1) durable local journal for the Basic initial-install workflow, (2) read-only inspection of an existing Master-held manifest over verified SSH, and (3) SHA-256-bound, manifest-derived Master upgrade/repair review plans. These are P1.5 foundations; existing-deployment mutation orchestration is not complete.
 
 ### Source files
 
 - `cmd/euryphos-setup/journal.go`: versioned journal document, operation/step/event models, validation, bounded retention, atomic persistence and interrupted-operation recovery classification.
 - `cmd/euryphos-setup/journal_test.go`: persistence/permission tests, restart interruption tests and symlink rejection.
-- `cmd/euryphos-setup/manifest.go` and `manifest_test.go`: fixed-path SSH manifest retrieval, ownership/permission/size checks, schema and node-identity validation tests.
-- `cmd/euryphos-setup/http.go`: create-plan, approval, install, health-check and first-admin bootstrap paths update journal state; a separate read-only existing-deployment inspection endpoint uses the verified SSH session.
-- `cmd/euryphos-setup/main.go`: registers the local-token-protected inspection endpoint.
-- `cmd/euryphos-setup/ui.html`: displays recent operation records and a read-only existing-deployment summary; no repair or upgrade action is exposed.
+- `cmd/euryphos-setup/manifest.go` and `manifest_test.go`: fixed-path SSH manifest retrieval, ownership/permission/size checks, schema/node-identity validation and duplicate role/component rejection tests.
+- `cmd/euryphos-setup/existing_plan.go` and `existing_plan_test.go`: Master upgrade/repair assessment models, topology classification, impact/required-check descriptions, SHA-256 digest and tests for supported/unsupported profiles, target mismatch, backend-specific check requirements and digest binding.
+- `cmd/euryphos-setup/http.go`: create-plan, approval, install, health-check and first-admin bootstrap paths update journal state; separate read-only manifest-inspection and manifest-derived plan endpoints use the verified SSH session.
+- `cmd/euryphos-setup/main.go`: registers the local-token-protected inspection and plan endpoints.
+- `cmd/euryphos-setup/ui.html`: displays recent operation records, manifest summary and read-only Master upgrade/repair readiness reviews; no repair or upgrade action is exposed.
 
 ### Local storage and protection
 
@@ -1357,6 +1358,18 @@ The format is versioned. It has a 512 KiB size ceiling, keeps at most 40 operati
 When SSH preflight detects an existing Euryphos installation, Setup offers **Inspect existing deployment**. It reads only the fixed path `/var/lib/euryphos/deployment/manifest.json` through the already verified SSH connection; the path and command are constants, not user-controlled shell input. This does not use the Master HTTPS endpoint and does not modify the remote host.
 
 Before returning the file, the remote command verifies the Euryphos deployment directories and manifest are not symlinks, the manifest is a regular file owned by `euryphos`, its mode is exactly `0600`, and its size is between 1 byte and 1 MiB. The read is capped at 1 MiB plus one byte to detect a concurrent size change. The workstation verifies the reported metadata/byte count, parses schema version 1, checks deployment and Master IDs, bounds collection sizes, rejects duplicate node IDs and requires the declared Master node to exist. The UI renders hostname/FQDN, addresses, platform, roles and component state/version using text-only DOM assignment. An invalid/inaccessible manifest fails closed; no upgrade or repair controls are enabled.
+
+### Manifest-derived Master upgrade/repair review plans
+
+After inspecting an existing deployment, the operator can select **Master upgrade readiness** or **Master repair readiness** and request a new review. The endpoint re-reads the fixed Master manifest over the current verified SSH connection for every request; it does not rely on a stale manifest object held by the browser. The operation field is allowlisted to `master_upgrade` or `master_repair`. No generic command, shell string, component name or arbitrary target path is accepted.
+
+Each plan contains a random plan ID, generation time, 15-minute review-validity timestamp, SHA-256 digest, SSH target summary, deployment identity/profile/schema, sorted node summary, findings, potential operational impact, unsupported-topology reasons and numbered required pre-change checks. The digest binds the target, operation, manifest-derived node/component data, findings, impact and required checks. It is a review fingerprint, not an authorization token and not an approval.
+
+The planner recognizes only the current `single-node-sqlite` profile with one Debian 13 Master node, the `master` and `database` roles, an installed Master component and active embedded SQLite. It reports explicit blockers for a different profile, multiple nodes, unsupported roles/components/platforms, missing component records or non-embedded/non-SQLite database placement. It reports a warning if the connected SSH hostname/IP does not match the Master hostname, FQDN, management host or recorded addresses. Manifest validation also rejects duplicate role and component records. Unsupported layouts remain visible as read-only reports; they do not cause an installer or remote command to run.
+
+The review includes possible service/API/console interruption, database/data-preservation concerns and the checks a future implementation must complete: fresh live target facts, service/DB health, verified recovery backup, pinned/checksummed artifacts, schema/version compatibility, explicit approval, post-change validation and a tested rollback path. For embedded SQLite it names SQLite integrity and foreign-key checks; it does not claim those checks apply to an external database. **All these checks are marked required, not completed.** The current preview does not inspect the running service state, installed binary version, free disk or database health; it does not create a backup or resolve a target release.
+
+The UI presents the review with text-only DOM updates and has no approve, execute, restart, repair, resume or rollback button. The plan is not yet persisted to the durable journal. This is deliberately a read-only assessment; no existing deployment is modified.
 
 ### What is persisted
 
@@ -1385,10 +1398,10 @@ The GitHub Actions Go validation workflow passed for the journal and read-only m
 ### Remaining P1.5 work
 
 This increment does not yet:
-- Render an approved manifest-derived impact/change plan for an existing deployment. Current inspection is a read-only summary, not a proposed change set.
-- Persist or reconcile remote per-node execution state.
-- Implement resumable operation steps, idempotency contracts, safe retry, compensating actions or component rollback.
+- Inspect live existing-deployment service status, installed binary version, actual free disk, live database health or compatibility with a selected target release.
+- Persist an approved existing-deployment plan or per-node execution state in the durable journal.
+- Implement approved existing-deployment execution, safe resume/idempotency, retries, compensating actions or component/database rollback.
 - Add/remove nodes, change topology or coordinate component upgrades.
 - Connect the Main Server Maintenance page to launch an authorized workstation Setup lifecycle session.
 
-The next P1.5 implementation step is **manifest-derived plan generation**: convert the validated existing-deployment manifest into a read-only plan that summarizes detected nodes, roles, component versions and unsupported placements, along with the impact/backup/health checks required by a requested lifecycle operation. It must remain preview-only until each supported operation has a tested execution, idempotency, rollback and recovery contract. The next later increment can persist approved per-node plans and execution outcomes in a way that does not mistake a workstation's last observation for remote completion. Keep Custom, NATS, external SQL Server, multi-Master and unsupported component roles disabled until their runtime and rollback contracts exist.
+The next P1.5 implementation step is **durable approved operation state for the supported single-node Basic profile**. Extend remote inspection with live service/binary/storage/health checks, then persist the exact manifest snapshot, approved operation, backup reference, pinned artifact and individual step outcomes before mutation. Keep execution disabled until the operation has a tested preservation and rollback path. Do not add multi-node resume or concurrency before a real supported multi-node runtime exists. Keep Custom, NATS, external SQL Server, multi-Master and unsupported component roles disabled until their runtime and rollback contracts exist.
