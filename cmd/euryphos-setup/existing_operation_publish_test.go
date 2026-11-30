@@ -25,7 +25,7 @@ func TestPublishedReleaseDirectoryNameMatchesDebianInstaller(t *testing.T) {
 
 func TestPublishedReleaseScriptIsInactiveAndVerifiesExactPayload(t *testing.T) {
 	for _, required := range []string{
-		"/opt/euryphos/releases", "root:root:755", "install -o root -g root -m 0755",
+		"/opt/euryphos/releases", "/opt/euryphos/current", "readlink -f", "root:root:755", "install -o root -g root -m 0755",
 		"install -o root -g root -m 0644", "sha256sum", "sync -f", "mv -Tn",
 		"euryphos-server", "euryphos.service", "LICENSE", "VERSION",
 	} {
@@ -34,7 +34,7 @@ func TestPublishedReleaseScriptIsInactiveAndVerifiesExactPayload(t *testing.T) {
 		}
 	}
 	for _, forbidden := range []string{
-		"ln -s", "current", "systemctl", "sqlite3", "/etc/euryphos",
+		"ln -s", "mv -Tf", "systemctl", "sqlite3", "/etc/euryphos",
 		"restore-database", "rm -rf",
 	} {
 		if strings.Contains(existingOperationPublishReleaseScript,forbidden) {
