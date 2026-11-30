@@ -106,7 +106,7 @@ printf '__EURYPHOS_QUIESCENCE_CONFIG_SHA256__=%s\n' "$config_sha"
 printf '__EURYPHOS_QUIESCENCE_ENABLED__=%s\n' "$enabled_expected"
 printf '__EURYPHOS_QUIESCENCE_ACTIVE__=inactive\n'
 printf '__EURYPHOS_QUIESCENCE_PID__=0\n'
-printf '__EURYPHOS_QUIESCENCE_AT__=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"`
+printf '__EURYPHOS_QUIESCENCE_AT__=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)"`
 
 func calculateExistingOperationServiceQuiescenceReceiptDigest(
 	operation setupOperation,
@@ -260,7 +260,7 @@ func quiesceExistingOperationService(
 		}
 	}
 	value := func(name string) string { return fields["__EURYPHOS_QUIESCENCE_"+name+"__"] }
-	at, err := time.Parse(time.RFC3339, value("AT"))
+	at, err := time.Parse(time.RFC3339Nano, value("AT"))
 	if err != nil || value("STATE") != "stopped" ||
 		value("PREVIOUS_PATH") != operation.ExistingOperation.ActivationBaseline.PreviousReleasePath ||
 		value("UNIT_SHA256") != operation.ExistingOperation.ActivationBaseline.ServiceUnitSHA256 ||
