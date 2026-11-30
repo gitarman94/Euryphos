@@ -544,10 +544,25 @@ func validateExistingOperationRecord(operation setupOperation) error {
 	}
 
 	if record.FinalRollbackBackupAt == nil {
-		if record.FinalRollbackBackupName != "" || record.FinalRollbackBackupSizeBytes != 0 ||
-			record.FinalRollbackBackupSHA256 != "" || record.FinalRollbackBackupReceiptSHA256 != "" ||
-			record.FinalRollbackBackupBaselineSHA256 != "" || successfulExistingOperationStep(operation, "final_recovery_snapshot") {
+		attemptNamePresent := record.FinalRollbackBackupName != ""
+		if record.FinalRollbackBackupSizeBytes != 0 || record.FinalRollbackBackupSHA256 != "" ||
+			record.FinalRollbackBackupReceiptSHA256 != "" || record.FinalRollbackBackupBaselineSHA256 != "" {
 			return errors.New("final rollback snapshot metadata is incomplete")
+		}
+		if attemptNamePresent {
+			stepStatus := ""
+			for _, step := range operation.Steps {
+				if step.Name == "final_recovery_snapshot" {
+					stepStatus = step.Status
+					break
+				}
+			}
+			if !existingBackupNamePattern.MatchString(record.FinalRollbackBackupName) ||
+				(stepStatus != "running" && stepStatus != "unknown" && stepStatus != "failed") {
+				return errors.New("final rollback snapshot attempt filename is not bound to an active or inspection-required step")
+			}
+		} else if successfulExistingOperationStep(operation, "final_recovery_snapshot") {
+			return errors.New("final rollback snapshot step cannot succeed without a saved receipt")
 		}
 	} else {
 		if record.ActivationBaseline == nil ||
