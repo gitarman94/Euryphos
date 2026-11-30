@@ -44,7 +44,12 @@ func run() error {
 	if _, err := rand.Read(tokenBytes); err != nil {
 		return fmt.Errorf("generate local setup token: %w", err)
 	}
+	journal, err := openDefaultSetupOperationStore()
+	if err != nil {
+		return err
+	}
 	app := newSetupApp(hex.EncodeToString(tokenBytes))
+	app.journal = journal
 
 	knownHostsPath, err := localKnownHostsPath()
 	if err != nil {
@@ -64,8 +69,14 @@ func run() error {
 	mux.HandleFunc("POST /api/trust-host-key", app.requireLocalToken(app.trustHostKey))
 	mux.HandleFunc("POST /api/plan", app.requireLocalToken(app.createPlan))
 	mux.HandleFunc("POST /api/install", app.requireLocalToken(app.install))
-mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapAdmin))
+	mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapAdmin))
 	mux.HandleFunc("GET /api/status", app.requireLocalToken(app.status))
+	mux.HandleFunc("GET /api/operations", app.requireLocalToken(app.operations))
+	mux.HandleFunc("GET /api/deployment/manifest", app.requireLocalToken(app.inspectDeploymentManifest))
+	mux.HandleFunc("POST /api/deployment/plan", app.requireLocalToken(app.createExistingDeploymentPlan))
+	mux.HandleFunc("POST /api/deployment/approve", app.requireLocalToken(app.approveExistingDeploymentPlan))
+	mux.HandleFunc("POST /api/deployment/execute", app.requireLocalToken(app.executeApprovedUpgrade))
+	mux.HandleFunc("POST /api/deployment/reconcile", app.requireLocalToken(app.reconcileApprovedUpgrade))
 	mux.HandleFunc("POST /api/disconnect", app.requireLocalToken(app.disconnect))
 
 	server := &http.Server{

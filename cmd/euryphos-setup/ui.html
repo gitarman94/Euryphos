@@ -21,7 +21,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <main>
 <div class="brand">EURYPHOS · DEPLOYMENT SETUP</div>
 <div class="intro"><h1>Install to a remote server</h1><p>Run Setup from your workstation. This browser UI is served only on the workstation loopback interface. The target Debian server does not need a desktop, browser or pre-installed Euryphos services. The initial management connection is SSH.</p></div>
-<div class="steps"><div class="step active" id="step-1">1 · Connect</div><div class="step" id="step-2">2 · Layout</div><div class="step" id="step-3">3 · Review</div><div class="step" id="step-4">4 · Install</div></div>
+<div class="steps"><div class="step active" id="step-1">1 · Connect</div><div class="step" id="step-2">2 · Inspect / layout</div><div class="step" id="step-3">3 · Review / approve</div><div class="step" id="step-4">4 · Execute (P1.5.4)</div></div>
 
 <section id="connect">
 <h2>Connect to the target server</h2><p class="help">Enter the SSH endpoint and credentials for an account with root access. Credentials are held in memory for this Setup session only.</p>
@@ -37,6 +37,39 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="actions"><button id="connect-button" onclick="connectTarget()">Connect and inspect server</button><button class="secondary" onclick="clearCredentials()">Clear credentials</button></div>
 <div id="host-key" class="notice warn hidden"></div>
 <div id="connect-result" class="notice hidden"></div>
+<div id="journal-panel" class="plan">
+<div class="muted">Durable Setup operation history</div>
+<div id="journal-records">Loading local operation history…</div>
+<p class="help">The journal is stored on this workstation with private file permissions. It records plan, approval, remote configuration-backup identity and step outcomes, but never SSH credentials or installer payloads. Interrupted operations require a fresh verified SSH connection and explicit reconciliation; the installer is never blindly repeated.</p>
+</div>
+</section>
+
+<section id="existing" class="hidden">
+<h2>Existing Euryphos deployment</h2>
+<p class="help">The remote host already contains Euryphos. Setup can inspect the protected manifest, prepare a digest-bound plan, explicitly approve and execute the supported single-node Master + embedded SQLite upgrade. An approved operation stays in the workstation journal; after a restart, reconnect to the same verified host with fresh SSH authentication before execution or reconciliation.</p>
+<div class="notice warn" id="existing-target">Existing installation detected. Clean installation is disabled for this target.</div>
+<div class="actions">
+<button id="inspect-manifest-button" onclick="inspectExistingDeployment()">Inspect deployment manifest (read-only)</button>
+<button id="plan-upgrade-button" onclick="goExistingUpgradePlan()" disabled>Prepare upgrade plan</button>
+<button class="secondary" onclick="backToConnect()">Back</button>
+</div>
+<div id="manifest-inspection-result" class="notice hidden"></div>
+<div id="manifest-view" class="plan hidden"></div>
+<div id="existing-upgrade-plan-panel" class="hidden">
+ <h3>Existing-deployment upgrade review</h3>
+ <p class="help">The plan is bound to the freshly inspected manifest, SSH host-key fingerprint, service/database state, pinned source commit and installer checksum. It expires after 15 minutes.</p>
+ <div id="existing-upgrade-plan-meta" class="plan"></div>
+ <h3>Actions and impact</h3><ol id="existing-upgrade-actions"></ol>
+ <div class="notice warn">Approval is one-time and is recorded on this workstation. Execution requires a matching verified SSH connection. Before running the installer, Setup creates and verifies a root-only backup of the protected server configuration. If the workstation or SSH session is interrupted, reconnect to the same host and use Reconcile; Setup will inspect the result and will not blindly repeat the installer.</div>
+ <div class="actions"><button id="approve-upgrade-button" onclick="approveExistingUpgrade()" disabled>Approve upgrade plan</button></div>
+ <div id="existing-upgrade-approval-result" class="notice hidden"></div>
+</div>
+<div id="existing-journal-panel">
+ <h3>Existing deployment operations</h3>
+ <p class="help">Approved upgrades can be executed only against the same verified SSH host identity. Interrupted runs require read-only reconciliation first; the installer is never automatically repeated.</p>
+ <div id="existing-journal-records">Loading workstation operation history…</div>
+ <div id="existing-lifecycle-result" class="notice hidden"></div>
+</div>
 </section>
 
 <section id="layout" class="hidden">
@@ -50,7 +83,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="field"><label>NATS messaging</label><select disabled><option>Not integrated yet</option></select></div>
 <div class="field"><label>Additional Master nodes</label><input value="Not supported yet" disabled></div>
 </div>
-<div class="notice warn" id="custom-note">Custom topology is disabled. Remote SQL Server, NATS nodes, multiple Masters and coordinated multi-node installation are not implemented and cannot be selected.</div>
+<div class="notice warn" id="custom-note">Custom topology remains disabled. The read-only capability report shows the proposed database → NATS → Master dependency order, but remote SQL Server/NATS runtime integration, component installers, component health checks, rollback contracts, internal mTLS trust and the rollout coordinator must all be implemented and validated before multi-node execution can be enabled.</div>
 <div class="actions"><button id="review-plan-button" onclick="goReview()">Check package mirrors and generate plan</button><button class="secondary" onclick="backToConnect()">Back</button></div>
 <div id="plan-build-result" class="notice hidden"></div>
 </section>
@@ -96,14 +129,16 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 const setupToken="__EURYPHOS_SETUP_TOKEN__";
 let targetState=null;
 let planState=null;
+let existingManifestState=null;
+let existingUpgradePlanState=null;
 let pollHandle=null;
 async function api(path,body){
  const response=await fetch(path,{method:body===undefined?"GET":"POST",headers:{"Content-Type":"application/json","X-Euryphos-Setup-Token":setupToken},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store"});
  const data=await response.json().catch(()=>({error:"Unexpected response from local Setup"}));
- if(!response.ok && response.status!==202)throw new Error(data.error||"Request failed");
+ if(!response.ok && response.status!==202)throw new Error(data.message||data.error||"Request failed");
  return {status:response.status,data};
 }
-function show(id){for(const x of ["connect","layout","review","progress","admin"])document.getElementById(x).classList.toggle("hidden",x!==id)}
+function show(id){for(const x of ["connect","existing","layout","review","progress","admin"])document.getElementById(x).classList.toggle("hidden",x!==id)}
 function step(n){for(let i=1;i<=4;i++)document.getElementById("step-"+i).classList.toggle("active",i===n)}
 document.getElementById("auth").addEventListener("change",()=>{
  const method=document.getElementById("auth").value;
@@ -124,13 +159,13 @@ async function connectTarget(){
    const button=document.createElement("button");button.textContent="I verified this fingerprint — trust host";button.onclick=()=>trustHost(key);
    box.append(text,button);document.getElementById("connect-result").classList.add("hidden");
   }else{
-   targetState=result.data.target;connected();
+   targetState=result.data.target;connected();await refreshJournal();
   }
  }catch(e){showConnectError(e.message)}
  finally{button.disabled=false}
 }
 async function trustHost(fingerprint){
- try{const r=await api("/api/trust-host-key",{fingerprint});targetState=r.data.target;connected()}
+ try{const r=await api("/api/trust-host-key",{fingerprint});targetState=r.data.target;connected();await refreshJournal()}
  catch(e){showConnectError(e.message)}
 }
 function formatGiB(bytes){return (Number(bytes)/1073741824).toFixed(1)+" GiB"}
@@ -198,13 +233,159 @@ function renderPlan(plan){
 function connected(){
  const box=document.getElementById("connect-result");
  if(targetState.existing_installation){
-  box.className="notice warn";box.textContent="An Euryphos installation already exists on "+targetState.host+". This initial-install wizard will not overwrite it. Existing-deployment upgrades and reconfiguration are not available in this initial Setup version.";
-  box.classList.remove("hidden");clearCredentials();return;
+  box.className="notice warn";box.textContent="An Euryphos installation already exists on "+targetState.host+". The clean-install workflow will not overwrite it.";
+  const previousManifest=document.getElementById("manifest-view");previousManifest.replaceChildren();previousManifest.classList.add("hidden");
+  const previousResult=document.getElementById("manifest-inspection-result");previousResult.classList.add("hidden");
+  box.classList.remove("hidden");
+  document.getElementById("existing-target").textContent="Connected to "+targetState.host+":"+targetState.port+" · "+targetState.os+" "+targetState.version+" · "+targetState.architecture+". Manifest inspection is read-only; upgrade execution requires a separate approved action.";
+  show("existing");step(2);clearCredentials();return;
  }
  box.className="notice good";box.textContent="Connected to "+targetState.host+":"+targetState.port+" · "+targetState.os+" "+targetState.version+" · "+targetState.architecture+" · root access verified.";
  renderPreflight("layout-preflight");
  document.getElementById("layout").classList.remove("hidden");show("layout");step(2);clearCredentials();
 }
+function addManifestRow(root,label,value){
+ const key=document.createElement("div"),val=document.createElement("div");
+ key.className="muted";key.textContent=label;val.className="mono";val.textContent=value===undefined||value===null||value===""?"—":String(value);
+ root.append(key,val);
+}
+function renderManifestInspection(result){
+ const manifest=result.manifest,root=document.getElementById("manifest-view");
+ root.replaceChildren();root.classList.remove("hidden");
+ const heading=document.createElement("h3");heading.textContent="Deployment";root.append(heading);
+ addManifestRow(root,"Deployment ID",manifest.deployment_id);
+ addManifestRow(root,"Schema version",manifest.schema_version);
+ addManifestRow(root,"Profile",manifest.profile);
+ addManifestRow(root,"Created",manifest.created_at);
+ addManifestRow(root,"Last updated",manifest.updated_at);
+ addManifestRow(root,"Master node ID",manifest.master_node_id);
+ const fileHeading=document.createElement("h3");fileHeading.textContent="Protected manifest file";root.append(fileHeading);
+ addManifestRow(root,"File owner",result.file.owner);
+ addManifestRow(root,"File mode",result.file.mode);
+ addManifestRow(root,"File size",Number(result.file.size_bytes).toLocaleString()+" bytes");
+ addManifestRow(root,"Data directory mode",result.file.data_directory_mode);
+ addManifestRow(root,"Deployment directory mode",result.file.deployment_directory_mode);
+ for(const node of manifest.nodes||[]){
+  const nodeHeading=document.createElement("h3");nodeHeading.textContent="Node · "+node.hostname;root.append(nodeHeading);
+  addManifestRow(root,"Node ID",node.id);
+  addManifestRow(root,"FQDN",node.fqdn);
+  addManifestRow(root,"Addresses",(node.addresses||[]).join(", ")||"Not recorded");
+  addManifestRow(root,"Platform",node.platform.family+" "+node.platform.version+" · "+node.platform.architecture);
+  addManifestRow(root,"Roles",(node.roles||[]).join(", "));
+  addManifestRow(root,"Management transport",node.management.transport+" · "+node.management.host+":"+node.management.port);
+  addManifestRow(root,"Authentication metadata",node.management.auth_method+" · privilege escalation: "+node.management.privilege_escalation);
+  addManifestRow(root,"Last observed",node.last_observed_at);
+  const componentHeading=document.createElement("div");componentHeading.className="muted";componentHeading.textContent="Installed components";root.append(componentHeading);
+  for(const component of node.components||[]){
+   const item=document.createElement("div");
+   const details=[component.name,component.state,component.version?"version "+component.version:"",component.engine||"",component.placement||""].filter(Boolean);
+   item.textContent=details.join(" · ");root.append(item);
+  }
+ }
+ const readiness=result.multi_node_readiness;
+ if(readiness){
+  const readinessHeading=document.createElement("h3");readinessHeading.textContent="Multi-node upgrade readiness (read-only)";root.append(readinessHeading);
+  addManifestRow(root,"Node count",readiness.node_count);
+  addManifestRow(root,"Multi-node execution enabled",readiness.execution_enabled?"Yes":"No");
+  addManifestRow(root,"Candidate dependency order",(readiness.dependency_order||[]).join(" → "));
+  for(const component of readiness.components||[]){
+   const label=document.createElement("div");label.className="muted";label.textContent=component.label+" · "+(component.ready?"ready":"blocked");root.append(label);
+   addManifestRow(root,"Observed node IDs",(component.observed_node_ids||[]).join(", ")||"Not present");
+   for(const reason of component.blocked_reasons||[]){
+    const item=document.createElement("div");item.className="help";item.textContent="Blocked: "+reason;root.append(item);
+   }
+  }
+  for(const reason of readiness.blocked_reasons||[]){
+   const item=document.createElement("div");item.className="notice warn";item.textContent=reason;root.append(item);
+  }
+ }
+ document.getElementById("plan-upgrade-button").disabled=false;
+}
+async function inspectExistingDeployment(){
+ const button=document.getElementById("inspect-manifest-button"),result=document.getElementById("manifest-inspection-result");
+ const view=document.getElementById("manifest-view");
+ button.disabled=true;result.className="notice";result.textContent="Reading and validating the protected deployment manifest over SSH. No remote files or services will be changed.";result.classList.remove("hidden");view.classList.add("hidden");
+ document.getElementById("plan-upgrade-button").disabled=true;
+ document.getElementById("existing-upgrade-plan-panel").classList.add("hidden");
+ existingManifestState=null;existingUpgradePlanState=null;
+ try{
+  const response=await api("/api/deployment/manifest");
+  if(response.data.read_only!==true)throw new Error("The server did not confirm a read-only inspection response.");
+  existingManifestState=response.data;
+  renderManifestInspection(response.data);
+  result.className="notice good";result.textContent="Manifest inspected and validated. No remote changes were made. The report is read-only; multi-node execution remains disabled.";
+ }catch(error){
+  result.className="notice bad";result.textContent=error.message;
+ }finally{button.disabled=false}
+}
+ async function goExistingUpgradePlan(){
+  if(!existingManifestState){return}
+  const button=document.getElementById("plan-upgrade-button");
+  const result=document.getElementById("manifest-inspection-result");
+  button.disabled=true;
+  result.className="notice";result.textContent="Rechecking the deployment, active release, service state, SQLite path and signed APT repositories; resolving a pinned source build.";result.classList.remove("hidden");
+  existingUpgradePlanState=null;
+  try{
+   const response=await api("/api/deployment/plan",{operation:"upgrade"});
+   existingUpgradePlanState=response.data.plan;
+   renderExistingUpgradePlan(existingUpgradePlanState);
+   document.getElementById("existing-upgrade-plan-panel").classList.remove("hidden");
+   result.className="notice good";result.textContent="Upgrade plan prepared and journaled. No remote changes were made.";
+   step(3);await refreshJournal();
+  }catch(error){
+   result.className="notice bad";result.textContent=error.message;
+  }finally{button.disabled=false}
+ }
+ function renderExistingUpgradePlan(plan){
+  const meta=document.getElementById("existing-upgrade-plan-meta");
+  meta.replaceChildren();
+  const facts=plan.existing||{};
+  const rows=[
+   ["Plan ID",plan.id],
+   ["Plan digest (SHA-256)",plan.digest],
+   ["Target",plan.target.host+":"+plan.target.port+" · "+plan.target.username],
+   ["Verified SSH host key",plan.target.fingerprint||"Not available"],
+   ["Deployment ID",facts.deployment_id],
+   ["Master node ID",facts.master_node_id],
+   ["Manifest SHA-256",facts.manifest_sha256],
+   ["Profile",plan.profile],
+   ["Master version",facts.master_version+" → "+facts.after_master_version],
+   ["Service state at review",facts.service_state],
+   ["SQLite database",facts.database_path+" · "+Number(facts.database_size_bytes).toLocaleString()+" bytes"],
+   ["Protected configuration SHA-256",facts.config_sha256],
+   ["Configuration file",Number(facts.config_size_bytes).toLocaleString()+" bytes · mode "+facts.config_mode],
+   ["API listener", "TCP "+facts.api_listen_port],
+   ["Web listener", "TCP "+facts.ui_listen_port],
+   ["Pinned source commit",plan.source_commit],
+   ["Installer SHA-256",plan.installer_sha256],
+   ["Created",new Date(plan.created_at).toLocaleString()],
+   ["Expires",new Date(plan.expires_at).toLocaleString()]
+  ];
+  for(const [label,value] of rows){
+   const key=document.createElement("div"),val=document.createElement("div");
+   key.className="muted";key.textContent=label;val.className="mono";val.textContent=value===undefined||value===null||value===""?"—":String(value);meta.append(key,val);
+  }
+  const actions=document.getElementById("existing-upgrade-actions");actions.replaceChildren();
+  for(const item of plan.actions){const li=document.createElement("li");li.textContent=item;actions.append(li)}
+  document.getElementById("approve-upgrade-button").disabled=false;
+  document.getElementById("existing-upgrade-approval-result").classList.add("hidden");
+ }
+ async function approveExistingUpgrade(){
+  if(!existingUpgradePlanState)return;
+  const button=document.getElementById("approve-upgrade-button");
+  const result=document.getElementById("existing-upgrade-approval-result");
+  button.disabled=true;
+  result.className="notice";result.textContent="Re-reading the manifest and verifying the host key, active release, SQLite file and package/source preflight. No remote changes will be made.";result.classList.remove("hidden");
+  try{
+   const response=await api("/api/deployment/approve",{plan_id:existingUpgradePlanState.id,digest:existingUpgradePlanState.digest});
+   if(response.data.status!=="approval_recorded"||response.data.execution_available!==true)throw new Error("The workstation did not confirm the durable execution hand-off.");
+   result.className="notice good";result.textContent=response.data.message;
+   existingUpgradePlanState=null;
+   await refreshJournal();
+  }catch(error){
+   result.className="notice bad";result.textContent=error.message;button.disabled=false;
+  }
+ }
 function showConnectError(message){const box=document.getElementById("connect-result");box.className="notice bad";box.textContent=message;box.classList.remove("hidden")}
 function clearCredentials(){document.getElementById("password").value="";document.getElementById("keypass").value=""}
 async function goReview(){
@@ -216,7 +397,7 @@ async function goReview(){
  planState=null;
  try{
   const result=await api("/api/plan",{profile:"basic"});
-  renderPlan(result.data.plan);
+  renderPlan(result.data.plan);await refreshJournal();
   show("review");step(3);
  }catch(e){
   note.className="notice bad";note.textContent=e.message;
@@ -234,6 +415,7 @@ async function startInstall(){
  result.className="notice";result.textContent="Rechecking ports, GitHub access and Debian package mirrors against the reviewed plan.";result.classList.remove("hidden");
  try{
   await api("/api/install",{plan_id:planState.id,digest:planState.digest});
+  await refreshJournal();
   result.className="notice good";result.textContent="Approval accepted for plan "+planState.id+". Executing pinned source commit "+planState.source_commit+".";
   show("progress");step(4);document.getElementById("install-state").textContent="Starting approved deployment plan.";
   pollHandle=setInterval(refreshStatus,1500);await refreshStatus();
@@ -252,6 +434,7 @@ async function createPrimaryAdmin(){
  const button=document.getElementById("admin-create-button");button.disabled=true;
  try{
   await api("/api/bootstrap-admin",{username,password});
+  await refreshJournal();
   document.getElementById("admin-password").value="";
   document.getElementById("admin-password-confirm").value="";
   result.className="notice good";result.textContent="Primary administrator created. You can now sign in to the Euryphos Main Console.";
@@ -260,6 +443,103 @@ async function createPrimaryAdmin(){
  }catch(e){result.className="notice bad";result.textContent=e.message;result.classList.remove("hidden")}
  finally{button.disabled=false}
 }
+function journalTargetMatches(item){
+ return !!targetState && targetState.host===item.target.host && Number(targetState.port)===Number(item.target.port) &&
+  targetState.username===item.target.username && targetState.fingerprint===item.target.host_key_fingerprint;
+}
+function renderJournalRecords(root,items){
+ if(!root)return;
+ root.replaceChildren();
+ if(!items.length){const empty=document.createElement("p");empty.textContent="No Setup operations have been journaled on this workstation.";root.append(empty);return}
+ for(const item of items){
+  const entry=document.createElement("div");entry.className="journal-entry";
+  const title=document.createElement("strong");
+  title.textContent=item.kind.replaceAll("_"," ")+" · "+item.state+" · "+item.target.host+":"+item.target.port;
+  const detail=document.createElement("div");detail.className="muted";
+  const completed=(item.steps||[]).filter(x=>x.state==="succeeded").length;
+  detail.textContent="Updated "+new Date(item.updated_at).toLocaleString()+" · "+completed+"/"+(item.steps||[]).length+" steps complete · operation "+item.id;
+  entry.append(title,detail);
+  if(item.remote_config_backup_path){
+   const backup=document.createElement("div");backup.className="muted";
+   backup.textContent="Protected config backup: "+item.remote_config_backup_path+" · SHA-256 "+item.remote_config_backup_sha256;
+   entry.append(backup);
+  }
+  if(item.kind==="upgrade"){
+   const progress=document.createElement("div");progress.className="muted";
+   progress.textContent=(item.steps||[]).map(x=>x.label+": "+x.state).join(" · ");
+   entry.append(progress);
+  }
+  if(item.reconcile_required){
+   const warning=document.createElement("div");warning.className="notice warn";
+   warning.textContent="Remote state is uncertain. Reconnect to this exact SSH target and reconcile before any further action.";entry.append(warning);
+  }
+  if(item.last_error){const error=document.createElement("div");error.className="notice bad";error.textContent=item.last_error;entry.append(error)}
+  if(journalTargetMatches(item) && item.kind==="upgrade" && item.state==="approved_pending_execution"){
+   const button=document.createElement("button");button.textContent="Execute approved upgrade";
+   button.onclick=()=>executeApprovedUpgrade(item.id);entry.append(button);
+  }else if(journalTargetMatches(item) && item.kind==="upgrade" && item.state==="needs_reconciliation"){
+   const button=document.createElement("button");button.className="secondary";button.textContent="Reconcile remote state";
+   button.onclick=()=>reconcileApprovedUpgrade(item.id);entry.append(button);
+  }
+  root.append(entry);
+ }
+}
+async function refreshJournal(){
+ const connectRoot=document.getElementById("journal-records");
+ const existingRoot=document.getElementById("existing-journal-records");
+ if(!connectRoot&&!existingRoot)return;
+ try{
+  const response=await api("/api/operations");
+  const items=response.data.items||[];
+  renderJournalRecords(connectRoot,items);
+  renderJournalRecords(existingRoot,items);
+ }catch(error){
+  for(const root of [connectRoot,existingRoot])if(root)root.textContent="The local operation journal could not be read: "+error.message;
+ }
+}
+async function executeApprovedUpgrade(operationID){
+ const result=document.getElementById("existing-lifecycle-result");
+ result.className="notice warn";result.textContent="Checking the approved journal record and current SSH host identity before starting the upgrade.";result.classList.remove("hidden");
+ try{
+  const response=await api("/api/deployment/execute",{operation_id:operationID});
+  if(response.status!==202||response.data.status!=="execution_started")throw new Error("The workstation did not confirm that execution started.");
+  result.textContent=response.data.message;
+  await watchLifecycleOperation(operationID);
+ }catch(error){result.className="notice bad";result.textContent=error.message}
+ finally{await refreshJournal()}
+}
+async function reconcileApprovedUpgrade(operationID){
+ const result=document.getElementById("existing-lifecycle-result");
+ result.className="notice warn";result.textContent="Inspecting the same target's active release, deployment manifest, service, SQLite database and protected configuration backup. The installer will not be rerun.";result.classList.remove("hidden");
+ try{
+  const response=await api("/api/deployment/reconcile",{operation_id:operationID});
+  if(response.status!==202||response.data.status!=="reconciliation_started")throw new Error("The workstation did not confirm reconciliation.");
+  result.textContent=response.data.message;
+  await watchLifecycleOperation(operationID);
+ }catch(error){result.className="notice bad";result.textContent=error.message}
+ finally{await refreshJournal()}
+}
+async function watchLifecycleOperation(operationID){
+ const result=document.getElementById("existing-lifecycle-result");
+ const started=Date.now();
+ result.className="notice";result.classList.remove("hidden");
+ while(Date.now()-started<60*60*1000){
+  await new Promise(resolve=>setTimeout(resolve,2000));
+  const response=await api("/api/operations");
+  const item=(response.data.items||[]).find(x=>x.id===operationID);
+  if(!item)throw new Error("The operation disappeared from the local journal.");
+  const completed=(item.steps||[]).filter(x=>x.state==="succeeded").length;
+  result.textContent=item.state+" · "+completed+"/"+(item.steps||[]).length+" steps complete. "+(item.last_error||"");
+  await refreshJournal();
+  if(["succeeded","failed","rolled_back","needs_reconciliation"].includes(item.state)){
+   result.className=item.state==="succeeded"?"notice good":item.state==="rolled_back"?"notice warn":"notice bad";
+   result.textContent="Operation "+item.state+". "+(item.last_error||"Review the journal for the confirmed result.");
+   return;
+  }
+ }
+ throw new Error("Timed out waiting for the workstation journal to report the operation state. Reconnect and reconcile; do not rerun the installer.");
+}
+
 async function refreshStatus(){
  try{
   const r=await api("/api/status");const s=r.data;
@@ -272,5 +552,6 @@ async function refreshStatus(){
   else if(s.last_error){box.className="notice bad";box.textContent=s.last_error;clearInterval(pollHandle);document.getElementById("install-button").disabled=false}
  }catch(e){document.getElementById("install-state").textContent=e.message}
 }
+refreshJournal();
 </script>
 </body></html>
