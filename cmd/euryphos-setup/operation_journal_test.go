@@ -175,6 +175,60 @@ func TestOperationJournalFailureRequiresManualReview(t *testing.T) {
 	}
 }
 
+func TestOperationJournalRecoversOnlyAfterVerifiedPostconditions(t *testing.T) {
+	journal, path := newTestOperationJournal(t)
+	plan := testJournalPlan(t)
+	if err := journal.createPlan(plan); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.approve(plan.ID, plan.Digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.start(plan.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.startStep(plan.ID, "transfer_installer"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.completeStep(plan.ID, "transfer_installer"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.startStep(plan.ID, "run_installer"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := openOperationJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.close() })
+	if err := reopened.recoverByVerifiedPostconditions(plan.ID); err != nil {
+		t.Fatalf("recover verified operation: %v", err)
+	}
+	records, err := reopened.list()
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := records[0]
+	if record.State != operationCompleted || record.RecoveryState != operationRecoveryNotRequired {
+		t.Fatalf("operation recovery state = %q / %q", record.State, record.RecoveryState)
+	}
+	for _, step := range record.Steps {
+		if step.State != operationStepCompleted {
+			t.Fatalf("step %q was not recovered as complete: %q", step.ID, step.State)
+		}
+	}
+	if !strings.Contains(record.Result, "read-only remote postcondition") {
+		t.Fatalf("recovery result does not describe read-only verification: %q", record.Result)
+	}
+	if err := reopened.recoverByVerifiedPostconditions(plan.ID); err == nil {
+		t.Fatal("a completed operation must not be recovered a second time")
+	}
+}
+
 func TestOperationJournalBlocksNewPlansOverUnresolvedTarget(t *testing.T) {
 	journal, _ := newTestOperationJournal(t)
 	first := testJournalPlan(t)
