@@ -476,6 +476,8 @@ func (a *setupApp) createExistingDeploymentPlan(w http.ResponseWriter, r *http.R
 			ConfigSHA256: serviceInfo.ConfigSHA256,
 			ConfigSizeBytes: serviceInfo.ConfigSizeBytes,
 			ConfigMode: serviceInfo.ConfigMode,
+			APIListenPort: serviceInfo.APIListenPort,
+			UIListenPort: serviceInfo.UIListenPort,
 		},
 		Actions: []string{
 			fmt.Sprintf("Upgrade the existing deployment %s on Master node %s; preserve the single-node embedded SQLite profile.", manifest.DeploymentID, manifest.MasterNodeID),
@@ -485,7 +487,7 @@ func (a *setupApp) createExistingDeploymentPlan(w http.ResponseWriter, r *http.R
 			"The installer preserves custom listener/database settings, but updates /etc/euryphos/euryphos.env: it removes only legacy default values EURYPHOS_ONLINE_GRACE_SECONDS=90 and EURYPHOS_JOB_STALE_SECONDS=180, retires legacy EURYPHOS_ADMIN_TOKEN/EURYPHOS_ENROLLMENT_TOKEN entries, and adds EURYPHOS_API_LISTEN=0.0.0.0:80 only if absent. These compatibility edits are not reverted by the application/SQLite rollback; any manual restoration must be reviewed separately.",
 			serviceImpact,
 			"If the new service, API health check or web UI check fails, restore the previous release and systemd unit, restore the verified pre-upgrade SQLite backup, and restore the prior active/inactive service state.",
-			"Update the deployment manifest only after the new release passes its required health checks. Do not reboot the Debian CT or Proxmox host.",
+			fmt.Sprintf("Preserve and verify the configured API listener on TCP %d and web listener on TCP %d after activation; update the deployment manifest only after required health checks pass. Do not reboot the Debian CT or Proxmox host.", serviceInfo.APIListenPort, serviceInfo.UIListenPort),
 		},
 		targetRef: target,
 		installer: append([]byte(nil), script...),
@@ -619,6 +621,8 @@ func (a *setupApp) approveExistingDeploymentPlan(w http.ResponseWriter, r *http.
 		serviceInfo.ConfigSHA256 != plan.Existing.ConfigSHA256 ||
 		serviceInfo.ConfigSizeBytes != plan.Existing.ConfigSizeBytes ||
 		serviceInfo.ConfigMode != plan.Existing.ConfigMode ||
+		serviceInfo.APIListenPort != plan.Existing.APIListenPort ||
+		serviceInfo.UIListenPort != plan.Existing.UIListenPort ||
 		serviceInfo.ActiveState != plan.Existing.ServiceState ||
 		refreshed.Fingerprint != plan.Target.Fingerprint {
 		a.mu.Lock()
