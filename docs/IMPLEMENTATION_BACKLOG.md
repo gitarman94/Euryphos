@@ -36,8 +36,8 @@ The following is the baseline to preserve and verify against source before each 
 - The Master now owns a version-1 deployment manifest at `/var/lib/euryphos/deployment/manifest.json`; the authenticated manifest API reads it. The Debian installer creates/preserves it on first install/upgrades.
 - `cmd/euryphos-setup` is an initial workstation-driven Setup app: local loopback browser UI, SSH password/private-key/agent authentication, first-use host-key verification, Debian 13/root preflight, Basic Master + SQLite install, health check and first primary-admin bootstrap. It measures cgroup-aware CPU/RAM, `/var/lib` disk capacity and TCP 80/8080; occupied ports and unreachable GitHub access block installation. Plan generation checks the exact pinned GitHub source-archive endpoint (HTTPS where target `curl` is available; otherwise TCP-only reachability is explicitly reported) and checks configured Debian APT repositories by downloading signed indexes into temporary state/cache directories with APT update hooks disabled. The review screen displays a SHA-256-bound plan (target, actions, source commit and installer checksum); approval rechecks the remote blockers and executes the exact installer bytes held in memory. Plans expire after 15 minutes and are consumed once. Custom remains disabled, and existing Euryphos installations are not overwritten.
 - `scripts/cluster-update.sh` remains an interim HTTPS-based helper for an existing one-Master deployment; it is not the fresh-install path and requires a trusted HTTPS certificate.
-- Main Server now has a separate Maintenance navigation area. Local account creation, role changes, enable/disable, administrator-driven password resets, authenticated self-service password changes and the audit log are available there. Self-service change requires the current password, enforces the 15-character minimum, revokes all active sessions and is audited; failed current-password attempts are audited. The primary administrator cannot be disabled or demoted. Forgotten-password recovery, certificate lifecycle, service controls, backup/restore, database maintenance and launching Setup from Maintenance are still outstanding.
-- NATS, external database backend, certificate/PKI and HTTPS runtime, Custom/multi-node Setup, the remaining Maintenance modules (recovery, certificate/service/database/backup/deployment controls), full lifecycle orchestration, telemetry pipeline and full fleet-management actions are not implemented.
+- Main Server now has a separate Maintenance navigation area. Local account creation, role changes, enable/disable, administrator-driven password resets, authenticated self-service password changes and the audit log are available there. Self-service change requires the current password, enforces the 15-character minimum, revokes all active sessions and is audited; failed current-password attempts are audited. The primary administrator cannot be disabled or demoted. The root/installer break-glass password reset, verified backup/restore, operator-triggered SQLite checks/optimization and live settings are implemented for the current profile. Certificate lifecycle, privileged service controls and launching workstation Setup from Maintenance remain outstanding dependencies.
+- NATS, external database backend, certificate/PKI and HTTPS runtime, Custom/multi-node Setup, certificate/service-control Maintenance dependencies, scheduled retention/archive, full lifecycle orchestration, telemetry pipeline and full fleet-management actions are not implemented.
 
 Re-check source and latest CI before relying on this list. Do not treat an earlier successful CI run as evidence for code changed afterward.
 
@@ -103,9 +103,24 @@ Acceptance:
 
 ### P1.5 Manifest-driven reconfiguration and remote update orchestration
 
+#### P1.5.1 Durable workstation operation journal foundation
+
+Implemented for the current workstation-driven Basic initial-install workflow:
+- Setup writes a versioned JSON operation journal under the current workstation account private configuration directory (\`Euryphos/setup/operations.json\`); the exact resolved path is printed at launch.
+- A reviewed plan is persisted with its digest, expiry, source commit, installer SHA-256, actions and target identity. Operator approval is recorded against the exact plan digest before execution starts.
+- The journal records operation state, timestamps, bounded event history, per-target steps, attempt counts, step results and recovery metadata. The initial-install transfer, installer execution and Master health-check steps are persisted individually.
+- Journal updates use a same-directory temporary file, owner-only permissions, file flush and atomic rename. Malformed, oversized, unexpected-version and symlink journal files fail closed rather than being silently replaced.
+- The persistent Setup UI shows recent operations and their per-step status. A restarted Setup process converts any approved/running operation to \`interrupted\`, marks any active step accordingly, and requires manual inspection of the remote host.
+- SSH passwords, private keys, key passphrases, agent identities, session material and downloaded installer bytes are never stored in the journal. Only connection identity and integrity metadata are persisted.
+- Interrupted or failed operations are not replayed automatically. The current initial-install steps carry explicit safe/manual-review policies; the journal records recovery guidance but does not claim a general resume or rollback engine.
+
+Remaining in P1.5:
+- Add explicit operator-driven resume/retry only for steps whose idempotency and remote postconditions have been verified; ambiguous side effects must require manual inspection.
+- Add a durable multi-node operation/step model with ordered execution, bounded concurrency, per-node results and tested partial-failure handling.
+- Keep rollback eligibility separate from rollback execution. Enable a rollback action only after the affected component has a concrete backup, restore, health-check and rollback contract.
+
 - Keep the deployment manifest on the Master as the sole source of truth; do not require operators to maintain or carry a local cluster layout file.
 - Extend the workstation Setup UI to connect to existing nodes over authenticated SSH and read the Master manifest from /var/lib/euryphos/deployment/manifest.json. The clean-install bootstrap must not depend on the Master HTTPS endpoint.
-- Add a durable Setup operation journal with plan, approval, per-node steps, progress, results, retry/resume state and rollback metadata.
 - Expand Setup to handle reinstall/repair, adding/removing nodes, topology changes and coordinated Euryphos component upgrades.
 - The orchestration engine must order dependencies, verify all nodes before mutation, enforce concurrency limits, stop on unsafe partial state and resume/rollback only where component contracts allow.
 - Continue to separate operator authentication from host authorization. Current workstation app uses SSH password, key or agent; AD-style usernames work only when the target SSH/PAM authentication accepts them. GSSAPI/Kerberos and Entra/Azure-specific SSH auth remain future adapters.
