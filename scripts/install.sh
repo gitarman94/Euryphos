@@ -89,8 +89,22 @@ upgrade_installation() {
   upgrade_rollback() {
     set +e
     log "Restoring prior release and server configuration; the live database will not be overwritten."
-    systemctl stop "$SERVICE" >/dev/null 2>&1
-    temp_link="$CURRENT_LINK.rollback.$$"; rm -f "$temp_link"
+    if ! systemctl stop "$SERVICE" >/dev/null 2>&1; then
+      rollback_failed=1
+      printf '__EURYPHOS_UPGRADE_ROLLBACK__=incomplete\\n'
+      log "ERROR: could not stop the candidate service; the active release link and configuration were not changed by rollback."
+      set -e
+      return 0
+    fi
+    current_state="$(systemctl show "$SERVICE" --property=ActiveState --value 2>/dev/null || true)"
+    case "$current_state" in inactive|failed|dead) ;; *)
+      rollback_failed=1
+      printf '__EURYPHOS_UPGRADE_ROLLBACK__=incomplete\\n'
+      log "ERROR: candidate service state '$current_state' is not stopped; refusing to switch the active release link."
+      set -e
+      return 0
+    esac
+    temp_link="$CURRENT_LINK.rollback.$"; rm -f "$temp_link"
     ln -s "$old_target" "$temp_link" && mv -Tf "$temp_link" "$CURRENT_LINK" || rollback_failed=1
     cp -a "$backup_path/euryphos.env" "$ENV_FILE" || rollback_failed=1
     cp -a "$backup_path/manifest.json" "$MANIFEST_FILE" || rollback_failed=1
@@ -126,6 +140,7 @@ upgrade_installation() {
       fi
     fi
     [[ -z "$tmp_dir" ]] || rm -rf "$tmp_dir"
+    if [[ -n "$stage_dir" && -d "$stage_dir" && "$stage_dir" == "$RELEASES_DIR/".* ]]; then rm -rf -- "$stage_dir"; fi
     [[ -z "$STAGED_MANIFEST_FILE" ]] || rm -f "$STAGED_MANIFEST_FILE"
     exit "$status"
   }
@@ -167,6 +182,7 @@ upgrade_installation() {
   chown -R root:root "$stage_dir"; chmod 0755 "$stage_dir" "$stage_dir/euryphos-server"
   su -s /bin/sh euryphos -c 'test -x "$1" && test -r "$1"' sh "$stage_dir/euryphos-server" || die "Service account cannot access staged release."
   mv "$stage_dir" "$new_release" || die "Could not publish staged release."
+  stage_dir=""
 
   backup_root="$BACKUP_DIR/upgrades"
   [[ ! -L "$backup_root" ]] || die "Upgrade backup path is a symlink."
@@ -216,7 +232,13 @@ upgrade_installation() {
   db_after="$(sqlite3 -readonly "$db_path" 'PRAGMA quick_check;' 2>/dev/null || true)"
   [[ "$db_after" == "ok" ]] || die "SQLite quick_check failed after upgrade."
   version_check="$(sqlite3 -readonly "$db_path" 'SELECT COALESCE(MAX(version),0) FROM schema_migrations;' 2>/dev/null || printf '0')"
-  [[ "$version_check" =~ ^[0-9]+$ && "$version_check" -eq "$schema_version" ]] || die "Database schema $version_check does not match pinned source schema $schema_version."
+  [[ "$version_check" =~ ^[0-9]+$ ]] || die "Could not verify database schema after upgrade."
+  if [[ "$active_state" == "active" ]]; then
+    [[ "$version_check" -eq "$schema_version" ]] || die "Active service did not complete the pinned database schema migration (found $version_check; expected $schema_version)."
+  else
+    [[ "$version_check" -eq "$db_schema" ]] || die "Previously inactive service unexpectedly changed its database schema."
+    log "The service was inactive before upgrade; database migrations are deferred until the operator next starts the service."
+  fi
 
   stage_deployment_manifest
   [[ -s "$STAGED_MANIFEST_FILE" ]] || die "Updated deployment manifest staging failed."
