@@ -374,7 +374,7 @@ func inspectRemoteExistingOperationStage(client *ssh.Client, operation setupOper
 	case "missing":
 		return existingOperationStageReceipt{State: state}, nil
 	case "partial", "conflict":
-		return existingOperationStageReceipt{State: state}, errors.New("the private staging directory contains an incomplete or unexpected artifact; inspect it on the target before retrying")
+		return existingOperationStageReceipt{State: state}, nil
 	case "staged":
 		receipt, err := parseExistingOperationStageOutput(output, operation, operation.ExistingOperation.Artifact, 0, time.Time{})
 		if err != nil {
