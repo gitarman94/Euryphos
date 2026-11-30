@@ -109,6 +109,60 @@ func TestExistingDeploymentOperationBindsReviewReleaseAndRecoveryEvidence(t *tes
 	}
 }
 
+func TestExistingOperationCreationIsAtomicAndRequiresSavedReviewDigest(t *testing.T) {
+	configDir := t.TempDir()
+	store, err := openSetupJournalStoreAt(configDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, evidence, now := existingOperationTestInputs(t)
+	if err := store.upsert(review); err != nil {
+		t.Fatalf("persist source review: %v", err)
+	}
+	if _, err := store.createExistingDeploymentOperationFromJournal(
+		review.ID, strings.Repeat("0", 64), evidence, now,
+	); err == nil {
+		t.Fatal("operation was created from a mismatched review digest")
+	}
+	operation, err := store.createExistingDeploymentOperationFromJournal(
+		review.ID, review.PlanDigest, evidence, now,
+	)
+	if err != nil {
+		t.Fatalf("create operation from saved review: %v", err)
+	}
+	if operation.Kind != "existing_operation" || operation.Status != setupOperationApprovalPending {
+		t.Fatalf("unexpected operation kind/state: %q/%q", operation.Kind, operation.Status)
+	}
+	items := store.list()
+	if len(items) != 2 {
+		t.Fatalf("journal contains %d records, want source review plus new operation", len(items))
+	}
+	foundReview, foundOperation := false, false
+	for _, item := range items {
+		switch item.Kind {
+		case "existing_review":
+			foundReview = item.ID == review.ID && item.Status == setupOperationReviewed
+		case "existing_operation":
+			foundOperation = item.ID == operation.ID && item.Status == setupOperationApprovalPending
+		}
+	}
+	if !foundReview || !foundOperation {
+		t.Fatalf("source review was changed or approval record was not persisted: %+v", items)
+	}
+	if _, err := store.createExistingDeploymentOperationFromJournal(
+		review.ID, review.PlanDigest, evidence, now,
+	); err == nil {
+		t.Fatal("the same read-only review was used to create a second operation")
+	}
+	reloaded, err := openSetupJournalStoreAt(configDir)
+	if err != nil {
+		t.Fatalf("reload journal: %v", err)
+	}
+	if len(reloaded.list()) != 2 {
+		t.Fatalf("journal reload lost operation records: %+v", reloaded.list())
+	}
+}
+
 func TestExistingDeploymentOperationRequiresFreshReviewAndOffHostMatch(t *testing.T) {
 	review, evidence, now := existingOperationTestInputs(t)
 	stale := review
