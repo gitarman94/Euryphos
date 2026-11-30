@@ -176,6 +176,40 @@ func TestInspectExistingUpgradeFactsRejectsJournalTampering(t *testing.T) {
 	}
 }
 
+func TestLifecycleUpgradeLockProbeBindsOperationAndParsesBusyState(t *testing.T) {
+	id := "1123456789abcdef0123456789abcdef"
+	lockPath := "/run/lock/euryphos-setup-upgrade-" + id + ".lock"
+	script, err := lifecycleUpgradeLockProbeScript(id)
+	if err != nil { t.Fatal(err) }
+	if strings.Contains(script, "__LOCK_PATH__") || !strings.Contains(script, lockPath) ||
+		!strings.Contains(script, "umask 077") || !strings.Contains(script, "0:0:600") {
+		t.Fatal("remote lock probe is not bound to the operation or private root-owned lock")
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil { t.Skip("bash is unavailable") }
+	cmd := exec.Command(bash, "-n")
+	cmd.Stdin = strings.NewReader(script)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("remote lock probe script has invalid Bash syntax: %v: %s", err, output)
+	}
+	for _, state := range []string{"idle", "busy"} {
+		output := lifecycleHelperMarker + state + "|" + lockPath + "\n"
+		got, err := parseLifecycleUpgradeLockOutput(output, id)
+		if err != nil || got != state {
+			t.Fatalf("%s lock response rejected: state=%q err=%v", state, got, err)
+		}
+	}
+	if _, err := parseLifecycleUpgradeLockOutput(lifecycleHelperMarker+"busy|/tmp/not-the-lock\n", id); err == nil {
+		t.Fatal("lock probe accepted an unexpected lock path")
+	}
+	if _, err := parseLifecycleUpgradeLockOutput(lifecycleHelperMarker+"idle|"+lockPath+"\nunexpected\n", id); err == nil {
+		t.Fatal("lock probe accepted trailing remote output")
+	}
+	if _, err := lifecycleUpgradeLockProbeScript("../bad"); err == nil {
+		t.Fatal("lock probe accepted an invalid operation identity")
+	}
+}
+
 func TestLifecycleExecutorRejectsUnsafeStagingPathsAndInvalidDigests(t *testing.T) {
 	validID := "/tmp/euryphos-upgrade-1123456789abcdef0123456789abcdef.sh"
 	validSHA := strings.Repeat("a", 64)
