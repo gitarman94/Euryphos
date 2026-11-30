@@ -457,7 +457,7 @@ func setupManifestInspectionOutput(t *testing.T, manifest setupDeploymentManifes
 		t.Fatal(err)
 	}
 	header := fmt.Sprintf(
-		"%sready|1000|1000|1000|1000|600|%d|1000|1000|700|1000|1000|700\\n",
+		"%sready|1000|1000|1000|1000|600|%d|1000|1000|700|1000|1000|700\n",
 		setupManifestStatusMarker, len(data),
 	)
 	return header + string(data)
@@ -486,13 +486,13 @@ func TestSetupDeploymentManifestInspectionRejectsUnsafeRemoteFileStates(t *testi
 		"invalid_owner", "invalid_mode", "insecure_permissions", "invalid_size",
 	} {
 		t.Run(state, func(t *testing.T) {
-			output := setupManifestStatusMarker + state + "\\n"
+			output := setupManifestStatusMarker + state + "\n"
 			if _, _, err := parseSetupDeploymentManifestOutput(output); err == nil {
 				t.Fatalf("unsafe remote manifest state %q was accepted", state)
 			}
 		})
 	}
-	if _, _, err := parseSetupDeploymentManifestOutput(setupManifestStatusMarker + "missing\\n"); err != errSetupManifestMissing {
+	if _, _, err := parseSetupDeploymentManifestOutput(setupManifestStatusMarker + "missing\n"); err != errSetupManifestMissing {
 		t.Fatalf("missing manifest error = %v, want errSetupManifestMissing", err)
 	}
 }
