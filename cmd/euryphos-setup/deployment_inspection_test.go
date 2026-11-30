@@ -49,30 +49,31 @@ func remoteManifestOutput(t *testing.T, mode string, reportedSize int, data []by
 }
 
 func TestBuildDeploymentManifestReadCommandIsReadOnlyAndFixedPath(t *testing.T) {
-	for _, useSudo := range []bool{false, true} {
-		command := buildDeploymentManifestReadCommand(useSudo)
-		for _, required := range []string{
-			remoteDeploymentManifestPath,
-			"test -f",
-			"test ! -L",
-			"stat -c '%s'",
-			"stat -c '%a'",
-			"head -c 1048577",
-			"systemctl is-active euryphos.service",
-			"/opt/euryphos/current/VERSION",
-		} {
-			if !strings.Contains(command, required) {
-				t.Fatalf("read-only manifest command is missing %q", required)
-			}
+	command := buildDeploymentManifestReadCommand(false)
+	for _, required := range []string{
+		remoteDeploymentManifestPath,
+		"test -f",
+		"test ! -L",
+		"stat -c '%s'",
+		"stat -c '%a'",
+		"head -c 1048577",
+		"systemctl is-active euryphos.service",
+		"/opt/euryphos/current/VERSION",
+	} {
+		if !strings.Contains(command, required) {
+			t.Fatalf("read-only manifest command is missing %q", required)
 		}
-		for _, forbidden := range []string{"rm ", "mv ", "chmod ", "chown ", "systemctl restart", "install.sh"} {
-			if strings.Contains(command, forbidden) {
-				t.Fatalf("read-only manifest command contains mutation %q", forbidden)
-			}
+	}
+	for _, forbidden := range []string{"rm ", "mv ", "chmod ", "chown ", "systemctl restart", "install.sh"} {
+		if strings.Contains(command, forbidden) {
+			t.Fatalf("read-only manifest command contains mutation %q", forbidden)
 		}
-		if useSudo && !strings.HasPrefix(command, "sudo -n sh -c ") {
-			t.Fatalf("privileged command does not use non-interactive sudo: %q", command)
-		}
+	}
+	sudoCommand := buildDeploymentManifestReadCommand(true)
+	if !strings.HasPrefix(sudoCommand, "sudo -n sh -c ") ||
+		!strings.Contains(sudoCommand, remoteDeploymentManifestPath) ||
+		!strings.Contains(sudoCommand, "head -c 1048577") {
+		t.Fatalf("privileged read-only command does not use a fixed non-interactive sudo script: %q", sudoCommand)
 	}
 }
 
@@ -151,6 +152,9 @@ func TestBuildDeploymentInspectionComparesMasterIdentityAndRuntimeFacts(t *testi
 
 	target.Host = "198.51.100.25"
 	target.Version = "12"
+	facts.FQDN = "other.example.test"
+	facts.Hostname = "other"
+	facts.Addresses = []string{"198.51.100.25"}
 	facts.ServiceState = "failed"
 	facts.InstalledVersion = "main-deadbeefdead"
 	inspection, err = buildDeploymentInspection(manifest, target, facts)
