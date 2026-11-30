@@ -333,6 +333,9 @@ func (s *setupOperationStore) Get(id string) (setupOperationRecord, error) {
 	if err := decoder.Decode(new(any)); err != io.EOF {
 		return setupOperationRecord{}, errors.New("Setup operation journal record contains trailing data")
 	}
+	if record.ID != id {
+		return setupOperationRecord{}, errors.New("Setup operation journal filename does not match its identity")
+	}
 	if record.Kind == "upgrade" && record.Plan.Operation == "upgrade" &&
 		record.ExecutionStartedAt == nil &&
 		(record.Plan.TargetSnapshot.Host == "" || record.Plan.Existing == nil ||
@@ -353,9 +356,6 @@ func (s *setupOperationStore) Get(id string) (setupOperationRecord, error) {
 	}
 	if err := validateSetupOperationRecord(record); err != nil {
 		return setupOperationRecord{}, fmt.Errorf("validate Setup operation journal record: %w", err)
-	}
-	if record.ID != id {
-		return setupOperationRecord{}, errors.New("Setup operation journal filename does not match its identity")
 	}
 	return record, nil
 }
