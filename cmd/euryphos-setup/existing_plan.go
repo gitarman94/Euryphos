@@ -228,7 +228,16 @@ func buildExistingDeploymentPlan(manifest setupDeploymentManifest, target target
 		addFinding("warning", "preview_only", "This report is informational only. It cannot approve, execute, resume or roll back a lifecycle operation.")
 	}
 
-	digestPayload := existingDeploymentPlanDigestPayload{
+	digest, err := calculateExistingDeploymentPlanDigest(plan)
+	if err != nil {
+		return existingDeploymentPlan{}, fmt.Errorf("calculate existing-deployment plan digest: %w", err)
+	}
+	plan.Digest = digest
+	return plan, nil
+}
+
+func calculateExistingDeploymentPlanDigest(plan existingDeploymentPlan) (string, error) {
+	payload := existingDeploymentPlanDigestPayload{
 		ID: plan.ID, GeneratedAt: plan.GeneratedAt, ValidUntil: plan.ValidUntil,
 		Operation: plan.Operation, OperationLabel: plan.OperationLabel,
 		Disposition: plan.Disposition, ExecutionEnabled: plan.ExecutionEnabled,
@@ -239,13 +248,12 @@ func buildExistingDeploymentPlan(manifest setupDeploymentManifest, target target
 		Impact: plan.Impact, RequiredChecks: plan.RequiredChecks,
 		UnsupportedReasons: plan.UnsupportedReasons,
 	}
-	encoded, err := json.Marshal(digestPayload)
+	encoded, err := json.Marshal(payload)
 	if err != nil {
-		return existingDeploymentPlan{}, fmt.Errorf("encode existing-deployment plan: %w", err)
+		return "", err
 	}
 	digest := sha256.Sum256(encoded)
-	plan.Digest = hex.EncodeToString(digest[:])
-	return plan, nil
+	return hex.EncodeToString(digest[:]), nil
 }
 
 func setupManifestMasterNode(manifest setupDeploymentManifest) (setupDeploymentNode, bool) {
