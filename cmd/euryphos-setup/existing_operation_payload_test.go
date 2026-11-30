@@ -61,7 +61,6 @@ func TestPayloadPreparationScriptIsPrivateAllowlistedAndNonActivating(t *testing
 	if strings.Contains(command, " -- 1 ") {
 		t.Error("payload preparation command contains a placeholder archive size")
 	}
-	_ = strconv.Itoa
 }
 
 func TestPayloadOutputParserAndReceiptDigestBindFourExactFiles(t *testing.T) {
@@ -106,7 +105,7 @@ func TestPayloadOutputParserAndReceiptDigestBindFourExactFiles(t *testing.T) {
 		"__EURYPHOS_PAYLOAD_SERVICE_SHA256__=" + strings.Repeat("2", 64) + "\n" +
 		"__EURYPHOS_PAYLOAD_LICENSE_SIZE__=1024\n" +
 		"__EURYPHOS_PAYLOAD_LICENSE_SHA256__=" + strings.Repeat("3", 64) + "\n" +
-		"__EURYPHOS_PAYLOAD_VERSION_SIZE__=8\n" +
+		"__EURYPHOS_PAYLOAD_VERSION_SIZE__="+strconv.Itoa(len(evidence.VersionTag)+1)+"\n" +
 		"__EURYPHOS_PAYLOAD_VERSION_SHA256__=" + strings.Repeat("4", 64) + "\n"
 	preparedAt := stagedAt.Add(time.Second)
 	receipt, err := parseExistingOperationPayloadOutput(output, operation, preparedAt)
