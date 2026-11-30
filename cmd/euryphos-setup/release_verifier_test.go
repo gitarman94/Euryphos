@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -25,6 +26,7 @@ type fakeSetupGHRunner struct {
 	sourceRef    string
 	sourceCommit string
 	verifyCalls  [][]string
+	outputOverride []byte
 	reject       bool
 }
 
@@ -49,6 +51,9 @@ func (f *fakeSetupGHRunner) Run(_ context.Context, executable string, args ...st
 			return nil, fmt.Errorf("verification rejected")
 		}
 		f.verifyCalls = append(f.verifyCalls, append([]string(nil), args...))
+		if f.outputOverride != nil {
+			return append([]byte(nil), f.outputOverride...), nil
+		}
 		filename := args[2]
 		data, err := osReadFile(filename)
 		if err != nil {
@@ -237,9 +242,7 @@ func TestSetupReleaseVerifierFailsBeforeAttestationOnChecksumMismatch(t *testing
 }
 
 func TestSetupReleaseVerifierRejectsMissingGHAndWrongVersion(t *testing.T) {
-	verifier, gh, versionTag, _ := releaseVerifierFixture(t, "amd64", true)
-	ghVersion := *gh
-	ghVersion.repositoryID = "123456789"
+	verifier, _, versionTag, _ := releaseVerifierFixture(t, "amd64", true)
 	verifier.gh = &unavailableSetupGHRunner{}
 	if _, err := verifier.Verify(context.Background(), versionTag, "amd64"); err == nil {
 		t.Fatal("release verification succeeded without GitHub CLI")
