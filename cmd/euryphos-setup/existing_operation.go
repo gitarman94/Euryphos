@@ -84,6 +84,14 @@ type setupExistingOperationRecord struct {
 	PayloadReceiptSHA256        string                          `json:"payload_receipt_sha256,omitempty"`
 	PayloadPreflightSHA256      string                          `json:"payload_preflight_sha256,omitempty"`
 	PayloadPreflightAt          *time.Time                      `json:"payload_preflight_at,omitempty"`
+	PublishedAt                *time.Time                      `json:"published_at,omitempty"`
+	PublishedReleasePath       string                          `json:"published_release_path,omitempty"`
+	PublishedVersionDirName    string                          `json:"published_version_dir_name,omitempty"`
+	PublishedVersion           string                          `json:"published_version,omitempty"`
+	PublishedManifestSHA256    string                          `json:"published_manifest_sha256,omitempty"`
+	PublishedReceiptSHA256     string                          `json:"published_receipt_sha256,omitempty"`
+	PublishedPreflightSHA256   string                          `json:"published_preflight_sha256,omitempty"`
+	PublishedPreflightAt       *time.Time                      `json:"published_preflight_at,omitempty"`
 }
 
 func newExistingDeploymentOperation(review setupOperation, artifact setupReleaseVerificationEvidence, now time.Time) (setupOperation, error) {
@@ -487,6 +495,30 @@ func validateExistingOperationRecord(operation setupOperation) error {
 			!setupPlanDigestPattern.MatchString(record.PayloadPreflightSHA256) ||
 			!successfulExistingOperationStep(operation, "payload_preparation") {
 			return errors.New("existing-deployment prepared-payload receipt is invalid")
+		}
+	}
+
+	if record.PublishedAt == nil {
+		if record.PublishedReleasePath != "" || record.PublishedVersionDirName != "" ||
+			record.PublishedVersion != "" || record.PublishedManifestSHA256 != "" ||
+			record.PublishedReceiptSHA256 != "" || record.PublishedPreflightSHA256 != "" ||
+			record.PublishedPreflightAt != nil ||
+			successfulExistingOperationStep(operation, "release_publication") {
+			return errors.New("existing-deployment published-release metadata is incomplete")
+		}
+	} else {
+		expectedDirName := existingOperationVersionDirectoryName(record.Artifact.VersionTag, record.Artifact.AssetSHA256)
+		expectedPath := "/opt/euryphos/releases/" + expectedDirName
+		if record.PayloadPreparedAt == nil || record.PublishedPreflightAt == nil ||
+			record.PublishedPreflightAt.IsZero() || !record.PublishedPreflightAt.After(*record.PayloadPreparedAt) ||
+			!record.PublishedAt.After(*record.PublishedPreflightAt) ||
+			record.PublishedReleasePath != expectedPath || record.PublishedVersionDirName != expectedDirName ||
+			record.PublishedVersion != record.Artifact.VersionTag ||
+			record.PublishedManifestSHA256 != record.PayloadManifestSHA256 ||
+			!setupPlanDigestPattern.MatchString(record.PublishedReceiptSHA256) ||
+			!setupPlanDigestPattern.MatchString(record.PublishedPreflightSHA256) ||
+			!successfulExistingOperationStep(operation, "release_publication") {
+			return errors.New("existing-deployment published-release receipt is invalid")
 		}
 	}
 
