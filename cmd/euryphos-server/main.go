@@ -38,16 +38,23 @@ type Server struct {
 	uiPort                  string
 	config                  *ConfigManager
 	deploymentManifestPath  string
+	dbPath                  string
+	backupDir               string
+	startedAt               time.Time
 }
 
 type response map[string]any
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "reset-primary-password" {
-		if err := runResetPasswordCLI(); err != nil {
-			log.Fatal(err)
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "reset-primary-password":
+			if err := runResetPasswordCLI(); err != nil { log.Fatal(err) }
+			return
+		case "restore-database":
+			if err := runRestoreDatabaseCLI(os.Args[2:]); err != nil { log.Fatal(err) }
+			return
 		}
-		return
 	}
 	if err := run(); err != nil {
 		log.Fatal(err)
@@ -55,7 +62,8 @@ func main() {
 }
 
 func run() error {
-	db, err := openDatabase(env("EURYPHOS_DB_PATH", "./data/euryphos.db"))
+	dbPath := env("EURYPHOS_DB_PATH", "./data/euryphos.db")
+	db, err := openDatabase(dbPath)
 	if err != nil {
 		return err
 	}
@@ -97,11 +105,13 @@ func run() error {
 	if uiAddr == apiAddr {
 		return errors.New("EURYPHOS_LISTEN and EURYPHOS_API_LISTEN must use different addresses")
 	}
-	s := &Server{db: db, config: config, onlineGrace: time.Duration(graceSeconds) * time.Second,
+	s := &Server{db: db, dbPath: dbPath,
+		backupDir: env("EURYPHOS_BACKUP_DIR", "/var/lib/euryphos/backups"),
+		config: config, onlineGrace: time.Duration(graceSeconds) * time.Second,
 		jobStaleAfter: time.Duration(jobStaleSeconds) * time.Second,
 		deploymentManifestPath: defaultDeploymentManifestPath,
 		cookieSecure: !strings.EqualFold(env("EURYPHOS_COOKIE_SECURE", "true"), "false"),
-		uiPort: listenPort(uiAddr, "8080")}
+		uiPort: listenPort(uiAddr, "8080"), startedAt: time.Now().UTC()}
 
 	uiListener, err := net.Listen(serverListenNetwork, uiAddr)
 	if err != nil {
@@ -198,6 +208,12 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/setup", s.completeSetup)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.admin(s.logoutSession))
 	mux.HandleFunc("POST /api/v1/auth/password", s.admin(s.changeOwnPassword))
+	mux.HandleFunc("GET /api/v1/maintenance/database", s.admin(s.maintenanceDatabaseStatus))
+	mux.HandleFunc("POST /api/v1/maintenance/database/check", s.admin(s.maintenanceDatabaseCheck))
+	mux.HandleFunc("POST /api/v1/maintenance/database/optimize", s.admin(s.optimizeMaintenanceDatabase))
+	mux.HandleFunc("GET /api/v1/maintenance/database/backups", s.admin(s.listMaintenanceBackups))
+	mux.HandleFunc("POST /api/v1/maintenance/database/backups", s.admin(s.createMaintenanceBackup))
+	mux.HandleFunc("GET /api/v1/maintenance/database/backups/{name}", s.admin(s.downloadMaintenanceBackup))
 	mux.HandleFunc("GET /api/v1/audit", s.admin(s.auditList))
 	mux.HandleFunc("GET /api/v1/settings", s.admin(s.listServerSettings))
 	mux.HandleFunc("GET /api/v1/deployment/manifest", s.admin(s.deploymentManifest))
