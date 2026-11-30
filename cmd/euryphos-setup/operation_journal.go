@@ -423,6 +423,9 @@ func (s *setupOperationStore) RecoverActive() error {
 			continue
 		}
 		now := time.Now().UTC()
+		if record.ExecutionStartedAt != nil && now.Before(*record.ExecutionStartedAt) {
+			now = *record.ExecutionStartedAt
+		}
 		record.State = "needs_reconciliation"
 		record.Reconcile = true
 		record.FinishedAt = &now
