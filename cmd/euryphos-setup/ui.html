@@ -670,6 +670,56 @@ function renderOperationHistory(items,available,error){
          " · SHA-256 "+record.activation_baseline.digest+
          ". No live changes were made; activation remains disabled.";
         entry.append(baseline);
+        if(record.final_rollback_backup_at){
+         const finalBackup=document.createElement("p");
+         finalBackup.textContent="Final stopped-service SQLite rollback snapshot "+record.final_rollback_backup_name+
+          " · "+record.final_rollback_backup_size_bytes+" bytes · SHA-256 "+record.final_rollback_backup_sha256+
+          " · "+new Date(record.final_rollback_backup_at).toLocaleString()+".";
+         entry.append(finalBackup);
+         const finalInspect=document.createElement("button");
+         finalInspect.type="button";finalInspect.textContent="Inspect final rollback snapshot (read-only)";
+         const finalInspectResult=document.createElement("p");finalInspectResult.className="notice hidden";
+         finalInspect.onclick=()=>inspectFinalRollbackSnapshotFromUI(op,finalInspectResult,finalInspect);
+         entry.append(finalInspect,finalInspectResult);
+         if(record.final_rollback_offhost_verified_at){
+          const offhost=document.createElement("p");
+          offhost.textContent="Final rollback snapshot off-host copy verified at "+
+           new Date(record.final_rollback_offhost_verified_at).toLocaleString()+
+           " · "+record.final_rollback_offhost_destination+
+           " · SHA-256 "+record.final_rollback_offhost_sha256+
+           ". This recovery gate is complete; activation remains disabled.";
+          entry.append(offhost);
+         }else{
+          const offhostNote=document.createElement("p");
+          offhostNote.textContent="Copy the exact final snapshot file from /var/lib/euryphos/backups to the approved off-host destination, then select that local copy here. Setup streams it for hashing and checks the target-side snapshot again; it does not save another copy.";
+          const offhostFile=document.createElement("input");
+          offhostFile.type="file";offhostFile.accept=".sqlite,application/octet-stream";
+          offhostFile.setAttribute("aria-label","Select final off-host rollback snapshot copy");
+          const offhostDestination=document.createElement("input");
+          offhostDestination.type="text";offhostDestination.maxLength=128;
+          offhostDestination.value=op.off_host_destination||"";
+          offhostDestination.placeholder="Previously approved off-host destination label";
+          const offhostButton=document.createElement("button");
+          offhostButton.type="button";offhostButton.textContent="Verify final rollback off-host copy";
+          const offhostResult=document.createElement("p");offhostResult.className="notice hidden";
+          offhostButton.onclick=()=>verifyFinalRollbackOffHostFromUI(op,offhostFile,offhostDestination,offhostResult,offhostButton);
+          entry.append(offhostNote,offhostFile,offhostDestination,offhostButton,offhostResult);
+         }
+        }else if(record.final_rollback_backup_name){
+         const finalInspect=document.createElement("button");
+         finalInspect.type="button";finalInspect.textContent="Inspect interrupted final snapshot (read-only)";
+         const finalInspectResult=document.createElement("p");finalInspectResult.className="notice hidden";
+         finalInspect.onclick=()=>inspectFinalRollbackSnapshotFromUI(op,finalInspectResult,finalInspect);
+         entry.append(finalInspect,finalInspectResult);
+        }else{
+         const finalNote=document.createElement("p");
+         finalNote.textContent="Final recovery snapshot capture requires euryphos.service to already be inactive. Stop the service through your approved maintenance procedure first. Setup will not stop or start it; this step only creates and verifies a SQLite snapshot.";
+         const finalButton=document.createElement("button");
+         finalButton.type="button";finalButton.textContent="Capture final rollback snapshot (service must already be stopped)";
+         const finalResult=document.createElement("p");finalResult.className="notice hidden";
+         finalButton.onclick=()=>createFinalRollbackSnapshotFromUI(op,finalResult,finalButton);
+         entry.append(finalNote,finalButton,finalResult);
+        }
        }else{
         const activationNote=document.createElement("p");
         activationNote.textContent="Capture the current activation baseline before any future service change. Setup rechecks the target, recovery copies, signed release, current symlink, systemd state, configuration and SQLite/WAL identity. This action is read-only and does not stop the service.";
@@ -885,6 +935,77 @@ async function preflightExistingDeploymentOperation(operation,fileInput,destinat
   status.className="notice bad";status.textContent=e.message;
  }finally{
   button.disabled=false;button.textContent="Re-verify recovery and release before staging";
+ }
+}
+async function createFinalRollbackSnapshotFromUI(operation,status,button){
+ button.disabled=true;button.textContent="Verifying stopped service and capturing SQLite snapshot…";
+ status.className="notice";status.textContent="Setup will proceed only if systemd already reports euryphos.service inactive with MainPID 0 and the old release, unit, configuration and database schema still match the saved baseline. Setup will not stop or start the service.";
+ status.classList.remove("hidden");
+ try{
+  const result=await api("/api/create-final-existing-deployment-rollback-snapshot",{operation_id:operation.id});
+  const data=result.data||{};
+  if(data.activation_enabled!==false||data.execution_enabled!==false)throw new Error("The server returned an unexpected activation/execution state.");
+  status.className="notice good";
+  status.textContent="Final SQLite snapshot created: "+data.backup_name+
+   " · "+data.backup_size_bytes+" bytes · SHA-256 "+data.backup_sha256+
+   ". The service remains stopped; verify the off-host copy before activation.";
+  await refreshStatus();
+ }catch(e){
+  status.className="notice bad";status.textContent=e.message+
+   ". If the remote outcome may be uncertain, inspect the deterministic backup filename before retrying.";
+ }finally{
+  button.disabled=false;button.textContent="Capture final rollback snapshot (service must already be stopped)";
+ }
+}
+async function inspectFinalRollbackSnapshotFromUI(operation,status,button){
+ button.disabled=true;button.textContent="Inspecting final backup…";
+ status.className="notice";status.textContent="Read-only check of the deterministic final rollback snapshot. No file will be changed.";
+ status.classList.remove("hidden");
+ try{
+  const result=await api("/api/inspect-final-existing-deployment-rollback-snapshot",{operation_id:operation.id});
+  const data=result.data||{};
+  if(data.activation_enabled!==false||data.execution_enabled!==false)throw new Error("The server returned an unexpected execution state.");
+  status.className=data.requires_manual_inspection?"notice bad":"notice good";
+  status.textContent=(data.message||"Final snapshot inspection completed.")+
+   (data.backup_name?" · "+data.backup_name:"")+
+   (data.backup_size_bytes?" · "+data.backup_size_bytes+" bytes":"")+
+   (data.backup_sha256?" · SHA-256 "+data.backup_sha256:"");
+  await refreshStatus();
+ }catch(e){
+  status.className="notice bad";status.textContent=e.message;
+ }finally{
+  button.disabled=false;button.textContent="Inspect final rollback snapshot (read-only)";
+ }
+}
+async function verifyFinalRollbackOffHostFromUI(operation,fileInput,destinationInput,status,button){
+ const file=fileInput.files&&fileInput.files[0];
+ const destination=destinationInput.value.trim();
+ const record=operation.existing_operation||{};
+ if(!file){status.className="notice bad";status.textContent="Select the exact off-host copy of the final rollback snapshot.";return}
+ if(file.name!==record.final_rollback_backup_name){status.className="notice bad";status.textContent="The selected filename must match "+record.final_rollback_backup_name+".";return}
+ if(Number(file.size)!==Number(record.final_rollback_backup_size_bytes)){status.className="notice bad";status.textContent="The selected file size does not match the final target-side snapshot.";return}
+ if(destination!==(operation.off_host_destination||"")){status.className="notice bad";status.textContent="The destination label must match the previously approved off-host destination.";return}
+ const body=new FormData();
+ body.append("backup_file",file,file.name);
+ body.append("destination",destination);
+ const url="/api/verify-final-existing-deployment-rollback-offhost?operation_id="+encodeURIComponent(operation.id);
+ button.disabled=true;button.textContent="Hashing off-host snapshot…";
+ status.className="notice";status.textContent="Streaming the selected file for SHA-256 comparison and rechecking the exact backup on the target.";
+ status.classList.remove("hidden");
+ try{
+  const response=await fetch(url,{method:"POST",headers:{"X-Euryphos-Setup-Token":setupToken},body,cache:"no-store"});
+  const data=await response.json().catch(()=>({error:"Unexpected local Setup response"}));
+  if(!response.ok)throw new Error(data.error||"Off-host final snapshot verification failed");
+  if(data.activation_enabled!==false||data.execution_enabled!==false)throw new Error("The server returned an unexpected activation/execution state.");
+  status.className="notice good";
+  status.textContent="Off-host rollback snapshot verified: "+data.backup_name+
+   " · "+data.backup_size_bytes+" bytes · SHA-256 "+data.backup_sha256+
+   " · destination "+data.destination+". Activation remains disabled.";
+  await refreshStatus();
+ }catch(e){
+  status.className="notice bad";status.textContent=e.message;
+ }finally{
+  button.disabled=false;button.textContent="Verify final rollback off-host copy";
  }
 }
 async function captureExistingOperationActivationBaseline(operation,fileInput,destinationInput,status,button){
