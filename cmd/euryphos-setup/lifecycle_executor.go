@@ -209,7 +209,9 @@ func existingUpgradeConfigRestoreScript(operationID, expectedSHA, originalMode s
 	script := `set -euo pipefail
 config_dir="/etc/euryphos"
 config="$config_dir/euryphos.env"
-backup="/var/lib/euryphos/backups/euryphos-config-__OPERATION_ID__.env"
+data_root="/var/lib/euryphos"
+backup_dir="$data_root/backups"
+backup="$backup_dir/euryphos-config-__OPERATION_ID__.env"
 expected_sha="__EXPECTED_SHA__"
 expected_size="__EXPECTED_SIZE__"
 original_mode="__ORIGINAL_MODE__"
@@ -220,6 +222,12 @@ config_dir_mode="$(stat -c '%a' -- "$config_dir")"
 [[ "$config_dir_owner" == "0:0" && "$config_dir_mode" =~ ^[0-7]{3,4}$ ]] || { printf '__MARKER__unsafe_config_directory_permissions\n'; exit 41; }
 config_dir_mode_value=$((8#$config_dir_mode))
 (( (config_dir_mode_value & 0700) == 0700 && (config_dir_mode_value & 0022) == 0 )) || { printf '__MARKER__unsafe_config_directory_permissions\n'; exit 41; }
+[[ -d "$data_root" && ! -L "$data_root" ]] || { printf '__MARKER__unsafe_data_directory\n'; exit 41; }
+service_uid="$(id -u euryphos)"
+service_gid="$(id -g euryphos)"
+[[ "$(stat -c '%u:%g:%a' -- "$data_root")" == "$service_uid:$service_gid:700" ]] || { printf '__MARKER__unsafe_data_directory_permissions\n'; exit 41; }
+[[ -d "$backup_dir" && ! -L "$backup_dir" ]] || { printf '__MARKER__unsafe_backup_directory\n'; exit 41; }
+[[ "$(stat -c '%u:%g:%a' -- "$backup_dir")" == "$service_uid:$service_gid:700" ]] || { printf '__MARKER__unsafe_backup_directory_permissions\n'; exit 41; }
 [[ -f "$backup" && ! -L "$backup" && -s "$backup" ]] || { printf '__MARKER__config_backup_missing\n'; exit 42; }
 [[ "$(stat -c '%u:%g:%a' -- "$backup")" == "0:0:600" ]] || { printf '__MARKER__config_backup_permissions\n'; exit 43; }
 [[ "$(stat -c '%s' -- "$backup")" == "$expected_size" ]] || { printf '__MARKER__config_backup_size\n'; exit 44; }
