@@ -637,6 +637,38 @@ function renderOperationHistory(items,available,error){
      const inspectResult=document.createElement("p");inspectResult.className="notice hidden";
      inspect.onclick=()=>inspectExistingDeploymentStageFromUI(op,inspectResult,inspect);
      entry.append(staged,inspect,inspectResult);
+     if(record.payload_prepared_at){
+      const payload=document.createElement("p");
+      payload.textContent="Signed release payload prepared at "+record.payload_path+
+       " · version "+record.payload_version+
+       " · manifest SHA-256 "+record.payload_manifest_sha256+
+       " · "+new Date(record.payload_prepared_at).toLocaleString()+
+       ". It remains outside the active installation.";
+      const payloadInspect=document.createElement("button");
+      payloadInspect.type="button";payloadInspect.textContent="Verify prepared payload on target (read-only)";
+      const payloadInspectResult=document.createElement("p");payloadInspectResult.className="notice hidden";
+      payloadInspect.onclick=()=>inspectExistingDeploymentPayloadFromUI(op,payloadInspectResult,payloadInspect);
+      entry.append(payload,payloadInspect,payloadInspectResult);
+     }else{
+      const payloadInstructions=document.createElement("p");
+      payloadInstructions.textContent="To prepare the verified release without activating it, re-select the exact off-host SQLite backup. Setup repeats target, manifest, live SQLite, recovery and signed-release checks, then extracts only the four allowlisted release files into a separate private payload directory.";
+      const payloadFile=document.createElement("input");
+      payloadFile.type="file";payloadFile.accept=".sqlite,application/octet-stream";
+      payloadFile.setAttribute("aria-label","Re-select approved off-host SQLite recovery backup for payload preparation");
+      const payloadDestination=document.createElement("input");
+      payloadDestination.type="text";payloadDestination.maxLength=128;
+      payloadDestination.value=op.off_host_destination||"";
+      payloadDestination.placeholder="Previously approved off-host destination label";
+      const prepare=document.createElement("button");
+      prepare.type="button";prepare.textContent="Prepare verified payload (no activation)";
+      const prepareResult=document.createElement("p");prepareResult.className="notice hidden";
+      prepare.onclick=()=>prepareExistingDeploymentPayloadFromUI(op,payloadFile,payloadDestination,prepareResult,prepare);
+      const payloadInspect=document.createElement("button");
+      payloadInspect.type="button";payloadInspect.textContent="Inspect payload state (read-only)";
+      const payloadInspectResult=document.createElement("p");payloadInspectResult.className="notice hidden";
+      payloadInspect.onclick=()=>inspectExistingDeploymentPayloadFromUI(op,payloadInspectResult,payloadInspect);
+      entry.append(payloadInstructions,payloadFile,payloadDestination,prepare,payloadInspect,prepareResult,payloadInspectResult);
+     }
     }else{
      const instructions=document.createElement("p");
      instructions.textContent="Select the same off-host SQLite backup file that was verified for approval. Setup streams and hashes it again, re-verifies the target-side backup and release provenance, and stores a five-minute preflight fingerprint. The backup is not saved again.";
@@ -674,6 +706,13 @@ function renderOperationHistory(items,available,error){
      const inspectResult=document.createElement("p");inspectResult.className="notice hidden";
      inspect.onclick=()=>inspectExistingDeploymentStageFromUI(op,inspectResult,inspect);
      entry.append(inspect,inspectResult);
+     if(record.staged_at){
+      const payloadInspect=document.createElement("button");
+      payloadInspect.type="button";payloadInspect.textContent="Inspect prepared payload state (read-only)";
+      const payloadResult=document.createElement("p");payloadResult.className="notice hidden";
+      payloadInspect.onclick=()=>inspectExistingDeploymentPayloadFromUI(op,payloadResult,payloadInspect);
+      entry.append(payloadInspect,payloadResult);
+     }
     }
    }
   }
@@ -782,6 +821,57 @@ async function preflightExistingDeploymentOperation(operation,fileInput,destinat
   status.className="notice bad";status.textContent=e.message;
  }finally{
   button.disabled=false;button.textContent="Re-verify recovery and release before staging";
+ }
+}
+async function inspectExistingDeploymentPayloadFromUI(operation,status,button){
+ button.disabled=true;button.textContent="Inspecting payload directory…";
+ status.className="notice";status.textContent="Checking only the operation-specific private payload directory. No remote file will be changed.";
+ status.classList.remove("hidden");
+ try{
+  const result=await api("/api/inspect-existing-deployment-payload",{operation_id:operation.id});
+  const data=result.data||{};
+  if(data.activation_enabled!==false||data.execution_enabled!==false)throw new Error("The server returned an unexpected execution state.");
+  status.className=data.requires_manual_inspection?"notice bad":"notice good";
+  status.textContent=(data.message||"Payload inspection completed.")+
+   (data.payload_path?" · "+data.payload_path:"")+
+   (data.payload_manifest_sha256?" · manifest SHA-256 "+data.payload_manifest_sha256:"");
+  await refreshStatus();
+ }catch(e){
+  status.className="notice bad";status.textContent=e.message;
+ }finally{
+  button.disabled=false;button.textContent="Inspect payload state (read-only)";
+ }
+}
+async function prepareExistingDeploymentPayloadFromUI(operation,fileInput,destinationInput,status,button){
+ const file=fileInput.files&&fileInput.files[0];
+ const destination=destinationInput.value.trim();
+ if(!file){status.className="notice bad";status.textContent="Select the exact approved off-host SQLite backup file.";return}
+ if(file.name!==operation.backup_name){status.className="notice bad";status.textContent="The selected filename must match "+operation.backup_name+".";return}
+ if(Number(file.size)!==Number(operation.backup_size_bytes)){status.className="notice bad";status.textContent="The selected file size does not match the approved snapshot size.";return}
+ if(destination!==(operation.off_host_destination||"")){status.className="notice bad";status.textContent="The destination label must match the approved record.";return}
+ const body=new FormData();
+ body.append("backup_file",file,file.name);
+ body.append("destination",destination);
+ const url="/api/prepare-existing-deployment-payload?operation_id="+encodeURIComponent(operation.id);
+ button.disabled=true;button.textContent="Rechecking and preparing payload…";
+ status.className="notice";status.textContent="Rechecking live state, both recovery copies and provenance, then extracting the staged archive to a private non-live payload directory.";
+ status.classList.remove("hidden");
+ try{
+  const response=await fetch(url,{method:"POST",headers:{"X-Euryphos-Setup-Token":setupToken},body,cache:"no-store"});
+  const data=await response.json().catch(()=>({error:"Unexpected local Setup response"}));
+  if(!response.ok)throw new Error(data.error||"Payload preparation failed");
+  if(data.activation_enabled!==false||data.execution_enabled!==false)throw new Error("The server returned an unexpected activation or execution state.");
+  status.className="notice good";
+  status.textContent="Payload prepared at "+data.payload_path+
+   " · version "+data.payload_version+
+   " · manifest SHA-256 "+data.payload_manifest_sha256+
+   ". The active server, configuration and SQLite database were not changed.";
+  await refreshStatus();
+ }catch(e){
+  status.className="notice bad";status.textContent=e.message+
+   ". If extraction may have started, inspect the target payload state; Setup will not replay it automatically.";
+ }finally{
+  button.disabled=false;button.textContent="Prepare verified payload (no activation)";
  }
 }
 async function inspectExistingDeploymentStageFromUI(operation,status,button){
