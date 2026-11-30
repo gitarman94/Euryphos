@@ -82,7 +82,7 @@ Maintenance → Database displays SQLite storage/WAL details and row counts, run
 
 Maintenance → Settings exposes the online/offline grace period and overdue-job stale threshold as live controls; validated changes apply immediately and are audited. Environment-variable overrides are shown as read-only. Persisted defaults for retention, scheduled database tasks, agent check-in, job timeouts and retry limits are labeled planned/read-only until their runtime consumers are implemented. Maintenance also has a read-only view of the Master-held deployment manifest and node/component inventory, and an audit view filtered to server-maintenance events. The existing fleet audit remains separate.
 
-Still dependency-gated: certificate inventory/renewal and TLS status need the PKI/TLS runtime; privileged start/stop/restart controls need a narrowly scoped host helper and service allowlist; launching workstation Setup for existing-deployment repair/reconfiguration/upgrade depends on the P1.5 operation journal and workstation orchestration. The UI does not offer arbitrary shell/SQL commands or pretend those unavailable operations exist.
+Still dependency-gated: certificate inventory/renewal and TLS status need the PKI/TLS runtime; privileged start/stop/restart controls need a narrowly scoped host helper and service allowlist; launching workstation Setup for existing-deployment repair/reconfiguration/upgrade depends on the remaining P1.5 manifest-inspection and orchestration work. The workstation Setup now has a durable initial-install operation journal, but does not yet provide general resume/rollback or multi-node orchestration. The UI does not offer arbitrary shell/SQL commands or pretend those unavailable operations exist.
 
 ## Master-held cluster manifest and remote updates
 
@@ -109,7 +109,7 @@ The endpoint agent currently collects system, network, storage, service and soft
 ## Important limitations
 
 The following are not yet implemented or production-qualified:
-- Full Setup lifecycle workflows for existing deployments (reinstall/repair, node expansion, topology changes and multi-component orchestration), plus a durable operation journal with resume/rollback (the Basic first-install preflight, pinned plan, single approval and bootstrap path are implemented).
+- Full Setup lifecycle workflows for existing deployments (reinstall/repair, node expansion, topology changes and multi-component orchestration). A durable workstation journal now records the Basic initial-install plan, approval, per-step progress and interrupted state; general operator-driven resume/retry, multi-node orchestration and component rollback are not implemented.
 - Remaining Main Server → Maintenance dependencies: certificate/PKI/TLS lifecycle, narrowly allowlisted systemd service controls and launching workstation Setup for existing-deployment lifecycle operations. Database checks/optimization/manual verified backups and host-side restore, validated settings, read-only deployment status and Maintenance audit filtering are implemented for the current SQLite single-Master profile.
 - Certificate upload/generation/renewal, Master HTTPS/TLS, internal service mTLS and secure node enrollment.
 - NATS integration and persistent agent connections.
