@@ -107,10 +107,12 @@ config_dir_mode_value=$((8#$config_dir_mode))
 [[ "$(stat -c '%s' -- "$config")" == "$expected_size" ]] || { printf '__MARKER__config_size_changed\n'; exit 25; }
 actual_sha="$(sha256sum -- "$config" | awk '{print $1}')"
 [[ "$actual_sha" == "$expected_sha" ]] || { printf '__MARKER__config_digest_changed\n'; exit 26; }
-[[ -d "$backup_dir" && ! -L "$backup_dir" ]] || { printf '__MARKER__unsafe_backup_directory\n'; exit 27; }
+[[ -d "$data_root" && ! -L "$data_root" ]] || { printf '__MARKER__unsafe_data_directory\n'; exit 27; }
 service_uid="$(id -u euryphos)"
 service_gid="$(id -g euryphos)"
-[[ "$(stat -c '%u:%g' -- "$backup_dir")" == "$service_uid:$service_gid" ]] || { printf '__MARKER__backup_directory_owner\n'; exit 28; }
+[[ "$(stat -c '%u:%g:%a' -- "$data_root")" == "$service_uid:$service_gid:700" ]] || { printf '__MARKER__unsafe_data_directory_permissions\n'; exit 28; }
+[[ -d "$backup_dir" && ! -L "$backup_dir" ]] || { printf '__MARKER__unsafe_backup_directory\n'; exit 29; }
+[[ "$(stat -c '%u:%g' -- "$backup_dir")" == "$service_uid:$service_gid" ]] || { printf '__MARKER__backup_directory_owner\n'; exit 30; }
 [[ "$(stat -c '%a' -- "$backup_dir")" == "700" ]] || { printf '__MARKER__backup_directory_mode\n'; exit 29; }
 
 if [[ -e "$backup" || -L "$backup" ]]; then
@@ -162,10 +164,15 @@ func existingUpgradeConfigBackupVerificationScript(operationID, expectedSHA stri
 		return "", errors.New("invalid protected configuration backup verification request")
 	}
 	script := `set -euo pipefail
-backup_dir="/var/lib/euryphos/backups"
+data_root="/var/lib/euryphos"
+backup_dir="$data_root/backups"
 backup="$backup_dir/euryphos-config-__OPERATION_ID__.env"
 expected_sha="__EXPECTED_SHA__"
 expected_size="__EXPECTED_SIZE__"
+[[ -d "$data_root" && ! -L "$data_root" ]] || { printf '__MARKER__unsafe_data_directory\\n'; exit 60; }
+service_uid="$(id -u euryphos)"
+service_gid="$(id -g euryphos)"
+[[ "$(stat -c '%u:%g:%a' -- "$data_root")" == "$service_uid:$service_gid:700" ]] || { printf '__MARKER__unsafe_data_directory_permissions\\n'; exit 60; }
 [[ -d "$backup_dir" && ! -L "$backup_dir" ]] || { printf '__MARKER__unsafe_backup_directory\n'; exit 61; }
 service_uid="$(id -u euryphos)"
 service_gid="$(id -g euryphos)"
