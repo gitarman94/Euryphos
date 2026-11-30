@@ -512,9 +512,12 @@ func recordExistingOperationStageReceipt(
 		return errors.New("staged-artifact timestamp is missing, future-dated or outside the preflight window")
 	}
 	operation.ExistingOperation.StagedPreflightSHA256 = operation.ExistingOperation.PreflightSHA256
+	stagedPreflightAt := operation.ExistingOperation.PreflightAt.UTC()
+	operation.ExistingOperation.StagedPreflightAt = &stagedPreflightAt
 	digest, err := calculateExistingOperationStageReceiptDigest(*operation, receipt)
 	if err != nil {
 		operation.ExistingOperation.StagedPreflightSHA256 = ""
+		operation.ExistingOperation.StagedPreflightAt = nil
 		return err
 	}
 	if receipt.ReceiptSHA256 != "" && receipt.ReceiptSHA256 != digest {
