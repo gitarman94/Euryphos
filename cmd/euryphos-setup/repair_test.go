@@ -30,6 +30,37 @@ func validRepairInspection() deploymentInspection {
 	return inspection
 }
 
+func TestNormalizeRepairListenPortPreservesBindAddress(t *testing.T) {
+	tests := []struct {
+		name string
+		address string
+		port string
+		want string
+		wantErr bool
+	}{
+		{name: "IPv4 wildcard", address: "0.0.0.0:80", port: "8081", want: "0.0.0.0:8081"},
+		{name: "implicit wildcard", address: ":80", port: "8081", want: ":8081"},
+		{name: "IPv6 wildcard", address: "[::]:80", port: "8443", want: "[::]:8443"},
+		{name: "preserve current port", address: "127.0.0.1:8080", port: "8080", want: "127.0.0.1:8080"},
+		{name: "zero port", address: ":80", port: "0", wantErr: true},
+		{name: "out of range port", address: ":80", port: "65536", wantErr: true},
+		{name: "non-numeric port", address: ":80", port: "http", wantErr: true},
+		{name: "malformed current address", address: "not-an-address", port: "8080", wantErr: true},
+		{name: "host injection", address: "127.0.0.1;touch /tmp/x:80", port: "8080", wantErr: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := normalizeRepairListenPort(test.address, test.port)
+			if test.wantErr {
+				if err == nil { t.Fatalf("normalizeRepairListenPort(%q, %q) unexpectedly succeeded: %q", test.address, test.port, got) }
+				return
+			}
+			if err != nil { t.Fatalf("normalizeRepairListenPort(%q, %q): %v", test.address, test.port, err) }
+			if got != test.want { t.Fatalf("normalized listener = %q, want %q", got, test.want) }
+		})
+	}
+}
+
 func TestRepairOperationJournalUsesDedicatedStepsAndResult(t *testing.T) {
 	journal, _ := newTestOperationJournal(t)
 	plan := testJournalPlan(t)
@@ -37,6 +68,8 @@ func TestRepairOperationJournalUsesDedicatedStepsAndResult(t *testing.T) {
 	plan.Profile = "single-node-sqlite"
 	baseline := validRepairInspection()
 	plan.Baseline = &baseline
+	plan.RepairSettings = &repairSettings{APIListen: "0.0.0.0:8081", UIListen: "0.0.0.0:8082"}
+	plan.Actions = []string{"Set API listener to 0.0.0.0:8081", "Set Web UI listener to 0.0.0.0:8082"}
 	digest, err := calculateSetupPlanDigest(plan)
 	if err != nil {
 		t.Fatal(err)
@@ -124,6 +157,8 @@ func TestSameRepairBaselineRejectsDriftAfterReview(t *testing.T) {
 		{name: "Master node ID", change: func(v *deploymentInspection) { v.Master.ID = "different-node" }},
 		{name: "release version", change: func(v *deploymentInspection) { v.InstalledVersion = "main-deadbeefdead" }},
 		{name: "service state", change: func(v *deploymentInspection) { v.ServiceState = "inactive" }},
+		{name: "component inventory", change: func(v *deploymentInspection) { v.Manifest.Nodes[0].Components[0].Version = "main-deadbeefdead" }},
+		{name: "listener settings", change: func(v *deploymentInspection) { v.APIListen = ":81" }},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -149,6 +184,7 @@ func TestRepairPlanDigestBindsOperationAndObservedBaseline(t *testing.T) {
 		Profile: "single-node-sqlite",
 		OperationType: repairOperationType,
 		Baseline: &baseline,
+		RepairSettings: &repairSettings{APIListen: "0.0.0.0:8081", UIListen: "0.0.0.0:8082"},
 		SourceCommit: "0123456789abcdef0123456789abcdef01234567",
 		InstallerSHA256: strings.Repeat("a", 64),
 		Target: targetState{Host: "192.0.2.10", Port: 22, Username: "root", OS: "Debian", Version: "13", Architecture: "amd64"},
@@ -176,6 +212,38 @@ func TestRepairPlanDigestBindsOperationAndObservedBaseline(t *testing.T) {
 	}
 	if changed == first {
 		t.Fatal("changing the observed service baseline did not change the approval digest")
+	}
+	plan.Baseline = &baseline
+	plan.RepairSettings = &repairSettings{APIListen: "0.0.0.0:8081", UIListen: "0.0.0.0:8082"}
+	stableSettingsDigest, err := calculateSetupPlanDigest(plan)
+	if err != nil { t.Fatal(err) }
+	plan.RepairSettings.UIListen = "0.0.0.0:8083"
+	changedSettingsDigest, err := calculateSetupPlanDigest(plan)
+	if err != nil { t.Fatal(err) }
+	if changedSettingsDigest == stableSettingsDigest {
+		t.Fatal("changing approved listener settings did not change the plan digest")
+	}
+}
+
+func TestSameRepairPostconditionsRequireApprovedListenersAndStableManifest(t *testing.T) {
+	base := validRepairInspection()
+	settings := &repairSettings{APIListen: "0.0.0.0:8081", UIListen: "0.0.0.0:8082"}
+	current := base
+	current.APIListen = settings.APIListen
+	current.UIListen = settings.UIListen
+	if err := sameRepairPostconditions(base, settings, current); err != nil {
+		t.Fatalf("valid repair postconditions rejected: %v", err)
+	}
+	current.APIListen = "0.0.0.0:8083"
+	if err := sameRepairPostconditions(base, settings, current); err == nil {
+		t.Fatal("unapproved API listener postcondition was accepted")
+	}
+	current = base
+	current.APIListen = settings.APIListen
+	current.UIListen = settings.UIListen
+	current.Manifest.Nodes[0].Components[0].Version = "main-deadbeefdead"
+	if err := sameRepairPostconditions(base, settings, current); err == nil {
+		t.Fatal("manifest component drift during repair was accepted")
 	}
 }
 
