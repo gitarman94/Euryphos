@@ -420,6 +420,44 @@ func TestSameUpgradePostconditionsRequireVerifiedReleaseAndOnlyExpectedManifestC
 	}
 }
 
+func TestInactiveUpgradePreservesServiceAndDefersSchemaMigration(t *testing.T) {
+	baseline := validUpgradeBaseline()
+	baseline.Inspection.ServiceState = "inactive"
+	baseline.DatabaseSchemaVersion = 13
+	baseline.TargetSchemaVersion = 14
+	result := upgradeExecutionResult{
+		Status: "ok",
+		Version: "main-aaaaaaaaaaaa",
+		ReleasePath: "/opt/euryphos/releases/main-aaaaaaaaaaaa-bbbbbbbbbbbb",
+		BackupPath: "/var/lib/euryphos/backups/upgrades/20261130T120000Z-0123456789abcdef0123456789abcdef/database.sqlite",
+		BackupSHA256: strings.Repeat("c", 64),
+		SchemaVersion: 13,
+		ServiceState: "inactive",
+		ServiceEnabled: "enabled",
+		DatabasePolicy: "verified_backup_retained_live_database_not_replaced",
+	}
+	plan := &setupPlan{
+		SourceCommit: strings.Repeat("a", 40),
+		SourceArchiveSHA256: strings.Repeat("b", 64),
+		UpgradeBaseline: &baseline,
+	}
+	if err := validateUpgradeExecutionResult(plan, result); err != nil {
+		t.Fatalf("inactive upgrade with deferred schema migration rejected: %v", err)
+	}
+	current := baseline
+	current.Inspection = cloneRepairInspection(t, baseline.Inspection)
+	current.ReleasePath = result.ReleasePath
+	current.ReleaseVersion = result.Version
+	current.Inspection.InstalledVersion = result.Version
+	if err := sameUpgradePostconditions(baseline, result, current); err != nil {
+		t.Fatalf("inactive postconditions rejected: %v", err)
+	}
+	current.DatabaseSchemaVersion = 14
+	if err := sameUpgradePostconditions(baseline, result, current); err == nil {
+		t.Fatal("inactive upgrade unexpectedly migrated a database while service remained stopped")
+	}
+}
+
 func TestUpgradeInstallerModeProvidesBackupActivationAndDatabasePreservation(t *testing.T) {
 	installer, err := os.ReadFile(filepath.Join("..", "..", "scripts", "install.sh"))
 	if err != nil {
