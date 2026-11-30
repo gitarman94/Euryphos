@@ -53,6 +53,7 @@ type existingDeploymentPlan struct {
 	Readiness          string                 `json:"readiness"`
 	DeploymentID       string                 `json:"deployment_id"`
 	ManifestSHA256     string                 `json:"manifest_sha256"`
+	LiveIdentitySHA256 string                 `json:"live_identity_sha256"`
 	DeploymentProfile  string                 `json:"deployment_profile"`
 	ManifestSchema     int                    `json:"manifest_schema_version"`
 	MasterNodeID       string                 `json:"master_node_id"`
@@ -77,6 +78,7 @@ type existingDeploymentPlanDigestPayload struct {
 	Readiness          string                 `json:"readiness"`
 	DeploymentID       string                 `json:"deployment_id"`
 	ManifestSHA256     string                 `json:"manifest_sha256"`
+	LiveIdentitySHA256 string                 `json:"live_identity_sha256"`
 	DeploymentProfile  string                 `json:"deployment_profile"`
 	ManifestSchema     int                    `json:"manifest_schema_version"`
 	MasterNodeID       string                 `json:"master_node_id"`
@@ -143,6 +145,7 @@ func buildExistingDeploymentPlan(manifest setupDeploymentManifest, target target
 		if plan.LiveInspection.InspectedAt.IsZero() {
 			return existingDeploymentPlan{}, errors.New("live existing-deployment inspection has no inspection timestamp")
 		}
+		plan.LiveIdentitySHA256 = calculateExistingLiveIdentityFingerprint(plan.LiveInspection)
 	}
 
 	for _, node := range manifest.Nodes {
@@ -288,8 +291,11 @@ func buildExistingDeploymentPlan(manifest setupDeploymentManifest, target target
 				if storage.Status != "passed" {
 					addPreflightFinding("blocker", "live_storage_not_verified", "Available storage could not be measured for "+storage.Path+".")
 				}
-				if storage.Path == "/var/lib/euryphos" && inspection.DatabaseSizeBytes > 0 && storage.FreeBytes <= inspection.DatabaseSizeBytes {
-					addPreflightFinding("blocker", "insufficient_backup_headroom", "Free space on /var/lib/euryphos is not greater than the current SQLite database size; a verified full-size recovery copy cannot be assumed to fit.")
+				if storage.Path == "/var/lib/euryphos" {
+					requiredBytes, enough := existingBackupRequiredFreeBytes(inspection.DatabaseSizeBytes)
+					if !enough || storage.FreeBytes <= requiredBytes {
+						addPreflightFinding("blocker", "insufficient_backup_headroom", "Free space on /var/lib/euryphos must exceed the current SQLite database size plus at least 10% or 64 MiB of headroom before a recovery snapshot can be created.")
+					}
 				}
 			}
 		}
@@ -332,7 +338,8 @@ func calculateExistingDeploymentPlanDigest(plan existingDeploymentPlan) (string,
 		Operation: plan.Operation, OperationLabel: plan.OperationLabel,
 		Disposition: plan.Disposition, ExecutionEnabled: plan.ExecutionEnabled,
 		ApprovalEnabled: plan.ApprovalEnabled, Readiness: plan.Readiness,
-		DeploymentID: plan.DeploymentID, ManifestSHA256: plan.ManifestSHA256, DeploymentProfile: plan.DeploymentProfile,
+		DeploymentID: plan.DeploymentID, ManifestSHA256: plan.ManifestSHA256,
+		LiveIdentitySHA256: plan.LiveIdentitySHA256, DeploymentProfile: plan.DeploymentProfile,
 		ManifestSchema: plan.ManifestSchema, MasterNodeID: plan.MasterNodeID,
 		Target: plan.Target, Nodes: plan.Nodes, Findings: plan.Findings,
 		Impact: plan.Impact, RequiredChecks: plan.RequiredChecks,

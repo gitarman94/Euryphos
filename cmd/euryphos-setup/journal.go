@@ -60,6 +60,10 @@ type setupOperation struct {
 	ID                 string                `json:"id"`
 	Kind               string                `json:"kind,omitempty"`
 	ManifestSHA256     string                `json:"manifest_sha256,omitempty"`
+	LiveIdentitySHA256 string                `json:"live_identity_sha256,omitempty"`
+	BackupName         string                `json:"backup_name,omitempty"`
+	BackupSHA256       string                `json:"backup_sha256,omitempty"`
+	BackupSizeBytes    uint64                `json:"backup_size_bytes,omitempty"`
 	Readiness          string                `json:"readiness,omitempty"`
 	Status             string                `json:"status"`
 	CreatedAt          time.Time             `json:"created_at"`
@@ -200,6 +204,21 @@ func openSetupJournalStoreAt(configDir string) (*setupJournalStore, error) {
 			}
 			op.Events = appendSetupOperationEvent(op.Events, now, "Setup restarted; this operation requires remote inspection and will not be replayed.")
 			interrupted = true
+		case setupOperationReviewed:
+			for j := range op.Steps {
+				if op.Steps[j].Name == "recovery_backup" && op.Steps[j].Status == "running" {
+					op.Steps[j].Status = "unknown"
+					finished := now
+					op.Steps[j].FinishedAt = &finished
+					backupName, _ := existingDatabaseBackupName(*op)
+					op.Steps[j].Detail = "Setup exited while creating or verifying " + backupName + "; reconnect and re-inspect that deterministic file before retrying."
+					op.RequiresInspection = true
+					op.LastError = "The recovery-backup outcome was not confirmed before Setup exited."
+					op.UpdatedAt = now
+					op.Events = appendSetupOperationEvent(op.Events, now, "Recovery-backup outcome is uncertain; verify the deterministic remote backup before retrying.")
+					interrupted = true
+				}
+			}
 		}
 	}
 	if interrupted || migrated {
@@ -273,10 +292,12 @@ func newExistingReviewOperation(plan existingDeploymentPlan) setupOperation {
 			plan.OperationLabel,
 			"Read-only existing-deployment review; no approval or remote mutation was performed.",
 		},
+		LiveIdentitySHA256: plan.LiveIdentitySHA256,
 		Steps: []setupOperationStep{
 			{Name: "manifest_inspection", Status: "succeeded", Detail: "Validated Master manifest fingerprint: " + plan.ManifestSHA256},
 			{Name: "live_preflight_capture", Status: preflightState, Detail: preflightDetail},
 			{Name: "readiness_assessment", Status: "succeeded", Detail: "Review digest: " + plan.Digest + "; readiness: " + plan.Readiness},
+			{Name: "recovery_backup", Status: "pending", Detail: "No recovery backup has been created for this review."},
 		},
 		Events: []setupOperationEvent{{At: now, Message: "Read-only existing-deployment review persisted locally; this record is not approval and cannot be replayed."}},
 	}
@@ -325,13 +346,43 @@ func validateSetupOperation(op setupOperation) error {
 	case "existing_review":
 		if op.Status != setupOperationReviewed || !setupPlanDigestPattern.MatchString(op.PlanDigest) ||
 			!existingLiveHashPattern.MatchString(op.ManifestSHA256) || op.SourceCommit != "" || op.InstallerSHA256 != "" ||
-			op.ApprovedAt != nil || op.StartedAt != nil || op.InstalledAt != nil || op.CompletedAt != nil ||
-			op.RequiresInspection || op.LastError != "" {
+			op.ApprovedAt != nil || op.StartedAt != nil || op.InstalledAt != nil || op.CompletedAt != nil {
 			return errors.New("invalid existing-deployment review metadata")
+		}
+		if op.LiveIdentitySHA256 != "" && !existingLiveHashPattern.MatchString(op.LiveIdentitySHA256) {
+			return errors.New("invalid existing-deployment live identity fingerprint")
 		}
 		if op.Readiness != "reviewable_profile" && op.Readiness != "blocked_live_preflight" &&
 			op.Readiness != "blocked_unsupported_topology" {
 			return errors.New("invalid existing-deployment review readiness")
+		}
+		if op.BackupName == "" {
+			if op.BackupSHA256 != "" || op.BackupSizeBytes != 0 {
+				return errors.New("incomplete existing-deployment backup metadata")
+			}
+		} else if !existingBackupNamePattern.MatchString(op.BackupName) ||
+			!existingLiveHashPattern.MatchString(op.BackupSHA256) || op.BackupSizeBytes == 0 {
+			return errors.New("invalid existing-deployment backup metadata")
+		}
+		backupStepState := ""
+		for _, step := range op.Steps {
+			if step.Name == "recovery_backup" {
+				backupStepState = step.Status
+				break
+			}
+		}
+		if op.RequiresInspection {
+			if backupStepState != "running" && backupStepState != "unknown" {
+				return errors.New("existing-review inspection flag is not tied to an uncertain backup step")
+			}
+		} else if op.LastError != "" {
+			return errors.New("existing-review error requires manual inspection")
+		}
+		if op.BackupName != "" && backupStepState != "succeeded" {
+			return errors.New("verified backup metadata requires a successful recovery-backup step")
+		}
+		if backupStepState == "running" && !op.RequiresInspection {
+			return errors.New("a running recovery-backup step must require inspection until confirmed")
 		}
 	default:
 		return errors.New("unsupported Setup journal operation kind")

@@ -312,6 +312,9 @@ func TestExistingDeploymentPlanUIStaysPreviewOnly(t *testing.T) {
 	for _, required := range []string{
 		"/api/plan-existing-deployment",
 		"Re-read live server and generate review",
+		"/api/create-existing-deployment-backup",
+		"Create verified same-host SQLite backup",
+		"off-host copy before any future upgrade approval",
 		"Execution enabled:",
 		"Approval enabled:",
 		"Potential operational impact",

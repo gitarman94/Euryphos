@@ -167,6 +167,87 @@ func TestExistingDeploymentReviewIsPersistedWithoutApprovalMetadata(t *testing.T
 	}
 }
 
+func TestExistingReviewBackupStepRequiresInspectionAfterRestart(t *testing.T) {
+	configDir := t.TempDir()
+	store, err := openSetupJournalStoreAt(configDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := existingDeploymentPlan{
+		ID: strings.Repeat("e", 32),
+		Digest: strings.Repeat("f", 64),
+		GeneratedAt: testTime(),
+		OperationLabel: "Master upgrade readiness review",
+		DeploymentProfile: "single-node-sqlite",
+		ManifestSHA256: strings.Repeat("a", 64),
+		LiveIdentitySHA256: strings.Repeat("b", 64),
+		Readiness: "reviewable_profile",
+		Target: setupOperationTarget{Host: "debian01.example.test", Port: 22, Username: "root", Fingerprint: "SHA256:verified-host-key"},
+	}
+	op := newExistingReviewOperation(plan)
+	if err := store.upsert(op); err != nil {
+		t.Fatalf("persist review: %v", err)
+	}
+	now := testTime()
+	if err := store.update(op.ID, func(current *setupOperation) error {
+		current.RequiresInspection = true
+		for i := range current.Steps {
+			if current.Steps[i].Name == "recovery_backup" {
+				current.Steps[i].Status = "running"
+				current.Steps[i].StartedAt = &now
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("persist running backup state: %v", err)
+	}
+
+	reloaded, err := openSetupJournalStoreAt(configDir)
+	if err != nil {
+		t.Fatalf("reopen journal after interrupted backup: %v", err)
+	}
+	items := reloaded.list()
+	if len(items) != 1 || !items[0].RequiresInspection ||
+		items[0].Status != setupOperationReviewed ||
+		items[0].LastError == "" {
+		t.Fatalf("interrupted backup did not require inspection: %+v", items)
+	}
+	foundUnknown := false
+	for _, step := range items[0].Steps {
+		if step.Name == "recovery_backup" && step.Status == "unknown" {
+			foundUnknown = true
+		}
+	}
+	if !foundUnknown {
+		t.Fatalf("interrupted backup step was not changed to unknown: %+v", items[0].Steps)
+	}
+
+	name, err := existingDatabaseBackupName(items[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reloaded.update(op.ID, func(current *setupOperation) error {
+		current.BackupName = name
+		current.BackupSHA256 = strings.Repeat("c", 64)
+		current.BackupSizeBytes = 4096
+		current.RequiresInspection = false
+		current.LastError = ""
+		for i := range current.Steps {
+			if current.Steps[i].Name == "recovery_backup" {
+				current.Steps[i].Status = "succeeded"
+				current.Steps[i].FinishedAt = &now
+				current.Steps[i].Detail = "Verified test recovery snapshot."
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("record verified backup after reinspection: %v", err)
+	}
+	if got := reloaded.list()[0]; got.RequiresInspection || got.BackupName != name || got.BackupSHA256 != strings.Repeat("c", 64) {
+		t.Fatalf("verified backup metadata was not durably recorded: %+v", got)
+	}
+}
+
 func TestSetupJournalMigratesVersionOneRecords(t *testing.T) {
 	configDir := t.TempDir()
 	store, err := openSetupJournalStoreAt(configDir)

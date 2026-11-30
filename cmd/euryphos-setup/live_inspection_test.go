@@ -43,6 +43,38 @@ func TestParseExistingLiveInspectionOutput(t *testing.T) {
 	}
 }
 
+func TestExistingLiveIdentityFingerprintIgnoresInspectionTimeButBindsReleaseAndDatabase(t *testing.T) {
+	live, err := parseExistingLiveInspectionOutput(validExistingLiveOutput, time.Date(2026, 11, 30, 17, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	live.InstalledRelease.Value = "0.1.0"
+	first := calculateExistingLiveIdentityFingerprint(live)
+	if !existingLiveHashPattern.MatchString(first) {
+		t.Fatalf("live identity fingerprint is invalid: %q", first)
+	}
+	later := live
+	later.InspectedAt = later.InspectedAt.Add(10 * time.Minute)
+	if got := calculateExistingLiveIdentityFingerprint(later); got != first {
+		t.Fatal("inspection timestamp must not invalidate an otherwise identical live identity")
+	}
+	changedRelease := live
+	changedRelease.InstalledRelease.Value = "0.2.0"
+	if calculateExistingLiveIdentityFingerprint(changedRelease) == first {
+		t.Fatal("installed release version is not bound into the live identity fingerprint")
+	}
+	changedPath := live
+	changedPath.DatabasePath = "/var/lib/euryphos/other.db"
+	if calculateExistingLiveIdentityFingerprint(changedPath) == first {
+		t.Fatal("database path is not bound into the live identity fingerprint")
+	}
+	changedBinary := live
+	changedBinary.InstalledBinarySHA256 = strings.Repeat("b", 64)
+	if calculateExistingLiveIdentityFingerprint(changedBinary) == first {
+		t.Fatal("installed binary checksum is not bound into the live identity fingerprint")
+	}
+}
+
 func TestParseExistingLiveInspectionDistinguishesUnavailableChecks(t *testing.T) {
 	output := strings.ReplaceAll(validExistingLiveOutput, "__EURYPHOS_LIVE_MASTER_HEALTH__=ok", "__EURYPHOS_LIVE_MASTER_HEALTH__=unavailable")
 	output = strings.ReplaceAll(output, "__EURYPHOS_LIVE_DATABASE_HEALTH__=healthy", "__EURYPHOS_LIVE_DATABASE_HEALTH__=unavailable")
@@ -104,6 +136,9 @@ func TestExistingLiveInspectionCommandIsReadOnlyAndUsesFixedTargets(t *testing.T
 			"PRAGMA foreign_key_check",
 			"curl -fsS",
 			"df -Pk",
+			"${db_path}-wal",
+			"wal_valid",
+			"database_size=$((database_size + wal_size))",
 		} {
 			if !strings.Contains(command, required) {
 				t.Fatalf("live inspection command is missing %q", required)

@@ -53,6 +53,9 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="actions"><button id="existing-plan-button" onclick="buildExistingDeploymentPlan()">Re-read live server and generate review</button></div>
 <div id="existing-plan-status" class="notice hidden"></div>
 <pre id="existing-plan-detail">No change plan generated.</pre>
+<p class="help">The recovery snapshot is created on the target server using SQLite's online backup API, then checked for integrity, foreign-key violations, required schema tables and the active primary administrator. It is a same-host recovery copy only. Store a verified copy off-host before any future upgrade approval.</p>
+<div class="actions"><button id="existing-backup-button" onclick="createExistingDeploymentBackup()" disabled>Create verified same-host SQLite backup</button></div>
+<div id="existing-backup-status" class="notice hidden"></div>
 </div>
 <h3>Recent Setup operations</h3><div id="operation-history" class="notice">Loading local operation history…</div>
 </section>
@@ -114,6 +117,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 const setupToken="__EURYPHOS_SETUP_TOKEN__";
 let targetState=null;
 let planState=null;
+let existingPlanState=null;
 let pollHandle=null;
 async function api(path,body){
  const response=await fetch(path,{method:body===undefined?"GET":"POST",headers:{"Content-Type":"application/json","X-Euryphos-Setup-Token":setupToken},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store"});
@@ -221,6 +225,9 @@ function connected(){
  document.getElementById("existing-manifest-detail").textContent="No manifest loaded.";
  document.getElementById("existing-plan-status").classList.add("hidden");
  document.getElementById("existing-plan-detail").textContent="No change plan generated.";
+ document.getElementById("existing-backup-button").disabled=true;
+ document.getElementById("existing-backup-status").classList.add("hidden");
+ existingPlanState=null;
  if(targetState.existing_installation){
   box.className="notice warn";box.replaceChildren();
   const message=document.createElement("p");
@@ -281,6 +288,15 @@ async function inspectExistingDeployment(){
   button.disabled=false;button.textContent="Inspect deployment manifest over SSH";
  }
 }
+function existingBackupHasHeadroomInReview(plan){
+ const live=plan&&plan.live_inspection||{};
+ const dbSize=Number(live.database_size_bytes||0);
+ const storage=(live.storage||[]).find(item=>item.path==="/var/lib/euryphos");
+ if(!Number.isFinite(dbSize)||dbSize<=0||!storage||storage.status!=="passed")return false;
+ const free=Number(storage.free_bytes||0);
+ const reserve=Math.max(dbSize/10,64*1024*1024);
+ return Number.isFinite(free)&&free>dbSize+reserve;
+}
 function renderExistingDeploymentPlan(plan){
  const lines=[
   plan.operation_label,
@@ -330,7 +346,7 @@ function renderExistingDeploymentPlan(plan){
   if(check)lines.push(label+": ["+(check.status||"unknown").toUpperCase()+"] "+(check.value||"not reported")+" · "+(check.detail||"No detail returned."));
  }
  if(live.database_path)lines.push("Database path: "+live.database_path);
- if(live.database_size_bytes!==undefined)lines.push("Database file size: "+formatGiB(live.database_size_bytes));
+ if(live.database_size_bytes!==undefined)lines.push("SQLite database + WAL size: "+formatGiB(live.database_size_bytes));
  for(const storage of (live.storage||[])){
   lines.push("Storage "+storage.path+": ["+(storage.status||"unknown").toUpperCase()+"] "+(storage.filesystem||"filesystem unknown")+" · "+(storage.total_bytes?formatGiB(storage.total_bytes)+" total":"capacity unknown")+" · "+(storage.free_bytes!==undefined?formatGiB(storage.free_bytes)+" free":"free space unknown")+" · "+(storage.used_percent!==undefined?storage.used_percent+"% used":"utilization unknown")+" · "+(storage.detail||""));
  }
@@ -352,6 +368,45 @@ function renderExistingDeploymentPlan(plan){
    ?"The topology is recognized, but live preflight found unresolved conditions. Review the service, release, process, disk and database findings; execution remains unavailable."
    :"The manifest and live preflight match the current Basic profile. This is still a preview only; execution and approval are not implemented.";
  status.classList.remove("hidden");
+ existingPlanState=plan;
+ const backupButton=document.getElementById("existing-backup-button");
+ backupButton.disabled=!(plan.readiness==="reviewable_profile" &&
+  plan.live_identity_sha256 &&
+  plan.target.fingerprint &&
+  plan.live_inspection?.database_health?.status==="passed" &&
+  existingBackupHasHeadroomInReview(plan));
+ document.getElementById("existing-backup-status").classList.add("hidden");
+}
+async function createExistingDeploymentBackup(){
+ if(!existingPlanState)return;
+ const button=document.getElementById("existing-backup-button");
+ const status=document.getElementById("existing-backup-status");
+ button.disabled=true;button.textContent="Creating and verifying SQLite backup…";
+ status.className="notice";status.textContent="Revalidating the same SSH host key, Master manifest, installed release and SQLite health. The backup uses SQLite's online backup API and does not stop the service.";
+ status.classList.remove("hidden");
+ try{
+  const result=await api("/api/create-existing-deployment-backup",{
+   review_id:existingPlanState.id,digest:existingPlanState.digest
+  });
+  const backup=result.data.backup;
+  status.className="notice warn";
+  status.textContent="Verified same-host recovery backup: "+backup.name+
+   " · "+formatGiB(backup.size_bytes)+
+   " · SHA-256 "+backup.sha256+
+   " · "+backup.location+
+   ". This copy remains on the target server. Download/store an off-host copy before any future upgrade approval; approval and execution remain disabled.";
+  await refreshStatus();
+ }catch(e){
+  status.className="notice bad";status.textContent=e.message;
+ }finally{
+  button.disabled=!(existingPlanState &&
+   existingPlanState.readiness==="reviewable_profile" &&
+   existingPlanState.live_identity_sha256 &&
+   existingPlanState.target.fingerprint &&
+   existingPlanState.live_inspection?.database_health?.status==="passed" &&
+   existingBackupHasHeadroomInReview(existingPlanState));
+  button.textContent="Create verified same-host SQLite backup";
+ }
 }
 async function buildExistingDeploymentPlan(){
  const button=document.getElementById("existing-plan-button");
@@ -447,6 +502,16 @@ function renderOperationHistory(items,available,error){
    const digest=document.createElement("p");
    digest.textContent="Manifest SHA-256: "+(op.manifest_sha256||"not recorded")+" · plan SHA-256: "+(op.plan_digest||"not recorded");
    entry.append(digest);
+   if(op.backup_name){
+    const backup=document.createElement("p");
+    backup.textContent="Verified same-host backup: "+op.backup_name+" · "+formatGiB(op.backup_size_bytes)+" · SHA-256 "+op.backup_sha256;
+    entry.append(backup);
+   }
+   for(const step of (op.steps||[])){
+    const detail=document.createElement("p");
+    detail.textContent="Step "+step.name+" ["+(step.status||"unknown")+"]"+(step.detail?" · "+step.detail:"");
+    entry.append(detail);
+   }
   }
   if(op.requires_inspection){
    const warning=document.createElement("p");warning.textContent="Remote inspection is required. This operation will not be automatically replayed.";

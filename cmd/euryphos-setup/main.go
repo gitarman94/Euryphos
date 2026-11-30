@@ -64,6 +64,7 @@ func run() error {
 	mux.HandleFunc("POST /api/trust-host-key", app.requireLocalToken(app.trustHostKey))
 	mux.HandleFunc("POST /api/inspect-deployment", app.requireLocalToken(app.inspectDeployment))
 	mux.HandleFunc("POST /api/plan-existing-deployment", app.requireLocalToken(app.createExistingDeploymentPlan))
+	mux.HandleFunc("POST /api/create-existing-deployment-backup", app.requireLocalToken(app.createExistingDeploymentBackup))
 	mux.HandleFunc("POST /api/plan", app.requireLocalToken(app.createPlan))
 	mux.HandleFunc("POST /api/install", app.requireLocalToken(app.install))
 mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapAdmin))
@@ -74,7 +75,7 @@ mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapA
 		Handler:           app.localOnly(mux),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      10 * time.Minute,
+		WriteTimeout:      15 * time.Minute,
 		IdleTimeout:       60 * time.Second,
 	}
 

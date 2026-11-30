@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -36,6 +39,7 @@ type existingLiveInspection struct {
 	InspectedAt       time.Time             `json:"inspected_at"`
 	Service           existingLiveCheck     `json:"service"`
 	InstalledRelease  existingLiveCheck     `json:"installed_release"`
+	InstalledBinarySHA256 string             `json:"installed_binary_sha256,omitempty"`
 	RunningProcess    existingLiveCheck     `json:"running_process"`
 	MasterHealth      existingLiveCheck     `json:"master_health"`
 	DatabaseHealth    existingLiveCheck     `json:"database_health"`
@@ -132,14 +136,30 @@ if [[ "$db_path" =~ ^/var/lib/euryphos/[A-Za-z0-9._/-]+$ &&
   if [[ -f "$db_path" && ! -L "$db_path" ]]; then
     database_size="$(stat -c '%s' -- "$db_path" 2>/dev/null || printf '0')"
     [[ "$database_size" =~ ^[0-9]+$ ]] || database_size='0'
-    if command -v sqlite3 >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
-      database_result="$(timeout 40 sqlite3 -readonly -batch -cmd '.timeout 5000' "$db_path" 'PRAGMA quick_check; PRAGMA foreign_key_check;' 2>/dev/null)"
-      database_rc=$?
-      if (( database_rc == 0 )) && [[ "$database_result" == 'ok' ]]; then
-        database_health='healthy'
+    wal_path="${db_path}-wal"
+    wal_size='0'
+    wal_valid=1
+    if [[ -e "$wal_path" || -L "$wal_path" ]]; then
+      if [[ -f "$wal_path" && ! -L "$wal_path" ]]; then
+        wal_size="$(stat -c '%s' -- "$wal_path" 2>/dev/null || printf '0')"
+        [[ "$wal_size" =~ ^[0-9]+$ ]] || wal_valid=0
       else
-        database_health='failed'
+        wal_valid=0
       fi
+    fi
+    if (( wal_valid == 1 )); then
+      database_size=$((database_size + wal_size))
+      if command -v sqlite3 >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
+        database_result="$(timeout 40 sqlite3 -readonly -batch -cmd '.timeout 5000' "$db_path" 'PRAGMA quick_check; PRAGMA foreign_key_check;' 2>/dev/null)"
+        database_rc=$?
+        if (( database_rc == 0 )) && [[ "$database_result" == 'ok' ]]; then
+          database_health='healthy'
+        else
+          database_health='failed'
+        fi
+      fi
+    else
+      database_health='failed'
     fi
   else
     database_health='failed'
@@ -284,6 +304,7 @@ func parseExistingLiveInspectionOutput(output string, inspectedAt time.Time) (ex
 	inspection.InstalledRelease = existingLiveCheck{Status: "failed", Value: "not identified", Detail: "The active release link, VERSION file, executable or binary checksum could not be verified."}
 	if releasePath != "" && releaseVersion != "" && existingLiveHashPattern.MatchString(binarySHA) {
 		inspection.InstalledRelease = existingLiveCheck{Status: "passed", Value: releaseVersion, Detail: "Active release " + releasePath + "; executable SHA-256 " + strings.ToLower(binarySHA) + "."}
+		inspection.InstalledBinarySHA256 = strings.ToLower(binarySHA)
 	}
 	inspection.RunningProcess = existingLiveCheck{Status: "warning", Value: processExe, Detail: "The service process is not currently running or its executable path could not be read."}
 	activeBinary := filepath.Join(filepath.Clean(releasePath), "euryphos-server")
@@ -309,6 +330,30 @@ func parseExistingLiveInspectionOutput(output string, inspectedAt time.Time) (ex
 		inspection.Storage = append(inspection.Storage, storage)
 	}
 	return inspection, nil
+}
+
+func calculateExistingLiveIdentityFingerprint(inspection existingLiveInspection) string {
+	if inspection.InstalledRelease.Status != "passed" ||
+		!existingLiveVersionPattern.MatchString(inspection.InstalledRelease.Value) ||
+		!existingLiveHashPattern.MatchString(inspection.InstalledBinarySHA256) ||
+		inspection.DatabasePath == "" {
+		return ""
+	}
+	payload := struct {
+		InstalledReleaseVersion string `json:"installed_release_version"`
+		InstalledBinarySHA256   string `json:"installed_binary_sha256"`
+		DatabasePath            string `json:"database_path"`
+	}{
+		InstalledReleaseVersion: inspection.InstalledRelease.Value,
+		InstalledBinarySHA256: strings.ToLower(inspection.InstalledBinarySHA256),
+		DatabasePath: inspection.DatabasePath,
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return ""
+	}
+	digest := sha256.Sum256(encoded)
+	return hex.EncodeToString(digest[:])
 }
 
 func mapLiveHealth(value, healthyValue, healthyDetail, failedDetail string) existingLiveCheck {
