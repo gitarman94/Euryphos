@@ -547,7 +547,7 @@ func validateSetupOperationRecord(record setupOperationRecord) error {
 			return errors.New("remote protected configuration backup metadata is incomplete")
 		}
 		if record.RemoteConfigBackupPath != "" {
-			expectedPath := "/var/lib/euryphos/backups/euryphos-config-" + record.ID + ".env"
+			expectedPath := "/var/backups/euryphos-setup/euryphos-config-" + record.ID + ".env"
 			if record.RemoteConfigBackupPath != expectedPath ||
 				record.RemoteConfigBackupSHA256 != record.Plan.ConfigSHA256 ||
 				record.RemoteConfigBackupSizeBytes != record.Plan.ConfigSizeBytes ||
