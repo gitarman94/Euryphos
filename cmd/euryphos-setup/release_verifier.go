@@ -192,6 +192,7 @@ type setupVerifiedAttestation struct {
 type setupVerifiedReleaseArtifact struct {
 	Evidence   setupReleaseVerificationEvidence
 	ArchivePath string
+	SizeBytes int64
 	cleanup    func()
 }
 
@@ -336,6 +337,7 @@ func (v *setupReleaseVerifier) VerifyRetained(ctx context.Context, versionTag, t
 	return setupVerifiedReleaseArtifact{
 		Evidence: evidence,
 		ArchivePath: archivePath,
+		SizeBytes: asset.Size,
 		cleanup: func() { _ = os.RemoveAll(tempDir) },
 	}, nil
 }
