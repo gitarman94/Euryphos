@@ -331,7 +331,7 @@ func (v *setupReleaseVerifier) VerifyRetained(ctx context.Context, versionTag, t
 		RunnerEnvironment: "github-hosted",
 		CertificateSAN: archiveAttestation.CertificateSAN,
 		VerifiedAt: now,
-	}, nil
+	}
 	keepTempDir = true
 	return setupVerifiedReleaseArtifact{
 		Evidence: evidence,
