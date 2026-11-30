@@ -1,0 +1,459 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	setupJournalVersion       = 1
+	setupJournalMaxBytes      = 512 << 10
+	setupJournalMaxOperations = 40
+	setupJournalMaxEvents     = 80
+)
+
+const (
+	setupOperationPlanned          = "planned"
+	setupOperationApproved         = "approved"
+	setupOperationRunning          = "running"
+	setupOperationInstalled        = "installed"
+	setupOperationCompleted        = "completed"
+	setupOperationNeedsInspection  = "needs_inspection"
+	setupOperationInterrupted      = "interrupted"
+)
+
+type setupOperationTarget struct {
+	Host         string `json:"host"`
+	Port         int    `json:"port"`
+	Username     string `json:"username"`
+	OS           string `json:"os"`
+	Version      string `json:"version"`
+	Architecture string `json:"architecture"`
+	Fingerprint  string `json:"fingerprint,omitempty"`
+}
+
+type setupOperationStep struct {
+	Name        string     `json:"name"`
+	Status      string     `json:"status"`
+	StartedAt   *time.Time `json:"started_at,omitempty"`
+	FinishedAt  *time.Time `json:"finished_at,omitempty"`
+	Detail      string     `json:"detail,omitempty"`
+}
+
+type setupOperationEvent struct {
+	At      time.Time `json:"at"`
+	Message string    `json:"message"`
+}
+
+type setupOperation struct {
+	ID                 string                `json:"id"`
+	Status             string                `json:"status"`
+	CreatedAt          time.Time             `json:"created_at"`
+	UpdatedAt          time.Time             `json:"updated_at"`
+	ApprovedAt         *time.Time            `json:"approved_at,omitempty"`
+	StartedAt          *time.Time            `json:"started_at,omitempty"`
+	InstalledAt        *time.Time            `json:"installed_at,omitempty"`
+	CompletedAt        *time.Time            `json:"completed_at,omitempty"`
+	Target             setupOperationTarget  `json:"target"`
+	Profile            string                `json:"profile"`
+	PlanDigest         string                `json:"plan_digest"`
+	SourceCommit       string                `json:"source_commit"`
+	InstallerSHA256    string                `json:"installer_sha256"`
+	Actions            []string              `json:"actions"`
+	Steps              []setupOperationStep  `json:"steps"`
+	Events             []setupOperationEvent `json:"events"`
+	RequiresInspection bool                  `json:"requires_inspection"`
+	LastError          string                `json:"last_error,omitempty"`
+}
+
+type setupJournalDocument struct {
+	Version    int               `json:"version"`
+	Operations []setupOperation `json:"operations"`
+}
+
+type setupJournalStore struct {
+	mu         sync.Mutex
+	dir        string
+	path       string
+	operations []setupOperation
+}
+
+func openSetupJournalStore() (*setupJournalStore, error) {
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		return nil, fmt.Errorf("locate the workstation configuration directory: %w", err)
+	}
+	return openSetupJournalStoreAt(configDir)
+}
+
+func openSetupJournalStoreAt(configDir string) (*setupJournalStore, error) {
+	if strings.TrimSpace(configDir) == "" {
+		return nil, errors.New("workstation configuration directory is empty")
+	}
+	root := filepath.Join(configDir, "Euryphos")
+	dir := filepath.Join(root, "Setup")
+	for _, path := range []string{root, dir} {
+		if err := os.MkdirAll(path, 0700); err != nil {
+			return nil, fmt.Errorf("create private Setup journal directory: %w", err)
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return nil, fmt.Errorf("inspect Setup journal directory: %w", err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return nil, errors.New("Setup journal path must be a real directory, not a symlink or other file")
+		}
+		if err := os.Chmod(path, 0700); err != nil {
+			return nil, fmt.Errorf("protect Setup journal directory: %w", err)
+		}
+	}
+
+	store := &setupJournalStore{dir: dir, path: filepath.Join(dir, "operations.json"), operations: []setupOperation{}}
+	info, err := os.Lstat(store.path)
+	if err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return nil, errors.New("Setup journal must be a regular file, not a symlink or special file")
+		}
+		if info.Size() > setupJournalMaxBytes {
+			return nil, errors.New("Setup journal exceeds the supported size limit")
+		}
+		if err := os.Chmod(store.path, 0600); err != nil {
+			return nil, fmt.Errorf("protect Setup journal file: %w", err)
+		}
+		data, err := os.ReadFile(store.path)
+		if err != nil {
+			return nil, fmt.Errorf("read Setup journal: %w", err)
+		}
+		decoder := json.NewDecoder(bytes.NewReader(data))
+		decoder.DisallowUnknownFields()
+		var document setupJournalDocument
+		if err := decoder.Decode(&document); err != nil {
+			return nil, fmt.Errorf("decode Setup journal: %w", err)
+		}
+		if err := decoder.Decode(new(any)); err != io.EOF {
+			return nil, errors.New("Setup journal contains trailing data")
+		}
+		if document.Version != setupJournalVersion {
+			return nil, fmt.Errorf("unsupported Setup journal version %d", document.Version)
+		}
+		if len(document.Operations) > setupJournalMaxOperations {
+			return nil, errors.New("Setup journal contains too many operations")
+		}
+		seen := make(map[string]bool, len(document.Operations))
+		for _, operation := range document.Operations {
+			if err := validateSetupOperation(operation); err != nil {
+				return nil, fmt.Errorf("invalid Setup journal entry: %w", err)
+			}
+			if seen[operation.ID] {
+				return nil, errors.New("Setup journal contains duplicate operation IDs")
+			}
+			seen[operation.ID] = true
+		}
+		store.operations = document.Operations
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("inspect Setup journal file: %w", err)
+	}
+
+	interrupted := false
+	now := time.Now().UTC()
+	for i := range store.operations {
+		op := &store.operations[i]
+		switch op.Status {
+		case setupOperationPlanned, setupOperationApproved, setupOperationRunning, setupOperationInstalled:
+			op.Status = setupOperationInterrupted
+			op.RequiresInspection = true
+			op.LastError = "Setup exited before this operation was confirmed complete. Reconnect and inspect the target; the saved record cannot be replayed automatically."
+			op.UpdatedAt = now
+			for j := range op.Steps {
+				if op.Steps[j].Status == "running" {
+					op.Steps[j].Status = "unknown"
+					finished := now
+					op.Steps[j].FinishedAt = &finished
+					op.Steps[j].Detail = "The workstation Setup process exited before this step could be confirmed."
+				}
+			}
+			op.Events = appendSetupOperationEvent(op.Events, now, "Setup restarted; this operation requires remote inspection and will not be replayed.")
+			interrupted = true
+		}
+	}
+	if interrupted {
+		if err := store.persistLocked(store.operations); err != nil {
+			return nil, fmt.Errorf("persist interrupted Setup operation state: %w", err)
+		}
+	}
+	return store, nil
+}
+
+func newSetupOperationFromPlan(plan *setupPlan) setupOperation {
+	now := time.Now().UTC()
+	target := setupOperationTarget{}
+	if plan != nil {
+		target = setupOperationTarget{
+			Host: plan.Target.Host, Port: plan.Target.Port, Username: plan.Target.Username,
+			OS: plan.Target.OS, Version: plan.Target.Version, Architecture: plan.Target.Architecture,
+			Fingerprint: plan.Target.Fingerprint,
+		}
+	}
+	op := setupOperation{
+		Status: setupOperationPlanned,
+		CreatedAt: now,
+		UpdatedAt: now,
+		Target: target,
+		Profile: "basic",
+		Steps: []setupOperationStep{
+			{Name: "target_preflight", Status: "succeeded", Detail: "Pinned source, required ports and Debian package mirrors passed the reviewed preflight."},
+			{Name: "plan_approval", Status: "pending"},
+			{Name: "installer_transfer", Status: "pending"},
+			{Name: "installer_execution", Status: "pending"},
+			{Name: "master_health_check", Status: "pending"},
+			{Name: "primary_admin_bootstrap", Status: "pending"},
+		},
+		Events: []setupOperationEvent{{At: now, Message: "Reviewed deployment plan created."}},
+	}
+	if plan != nil {
+		op.ID = plan.ID
+		op.Profile = plan.Profile
+		op.PlanDigest = plan.Digest
+		op.SourceCommit = plan.SourceCommit
+		op.InstallerSHA256 = plan.InstallerSHA256
+		op.Actions = append([]string(nil), plan.Actions...)
+	}
+	return op
+}
+
+func validateSetupOperation(op setupOperation) error {
+	if !setupPlanIDPattern.MatchString(op.ID) {
+		return errors.New("invalid operation ID")
+	}
+	if op.Status != setupOperationPlanned && op.Status != setupOperationApproved &&
+		op.Status != setupOperationRunning && op.Status != setupOperationInstalled &&
+		op.Status != setupOperationCompleted && op.Status != setupOperationNeedsInspection &&
+		op.Status != setupOperationInterrupted {
+		return errors.New("invalid operation status")
+	}
+	if strings.TrimSpace(op.Target.Host) == "" || len(op.Target.Host) > 253 || op.Target.Port < 1 || op.Target.Port > 65535 {
+		return errors.New("invalid operation target")
+	}
+	if len(op.Actions) > 32 || len(op.Steps) > 20 || len(op.Events) > setupJournalMaxEvents {
+		return errors.New("operation exceeds journal collection limits")
+	}
+	if !setupPlanDigestPattern.MatchString(op.PlanDigest) || !setupCommitPattern.MatchString(op.SourceCommit) ||
+		len(op.InstallerSHA256) != 64 {
+		return errors.New("invalid operation plan integrity metadata")
+	}
+	return nil
+}
+
+func appendSetupOperationEvent(events []setupOperationEvent, at time.Time, message string) []setupOperationEvent {
+	events = append(events, setupOperationEvent{At: at, Message: message})
+	if len(events) > setupJournalMaxEvents {
+		events = append([]setupOperationEvent(nil), events[len(events)-setupJournalMaxEvents:]...)
+	}
+	return events
+}
+
+func cloneSetupOperations(operations []setupOperation) ([]setupOperation, error) {
+	data, err := json.Marshal(operations)
+	if err != nil {
+		return nil, err
+	}
+	var clone []setupOperation
+	if err := json.Unmarshal(data, &clone); err != nil {
+		return nil, err
+	}
+	if clone == nil {
+		clone = []setupOperation{}
+	}
+	return clone, nil
+}
+
+func (s *setupJournalStore) upsert(operation setupOperation) error {
+	if s == nil {
+		return errors.New("Setup journal is unavailable")
+	}
+	if err := validateSetupOperation(operation); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	candidate, err := cloneSetupOperations(s.operations)
+	if err != nil {
+		return fmt.Errorf("copy Setup journal: %w", err)
+	}
+	found := false
+	for i := range candidate {
+		if candidate[i].ID == operation.ID {
+			candidate[i] = operation
+			found = true
+			break
+		}
+	}
+	if !found {
+		candidate = append(candidate, operation)
+	}
+	for len(candidate) > setupJournalMaxOperations {
+		removeAt := -1
+		for i := range candidate {
+			if candidate[i].Status == setupOperationCompleted {
+				removeAt = i
+				break
+			}
+		}
+		if removeAt < 0 {
+			return errors.New("Setup journal is full; complete or export an existing operation before starting another")
+		}
+		candidate = append(candidate[:removeAt], candidate[removeAt+1:]...)
+	}
+	if err := s.persistLocked(candidate); err != nil {
+		return err
+	}
+	s.operations = candidate
+	return nil
+}
+
+func (s *setupJournalStore) update(id string, mutate func(*setupOperation) error) error {
+	if s == nil {
+		return errors.New("Setup journal is unavailable")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	candidate, err := cloneSetupOperations(s.operations)
+	if err != nil {
+		return fmt.Errorf("copy Setup journal: %w", err)
+	}
+	index := -1
+	for i := range candidate {
+		if candidate[i].ID == id {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		return errors.New("Setup operation was not found in the local journal")
+	}
+	if err := mutate(&candidate[index]); err != nil {
+		return err
+	}
+	candidate[index].UpdatedAt = time.Now().UTC()
+	candidate[index].Events = appendSetupOperationEvent(candidate[index].Events, candidate[index].UpdatedAt, "Operation state updated.")
+	if err := validateSetupOperation(candidate[index]); err != nil {
+		return err
+	}
+	if err := s.persistLocked(candidate); err != nil {
+		return err
+	}
+	s.operations = candidate
+	return nil
+}
+
+func (s *setupJournalStore) list() []setupOperation {
+	if s == nil {
+		return []setupOperation{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	operations, err := cloneSetupOperations(s.operations)
+	if err != nil {
+		return []setupOperation{}
+	}
+	sort.Slice(operations, func(i, j int) bool {
+		return operations[i].CreatedAt.After(operations[j].CreatedAt)
+	})
+	return operations
+}
+
+func (s *setupJournalStore) persistLocked(operations []setupOperation) error {
+	document := setupJournalDocument{Version: setupJournalVersion, Operations: operations}
+	data, err := json.MarshalIndent(document, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode Setup journal: %w", err)
+	}
+	if len(data) > setupJournalMaxBytes {
+		return errors.New("Setup journal would exceed the supported size limit")
+	}
+	if info, err := os.Lstat(s.path); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return errors.New("refusing to replace a non-regular Setup journal file")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inspect Setup journal before write: %w", err)
+	}
+
+	temp, err := os.CreateTemp(s.dir, ".operations-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temporary Setup journal: %w", err)
+	}
+	tempPath := temp.Name()
+	defer os.Remove(tempPath)
+	if err := temp.Chmod(0600); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("protect temporary Setup journal: %w", err)
+	}
+	if _, err := temp.Write(data); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("write Setup journal: %w", err)
+	}
+	if err := temp.Sync(); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("sync Setup journal: %w", err)
+	}
+	if err := temp.Close(); err != nil {
+		return fmt.Errorf("close Setup journal: %w", err)
+	}
+	if err := os.Rename(tempPath, s.path); err != nil {
+		return fmt.Errorf("publish Setup journal atomically: %w", err)
+	}
+	if dir, err := os.Open(s.dir); err == nil {
+		_ = dir.Sync()
+		_ = dir.Close()
+	}
+	return nil
+}
+
+func (a *setupApp) updateOperation(id string, mutate func(*setupOperation) error) error {
+	if a == nil || a.journal == nil {
+		return errors.New("durable Setup journal is unavailable")
+	}
+	return a.journal.update(id, mutate)
+}
+
+func (a *setupApp) setOperationStep(id, name, status, detail string) error {
+	return a.updateOperation(id, func(op *setupOperation) error {
+		now := time.Now().UTC()
+		var selected *setupOperationStep
+		for i := range op.Steps {
+			if op.Steps[i].Name == name {
+				selected = &op.Steps[i]
+				break
+			}
+		}
+		if selected == nil {
+			return fmt.Errorf("Setup journal step %q was not found", name)
+		}
+		selected.Status = status
+		selected.Detail = detail
+		if status == "running" && selected.StartedAt == nil {
+			selected.StartedAt = &now
+		}
+		if status == "succeeded" || status == "failed" || status == "unknown" {
+			selected.FinishedAt = &now
+		}
+		if name == "primary_admin_bootstrap" && status == "succeeded" {
+			op.Status = setupOperationCompleted
+			op.RequiresInspection = false
+			op.LastError = ""
+			op.CompletedAt = &now
+		}
+		return nil
+	})
+}
