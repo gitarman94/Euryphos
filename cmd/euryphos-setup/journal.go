@@ -375,14 +375,16 @@ func validateSetupOperation(op setupOperation) error {
 			if backupStepState != "running" && backupStepState != "unknown" {
 				return errors.New("existing-review inspection flag is not tied to an uncertain backup step")
 			}
-		} else if op.LastError != "" {
-			return errors.New("existing-review error requires manual inspection")
-		}
-		if op.BackupName != "" && backupStepState != "succeeded" {
-			return errors.New("verified backup metadata requires a successful recovery-backup step")
-		}
-		if backupStepState == "running" && !op.RequiresInspection {
-			return errors.New("a running recovery-backup step must require inspection until confirmed")
+		} else {
+			if op.LastError != "" {
+				return errors.New("existing-review error requires manual inspection")
+			}
+			if backupStepState == "running" || backupStepState == "unknown" {
+				return errors.New("an uncertain recovery-backup step must require inspection")
+			}
+			if op.BackupName != "" && backupStepState != "succeeded" {
+				return errors.New("verified backup metadata requires a successful recovery-backup step")
+			}
 		}
 	default:
 		return errors.New("unsupported Setup journal operation kind")

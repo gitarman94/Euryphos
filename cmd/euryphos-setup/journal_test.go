@@ -246,6 +246,33 @@ func TestExistingReviewBackupStepRequiresInspectionAfterRestart(t *testing.T) {
 	if got := reloaded.list()[0]; got.RequiresInspection || got.BackupName != name || got.BackupSHA256 != strings.Repeat("c", 64) {
 		t.Fatalf("verified backup metadata was not durably recorded: %+v", got)
 	}
+	// Re-verification preserves the last-known checksum while the current attempt is in flight.
+	if err := reloaded.update(op.ID, func(current *setupOperation) error {
+		current.RequiresInspection = true
+		for i := range current.Steps {
+			if current.Steps[i].Name == "recovery_backup" {
+				current.Steps[i].Status = "running"
+				current.Steps[i].FinishedAt = nil
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("begin a safe backup re-verification: %v", err)
+	}
+	again, err := openSetupJournalStoreAt(configDir)
+	if err != nil {
+		t.Fatalf("reopen journal after interrupted re-verification: %v", err)
+	}
+	latest := again.list()[0]
+	if !latest.RequiresInspection || latest.BackupName != name ||
+		latest.BackupSHA256 != strings.Repeat("c", 64) {
+		t.Fatalf("interrupted re-verification lost its previous evidence or inspection flag: %+v", latest)
+	}
+	for _, step := range latest.Steps {
+		if step.Name == "recovery_backup" && step.Status != "unknown" {
+			t.Fatalf("interrupted re-verification state = %q, want unknown", step.Status)
+		}
+	}
 }
 
 func TestSetupJournalMigratesVersionOneRecords(t *testing.T) {
