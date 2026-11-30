@@ -253,31 +253,7 @@ func (a *setupApp) stageExistingDeploymentOperation(w http.ResponseWriter, r *ht
 	a.mu.Unlock()
 
 	err = a.journal.update(operationID, func(current *setupOperation) error {
-		if current.ExistingOperation == nil || current.Status != setupOperationApproved ||
-			current.ExistingOperation.PreflightSHA256 == "" || current.ExistingOperation.StagedAt != nil {
-			return errors.New("the approved operation changed before the staged-artifact receipt could be persisted")
-		}
-		stagedAt := receipt.StagedAt.UTC()
-		current.ExistingOperation.StagedAt = &stagedAt
-		current.ExistingOperation.StagedPath = receipt.Path
-		current.ExistingOperation.StagedSizeBytes = receipt.SizeBytes
-		current.ExistingOperation.StagedSHA256 = receipt.SHA256
-		current.ExistingOperation.StagedReceiptSHA256 = receipt.ReceiptSHA256
-		for i := range current.Steps {
-			if current.Steps[i].Name == "artifact_staging" {
-				current.Steps[i].Status = "succeeded"
-				current.Steps[i].FinishedAt = &stagedAt
-				current.Steps[i].Detail = "The exact signed Linux archive is present in the private non-live staging directory. Remote size and SHA-256 were rechecked; no extraction, activation, service stop or database/configuration change occurred."
-			}
-		}
-		if !stillConnected {
-			current.Status = setupOperationInterrupted
-			current.RequiresInspection = true
-			current.LastError = "The staging receipt was returned, but the approved SSH session changed before Setup could confirm the final target state. Reconnect and inspect before continuing."
-		}
-		current.Events = appendSetupOperationEvent(current.Events, stagedAt,
-			"Verified release artifact staged at "+receipt.Path+" with SHA-256 "+receipt.SHA256+"; activation remains blocked.")
-		return nil
+		return recordExistingOperationStageReceipt(current, receipt, time.Now().UTC(), !stillConnected)
 	})
 	if err != nil {
 		a.markExistingOperationStageUnknown(operationID, "Remote staging returned a receipt but the workstation could not durably persist it: "+err.Error())
