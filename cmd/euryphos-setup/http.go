@@ -800,6 +800,7 @@ func (a *setupApp) inspectDeploymentManifest(w http.ResponseWriter, r *http.Requ
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "the connected host does not appear to contain an existing Euryphos installation"})
 		return
 	}
+	a.existingPlan = nil
 	a.inspecting = true
 	a.mu.Unlock()
 
@@ -850,6 +851,8 @@ func (a *setupApp) disconnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.closeTargetLocked()
+	a.plan = nil
+	a.existingPlan = nil
 	if a.pending != nil && a.pending.authCloser != nil { _ = a.pending.authCloser.Close() }
 	a.pending = nil
 	a.pendingKey = nil
