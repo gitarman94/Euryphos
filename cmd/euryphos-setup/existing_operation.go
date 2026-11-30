@@ -93,6 +93,9 @@ type setupExistingOperationRecord struct {
 	PublishedPreflightSHA256   string                          `json:"published_preflight_sha256,omitempty"`
 	PublishedPreflightAt       *time.Time                      `json:"published_preflight_at,omitempty"`
 	ActivationBaseline         *existingOperationActivationBaseline `json:"activation_baseline,omitempty"`
+	ServiceQuiescedAt          *time.Time `json:"service_quiesced_at,omitempty"`
+	ServiceQuiescenceMode      string    `json:"service_quiescence_mode,omitempty"`
+	ServiceQuiescenceReceiptSHA256 string `json:"service_quiescence_receipt_sha256,omitempty"`
 	FinalRollbackBackupAt             *time.Time `json:"final_rollback_backup_at,omitempty"`
 	FinalRollbackBackupName            string    `json:"final_rollback_backup_name,omitempty"`
 	FinalRollbackBackupSizeBytes       uint64    `json:"final_rollback_backup_size_bytes,omitempty"`
@@ -543,6 +546,22 @@ func validateExistingOperationRecord(operation setupOperation) error {
 		}
 	}
 
+	if record.ServiceQuiescedAt == nil {
+		if record.ServiceQuiescenceMode != "" || record.ServiceQuiescenceReceiptSHA256 != "" ||
+			successfulExistingOperationStep(operation, "service_quiescence") {
+			return errors.New("service-quiescence metadata is incomplete")
+		}
+	} else {
+		if record.ActivationBaseline == nil ||
+			!record.ServiceQuiescedAt.After(record.ActivationBaseline.CapturedAt) ||
+			(record.ServiceQuiescenceMode != "stopped_active" && record.ServiceQuiescenceMode != "preserved_inactive") ||
+			(record.ActivationBaseline.ServiceActiveState == "active" && record.ServiceQuiescenceMode != "stopped_active") ||
+			(record.ActivationBaseline.ServiceActiveState == "inactive" && record.ServiceQuiescenceMode != "preserved_inactive") ||
+			!setupPlanDigestPattern.MatchString(record.ServiceQuiescenceReceiptSHA256) ||
+			!successfulExistingOperationStep(operation, "service_quiescence") {
+			return errors.New("service-quiescence receipt is invalid or does not match the activation baseline")
+		}
+	}
 	if record.FinalRollbackBackupAt == nil {
 		attemptNamePresent := record.FinalRollbackBackupName != ""
 		if record.FinalRollbackBackupSizeBytes != 0 || record.FinalRollbackBackupSHA256 != "" ||
@@ -565,7 +584,9 @@ func validateExistingOperationRecord(operation setupOperation) error {
 			return errors.New("final rollback snapshot step cannot succeed without a saved receipt")
 		}
 	} else {
-		if record.ActivationBaseline == nil ||
+		if record.ActivationBaseline == nil || record.ServiceQuiescedAt == nil ||
+			!successfulExistingOperationStep(operation, "service_quiescence") ||
+			!record.FinalRollbackBackupAt.After(record.ServiceQuiescedAt.UTC()) ||
 			!record.FinalRollbackBackupAt.After(record.ActivationBaseline.CapturedAt) ||
 			!existingBackupNamePattern.MatchString(record.FinalRollbackBackupName) ||
 			record.FinalRollbackBackupSizeBytes == 0 ||
