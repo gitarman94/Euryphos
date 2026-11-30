@@ -223,3 +223,164 @@ func TestSetupUIExplainsLocalControllerAndSSH(t *testing.T) {
 		}
 	}
 }
+
+func testSetupOperationRecord(t *testing.T) setupOperationRecord {
+	t.Helper()
+	now := time.Now().UTC()
+	plan := &setupPlan{
+		ID: "0123456789abcdef0123456789abcdef",
+		Digest: strings.Repeat("a", 64),
+		CreatedAt: now,
+		ExpiresAt: now.Add(15 * time.Minute),
+		Profile: "basic",
+		SourceCommit: strings.Repeat("1", 40),
+		InstallerSHA256: strings.Repeat("b", 64),
+		Target: targetState{
+			Host: "debian01.example.test", Port: 22, Username: "root",
+			OS: "Debian", Version: "13", Architecture: "amd64",
+			Fingerprint: "SHA256:public-host-key-fingerprint",
+		},
+		Actions: []string{"Install the Basic Master profile", "Verify the Master health endpoint"},
+		targetRef: &targetConnection{},
+	}
+	record, err := newSetupOperationRecord(plan, "initial_install")
+	if err != nil {
+		t.Fatalf("create test operation record: %v", err)
+	}
+	return record
+}
+
+func TestSetupOperationJournalPersistsAcrossStoreInstances(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "operations")
+	store, err := openSetupOperationStore(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := testSetupOperationRecord(t)
+	if err := store.Create(record); err != nil {
+		t.Fatalf("create operation journal record: %v", err)
+	}
+	if err := store.Create(record); err == nil {
+		t.Fatal("duplicate operation identity was accepted")
+	}
+
+	info, err := os.Stat(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0077 != 0 {
+		t.Fatalf("journal directory permissions = %o, want private permissions", info.Mode().Perm())
+	}
+	path := filepath.Join(directory, record.ID+".json")
+	fileInfo, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fileInfo.Mode().Perm()&0077 != 0 {
+		t.Fatalf("journal file permissions = %o, want private permissions", fileInfo.Mode().Perm())
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secretMarker := range []string{"\"password\"", "\"private_key\"", "\"key_passphrase\"", "\"ssh_token\""} {
+		if strings.Contains(string(raw), secretMarker) {
+			t.Fatalf("journal unexpectedly contains a credential field %q", secretMarker)
+		}
+	}
+
+	record.State = "approved"
+	now := time.Now().UTC()
+	record.ApprovedAt = &now
+	record.UpdatedAt = now
+	if err := store.Update(record); err != nil {
+		t.Fatalf("update operation approval: %v", err)
+	}
+
+	reopened, err := openSetupOperationStore(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := reopened.Get(record.ID)
+	if err != nil {
+		t.Fatalf("read operation after reopening the store: %v", err)
+	}
+	if loaded.State != "approved" || loaded.ApprovedAt == nil || loaded.Plan.Digest != record.Plan.Digest {
+		t.Fatalf("reloaded operation lost approval or plan metadata: %+v", loaded)
+	}
+	items, err := reopened.List(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].ID != record.ID {
+		t.Fatalf("operation history = %+v, want the persisted record", items)
+	}
+}
+
+func TestSetupOperationJournalRejectsUnknownCredentialFields(t *testing.T) {
+	store, err := openSetupOperationStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := testSetupOperationRecord(t)
+	if err := store.Create(record); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(store.directory, record.ID+".json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	injected := strings.Replace(string(raw), "\"version": 1,", "\"version": 1,\n  \"password\": \"must-not-be-persisted\",", 1)
+	if injected == string(raw) {
+		t.Fatal("could not inject the test-only unknown credential field")
+	}
+	if err := os.WriteFile(path, []byte(injected), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Get(record.ID); err == nil {
+		t.Fatal("journal decoder accepted an unknown password field")
+	}
+}
+
+func TestSetupOperationJournalRecordsStepTransitions(t *testing.T) {
+	store, err := openSetupOperationStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := testSetupOperationRecord(t)
+	if err := store.Create(record); err != nil {
+		t.Fatal(err)
+	}
+	app := newSetupApp("journal-test-token")
+	app.journal = store
+
+	if err := app.setOperationStep(record.ID, "transfer_installer", "running", "Secure SSH transfer started."); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.setOperationStep(record.ID, "transfer_installer", "succeeded", "Pinned installer transfer completed."); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.setOperationState(record.ID, "awaiting_admin", ""); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := store.Get(record.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.State != "awaiting_admin" {
+		t.Fatalf("operation state = %q, want awaiting_admin", loaded.State)
+	}
+	found := false
+	for _, step := range loaded.Steps {
+		if step.ID == "transfer_installer" {
+			found = true
+			if step.State != "succeeded" || step.StartedAt == nil || step.FinishedAt == nil {
+				t.Fatalf("step transition was not persisted: %+v", step)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("installer transfer step was not present in the journal")
+	}
+}
