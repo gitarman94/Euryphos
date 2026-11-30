@@ -78,6 +78,8 @@ func run() error {
 	mux.HandleFunc("POST /api/preflight-existing-deployment-activation", app.requireLocalToken(app.preflightExistingDeploymentActivation))
 	mux.HandleFunc("POST /api/quiesce-existing-deployment-service", app.requireLocalToken(app.quiesceExistingDeploymentService))
 	mux.HandleFunc("POST /api/inspect-existing-deployment-service-quiescence", app.requireLocalToken(app.inspectExistingDeploymentServiceQuiescence))
+	mux.HandleFunc("POST /api/capture-existing-deployment-rollback-inputs", app.requireLocalToken(app.captureExistingDeploymentRollbackInputs))
+	mux.HandleFunc("POST /api/inspect-existing-deployment-rollback-inputs", app.requireLocalToken(app.inspectExistingDeploymentRollbackInputs))
 	mux.HandleFunc("POST /api/create-final-existing-deployment-rollback-snapshot", app.requireLocalToken(app.createFinalRollbackSnapshot))
 	mux.HandleFunc("POST /api/verify-final-existing-deployment-rollback-offhost", app.requireLocalToken(app.verifyFinalRollbackSnapshotOffHost))
 	mux.HandleFunc("POST /api/inspect-final-existing-deployment-rollback-snapshot", app.requireLocalToken(app.inspectFinalRollbackSnapshot))
