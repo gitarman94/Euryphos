@@ -89,7 +89,7 @@ Implemented in the current increment:
 Remaining (dependency-gated or separately sequenced):
 - Add certificate inventory, renewal/replacement and TLS trust status after P2 certificate/PKI and Master TLS runtime support exists.
 - Add start/stop/restart/reload controls only after a constrained host-level helper, explicit service allowlist, authorization model and rollback/audit contract exist. The current Main Server and SQLite health can be observed through the Maintenance page/API; no privileged systemd controls are exposed.
-- Connect a safe launcher for existing-deployment workstation Setup after P1.5's durable approved operation journal and SSH-based inspection/execution are implemented. The current deployment manifest view is intentionally read-only.
+- Connect a safe launcher for existing-deployment workstation Setup only after P1.5.3–P1.5.4 provide digest-bound plans, safe execution and reconciliation. P1.5.2 currently exposes read-only manifest inspection only.
 - Scheduled background database maintenance, automatic retention, offload/archive and restore-drill automation remain in P4; the current Maintenance tools are operator-triggered and SQLite-specific.
 - Preserve the host root/installer `reset-password` route as the browser-independent break-glass path. An unauthenticated login reset remains intentionally absent until a verified external recovery provider/channel is configured.
 - Continue authorization checks on every endpoint, CSRF protection for browser mutations, safe last-administrator/primary-account invariants, and tamper-evident/off-host audit protection as a separate security requirement.
@@ -112,15 +112,17 @@ Acceptance:
 - A graceful Setup shutdown marks an active operation for reconciliation; on the next launch, the store also detects records left in `approved` or `running` state by an unclean process exit and marks them plus any running step as interrupted. The journal makes progress visible after relaunch; it does **not** reattach an SSH session, reload installer bytes, resume a step or perform rollback. The operator must inspect remote state before retrying.
 - Acceptance for this slice: tests cover persistence across store instances, private permissions, rejection of credential-shaped unknown fields, durable state/step transitions and unclean-exit recovery; the UI lists persisted records after restart.
 
-#### P1.5.2 Read-only inspection of existing deployments — next
+#### P1.5.2 Read-only inspection of existing deployments — implemented for the current Basic profile
 
-- Keep the deployment manifest on the Master as the sole source of truth; do not require operators to maintain or carry a local cluster layout file.
-- Extend the workstation Setup UI to connect to an existing Master over verified SSH and read `/var/lib/euryphos/deployment/manifest.json` using an allowlisted read-only host operation. Do not require the Master HTTPS endpoint or TLS listener for initial inspection.
-- Validate manifest file type, ownership/mode, size, version and schema; reject symlinks, malformed JSON, unsupported versions, unknown roles and invalid node identities before displaying data.
-- Show deployment identity, profile, node addresses, platform, roles, component versions and non-secret management metadata. Never expose the protected server config, SSH private keys, passwords or reusable credentials.
-- Acceptance: inspection succeeds over SSH on a valid current manifest without changing the host; unsupported/corrupt manifests fail closed and no mutation request is offered.
+- The workstation Setup UI now presents **Inspect deployment manifest (read-only)** when SSH inspection detects an existing Euryphos installation. The local token-protected `GET /api/deployment/manifest` endpoint invokes only a fixed read-only script over the already-verified SSH connection; it does not use the Master HTTPS endpoint and does not write files, install packages, restart services or modify the deployment.
+- The Master manifest remains the sole source of truth at `/var/lib/euryphos/deployment/manifest.json`; no local cluster-layout file is required.
+- Before reading, the remote script rejects symlinked/missing path components, non-regular files, a missing `euryphos` service identity, incorrect file/directory ownership, group/other access and invalid sizes. The expected current layout is `euryphos:euryphos`, manifest mode `0600`, and private `0700` data/deployment directories. The manifest is limited to 1 MiB.
+- The workstation uses strict JSON decoding (unknown fields and trailing data are rejected) and validates schema version 1, UUID identities, timestamps, addresses, platform, profile, roles, management metadata and component state. This first inspection implementation supports the current single-node Debian 13 Master + embedded SQLite profile only; unknown roles/components, unsupported profiles and multi-node manifests are rejected before display.
+- The UI displays deployment identity/profile/timestamps, Master node identity, host/FQDN/IP addresses, platform, roles, SSH management metadata, installed components and the protected file's owner/mode/size. It uses text-only DOM insertion for remote values and does not expose credentials or protected server configuration.
+- An installation detected without a readable valid manifest remains blocked from clean install and reports a read-only inspection error; it is never repaired or overwritten automatically.
+- Acceptance: tests cover a valid manifest, missing/symlink/non-regular paths, ownership/mode validation, unsupported schema/profile/roles/components/topology, bad IP/timestamps, unknown JSON fields, local API access guard and the script's non-mutating command allowlist. GitHub Actions passes Go tests, vet, server/Setup builds and Windows/macOS Setup cross-compiles.
 
-#### P1.5.3 Existing-deployment plan and approval
+#### P1.5.3 Existing-deployment plan and approval — next
 
 - Add distinct operations for inspect, repair, reinstall, upgrade, reconfigure, add/remove node and component replacement; only expose an action when its installer and recovery contract are implemented.
 - Build a digest-bound plan from the freshly read Master manifest, target preflight, component compatibility and explicit operator selection.
@@ -150,7 +152,7 @@ Acceptance:
 - Show journal operation identity/state, target/node results and reconciliation requirements in Maintenance without moving fleet/server controls into the wrong navigation area.
 - Acceptance: only authorized server administrators can invoke the launch path; the local Setup session remains loopback-only and exits after its selected operation.
 
-**P1.5 ordering:** P1.5.1 is implemented for the clean-install path. P1.5.2 is next. P1.5.3–P1.5.6 remain open and are gated by the runtime/installer/recovery contracts above.
+**P1.5 ordering:** P1.5.1 (workstation journal) and P1.5.2 (read-only existing-deployment inspection) are implemented. P1.5.3 is next. P1.5.4–P1.5.6 remain open and are gated by the runtime/installer/recovery contracts above.
 
 ## P2 — Certificate and service trust infrastructure
 
