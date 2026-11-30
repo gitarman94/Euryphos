@@ -2233,7 +2233,15 @@ func TestRestoreSQLiteDatabaseValidatesAndPreservesRollbackSnapshot(t *testing.T
 	backupName := "euryphos-backup-" + time.Now().UTC().Format("20060102T150405Z") + "-abcdef12.sqlite"
 	backupPath := filepath.Join(backupDir, backupName)
 	if err := sqliteSnapshot(ctx, db, backupPath); err != nil { t.Fatal(err) }
-	if err := verifySQLiteBackup(backupPath); err != nil { t.Fatalf("test backup invalid: %v", err) }
+	// Setup publishes its verified snapshots as root:euryphos mode 0640 so
+	// the unprivileged Main Server can download them but cannot modify them.
+	if err := os.Chmod(backupPath, 0640); err != nil { t.Fatal(err) }
+	backupInfo, err := os.Stat(backupPath)
+	if err != nil { t.Fatal(err) }
+	if backupInfo.Mode().Perm() != 0640 {
+		t.Fatalf("Setup backup mode = %04o, want 0640", backupInfo.Mode().Perm())
+	}
+	if err := verifySQLiteBackup(backupPath); err != nil { t.Fatalf("mode-0640 Setup backup invalid: %v", err) }
 	if _, err := db.ExecContext(ctx, "INSERT INTO machine_groups(name,description,group_type) VALUES('Created after snapshot','later row','static')"); err != nil {
 		t.Fatal(err)
 	}
