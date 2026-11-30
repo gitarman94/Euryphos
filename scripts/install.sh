@@ -16,7 +16,7 @@ MANIFEST_DIR="${DATA_DIR}/deployment"
 MANIFEST_FILE="${MANIFEST_DIR}/manifest.json"
 SERVICE="euryphos.service"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-11-29.18"
+INSTALLER_REVISION="2026-11-30.1"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -516,8 +516,6 @@ EURYPHOS_LISTEN=0.0.0.0:8080
 EURYPHOS_API_LISTEN=0.0.0.0:80
 EURYPHOS_AUTO_MIGRATE=true
 EURYPHOS_COOKIE_SECURE=true
-EURYPHOS_ONLINE_GRACE_SECONDS=90
-EURYPHOS_JOB_STALE_SECONDS=180
 EOF
   chown root:root "$tmp_config"
   chmod 0600 "$tmp_config"
@@ -529,6 +527,28 @@ read_env_value() {
   local key="$1"
   awk -F= -v key="$key" '$1 == key { value=substr($0,index($0,"=")+1) } END { print value }' "$ENV_FILE"
 }
+
+# The online-presence and stale-job values now live in the database-backed
+# configuration service. Remove only the old installer-seeded defaults so the
+# Maintenance UI can manage them. Preserve non-default operator overrides.
+migrate_runtime_setting_defaults() {
+  local key="$1" default="$2" current temporary
+  current="$(read_env_value "$key")"
+  [[ "$current" == "$default" ]] || return 0
+  temporary="$(mktemp "\${CONFIG_DIR}/euryphos.env.XXXXXX")"
+  awk -F= -v key="$key" '$1 != key' "$ENV_FILE" > "$temporary" || {
+    rm -f "$temporary"
+    die "Could not migrate default runtime setting $key."
+  }
+  chown root:root "$temporary"
+  chmod 0600 "$temporary"
+  mv "$temporary" "$ENV_FILE"
+  log "Moved the default $key value into the database-backed server configuration."
+}
+if [[ "$MODE" == "install" || "$MODE" == "upgrade" ]]; then
+  migrate_runtime_setting_defaults EURYPHOS_ONLINE_GRACE_SECONDS 90
+  migrate_runtime_setting_defaults EURYPHOS_JOB_STALE_SECONDS 180
+fi
 
 validate_deployment_manifest() {
   [[ -e "$MANIFEST_FILE" ]] || return 0
