@@ -441,9 +441,15 @@ func parseExistingOperationStageOutput(
 func calculateExistingOperationStageReceiptDigest(operation setupOperation, receipt existingOperationStageReceipt) (string, error) {
 	if operation.Kind != "existing_operation" || operation.ExistingOperation == nil || receipt.StagedAt.IsZero() ||
 		receipt.SizeBytes == 0 || !setupPlanDigestPattern.MatchString(receipt.SHA256) ||
-		operation.ExistingOperation.PreflightAt == nil ||
-		!setupPlanDigestPattern.MatchString(operation.ExistingOperation.PreflightSHA256) {
+		operation.ExistingOperation.PreflightAt == nil {
 		return "", errors.New("staged-artifact receipt is missing its preflight, path or checksum binding")
+	}
+	preflightDigest := operation.ExistingOperation.StagedPreflightSHA256
+	if preflightDigest == "" {
+		preflightDigest = operation.ExistingOperation.PreflightSHA256
+	}
+	if !setupPlanDigestPattern.MatchString(preflightDigest) {
+		return "", errors.New("staged-artifact receipt is missing its original preflight fingerprint")
 	}
 	expectedPath, err := existingOperationStagedArtifactPath(operation)
 	if err != nil {
@@ -460,7 +466,7 @@ func calculateExistingOperationStageReceiptDigest(operation setupOperation, rece
 		Target: operation.Target,
 		ManifestSHA256: operation.ManifestSHA256,
 		LiveIdentitySHA256: operation.LiveIdentitySHA256,
-		PreflightSHA256: operation.ExistingOperation.PreflightSHA256,
+		PreflightSHA256: preflightDigest,
 		ReleaseTag: operation.ExistingOperation.Artifact.VersionTag,
 		ReleaseCommit: operation.ExistingOperation.Artifact.SourceCommit,
 		AssetName: operation.ExistingOperation.Artifact.AssetName,
@@ -493,8 +499,10 @@ func recordExistingOperationStageReceipt(
 		!receipt.StagedAt.After(*operation.ExistingOperation.PreflightAt) {
 		return errors.New("staged-artifact timestamp is missing, future-dated or outside the preflight window")
 	}
+	operation.ExistingOperation.StagedPreflightSHA256 = operation.ExistingOperation.PreflightSHA256
 	digest, err := calculateExistingOperationStageReceiptDigest(*operation, receipt)
 	if err != nil {
+		operation.ExistingOperation.StagedPreflightSHA256 = ""
 		return err
 	}
 	if receipt.ReceiptSHA256 != "" && receipt.ReceiptSHA256 != digest {
