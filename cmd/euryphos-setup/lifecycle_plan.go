@@ -154,9 +154,9 @@ func parseExistingServiceInspectionOutput(output string) (setupExistingServiceIn
 	if len(fields) == 1 {
 		switch fields[0] {
 		case "unsafe_config":
+			return setupExistingServiceInfo{}, errors.New("the protected Euryphos configuration file is missing or unsafe")
 		case "unsafe_config_directory":
 			return setupExistingServiceInfo{}, errors.New("the Euryphos configuration directory is missing or is a symlink")
-			return setupExistingServiceInfo{}, errors.New("the protected Euryphos configuration file is missing or unsafe")
 		case "unsafe_config_permissions":
 			return setupExistingServiceInfo{}, errors.New("the protected Euryphos configuration file must be root-owned, owner-readable and inaccessible to group/other users")
 		case "unsafe_config_digest":
