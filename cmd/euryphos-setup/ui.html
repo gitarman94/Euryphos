@@ -24,6 +24,11 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="steps"><div class="step active" id="step-1">1 · Connect</div><div class="step" id="step-2">2 · Layout</div><div class="step" id="step-3">3 · Review</div><div class="step" id="step-4">4 · Install</div></div>
 
 <section id="connect">
+<div class="plan">
+<h3>Recent Setup operations</h3>
+<p class="help">Approved and executed Setup actions are journaled on this workstation. Interrupted operations require target inspection; Setup never replays remote changes automatically.</p>
+<div id="operation-history"><p class="muted">Loading the local operation journal…</p></div>
+</div>
 <h2>Connect to the target server</h2><p class="help">Enter the SSH endpoint and credentials for an account with root access. Credentials are held in memory for this Setup session only.</p>
 <div class="grid">
 <div class="field"><label for="host">Hostname or IP address</label><input id="host" placeholder="debian01.example.com" autocomplete="off"></div>
@@ -89,6 +94,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <section id="progress" class="hidden">
 <h2>Installation progress</h2><p class="help">Output is collected from the remote installer over the authenticated SSH session.</p>
 <div id="install-state" class="notice">Waiting to start.</div>
+<h3>Journaled operation steps</h3><div id="progress-operation-history"></div>
 <pre id="logs">No installer output yet.</pre>
 </section>
 </main>
@@ -260,11 +266,40 @@ async function createPrimaryAdmin(){
  }catch(e){result.className="notice bad";result.textContent=e.message;result.classList.remove("hidden")}
  finally{button.disabled=false}
 }
+function renderOperationHistory(operations,targetId){
+ const root=document.getElementById(targetId);
+ if(!root)return;
+ root.replaceChildren();
+ if(!Array.isArray(operations)||operations.length===0){
+  const empty=document.createElement("p");empty.className="muted";empty.textContent="No deployment operations have been planned on this workstation.";root.appendChild(empty);return;
+ }
+ for(const operation of operations.slice(0,8)){
+  const card=document.createElement("div");card.className="notice";
+  const heading=document.createElement("strong");
+  heading.textContent=(operation.type||"Setup operation").replaceAll("_"," ")+" · "+(operation.state||"unknown").replaceAll("_"," ");
+  card.appendChild(heading);
+  const target=document.createElement("div");target.className="muted";
+  const node=Array.isArray(operation.targets)&&operation.targets.length?operation.targets[0]:null;
+  target.textContent=(node?(node.host+":"+node.port+" as "+node.username):"Target unavailable")+" · "+new Date(operation.created_at).toLocaleString();
+  card.appendChild(target);
+  if(Array.isArray(operation.steps)){
+   const steps=document.createElement("div");steps.className="muted";
+   steps.textContent=operation.steps.map(step=>(step.state==="completed"?"✓ ":step.state==="running"?"… ":step.state==="failed"||step.state==="interrupted"?"! ":"○ ")+step.name).join("  |  ");
+   card.appendChild(steps);
+  }
+  if(operation.recovery_notes&&(operation.state==="interrupted"||operation.state==="failed")){
+   const recovery=document.createElement("p");recovery.textContent=operation.recovery_notes;card.appendChild(recovery);
+  }
+  root.appendChild(card);
+ }
+}
 async function refreshStatus(){
  try{
   const r=await api("/api/status");const s=r.data;
-  document.getElementById("logs").textContent=s.logs.join("
-")||"No installer output yet.";
+  renderOperationHistory(s.operations,"operation-history");
+  renderOperationHistory(s.operations,"progress-operation-history");
+  if(s.journal_error){const warning=document.createElement("p");warning.textContent="Operation journal error: "+s.journal_error;document.getElementById("operation-history").appendChild(warning)}
+  document.getElementById("logs").textContent=s.logs.join("\n")||"No installer output yet.";
   const box=document.getElementById("install-state");
   if(s.installing)box.textContent="Installation is running on "+(s.target.host||"the remote server")+".";
   else if(s.installed && s.admin_created){box.className="notice good";box.textContent="Installation completed and the primary administrator has been created.";clearInterval(pollHandle)}
@@ -272,5 +307,6 @@ async function refreshStatus(){
   else if(s.last_error){box.className="notice bad";box.textContent=s.last_error;clearInterval(pollHandle);document.getElementById("install-button").disabled=false}
  }catch(e){document.getElementById("install-state").textContent=e.message}
 }
+refreshStatus();
 </script>
 </body></html>
