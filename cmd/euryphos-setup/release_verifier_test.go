@@ -196,6 +196,15 @@ func releaseVerifierFixture(t *testing.T, architecture string, checksumMatches b
 
 func TestSetupReleaseVerifierChecksBothAttestationSubjectsAndChecksum(t *testing.T) {
 	verifier, gh, versionTag, archiveSHA := releaseVerifierFixture(t, "amd64", true)
+	fixtureOutput := makeGHAttestationOutput("euryphos-linux-amd64.tar.gz", archiveSHA, gh.repositoryID, gh.sourceRef, gh.sourceCommit)
+	var fixtureEntries []ghAttestationEntry
+	if err := json.Unmarshal(fixtureOutput, &fixtureEntries); err != nil {
+		t.Fatalf("decode attestation fixture: %v", err)
+	}
+	wantBuilderID := "https://" + euryphosReleaseSignerWorkflow + "@" + gh.sourceRef
+	if got := fixtureEntries[0].VerificationResult.Statement.Predicate.RunDetails.Builder.ID; got != wantBuilderID {
+		t.Fatalf("fixture builder ID = %q, want %q", got, wantBuilderID)
+	}
 	evidence, err := verifier.Verify(context.Background(), versionTag, "x86_64")
 	if err != nil {
 		t.Fatalf("verify signed release: %v", err)
