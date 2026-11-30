@@ -107,6 +107,11 @@ func makeGHAttestationOutput(subjectName, subjectSHA, repositoryID, sourceRef, s
 							"digest": map[string]string{"gitCommit": sourceCommit},
 						}},
 					},
+					"runDetails": map[string]any{
+						"builder": map[string]string{
+							"id": "https://" + euryphosReleaseSignerWorkflow + "@" + sourceRef,
+						},
+					},
 				},
 			},
 			"signature": map[string]any{
