@@ -62,14 +62,14 @@ verify_payload() {
       *) return 1 ;;
     esac
     [[ -f "$entry" && ! -L "$entry" ]] || return 1
-    [[ "$(stat -c '%U:%G:%a:%h' -- "$entry" 2>/dev/null || true)" == 'root:root:1' ]] || return 1
+    [[ "$(stat -c '%U:%G:%h' -- "$entry" 2>/dev/null || true)" == 'root:root:1' ]] || return 1
   done
   [[ -x "$payload/euryphos-server" ]] || return 1
+  [[ "$(cat -- "$payload/VERSION")" == "$version_tag" ]] || return 1
   [[ "$(stat -c '%a' -- "$payload/euryphos-server")" == '755' ]] || return 1
   for name in euryphos.service LICENSE VERSION; do
     [[ "$(stat -c '%a' -- "$payload/$name")" == '644' ]] || return 1
   done
-  [[ "$(cat -- "$payload/VERSION")" == "$version_tag" ]] || return 1
   server_size="$(stat -c '%s' -- "$payload/euryphos-server")"
   service_size="$(stat -c '%s' -- "$payload/euryphos.service")"
   license_size="$(stat -c '%s' -- "$payload/LICENSE")"
@@ -78,6 +78,7 @@ verify_payload() {
   [[ "$service_size" =~ ^[1-9][0-9]*$ && "$service_size" -le 65536 ]] || return 1
   [[ "$license_size" =~ ^[1-9][0-9]*$ && "$license_size" -le 1048576 ]] || return 1
   [[ "$version_size" =~ ^[1-9][0-9]*$ && "$version_size" -le 128 ]] || return 1
+  [[ "$version_size" -eq $(("${#version_tag}" + 1)) ]] || return 1
   server_sha="$(sha256sum -- "$payload/euryphos-server" | awk '{print $1}')"
   service_sha="$(sha256sum -- "$payload/euryphos.service" | awk '{print $1}')"
   license_sha="$(sha256sum -- "$payload/LICENSE" | awk '{print $1}')"
@@ -313,6 +314,7 @@ func calculateExistingOperationPayloadReceiptDigest(
 		operation.ExistingOperation.StagedAt == nil ||
 		operation.ExistingOperation.PreflightAt == nil ||
 		!setupPlanDigestPattern.MatchString(operation.ExistingOperation.StagedReceiptSHA256) ||
+		!setupPlanDigestPattern.MatchString(operation.ExistingOperation.PreflightSHA256) ||
 		receipt.Path != existingOperationStageRoot+"/"+operation.ID+"/payload" ||
 		receipt.Version != operation.ExistingOperation.Artifact.VersionTag ||
 		receipt.PreparedAt.IsZero() {
