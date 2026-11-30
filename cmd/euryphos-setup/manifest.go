@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"strconv"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -160,9 +161,13 @@ func parseSetupManifestOutput(output string) (setupDeploymentManifest, error) {
 	if len(metadata) != 3 || metadata[0] != "euryphos" || metadata[1] != "600" {
 		return manifest, errors.New("remote deployment manifest ownership or permissions are unsafe")
 	}
-	var expectedBytes int
-	if _, err := fmt.Sscanf(metadata[2], "%d", &expectedBytes); err != nil ||
-		expectedBytes < 1 || expectedBytes > setupRemoteManifestMax {
+	for _, digit := range metadata[2] {
+		if digit < '0' || digit > '9' {
+			return manifest, errors.New("remote deployment manifest size is invalid")
+		}
+	}
+	expectedBytes, err := strconv.Atoi(metadata[2])
+	if err != nil || expectedBytes < 1 || expectedBytes > setupRemoteManifestMax {
 		return manifest, errors.New("remote deployment manifest size is invalid")
 	}
 	payload := output[lineEnd+1:]
