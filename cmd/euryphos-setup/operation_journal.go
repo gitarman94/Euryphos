@@ -396,9 +396,9 @@ func (s *setupOperationStore) List(limit int) ([]setupOperationRecord, error) {
 }
 
 
- // RecoverActive treats operations that were approved or running when the
- // previous Setup process disappeared as uncertain. It never retries or
- // repeats a remote action; it only records that remote inspection is needed.
+// RecoverActive treats operations that were approved, running or reconciling
+// when the previous Setup process disappeared as uncertain. It never retries
+// or repeats a remote action; it only records that remote inspection is needed.
 func (s *setupOperationStore) RecoverActive() error {
 	if s == nil {
 		return nil
