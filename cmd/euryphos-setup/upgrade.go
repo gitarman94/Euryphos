@@ -273,8 +273,15 @@ func validateUpgradeSourceArchive(content []byte) error {
 			return errors.New("archive contains too many entries")
 		}
 		name := strings.TrimSuffix(header.Name, "/")
+		unsafeSegment := false
+		for _, segment := range strings.Split(name, "/") {
+			if segment == "" || segment == "." || segment == ".." {
+				unsafeSegment = true
+				break
+			}
+		}
 		clean := path.Clean(name)
-		if name == "" || path.IsAbs(name) || clean == "." || clean == ".." ||
+		if name == "" || unsafeSegment || path.IsAbs(name) || clean == "." || clean == ".." ||
 			strings.HasPrefix(clean, "../") || strings.Contains(name, "\\") {
 			_ = gz.Close()
 			return fmt.Errorf("archive contains unsafe path %q", header.Name)
