@@ -1,7 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -119,6 +122,34 @@ func TestApprovedPendingUpgradeIsNotMistakenForStartedExecution(t *testing.T) {
 	}
 	if got.State != "approved_pending_execution" || got.Reconcile || got.ExecutionStartedAt != nil {
 		t.Fatalf("unstarted approval should remain executable, not require reconciliation: %+v", got)
+	}
+}
+
+func TestLegacyP153ApprovalIsRetainedButInvalidatedForFreshReview(t *testing.T) {
+	store, record := approvedUpgradeJournalFixture(t)
+	// Simulate a workstation journal written before P1.5.4 stored a full
+	// target snapshot, listener ports and digest-bound Existing facts.
+	record.Plan.TargetSnapshot = targetState{}
+	record.Plan.Existing = nil
+	record.Plan.APIListenPort = 0
+	record.Plan.UIListenPort = 0
+	encoded, err := json.MarshalIndent(record, "", "  ")
+	if err != nil { t.Fatal(err) }
+	path := filepath.Join(store.directory, record.ID+".json")
+	if err := os.WriteFile(path, encoded, 0600); err != nil { t.Fatal(err) }
+
+	got, err := store.Get(record.ID)
+	if err != nil { t.Fatalf("legacy approval could not be loaded safely: %v", err) }
+	if got.State != "cancelled" || got.FinishedAt == nil ||
+		!strings.Contains(got.LastError, "predates the current lifecycle plan format") {
+		t.Fatalf("legacy P1.5.3 approval was not safely invalidated: %+v", got)
+	}
+	// The normalized status is durable and subsequent reads do not repeat the
+	// migration/invalidation.
+	again, err := store.Get(record.ID)
+	if err != nil { t.Fatal(err) }
+	if again.State != "cancelled" || again.LastError != got.LastError {
+		t.Fatalf("legacy invalidation was not durable: %+v", again)
 	}
 }
 
