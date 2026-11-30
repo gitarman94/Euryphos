@@ -164,7 +164,9 @@ func openSQLiteReadOnly(path string) (*sql.DB, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil { return nil, err }
 	uri := (&url.URL{Scheme: "file", Path: filepath.ToSlash(absolute)}).String()
-	db, err := sql.Open("sqlite", uri+"?mode=ro&_pragma=busy_timeout(10000)&_pragma=foreign_keys(1)")
+	// A completed backup is immutable. This read-only URI prevents SQLite
+	// from creating WAL/SHM sidecars alongside the protected backup file.
+	db, err := sql.Open("sqlite", uri+"?mode=ro&immutable=1&_pragma=busy_timeout(10000)&_pragma=foreign_keys(1)")
 	if err != nil { return nil, err }
 	db.SetMaxOpenConns(1)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
