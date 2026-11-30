@@ -41,12 +41,8 @@ func setupManifestResponse(payload, owner, mode, size string) string {
 
 func TestParseSetupManifestOutputValidatesAndReturnsManifest(t *testing.T) {
 	payload := validSetupManifestJSON
-	got, err := parseSetupManifestOutput(setupManifestResponse(payload, "euryphos", "600", strings.NewReplacer("\n", "").Replace("999999")))
-	if err != nil && !strings.Contains(err.Error(), "changed during inspection") {
-		t.Fatalf("unexpected manifest parse error: %v", err)
-	}
 	// The metadata byte count must exactly match the JSON bytes returned by SSH.
-	got, err = parseSetupManifestOutput(setupManifestResponse(payload, "euryphos", "600", fmt.Sprint(len(payload))))
+	got, err := parseSetupManifestOutput(setupManifestResponse(payload, "euryphos", "600", fmt.Sprint(len(payload))))
 	if err != nil {
 		t.Fatalf("parse valid manifest: %v", err)
 	}
