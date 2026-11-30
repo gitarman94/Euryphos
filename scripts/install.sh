@@ -91,7 +91,7 @@ upgrade_installation() {
     log "Restoring prior release and server configuration; the live database will not be overwritten."
     if ! systemctl stop "$SERVICE" >/dev/null 2>&1; then
       rollback_failed=1
-      printf '__EURYPHOS_UPGRADE_ROLLBACK__=incomplete\\n'
+      printf '__EURYPHOS_UPGRADE_ROLLBACK__=incomplete\n'
       log "ERROR: could not stop the candidate service; the active release link and configuration were not changed by rollback."
       set -e
       return 0
@@ -99,7 +99,7 @@ upgrade_installation() {
     current_state="$(systemctl show "$SERVICE" --property=ActiveState --value 2>/dev/null || true)"
     case "$current_state" in inactive|failed|dead) ;; *)
       rollback_failed=1
-      printf '__EURYPHOS_UPGRADE_ROLLBACK__=incomplete\\n'
+      printf '__EURYPHOS_UPGRADE_ROLLBACK__=incomplete\n'
       log "ERROR: candidate service state '$current_state' is not stopped; refusing to switch the active release link."
       set -e
       return 0
