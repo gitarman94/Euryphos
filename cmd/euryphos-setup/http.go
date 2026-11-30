@@ -65,8 +65,15 @@ type deploymentInspection struct {
 	IdentitySummary      string                       `json:"identity_summary"`
 	ServiceState         string                       `json:"service_state"`
 	InstalledVersion     string                       `json:"installed_version"`
+	APIListen            string                       `json:"api_listen"`
+	UIListen             string                       `json:"ui_listen"`
 	InspectedAt          time.Time                    `json:"inspected_at"`
 	Warnings             []string                     `json:"warnings"`
+}
+
+type repairSettings struct {
+	APIListen string `json:"api_listen"`
+	UIListen  string `json:"ui_listen"`
 }
 
 type setupPlan struct {
@@ -77,6 +84,7 @@ type setupPlan struct {
 	Profile         string      `json:"profile"`
 	OperationType   string      `json:"operation_type"`
 	Baseline        *deploymentInspection `json:"baseline,omitempty"`
+	RepairSettings  *repairSettings `json:"repair_settings,omitempty"`
 	SourceCommit    string      `json:"source_commit"`
 	InstallerSHA256 string      `json:"installer_sha256"`
 	Target          targetState `json:"target"`
@@ -92,6 +100,7 @@ type setupPlanDigestPayload struct {
 	Profile         string      `json:"profile"`
 	OperationType   string      `json:"operation_type"`
 	Baseline        *deploymentInspection `json:"baseline,omitempty"`
+	RepairSettings  *repairSettings `json:"repair_settings,omitempty"`
 	SourceCommit    string      `json:"source_commit"`
 	InstallerSHA256 string      `json:"installer_sha256"`
 	Target          targetState `json:"target"`
@@ -102,7 +111,8 @@ func calculateSetupPlanDigest(plan *setupPlan) (string, error) {
 	payload := setupPlanDigestPayload{
 		ID: plan.ID, CreatedAt: plan.CreatedAt, ExpiresAt: plan.ExpiresAt,
 		Profile: plan.Profile, OperationType: plan.OperationType, Baseline: plan.Baseline,
-		SourceCommit: plan.SourceCommit, InstallerSHA256: plan.InstallerSHA256, Target: plan.Target,
+		RepairSettings: plan.RepairSettings, SourceCommit: plan.SourceCommit,
+		InstallerSHA256: plan.InstallerSHA256, Target: plan.Target,
 		Actions: plan.Actions,
 	}
 	encoded, err := json.Marshal(payload)
@@ -800,6 +810,8 @@ type remoteManifestFacts struct {
 	Addresses        []string
 	ServiceState     string
 	InstalledVersion string
+	APIListen        string
+	UIListen         string
 }
 
 func quoteRemoteShell(value string) string {
@@ -824,6 +836,12 @@ func buildDeploymentManifestReadCommand(useSudo bool) string {
 		"systemctl is-active euryphos.service 2>/dev/null || true\n" +
 		"printf '__EURYPHOS_VERSION__='\n" +
 		"if [ -r /opt/euryphos/current/VERSION ]; then head -c 128 /opt/euryphos/current/VERSION; else printf 'unknown'; fi\n" +
+		"config='/etc/euryphos/euryphos.env'\n" +
+		"test -f \"$config\" && test ! -L \"$config\"\n" +
+		"printf '__EURYPHOS_API_LISTEN__='\n" +
+		"awk -F= '$1 == \"EURYPHOS_API_LISTEN\" { count++; value=substr($0,index($0,\"=\")+1) } END { if (count > 1) exit 42; gsub(/^\\\"|\\\"$/, \"\", value); if (value == \"\") value=\":80\"; print value }' \"$config\"\n" +
+		"printf '__EURYPHOS_UI_LISTEN__='\n" +
+		"awk -F= '$1 == \"EURYPHOS_LISTEN\" { count++; value=substr($0,index($0,\"=\")+1) } END { if (count > 1) exit 42; gsub(/^\\\"|\\\"$/, \"\", value); if (value == \"\") value=\":8080\"; print value }' \"$config\"\n" +
 		"printf '\\n__EURYPHOS_MANIFEST_DATA__\\n'\n" +
 		"head -c 1048577 \"$manifest\"\n"
 	if useSudo {
@@ -866,6 +884,14 @@ func parseRemoteDeploymentManifest(output []byte) (deploymentmanifest.Manifest, 
 	facts.Addresses = strings.Fields(captureValue(header, "__EURYPHOS_REMOTE_ADDRS__="))
 	facts.ServiceState = strings.TrimSpace(captureValue(header, "__EURYPHOS_SERVICE_STATE__="))
 	facts.InstalledVersion = strings.TrimSpace(captureValue(header, "__EURYPHOS_VERSION__="))
+	facts.APIListen = strings.TrimSpace(captureValue(header, "__EURYPHOS_API_LISTEN__="))
+	facts.UIListen = strings.TrimSpace(captureValue(header, "__EURYPHOS_UI_LISTEN__="))
+	if _, _, err := net.SplitHostPort(facts.APIListen); err != nil {
+		return deploymentmanifest.Manifest{}, facts, fmt.Errorf("remote API listener is invalid: %w", err)
+	}
+	if _, _, err := net.SplitHostPort(facts.UIListen); err != nil {
+		return deploymentmanifest.Manifest{}, facts, fmt.Errorf("remote UI listener is invalid: %w", err)
+	}
 	return manifest, facts, nil
 }
 
@@ -912,6 +938,7 @@ func buildDeploymentInspection(manifest deploymentmanifest.Manifest, target targ
 		Manifest: manifest, Master: master,
 		TargetMatchesMaster: deploymentTargetMatchesMaster(master, target, facts),
 		ServiceState: facts.ServiceState, InstalledVersion: facts.InstalledVersion,
+		APIListen: facts.APIListen, UIListen: facts.UIListen,
 		InspectedAt: time.Now().UTC(), Warnings: []string{},
 	}
 	if inspection.TargetMatchesMaster {
