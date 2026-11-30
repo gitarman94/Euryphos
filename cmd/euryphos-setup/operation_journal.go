@@ -422,7 +422,7 @@ func (j *operationJournal) createPlan(plan *setupPlan) error {
 		RecoveryState: operationRecoveryNotRequired,
 		RecoveryNotes: "No remote changes have been approved or started.",
 		RollbackEligibility: operationRollbackNotAvailable,
-		RollbackNotes: "No automatic rollback is claimed. Initial install has no previous release; repair retains a pre-operation configuration/systemd snapshot and never changes the binary or SQLite contents.",
+		RollbackNotes: "No automatic rollback is claimed. Initial install has no previous release; repair retains a pre-operation configuration/systemd snapshot; upgrade rollback remains unavailable until a verified release/configuration/database transaction and schema-compatibility contract are implemented.",
 		Steps: steps,
 		Events: []operationEvent{{At: now, State: string(operationPlanned), Message: "Reviewed deployment plan recorded on this workstation."}},
 	}
