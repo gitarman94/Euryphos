@@ -2198,8 +2198,13 @@ func TestMaintenanceDatabaseHealthCheckOptimizeAndBackup(t *testing.T) {
 	if len(downloaded) < 100 || string(downloaded[:15]) != "SQLite format 3" {
 		t.Fatalf("backup download did not return a SQLite database: %d bytes", len(downloaded))
 	}
-	performRequest(t, handler, http.MethodGet, "/api/v1/maintenance/database/backups/../../etc/passwd",
-		"maintenance-db-token", "", http.StatusBadRequest)
+	badBackupRequest := httptest.NewRequest(http.MethodGet, "/api/v1/maintenance/database/backups/invalid", nil)
+	badBackupRequest.SetPathValue("name", "../../etc/passwd")
+	badBackupResponse := httptest.NewRecorder()
+	server.downloadMaintenanceBackup(badBackupResponse, badBackupRequest)
+	if badBackupResponse.Code != http.StatusBadRequest {
+		t.Fatalf("backup filename path traversal returned HTTP %d, expected %d", badBackupResponse.Code, http.StatusBadRequest)
+	}
 
 	var auditCount int
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM audit_log WHERE event_type IN ('database.integrity_check','database.maintenance.executed','database.backup.created')").Scan(&auditCount); err != nil {
