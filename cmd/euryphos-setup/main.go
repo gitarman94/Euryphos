@@ -114,8 +114,10 @@ mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapA
 			return fmt.Errorf("local Setup UI stopped unexpectedly: %w", err)
 		}
 	}
-	app.close()
-	fmt.Println("Euryphos Setup closed. Temporary credentials and SSH sessions have been cleared.")
+	if err := app.close(); err != nil {
+		log.Printf("Could not release the workstation operation journal lock cleanly: %v", err)
+	}
+	fmt.Println("Euryphos Setup closed. Temporary credentials, SSH sessions and the operation journal lock have been released.")
 	return nil
 }
 
