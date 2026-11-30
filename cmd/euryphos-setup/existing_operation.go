@@ -22,7 +22,31 @@ const (
 )
 
 var existingOperationVersionTagPattern = regexp.MustCompile(
-	`^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$`,
+	`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?package main
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+)
+
+const (
+	euryphosReleaseRepository = "gitarman94/Euryphos"
+	euryphosReleaseWorkflow   = ".github/workflows/release.yml"
+	euryphosReleasePredicate  = "https://slsa.dev/provenance/v1"
+	euryphosReleaseOIDCIssuer = "https://token.actions.githubusercontent.com"
+	euryphosReleaseChecksums  = "SHA256SUMS"
+	existingOperationMaxReviewAge = 15 * time.Minute
+	existingOperationApprovalTTL = 15 * time.Minute
+)
+
+var existingOperationVersionTagPattern = regexp.MustCompile(
+	,
 )
 
 // setupReleaseVerificationEvidence is a persistence contract for a future
@@ -103,6 +127,9 @@ func newExistingDeploymentOperation(review setupOperation, artifact setupRelease
 	if err := validateSetupReleaseVerificationEvidence(artifact, review.Target.Architecture); err != nil {
 		return setupOperation{}, err
 	}
+	if artifact.VerifiedAt.After(now) || now.Sub(artifact.VerifiedAt) > existingOperationMaxReviewAge {
+		return setupOperation{}, errors.New("release provenance evidence is stale; verify the selected release again")
+	}
 
 	now = now.UTC()
 	idBytes := make([]byte, 16)
@@ -144,9 +171,9 @@ func newExistingDeploymentOperation(review setupOperation, artifact setupRelease
 			"Awaiting explicit operator approval; no remote mutation is enabled.",
 		},
 		Steps: []setupOperationStep{
-			{Name: "review_binding", Status: "succeeded", Detail: "Bound to review " + review.ID + " with manifest and live-state fingerprints."},
-			{Name: "release_attestation", Status: "succeeded", Detail: "Selected release asset and SHA256SUMS evidence are bound to the expected provenance identity."},
-			{Name: "recovery_backup_binding", Status: "succeeded", Detail: "Bound to the same-host snapshot and matching downloaded-file fingerprint; destination label is operator-attested."},
+			{Name: "review_binding", Status: "succeeded", FinishedAt: &now, Detail: "Bound to review " + review.ID + " with manifest and live-state fingerprints."},
+			{Name: "release_attestation", Status: "succeeded", FinishedAt: &now, Detail: "Selected release asset and SHA256SUMS evidence are bound to the expected provenance identity."},
+			{Name: "recovery_backup_binding", Status: "succeeded", FinishedAt: &now, Detail: "Bound to the same-host snapshot and matching downloaded-file fingerprint; destination label is operator-attested."},
 			{Name: "operator_approval", Status: "pending", Detail: "Requires a fresh explicit typed approval from the SSH initiating principal."},
 			{Name: "staged_execution", Status: "blocked", Detail: "Execution is not implemented in this increment; no remote changes can be started from this record."},
 		},
@@ -223,6 +250,9 @@ func approveExistingDeploymentOperation(operation *setupOperation, principal, co
 	if now.IsZero() || !now.Before(record.ExpiresAt) {
 		return errors.New("the approval window has expired; generate a fresh review and operation")
 	}
+	if record.Artifact.VerifiedAt.After(now) || now.Sub(record.Artifact.VerifiedAt) > existingOperationMaxReviewAge {
+		return errors.New("release provenance evidence is stale; verify the selected release again")
+	}
 	expected := "APPROVE EURYPHOS OPERATION " + operation.ID
 	if confirmation != expected {
 		return errors.New("the typed operation approval phrase does not match")
@@ -293,6 +323,9 @@ func validateExistingOperationRecord(operation setupOperation) error {
 		!successfulExistingOperationStep(operation, "release_attestation") {
 		return errors.New("existing-deployment operation is missing its review or release evidence steps")
 	}
+	if !blockedExistingOperationExecutionStep(operation) {
+		return errors.New("existing-deployment operation must not contain an executable deployment step")
+	}
 	if operation.RequiresInspection {
 		if operation.Status != setupOperationInterrupted || operation.LastError == "" {
 			return errors.New("existing-deployment inspection state is inconsistent")
@@ -324,6 +357,15 @@ func pendingExistingOperationApprovalStep(operation setupOperation) bool {
 	for _, step := range operation.Steps {
 		if step.Name == "operator_approval" {
 			return step.Status == "pending" && step.FinishedAt == nil
+		}
+	}
+	return false
+}
+
+func blockedExistingOperationExecutionStep(operation setupOperation) bool {
+	for _, step := range operation.Steps {
+		if step.Name == "staged_execution" {
+			return step.Status == "blocked" && step.StartedAt == nil && step.FinishedAt == nil
 		}
 	}
 	return false
