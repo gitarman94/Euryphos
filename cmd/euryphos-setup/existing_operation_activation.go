@@ -43,6 +43,7 @@ type existingOperationActivationBaseline struct {
 	DatabaseSHMSHA256      string    `json:"database_shm_sha256,omitempty"`
 	SQLiteUserVersion      uint64    `json:"sqlite_user_version"`
 	PreflightSHA256        string    `json:"preflight_sha256"`
+	PreflightAt            time.Time `json:"preflight_at"`
 	Digest                 string    `json:"digest"`
 }
 
@@ -97,6 +98,7 @@ type existingOperationActivationDigestPayload struct {
 	DatabaseSHMSHA256      string
 	SQLiteUserVersion      uint64
 	PreflightSHA256        string
+	PreflightAt            time.Time
 	CapturedAt             time.Time
 }
 
@@ -373,7 +375,9 @@ func calculateExistingOperationActivationBaselineDigest(
 	baseline existingOperationActivationBaseline,
 ) (string, error) {
 	if operation.Kind != "existing_operation" || operation.ExistingOperation == nil ||
-		baseline.CapturedAt.IsZero() || baseline.TargetReleasePath != operation.ExistingOperation.PublishedReleasePath ||
+		baseline.CapturedAt.IsZero() || baseline.PreflightAt.IsZero() ||
+		!baseline.CapturedAt.After(baseline.PreflightAt) ||
+		baseline.TargetReleasePath != operation.ExistingOperation.PublishedReleasePath ||
 		baseline.TargetReleaseVersion != operation.ExistingOperation.PublishedVersion ||
 		baseline.TargetReleaseManifest != operation.ExistingOperation.PublishedManifestSHA256 ||
 		!setupPlanDigestPattern.MatchString(operation.ExistingOperation.PublishedReceiptSHA256) ||
@@ -407,6 +411,7 @@ func calculateExistingOperationActivationBaselineDigest(
 		DatabaseSHMSHA256: baseline.DatabaseSHMSHA256,
 		SQLiteUserVersion: baseline.SQLiteUserVersion,
 		PreflightSHA256: baseline.PreflightSHA256,
+		PreflightAt: baseline.PreflightAt.UTC(),
 		CapturedAt: baseline.CapturedAt.UTC(),
 	}
 	encoded, err := json.Marshal(payload)
@@ -427,6 +432,9 @@ func buildExistingOperationActivationBaseline(
 		!setupPlanDigestPattern.MatchString(operation.ExistingOperation.PreflightSHA256) ||
 		capturedAt.IsZero() || capturedAt.Before(operation.ExistingOperation.PublishedAt.UTC()) {
 		return existingOperationActivationBaseline{}, errors.New("approved published release is not ready for activation-state capture")
+	}
+	if err := validateFreshExistingOperationPreflight(operation, capturedAt); err != nil {
+		return existingOperationActivationBaseline{}, err
 	}
 	if inspection.ServiceLoadState != "loaded" ||
 		(inspection.ServiceActiveState != "active" && inspection.ServiceActiveState != "inactive") ||
@@ -478,6 +486,7 @@ func buildExistingOperationActivationBaseline(
 		DatabaseSHMSHA256: inspection.DatabaseSHMSHA256,
 		SQLiteUserVersion: inspection.SQLiteUserVersion,
 		PreflightSHA256: published.PreflightSHA256,
+		PreflightAt: published.PreflightAt.UTC(),
 	}
 	digest, err := calculateExistingOperationActivationBaselineDigest(operation, baseline)
 	if err != nil { return existingOperationActivationBaseline{}, err }
@@ -496,6 +505,7 @@ func recordExistingOperationActivationBaseline(
 		operation.ExistingOperation.PublishedAt == nil ||
 		operation.ExistingOperation.PreflightAt == nil ||
 		!setupPlanDigestPattern.MatchString(operation.ExistingOperation.PreflightSHA256) ||
+		baseline.PreflightAt.IsZero() || baseline.PreflightAt != operation.ExistingOperation.PreflightAt.UTC() ||
 		baseline.CapturedAt.IsZero() || baseline.CapturedAt.After(now) ||
 		!baseline.CapturedAt.After(*operation.ExistingOperation.PublishedAt) ||
 		!baseline.CapturedAt.After(*operation.ExistingOperation.PreflightAt) {
@@ -541,8 +551,8 @@ func validateExistingOperationActivationBaseline(
 	record := operation.ExistingOperation
 	if record == nil || record.PublishedAt == nil ||
 		baseline.CapturedAt.IsZero() || !baseline.CapturedAt.After(*record.PublishedAt) ||
-		record.PreflightAt == nil || !baseline.CapturedAt.After(*record.PreflightAt) ||
-		baseline.PreflightSHA256 != record.PreflightSHA256 ||
+		baseline.PreflightAt.IsZero() || !baseline.CapturedAt.After(baseline.PreflightAt) ||
+		baseline.PreflightAt.Before(*record.PublishedAt) ||
 		!setupPlanDigestPattern.MatchString(baseline.PreflightSHA256) {
 		return errors.New("activation baseline is not bound to a fresh preflight after release publication")
 	}
