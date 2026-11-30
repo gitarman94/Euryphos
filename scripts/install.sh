@@ -22,113 +22,205 @@ log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
 
 repair_installation() {
-  local active_release db_path db_parent api_addr api_port ui_addr ui_port
-  local unit_file="/etc/systemd/system/$SERVICE" backup_path
-  local unit_changed=0 was_active=0 healthy=0 attempt temp_unit resolved_db
-  local active_state enabled_state final_active final_enabled
+  local active_release db_path db_parent api_addr api_port ui_addr ui_port requested_api requested_ui
+  local api_host ui_host requested_api_host requested_ui_host requested_api_port requested_ui_port
+  local backup_path unit_file="/etc/systemd/system/$SERVICE" active_state enabled_state final_active final_enabled
+  local unit_changed=0 config_changed=0 restart_required=0 was_active=0 healthy=0 attempt
+  local temp_unit config_tmp path uid gid mode sidecar listener host repair_snapshot_complete=0 repair_committed=0
+
+  repair_rollback() {
+    local path uid gid mode current rollback_healthy=0 attempt
+    set +e
+    log "Repair failed; restoring previous configuration, systemd unit, managed-path metadata and service state."
+    config_tmp="$(mktemp "$CONFIG_DIR/.euryphos.env.rollback.XXXXXX")"
+    if cp -a -- "$backup_path/euryphos.env" "$config_tmp" && mv -f -- "$config_tmp" "$ENV_FILE"; then :; else
+      log "ERROR: original environment file could not be restored."
+    fi
+    if [[ "$(cat "$backup_path/systemd-unit-state" 2>/dev/null)" == "present" ]]; then
+      temp_unit="$(mktemp "/etc/systemd/system/.$SERVICE.rollback.XXXXXX")"
+      if cp -a -- "$backup_path/euryphos.service" "$temp_unit" && mv -f -- "$temp_unit" "$unit_file"; then :; else
+        log "ERROR: previous systemd unit could not be restored."
+      fi
+    else
+      rm -f -- "$unit_file"
+    fi
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    while IFS=$'\t' read -r path uid gid mode; do
+      [[ -n "$path" && -n "$uid" && -n "$gid" && -n "$mode" ]] || continue
+      chown "$uid:$gid" -- "$path" 2>/dev/null || true
+      chmod "$mode" -- "$path" 2>/dev/null || true
+    done < "$backup_path/path-metadata.tsv"
+    if [[ "$active_state" == "active" ]]; then
+      if systemctl restart "$SERVICE" >/dev/null 2>&1; then
+        for attempt in $(seq 1 45); do
+          if curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:$api_port/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null 2>&1 &&
+             curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:$ui_port/login" >/dev/null 2>&1; then
+            rollback_healthy=1; break
+          fi
+          sleep 1
+        done
+      fi
+      [[ "$rollback_healthy" -eq 1 ]] || log "ERROR: prior active service failed its original API/UI health checks after rollback."
+    else
+      current="$(systemctl show "$SERVICE" --property=ActiveState --value 2>/dev/null || true)"
+      [[ "$current" != "active" ]] || systemctl stop "$SERVICE" >/dev/null 2>&1 || true
+    fi
+    log "Rollback attempt finished. Snapshot retained at $backup_path."
+    set -e
+  }
+
+  repair_exit_trap() {
+    local status=$?
+    trap - EXIT
+    if [[ "$status" -ne 0 && "$repair_snapshot_complete" -eq 1 && "$repair_committed" -ne 1 ]]; then repair_rollback; fi
+    exit "$status"
+  }
+
   [[ "$EUID" -eq 0 ]] || die "Run repair as root inside the Debian 13 server."
-  for required in jq sqlite3 curl systemctl su sha256sum; do
+  for required in jq sqlite3 curl systemctl su sha256sum awk stat readlink cmp mktemp ss; do
     command -v "$required" >/dev/null 2>&1 || die "Required repair utility is missing: $required"
   done
-  getent passwd euryphos >/dev/null 2>&1 || die "The Euryphos service account is missing; automatic repair is unsafe."
-  [[ -d "$INSTALL_ROOT" && ! -L "$INSTALL_ROOT" ]] || die "The managed installation directory is missing or unsafe."
-  [[ -d "$RELEASES_DIR" && ! -L "$RELEASES_DIR" ]] || die "The managed releases directory is missing or unsafe."
+  getent passwd euryphos >/dev/null 2>&1 || die "The Euryphos service account is missing."
+  [[ -d "$INSTALL_ROOT" && ! -L "$INSTALL_ROOT" ]] || die "The managed install directory is missing or unsafe."
+  [[ -d "$RELEASES_DIR" && ! -L "$RELEASES_DIR" ]] || die "The releases directory is missing or unsafe."
   [[ -L "$CURRENT_LINK" ]] || die "The active release link is missing or is not a symbolic link."
   active_release="$(readlink -e -- "$CURRENT_LINK" 2>/dev/null || true)"
-  [[ -n "$active_release" && "$active_release" == "$RELEASES_DIR/"* && -d "$active_release" && ! -L "$active_release" ]] || die "The active release does not resolve to a real directory inside $RELEASES_DIR."
-  [[ -f "$active_release/euryphos-server" && ! -L "$active_release/euryphos-server" && -x "$active_release/euryphos-server" ]] || die "The active server binary is missing, unsafe or not executable; repair will not download or replace binaries."
-  [[ -f "$active_release/euryphos.service" && ! -L "$active_release/euryphos.service" && -s "$active_release/euryphos.service" ]] || die "The active release does not contain a valid managed systemd unit."
-  [[ -f "$active_release/VERSION" && ! -L "$active_release/VERSION" && -s "$active_release/VERSION" ]] || die "The active release version marker is missing or unsafe."
-  [[ -f "$ENV_FILE" && ! -L "$ENV_FILE" && -s "$ENV_FILE" ]] || die "The existing server configuration is missing, empty or unsafe; repair will not recreate it."
+  [[ -n "$active_release" && "$active_release" == "$RELEASES_DIR/"* && -d "$active_release" && ! -L "$active_release" ]] || die "The active release does not resolve inside the managed releases directory."
+  [[ -f "$active_release/euryphos-server" && ! -L "$active_release/euryphos-server" && -x "$active_release/euryphos-server" ]] || die "The active server binary is missing or unsafe; repair will not replace it."
+  [[ -f "$active_release/euryphos.service" && ! -L "$active_release/euryphos.service" && -s "$active_release/euryphos.service" ]] || die "The active release has no valid systemd unit."
+  [[ -f "$active_release/VERSION" && ! -L "$active_release/VERSION" && -s "$active_release/VERSION" ]] || die "The active release version marker is missing."
+  [[ -f "$ENV_FILE" && ! -L "$ENV_FILE" && -s "$ENV_FILE" ]] || die "The existing server configuration is missing or unsafe."
   [[ -d "$DATA_DIR" && ! -L "$DATA_DIR" ]] || die "The Euryphos data directory is missing or unsafe."
   [[ -d "$MANIFEST_DIR" && ! -L "$MANIFEST_DIR" ]] || die "The deployment manifest directory is missing or unsafe."
-  [[ -f "$MANIFEST_FILE" && ! -L "$MANIFEST_FILE" && -s "$MANIFEST_FILE" ]] || die "The deployment manifest is missing, empty or unsafe."
+  [[ -f "$MANIFEST_FILE" && ! -L "$MANIFEST_FILE" && -s "$MANIFEST_FILE" ]] || die "The deployment manifest is missing or unsafe."
   [[ -d "$BACKUP_DIR" && ! -L "$BACKUP_DIR" ]] || die "The Euryphos backup directory is missing or unsafe."
-
-  jq -e '
-    type == "object" and
-    .schema_version == 1 and
-    .profile == "single-node-sqlite" and
-    (.deployment_id | type == "string" and length > 0) and
-    (.master_node_id | type == "string" and length > 0) and
-    (.nodes | type == "array" and length == 1) and
-    (.master_node_id as $master | any(.nodes[]; .id == $master))
-  ' "$MANIFEST_FILE" >/dev/null 2>&1 || die "Repair currently supports only a valid single-node SQLite Master manifest; no changes were made."
+  jq -e 'type == "object" and .schema_version == 1 and .profile == "single-node-sqlite" and (.deployment_id | type == "string" and length > 0) and (.master_node_id | type == "string" and length > 0) and (.nodes | type == "array" and length == 1) and (.master_node_id as $master | any(.nodes[]; .id == $master))' "$MANIFEST_FILE" >/dev/null 2>&1 || die "Repair supports only a valid single-node SQLite Master manifest."
 
   db_path="$(awk -F= '$1 == "EURYPHOS_DB_PATH" { value=substr($0,index($0,"=")+1) } END { print value }' "$ENV_FILE" | sed -e 's/^"//' -e 's/"$//')"
   [[ -n "$db_path" ]] || db_path="$DATA_DIR/euryphos.db"
-  [[ "$db_path" == "$DATA_DIR/"* && "$db_path" != *"'"* && "$db_path" != *$'\n'* ]] || die "The configured SQLite path is outside the managed data directory or contains unsupported characters."
-  [[ -f "$db_path" && ! -L "$db_path" && -s "$db_path" ]] || die "The configured SQLite database is missing, empty or unsafe; repair will not recreate it."
+  [[ "$db_path" == "$DATA_DIR/"* && "$db_path" != *"'"* && "$db_path" != *$'\n'* && "$db_path" != *$'\t'* ]] || die "The SQLite path is outside managed data or has unsupported characters."
+  [[ -f "$db_path" && ! -L "$db_path" && -s "$db_path" ]] || die "The configured SQLite database is missing or unsafe."
   resolved_db="$(readlink -e -- "$db_path" 2>/dev/null || true)"
-  [[ "$resolved_db" == "$DATA_DIR/"* ]] || die "The configured SQLite database resolves outside the managed data directory."
+  [[ "$resolved_db" == "$DATA_DIR/"* ]] || die "The SQLite database resolves outside managed data."
   db_parent="$(dirname "$resolved_db")"
-  [[ -d "$db_parent" && ! -L "$db_parent" ]] || die "The SQLite database parent directory is missing or unsafe."
-  [[ "$(sqlite3 -readonly "$resolved_db" 'PRAGMA quick_check;' 2>/dev/null || true)" == "ok" ]] || die "SQLite quick_check did not pass; repair will not modify the database."
+  [[ -d "$db_parent" && ! -L "$db_parent" ]] || die "The SQLite database parent is missing or unsafe."
+  [[ "$(sqlite3 -readonly "$resolved_db" 'PRAGMA quick_check;' 2>/dev/null || true)" == "ok" ]] || die "SQLite quick_check failed; database contents will not be changed."
 
-  api_addr="$(awk -F= '$1 == "EURYPHOS_API_LISTEN" { value=substr($0,index($0,"=")+1) } END { print value }' "$ENV_FILE")"
-  ui_addr="$(awk -F= '$1 == "EURYPHOS_LISTEN" { value=substr($0,index($0,"=")+1) } END { print value }' "$ENV_FILE")"
-  [[ -n "$api_addr" ]] || api_addr="0.0.0.0:80"
-  [[ -n "$ui_addr" ]] || ui_addr="0.0.0.0:8080"
+  api_addr="$(awk -F= '$1 == "EURYPHOS_API_LISTEN" { count++; value=substr($0,index($0,"=")+1) } END { if (count > 1) exit 42; gsub(/^"|"$/, "", value); print value }' "$ENV_FILE")" || die "Duplicate EURYPHOS_API_LISTEN entries exist."
+  ui_addr="$(awk -F= '$1 == "EURYPHOS_LISTEN" { count++; value=substr($0,index($0,"=")+1) } END { if (count > 1) exit 42; gsub(/^"|"$/, "", value); print value }' "$ENV_FILE")" || die "Duplicate EURYPHOS_LISTEN entries exist."
+  [[ -n "$api_addr" ]] || api_addr=":80"
+  [[ -n "$ui_addr" ]] || ui_addr=":8080"
+  api_host="$(printf '%s' "$api_addr" | rev | cut -d: -f2- | rev)"
+  ui_host="$(printf '%s' "$ui_addr" | rev | cut -d: -f2- | rev)"
   api_port="$(printf '%s' "$api_addr" | awk -F: '{print $NF}')"
   ui_port="$(printf '%s' "$ui_addr" | awk -F: '{print $NF}')"
   for listener in "$api_port" "$ui_port"; do
-    [[ "$listener" =~ ^[0-9]{1,5}$ && "$listener" -gt 0 && "$listener" -le 65535 ]] || die "The existing listener configuration is invalid; repair will not rewrite it."
+    [[ "$listener" =~ ^[0-9]{1,5}$ && "$listener" -gt 0 && "$listener" -le 65535 ]] || die "The existing API/UI listener configuration is invalid."
+  done
+  for host in "$api_host" "$ui_host"; do
+    [[ "$host" =~ ^([A-Za-z0-9._-]*|\[[0-9A-Fa-f:.]+\])$ ]] || die "The existing bind address is unsupported; repair will not rewrite it."
   done
 
-  if [[ -e "$unit_file" || -L "$unit_file" ]]; then
-    [[ -f "$unit_file" && ! -L "$unit_file" ]] || die "The installed systemd unit is not a regular file; refusing to overwrite it."
+  requested_api="$EURYPHOS_REPAIR_API_LISTEN"
+  requested_ui="$EURYPHOS_REPAIR_UI_LISTEN"
+  [[ -n "$requested_api" && -n "$requested_ui" ]] || die "Approved API and UI listener addresses are required."
+  requested_api_host="$(printf '%s' "$requested_api" | rev | cut -d: -f2- | rev)"
+  requested_ui_host="$(printf '%s' "$requested_ui" | rev | cut -d: -f2- | rev)"
+  requested_api_port="$(printf '%s' "$requested_api" | awk -F: '{print $NF}')"
+  requested_ui_port="$(printf '%s' "$requested_ui" | awk -F: '{print $NF}')"
+  [[ "$requested_api_host" == "$api_host" && "$requested_ui_host" == "$ui_host" ]] || die "Repair may change listener ports only; bind addresses must remain unchanged."
+  for listener in "$requested_api_port" "$requested_ui_port"; do
+    [[ "$listener" =~ ^[0-9]{1,5}$ && "$listener" -gt 0 && "$listener" -le 65535 ]] || die "Approved listener ports must be from 1 to 65535."
+  done
+  [[ "$requested_api_port" != "$requested_ui_port" ]] || die "API and UI listeners must use different TCP ports."
+  if [[ "$requested_api_port" != "$api_port" || "$requested_ui_port" != "$ui_port" ]]; then
+    ss -H -ltn > "/tmp/euryphos-repair-listeners.$$" || die "Could not inspect current TCP listeners."
+    for listener in "$requested_api_port" "$requested_ui_port"; do
+      if [[ "$listener" != "$api_port" && "$listener" != "$ui_port" ]] &&
+         awk -v suffix=":$listener" '$4 ~ (suffix "$") { found=1 } END { exit !found }' "/tmp/euryphos-repair-listeners.$$"; then
+        rm -f "/tmp/euryphos-repair-listeners.$$"
+        die "Requested listener port $listener is already in use."
+      fi
+    done
+    rm -f "/tmp/euryphos-repair-listeners.$$"
   fi
+
+  [[ ! -L "$unit_file" && ( ! -e "$unit_file" || -f "$unit_file" ) ]] || die "The installed systemd unit is not a regular file."
   active_state="$(systemctl show "$SERVICE" --property=ActiveState --value 2>/dev/null || true)"
   enabled_state="$(systemctl is-enabled "$SERVICE" 2>/dev/null || true)"
-  [[ -n "$active_state" ]] || active_state="unknown"
-  [[ "$active_state" == "active" || "$active_state" == "inactive" || "$active_state" == "failed" || "$active_state" == "activating" || "$active_state" == "deactivating" || "$active_state" == "unknown" ]] || die "Could not safely determine the current service state: $active_state."
-  [[ "$enabled_state" != "masked" ]] || die "The service is masked by the operator; repair will not override that choice."
+  [[ "$active_state" == "active" || "$active_state" == "inactive" || "$active_state" == "failed" ]] || die "Could not determine settled systemd state."
+  [[ "$enabled_state" != "masked" ]] || die "The service is masked; repair will not override operator intent."
   [[ "$active_state" == "active" ]] && was_active=1
 
   printf '\n[euryphos] SINGLE-NODE REPAIR REVIEW\n'
-  printf '[euryphos] Deployment profile: single-node-sqlite\n'
   printf '[euryphos] Active release: %s\n' "$(cat "$active_release/VERSION")"
-  printf '[euryphos] Service state before repair: %s\n' "$active_state"
-  printf '[euryphos] Service enablement before repair: %s\n' "$enabled_state"
-  printf '[euryphos] - Repair is limited to managed directory/file ownership and permissions plus the systemd unit from the already-active release.\n'
-  printf '[euryphos] - No release download, binary replacement, package installation, database restore, manifest rewrite, listener change or account change is performed.\n'
-  printf '[euryphos] - The existing configuration and systemd unit are snapshotted before any repair changes.\n'
-  printf '[euryphos] - An active service may be restarted once if its unit changed or its API health check is failing. Inactive/failed service state is otherwise preserved.\n'
-  if [[ ${EURYPHOS_CONFIRM_REPAIR:-0} != "1" ]]; then
-    die "Repair requires an explicit approved EURYPHOS_CONFIRM_REPAIR=1 from the workstation Setup controller."
-  fi
+  printf '[euryphos] Service state: %s (%s)\n' "$active_state" "$enabled_state"
+  printf '[euryphos] API listener: %s -> %s\n' "$api_addr" "$requested_api"
+  printf '[euryphos] UI listener: %s -> %s\n' "$ui_addr" "$requested_ui"
+  printf '[euryphos] Only managed path ownership/modes, the systemd unit and listener ports may change.\n'
+  printf '[euryphos] Bind addresses are preserved. Binary, SQLite contents, manifest, accounts, packages and topology are not modified.\n'
+  printf '[euryphos] A protected snapshot is verified before the first mutation; errors trigger automatic rollback.\n'
+  [[ "$EURYPHOS_CONFIRM_REPAIR" == "1" ]] || die "Repair requires explicit workstation approval."
 
   backup_path="$BACKUP_DIR/euryphos-repair-$(date -u +%Y%m%dT%H%M%SZ)-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
   install -d -o root -g root -m 0700 "$backup_path"
   cp -a -- "$ENV_FILE" "$backup_path/euryphos.env"
-  if [[ -f "$unit_file" ]]; then
-    cp -a -- "$unit_file" "$backup_path/euryphos.service"
-    printf 'present\n' > "$backup_path/systemd-unit-state"
-  else
-    printf 'absent\n' > "$backup_path/systemd-unit-state"
-  fi
+  if [[ -f "$unit_file" ]]; then cp -a -- "$unit_file" "$backup_path/euryphos.service"; printf 'present\n' > "$backup_path/systemd-unit-state"; else printf 'absent\n' > "$backup_path/systemd-unit-state"; fi
   printf '%s\n' "$active_state" > "$backup_path/service-active-state"
   printf '%s\n' "$enabled_state" > "$backup_path/service-enabled-state"
+  : > "$backup_path/path-metadata.tsv"
   chmod 0600 "$backup_path/"*
-  log "Protected repair snapshot created at $backup_path."
+  for path in "$INSTALL_ROOT" "$RELEASES_DIR" "$active_release" "$active_release/euryphos-server" "$CONFIG_DIR" "$ENV_FILE" "$DATA_DIR" "$MANIFEST_DIR" "$MANIFEST_FILE" "$BACKUP_DIR" "$db_parent" "$resolved_db"; do
+    read -r uid gid mode < <(stat -c '%u %g %a' -- "$path") || die "Could not snapshot metadata for a managed path."
+    printf '%s\t%s\t%s\t%s\n' "$path" "$uid" "$gid" "$mode" >> "$backup_path/path-metadata.tsv"
+  done
+  for sidecar in "$resolved_db-wal" "$resolved_db-shm"; do
+    if [[ -e "$sidecar" ]]; then
+      [[ -f "$sidecar" && ! -L "$sidecar" ]] || die "SQLite sidecar is not a regular file."
+      read -r uid gid mode < <(stat -c '%u %g %a' -- "$sidecar") || die "Could not snapshot SQLite sidecar metadata."
+      printf '%s\t%s\t%s\t%s\n' "$sidecar" "$uid" "$gid" "$mode" >> "$backup_path/path-metadata.tsv"
+    fi
+  done
+  if [[ -f "$unit_file" ]]; then
+    read -r uid gid mode < <(stat -c '%u %g %a' -- "$unit_file") || die "Could not snapshot systemd unit metadata."
+    printf '%s\t%s\t%s\t%s\n' "$unit_file" "$uid" "$gid" "$mode" >> "$backup_path/path-metadata.tsv"
+  fi
+  cmp -s "$ENV_FILE" "$backup_path/euryphos.env" || die "The environment snapshot did not verify."
+  if [[ -f "$unit_file" ]]; then cmp -s "$unit_file" "$backup_path/euryphos.service" || die "The systemd unit snapshot did not verify."; fi
+  chmod 0600 "$backup_path/path-metadata.tsv"
+  log "Protected repair snapshot verified at $backup_path."
+  repair_snapshot_complete=1
+  trap 'repair_exit_trap $?' EXIT
 
   chown root:root "$INSTALL_ROOT" "$RELEASES_DIR" "$active_release" "$active_release/euryphos-server"
   chmod 0755 "$INSTALL_ROOT" "$RELEASES_DIR" "$active_release" "$active_release/euryphos-server"
   chown root:root "$CONFIG_DIR" "$ENV_FILE"
-  chmod 0750 "$CONFIG_DIR"
-  chmod 0600 "$ENV_FILE"
+  chmod 0750 "$CONFIG_DIR"; chmod 0600 "$ENV_FILE"
   chown euryphos:euryphos "$DATA_DIR" "$MANIFEST_DIR" "$MANIFEST_FILE" "$BACKUP_DIR" "$db_parent" "$resolved_db"
   chmod 0700 "$DATA_DIR" "$MANIFEST_DIR" "$BACKUP_DIR" "$db_parent"
   chmod 0600 "$MANIFEST_FILE" "$resolved_db"
   for sidecar in "$resolved_db-wal" "$resolved_db-shm"; do
-    if [[ -e "$sidecar" ]]; then
-      [[ -f "$sidecar" && ! -L "$sidecar" ]] || die "SQLite sidecar is not a regular file; manual inspection is required."
-      chown euryphos:euryphos "$sidecar"
-      chmod 0600 "$sidecar"
-    fi
+    if [[ -e "$sidecar" ]]; then chown euryphos:euryphos "$sidecar"; chmod 0600 "$sidecar"; fi
   done
-  if ! su -s /bin/sh euryphos -c 'test -x "$1" && test -r "$1" && test -r "$2"' sh "$active_release/euryphos-server" "$resolved_db"; then
-    die "The Euryphos service account still cannot access the active server binary or database."
+  su -s /bin/sh euryphos -c 'test -x "$1" && test -r "$1" && test -r "$2"' sh "$active_release/euryphos-server" "$resolved_db" || die "The service account cannot access the active server binary or database."
+
+  if [[ "$requested_api" != "$api_addr" || "$requested_ui" != "$ui_addr" ]]; then
+    config_tmp="$(mktemp "$CONFIG_DIR/.euryphos.env.repair.XXXXXX")"
+    if ! awk -F= -v api="$requested_api" -v ui="$requested_ui" '
+      BEGIN { api_count=0; ui_count=0 }
+      $1 == "EURYPHOS_API_LISTEN" { api_count++; if (api_count > 1) exit 42; print "EURYPHOS_API_LISTEN=" api; next }
+      $1 == "EURYPHOS_LISTEN" { ui_count++; if (ui_count > 1) exit 42; print "EURYPHOS_LISTEN=" ui; next }
+      { print }
+      END { if (api_count == 0) print "EURYPHOS_API_LISTEN=" api; if (ui_count == 0) print "EURYPHOS_LISTEN=" ui }
+    ' "$ENV_FILE" > "$config_tmp"; then
+      rm -f "$config_tmp"
+      die "Could not safely update listener keys; the snapshot will be restored."
+    fi
+    install -o root -g root -m 0600 "$config_tmp" "$config_tmp.private"
+    mv -f -- "$config_tmp.private" "$ENV_FILE"
+    rm -f -- "$config_tmp"
+    config_changed=1
+    log "Updated only EURYPHOS_API_LISTEN and EURYPHOS_LISTEN; all other configuration entries were preserved."
   fi
 
   if ! cmp -s "$active_release/euryphos.service" "$unit_file" 2>/dev/null; then
@@ -136,61 +228,39 @@ repair_installation() {
     install -o root -g root -m 0644 "$active_release/euryphos.service" "$temp_unit"
     mv -f -- "$temp_unit" "$unit_file"
     unit_changed=1
-    log "Reconciled the systemd unit from the already-active release."
   fi
-  if [[ "$unit_changed" -eq 1 ]]; then
-    systemctl daemon-reload || {
-      if [[ -f "$backup_path/euryphos.service" ]]; then install -o root -g root -m 0644 "$backup_path/euryphos.service" "$unit_file"; else rm -f "$unit_file"; fi
-      systemctl daemon-reload >/dev/null 2>&1 || true
-      die "systemd could not reload the repaired unit; the previous unit was restored when available."
-    }
-  fi
+  if [[ "$unit_changed" -eq 1 ]]; then systemctl daemon-reload || die "systemd could not reload the repaired unit."; fi
 
+  restart_required="$((unit_changed + config_changed))"
   if [[ "$was_active" -eq 1 ]]; then
-    if ! curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:$api_port/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null 2>&1; then
-      log "The API health check was failing before repair; attempting one controlled service restart."
-      unit_changed=1
-    fi
-    if [[ "$unit_changed" -eq 1 ]]; then
-      if ! systemctl restart "$SERVICE"; then
-        if [[ -f "$backup_path/euryphos.service" ]]; then install -o root -g root -m 0644 "$backup_path/euryphos.service" "$unit_file"; else rm -f "$unit_file"; fi
-        systemctl daemon-reload >/dev/null 2>&1 || true
-        systemctl start "$SERVICE" >/dev/null 2>&1 || true
-        die "The repaired service failed to restart. The previous systemd unit was restored when available."
-      fi
-    fi
+    if ! curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:$requested_api_port/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null 2>&1; then restart_required=1; fi
+    if [[ "$restart_required" -gt 0 ]]; then systemctl restart "$SERVICE" || die "The repaired service failed to restart."; fi
     healthy=0
     for attempt in $(seq 1 45); do
-      if curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:$api_port/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null 2>&1 &&
-         curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:$ui_port/login" >/dev/null 2>&1; then
-        healthy=1
-        break
-      fi
+      if curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:$requested_api_port/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null 2>&1 &&
+         curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:$requested_ui_port/login" >/dev/null 2>&1; then healthy=1; break; fi
       sleep 1
     done
-    if [[ "$healthy" -ne 1 ]]; then
-      if [[ -f "$backup_path/euryphos.service" ]]; then install -o root -g root -m 0644 "$backup_path/euryphos.service" "$unit_file"; else rm -f "$unit_file"; fi
-      systemctl daemon-reload >/dev/null 2>&1 || true
-      systemctl start "$SERVICE" >/dev/null 2>&1 || true
-      systemctl status "$SERVICE" --no-pager -l 2>&1 | tail -n 60 || true
-      journalctl -u "$SERVICE" -n 80 --no-pager 2>&1 | tail -n 80 || true
-      die "The API/UI health checks failed after repair. The previous unit was restored when available; inspect service and permission state manually."
-    fi
+    [[ "$healthy" -eq 1 ]] || die "The API/UI health checks failed after repair."
   else
-    log "Preserved the pre-repair inactive service state; no service start was attempted."
+    log "Preserved the pre-repair inactive/failed service state; no service start was attempted."
   fi
 
   final_active="$(systemctl show "$SERVICE" --property=ActiveState --value 2>/dev/null || true)"
   final_enabled="$(systemctl is-enabled "$SERVICE" 2>/dev/null || true)"
-  [[ "$final_enabled" == "$enabled_state" ]] || log "WARNING: service enablement changed from $enabled_state to $final_enabled; verify systemd policy manually."
-  if [[ "$was_active" -eq 1 ]]; then
-    [[ "$final_active" == "active" ]] || die "The service was active before repair but is now $final_active."
-  else
-    [[ "$final_active" != "active" ]] || die "Repair unexpectedly started a service that was not active before the operation."
-  fi
-  log "Repair snapshot retained at $backup_path; SQLite quick_check passed and database contents were not changed."
+  [[ "$final_enabled" == "$enabled_state" ]] || die "Service enablement changed during repair."
+  if [[ "$was_active" -eq 1 ]]; then [[ "$final_active" == "active" ]] || die "The service was active before repair but is now $final_active."; else [[ "$final_active" != "active" ]] || die "Repair unexpectedly started the service."; fi
+  [[ "$(awk -F= '$1 == "EURYPHOS_API_LISTEN" { print substr($0,index($0,"=")+1) }' "$ENV_FILE" | sed -e 's/^"//' -e 's/"$//')" == "$requested_api" ]] || die "Persisted API listener does not match the approved value."
+  [[ "$(awk -F= '$1 == "EURYPHOS_LISTEN" { print substr($0,index($0,"=")+1) }' "$ENV_FILE" | sed -e 's/^"//' -e 's/"$//')" == "$requested_ui" ]] || die "Persisted UI listener does not match the approved value."
+
+  log "Repair and listener reconfiguration passed verification. SQLite contents were not changed."
+  log "Protected pre-repair snapshot retained at $backup_path."
+  repair_committed=1
+  trap - EXIT
   printf '__EURYPHOS_REPAIR_RESULT__=ok\n'
   printf '__EURYPHOS_REPAIR_SERVICE_STATE__=%s\n' "$final_active"
+  printf '__EURYPHOS_REPAIR_API_LISTEN__=%s\n' "$requested_api"
+  printf '__EURYPHOS_REPAIR_UI_LISTEN__=%s\n' "$requested_ui"
 }
 
 # Small terminal UI built from Bash and standard Debian utilities; no extra TUI
