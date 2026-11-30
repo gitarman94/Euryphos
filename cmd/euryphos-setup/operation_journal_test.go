@@ -200,8 +200,10 @@ func TestBuildRecoveryVerificationCommandIsReadOnlyAndPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(sudoCommand, "sudo -n pgrep") {
-		t.Fatal("sudo-capable target must inspect remote installer processes with non-interactive sudo")
+	for _, required := range []string{"sudo -n pgrep", "sudo -n test -s /var/lib/euryphos/deployment/manifest.json", "sudo -n jq -e"} {
+		if !strings.Contains(sudoCommand, required) {
+			t.Fatalf("sudo-capable target must run protected recovery check %q with non-interactive sudo", required)
+		}
 	}
 	if _, err := buildRecoveryVerificationCommand("invalid", false); err == nil {
 		t.Fatal("invalid source commit must not be interpolated into an SSH command")
