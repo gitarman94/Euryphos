@@ -887,17 +887,19 @@ func (a *setupApp) recoverVerify(w http.ResponseWriter, r *http.Request) {
 	}
 
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if a.target != target || target.client != client || a.installing {
+		a.mu.Unlock()
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "the SSH connection changed during verification; reconnect and verify again"})
 		return
 	}
 	if err := journal.recoverByVerifiedPostconditions(record.ID); err != nil {
+		a.mu.Unlock()
 		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
 		return
 	}
 	a.installed = true
 	a.lastError = ""
+	a.mu.Unlock()
 	a.appendLog(fmt.Sprintf("Recovered interrupted operation %s after read-only verification of release %s and Master health.", record.ID, expectedVersion))
 	writeSetup(w, http.StatusOK, apiResponse{"status": "operation_recovered", "operation_id": record.ID, "version": expectedVersion})
 }
