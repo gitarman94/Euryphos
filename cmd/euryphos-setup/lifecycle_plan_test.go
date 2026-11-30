@@ -22,6 +22,7 @@ func existingUpgradeFixture() (targetState, setupDeploymentManifest, setupExisti
 		ActiveState: "active", Version: "1.0.0",
 		DatabasePath: "/var/lib/euryphos/euryphos.db", DatabaseSizeBytes: 4096,
 		ConfigSHA256: strings.Repeat("a", 64), ConfigSizeBytes: 256, ConfigMode: "600",
+		APIListenPort: 80, UIListenPort: 8080,
 	}
 	return state, manifest, service
 }
@@ -46,13 +47,14 @@ EURYPHOS_API_LISTEN=0.0.0.0:80
 }
 
 func TestExistingServiceInspectionParsesReadOnlyMetadata(t *testing.T) {
-	output := setupExistingServiceStatusMarker + "ready|active|main-0123456789ab|/var/lib/euryphos/euryphos.db|4096|loaded|" + strings.Repeat("a", 64) + "|256|600\n"
+	output := setupExistingServiceStatusMarker + "ready|active|main-0123456789ab|/var/lib/euryphos/euryphos.db|4096|loaded|" + strings.Repeat("a", 64) + "|256|600|80|8080\n"
 	got, err := parseExistingServiceInspectionOutput(output)
 	if err != nil {
 		t.Fatalf("parse valid service status: %v", err)
 	}
 	if got.ActiveState != "active" || got.Version != "main-0123456789ab" ||
-		got.DatabasePath != "/var/lib/euryphos/euryphos.db" || got.DatabaseSizeBytes != 4096 {
+		got.DatabasePath != "/var/lib/euryphos/euryphos.db" || got.DatabaseSizeBytes != 4096 ||
+		got.APIListenPort != 80 || got.UIListenPort != 8080 {
 		t.Fatalf("unexpected service status: %+v", got)
 	}
 }
@@ -73,9 +75,9 @@ func TestExistingServiceInspectionRejectsUnsafeOrIncompleteMetadata(t *testing.T
 		{"release outside managed tree", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/etc/passwd|4096|loaded|" + strings.Repeat("a", 64) + "|256|600\n"},
 		{"database traversal", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/../etc/passwd|4096|loaded|" + strings.Repeat("a", 64) + "|256|600\n"},
 		{"invalid database size", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|0|loaded|" + strings.Repeat("a", 64) + "|256|600\n"},
-		{"unknown service state", setupExistingServiceStatusMarker + "ready|unknown|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|loaded|" + strings.Repeat("a", 64) + "|256|600\n"},
-		{"service transitioning", setupExistingServiceStatusMarker + "ready|reloading|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|loaded|" + strings.Repeat("a", 64) + "|256|600\n"},
-		{"not systemd loaded", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|not-loaded|" + strings.Repeat("a", 64) + "|256|600\n"},
+		{"unknown service state", setupExistingServiceStatusMarker + "ready|unknown|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|loaded|" + strings.Repeat("a", 64) + "|256|600|80|8080\n"},
+		{"service transitioning", setupExistingServiceStatusMarker + "ready|reloading|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|loaded|" + strings.Repeat("a", 64) + "|256|600|80|8080\n"},
+		{"not systemd loaded", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|not-loaded|" + strings.Repeat("a", 64) + "|256|600|80|8080\n"},
 		{"invalid config digest", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|loaded|bad|256|600\n"},
 		{"insecure config permissions", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|loaded|" + strings.Repeat("a", 64) + "|256|640\n"},
 		{"trailing metadata", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|loaded|" + strings.Repeat("a", 64) + "|256|600|extra\n"},
@@ -201,6 +203,7 @@ func TestExistingUpgradeOperationJournalPersistsExplicitApproval(t *testing.T) {
 			AfterMasterVersion: "main-0123456789ab", ServiceState: service.ActiveState,
 			DatabasePath: service.DatabasePath, DatabaseSizeBytes: service.DatabaseSizeBytes,
 			ConfigSHA256: service.ConfigSHA256, ConfigSizeBytes: service.ConfigSizeBytes, ConfigMode: service.ConfigMode,
+			APIListenPort: service.APIListenPort, UIListenPort: service.UIListenPort,
 		},
 		Actions: []string{"Create a verified backup", "Activate a pinned upgrade and verify health"},
 	}
@@ -208,7 +211,7 @@ func TestExistingUpgradeOperationJournalPersistsExplicitApproval(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	record, err := newSetupOperationRecord(plan, "upgrade")
 	if err != nil { t.Fatalf("create upgrade journal record: %v", err) }
-	if len(record.Steps) != 5 || record.Steps[0].ID != "preflight" {
+	if len(record.Steps) != 6 || record.Steps[0].ID != "verify_plan" {
 		t.Fatalf("upgrade-specific steps were not journaled: %+v", record.Steps)
 	}
 	store, err := openSetupOperationStore(t.TempDir())
@@ -225,7 +228,8 @@ func TestExistingUpgradeOperationJournalPersistsExplicitApproval(t *testing.T) {
 		got.Plan.ManifestSHA256 != manifestHash || got.Plan.BeforeMasterVersion != "1.0.0" ||
 		got.Plan.AfterMasterVersion != "main-0123456789ab" ||
 		got.Plan.ConfigSHA256 != strings.Repeat("a", 64) ||
-		got.Plan.ConfigSizeBytes != 256 || got.Plan.ConfigMode != "600" {
+		got.Plan.ConfigSizeBytes != 256 || got.Plan.ConfigMode != "600" ||
+		got.Plan.APIListenPort != 80 || got.Plan.UIListenPort != 8080 {
 		t.Fatalf("approved upgrade state was not durable: %+v", got)
 	}
 }
@@ -260,6 +264,68 @@ func TestExistingUpgradePlanDigestBindsProtectedConfig(t *testing.T) {
 	changed, err := calculateSetupPlanDigest(plan)
 	if err != nil { t.Fatal(err) }
 	if changed == first { t.Fatal("changing the protected configuration fingerprint must change the upgrade plan digest") }
+}
+
+
+func TestLifecycleBackupAndRestoreScriptsAreBoundAndValidBash(t *testing.T) {
+	id := "0123456789abcdef0123456789abcdef"
+	hash := strings.Repeat("a", 64)
+	backup, err := existingUpgradeConfigBackupScript(id, hash, "600", 256)
+	if err != nil { t.Fatal(err) }
+	restore, err := existingUpgradeConfigRestoreScript(id, hash, "600", 256)
+	if err != nil { t.Fatal(err) }
+	for name, script := range map[string]string{"backup": backup, "restore": restore} {
+		if strings.Contains(script, "__OPERATION_ID__") || strings.Contains(script, "__EXPECTED_SHA__") || strings.Contains(script, "__MARKER__") {
+			t.Fatalf("%s helper contains unresolved template markers", name)
+		}
+		if !strings.Contains(script, id) || !strings.Contains(script, hash) {
+			t.Fatalf("%s helper is not bound to the journaled operation and configuration digest", name)
+		}
+		bash, err := exec.LookPath("bash")
+		if err != nil { t.Skip("bash is unavailable") }
+		cmd := exec.Command(bash, "-n")
+		cmd.Stdin = strings.NewReader(script)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s helper has invalid Bash syntax: %v: %s", name, err, output)
+		}
+	}
+	if strings.Contains(backup, "cat -- \"$config\"") || strings.Contains(restore, "cat -- \"$backup\"") {
+		t.Fatal("configuration helper must never print protected file contents")
+	}
+}
+
+func TestLifecycleRemoteBackupAndRestoreParsersFailClosed(t *testing.T) {
+	id := "0123456789abcdef0123456789abcdef"
+	hash := strings.Repeat("a", 64)
+	output := lifecycleHelperMarker + "ready|/var/lib/euryphos/backups/euryphos-config-" + id + ".env|" + hash + "|256|600\n"
+	path, err := parseLifecycleBackupOutput(output, id, hash, 256)
+	if err != nil || path == "" { t.Fatalf("valid config backup response rejected: %v", err) }
+	if _, err := parseLifecycleBackupOutput(strings.ReplaceAll(output, "|600", "|640"), id, hash, 256); err == nil {
+		t.Fatal("backup with unsafe mode was accepted")
+	}
+	if _, err := parseLifecycleBackupOutput(strings.ReplaceAll(output, hash, strings.Repeat("b", 64)), id, hash, 256); err == nil {
+		t.Fatal("backup with wrong digest was accepted")
+	}
+	restore := lifecycleHelperMarker + "restored|" + hash + "\n"
+	if outcome, err := parseConfigRestoreOutput(restore, hash); err != nil || outcome != "restored" {
+		t.Fatalf("valid config restore response rejected: %v", err)
+	}
+	if _, err := parseConfigRestoreOutput(lifecycleHelperMarker+"restored|"+strings.Repeat("b",64)+"\n",hash); err == nil {
+		t.Fatal("restore response with wrong digest was accepted")
+	}
+}
+
+func TestLifecycleRecoveryRejectsUnexpectedOutputAndShellInjectionIdentity(t *testing.T) {
+	if _, err := existingUpgradeConfigBackupScript("../bad", strings.Repeat("a",64), "600", 256); err == nil {
+		t.Fatal("backup helper accepted an invalid operation identity")
+	}
+	if _, err := existingUpgradeConfigRestoreScript("0123456789abcdef0123456789abcdef", "bad", "600", 256); err == nil {
+		t.Fatal("restore helper accepted an invalid digest")
+	}
+	hash := strings.Repeat("a",64)
+	if _, err := parseConfigRestoreOutput(lifecycleHelperMarker+"unchanged|"+hash+"\nunexpected\n",hash); err == nil {
+		t.Fatal("restore parser accepted trailing remote output")
+	}
 }
 
 func TestExistingDeploymentPlanRejectsUnsupportedOperationsAndMissingTarget(t *testing.T) {
