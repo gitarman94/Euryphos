@@ -43,6 +43,9 @@ func TestActivationTransactionCommandRequiresEveryRecoveryGateAndExactPublishedF
 		DatabaseSizeBytes:4096,DatabaseSHA256:strings.Repeat("1",64),SQLiteUserVersion:4,Digest:strings.Repeat("2",64),
 	}
 	op:=operation.ExistingOperation
+	publishedDirName:=existingOperationVersionDirectoryName(evidence.VersionTag,evidence.AssetSHA256)
+	op.ActivationBaseline.TargetReleasePath="/opt/euryphos/releases/"+publishedDirName
+	op.ActivationBaseline.TargetReleaseVersion=evidence.VersionTag
 	op.ServiceQuiescedAt=ptrTime(now.Add(3*time.Minute))
 	op.ServiceQuiescenceReceiptSHA256=strings.Repeat("3",64)
 	op.RollbackInputsAt=ptrTime(now.Add(4*time.Minute))
@@ -51,7 +54,7 @@ func TestActivationTransactionCommandRequiresEveryRecoveryGateAndExactPublishedF
 	op.RollbackInputsConfigSizeBytes=4096;op.RollbackInputsConfigSHA256=op.ActivationBaseline.ConfigSHA256
 	op.RollbackInputsReceiptSHA256=strings.Repeat("4",64)
 	op.FinalRollbackBackupAt=ptrTime(now.Add(5*time.Minute))
-	op.FinalRollbackBackupName="euryphos-final-rollback-20261130T230000Z-12345678.sqlite"
+	op.FinalRollbackBackupName="euryphos-backup-20261130T230000Z-12345678.sqlite"
 	op.FinalRollbackBackupSizeBytes=5000;op.FinalRollbackBackupSHA256=strings.Repeat("5",64)
 	op.FinalRollbackBackupReceiptSHA256=strings.Repeat("6",64)
 	op.FinalRollbackOffHostVerifiedAt=ptrTime(now.Add(6*time.Minute))
@@ -59,7 +62,7 @@ func TestActivationTransactionCommandRequiresEveryRecoveryGateAndExactPublishedF
 	op.FinalRollbackOffHostDestination=operation.OffHostDestination
 	op.PublishedAt=ptrTime(now.Add(90*time.Second))
 	op.PublishedReleasePath=op.ActivationBaseline.TargetReleasePath
-	op.PublishedVersionDirName=existingOperationVersionDirectoryName(evidence.VersionTag,evidence.AssetSHA256)
+	op.PublishedVersionDirName=publishedDirName
 	op.PublishedVersion=evidence.VersionTag
 	op.PublishedManifestSHA256=strings.Repeat("7",64)
 	op.PublishedReceiptSHA256=strings.Repeat("8",64)
