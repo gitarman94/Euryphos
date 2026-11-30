@@ -105,7 +105,7 @@ Acceptance:
 
 P1.5 is divided into **five bounded implementation parts**. P1.5.1, P1.5.2 and P1.5.3 are implemented. P1.5.3 is complete for the explicitly supported single-node repair scope below; broader arbitrary configuration editing, damaged-binary/database recovery and multi-node changes are intentionally outside that scope. Two P1.5 parts remain: P1.5.4 and P1.5.5.
 
-See [docs/P1.5_FILE_MAP.md](P1.5_FILE_MAP.md) for the current source-file inventory and the proposed files still needed for P1.5.4 and P1.5.5.
+See [docs/P1.5_FILE_MAP.md](P1.5_FILE_MAP.md) for the current source-file inventory, implemented P1.5.4 read-only planning paths and remaining upgrade/orchestration work.
 
 #### P1.5.1 — Durable workstation operation journal (implemented)
 
@@ -150,6 +150,13 @@ Explicit P1.5.3 exclusions:
 - Do not enable NATS, external SQL backends or remote nodes until their installers and runtime integrations exist.
 
 #### P1.5.4 — Single-node upgrade, safe resume and rollback (read-only planning/preflight implemented; remote execution, verified backup, activation, rollback and recovery remain)
+
+Implemented planning boundary:
+- Workstation Setup exposes a local-token-protected `POST /api/upgrade-plan` for an existing, verified single-node SQLite Master only.
+- Read-only SSH preflight verifies the active release path/binary/unit/version, the protected SQLite database path, `PRAGMA quick_check`, service ActiveState and systemd enablement.
+- Setup downloads the installer and source archive from one exact pinned commit, verifies the archive has the required source files and safe bounded tar layout, and binds both installer and archive SHA-256 values plus the entire inspected baseline into the reviewed plan digest.
+- The operation journal records the pinned artifact/baseline and upgrade transfer/run/verify steps. The UI shows these details but explicitly disables upgrade activation; the initial-install endpoint also rejects upgrade plans.
+- This increment makes no remote changes. It does not transfer the source archive, create a database backup, stage/activate a new release or perform rollback.
 
 - Pin the server source/release and artifact checksums in the reviewed plan. Verify the artifact before staging or stopping the service.
 - Check current and target application/schema compatibility; create and verify the SQLite backup and preserve the current binary/configuration/manifest before activation.
