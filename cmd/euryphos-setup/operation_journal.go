@@ -38,7 +38,12 @@ type setupOperationRecord struct {
 	CreatedAt    time.Time              `json:"created_at"`
 	UpdatedAt    time.Time              `json:"updated_at"`
 	ApprovedAt   *time.Time             `json:"approved_at,omitempty"`
+	ExecutionStartedAt *time.Time        `json:"execution_started_at,omitempty"`
 	FinishedAt   *time.Time             `json:"finished_at,omitempty"`
+	RemoteConfigBackupPath string       `json:"remote_config_backup_path,omitempty"`
+	RemoteConfigBackupSHA256 string     `json:"remote_config_backup_sha256,omitempty"`
+	RemoteConfigBackupSizeBytes int64   `json:"remote_config_backup_size_bytes,omitempty"`
+	RemoteConfigBackupMode string       `json:"remote_config_backup_mode,omitempty"`
 	Target       setupOperationTarget   `json:"target"`
 	Plan         setupOperationPlan    `json:"plan"`
 	Steps        []setupOperationStep   `json:"steps"`
@@ -58,6 +63,8 @@ type setupOperationTarget struct {
 
 type setupOperationPlan struct {
 	Digest          string    `json:"digest"`
+	TargetSnapshot  targetState `json:"target_snapshot"`
+	Existing        *setupExistingDeploymentFacts `json:"existing,omitempty"`
 	Profile         string    `json:"profile"`
 	SourceCommit    string    `json:"source_commit"`
 	InstallerSHA256 string    `json:"installer_sha256"`
@@ -76,6 +83,8 @@ type setupOperationPlan struct {
 	ConfigSHA256       string `json:"config_sha256,omitempty"`
 	ConfigSizeBytes    int64  `json:"config_size_bytes,omitempty"`
 	ConfigMode         string `json:"config_mode,omitempty"`
+	APIListenPort      int    `json:"api_listen_port,omitempty"`
+	UIListenPort       int    `json:"ui_listen_port,omitempty"`
 }
 
 type setupOperationStep struct {
@@ -147,7 +156,7 @@ func newSetupOperationRecord(plan *setupPlan, kind string) (setupOperationRecord
 			Digest: plan.Digest, Profile: plan.Profile, SourceCommit: plan.SourceCommit,
 			InstallerSHA256: plan.InstallerSHA256, CreatedAt: plan.CreatedAt.UTC(),
 			ExpiresAt: plan.ExpiresAt.UTC(), Actions: append([]string(nil), plan.Actions...),
-			Operation: plan.Operation,
+			Operation: plan.Operation, TargetSnapshot: plan.Target, Existing: plan.Existing,
 		},
 		Steps: []setupOperationStep{
 			{ID: "preflight", Label: "Inspect target and validate package sources", State: "succeeded", Detail: "The target passed the reviewed Basic-profile preflight."},
@@ -169,14 +178,17 @@ func newSetupOperationRecord(plan *setupPlan, kind string) (setupOperationRecord
 		record.Plan.ConfigSHA256 = plan.Existing.ConfigSHA256
 		record.Plan.ConfigSizeBytes = plan.Existing.ConfigSizeBytes
 		record.Plan.ConfigMode = plan.Existing.ConfigMode
+		record.Plan.APIListenPort = plan.Existing.APIListenPort
+		record.Plan.UIListenPort = plan.Existing.UIListenPort
 	}
 	if kind == "upgrade" {
 		record.Steps = []setupOperationStep{
-			{ID: "preflight", Label: "Inspect deployment, service and SQLite state", State: "succeeded", Detail: "Manifest, running release, service state and database path were inspected read-only."},
-			{ID: "stage_installer", Label: "Stage pinned installer and source release", State: "pending"},
-			{ID: "backup_database", Label: "Create and verify pre-upgrade SQLite backup", State: "pending"},
-			{ID: "activate_release", Label: "Activate pinned Master release", State: "pending"},
-			{ID: "verify_health", Label: "Verify API, web UI and deployment manifest", State: "pending"},
+			{ID: "verify_plan", Label: "Revalidate the approved plan and target identity", State: "pending"},
+			{ID: "backup_config", Label: "Create and verify protected configuration backup", State: "pending"},
+			{ID: "stage_installer", Label: "Transfer the pinned upgrade installer", State: "pending"},
+			{ID: "execute_installer", Label: "Run the approved Euryphos upgrade", State: "pending"},
+			{ID: "verify_result", Label: "Verify release, manifest, service and web health", State: "pending"},
+			{ID: "restore_config", Label: "Restore protected configuration if installer rolled back", State: "pending"},
 		}
 	}
 	if err := validateSetupOperationRecord(record); err != nil {
