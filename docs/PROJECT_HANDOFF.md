@@ -162,7 +162,7 @@ Treat this section as a snapshot, not a substitute for checking current source a
 
 Current agent inventory categories are system, network, storage, services, and software. The server normalizes a significant subset into typed device/child records and keeps latest payloads plus change history. It exposes device detail and cursor-paginated inventory history. The Devices API has bounded pagination, basic search, allowlisted sorting, OS/status/directory/connection filters, and server-derived connectivity state.
 
-Current server-derived presence values include online, offline, never-connected, and unknown. The default online grace period is 90 seconds and is configurable with `EURYPHOS_ONLINE_GRACE_SECONDS` (15–3600 seconds). First/last connection timestamps are server-observed; connecting IP through trusted proxies is not complete.
+Current server-derived presence values include online, offline, never-connected, and unknown. The default online grace period is 90 seconds and is configurable immediately in Maintenance → Settings (`devices.online_grace_seconds`, 15–3600 seconds); `EURYPHOS_ONLINE_GRACE_SECONDS` overrides the database setting when explicitly configured in the service environment. First/last connection timestamps are server-observed; connecting IP through trusted proxies is not complete.
 
 ### Audit
 
