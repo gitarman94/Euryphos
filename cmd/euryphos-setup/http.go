@@ -104,6 +104,8 @@ type setupPlanDigestPayload struct {
 	OperationType   string      `json:"operation_type"`
 	Baseline        *deploymentInspection `json:"baseline,omitempty"`
 	RepairSettings  *repairSettings `json:"repair_settings,omitempty"`
+	UpgradeBaseline *upgradeBaseline `json:"upgrade_baseline,omitempty"`
+	SourceArchiveSHA256 string `json:"source_archive_sha256,omitempty"`
 	SourceCommit    string      `json:"source_commit"`
 	InstallerSHA256 string      `json:"installer_sha256"`
 	Target          targetState `json:"target"`
