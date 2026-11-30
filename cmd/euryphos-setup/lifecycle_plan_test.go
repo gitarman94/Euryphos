@@ -38,6 +38,10 @@ PRAGMA integrity_check
 systemctl restart "$SERVICE"
 API health check failed
 pre-upgrade SQLite backup
+migrate_runtime_setting_defaults EURYPHOS_ONLINE_GRACE_SECONDS 90
+migrate_runtime_setting_defaults EURYPHOS_JOB_STALE_SECONDS 180
+EURYPHOS_(ADMIN|ENROLLMENT)_TOKEN=
+EURYPHOS_API_LISTEN=0.0.0.0:80
 `)
 }
 
