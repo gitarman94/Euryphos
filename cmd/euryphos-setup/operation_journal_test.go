@@ -16,6 +16,7 @@ func newTestOperationJournal(t *testing.T) (*operationJournal, string) {
 	if err != nil {
 		t.Fatalf("open operation journal: %v", err)
 	}
+	t.Cleanup(func() { _ = journal.close() })
 	return journal, path
 }
 
@@ -181,6 +182,9 @@ func TestOperationJournalExpiryIsDurable(t *testing.T) {
 	}
 	if err := journal.approve(plan.ID, plan.Digest); err == nil {
 		t.Fatal("expired plan must not be approved")
+	}
+	if err := journal.close(); err != nil {
+		t.Fatal(err)
 	}
 	reopened, err := openOperationJournal(path)
 	if err != nil {
