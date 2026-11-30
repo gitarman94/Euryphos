@@ -231,8 +231,10 @@ func existingOperationStageArguments(operation setupOperation, evidence setupRel
 		return nil, errors.New("approved existing-deployment staging inputs are invalid")
 	}
 	if !existingOperationReleaseEvidenceMatches(operation.ExistingOperation.Artifact, evidence) ||
-		!setupPlanDigestPattern.MatchString(evidence.AssetSHA256) {
-		return nil, errors.New("staging artifact differs from the approved signed release identity")
+		!setupPlanDigestPattern.MatchString(evidence.AssetSHA256) ||
+		evidence.AssetSizeBytes <= 0 || evidence.AssetSizeBytes > setupReleaseMaxArchiveBytes ||
+		size != evidence.AssetSizeBytes {
+		return nil, errors.New("staging artifact size, digest or provenance differs from the approved signed release identity")
 	}
 	assetArchitecture, ok := releaseAssetArchitecture(operation.Target.Architecture)
 	if !ok || evidence.Architecture != assetArchitecture {
@@ -250,29 +252,25 @@ func existingOperationStageArguments(operation setupOperation, evidence setupRel
 }
 
 func buildExistingOperationStageInspectionCommand(operation setupOperation, useSudo bool) (string, error) {
-	if operation.Kind != "existing_operation" || operation.ExistingOperation == nil {
+	if operation.Kind != "existing_operation" || operation.ExistingOperation == nil ||
+		!setupPlanIDPattern.MatchString(operation.ID) {
 		return "", errors.New("existing-deployment operation is unavailable")
 	}
 	asset := operation.ExistingOperation.Artifact
-	if _, err := existingOperationStageArguments(operation, asset, 1, strings.Repeat("0", 16)); err != nil && !strings.Contains(err.Error(), "invalid") {
+	if err := validateSetupReleaseVerificationEvidence(asset, operation.Target.Architecture); err != nil {
 		return "", err
 	}
-	path, err := existingOperationStagedArtifactPath(operation)
-	if err != nil {
-		return "", err
+	if asset.AssetSizeBytes <= 0 || asset.AssetSizeBytes > setupReleaseMaxArchiveBytes {
+		return "", errors.New("approved release archive size is invalid")
 	}
-	_ = path
-	args, err := existingOperationStageArguments(operation, asset, 1, strings.Repeat("0", 16))
-	if err != nil {
-		// Inspection only needs a validated identity; the archive's actual
-		// size is supplied by the verifier during staging.
-		args = []string{operation.ID, asset.AssetName, "1", asset.AssetSHA256, operation.ID}
+	args := []string{
+		operation.ID, asset.AssetName, strconv.FormatInt(asset.AssetSizeBytes, 10), asset.AssetSHA256,
 	}
 	prefix := ""
 	if useSudo {
 		prefix = "sudo -n "
 	}
-	command := prefix + "bash -s -- " + strings.Join(args[:4], " ") + " <<'EURYPHOS_STAGE_INSPECT'\n" +
+	command := prefix + "bash -s -- " + strings.Join(args, " ") + " <<'EURYPHOS_STAGE_INSPECT'\n" +
 		existingOperationStageInspectScript + "\nEURYPHOS_STAGE_INSPECT"
 	return command, nil
 }
@@ -505,7 +503,9 @@ func stageVerifiedReleaseArtifactOnRemote(
 	if err := validateFreshExistingOperationPreflight(operation, time.Now().UTC()); err != nil {
 		return existingOperationStageReceipt{}, err
 	}
-	if artifact == nil || !existingOperationReleaseEvidenceMatches(operation.ExistingOperation.Artifact, artifact.Evidence) {
+	if artifact == nil || artifact.SizeBytes <= 0 ||
+		!existingOperationReleaseEvidenceMatches(operation.ExistingOperation.Artifact, artifact.Evidence) ||
+		artifact.SizeBytes != artifact.Evidence.AssetSizeBytes {
 		return existingOperationStageReceipt{}, errors.New("retained release artifact differs from the approved signed release")
 	}
 	file, err := hashAndValidateVerifiedReleaseArchive(artifact)
@@ -513,21 +513,38 @@ func stageVerifiedReleaseArtifactOnRemote(
 		return existingOperationStageReceipt{}, err
 	}
 	defer file.Close()
-	if existing, err := inspectRemoteExistingOperationStage(client, operation, useSudo); err == nil {
-		if existing.State == "staged" && existing.SizeBytes == uint64(artifact.SizeBytes) &&
-			existing.SHA256 == artifact.Evidence.AssetSHA256 {
-			return existing, nil
-		}
-	} else if err != nil && !strings.Contains(err.Error(), "unknown state") {
+
+	existing, err := inspectRemoteExistingOperationStage(client, operation, useSudo)
+	if err != nil {
 		return existingOperationStageReceipt{}, err
 	}
+	switch existing.State {
+	case "staged":
+		if existing.SizeBytes != uint64(artifact.SizeBytes) || existing.SHA256 != artifact.Evidence.AssetSHA256 {
+			return existingOperationStageReceipt{}, errors.New("existing remote stage does not match the freshly verified signed archive")
+		}
+		digest, err := calculateExistingOperationStageReceiptDigest(operation, existing)
+		if err != nil {
+			return existingOperationStageReceipt{}, err
+		}
+		existing.ReceiptSHA256 = digest
+		return existing, nil
+	case "missing":
+		// Continue with a fresh transfer only when the exact operation directory
+		// is absent/empty. Partial, conflicting or unknown states fail closed.
+	default:
+		return existingOperationStageReceipt{}, errors.New("remote staging inspection returned a non-reusable state")
+	}
+
 	command, err := buildExistingOperationStageUploadCommand(
 		operation, artifact.Evidence, artifact.SizeBytes, nonce, useSudo,
 	)
 	if err != nil {
 		return existingOperationStageReceipt{}, err
 	}
-	output, err := remoteInputOutputWithTimeout(client, command, file, existingOperationStageRemoteTimeout, existingOperationStageOutputLimit)
+	output, err := remoteInputOutputWithTimeout(
+		client, command, file, existingOperationStageRemoteTimeout, existingOperationStageOutputLimit,
+	)
 	if err != nil {
 		return existingOperationStageReceipt{}, err
 	}
