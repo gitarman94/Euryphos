@@ -397,7 +397,10 @@ func parseExistingOperationPublishedReleaseOutput(
 	}
 	state := fields["__EURYPHOS_PUBLISH_STATE__"]
 	if state != "created" && state != "existing" && state != "published" {
-		return existingOperationPublishedReleaseReceipt{}, errors.New("remote published-release result is missing a confirmed state")
+		return existingOperationPublishedReleaseReceipt{}, fmt.Errorf(
+			"remote published-release result is missing a confirmed state (parsed %d markers; output prefix %q)",
+			len(fields), boundedSetupDetail(output, 320),
+		)
 	}
 	dirName := existingOperationVersionDirectoryName(
 		operation.ExistingOperation.Artifact.VersionTag,
