@@ -29,7 +29,7 @@ if [[ -L "/etc/euryphos" || ! -d "/etc/euryphos" ]]; then
   printf '__EURYPHOS_EXISTING_SERVICE__=unsafe_config_directory\n'
   exit 0
 fi
-if [[ -L "$config" || ! -f "$config" ]]; then
+if [[ -L "$config" || ! -f "$config" || ! -s "$config" ]]; then
   printf '__EURYPHOS_EXISTING_SERVICE__=unsafe_config\n'
   exit 0
 fi
@@ -69,11 +69,14 @@ if [[ ! "$version" =~ ^[A-Za-z0-9._+-]{1,128}$ ]]; then
   exit 0
 fi
 
-db_path="$(awk -F= '$1 == "EURYPHOS_DB_PATH" { sub(/^[^=]*=/, ""); print; exit }' "$config")"
+db_value="$(awk -F= '$1 == "EURYPHOS_DB_PATH" { count++; value=substr($0,index($0,"=")+1) } END { if (count > 1) print "__duplicate__"; else if (count == 1) print value }' "$config")"
+if [[ "$db_value" == "__duplicate__" ]]; then
+  printf '__EURYPHOS_EXISTING_SERVICE__=duplicate_database_path\\n'
+  exit 0
+fi
+db_path="$db_value"
 db_path="${db_path#\"}"
 db_path="${db_path%\"}"
-db_path="${db_path#\'}"
-db_path="${db_path%\'}"
 if [[ -z "$db_path" ]]; then db_path="$data_root/euryphos.db"; fi
 case "$db_path" in
   "$data_root"/*) ;;
@@ -171,6 +174,8 @@ func parseExistingServiceInspectionOutput(output string) (setupExistingServiceIn
 			return setupExistingServiceInfo{}, errors.New("the active Euryphos release version is invalid")
 		case "unsafe_database_path":
 			return setupExistingServiceInfo{}, errors.New("the configured SQLite database path is outside /var/lib/euryphos")
+		case "duplicate_database_path":
+			return setupExistingServiceInfo{}, errors.New("the protected configuration contains duplicate EURYPHOS_DB_PATH entries")
 		case "invalid_database_file":
 			return setupExistingServiceInfo{}, errors.New("the configured SQLite database is missing, linked or not a regular file")
 		case "service_not_loaded":
@@ -185,7 +190,7 @@ func parseExistingServiceInspectionOutput(output string) (setupExistingServiceIn
 		return setupExistingServiceInfo{}, errors.New("remote service inspection returned incomplete metadata")
 	}
 	if !validOperationVersion(fields[2]) || !strings.HasPrefix(fields[3], "/var/lib/euryphos/") ||
-		strings.Contains(fields[3], "..") || strings.ContainsAny(fields[3], "\r\n") {
+		strings.Contains(fields[3], "..") || strings.ContainsAny(fields[3], "\r\n'") {
 		return setupExistingServiceInfo{}, errors.New("remote service inspection returned invalid release or database metadata")
 	}
 	size, err := strconv.ParseInt(fields[4], 10, 64)
