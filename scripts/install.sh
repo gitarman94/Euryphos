@@ -252,8 +252,11 @@ case "$MODE" in
   reset-password)
     [[ "$#" -eq 1 ]] || die "Usage: install.sh reset-password"
     ;;
+  restore-database)
+    [[ "$#" -eq 2 && "${2:-}" =~ ^euryphos-(backup|pre-restore)-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}\.sqlite$ ]] || die "Usage: install.sh restore-database <verified-backup-file-name>"
+    ;;
   *)
-    die "Usage: install.sh install|upgrade|uninstall [--purge]|reinstall --preserve-data|--purge|reset-password"
+    die "Usage: install.sh install|upgrade|reset-password|restore-database <backup-file>|uninstall [--purge]|reinstall --preserve-data|--purge"
     ;;
 esac
 log "Installer revision ${INSTALLER_REVISION}."
@@ -332,6 +335,74 @@ reset_primary_password() {
   ui_ok "Primary administrator password reset. Sign in with the new password."
 }
 
+restore_database() {
+  local backup_name="$2" db_path primary_count quick_check active_admins
+  local service_was_active=0 restore_output rollback_name api_addr api_port attempt healthy=0
+  [[ -f "$ENV_FILE" && -s "$ENV_FILE" ]] || die "Euryphos configuration was not found; install the server before restoring a database."
+  [[ -L "$CURRENT_LINK" && -x "$CURRENT_LINK/euryphos-server" ]] || die "The active Euryphos server binary was not found at $CURRENT_LINK."
+  grep -aFq "restore-database" "$CURRENT_LINK/euryphos-server" || die "The installed server binary does not support database restore yet. Upgrade Euryphos first."
+  command -v sqlite3 >/dev/null 2>&1 || die "sqlite3 is required to validate the selected backup."
+  db_path="$(awk -F= '$1 == "EURYPHOS_DB_PATH" { value=substr($0,index($0,"=")+1) } END { print value }' "$ENV_FILE")"
+  db_path="${db_path#\"}"
+  db_path="${db_path%\"}"
+  db_path="${db_path:-${DATA_DIR}/euryphos.db}"
+  [[ "$db_path" == /var/lib/euryphos/* && -s "$db_path" && ! -L "$db_path" ]] || die "The configured Euryphos SQLite database was not found as a regular file under $DATA_DIR."
+  [[ -d "$BACKUP_DIR" && ! -L "$BACKUP_DIR" ]] || die "The Euryphos backup directory is missing or unsafe."
+  [[ -f "$BACKUP_DIR/$backup_name" && ! -L "$BACKUP_DIR/$backup_name" && -s "$BACKUP_DIR/$backup_name" ]] || die "The selected backup is missing, empty, or not a regular file."
+  quick_check="$(sqlite3 -readonly "$BACKUP_DIR/$backup_name" "PRAGMA quick_check;" 2>/dev/null)" || die "The selected backup could not be opened read-only."
+  [[ "$quick_check" == "ok" ]] || die "The selected backup failed SQLite quick_check; the live database was not changed."
+  active_admins="$(sqlite3 -readonly "$BACKUP_DIR/$backup_name" "SELECT count(*) FROM users WHERE role='admin' AND disabled=0;" 2>/dev/null)" || die "Could not inspect administrator accounts in the selected backup."
+  [[ "$active_admins" =~ ^[0-9]+$ && "$active_admins" -ge 1 ]] || die "The selected backup has no active administrator account."
+  primary_count="$(sqlite3 -readonly "$BACKUP_DIR/$backup_name" "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('schema_migrations','users','devices','audit_log');" 2>/dev/null)" || die "Could not inspect the selected backup schema."
+  [[ "$primary_count" == "4" ]] || die "The selected file does not contain the required Euryphos database tables."
+
+  [[ -r /dev/tty && -w /dev/tty ]] || die "Database restore requires an interactive terminal."
+  printf '\n[euryphos] DESTRUCTIVE DATABASE RESTORE\n' > /dev/tty
+  printf '[euryphos] Selected backup: %s\n' "$backup_name" > /dev/tty
+  printf '[euryphos] A verified snapshot of the current database will be saved before replacement.\n' > /dev/tty
+  printf '[euryphos] This replaces current users, devices, settings, jobs, inventory and audit history with the selected backup state.\n' > /dev/tty
+  printf '[euryphos] Type RESTORE EURYPHOS DATABASE to continue: ' > /dev/tty
+  IFS= read -r confirmation < /dev/tty || confirmation=""
+  [[ "$confirmation" == "RESTORE EURYPHOS DATABASE" ]] || die "Database restore cancelled; no database changes were made."
+
+  if systemctl is-active --quiet "$SERVICE" 2>/dev/null; then
+    service_was_active=1
+    log "Stopping $SERVICE before database replacement."
+    systemctl stop "$SERVICE" || die "Could not stop $SERVICE; the database was not replaced."
+  fi
+  if ! restore_output="$(env EURYPHOS_DB_PATH="$db_path" EURYPHOS_BACKUP_DIR="$BACKUP_DIR" "$CURRENT_LINK/euryphos-server" restore-database "$backup_name")"; then
+    if [[ "$service_was_active" -eq 1 ]]; then systemctl start "$SERVICE" || log "WARNING: the original service could not be restarted."; fi
+    die "Database restore failed. The restore utility preserves the original database and verifies the rollback snapshot."
+  fi
+  printf '%s\n' "$restore_output"
+  rollback_name="$(printf '%s\n' "$restore_output" | sed -n 's/^Database restored\. A pre-restore snapshot was saved as \(.*\)\.$/\1/p')"
+  [[ "$rollback_name" =~ ^euryphos-pre-restore-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}\.sqlite$ ]] || die "Restore completed, but the rollback snapshot name could not be confirmed. Keep the service stopped and inspect $BACKUP_DIR."
+
+  if [[ "$service_was_active" -eq 1 ]]; then
+    systemctl start "$SERVICE" || true
+    api_addr="$(awk -F= '$1 == "EURYPHOS_API_LISTEN" { value=substr($0,index($0,"=")+1) } END { print value }' "$ENV_FILE")"
+    api_port="${api_addr##*:}"
+    [[ "$api_port" =~ ^[0-9]+$ ]] || api_port=80
+    for attempt in $(seq 1 45); do
+      if curl -4 -fsS --max-time 2 "http://127.0.0.1:$api_port/api/health" >/dev/null 2>&1; then healthy=1; break; fi
+      sleep 1
+    done
+    if [[ "$healthy" -ne 1 ]]; then
+      log "Restored database did not pass the local health probe; rolling back to the pre-restore snapshot."
+      systemctl stop "$SERVICE" >/dev/null 2>&1 || true
+      if ! env EURYPHOS_DB_PATH="$db_path" EURYPHOS_BACKUP_DIR="$BACKUP_DIR" "$CURRENT_LINK/euryphos-server" restore-database "$rollback_name"; then
+        die "Automatic database rollback failed. The verified pre-restore snapshot remains at $BACKUP_DIR/$rollback_name; keep the service stopped."
+      fi
+      systemctl start "$SERVICE" || true
+      die "The restored database failed its health check. The pre-restore database was restored instead."
+    fi
+    ui_ok "Database restored, service restarted, and the local API health check passed."
+  else
+    ui_ok "Database restored. The service was inactive before restore and remains stopped."
+    ui_info "Start and verify the service when ready: systemctl start $SERVICE"
+  fi
+}
+
 remove_installation() {
   local purge="${1:-0}"
   ui_section "Removing Euryphos server"
@@ -373,6 +444,10 @@ log "Requested action: ${MODE}"
 
 if [[ "$MODE" == "reset-password" ]]; then
   reset_primary_password
+  exit 0
+fi
+if [[ "$MODE" == "restore-database" ]]; then
+  restore_database "$@"
   exit 0
 fi
 
@@ -427,7 +502,7 @@ install -d -o root -g root -m 0755 "$INSTALL_ROOT" "$RELEASES_DIR"
 install -d -o root -g root -m 0750 "$CONFIG_DIR"
 install -d -o euryphos -g euryphos -m 0700 "$DATA_DIR"
 install -d -o euryphos -g euryphos -m 0700 "$MANIFEST_DIR"
-install -d -o root -g root -m 0700 "$BACKUP_DIR"
+install -d -o euryphos -g euryphos -m 0700 "$BACKUP_DIR"
 
 if [[ -f "$ENV_FILE" ]]; then
   [[ "$MODE" != "upgrade" || -s "$ENV_FILE" ]] || die "The existing configuration file is empty; refusing to replace it."
