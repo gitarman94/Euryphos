@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -59,6 +60,9 @@ func TestExistingServiceInspectionRejectsUnsafeOrIncompleteMetadata(t *testing.T
 	}{
 		{"missing marker", "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|loaded\n"},
 		{"unsafe config", setupExistingServiceStatusMarker + "unsafe_config\n"},
+		{"unsafe config directory", setupExistingServiceStatusMarker + "unsafe_config_directory\n"},
+		{"unsafe config permissions", setupExistingServiceStatusMarker + "unsafe_config_permissions\n"},
+		{"unsafe config digest", setupExistingServiceStatusMarker + "unsafe_config_digest\n"},
 		{"release outside managed tree", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/etc/passwd|4096|loaded|" + strings.Repeat("a", 64) + "|256|600\n"},
 		{"database traversal", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/../etc/passwd|4096|loaded|" + strings.Repeat("a", 64) + "|256|600\n"},
 		{"invalid database size", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|0|loaded|" + strings.Repeat("a", 64) + "|256|600\n"},
@@ -74,6 +78,18 @@ func TestExistingServiceInspectionRejectsUnsafeOrIncompleteMetadata(t *testing.T
 				t.Fatal("unsafe or incomplete service metadata was accepted")
 			}
 		})
+	}
+}
+
+func TestExistingServiceInspectionScriptHasValidBashSyntax(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is not available; embedded remote script syntax is checked on Linux CI")
+	}
+	cmd := exec.Command(bash, "-n")
+	cmd.Stdin = strings.NewReader(setupExistingServiceStatusScript)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("embedded remote inspection script has invalid bash syntax: %v: %s", err, output)
 	}
 }
 
