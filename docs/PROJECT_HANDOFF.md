@@ -1329,19 +1329,21 @@ The `euryphos-pre-restore-*.sqlite` snapshot is retained after success for recov
 ## 26. P1.5 — durable Setup journal and manifest-derived review planning
 
 **Implementation date:** 2026-11-30  
-**Scope delivered:** (1) durable local journal for the Basic initial-install workflow, (2) read-only inspection of an existing Master-held manifest over verified SSH, (3) SHA-256-bound, manifest-derived Master upgrade/repair review plans, and (4) bounded live preflight of an existing target over the verified SSH session. These are P1.5 foundations; existing-deployment mutation orchestration is not complete.
+**Scope delivered:** (1) durable local journal for the Basic initial-install workflow, (2) read-only inspection of an existing Master-held manifest over verified SSH, (3) SHA-256-bound, manifest-derived Master upgrade/repair review plans, (4) bounded live preflight of an existing target over the verified SSH session, and (5) a protected, verified same-host SQLite recovery snapshot for the supported single-node profile. These are P1.5 foundations; off-host recovery confirmation and existing-deployment mutation orchestration are not complete.
 
 ### Source files
 
-- `cmd/euryphos-setup/journal.go`: version-2 journal document, v1 migration, initial-install and non-executable existing-review operation models, validation, bounded retention, atomic persistence and interrupted-install recovery classification.
-- `cmd/euryphos-setup/journal_test.go`: persistence/permission tests, restart interruption tests, v1 migration, existing-review persistence and bounded review-retention tests.
+- `cmd/euryphos-setup/journal.go`: version-2 journal document, v1 migration, initial-install and non-executable existing-review operation models, validation, bounded retention, atomic persistence, verified backup metadata and interrupted backup/install recovery classification.
+- `cmd/euryphos-setup/journal_test.go`: persistence/permission tests, restart interruption tests, v1 migration, existing-review persistence, bounded review retention and interrupted backup/re-verification tests.
+- `cmd/euryphos-setup/existing_backup.go`, `existing_backup_http.go` and `existing_backup_test.go`: deterministic backup identity, fixed read-only SQLite online-backup script, strict remote-result parsing, fixed endpoint, headroom calculation, same-host snapshot verification and command/endpoint regression tests.
 - `cmd/euryphos-setup/ssh.go` and `ssh_test.go`: capture the SSH host-key fingerprint only after known_hosts verification; first-use explicit approval is verified again on the subsequent connection before the fingerprint is recorded.
 - `cmd/euryphos-setup/manifest.go` and `manifest_test.go`: fixed-path SSH manifest retrieval, ownership/permission/size checks, schema/node-identity validation and duplicate role/component rejection tests.
 - `cmd/euryphos-setup/existing_plan.go` and `existing_plan_test.go`: Master upgrade/repair assessment models, topology classification, manifest SHA-256 fingerprinting, impact/required-check descriptions, plan SHA-256 digest and tests for supported/unsupported profiles, target mismatch, backend-specific check requirements, live-preflight blockers and digest binding.
 - `cmd/euryphos-setup/live_inspection.go` and `live_inspection_test.go`: fixed read-only remote inspection script, bounded SSH output/timeout, systemd/release/process/storage/health/SQLite facts, result parsing, status classification and regression tests for backend gating, malformed data, path validation and command non-mutation.
-- `cmd/euryphos-setup/http.go`: create-plan, approval, install, health-check and first-admin bootstrap paths update journal state; separate read-only manifest-inspection and manifest-derived plan endpoints use the verified SSH session and the existing-deployment plan endpoint also performs live preflight before returning a review.
-- `cmd/euryphos-setup/main.go`: registers the local-token-protected inspection and plan endpoints.
-- `cmd/euryphos-setup/ui.html`: displays recent operation records, manifest summary, live preflight findings and read-only Master upgrade/repair readiness reviews; no repair or upgrade action is exposed.
+- `cmd/euryphos-setup/http.go`: initial-install plan/approval/execution and first-admin paths update journal state; manifest-derived plan generation always re-reads the manifest and live preflight over the verified SSH session.
+- `cmd/euryphos-setup/existing_backup_http.go`: local-token-protected recovery-backup endpoint; it requires a recent journaled review and revalidates target, host key, manifest, release, database health and free space before invoking the fixed remote backup operation.
+- `cmd/euryphos-setup/main.go`: registers manifest/plan/backup endpoints and provides a 15-minute HTTP write deadline for the bounded recovery-backup action.
+- `cmd/euryphos-setup/ui.html`: displays operation history, manifest summary, live preflight, read-only Master upgrade/repair readiness and a separate same-host SQLite backup action. No approval or upgrade/repair action is exposed.
 
 ### Local storage and protection
 
@@ -1381,13 +1383,36 @@ The inspection is bounded to a 60-second remote command and a 16 KiB stdout/stde
 - the running process executable path from `/proc/<MainPID>/exe`, compared with the active release executable;
 - total/free bytes and used percent on the filesystems containing `/var/lib/euryphos` and `/opt/euryphos`;
 - the local Master health endpoint at `http://127.0.0.1:80/api/health`;
-- SQLite `quick_check` and `foreign_key_check` using the SQLite CLI in read-only mode, but only when the validated manifest explicitly declares embedded SQLite.
+- SQLite `quick_check` and `foreign_key_check` using the SQLite CLI in read-only mode, but only when the validated manifest explicitly declares embedded SQLite. The measured database size includes a regular, non-symlink WAL file when present.
 
 External or unsupported database backends are not probed with SQLite commands; the database result is `not_applicable`/unknown and is not described as healthy. Unavailable storage measurements, missing release metadata, health failures and unknown results remain distinct from passed checks. The parser validates release paths, version/checksum formats, database path confinement and numeric storage values. The command uses fixed paths and read-only operations; it does not stop/restart services, edit files, create backups or change the database. SQLite checks have a bounded 40-second timeout; the overall SSH operation is bounded separately.
 
-The planner binds the entire live-inspection result and preflight blocker list into the SHA-256 review digest. An unverified active release, manifest/version mismatch, unresolved database integrity, unknown storage or insufficient room for at least a database-sized local recovery copy blocks live readiness. A non-active service or failed Master health blocks an upgrade review; a repair review may still be displayed with warnings because the service being down can be the reason for repair. Neither review permits a change. No target release is selected or checked for compatibility yet.
+The planner binds the entire live-inspection result and preflight blocker list into the SHA-256 review digest. An unverified active release, manifest/version mismatch, unresolved database integrity, unknown storage or insufficient room for the database/WAL snapshot plus at least 10% or 64 MiB of headroom blocks live readiness. A non-active service or failed Master health blocks an upgrade review; a repair review may still be displayed with warnings because the service being down can be the reason for repair. Neither review permits a change. No target release is selected or checked for compatibility yet.
 
 The UI presents the findings via text-only DOM updates and has no approve, execute, restart, repair, resume or rollback button. This is deliberately a read-only assessment; no existing deployment is modified.
+
+### Verified same-host SQLite recovery snapshot
+
+A successful read-only review is eligible for a separate **Create verified same-host SQLite backup** action only when it is recent (at most 30 minutes old), the manifest/profile is the supported single-node Debian 13 + embedded SQLite profile, the live identity is complete, the SQLite checks passed and the current data filesystem has sufficient free space. The endpoint accepts only the saved review ID and plan digest; it does not accept a backup filename, database path or arbitrary shell command from the browser.
+
+Before making a remote file, Setup revalidates all of the following over the same connected, host-key-verified SSH session:
+- The current target hostname, SSH port/account and verified host-key fingerprint still match the journaled review.
+- A fresh Master manifest has the same SHA-256 fingerprint and continues to declare embedded SQLite.
+- A fresh live inspection has the same active release version, installed server executable SHA-256 and database path identity as the review.
+- SQLite `quick_check` and `foreign_key_check` pass, the database and WAL are safe regular files, and the data filesystem has more free space than the combined database/WAL size plus the configured minimum margin (10% or 64 MiB, whichever is larger).
+
+The fixed remote script uses `sqlite3 -readonly "$db_path" ".backup '$temporary'"`, which invokes SQLite's online backup facility with a read-only source connection. It does not stop/restart `euryphos.service`, write to the active database, change the release pointer or modify application configuration. It uses the pre-created protected `/var/lib/euryphos/backups` directory, refuses symlinked paths and unsafe database locations, applies a deterministic filename derived from the review generation time and random review ID, and never overwrites an existing file. If the deterministic file already exists, the script verifies and reuses it instead of replacing it.
+
+The resulting file is owned by `root:euryphos` with mode `0640`. The server service account can read the file for the existing authenticated Maintenance → Database backup listing/download endpoint, but cannot alter the file contents. The host installer runs restore as root. Before Setup accepts the remote result, the script verifies:
+- the backup is a non-empty regular file with the expected owner and mode;
+- SQLite `quick_check` reports `ok` and `foreign_key_check` reports no violations;
+- required `schema_migrations`, `users`, `devices` and `audit_log` tables exist;
+- at least one active administrator exists and exactly one active primary administrator exists;
+- the filename, byte size and SHA-256 checksum are valid and match the deterministic requested filename.
+
+The workstation journal records only the backup filename, size, SHA-256 and bounded `recovery_backup` step state; it does not copy the database bytes or persist any secret. The step is durably marked `running` before the SSH action. If SSH times out, Setup closes or the outcome cannot be confirmed, the step becomes `unknown` and the operation requires inspection. On restart, an in-progress backup/re-verification is also changed to `unknown`. A retry uses the same deterministic filename and re-verifies the existing file before it can be recorded as successful. Prior backup metadata remains only as historical evidence while re-verification is in flight; the journal's inspection flag prevents it being treated as a current pass.
+
+**Recovery boundary:** the snapshot remains on the same target host and therefore does not protect against loss of that host or its storage. It can be downloaded using the existing Main Server Maintenance → Database backup list. Setup does not yet verify the downloaded copy's checksum on a separate storage destination or persist operator confirmation of that off-host copy. That off-host confirmation and a documented restore qualification remain mandatory before an existing-deployment upgrade can be approved. The snapshot action itself is not an approval and does not enable upgrade, repair, restore, resume or rollback.
 
 ### Persisted existing-deployment review records
 
@@ -1397,7 +1422,7 @@ After a fresh plan passes the same-target/connected-session check, Setup saves a
 - The SHA-256 fingerprint of the validated manifest and the SHA-256 plan digest, which includes the full live inspection.
 - Bounded summary steps for manifest inspection, live preflight capture and readiness assessment, plus a bounded event that explicitly says no approval or remote mutation was performed.
 
-The journal record does **not** copy the complete manifest, detailed live command output, credentials, private keys, passwords, SSH-agent material, private-key passphrases, cookies, bearer tokens, target release, installer bytes or artifact checksum. A read-only review uses the separate `reviewed` state; it has no approval timestamp and is not a resumable operation. On Setup restart, `reviewed` records remain completed snapshots and are not marked interrupted. Only unfinished initial-install mutation states are interrupted and require remote inspection. Old read-only reviews are the first records evicted when the journal reaches its 40-operation bound. This record preserves review identity and integrity metadata; it is not a server-side audit record, authorization grant or recovery backup.
+The journal record does **not** copy the complete manifest, detailed live command output, credentials, private keys, passwords, SSH-agent material, private-key passphrases, cookies, bearer tokens, target release, installer bytes or artifact checksum. After successful snapshot verification it stores only the protected backup filename, size, SHA-256 and successful recovery-backup step; during an uncertain retry, it retains the previous metadata only while explicitly requiring inspection. A read-only review uses the separate `reviewed` state; it has no approval timestamp and is not a resumable operation. On Setup restart, `reviewed` records remain completed snapshots and are not marked interrupted. Only unfinished initial-install mutation states are interrupted and require remote inspection. Old read-only reviews are the first records evicted when the journal reaches its 40-operation bound. This record preserves review identity and integrity metadata; it is not a server-side audit record, authorization grant or recovery backup.
 
 ### What is persisted
 
@@ -1408,7 +1433,7 @@ Initial-install records and existing read-only review records have distinct `Kin
 - Step status/timestamps for preflight, approval, installer transfer, installer execution, Master health check and first administrator bootstrap.
 - Bounded event messages and an error/inspection-required flag.
 
-Existing read-only review records store only the operation kind/status, target identity and verified SSH host-key fingerprint, manifest fingerprint, plan digest, readiness, timestamps and bounded step/event summaries. They contain no artifact, source commit, installer hash or approval metadata.
+Existing read-only review records store the operation kind/status, target identity and verified SSH host-key fingerprint, manifest fingerprint, plan digest, readiness, timestamps and bounded step/event summaries. Once a same-host snapshot has been verified, the record additionally stores its filename, byte size and SHA-256; the backup bytes remain on the target and are downloadable through Main Server Maintenance. These records contain no artifact, source commit, installer hash or approval metadata.
 
 The journal deliberately does **not** store SSH passwords, private keys, SSH agent credentials, private-key passphrases, administrator passwords, session cookies, bearer tokens, installer bytes or raw remote command output. SSH authentication material and exact installer bytes remain in the active Setup process/session only. The operation record is local workstation state; it is not uploaded to the Master and is not a substitute for the Master-held deployment manifest or a future server-side audit record.
 
@@ -1422,24 +1447,25 @@ This is an intentional safety boundary. A local journal can report what the work
 
 ### Validation
 
-The GitHub Actions Go validation workflow passed for live preflight at commit `a5b355b9a41898c47426363732a311dfac00c24a` (run [46475596411](https://github.com/gitarman94/Euryphos/actions/runs/46475596411)). That workflow runs `go mod tidy`, `go test ./...`, `go vet ./...`, shell validation, server and Setup builds, and Windows/macOS Setup cross-compilation. The live-inspection unit tests also run `bash -n` against the fixed remote inspection script when Bash is available. The subsequent journal-v2/existing-review persistence implementation also passed the full GitHub Actions workflow at commit `24575783383429f27768827388768d1fca4b2a06` (run [46477334876](https://github.com/gitarman94/Euryphos/actions/runs/46477334876)); Go tests, vet, shell checks, server/Setup builds and Windows/macOS Setup cross-compilation all succeeded.
+The GitHub Actions Go validation workflow passed for live preflight at commit `a5b355b9a41898c47426363732a311dfac00c24a` (run [46475596411](https://github.com/gitarman94/Euryphos/actions/runs/46475596411)). That workflow runs `go mod tidy`, `go test ./...`, `go vet ./...`, shell validation, server and Setup builds, and Windows/macOS Setup cross-compilation. The live-inspection unit tests also run `bash -n` against the fixed remote inspection script when Bash is available. The subsequent journal-v2/existing-review persistence implementation also passed the full GitHub Actions workflow at commit `24575783383429f27768827388768d1fca4b2a06` (run [46477334876](https://github.com/gitarman94/Euryphos/actions/runs/46477334876)); Go tests, vet, shell checks, server/Setup builds and Windows/macOS Setup cross-compilation all succeeded. The verified same-host SQLite recovery-backup implementation, including the Maintenance-readable `root:euryphos` mode-0640 file, passed the full workflow at commit `0094e6c7baae097a5e65dedca0710bb52a202de5` (run [46494260265](https://github.com/gitarman94/Euryphos/actions/runs/46494260265)); Go tests, vet, shell checks, server and Setup builds and Windows/macOS Setup cross-compilation all succeeded.
 
 ### Remaining P1.5 work
 
 This increment does not yet:
-- Create and verify a protected recovery backup for an existing deployment, record its checksum/reference or establish the required off-host recovery boundary.
+- Verify an off-host copy of the same-host snapshot or store a separately confirmed off-host destination/reference.
+- Qualify restore of this Setup-created snapshot through the host installer, including proof of data invariants and pre-restore rollback.
 - Select and pin a target release, verify its signature/checksum and architecture, or prove application/database schema compatibility.
-- Define an approved existing-deployment operation record or permit the read-only `reviewed` status to transition to approval/execution.
-- Implement mutation step state, idempotency/detection of already-applied steps, interrupted-operation inspection/resume, retries, compensating actions or binary/database rollback.
+- Define a separate approved existing-deployment operation record or permit the read-only `reviewed` status to transition to approval/execution.
+- Implement staged mutation steps, idempotency/detection of already-applied steps, retries, interrupted-operation recovery, compensating actions or binary/configuration/database rollback.
 - Add/remove nodes, change topology or coordinate component upgrades.
 - Connect Main Server → Maintenance to launch an authorized workstation Setup lifecycle session.
 
 ### Next P1.5 implementation sequence
 
-1. Implement a protected, consistent SQLite recovery-backup step for the supported Basic profile. Verify integrity, schema, active administrator and key data invariants; record path, size and checksum; enforce filesystem headroom and explicitly define/require the off-host recovery boundary. Do not mutate the active installation in this step.
-2. Resolve and pin an exact supported release. Verify artifact checksum/signature, target architecture, installer revision and application/database compatibility. Fail closed on unknown or unsupported version transitions.
-3. Define an approved existing-deployment operation record derived from a fresh journaled review. Bind the exact target/host key, manifest/live-state fingerprints, selected artifact, verified backup reference, impact, operator approval and bounded steps. Keep read-only reviews distinct from approvals.
+1. Add explicit off-host copy verification/confirmation for the snapshot downloadable through Main Server Maintenance → Database. Verify the downloaded file's size and SHA-256 against journaled metadata, record a non-sensitive destination description and operator confirmation, define retention and qualify the host-installer restore path. A same-host copy alone is not disaster recovery.
+2. Resolve and pin an exact supported target release/artifact. Verify artifact checksum/signature, target architecture, installer revision and application/database schema compatibility. Fail closed on unknown or unsupported version transitions.
+3. Define a separate approved existing-deployment operation record derived from a fresh journaled review. Bind the exact target/host key, manifest/live-state fingerprints, selected artifact, off-host-confirmed backup reference, impact, initiating principal, explicit operator approval and bounded steps. The read-only `reviewed` status must never become approval implicitly.
 4. Add per-step staged release replacement, immediate pre-activation revalidation, idempotency detection, health/integrity/data-invariant checks and failure-injection tests. Prove binary/configuration/database rollback before exposing any execution action.
-5. Connect Maintenance to workstation Setup only after supported operations are safe, authorized, auditable and recoverable.
+5. Connect Main Server → Maintenance to launch the workstation Setup lifecycle workflow only after supported existing-deployment operations are safe, authorized, auditable and recoverable.
 
 Multi-node topology changes, NATS, external SQL Server, multi-Master and unsupported component roles remain disabled until their runtimes, trust configuration, installers, health checks and rollback contracts exist.
