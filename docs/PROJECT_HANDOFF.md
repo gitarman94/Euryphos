@@ -1040,7 +1040,7 @@ Initial certificate generation/import and trust topology changes belong in Setup
 
 - The Main Server now has a distinct Maintenance navigation area and landing page. Account administration and the audit-log link are separated from fleet navigation.
 - Maintenance → Accounts supports account listing/creation, administrator/enroller role change, enable/disable and admin-driven password reset. Primary-account and active-admin safeguards, session revocation and audit writes are enforced server-side.
-- The workstation-driven Setup UI remains an on-demand local application for clean bootstrap. P1.5.1 now persists Basic first-install plan, approval and step history in a workstation-side journal. Existing-deployment manifest inspection/reconfiguration, Maintenance-launched Setup, safe resume and rollback remain unimplemented.
+- The workstation-driven Setup UI remains an on-demand local application. Clean Basic bootstrap and P1.5.2 read-only inspection of an existing Basic deployment manifest are implemented. P1.5.1 persists first-install plan, approval and step history in a workstation-side journal. Existing-deployment plan/approval, repair/reconfiguration/upgrade execution, Maintenance-launched Setup, safe resume and rollback remain unimplemented.
 - The root/installer `reset-password` action is the break-glass route for a forgotten primary password or unavailable browser session, and its command is shown on the login page. Self-service password change and administrator-driven resets are implemented for authenticated accounts.
 - The Maintenance area now includes SQLite database status, integrity/foreign-key checks, optimize/passive checkpoint, verified manual backups, host-side restore, validated operational settings, a read-only deployment manifest view and filtered Maintenance audit. It still lacks PKI/certificate/TLS lifecycle, privileged systemd controls and launching workstation Setup for existing-deployment lifecycle operations.
 - Existing first-admin and password recovery mechanisms must not be removed until replacements are tested and an upgrade-safe transition is available. Prevent administrator lockout.
@@ -1175,11 +1175,12 @@ This section supersedes the earlier planned wording that described Setup as a we
 
 New Go application:
 - `cmd/euryphos-setup/main.go`: local launcher, random loopback port, random local API token, browser launch and shutdown cleanup.
-- `cmd/euryphos-setup/http.go`: local UI/API controller, APT/source preflight orchestration, immutable plan creation and digest-based single approval, pinned installer transfer, remote install, streamed logs and first-admin creation.
+- `cmd/euryphos-setup/http.go`: local UI/API controller, APT/source preflight orchestration, immutable plan creation and digest-based single approval, pinned installer transfer, remote install, streamed logs, first-admin creation and the token-protected read-only manifest inspection endpoint.
 - `cmd/euryphos-setup/ssh.go`: SSH authentication, known-host verification, target preflight and remote system inspection.
-- `cmd/euryphos-setup/ui.html`: browser-based wizard rendered on the workstation.
-- `cmd/euryphos-setup/setup_test.go`: loopback/API, username, local known-host permissions, operation journal persistence/strict decoding and step-transition tests.
+- `cmd/euryphos-setup/ui.html`: browser-based wizard rendered on the workstation, including the existing-deployment read-only manifest view.
+- `cmd/euryphos-setup/setup_test.go`: loopback/API, username, local known-host permissions, operation-journal persistence/strict decoding/step-transition tests, and deployment-manifest inspection/security validation tests.
 - `cmd/euryphos-setup/operation_journal.go`: versioned workstation-local operation journal; it stores plan metadata and progress, never SSH credentials or installer bytes.
+- `cmd/euryphos-setup/manifest_inspection.go`: fixed read-only SSH manifest reader, bounded output, private file/parent-directory checks, strict JSON decoding and current Basic-profile validation.
 
 Run from the repository root on the workstation (requires local Go toolchain for this development build):
 
@@ -1205,6 +1206,18 @@ It binds to `127.0.0.1:0`, prints the random local URL, and opens the default br
 - Checks for an existing Euryphos binary at `/opt/euryphos/current/euryphos-server` and refuses to treat an existing deployment as a clean first install.
 
 No Master URL, service HTTPS certificate or remote Setup port is used during this bootstrap. The workstation's SSH connection is the initial secure channel.
+
+### Existing-deployment manifest inspection (P1.5.2)
+
+When the SSH preflight detects an existing Euryphos binary, systemd unit or deployment manifest, Setup does not offer the clean-install path. It switches to a separate **Inspect deployment manifest (read-only)** screen. The screen calls the local loopback-only, random-token-protected `GET /api/deployment/manifest` API. The controller reuses the current verified SSH connection and does not need the Master HTTPS endpoint or its TLS listener.
+
+The only remote command is a fixed script sent over SSH stdin (`bash -s` or `sudo -n bash -s`). It reads `/var/lib/euryphos/deployment/manifest.json`; it does not run installer commands, modify files, change ownership/permissions, install packages, reload systemd or restart the server. It verifies that `/var/lib/euryphos` and `/var/lib/euryphos/deployment` are real directories, not symlinks; the manifest is a regular non-symlink file; the `euryphos` service identity exists; the file and parent directories are owned by that service UID/GID; group/other permissions are absent; and the file is readable and at most 1 MiB. The current installer creates the directories with mode 0700 and the file with mode 0600.
+
+The workstation applies a 1 MiB output bound and strict JSON decoding with unknown-field and trailing-data rejection. Schema validation currently accepts only schema version 1 and the current `single-node-sqlite` profile: one Debian 13 Master node, `master` and `database` roles, SSH management metadata, an installed Master component and active embedded SQLite component. It validates UUID identities, RFC3339 timestamps, IP addresses, platform/architecture and component metadata. Unsupported multi-node, remote database, NATS or unknown-role/component manifests fail closed and are not presented as supported. The UI renders remote strings with text-only DOM insertion and shows deployment identity, node, address, platform, role, management and component details plus file owner/mode/size. No credentials or protected server configuration are returned.
+
+A detected installation with a missing, unsafe, malformed or unsupported manifest remains blocked from clean install. P1.5.2 does not repair the manifest or change the deployment. Existing-deployment planning and approval remain P1.5.3.
+
+
 
 ### Deployment plan and explicit approval
 
@@ -1248,7 +1261,7 @@ Ongoing account creation, role/enablement changes and administrator-driven passw
 - No HTTPS Master URL is needed to bootstrap a blank target. SSH encrypts the workstation-to-host connection before Euryphos is present.
 - The current Euryphos Main Server still does not implement its own TLS listener or consume the future imported/generated certificate configuration. Setup currently warns about this and does not claim HTTPS/mTLS is installed.
 - Certificate upload, self-signed service/web certificate generation, private CA, certificate renewal/rotation, and internal mTLS remain unimplemented.
-- Existing-deployment manifest inspection, repair/reconfiguration/upgrade, node addition/removal, Custom topology, remote SQL Server, NATS, multi-Master, Windows remoting, coordinated multi-node upgrades, automatic resume and rollback remain unimplemented. The workstation journal covers only Basic first-install metadata/progress.
+- Existing-deployment inspection is now implemented for the read-only schema-1 Basic single-node SQLite manifest. Existing-deployment planning, repair/reconfiguration/upgrade, node addition/removal, Custom topology, remote SQL Server, NATS, multi-Master, Windows remoting, coordinated multi-node upgrades, automatic resume and rollback remain unimplemented. The workstation journal covers Basic first-install metadata/progress only.
 - Existing-cluster updates/reconfiguration are not yet handled by this local GUI. It detects existing Euryphos and refuses the clean-install path instead of overwriting it.
 - `scripts/cluster-update.sh` is an interim CLI helper for an already-running single Master. It retrieves the manifest using the Master HTTPS API, so it requires a valid, workstation-trusted HTTPS certificate. It is not the clean-install bootstrap path, and it is not a multi-node updater.
 
@@ -1259,8 +1272,8 @@ The Setup package tests cover target-preflight marker parsing, package-mirror fa
 The Basic single-node P1.2 increment is implemented: the Layout screen presents measured CPU/RAM/disk, required-port and GitHub facts; plan generation verifies the exact pinned source archive and configured APT repositories using isolated temporary APT state; Review displays the explicit action plan and SHA-256 digest; approval is tied to that plan, expires after 15 minutes, rechecks target blockers and executes the same pinned installer bytes. CPU/RAM/disk shortfalls remain warnings consistent with the installer. Custom and multi-node choices stay disabled.
 
 Next work should continue the dependency-ordered product requirements:
-1. Complete P1.4 dependency gates: add certificate/PKI/TLS inventory and renewal when the P2 runtime exists; add systemd service controls only with a constrained host helper and allowlist; connect existing-deployment Setup launch only after P1.5's SSH inspection/execution and recovery requirements pass. Scheduled SQLite maintenance/retention/archive remains P4 work.
-2. Continue P1.5 from P1.5.2: implement read-only manifest inspection over verified SSH, then existing-deployment plan/approval, idempotent execution/reconciliation, safe resume/rollback contracts, multi-node orchestration and the authorized Maintenance launch path. P1.5.1's clean-install journal is implemented, but does not resume or roll back.
+1. Complete P1.4 dependency gates: add certificate/PKI/TLS inventory and renewal when the P2 runtime exists; add systemd service controls only with a constrained host helper and allowlist; connect existing-deployment Setup launch only after P1.5.3–P1.5.4 planning, execution and recovery requirements pass. Scheduled SQLite maintenance/retention/archive remains P4 work.
+2. Continue P1.5 with P1.5.3: add digest-bound existing-deployment plan/approval. P1.5.1 workstation journaling and P1.5.2 read-only SSH manifest inspection are implemented; neither resumes or changes an existing deployment.
 3. Implement internal service mTLS and secure device identity once the certificate runtime exists.
 4. Integrate NATS and the external database backend; only then enable Custom/remote component layouts and multi-node deployment.
 5. Package signed workstation binaries for Windows, macOS and Linux; add Entra/GSSAPI adapters as separately scoped authentication work.
@@ -1287,7 +1300,7 @@ The always-running Main Server now exposes a separate **Maintenance** area in it
 
 The P1.4 Maintenance work is implemented for the existing Master + SQLite deployment profile: account lifecycle and password recovery, authenticated self-service password change, SQLite health/integrity/optimization, operator-triggered verified backup, host-installer restore with rollback and service health verification, the live device-presence/job-staleness settings, read-only deployment manifest/status, and filtered Maintenance audit. The browser does not attempt to restore its own database while the server is running.
 
-Dependency-gated items are still open: certificate/PKI/TLS inventory and renewal (P2 runtime prerequisite), privileged systemd start/stop/restart (requires a constrained host helper and service allowlist), and existing-deployment Setup launch/reconfigure/upgrade (requires P1.5.2–P1.5.6 SSH inspection, planning, execution and recovery work). Scheduled maintenance/retention/archive belongs to P4. The absence of email/SMS reset remains deliberate: the login page explains the host-root installer reset; no unauthenticated reset endpoint is exposed.
+Dependency-gated items are still open: certificate/PKI/TLS inventory and renewal (P2 runtime prerequisite), privileged systemd start/stop/restart (requires a constrained host helper and service allowlist), and existing-deployment Setup launch/reconfigure/upgrade (requires P1.5.3–P1.5.6 planning, execution and recovery work; P1.5.2 read-only manifest inspection is implemented). Scheduled maintenance/retention/archive belongs to P4. The absence of email/SMS reset remains deliberate: the login page explains the host-root installer reset; no unauthenticated reset endpoint is exposed.
 
 Tests cover account lifecycle, password-reset/session invalidation, self-service password-change CSRF/current-password/policy/audit behavior, database status/check/optimize/backup/download, offline restore and pre-restore snapshot, scoped audit filtering, and Maintenance UI module/recovery links. Check the latest CI run before treating this implementation as validated.
 
@@ -1325,5 +1338,5 @@ The `euryphos-pre-restore-*.sqlite` snapshot is retained after success for recov
 - Maintenance → Deployment reads `GET /api/v1/deployment/manifest` and shows deployment identity/profile and node platform/roles/component state. It is read-only.
 - Audit filtering accepts `scope=maintenance` for authentication/user/server/database/deployment events and `scope=fleet` for device/job/group/inventory events. Omitting the scope retains combined historical review. Unknown scopes are rejected.
 - The Main Server API health endpoint and SQLite status provide current process/database health. Systemd start/stop/restart controls are not exposed; those require a separately implemented constrained host helper and service allowlist.
-- The workstation Setup application is not launched by the browser. Existing-deployment inspection, repair/reconfiguration and upgrade launch remain unavailable until P1.5.2–P1.5.6 are implemented and tested. The initial-install journal alone is not an existing-deployment orchestration mechanism.
+- The workstation Setup application is not launched by the browser. P1.5.2 read-only manifest inspection is available from the local Setup UI. Existing-deployment repair/reconfiguration and upgrade launch remain unavailable until P1.5.3–P1.5.6 are implemented and tested. The initial-install journal and manifest reader are not an existing-deployment orchestration mechanism.
 
