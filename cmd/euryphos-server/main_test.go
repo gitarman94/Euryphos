@@ -2304,7 +2304,7 @@ func TestMaintenanceUIExposesRecoveryAndImplementedModules(t *testing.T) {
 		"maintenance/database", "maintenance/settings", "maintenance/deployment",
 		"function databaseView()", "function settingsView()", "function deploymentView()",
 		"/api/v1/maintenance/database/backups", "/api/v1/settings/",
-		"/api/v1/deployment/manifest", "scope=maintenance",
+		"/api/v1/deployment/manifest", "scope=maintenance", "API_BASE+\"/api/v1/maintenance/database/backups/",
 	} {
 		if !strings.Contains(consoleJS, expected) {
 			t.Fatalf("Maintenance UI is missing %q", expected)
