@@ -711,14 +711,37 @@ function renderOperationHistory(items,available,error){
          const finalInspectResult=document.createElement("p");finalInspectResult.className="notice hidden";
          finalInspect.onclick=()=>inspectFinalRollbackSnapshotFromUI(op,finalInspectResult,finalInspect);
          entry.append(finalInspect,finalInspectResult);
-        }else{
-         const finalNote=document.createElement("p");
-         finalNote.textContent="Final recovery snapshot capture requires euryphos.service to already be inactive. Stop the service through your approved maintenance procedure first. Setup will not stop or start it; this step only creates and verifies a SQLite snapshot.";
+        }else if(record.service_quiesced_at){
+         const quiesced=document.createElement("p");
+         quiesced.textContent="Service quiescence confirmed at "+new Date(record.service_quiesced_at).toLocaleString()+
+          " · mode "+record.service_quiescence_mode+
+          " · receipt SHA-256 "+record.service_quiescence_receipt_sha256+
+          ". The old release, unit, configuration and enabled state remain unchanged.";
          const finalButton=document.createElement("button");
-         finalButton.type="button";finalButton.textContent="Capture final rollback snapshot (service must already be stopped)";
+         finalButton.type="button";finalButton.textContent="Capture final SQLite rollback snapshot";
          const finalResult=document.createElement("p");finalResult.className="notice hidden";
          finalButton.onclick=()=>createFinalRollbackSnapshotFromUI(op,finalResult,finalButton);
-         entry.append(finalNote,finalButton,finalResult);
+         entry.append(quiesced,finalButton,finalResult);
+        }else{
+         const quiesceNote=document.createElement("p");
+         quiesceNote.textContent="The final rollback snapshot must be captured with euryphos.service inactive. Setup will verify the approved target, release, systemd unit, configuration, SQLite health and both recovery copies. If the baseline shows the service active, Setup will stop only euryphos.service after explicit typed confirmation; it will not switch releases, replace the unit, alter configuration, touch SQLite or restart the service.";
+         const quiesceFile=document.createElement("input");
+         quiesceFile.type="file";quiesceFile.accept=".sqlite,application/octet-stream";
+         quiesceFile.setAttribute("aria-label","Reselect approved off-host SQLite recovery backup before service quiescence");
+         const quiesceDestination=document.createElement("input");
+         quiesceDestination.type="text";quiesceDestination.maxLength=128;
+         quiesceDestination.value=op.off_host_destination||"";
+         quiesceDestination.placeholder="Previously approved off-host destination label";
+         const confirmation=document.createElement("input");
+         confirmation.type="text";confirmation.maxLength=128;
+         confirmation.autocomplete="off";
+         confirmation.placeholder="QUIESCE EURYPHOS SERVICE FOR OPERATION "+op.id;
+         confirmation.setAttribute("aria-label","Type exact service-quiescence confirmation");
+         const quiesceButton=document.createElement("button");
+         quiesceButton.type="button";quiesceButton.textContent="Confirm and quiesce Euryphos service";
+         const quiesceResult=document.createElement("p");quiesceResult.className="notice hidden";
+         quiesceButton.onclick=()=>quiesceExistingDeploymentServiceFromUI(op,quiesceFile,quiesceDestination,confirmation,quiesceResult,quiesceButton);
+         entry.append(quiesceNote,quiesceFile,quiesceDestination,confirmation,quiesceButton,quiesceResult);
         }
        }else{
         const activationNote=document.createElement("p");
@@ -935,6 +958,41 @@ async function preflightExistingDeploymentOperation(operation,fileInput,destinat
   status.className="notice bad";status.textContent=e.message;
  }finally{
   button.disabled=false;button.textContent="Re-verify recovery and release before staging";
+ }
+}
+async function quiesceExistingDeploymentServiceFromUI(operation,fileInput,destinationInput,confirmationInput,status,button){
+ const file=fileInput.files&&fileInput.files[0];
+ const destination=destinationInput.value.trim();
+ const expected="QUIESCE EURYPHOS SERVICE FOR OPERATION "+operation.id;
+ if(confirmationInput.value!==expected){status.className="notice bad";status.textContent="Type the exact confirmation phrase shown in the field.";status.classList.remove("hidden");return}
+ if(!file){status.className="notice bad";status.textContent="Reselect the exact approved off-host SQLite recovery backup.";status.classList.remove("hidden");return}
+ if(file.name!==operation.backup_name){status.className="notice bad";status.textContent="The selected filename must match "+operation.backup_name+".";status.classList.remove("hidden");return}
+ if(Number(file.size)!==Number(operation.backup_size_bytes)){status.className="notice bad";status.textContent="The selected file size does not match the approved same-host snapshot.";status.classList.remove("hidden");return}
+ if(destination!==(operation.off_host_destination||"")){status.className="notice bad";status.textContent="The destination label must match the approved recovery-copy record.";status.classList.remove("hidden");return}
+ const body=new FormData();
+ body.append("backup_file",file,file.name);
+ body.append("destination",destination);
+ const url="/api/quiesce-existing-deployment-service?operation_id="+encodeURIComponent(operation.id)+
+  "&confirmation="+encodeURIComponent(confirmationInput.value);
+ button.disabled=true;button.textContent="Rechecking and quiescing service…";
+ status.className="notice";status.textContent="Rechecking the approved deployment and recovery copies. If the service was active in the saved baseline, Setup will stop only euryphos.service and then prove it is inactive.";
+ status.classList.remove("hidden");
+ try{
+  const response=await fetch(url,{method:"POST",headers:{"X-Euryphos-Setup-Token":setupToken},body,cache:"no-store"});
+  const data=await response.json().catch(()=>({error:"Unexpected local Setup response"}));
+  if(!response.ok)throw new Error(data.error||"Service quiescence failed");
+  if(data.activation_enabled!==false||data.execution_enabled!==false)throw new Error("The server returned an unexpected activation/execution state.");
+  status.className="notice good";
+  status.textContent="Service quiescence confirmed · "+data.mode+
+   " · systemd "+data.service_active_state+" · MainPID "+data.service_main_pid+
+   " · receipt SHA-256 "+data.receipt_sha256+
+   ". No release switch, unit/configuration update, database change or service restart was performed.";
+  await refreshStatus();
+ }catch(e){
+  status.className="notice bad";status.textContent=e.message+
+   ". If the stop may have started, inspect the target before retrying; Setup will not replay an uncertain stop.";
+ }finally{
+  button.disabled=false;button.textContent="Confirm and quiesce Euryphos service";
  }
 }
 async function createFinalRollbackSnapshotFromUI(operation,status,button){
