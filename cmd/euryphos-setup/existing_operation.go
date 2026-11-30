@@ -1,0 +1,330 @@
+package main
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+)
+
+const (
+	euryphosReleaseRepository = "gitarman94/Euryphos"
+	euryphosReleaseWorkflow   = ".github/workflows/release.yml"
+	euryphosReleasePredicate  = "https://slsa.dev/provenance/v1"
+	euryphosReleaseOIDCIssuer = "https://token.actions.githubusercontent.com"
+	euryphosReleaseChecksums  = "SHA256SUMS"
+	existingOperationMaxReviewAge = 15 * time.Minute
+	existingOperationApprovalTTL = 15 * time.Minute
+)
+
+var existingOperationVersionTagPattern = regexp.MustCompile(
+	`^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$`,
+)
+
+// setupReleaseVerificationEvidence is a persistence contract for a future
+// release-verifier integration. It is not proof by itself: callers must only
+// construct it after independently verifying both GitHub attestations. No
+// Setup API currently accepts this structure and no remote mutation path uses
+// it. Execution must re-verify the artifact and attestations immediately
+// before any remote change.
+type setupReleaseVerificationEvidence struct {
+	Repository                       string    `json:"repository"`
+	VersionTag                       string    `json:"version_tag"`
+	SourceRef                        string    `json:"source_ref"`
+	SourceCommit                     string    `json:"source_commit"`
+	Architecture                     string    `json:"architecture"`
+	AssetName                        string    `json:"asset_name"`
+	AssetSHA256                      string    `json:"asset_sha256"`
+	AssetAttestationReportSHA256     string    `json:"asset_attestation_report_sha256"`
+	ChecksumsName                    string    `json:"checksums_name"`
+	ChecksumsSHA256                  string    `json:"checksums_sha256"`
+	ChecksumsAttestationReportSHA256 string    `json:"checksums_attestation_report_sha256"`
+	Workflow                         string    `json:"workflow"`
+	PredicateType                    string    `json:"predicate_type"`
+	OIDCIssuer                       string    `json:"oidc_issuer"`
+	RunnerEnvironment                string    `json:"runner_environment"`
+	VerifiedAt                       time.Time `json:"verified_at"`
+}
+
+// setupExistingOperationRecord is distinct from the non-executable
+// existing_review journal entry. It binds explicit approval to the exact
+// reviewed deployment, target identity, selected release evidence and
+// fingerprint-matched recovery copy.
+type setupExistingOperationRecord struct {
+	ReviewID                    string                          `json:"review_id"`
+	ReviewDigest                string                          `json:"review_digest"`
+	InitiatingPrincipal         string                          `json:"initiating_principal"`
+	ExpiresAt                   time.Time                       `json:"expires_at"`
+	Artifact                    setupReleaseVerificationEvidence `json:"artifact"`
+	ApprovedBy                  string                          `json:"approved_by,omitempty"`
+	ApprovalConfirmationSHA256 string                          `json:"approval_confirmation_sha256,omitempty"`
+}
+
+func newExistingDeploymentOperation(review setupOperation, artifact setupReleaseVerificationEvidence, now time.Time) (setupOperation, error) {
+	if err := validateSetupOperation(review); err != nil {
+		return setupOperation{}, fmt.Errorf("validate source review: %w", err)
+	}
+	if review.Kind != "existing_review" || review.Status != setupOperationReviewed ||
+		review.Readiness != "reviewable_profile" || review.RequiresInspection || review.LastError != "" {
+		return setupOperation{}, errors.New("a fresh, unblocked existing-deployment review is required")
+	}
+	if review.Profile != "single-node-sqlite" || review.Target.OS != "debian" || review.Target.Version != "13" {
+		return setupOperation{}, errors.New("existing-deployment operation is limited to the supported Debian 13 single-node SQLite profile")
+	}
+	if review.CreatedAt.IsZero() || now.IsZero() || now.Before(review.CreatedAt) ||
+		now.Sub(review.CreatedAt) > existingOperationMaxReviewAge {
+		return setupOperation{}, errors.New("the existing-deployment review is stale; generate a fresh review")
+	}
+	if review.Target.Fingerprint == "" || !setupPlanDigestPattern.MatchString(review.ManifestSHA256) ||
+		!setupPlanDigestPattern.MatchString(review.LiveIdentitySHA256) || len(review.Impact) == 0 {
+		return setupOperation{}, errors.New("the review is missing a verified host, manifest, live-state or impact binding")
+	}
+	if !setupPlanIDPattern.MatchString(review.ID) || !setupPlanDigestPattern.MatchString(review.PlanDigest) {
+		return setupOperation{}, errors.New("the source review identity is invalid")
+	}
+	if review.BackupName == "" || !existingBackupNamePattern.MatchString(review.BackupName) ||
+		!setupPlanDigestPattern.MatchString(review.BackupSHA256) || review.BackupSizeBytes == 0 ||
+		review.OffHostVerifiedAt == nil || review.OffHostSHA256 != review.BackupSHA256 ||
+		review.OffHostSizeBytes != review.BackupSizeBytes ||
+		!validOffHostDestinationLabel(review.OffHostDestination) {
+		return setupOperation{}, errors.New("a fingerprint-matched off-host recovery-copy confirmation is required")
+	}
+	if !successfulExistingOperationStep(review, "recovery_backup") ||
+		!successfulExistingOperationStep(review, "offhost_copy_verification") {
+		return setupOperation{}, errors.New("the same-host backup and off-host file-verification steps must both be successful")
+	}
+	if strings.TrimSpace(review.Target.Username) == "" || len(review.Target.Username) > 128 {
+		return setupOperation{}, errors.New("the SSH initiating principal is missing or invalid")
+	}
+	if err := validateSetupReleaseVerificationEvidence(artifact, review.Target.Architecture); err != nil {
+		return setupOperation{}, err
+	}
+
+	now = now.UTC()
+	idBytes := make([]byte, 16)
+	if _, err := rand.Read(idBytes); err != nil {
+		return setupOperation{}, fmt.Errorf("generate existing-deployment operation identity: %w", err)
+	}
+	id := hex.EncodeToString(idBytes)
+	expiresAt := now.Add(existingOperationApprovalTTL)
+	record := &setupExistingOperationRecord{
+		ReviewID: review.ID,
+		ReviewDigest: review.PlanDigest,
+		InitiatingPrincipal: review.Target.Username,
+		ExpiresAt: expiresAt,
+		Artifact: artifact,
+	}
+	operation := setupOperation{
+		ID: id,
+		Kind: "existing_operation",
+		Status: setupOperationApprovalPending,
+		CreatedAt: now,
+		UpdatedAt: now,
+		Target: review.Target,
+		Profile: review.Profile,
+		PlanDigest: review.PlanDigest,
+		ManifestSHA256: review.ManifestSHA256,
+		LiveIdentitySHA256: review.LiveIdentitySHA256,
+		BackupName: review.BackupName,
+		BackupSHA256: review.BackupSHA256,
+		BackupSizeBytes: review.BackupSizeBytes,
+		OffHostVerifiedAt: review.OffHostVerifiedAt,
+		OffHostSHA256: review.OffHostSHA256,
+		OffHostSizeBytes: review.OffHostSizeBytes,
+		OffHostDestination: review.OffHostDestination,
+		Readiness: review.Readiness,
+		Impact: append([]string(nil), review.Impact...),
+		ExistingOperation: record,
+		Actions: []string{
+			"Bound to read-only review " + review.ID + " and its exact target/live-state fingerprints.",
+			"Awaiting explicit operator approval; no remote mutation is enabled.",
+		},
+		Steps: []setupOperationStep{
+			{Name: "review_binding", Status: "succeeded", Detail: "Bound to review " + review.ID + " with manifest and live-state fingerprints."},
+			{Name: "release_attestation", Status: "succeeded", Detail: "Selected release asset and SHA256SUMS evidence are bound to the expected provenance identity."},
+			{Name: "recovery_backup_binding", Status: "succeeded", Detail: "Bound to the same-host snapshot and matching downloaded-file fingerprint; destination label is operator-attested."},
+			{Name: "operator_approval", Status: "pending", Detail: "Requires a fresh explicit typed approval from the SSH initiating principal."},
+			{Name: "staged_execution", Status: "blocked", Detail: "Execution is not implemented in this increment; no remote changes can be started from this record."},
+		},
+		Events: []setupOperationEvent{{
+			At: now,
+			Message: "Created an approval-pending record bound to a reviewed target, release evidence and recovery-copy fingerprint; no remote mutation was performed.",
+		}},
+	}
+	if err := validateSetupOperation(operation); err != nil {
+		return setupOperation{}, fmt.Errorf("validate new existing-deployment operation: %w", err)
+	}
+	return operation, nil
+}
+
+func validateSetupReleaseVerificationEvidence(evidence setupReleaseVerificationEvidence, targetArchitecture string) error {
+	if evidence.Repository != euryphosReleaseRepository ||
+		!existingOperationVersionTagPattern.MatchString(evidence.VersionTag) ||
+		evidence.SourceRef != "refs/tags/"+evidence.VersionTag ||
+		!setupCommitPattern.MatchString(evidence.SourceCommit) {
+		return errors.New("release evidence does not identify an exact Euryphos version tag and source commit")
+	}
+	if targetArchitecture != "amd64" && targetArchitecture != "arm64" {
+		return errors.New("the target architecture is not supported for a published Linux release")
+	}
+	expectedAsset := "euryphos-linux-" + targetArchitecture + ".tar.gz"
+	if evidence.Architecture != targetArchitecture || evidence.AssetName != expectedAsset {
+		return errors.New("the selected release asset does not match the target architecture")
+	}
+	if evidence.ChecksumsName != euryphosReleaseChecksums ||
+		!setupPlanDigestPattern.MatchString(evidence.AssetSHA256) ||
+		!setupPlanDigestPattern.MatchString(evidence.ChecksumsSHA256) ||
+		!setupPlanDigestPattern.MatchString(evidence.AssetAttestationReportSHA256) ||
+		!setupPlanDigestPattern.MatchString(evidence.ChecksumsAttestationReportSHA256) {
+		return errors.New("release asset and checksum-attestation fingerprints are incomplete")
+	}
+	if evidence.Workflow != euryphosReleaseWorkflow ||
+		evidence.PredicateType != euryphosReleasePredicate ||
+		evidence.OIDCIssuer != euryphosReleaseOIDCIssuer ||
+		evidence.RunnerEnvironment != "github-hosted" ||
+		evidence.VerifiedAt.IsZero() {
+		return errors.New("release provenance does not match the required Euryphos hosted release workflow identity")
+	}
+	return nil
+}
+
+func successfulExistingOperationStep(operation setupOperation, name string) bool {
+	for _, step := range operation.Steps {
+		if step.Name == name {
+			return step.Status == "succeeded" && step.FinishedAt != nil && !step.FinishedAt.IsZero()
+		}
+	}
+	return false
+}
+
+// approveExistingDeploymentOperation records an explicit typed approval. It
+// deliberately does not re-verify the remote target or execute anything;
+// any future execution path must re-check the target, artifact and backup
+// immediately before mutation.
+func approveExistingDeploymentOperation(operation *setupOperation, principal, confirmation string, now time.Time) error {
+	if operation == nil {
+		return errors.New("existing-deployment operation is unavailable")
+	}
+	if err := validateSetupOperation(*operation); err != nil {
+		return fmt.Errorf("validate approval-pending operation: %w", err)
+	}
+	if operation.Kind != "existing_operation" || operation.Status != setupOperationApprovalPending ||
+		operation.ExistingOperation == nil {
+		return errors.New("operation is not awaiting existing-deployment approval")
+	}
+	record := operation.ExistingOperation
+	if principal == "" || principal != record.InitiatingPrincipal || principal != operation.Target.Username {
+		return errors.New("approval must come from the SSH initiating principal")
+	}
+	if now.IsZero() || !now.Before(record.ExpiresAt) {
+		return errors.New("the approval window has expired; generate a fresh review and operation")
+	}
+	expected := "APPROVE EURYPHOS OPERATION " + operation.ID
+	if confirmation != expected {
+		return errors.New("the typed operation approval phrase does not match")
+	}
+	now = now.UTC()
+	approvalHash := sha256.Sum256([]byte(expected))
+	record.ApprovedBy = principal
+	record.ApprovalConfirmationSHA256 = hex.EncodeToString(approvalHash[:])
+	operation.ApprovedAt = &now
+	operation.Status = setupOperationApproved
+	operation.UpdatedAt = now
+	for i := range operation.Steps {
+		if operation.Steps[i].Name == "operator_approval" {
+			operation.Steps[i].Status = "succeeded"
+			operation.Steps[i].FinishedAt = &now
+			operation.Steps[i].Detail = "The SSH initiating principal explicitly approved this exact operation record."
+		}
+	}
+	operation.Events = appendSetupOperationEvent(operation.Events, now, "The SSH initiating principal explicitly approved the bound operation; no remote mutation was started.")
+	if err := validateSetupOperation(*operation); err != nil {
+		return fmt.Errorf("validate approved existing-deployment operation: %w", err)
+	}
+	return nil
+}
+
+func validateExistingOperationRecord(operation setupOperation) error {
+	record := operation.ExistingOperation
+	if record == nil {
+		return errors.New("existing-deployment operation record is missing")
+	}
+	if operation.Status != setupOperationApprovalPending && operation.Status != setupOperationApproved &&
+		operation.Status != setupOperationInterrupted {
+		return errors.New("unsupported existing-deployment operation state")
+	}
+	if !setupPlanIDPattern.MatchString(record.ReviewID) || record.ReviewID == operation.ID ||
+		!setupPlanDigestPattern.MatchString(record.ReviewDigest) ||
+		record.ReviewDigest != operation.PlanDigest ||
+		!setupPlanDigestPattern.MatchString(operation.ManifestSHA256) ||
+		!setupPlanDigestPattern.MatchString(operation.LiveIdentitySHA256) ||
+		operation.Profile != "single-node-sqlite" || operation.Readiness != "reviewable_profile" {
+		return errors.New("existing-deployment operation is not bound to a valid review and supported profile")
+	}
+	if operation.Target.OS != "debian" || operation.Target.Version != "13" ||
+		operation.Target.Fingerprint == "" || record.InitiatingPrincipal == "" ||
+		record.InitiatingPrincipal != operation.Target.Username {
+		return errors.New("existing-deployment operation target or initiating principal is invalid")
+	}
+	if record.ExpiresAt.IsZero() || !record.ExpiresAt.After(operation.CreatedAt) ||
+		record.ExpiresAt.Sub(operation.CreatedAt) != existingOperationApprovalTTL {
+		return errors.New("existing-deployment operation approval expiry is invalid")
+	}
+	if operation.BackupName == "" || !existingBackupNamePattern.MatchString(operation.BackupName) ||
+		!setupPlanDigestPattern.MatchString(operation.BackupSHA256) || operation.BackupSizeBytes == 0 ||
+		operation.OffHostVerifiedAt == nil || operation.OffHostSHA256 != operation.BackupSHA256 ||
+		operation.OffHostSizeBytes != operation.BackupSizeBytes ||
+		!validOffHostDestinationLabel(operation.OffHostDestination) ||
+		!successfulExistingOperationStep(operation, "recovery_backup_binding") {
+		return errors.New("existing-deployment operation is not bound to a verified recovery-copy fingerprint")
+	}
+	if err := validateSetupReleaseVerificationEvidence(record.Artifact, operation.Target.Architecture); err != nil {
+		return fmt.Errorf("invalid release evidence: %w", err)
+	}
+	if len(operation.Impact) == 0 || operation.SourceCommit != "" || operation.InstallerSHA256 != "" ||
+		operation.StartedAt != nil || operation.InstalledAt != nil || operation.CompletedAt != nil {
+		return errors.New("existing-deployment operation is missing required bindings or contains unsupported execution state")
+	}
+	if !successfulExistingOperationStep(operation, "review_binding") ||
+		!successfulExistingOperationStep(operation, "release_attestation") {
+		return errors.New("existing-deployment operation is missing its review or release evidence steps")
+	}
+	if operation.RequiresInspection {
+		if operation.Status != setupOperationInterrupted || operation.LastError == "" {
+			return errors.New("existing-deployment inspection state is inconsistent")
+		}
+	} else if operation.LastError != "" {
+		return errors.New("existing-deployment operation error requires manual inspection")
+	}
+
+	expectedConfirmation := "APPROVE EURYPHOS OPERATION " + operation.ID
+	expectedHash := sha256.Sum256([]byte(expectedConfirmation))
+	expectedHashText := hex.EncodeToString(expectedHash[:])
+	if operation.Status == setupOperationApprovalPending {
+		if operation.ApprovedAt != nil || record.ApprovedBy != "" || record.ApprovalConfirmationSHA256 != "" ||
+			operation.RequiresInspection || !pendingExistingOperationApprovalStep(operation) {
+			return errors.New("approval-pending operation contains approval or execution state")
+		}
+	} else {
+		if operation.ApprovedAt == nil || operation.ApprovedAt.IsZero() ||
+			record.ApprovedBy != record.InitiatingPrincipal ||
+			record.ApprovalConfirmationSHA256 != expectedHashText ||
+			!successfulExistingOperationStep(operation, "operator_approval") {
+			return errors.New("approved existing-deployment operation lacks explicit approval metadata")
+		}
+	}
+	return nil
+}
+
+func pendingExistingOperationApprovalStep(operation setupOperation) bool {
+	for _, step := range operation.Steps {
+		if step.Name == "operator_approval" {
+			return step.Status == "pending" && step.FinishedAt == nil
+		}
+	}
+	return false
+}
