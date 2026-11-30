@@ -93,9 +93,10 @@ func TestPayloadOutputParserAndReceiptDigestBindFourExactFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	operation.Steps = append(operation.Steps, setupOperationStep{
-		Name: "artifact_staging", Status: "succeeded", StartedAt: &preflightAt, FinishedAt: &stagedAt,
-	})
+	operation.Steps = append(operation.Steps,
+		setupOperationStep{Name: "artifact_staging", Status: "succeeded", StartedAt: &preflightAt, FinishedAt: &stagedAt},
+		setupOperationStep{Name: "payload_preparation", Status: "running", StartedAt: &stagedAt},
+	)
 	output := "__EURYPHOS_PAYLOAD_STATE__=created\n" +
 		"__EURYPHOS_PAYLOAD_PATH__=/var/lib/euryphos/staging/" + operation.ID + "/payload\n" +
 		"__EURYPHOS_PAYLOAD_VERSION__=" + evidence.VersionTag + "\n" +
