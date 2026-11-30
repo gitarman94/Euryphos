@@ -785,6 +785,223 @@ func (w *setupLogWriter) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
+const remoteDeploymentManifestPath = "/var/lib/euryphos/deployment/manifest.json"
+
+type remoteManifestFacts struct {
+	FQDN             string
+	Hostname         string
+	Addresses        []string
+	ServiceState     string
+	InstalledVersion string
+}
+
+func quoteRemoteShell(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
+}
+
+func buildDeploymentManifestReadCommand(useSudo bool) string {
+	script := "set -eu\n" +
+		"manifest='" + remoteDeploymentManifestPath + "'\n" +
+		"test -f \"$manifest\"\n" +
+		"test ! -L \"$manifest\"\n" +
+		"size=\"$(stat -c '%s' -- \"$manifest\")\"\n" +
+		"mode=\"$(stat -c '%a' -- \"$manifest\")\"\n" +
+		"printf '__EURYPHOS_MANIFEST_META__=%s|%s\\n' \"$size\" \"$mode\"\n" +
+		"printf '__EURYPHOS_REMOTE_FQDN__='\n" +
+		"hostname -f 2>/dev/null || hostname\n" +
+		"printf '__EURYPHOS_REMOTE_HOSTNAME__='\n" +
+		"hostname\n" +
+		"printf '__EURYPHOS_REMOTE_ADDRS__='\n" +
+		"hostname -I 2>/dev/null || true\n" +
+		"printf '__EURYPHOS_SERVICE_STATE__='\n" +
+		"systemctl is-active euryphos.service 2>/dev/null || true\n" +
+		"printf '__EURYPHOS_VERSION__='\n" +
+		"if [ -r /opt/euryphos/current/VERSION ]; then head -c 128 /opt/euryphos/current/VERSION; else printf 'unknown'; fi\n" +
+		"printf '\\n__EURYPHOS_MANIFEST_DATA__\\n'\n" +
+		"head -c 1048577 \"$manifest\"\n"
+	if useSudo {
+		return "sudo -n sh -c " + quoteRemoteShell(script)
+	}
+	return script
+}
+
+func parseRemoteDeploymentManifest(output []byte) (deploymentmanifest.Manifest, remoteManifestFacts, error) {
+	var facts remoteManifestFacts
+	marker := []byte("__EURYPHOS_MANIFEST_DATA__\n")
+	index := bytes.Index(output, marker)
+	if index < 0 {
+		return deploymentmanifest.Manifest{}, facts, errors.New("remote manifest response is incomplete")
+	}
+	header := string(output[:index])
+	meta := captureValue(header, "__EURYPHOS_MANIFEST_META__=")
+	metaParts := strings.Split(meta, "|")
+	if len(metaParts) != 2 {
+		return deploymentmanifest.Manifest{}, facts, errors.New("remote manifest response did not include valid file metadata")
+	}
+	size, err := strconv.ParseInt(metaParts[0], 10, 64)
+	if err != nil || size <= 0 || size > deploymentmanifest.MaxSize {
+		return deploymentmanifest.Manifest{}, facts, errors.New("remote deployment manifest is empty or exceeds the 1 MiB limit")
+	}
+	mode, err := strconv.ParseUint(metaParts[1], 8, 32)
+	if err != nil || mode&0o077 != 0 {
+		return deploymentmanifest.Manifest{}, facts, errors.New("remote deployment manifest permissions are not private")
+	}
+	data := output[index+len(marker):]
+	if int64(len(data)) != size {
+		return deploymentmanifest.Manifest{}, facts, errors.New("remote deployment manifest changed or was truncated during inspection")
+	}
+	manifest, err := deploymentmanifest.Decode(data)
+	if err != nil {
+		return deploymentmanifest.Manifest{}, facts, fmt.Errorf("remote deployment manifest is invalid: %w", err)
+	}
+	facts.FQDN = strings.TrimSpace(captureValue(header, "__EURYPHOS_REMOTE_FQDN__="))
+	facts.Hostname = strings.TrimSpace(captureValue(header, "__EURYPHOS_REMOTE_HOSTNAME__="))
+	facts.Addresses = strings.Fields(captureValue(header, "__EURYPHOS_REMOTE_ADDRS__="))
+	facts.ServiceState = strings.TrimSpace(captureValue(header, "__EURYPHOS_SERVICE_STATE__="))
+	facts.InstalledVersion = strings.TrimSpace(captureValue(header, "__EURYPHOS_VERSION__="))
+	return manifest, facts, nil
+}
+
+func normalizeDeploymentHost(value string) string {
+	value = strings.TrimSpace(strings.TrimSuffix(strings.ToLower(value), "."))
+	return strings.Trim(value, "[]")
+}
+
+func deploymentTargetMatchesMaster(master deploymentmanifest.Node, target targetState, facts remoteManifestFacts) bool {
+	expected := map[string]struct{}{}
+	for _, value := range append([]string{master.Management.Host, master.FQDN, master.Hostname}, master.Addresses...) {
+		if normalized := normalizeDeploymentHost(value); normalized != "" {
+			expected[normalized] = struct{}{}
+		}
+	}
+	observed := append([]string{target.Host, facts.FQDN, facts.Hostname}, facts.Addresses...)
+	for _, value := range observed {
+		if normalized := normalizeDeploymentHost(value); normalized != "" {
+			if _, ok := expected[normalized]; ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func normalizeDeploymentArchitecture(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "x86_64", "x64", "amd64":
+		return "amd64"
+	case "aarch64", "arm64":
+		return "arm64"
+	default:
+		return strings.ToLower(strings.TrimSpace(value))
+	}
+}
+
+func buildDeploymentInspection(manifest deploymentmanifest.Manifest, target targetState, facts remoteManifestFacts) (deploymentInspection, error) {
+	master, ok := manifest.Master()
+	if !ok {
+		return deploymentInspection{}, errors.New("deployment manifest does not contain its declared Master node")
+	}
+	inspection := deploymentInspection{
+		Manifest: manifest, Master: master,
+		TargetMatchesMaster: deploymentTargetMatchesMaster(master, target, facts),
+		ServiceState: facts.ServiceState, InstalledVersion: facts.InstalledVersion,
+		InspectedAt: time.Now().UTC(), Warnings: []string{},
+	}
+	if inspection.TargetMatchesMaster {
+		inspection.IdentitySummary = "The connected SSH host matches the Master node identity recorded in the deployment manifest."
+	} else {
+		inspection.IdentitySummary = "The connected SSH host could not be matched to the Master node hostname, FQDN, management address or recorded addresses. No lifecycle action should be approved until this identity difference is explained."
+		inspection.Warnings = append(inspection.Warnings, "Connected SSH target does not match the Master identity in the manifest.")
+	}
+	if master.Platform.Family != "" && !strings.EqualFold(master.Platform.Family, target.OS) {
+		inspection.Warnings = append(inspection.Warnings, fmt.Sprintf("Manifest platform family %q differs from observed OS %q.", master.Platform.Family, target.OS))
+	}
+	if master.Platform.Version != "" && master.Platform.Version != target.Version {
+		inspection.Warnings = append(inspection.Warnings, fmt.Sprintf("Manifest platform version %q differs from observed OS version %q.", master.Platform.Version, target.Version))
+	}
+	manifestArch := normalizeDeploymentArchitecture(master.Platform.Architecture)
+	observedArch := normalizeDeploymentArchitecture(target.Architecture)
+	if manifestArch != "" && observedArch != "" && manifestArch != observedArch {
+		inspection.Warnings = append(inspection.Warnings, fmt.Sprintf("Manifest architecture %q differs from observed architecture %q.", master.Platform.Architecture, target.Architecture))
+	}
+	if inspection.ServiceState != "active" {
+		inspection.Warnings = append(inspection.Warnings, fmt.Sprintf("Master systemd service state is %q, not active.", inspection.ServiceState))
+	}
+	var recordedMasterVersion string
+	for _, component := range master.Components {
+		if component.Name == "master" {
+			recordedMasterVersion = component.Version
+			break
+		}
+	}
+	if recordedMasterVersion != "" && inspection.InstalledVersion != "" && inspection.InstalledVersion != "unknown" &&
+		recordedMasterVersion != inspection.InstalledVersion {
+		inspection.Warnings = append(inspection.Warnings, fmt.Sprintf("Manifest records Master version %q but the installed VERSION file reports %q.", recordedMasterVersion, inspection.InstalledVersion))
+	}
+	return inspection, nil
+}
+
+func (a *setupApp) inspectDeployment(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	if a.installing {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "cannot inspect deployment metadata while an installation is running"})
+		return
+	}
+	target := a.target
+	if target == nil || target.client == nil || !target.state.Connected || !target.state.ExistingInstallation {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "connect to an existing Euryphos installation using its verified SSH host key first"})
+		return
+	}
+	client := target.client
+	targetFacts := target.state
+	useSudo := target.useSudo
+	a.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	command := buildDeploymentManifestReadCommand(useSudo)
+	output, err := remoteOutputWithContext(ctx, client, command)
+	if err != nil {
+		a.mu.Lock()
+		if a.target == target {
+			a.deployment = nil
+			a.deploymentErr = "Could not read the deployment manifest over SSH: " + err.Error()
+		}
+		a.mu.Unlock()
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "could not inspect the existing deployment over SSH: " + err.Error()})
+		return
+	}
+	manifest, facts, err := parseRemoteDeploymentManifest([]byte(output))
+	if err != nil {
+		a.mu.Lock()
+		if a.target == target {
+			a.deployment = nil
+			a.deploymentErr = err.Error()
+		}
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
+		return
+	}
+	inspection, err := buildDeploymentInspection(manifest, targetFacts, facts)
+	if err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
+		return
+	}
+	a.mu.Lock()
+	if a.target != target || target.client != client || a.installing {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "SSH target changed during inspection; reconnect and inspect again"})
+		return
+	}
+	a.deployment = &inspection
+	a.deploymentErr = ""
+	a.mu.Unlock()
+	a.appendLog(fmt.Sprintf("Read-only deployment inspection completed for deployment %s (%d node(s)).", manifest.DeploymentID, len(manifest.Nodes)))
+	writeSetup(w, http.StatusOK, apiResponse{"status": "deployment_inspected", "inspection": inspection})
+}
+
 func (a *setupApp) statusSnapshot() setupStatus {
 	a.mu.Lock()
 	snapshot := setupStatus{Installing: a.installing, Installed: a.installed, AdminCreated: a.adminCreated, LastError: a.lastError, Logs: append([]string(nil), a.logs...)}
