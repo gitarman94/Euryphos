@@ -204,6 +204,7 @@ func newSetupOperationFromPlan(plan *setupPlan) setupOperation {
 		}
 	}
 	op := setupOperation{
+		ID: plan.ID,
 		Status: setupOperationPlanned,
 		CreatedAt: now,
 		UpdatedAt: now,
