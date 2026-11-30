@@ -2139,6 +2139,120 @@ func TestSelfServicePasswordChangeVerifiesCurrentPasswordAndRevokesSessions(t *t
 	}
 }
 
+
+func TestMaintenanceDatabaseHealthCheckOptimizeAndBackup(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "maintenance-db.db")
+	db, err := openDatabase(dbPath)
+	if err != nil { t.Fatal(err) }
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
+
+	server := &Server{db: db, dbPath: dbPath, backupDir: filepath.Join(t.TempDir(), "backups"), testAdminToken: "maintenance-db-token"}
+	handler := securityHeaders(apiRoutes(server))
+	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
+		"{\"username\":\"db-maintainer\",\"password\":\"database-maintainer-password\"}", http.StatusOK)
+
+	performRequest(t, handler, http.MethodGet, "/api/v1/maintenance/database", "", "", http.StatusUnauthorized)
+	status := performRequest(t, handler, http.MethodGet, "/api/v1/maintenance/database", "maintenance-db-token", "", http.StatusOK)
+	for _, expected := range []string{"\"status\":\"connected\"", "\"engine\":\"SQLite\"", "\"journal_mode\":\"wal\"", "\"database_bytes\":"} {
+		if !strings.Contains(string(status), expected) { t.Fatalf("database status missing %s: %s", expected, status) }
+	}
+
+	quick := performRequest(t, handler, http.MethodPost, "/api/v1/maintenance/database/check",
+		"maintenance-db-token", "{\"mode\":\"quick\"}", http.StatusOK)
+	if !strings.Contains(string(quick), "\"status\":\"success\"") || !strings.Contains(string(quick), "\"results\":[\"ok\"]") {
+		t.Fatalf("quick integrity check did not pass: %s", quick)
+	}
+	full := performRequest(t, handler, http.MethodPost, "/api/v1/maintenance/database/check",
+		"maintenance-db-token", "{\"mode\":\"full\"}", http.StatusOK)
+	if !strings.Contains(string(full), "\"status\":\"success\"") {
+		t.Fatalf("full integrity check did not pass: %s", full)
+	}
+	optimized := performRequest(t, handler, http.MethodPost, "/api/v1/maintenance/database/optimize",
+		"maintenance-db-token", "{}", http.StatusOK)
+	if !strings.Contains(string(optimized), "\"status\":\"success\"") && !strings.Contains(string(optimized), "\"status\":\"partial\"") {
+		t.Fatalf("SQLite optimize/checkpoint did not report a result: %s", optimized)
+	}
+
+	created := performRequest(t, handler, http.MethodPost, "/api/v1/maintenance/database/backups",
+		"maintenance-db-token", "{}", http.StatusCreated)
+	var decoded map[string]json.RawMessage
+	if err := json.Unmarshal(created, &decoded); err != nil { t.Fatal(err) }
+	var backup maintenanceBackup
+	if err := json.Unmarshal(decoded["backup"], &backup); err != nil { t.Fatal(err) }
+	if !maintenanceBackupName.MatchString(backup.Name) || backup.SizeBytes <= 0 || len(backup.SHA256) != 64 {
+		t.Fatalf("backup metadata is invalid: %#v", backup)
+	}
+	if err := verifySQLiteBackup(filepath.Join(server.backupDir, backup.Name)); err != nil {
+		t.Fatalf("created backup did not pass verification: %v", err)
+	}
+
+	listed := performRequest(t, handler, http.MethodGet, "/api/v1/maintenance/database/backups",
+		"maintenance-db-token", "", http.StatusOK)
+	if !strings.Contains(string(listed), backup.Name) || !strings.Contains(string(listed), "\"count\":1") {
+		t.Fatalf("backup list omitted created backup: %s", listed)
+	}
+	downloaded := performRequest(t, handler, http.MethodGet,
+		"/api/v1/maintenance/database/backups/"+backup.Name, "maintenance-db-token", "", http.StatusOK)
+	if len(downloaded) < 100 || string(downloaded[:15]) != "SQLite format 3" {
+		t.Fatalf("backup download did not return a SQLite database: %d bytes", len(downloaded))
+	}
+	performRequest(t, handler, http.MethodGet, "/api/v1/maintenance/database/backups/../../etc/passwd",
+		"maintenance-db-token", "", http.StatusBadRequest)
+
+	var auditCount int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM audit_log WHERE event_type IN ('database.integrity_check','database.maintenance.executed','database.backup.created')").Scan(&auditCount); err != nil {
+		t.Fatal(err)
+	}
+	if auditCount != 4 { t.Fatalf("database operations were not fully audited: got %d audit entries, want 4", auditCount) }
+	if err := db.Close(); err != nil { t.Fatal(err) }
+}
+
+func TestRestoreSQLiteDatabaseValidatesAndPreservesRollbackSnapshot(t *testing.T) {
+	root := t.TempDir()
+	dbPath := filepath.Join(root, "restore.db")
+	backupDir := filepath.Join(root, "backups")
+	if err := os.MkdirAll(backupDir, 0700); err != nil { t.Fatal(err) }
+	db, err := openDatabase(dbPath)
+	if err != nil { t.Fatal(err) }
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
+	performRequest(t, apiRoutes(&Server{db: db}), http.MethodPost, "/api/v1/auth/setup", "",
+		"{\"username\":\"restore-admin\",\"password\":\"restore-admin-password-long\"}", http.StatusOK)
+
+	if _, err := db.ExecContext(ctx, "INSERT INTO machine_groups(name,description,group_type) VALUES('Included in snapshot','snapshot row','static')"); err != nil {
+		t.Fatal(err)
+	}
+	backupName := "euryphos-backup-" + time.Now().UTC().Format("20060102T150405Z") + "-abcdef12.sqlite"
+	backupPath := filepath.Join(backupDir, backupName)
+	if err := sqliteSnapshot(ctx, db, backupPath); err != nil { t.Fatal(err) }
+	if err := verifySQLiteBackup(backupPath); err != nil { t.Fatalf("test backup invalid: %v", err) }
+	if _, err := db.ExecContext(ctx, "INSERT INTO machine_groups(name,description,group_type) VALUES('Created after snapshot','later row','static')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil { t.Fatal(err) }
+
+	rollbackName, err := restoreSQLiteDatabase(dbPath, backupDir, backupName)
+	if err != nil { t.Fatalf("restore backup: %v", err) }
+	if !maintenanceBackupName.MatchString(rollbackName) || !strings.Contains(rollbackName, "pre-restore") {
+		t.Fatalf("restore did not create a named rollback snapshot: %q", rollbackName)
+	}
+	if err := verifySQLiteBackup(filepath.Join(backupDir, rollbackName)); err != nil { t.Fatalf("pre-restore snapshot is invalid: %v", err) }
+
+	restored, err := openDatabase(dbPath)
+	if err != nil { t.Fatal(err) }
+	defer restored.Close()
+	var included, later, restoreAudit int
+	if err := restored.QueryRow("SELECT count(*) FROM machine_groups WHERE name='Included in snapshot'").Scan(&included); err != nil { t.Fatal(err) }
+	if err := restored.QueryRow("SELECT count(*) FROM machine_groups WHERE name='Created after snapshot'").Scan(&later); err != nil { t.Fatal(err) }
+	if err := restored.QueryRow("SELECT count(*) FROM audit_log WHERE event_type='database.restore.completed' AND target_id=?", backupName).Scan(&restoreAudit); err != nil { t.Fatal(err) }
+	if included != 1 || later != 0 || restoreAudit != 1 {
+		t.Fatalf("restored database contents or audit are wrong: included=%d later=%d restore_audit=%d", included, later, restoreAudit)
+	}
+}
+
 func TestMainConsoleSeparatesMaintenanceFromFleetNavigation(t *testing.T) {
 	if strings.Contains(consoleHTML, `data-nav="access"`) {
 		t.Fatal("account administration must not remain in fleet management navigation")
