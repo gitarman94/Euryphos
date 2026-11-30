@@ -20,6 +20,7 @@ import (
 )
 
 type upgradeExecutionResult struct {
+	Status          string
 	Version        string
 	ReleasePath    string
 	BackupPath     string
@@ -91,8 +92,11 @@ func parseUpgradeExecutionOutput(output string) (upgradeExecutionResult, error) 
 	if err != nil || schema < 0 {
 		return upgradeExecutionResult{}, errors.New("upgrade output contains an invalid database schema marker")
 	}
+	if values["result"] != "ok" {
+		return upgradeExecutionResult{}, fmt.Errorf("upgrade result marker is %q, not ok", values["result"])
+	}
 	return upgradeExecutionResult{
-		Version: values["version"], ReleasePath: values["release_path"],
+		Status: values["result"], Version: values["version"], ReleasePath: values["release_path"],
 		BackupPath: values["backup_path"], BackupSHA256: values["backup_sha256"],
 		SchemaVersion: schema, ServiceState: values["service_state"],
 		ServiceEnabled: values["service_enabled"], DatabasePolicy: values["database_policy"],
@@ -225,4 +229,285 @@ func captureUpgradeRollbackMarker(output string) string {
 		}
 	}
 	return ""
+}
+
+
+func (a *setupApp) upgrade(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PlanID string `json:"plan_id"`
+		Digest string `json:"digest"`
+	}
+	if !decodeSetupJSON(w, r, &req) {
+		return
+	}
+	if !setupPlanIDPattern.MatchString(req.PlanID) || !setupPlanDigestPattern.MatchString(req.Digest) {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "a valid upgrade plan identity and digest are required"})
+		return
+	}
+	a.mu.Lock()
+	target, plan, journal := a.target, a.plan, a.journal
+	if a.installing {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "another Setup operation is already running"})
+		return
+	}
+	if target == nil || target.client == nil || !target.state.Connected ||
+		plan == nil || plan.OperationType != upgradeOperationType ||
+		plan.targetRef != target || plan.ID != req.PlanID || plan.Digest != req.Digest || journal == nil {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the upgrade plan is missing, changed or belongs to another SSH target"})
+		return
+	}
+	if time.Now().UTC().After(plan.ExpiresAt) {
+		a.plan = nil
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the upgrade plan expired; generate and review a new plan"})
+		return
+	}
+	digest, digestErr := calculateSetupPlanDigest(plan)
+	installerHash := sha256.Sum256(plan.installer)
+	archiveHash := sha256.Sum256(plan.sourceArchive)
+	if digestErr != nil || digest != plan.Digest ||
+		hex.EncodeToString(installerHash[:]) != plan.InstallerSHA256 ||
+		hex.EncodeToString(archiveHash[:]) != plan.SourceArchiveSHA256 ||
+		plan.UpgradeBaseline == nil || !setupCommitPattern.MatchString(plan.SourceCommit) {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the approved source artifact or upgrade plan failed its integrity check"})
+		return
+	}
+	a.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	current, inspectErr := a.inspectUpgradeBaseline(ctx, target, plan.UpgradeBaseline.TargetSchemaVersion)
+	cancel()
+	if inspectErr != nil {
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "could not re-inspect the target before upgrade approval: " + inspectErr.Error()})
+		return
+	}
+	if err := sameUpgradeBaseline(*plan.UpgradeBaseline, current); err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the reviewed upgrade baseline changed; generate a new plan: " + err.Error()})
+		return
+	}
+
+	a.mu.Lock()
+	if a.target != target || target.client == nil || a.plan != plan || a.installing {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "target or upgrade plan changed before approval; review a new plan"})
+		return
+	}
+	if err := journal.approve(plan.ID, plan.Digest); err != nil {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
+		return
+	}
+	if err := journal.start(plan.ID); err != nil {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusInternalServerError, apiResponse{"error": "upgrade approval was recorded but execution could not be journaled: " + err.Error()})
+		return
+	}
+	a.installing = true
+	a.lastError = ""
+	a.lastOperationResult = ""
+	a.plan = nil
+	a.installWG.Add(1)
+	a.mu.Unlock()
+	go a.runUpgradeOperation(plan)
+	writeSetup(w, http.StatusAccepted, apiResponse{"status": "upgrade_started", "plan_id": plan.ID, "source_commit": plan.SourceCommit})
+}
+
+func (a *setupApp) runUpgradeOperation(plan *setupPlan) {
+	defer a.installWG.Done()
+	defer func() {
+		a.mu.Lock()
+		a.installing = false
+		a.mu.Unlock()
+	}()
+	fail := func(err error, output string) {
+		if a.journal != nil {
+			rollback := captureUpgradeRollbackMarker(output)
+			if rollback != "" {
+				_ = a.journal.recordUpgradeRollbackOutcome(plan.ID, rollback)
+			}
+			_ = a.journal.fail(plan.ID, err.Error())
+		}
+		a.setError(err)
+		a.appendLog("Single-node upgrade did not complete. The operation was not replayed; inspect the journal and remote snapshot before taking another action.")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Minute)
+	defer cancel()
+	target := plan.targetRef
+	if target == nil || target.client == nil || plan.UpgradeBaseline == nil ||
+		len(plan.installer) == 0 || len(plan.sourceArchive) == 0 {
+		fail(errors.New("approved upgrade operation is incomplete or its SSH connection is unavailable"), "")
+		return
+	}
+	if err := validateUpgradeBaseline(*plan.UpgradeBaseline); err != nil {
+		fail(fmt.Errorf("approved upgrade baseline is invalid: %w", err), "")
+		return
+	}
+	verifyCtx, verifyCancel := context.WithTimeout(ctx, 2*time.Minute)
+	currentBaseline, err := a.inspectUpgradeBaseline(verifyCtx, target, plan.UpgradeBaseline.TargetSchemaVersion)
+	verifyCancel()
+	if err != nil {
+		fail(fmt.Errorf("pre-execution upgrade inspection failed: %w", err), "")
+		return
+	}
+	if err := sameUpgradeBaseline(*plan.UpgradeBaseline, currentBaseline); err != nil {
+		fail(fmt.Errorf("target changed after approval and before artifact transfer: %w", err), "")
+		return
+	}
+	randomSuffix := make([]byte, 12)
+	if _, err := rand.Read(randomSuffix); err != nil {
+		fail(fmt.Errorf("generate remote upgrade temporary name: %w", err), "")
+		return
+	}
+	suffix := hex.EncodeToString(randomSuffix)
+	installerPath := "/tmp/euryphos-setup-upgrade-" + plan.SourceCommit[:12] + "-" + suffix + ".sh"
+	archivePath := "/tmp/euryphos-setup-upgrade-" + plan.SourceCommit[:12] + "-" + suffix + ".tar.gz"
+
+	if err := a.runJournaledStep(plan.ID, "transfer_installer", func() error {
+		return transferUpgradeArtifact(ctx, target.client, installerPath, plan.installer)
+	}); err != nil {
+		fail(err, "")
+		return
+	}
+	if err := a.runJournaledStep(plan.ID, "transfer_source_archive", func() error {
+		return transferUpgradeArtifact(ctx, target.client, archivePath, plan.sourceArchive)
+	}); err != nil {
+		fail(err, "")
+		return
+	}
+
+	var output bytes.Buffer
+	var executionResult upgradeExecutionResult
+	if err := a.runJournaledStep(plan.ID, "run_upgrade", func() error {
+		installerHash := sha256.Sum256(plan.installer)
+		archiveHash := sha256.Sum256(plan.sourceArchive)
+		if hex.EncodeToString(installerHash[:]) != plan.InstallerSHA256 ||
+			hex.EncodeToString(archiveHash[:]) != plan.SourceArchiveSHA256 {
+			return errors.New("pinned installer or source archive changed before remote execution")
+		}
+		assignments := []string{
+			"EURYPHOS_CONFIRM_UPGRADE=1",
+			"EURYPHOS_SOURCE_SHA=" + plan.SourceCommit,
+			"EURYPHOS_SOURCE_SCHEMA_VERSION=" + strconv.Itoa(plan.UpgradeBaseline.TargetSchemaVersion),
+			"EURYPHOS_SOURCE_ARCHIVE_PATH=" + quoteRemoteShell(archivePath),
+			"EURYPHOS_SOURCE_ARCHIVE_SHA256=" + plan.SourceArchiveSHA256,
+			"EURYPHOS_UPGRADE_OPERATION_ID=" + plan.ID,
+		}
+		command := "chmod 700 -- " + quoteRemoteShell(installerPath) + " && env " +
+			strings.Join(assignments, " ") + " bash " + quoteRemoteShell(installerPath) + " setup-upgrade"
+		if target.useSudo {
+			command = "chmod 700 -- " + quoteRemoteShell(installerPath) + " && sudo -n env " +
+				strings.Join(assignments, " ") + " bash " + quoteRemoteShell(installerPath) + " setup-upgrade"
+		}
+		command += "; status=$?; rm -f -- " + quoteRemoteShell(installerPath) + " " + quoteRemoteShell(archivePath) + "; exit $status"
+		session, err := target.client.NewSession()
+		if err != nil {
+			return fmt.Errorf("open remote upgrade execution session: %w", err)
+		}
+		defer session.Close()
+		logWriter := &setupLogWriter{app: a}
+		session.Stdout = io.MultiWriter(&output, logWriter)
+		session.Stderr = io.MultiWriter(&output, logWriter)
+		if err := session.Start(command); err != nil {
+			return fmt.Errorf("start approved remote upgrade: %w", err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- session.Wait() }()
+		select {
+		case err := <-done:
+			if err != nil {
+				return fmt.Errorf("remote upgrade failed: %w", err)
+			}
+		case <-ctx.Done():
+			_ = session.Close()
+			return fmt.Errorf("remote upgrade timed out: %w", ctx.Err())
+		}
+		result, err := parseUpgradeExecutionOutput(output.String())
+		if err != nil {
+			return err
+		}
+		if err := validateUpgradeExecutionResult(plan, result); err != nil {
+			return err
+		}
+		executionResult = result
+		return a.journal.recordUpgradeOutcome(plan.ID, result)
+	}); err != nil {
+		fail(err, output.String())
+		return
+	}
+
+	if err := a.runJournaledStep(plan.ID, "verify_upgrade", func() error {
+		verifyCtx, verifyCancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer verifyCancel()
+		current, err := a.inspectUpgradeBaseline(verifyCtx, target, plan.UpgradeBaseline.TargetSchemaVersion)
+		if err != nil {
+			return fmt.Errorf("post-upgrade read-only inspection failed: %w", err)
+		}
+		if err := sameUpgradePostconditions(*plan.UpgradeBaseline, executionResult, current); err != nil {
+			return fmt.Errorf("upgraded deployment did not match the approved postconditions: %w", err)
+		}
+		a.mu.Lock()
+		if a.target != target || target.client == nil {
+			a.mu.Unlock()
+			return errors.New("SSH target changed during post-upgrade verification")
+		}
+		a.deployment = &current.Inspection
+		a.deploymentErr = ""
+		a.mu.Unlock()
+		return nil
+	}); err != nil {
+		fail(err, output.String())
+		return
+	}
+	if err := a.journal.complete(plan.ID); err != nil {
+		fail(fmt.Errorf("upgrade passed remote verification but journal completion failed: %w", err), output.String())
+		return
+	}
+	a.mu.Lock()
+	a.lastOperationResult = fmt.Sprintf("Single-node upgrade to %s completed. The prior application release was retained and verified SQLite backup is stored at %s. The live database was not replaced during rollback.", executionResult.Version, executionResult.BackupPath)
+	a.lastError = ""
+	a.mu.Unlock()
+	a.appendLog("Single-node upgrade completed; active release, deployment identity, SQLite schema/integrity, listeners and service state were reverified.")
+}
+
+func (j *operationJournal) recordUpgradeOutcome(id string, result upgradeExecutionResult) error {
+	return j.update(id, func(record *operationRecord, now time.Time) error {
+		if record.Type != upgradeOperationType || record.State != operationRunning {
+			return errors.New("upgrade outcome can only be recorded while an upgrade operation is running")
+		}
+		record.UpgradeBackupPath = result.BackupPath
+		record.UpgradeBackupSHA256 = result.BackupSHA256
+		record.UpgradeReleasePath = result.ReleasePath
+		record.UpgradeVersion = result.Version
+		record.UpgradeRollbackOutcome = "not_needed"
+		record.RollbackEligibility = operationRollbackNotAvailable
+		record.RollbackNotes = "The prior application release and configuration can be restored after a failed activation; the verified SQLite backup is retained and the live database is never automatically replaced."
+		record.UpdatedAt = now
+		addOperationEvent(record, now, string(record.State), "run_upgrade",
+			"Upgrade transaction completed; verified database backup retained and live database not replaced.")
+		return nil
+	})
+}
+
+func (j *operationJournal) recordUpgradeRollbackOutcome(id, outcome string) error {
+	if outcome != "application_restored_database_preserved" && outcome != "incomplete" {
+		return errors.New("unknown upgrade rollback outcome")
+	}
+	return j.update(id, func(record *operationRecord, now time.Time) error {
+		if record.Type != upgradeOperationType || (record.State != operationFailed && record.State != operationInterrupted) {
+			return errors.New("upgrade rollback outcome requires a failed or interrupted upgrade record")
+		}
+		record.UpgradeRollbackOutcome = outcome
+		record.RollbackEligibility = operationRollbackNotAvailable
+		if outcome == "application_restored_database_preserved" {
+			record.RollbackNotes = "Previous application release, configuration, manifest, systemd unit and service state were restored. SQLite was deliberately not overwritten; the verified pre-upgrade backup remains available for manual recovery."
+		} else {
+			record.RollbackNotes = "Application rollback reported incomplete. The verified pre-upgrade SQLite backup remains preserved. Inspect the remote host manually; no mutation will be replayed."
+		}
+		record.UpdatedAt = now
+		addOperationEvent(record, now, string(record.State), "run_upgrade", "Upgrade rollback outcome recorded: "+outcome+".")
+		return nil
+	})
 }
