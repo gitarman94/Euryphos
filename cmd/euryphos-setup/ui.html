@@ -208,7 +208,9 @@ function renderPlan(plan){
   ...(plan.upgrade_baseline?[
    ["Current release",plan.upgrade_baseline.release_version+" · "+plan.upgrade_baseline.release_path],
    ["SQLite database",plan.upgrade_baseline.database_path],
+   ["SQLite schema version",String(plan.upgrade_baseline.database_schema_version)+" → "+String(plan.upgrade_baseline.target_schema_version)],
    ["SQLite quick_check",plan.upgrade_baseline.database_check],
+   ["Target Go compiler",plan.upgrade_baseline.build_go_version],
    ["Service state",plan.upgrade_baseline.inspection.service_state+" · "+plan.upgrade_baseline.service_enabled],
    ["Source archive SHA-256",plan.source_archive_sha256]
   ]:[]),
