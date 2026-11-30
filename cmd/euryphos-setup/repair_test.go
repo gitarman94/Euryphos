@@ -18,6 +18,8 @@ func validRepairInspection() deploymentInspection {
 		Addresses: []string{"192.0.2.10", "127.0.0.1"},
 		ServiceState: "active",
 		InstalledVersion: "main-0123456789ab",
+		APIListen: ":80",
+		UIListen: ":8080",
 	}
 	inspection, err := buildDeploymentInspection(manifest, targetState{
 		Host: "192.0.2.10", OS: "Debian", Version: "13", Architecture: "amd64",
