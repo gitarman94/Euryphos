@@ -87,6 +87,27 @@ func TestInterruptedApprovedUpgradeRecoversToReconciliationWithoutRetry(t *testi
 	}
 }
 
+func TestInterruptedReconciliationReturnsToNeedsReconciliation(t *testing.T) {
+	store, record := approvedUpgradeJournalFixture(t)
+	started := time.Now().UTC().Add(time.Millisecond)
+	record.State = "reconciling"
+	record.ExecutionStartedAt = &started
+	record.UpdatedAt = started
+	record.Steps[0].State = "running"
+	record.Steps[0].StartedAt = &started
+	if err := store.Update(record); err != nil {
+		t.Fatalf("persist reconciling operation: %v", err)
+	}
+	if err := store.RecoverActive(); err != nil {
+		t.Fatalf("recover interrupted reconciliation: %v", err)
+	}
+	got, err := store.Get(record.ID)
+	if err != nil { t.Fatal(err) }
+	if got.State != "needs_reconciliation" || !got.Reconcile || got.Steps[0].State != "interrupted" {
+		t.Fatalf("interrupted reconciliation was not made recoverable: %+v", got)
+	}
+}
+
 func TestApprovedPendingUpgradeIsNotMistakenForStartedExecution(t *testing.T) {
 	store, record := approvedUpgradeJournalFixture(t)
 	if err := store.RecoverActive(); err != nil {
