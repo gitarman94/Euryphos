@@ -110,8 +110,8 @@ func sameRepairPostconditions(expected deploymentInspection, settings *repairSet
 	if settings == nil {
 		return errors.New("approved repair plan has no listener configuration")
 	}
-	if expected.Manifest.DeploymentID != current.Manifest.DeploymentID || expected.Master.ID != current.Master.ID {
-		return errors.New("deployment or Master identity changed during repair")
+	if !reflect.DeepEqual(expected.Manifest, current.Manifest) {
+		return errors.New("deployment manifest, topology or component inventory changed during repair")
 	}
 	if expected.InstalledVersion != current.InstalledVersion {
 		return fmt.Errorf("active release changed from %q to %q during repair", expected.InstalledVersion, current.InstalledVersion)
