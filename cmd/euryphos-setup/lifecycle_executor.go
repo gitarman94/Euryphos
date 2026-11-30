@@ -86,7 +86,7 @@ func existingUpgradeConfigBackupScript(operationID, expectedSHA, expectedMode st
 		(expectedMode != "400" && expectedMode != "600") || expectedSize <= 0 {
 		return "", errors.New("invalid protected configuration backup request")
 	}
-	script := String.raw`set -euo pipefail
+	script := `set -euo pipefail
 config_dir="/etc/euryphos"
 config="$config_dir/euryphos.env"
 backup_dir="/var/lib/euryphos/backups"
@@ -157,7 +157,7 @@ func existingUpgradeConfigRestoreScript(operationID, expectedSHA, originalMode s
 		(originalMode != "400" && originalMode != "600") || expectedSize <= 0 {
 		return "", errors.New("invalid protected configuration restore request")
 	}
-	script := String.raw`set -euo pipefail
+	script := `set -euo pipefail
 config_dir="/etc/euryphos"
 config="$config_dir/euryphos.env"
 backup="/var/lib/euryphos/backups/euryphos-config-__OPERATION_ID__.env"
