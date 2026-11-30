@@ -76,12 +76,14 @@ type setupExistingOperationRecord struct {
 	StagedSHA256                string                          `json:"staged_sha256,omitempty"`
 	StagedReceiptSHA256         string                          `json:"staged_receipt_sha256,omitempty"`
 	StagedPreflightSHA256       string                          `json:"staged_preflight_sha256,omitempty"`
+	StagedPreflightAt           *time.Time                      `json:"staged_preflight_at,omitempty"`
 	PayloadPreparedAt           *time.Time                      `json:"payload_prepared_at,omitempty"`
 	PayloadPath                 string                          `json:"payload_path,omitempty"`
 	PayloadVersion              string                          `json:"payload_version,omitempty"`
 	PayloadManifestSHA256       string                          `json:"payload_manifest_sha256,omitempty"`
 	PayloadReceiptSHA256        string                          `json:"payload_receipt_sha256,omitempty"`
 	PayloadPreflightSHA256      string                          `json:"payload_preflight_sha256,omitempty"`
+	PayloadPreflightAt          *time.Time                      `json:"payload_preflight_at,omitempty"`
 }
 
 func newExistingDeploymentOperation(review setupOperation, artifact setupReleaseVerificationEvidence, now time.Time) (setupOperation, error) {
@@ -446,14 +448,15 @@ func validateExistingOperationRecord(operation setupOperation) error {
 
 	if record.StagedAt == nil {
 		if record.StagedPath != "" || record.StagedSizeBytes != 0 || record.StagedSHA256 != "" ||
-			record.StagedReceiptSHA256 != "" || record.StagedPreflightSHA256 != "" ||
+			record.StagedReceiptSHA256 != "" || record.StagedPreflightSHA256 != "" || record.StagedPreflightAt != nil ||
 			successfulExistingOperationStep(operation, "artifact_staging") {
 			return errors.New("existing-deployment staged-artifact metadata is incomplete")
 		}
 	} else {
 		expectedPath := "/var/lib/euryphos/staging/" + operation.ID + "/" + record.Artifact.AssetName
-		if record.PreflightAt == nil || !record.StagedAt.After(*record.PreflightAt) ||
-			!record.StagedAt.After(*operation.ApprovedAt) || record.StagedPath != expectedPath ||
+		if record.StagedPreflightAt == nil || record.StagedPreflightAt.IsZero() ||
+			!record.StagedAt.After(*record.StagedPreflightAt) ||
+			!record.StagedPreflightAt.After(*operation.ApprovedAt) || record.StagedPath != expectedPath ||
 			record.Artifact.AssetSizeBytes <= 0 ||
 			record.StagedSizeBytes != uint64(record.Artifact.AssetSizeBytes) ||
 			record.StagedSizeBytes > uint64(setupReleaseMaxArchiveBytes) ||
@@ -468,13 +471,15 @@ func validateExistingOperationRecord(operation setupOperation) error {
 	if record.PayloadPreparedAt == nil {
 		if record.PayloadPath != "" || record.PayloadVersion != "" ||
 			record.PayloadManifestSHA256 != "" || record.PayloadReceiptSHA256 != "" ||
-			record.PayloadPreflightSHA256 != "" ||
+			record.PayloadPreflightSHA256 != "" || record.PayloadPreflightAt != nil ||
 			successfulExistingOperationStep(operation, "payload_preparation") {
 			return errors.New("existing-deployment prepared-payload metadata is incomplete")
 		}
 	} else {
 		expectedPayloadPath := "/var/lib/euryphos/staging/" + operation.ID + "/payload"
-		if record.StagedAt == nil || !record.PayloadPreparedAt.After(*record.StagedAt) ||
+		if record.StagedAt == nil || record.PayloadPreflightAt == nil || record.PayloadPreflightAt.IsZero() ||
+			!record.PayloadPreflightAt.After(*record.StagedAt) ||
+			!record.PayloadPreparedAt.After(*record.PayloadPreflightAt) ||
 			record.PayloadPath != expectedPayloadPath ||
 			record.PayloadVersion != record.Artifact.VersionTag ||
 			!setupPlanDigestPattern.MatchString(record.PayloadManifestSHA256) ||
