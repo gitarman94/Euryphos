@@ -2267,6 +2267,60 @@ func TestRestoreSQLiteDatabaseValidatesAndPreservesRollbackSnapshot(t *testing.T
 }
 
 
+func TestRestoreRejectsInvalidSnapshotWithoutChangingLiveDatabase(t *testing.T) {
+	root := t.TempDir()
+	dbPath := filepath.Join(root, "restore-invalid.db")
+	backupDir := filepath.Join(root, "backups")
+	if err := os.MkdirAll(backupDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := openDatabase(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx,
+		"INSERT INTO machine_groups(name,description,group_type) VALUES('Keep current data','must remain','static')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	backupName := "euryphos-backup-" + time.Now().UTC().Format("20060102T150405Z") + "-badc0ffe.sqlite"
+	backupPath := filepath.Join(backupDir, backupName)
+	if err := os.WriteFile(backupPath, []byte("not a SQLite database"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := restoreSQLiteDatabase(dbPath, backupDir, backupName); err == nil {
+		t.Fatal("invalid SQLite snapshot must be rejected")
+	}
+
+	restored, err := openDatabase(dbPath)
+	if err != nil {
+		t.Fatalf("live database was not left openable after rejected restore: %v", err)
+	}
+	defer restored.Close()
+	var preserved int
+	if err := restored.QueryRow("SELECT count(*) FROM machine_groups WHERE name='Keep current data'").Scan(&preserved); err != nil {
+		t.Fatal(err)
+	}
+	if preserved != 1 {
+		t.Fatalf("invalid snapshot changed current database contents: preserved row count=%d", preserved)
+	}
+	entries, err := os.ReadDir(backupDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != backupName {
+		t.Fatalf("rejected snapshot unexpectedly created or removed backup files: %+v", entries)
+	}
+}
+
 func TestAuditScopesSeparateMaintenanceAndFleetEvents(t *testing.T) {
 	db, err := openDatabase(filepath.Join(t.TempDir(), "audit-scopes.db"))
 	if err != nil { t.Fatal(err) }
