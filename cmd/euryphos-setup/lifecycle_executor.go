@@ -520,7 +520,8 @@ func (a *setupApp) runApprovedUpgrade(operationID string, target *targetConnecti
 		if err != nil { detail += ": " + safeOperationError(err) } else { detail += ": " + outcome }
 		a.reconcileUpgradeRemote(operationID, target, detail); return
 	}
-	_ = a.setOperationStep(operationID, "verify_result", "succeeded", "Pinned release, manifest identity, SQLite integrity and configured API/web listeners passed independent checks.")
+	_ = a.setOperationStep(operationID, "restore_config", "skipped", "The upgrade succeeded; installer compatibility edits are retained and the original protected config backup remains available.")
+	_ = a.setOperationStep(operationID, "verify_result", "succeeded", "Pinned release, manifest identity, retained config backup, SQLite integrity and configured API/web listeners passed independent checks.")
 	_ = a.setOperationState(operationID, "succeeded", "")
 	a.appendLog("The Euryphos upgrade completed and passed independent post-upgrade verification. The protected configuration backup was retained for recovery.")
 }
@@ -646,9 +647,10 @@ func shellSingleQuote(value string) string {
 
 func (a *setupApp) reconcileUpgradeRemote(operationID string, target *targetConnection, reason string) {
 	if err := a.updateOperation(operationID, func(current *setupOperationRecord) {
-		if current.State == "running" || current.State == "needs_reconciliation" {
+		if current.State == "running" || current.State == "needs_reconciliation" || current.State == "reconciling" {
 			current.State = "reconciling"
 			current.Reconcile = true
+			current.FinishedAt = nil
 			current.LastError = safeOperationError(errors.New(reason))
 		}
 	}); err != nil {
@@ -687,6 +689,7 @@ func (a *setupApp) reconcileUpgradeRemote(operationID string, target *targetConn
 	if err := parseLifecycleBackupVerificationOutput(backupOutput, operationID, facts.ConfigSHA256, facts.ConfigSizeBytes); err != nil {
 		a.markUpgradeNeedsReconciliation(operationID, reason+"; "+safeOperationError(err)); return
 	}
+	_ = a.setOperationStep(operationID, "backup_config", "succeeded", "Verified retained root-owned mode-0600 configuration backup with the approved SHA-256.")
 	manifest, _, err := inspectDeploymentManifestOverSSH(target.client, target.useSudo)
 	if err != nil { a.markUpgradeNeedsReconciliation(operationID, reason+"; could not inspect the deployment manifest: "+safeOperationError(err)); return }
 	service, err := inspectExistingServiceOverSSH(target.client, target.useSudo)
@@ -708,7 +711,9 @@ func (a *setupApp) reconcileUpgradeRemote(operationID string, target *targetConn
 		if err := verifyExistingUpgradeSQLite(target.client, service.DatabasePath); err != nil {
 			a.markUpgradeNeedsReconciliation(operationID, reason+"; "+safeOperationError(err)); return
 		}
-		_ = a.setOperationStep(operationID, "verify_result", "succeeded", "Reconciliation confirmed the pinned release, deployment identity, listener health and SQLite integrity.")
+		_ = a.setOperationStep(operationID, "execute_installer", "succeeded", "Reconciliation independently confirmed that the pinned upgrade was applied.")
+		_ = a.setOperationStep(operationID, "restore_config", "skipped", "The upgrade succeeded; the installer compatibility edits are retained and the original protected config backup remains available.")
+		_ = a.setOperationStep(operationID, "verify_result", "succeeded", "Reconciliation confirmed the pinned release, deployment identity, listener health, retained config backup and SQLite integrity.")
 		_ = a.setOperationState(operationID, "succeeded", "The installer response was uncertain, but the approved release and all postconditions were independently verified.")
 		a.appendLog("Reconciliation confirmed that the approved Euryphos upgrade completed successfully.")
 		return
@@ -752,6 +757,8 @@ func (a *setupApp) reconcileUpgradeRemote(operationID string, target *targetConn
 		newState = "rolled_back"
 		detail = reason + "; previous release/database remain healthy and the documented installer config edits were safely reversed."
 	}
+	_ = a.setOperationStep(operationID, "execute_installer", "failed", "Reconciliation confirmed that the previous release remained active; the installer was not retried.")
+	_ = a.setOperationStep(operationID, "verify_result", "failed", "The approved new release was not activated; the previous release and database passed health/integrity checks.")
 	_ = a.setOperationState(operationID, newState, detail)
 	a.appendLog("Reconciliation confirmed the previous Euryphos release is healthy. The installer was not retried; create a new plan for another attempt.")
 }
