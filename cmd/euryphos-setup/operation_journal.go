@@ -525,9 +525,9 @@ func validateSetupOperationRecord(record setupOperationRecord) error {
 				record.Plan.TargetSnapshot.Fingerprint != record.Target.Fingerprint ||
 				record.Plan.TargetSnapshot.OS != record.Target.OS ||
 				record.Plan.TargetSnapshot.Version != record.Target.Version ||
-				record.Plan.TargetSnapshot.Architecture != record.Target.Architecture)) {
+				record.Plan.TargetSnapshot.Architecture != record.Target.Architecture))) {
 			return errors.New("existing-deployment upgrade journal metadata is incomplete")
-		})
+		}
 	}
 	if record.Kind == "upgrade" {
 		approvalRequired := record.State == "approved_pending_execution" || record.State == "running" ||
