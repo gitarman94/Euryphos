@@ -1333,10 +1333,11 @@ The `euryphos-pre-restore-*.sqlite` snapshot is retained after success for recov
 
 ### Source files
 
-- `cmd/euryphos-setup/journal.go`: versioned journal document, operation/step/event models, validation, bounded retention, atomic persistence and interrupted-operation recovery classification.
-- `cmd/euryphos-setup/journal_test.go`: persistence/permission tests, restart interruption tests and symlink rejection.
+- `cmd/euryphos-setup/journal.go`: version-2 journal document, v1 migration, initial-install and non-executable existing-review operation models, validation, bounded retention, atomic persistence and interrupted-install recovery classification.
+- `cmd/euryphos-setup/journal_test.go`: persistence/permission tests, restart interruption tests, v1 migration, existing-review persistence and bounded review-retention tests.
+- `cmd/euryphos-setup/ssh.go` and `ssh_test.go`: capture the SSH host-key fingerprint only after known_hosts verification; first-use explicit approval is verified again on the subsequent connection before the fingerprint is recorded.
 - `cmd/euryphos-setup/manifest.go` and `manifest_test.go`: fixed-path SSH manifest retrieval, ownership/permission/size checks, schema/node-identity validation and duplicate role/component rejection tests.
-- `cmd/euryphos-setup/existing_plan.go` and `existing_plan_test.go`: Master upgrade/repair assessment models, topology classification, impact/required-check descriptions, SHA-256 digest and tests for supported/unsupported profiles, target mismatch, backend-specific check requirements, live-preflight blockers and digest binding.
+- `cmd/euryphos-setup/existing_plan.go` and `existing_plan_test.go`: Master upgrade/repair assessment models, topology classification, manifest SHA-256 fingerprinting, impact/required-check descriptions, plan SHA-256 digest and tests for supported/unsupported profiles, target mismatch, backend-specific check requirements, live-preflight blockers and digest binding.
 - `cmd/euryphos-setup/live_inspection.go` and `live_inspection_test.go`: fixed read-only remote inspection script, bounded SSH output/timeout, systemd/release/process/storage/health/SQLite facts, result parsing, status classification and regression tests for backend gating, malformed data, path validation and command non-mutation.
 - `cmd/euryphos-setup/http.go`: create-plan, approval, install, health-check and first-admin bootstrap paths update journal state; separate read-only manifest-inspection and manifest-derived plan endpoints use the verified SSH session and the existing-deployment plan endpoint also performs live preflight before returning a review.
 - `cmd/euryphos-setup/main.go`: registers the local-token-protected inspection and plan endpoints.
@@ -1352,7 +1353,7 @@ The journal is stored on the administrator workstation under:
 
 The path is resolved using Go's `os.UserConfigDir()`; the exact parent is platform-dependent. The Euryphos and Setup directories are created with mode 0700, and the journal file is protected with mode 0600 where the operating system supports POSIX permissions. Updates are written to a private temporary file, synced, and atomically renamed into place. The directory is synced after publication where supported.
 
-The format is versioned. It has a 512 KiB size ceiling, keeps at most 40 operations, and bounds per-operation events. The store rejects symlink/special-file journal paths, unsupported schema versions, duplicate operation IDs, malformed integrity metadata, oversized records and trailing JSON data. If the store cannot be opened safely, Setup reports the journal error and refuses to issue a new plan or accept approval.
+The format is version 2, with an automatic compatible migration from version 1. It has a 512 KiB size ceiling, keeps at most 40 operations, and bounds per-operation events and step/action detail. The store rejects symlink/special-file journal paths, unsupported schema versions, duplicate operation IDs, malformed integrity metadata, oversized records and trailing JSON data. When a v1 journal is read, legacy records are classified as `initial_install` and the migrated v2 document is atomically persisted. When the store cannot be opened safely, Setup reports the journal error and refuses to issue a new initial-install plan, accept approval or return an existing-deployment review that it cannot persist. When the 40-operation bound is reached, an older read-only `reviewed` entry is evicted before a completed initial-install entry; nonterminal operations are not silently discarded.
 
 ### Read-only existing-deployment manifest inspection
 
@@ -1364,7 +1365,7 @@ Before returning the file, the remote command verifies the Euryphos deployment d
 
 After inspecting an existing deployment, the operator can select **Master upgrade readiness** or **Master repair readiness** and request a new review. The endpoint re-reads the fixed Master manifest over the current verified SSH connection for every request; it does not rely on a stale manifest object held by the browser. The operation field is allowlisted to `master_upgrade` or `master_repair`. No generic command, shell string, component name or arbitrary target path is accepted.
 
-Each plan contains a random plan ID, generation time, SHA-256 digest, SSH target summary, deployment identity/profile/schema, sorted node summary, findings, potential operational impact, unsupported-topology reasons and numbered required pre-change checks. The digest binds the target, operation, manifest-derived node/component data, findings, impact and required checks. It is a review fingerprint, not an authorization token and not an approval.
+Each plan contains a random plan ID, generation time, SHA-256 digest, SSH target summary including the verified host-key fingerprint, deployment identity/profile/schema, a SHA-256 fingerprint of the validated manifest, sorted node summary, findings, potential operational impact, unsupported-topology reasons and numbered required pre-change checks. The digest binds the target and host-key fingerprint, operation, manifest fingerprint, manifest-derived node/component data, live inspection, findings, impact and required checks. It is a review fingerprint, not an authorization token and not an approval.
 
 The planner recognizes only the current `single-node-sqlite` profile with one Debian 13 Master node, the `master` and `database` roles, an installed Master component and active embedded SQLite. It reports explicit blockers for a different profile, multiple nodes, unsupported roles/components/platforms, missing component records or non-embedded/non-SQLite database placement. It reports a warning if the connected SSH hostname/IP does not match the Master hostname, FQDN, management host or recorded addresses. Manifest validation also rejects duplicate role and component records. Unsupported layouts remain visible as read-only reports; they do not cause an installer or remote command to run.
 
@@ -1386,23 +1387,34 @@ External or unsupported database backends are not probed with SQLite commands; t
 
 The planner binds the entire live-inspection result and preflight blocker list into the SHA-256 review digest. An unverified active release, manifest/version mismatch, unresolved database integrity, unknown storage or insufficient room for at least a database-sized local recovery copy blocks live readiness. A non-active service or failed Master health blocks an upgrade review; a repair review may still be displayed with warnings because the service being down can be the reason for repair. Neither review permits a change. No target release is selected or checked for compatibility yet.
 
-The UI presents the findings via text-only DOM updates and has no approve, execute, restart, repair, resume or rollback button. The live plan is not yet persisted to the durable journal. This is deliberately a read-only assessment; no existing deployment is modified.
+The UI presents the findings via text-only DOM updates and has no approve, execute, restart, repair, resume or rollback button. This is deliberately a read-only assessment; no existing deployment is modified.
+
+### Persisted existing-deployment review records
+
+After a fresh plan passes the same-target/connected-session check, Setup saves a local `existing_review` operation in the private workstation journal before returning the plan to the UI. If the journal is unavailable or the write fails, the API does not return a successful review response. Each record includes:
+- The plan's random ID, operation label/type, profile, readiness, generation/update timestamps and `reviewed` status.
+- The target hostname, SSH port/account, observed OS/version/architecture and host-key fingerprint that was actually accepted by the workstation's `known_hosts` callback.
+- The SHA-256 fingerprint of the validated manifest and the SHA-256 plan digest, which includes the full live inspection.
+- Bounded summary steps for manifest inspection, live preflight capture and readiness assessment, plus a bounded event that explicitly says no approval or remote mutation was performed.
+
+The journal record does **not** copy the complete manifest, detailed live command output, credentials, private keys, passwords, SSH-agent material, private-key passphrases, cookies, bearer tokens, target release, installer bytes or artifact checksum. A read-only review uses the separate `reviewed` state; it has no approval timestamp and is not a resumable operation. On Setup restart, `reviewed` records remain completed snapshots and are not marked interrupted. Only unfinished initial-install mutation states are interrupted and require remote inspection. Old read-only reviews are the first records evicted when the journal reaches its 40-operation bound. This record preserves review identity and integrity metadata; it is not a server-side audit record, authorization grant or recovery backup.
 
 ### What is persisted
 
-Each operation records:
+Initial-install records and existing read-only review records have distinct `Kind` values and validation contracts. Initial-install operations record:
 - A random operation ID, profile, target hostname/port/account and observed platform summary.
-- The reviewed plan digest, pinned source commit and installer SHA-256.
-- The reviewed action summary and timestamps.
-- Approval and operation status.
+- The reviewed initial-install plan digest, pinned source commit and installer SHA-256.
+- The reviewed action summary, approval and operation timestamps/status.
 - Step status/timestamps for preflight, approval, installer transfer, installer execution, Master health check and first administrator bootstrap.
 - Bounded event messages and an error/inspection-required flag.
+
+Existing read-only review records store only the operation kind/status, target identity and verified SSH host-key fingerprint, manifest fingerprint, plan digest, readiness, timestamps and bounded step/event summaries. They contain no artifact, source commit, installer hash or approval metadata.
 
 The journal deliberately does **not** store SSH passwords, private keys, SSH agent credentials, private-key passphrases, administrator passwords, session cookies, bearer tokens, installer bytes or raw remote command output. SSH authentication material and exact installer bytes remain in the active Setup process/session only. The operation record is local workstation state; it is not uploaded to the Master and is not a substitute for the Master-held deployment manifest or a future server-side audit record.
 
 ### State and restart behavior
 
-The Basic initial-install path records the reviewed plan before returning it to the UI. Approval is durably recorded after final preflight and before remote mutation. Execution records start/completion for installer transfer, installer execution and Master health verification. The first-admin bootstrap is marked complete only after the Master confirms that the account was created.
+The Basic initial-install path records the reviewed plan before returning it to the UI. Approval is durably recorded after final preflight and before remote mutation. Execution records start/completion for installer transfer, installer execution and Master health verification. The first-admin bootstrap is marked complete only after the Master confirms that the account was created. Existing-deployment review plans are separately persisted before the API reports success; the `reviewed` state is not an approval state and cannot transition to execution.
 
 On Setup startup, records left in planned, approved, running or installed state are converted to `interrupted`, their `requires_inspection` flag is set, and any in-progress step is set to `unknown`. The UI explicitly instructs the operator to inspect the remote host. **No interrupted operation is automatically resumed or replayed.** An uncertain installer or bootstrap outcome must not be repeated blindly.
 
@@ -1410,25 +1422,24 @@ This is an intentional safety boundary. A local journal can report what the work
 
 ### Validation
 
-The GitHub Actions Go validation workflow result for the live-preflight implementation is recorded below after the workflow completes. The workflow runs `go mod tidy`, `go test ./...`, `go vet ./...`, shell validation, server and Setup builds, and Windows/macOS Setup cross-compilation. The live-inspection unit tests also run `bash -n` against the fixed remote inspection script when Bash is available.
+The GitHub Actions Go validation workflow passed for live preflight at commit `a5b355b9a41898c47426363732a311dfac00c24a` (run [46475596411](https://github.com/gitarman94/Euryphos/actions/runs/46475596411)). That workflow runs `go mod tidy`, `go test ./...`, `go vet ./...`, shell validation, server and Setup builds, and Windows/macOS Setup cross-compilation. The live-inspection unit tests also run `bash -n` against the fixed remote inspection script when Bash is available. The subsequent journal-v2/existing-review persistence increment is being validated separately; record its run here after it passes.
 
 ### Remaining P1.5 work
 
 This increment does not yet:
-- Persist existing-deployment review plans, manifest/live-state fingerprints or approved operation records in the durable workstation journal.
 - Create and verify a protected recovery backup for an existing deployment, record its checksum/reference or establish the required off-host recovery boundary.
 - Select and pin a target release, verify its signature/checksum and architecture, or prove application/database schema compatibility.
-- Enable an explicit approval flow or staged existing-deployment mutation.
-- Implement per-step execution state, idempotency/detection of already-applied steps, interrupted-operation inspection/resume, retries, compensating actions or binary/database rollback.
+- Define an approved existing-deployment operation record or permit the read-only `reviewed` status to transition to approval/execution.
+- Implement mutation step state, idempotency/detection of already-applied steps, interrupted-operation inspection/resume, retries, compensating actions or binary/database rollback.
 - Add/remove nodes, change topology or coordinate component upgrades.
 - Connect Main Server → Maintenance to launch an authorized workstation Setup lifecycle session.
 
 ### Next P1.5 implementation sequence
 
-1. Persist read-only existing-deployment review records in the bounded workstation journal. Record the operation type, target and host-key identity, plan digest, manifest/live-state fingerprints, timestamps and bounded findings; do not persist credentials or raw remote output.
-2. Implement a protected, consistent SQLite recovery-backup step for the supported Basic profile. Verify integrity, schema, active administrator and key data invariants; record path, size and checksum; enforce filesystem headroom and explicitly define/require the off-host-copy boundary.
-3. Resolve and pin an exact supported release. Verify artifact checksum/signature, target architecture, installer revision and application/database compatibility. Fail closed on unknown or unsupported version transitions.
-4. Only then add approval and durable step-by-step execution. Stage a new release without replacing the active pointer, revalidate immediately before activation, preserve the previous binary/config/database state, verify service/API/SQLite/data invariants after activation, and restore the previous state on tested failure paths. Add failure-injection and idempotency tests before enabling mutation.
-5. Connect Maintenance to workstation Setup only after supported operations are safe, auditable and recoverable.
+1. Implement a protected, consistent SQLite recovery-backup step for the supported Basic profile. Verify integrity, schema, active administrator and key data invariants; record path, size and checksum; enforce filesystem headroom and explicitly define/require the off-host recovery boundary. Do not mutate the active installation in this step.
+2. Resolve and pin an exact supported release. Verify artifact checksum/signature, target architecture, installer revision and application/database compatibility. Fail closed on unknown or unsupported version transitions.
+3. Define an approved existing-deployment operation record derived from a fresh journaled review. Bind the exact target/host key, manifest/live-state fingerprints, selected artifact, verified backup reference, impact, operator approval and bounded steps. Keep read-only reviews distinct from approvals.
+4. Add per-step staged release replacement, immediate pre-activation revalidation, idempotency detection, health/integrity/data-invariant checks and failure-injection tests. Prove binary/configuration/database rollback before exposing any execution action.
+5. Connect Maintenance to workstation Setup only after supported operations are safe, authorized, auditable and recoverable.
 
 Multi-node topology changes, NATS, external SQL Server, multi-Master and unsupported component roles remain disabled until their runtimes, trust configuration, installers, health checks and rollback contracts exist.
