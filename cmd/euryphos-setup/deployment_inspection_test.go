@@ -42,6 +42,8 @@ func remoteManifestOutput(t *testing.T, mode string, reportedSize int, data []by
 			"__EURYPHOS_REMOTE_ADDRS__=192.0.2.10 127.0.0.1\n"+
 			"__EURYPHOS_SERVICE_STATE__=active\n"+
 			"__EURYPHOS_VERSION__=main-0123456789ab\n"+
+			"__EURYPHOS_API_LISTEN__=:80\n"+
+			"__EURYPHOS_UI_LISTEN__=:8080\n"+
 			"__EURYPHOS_MANIFEST_DATA__\n",
 		reportedSize, mode,
 	)
@@ -59,6 +61,9 @@ func TestBuildDeploymentManifestReadCommandIsReadOnlyAndFixedPath(t *testing.T) 
 		"head -c 1048577",
 		"systemctl is-active euryphos.service",
 		"/opt/euryphos/current/VERSION",
+		"/etc/euryphos/euryphos.env",
+		"EURYPHOS_API_LISTEN",
+		"EURYPHOS_LISTEN",
 	} {
 		if !strings.Contains(command, required) {
 			t.Fatalf("read-only manifest command is missing %q", required)
@@ -91,7 +96,8 @@ func TestParseRemoteDeploymentManifest(t *testing.T) {
 		t.Fatalf("unexpected manifest: %#v", manifest)
 	}
 	if facts.FQDN != "master.example.test" || facts.Hostname != "master" ||
-		facts.ServiceState != "active" || facts.InstalledVersion != "main-0123456789ab" {
+		facts.ServiceState != "active" || facts.InstalledVersion != "main-0123456789ab" ||
+		facts.APIListen != ":80" || facts.UIListen != ":8080" {
 		t.Fatalf("remote host facts were not parsed: %#v", facts)
 	}
 	if len(facts.Addresses) != 2 || facts.Addresses[0] != "192.0.2.10" {
