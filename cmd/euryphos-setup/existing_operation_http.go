@@ -54,6 +54,13 @@ func (a *setupApp) createExistingDeploymentOperation(w http.ResponseWriter, r *h
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "the exact saved review is missing, stale or not eligible; generate a fresh live review"})
 		return
 	}
+	for _, operation := range a.journal.list() {
+		if operation.Kind == "existing_operation" && operation.ExistingOperation != nil &&
+			operation.ExistingOperation.ReviewID == request.ReviewID {
+			writeSetup(w, http.StatusConflict, apiResponse{"error": "this saved review already has an existing-deployment operation"})
+			return
+		}
+	}
 
 	a.mu.Lock()
 	target := a.target
@@ -63,13 +70,53 @@ func (a *setupApp) createExistingDeploymentOperation(w http.ResponseWriter, r *h
 		return
 	}
 	if target.state.Host != review.Target.Host || target.state.Port != review.Target.Port ||
-		target.state.Username != review.Target.Username || target.state.Fingerprint != review.Target.Fingerprint {
+		target.state.Username != review.Target.Username || target.state.Fingerprint != review.Target.Fingerprint ||
+		!strings.EqualFold(target.state.OS, review.Target.OS) ||
+		target.state.Version != review.Target.Version ||
+		target.state.Architecture != review.Target.Architecture {
 		a.mu.Unlock()
-		writeSetup(w, http.StatusConflict, apiResponse{"error": "the active SSH target or verified host-key fingerprint differs from the saved review"})
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the active SSH target, platform or verified host-key fingerprint differs from the saved review"})
 		return
 	}
+	client := target.client
+	useSudo := target.useSudo
 	targetState := target.state
 	a.mu.Unlock()
+
+	manifest, err := inspectRemoteDeploymentManifest(client, useSudo)
+	if err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "could not re-read the Master manifest over the verified SSH connection"})
+		return
+	}
+	if calculateDeploymentManifestFingerprint(manifest) != review.ManifestSHA256 {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the Master manifest changed since the saved review; generate a fresh review"})
+		return
+	}
+	master, ok := setupManifestMasterNode(manifest)
+	if !ok {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the current manifest no longer identifies one supported Master node"})
+		return
+	}
+	database, ok := setupManifestComponent(master, "database")
+	if !ok || database.Engine != "sqlite" || database.Placement != "embedded" {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the current manifest no longer declares the supported embedded SQLite database"})
+		return
+	}
+	live, err := inspectRemoteExistingDeployment(client, useSudo, true)
+	if err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "could not recheck the live service, release, storage and SQLite health over SSH"})
+		return
+	}
+	if calculateExistingLiveIdentityFingerprint(live) != review.LiveIdentitySHA256 {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the installed release, executable or database path changed since the saved review; generate a fresh review"})
+		return
+	}
+	if live.DatabaseHealth.Status != "passed" || len(live.Storage) != 2 || !existingBackupHasHeadroom(live) {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "fresh SQLite integrity and data-filesystem recovery-headroom checks must pass before release approval can be prepared"})
+		return
+	}
 
 	verifier := a.releaseVerifier
 	if verifier == nil {
@@ -85,9 +132,11 @@ func (a *setupApp) createExistingDeploymentOperation(w http.ResponseWriter, r *h
 	}
 
 	a.mu.Lock()
-	stillConnected := a.target == target && target.client != nil && target.state.Connected &&
+	stillConnected := a.target == target && target.client == client && target.state.Connected &&
 		target.state.Host == review.Target.Host && target.state.Port == review.Target.Port &&
-		target.state.Username == review.Target.Username && target.state.Fingerprint == review.Target.Fingerprint
+		target.state.Username == review.Target.Username && target.state.Fingerprint == review.Target.Fingerprint &&
+		strings.EqualFold(target.state.OS, review.Target.OS) &&
+		target.state.Version == review.Target.Version && target.state.Architecture == review.Target.Architecture
 	a.mu.Unlock()
 	if !stillConnected {
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "the verified SSH session changed during release verification; reconnect and review again"})
