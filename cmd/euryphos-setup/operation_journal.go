@@ -470,8 +470,38 @@ func validateSetupOperationRecord(record setupOperationRecord) error {
 			record.Plan.DatabaseSizeBytes <= 0 ||
 			!setupPlanDigestPattern.MatchString(record.Plan.ConfigSHA256) ||
 			record.Plan.ConfigSizeBytes <= 0 ||
-			(record.Plan.ConfigMode != "400" && record.Plan.ConfigMode != "600") {
+			(record.Plan.ConfigMode != "400" && record.Plan.ConfigMode != "600") ||
+			record.Plan.APIListenPort < 1 || record.Plan.APIListenPort > 65535 ||
+			record.Plan.UIListenPort < 1 || record.Plan.UIListenPort > 65535 ||
+			(record.Plan.TargetSnapshot.Host != "" && (!record.Plan.TargetSnapshot.Connected || !record.Plan.TargetSnapshot.CanRoot ||
+				record.Plan.TargetSnapshot.Host != record.Target.Host ||
+				record.Plan.TargetSnapshot.Port != record.Target.Port ||
+				record.Plan.TargetSnapshot.Username != record.Target.Username ||
+				record.Plan.TargetSnapshot.Fingerprint != record.Target.Fingerprint)) {
 			return errors.New("existing-deployment upgrade journal metadata is incomplete")
+		}
+	}
+	if record.Kind == "upgrade" {
+		if record.ApprovedAt == nil || record.ApprovedAt.Before(record.Plan.CreatedAt) || record.ApprovedAt.After(record.Plan.ExpiresAt) {
+			return errors.New("existing-deployment upgrade approval timestamp is invalid")
+		}
+		if record.RemoteConfigBackupPath != "" {
+			expectedPath := "/var/lib/euryphos/backups/euryphos-config-" + record.ID + ".env"
+			if record.RemoteConfigBackupPath != expectedPath ||
+				record.RemoteConfigBackupSHA256 != record.Plan.ConfigSHA256 ||
+				record.RemoteConfigBackupSizeBytes != record.Plan.ConfigSizeBytes ||
+				record.RemoteConfigBackupMode != "600" {
+				return errors.New("remote protected configuration backup metadata is invalid")
+			}
+		}
+		if record.ExecutionStartedAt != nil && record.ExecutionStartedAt.Before(*record.ApprovedAt) {
+			return errors.New("upgrade execution timestamp predates explicit approval")
+		}
+		if record.State == "approved_pending_execution" && record.ExecutionStartedAt != nil {
+			return errors.New("pending upgrade execution already has an execution start timestamp")
+		}
+		if (record.State == "running" || record.State == "needs_reconciliation" || record.State == "succeeded" || record.State == "failed" || record.State == "rolled_back") && record.ExecutionStartedAt == nil {
+			return errors.New("upgrade execution state is missing its durable start timestamp")
 		}
 	}
 	for _, action := range record.Plan.Actions {
