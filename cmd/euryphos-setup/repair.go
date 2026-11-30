@@ -72,10 +72,12 @@ func validateRepairBaseline(inspection deploymentInspection) error {
 	if apiPort == uiPort {
 		return errors.New("the current API and UI listeners use the same TCP port")
 	}
-	if _, err := strconv.Atoi(apiPort); err != nil {
+	apiPortNumber, err := strconv.Atoi(apiPort)
+	if err != nil || apiPortNumber < 1 || apiPortNumber > 65535 {
 		return errors.New("the current API listener port is invalid")
 	}
-	if _, err := strconv.Atoi(uiPort); err != nil {
+	uiPortNumber, err := strconv.Atoi(uiPort)
+	if err != nil || uiPortNumber < 1 || uiPortNumber > 65535 {
 		return errors.New("the current UI listener port is invalid")
 	}
 	return nil
