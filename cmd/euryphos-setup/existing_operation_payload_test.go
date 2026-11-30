@@ -27,6 +27,7 @@ func TestPayloadPreparationScriptIsPrivateAllowlistedAndNonActivating(t *testing
 	stagedAt := preflightAt.Add(time.Second)
 	operation.ExistingOperation.StagedAt = &stagedAt
 	operation.ExistingOperation.StagedPreflightSHA256 = operation.ExistingOperation.PreflightSHA256
+	operation.ExistingOperation.StagedPreflightAt = &preflightAt
 	operation.ExistingOperation.StagedPath = "/var/lib/euryphos/staging/" + operation.ID + "/" + evidence.AssetName
 	operation.ExistingOperation.StagedSizeBytes = uint64(evidence.AssetSizeBytes)
 	operation.ExistingOperation.StagedSHA256 = evidence.AssetSHA256
@@ -84,6 +85,7 @@ func TestPayloadOutputParserAndReceiptDigestBindFourExactFiles(t *testing.T) {
 	stagedAt := preflightAt.Add(time.Second)
 	operation.ExistingOperation.StagedAt = &stagedAt
 	operation.ExistingOperation.StagedPreflightSHA256 = operation.ExistingOperation.PreflightSHA256
+	operation.ExistingOperation.StagedPreflightAt = &preflightAt
 	operation.ExistingOperation.StagedPath = "/var/lib/euryphos/staging/" + operation.ID + "/" + evidence.AssetName
 	operation.ExistingOperation.StagedSizeBytes = uint64(evidence.AssetSizeBytes)
 	operation.ExistingOperation.StagedSHA256 = evidence.AssetSHA256
