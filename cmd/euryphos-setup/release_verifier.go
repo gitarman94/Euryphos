@@ -165,6 +165,11 @@ type ghAttestationEntry struct {
 					} `json:"resolvedDependencies"`
 				} `json:"buildDefinition"`
 			} `json:"predicate"`
+			RunDetails struct {
+				Builder struct {
+					ID string `json:"id"`
+				} `json:"builder"`
+			} `json:"runDetails"`
 		} `json:"statement"`
 		Signature struct {
 			Certificate struct {
@@ -459,8 +464,9 @@ func (v *setupReleaseVerifier) getJSON(ctx context.Context, endpoint string, tar
 
 func (v *setupReleaseVerifier) downloadReleaseAsset(ctx context.Context, asset githubReleaseResponseAsset, destination string, maximum int64) (string, error) {
 	parsed, err := url.Parse(asset.URL)
+	expectedAssetPath := fmt.Sprintf("/repos/%s/releases/assets/%d", euryphosReleaseRepository, asset.ID)
 	if err != nil || parsed.Scheme != "https" || parsed.Hostname() != "api.github.com" ||
-		parsed.User != nil || !strings.HasPrefix(parsed.Path, "/repos/"+euryphosReleaseRepository+"/releases/assets/") {
+		parsed.User != nil || parsed.Path != expectedAssetPath || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return "", errors.New("the release asset URL is outside the official Euryphos GitHub release API")
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, asset.URL, nil)
@@ -587,6 +593,10 @@ func (v *setupReleaseVerifier) verifyAttestation(
 			return setupVerifiedAttestation{}, errors.New("the verifier returned inconsistent certificate identities")
 		}
 		actualSAN = certificate.SubjectAlternativeName
+		expectedBuilderID := "https://" + euryphosReleaseSignerWorkflow + "@" + sourceRef
+		if result.Statement.RunDetails.Builder.ID != expectedBuilderID {
+			return setupVerifiedAttestation{}, errors.New("SLSA provenance builder ID does not identify the selected Euryphos release workflow and tag")
+		}
 		buildDefinition := result.Statement.Predicate.BuildDefinition
 		workflow := buildDefinition.ExternalParameters.Workflow
 		if buildDefinition.BuildType != euryphosGitHubActionsBuildType {
