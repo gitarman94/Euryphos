@@ -27,7 +27,7 @@ func TestFinalRollbackBackupScriptRequiresStoppedServiceAndMatchesBaseline(t *te
 	op.Steps=append(op.Steps,setupOperationStep{Name:"activation_preflight",Status:"succeeded",StartedAt:ptrTime(now.Add(time.Minute+31*time.Second)),FinishedAt:ptrTime(now.Add(2*time.Minute))})
 	name,err:=existingOperationFinalBackupName(op,now.Add(3*time.Minute));if err!=nil{t.Fatal(err)}
 	command,err:=existingOperationFinalBackupCommand(op,name,true);if err!=nil{t.Fatal(err)}
-	for _,required:=range []string{"ActiveState","inactive","MainPID","/opt/euryphos/current","/etc/systemd/system/euryphos.service","/etc/euryphos/euryphos.env","/var/lib/euryphos/backups","root:euryphos:640:1","sqlite3 -readonly",".backup","PRAGMA quick_check","PRAGMA foreign_key_check","PRAGMA user_version","is_primary=1","sync -f"}{
+	for _,required:=range []string{"ActiveState","inactive","MainPID","/opt/euryphos/current","/etc/systemd/system/euryphos.service","/etc/euryphos/euryphos.env",`backup_dir="$data_root/backups"`,"root:euryphos:640:1","sqlite3 -readonly",".backup","PRAGMA quick_check","PRAGMA foreign_key_check","PRAGMA user_version","is_primary=1","sync -f"}{
 		if !strings.Contains(command,required){t.Errorf("final rollback snapshot script is missing %q",required)}
 	}
 	for _,forbidden:=range []string{"systemctl stop","systemctl start","systemctl restart","ln -s","mv -Tf","rm -rf","PRAGMA journal_mode","UPDATE ","DELETE "}{
