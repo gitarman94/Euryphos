@@ -175,6 +175,38 @@ func TestOperationJournalFailureRequiresManualReview(t *testing.T) {
 	}
 }
 
+func TestValidateRecoveryOutputRequiresExactPinnedVersionAndHealthyMaster(t *testing.T) {
+	commit := "0123456789abcdef0123456789abcdef01234567"
+	expected := "main-" + commit[:12]
+	valid := "__EURYPHOS_VERSION__=" + expected + "\n" +
+		`__EURYPHOS_HEALTH__={"status":"ok"}` + "\n"
+	got, err := validateRecoveryOutput(valid, commit)
+	if err != nil {
+		t.Fatalf("valid recovery output rejected: %v", err)
+	}
+	if got != expected {
+		t.Fatalf("expected version = %q, got %q", expected, got)
+	}
+	tests := []struct {
+		name string
+		output string
+		commit string
+	}{
+		{name: "wrong version", output: "__EURYPHOS_VERSION__=main-deadbeefdead\n__EURYPHOS_HEALTH__={\"status\":\"ok\"}\n", commit: commit},
+		{name: "unhealthy response", output: "__EURYPHOS_VERSION__=" + expected + "\n__EURYPHOS_HEALTH__={\"status\":\"starting\"}\n", commit: commit},
+		{name: "malformed response", output: "__EURYPHOS_VERSION__=" + expected + "\n__EURYPHOS_HEALTH__=not-json\n", commit: commit},
+		{name: "missing response", output: "__EURYPHOS_VERSION__=" + expected + "\n", commit: commit},
+		{name: "invalid commit", output: valid, commit: "not-a-commit"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := validateRecoveryOutput(test.output, test.commit); err == nil {
+				t.Fatal("invalid recovery evidence must be rejected")
+			}
+		})
+	}
+}
+
 func TestOperationJournalRecoversOnlyAfterVerifiedPostconditions(t *testing.T) {
 	journal, path := newTestOperationJournal(t)
 	plan := testJournalPlan(t)
