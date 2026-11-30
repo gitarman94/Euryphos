@@ -219,6 +219,8 @@ function connected(){
  existingPanel.classList.add("hidden");
  document.getElementById("existing-manifest-status").classList.add("hidden");
  document.getElementById("existing-manifest-detail").textContent="No manifest loaded.";
+ document.getElementById("existing-plan-status").classList.add("hidden");
+ document.getElementById("existing-plan-detail").textContent="No change plan generated.";
  if(targetState.existing_installation){
   box.className="notice warn";box.replaceChildren();
   const message=document.createElement("p");
