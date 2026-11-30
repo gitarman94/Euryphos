@@ -118,19 +118,28 @@ func TestBuildExistingDeploymentPlanRejectsInvalidOperationAndTarget(t *testing.
 	}
 }
 
-func TestBuildExistingDeploymentPlanChangesWhenManifestChanges(t *testing.T) {
-	manifest := validReviewManifest(t)
-	first, err := buildExistingDeploymentPlan(manifest, reviewTarget(), existingPlanUpgrade, time.Now())
+func TestExistingDeploymentPlanDigestBindsManifestDerivedSnapshot(t *testing.T) {
+	plan, err := buildExistingDeploymentPlan(validReviewManifest(t), reviewTarget(), existingPlanUpgrade, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifest.Nodes[0].Components[0].Version = "9.9.9"
-	second, err := buildExistingDeploymentPlan(manifest, reviewTarget(), existingPlanUpgrade, time.Now())
+	baseline, err := calculateExistingDeploymentPlanDigest(plan)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.Digest == second.Digest {
+	changed := plan
+	changed.Nodes = append([]existingPlanNode(nil), plan.Nodes...)
+	changed.Nodes[0].Components = append([]setupDeploymentComponent(nil), plan.Nodes[0].Components...)
+	changed.Nodes[0].Components[0].Version = "9.9.9"
+	altered, err := calculateExistingDeploymentPlanDigest(changed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if baseline == altered {
 		t.Fatal("changing the manifest component version must change the plan digest")
+	}
+	if baseline != plan.Digest {
+		t.Fatal("plan digest does not match its manifest-derived snapshot")
 	}
 }
 
