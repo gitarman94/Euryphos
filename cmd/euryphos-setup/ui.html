@@ -60,9 +60,15 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
  <p class="help">The plan is bound to the freshly inspected manifest, SSH host-key fingerprint, service/database state, pinned source commit and installer checksum. It expires after 15 minutes.</p>
  <div id="existing-upgrade-plan-meta" class="plan"></div>
  <h3>Actions and impact</h3><ol id="existing-upgrade-actions"></ol>
- <div class="notice warn">Approval is durable and one-time, but execution is deliberately unavailable in P1.5.3. No package installation, file write, backup, service restart or other remote change is performed by this approval action. P1.5.4 adds the executor and recovery/reconciliation contract.</div>
- <div class="actions"><button id="approve-upgrade-button" onclick="approveExistingUpgrade()" disabled>Approve upgrade plan (record only)</button></div>
+ <div class="notice warn">Approval is one-time and is recorded on this workstation. Execution requires a matching verified SSH connection. Before running the installer, Setup creates and verifies a root-only backup of the protected server configuration. If the workstation or SSH session is interrupted, reconnect to the same host and use Reconcile; Setup will inspect the result and will not blindly repeat the installer.</div>
+ <div class="actions"><button id="approve-upgrade-button" onclick="approveExistingUpgrade()" disabled>Approve upgrade plan</button></div>
  <div id="existing-upgrade-approval-result" class="notice hidden"></div>
+</div>
+<div id="existing-journal-panel">
+ <h3>Existing deployment operations</h3>
+ <p class="help">Approved upgrades can be executed only against the same verified SSH host identity. Interrupted runs require read-only reconciliation first; the installer is never automatically repeated.</p>
+ <div id="existing-journal-records">Loading workstation operation history…</div>
+ <div id="existing-lifecycle-result" class="notice hidden"></div>
 </div>
 </section>
 
@@ -159,7 +165,7 @@ async function connectTarget(){
  finally{button.disabled=false}
 }
 async function trustHost(fingerprint){
- try{const r=await api("/api/trust-host-key",{fingerprint});targetState=r.data.target;connected()}
+ try{const r=await api("/api/trust-host-key",{fingerprint});targetState=r.data.target;connected();await refreshJournal()}
  catch(e){showConnectError(e.message)}
 }
 function formatGiB(bytes){return (Number(bytes)/1073741824).toFixed(1)+" GiB"}
@@ -355,7 +361,7 @@ async function inspectExistingDeployment(){
   result.className="notice";result.textContent="Re-reading the manifest and verifying the host key, active release, SQLite file and package/source preflight. No remote changes will be made.";result.classList.remove("hidden");
   try{
    const response=await api("/api/deployment/approve",{plan_id:existingUpgradePlanState.id,digest:existingUpgradePlanState.digest});
-   if(response.data.status!=="approval_recorded"||response.data.execution_available!==false)throw new Error("The workstation did not confirm approval-only mode.");
+   if(response.data.status!=="approval_recorded"||response.data.execution_available!==true)throw new Error("The workstation did not confirm the durable execution hand-off.");
    result.className="notice good";result.textContent=response.data.message;
    existingUpgradePlanState=null;
    await refreshJournal();
@@ -420,36 +426,98 @@ async function createPrimaryAdmin(){
  }catch(e){result.className="notice bad";result.textContent=e.message;result.classList.remove("hidden")}
  finally{button.disabled=false}
 }
-async function refreshJournal(){
- const root=document.getElementById("journal-records");
+function journalTargetMatches(item){
+ return !!targetState && targetState.host===item.target.host && Number(targetState.port)===Number(item.target.port) &&
+  targetState.username===item.target.username && targetState.fingerprint===item.target.host_key_fingerprint;
+}
+function renderJournalRecords(root,items){
  if(!root)return;
+ root.replaceChildren();
+ if(!items.length){const empty=document.createElement("p");empty.textContent="No Setup operations have been journaled on this workstation.";root.append(empty);return}
+ for(const item of items){
+  const entry=document.createElement("div");entry.className="journal-entry";
+  const title=document.createElement("strong");
+  title.textContent=item.kind.replaceAll("_"," ")+" · "+item.state+" · "+item.target.host+":"+item.target.port;
+  const detail=document.createElement("div");detail.className="muted";
+  const completed=(item.steps||[]).filter(x=>x.state==="succeeded").length;
+  detail.textContent="Updated "+new Date(item.updated_at).toLocaleString()+" · "+completed+"/"+(item.steps||[]).length+" steps complete · operation "+item.id;
+  entry.append(title,detail);
+  if(item.kind==="upgrade"){
+   const progress=document.createElement("div");progress.className="muted";
+   progress.textContent=(item.steps||[]).map(x=>x.label+": "+x.state).join(" · ");
+   entry.append(progress);
+  }
+  if(item.reconcile_required){
+   const warning=document.createElement("div");warning.className="notice warn";
+   warning.textContent="Remote state is uncertain. Reconnect to this exact SSH target and reconcile before any further action.";entry.append(warning);
+  }
+  if(item.last_error){const error=document.createElement("div");error.className="notice bad";error.textContent=item.last_error;entry.append(error)}
+  if(journalTargetMatches(item) && item.kind==="upgrade" && item.state==="approved_pending_execution"){
+   const button=document.createElement("button");button.textContent="Execute approved upgrade";
+   button.onclick=()=>executeApprovedUpgrade(item.id);entry.append(button);
+  }else if(journalTargetMatches(item) && item.kind==="upgrade" && item.state==="needs_reconciliation"){
+   const button=document.createElement("button");button.className="secondary";button.textContent="Reconcile remote state";
+   button.onclick=()=>reconcileApprovedUpgrade(item.id);entry.append(button);
+  }
+  root.append(entry);
+ }
+}
+async function refreshJournal(){
+ const connectRoot=document.getElementById("journal-records");
+ const existingRoot=document.getElementById("existing-journal-records");
+ if(!connectRoot&&!existingRoot)return;
  try{
   const response=await api("/api/operations");
   const items=response.data.items||[];
-  root.replaceChildren();
-  if(!items.length){
-   const empty=document.createElement("p");empty.textContent="No Setup operations have been journaled on this workstation.";root.append(empty);return;
-  }
-  for(const item of items){
-   const entry=document.createElement("div");entry.className="journal-entry";
-   const title=document.createElement("strong");
-   title.textContent=item.kind.replaceAll("_"," ")+" · "+item.state+" · "+item.target.host+":"+item.target.port;
-   const detail=document.createElement("div");detail.className="muted";
-   const completed=(item.steps||[]).filter(step=>step.state==="succeeded").length;
-   detail.textContent="Updated "+new Date(item.updated_at).toLocaleString()+" · "+completed+"/"+(item.steps||[]).length+" steps completed · plan "+item.id;
-   entry.append(title,detail);
-   if(item.reconcile_required){
-    const warning=document.createElement("div");warning.className="notice warn";warning.textContent="Remote state must be inspected before retrying this operation.";entry.append(warning);
-   }
-   if(item.last_error){
-    const error=document.createElement("div");error.className="notice bad";error.textContent=item.last_error;entry.append(error);
-   }
-   root.append(entry);
-  }
+  renderJournalRecords(connectRoot,items);
+  renderJournalRecords(existingRoot,items);
  }catch(error){
-  root.textContent="The local operation journal could not be read: "+error.message;
+  for(const root of [connectRoot,existingRoot])if(root)root.textContent="The local operation journal could not be read: "+error.message;
  }
 }
+async function executeApprovedUpgrade(operationID){
+ const result=document.getElementById("existing-lifecycle-result");
+ result.className="notice warn";result.textContent="Checking the approved journal record and current SSH host identity before starting the upgrade.";result.classList.remove("hidden");
+ try{
+  const response=await api("/api/deployment/execute",{operation_id:operationID});
+  if(response.status!==202||response.data.status!=="execution_started")throw new Error("The workstation did not confirm that execution started.");
+  result.textContent=response.data.message;
+  await watchLifecycleOperation(operationID);
+ }catch(error){result.className="notice bad";result.textContent=error.message}
+ finally{await refreshJournal()}
+}
+async function reconcileApprovedUpgrade(operationID){
+ const result=document.getElementById("existing-lifecycle-result");
+ result.className="notice warn";result.textContent="Inspecting the same target's active release, deployment manifest, service, SQLite database and protected configuration backup. The installer will not be rerun.";result.classList.remove("hidden");
+ try{
+  const response=await api("/api/deployment/reconcile",{operation_id:operationID});
+  if(response.status!==202||response.data.status!=="reconciliation_started")throw new Error("The workstation did not confirm reconciliation.");
+  result.textContent=response.data.message;
+  await watchLifecycleOperation(operationID);
+ }catch(error){result.className="notice bad";result.textContent=error.message}
+ finally{await refreshJournal()}
+}
+async function watchLifecycleOperation(operationID){
+ const result=document.getElementById("existing-lifecycle-result");
+ const started=Date.now();
+ result.className="notice";result.classList.remove("hidden");
+ while(Date.now()-started<60*60*1000){
+  await new Promise(resolve=>setTimeout(resolve,2000));
+  const response=await api("/api/operations");
+  const item=(response.data.items||[]).find(x=>x.id===operationID);
+  if(!item)throw new Error("The operation disappeared from the local journal.");
+  const completed=(item.steps||[]).filter(x=>x.state==="succeeded").length;
+  result.textContent=item.state+" · "+completed+"/"+(item.steps||[]).length+" steps complete. "+(item.last_error||"");
+  await refreshJournal();
+  if(["succeeded","failed","rolled_back","needs_reconciliation"].includes(item.state)){
+   result.className=item.state==="succeeded"?"notice good":item.state==="rolled_back"?"notice warn":"notice bad";
+   result.textContent="Operation "+item.state+". "+(item.last_error||"Review the journal for the confirmed result.");
+   return;
+  }
+ }
+ throw new Error("Timed out waiting for the workstation journal to report the operation state. Reconnect and reconcile; do not rerun the installer.");
+}
+
 async function refreshStatus(){
  try{
   const r=await api("/api/status");const s=r.data;
