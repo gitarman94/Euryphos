@@ -377,9 +377,19 @@ func (j *operationJournal) createPlan(plan *setupPlan) error {
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if findOperationRecord(j.records, record.ID) >= 0 {
+		return fmt.Errorf("operation %s already exists in the journal", record.ID)
+	}
 	for _, existing := range j.records {
 		if existing.State == operationApproved || existing.State == operationRunning {
 			return fmt.Errorf("operation %s is already %s; inspect it before creating another approved operation", existing.ID, existing.State)
+		}
+		if existing.State == operationInterrupted || existing.State == operationFailed {
+			for _, priorTarget := range existing.Targets {
+				if strings.EqualFold(priorTarget.Host, target.Host) && priorTarget.Port == target.Port {
+					return fmt.Errorf("target %s:%d has an unresolved %s operation %s; inspect the remote host before starting another deployment", target.Host, target.Port, existing.State, existing.ID)
+				}
+			}
 		}
 	}
 	previous := append([]operationRecord(nil), j.records...)
@@ -398,6 +408,9 @@ func (j *operationJournal) createPlan(plan *setupPlan) error {
 
 func (j *operationJournal) approve(id, digest string) error {
 	return j.update(id, func(record *operationRecord, now time.Time) error {
+		if record.State == operationApproved && record.PlanDigest == digest {
+			return nil
+		}
 		if record.State != operationPlanned {
 			return fmt.Errorf("operation cannot be approved from state %q", record.State)
 		}
