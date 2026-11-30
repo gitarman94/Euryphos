@@ -333,3 +333,53 @@ func TestStageInspectionCommandBindsDeterministicPathAndPublishedDigest(t *testi
 		}
 	}
 }
+
+
+func TestStagedReceiptRemainsVerifiableAfterFreshPreflight(t *testing.T) {
+	review, evidence, now := existingOperationTestInputs(t)
+	operation, err := newExistingDeploymentOperation(review, evidence, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approvedAt := now.Add(time.Minute)
+	if err := approveExistingDeploymentOperation(&operation, "root", "APPROVE EURYPHOS OPERATION "+operation.ID, approvedAt); err != nil {
+		t.Fatal(err)
+	}
+	firstPreflight := approvedAt.Add(time.Minute)
+	offHost := existingOperationOffHostFingerprint{
+		SizeBytes: operation.BackupSizeBytes, SHA256: operation.BackupSHA256,
+		Destination: operation.OffHostDestination,
+	}
+	if err := recordExistingOperationPreflight(&operation, evidence, offHost, firstPreflight); err != nil {
+		t.Fatal(err)
+	}
+	started := firstPreflight.Add(time.Second)
+	operation.Steps = append(operation.Steps, setupOperationStep{Name:"artifact_staging",Status:"running",StartedAt:&started})
+	receipt := existingOperationStageReceipt{
+		State:"created", Path:"/var/lib/euryphos/staging/"+operation.ID+"/"+evidence.AssetName,
+		SizeBytes:uint64(evidence.AssetSizeBytes), SHA256:evidence.AssetSHA256, StagedAt:started.Add(time.Second),
+	}
+	if err := recordExistingOperationStageReceipt(&operation, receipt, receipt.StagedAt.Add(time.Second), false); err != nil {
+		t.Fatal(err)
+	}
+	originalPreflight := operation.ExistingOperation.StagedPreflightSHA256
+	if originalPreflight == "" || originalPreflight != operation.ExistingOperation.PreflightSHA256 {
+		t.Fatal("stage receipt did not save the exact transfer preflight")
+	}
+	secondPreflight := receipt.StagedAt.Add(time.Minute)
+	if err := recordExistingOperationPreflight(&operation, evidence, offHost, secondPreflight); err != nil {
+		t.Fatal(err)
+	}
+	if operation.ExistingOperation.PreflightSHA256 == originalPreflight {
+		t.Fatal("test fixture did not produce a different refreshed preflight")
+	}
+	recheck := receipt
+	recheck.State = "staged"
+	digest, err := calculateExistingOperationStageReceiptDigest(operation, recheck)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if digest != operation.ExistingOperation.StagedReceiptSHA256 {
+		t.Fatal("stage receipt changed after refreshing preflight evidence")
+	}
+}
