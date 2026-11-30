@@ -825,14 +825,21 @@ func (a *setupApp) setError(err error) {
 	a.lastError = err.Error()
 }
 
-func (a *setupApp) close() {
+func (a *setupApp) close() error {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.closeTargetLocked()
-	if a.pending != nil && a.pending.authCloser != nil { _ = a.pending.authCloser.Close() }
+	if a.pending != nil && a.pending.authCloser != nil {
+		_ = a.pending.authCloser.Close()
+	}
 	a.pending = nil
 	a.pendingKey = nil
 	a.pendingKeyHost = ""
+	journal := a.journal
+	a.mu.Unlock()
+	if journal != nil {
+		return journal.close()
+	}
+	return nil
 }
 
 func writeSetup(w http.ResponseWriter, status int, value any) {
