@@ -249,6 +249,7 @@ func validateUpgradeSourceArchive(content []byte) error {
 	reader := tar.NewReader(gz)
 	required := map[string]bool{
 		"go.mod": false,
+		"go.sum": false,
 		"cmd/euryphos-server/main.go": false,
 		"deploy/euryphos.service": false,
 		"LICENSE": false,
@@ -524,9 +525,9 @@ func (a *setupApp) createUpgradePlan(w http.ResponseWriter, r *http.Request) {
 			"Before activation, create a protected SQLite online backup while the application is quiesced, verify the backup with SQLite integrity_check, and record its immutable path and checksum.",
 			"Stage the new release separately and validate its binary, unit, version marker, ownership and service-account access before changing the active-release link.",
 			"Preserve the existing configuration, manifest, service enablement and initial active/inactive service state; do not apply unreviewed configuration changes.",
-			"Do not automatically replace the live SQLite database during rollback unless the exact schema transition is proven reversible; preserve the verified backup and require manual review otherwise.",
-			"Recheck API/UI health, active release identity and SQLite integrity after activation. Interrupted remote mutations must be inspected and never replayed automatically.",
-			"PLAN ONLY in this increment: no remote packages, files, configuration, database, symlinks or services are changed; upgrade execution remains disabled until the transaction and rollback are implemented and tested.",
+			"Allow only additive SQLite schema migrations. Reject a pinned source archive that introduces DROP, RENAME, DELETE or other destructive migration operations before approval.",
+			"On activation or health failure, restore the previous release, configuration, manifest, systemd unit and service state. Retain the verified pre-upgrade SQLite backup and never overwrite the live database automatically.",
+			"Recheck API/UI health, active release identity, SQLite schema/integrity, listeners and service enablement after activation. Interrupted remote mutations require read-only inspection and are never replayed automatically.",
 		},
 		targetRef: target, installer: append([]byte(nil), script...), sourceArchive: append([]byte(nil), archive...),
 	}
