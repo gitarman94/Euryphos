@@ -157,6 +157,50 @@ func parseLifecycleBackupOutput(output, operationID, expectedSHA string, expecte
 	return expectedPath, nil
 }
 
+func existingUpgradeConfigBackupVerificationScript(operationID, expectedSHA string, expectedSize int64) (string, error) {
+	if !setupOperationIDPattern.MatchString(operationID) || !setupPlanDigestPattern.MatchString(expectedSHA) || expectedSize <= 0 {
+		return "", errors.New("invalid protected configuration backup verification request")
+	}
+	script := `set -euo pipefail
+backup_dir="/var/lib/euryphos/backups"
+backup="$backup_dir/euryphos-config-__OPERATION_ID__.env"
+expected_sha="__EXPECTED_SHA__"
+expected_size="__EXPECTED_SIZE__"
+[[ -d "$backup_dir" && ! -L "$backup_dir" ]] || { printf '__MARKER__unsafe_backup_directory\\n'; exit 61; }
+service_uid="$(id -u euryphos)"
+service_gid="$(id -g euryphos)"
+[[ "$(stat -c '%u:%g' -- "$backup_dir")" == "$service_uid:$service_gid" ]] || { printf '__MARKER__backup_directory_owner\\n'; exit 62; }
+[[ "$(stat -c '%a' -- "$backup_dir")" == "700" ]] || { printf '__MARKER__backup_directory_mode\\n'; exit 63; }
+[[ -f "$backup" && ! -L "$backup" && -s "$backup" ]] || { printf '__MARKER__backup_missing\\n'; exit 64; }
+[[ "$(stat -c '%u:%g:%a' -- "$backup")" == "0:0:600" ]] || { printf '__MARKER__backup_permissions\\n'; exit 65; }
+[[ "$(stat -c '%s' -- "$backup")" == "$expected_size" ]] || { printf '__MARKER__backup_size_mismatch\\n'; exit 66; }
+actual_sha="$(sha256sum -- "$backup" | awk '{print $1}')"
+[[ "$actual_sha" == "$expected_sha" ]] || { printf '__MARKER__backup_digest_mismatch\\n'; exit 67; }
+printf '__MARKER__verified|%s|%s|%s\\n' "$backup" "$actual_sha" "$expected_size"
+`
+	return strings.NewReplacer(
+		"__OPERATION_ID__", operationID,
+		"__EXPECTED_SHA__", expectedSHA,
+		"__EXPECTED_SIZE__", strconv.FormatInt(expectedSize, 10),
+		"__MARKER__", lifecycleHelperMarker,
+	).Replace(script), nil
+}
+
+func parseLifecycleBackupVerificationOutput(output, operationID, expectedSHA string, expectedSize int64) error {
+	lineEnd := strings.IndexByte(output, '\\n')
+	if lineEnd < 0 || strings.TrimSpace(output[lineEnd+1:]) != "" {
+		return errors.New("remote configuration backup verification returned incomplete or unexpected output")
+	}
+	fields := strings.Split(strings.TrimSuffix(output[:lineEnd], "\\r"), "|")
+	expectedPath := "/var/lib/euryphos/backups/euryphos-config-" + operationID + ".env"
+	if len(fields) != 4 || fields[0] != lifecycleHelperMarker+"verified" ||
+		fields[1] != expectedPath || fields[2] != expectedSHA ||
+		fields[3] != strconv.FormatInt(expectedSize, 10) {
+		return errors.New("retained configuration backup did not match the approved SHA-256 and size")
+	}
+	return nil
+}
+
 func existingUpgradeConfigRestoreScript(operationID, expectedSHA, originalMode string, expectedSize int64) (string, error) {
 	if !setupOperationIDPattern.MatchString(operationID) || !setupPlanDigestPattern.MatchString(expectedSHA) ||
 		(originalMode != "400" && originalMode != "600") || expectedSize <= 0 {
@@ -523,6 +567,14 @@ func (a *setupApp) markUpgradeNeedsReconciliation(operationID, detail string) {
 }
 
 func (a *setupApp) inspectUpgradeOutcome(record setupOperationRecord, target *targetConnection) (string, error) {
+	if record.RemoteConfigBackupPath == "" {
+		return "", errors.New("the protected configuration backup is not durably recorded")
+	}
+	backupScript, err := existingUpgradeConfigBackupVerificationScript(record.ID, record.Plan.ConfigSHA256, record.Plan.ConfigSizeBytes)
+	if err != nil { return "", err }
+	backupOutput, err := runLifecycleRemoteScript(target.client, target.useSudo, backupScript, 20*time.Second, 8<<10)
+	if err != nil { return "", fmt.Errorf("retained protected configuration backup could not be verified: %w", err) }
+	if err := parseLifecycleBackupVerificationOutput(backupOutput, record.ID, record.Plan.ConfigSHA256, record.Plan.ConfigSizeBytes); err != nil { return "", err }
 	manifest, _, err := inspectDeploymentManifestOverSSH(target.client, target.useSudo)
 	if err != nil { return "", err }
 	service, err := inspectExistingServiceOverSSH(target.client, target.useSudo)
@@ -588,6 +640,16 @@ func shellSingleQuote(value string) string {
 }
 
 func (a *setupApp) reconcileUpgradeRemote(operationID string, target *targetConnection, reason string) {
+	if err := a.updateOperation(operationID, func(current *setupOperationRecord) {
+		if current.State == "running" || current.State == "needs_reconciliation" {
+			current.State = "reconciling"
+			current.Reconcile = true
+			current.LastError = safeOperationError(errors.New(reason))
+		}
+	}); err != nil {
+		a.markUpgradeNeedsReconciliation(operationID, "could not journal the start of reconciliation: "+safeOperationError(err))
+		return
+	}
 	record, err := a.journal.Get(operationID)
 	if err != nil { a.markUpgradeNeedsReconciliation(operationID, "could not read the operation journal during reconciliation: "+safeOperationError(err)); return }
 	if record.RemoteConfigBackupPath == "" {
