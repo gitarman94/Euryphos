@@ -253,6 +253,7 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("POST /api/v1/maintenance/database/optimize", s.admin(s.optimizeMaintenanceDatabase))
 	mux.HandleFunc("GET /api/v1/maintenance/database/backups", s.admin(s.listMaintenanceBackups))
 	mux.HandleFunc("POST /api/v1/maintenance/database/backups", s.admin(s.createMaintenanceBackup))
+	mux.HandleFunc("DELETE /api/v1/maintenance/database/backups/{name}", s.admin(s.deleteMaintenanceBackup))
 	mux.HandleFunc("GET /api/v1/maintenance/database/backups/{name}", s.admin(s.downloadMaintenanceBackup))
 	mux.HandleFunc("GET /api/v1/audit", s.admin(s.auditList))
 	mux.HandleFunc("GET /api/v1/settings", s.admin(s.listServerSettings))

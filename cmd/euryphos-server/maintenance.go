@@ -77,11 +77,71 @@ func (s *Server) maintenanceDatabaseStatus(w http.ResponseWriter, r *http.Reques
 	})
 }
 
+const (
+	maintenanceBackupRetentionDays = 90
+	maintenanceBackupMinimumCopies = 2
+)
+
 type maintenanceBackup struct {
 	Name string `json:"name"`
 	SizeBytes int64 `json:"size_bytes"`
 	Modified string `json:"modified_at"`
 	SHA256 string `json:"sha256,omitempty"`
+	CleanupCandidate bool `json:"cleanup_candidate"`
+	CleanupBlockedReason string `json:"cleanup_blocked_reason,omitempty"`
+}
+
+type managedMaintenanceBackup struct {
+	Name string
+	Path string
+	CreatedAt time.Time
+	SizeBytes int64
+	SHA256 string
+}
+
+func maintenanceBackupCreatedAt(name string) (time.Time, error) {
+	const prefix = "euryphos-backup-"
+	if !strings.HasPrefix(name, prefix) {
+		return time.Time{}, errors.New("only ordinary server-created backups can be considered")
+	}
+	remainder := strings.TrimPrefix(name, prefix)
+	timestamp := strings.SplitN(remainder, "-", 2)[0]
+	return time.Parse("20060102T150405Z", timestamp)
+}
+
+func managedMaintenanceBackupFile(name, path string) (managedMaintenanceBackup, error) {
+	if !maintenanceBackupName.MatchString(name) || filepath.Base(name) != name ||
+		!strings.HasPrefix(name, "euryphos-backup-") {
+		return managedMaintenanceBackup{}, errors.New("only ordinary server-created backups can be considered")
+	}
+	info, err := os.Lstat(path)
+	if err != nil { return managedMaintenanceBackup{}, err }
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Size() <= 0 {
+		return managedMaintenanceBackup{}, errors.New("backup is not a non-empty regular file")
+	}
+	// The service creates ordinary Maintenance backups as its own user with
+	// mode 0600. Setup's root:euryphos mode-0640 snapshots and root-owned
+	// pre-restore files are intentionally outside this cleanup operation.
+	if info.Mode().Perm() != 0600 {
+		return managedMaintenanceBackup{}, errors.New("backup permissions identify a protected Setup or rollback snapshot")
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != uint32(os.Geteuid()) {
+		return managedMaintenanceBackup{}, errors.New("backup is not owned by the running Euryphos service account")
+	}
+	createdAt, err := maintenanceBackupCreatedAt(name)
+	if err != nil { return managedMaintenanceBackup{}, err }
+	return managedMaintenanceBackup{Name:name, Path:path, CreatedAt:createdAt, SizeBytes:info.Size()}, nil
+}
+
+func maintenanceBackupCleanupReason(backup managedMaintenanceBackup, latestName string, now time.Time) string {
+	if backup.Name == latestName {
+		return "Newest verified server backup is protected."
+	}
+	if !backup.CreatedAt.Before(now.AddDate(0, 0, -maintenanceBackupRetentionDays)) {
+		return "Backup is inside the 90-day retention window."
+	}
+	return ""
 }
 
 func (s *Server) listMaintenanceBackupFiles() ([]maintenanceBackup, error) {
@@ -94,13 +154,50 @@ func (s *Server) listMaintenanceBackupFiles() ([]maintenanceBackup, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil { return nil, err }
 	items := make([]maintenanceBackup, 0, len(entries))
+	managed := make([]managedMaintenanceBackup, 0, len(entries))
 	for _, entry := range entries {
 		name := entry.Name()
 		if !maintenanceBackupName.MatchString(name) { continue }
 		path := filepath.Join(dir, name)
 		info, err := os.Lstat(path)
 		if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Size() <= 0 { continue }
-		items = append(items, maintenanceBackup{Name: name, SizeBytes: info.Size(), Modified: info.ModTime().UTC().Format(time.RFC3339Nano)})
+		item := maintenanceBackup{Name: name, SizeBytes: info.Size(), Modified: info.ModTime().UTC().Format(time.RFC3339Nano)}
+		if candidate, err := managedMaintenanceBackupFile(name, path); err == nil {
+			managed = append(managed, candidate)
+		} else if strings.HasPrefix(name, "euryphos-pre-restore-") {
+			item.CleanupBlockedReason = "Pre-restore rollback snapshots are always protected."
+		} else if info.Mode().Perm() != 0600 {
+			item.CleanupBlockedReason = "Setup-created or non-standard backup permissions are protected."
+		} else {
+			item.CleanupBlockedReason = "Only service-owned ordinary server backups can be considered for cleanup."
+		}
+		items = append(items, item)
+	}
+	sort.Slice(managed, func(i, j int) bool { return managed[i].CreatedAt.After(managed[j].CreatedAt) })
+	latestName := ""
+	for _, candidate := range managed {
+		if err := verifySQLiteBackup(candidate.Path); err == nil {
+			latestName = candidate.Name
+			break
+		}
+	}
+	now := time.Now().UTC()
+	for i := range items {
+		if items[i].CleanupBlockedReason != "" { continue }
+		candidate, err := managedMaintenanceBackupFile(items[i].Name, filepath.Join(dir, items[i].Name))
+		if err != nil {
+			items[i].CleanupBlockedReason = "Backup is no longer eligible for cleanup."
+			continue
+		}
+		if candidate.Name == latestName {
+			items[i].CleanupBlockedReason = "Newest verified server backup is protected."
+			continue
+		}
+		if !candidate.CreatedAt.Before(now.AddDate(0, 0, -maintenanceBackupRetentionDays)) {
+			items[i].CleanupBlockedReason = "Backup is inside the 90-day retention window."
+			continue
+		}
+		items[i].CleanupCandidate = true
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Modified > items[j].Modified })
 	return items, nil
@@ -116,6 +213,126 @@ func (s *Server) listMaintenanceBackups(w http.ResponseWriter, r *http.Request) 
 	items, err := s.listMaintenanceBackupFiles()
 	if err != nil { write(w, http.StatusInternalServerError, response{"error": "backup_list_failed"}); return }
 	write(w, http.StatusOK, response{"items": items, "count": len(items)})
+}
+
+func (s *Server) deleteMaintenanceBackup(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !maintenanceBackupName.MatchString(name) || filepath.Base(name) != name ||
+		!strings.HasPrefix(name, "euryphos-backup-") {
+		write(w, http.StatusBadRequest, response{"error": "backup_type_protected"})
+		return
+	}
+	var input struct {
+		OffHostCopyConfirmed bool `json:"off_host_copy_confirmed"`
+		Confirmation string `json:"confirmation"`
+	}
+	if !decode(w, r, &input) { return }
+	if !input.OffHostCopyConfirmed {
+		write(w, http.StatusBadRequest, response{"error": "off_host_copy_confirmation_required"})
+		return
+	}
+	if input.Confirmation != "DELETE BACKUP "+name {
+		write(w, http.StatusBadRequest, response{"error": "backup_deletion_confirmation_mismatch"})
+		return
+	}
+	dir := s.maintenanceBackupDir()
+	if err := privateDirectory(dir); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "backup_directory_unavailable"})
+		return
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "backup_list_failed"})
+		return
+	}
+	verified := make([]managedMaintenanceBackup, 0, len(entries))
+	var selected *managedMaintenanceBackup
+	for _, entry := range entries {
+		candidateName := entry.Name()
+		candidate, candidateErr := managedMaintenanceBackupFile(candidateName, filepath.Join(dir, candidateName))
+		if candidateErr != nil { continue }
+		if err := verifySQLiteBackup(candidate.Path); err != nil { continue }
+		candidate.SHA256, err = hashFile(candidate.Path)
+		if err != nil { continue }
+		verified = append(verified, candidate)
+		if candidate.Name == name {
+			copy := candidate
+			selected = &copy
+		}
+	}
+	if len(verified) < maintenanceBackupMinimumCopies+1 {
+		write(w, http.StatusConflict, response{
+			"error": "insufficient_verified_backups",
+			"required_after_delete": maintenanceBackupMinimumCopies,
+			"verified_server_backups": len(verified),
+		})
+		return
+	}
+	sort.Slice(verified, func(i, j int) bool { return verified[i].CreatedAt.After(verified[j].CreatedAt) })
+	if selected == nil {
+		write(w, http.StatusConflict, response{"error": "selected_backup_is_not_a_verified_service_owned_backup"})
+		return
+	}
+	if selected.Name == verified[0].Name {
+		write(w, http.StatusConflict, response{"error": "newest_verified_backup_is_protected"})
+		return
+	}
+	if !selected.CreatedAt.Before(time.Now().UTC().AddDate(0, 0, -maintenanceBackupRetentionDays)) {
+		write(w, http.StatusConflict, response{"error": "backup_is_inside_retention_window", "retention_days": maintenanceBackupRetentionDays})
+		return
+	}
+
+	// Move the file to a private, non-listable tombstone before recording the
+	// event. If the DB audit transaction fails, restore the original name.
+	tombstone := filepath.Join(dir, ".euryphos-deleting-"+uuid()+".sqlite")
+	if _, err := os.Lstat(tombstone); err == nil || !errors.Is(err, os.ErrNotExist) {
+		write(w, http.StatusInternalServerError, response{"error": "backup_cleanup_staging_failed"})
+		return
+	}
+	if err := os.Rename(selected.Path, tombstone); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "backup_delete_failed"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		_ = os.Rename(tombstone, selected.Path)
+		write(w, http.StatusInternalServerError, response{"error": "backup_delete_audit_failed"})
+		return
+	}
+	defer tx.Rollback()
+	if err := auditEvent(ctx, tx, r, "user", sessionUserID(r, s.db), "database.backup.deleted", "success",
+		"database_backup", name, map[string]any{
+			"size_bytes": selected.SizeBytes,
+			"sha256": selected.SHA256,
+			"retention_days": maintenanceBackupRetentionDays,
+			"remaining_verified_backups": len(verified)-1,
+			"off_host_copy_confirmed": true,
+			"off_host_location_independently_verified": false,
+		}); err != nil {
+		_ = os.Rename(tombstone, selected.Path)
+		write(w, http.StatusInternalServerError, response{"error": "backup_delete_audit_failed"})
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		_ = os.Rename(tombstone, selected.Path)
+		write(w, http.StatusInternalServerError, response{"error": "backup_delete_audit_commit_failed"})
+		return
+	}
+	cleanupPending := false
+	if err := os.Remove(tombstone); err != nil {
+		// The file is already hidden under a non-backup name and the deletion
+		// is audited; report the leftover rather than making it downloadable.
+		cleanupPending = true
+	}
+	write(w, http.StatusOK, response{
+		"status": "deleted",
+		"name": name,
+		"remaining_verified_backups": len(verified)-1,
+		"cleanup_pending": cleanupPending,
+	})
 }
 
 func (s *Server) downloadMaintenanceBackup(w http.ResponseWriter, r *http.Request) {

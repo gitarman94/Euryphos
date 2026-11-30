@@ -2215,6 +2215,209 @@ func TestMaintenanceDatabaseHealthCheckOptimizeAndBackup(t *testing.T) {
 	if err := db.Close(); err != nil { t.Fatal(err) }
 }
 
+func createMaintenanceRetentionTestBackup(t *testing.T, db *sql.DB, backupDir string, createdAt time.Time, id string) string {
+	t.Helper()
+	name := "euryphos-backup-" + createdAt.UTC().Format("20060102T150405Z") + "-" + id + ".sqlite"
+	if !maintenanceBackupName.MatchString(name) {
+		t.Fatalf("test backup name is invalid: %s", name)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	path := filepath.Join(backupDir, name)
+	if err := sqliteSnapshot(ctx, db, path); err != nil {
+		t.Fatalf("create test backup %s: %v", name, err)
+	}
+	if err := verifySQLiteBackup(path); err != nil {
+		t.Fatalf("test backup %s did not verify: %v", name, err)
+	}
+	return name
+}
+
+func TestMaintenanceBackupCleanupRequiresOffHostConfirmationAndPreservesTwoNewest(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "maintenance-cleanup.db")
+	backupDir := filepath.Join(t.TempDir(), "backups")
+	if err := os.MkdirAll(backupDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := openDatabase(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	server := &Server{
+		db: db, dbPath: dbPath, backupDir: backupDir,
+		testAdminToken: "maintenance-cleanup-admin",
+	}
+	handler := securityHeaders(apiRoutes(server))
+	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
+		`{"username":"cleanup-admin","password":"cleanup-admin-password-long"}`, http.StatusOK)
+
+	now := time.Now().UTC().Truncate(time.Second)
+	oldest := createMaintenanceRetentionTestBackup(t, db, backupDir, now.AddDate(0, 0, -130), "00000001")
+	middle := createMaintenanceRetentionTestBackup(t, db, backupDir, now.AddDate(0, 0, -120), "00000002")
+	newest := createMaintenanceRetentionTestBackup(t, db, backupDir, now.AddDate(0, 0, -110), "00000003")
+
+	listed := performRequest(t, handler, http.MethodGet, "/api/v1/maintenance/database/backups",
+		"maintenance-cleanup-admin", "", http.StatusOK)
+	var listing struct {
+		Items []maintenanceBackup `json:"items"`
+	}
+	if err := json.Unmarshal(listed, &listing); err != nil {
+		t.Fatal(err)
+	}
+	candidateByName := make(map[string]maintenanceBackup, len(listing.Items))
+	for _, item := range listing.Items {
+		candidateByName[item.Name] = item
+	}
+	if !candidateByName[oldest].CleanupCandidate || !candidateByName[middle].CleanupCandidate {
+		t.Fatalf("old server backups should be cleanup candidates: %#v", candidateByName)
+	}
+	if candidateByName[newest].CleanupCandidate {
+		t.Fatalf("newest verified server backup must be protected: %#v", candidateByName[newest])
+	}
+
+	path := "/api/v1/maintenance/database/backups/" + oldest
+	payload := `{"off_host_copy_confirmed":true,"confirmation":"DELETE BACKUP ` + oldest + `"}`
+	performRequest(t, handler, http.MethodDelete, path, "", payload, http.StatusUnauthorized)
+	performRequest(t, handler, http.MethodDelete, path, "maintenance-cleanup-admin",
+		`{"off_host_copy_confirmed":false,"confirmation":"DELETE BACKUP `+oldest+`"}`, http.StatusBadRequest)
+	performRequest(t, handler, http.MethodDelete, path, "maintenance-cleanup-admin",
+		`{"off_host_copy_confirmed":true,"confirmation":"DELETE BACKUP wrong-name"}`, http.StatusBadRequest)
+
+	deleted := performRequest(t, handler, http.MethodDelete, path, "maintenance-cleanup-admin", payload, http.StatusOK)
+	var result map[string]any
+	if err := json.Unmarshal(deleted, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result["status"] != "deleted" || result["remaining_verified_backups"] != float64(2) {
+		t.Fatalf("backup cleanup result did not preserve exactly two verified backups: %s", deleted)
+	}
+	if _, err := os.Lstat(filepath.Join(backupDir, oldest)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("selected old backup was not removed: %v", err)
+	}
+	for _, keep := range []string{middle, newest} {
+		if err := verifySQLiteBackup(filepath.Join(backupDir, keep)); err != nil {
+			t.Fatalf("retained backup %s was damaged or removed: %v", keep, err)
+		}
+	}
+	var auditCount int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM audit_log WHERE event_type='database.backup.deleted' AND target_id=?", oldest).Scan(&auditCount); err != nil {
+		t.Fatal(err)
+	}
+	if auditCount != 1 {
+		t.Fatalf("successful cleanup was not audited exactly once: %d", auditCount)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMaintenanceBackupCleanupProtectsNewestYoungSetupAndPreRestoreFiles(t *testing.T) {
+	backupDir := filepath.Join(t.TempDir(), "backups")
+	if err := os.MkdirAll(backupDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(t.TempDir(), "maintenance-cleanup-protection.db")
+	db, err := openDatabase(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	server := &Server{db: db, dbPath: dbPath, backupDir: backupDir, testAdminToken: "cleanup-protection-admin"}
+	handler := securityHeaders(apiRoutes(server))
+	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
+		`{"username":"cleanup-protection","password":"cleanup-protection-password-long"}`, http.StatusOK)
+	now := time.Now().UTC().Truncate(time.Second)
+	oldest := createMaintenanceRetentionTestBackup(t, db, backupDir, now.AddDate(0, 0, -140), "00000011")
+	newest := createMaintenanceRetentionTestBackup(t, db, backupDir, now.AddDate(0, 0, -130), "00000012")
+
+	// A file younger than 90 days is never deletable.
+	young := createMaintenanceRetentionTestBackup(t, db, backupDir, now.AddDate(0, 0, -20), "00000013")
+	performRequest(t, handler, http.MethodDelete, "/api/v1/maintenance/database/backups/"+young,
+		"cleanup-protection-admin",
+		`{"off_host_copy_confirmed":true,"confirmation":"DELETE BACKUP `+young+`"}`, http.StatusConflict)
+
+	// Setup-created snapshots have mode 0640 and must remain outside this
+	// service-owned mode-0600 cleanup path.
+	setupName := "euryphos-backup-" + now.AddDate(0, 0, -150).Format("20060102T150405Z") + "-00000014.sqlite"
+	setupPath := filepath.Join(backupDir, setupName)
+	if err := sqliteSnapshot(ctx, db, setupPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(setupPath, 0640); err != nil {
+		t.Fatal(err)
+	}
+	performRequest(t, handler, http.MethodDelete, "/api/v1/maintenance/database/backups/"+setupName,
+		"cleanup-protection-admin",
+		`{"off_host_copy_confirmed":true,"confirmation":"DELETE BACKUP `+setupName+`"}`, http.StatusConflict)
+
+	// Pre-restore rollback snapshots are never accepted by the delete route.
+	preRestoreName := "euryphos-pre-restore-" + now.AddDate(0, 0, -160).Format("20060102T150405Z") + "-00000015.sqlite"
+	preRestorePath := filepath.Join(backupDir, preRestoreName)
+	if err := sqliteSnapshot(ctx, db, preRestorePath); err != nil {
+		t.Fatal(err)
+	}
+	performRequest(t, handler, http.MethodDelete, "/api/v1/maintenance/database/backups/"+preRestoreName,
+		"cleanup-protection-admin",
+		`{"off_host_copy_confirmed":true,"confirmation":"DELETE BACKUP `+preRestoreName+`"}`, http.StatusBadRequest)
+
+	// Add one more young copy. The newest verified server backup is protected,
+	// and a different young backup is also rejected by the 90-day threshold.
+	youngest := createMaintenanceRetentionTestBackup(t, db, backupDir, now.AddDate(0, 0, -10), "00000016")
+	performRequest(t, handler, http.MethodDelete, "/api/v1/maintenance/database/backups/"+youngest,
+		"cleanup-protection-admin",
+		`{"off_host_copy_confirmed":true,"confirmation":"DELETE BACKUP `+youngest+`"}`, http.StatusConflict)
+	performRequest(t, handler, http.MethodDelete, "/api/v1/maintenance/database/backups/"+young,
+		"cleanup-protection-admin",
+		`{"off_host_copy_confirmed":true,"confirmation":"DELETE BACKUP `+young+`"}`, http.StatusConflict)
+	for _, protected := range []string{oldest, newest, young, youngest, setupName, preRestoreName} {
+		if _, err := os.Lstat(filepath.Join(backupDir, protected)); err != nil {
+			t.Fatalf("protected backup %s was removed: %v", protected, err)
+		}
+	}
+}
+
+func TestMaintenanceBackupCleanupRequiresAtLeastThreeVerifiedServerBackups(t *testing.T) {
+	backupDir := filepath.Join(t.TempDir(), "backups")
+	if err := os.MkdirAll(backupDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := openDatabase(filepath.Join(t.TempDir(), "maintenance-cleanup-minimum.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	server := &Server{db: db, backupDir: backupDir, testAdminToken: "cleanup-minimum-admin"}
+	handler := securityHeaders(apiRoutes(server))
+	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
+		`{"username":"cleanup-minimum","password":"cleanup-minimum-password-long"}`, http.StatusOK)
+	now := time.Now().UTC().Truncate(time.Second)
+	oldest := createMaintenanceRetentionTestBackup(t, db, backupDir, now.AddDate(0, 0, -140), "00000021")
+	newest := createMaintenanceRetentionTestBackup(t, db, backupDir, now.AddDate(0, 0, -130), "00000022")
+	performRequest(t, handler, http.MethodDelete, "/api/v1/maintenance/database/backups/"+oldest,
+		"cleanup-minimum-admin",
+		`{"off_host_copy_confirmed":true,"confirmation":"DELETE BACKUP `+oldest+`"}`, http.StatusConflict)
+	for _, keep := range []string{oldest, newest} {
+		if _, err := os.Lstat(filepath.Join(backupDir, keep)); err != nil {
+			t.Fatalf("minimum-copy safeguard removed %s: %v", keep, err)
+		}
+	}
+}
+
 func TestRestoreSQLiteDatabaseValidatesAndPreservesRollbackSnapshot(t *testing.T) {
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "restore.db")
