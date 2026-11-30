@@ -112,13 +112,17 @@ func TestPayloadOutputParserAndReceiptDigestBindFourExactFiles(t *testing.T) {
 		"__EURYPHOS_PAYLOAD_LICENSE_SHA256__=" + strings.Repeat("3", 64) + "\n" +
 		"__EURYPHOS_PAYLOAD_VERSION_SIZE__="+strconv.Itoa(len(evidence.VersionTag)+1)+"\n" +
 		"__EURYPHOS_PAYLOAD_VERSION_SHA256__=" + strings.Repeat("4", 64) + "\n"
-	preparedAt := stagedAt.Add(time.Second)
+	payloadPreflightAt := stagedAt.Add(time.Minute)
+	if err := recordExistingOperationPreflight(&operation, evidence, offHost, payloadPreflightAt); err != nil {
+		t.Fatalf("fresh payload preflight: %v", err)
+	}
+	preparedAt := payloadPreflightAt.Add(time.Second)
 	receipt, err := parseExistingOperationPayloadOutput(output, operation, preparedAt)
 	if err != nil {
 		t.Fatal(err)
 	}
 	operation.ExistingOperation.PayloadPreflightSHA256 = operation.ExistingOperation.PreflightSHA256
-	operation.ExistingOperation.PayloadPreflightAt = &preflightAt
+	operation.ExistingOperation.PayloadPreflightAt = &payloadPreflightAt
 	digest, err := calculateExistingOperationPayloadReceiptDigest(operation, receipt)
 	if err != nil {
 		t.Fatal(err)
