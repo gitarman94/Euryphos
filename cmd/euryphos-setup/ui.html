@@ -44,6 +44,18 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 </div>
 </section>
 
+<section id="existing" class="hidden">
+<h2>Existing Euryphos deployment</h2>
+<p class="help">The remote host already contains Euryphos. This screen only reads the protected deployment manifest over the verified SSH connection. It does not install, restart, reconfigure or change files on the server.</p>
+<div class="notice warn" id="existing-target">Existing installation detected. Clean installation is disabled for this target.</div>
+<div class="actions">
+<button id="inspect-manifest-button" onclick="inspectExistingDeployment()">Inspect deployment manifest (read-only)</button>
+<button class="secondary" onclick="backToConnect()">Back</button>
+</div>
+<div id="manifest-inspection-result" class="notice hidden"></div>
+<div id="manifest-view" class="plan hidden"></div>
+</section>
+
 <section id="layout" class="hidden">
 <h2>Deployment layout</h2><p class="help">The only executable layout in this build is a single Master with embedded SQLite. Other component arrangements remain unavailable until their installers, runtime integrations and recovery paths are tested.</p>
 <h3>Target preflight</h3><div class="plan" id="layout-preflight"></div><div class="notice" id="layout-preflight-note"></div>
@@ -105,10 +117,10 @@ let pollHandle=null;
 async function api(path,body){
  const response=await fetch(path,{method:body===undefined?"GET":"POST",headers:{"Content-Type":"application/json","X-Euryphos-Setup-Token":setupToken},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store"});
  const data=await response.json().catch(()=>({error:"Unexpected response from local Setup"}));
- if(!response.ok && response.status!==202)throw new Error(data.error||"Request failed");
+ if(!response.ok && response.status!==202)throw new Error(data.message||data.error||"Request failed");
  return {status:response.status,data};
 }
-function show(id){for(const x of ["connect","layout","review","progress","admin"])document.getElementById(x).classList.toggle("hidden",x!==id)}
+function show(id){for(const x of ["connect","existing","layout","review","progress","admin"])document.getElementById(x).classList.toggle("hidden",x!==id)}
 function step(n){for(let i=1;i<=4;i++)document.getElementById("step-"+i).classList.toggle("active",i===n)}
 document.getElementById("auth").addEventListener("change",()=>{
  const method=document.getElementById("auth").value;
@@ -203,12 +215,66 @@ function renderPlan(plan){
 function connected(){
  const box=document.getElementById("connect-result");
  if(targetState.existing_installation){
-  box.className="notice warn";box.textContent="An Euryphos installation already exists on "+targetState.host+". This initial-install wizard will not overwrite it. Existing-deployment upgrades and reconfiguration are not available in this initial Setup version.";
-  box.classList.remove("hidden");clearCredentials();return;
+  box.className="notice warn";box.textContent="An Euryphos installation already exists on "+targetState.host+". The clean-install workflow will not overwrite it.";
+  box.classList.remove("hidden");
+  document.getElementById("existing-target").textContent="Connected to "+targetState.host+":"+targetState.port+" · "+targetState.os+" "+targetState.version+" · "+targetState.architecture+". Inspection is read-only.";
+  show("existing");step(2);clearCredentials();return;
  }
  box.className="notice good";box.textContent="Connected to "+targetState.host+":"+targetState.port+" · "+targetState.os+" "+targetState.version+" · "+targetState.architecture+" · root access verified.";
  renderPreflight("layout-preflight");
  document.getElementById("layout").classList.remove("hidden");show("layout");step(2);clearCredentials();
+}
+function addManifestRow(root,label,value){
+ const key=document.createElement("div"),val=document.createElement("div");
+ key.className="muted";key.textContent=label;val.className="mono";val.textContent=value===undefined||value===null||value===""?"—":String(value);
+ root.append(key,val);
+}
+function renderManifestInspection(result){
+ const manifest=result.manifest,root=document.getElementById("manifest-view");
+ root.replaceChildren();root.classList.remove("hidden");
+ const heading=document.createElement("h3");heading.textContent="Deployment";root.append(heading);
+ addManifestRow(root,"Deployment ID",manifest.deployment_id);
+ addManifestRow(root,"Schema version",manifest.schema_version);
+ addManifestRow(root,"Profile",manifest.profile);
+ addManifestRow(root,"Created",manifest.created_at);
+ addManifestRow(root,"Last updated",manifest.updated_at);
+ addManifestRow(root,"Master node ID",manifest.master_node_id);
+ const fileHeading=document.createElement("h3");fileHeading.textContent="Protected manifest file";root.append(fileHeading);
+ addManifestRow(root,"File owner",result.file.owner);
+ addManifestRow(root,"File mode",result.file.mode);
+ addManifestRow(root,"File size",Number(result.file.size_bytes).toLocaleString()+" bytes");
+ addManifestRow(root,"Data directory mode",result.file.data_directory_mode);
+ addManifestRow(root,"Deployment directory mode",result.file.deployment_directory_mode);
+ for(const node of manifest.nodes||[]){
+  const nodeHeading=document.createElement("h3");nodeHeading.textContent="Node · "+node.hostname;root.append(nodeHeading);
+  addManifestRow(root,"Node ID",node.id);
+  addManifestRow(root,"FQDN",node.fqdn);
+  addManifestRow(root,"Addresses",(node.addresses||[]).join(", ")||"Not recorded");
+  addManifestRow(root,"Platform",node.platform.family+" "+node.platform.version+" · "+node.platform.architecture);
+  addManifestRow(root,"Roles",(node.roles||[]).join(", "));
+  addManifestRow(root,"Management transport",node.management.transport+" · "+node.management.host+":"+node.management.port);
+  addManifestRow(root,"Authentication metadata",node.management.auth_method+" · privilege escalation: "+node.management.privilege_escalation);
+  addManifestRow(root,"Last observed",node.last_observed_at);
+  const componentHeading=document.createElement("div");componentHeading.className="muted";componentHeading.textContent="Installed components";root.append(componentHeading);
+  for(const component of node.components||[]){
+   const item=document.createElement("div");
+   const details=[component.name,component.state,component.version?"version "+component.version:"",component.engine||"",component.placement||""].filter(Boolean);
+   item.textContent=details.join(" · ");root.append(item);
+  }
+ }
+}
+async function inspectExistingDeployment(){
+ const button=document.getElementById("inspect-manifest-button"),result=document.getElementById("manifest-inspection-result");
+ const view=document.getElementById("manifest-view");
+ button.disabled=true;result.className="notice";result.textContent="Reading and validating the protected deployment manifest over SSH. No remote files or services will be changed.";result.classList.remove("hidden");view.classList.add("hidden");
+ try{
+  const response=await api("/api/deployment/manifest");
+  if(response.data.read_only!==true)throw new Error("The server did not confirm a read-only inspection response.");
+  renderManifestInspection(response.data);
+  result.className="notice good";result.textContent="Manifest inspected and validated. The remote deployment was not modified.";
+ }catch(error){
+  result.className="notice bad";result.textContent=error.message;
+ }finally{button.disabled=false}
 }
 function showConnectError(message){const box=document.getElementById("connect-result");box.className="notice bad";box.textContent=message;box.classList.remove("hidden")}
 function clearCredentials(){document.getElementById("password").value="";document.getElementById("keypass").value=""}
