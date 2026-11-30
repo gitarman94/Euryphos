@@ -63,6 +63,7 @@ func TestExistingServiceInspectionRejectsUnsafeOrIncompleteMetadata(t *testing.T
 		output string
 	}{
 		{"missing marker", "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|loaded\n"},
+		{"unexpected trailing output", setupExistingServiceStatusMarker + "unsafe_config\nunexpected output\n"},
 		{"unsafe config", setupExistingServiceStatusMarker + "unsafe_config\n"},
 		{"unsafe config directory", setupExistingServiceStatusMarker + "unsafe_config_directory\n"},
 		{"unsafe config directory permissions", setupExistingServiceStatusMarker + "unsafe_config_directory_permissions\n"},
