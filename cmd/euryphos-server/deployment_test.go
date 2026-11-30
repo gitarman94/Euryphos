@@ -37,22 +37,22 @@ func validTestDeploymentManifest() deploymentManifest {
 
 func TestDeploymentManifestValidation(t *testing.T) {
 	manifest := validTestDeploymentManifest()
-	if err := manifest.validate(); err != nil {
+	if err := manifest.Validate(); err != nil {
 		t.Fatalf("valid manifest rejected: %v", err)
 	}
 
 	manifest.SchemaVersion = 99
-	if err := manifest.validate(); err == nil {
+	if err := manifest.Validate(); err == nil {
 		t.Fatal("unsupported schema version was accepted")
 	}
 	manifest = validTestDeploymentManifest()
 	manifest.MasterNodeID = "missing-node"
-	if err := manifest.validate(); err == nil {
+	if err := manifest.Validate(); err == nil {
 		t.Fatal("manifest with missing master node was accepted")
 	}
 	manifest = validTestDeploymentManifest()
 	manifest.Nodes = append(manifest.Nodes, manifest.Nodes[0])
-	if err := manifest.validate(); err == nil {
+	if err := manifest.Validate(); err == nil {
 		t.Fatal("manifest with duplicate node identities was accepted")
 	}
 }
