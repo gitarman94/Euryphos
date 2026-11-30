@@ -578,7 +578,7 @@ func (j *operationJournal) complete(id string) error {
 		record.RecoveryNotes = "All journaled steps completed and the Master health endpoint passed."
 		switch record.Type {
 		case repairOperationType:
-			record.Result = "Single-node repair completed and deployment identity, active release and service state were reverified."
+			record.Result = "Single-node repair and listener reconfiguration completed; deployment identity, active release, service state and approved listener values were reverified."
 		default:
 			record.Result = "Initial Master installation and local health verification completed."
 		}
