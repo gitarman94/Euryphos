@@ -299,6 +299,9 @@ func (a *setupApp) publishExistingDeploymentRelease(w http.ResponseWriter, r *ht
 			break
 		}
 	}
+	if updated.ExistingOperation != nil {
+		receipt.ReceiptSHA256 = updated.ExistingOperation.PublishedReceiptSHA256
+	}
 	a.appendLog("Published the prepared Euryphos release into inactive versioned directory "+receipt.Path+" for operation "+operationID+". The active symlink and service were not changed.")
 	writeSetup(w, http.StatusOK, apiResponse{
 		"status": "inactive_release_published",
