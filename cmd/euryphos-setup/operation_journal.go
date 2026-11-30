@@ -498,7 +498,10 @@ func validateSetupOperationRecord(record setupOperationRecord) error {
 				record.Plan.TargetSnapshot.Host != record.Target.Host ||
 				record.Plan.TargetSnapshot.Port != record.Target.Port ||
 				record.Plan.TargetSnapshot.Username != record.Target.Username ||
-				record.Plan.TargetSnapshot.Fingerprint != record.Target.Fingerprint)) {
+				record.Plan.TargetSnapshot.Fingerprint != record.Target.Fingerprint ||
+				record.Plan.TargetSnapshot.OS != record.Target.OS ||
+				record.Plan.TargetSnapshot.Version != record.Target.Version ||
+				record.Plan.TargetSnapshot.Architecture != record.Target.Architecture)) {
 			return errors.New("existing-deployment upgrade journal metadata is incomplete")
 		}
 	}
