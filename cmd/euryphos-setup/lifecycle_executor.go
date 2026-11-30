@@ -424,6 +424,9 @@ func (a *setupApp) runApprovedUpgrade(operationID string, target *targetConnecti
 	if err := uploadLifecycleInstaller(target.client, tempName, script); err != nil {
 		failBeforeInstaller("stage_installer", "could not stage the pinned installer", err); return
 	}
+	if err := verifyLifecycleInstallerStaging(target.client, tempName, record.Plan.InstallerSHA256); err != nil {
+		failBeforeInstaller("stage_installer", "the remote staged installer failed checksum or Bash syntax verification", err); return
+	}
 	if err := a.setOperationStep(operationID, "stage_installer", "succeeded", "The pinned installer bytes were transferred over the verified SSH session."); err != nil {
 		failBeforeInstaller("", "installer was staged but its transfer result could not be journaled", err); return
 	}
@@ -471,6 +474,23 @@ func (a *setupApp) runApprovedUpgrade(operationID string, target *targetConnecti
 	_ = a.setOperationStep(operationID, "verify_result", "succeeded", "Pinned release, manifest identity, SQLite integrity and configured API/web listeners passed independent checks.")
 	_ = a.setOperationState(operationID, "succeeded", "")
 	a.appendLog("The Euryphos upgrade completed and passed independent post-upgrade verification. The protected configuration backup was retained for recovery.")
+}
+
+func verifyLifecycleInstallerStaging(client *ssh.Client, remotePath, expectedSHA string) error {
+	if client == nil || !strings.HasPrefix(remotePath, "/tmp/euryphos-upgrade-") ||
+		strings.ContainsAny(remotePath, " '\\r\\n;$"+string(rune(96))) || !setupPlanDigestPattern.MatchString(expectedSHA) {
+		return errors.New("invalid remote installer verification request")
+	}
+	command := "set -euo pipefail; test -f " + remotePath + " && test ! -L " + remotePath +
+		"; actual=\\\"$(sha256sum -- " + remotePath + " | awk '{print $1}')\\\"; " +
+		"[[ \\\"$actual\\\" == \\\"" + expectedSHA + "\\\" ]] && bash -n " + remotePath +
+		" && printf '" + lifecycleHelperMarker + "installer_verified|%s\\\\n' \\\"$actual\\\""
+	output, err := remoteOutput(client, command)
+	if err != nil { return fmt.Errorf("remote installer verification failed: %w", err) }
+	if strings.TrimSpace(output) != lifecycleHelperMarker+"installer_verified|"+expectedSHA {
+		return errors.New("remote staged installer did not match the approved checksum and Bash syntax")
+	}
+	return nil
 }
 
 func uploadLifecycleInstaller(client *ssh.Client, remotePath string, script []byte) error {
@@ -571,7 +591,25 @@ func (a *setupApp) reconcileUpgradeRemote(operationID string, target *targetConn
 	record, err := a.journal.Get(operationID)
 	if err != nil { a.markUpgradeNeedsReconciliation(operationID, "could not read the operation journal during reconciliation: "+safeOperationError(err)); return }
 	if record.RemoteConfigBackupPath == "" {
-		a.markUpgradeNeedsReconciliation(operationID, reason+"; no verified protected configuration backup is recorded"); return
+		facts, factsErr := inspectExistingUpgradeFacts(record)
+		if factsErr != nil { a.markUpgradeNeedsReconciliation(operationID, reason+"; "+safeOperationError(factsErr)); return }
+		// The installer is not started until backup metadata is durably journaled.
+		// Recover only the backup-first crash window, while the live config still
+		// exactly matches the digest reviewed by the operator.
+		backupScript, buildErr := existingUpgradeConfigBackupScript(operationID, facts.ConfigSHA256, facts.ConfigMode, facts.ConfigSizeBytes)
+		if buildErr != nil { a.markUpgradeNeedsReconciliation(operationID, reason+"; "+safeOperationError(buildErr)); return }
+		backupOutput, backupErr := runLifecycleRemoteScript(target.client, target.useSudo, backupScript, 30*time.Second, 16<<10)
+		if backupErr != nil { a.markUpgradeNeedsReconciliation(operationID, reason+"; protected configuration backup recovery failed: "+safeOperationError(backupErr)); return }
+		backupPath, parseErr := parseLifecycleBackupOutput(backupOutput, operationID, facts.ConfigSHA256, facts.ConfigSizeBytes)
+		if parseErr != nil { a.markUpgradeNeedsReconciliation(operationID, reason+"; "+safeOperationError(parseErr)); return }
+		if err := a.updateOperation(operationID, func(current *setupOperationRecord) {
+			current.RemoteConfigBackupPath = backupPath
+			current.RemoteConfigBackupSHA256 = facts.ConfigSHA256
+			current.RemoteConfigBackupSizeBytes = facts.ConfigSizeBytes
+			current.RemoteConfigBackupMode = "600"
+		}); err != nil { a.markUpgradeNeedsReconciliation(operationID, reason+"; verified backup metadata could not be journaled: "+safeOperationError(err)); return }
+		record, err = a.journal.Get(operationID)
+		if err != nil { a.markUpgradeNeedsReconciliation(operationID, reason+"; could not reload recovered backup metadata: "+safeOperationError(err)); return }
 	}
 	facts, err := inspectExistingUpgradeFacts(record)
 	if err != nil { a.markUpgradeNeedsReconciliation(operationID, reason+"; "+safeOperationError(err)); return }
