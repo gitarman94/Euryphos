@@ -34,6 +34,7 @@ type setupApp struct {
 	pendingKeyHost string
 	target         *targetConnection
 	plan           *setupPlan
+	existingPlan   *setupPlan
 	journal        *setupOperationStore
 	operationID    string
 	installing     bool
@@ -61,6 +62,8 @@ type setupPlan struct {
 	InstallerSHA256 string      `json:"installer_sha256"`
 	Target          targetState `json:"target"`
 	Actions         []string    `json:"actions"`
+	Operation       string      `json:"operation,omitempty"`
+	Existing        *setupExistingDeploymentFacts `json:"existing,omitempty"`
 	targetRef       *targetConnection
 	installer       []byte
 }
@@ -74,6 +77,8 @@ type setupPlanDigestPayload struct {
 	InstallerSHA256 string      `json:"installer_sha256"`
 	Target          targetState `json:"target"`
 	Actions         []string    `json:"actions"`
+	Operation       string      `json:"operation,omitempty"`
+	Existing        *setupExistingDeploymentFacts `json:"existing,omitempty"`
 }
 
 func calculateSetupPlanDigest(plan *setupPlan) (string, error) {
@@ -81,7 +86,7 @@ func calculateSetupPlanDigest(plan *setupPlan) (string, error) {
 		ID: plan.ID, CreatedAt: plan.CreatedAt, ExpiresAt: plan.ExpiresAt,
 		Profile: plan.Profile, SourceCommit: plan.SourceCommit,
 		InstallerSHA256: plan.InstallerSHA256, Target: plan.Target,
-		Actions: plan.Actions,
+		Actions: plan.Actions, Operation: plan.Operation, Existing: plan.Existing,
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
