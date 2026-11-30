@@ -61,6 +61,8 @@ type existingDeploymentPlan struct {
 	Impact             []string               `json:"impact"`
 	RequiredChecks     []existingPlanStep     `json:"required_checks"`
 	UnsupportedReasons []string               `json:"unsupported_reasons"`
+	PreflightBlockers   []string               `json:"preflight_blockers"`
+	LiveInspection     existingLiveInspection `json:"live_inspection"`
 }
 
 type existingDeploymentPlanDigestPayload struct {
@@ -82,9 +84,11 @@ type existingDeploymentPlanDigestPayload struct {
 	Impact             []string               `json:"impact"`
 	RequiredChecks     []existingPlanStep     `json:"required_checks"`
 	UnsupportedReasons []string               `json:"unsupported_reasons"`
+	PreflightBlockers   []string               `json:"preflight_blockers"`
+	LiveInspection     existingLiveInspection `json:"live_inspection"`
 }
 
-func buildExistingDeploymentPlan(manifest setupDeploymentManifest, target targetState, operation string, now time.Time) (existingDeploymentPlan, error) {
+func buildExistingDeploymentPlan(manifest setupDeploymentManifest, target targetState, operation string, now time.Time, live ...existingLiveInspection) (existingDeploymentPlan, error) {
 	if err := manifest.validate(); err != nil {
 		return existingDeploymentPlan{}, fmt.Errorf("deployment manifest is invalid: %w", err)
 	}
@@ -129,6 +133,13 @@ func buildExistingDeploymentPlan(manifest setupDeploymentManifest, target target
 		Impact:             existingPlanImpact(operation),
 		RequiredChecks:     existingPlanRequiredChecks(operation, manifest),
 		UnsupportedReasons: []string{},
+		PreflightBlockers:   []string{},
+	}
+	if len(live) > 0 {
+		plan.LiveInspection = live[0]
+		if plan.LiveInspection.InspectedAt.IsZero() {
+			return existingDeploymentPlan{}, errors.New("live existing-deployment inspection has no inspection timestamp")
+		}
 	}
 
 	for _, node := range manifest.Nodes {
@@ -148,6 +159,12 @@ func buildExistingDeploymentPlan(manifest setupDeploymentManifest, target target
 		plan.Findings = append(plan.Findings, existingPlanFinding{Level: level, Code: code, Message: message})
 		if level == "blocker" {
 			plan.UnsupportedReasons = append(plan.UnsupportedReasons, message)
+		}
+	}
+	addPreflightFinding := func(level, code, message string) {
+		plan.Findings = append(plan.Findings, existingPlanFinding{Level: level, Code: code, Message: message})
+		if level == "blocker" {
+			plan.PreflightBlockers = append(plan.PreflightBlockers, message)
 		}
 	}
 
@@ -229,12 +246,63 @@ func buildExistingDeploymentPlan(manifest setupDeploymentManifest, target target
 		addFinding("warning", "node_observation_missing", "The manifest has no last-observed timestamp for the Master node; refresh node facts before any lifecycle change.")
 	}
 
+	if len(live) > 0 {
+		inspection := plan.LiveInspection
+		addPreflightFinding("info", "live_inspection_captured", "Live service, release, process, storage, Master health and SQLite checks were queried over the verified SSH connection at "+inspection.InspectedAt.Format(time.RFC3339)+".")
+		if inspection.Service.Status != "passed" {
+			level := "warning"
+			if operation == existingPlanUpgrade {
+				level = "blocker"
+			}
+			addPreflightFinding(level, "live_service_not_active", "The Euryphos service is not confirmed active: "+inspection.Service.Detail)
+		}
+		if inspection.InstalledRelease.Status != "passed" {
+			addPreflightFinding("blocker", "live_release_not_verified", "The active installed release and binary checksum could not be verified: "+inspection.InstalledRelease.Detail)
+		} else if hasMaster && masterComponent.Version != "" && inspection.InstalledRelease.Value != masterComponent.Version {
+			addPreflightFinding("blocker", "manifest_release_mismatch", fmt.Sprintf("The installed release reports %q while the Master manifest records %q. Reconcile the live installation and manifest before planning a change.", inspection.InstalledRelease.Value, masterComponent.Version))
+		}
+		if inspection.RunningProcess.Status != "passed" {
+			level := "warning"
+			if operation == existingPlanUpgrade && inspection.RunningProcess.Status == "failed" {
+				level = "blocker"
+			}
+			addPreflightFinding(level, "live_process_not_verified", "The running Master process could not be matched to the active release: "+inspection.RunningProcess.Detail)
+		}
+		if inspection.MasterHealth.Status != "passed" {
+			level := "warning"
+			if operation == existingPlanUpgrade {
+				level = "blocker"
+			}
+			addPreflightFinding(level, "live_master_health_not_healthy", "The local Master health endpoint is not confirmed healthy: "+inspection.MasterHealth.Detail)
+		}
+		if inspection.DatabaseHealth.Status != "passed" {
+			addPreflightFinding("blocker", "live_database_health_not_verified", "SQLite integrity and foreign-key checks must pass before an existing-deployment change: "+inspection.DatabaseHealth.Detail)
+		}
+		if len(inspection.Storage) != 2 {
+			addPreflightFinding("blocker", "live_storage_not_verified", "Available storage could not be measured for both the data and release directories.")
+		} else {
+			for _, storage := range inspection.Storage {
+				if storage.Status != "passed" {
+					addPreflightFinding("blocker", "live_storage_not_verified", "Available storage could not be measured for "+storage.Path+".")
+				}
+				if storage.Path == "/var/lib/euryphos" && inspection.DatabaseSizeBytes > 0 && storage.FreeBytes <= inspection.DatabaseSizeBytes {
+					addPreflightFinding("blocker", "insufficient_backup_headroom", "Free space on /var/lib/euryphos is not greater than the current SQLite database size; a verified full-size recovery copy cannot be assumed to fit.")
+				}
+			}
+		}
+		addPreflightFinding("info", "target_release_not_selected", "No target release artifact has been selected or verified yet; compatibility with a future release remains unknown.")
+	}
+
 	if len(plan.UnsupportedReasons) > 0 {
 		plan.Readiness = "blocked_unsupported_topology"
 		addFinding("warning", "preview_only", "This report is informational only. It cannot approve, execute, resume or roll back a lifecycle operation.")
 	} else {
 		addFinding("info", "profile_recognized", "The manifest matches the current single-node Master + embedded SQLite profile.")
 		addFinding("warning", "execution_not_available", "The current Setup build can assess this profile but does not yet execute existing-deployment repair or upgrade operations.")
+		if len(plan.PreflightBlockers) > 0 {
+			plan.Readiness = "blocked_live_preflight"
+			addPreflightFinding("warning", "live_preflight_blocked", "One or more live preflight requirements are unresolved. No approval or execution is available.")
+		}
 		addFinding("warning", "preview_only", "This report is informational only. It cannot approve, execute, resume or roll back a lifecycle operation.")
 	}
 
@@ -257,6 +325,8 @@ func calculateExistingDeploymentPlanDigest(plan existingDeploymentPlan) (string,
 		Target: plan.Target, Nodes: plan.Nodes, Findings: plan.Findings,
 		Impact: plan.Impact, RequiredChecks: plan.RequiredChecks,
 		UnsupportedReasons: plan.UnsupportedReasons,
+		PreflightBlockers: plan.PreflightBlockers,
+		LiveInspection: plan.LiveInspection,
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {

@@ -286,7 +286,14 @@ func (a *setupApp) createExistingDeploymentPlan(w http.ResponseWriter, r *http.R
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
 		return
 	}
-	plan, err := buildExistingDeploymentPlan(manifest, targetSnapshot, req.Operation, time.Now().UTC())
+	a.appendLog("Inspecting the live Master service, installed release, storage, HTTP health and SQLite integrity over the verified SSH connection.")
+	liveInspection, err := inspectRemoteExistingDeployment(client, useSudo)
+	if err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
+		return
+	}
+	plan, err := buildExistingDeploymentPlan(manifest, targetSnapshot, req.Operation, time.Now().UTC(), liveInspection)
 	if err != nil {
 		writeSetup(w, http.StatusBadRequest, apiResponse{"error": err.Error()})
 		return
@@ -299,7 +306,7 @@ func (a *setupApp) createExistingDeploymentPlan(w http.ResponseWriter, r *http.R
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "the SSH target changed during planning; reconnect and generate a fresh plan"})
 		return
 	}
-	a.appendLog(fmt.Sprintf("Generated read-only %s for deployment %s (%d node(s)); execution and approval remain disabled.", plan.OperationLabel, plan.DeploymentID, len(plan.Nodes)))
+	a.appendLog(fmt.Sprintf("Generated read-only %s for deployment %s (%d node(s)); live preflight was captured and execution/approval remain disabled.", plan.OperationLabel, plan.DeploymentID, len(plan.Nodes)))
 	writeSetup(w, http.StatusOK, apiResponse{"status": "preview_ready", "read_only": true, "plan": plan})
 }
 

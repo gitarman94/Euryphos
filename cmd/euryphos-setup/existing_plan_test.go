@@ -211,7 +211,7 @@ func TestExistingDeploymentPlanUIStaysPreviewOnly(t *testing.T) {
 	content := string(page)
 	for _, required := range []string{
 		"/api/plan-existing-deployment",
-		"Generate read-only change plan",
+		"Re-read live server and generate review",
 		"Execution enabled:",
 		"Approval enabled:",
 		"Potential operational impact",

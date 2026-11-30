@@ -1,0 +1,126 @@
+package main
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+const validExistingLiveOutput = `__EURYPHOS_LIVE_SERVICE_LOAD__=loaded
+__EURYPHOS_LIVE_SERVICE_ACTIVE__=active
+__EURYPHOS_LIVE_SERVICE_SUB__=running
+__EURYPHOS_LIVE_SERVICE_ENABLED__=enabled
+__EURYPHOS_LIVE_SERVICE_PID__=4321
+__EURYPHOS_LIVE_RELEASE_PATH__=/opt/euryphos/releases/main-abc123-0123456789ab
+__EURYPHOS_LIVE_RELEASE_VERSION__=main-abc123
+__EURYPHOS_LIVE_BINARY_SHA256__=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+__EURYPHOS_LIVE_PROCESS_EXE__=/opt/euryphos/releases/main-abc123-0123456789ab/euryphos-server
+__EURYPHOS_LIVE_STORAGE_VARLIB__=/dev/mapper/data|102400000000|51200000000|50
+__EURYPHOS_LIVE_STORAGE_OPT__=/dev/mapper/apps|51200000000|25600000000|50
+__EURYPHOS_LIVE_MASTER_HEALTH__=ok
+__EURYPHOS_LIVE_DATABASE_HEALTH__=healthy
+__EURYPHOS_LIVE_DATABASE_PATH__=/var/lib/euryphos/euryphos.db
+__EURYPHOS_LIVE_DATABASE_SIZE_BYTES__=104857600
+`
+
+func TestParseExistingLiveInspectionOutput(t *testing.T) {
+	now := time.Date(2026, 11, 30, 17, 0, 0, 0, time.UTC)
+	got, err := parseExistingLiveInspectionOutput(validExistingLiveOutput, now)
+	if err != nil {
+		t.Fatalf("parse live inspection: %v", err)
+	}
+	if got.Service.Status != "passed" || got.InstalledRelease.Value != "main-abc123" ||
+		got.RunningProcess.Status != "passed" || got.MasterHealth.Status != "passed" ||
+		got.DatabaseHealth.Status != "passed" {
+		t.Fatalf("unexpected live inspection statuses: %+v", got)
+	}
+	if len(got.Storage) != 2 || got.Storage[0].FreeBytes != 51200000000 {
+		t.Fatalf("storage results were not parsed: %+v", got.Storage)
+	}
+	if got.DatabaseSizeBytes != 104857600 || !got.InspectedAt.Equal(now) {
+		t.Fatalf("database size or inspection time was not retained: %+v", got)
+	}
+}
+
+func TestParseExistingLiveInspectionDistinguishesUnavailableChecks(t *testing.T) {
+	output := strings.ReplaceAll(validExistingLiveOutput, "__EURYPHOS_LIVE_MASTER_HEALTH__=ok", "__EURYPHOS_LIVE_MASTER_HEALTH__=unavailable")
+	output = strings.ReplaceAll(output, "__EURYPHOS_LIVE_DATABASE_HEALTH__=healthy", "__EURYPHOS_LIVE_DATABASE_HEALTH__=unavailable")
+	got, err := parseExistingLiveInspectionOutput(output, time.Now())
+	if err != nil {
+		t.Fatalf("parse unavailable live checks: %v", err)
+	}
+	if got.MasterHealth.Status != "unknown" || got.DatabaseHealth.Status != "unknown" {
+		t.Fatalf("unavailable checks must not be represented as successful: %+v", got)
+	}
+}
+
+func TestParseExistingLiveInspectionRejectsUnsafePathsAndMalformedData(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		mutate func(string) string
+	}{
+		{name: "release path traversal", mutate: func(s string) string {
+			return strings.ReplaceAll(s, "/opt/euryphos/releases/main-abc123-0123456789ab", "/opt/euryphos/releases/../etc")
+		}},
+		{name: "database path outside data root", mutate: func(s string) string {
+			return strings.ReplaceAll(s, "/var/lib/euryphos/euryphos.db", "/etc/shadow")
+		}},
+		{name: "invalid checksum", mutate: func(s string) string {
+			return strings.ReplaceAll(s, strings.Repeat("a", 64), "not-a-checksum")
+		}},
+		{name: "missing marker", mutate: func(s string) string {
+			return strings.ReplaceAll(s, "__EURYPHOS_LIVE_SERVICE_ACTIVE__=active\n", "")
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := parseExistingLiveInspectionOutput(test.mutate(validExistingLiveOutput), time.Now()); err == nil {
+				t.Fatal("expected malformed or unsafe live inspection to be rejected")
+			}
+		})
+	}
+}
+
+func TestExistingLiveInspectionCommandIsReadOnlyAndUsesFixedTargets(t *testing.T) {
+	for _, useSudo := range []bool{false, true} {
+		command := existingLiveInspectionCommand(useSudo)
+		for _, required := range []string{
+			"/opt/euryphos/current",
+			"/opt/euryphos/releases/",
+			"/var/lib/euryphos",
+			"/etc/euryphos/euryphos.env",
+			"systemctl show",
+			"PRAGMA quick_check",
+			"PRAGMA foreign_key_check",
+			"curl -fsS",
+			"df -Pk",
+		} {
+			if !strings.Contains(command, required) {
+				t.Fatalf("live inspection command is missing %q", required)
+			}
+		}
+		for _, forbidden := range []string{
+			"systemctl stop", "systemctl start", "systemctl restart", "daemon-reload",
+			"VACUUM", "UPDATE ", "DELETE ", "INSERT ", "curl -X", "https://",
+		} {
+			if strings.Contains(command, forbidden) {
+				t.Fatalf("live inspection command contains mutating or external action %q", forbidden)
+			}
+		}
+		if useSudo && !strings.HasPrefix(command, "sudo -n bash -s") {
+			t.Fatalf("privileged live inspection command does not use non-interactive sudo: %q", command[:32])
+		}
+	}
+}
+
+func TestParseExistingLiveInspectionFlagsRunningBinaryMismatch(t *testing.T) {
+	output := strings.ReplaceAll(validExistingLiveOutput,
+		"/opt/euryphos/releases/main-abc123-0123456789ab/euryphos-server",
+		"/opt/euryphos/releases/old-release/euryphos-server")
+	got, err := parseExistingLiveInspectionOutput(output, time.Now())
+	if err != nil {
+		t.Fatalf("parse mismatched process: %v", err)
+	}
+	if got.RunningProcess.Status != "failed" {
+		t.Fatalf("running binary mismatch status = %q, want failed", got.RunningProcess.Status)
+	}
+}

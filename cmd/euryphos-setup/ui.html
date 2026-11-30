@@ -39,7 +39,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div id="connect-result" class="notice hidden"></div>
 <div id="existing-deployment-panel" class="notice hidden">
 <h3>Existing deployment · read-only inspection</h3>
-<p>Inspect the Master-held manifest through the verified SSH connection. This workflow does not change the remote host; repair, reconfiguration and upgrades remain disabled.</p>
+<p>Inspect the Master-held manifest and live service state through the verified SSH connection. Checks are read-only; repair, reconfiguration and upgrades remain disabled.</p>
 <button id="inspect-deployment-button" onclick="inspectExistingDeployment()">Inspect deployment manifest over SSH</button>
 <div id="existing-manifest-status" class="notice hidden"></div>
 <pre id="existing-manifest-detail">No manifest loaded.</pre>
@@ -50,7 +50,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <option value="master_repair">Master repair readiness</option>
 </select>
 </div>
-<div class="actions"><button id="existing-plan-button" onclick="buildExistingDeploymentPlan()">Generate read-only change plan</button></div>
+<div class="actions"><button id="existing-plan-button" onclick="buildExistingDeploymentPlan()">Re-read live server and generate review</button></div>
 <div id="existing-plan-status" class="notice hidden"></div>
 <pre id="existing-plan-detail">No change plan generated.</pre>
 </div>
@@ -315,6 +315,27 @@ function renderExistingDeploymentPlan(plan){
   lines.push("","Unsupported deployment reasons");
   for(const item of plan.unsupported_reasons)lines.push("- "+item);
  }
+ const live=plan.live_inspection||{};
+ lines.push("","Live preflight · observed "+(live.inspected_at?new Date(live.inspected_at).toLocaleString():"time unavailable"));
+ const checkRows=[
+  ["Service",live.service],
+  ["Installed release",live.installed_release],
+  ["Running process",live.running_process],
+  ["Master HTTP health",live.master_health],
+  ["SQLite integrity",live.database_health]
+ ];
+ for(const [label,check] of checkRows){
+  if(check)lines.push(label+": ["+(check.status||"unknown").toUpperCase()+"] "+(check.value||"not reported")+" · "+(check.detail||"No detail returned."));
+ }
+ if(live.database_path)lines.push("Database path: "+live.database_path);
+ if(live.database_size_bytes!==undefined)lines.push("Database file size: "+formatGiB(live.database_size_bytes));
+ for(const storage of (live.storage||[])){
+  lines.push("Storage "+storage.path+": ["+(storage.status||"unknown").toUpperCase()+"] "+(storage.filesystem||"filesystem unknown")+" · "+(storage.total_bytes?formatGiB(storage.total_bytes)+" total":"capacity unknown")+" · "+(storage.free_bytes!==undefined?formatGiB(storage.free_bytes)+" free":"free space unknown")+" · "+(storage.used_percent!==undefined?storage.used_percent+"% used":"utilization unknown")+" · "+(storage.detail||""));
+ }
+ if((plan.preflight_blockers||[]).length){
+  lines.push("","Live preflight blockers");
+  for(const item of plan.preflight_blockers)lines.push("- "+item);
+ }
  lines.push("","Potential operational impact");
  for(const item of (plan.impact||[]))lines.push("- "+item);
  lines.push("","Required checks before any future change");
@@ -322,17 +343,19 @@ function renderExistingDeploymentPlan(plan){
  lines.push("","This is a read-only assessment. It does not approve, execute, resume or roll back a lifecycle operation.");
  document.getElementById("existing-plan-detail").textContent=lines.join(String.fromCharCode(10));
  const status=document.getElementById("existing-plan-status");
- status.className="notice "+(plan.readiness==="blocked_unsupported_topology"?"warn":"good");
+ status.className="notice "+(plan.readiness==="reviewable_profile"?"good":"warn");
  status.textContent=plan.readiness==="blocked_unsupported_topology"
   ?"The manifest contains unsupported roles, components or topology. Review the blockers below; execution is unavailable."
-  :"The manifest matches the current Basic deployment profile. The change remains preview-only; execution and approval are not implemented.";
+  :plan.readiness==="blocked_live_preflight"
+   ?"The topology is recognized, but live preflight found unresolved conditions. Review the service, release, process, disk and database findings; execution remains unavailable."
+   :"The manifest and live preflight match the current Basic profile. This is still a preview only; execution and approval are not implemented.";
  status.classList.remove("hidden");
 }
 async function buildExistingDeploymentPlan(){
  const button=document.getElementById("existing-plan-button");
  const status=document.getElementById("existing-plan-status");
- button.disabled=true;button.textContent="Re-reading manifest and generating review…";
- status.className="notice";status.textContent="Refreshing the manifest over the verified SSH connection and classifying supported/unsupported deployment details.";
+ button.disabled=true;button.textContent="Inspecting live server and generating review…";
+ status.className="notice";status.textContent="Refreshing the manifest and read-only checks for systemd, active release version, running process, available storage, Master health and SQLite integrity over the verified SSH connection.";
  status.classList.remove("hidden");
  document.getElementById("existing-plan-detail").textContent="Generating plan…";
  try{
@@ -341,7 +364,7 @@ async function buildExistingDeploymentPlan(){
  }catch(e){
   status.className="notice bad";status.textContent=e.message;
  }finally{
-  button.disabled=false;button.textContent="Generate read-only change plan";
+  button.disabled=false;button.textContent="Re-read live server and generate review";
  }
 }
 function clearCredentials(){document.getElementById("password").value="";document.getElementById("keypass").value=""}
