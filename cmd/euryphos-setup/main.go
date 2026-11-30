@@ -45,6 +45,9 @@ func run() error {
 		return fmt.Errorf("generate local setup token: %w", err)
 	}
 	app := newSetupApp(hex.EncodeToString(tokenBytes))
+	if err := app.initializeJournal(); err != nil {
+		return fmt.Errorf("initialize durable Setup operation journal: %w", err)
+	}
 
 	knownHostsPath, err := localKnownHostsPath()
 	if err != nil {
@@ -86,6 +89,7 @@ mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapA
 	}
 	fmt.Println("The UI is bound to loopback only. The remote Debian server is managed through SSH; no remote desktop or pre-existing Master URL is required.")
 	fmt.Printf("Local SSH known-hosts file: %s\n", filepath.Clean(knownHostsPath))
+	fmt.Printf("Local Setup operation journal: %s\n", filepath.Clean(app.journalPath))
 	if runtime.GOOS == "windows" {
 		fmt.Println("Keep this terminal open while using Setup.")
 	}
