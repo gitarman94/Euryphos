@@ -50,6 +50,14 @@ const (
 	operationRecoveryManualReview operationRecoveryState = "manual_review_required"
 )
 
+type operationRollbackEligibility string
+
+const (
+	operationRollbackNotAssessed operationRollbackEligibility = "not_assessed"
+	operationRollbackNotAvailable operationRollbackEligibility = "not_available"
+	operationRollbackEligible operationRollbackEligibility = "eligible"
+)
+
 type operationJournal struct {
 	mu       sync.Mutex
 	path     string
@@ -80,9 +88,11 @@ type operationRecord struct {
 	Actions         []string               `json:"actions"`
 	Targets         []operationTarget      `json:"targets"`
 	Steps           []operationStep        `json:"steps"`
-	RecoveryState   operationRecoveryState `json:"recovery_state"`
-	RecoveryNotes   string                 `json:"recovery_notes,omitempty"`
-	Result          string                 `json:"result,omitempty"`
+	RecoveryState        operationRecoveryState        `json:"recovery_state"`
+	RecoveryNotes        string                        `json:"recovery_notes,omitempty"`
+	RollbackEligibility  operationRollbackEligibility  `json:"rollback_eligibility"`
+	RollbackNotes        string                        `json:"rollback_notes,omitempty"`
+	Result               string                        `json:"result,omitempty"`
 	Failure         string                 `json:"failure,omitempty"`
 	Events          []operationEvent       `json:"events"`
 }
@@ -268,6 +278,11 @@ func validateOperationRecord(record operationRecord) error {
 	default:
 		return fmt.Errorf("unknown operation state %q", record.State)
 	}
+	switch record.RollbackEligibility {
+	case operationRollbackNotAssessed, operationRollbackNotAvailable, operationRollbackEligible:
+	default:
+		return fmt.Errorf("unknown rollback eligibility %q", record.RollbackEligibility)
+	}
 	if record.CreatedAt.IsZero() || record.UpdatedAt.IsZero() {
 		return errors.New("record timestamps are missing")
 	}
@@ -365,6 +380,8 @@ func (j *operationJournal) createPlan(plan *setupPlan) error {
 		Targets: []operationTarget{target},
 		RecoveryState: operationRecoveryNotRequired,
 		RecoveryNotes: "No remote changes have been approved or started.",
+		RollbackEligibility: operationRollbackNotAvailable,
+		RollbackNotes: "This is a clean initial installation on a target where Euryphos was not detected. There is no prior Euryphos release to roll back to; partial failures require manual host inspection and the installer’s own documented failure handling.",
 		Steps: []operationStep{
 			{ID: "transfer_installer", TargetID: target.ID, Name: "Transfer pinned installer over verified SSH", State: operationStepPending, ResumePolicy: "inspect_before_retry", RollbackPolicy: "not_applicable"},
 			{ID: "run_installer", TargetID: target.ID, Name: "Run approved installer and capture its outcome", State: operationStepPending, ResumePolicy: "manual_review", RollbackPolicy: "manual_review"},
