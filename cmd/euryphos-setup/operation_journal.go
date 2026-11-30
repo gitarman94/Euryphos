@@ -504,7 +504,7 @@ func validateSetupOperationRecord(record setupOperationRecord) error {
 			record.Plan.TargetSnapshot.Host == "" {
 			return errors.New("existing-deployment upgrade target snapshot is missing")
 		}
-		if record.Plan.Operation != "upgrade" ||
+		if !legacyCancelled && (record.Plan.Operation != "upgrade" ||
 			!setupPlanDigestPattern.MatchString(record.Plan.ManifestSHA256) ||
 			!setupManifestUUIDPattern.MatchString(record.Plan.DeploymentID) ||
 			!setupManifestUUIDPattern.MatchString(record.Plan.MasterNodeID) ||
@@ -527,7 +527,7 @@ func validateSetupOperationRecord(record setupOperationRecord) error {
 				record.Plan.TargetSnapshot.Version != record.Target.Version ||
 				record.Plan.TargetSnapshot.Architecture != record.Target.Architecture)) {
 			return errors.New("existing-deployment upgrade journal metadata is incomplete")
-		}
+		})
 	}
 	if record.Kind == "upgrade" {
 		approvalRequired := record.State == "approved_pending_execution" || record.State == "running" ||
