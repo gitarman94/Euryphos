@@ -1,0 +1,236 @@
+package main
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func existingUpgradeFixture() (targetState, setupDeploymentManifest, setupExistingServiceInfo) {
+	state := targetState{
+		Host: "euryphos-master.example.test", Port: 22, Username: "root",
+		OS: "Debian", Version: "13", Architecture: "x86_64",
+		CanRoot: true, Connected: true, ExistingInstallation: true,
+		Fingerprint: "SHA256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		GitHubAccess: "https_verified", PackageMirrors: "verified",
+	}
+	manifest := validSetupDeploymentManifest()
+	service := setupExistingServiceInfo{
+		ActiveState: "active", Version: "1.0.0",
+		DatabasePath: "/var/lib/euryphos/euryphos.db", DatabaseSizeBytes: 4096,
+	}
+	return state, manifest, service
+}
+
+func existingUpgradeInstallerFixture() []byte {
+	return []byte(`#!/usr/bin/env bash
+case "$MODE" in install|upgrade)
+confirm_upgrade_window
+EURYPHOS_CONFIRM_UPGRADE
+EURYPHOS_SOURCE_BUILD
+stage_deployment_manifest
+restore_previous_installation()
+PRAGMA integrity_check
+systemctl restart "$SERVICE"
+API health check failed
+pre-upgrade SQLite backup
+`)
+}
+
+func TestExistingServiceInspectionParsesReadOnlyMetadata(t *testing.T) {
+	output := setupExistingServiceStatusMarker + "ready|active|main-0123456789ab|/var/lib/euryphos/euryphos.db|4096|loaded\n"
+	got, err := parseExistingServiceInspectionOutput(output)
+	if err != nil {
+		t.Fatalf("parse valid service status: %v", err)
+	}
+	if got.ActiveState != "active" || got.Version != "main-0123456789ab" ||
+		got.DatabasePath != "/var/lib/euryphos/euryphos.db" || got.DatabaseSizeBytes != 4096 {
+		t.Fatalf("unexpected service status: %+v", got)
+	}
+}
+
+func TestExistingServiceInspectionRejectsUnsafeOrIncompleteMetadata(t *testing.T) {
+	tests := []struct {
+		name   string
+		output string
+	}{
+		{"missing marker", "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|loaded\n"},
+		{"unsafe config", setupExistingServiceStatusMarker + "unsafe_config\n"},
+		{"release outside managed tree", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/etc/passwd|4096|loaded\n"},
+		{"database traversal", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/../etc/passwd|4096|loaded\n"},
+		{"invalid database size", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|0|loaded\n"},
+		{"unknown service state", setupExistingServiceStatusMarker + "ready|unknown|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|loaded\n"},
+		{"not systemd loaded", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|not-loaded\n"},
+		{"trailing metadata", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|loaded|secret\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := parseExistingServiceInspectionOutput(test.output); err == nil {
+				t.Fatal("unsafe or incomplete service metadata was accepted")
+			}
+		})
+	}
+}
+
+func TestExistingServiceInspectionScriptIsReadOnly(t *testing.T) {
+	for _, forbidden := range []string{
+		"chmod ", "chown ", "mkdir ", "touch ", "rm ", "mv ",
+		"apt-get ", "systemctl stop", "systemctl restart", "systemctl start",
+		"curl ", "wget ", "tee ", " > ",
+	} {
+		if strings.Contains(setupExistingServiceStatusScript, forbidden) {
+			t.Fatalf("existing-service inspection script contains mutating or network command %q", forbidden)
+		}
+	}
+	if strings.Contains(setupExistingServiceStatusScript, "cat -- \"$config\"") {
+		t.Fatal("inspection script must not emit protected server configuration")
+	}
+}
+
+func TestExistingUpgradeInstallerRequiresBackupAndRollbackContract(t *testing.T) {
+	if err := validateExistingUpgradeInstaller(existingUpgradeInstallerFixture()); err != nil {
+		t.Fatalf("supported installer contract rejected: %v", err)
+	}
+	incomplete := strings.ReplaceAll(string(existingUpgradeInstallerFixture()), "restore_previous_installation()", "")
+	if err := validateExistingUpgradeInstaller([]byte(incomplete)); err == nil {
+		t.Fatal("installer without rollback contract was accepted")
+	}
+	if err := validateExistingUpgradeInstaller([]byte("install|upgrade)")); err == nil {
+		t.Fatal("installer without the required upgrade safeguards was accepted")
+	}
+	if err := validateExistingUpgradeInstaller(make([]byte, (2<<20)+1)); err == nil {
+		t.Fatal("oversized installer was accepted")
+	}
+}
+
+func TestExistingUpgradePreflightRequiresConsistentSupportedDeployment(t *testing.T) {
+	state, manifest, service := existingUpgradeFixture()
+	if err := validateExistingUpgradePreflight(state, manifest, service); err != nil {
+		t.Fatalf("valid existing deployment rejected: %v", err)
+	}
+	tests := []struct {
+		name   string
+		change func(*targetState, *setupDeploymentManifest, *setupExistingServiceInfo)
+	}{
+		{"not root-capable", func(s *targetState, _ *setupDeploymentManifest, _ *setupExistingServiceInfo) { s.CanRoot = false }},
+		{"not connected", func(s *targetState, _ *setupDeploymentManifest, _ *setupExistingServiceInfo) { s.Connected = false }},
+		{"different deployment profile", func(_ *targetState, m *setupDeploymentManifest, _ *setupExistingServiceInfo) { m.Profile = "multi-node" }},
+		{"multiple nodes", func(_ *targetState, m *setupDeploymentManifest, _ *setupExistingServiceInfo) { m.Nodes = append(m.Nodes, m.Nodes[0]) }},
+		{"wrong architecture", func(s *targetState, _ *setupDeploymentManifest, _ *setupExistingServiceInfo) { s.Architecture = "aarch64" }},
+		{"release differs from manifest", func(_ *targetState, _ *setupDeploymentManifest, v *setupExistingServiceInfo) { v.Version = "0.9.9" }},
+		{"GitHub HTTPS unavailable", func(s *targetState, _ *setupDeploymentManifest, _ *setupExistingServiceInfo) { s.GitHubAccess = "tcp_only" }},
+		{"APT signature check failed", func(s *targetState, _ *setupDeploymentManifest, _ *setupExistingServiceInfo) { s.PackageMirrors = "failed" }},
+		{"unsupported service state", func(_ *targetState, _ *setupDeploymentManifest, v *setupExistingServiceInfo) { v.ActiveState = "unknown" }},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			s, m, v := existingUpgradeFixture()
+			test.change(&s, &m, &v)
+			if err := validateExistingUpgradePreflight(s, m, v); err == nil {
+				t.Fatal("unsupported or inconsistent deployment was accepted")
+			}
+		})
+	}
+}
+
+func TestExistingDeploymentManifestDigestBindsObservedFileMetadata(t *testing.T) {
+	manifest := validSetupDeploymentManifest()
+	file := setupManifestFileInfo{Owner: "euryphos:euryphos", Mode: "0600", SizeBytes: 1024, DataDirectoryMode: "0700", DeploymentDirectoryMode: "0700"}
+	first, err := deploymentManifestDigest(manifest, file)
+	if err != nil { t.Fatal(err) }
+	second, err := deploymentManifestDigest(manifest, file)
+	if err != nil { t.Fatal(err) }
+	if first != second { t.Fatal("identical inspected state must have a stable digest") }
+	file.SizeBytes++
+	changedFile, err := deploymentManifestDigest(manifest, file)
+	if err != nil { t.Fatal(err) }
+	if changedFile == first { t.Fatal("manifest digest did not bind protected file metadata") }
+	manifest.UpdatedAt = "2026-11-30T11:00:00Z"
+	changedManifest, err := deploymentManifestDigest(manifest, file)
+	if err != nil { t.Fatal(err) }
+	if changedManifest == changedFile { t.Fatal("manifest digest did not bind deployment manifest contents") }
+}
+
+func TestExistingUpgradeOperationJournalPersistsExplicitApproval(t *testing.T) {
+	state, manifest, service := existingUpgradeFixture()
+	manifestHash, err := deploymentManifestDigest(manifest, setupManifestFileInfo{
+		Owner: "euryphos:euryphos", Mode: "0600", SizeBytes: 1024,
+		DataDirectoryMode: "0700", DeploymentDirectoryMode: "0700",
+	})
+	if err != nil { t.Fatal(err) }
+	now := time.Now().UTC()
+	plan := &setupPlan{
+		ID: "0123456789abcdef0123456789abcdef",
+		CreatedAt: now, ExpiresAt: now.Add(15*time.Minute),
+		Profile: manifest.Profile, Operation: "upgrade",
+		SourceCommit: "0123456789abcdef0123456789abcdef01234567",
+		InstallerSHA256: "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+		Target: state, targetRef: &targetConnection{},
+		Existing: &setupExistingDeploymentFacts{
+			ManifestSHA256: manifestHash, DeploymentID: manifest.DeploymentID,
+			MasterNodeID: manifest.MasterNodeID, MasterVersion: service.Version,
+			AfterMasterVersion: "main-0123456789ab", ServiceState: service.ActiveState,
+			DatabasePath: service.DatabasePath, DatabaseSizeBytes: service.DatabaseSizeBytes,
+		},
+		Actions: []string{"Create a verified backup", "Activate a pinned upgrade and verify health"},
+	}
+	plan.Digest, err = calculateSetupPlanDigest(plan)
+	if err != nil { t.Fatal(err) }
+	record, err := newSetupOperationRecord(plan, "upgrade")
+	if err != nil { t.Fatalf("create upgrade journal record: %v", err) }
+	if len(record.Steps) != 5 || record.Steps[0].ID != "preflight" {
+		t.Fatalf("upgrade-specific steps were not journaled: %+v", record.Steps)
+	}
+	store, err := openSetupOperationStore(t.TempDir())
+	if err != nil { t.Fatal(err) }
+	if err := store.Create(record); err != nil { t.Fatalf("persist plan: %v", err) }
+	record.State = "approved_pending_execution"
+	approvedAt := time.Now().UTC()
+	record.ApprovedAt = &approvedAt
+	record.UpdatedAt = approvedAt
+	if err := store.Update(record); err != nil { t.Fatalf("persist explicit approval: %v", err) }
+	got, err := store.Get(plan.ID)
+	if err != nil { t.Fatalf("read approved journal record: %v", err) }
+	if got.State != "approved_pending_execution" || got.ApprovedAt == nil ||
+		got.Plan.ManifestSHA256 != manifestHash || got.Plan.BeforeMasterVersion != "1.0.0" ||
+		got.Plan.AfterMasterVersion != "main-0123456789ab" {
+		t.Fatalf("approved upgrade state was not durable: %+v", got)
+	}
+}
+
+func TestExistingDeploymentPlanRejectsUnsupportedOperationsAndMissingTarget(t *testing.T) {
+	app := newSetupApp("local-token")
+	handler := app.localOnly(app.requireLocalToken(app.createExistingDeploymentPlan))
+	request := httptest.NewRequest(http.MethodPost, "/api/deployment/plan", strings.NewReader(`{"operation":"repair"}`))
+	request.RemoteAddr = "127.0.0.1:5000"
+	request.Header.Set("X-Euryphos-Setup-Token", "local-token")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("unsupported lifecycle operation status = %d, want %d", recorder.Code, http.StatusBadRequest)
+	}
+	request = httptest.NewRequest(http.MethodPost, "/api/deployment/plan", strings.NewReader(`{"operation":"upgrade"}`))
+	request.RemoteAddr = "127.0.0.1:5000"
+	request.Header.Set("X-Euryphos-Setup-Token", "local-token")
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusConflict {
+		t.Fatalf("missing target status = %d, want %d", recorder.Code, http.StatusConflict)
+	}
+}
+
+func TestExistingDeploymentApprovalNeverStartsExecution(t *testing.T) {
+	app := newSetupApp("local-token")
+	handler := app.localOnly(app.requireLocalToken(app.approveExistingDeploymentPlan))
+	request := httptest.NewRequest(http.MethodPost, "/api/deployment/approve", strings.NewReader(`{"plan_id":"0123456789abcdef0123456789abcdef","digest":"abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"}`))
+	request.RemoteAddr = "127.0.0.1:5000"
+	request.Header.Set("X-Euryphos-Setup-Token", "local-token")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusConflict {
+		t.Fatalf("approval without a connected target/plan status = %d, want %d", recorder.Code, http.StatusConflict)
+	}
+	if app.installing {
+		t.Fatal("approval handler must not start the remote lifecycle executor")
+	}
+}
