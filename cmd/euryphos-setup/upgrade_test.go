@@ -535,6 +535,7 @@ func TestUpgradeInstallerModeProvidesBackupActivationAndDatabasePreservation(t *
 	for _, required := range []string{
 		"EURYPHOS_SOURCE_ARCHIVE_PATH", "EURYPHOS_SOURCE_ARCHIVE_SHA256",
 		"EURYPHOS_CONFIRM_UPGRADE", "sha256sum -c -", "go build",
+		"flock -n 9", "cmp -s", "restore_upgrade_file", "candidate service state",
 		"PRAGMA integrity_check", "database.sqlite.sha256",
 		"upgrade_rollback", "daemon-reload",
 		"__EURYPHOS_UPGRADE_ROLLBACK__=application_restored_database_preserved",
