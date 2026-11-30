@@ -329,6 +329,23 @@ func runRestoreDatabaseCLI(args []string) error {
 	return nil
 }
 
+func validateSQLiteSidecars(dbPath string) error {
+	for _, suffix := range []string{"-wal", "-shm"} {
+		sidecar := dbPath + suffix
+		info, err := os.Lstat(sidecar)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("inspect SQLite sidecar %s: %w", sidecar, err)
+		}
+		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("unsafe SQLite sidecar file: %s", sidecar)
+		}
+	}
+	return nil
+}
+
 func restoreSQLiteDatabase(dbPath, backupDir, name string) (string, error) {
 	if !maintenanceBackupName.MatchString(name) || filepath.Base(name) != name { return "", errors.New("invalid backup file name") }
 	if err := privateDirectory(backupDir); err != nil { return "", fmt.Errorf("secure backup directory: %w", err) }
@@ -339,6 +356,11 @@ func restoreSQLiteDatabase(dbPath, backupDir, name string) (string, error) {
 	if !dbInfo.Mode().IsRegular() || dbInfo.Mode()&os.ModeSymlink != 0 { return "", errors.New("current database must be a regular non-symlink file") }
 	stat, ok := dbInfo.Sys().(*syscall.Stat_t)
 	if !ok { return "", errors.New("could not read current database ownership") }
+	// Inspect sidecars before SQLite opens the live database. In particular,
+	// never let a WAL/SHM symlink be followed during the checkpoint below.
+	if err := validateSQLiteSidecars(dbPath); err != nil {
+		return "", fmt.Errorf("validate current SQLite sidecars before restore: %w", err)
+	}
 
 	now := time.Now().UTC()
 	rollbackName := "euryphos-pre-restore-" + now.Format("20060102T150405Z") + "-" + uuid()[:8] + ".sqlite"
@@ -355,12 +377,21 @@ func restoreSQLiteDatabase(dbPath, backupDir, name string) (string, error) {
 	if err := os.Chown(rollbackPath, int(stat.Uid), int(stat.Gid)); err != nil { _ = os.Remove(rollbackPath); return "", fmt.Errorf("preserve backup ownership: %w", err) }
 	if err := verifySQLiteBackup(rollbackPath); err != nil { _ = os.Remove(rollbackPath); return "", fmt.Errorf("pre-restore snapshot verification failed: %w", err) }
 
+	if err := validateSQLiteSidecars(dbPath); err != nil {
+		_ = os.Remove(rollbackPath)
+		return "", fmt.Errorf("revalidate SQLite sidecars after checkpoint: %w", err)
+	}
 	for _, suffix := range []string{"-wal", "-shm"} {
 		sidecar := dbPath + suffix
-		if info, err := os.Lstat(sidecar); err == nil {
-			if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 { _ = os.Remove(rollbackPath); return "", fmt.Errorf("unsafe SQLite sidecar file: %s", sidecar) }
-			if err := os.Remove(sidecar); err != nil { _ = os.Remove(rollbackPath); return "", fmt.Errorf("remove checkpointed SQLite sidecar: %w", err) }
-		} else if !errors.Is(err, os.ErrNotExist) { _ = os.Remove(rollbackPath); return "", err }
+		if _, err := os.Lstat(sidecar); err == nil {
+			if err := os.Remove(sidecar); err != nil {
+				_ = os.Remove(rollbackPath)
+				return "", fmt.Errorf("remove checkpointed SQLite sidecar: %w", err)
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			_ = os.Remove(rollbackPath)
+			return "", err
+		}
 	}
 	staging := dbPath + ".restore-staging-" + uuid()
 	input, err := os.Open(source)

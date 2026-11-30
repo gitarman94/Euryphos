@@ -2267,6 +2267,78 @@ func TestRestoreSQLiteDatabaseValidatesAndPreservesRollbackSnapshot(t *testing.T
 }
 
 
+func TestRestoreRejectsSQLiteSidecarSymlinkBeforeOpeningLiveDatabase(t *testing.T) {
+	root := t.TempDir()
+	dbPath := filepath.Join(root, "restore-sidecar.db")
+	backupDir := filepath.Join(root, "backups")
+	if err := os.MkdirAll(backupDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := openDatabase(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	performRequest(t, apiRoutes(&Server{db: db}), http.MethodPost, "/api/v1/auth/setup", "",
+		`{"username":"sidecar-admin","password":"sidecar-admin-password-long"}`, http.StatusOK)
+	if _, err := db.ExecContext(ctx,
+		"INSERT INTO machine_groups(name,description,group_type) VALUES('Preserve before sidecar check','must remain','static')"); err != nil {
+		t.Fatal(err)
+	}
+	backupName := "euryphos-backup-" + time.Now().UTC().Format("20060102T150405Z") + "-51deca01.sqlite"
+	backupPath := filepath.Join(backupDir, backupName)
+	if err := sqliteSnapshot(ctx, db, backupPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	targetPath := filepath.Join(root, "wal-target")
+	targetContents := []byte("do not modify a symlink target")
+	if err := os.WriteFile(targetPath, targetContents, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(targetPath, dbPath+"-wal"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := restoreSQLiteDatabase(dbPath, backupDir, backupName); err == nil ||
+		!strings.Contains(err.Error(), "unsafe SQLite sidecar file") {
+		t.Fatalf("expected unsafe WAL symlink to be rejected before open, got %v", err)
+	}
+	afterTarget, err := os.ReadFile(targetPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(afterTarget) != string(targetContents) {
+		t.Fatalf("SQLite touched the symlink target before rejecting the sidecar: %q", afterTarget)
+	}
+
+	restored, err := openDatabase(dbPath)
+	if err != nil {
+		t.Fatalf("live database was changed by sidecar rejection: %v", err)
+	}
+	defer restored.Close()
+	var preserved int
+	if err := restored.QueryRow("SELECT count(*) FROM machine_groups WHERE name='Preserve before sidecar check'").Scan(&preserved); err != nil {
+		t.Fatal(err)
+	}
+	if preserved != 1 {
+		t.Fatalf("live database row changed after sidecar rejection: %d", preserved)
+	}
+	entries, err := os.ReadDir(backupDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != backupName {
+		t.Fatalf("sidecar rejection left an unexpected rollback/staging file: %+v", entries)
+	}
+}
+
 func TestRestoreAuditFailureRollsBackOriginalDatabase(t *testing.T) {
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "restore-audit-failure.db")
