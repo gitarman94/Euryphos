@@ -21,7 +21,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <main>
 <div class="brand">EURYPHOS · DEPLOYMENT SETUP</div>
 <div class="intro"><h1>Install to a remote server</h1><p>Run Setup from your workstation. This browser UI is served only on the workstation loopback interface. The target Debian server does not need a desktop, browser or pre-installed Euryphos services. The initial management connection is SSH.</p></div>
-<div class="steps"><div class="step active" id="step-1">1 · Connect</div><div class="step" id="step-2">2 · Inspect / layout</div><div class="step" id="step-3">3 · Review</div><div class="step" id="step-4">4 · Install</div></div>
+<div class="steps"><div class="step active" id="step-1">1 · Connect</div><div class="step" id="step-2">2 · Inspect / layout</div><div class="step" id="step-3">3 · Review / approve</div><div class="step" id="step-4">4 · Execute (P1.5.4)</div></div>
 
 <section id="connect">
 <h2>Connect to the target server</h2><p class="help">Enter the SSH endpoint and credentials for an account with root access. Credentials are held in memory for this Setup session only.</p>
@@ -46,14 +46,24 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 
 <section id="existing" class="hidden">
 <h2>Existing Euryphos deployment</h2>
-<p class="help">The remote host already contains Euryphos. This screen only reads the protected deployment manifest over the verified SSH connection. It does not install, restart, reconfigure or change files on the server.</p>
+<p class="help">The remote host already contains Euryphos. Setup can inspect the protected manifest and prepare a digest-bound upgrade plan for the supported single-node Master + embedded SQLite profile. This increment records approval only; it does not execute the upgrade or change the remote server.</p>
 <div class="notice warn" id="existing-target">Existing installation detected. Clean installation is disabled for this target.</div>
 <div class="actions">
 <button id="inspect-manifest-button" onclick="inspectExistingDeployment()">Inspect deployment manifest (read-only)</button>
+<button id="plan-upgrade-button" onclick="goExistingUpgradePlan()" disabled>Prepare upgrade plan</button>
 <button class="secondary" onclick="backToConnect()">Back</button>
 </div>
 <div id="manifest-inspection-result" class="notice hidden"></div>
 <div id="manifest-view" class="plan hidden"></div>
+<div id="existing-upgrade-plan-panel" class="hidden">
+ <h3>Existing-deployment upgrade review</h3>
+ <p class="help">The plan is bound to the freshly inspected manifest, SSH host-key fingerprint, service/database state, pinned source commit and installer checksum. It expires after 15 minutes.</p>
+ <div id="existing-upgrade-plan-meta" class="plan"></div>
+ <h3>Actions and impact</h3><ol id="existing-upgrade-actions"></ol>
+ <div class="notice warn">Approval is durable and one-time, but execution is deliberately unavailable in P1.5.3. No package installation, file write, backup, service restart or other remote change is performed by this approval action. P1.5.4 adds the executor and recovery/reconciliation contract.</div>
+ <div class="actions"><button id="approve-upgrade-button" onclick="approveExistingUpgrade()" disabled>Approve upgrade plan (record only)</button></div>
+ <div id="existing-upgrade-approval-result" class="notice hidden"></div>
+</div>
 </section>
 
 <section id="layout" class="hidden">
@@ -113,6 +123,8 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 const setupToken="__EURYPHOS_SETUP_TOKEN__";
 let targetState=null;
 let planState=null;
+let existingManifestState=null;
+let existingUpgradePlanState=null;
 let pollHandle=null;
 async function api(path,body){
  const response=await fetch(path,{method:body===undefined?"GET":"POST",headers:{"Content-Type":"application/json","X-Euryphos-Setup-Token":setupToken},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store"});
@@ -278,6 +290,70 @@ async function inspectExistingDeployment(){
   result.className="notice bad";result.textContent=error.message;
  }finally{button.disabled=false}
 }
+ async function goExistingUpgradePlan(){
+  if(!existingManifestState){return}
+  const button=document.getElementById("plan-upgrade-button");
+  const result=document.getElementById("manifest-inspection-result");
+  button.disabled=true;
+  result.className="notice";result.textContent="Rechecking the deployment, active release, service state, SQLite path and signed APT repositories; resolving a pinned source build.";result.classList.remove("hidden");
+  existingUpgradePlanState=null;
+  try{
+   const response=await api("/api/deployment/plan",{operation:"upgrade"});
+   existingUpgradePlanState=response.data.plan;
+   renderExistingUpgradePlan(existingUpgradePlanState);
+   document.getElementById("existing-upgrade-plan-panel").classList.remove("hidden");
+   result.className="notice good";result.textContent="Upgrade plan prepared and journaled. No remote changes were made.";
+   step(3);await refreshJournal();
+  }catch(error){
+   result.className="notice bad";result.textContent=error.message;
+  }finally{button.disabled=false}
+ }
+ function renderExistingUpgradePlan(plan){
+  const meta=document.getElementById("existing-upgrade-plan-meta");
+  meta.replaceChildren();
+  const facts=plan.existing||{};
+  const rows=[
+   ["Plan ID",plan.id],
+   ["Plan digest (SHA-256)",plan.digest],
+   ["Target",plan.target.host+":"+plan.target.port+" · "+plan.target.username],
+   ["Verified SSH host key",plan.target.fingerprint||"Not available"],
+   ["Deployment ID",facts.deployment_id],
+   ["Master node ID",facts.master_node_id],
+   ["Manifest SHA-256",facts.manifest_sha256],
+   ["Profile",plan.profile],
+   ["Master version",facts.master_version+" → "+facts.after_master_version],
+   ["Service state at review",facts.service_state],
+   ["SQLite database",facts.database_path+" · "+Number(facts.database_size_bytes).toLocaleString()+" bytes"],
+   ["Pinned source commit",plan.source_commit],
+   ["Installer SHA-256",plan.installer_sha256],
+   ["Created",new Date(plan.created_at).toLocaleString()],
+   ["Expires",new Date(plan.expires_at).toLocaleString()]
+  ];
+  for(const [label,value] of rows){
+   const key=document.createElement("div"),val=document.createElement("div");
+   key.className="muted";key.textContent=label;val.className="mono";val.textContent=value===undefined||value===null||value===""?"—":String(value);meta.append(key,val);
+  }
+  const actions=document.getElementById("existing-upgrade-actions");actions.replaceChildren();
+  for(const item of plan.actions){const li=document.createElement("li");li.textContent=item;actions.append(li)}
+  document.getElementById("approve-upgrade-button").disabled=false;
+  document.getElementById("existing-upgrade-approval-result").classList.add("hidden");
+ }
+ async function approveExistingUpgrade(){
+  if(!existingUpgradePlanState)return;
+  const button=document.getElementById("approve-upgrade-button");
+  const result=document.getElementById("existing-upgrade-approval-result");
+  button.disabled=true;
+  result.className="notice";result.textContent="Re-reading the manifest and verifying the host key, active release, SQLite file and package/source preflight. No remote changes will be made.";result.classList.remove("hidden");
+  try{
+   const response=await api("/api/deployment/approve",{plan_id:existingUpgradePlanState.id,digest:existingUpgradePlanState.digest});
+   if(response.data.status!=="approval_recorded"||response.data.execution_available!==false)throw new Error("The workstation did not confirm approval-only mode.");
+   result.className="notice good";result.textContent=response.data.message;
+   existingUpgradePlanState=null;
+   await refreshJournal();
+  }catch(error){
+   result.className="notice bad";result.textContent=error.message;button.disabled=false;
+  }
+ }
 function showConnectError(message){const box=document.getElementById("connect-result");box.className="notice bad";box.textContent=message;box.classList.remove("hidden")}
 function clearCredentials(){document.getElementById("password").value="";document.getElementById("keypass").value=""}
 async function goReview(){
