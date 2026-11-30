@@ -30,7 +30,7 @@ func normalizeRepairListenPort(address, requestedPort string) (string, error) {
 	if err != nil || port < 1 || port > 65535 {
 		return "", fmt.Errorf("listener port %q must be an integer from 1 to 65535", requestedPort)
 	}
-	if strings.ContainsAny(host, " 	
+	if strings.TrimSpace(host) != host || strings.ContainsAny(host, " \t\r\n'\\\";$|&<>\\\\") {
 '";$\x60|&<>\\") {
 		return "", errors.New("listener bind address contains unsupported characters")
 	}
