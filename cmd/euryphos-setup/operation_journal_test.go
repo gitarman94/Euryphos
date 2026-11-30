@@ -193,7 +193,7 @@ func TestBuildRecoveryVerificationCommandIsReadOnlyAndPinned(t *testing.T) {
 			t.Fatalf("recovery verification command is missing %q", required)
 		}
 	}
-	if strings.Contains(command, "EURYPHOS_SOURCE_BUILD") || strings.Contains(command, " bash ") || strings.Contains(command, " install") {
+	if strings.Contains(command, "EURYPHOS_SOURCE_BUILD") || strings.Contains(command, "bash ") || strings.Contains(command, "chmod ") {
 		t.Fatal("recovery verification command must not re-run the installer or change the target")
 	}
 	sudoCommand, err := buildRecoveryVerificationCommand(commit, true)
