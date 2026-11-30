@@ -21,7 +21,13 @@ func TestFinalRollbackBackupScriptRequiresStoppedServiceAndMatchesBaseline(t *te
 	baselineDigest,err:=calculateExistingOperationActivationBaselineDigest(op,baseline);if err!=nil{t.Fatal(err)}
 	baseline.Digest=baselineDigest
 	op.ExistingOperation.ActivationBaseline=&baseline
-	op.Steps=append(op.Steps,setupOperationStep{Name:"activation_preflight",Status:"succeeded",StartedAt:ptrTime(now.Add(time.Minute+31*time.Second)),FinishedAt:ptrTime(now.Add(2*time.Minute))})
+	op.Steps=append(op.Steps,
+		setupOperationStep{Name:"activation_preflight",Status:"succeeded",StartedAt:ptrTime(now.Add(time.Minute+31*time.Second)),FinishedAt:ptrTime(now.Add(2*time.Minute))},
+		setupOperationStep{Name:"service_quiescence",Status:"succeeded",StartedAt:ptrTime(now.Add(2*time.Minute+5*time.Second)),FinishedAt:ptrTime(now.Add(2*time.Minute+30*time.Second)),Detail:"Test-only verified service quiescence."},
+	)
+	op.ExistingOperation.ServiceQuiescedAt=ptrTime(now.Add(2*time.Minute+30*time.Second))
+	op.ExistingOperation.ServiceQuiescenceMode="stopped_active"
+	op.ExistingOperation.ServiceQuiescenceReceiptSHA256=strings.Repeat("6",64)
 	name,err:=existingOperationFinalBackupName(op,now.Add(3*time.Minute));if err!=nil{t.Fatal(err)}
 	command,err:=existingOperationFinalBackupCommand(op,name,true);if err!=nil{t.Fatal(err)}
 	for _,required:=range []string{"ActiveState","inactive","MainPID","/opt/euryphos/current","/etc/systemd/system/euryphos.service","/etc/euryphos/euryphos.env",`backup_dir="$data_root/backups"`,"root:euryphos:640:1","sqlite3 -readonly",".backup","PRAGMA quick_check","PRAGMA foreign_key_check","PRAGMA user_version","is_primary=1","sync -f"}{
