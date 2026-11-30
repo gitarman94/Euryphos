@@ -366,6 +366,27 @@ func (j *operationJournal) createPlan(plan *setupPlan) error {
 	if plan == nil || plan.ID == "" || plan.Digest == "" || plan.Target.Host == "" || plan.Target.Port < 1 || plan.Target.Username == "" {
 		return errors.New("cannot journal an incomplete deployment plan")
 	}
+	operationType := plan.OperationType
+	if operationType == "" {
+		operationType = "initial_install"
+	}
+	var steps []operationStep
+	switch operationType {
+	case "initial_install":
+		steps = []operationStep{
+			{ID: "transfer_installer", TargetID: "target-1", Name: "Transfer pinned installer over verified SSH", State: operationStepPending, ResumePolicy: "inspect_before_retry", RollbackPolicy: "not_applicable"},
+			{ID: "run_installer", TargetID: "target-1", Name: "Run approved installer and capture its outcome", State: operationStepPending, ResumePolicy: "manual_review", RollbackPolicy: "manual_review"},
+			{ID: "verify_master", TargetID: "target-1", Name: "Verify the Master health endpoint", State: operationStepPending, ResumePolicy: "safe_after_reconnect", RollbackPolicy: "not_applicable"},
+		}
+	case repairOperationType:
+		steps = []operationStep{
+			{ID: "transfer_installer", TargetID: "target-1", Name: "Transfer pinned repair installer over verified SSH", State: operationStepPending, ResumePolicy: "inspect_before_retry", RollbackPolicy: "not_applicable"},
+			{ID: "run_repair", TargetID: "target-1", Name: "Run the approved bounded repair mode", State: operationStepPending, ResumePolicy: "manual_review", RollbackPolicy: "manual_review"},
+			{ID: "verify_repair", TargetID: "target-1", Name: "Re-verify deployment identity, release and service state", State: operationStepPending, ResumePolicy: "safe_after_reconnect", RollbackPolicy: "not_applicable"},
+		}
+	default:
+		return fmt.Errorf("unsupported Setup operation type %q", operationType)
+	}
 	now := time.Now().UTC()
 	target := operationTarget{
 		ID: "target-1", Host: plan.Target.Host, Port: plan.Target.Port,
@@ -373,7 +394,7 @@ func (j *operationJournal) createPlan(plan *setupPlan) error {
 		Version: plan.Target.Version, Architecture: plan.Target.Architecture,
 	}
 	record := operationRecord{
-		ID: plan.ID, Type: "initial_install", State: operationPlanned,
+		ID: plan.ID, Type: operationType, State: operationPlanned,
 		CreatedAt: plan.CreatedAt.UTC(), UpdatedAt: now, ExpiresAt: plan.ExpiresAt.UTC(),
 		PlanDigest: plan.Digest, Profile: plan.Profile, SourceCommit: plan.SourceCommit,
 		InstallerSHA256: plan.InstallerSHA256, Actions: append([]string(nil), plan.Actions...),
@@ -381,12 +402,8 @@ func (j *operationJournal) createPlan(plan *setupPlan) error {
 		RecoveryState: operationRecoveryNotRequired,
 		RecoveryNotes: "No remote changes have been approved or started.",
 		RollbackEligibility: operationRollbackNotAvailable,
-		RollbackNotes: "This is a clean initial installation on a target where Euryphos was not detected. There is no prior Euryphos release to roll back to; partial failures require manual host inspection and the installer’s own documented failure handling.",
-		Steps: []operationStep{
-			{ID: "transfer_installer", TargetID: target.ID, Name: "Transfer pinned installer over verified SSH", State: operationStepPending, ResumePolicy: "inspect_before_retry", RollbackPolicy: "not_applicable"},
-			{ID: "run_installer", TargetID: target.ID, Name: "Run approved installer and capture its outcome", State: operationStepPending, ResumePolicy: "manual_review", RollbackPolicy: "manual_review"},
-			{ID: "verify_master", TargetID: target.ID, Name: "Verify the Master health endpoint", State: operationStepPending, ResumePolicy: "safe_after_reconnect", RollbackPolicy: "not_applicable"},
-		},
+		RollbackNotes: "No automatic rollback is claimed. Initial install has no previous release; repair retains a pre-operation configuration/systemd snapshot and never changes the binary or SQLite contents.",
+		Steps: steps,
 		Events: []operationEvent{{At: now, State: string(operationPlanned), Message: "Reviewed deployment plan recorded on this workstation."}},
 	}
 	if err := validateOperationRecord(record); err != nil {
@@ -559,7 +576,12 @@ func (j *operationJournal) complete(id string) error {
 		record.UpdatedAt = now
 		record.RecoveryState = operationRecoveryNotRequired
 		record.RecoveryNotes = "All journaled steps completed and the Master health endpoint passed."
-		record.Result = "Initial Master installation and local health verification completed."
+		switch record.Type {
+		case repairOperationType:
+			record.Result = "Single-node repair completed and deployment identity, active release and service state were reverified."
+		default:
+			record.Result = "Initial Master installation and local health verification completed."
+		}
 		addOperationEvent(record, now, string(record.State), "", "All operation steps completed.")
 		return nil
 	})
