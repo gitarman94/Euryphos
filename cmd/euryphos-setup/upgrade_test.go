@@ -335,6 +335,54 @@ func TestUpgradeOperationJournalStoresPinnedArtifactAndManualMutationBoundary(t 
 	}
 }
 
+func TestFailedUpgradeJournalRetainsBackupAndRollbackOutcome(t *testing.T) {
+	journal, _ := newTestOperationJournal(t)
+	plan := testJournalPlan(t)
+	baseline := validUpgradeBaseline()
+	plan.OperationType = upgradeOperationType
+	plan.Profile = "single-node-sqlite"
+	plan.UpgradeBaseline = &baseline
+	plan.SourceArchiveSHA256 = strings.Repeat("b", 64)
+	digest, err := calculateSetupPlanDigest(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.Digest = digest
+	if err := journal.createPlan(plan); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.approve(plan.ID, plan.Digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.start(plan.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.fail(plan.ID, "candidate failed health check"); err != nil {
+		t.Fatal(err)
+	}
+	backup := "/var/lib/euryphos/backups/upgrades/20261130T120000Z-0123456789abcdef0123456789abcdef/database.sqlite"
+	backupSHA := strings.Repeat("c", 64)
+	if err := journal.recordUpgradeBackupReference(plan.ID, backup, backupSHA); err != nil {
+		t.Fatalf("record verified backup reference after failure: %v", err)
+	}
+	if err := journal.recordUpgradeRollbackOutcome(plan.ID, "application_restored_database_preserved"); err != nil {
+		t.Fatalf("record application-only rollback result: %v", err)
+	}
+	record, err := journal.get(plan.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.State != operationFailed ||
+		record.UpgradeBackupPath != backup ||
+		record.UpgradeBackupSHA256 != backupSHA ||
+		record.UpgradeRollbackOutcome != "application_restored_database_preserved" {
+		t.Fatalf("failed upgrade did not retain backup/rollback evidence: %+v", record)
+	}
+	if !strings.Contains(record.RollbackNotes, "SQLite was deliberately not overwritten") {
+		t.Fatalf("rollback notes do not state database preservation: %q", record.RollbackNotes)
+	}
+}
+
 func TestUpgradeRouteRequiresLocalTokenAndExistingTarget(t *testing.T) {
 	app := newSetupApp("local-token")
 	handler := app.localOnly(app.requireLocalToken(app.createUpgradePlan))
