@@ -95,6 +95,11 @@ func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 		return targetState{}, errors.New("cannot change the SSH target while an installation is running")
 	}
 	a.plan = nil
+	// Do not leave a previously connected host active if the new connection
+	// attempt fails; all subsequent inspection must refer to the latest request.
+	a.closeTargetLocked()
+	a.deployment = nil
+	a.deploymentErr = ""
 	if a.pending != nil && a.pending.authCloser != nil {
 		_ = a.pending.authCloser.Close()
 	}

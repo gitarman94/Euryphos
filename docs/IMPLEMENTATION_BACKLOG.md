@@ -2,7 +2,7 @@
 
 **Purpose:** Consolidated inventory of work required to turn the current early-development codebase into the intended Euryphos product. This is not yet the execution plan. The project owner will later select and sequence bounded implementation phases from this backlog.
 
-**Status date:** 2026-11-29  
+**Status date:** 2026-11-30  
 **Server repository:** `gitarman94/Euryphos`  
 **Agent repository:** `gitarman94/Euryphos-Agent`
 
@@ -34,10 +34,10 @@ The following is the baseline to preserve and verify against source before each 
 - A central server configuration service and initial persisted settings defaults.
 - Separate Go endpoint-agent repository; current agent uses HTTP heartbeat and 30-second job polling, 15-minute inventory refresh and a pending-job journal.
 - The Master now owns a version-1 deployment manifest at `/var/lib/euryphos/deployment/manifest.json`; the authenticated manifest API reads it. The Debian installer creates/preserves it on first install/upgrades.
-- `cmd/euryphos-setup` is an initial workstation-driven Setup app: local loopback browser UI, SSH password/private-key/agent authentication, first-use host-key verification, Debian 13/root preflight, Basic Master + SQLite install, health check and first primary-admin bootstrap. It measures cgroup-aware CPU/RAM, `/var/lib` disk capacity and TCP 80/8080; occupied ports and unreachable GitHub access block installation. Plan generation checks the exact pinned GitHub source-archive endpoint (HTTPS where target `curl` is available; otherwise TCP-only reachability is explicitly reported) and checks configured Debian APT repositories by downloading signed indexes into temporary state/cache directories with APT update hooks disabled. The review screen displays a SHA-256-bound plan (target, actions, source commit and installer checksum); approval rechecks the remote blockers and executes the exact installer bytes held in memory. Plans expire after 15 minutes and are consumed once. Custom remains disabled, and existing Euryphos installations are not overwritten.
+- `cmd/euryphos-setup` is a workstation-driven Setup app: local loopback browser UI, SSH password/private-key/agent authentication, first-use host-key verification, Debian 13/root preflight, Basic Master + SQLite install, health check and first primary-admin bootstrap. It measures cgroup-aware CPU/RAM, `/var/lib` disk capacity and TCP 80/8080; occupied ports and unreachable GitHub access block installation. Plan generation checks the exact pinned GitHub source-archive endpoint (HTTPS where target `curl` is available; otherwise TCP-only reachability is explicitly reported) and checks configured Debian APT repositories by downloading signed indexes into temporary state/cache directories with APT update hooks disabled. The review screen displays a SHA-256-bound plan; approval rechecks remote blockers and executes the exact installer bytes held in memory. Plans expire after 15 minutes and are consumed once. A durable workstation operation journal records approval and initial-install/single-node-repair steps; interrupted/failed initial installs can be closed only by explicit read-only postcondition verification, while interrupted/failed repairs remain manual-review items and are never replayed. Existing deployments can be inspected over the verified SSH channel using the Master-held version-1 manifest. P1.5.3 adds a separate digest-approved repair workflow for an exact single-node SQLite Master match. It restores allowlisted managed file ownership/permissions and the systemd unit from the active release, and permits only API/UI listener-port changes while preserving bind addresses. The installer checks port conflicts, snapshots the prior configuration/unit/service state and managed-path metadata, verifies the SQLite database read-only, and attempts automatic rollback with explicit outcome reporting if activation or health checks fail. It never replaces the active binary or changes SQLite contents, manifest, accounts, installed packages or topology. Custom remains disabled and the clean-install path never overwrites an existing deployment.
 - `scripts/cluster-update.sh` remains an interim HTTPS-based helper for an existing one-Master deployment; it is not the fresh-install path and requires a trusted HTTPS certificate.
-- Main Server now has a separate Maintenance navigation area. Local account creation, role changes, enable/disable, administrator-driven password resets, authenticated self-service password changes and the audit log are available there. Self-service change requires the current password, enforces the 15-character minimum, revokes all active sessions and is audited; failed current-password attempts are audited. The primary administrator cannot be disabled or demoted. Forgotten-password recovery, certificate lifecycle, service controls, backup/restore, database maintenance and launching Setup from Maintenance are still outstanding.
-- NATS, external database backend, certificate/PKI and HTTPS runtime, Custom/multi-node Setup, the remaining Maintenance modules (recovery, certificate/service/database/backup/deployment controls), full lifecycle orchestration, telemetry pipeline and full fleet-management actions are not implemented.
+- Main Server has a separate Maintenance area. Account lifecycle, host-root break-glass password reset, authenticated self-service password changes, SQLite status/integrity/optimization, verified manual backup, root-installer restore with pre-restore rollback snapshot and health verification, runtime-connected settings, read-only deployment manifest and scoped Maintenance audit are implemented for the Master + SQLite profile. Certificate/PKI/TLS lifecycle and privileged service controls remain dependency-gated; launching workstation Setup for existing-deployment operations remains tied to completion of P1.5.
+- NATS, external database backend, certificate/PKI and HTTPS runtime, Custom/multi-node Setup, certificate/service-control Maintenance dependencies, scheduled retention/archive, full lifecycle orchestration, telemetry pipeline and full fleet-management actions are not implemented.
 
 Re-check source and latest CI before relying on this list. Do not treat an earlier successful CI run as evidence for code changed afterward.
 
@@ -89,7 +89,7 @@ Implemented in the current increment:
 Remaining (dependency-gated or separately sequenced):
 - Add certificate inventory, renewal/replacement and TLS trust status after P2 certificate/PKI and Master TLS runtime support exists.
 - Add start/stop/restart/reload controls only after a constrained host-level helper, explicit service allowlist, authorization model and rollback/audit contract exist. The current Main Server and SQLite health can be observed through the Maintenance page/API; no privileged systemd controls are exposed.
-- Connect a safe launcher for existing-deployment workstation Setup after P1.5's durable approved operation journal and SSH-based inspection/execution are implemented. The current deployment manifest view is intentionally read-only.
+- Connect a safe launcher for existing-deployment workstation Setup after P1.5.4 upgrade/recovery has explicit approval, host authorization, backup and rollback contracts, and after the local-process launch/shutdown boundary is implemented. P1.5.3 single-node repair/reconfiguration is implemented in workstation Setup; P1.5.1 journaling and P1.5.2 read-only SSH manifest inspection are complete. P1.5.4 now has a digest-approved single-node upgrade transaction for the existing SQLite Master: exact source-artifact transfer/checksum, additive-only schema gate, protected SQLite/configuration/manifest/systemd snapshot, staged release activation, active-service health checks, inactive-service preservation and application-only rollback with the database retained. Interrupted-upgrade inspection/recovery and destructive Debian 13 host qualification remain outstanding. The Maintenance deployment view remains read-only. Multi-node launch/lifecycle also requires P1.5.5 and its P1.2/P2/P3 prerequisites.
 - Scheduled background database maintenance, automatic retention, offload/archive and restore-drill automation remain in P4; the current Maintenance tools are operator-triggered and SQLite-specific.
 - Preserve the host root/installer `reset-password` route as the browser-independent break-glass path. An unauthenticated login reset remains intentionally absent until a verified external recovery provider/channel is configured.
 - Continue authorization checks on every endpoint, CSRF protection for browser mutations, safe last-administrator/primary-account invariants, and tamper-evident/off-host audit protection as a separate security requirement.
@@ -103,15 +103,81 @@ Acceptance:
 
 ### P1.5 Manifest-driven reconfiguration and remote update orchestration
 
-- Keep the deployment manifest on the Master as the sole source of truth; do not require operators to maintain or carry a local cluster layout file.
-- Extend the workstation Setup UI to connect to existing nodes over authenticated SSH and read the Master manifest from /var/lib/euryphos/deployment/manifest.json. The clean-install bootstrap must not depend on the Master HTTPS endpoint.
-- Add a durable Setup operation journal with plan, approval, per-node steps, progress, results, retry/resume state and rollback metadata.
-- Expand Setup to handle reinstall/repair, adding/removing nodes, topology changes and coordinated Euryphos component upgrades.
-- The orchestration engine must order dependencies, verify all nodes before mutation, enforce concurrency limits, stop on unsafe partial state and resume/rollback only where component contracts allow.
-- Continue to separate operator authentication from host authorization. Current workstation app uses SSH password, key or agent; AD-style usernames work only when the target SSH/PAM authentication accepts them. GSSAPI/Kerberos and Entra/Azure-specific SSH auth remain future adapters.
-- Support Linux remoting through OpenSSH with host-key verification and host-local privilege elevation. Add Windows remoting only through a separately designed and tested WinRM/PowerShell path.
-- Keep private credentials in workstation agents, OS credential stores or a dedicated secret provider. Never store passwords/private keys in the Master manifest.
-- Acceptance: from an admin workstation with no local cluster file or Master HTTPS dependency, an authenticated operator can retrieve the Master manifest over SSH, preview target/impact, approve once, execute supported component updates, and inspect per-node results. Unsupported roles/topologies fail before any target is changed.
+P1.5 is divided into **five bounded implementation parts**. P1.5.1 and P1.5.2 are complete. P1.5.3 is implemented for its explicitly bounded single-node repair scope. P1.5.4 has its single-node upgrade transaction implemented; interrupted-upgrade recovery and real-host destructive qualification remain open. P1.5.5 multi-node orchestration is not implemented and remains dependency-gated. Two P1.5 parts remain in progress: P1.5.4 and P1.5.5.
+
+See [docs/P1.5_FILE_MAP.md](P1.5_FILE_MAP.md) for the current source-file inventory, implemented P1.5.4 transaction and the remaining recovery/qualification and orchestration work.
+
+#### P1.5.1 — Durable workstation operation journal (implemented)
+
+- Setup writes a versioned JSON operation journal under the current workstation account's private configuration directory (`Euryphos/setup/operations.json`); the exact resolved path is printed at launch.
+- Persisted fields include plan digest/expiry, source commit, installer SHA-256, target identity, approval, timestamps, bounded event history, per-target steps, attempts, results, recovery state and rollback eligibility.
+- Initial install and the bounded single-node repair workflow are split into installer transfer, remote action and postcondition verification steps. Each transition is persisted using same-directory temporary writes, restrictive permissions, file flush and atomic replacement. Repair does not use the initial-install recovery verifier.
+- A process-level file lock prevents concurrent Setup processes from writing the same journal. Malformed, oversized, unsupported-version and symlink files fail closed.
+- Restart detection marks approved/running operations interrupted; it never replays remote actions automatically.
+- After reconnecting to the same verified SSH target, the operator can request read-only recovery. Recovery requires the matching installer process to have exited, a valid deployment manifest, the exact pinned release, active systemd service and healthy Master endpoint. It does not repeat installer commands.
+- SSH credentials, private keys, key passphrases, agent session material and installer bytes are never written to the journal.
+- The clean initial-install operation has no previous Euryphos release, so rollback eligibility is recorded as unavailable. General rollback execution is not claimed.
+
+#### P1.5.2 — Existing-deployment manifest inspection (implemented and CI-validated)
+
+- The version-1 deployment manifest contract is shared by Main Server and workstation Setup under `internal/deploymentmanifest`; both use the same decoder and validation rules.
+- Setup reads `/var/lib/euryphos/deployment/manifest.json` through the already authenticated, host-key-verified SSH connection. It does not depend on the Master HTTPS listener or send credentials to the target command line.
+- Inspection is read-only. It verifies that the manifest is a regular non-symlink file, has owner-only permissions, is non-empty and no larger than 1 MiB, has a supported schema, and is complete/valid before displaying it.
+- Setup presents deployment ID/profile, Master identity, node inventory, roles, platform, management metadata and component state/version.
+- It also reads remote hostname/FQDN/addresses, systemd service state and the installed Master version. The UI compares those observations with the manifest and highlights target-identity, OS, version, architecture, service and component-version drift.
+- Identity mismatch is a warning and a future mutation gate, not an automatic correction. No manifest field is used as a shell command or credential source. A new SSH target attempt first closes the previously connected target so a failed connection cannot leave stale host context active.
+- Existing installations remain blocked from the clean-install plan path. P1.5.2 itself is read-only; P1.5.3 adds a separate repair plan and execution route with stricter identity/profile gates.
+
+#### P1.5.3 — Single-node repair and reconfiguration (implemented; supported scope is intentionally bounded)
+
+- Setup creates a separate digest-bound single_node_repair plan only after a fresh verified-SSH inspection proves the connected target matches the Master in a valid one-node single-node-sqlite manifest. The active release version must be known and systemd must be settled as active, inactive or failed.
+- The immutable plan pins the exact downloaded installer bytes, SHA-256 and source commit. Its digest includes the full manifest, Master identity, installed release, pre-operation service/listener state, exact requested API/UI listener values and the allowlisted actions.
+- Approval performs a second remote inspection. Any manifest/topology/component change, target mismatch, service-state drift, release drift or listener change invalidates the plan before mutation.
+- Setup exposes exactly two editable server settings in this repair scope: API TCP port (EURYPHOS_API_LISTEN) and Web UI TCP port (EURYPHOS_LISTEN). The current bind addresses are preserved and are included in the approved result. Both ports must be valid distinct TCP ports; the target checks existing listeners for conflicts before taking a snapshot or making changes.
+- The installer requires the Setup approval marker, a valid active release binary/unit/version, private existing configuration and manifest, a managed SQLite database path and a successful read-only PRAGMA quick_check. Missing/corrupt state or unsupported deployment shape fails closed.
+- Before the first change, the installer creates and verifies a root-only snapshot under /var/lib/euryphos/backups containing the old environment file, old systemd unit or its absence, previous service active/enabled state and UID/GID/mode metadata for every managed path it changes (including the SQLite file and existing WAL/SHM sidecars).
+- Repair reasserts the documented owner/mode for managed application/configuration/manifest/backup/SQLite paths, atomically changes only the two approved listener keys while preserving every other configuration line, and reconciles the systemd unit only from the already-active release.
+- It never downloads/replaces the server binary, installs packages, restores or modifies SQLite contents, rewrites the deployment manifest, changes bind addresses, creates accounts, changes service enablement or alters topology.
+- The previous active/inactive/failed service state is preserved. An active service is restarted only when configuration/unit reconciliation is needed or the prior API health probe fails. Health checks use the preserved listener bind addresses and approved ports for API and Web UI.
+- Any failure after the verified snapshot triggers an EXIT-trap rollback attempt: restore the prior config, systemd unit/presence and managed-path metadata, reload systemd, and restore the previous service active/inactive state. For a previously active service, rollback verifies the original API/UI endpoints. The installer emits an explicit rollback outcome and retains the snapshot for manual recovery if rollback is incomplete.
+- The workstation journals installer transfer, remote repair execution and post-repair verification. Repair never uses the initial-install recovery verifier; interrupted/failed repairs remain manual-review items and are never automatically replayed.
+- Tests cover port normalization (IPv4, wildcard and IPv6), invalid/equal ports, approval digest changes, full-manifest drift, postcondition drift, journal step/result capture, protected local routes/UI, and the installer's allowlist/snapshot/rollback/port-conflict contracts.
+
+Explicit P1.5.3 exclusions:
+- No arbitrary environment-file editing, hostname/bind-address changes, TLS/PKI changes, database engine/profile changes, topology changes or shell/SQL command entry.
+- A missing/corrupt binary, environment file, manifest or database; failed SQLite integrity check; unsupported architecture/profile; or unverifiable Master identity requires manual recovery. Repair does not reinstall a damaged binary or rebuild/restore a damaged database.
+- Real customer-host qualification on Debian 13 systemd/SQLite (including disk-full, abrupt power loss and SSH termination at every mutation boundary) remains a release/operations validation task. GitHub CI validates unit/static contracts and builds; it cannot substitute for destructive fault-injection against an actual customer deployment.
+- Do not enable NATS, external SQL backends or remote nodes until their installers and runtime integrations exist.
+
+#### P1.5.4 — Single-node upgrade, safe resume and rollback (transaction implemented; interrupted recovery and host qualification remain)
+
+Implemented in workstation Setup:
+- `POST /api/upgrade-plan` and `POST /api/upgrade` are protected by the local Setup token. The immutable plan binds the complete inspected single-node Master baseline, exact source commit, installer SHA-256, source archive SHA-256 and target SQLite schema version.
+- Read-only preflight verifies the active release and unit, version marker, managed SQLite path, `PRAGMA quick_check`, current schema version, target Go compiler version (Go 1.23+), systemd active state and enablement state. Setup re-inspects the complete baseline immediately before execution.
+- The exact pinned installer and source archive are transferred over the verified SSH connection. The target rechecks the archive SHA-256 and path structure before building; no moving branch or different artifact is fetched during execution.
+- The source archive is rejected when the SQLite migration source contains destructive schema operations such as DROP or RENAME, or when the column migration helper is not additive-only. The legacy `setup_tokens` table is retained to avoid a destructive migration that would break older application releases after rollback.
+- The installer builds and validates a separate candidate release before the maintenance window. It snapshots the prior configuration, deployment manifest, installed systemd unit, active-release path, service active/enablement state and a protected SQLite online backup; the backup is checked with `PRAGMA integrity_check` and SHA-256 before activation.
+- Activation uses an atomic current-release link and systemd unit replacement. An initially active service must pass API/UI health checks and reach the pinned schema version. An initially inactive service remains inactive; schema migration is deferred until the operator next starts it.
+- Post-activation checks verify SQLite integrity/schema, Master identity/topology, listener values, active release and systemd state. Rollback restores the prior application release, configuration, manifest, unit and active/inactive state. It deliberately never overwrites the live SQLite database; the verified pre-upgrade backup is retained for operator recovery.
+- The journal records pinned artifacts, transfer/run/verify steps, backup path/hash, candidate release/version and rollback outcome. Failed/interrupted remote mutations are not automatically replayed.
+
+Tests added cover archive path traversal, additive-only migration acceptance, target schema/Go preflight, service-state/schema semantics, backup/result metadata, plan digest/journal persistence, route authorization, installer backup/activation/rollback contracts and post-upgrade state validation.
+
+Still required before P1.5.4 is complete:
+- Add read-only inspection of interrupted-upgrade postconditions and an explicit operator-approved recovery decision; do not replay remote mutations.
+- Add fault-injection tests for disk-full, SSH loss, abrupt process/host termination, stop/start failures and API/UI health failures at every mutation boundary.
+- Qualify on a real Debian 13 systemd/SQLite host and verify operator backup retention/restore procedures. GitHub CI and static contracts are not a substitute for destructive host qualification.
+
+#### P1.5.5 — Multi-node orchestration and node lifecycle (dependency-gated; not implemented)
+
+- Add manifest-driven node inventory, add/remove/replace-node planning and component placement only after P1.2 has qualified the required deployment profiles and P2/P3 runtimes exist.
+- Build a dependency graph for Master, NATS, external database and other supported components. Validate all nodes, connectivity, certificates, capacity and version compatibility before the first mutation.
+- Use explicit bounded concurrency, dependency ordering, per-node journals/results, stop-on-unsafe-partial-state and operator-controlled recovery.
+- Add rolling upgrades only when component availability/quorum and mixed-version compatibility are defined and tested. Keep customer-facing service identities stable when moving component placement.
+- Add Windows remoting only as a separately designed and tested WinRM/PowerShell adapter; do not imply OpenSSH Linux support applies to Windows.
+- GSSAPI/Kerberos and Entra/Azure authentication adapters remain separately scoped. Continue to keep credentials in workstation agents/OS credential stores or a dedicated secret provider, never in the deployment manifest.
+
+**P1.5 completion acceptance:** From a workstation with no local cluster file and no Master HTTPS dependency, an authorized operator can inspect the Master manifest over verified SSH, review and approve a digest-bound supported lifecycle plan, execute only supported operations, and inspect durable operation/per-node results. P1.5.1–P1.5.3 cover the workstation journal, inspection and bounded single-node repair. P1.5.4 must complete tested single-node upgrade/recovery; P1.5.5 remains gated on qualified multi-node profiles, PKI and component runtimes. Unsupported components/topologies fail before any host is mutated.
 
 ## P2 — Certificate and service trust infrastructure
 

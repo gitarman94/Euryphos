@@ -24,6 +24,11 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="steps"><div class="step active" id="step-1">1 · Connect</div><div class="step" id="step-2">2 · Layout</div><div class="step" id="step-3">3 · Review</div><div class="step" id="step-4">4 · Install</div></div>
 
 <section id="connect">
+<div class="plan">
+<h3>Recent Setup operations</h3>
+<p class="help">Approved and executed Setup actions are journaled on this workstation. Interrupted operations require target inspection; Setup never replays remote changes automatically.</p>
+<div id="operation-history"><p class="muted">Loading the local operation journal…</p></div>
+</div>
 <h2>Connect to the target server</h2><p class="help">Enter the SSH endpoint and credentials for an account with root access. Credentials are held in memory for this Setup session only.</p>
 <div class="grid">
 <div class="field"><label for="host">Hostname or IP address</label><input id="host" placeholder="debian01.example.com" autocomplete="off"></div>
@@ -37,6 +42,23 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="actions"><button id="connect-button" onclick="connectTarget()">Connect and inspect server</button><button class="secondary" onclick="clearCredentials()">Clear credentials</button></div>
 <div id="host-key" class="notice warn hidden"></div>
 <div id="connect-result" class="notice hidden"></div>
+<div id="deployment-inspection-panel" class="plan hidden">
+<h3>Existing deployment · read-only inspection</h3>
+<p class="help">Setup reads the Master deployment manifest through this verified SSH connection. This inspection does not alter files, services, databases or deployment configuration.</p>
+<div id="deployment-inspection-error" class="notice bad hidden"></div>
+<div id="deployment-inspection"></div>
+<h4>Supported repair configuration</h4>
+<p class="help">Only the API and Web UI TCP ports can be reconfigured in this repair step. Existing bind addresses are preserved; ports are checked for conflicts before approval. Other server settings are not changed.</p>
+<div class="grid" id="repair-listener-settings">
+<div class="field"><label for="repair-api-port">API port</label><input id="repair-api-port" type="number" min="1" max="65535" inputmode="numeric"></div>
+<div class="field"><label for="repair-ui-port">Web UI port</label><input id="repair-ui-port" type="number" min="1" max="65535" inputmode="numeric"></div>
+</div>
+<div class="actions"><button class="secondary" onclick="inspectExistingDeployment()">Refresh read-only inspection</button><button id="repair-plan-button" onclick="goRepairReview()">Review single-node repair plan</button></div><div id="repair-plan-result" class="notice hidden"></div>
+<h4>Single-node upgrade</h4>
+<p class="help">Prepare a read-only upgrade plan for this verified single-node SQLite Master. The plan pins the exact source archive, inspects the active release and SQLite integrity, and records the pre-upgrade service state. This increment does not execute an upgrade or change the remote host.</p>
+<div class="actions"><button id="upgrade-plan-button" class="secondary" onclick="goUpgradeReview()">Prepare read-only upgrade plan</button></div>
+<div id="upgrade-plan-result" class="notice hidden"></div>
+</div>
 </section>
 
 <section id="layout" class="hidden">
@@ -56,7 +78,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 </section>
 
 <section id="review" class="hidden">
-<h2>Review installation</h2><p class="help">This immutable plan pins the target, installer commit and downloaded installer checksum. Approval authorizes only the plan shown here; it expires after 15 minutes.</p>
+<h2 id="review-title">Review installation</h2><p class="help" id="review-help">This immutable plan pins the target, installer commit and downloaded installer checksum. Approval authorizes only the plan shown here; it expires after 15 minutes.</p>
 <h3>Deployment plan identity</h3><div class="plan" id="operation-plan-meta"></div>
 <h3>Actions to be performed</h3><ol id="operation-plan-actions"></ol>
 <h3>Target preflight</h3><div class="plan" id="review-preflight"></div><div class="notice" id="review-preflight-note"></div>
@@ -87,8 +109,9 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div id="admin-result" class="notice hidden"></div>
 </section>
 <section id="progress" class="hidden">
-<h2>Installation progress</h2><p class="help">Output is collected from the remote installer over the authenticated SSH session.</p>
+<h2 id="operation-progress-title">Installation progress</h2><p class="help">Output is collected from the remote installer over the authenticated SSH session.</p>
 <div id="install-state" class="notice">Waiting to start.</div>
+<h3>Journaled operation steps</h3><div id="progress-operation-history"></div>
 <pre id="logs">No installer output yet.</pre>
 </section>
 </main>
@@ -178,6 +201,19 @@ function renderPlan(plan){
   ["Plan digest (SHA-256)",plan.digest],
   ["Target",plan.target.host+":"+plan.target.port+" · "+plan.target.username],
   ["Profile",plan.profile],
+  ...(plan.repair_settings?[
+   ["Approved API listener",plan.repair_settings.api_listen],
+   ["Approved Web UI listener",plan.repair_settings.ui_listen]
+  ]:[]),
+  ...(plan.upgrade_baseline?[
+   ["Current release",plan.upgrade_baseline.release_version+" · "+plan.upgrade_baseline.release_path],
+   ["SQLite database",plan.upgrade_baseline.database_path],
+   ["SQLite schema version",String(plan.upgrade_baseline.database_schema_version)+" → "+String(plan.upgrade_baseline.target_schema_version)],
+   ["SQLite quick_check",plan.upgrade_baseline.database_check],
+   ["Target Go compiler",plan.upgrade_baseline.build_go_version],
+   ["Service state",plan.upgrade_baseline.inspection.service_state+" · "+plan.upgrade_baseline.service_enabled],
+   ["Source archive SHA-256",plan.source_archive_sha256]
+  ]:[]),
   ["Source commit",plan.source_commit],
   ["Installer SHA-256",plan.installer_sha256],
   ["Created",new Date(plan.created_at).toLocaleString()],
@@ -189,8 +225,18 @@ function renderPlan(plan){
  }
  const actions=document.getElementById("operation-plan-actions");actions.replaceChildren();
  for(const item of plan.actions){const li=document.createElement("li");li.textContent=item;actions.append(li)}
- document.getElementById("review-target").textContent=plan.target.host+":"+plan.target.port;
+ document.getElementById("review-target").textContent=plan.target.host+":"+plan.target.port+" · "+plan.target.username;
  document.getElementById("review-os").textContent=plan.target.os+" "+plan.target.version+" ("+plan.target.architecture+")";
+ const repair=plan.operation_type==="single_node_repair";
+ const upgrade=plan.operation_type==="single_node_upgrade";
+ document.getElementById("review-title").textContent=upgrade?"Review single-node upgrade plan":repair?"Review single-node repair":"Review installation";
+ document.getElementById("review-help").textContent=upgrade
+  ?"This immutable upgrade plan pins the exact source commit, installer checksum, source archive checksum, target release, SQLite schema baseline and systemd state. Approval rechecks the baseline before transferring the artifacts and running the single-node upgrade transaction. The live database is never automatically replaced during rollback."
+  :repair
+   ?"This immutable repair plan pins the target, current deployment baseline, installer commit and checksum. Approval is limited to the listed repair actions and expires after 15 minutes."
+   :"This immutable plan pins the target, installer commit and downloaded installer checksum. Approval authorizes only the plan shown here; it expires after 15 minutes.";
+ document.getElementById("install-button").textContent=upgrade?"Approve and run upgrade":repair?"Approve and run repair":"Approve this plan and install";
+ document.getElementById("operation-progress-title").textContent=upgrade?"Single-node upgrade progress":repair?"Single-node repair progress":"Installation progress";
  renderPreflight("review-preflight");
  document.getElementById("install-button").disabled=false;
  document.getElementById("plan-approval-result").classList.add("hidden");
@@ -198,12 +244,118 @@ function renderPlan(plan){
 function connected(){
  const box=document.getElementById("connect-result");
  if(targetState.existing_installation){
-  box.className="notice warn";box.textContent="An Euryphos installation already exists on "+targetState.host+". This initial-install wizard will not overwrite it. Existing-deployment upgrades and reconfiguration are not available in this initial Setup version.";
-  box.classList.remove("hidden");clearCredentials();return;
+  box.className="notice warn";box.textContent="An Euryphos installation already exists on "+targetState.host+". The clean-install wizard will not overwrite it. Setup can inspect its manifest and offer read-only recovery for a matching interrupted operation.";
+  box.classList.remove("hidden");
+  document.getElementById("deployment-inspection-panel").classList.remove("hidden");
+  clearCredentials();refreshStatus();inspectExistingDeployment();return;
  }
  box.className="notice good";box.textContent="Connected to "+targetState.host+":"+targetState.port+" · "+targetState.os+" "+targetState.version+" · "+targetState.architecture+" · root access verified.";
+ document.getElementById("deployment-inspection-panel").classList.add("hidden");
  renderPreflight("layout-preflight");
- document.getElementById("layout").classList.remove("hidden");show("layout");step(2);clearCredentials();
+ document.getElementById("layout").classList.remove("hidden");show("layout");step(2);clearCredentials();refreshStatus();
+}
+function renderDeploymentInspection(inspection){
+ const root=document.getElementById("deployment-inspection");
+ root.replaceChildren();
+ const manifest=inspection.manifest||{};
+ const master=inspection.master||{};
+ const addRow=(label,value)=>{
+  const row=document.createElement("div");row.className="plan";
+  const name=document.createElement("strong");name.textContent=label;
+  const detail=document.createElement("div");detail.textContent=String(value||"—");
+  row.append(name,detail);root.appendChild(row);
+ };
+ addRow("Deployment ID",manifest.deployment_id);
+ addRow("Profile",manifest.profile);
+ addRow("Manifest schema",manifest.schema_version);
+ addRow("Master node",master.hostname+" · "+master.fqdn+" · "+master.id);
+ addRow("Management endpoint",master.management?master.management.transport+" · "+master.management.host+":"+master.management.port:"Not recorded");
+ addRow("Recorded platform",master.platform?master.platform.family+" "+master.platform.version+" · "+master.platform.architecture:"Not recorded");
+ addRow("Observed service",inspection.service_state);
+ addRow("Installed Master version",inspection.installed_version);
+ addRow("Current API listener",inspection.api_listen);
+ addRow("Current Web UI listener",inspection.ui_listen);
+ const apiMatch=String(inspection.api_listen||"").match(/:([0-9]+)$/);
+ const uiMatch=String(inspection.ui_listen||"").match(/:([0-9]+)$/);
+ document.getElementById("repair-api-port").value=apiMatch?apiMatch[1]:"";
+ document.getElementById("repair-ui-port").value=uiMatch?uiMatch[1]:"";
+ const identity=document.createElement("p");
+ identity.className=inspection.target_matches_master?"notice good":"notice warn";
+ identity.textContent=inspection.identity_summary||"Master identity has not been verified.";
+ root.appendChild(identity);
+ const nodes=document.createElement("div");nodes.className="plan";
+ const title=document.createElement("strong");title.textContent="Deployment nodes ("+(manifest.nodes||[]).length+")";nodes.appendChild(title);
+ for(const node of (manifest.nodes||[])){
+  const item=document.createElement("p");
+  const components=(node.components||[]).map(component=>component.name+" "+component.state+(component.version?" · "+component.version:"")).join("; ");
+  item.textContent=node.hostname+" ("+node.fqdn+") · "+(node.roles||[]).join(", ")+" · "+(node.platform?node.platform.family+" "+node.platform.version+" "+node.platform.architecture:"platform unknown")+" · "+components;
+  nodes.appendChild(item);
+ }
+ root.appendChild(nodes);
+ for(const warningText of (inspection.warnings||[])){
+  const warning=document.createElement("p");warning.className="notice warn";warning.textContent=warningText;root.appendChild(warning);
+ }
+ if(!inspection.target_matches_master){
+  const stop=document.createElement("p");stop.className="notice bad";
+  stop.textContent="Identity is not confirmed. Future repair or upgrade plans must remain blocked until the connection is matched to the manifest Master node.";
+  root.appendChild(stop);
+ }
+}
+async function inspectExistingDeployment(){
+ const button=document.querySelector("#deployment-inspection-panel button");
+ const error=document.getElementById("deployment-inspection-error");
+ button.disabled=true;button.textContent="Reading manifest over SSH…";
+ error.classList.add("hidden");
+ document.getElementById("deployment-inspection").textContent="Reading the protected manifest and live service facts from the remote host.";
+ try{
+  const result=await api("/api/inspect-deployment",{});
+  if(result.data.status!=="deployment_inspected")throw new Error("The deployment inspection did not complete.");
+  renderDeploymentInspection(result.data.inspection);
+ }catch(e){
+  document.getElementById("deployment-inspection").replaceChildren();
+  error.textContent=e.message;error.classList.remove("hidden");
+ }finally{
+  button.disabled=false;button.textContent="Refresh read-only inspection";
+ }
+}
+async function goUpgradeReview(){
+ const button=document.getElementById("upgrade-plan-button");
+ const note=document.getElementById("upgrade-plan-result");
+ button.disabled=true;button.textContent="Inspecting current release and SQLite…";
+ note.className="notice";note.textContent="Reading the existing deployment, active release, service enablement and SQLite quick_check over the verified SSH connection. No remote changes will be made.";note.classList.remove("hidden");
+ try{
+  const result=await api("/api/upgrade-plan",{});
+  if(result.data.status!=="upgrade_plan_ready")throw new Error("The read-only upgrade plan was not created.");
+  renderPlan(result.data.plan);
+  show("review");step(3);
+  note.className="notice good";note.textContent="Upgrade plan created and stored in the workstation journal. Review the pinned release, archive checksum, database baseline and rollback policy before approval.";
+ }catch(e){
+  note.className="notice bad";note.textContent=e.message;
+ }finally{
+  button.disabled=false;button.textContent="Prepare read-only upgrade plan";
+ }
+}
+async function goRepairReview(){
+ const button=document.getElementById("repair-plan-button");
+ const note=document.getElementById("repair-plan-result");
+ button.disabled=true;button.textContent="Inspecting deployment and preparing repair plan…";
+ note.className="notice";note.textContent="Refreshing the protected deployment manifest and verifying that the connected host is the single-node SQLite Master.";note.classList.remove("hidden");
+ try{
+  const apiPort=document.getElementById("repair-api-port").value.trim();
+  const uiPort=document.getElementById("repair-ui-port").value.trim();
+  if(!/^[0-9]{1,5}$/.test(apiPort)||Number(apiPort)<1||Number(apiPort)>65535)throw new Error("API port must be an integer from 1 to 65535.");
+  if(!/^[0-9]{1,5}$/.test(uiPort)||Number(uiPort)<1||Number(uiPort)>65535)throw new Error("Web UI port must be an integer from 1 to 65535.");
+  if(Number(apiPort)===Number(uiPort))throw new Error("API and Web UI must use different TCP ports.");
+  const result=await api("/api/repair-plan",{api_port:apiPort,ui_port:uiPort});
+  if(result.data.status!=="repair_plan_ready")throw new Error("The repair plan was not created.");
+  renderPlan(result.data.plan);
+  show("review");step(3);
+  note.className="notice good";note.textContent="Repair plan created and stored in the workstation journal. Review every action before approving.";
+ }catch(e){
+  note.className="notice bad";note.textContent=e.message;
+ }finally{
+  button.disabled=false;button.textContent="Review single-node repair plan";
+ }
 }
 function showConnectError(message){const box=document.getElementById("connect-result");box.className="notice bad";box.textContent=message;box.classList.remove("hidden")}
 function clearCredentials(){document.getElementById("password").value="";document.getElementById("keypass").value=""}
@@ -231,11 +383,22 @@ async function startInstall(){
  if(!planState)return;
  const button=document.getElementById("install-button");button.disabled=true;
  const result=document.getElementById("plan-approval-result");
- result.className="notice";result.textContent="Rechecking ports, GitHub access and Debian package mirrors against the reviewed plan.";result.classList.remove("hidden");
+ const repair=planState.operation_type==="single_node_repair";
+ const upgrade=planState.operation_type==="single_node_upgrade";
+ result.className="notice";
+ result.textContent=upgrade
+  ?"Rechecking the exact release, SQLite schema/integrity, target compiler and systemd baseline before starting the upgrade."
+  :repair
+   ?"Rechecking the exact deployment identity, release version and service state against the reviewed repair baseline."
+   :"Rechecking ports, GitHub access and Debian package mirrors against the reviewed installation plan.";
+ result.classList.remove("hidden");
  try{
-  await api("/api/install",{plan_id:planState.id,digest:planState.digest});
-  result.className="notice good";result.textContent="Approval accepted for plan "+planState.id+". Executing pinned source commit "+planState.source_commit+".";
-  show("progress");step(4);document.getElementById("install-state").textContent="Starting approved deployment plan.";
+  const route=upgrade?"/api/upgrade":repair?"/api/repair":"/api/install";
+  await api(route,{plan_id:planState.id,digest:planState.digest});
+  result.className="notice good";
+  result.textContent="Approval accepted for plan "+planState.id+". Executing pinned source commit "+planState.source_commit+".";
+  show("progress");step(4);
+  document.getElementById("install-state").textContent=upgrade?"Starting approved single-node upgrade.":repair?"Starting approved single-node repair.":"Starting approved deployment plan.";
   pollHandle=setInterval(refreshStatus,1500);await refreshStatus();
  }catch(e){
   result.className="notice bad";result.textContent=e.message;button.disabled=false;
@@ -260,17 +423,86 @@ async function createPrimaryAdmin(){
  }catch(e){result.className="notice bad";result.textContent=e.message;result.classList.remove("hidden")}
  finally{button.disabled=false}
 }
+function renderOperationHistory(operations,targetId,connected,currentTarget){
+ const root=document.getElementById(targetId);
+ if(!root)return;
+ root.replaceChildren();
+ if(!Array.isArray(operations)||operations.length===0){
+  const empty=document.createElement("p");empty.className="muted";empty.textContent="No deployment operations have been planned on this workstation.";root.appendChild(empty);return;
+ }
+ for(const operation of operations.slice(0,8)){
+  const card=document.createElement("div");card.className="notice";
+  const heading=document.createElement("strong");
+  heading.textContent=(operation.type||"Setup operation").replaceAll("_"," ")+" · "+(operation.state||"unknown").replaceAll("_"," ");
+  card.appendChild(heading);
+  const target=document.createElement("div");target.className="muted";
+  const node=Array.isArray(operation.targets)&&operation.targets.length?operation.targets[0]:null;
+  target.textContent=(node?(node.host+":"+node.port+" as "+node.username):"Target unavailable")+" · "+new Date(operation.created_at).toLocaleString();
+  card.appendChild(target);
+  if(Array.isArray(operation.steps)){
+   const steps=document.createElement("div");steps.className="muted";
+   steps.textContent=operation.steps.map(step=>(step.state==="completed"?"✓ ":step.state==="running"?"… ":step.state==="failed"||step.state==="interrupted"?"! ":"○ ")+step.name).join("  |  ");
+   card.appendChild(steps);
+  }
+  if(operation.recovery_notes&&(operation.state==="interrupted"||operation.state==="failed")){
+   const recovery=document.createElement("p");recovery.textContent=operation.recovery_notes;card.appendChild(recovery);
+  }
+  if(operation.upgrade_backup_path){
+   const backup=document.createElement("p");backup.textContent="Verified pre-upgrade SQLite backup: "+operation.upgrade_backup_path+" · SHA-256 "+(operation.upgrade_backup_sha256||"pending");card.appendChild(backup);
+  }
+  if(operation.upgrade_rollback_outcome){
+   const outcome=document.createElement("p");outcome.textContent="Upgrade rollback outcome: "+operation.upgrade_rollback_outcome.replaceAll("_"," ");card.appendChild(outcome);
+  }
+  if(operation.rollback_notes&&(operation.state==="interrupted"||operation.state==="failed")){
+   const rollback=document.createElement("p");rollback.textContent="Rollback: "+operation.rollback_eligibility.replaceAll("_"," ")+". "+operation.rollback_notes;card.appendChild(rollback);
+  }
+  if((operation.state==="interrupted"||operation.state==="failed")&&node){
+   const sameTarget=!!connected&&!!currentTarget&&
+    node.host.toLowerCase()===String(currentTarget.host||"").toLowerCase()&&
+    Number(node.port)===Number(currentTarget.port)&&
+    node.username===currentTarget.username;
+   const button=document.createElement("button");
+   button.className="secondary";
+   button.textContent=sameTarget?"Verify installed Master and recover completion":"Reconnect to the original target to recover";
+   button.disabled=!sameTarget;
+   button.addEventListener("click",()=>recoverInterruptedOperation(operation.id));
+   card.appendChild(button);
+  }
+  root.appendChild(card);
+ }
+}
+async function recoverInterruptedOperation(operationID){
+ if(!window.confirm("This checks the original target over the verified SSH connection. It verifies the pinned Euryphos release, active service and health endpoint. It does not rerun the installer or change the target. Continue?"))return;
+ try{
+  const result=await api("/api/recover-verify",{operation_id:operationID});
+  if(result.data.status!=="operation_recovered")throw new Error("The operation was not recovered.");
+  await refreshStatus();
+ }catch(e){
+  window.alert(e.message);
+ }
+}
 async function refreshStatus(){
  try{
   const r=await api("/api/status");const s=r.data;
-  document.getElementById("logs").textContent=s.logs.join("
-")||"No installer output yet.";
+  renderOperationHistory(s.operations,"operation-history",s.connected,s.target);
+  renderOperationHistory(s.operations,"progress-operation-history",s.connected,s.target);
+  if(s.journal_error){const warning=document.createElement("p");warning.textContent="Operation journal error: "+s.journal_error;document.getElementById("operation-history").appendChild(warning)}
+  document.getElementById("logs").textContent=s.logs.join("\n")||"No installer output yet.";
   const box=document.getElementById("install-state");
-  if(s.installing)box.textContent="Installation is running on "+(s.target.host||"the remote server")+".";
+  if(s.installing){
+   const running=(s.operations||[]).find(operation=>operation.state==="running");
+   box.textContent=running&&running.type==="single_node_upgrade"
+    ?"Single-node upgrade is running on "+(s.target.host||"the remote server")+"."
+    :running&&running.type==="single_node_repair"
+     ?"Single-node repair is running on "+(s.target.host||"the remote server")+"."
+     :"Installation is running on "+(s.target.host||"the remote server")+".";
+  }
   else if(s.installed && s.admin_created){box.className="notice good";box.textContent="Installation completed and the primary administrator has been created.";clearInterval(pollHandle)}
   else if(s.installed){box.className="notice good";box.textContent="Installation completed and remote Master health check passed. Create the primary administrator to finish Setup.";clearInterval(pollHandle);show("admin");step(4)}
-  else if(s.last_error){box.className="notice bad";box.textContent=s.last_error;clearInterval(pollHandle);document.getElementById("install-button").disabled=false}
+  else if(s.last_operation_result){box.className="notice good";box.textContent=s.last_operation_result;clearInterval(pollHandle)}
+  else if(s.last_error){box.className="notice bad";box.textContent=s.last_error;clearInterval(pollHandle);document.getElementById("install-button").disabled=true}
  }catch(e){document.getElementById("install-state").textContent=e.message}
 }
+refreshStatus();
 </script>
 </body></html>

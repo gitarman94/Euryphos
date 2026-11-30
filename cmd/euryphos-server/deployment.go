@@ -1,11 +1,12 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
 	"strings"
+
+	"github.com/gitarman94/euryphos/internal/deploymentmanifest"
 )
 
 const defaultDeploymentManifestPath = "/var/lib/euryphos/deployment/manifest.json"
@@ -13,79 +14,11 @@ const defaultDeploymentManifestPath = "/var/lib/euryphos/deployment/manifest.jso
 // deploymentManifest is the versioned inventory of Euryphos-managed server
 // nodes. It intentionally contains connection metadata, never passwords,
 // private keys, bearer tokens, or other reusable credentials.
-type deploymentManifest struct {
-	SchemaVersion int              `json:"schema_version"`
-	DeploymentID  string           `json:"deployment_id"`
-	Profile       string           `json:"profile"`
-	CreatedAt     string           `json:"created_at"`
-	UpdatedAt     string           `json:"updated_at"`
-	MasterNodeID  string           `json:"master_node_id"`
-	Nodes         []deploymentNode `json:"nodes"`
-}
-
-type deploymentNode struct {
-	ID             string                 `json:"id"`
-	Hostname       string                 `json:"hostname"`
-	FQDN           string                 `json:"fqdn"`
-	Addresses      []string               `json:"addresses"`
-	Platform       deploymentPlatform     `json:"platform"`
-	Roles          []string               `json:"roles"`
-	Management     deploymentManagement   `json:"management"`
-	Components     []deploymentComponent  `json:"components"`
-	LastObservedAt string                 `json:"last_observed_at"`
-}
-
-type deploymentPlatform struct {
-	Family       string `json:"family"`
-	Version      string `json:"version"`
-	Architecture string `json:"architecture"`
-}
-
-type deploymentManagement struct {
-	Transport           string `json:"transport"`
-	Host                string `json:"host"`
-	Port                int    `json:"port"`
-	AuthMethod          string `json:"auth_method"`
-	PrivilegeEscalation string `json:"privilege_escalation"`
-}
-
-type deploymentComponent struct {
-	Name      string `json:"name"`
-	State     string `json:"state"`
-	Version   string `json:"version,omitempty"`
-	Engine    string `json:"engine,omitempty"`
-	Placement string `json:"placement,omitempty"`
-}
-
-func (m deploymentManifest) validate() error {
-	if m.SchemaVersion != 1 {
-		return errors.New("unsupported deployment manifest schema version")
-	}
-	if strings.TrimSpace(m.DeploymentID) == "" || strings.TrimSpace(m.MasterNodeID) == "" {
-		return errors.New("deployment manifest is missing its deployment or master node identity")
-	}
-	if len(m.Nodes) == 0 || len(m.Nodes) > 1024 {
-		return errors.New("deployment manifest node count is invalid")
-	}
-	foundMaster := false
-	seen := make(map[string]struct{}, len(m.Nodes))
-	for _, node := range m.Nodes {
-		if strings.TrimSpace(node.ID) == "" {
-			return errors.New("deployment manifest contains a node without an identity")
-		}
-		if _, exists := seen[node.ID]; exists {
-			return errors.New("deployment manifest contains duplicate node identities")
-		}
-		seen[node.ID] = struct{}{}
-		if node.ID == m.MasterNodeID {
-			foundMaster = true
-		}
-	}
-	if !foundMaster {
-		return errors.New("deployment manifest master node does not exist in the node list")
-	}
-	return nil
-}
+type deploymentManifest = deploymentmanifest.Manifest
+type deploymentNode = deploymentmanifest.Node
+type deploymentPlatform = deploymentmanifest.Platform
+type deploymentManagement = deploymentmanifest.Management
+type deploymentComponent = deploymentmanifest.Component
 
 func (s *Server) deploymentManifest(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimSpace(s.deploymentManifestPath)
@@ -110,12 +43,8 @@ func (s *Server) deploymentManifest(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusInternalServerError, response{"error": "deployment_manifest_unavailable"})
 		return
 	}
-	var manifest deploymentManifest
-	if err := json.Unmarshal(data, &manifest); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "deployment_manifest_invalid"})
-		return
-	}
-	if err := manifest.validate(); err != nil {
+	manifest, err := deploymentmanifest.Decode(data)
+	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "deployment_manifest_invalid"})
 		return
 	}

@@ -648,7 +648,8 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			ON device_inventory_history(device_id, category, id DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_inventory_history_device_received
 			ON device_inventory_history(device_id, received_at DESC)`,
-		`DROP TABLE IF EXISTS setup_tokens`,
+		// Retain the legacy table so an application rollback never encounters a missing
+		// relation that an older release may still inspect. Current routes do not use it.
 		`CREATE TABLE IF NOT EXISTS users (
 			id TEXT PRIMARY KEY,
 			username TEXT NOT NULL COLLATE NOCASE UNIQUE,

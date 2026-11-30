@@ -45,6 +45,9 @@ func run() error {
 		return fmt.Errorf("generate local setup token: %w", err)
 	}
 	app := newSetupApp(hex.EncodeToString(tokenBytes))
+	if err := app.initializeJournal(); err != nil {
+		return fmt.Errorf("initialize durable Setup operation journal: %w", err)
+	}
 
 	knownHostsPath, err := localKnownHostsPath()
 	if err != nil {
@@ -66,6 +69,12 @@ func run() error {
 	mux.HandleFunc("POST /api/install", app.requireLocalToken(app.install))
 mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapAdmin))
 	mux.HandleFunc("GET /api/status", app.requireLocalToken(app.status))
+	mux.HandleFunc("POST /api/inspect-deployment", app.requireLocalToken(app.inspectDeployment))
+	mux.HandleFunc("POST /api/repair-plan", app.requireLocalToken(app.createRepairPlan))
+	mux.HandleFunc("POST /api/repair", app.requireLocalToken(app.repair))
+	mux.HandleFunc("POST /api/upgrade-plan", app.requireLocalToken(app.createUpgradePlan))
+	mux.HandleFunc("POST /api/upgrade", app.requireLocalToken(app.upgrade))
+	mux.HandleFunc("POST /api/recover-verify", app.requireLocalToken(app.recoverVerify))
 	mux.HandleFunc("POST /api/disconnect", app.requireLocalToken(app.disconnect))
 
 	server := &http.Server{
@@ -86,6 +95,7 @@ mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapA
 	}
 	fmt.Println("The UI is bound to loopback only. The remote Debian server is managed through SSH; no remote desktop or pre-existing Master URL is required.")
 	fmt.Printf("Local SSH known-hosts file: %s\n", filepath.Clean(knownHostsPath))
+	fmt.Printf("Local Setup operation journal: %s\n", filepath.Clean(app.journalPath))
 	if runtime.GOOS == "windows" {
 		fmt.Println("Keep this terminal open while using Setup.")
 	}
@@ -110,8 +120,10 @@ mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapA
 			return fmt.Errorf("local Setup UI stopped unexpectedly: %w", err)
 		}
 	}
-	app.close()
-	fmt.Println("Euryphos Setup closed. Temporary credentials and SSH sessions have been cleared.")
+	if err := app.close(); err != nil {
+		log.Printf("Could not release the workstation operation journal lock cleanly: %v", err)
+	}
+	fmt.Println("Euryphos Setup closed. Temporary credentials, SSH sessions and the operation journal lock have been released.")
 	return nil
 }
 
