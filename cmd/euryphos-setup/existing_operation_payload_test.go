@@ -138,3 +138,64 @@ func TestPayloadOutputParserAndReceiptDigestBindFourExactFiles(t *testing.T) {
 		t.Fatal("duplicate payload hash metadata was accepted")
 	}
 }
+
+
+func TestPayloadInspectScriptIsReadOnlyAndPreparedStateIsParsed(t *testing.T) {
+	review, evidence, now := existingOperationTestInputs(t)
+	operation, err := newExistingDeploymentOperation(review, evidence, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command, err := buildExistingOperationPayloadInspectCommand(operation, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, required := range []string{
+		"sudo -n bash -s --", operation.ID, evidence.AssetName,
+		strconv.FormatInt(evidence.AssetSizeBytes, 10), evidence.AssetSHA256,
+		evidence.VersionTag, "root:root:700", "root:root:1", "prepared",
+		"sha256sum",
+	} {
+		if !strings.Contains(command, required) {
+			t.Errorf("payload inspection command is missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{"install -d", "mkdir", "rm ", "mv ", "chmod", "chown", "tar -xzf", "systemctl"} {
+		if strings.Contains(existingOperationPayloadInspectScript, forbidden) {
+			t.Errorf("read-only payload inspection script contains %q", forbidden)
+		}
+	}
+	output := "__EURYPHOS_PAYLOAD_STATE__=prepared\n" +
+		"__EURYPHOS_PAYLOAD_PATH__=/var/lib/euryphos/staging/" + operation.ID + "/payload\n" +
+		"__EURYPHOS_PAYLOAD_VERSION__=" + evidence.VersionTag + "\n" +
+		"__EURYPHOS_PAYLOAD_SERVER_SIZE__=100000\n" +
+		"__EURYPHOS_PAYLOAD_SERVER_SHA256__=" + strings.Repeat("1", 64) + "\n" +
+		"__EURYPHOS_PAYLOAD_SERVICE_SIZE__=2048\n" +
+		"__EURYPHOS_PAYLOAD_SERVICE_SHA256__=" + strings.Repeat("2", 64) + "\n" +
+		"__EURYPHOS_PAYLOAD_LICENSE_SIZE__=1024\n" +
+		"__EURYPHOS_PAYLOAD_LICENSE_SHA256__=" + strings.Repeat("3", 64) + "\n" +
+		"__EURYPHOS_PAYLOAD_VERSION_SIZE__=" + strconv.Itoa(len(evidence.VersionTag)+1) + "\n" +
+		"__EURYPHOS_PAYLOAD_VERSION_SHA256__=" + strings.Repeat("4", 64) + "\n"
+	receipt, err := parseExistingOperationPayloadOutput(output, operation, now)
+	if err != nil {
+		t.Fatalf("parse read-only prepared payload: %v", err)
+	}
+	if receipt.State != "prepared" || receipt.Path != "/var/lib/euryphos/staging/"+operation.ID+"/payload" {
+		t.Fatalf("unexpected prepared payload result: %+v", receipt)
+	}
+}
+
+func TestPayloadPreparationChecksUncompressedLimitsBeforeExtraction(t *testing.T) {
+	for _, required := range []string{
+		"timeout -k 5 120 tar -tvzf",
+		"total_uncompressed",
+		"268435456",
+		"65536",
+		"1048576",
+		"270000000",
+	} {
+		if !strings.Contains(existingOperationPayloadPrepareScript, required) {
+			t.Errorf("payload preparation script is missing pre-extraction bound %q", required)
+		}
+	}
+}
