@@ -68,6 +68,7 @@ func run() error {
 	mux.HandleFunc("POST /api/confirm-existing-backup-copy", app.requireLocalToken(app.confirmExistingBackupOffHostCopy))
 	mux.HandleFunc("POST /api/create-existing-deployment-operation", app.requireLocalToken(app.createExistingDeploymentOperation))
 	mux.HandleFunc("POST /api/approve-existing-deployment-operation", app.requireLocalToken(app.approveExistingDeploymentOperation))
+	mux.HandleFunc("POST /api/preflight-existing-deployment-operation", app.requireLocalToken(app.preflightExistingDeploymentOperation))
 	mux.HandleFunc("POST /api/plan", app.requireLocalToken(app.createPlan))
 	mux.HandleFunc("POST /api/install", app.requireLocalToken(app.install))
 mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapAdmin))
@@ -77,7 +78,7 @@ mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapA
 	server := &http.Server{
 		Handler:           app.localOnly(mux),
 		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
+		ReadTimeout:       15 * time.Minute,
 		WriteTimeout:      15 * time.Minute,
 		IdleTimeout:       60 * time.Second,
 	}
