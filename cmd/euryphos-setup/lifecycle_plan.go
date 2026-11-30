@@ -25,6 +25,10 @@ config="/etc/euryphos/euryphos.env"
 current="/opt/euryphos/current"
 data_root="/var/lib/euryphos"
 
+if [[ -L "/etc/euryphos" || ! -d "/etc/euryphos" ]]; then
+  printf '__EURYPHOS_EXISTING_SERVICE__=unsafe_config_directory\n'
+  exit 0
+fi
 if [[ -L "$config" || ! -f "$config" ]]; then
   printf '__EURYPHOS_EXISTING_SERVICE__=unsafe_config\n'
   exit 0
@@ -150,6 +154,8 @@ func parseExistingServiceInspectionOutput(output string) (setupExistingServiceIn
 	if len(fields) == 1 {
 		switch fields[0] {
 		case "unsafe_config":
+		case "unsafe_config_directory":
+			return setupExistingServiceInfo{}, errors.New("the Euryphos configuration directory is missing or is a symlink")
 			return setupExistingServiceInfo{}, errors.New("the protected Euryphos configuration file is missing or unsafe")
 		case "unsafe_config_permissions":
 			return setupExistingServiceInfo{}, errors.New("the protected Euryphos configuration file must be root-owned, owner-readable and inaccessible to group/other users")
