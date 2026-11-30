@@ -60,6 +60,7 @@ func existingOperationTestInputs(t *testing.T) (setupOperation, setupReleaseVeri
 	}
 	evidence := setupReleaseVerificationEvidence{
 		Repository: euryphosReleaseRepository,
+		RepositoryID: "123456789",
 		VersionTag: "v1.2.3",
 		SourceRef: "refs/tags/v1.2.3",
 		SourceCommit: strings.Repeat("1", 40),
@@ -76,6 +77,7 @@ func existingOperationTestInputs(t *testing.T) (setupOperation, setupReleaseVeri
 		PredicateType: euryphosReleasePredicate,
 		OIDCIssuer: euryphosReleaseOIDCIssuer,
 		RunnerEnvironment: "github-hosted",
+		CertificateSAN: euryphosReleaseSignerWorkflow + "@refs/tags/v1.2.3",
 		VerifiedAt: now.Add(-time.Minute),
 	}
 	return review, evidence, now
@@ -221,6 +223,8 @@ func TestExistingDeploymentOperationRejectsInvalidReleaseProvenanceMetadata(t *t
 		{name: "wrong source commit", edit: func(e *setupReleaseVerificationEvidence) { e.SourceCommit = "not-a-commit" }},
 		{name: "wrong workflow path", edit: func(e *setupReleaseVerificationEvidence) { e.WorkflowPath = ".github/workflows/other.yml" }},
 		{name: "wrong signer workflow", edit: func(e *setupReleaseVerificationEvidence) { e.SignerWorkflow = "github.com/attacker/other/.github/workflows/release.yml" }},
+		{name: "wrong repository ID", edit: func(e *setupReleaseVerificationEvidence) { e.RepositoryID = "not-an-id" }},
+		{name: "wrong certificate SAN", edit: func(e *setupReleaseVerificationEvidence) { e.CertificateSAN = "https://attacker.invalid/workflow@refs/tags/v1.2.3" }},
 		{name: "checksum does not bind selected archive", edit: func(e *setupReleaseVerificationEvidence) { e.ChecksumsDeclaredAssetSHA256 = strings.Repeat("9", 64) }},
 		{name: "wrong predicate", edit: func(e *setupReleaseVerificationEvidence) { e.PredicateType = "https://example.test/predicate" }},
 		{name: "wrong issuer", edit: func(e *setupReleaseVerificationEvidence) { e.OIDCIssuer = "https://example.test/issuer" }},
