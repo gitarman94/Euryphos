@@ -2,7 +2,7 @@
 
 **Purpose:** Consolidated inventory of work required to turn the current early-development codebase into the intended Euryphos product. This is not yet the execution plan. The project owner will later select and sequence bounded implementation phases from this backlog.
 
-**Status date:** 2026-11-29  
+**Status date:** 2026-11-30  
 **Server repository:** `gitarman94/Euryphos`  
 **Agent repository:** `gitarman94/Euryphos-Agent`
 
@@ -103,15 +103,54 @@ Acceptance:
 
 ### P1.5 Manifest-driven reconfiguration and remote update orchestration
 
+#### P1.5.1 Workstation-side Setup operation journal — implemented for Basic first install
+
+- `cmd/euryphos-setup/operation_journal.go` stores one versioned JSON record per operation under `os.UserConfigDir()/Euryphos/Setup/operations/`; the journal is on the administrator workstation, not in the Master database or deployment manifest.
+- Each Basic initial-install record preserves operation identity/kind/state, target host/port/SSH username and host-key fingerprint, plan digest, profile, pinned source commit, installer SHA-256, reviewed actions, creation/approval/update/finish timestamps, step states and sanitized failure information.
+- The initial-install steps tracked are target/Apt preflight, installer transfer, installer execution, Master health verification and primary-administrator creation. The local Setup UI exposes the latest 50 records through the token-protected loopback `GET /api/operations` endpoint.
+- Journal records are versioned and size-bounded, reject unknown JSON fields, use private directory/file modes on POSIX, and update through a temporary file plus rename. Windows relies on the current user's configuration-directory ACL. Passwords, passphrases, private keys, agent sockets/tokens and installer bytes are never journaled.
+- An active operation whose Setup process exits is marked for reconciliation. The journal makes progress visible after relaunch; it does **not** yet reattach an SSH session, reload installer bytes, resume a step or perform rollback. The operator must inspect remote state before retrying.
+- Acceptance for this slice: tests cover persistence across store instances, private permissions, rejection of credential-shaped unknown fields, and durable state/step transitions; the UI lists persisted records after restart.
+
+#### P1.5.2 Read-only inspection of existing deployments — next
+
 - Keep the deployment manifest on the Master as the sole source of truth; do not require operators to maintain or carry a local cluster layout file.
-- Extend the workstation Setup UI to connect to existing nodes over authenticated SSH and read the Master manifest from /var/lib/euryphos/deployment/manifest.json. The clean-install bootstrap must not depend on the Master HTTPS endpoint.
-- Add a durable Setup operation journal with plan, approval, per-node steps, progress, results, retry/resume state and rollback metadata.
-- Expand Setup to handle reinstall/repair, adding/removing nodes, topology changes and coordinated Euryphos component upgrades.
-- The orchestration engine must order dependencies, verify all nodes before mutation, enforce concurrency limits, stop on unsafe partial state and resume/rollback only where component contracts allow.
-- Continue to separate operator authentication from host authorization. Current workstation app uses SSH password, key or agent; AD-style usernames work only when the target SSH/PAM authentication accepts them. GSSAPI/Kerberos and Entra/Azure-specific SSH auth remain future adapters.
-- Support Linux remoting through OpenSSH with host-key verification and host-local privilege elevation. Add Windows remoting only through a separately designed and tested WinRM/PowerShell path.
-- Keep private credentials in workstation agents, OS credential stores or a dedicated secret provider. Never store passwords/private keys in the Master manifest.
-- Acceptance: from an admin workstation with no local cluster file or Master HTTPS dependency, an authenticated operator can retrieve the Master manifest over SSH, preview target/impact, approve once, execute supported component updates, and inspect per-node results. Unsupported roles/topologies fail before any target is changed.
+- Extend the workstation Setup UI to connect to an existing Master over verified SSH and read `/var/lib/euryphos/deployment/manifest.json` using an allowlisted read-only host operation. Do not require the Master HTTPS endpoint or TLS listener for initial inspection.
+- Validate manifest file type, ownership/mode, size, version and schema; reject symlinks, malformed JSON, unsupported versions, unknown roles and invalid node identities before displaying data.
+- Show deployment identity, profile, node addresses, platform, roles, component versions and non-secret management metadata. Never expose the protected server config, SSH private keys, passwords or reusable credentials.
+- Acceptance: inspection succeeds over SSH on a valid current manifest without changing the host; unsupported/corrupt manifests fail closed and no mutation request is offered.
+
+#### P1.5.3 Existing-deployment plan and approval
+
+- Add distinct operations for inspect, repair, reinstall, upgrade, reconfigure, add/remove node and component replacement; only expose an action when its installer and recovery contract are implemented.
+- Build a digest-bound plan from the freshly read Master manifest, target preflight, component compatibility and explicit operator selection.
+- Show exact nodes/components, before/after versions, dependencies, data paths, backups, service impact, outage/reconnect impact and rollback limits.
+- Require a single explicit approval bound to the plan, target identities and pinned artifacts; recheck all hard blockers immediately before mutation.
+- Acceptance: stale manifests, changed host keys, plan tampering, expired approval and incompatible versions block execution before remote changes.
+
+#### P1.5.4 Idempotent lifecycle executor, resume and recovery
+
+- Persist every remote step transition, result, bounded diagnostic, backup reference and rollback capability before/after its side effect as appropriate.
+- Reconnect using fresh operator-provided SSH authentication; never persist reusable SSH credentials or private keys to enable unattended resume.
+- On restart, reconcile the remote host's actual state against the journal and manifest before offering continue/retry. Never blindly repeat an uncertain side effect.
+- Require component-specific pre-change backup, health check and rollback/recovery contracts; report irreversible steps and partial states explicitly.
+- Acceptance: failure-injection tests cover workstation exit, SSH disconnect, server restart, partial installer completion, repeated approval and recovery without duplicate destructive actions.
+
+#### P1.5.5 Multi-node dependency orchestration
+
+- Order components by dependency, validate every target before the first mutation, cap concurrent operations and stop rollout on unsafe partial state.
+- Support per-node operation outcomes and staged/coordinated rollout only after Master/NATS/database component runtime and installers are supported.
+- Keep remote-host provisioning explicit and separately approved; do not copy keys or silently fan out to nodes from a manifest.
+- Acceptance: supported topologies pass end-to-end upgrade/health/rollback tests; unsupported node roles and platforms fail before mutation.
+
+#### P1.5.6 Maintenance launch and lifecycle status
+
+- Add an authorized Maintenance action to launch workstation Setup for an existing deployment only after P1.5.2–P1.5.4 pass their acceptance gates.
+- Provide a controlled workstation handoff/launch mechanism; the always-running Main Server must not execute as root or expose a privileged remote shell.
+- Show journal operation identity/state, target/node results and reconciliation requirements in Maintenance without moving fleet/server controls into the wrong navigation area.
+- Acceptance: only authorized server administrators can invoke the launch path; the local Setup session remains loopback-only and exits after its selected operation.
+
+**P1.5 ordering:** P1.5.1 is implemented for the clean-install path. P1.5.2 is next. P1.5.3–P1.5.6 remain open and are gated by the runtime/installer/recovery contracts above.
 
 ## P2 — Certificate and service trust infrastructure
 
