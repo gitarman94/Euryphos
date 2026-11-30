@@ -95,20 +95,20 @@ func lifecycleUpgradeLockProbeScript(operationID string) (string, error) {
 umask 077
 lock_dir="/run/lock"
 lock="__LOCK_PATH__"
-[[ -d "$lock_dir" && ! -L "$lock_dir" ]] || { printf '__MARKER__unsafe_lock_directory\\n'; exit 71; }
-[[ "$(stat -c '%u:%g' -- "$lock_dir")" == "0:0" ]] || { printf '__MARKER__unsafe_lock_directory_owner\\n'; exit 72; }
-command -v flock >/dev/null 2>&1 || { printf '__MARKER__flock_missing\\n'; exit 73; }
-[[ ! -L "$lock" ]] || { printf '__MARKER__unsafe_lock_file\\n'; exit 74; }
-[[ ! -e "$lock" || -f "$lock" ]] || { printf '__MARKER__unsafe_lock_file\\n'; exit 74; }
+[[ -d "$lock_dir" && ! -L "$lock_dir" ]] || { printf '__MARKER__unsafe_lock_directory\n'; exit 71; }
+[[ "$(stat -c '%u:%g' -- "$lock_dir")" == "0:0" ]] || { printf '__MARKER__unsafe_lock_directory_owner\n'; exit 72; }
+command -v flock >/dev/null 2>&1 || { printf '__MARKER__flock_missing\n'; exit 73; }
+[[ ! -L "$lock" ]] || { printf '__MARKER__unsafe_lock_file\n'; exit 74; }
+[[ ! -e "$lock" || -f "$lock" ]] || { printf '__MARKER__unsafe_lock_file\n'; exit 74; }
 if flock -n -- "$lock" -c true; then
-  [[ -f "$lock" && ! -L "$lock" && "$(stat -c '%u:%g:%a' -- "$lock")" == "0:0:600" ]] || { printf '__MARKER__unsafe_lock_file_owner\\n'; exit 75; }
-  printf '__MARKER__idle|%s\\n' "$lock"
+  [[ -f "$lock" && ! -L "$lock" && "$(stat -c '%u:%g:%a' -- "$lock")" == "0:0:600" ]] || { printf '__MARKER__unsafe_lock_file_owner\n'; exit 75; }
+  printf '__MARKER__idle|%s\n' "$lock"
 else
   status=$?
   if [[ "$status" -eq 1 ]]; then
-    printf '__MARKER__busy|%s\\n' "$lock"
+    printf '__MARKER__busy|%s\n' "$lock"
   else
-    printf '__MARKER__lock_probe_failed\\n'
+    printf '__MARKER__lock_probe_failed\n'
     exit 76
   fi
 fi
