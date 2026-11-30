@@ -110,13 +110,6 @@ type setupExistingOperationRecord struct {
 	ActivationTransactionAPIHealth string `json:"activation_transaction_api_health,omitempty"`
 	ActivationTransactionUIHealth string `json:"activation_transaction_ui_health,omitempty"`
 	ActivationTransactionFailure string `json:"activation_transaction_failure,omitempty"`
-	ActivationTransactionAt *time.Time `json:"activation_transaction_at,omitempty"`
-	ActivationTransactionOutcome string `json:"activation_transaction_outcome,omitempty"`
-	ActivationTransactionCurrentPath string `json:"activation_transaction_current_path,omitempty"`
-	ActivationTransactionReceiptSHA256 string `json:"activation_transaction_receipt_sha256,omitempty"`
-	ActivationTransactionAPIHealth string `json:"activation_transaction_api_health,omitempty"`
-	ActivationTransactionUIHealth string `json:"activation_transaction_ui_health,omitempty"`
-	ActivationTransactionFailure string `json:"activation_transaction_failure,omitempty"`
 	FinalRollbackBackupAt             *time.Time `json:"final_rollback_backup_at,omitempty"`
 	FinalRollbackBackupName            string    `json:"final_rollback_backup_name,omitempty"`
 	FinalRollbackBackupSizeBytes       uint64    `json:"final_rollback_backup_size_bytes,omitempty"`
@@ -417,25 +410,6 @@ func approveExistingDeploymentOperation(operation *setupOperation, principal, co
 		return fmt.Errorf("validate approved existing-deployment operation: %w", err)
 	}
 	return nil
-}
-
-func successfulOrFailedExistingOperationStep(operation setupOperation, name, outcome string) bool {
-	for _, step := range operation.Steps {
-		if step.Name != name {
-			continue
-		}
-		switch outcome {
-		case "activated_running", "activated_inactive":
-			return step.Status == "succeeded" && step.StartedAt != nil && step.FinishedAt != nil
-		case "rolled_back", "not_activated":
-			return step.Status == "failed" && step.StartedAt != nil && step.FinishedAt != nil
-		case "rollback_failed":
-			return step.Status == "unknown" && step.StartedAt != nil && step.FinishedAt != nil
-		default:
-			return false
-		}
-	}
-	return false
 }
 
 func successfulOrFailedExistingOperationStep(operation setupOperation, name, outcome string) bool {
