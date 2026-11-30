@@ -59,10 +59,10 @@ func TestExistingServiceInspectionRejectsUnsafeOrIncompleteMetadata(t *testing.T
 	}{
 		{"missing marker", "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|loaded\n"},
 		{"unsafe config", setupExistingServiceStatusMarker + "unsafe_config\n"},
-		{"release outside managed tree", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/etc/passwd|4096|loaded\n"},
-		{"database traversal", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/../etc/passwd|4096|loaded\n"},
-		{"invalid database size", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|0|loaded\n"},
-		{"unknown service state", setupExistingServiceStatusMarker + "ready|unknown|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|loaded\n"},
+		{"release outside managed tree", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/etc/passwd|4096|loaded|" + strings.Repeat("a", 64) + "|256|600\n"},
+		{"database traversal", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/../etc/passwd|4096|loaded|" + strings.Repeat("a", 64) + "|256|600\n"},
+		{"invalid database size", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|0|loaded|" + strings.Repeat("a", 64) + "|256|600\n"},
+		{"unknown service state", setupExistingServiceStatusMarker + "ready|unknown|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|loaded|" + strings.Repeat("a", 64) + "|256|600\n"},
 		{"not systemd loaded", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|not-loaded|" + strings.Repeat("a", 64) + "|256|600\n"},
 		{"invalid config digest", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|loaded|bad|256|600\n"},
 		{"insecure config permissions", setupExistingServiceStatusMarker + "ready|active|main-123456789abc|/var/lib/euryphos/euryphos.db|4096|loaded|" + strings.Repeat("a", 64) + "|256|640\n"},
@@ -204,6 +204,38 @@ func TestExistingUpgradeOperationJournalPersistsExplicitApproval(t *testing.T) {
 		got.Plan.ConfigSizeBytes != 256 || got.Plan.ConfigMode != "600" {
 		t.Fatalf("approved upgrade state was not durable: %+v", got)
 	}
+}
+
+
+func TestExistingUpgradePlanDigestBindsProtectedConfig(t *testing.T) {
+	state, manifest, service := existingUpgradeFixture()
+	manifestHash, err := deploymentManifestDigest(manifest, setupManifestFileInfo{
+		Owner: "euryphos:euryphos", Mode: "0600", SizeBytes: 1024,
+		DataDirectoryMode: "0700", DeploymentDirectoryMode: "0700",
+	})
+	if err != nil { t.Fatal(err) }
+	plan := &setupPlan{
+		ID: "abcdef0123456789abcdef0123456789",
+		CreatedAt: time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC),
+		ExpiresAt: time.Date(2026, 11, 30, 12, 15, 0, 0, time.UTC),
+		Profile: manifest.Profile, Operation: "upgrade",
+		SourceCommit: "0123456789abcdef0123456789abcdef01234567",
+		InstallerSHA256: strings.Repeat("b", 64), Target: state,
+		Existing: &setupExistingDeploymentFacts{
+			ManifestSHA256: manifestHash, DeploymentID: manifest.DeploymentID,
+			MasterNodeID: manifest.MasterNodeID, MasterVersion: service.Version,
+			AfterMasterVersion: "main-0123456789ab", ServiceState: service.ActiveState,
+			DatabasePath: service.DatabasePath, DatabaseSizeBytes: service.DatabaseSizeBytes,
+			ConfigSHA256: service.ConfigSHA256, ConfigSizeBytes: service.ConfigSizeBytes, ConfigMode: service.ConfigMode,
+		},
+		Actions: []string{"Review the protected configuration and preserve the database"},
+	}
+	first, err := calculateSetupPlanDigest(plan)
+	if err != nil { t.Fatal(err) }
+	plan.Existing.ConfigSHA256 = strings.Repeat("c", 64)
+	changed, err := calculateSetupPlanDigest(plan)
+	if err != nil { t.Fatal(err) }
+	if changed == first { t.Fatal("changing the protected configuration fingerprint must change the upgrade plan digest") }
 }
 
 func TestExistingDeploymentPlanRejectsUnsupportedOperationsAndMissingTarget(t *testing.T) {
