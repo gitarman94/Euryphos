@@ -81,12 +81,6 @@ func (a *setupApp) quiesceExistingDeploymentService(w http.ResponseWriter, r *ht
 		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "a valid operation ID is required"})
 		return
 	}
-	var request struct {
-		Confirmation string `json:"confirmation"`
-	}
-	if !decodeSetupJSON(w, r, &request) {
-		return
-	}
 	var operation setupOperation
 	found := false
 	for _, candidate := range a.journal.list() {
@@ -112,7 +106,7 @@ func (a *setupApp) quiesceExistingDeploymentService(w http.ResponseWriter, r *ht
 		return
 	}
 	expectedConfirmation := "QUIESCE EURYPHOS SERVICE FOR OPERATION " + operation.ID
-	if request.Confirmation != expectedConfirmation {
+	if r.URL.Query().Get("confirmation") != expectedConfirmation {
 		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "the typed service-quiescence confirmation does not match the saved operation"})
 		return
 	}
@@ -120,8 +114,9 @@ func (a *setupApp) quiesceExistingDeploymentService(w http.ResponseWriter, r *ht
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "the saved activation baseline is invalid: " + err.Error()})
 		return
 	}
-	if !validateFreshExistingOperationPreflight(operation, now) == false {
-		// Keep this branch below the direct check; the helper returns an error.
+	if err := validateFreshExistingOperationPreflight(operation, now); err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "a fresh activation preflight is required before stopping the service: " + err.Error()})
+		return
 	}
 
 	a.mu.Lock()
