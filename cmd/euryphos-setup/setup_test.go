@@ -219,7 +219,7 @@ func TestSetupUIExplainsLocalControllerAndSSH(t *testing.T) {
 	if !strings.Contains(content, "layout-preflight") || !strings.Contains(content, "review-preflight") {
 		t.Fatal("Setup UI must display target preflight results in layout and review")
 	}
-	for _, required := range []string{"Check package mirrors and generate plan", "/api/plan", "source_commit", "installer_sha256", "plan_id", "15 minutes", "journal-panel", "/api/operations", "refreshJournal", "existing", "/api/deployment/manifest", "Inspect deployment manifest (read-only)", "renderManifestInspection", "Prepare upgrade plan", "/api/deployment/plan", "Approve upgrade plan (record only)", "/api/deployment/approve", "config_sha256", "existing-upgrade-actions"} {
+	for _, required := range []string{"Check package mirrors and generate plan", "/api/plan", "source_commit", "installer_sha256", "plan_id", "15 minutes", "journal-panel", "/api/operations", "refreshJournal", "existing", "/api/deployment/manifest", "Inspect deployment manifest (read-only)", "renderManifestInspection", "Prepare upgrade plan", "/api/deployment/plan", "Approve upgrade plan", "/api/deployment/approve", "config_sha256", "existing-upgrade-actions", "existing-journal-records", "/api/deployment/execute", "/api/deployment/reconcile", "Execute approved upgrade", "Reconcile remote state", "WatchLifecycleOperation"} {
 		if !strings.Contains(content, required) {
 			t.Fatalf("Setup UI missing reviewed-plan element %q", required)
 		}
