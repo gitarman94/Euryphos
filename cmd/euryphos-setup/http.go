@@ -42,6 +42,8 @@ type setupApp struct {
 	journal        *setupJournalStore
 	renewalJournal *setupPKIRenewalJournalStore
 	renewalJournalError string
+	revocationJournal *setupPKIRevocationJournalStore
+	revocationJournalError string
 	journalError   string
 	operationID    string
 	releaseVerifier *setupReleaseVerifier
@@ -112,8 +114,10 @@ type setupStatus struct {
 func newSetupApp(token string) *setupApp {
 	journal, err := openSetupJournalStore()
 	renewalJournal, renewalErr := openSetupPKIRenewalJournalStore()
-	app := &setupApp{token: token, logs: []string{}, journal: journal, renewalJournal: renewalJournal, renewalJournalError: "", releaseVerifier: newSetupReleaseVerifier()}
+	revocationJournal, revocationErr := openSetupPKIRevocationJournalStore()
+	app := &setupApp{token: token, logs: []string{}, journal: journal, renewalJournal: renewalJournal, renewalJournalError: "", revocationJournal: revocationJournal, releaseVerifier: newSetupReleaseVerifier()}
 	if renewalErr != nil { app.renewalJournalError = renewalErr.Error() }
+	if revocationErr != nil { app.revocationJournalError = revocationErr.Error() }
 	if err != nil {
 		app.journalError = err.Error()
 	}
