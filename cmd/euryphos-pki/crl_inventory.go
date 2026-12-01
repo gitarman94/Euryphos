@@ -198,7 +198,7 @@ func revokeIdentityFromStore(store *pki.ProtectedStore, issuer, issuerKey []byte
 	if len(fingerprint)!=64 { return result,errors.New("certificate fingerprint must be a 64-character SHA-256 hex value") }
 	if _,err:=hex.DecodeString(fingerprint); err!=nil { return result,errors.New("certificate fingerprint must be hexadecimal") }
 	if strings.TrimSpace(request.ExpectedCRLNumber)=="" { return result,errors.New("expected current CRL number is required") }
-	if request.ReasonCode<0 || request.ReasonCode>10 || request.ReasonCode==7 { return result,errors.New("revocation reason code is invalid") }
+	if request.ReasonCode<0 || request.ReasonCode>10 || request.ReasonCode==7 || request.ReasonCode==8 { return result,errors.New("revocation reason code is invalid") }
 	current,err:=store.ReadCertificateRevocationList()
 	if err!=nil { return result,fmt.Errorf("read current internal CRL: %w",err) }
 	meta,err:=pki.InspectCertificateRevocationList(issuer,current,now)
