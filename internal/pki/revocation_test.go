@@ -61,7 +61,7 @@ func TestValidateCertificateRevocationFailsClosed(t *testing.T) {
 	wrongIssuer, err := SignIntermediateCSR(wrongRoot.CertificatePEM, wrongRoot.PrivateKeyPEM, wrongIntermediateRequest.CSRPEM, now)
 	if err != nil { t.Fatal(err) }
 
-	stale, err := CreateCertificateRevocationList(issuer, key, nil, big.NewInt(2), now.Add(-48*time.Hour), now.Add(-24*time.Hour))
+	stale, err := CreateCertificateRevocationList(issuer, key, nil, big.NewInt(2), now.Add(-4*time.Minute), now.Add(-time.Minute))
 	if err != nil { t.Fatal(err) }
 	future, err := CreateCertificateRevocationList(issuer, key, nil, big.NewInt(3), now.Add(10*time.Minute), now.Add(24*time.Hour))
 	if err != nil { t.Fatal(err) }
