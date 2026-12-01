@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-01 (P1.6.4a/b/c/d merged)
+**Snapshot date:** 2026-12-01 (P1.6.4a/b/c/d merged; P1.6.4.1 staged leaf-renewal groundwork in progress)
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -268,6 +268,33 @@ PR #11 is merged into `main` at `af17cfca490c44a0f83c6a0832a9fb6aa3d317b1`. Fina
 
 **Boundaries**
 This is a read-only operator attention summary. It does not send email/SMS/webhook notifications, create recurring audit events, renew/replace/rotate/revoke anything, access CA private keys, or modify SQLite/configuration/listeners. The Certificates page remains the source for per-certificate public metadata. Proactive notification delivery and approval-bound certificate lifecycle operations remain separate work.
+ 
+## P1.6.4.1 — staged leaf-renewal foundation (in progress)
+
+Implementation is on branch `feature/p1.6.4.1-staged-leaf-renewal`; it is the first non-activating certificate renewal slice.
+
+**Added source**
+- `internal/pki/pending_leaf_linux.go` — fixed operation-ID-based protected pending slots, typed identity/active-fingerprint record, target-only key/CSR storage, public candidate-chain persistence and no-replace semantics.
+- `cmd/euryphos-pki/renewal_linux.go` — root-only helper commands `create-renewal-csr`, `issue-renewal-certificate` and `stage-renewal-certificate`.
+- `cmd/euryphos-setup/pki_renewal_workflow.go` — local-token-protected Setup API routes that invoke those commands only through the existing verified SSH target and fixed helper allowlist.
+
+**Current behavior**
+- Supports the Master browser HTTPS identity and the provisioned Master/NATS internal-service client/server identity slots. Endpoint/device certificates are not included.
+- The target generates the new P-256 private key and CSR. Private-key bytes stay in root-only pending storage and are not returned to Setup or the browser.
+- The pending record binds the operation ID to the typed identity and current active leaf SHA-256 fingerprint. The active identity is revalidated before staging; a changed active fingerprint makes the pending operation stale.
+- Internal-CA issuance uses the online intermediate key only inside the root-only helper. Customer-signed import validates against the already-installed trust roots; this increment cannot change trust roots.
+- A candidate is stored only in the pending slot after exact identity/key/chain/validity checks, a changed fingerprint, and a later expiry than the active leaf. Retries do not overwrite a pending CSR or candidate.
+
+**Explicit boundaries**
+- This is backend/API groundwork; no Maintenance/Setup browser renewal panel or durable workstation approval record is included yet.
+- No candidate activation, certificate/key swap, listener reload/restart, health check, rollback, revocation, CA rotation or garbage collection is implemented.
+- The first workflow requires the active leaf to still validate at the current time. Expired-leaf recovery is separate.
+- The Main Server process cannot traverse the root-only pending tree; the HTTP/HTTPS runtime continues to use only the existing active slot.
+- No SQLite schema, deployment configuration, listener or live certificate is changed.
+
+**Next:** add durable operator approval and pending-operation inspection/recovery; then design the atomic, health-checked activation/rollback transaction as a separate increment. Never activate a staged identity before the old identity is retained for rollback and the listener health-check contract is implemented.
+
+
 
 ## P1.6.4a browser HTTPS runtime — merged
 
