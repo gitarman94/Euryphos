@@ -20,6 +20,7 @@ const (
 
 type existingOperationActivationTransactionReceipt struct {
 	State                  string
+	FailureReason          string
 	CurrentReleasePath     string
 	CurrentReleaseVersion  string
 	ServiceActiveState     string
@@ -41,6 +42,7 @@ type existingOperationActivationTransactionDigestPayload struct {
 	ManifestSHA256        string
 	LiveIdentitySHA256    string
 	ActivationBaselineSHA string
+	ExecutionPreflightSHA string
 	QuiescenceReceiptSHA  string
 	RollbackInputsSHA     string
 	FinalBackupSHA        string
@@ -49,6 +51,7 @@ type existingOperationActivationTransactionDigestPayload struct {
 	FinalBackupDestination string
 	PublishedReceiptSHA   string
 	Outcome               string
+	FailureReason         string
 	CurrentReleasePath    string
 	CurrentReleaseVersion string
 	ServiceActiveState    string
@@ -80,7 +83,7 @@ new_version_size="${12:-}"
 new_version_sha="${13:-}"
 old_unit_sha="${14:-}"
 old_config_sha="${15:-}"
-rollback_inputs="$16"
+rollback_inputs="${16:-}"
 backup_name="${17:-}"
 backup_size="${18:-}"
 backup_sha="${19:-}"
@@ -106,7 +109,7 @@ nonce="${24:-}"
 [[ "$old_unit_sha" =~ ^[a-f0-9]{64}$ ]] || exit 33
 [[ "$old_config_sha" =~ ^[a-f0-9]{64}$ ]] || exit 34
 [[ "$rollback_inputs" == /var/lib/euryphos/staging/"$operation_id"/rollback-inputs ]] || exit 35
-[[ "$backup_name" =~ ^euryphos-final-rollback-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}\.sqlite$ ]] || exit 36
+[[ "$backup_name" =~ ^euryphos-backup-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}\.sqlite$ ]] || exit 36
 [[ "$backup_size" =~ ^[1-9][0-9]{0,14}$ ]] || exit 37
 [[ "$backup_sha" =~ ^[a-f0-9]{64}$ ]] || exit 38
 [[ "$database_path" == /var/lib/euryphos/* && "$database_path" != *'/../'* && "$database_path" != *"'"* ]] || exit 39
@@ -124,6 +127,17 @@ config_file='/etc/euryphos/euryphos.env'
 data_root='/var/lib/euryphos'
 backup_dir="$data_root/backups"
 backup_path="$backup_dir/$backup_name"
+# Serialize activation attempts for this operation on the target host.
+lock_file="/run/lock/euryphos-setup-${operation_id}.lock"
+[[ -d /run/lock && ! -L /run/lock ]] || exit 44
+command -v flock >/dev/null 2>&1 || exit 45
+if [[ ! -e "$lock_file" && ! -L "$lock_file" ]]; then
+  (set -o noclobber; : > "$lock_file") 2>/dev/null || true
+fi
+[[ -f "$lock_file" && ! -L "$lock_file" ]] || exit 46
+[[ "$(stat -c '%U:%G:%a:%h' -- "$lock_file" 2>/dev/null || true)" == root:root:600:1 ]] || exit 47
+exec 9>>"$lock_file"
+flock -n 9 || exit 48
 # Final rollback snapshot and private unit/config inputs are mandatory before any activation mutation.
 
 [[ -d /opt && ! -L /opt ]] || exit 45
@@ -250,11 +264,18 @@ wait_health() {
   return 1
 }
 verify_live_database() {
-  local quick foreign
+  local quick foreign tables admins primary
+  [[ -f "$database_path" && ! -L "$database_path" ]] || return 1
   quick="$(timeout -k 5 300 sqlite3 -readonly "$database_path" 'PRAGMA quick_check;' 2>/dev/null)" || return 1
   [[ "$quick" == ok ]] || return 1
   foreign="$(timeout -k 5 300 sqlite3 -readonly "$database_path" 'PRAGMA foreign_key_check;' 2>/dev/null)" || return 1
   [[ -z "$foreign" ]] || return 1
+  tables="$(timeout -k 5 30 sqlite3 -readonly "$database_path" "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('schema_migrations','users','devices','audit_log');" 2>/dev/null)" || return 1
+  [[ "$tables" == 4 ]] || return 1
+  admins="$(timeout -k 5 30 sqlite3 -readonly "$database_path" "SELECT count(*) FROM users WHERE role='admin' AND disabled=0;" 2>/dev/null)" || return 1
+  [[ "$admins" =~ ^[0-9]+$ && "$admins" -ge 1 ]] || return 1
+  primary="$(timeout -k 5 30 sqlite3 -readonly "$database_path" "SELECT count(*) FROM users WHERE is_primary=1 AND role='admin' AND disabled=0;" 2>/dev/null)" || return 1
+  [[ "$primary" == 1 ]] || return 1
   return 0
 }
 verify_activated_state() {
@@ -344,7 +365,13 @@ failure_reason=activation_failed
 if atomic_link "$new_release"; then
   activation_mutated=1
 else
-  failure_reason=release_link_switch_failed
+  # mv may have switched current before a later fsync/verification failed.
+  if [[ "$(readlink -f -- "$current_link" 2>/dev/null || true)" == "$new_release" ]]; then
+    activation_mutated=1
+    failure_reason=release_link_switch_durability_failed
+  else
+    failure_reason=release_link_switch_failed
+  fi
 fi
 
 if [[ "$activation_mutated" -eq 1 ]]; then
@@ -359,6 +386,7 @@ if [[ "$activation_mutated" -eq 1 ]]; then
         ui_state=passed
         if verify_activated_state; then
           transaction_state=activated_running
+          failure_reason=none
         else
           failure_reason=sqlite_post_activation_check_failed
         fi
@@ -368,6 +396,7 @@ if [[ "$activation_mutated" -eq 1 ]]; then
     else
       if verify_activated_state; then
         transaction_state=activated_inactive
+        failure_reason=none
         api_state=not_run_service_was_inactive
         ui_state=not_run_service_was_inactive
       else
@@ -387,7 +416,41 @@ if [[ "$transaction_state" != activated_running && "$transaction_state" != activ
       transaction_state=rollback_failed
     fi
   else
-    transaction_state=not_activated
+    # Quiescence has already stopped an originally active service. Even if
+    # the current symlink never changed, restore that original service state.
+    if [[ "$service_was_active" == active ]]; then
+      if [[ "$(readlink -f -- "$current_link" 2>/dev/null || true)" == "$old_release" ]] &&
+         [[ "$(sha256sum -- "$unit_file" 2>/dev/null | awk '{print $1}')" == "$old_unit_sha" ]] &&
+         [[ "$(sha256sum -- "$config_file" 2>/dev/null | awk '{print $1}')" == "$old_config_sha" ]] &&
+         systemctl start euryphos.service && wait_health &&
+         [[ "$(readlink -f -- "$current_link" 2>/dev/null || true)" == "$old_release" ]] &&
+         [[ "$(systemctl show euryphos.service --property=ActiveState --value 2>/dev/null || true)" == active ]]; then
+        restored_pid="$(systemctl show euryphos.service --property=MainPID --value 2>/dev/null || true)"
+        restored_exe=""
+        if [[ "$restored_pid" =~ ^[1-9][0-9]*$ ]]; then
+          restored_exe="$(readlink -f -- "/proc/$restored_pid/exe" 2>/dev/null || true)"
+        fi
+        if [[ "$restored_exe" == "$old_release/euryphos-server" ]] && verify_live_database; then
+          transaction_state=not_activated
+        else
+          failure_reason=original_service_restore_failed
+          transaction_state=rollback_failed
+        fi
+      else
+        failure_reason=original_service_restore_failed
+        transaction_state=rollback_failed
+      fi
+    elif [[ "$(readlink -f -- "$current_link" 2>/dev/null || true)" == "$old_release" ]] &&
+         [[ "$(sha256sum -- "$unit_file" 2>/dev/null | awk '{print $1}')" == "$old_unit_sha" ]] &&
+         [[ "$(sha256sum -- "$config_file" 2>/dev/null | awk '{print $1}')" == "$old_config_sha" ]] &&
+         [[ "$(systemctl show euryphos.service --property=ActiveState --value 2>/dev/null || true)" == inactive ]] &&
+         [[ "$(systemctl show euryphos.service --property=MainPID --value 2>/dev/null || true)" == 0 ]] &&
+         verify_live_database; then
+      transaction_state=not_activated
+    else
+      failure_reason=original_inactive_state_restore_failed
+      transaction_state=rollback_failed
+    fi
   fi
 fi
 
@@ -448,7 +511,8 @@ func calculateExistingOperationActivationTransactionReceiptDigest(
 		receipt.ServiceEnabledState != record.ActivationBaseline.ServiceEnabledState ||
 		receipt.CurrentReleasePath != record.PublishedReleasePath &&
 			receipt.State != "rolled_back" &&
-			receipt.State != "not_activated" {
+			receipt.State != "not_activated" &&
+			receipt.State != "rollback_failed" {
 		return "", errors.New("activation transaction receipt is not bound to completed release and recovery prerequisites")
 	}
 	if receipt.State != "activated_running" && receipt.State != "activated_inactive" &&
@@ -483,12 +547,20 @@ func calculateExistingOperationActivationTransactionReceiptDigest(
 		receipt.SQLiteUserVersion != record.ActivationBaseline.SQLiteUserVersion) {
 		return "", errors.New("rolled-back receipt does not match the original deployment state")
 	}
+if receipt.State == "not_activated" && (receipt.CurrentReleasePath != record.ActivationBaseline.PreviousReleasePath ||
+		receipt.CurrentReleaseVersion != record.ActivationBaseline.PreviousReleaseVersion ||
+		receipt.ServiceActiveState != record.ActivationBaseline.ServiceActiveState ||
+		receipt.ServiceEnabledState != record.ActivationBaseline.ServiceEnabledState ||
+		receipt.SQLiteUserVersion != record.ActivationBaseline.SQLiteUserVersion) {
+		return "", errors.New("not-activated receipt does not preserve the original deployment state")
+	}
 	payload := existingOperationActivationTransactionDigestPayload{
 		OperationID: operation.ID,
 		Target: operation.Target,
 		ManifestSHA256: operation.ManifestSHA256,
 		LiveIdentitySHA256: operation.LiveIdentitySHA256,
 		ActivationBaselineSHA: record.ActivationBaseline.Digest,
+		ExecutionPreflightSHA: record.ActivationExecutionPreflightSHA256,
 		QuiescenceReceiptSHA: record.ServiceQuiescenceReceiptSHA256,
 		RollbackInputsSHA: record.RollbackInputsReceiptSHA256,
 		FinalBackupSHA: record.FinalRollbackBackupSHA256,
@@ -497,6 +569,7 @@ func calculateExistingOperationActivationTransactionReceiptDigest(
 		FinalBackupDestination: record.FinalRollbackOffHostDestination,
 		PublishedReceiptSHA: record.PublishedReceiptSHA256,
 		Outcome: receipt.State,
+		FailureReason: receipt.FailureReason,
 		CurrentReleasePath: receipt.CurrentReleasePath,
 		CurrentReleaseVersion: receipt.CurrentReleaseVersion,
 		ServiceActiveState: receipt.ServiceActiveState,
@@ -538,6 +611,17 @@ func parseExistingOperationActivationTransactionOutput(
 	}
 	value := func(name string) string { return fields["__EURYPHOS_ACTIVATION_TRANSACTION_"+name+"__"] }
 	receipt.State = value("STATE")
+	receipt.FailureReason = value("FAILURE")
+	if len(receipt.FailureReason) == 0 || len(receipt.FailureReason) > 64 ||
+		strings.Trim(receipt.FailureReason, "abcdefghijklmnopqrstuvwxyz0123456789_") != "" {
+		return receipt, errors.New("activation transaction returned an invalid failure classification")
+	}
+	if (receipt.State == "activated_running" || receipt.State == "activated_inactive") && receipt.FailureReason != "none" {
+		return receipt, errors.New("successful activation returned a failure classification")
+	}
+	if receipt.State != "activated_running" && receipt.State != "activated_inactive" && receipt.FailureReason == "none" {
+		return receipt, errors.New("unsuccessful activation returned no failure classification")
+	}
 	receipt.CurrentReleasePath = value("CURRENT_PATH")
 	receipt.CurrentReleaseVersion = value("VERSION")
 	receipt.ServiceActiveState = value("SERVICE_ACTIVE")
@@ -581,11 +665,19 @@ func buildExistingOperationActivationTransactionCommand(
 	if operation.Kind != "existing_operation" || operation.ExistingOperation == nil ||
 		operation.Status != setupOperationApproved || operation.RequiresInspection ||
 		operation.ExistingOperation.ActivationBaseline == nil ||
+		operation.ExistingOperation.ActivationExecutionPreflightAt == nil ||
+		!setupPlanDigestPattern.MatchString(operation.ExistingOperation.ActivationExecutionPreflightSHA256) ||
+		!successfulExistingOperationStep(operation, "activation_execution_preflight") ||
 		operation.ExistingOperation.ServiceQuiescedAt == nil ||
 		operation.ExistingOperation.RollbackInputsAt == nil ||
 		operation.ExistingOperation.FinalRollbackBackupAt == nil ||
 		operation.ExistingOperation.FinalRollbackOffHostVerifiedAt == nil ||
 		operation.ExistingOperation.ActivationTransactionAt != nil ||
+		!successfulExistingOperationStep(operation, "service_quiescence") ||
+		!successfulExistingOperationStep(operation, "rollback_inputs_capture") ||
+		!successfulExistingOperationStep(operation, "final_recovery_snapshot") ||
+		!successfulExistingOperationStep(operation, "final_recovery_offhost_verification") ||
+		!successfulExistingOperationStep(operation, "release_publication") ||
 		!existingOperationStageNoncePattern.MatchString(nonce) {
 		return "", errors.New("approved operation has not completed the required activation and rollback prerequisites")
 	}
@@ -634,11 +726,15 @@ func buildExistingOperationActivationTransactionCommand(
 		baseline.ServiceEnabledState,
 		nonce,
 	}
+	quoted := make([]string, len(args))
+	for i, value := range args {
+		quoted[i] = existingOperationShellQuote(value)
+	}
 	prefix := ""
 	if useSudo {
 		prefix = "sudo -n "
 	}
-	return prefix + "bash -s -- " + strings.Join(args, " ") + " <<'EURYPHOS_ACTIVATION_TRANSACTION'\n" +
+	return prefix + "bash -s -- " + strings.Join(quoted, " ") + " <<'EURYPHOS_ACTIVATION_TRANSACTION'\n" +
 		existingOperationActivationTransactionScript + "\nEURYPHOS_ACTIVATION_TRANSACTION", nil
 }
 

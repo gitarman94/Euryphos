@@ -95,6 +95,7 @@ func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 		return targetState{}, errors.New("cannot change the SSH target while an installation is running")
 	}
 	a.plan = nil
+	a.handoff = nil
 	if a.pending != nil && a.pending.authCloser != nil {
 		_ = a.pending.authCloser.Close()
 	}
@@ -596,6 +597,7 @@ func remoteOutput(client *ssh.Client, command string) (string, error) {
 
 func (a *setupApp) closeTargetLocked() {
 	a.plan = nil
+	a.handoff = nil
 	if a.target != nil {
 		_ = a.target.client.Close()
 		if a.target.authCloser != nil { _ = a.target.authCloser.Close() }

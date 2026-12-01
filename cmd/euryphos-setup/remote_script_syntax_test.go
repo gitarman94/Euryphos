@@ -23,6 +23,8 @@ func TestEmbeddedExistingDeploymentRemoteScriptsPassBashSyntax(t *testing.T) {
 		"rollback-input capture": existingOperationRollbackInputsScript,
 		"rollback-input inspection": existingOperationRollbackInputsInspectScript,
 		"read-only activation baseline inspection": existingOperationActivationInspectScript,
+		"activation transaction": existingOperationActivationTransactionScript,
+		"read-only interrupted activation transaction inspection": existingOperationActivationTransactionInspectScript,
 		"final stopped-service rollback snapshot": existingOperationFinalBackupScript,
 		"read-only final rollback snapshot inspection": existingOperationFinalBackupInspectScript,
 	}

@@ -43,6 +43,7 @@ type setupApp struct {
 	journalError   string
 	operationID    string
 	releaseVerifier *setupReleaseVerifier
+	handoff         *setupHandoffState
 }
 
 var setupAdminUsernamePattern = regexp.MustCompile("^[A-Za-z0-9._@-]{3,64}$")
@@ -103,6 +104,7 @@ type setupStatus struct {
 	Operations      []setupOperation `json:"operations"`
 	JournalAvailable bool            `json:"journal_available"`
 	JournalError    string           `json:"journal_error,omitempty"`
+	Handoff         *setupHandoffState `json:"handoff,omitempty"`
 }
 
 func newSetupApp(token string) *setupApp {
@@ -928,7 +930,7 @@ func (a *setupApp) statusSnapshot() setupStatus {
 	snapshot := setupStatus{
 		Installing: a.installing, Installed: a.installed, AdminCreated: a.adminCreated,
 		LastError: a.lastError, Logs: append([]string(nil), a.logs...),
-		Operations: []setupOperation{}, JournalAvailable: a.journal != nil, JournalError: a.journalError,
+		Operations: []setupOperation{}, JournalAvailable: a.journal != nil, JournalError: a.journalError, Handoff: a.handoff,
 	}
 	if a.journal != nil {
 		snapshot.Operations = a.journal.list()

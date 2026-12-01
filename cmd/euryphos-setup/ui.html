@@ -41,6 +41,13 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <h3>Existing deployment · read-only inspection</h3>
 <p>Inspect the Master-held manifest and live service state through the verified SSH connection. Checks are read-only; repair, reconfiguration and upgrades remain disabled.</p>
 <button id="inspect-deployment-button" onclick="inspectExistingDeployment()">Inspect deployment manifest over SSH</button>
+<div class="notice">
+<h3>Pair this workstation with Maintenance</h3>
+<p>Generate a one-time Setup handoff code from Main Server → Maintenance → Deployment, then enter it here. Setup redeems the code only through this verified SSH connection. The code expires after five minutes and can be used once.</p>
+<div class="field"><label for="maintenance-handoff-code">One-time handoff code</label><input id="maintenance-handoff-code" type="text" maxlength="64" autocomplete="one-time-code" spellcheck="false" placeholder="64-character code"></div>
+<div class="actions"><button id="redeem-maintenance-handoff" onclick="redeemMaintenanceHandoff()">Pair with Main Server</button></div>
+<div id="maintenance-handoff-status" class="notice hidden"></div>
+</div>
 <div id="existing-manifest-status" class="notice hidden"></div>
 <pre id="existing-manifest-detail">No manifest loaded.</pre>
 <div class="field">
@@ -284,6 +291,17 @@ function renderExistingManifest(manifest){
  status.className="notice good";
  status.textContent="Manifest schema and deployment/node identities validated. Read-only inspection completed; no remote changes were made.";
  status.classList.remove("hidden");
+}
+async function redeemMaintenanceHandoff(){
+ const code=document.getElementById("maintenance-handoff-code").value.trim().toLowerCase();
+ const button=document.getElementById("redeem-maintenance-handoff");
+ const status=document.getElementById("maintenance-handoff-status");
+ button.disabled=true;status.className="notice";status.textContent="Verifying the Master manifest over SSH and redeeming the code through its loopback API…";
+ try{
+  const result=await api("/api/redeem-maintenance-setup-handoff",{code:code});
+  status.className="notice good";status.textContent="Paired with "+result.data.handoff.target_host+" · deployment "+result.data.handoff.deployment_id+" · verified SSH fingerprint "+result.data.handoff.host_key_fingerprint+". The code has been consumed and is not retained.";
+  document.getElementById("maintenance-handoff-code").value="";
+ }catch(e){status.className="notice error";status.textContent=e.message||"Maintenance pairing failed.";}finally{button.disabled=false;}
 }
 async function inspectExistingDeployment(){
  const button=document.getElementById("inspect-deployment-button");
@@ -694,6 +712,42 @@ function renderOperationHistory(items,available,error){
            " · SHA-256 "+record.final_rollback_offhost_sha256+
            ". This recovery gate is complete; activation remains disabled.";
           entry.append(offhost);
+          if(record.activation_transaction_at){
+           const tx=document.createElement("p");
+           tx.textContent="Activation transaction outcome: "+record.activation_transaction_outcome+
+            " · "+new Date(record.activation_transaction_at).toLocaleString()+
+            " · current release path "+record.activation_transaction_current_path+
+            " · receipt SHA-256 "+record.activation_transaction_receipt_sha256+
+            " · failure classification "+(record.activation_transaction_failure||"none")+".";
+           tx.className=record.activation_transaction_outcome==="activated_running"||record.activation_transaction_outcome==="activated_inactive"?"notice good":"notice bad";
+           entry.append(tx);
+          }
+          if(op.requires_inspection){
+           const inspectTx=document.createElement("button");
+           inspectTx.type="button";inspectTx.textContent="Inspect interrupted activation transaction (read-only)";
+           const inspectTxResult=document.createElement("p");inspectTxResult.className="notice hidden";
+           inspectTx.onclick=()=>inspectExistingDeploymentActivationTransactionFromUI(op,inspectTxResult,inspectTx);
+           entry.append(inspectTx,inspectTxResult);
+          }else if(!record.activation_transaction_at&&op.status==="approved"){
+           const activationNote=document.createElement("p");
+           activationNote.textContent="All preparation and recovery gates are recorded. Activating this release will switch the current release, replace the matching systemd unit, verify API/UI/SQLite health and attempt to restore the prior release, unit, configuration and final SQLite snapshot on failure. The transaction is one-shot; uncertain outcomes require read-only inspection and are never replayed automatically.";
+           const activationFile=document.createElement("input");
+           activationFile.type="file";activationFile.accept=".sqlite,application/octet-stream";
+           activationFile.setAttribute("aria-label","Reselect exact off-host final SQLite rollback snapshot for activation");
+           const activationDestination=document.createElement("input");
+           activationDestination.type="text";activationDestination.maxLength=128;
+           activationDestination.value=record.final_rollback_offhost_destination||"";
+           activationDestination.placeholder="Previously verified off-host destination label";
+           const activationConfirm=document.createElement("input");
+           activationConfirm.type="text";activationConfirm.maxLength=180;
+           activationConfirm.placeholder="ACTIVATE EURYPHOS RELEASE "+record.artifact.version_tag+" FOR OPERATION "+op.id;
+           activationConfirm.setAttribute("aria-label","Type exact activation confirmation phrase");
+           const activateButton=document.createElement("button");
+           activateButton.type="button";activateButton.textContent="Activate approved release";
+           const activateResult=document.createElement("p");activateResult.className="notice hidden";
+           activateButton.onclick=()=>executeExistingDeploymentActivationFromUI(op,activationFile,activationDestination,activationConfirm,activateResult,activateButton);
+           entry.append(activationNote,activationFile,activationDestination,activationConfirm,activateButton,activateResult);
+          }
          }else{
           const offhostNote=document.createElement("p");
           offhostNote.textContent="Copy the exact final snapshot file from /var/lib/euryphos/backups to the approved off-host destination, then select that local copy here. Setup streams it for hashing and checks the target-side snapshot again; it does not save another copy.";
@@ -1173,6 +1227,98 @@ async function verifyFinalRollbackOffHostFromUI(operation,fileInput,destinationI
  }finally{
   button.disabled=false;button.textContent="Verify final rollback off-host copy";
  }
+}
+async function executeExistingDeploymentActivationFromUI(operation,fileInput,destinationInput,confirmationInput,status,button){
+  const file=fileInput.files&&fileInput.files[0];
+  const record=operation.existing_operation||{};
+  const destination=destinationInput.value.trim();
+  const confirmation=confirmationInput.value.trim();
+  const expected="ACTIVATE EURYPHOS RELEASE "+record.artifact.version_tag+" FOR OPERATION "+operation.id;
+  if(!file){status.className="notice bad";status.textContent="Select the exact off-host final SQLite rollback snapshot.";return}
+  if(file.name!==record.final_rollback_backup_name){status.className="notice bad";status.textContent="The filename must match "+record.final_rollback_backup_name+".";return}
+  if(Number(file.size)!==Number(record.final_rollback_backup_size_bytes)){status.className="notice bad";status.textContent="The selected file size does not match the final rollback snapshot.";return}
+  if(destination!==record.final_rollback_offhost_destination){status.className="notice bad";status.textContent="The destination label must match the verified off-host recovery record.";return}
+  if(confirmation!==expected){status.className="notice bad";status.textContent="Type the exact activation confirmation phrase shown above.";return}
+  const body=new FormData();body.append("backup_file",file,file.name);body.append("destination",destination);
+  const url="/api/execute-existing-deployment-activation?operation_id="+encodeURIComponent(operation.id)+"&confirmation="+encodeURIComponent(confirmation);
+  button.disabled=true;button.textContent="Rechecking recovery and activating…";
+  status.className="notice";status.textContent="Revalidating the SSH target, signed release, staged files, rollback inputs and selected off-host SQLite snapshot before the one-shot transaction.";
+  status.classList.remove("hidden");
+  try{
+   const response=await fetch(url,{method:"POST",headers:{"X-Euryphos-Setup-Token":setupToken},body,cache:"no-store"});
+   const data=await response.json().catch(()=>({error:"Unexpected local Setup response"}));
+   if(!response.ok&&!data.status)throw new Error(data.error||"Activation transaction failed");
+   status.className=data.status==="activated_running"||data.status==="activated_inactive"?"notice good":"notice bad";
+   status.textContent=(data.message||data.error||"Activation transaction returned.")+
+    (data.failure_reason?" · failure classification "+data.failure_reason:"")+
+    (data.receipt_sha256?" · receipt SHA-256 "+data.receipt_sha256:"");
+   await refreshStatus();
+  }catch(e){
+   status.className="notice bad";status.textContent=e.message+". An ambiguous remote outcome must be inspected; do not retry the transaction.";
+  }finally{
+   button.disabled=false;button.textContent="Activate approved release";
+  }
+}
+async function inspectExistingDeploymentActivationTransactionFromUI(operation,status,button){
+  button.disabled=true;button.textContent="Inspecting remote transaction…";
+  status.className="notice";status.textContent="Read-only inspection of the current release link, service, systemd unit/configuration and SQLite state. No recovery or mutation will be attempted.";
+  status.classList.remove("hidden");
+  try{
+   const data=await api("/api/inspect-existing-deployment-activation-transaction",{operation_id:operation.id});
+   status.className="notice bad";
+   status.textContent="Remote classification: "+(data.status||"unknown")+". "+(data.message||"The operation remains blocked pending manual review.");
+   const prior=status.parentNode.querySelector("[data-activation-reconcile]");
+   if(prior)prior.remove();
+   const allowed=["candidate_release_active","candidate_release_selected_service_remains_inactive","previous_release_restored"];
+   if(allowed.includes(data.status)&&data.final_backup_verified===true&&data.rollback_inputs_verified===true){
+    const panel=document.createElement("div");panel.setAttribute("data-activation-reconcile","1");panel.className="detail-item";
+    const expected="RECONCILE EURYPHOS OPERATION "+operation.id+" AS "+data.status;
+    const note=document.createElement("p");note.textContent="The read-only inspector verified this state and both target-side rollback inputs. To accept only this observed state into the workstation journal, select the exact off-host snapshot again and type: "+expected+". This action does not change the remote host.";
+    const file=document.createElement("input");file.type="file";file.accept=".sqlite,application/octet-stream";file.setAttribute("aria-label","Reselect exact off-host final SQLite rollback snapshot for journal reconciliation");
+    const destination=document.createElement("input");destination.type="text";destination.maxLength=128;destination.value=(operation.existing_operation||{}).final_rollback_offhost_destination||"";destination.placeholder="Previously verified off-host destination label";
+    const confirmation=document.createElement("input");confirmation.type="text";confirmation.maxLength=220;confirmation.placeholder=expected;confirmation.setAttribute("aria-label","Type exact activation reconciliation phrase");
+    const accept=document.createElement("button");accept.type="button";accept.textContent="Accept verified observed state (journal only)";
+    const result=document.createElement("p");result.className="notice hidden";
+    accept.onclick=()=>reconcileExistingDeploymentActivationTransactionFromUI(operation,data.status,file,destination,confirmation,result,accept);
+    panel.append(note,file,destination,confirmation,accept,result);status.parentNode.insertBefore(panel,status.nextSibling);
+   }else{
+    const note=document.createElement("p");note.className="tiny muted";
+    note.textContent="This state is mixed, unknown, or missing a verified recovery input. The journal remains interrupted. No automatic replay or journal reconciliation is available.";
+    status.parentNode.insertBefore(note,status.nextSibling);
+   }
+  }catch(e){
+   status.className="notice bad";status.textContent=e.message+". The operation remains blocked.";
+  }finally{
+   button.disabled=false;button.textContent="Inspect interrupted activation transaction (read-only)";
+  }
+}
+async function reconcileExistingDeploymentActivationTransactionFromUI(operation,state,fileInput,destinationInput,confirmationInput,status,button){
+  const file=fileInput.files&&fileInput.files[0];
+  const record=operation.existing_operation||{};
+  const destination=destinationInput.value.trim();
+  const confirmation=confirmationInput.value.trim();
+  const expected="RECONCILE EURYPHOS OPERATION "+operation.id+" AS "+state;
+  if(!file){status.className="notice bad";status.textContent="Select the exact off-host final SQLite rollback snapshot.";status.classList.remove("hidden");return}
+  if(file.name!==record.final_rollback_backup_name){status.className="notice bad";status.textContent="The filename must match "+record.final_rollback_backup_name+".";status.classList.remove("hidden");return}
+  if(Number(file.size)!==Number(record.final_rollback_backup_size_bytes)){status.className="notice bad";status.textContent="The selected file size does not match the final rollback snapshot.";status.classList.remove("hidden");return}
+  if(destination!==record.final_rollback_offhost_destination){status.className="notice bad";status.textContent="The destination label must match the verified off-host recovery record.";status.classList.remove("hidden");return}
+  if(confirmation!==expected){status.className="notice bad";status.textContent="Type the exact reconciliation phrase shown above.";status.classList.remove("hidden");return}
+  const body=new FormData();body.append("backup_file",file,file.name);body.append("destination",destination);
+  const url="/api/reconcile-existing-deployment-activation?operation_id="+encodeURIComponent(operation.id)+
+    "&state="+encodeURIComponent(state)+"&confirmation="+encodeURIComponent(confirmation);
+  button.disabled=true;button.textContent="Rechecking and recording observed state…";
+  status.className="notice";status.textContent="Rechecking the target, signed payload, release, rollback inputs and selected off-host snapshot. No remote mutation will be performed.";status.classList.remove("hidden");
+  try{
+   const response=await fetch(url,{method:"POST",headers:{"X-Euryphos-Setup-Token":setupToken},body,cache:"no-store"});
+   const data=await response.json().catch(()=>({error:"Unexpected local Setup response"}));
+   if(!response.ok)throw new Error(data.error||"The activation outcome could not be reconciled");
+   status.className="notice good";status.textContent=data.message||"The journal was reconciled from the verified remote state.";
+   await refreshStatus();
+  }catch(e){
+   status.className="notice bad";status.textContent=e.message+". The interrupted operation remains blocked unless the journal records a verified receipt.";
+  }finally{
+   button.disabled=false;button.textContent="Accept verified observed state (journal only)";
+  }
 }
 async function captureExistingOperationActivationBaseline(operation,fileInput,destinationInput,status,button){
  const file=fileInput.files&&fileInput.files[0];
