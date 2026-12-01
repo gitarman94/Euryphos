@@ -154,53 +154,59 @@ func runRevokeIdentity(args []string) error {
 	if len(args)!=0 { return errors.New("usage: euryphos-pki revoke-identity < request.json") }
 	var request revokeIdentityRequest
 	if err:=decodeRevokeIdentityRequest(os.Stdin,&request); err!=nil { return err }
-	slot,ok:=findPKICertificateSlot(request.Slot)
-	if !ok { return errors.New("revocation target is not a supported fixed certificate slot") }
-	serial,ok:=new(big.Int).SetString(strings.TrimSpace(request.SerialNumber),16)
-	if !ok || serial.Sign()<=0 || len(serial.Bytes())>20 { return errors.New("certificate serial number must be positive hexadecimal") }
-	fingerprint:=strings.ToUpper(strings.TrimSpace(request.FingerprintSHA256))
-	if len(fingerprint)!=64 { return errors.New("certificate fingerprint must be a 64-character SHA-256 hex value") }
-	if _,err:=hex.DecodeString(fingerprint); err!=nil { return errors.New("certificate fingerprint must be hexadecimal") }
-	if strings.TrimSpace(request.ExpectedCRLNumber)=="" { return errors.New("expected current CRL number is required") }
-	if request.ReasonCode<0 || request.ReasonCode>10 || request.ReasonCode==7 { return errors.New("revocation reason code is invalid") }
 	store,issuer,key,err:=loadCRLIssuer()
 	if err!=nil { return err }
 	defer zero(key)
-	now:=time.Now().UTC()
+	result,err:=revokeIdentityFromStore(store,issuer,key,request,time.Now().UTC())
+	if err!=nil { return err }
+	return json.NewEncoder(os.Stdout).Encode(result)
+}
+
+func revokeIdentityFromStore(store *pki.ProtectedStore, issuer, issuerKey []byte, request revokeIdentityRequest, now time.Time) (revokeIdentityResult,error) {
+	var result revokeIdentityResult
+	slot,ok:=findPKICertificateSlot(request.Slot)
+	if !ok { return result,errors.New("revocation target is not a supported fixed certificate slot") }
+	serial,ok:=new(big.Int).SetString(strings.TrimSpace(request.SerialNumber),16)
+	if !ok || serial.Sign()<=0 || len(serial.Bytes())>20 { return result,errors.New("certificate serial number must be positive hexadecimal") }
+	fingerprint:=strings.ToUpper(strings.TrimSpace(request.FingerprintSHA256))
+	if len(fingerprint)!=64 { return result,errors.New("certificate fingerprint must be a 64-character SHA-256 hex value") }
+	if _,err:=hex.DecodeString(fingerprint); err!=nil { return result,errors.New("certificate fingerprint must be hexadecimal") }
+	if strings.TrimSpace(request.ExpectedCRLNumber)=="" { return result,errors.New("expected current CRL number is required") }
+	if request.ReasonCode<0 || request.ReasonCode>10 || request.ReasonCode==7 { return result,errors.New("revocation reason code is invalid") }
 	current,err:=store.ReadCertificateRevocationList()
-	if err!=nil { return fmt.Errorf("read current internal CRL: %w",err) }
+	if err!=nil { return result,fmt.Errorf("read current internal CRL: %w",err) }
 	meta,err:=pki.InspectCertificateRevocationList(issuer,current,now)
-	if err!=nil { return fmt.Errorf("current CRL is not usable for revocation: %w",err) }
-	if meta.Number!=request.ExpectedCRLNumber { return errors.New("CRL number changed after the revocation review; create a new review") }
+	if err!=nil { return result,fmt.Errorf("current CRL is not usable for revocation: %w",err) }
+	if meta.Number!=request.ExpectedCRLNumber { return result,errors.New("CRL number changed after the revocation review; create a new review") }
 	certPEM,err:=readPKICertificateSlot(store,slot)
-	if err!=nil { return fmt.Errorf("read selected protected certificate slot: %w",err) }
+	if err!=nil { return result,fmt.Errorf("read selected protected certificate slot: %w",err) }
 	certificates,err:=parsePEMCertificateChain(certPEM)
-	if err!=nil || len(certificates)==0 { return errors.New("selected certificate slot is malformed") }
+	if err!=nil || len(certificates)==0 { return result,errors.New("selected certificate slot is malformed") }
 	leaf:=certificates[0]
 	digest:=sha256.Sum256(leaf.Raw)
 	actualFingerprint:=strings.ToUpper(hex.EncodeToString(digest[:]))
 	if actualFingerprint!=fingerprint || leaf.SerialNumber.Cmp(serial)!=0 {
-		return errors.New("selected certificate serial/fingerprint no longer matches the reviewed target slot")
+		return result,errors.New("selected certificate serial/fingerprint no longer matches the reviewed target slot")
 	}
 	// The direct issuer must match the exact installed Euryphos intermediate,
 	// not merely its subject name.
-	if len(certificates)<2 { return errors.New("selected certificate chain does not contain its direct issuing intermediate") }
+	if len(certificates)<2 { return result,errors.New("selected certificate chain does not contain its direct issuing intermediate") }
 	issuerCert:=certificates[1]
 	installedBlock,_:=pem.Decode(issuer)
-	if installedBlock==nil { return errors.New("installed Euryphos intermediate is malformed") }
+	if installedBlock==nil { return result,errors.New("installed Euryphos intermediate is malformed") }
 	installedIssuer,err:=x509.ParseCertificate(installedBlock.Bytes)
 	if err!=nil || !bytes.Equal(issuerCert.Raw,installedIssuer.Raw) {
-		return errors.New("selected certificate is not directly issued by the installed Euryphos intermediate")
+		return result,errors.New("selected certificate is not directly issued by the installed Euryphos intermediate")
 	}
-	candidate,err:=appendRevocationsToCRL(issuer,key,current,[]string{serial.Text(16)},request.ReasonCode,now)
-	if err!=nil { return err }
-	if err:=store.StoreCertificateRevocationList(candidate,now); err!=nil { return err }
+	candidate,err:=appendRevocationsToCRL(issuer,issuerKey,current,[]string{serial.Text(16)},request.ReasonCode,now)
+	if err!=nil { return result,err }
+	if err:=store.StoreCertificateRevocationList(candidate,now); err!=nil { return result,err }
 	updated,err:=pki.InspectCertificateRevocationList(issuer,candidate,now)
-	if err!=nil { return err }
-	if !crlContainsSerial(candidate,serial) { return errors.New("updated CRL did not retain the requested revoked serial") }
-	result:=revokeIdentityResult{Status:"revoked",Slot:slot.name,SerialNumber:strings.ToUpper(serial.Text(16)),
+	if err!=nil { return result,err }
+	if !crlContainsSerial(candidate,serial) { return result,errors.New("updated CRL did not retain the requested revoked serial") }
+	result=revokeIdentityResult{Status:"revoked",Slot:slot.name,SerialNumber:strings.ToUpper(serial.Text(16)),
 		FingerprintSHA256:actualFingerprint,CRLNumber:updated.Number,RevokedCount:updated.RevokedCount,NextUpdate:updated.NextUpdate}
-	return json.NewEncoder(os.Stdout).Encode(result)
+	return result,nil
 }
 
 func parsePEMCertificateChain(data []byte) ([]*x509.Certificate,error) {
