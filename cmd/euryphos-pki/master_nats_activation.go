@@ -298,6 +298,14 @@ func readMasterNATSActivationJournal()(masterNATSActivationJournal,error){
 	file,err:=os.Open(masterNATSActivationJournalPath);if err!=nil{return journal,err};defer file.Close()
 	data,err:=io.ReadAll(io.LimitReader(file,maxMasterNATSJournalBytes+1));if err!=nil{return journal,err}
 	if len(data)==0 || len(data)>maxMasterNATSJournalBytes{return journal,errors.New("Master NATS activation journal is empty or oversized")}
+	journal,err=decodeMasterNATSActivationJournal(data)
+	if err!=nil{return journal,err}
+	return journal,nil
+}
+
+func decodeMasterNATSActivationJournal(data []byte)(masterNATSActivationJournal,error){
+	var journal masterNATSActivationJournal
+	if len(data)==0 || len(data)>maxMasterNATSJournalBytes{return journal,errors.New("Master NATS activation journal is empty or oversized")}
 	decoder:=json.NewDecoder(bytes.NewReader(data));decoder.DisallowUnknownFields()
 	if err:=decoder.Decode(&journal);err!=nil{return journal,errors.New("Master NATS activation journal is malformed")}
 	var trailing any;if err:=decoder.Decode(&trailing);err!=io.EOF{return journal,errors.New("Master NATS activation journal contains trailing data")}

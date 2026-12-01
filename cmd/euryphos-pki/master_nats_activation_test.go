@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -144,5 +145,61 @@ func TestDecodeMasterNATSActivationRequestRejectsOversizedPayload(t *testing.T) 
 	var request masterNATSActivationRequest
 	if err := decodeMasterNATSActivationRequest(strings.NewReader(payload), &request); err == nil {
 		t.Fatal("oversized activation request was accepted")
+	}
+}
+
+func TestDecodeMasterNATSActivationJournalRejectsMalformedAndTrailingData(t *testing.T) {
+	validJournal := masterNATSActivationJournal{
+		Version: 1, DeploymentID: "deployment-01", NodeID: "master-01",
+		ServerFingerprint: strings.Repeat("a", 64), ClientFingerprint: strings.Repeat("b", 64),
+		PreviousEnvironment: []byte("EURYPHOS_NATS_ENABLED=false\n"),
+		PreviousUnitFileState: "disabled", PreviousActiveState: "active",
+		CreatedAt: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC),
+	}
+	encoded, err := json.Marshal(validJournal)
+	if err != nil { t.Fatal(err) }
+	got, err := decodeMasterNATSActivationJournal(encoded)
+	if err != nil { t.Fatalf("valid journal rejected: %v", err) }
+	if got.DeploymentID != validJournal.DeploymentID || !bytes.Equal(got.PreviousEnvironment, validJournal.PreviousEnvironment) {
+		t.Fatalf("decoded journal does not preserve identity and environment bytes: %#v", got)
+	}
+
+	cases := map[string][]byte{
+		"empty": nil,
+		"malformed JSON": []byte("{"),
+		"trailing JSON object": append(append([]byte(nil), encoded...), []byte("{}")...),
+		"trailing non-whitespace": append(append([]byte(nil), encoded...), []byte("garbage")...),
+		"unknown field": []byte(strings.TrimSuffix(string(encoded), "}") + `, "unexpected": true}`),
+		"oversized": bytes.Repeat([]byte(" "), maxMasterNATSJournalBytes+1),
+		"invalid previous environment": func() []byte {
+			j := validJournal
+			j.PreviousEnvironment = []byte("EURYPHOS_NATS_ENABLED=true\n")
+			b, _ := json.Marshal(j)
+			return b
+		}(),
+	}
+	for name, payload := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := decodeMasterNATSActivationJournal(payload); err == nil {
+				t.Fatal("invalid journal payload was accepted")
+			}
+		})
+	}
+}
+
+func TestMasterNATSActivationJournalPreservesArbitraryPriorEnvironmentBytes(t *testing.T) {
+	prior := []byte("EURYPHOS_DB_PATH=/var/lib/euryphos/euryphos.db\r\n# operator comment\r\nEURYPHOS_NATS_ENABLED=false\r\n")
+	journal := masterNATSActivationJournal{
+		Version: 1, DeploymentID: "deployment-01", NodeID: "master-01",
+		ServerFingerprint: strings.Repeat("c", 64), ClientFingerprint: strings.Repeat("d", 64),
+		PreviousEnvironment: prior, PreviousUnitFileState: "enabled", PreviousActiveState: "active",
+		CreatedAt: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC),
+	}
+	encoded, err := json.Marshal(journal)
+	if err != nil { t.Fatal(err) }
+	decoded, err := decodeMasterNATSActivationJournal(encoded)
+	if err != nil { t.Fatal(err) }
+	if !bytes.Equal(decoded.PreviousEnvironment, prior) {
+		t.Fatalf("journal changed prior environment bytes: got %q want %q", decoded.PreviousEnvironment, prior)
 	}
 }
