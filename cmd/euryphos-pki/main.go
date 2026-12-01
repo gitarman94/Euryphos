@@ -1089,6 +1089,9 @@ func existingNATSConfigMatches(dirFD int, ownerUID, natsGID uint32, expected []b
 }
 
 func validatePinnedNATSServer() error {
+	if err := ensureNoSymlinkPath(filepath.Dir(natsServerBinaryPath)); err != nil {
+		return fmt.Errorf("inspect pinned NATS binary directory path: %w", err)
+	}
 	fd, err := unix.Open(natsServerBinaryPath, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if err != nil {
 		return fmt.Errorf("open pinned NATS server binary without following symlinks: %w", err)
