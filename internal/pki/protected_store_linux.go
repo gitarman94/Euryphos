@@ -111,7 +111,7 @@ func (s *ProtectedStore) EnsureLayout() error {
 			err = ensureDirectoryWithLegacy(path, directory.uid, directory.gid, directory.mode, s.serviceGID, 0750)
 		case servicesDirectory:
 			err = ensureDirectoryWithLegacy(path, directory.uid, directory.gid, directory.mode, s.serviceGID, 0750)
-		case filepath.Join(servicesDirectory, "nats-internal_service_server"), filepath.Join(servicesDirectory, "nats-internal_service_client"):
+		case "services/nats-internal_service_server", "services/nats-internal_service_client":
 			err = ensureDirectoryWithLegacy(path, directory.uid, directory.gid, directory.mode, s.serviceGID, 0750)
 		default:
 			err = ensureDirectory(path, directory.uid, directory.gid, directory.mode)
