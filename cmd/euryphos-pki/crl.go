@@ -82,9 +82,16 @@ func runInspectCRL(args []string) error {
 	defer zero(key)
 	crl,err:=store.ReadCertificateRevocationList()
 	if err!=nil { return err }
-	meta,err:=pki.InspectCertificateRevocationList(issuer,crl,time.Now().UTC())
+	now:=time.Now().UTC()
+	meta,err:=pki.InspectCertificateRevocationListForUpdate(issuer,crl,now)
 	if err!=nil { return err }
-	return json.NewEncoder(os.Stdout).Encode(meta)
+	state:="current"
+	if !meta.NextUpdate.After(now) { state="stale" }
+	return json.NewEncoder(os.Stdout).Encode(map[string]any{
+		"status":state,"issuer":meta.Issuer,"number":meta.Number,
+		"this_update":meta.ThisUpdate,"next_update":meta.NextUpdate,
+		"revoked_count":meta.RevokedCount,
+	})
 }
 
 func runRevokeCertificates(args []string) error {
