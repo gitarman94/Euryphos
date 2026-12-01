@@ -240,9 +240,6 @@ func internalServiceIdentityFromURI(uri *url.URL, slot maintenanceCertificateSlo
 		Purpose: slot.Purpose, Service: slot.Service,
 		DeploymentID: parts[0], NodeID: parts[1],
 	}
-	if err := identity.Validate(); err != nil {
-		return pki.Identity{}, err
-	}
 	expectedURI := "spiffe://euryphos/" + identity.DeploymentID + "/" + identity.NodeID + "/" + identity.Service
 	if expectedURI != uri.String() {
 		return pki.Identity{}, errors.New("service URI SAN is not canonical")
