@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"time"
 
-	"golang.org/x/crypto/ssh"
 )
 
 type setupPKICRLMetadata struct {
@@ -32,7 +31,7 @@ func (a *setupApp) inspectPKICRL(w http.ResponseWriter,r *http.Request) {
 }
 
 func (a *setupApp) ensurePKICRL(w http.ResponseWriter,r *http.Request) {
-	client,useSudo,state,err:=a.setupPKITargetSnapshot()
+	client,useSudo,_,err:=a.setupPKITargetSnapshot()
 	if err!=nil { writeSetupPKIError(w,http.StatusConflict,err); return }
 	before,err:=a.fetchRemotePKIInventory(client,useSudo)
 	if err!=nil { writeSetupPKIError(w,http.StatusBadGateway,err); return }
@@ -44,9 +43,6 @@ func (a *setupApp) ensurePKICRL(w http.ResponseWriter,r *http.Request) {
 	if before.CRLStatus!="not_initialized" && before.CRLStatus!="stale" {
 		writeSetupPKIError(w,http.StatusConflict,errors.New("CRL is invalid or unavailable; automatic initialization/refresh is blocked"))
 		return
-	}
-	if !setupPKIRenewalTargetMatches(setupPKIRenewalTarget(state),state) {
-		writeSetupPKIError(w,http.StatusConflict,errors.New("verified target identity is unavailable")); return
 	}
 	output,err:=runSetupPKIHelper(client,"ensure-crl",useSudo,[]byte("{}"),16<<10)
 	if err!=nil { writeSetupPKIError(w,http.StatusBadGateway,err); return }
@@ -85,4 +81,3 @@ func validateSetupPKICRLRefresh(before,after setupPKIInventory,receipt setupPKIC
 	return nil
 }
 
-var _ *ssh.Client
