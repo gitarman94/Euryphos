@@ -125,6 +125,18 @@ func TestActivationTransactionCommandRequiresEveryRecoveryGateAndExactPublishedF
 	if _,err:=buildExistingOperationActivationTransactionCommand(operation,files,strings.Repeat("d",16),true);err==nil{
 		t.Fatal("activation transaction replay was accepted")
 	}
+	operation.ExistingOperation.ActivationTransactionAt = nil
+	operation.ExistingOperation.ActivationExecutionPreflightAt = ptrTime(now.Add(6*time.Minute+30*time.Second))
+	operation.ExistingOperation.ActivationExecutionPreflightSHA256 = strings.Repeat("e",64)
+	dangerousDBPath := "/var/lib/euryphos/db file;$(touch should-not-run).sqlite"
+	operation.ExistingOperation.ActivationBaseline.DatabasePath = dangerousDBPath
+	quotedCommand, quoteErr := buildExistingOperationActivationTransactionCommand(
+		operation, files, strings.Repeat("d",16), true,
+	)
+	if quoteErr != nil { t.Fatal(quoteErr) }
+	if !strings.Contains(quotedCommand, existingOperationShellQuote(dangerousDBPath)) {
+		t.Fatal("database path was not passed as a single shell-quoted argument")
+	}
 }
 
 func TestActivationTransactionUsesBracedSixteenthPositionalArgument(t *testing.T) {
