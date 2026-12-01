@@ -147,6 +147,11 @@ func runActivateNATS(args []string) error {
 	if err != nil {
 		return err
 	}
+	if _, err := os.Lstat(natsActivationJournalPath); err == nil {
+		return errors.New("an interrupted NATS activation journal exists; run recover-nats-activation before retrying")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inspect NATS activation journal: %w", err)
+	}
 	if enabled == "enabled" && active == "active" {
 		if err := probeNATSUntilReady(identity, clientCertificate, clientKey, trustBundle, 2*time.Second); err != nil {
 			return fmt.Errorf("NATS is already enabled and active but its authenticated probe failed: %w", err)
@@ -158,11 +163,6 @@ func runActivateNATS(args []string) error {
 	}
 	if enabled != "disabled" || active != "inactive" {
 		return fmt.Errorf("NATS service has a mixed or externally managed state (enabled=%q active=%q); inspect and recover it before activation", enabled, active)
-	}
-	if _, err := os.Lstat(natsActivationJournalPath); err == nil {
-		return errors.New("an interrupted NATS activation journal exists; run recover-nats-activation before retrying")
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("inspect NATS activation journal: %w", err)
 	}
 
 	journal := natsActivationJournal{
