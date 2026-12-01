@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-01 (P1.6.4.3 and P1.6.4.4a merged; P1.6.4.4b is next)
+**Snapshot date:** 2026-12-01 (P1.6.4.3 and P1.6.4.4a merged; P1.6.4.4b runtime packaging implementation in progress)
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -143,6 +143,18 @@ Static groups have explicit membership. Dynamic groups use a bounded allowlist o
 ### Communication topology
 
 The current agent checks in over authenticated HTTP requests and polls jobs; it does not yet use a persistent bidirectional message channel or broker. The protocol is an early contract, not a stable public API. The browser console and its same-origin browser API can use the opt-in HTTPS listener backed by the protected Master browser identity. HTTPS remains disabled by default. The separate HTTP API on TCP 80 remains for current agents and workstation Setup compatibility; it is not secured by browser HTTPS and must be restricted to trusted networks. P1.6.1 supplies purpose-bound X.509 validation primitives, and P1.6.4a wires the browser-server purpose into the listener. Endpoint mTLS, secure enrollment, NATS transport, enterprise CA/proxy lifecycle, retry/backoff, version negotiation, token rotation and replay protection remain open.
+
+## P1.6.4.4b — pinned NATS runtime and systemd packaging (branch implementation)
+
+Branch: `feature/p1.6.4.4b-nats-runtime`.
+
+- The Debian installer provisions the dedicated non-login `nats:nats` account, verifies it is not in the `euryphos` group, and verifies the Master account is not in the `nats` group.
+- NATS Server v2.15.3 is pinned to official upstream Linux amd64/arm64 tarballs. The installer checks the upstream SHA-256 digest before extraction, rejects unsafe archive paths, verifies the single expected server binary and Apache-2.0 LICENSE, checks the binary version, and records upstream version/digest/URL.
+- The packaged `euryphos-nats.service` runs as `nats:nats`, is systemd-sandboxed, requires the NATS server key/certificate and trusted-root bundle before startup, and is restricted to `/var/lib/nats` for writes.
+- Both release and source-build package paths include the unit. CI checks archive contents, pinned digests and the fail-closed systemd unit contract.
+- Installer deliberately does not enable or start NATS and does not generate a plaintext or placeholder config. No NATS TLS listener or active service is created by this increment.
+
+Still required: protected configuration generation, server/client TLS and explicit mTLS, NATS authentication and subject-level authorization, Master-to-NATS client integration, real authorized request/response health probes, and independent activation/rollback/recovery. Isolated Debian 13 systemd qualification remains outstanding. See the P1.6.4.4b section in `docs/IMPLEMENTATION_BACKLOG.md` for the next implementation sequence.
 
 ## P1.6 certificate identity foundation — current increment
 

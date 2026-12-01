@@ -15,8 +15,12 @@ BACKUP_DIR="${DATA_DIR}/backups"
 MANIFEST_DIR="${DATA_DIR}/deployment"
 MANIFEST_FILE="${MANIFEST_DIR}/manifest.json"
 SERVICE="euryphos.service"
+NATS_SERVICE="euryphos-nats.service"
+NATS_VERSION="2.15.3"
+NATS_COMPONENTS_DIR="${INSTALL_ROOT}/components/nats"
+NATS_VERSION_DIR="${NATS_COMPONENTS_DIR}/v${NATS_VERSION}"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-12-01.3"
+INSTALLER_REVISION="2026-12-01.4"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -431,6 +435,81 @@ restore_database() {
   fi
 }
 
+install_nats_runtime() {
+  local machine architecture digest archive url stage archive_list binary_member license_member binary_count license_count
+  machine="$(uname -m)"
+  case "$machine" in
+    x86_64|amd64)
+      architecture="linux-amd64"
+      digest="32e18c1e78d7ef4f86e483070eef3abb2647c3d4d67e29668077c7ad81da0797"
+      ;;
+    aarch64|arm64)
+      architecture="linux-arm64"
+      digest="4a2088b3ec7103bf79d6484f55e80ab5d10204811d9ae6f7a33e8544d98dd45d"
+      ;;
+    *)
+      die "NATS Server v2.15.3 has no pinned Euryphos runtime artifact for architecture $machine."
+      ;;
+  esac
+
+  install -d -o root -g root -m 0755 "$NATS_COMPONENTS_DIR"
+  if [[ -e "$NATS_VERSION_DIR" || -L "$NATS_VERSION_DIR" ]]; then
+    [[ -d "$NATS_VERSION_DIR" && ! -L "$NATS_VERSION_DIR" ]] || die "The pinned NATS component path is not a real directory."
+    [[ -x "$NATS_VERSION_DIR/nats-server" && -f "$NATS_VERSION_DIR/LICENSE" ]] || die "The existing pinned NATS component is incomplete."
+    [[ "$(cat "$NATS_VERSION_DIR/VERSION" 2>/dev/null || true)" == "v2.15.3" ]] || die "The existing NATS component has an unexpected version record."
+    [[ "$(cat "$NATS_VERSION_DIR/ARCHIVE_SHA256" 2>/dev/null || true)" == "$digest" ]] || die "The existing NATS component does not match the pinned upstream archive checksum."
+    "$NATS_VERSION_DIR/nats-server" --version 2>&1 | grep -Fq "v2.15.3" || die "The existing NATS binary does not report the pinned version."
+  else
+    archive="$TMP_DIR/nats-server-v2.15.3-$architecture.tar.gz"
+    url="https://github.com/nats-io/nats-server/releases/download/v2.15.3/nats-server-v2.15.3-$architecture.tar.gz"
+    log "Downloading pinned NATS Server v2.15.3 for $architecture."
+    curl --fail --location --silent --show-error "$url" -o "$archive" || die "Could not download the pinned NATS Server release."
+    printf '%s  %s\n' "$digest" "$archive" | sha256sum -c --status - || die "NATS Server archive SHA-256 verification failed."
+
+    archive_list="$TMP_DIR/nats-server-$architecture.list"
+    tar -tzf "$archive" > "$archive_list" || die "Could not read the NATS Server archive."
+    if grep -Eq '(^/|(^|/)\.\.(/|$))' "$archive_list"; then
+      die "NATS Server archive contains an unsafe path."
+    fi
+    binary_count="$(grep -Ec '(^|/)nats-server$' "$archive_list" || true)"
+    license_count="$(grep -Ec '(^|/)LICENSE$' "$archive_list" || true)"
+    [[ "$binary_count" -eq 1 ]] || die "NATS Server archive must contain exactly one nats-server binary."
+    [[ "$license_count" -eq 1 ]] || die "NATS Server archive must contain exactly one LICENSE file."
+    binary_member="$(grep -E '(^|/)nats-server$' "$archive_list")"
+    license_member="$(grep -E '(^|/)LICENSE$' "$archive_list")"
+
+    stage="$NATS_COMPONENTS_DIR/.v2.15.3.tmp.$$"
+    mkdir -m 0700 "$stage"
+    mkdir -m 0700 "$stage/extract"
+    if ! tar --no-same-owner --no-same-permissions -xzf "$archive" -C "$stage/extract" "$binary_member" "$license_member"; then
+      rm -rf -- "$stage"
+      die "Could not extract the verified NATS Server binary and license."
+    fi
+    binary_member="$stage/extract/$binary_member"
+    license_member="$stage/extract/$license_member"
+    [[ -f "$binary_member" && ! -L "$binary_member" && -x "$binary_member" ]] || { rm -rf -- "$stage"; die "NATS archive did not contain a regular executable server binary."; }
+    [[ -f "$license_member" && ! -L "$license_member" ]] || { rm -rf -- "$stage"; die "NATS archive did not contain a regular license file."; }
+    "$binary_member" --version 2>&1 | grep -Fq "v2.15.3" || { rm -rf -- "$stage"; die "NATS binary version does not match the pinned release."; }
+
+    install -o root -g root -m 0755 "$binary_member" "$stage/nats-server"
+    install -o root -g root -m 0644 "$license_member" "$stage/LICENSE"
+    rm -rf -- "$stage/extract"
+    printf 'v%s\n' "$NATS_VERSION" > "$stage/VERSION"
+    printf '%s\n' "$digest" > "$stage/ARCHIVE_SHA256"
+    printf '%s\n' "$url" > "$stage/UPSTREAM_URL"
+    chmod 0644 "$stage/VERSION" "$stage/ARCHIVE_SHA256" "$stage/UPSTREAM_URL"
+    chown root:root "$stage"
+    chmod 0755 "$stage"
+    mv -T "$stage" "$NATS_VERSION_DIR"
+    rm -f -- "$archive" "$archive_list"
+  fi
+
+  install -d -o root -g nats -m 0750 "$CONFIG_DIR/nats"
+  install -d -o nats -g nats -m 0700 /var/lib/nats
+  install -o root -g root -m 0644 "$NEW_RELEASE/euryphos-nats.service" "/etc/systemd/system/$NATS_SERVICE"
+  log "Installed NATS Server v2.15.3; this installer does not enable or start it. Existing service state is preserved."
+}
+
 remove_installation() {
   local purge="${1:-0}"
   ui_section "Removing Euryphos server"
@@ -438,25 +517,35 @@ remove_installation() {
     log "Stopping ${SERVICE}."
     systemctl stop "$SERVICE" || die "Could not stop ${SERVICE}; nothing was deleted."
   fi
-  systemctl disable "$SERVICE" >/dev/null 2>&1 || true
-  rm -f -- "/etc/systemd/system/${SERVICE}"
-  systemctl daemon-reload || die "systemd could not reload after removing the Euryphos unit."
-  systemctl reset-failed "$SERVICE" >/dev/null 2>&1 || true
+  if systemctl is-active --quiet "$NATS_SERVICE" 2>/dev/null; then
+    log "Stopping ${NATS_SERVICE}."
+    systemctl stop "$NATS_SERVICE" || die "Could not stop ${NATS_SERVICE}; nothing was deleted."
+  fi
+  systemctl disable "$SERVICE" "$NATS_SERVICE" >/dev/null 2>&1 || true
+  rm -f -- "/etc/systemd/system/${SERVICE}" "/etc/systemd/system/${NATS_SERVICE}"
+  systemctl daemon-reload || die "systemd could not reload after removing the Euryphos units."
+  systemctl reset-failed "$SERVICE" "$NATS_SERVICE" >/dev/null 2>&1 || true
   rm -rf -- "$INSTALL_ROOT"
   if [[ "$purge" == "1" ]]; then
-    log "Removing Euryphos configuration, SQLite database, backups, and service account."
-    rm -rf -- "$CONFIG_DIR" "$DATA_DIR"
+    log "Removing Euryphos configuration, SQLite database, backups, and service accounts."
+    rm -rf -- "$CONFIG_DIR" "$DATA_DIR" /var/lib/nats
     if getent passwd euryphos >/dev/null 2>&1; then
       userdel euryphos || die "Could not remove the euryphos service account."
     fi
     if getent group euryphos >/dev/null 2>&1; then
       groupdel euryphos || die "Could not remove the euryphos service group."
     fi
+    if getent passwd nats >/dev/null 2>&1; then
+      userdel nats || die "Could not remove the nats service account."
+    fi
+    if getent group nats >/dev/null 2>&1; then
+      groupdel nats || die "Could not remove the nats service group."
+    fi
     ui_ok "Euryphos and all local data have been removed."
   else
-    ui_ok "Euryphos binaries and systemd service have been removed."
-    ui_warn "Configuration, local accounts, device credentials, SQLite database, backups, and the euryphos service account were preserved."
-    printf '  Preserved configuration: %s\n  Preserved data:          %s\n' "$CONFIG_DIR" "$DATA_DIR"
+    ui_ok "Euryphos binaries and systemd services have been removed."
+    ui_warn "Configuration, local accounts, device credentials, SQLite database, backups, and both service accounts were preserved."
+    printf '  Preserved configuration: %s\n  Preserved data:          %s\n  Preserved NATS data:      %s\n' "$CONFIG_DIR" "$DATA_DIR" /var/lib/nats
   fi
 }
 
@@ -576,7 +665,7 @@ fi
 
 # NATS is a separately sandboxed service identity. It is provisioned now so
 # PKI slots can be created with least-privilege ownership before its runtime
-# is installed in the next P1.6.4.4 increment.
+# is installed in the NATS runtime increment of P1.6.4.4.
 if ! getent group nats >/dev/null 2>&1; then
   groupadd --system nats
 fi
@@ -823,7 +912,7 @@ if [[ "${EURYPHOS_SOURCE_BUILD:-0}" == "1" ]]; then
   curl -fsSL "${API}/tarball/${SOURCE_SHA}" -o "${TMP_DIR}/source.tar.gz" || die "Could not download the source archive."
   tar -tzf "${TMP_DIR}/source.tar.gz" >/dev/null || die "The source archive is invalid."
   tar --no-same-owner --no-same-permissions -xzf "${TMP_DIR}/source.tar.gz" --strip-components=1 -C "$SOURCE_DIR"
-  for required_source in go.mod cmd/euryphos-server/main.go cmd/euryphos-pki/main.go deploy/euryphos.service LICENSE; do
+  for required_source in go.mod cmd/euryphos-server/main.go cmd/euryphos-pki/main.go deploy/euryphos.service deploy/euryphos-nats.service LICENSE; do
     [[ -f "${SOURCE_DIR}/${required_source}" ]] || die "Source archive is missing ${required_source}."
   done
 
@@ -842,6 +931,7 @@ if [[ "${EURYPHOS_SOURCE_BUILD:-0}" == "1" ]]; then
   install -m 0755 "${TMP_DIR}/euryphos-server" "${PACKAGE_DIR}/euryphos-server"
   install -m 0755 "${TMP_DIR}/euryphos-pki" "${PACKAGE_DIR}/euryphos-pki"
   install -m 0644 "${SOURCE_DIR}/deploy/euryphos.service" "${PACKAGE_DIR}/euryphos.service"
+  install -m 0644 "${SOURCE_DIR}/deploy/euryphos-nats.service" "${PACKAGE_DIR}/euryphos-nats.service"
   install -m 0644 "${SOURCE_DIR}/LICENSE" "${PACKAGE_DIR}/LICENSE"
   VERSION="main-${SOURCE_SHA:0:12}"
   printf '%s\n' "$VERSION" > "${PACKAGE_DIR}/VERSION"
@@ -924,7 +1014,7 @@ if [[ ! -d "$NEW_RELEASE" ]]; then
     rm -rf "$STAGE_DIR"
     die "Release archive contains an unsafe path."
   fi
-  for required_file in ./euryphos-server ./euryphos-pki ./euryphos.service ./LICENSE ./VERSION; do
+  for required_file in ./euryphos-server ./euryphos-pki ./euryphos.service ./euryphos-nats.service ./LICENSE ./VERSION; do
     grep -Fxq "$required_file" "${TMP_DIR}/archive.list" || {
       rm -rf "$STAGE_DIR"
       die "Release archive is missing $required_file."
@@ -937,6 +1027,7 @@ if [[ ! -d "$NEW_RELEASE" ]]; then
   [[ -x "${STAGE_DIR}/euryphos-server" ]] || { rm -rf "$STAGE_DIR"; die "Release archive is missing euryphos-server."; }
   [[ -x "${STAGE_DIR}/euryphos-pki" ]] || { rm -rf "$STAGE_DIR"; die "Release archive is missing euryphos-pki."; }
   [[ -f "${STAGE_DIR}/euryphos.service" ]] || { rm -rf "$STAGE_DIR"; die "Release archive is missing euryphos.service."; }
+  [[ -f "${STAGE_DIR}/euryphos-nats.service" ]] || { rm -rf "$STAGE_DIR"; die "Release archive is missing euryphos-nats.service."; }
   [[ "$(cat "${STAGE_DIR}/VERSION")" == "$VERSION" ]] || { rm -rf "$STAGE_DIR"; die "Release archive version does not match the GitHub release tag."; }
   chmod 0755 "${STAGE_DIR}/euryphos-server" "${STAGE_DIR}/euryphos-pki"
   chown -R root:root "$STAGE_DIR"
@@ -960,6 +1051,7 @@ log "Verified that the euryphos service account can access the server binary."
 # Apply the narrowly defined legacy PKI ownership transition only after the
 # upgrade approval above and before the candidate service is restarted.
 "${NEW_RELEASE}/euryphos-pki" ensure-layout || die "Could not safely prepare role-isolated PKI storage; the previous service release remains active."
+install_nats_runtime
 
 # Stage the authoritative cluster manifest before the maintenance window. The
 # live file is replaced only after the updated Master passes its health checks.

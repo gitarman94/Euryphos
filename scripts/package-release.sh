@@ -60,6 +60,7 @@ for architecture in amd64 arm64; do
   )
 
   install -m 0644 -- "$REPO_ROOT/deploy/euryphos.service" "$package_dir/euryphos.service"
+  install -m 0644 -- "$REPO_ROOT/deploy/euryphos-nats.service" "$package_dir/euryphos-nats.service"
   install -m 0644 -- "$REPO_ROOT/LICENSE" "$package_dir/LICENSE"
   printf '%s\n' "$VERSION_TAG" > "$package_dir/VERSION"
   chmod 0644 "$package_dir/VERSION"
@@ -70,7 +71,7 @@ for architecture in amd64 arm64; do
 
   archive_listing="$WORK_DIR/$architecture.list"
   tar -tzf "$STAGING_DIR/$archive" > "$archive_listing"
-  for required in euryphos-server euryphos-pki euryphos.service LICENSE VERSION; do
+  for required in euryphos-server euryphos-pki euryphos.service euryphos-nats.service LICENSE VERSION; do
     grep -Fxq "./$required" "$archive_listing" || {
       echo "$archive is missing ./$required." >&2
       exit 1
