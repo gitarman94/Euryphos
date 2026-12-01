@@ -47,12 +47,12 @@ func (s *ProtectedStore) StoreCertificateRevocationList(crlPEM []byte, now time.
 	if readErr == nil {
 		old, inspectErr := InspectCertificateRevocationList(issuerPEM, existing, now)
 		if inspectErr != nil { return fmt.Errorf("existing stored CRL is invalid; refusing replacement: %w", inspectErr) }
+		if bytes.Equal(existing, crlPEM) { return nil }
 		oldNumber, okOld := new(big.Int).SetString(old.Number, 10)
 		newNumber, okNew := new(big.Int).SetString(metadata.Number, 10)
 		if !okOld || !okNew || newNumber.Cmp(oldNumber) <= 0 {
 			return errors.New("candidate CRL number must be strictly greater than the stored CRL number")
 		}
-		if bytes.Equal(existing, crlPEM) { return nil }
 		return atomicReplaceProtectedFile(path, crlPEM, s.rootUID, s.rootGID, 0644)
 	}
 	if !errors.Is(readErr, unix.ENOENT) { return fmt.Errorf("inspect stored CRL: %w", readErr) }
