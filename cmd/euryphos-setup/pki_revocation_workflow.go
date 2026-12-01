@@ -187,9 +187,29 @@ func setupPKIRevocationApprovalMaterial(payload setupPKIRevocationDigestPayload)
 	return digest,phrase,phraseHash,nil
 }
 
+type setupPKIRevocationOperationView struct {
+	setupPKIRevocationRecord
+	ApprovalPhrase string `json:"approval_phrase,omitempty"`
+}
+
 func (a *setupApp) listPKIRevocationOperations(w http.ResponseWriter,r *http.Request) {
 	if a.revocationJournal==nil { writeSetupPKIError(w,http.StatusServiceUnavailable,errors.New("private workstation revocation journal is unavailable: "+a.revocationJournalError)); return }
-	writeSetupPKIJSON(w,http.StatusOK,map[string]any{"operations":a.revocationJournal.list(),"journal_available":true})
+	records:=a.revocationJournal.list()
+	views:=make([]setupPKIRevocationOperationView,0,len(records))
+	now:=time.Now().UTC()
+	for _,record:=range records {
+		view:=setupPKIRevocationOperationView{setupPKIRevocationRecord:record}
+		if record.State=="approval_pending" && record.ExpiresAt.After(now) {
+			_,phrase,_,err:=setupPKIRevocationApprovalMaterial(setupPKIRevocationDigestPayload{
+				OperationID:record.OperationID,Target:record.Target,Slot:record.Slot,SerialNumber:record.SerialNumber,
+				FingerprintSHA256:record.FingerprintSHA256,ExpectedCRLNumber:record.ExpectedCRLNumber,
+				ReasonCode:record.ReasonCode,ExpiresAt:record.ExpiresAt,
+			})
+			if err==nil { view.ApprovalPhrase=phrase }
+		}
+		views=append(views,view)
+	}
+	writeSetupPKIJSON(w,http.StatusOK,map[string]any{"operations":views,"journal_available":true})
 }
 
 func (a *setupApp) approvePKIRevocation(w http.ResponseWriter,r *http.Request) {
