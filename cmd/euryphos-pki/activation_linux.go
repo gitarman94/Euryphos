@@ -640,19 +640,25 @@ func rollbackLeafActivation(store *pki.ProtectedStore, activation pki.PendingLea
 
 func markLeafActivationRollbackFailed(store *pki.ProtectedStore, activation pki.PendingLeafActivation, cause error) (pki.PendingLeafActivation, error) {
 	current, err := store.ReadPendingLeafActivation(activation.OperationID)
-	if err == nil && current.State != "rollback_failed" {
-		if current.State == "rolled_back" {
-			current.State = "rollback_failed"
-			current.UpdatedAt = time.Now().UTC()
-			current.Detail = cause.Error()
-			_ = store.StorePendingLeafActivation(current.OperationID, current)
-			return current, cause
-		}
-		activation = current
-		updated, updateErr := updateLeafActivationRecord(store, activation, "rollback_failed", cause.Error(), time.Now().UTC())
-		if updateErr == nil { activation = updated } else { cause = fmt.Errorf("%v; %w", cause, updateErr) }
+	if err != nil {
+		return activation, fmt.Errorf("%v; read rollback journal: %w", cause, err)
 	}
-	return activation, cause
+	if current.State == "rollback_failed" {
+		return current, cause
+	}
+	activation = current
+	if activation.State == "rolled_back" {
+		updated, updateErr := updateLeafActivationRecord(store, activation, "rollback_failed", cause.Error(), time.Now().UTC())
+		if updateErr != nil {
+			return activation, fmt.Errorf("%v; persist rollback failure state: %w", cause, updateErr)
+		}
+		return updated, cause
+	}
+	updated, updateErr := updateLeafActivationRecord(store, activation, "rollback_failed", cause.Error(), time.Now().UTC())
+	if updateErr != nil {
+		return activation, fmt.Errorf("%v; persist rollback failure state: %w", cause, updateErr)
+	}
+	return updated, cause
 }
 
 func updateLeafActivationRecord(store *pki.ProtectedStore, activation pki.PendingLeafActivation, state, detail string, now time.Time) (pki.PendingLeafActivation, error) {
@@ -706,8 +712,9 @@ func recoverMasterLeafActivation(store *pki.ProtectedStore, now time.Time) error
 	}
 	switch activation.State {
 	case "restart_authorized":
-		if active.FingerprintSHA256 != activation.CandidateFingerprintSHA256 {
-			return errors.New("authorized Master start does not have the exact approved candidate active")
+		if active.FingerprintSHA256 != activation.CandidateFingerprintSHA256 ||
+			pendingDirectory.FingerprintSHA256 != activation.PreviousFingerprintSHA256 {
+			return errors.New("authorized Master start does not have the exact approved candidate active with its previous identity retained")
 		}
 		_, updateErr := updateLeafActivationRecord(store, activation, "start_attempted", "Systemd admitted the one authorized start attempt; a successful HTTPS probe must still confirm activation.", now)
 		return updateErr
@@ -721,9 +728,14 @@ func recoverMasterLeafActivation(store *pki.ProtectedStore, now time.Time) error
 			if err != nil || active.FingerprintSHA256 != activation.PreviousFingerprintSHA256 {
 				return errors.New("boot recovery could not verify the restored previous Master identity")
 			}
+			pendingDirectory, err = store.PendingMasterActivationDirectoryFingerprint(activation.OperationID, activation.Identity, now)
+			if err != nil || pendingDirectory.FingerprintSHA256 != activation.CandidateFingerprintSHA256 {
+				return errors.New("boot recovery could not verify the retained candidate after rollback")
+			}
 		}
-		if active.FingerprintSHA256 != activation.PreviousFingerprintSHA256 {
-			return errors.New("rollback start does not have the previous Master identity active")
+		if active.FingerprintSHA256 != activation.PreviousFingerprintSHA256 ||
+			pendingDirectory.FingerprintSHA256 != activation.CandidateFingerprintSHA256 {
+			return errors.New("rollback start does not have the previous Master identity active with the candidate retained")
 		}
 		_, updateErr := updateLeafActivationRecord(store, activation, "rolled_back", "Boot recovery confirmed the previous Master identity before service start.", now)
 		return updateErr
@@ -737,8 +749,9 @@ func recoverMasterLeafActivation(store *pki.ProtectedStore, now time.Time) error
 			if err != nil || active.FingerprintSHA256 != activation.PreviousFingerprintSHA256 {
 				return errors.New("boot recovery could not verify the restored previous Master identity")
 			}
-		} else if active.FingerprintSHA256 != activation.PreviousFingerprintSHA256 {
-			return errors.New("boot recovery found neither the approved candidate nor the recorded previous identity; startup is blocked")
+		} else if active.FingerprintSHA256 != activation.PreviousFingerprintSHA256 ||
+			pendingDirectory.FingerprintSHA256 != activation.CandidateFingerprintSHA256 {
+			return errors.New("boot recovery found neither exact recorded identity pair; startup is blocked")
 		}
 		_, updateErr := updateLeafActivationRecord(store, activation, "rolled_back", "An interrupted or unconfirmed activation was rolled back before the Master service start.", now)
 		return updateErr
