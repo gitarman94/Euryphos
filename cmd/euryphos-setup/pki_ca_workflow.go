@@ -44,6 +44,7 @@ type intermediateInstallOutput struct {
 
 func (a *setupApp) createOfflineRoot(w http.ResponseWriter, r *http.Request) {
 	var request createOfflineRootRequest
+	defer func() { request.Passphrase = ""; request.ConfirmPassphrase = "" }()
 	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
 		writeSetupPKIError(w, http.StatusBadRequest, err)
 		return
@@ -76,6 +77,7 @@ func (a *setupApp) createOfflineRoot(w http.ResponseWriter, r *http.Request) {
 
 func (a *setupApp) signOfflineIntermediate(w http.ResponseWriter, r *http.Request) {
 	var request signIntermediateRequest
+	defer func() { request.Passphrase = "" }()
 	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
 		writeSetupPKIError(w, http.StatusBadRequest, err)
 		return
@@ -114,8 +116,7 @@ func (a *setupApp) signOfflineIntermediate(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	chain := append(append([]byte(nil), intermediate...), bytes.TrimSpace(rootCertificate)...)
-	chain = append(chain, '
-')
+	chain = append(chain, byte(10))
 	writeSetupPKIJSON(w, http.StatusOK, signIntermediateOutput{
 		IntermediateCertificatePEM: string(intermediate),
 		CAChainPEM:                  string(chain),
