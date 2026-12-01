@@ -90,6 +90,8 @@ func run() error {
 	mux.HandleFunc("POST /api/pki/execute-revocation", app.requireLocalToken(app.executePKIRevocation))
 	mux.HandleFunc("POST /api/pki/inspect-revocation", app.requireLocalToken(app.inspectPKIRevocation))
 	mux.HandleFunc("POST /api/pki/cancel-revocation", app.requireLocalToken(app.cancelPKIRevocation))
+	mux.HandleFunc("GET /api/pki/crl", app.requireLocalToken(app.inspectPKICRL))
+	mux.HandleFunc("POST /api/pki/ensure-crl", app.requireLocalToken(app.ensurePKICRL))
 	mux.HandleFunc("POST /api/redeem-maintenance-setup-handoff", app.requireLocalToken(app.redeemMaintenanceSetupHandoff))
 	mux.HandleFunc("POST /api/trust-host-key", app.requireLocalToken(app.trustHostKey))
 	mux.HandleFunc("POST /api/inspect-deployment", app.requireLocalToken(app.inspectDeployment))

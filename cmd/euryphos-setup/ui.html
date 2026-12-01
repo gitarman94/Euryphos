@@ -207,6 +207,11 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="actions"><button id="pki-install-intermediate-button" onclick="installIntermediateChain()" disabled>Install public issuing chain on Master</button></div>
 <div id="pki-install-intermediate-status" class="notice hidden"></div>
 <div class="notice">
+<h2>Internal CA revocation list</h2>
+<p class="help">Inspect the installed internal CRL. Initialization is allowed only when no CRL exists. Refresh is allowed only when the stored CRL is expired but still signature-valid; every existing revoked serial is preserved and the CRL number must increase. Invalid or unavailable CRLs are never overwritten automatically.</p>
+<div class="actions"><button class="secondary" id="pki-crl-inspect-button" onclick="inspectPKICRL()">Inspect internal CRL</button><button id="pki-crl-ensure-button" onclick="ensurePKICRL()" disabled>Initialize / refresh CRL</button></div>
+<div id="pki-crl-status" class="notice">Internal CRL status has not been inspected.</div>
+<hr>
 <h2>Certificate renewal · review and approval</h2>
 <p class="help">Prepare a replacement key/CSR on the target, stage a validated candidate, inspect it, then explicitly approve the exact candidate. Approval is recorded locally and on the target; it does not activate the certificate or restart a service.</p>
 <div class="field">
@@ -2251,6 +2256,33 @@ async function installIntermediateChain(){
  finally{button.disabled=false}
 }
 
+let inspectedPKICRLStatus="";
+async function inspectPKICRL(){
+ const button=document.getElementById("pki-crl-inspect-button");button.disabled=true;
+ const box=document.getElementById("pki-crl-status");box.textContent="Reading protected CRL metadata from the verified target…";box.className="notice";
+ document.getElementById("pki-crl-ensure-button").disabled=true;
+ try{
+  const result=await api("/api/pki/crl");
+  const data=result.data;inspectedPKICRLStatus=data.status;
+  box.textContent="Status: "+data.status+" · issuer: "+(data.issuer||"not available")+" · CRL number: "+(data.number||"not initialized")+" · next update: "+(data.next_update?new Date(data.next_update).toLocaleString():"not available")+" · revoked entries: "+(data.revoked_count??0);
+  box.className="notice "+(data.status==="current"?"good":data.refresh_available?"warn":"bad");
+  document.getElementById("pki-crl-ensure-button").disabled=!data.refresh_available;
+ }catch(e){inspectedPKICRLStatus="";box.textContent=e.message;box.className="notice bad"}
+ finally{button.disabled=false}
+}
+async function ensurePKICRL(){
+ const button=document.getElementById("pki-crl-ensure-button");button.disabled=true;
+ const box=document.getElementById("pki-crl-status");
+ if(inspectedPKICRLStatus!=="not_initialized"&&inspectedPKICRLStatus!=="stale"){box.textContent="Inspect the target again; current, invalid or unavailable CRLs cannot be overwritten.";box.className="notice warn";return}
+ if(!confirm("Initialize the missing internal CRL or refresh the expired, signature-valid CRL? Existing revoked certificates will remain revoked. This affects new TLS handshakes only.")){button.disabled=false;return}
+ box.textContent="Requesting root-only CRL initialization/refresh and verifying the resulting signed CRL…";box.className="notice";
+ try{
+  const result=await api("/api/pki/ensure-crl",{});
+  box.textContent="CRL "+result.data.status+" successfully. Number: "+result.data.number+" · next update: "+new Date(result.data.next_update).toLocaleString()+" · revoked entries preserved: "+result.data.revoked_count;
+  box.className="notice good";inspectedPKICRLStatus="current";
+ }catch(e){box.textContent=e.message;box.className="notice bad"}
+ finally{button.disabled=false}
+}
 async function refreshPKIRevocations(){
  const container=document.getElementById("pki-revocation-operations");
  if(!container)return;
