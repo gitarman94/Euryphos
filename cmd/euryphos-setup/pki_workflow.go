@@ -1,0 +1,279 @@
+package main
+
+import (
+	"bytes"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+
+	"github.com/gitarman94/euryphos/internal/pki"
+	"golang.org/x/crypto/ssh"
+)
+
+const (
+	setupPKIRequestMaxBytes = 3 << 20
+	setupPKICommandPath     = "/opt/euryphos/current/euryphos-pki"
+	setupPKIErrorMaxBytes   = 64 << 10
+)
+
+type setupPKICSRRequest struct {
+	DNSNames    []string `json:"dns_names,omitempty"`
+	IPAddresses []string `json:"ip_addresses,omitempty"`
+}
+
+type setupPKIImportRequest struct {
+	DNSNames            []string `json:"dns_names,omitempty"`
+	IPAddresses         []string `json:"ip_addresses,omitempty"`
+	CertificateChainPEM string   `json:"certificate_chain_pem"`
+	TrustBundlePEM      string   `json:"trust_bundle_pem,omitempty"`
+}
+
+type setupPKIRemoteRequest struct {
+	Identity            pki.Identity `json:"identity"`
+	CertificateChainPEM []byte       `json:"certificate_chain_pem,omitempty"`
+	TrustBundlePEM      []byte       `json:"trust_bundle_pem,omitempty"`
+}
+
+type setupPKIOutput struct {
+	CSRPEM string `json:"csr_pem"`
+}
+
+type boundedSetupPKIBuffer struct {
+	buffer bytes.Buffer
+	limit  int
+}
+
+func (b *boundedSetupPKIBuffer) Write(value []byte) (int, error) {
+	if b.limit < 0 || len(value) > b.limit-b.buffer.Len() {
+		return 0, errors.New("remote PKI helper output exceeded the size limit")
+	}
+	return b.buffer.Write(value)
+}
+
+func decodeSetupPKIJSON(reader io.Reader, target any) error {
+	payload, err := io.ReadAll(io.LimitReader(reader, setupPKIRequestMaxBytes+1))
+	if err != nil {
+		return fmt.Errorf("read PKI request: %w", err)
+	}
+	if len(payload) == 0 || len(payload) > setupPKIRequestMaxBytes {
+		return errors.New("PKI request is empty or exceeds the size limit")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return fmt.Errorf("decode PKI request: %w", err)
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return errors.New("PKI request contains trailing JSON data")
+	}
+	return nil
+}
+
+func setupMasterBrowserIdentity(dnsNames, ipAddresses []string) (pki.Identity, error) {
+	identity := pki.Identity{
+		Purpose:     pki.PurposeBrowserHTTPS,
+		Service:     "master",
+		DNSNames:    cleanSetupPKIStrings(dnsNames),
+		IPAddresses: cleanSetupPKIStrings(ipAddresses),
+	}
+	if err := identity.Validate(); err != nil {
+		return pki.Identity{}, err
+	}
+	return identity, nil
+}
+
+func cleanSetupPKIStrings(values []string) []string {
+	cleaned := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value != "" {
+			cleaned = append(cleaned, value)
+		}
+	}
+	return cleaned
+}
+
+func validateSetupPKIPublicMaterial(chainText, trustText string) ([]byte, []byte, error) {
+	chain := []byte(strings.TrimSpace(chainText))
+	trust := []byte(strings.TrimSpace(trustText))
+	if len(chain) == 0 || len(chain) > pki.MaxPEMBytes {
+		return nil, nil, errors.New("certificate chain is empty or exceeds the 1 MiB limit")
+	}
+	if !bytes.Contains(chain, []byte("-----BEGIN CERTIFICATE-----")) {
+		return nil, nil, errors.New("certificate chain must contain PEM-encoded certificates")
+	}
+	if len(trust) > pki.MaxPEMBytes {
+		return nil, nil, errors.New("trust bundle exceeds the 1 MiB limit")
+	}
+	if len(trust) > 0 && !bytes.Contains(trust, []byte("-----BEGIN CERTIFICATE-----")) {
+		return nil, nil, errors.New("trust bundle must contain PEM-encoded certificates")
+	}
+	for _, material := range [][]byte{chain, trust} {
+		if bytes.Contains(material, []byte("PRIVATE KEY")) {
+			return nil, nil, errors.New("private-key material is not accepted by the certificate import workflow")
+		}
+	}
+	return chain, trust, nil
+}
+
+func setupPKIHelperCommand(operation string, useSudo bool) (string, error) {
+	switch operation {
+	case "create-master-csr", "install-master-certificate":
+	default:
+		return "", fmt.Errorf("unsupported Setup PKI helper operation %q", operation)
+	}
+	command := setupPKICommandPath + " " + operation
+	if useSudo {
+		command = "sudo -n " + command
+	}
+	return command, nil
+}
+
+func runSetupPKIHelper(client *ssh.Client, operation string, useSudo bool, input []byte, outputLimit int) ([]byte, error) {
+	if client == nil {
+		return nil, errors.New("no verified SSH connection is available")
+	}
+	if len(input) == 0 || len(input) > setupPKIRequestMaxBytes {
+		return nil, errors.New("remote PKI request is empty or exceeds the size limit")
+	}
+	command, err := setupPKIHelperCommand(operation, useSudo)
+	if err != nil {
+		return nil, err
+	}
+	session, err := client.NewSession()
+	if err != nil {
+		return nil, fmt.Errorf("open verified SSH session for PKI operation: %w", err)
+	}
+	defer session.Close()
+
+	var stdout, stderr boundedSetupPKIBuffer
+	stdout.limit = outputLimit
+	stderr.limit = setupPKIErrorMaxBytes
+	session.Stdin = bytes.NewReader(input)
+	session.Stdout = &stdout
+	session.Stderr = &stderr
+	if err := session.Run(command); err != nil {
+		detail := strings.TrimSpace(stderr.buffer.String())
+		if detail != "" {
+			return nil, fmt.Errorf("remote PKI helper failed: %s", detail)
+		}
+		return nil, fmt.Errorf("remote PKI helper failed: %w", err)
+	}
+	return append([]byte(nil), stdout.buffer.Bytes()...), nil
+}
+
+func (a *setupApp) setupPKITarget() (*ssh.Client, bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.installing {
+		return nil, false, errors.New("PKI operations are unavailable while an installation is running")
+	}
+	if a.target == nil || a.target.client == nil || !a.target.state.Connected {
+		return nil, false, errors.New("connect to the target and verify its SSH host key first")
+	}
+	if !a.target.state.ExistingInstallation {
+		return nil, false, errors.New("PKI setup is available only for an existing Euryphos deployment")
+	}
+	if !a.target.state.CanRoot {
+		return nil, false, errors.New("the verified SSH account must have root access")
+	}
+	return a.target.client, a.target.useSudo, nil
+}
+
+func (a *setupApp) createMasterPKICSR(w http.ResponseWriter, r *http.Request) {
+	var request setupPKICSRRequest
+	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, err)
+		return
+	}
+	identity, err := setupMasterBrowserIdentity(request.DNSNames, request.IPAddresses)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, err)
+		return
+	}
+	client, useSudo, err := a.setupPKITarget()
+	if err != nil {
+		writeSetupPKIError(w, http.StatusConflict, err)
+		return
+	}
+	payload, err := json.Marshal(setupPKIRemoteRequest{Identity: identity})
+	if err != nil {
+		writeSetupPKIError(w, http.StatusInternalServerError, err)
+		return
+	}
+	csr, err := runSetupPKIHelper(client, "create-master-csr", useSudo, payload, pki.MaxCSRBytes)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadGateway, err)
+		return
+	}
+	if len(csr) == 0 || len(csr) > pki.MaxCSRBytes ||
+		!bytes.Contains(csr, []byte("-----BEGIN CERTIFICATE REQUEST-----")) ||
+		!bytes.Contains(csr, []byte("-----END CERTIFICATE REQUEST-----")) {
+		writeSetupPKIError(w, http.StatusBadGateway, errors.New("remote PKI helper returned an invalid or oversized CSR"))
+		return
+	}
+	writeSetupPKIJSON(w, http.StatusOK, setupPKIOutput{CSRPEM: string(csr)})
+}
+
+func (a *setupApp) importMasterPKICertificate(w http.ResponseWriter, r *http.Request) {
+	var request setupPKIImportRequest
+	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, err)
+		return
+	}
+	identity, err := setupMasterBrowserIdentity(request.DNSNames, request.IPAddresses)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, err)
+		return
+	}
+	chain, trust, err := validateSetupPKIPublicMaterial(request.CertificateChainPEM, request.TrustBundlePEM)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, err)
+		return
+	}
+	client, useSudo, err := a.setupPKITarget()
+	if err != nil {
+		writeSetupPKIError(w, http.StatusConflict, err)
+		return
+	}
+	payload, err := json.Marshal(setupPKIRemoteRequest{
+		Identity: identity, CertificateChainPEM: chain, TrustBundlePEM: trust,
+	})
+	if err != nil {
+		writeSetupPKIError(w, http.StatusInternalServerError, err)
+		return
+	}
+	output, err := runSetupPKIHelper(client, "install-master-certificate", useSudo, payload, 64<<10)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadGateway, err)
+		return
+	}
+	var metadata pki.CertificateMetadata
+	if err := decodeSetupPKIJSON(bytes.NewReader(output), &metadata); err != nil {
+		writeSetupPKIError(w, http.StatusBadGateway, fmt.Errorf("remote PKI helper returned invalid certificate metadata: %w", err))
+		return
+	}
+	fingerprint, err := hex.DecodeString(metadata.FingerprintSHA256)
+	if err != nil || len(fingerprint) != 32 || metadata.SerialNumber == "" || metadata.NotAfter.IsZero() {
+		writeSetupPKIError(w, http.StatusBadGateway, errors.New("remote PKI helper returned incomplete certificate metadata"))
+		return
+	}
+	writeSetupPKIJSON(w, http.StatusOK, metadata)
+}
+
+func writeSetupPKIError(w http.ResponseWriter, status int, err error) {
+	writeSetupPKIJSON(w, status, map[string]string{"error": err.Error()})
+}
+
+func writeSetupPKIJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
