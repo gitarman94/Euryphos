@@ -14,6 +14,9 @@ EnvironmentFile=/etc/euryphos/euryphos.env
 # Root-only pre-start guard restores the previous Master certificate if an
 # approved leaf activation was interrupted or its HTTPS health check failed.
 ExecStartPre=+/opt/euryphos/current/euryphos-pki recover-master-activation
+# Restore the previous disabled Master NATS setting before startup if an
+# approved Setup activation was interrupted; fail closed if recovery is unsafe.
+ExecStartPre=+/opt/euryphos/current/euryphos-pki recover-master-nats --pre-start
 ExecStart=/opt/euryphos/current/euryphos-server
 Restart=on-failure
 RestartSec=5s
