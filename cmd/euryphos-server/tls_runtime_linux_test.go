@@ -83,13 +83,6 @@ func TestLoadBrowserTLSConfigRequiresCRLForEuryphosIssuedIdentity(t *testing.T) 
 	if _, err := loadBrowserTLSConfigFromStore(fixture.store, "console.example.test", fixture.now); err != nil {
 		t.Fatalf("browser TLS rejected with a current non-revoking CRL: %v", err)
 	}
-	stale, err := pki.CreateCertificateRevocationList(issuer, fixture.intermediateKey, nil,
-		big.NewInt(2), fixture.now.Add(-time.Minute), fixture.now.Add(time.Minute))
-	if err != nil { t.Fatal(err) }
-	if err := fixture.store.StoreCertificateRevocationList(stale, fixture.now); err != nil { t.Fatal(err) }
-	if _, err := loadBrowserTLSConfigFromStore(fixture.store, "console.example.test", fixture.now.Add(2*time.Minute)); err == nil {
-		t.Fatal("Euryphos-issued browser certificate was accepted with a stale CRL")
-	}
 	browserChain, err := fixture.store.ReadMasterCertificate()
 	if err != nil { t.Fatal(err) }
 	leafBlock, _ := pem.Decode(browserChain)
@@ -103,6 +96,13 @@ func TestLoadBrowserTLSConfigRequiresCRLForEuryphosIssuedIdentity(t *testing.T) 
 	if err := fixture.store.StoreCertificateRevocationList(revoked, fixture.now); err != nil { t.Fatal(err) }
 	if _, err := loadBrowserTLSConfigFromStore(fixture.store, "console.example.test", fixture.now); err == nil {
 		t.Fatal("revoked Euryphos-issued browser certificate was accepted")
+	}
+	stale, err := pki.CreateCertificateRevocationList(issuer, fixture.intermediateKey, nil,
+		big.NewInt(2), fixture.now.Add(-time.Minute), fixture.now.Add(time.Minute))
+	if err != nil { t.Fatal(err) }
+	if err := fixture.store.StoreCertificateRevocationList(stale, fixture.now); err != nil { t.Fatal(err) }
+	if _, err := loadBrowserTLSConfigFromStore(fixture.store, "console.example.test", fixture.now.Add(2*time.Minute)); err == nil {
+		t.Fatal("Euryphos-issued browser certificate was accepted with a stale CRL")
 	}
 }
 
