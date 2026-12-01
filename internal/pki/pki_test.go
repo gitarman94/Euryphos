@@ -84,6 +84,32 @@ func TestValidateServiceCSRChecksIdentityAndPrivateKey(t *testing.T) {
 }
 
 
+func TestValidateIntermediateCSRChecksSubjectSignatureAndKey(t *testing.T) {
+	request, err := GenerateIntermediateCSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateIntermediateCSR(request.CSRPEM, request.PrivateKeyPEM); err != nil {
+		t.Fatalf("valid intermediate CSR/key pair rejected: %v", err)
+	}
+	other, err := GenerateIntermediateCSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateIntermediateCSR(request.CSRPEM, other.PrivateKeyPEM); err == nil {
+		t.Fatal("intermediate CSR was accepted with a different private key")
+	}
+	block, rest := pem.Decode(request.CSRPEM)
+	if block == nil || block.Type != "CERTIFICATE REQUEST" || len(bytes.TrimSpace(rest)) != 0 {
+		t.Fatal("generated intermediate CSR is malformed")
+	}
+	block.Bytes[len(block.Bytes)-1] ^= 0x01
+	if err := ValidateIntermediateCSR(pem.EncodeToMemory(block), request.PrivateKeyPEM); err == nil {
+		t.Fatal("tampered intermediate CSR signature was accepted")
+	}
+}
+
+
 func TestGenerateAndValidateCAHierarchy(t *testing.T) {
 	now := testNow()
 	root, intermediateRequest, intermediateCertificate := makeTestHierarchy(t)
