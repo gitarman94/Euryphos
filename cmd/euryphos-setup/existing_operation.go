@@ -437,7 +437,7 @@ func validateExistingOperationRecord(operation setupOperation) error {
 		return errors.New("existing-deployment operation record is missing")
 	}
 	if operation.Status != setupOperationApprovalPending && operation.Status != setupOperationApproved &&
-		operation.Status != setupOperationInterrupted {
+		operation.Status != setupOperationInterrupted && operation.Status != setupOperationCompleted {
 		return errors.New("unsupported existing-deployment operation state")
 	}
 	if !setupPlanIDPattern.MatchString(record.ReviewID) || record.ReviewID == operation.ID ||
