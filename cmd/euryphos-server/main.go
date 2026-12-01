@@ -26,6 +26,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	_ "modernc.org/sqlite"
 )
 
@@ -33,6 +34,7 @@ const serverListenNetwork = "tcp4"
 
 type Server struct {
 	db                      *sql.DB
+	natsConn                *nats.Conn
 	testAdminToken          string // Set only by tests; production startup never configures a bearer administrator.
 	onlineGrace             time.Duration
 	jobStaleAfter           time.Duration
@@ -114,6 +116,20 @@ func run() error {
 		return fmt.Errorf("load server configuration: %w", err)
 	}
 
+	natsEnabled, err := natsEnabledFromEnvironment()
+	if err != nil {
+		return err
+	}
+	var natsConnection *nats.Conn
+	if natsEnabled {
+		natsConnection, err = loadMasterNATSConnection(defaultDeploymentManifestPath)
+		if err != nil {
+			return fmt.Errorf("EURYPHOS_NATS_ENABLED is true but the Master mTLS connection/probe failed: %w", err)
+		}
+		defer natsConnection.Close()
+		log.Printf("Master NATS connection established with mTLS and authorized health-probe round trip")
+	}
+
 	graceSeconds, err := config.Int(ctx, "devices.online_grace_seconds")
 	if err != nil {
 		return fmt.Errorf("load device online grace setting: %w", err)
@@ -165,7 +181,7 @@ func run() error {
 	if httpsEnabled && browserAddr == apiAddr {
 		return errors.New("EURYPHOS_HTTPS_LISTEN and EURYPHOS_API_LISTEN must use different addresses")
 	}
-	s := &Server{db: db, dbPath: dbPath,
+	s := &Server{db: db, natsConn: natsConnection, dbPath: dbPath,
 		backupDir: env("EURYPHOS_BACKUP_DIR", "/var/lib/euryphos/backups"),
 		config: config, onlineGrace: time.Duration(graceSeconds) * time.Second,
 		jobStaleAfter: time.Duration(jobStaleSeconds) * time.Second,
