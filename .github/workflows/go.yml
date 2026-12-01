@@ -141,6 +141,10 @@ jobs:
           grep -Fq 'func (s *ProtectedStore) StoreCertificateRevocationList' internal/pki/protected_crl_linux.go
           grep -Fq 'atomicReplaceProtectedFile' internal/pki/protected_crl_linux.go
           grep -Fq 'func runRevokeCertificates' cmd/euryphos-pki/crl.go
+          grep -Fq 'func appendRevocationsToCRL' cmd/euryphos-pki/crl.go
+          grep -Fq 'TestAppendRevocationsToCRLPreservesExistingSerialsAndIncrementsNumber' cmd/euryphos-pki/crl_test.go
+          grep -Fq 'TestProtectedStoreStoresAndAtomicallyReplacesCRL' internal/pki/protected_crl_linux_test.go
+          grep -Fq 'TestValidateIdentityCertificateWithCRL' internal/pki/revocation_enforcement_test.go
           grep -Fq 'ValidateIdentityCertificateWithCRL' cmd/euryphos-pki/master_nats_activation.go
           grep -Fq 'ValidateIdentityCertificateWithCRL' cmd/euryphos-pki/main.go
           grep -Fq 'ensure-crl' cmd/euryphos-setup/pki_workflow.go
