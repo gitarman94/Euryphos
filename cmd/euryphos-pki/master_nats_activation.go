@@ -139,16 +139,22 @@ func runActivateMasterNATS(args []string) error {
 	if err := writeMasterNATSActivationJournal(journal); err != nil { return err }
 	rollback := func(cause error) error {
 		restoreErr := writeProtectedMasterEnvironment(previousEnv)
-		var restartErr, healthErr error
+		var restartErr, healthErr, stateErr error
 		if restoreErr == nil {
 			restartErr = runNATSSystemctl("restart", masterNATSActivationService)
 			if restartErr == nil { healthErr = waitForMasterHealth("disabled", 15*time.Second) }
+			if restartErr == nil && healthErr == nil {
+				restoredUnit, restoredActive, checkErr := masterNATSSystemdState()
+				if checkErr != nil || restoredUnit != unitState || restoredActive != activeState {
+					stateErr = fmt.Errorf("restored service state differs (enabled=%q active=%q err=%v)", restoredUnit, restoredActive, checkErr)
+				}
+			}
 		}
-		if restoreErr == nil && restartErr == nil && healthErr == nil {
+		if restoreErr == nil && restartErr == nil && healthErr == nil && stateErr == nil {
 			if removeErr := removeMasterNATSActivationJournal(); removeErr == nil { return cause }
 			return fmt.Errorf("%w; rollback verified but journal cleanup failed: %v", cause, removeErr)
 		}
-		return fmt.Errorf("%w; rollback incomplete (restore environment: %v; restart: %v; health: %v); journal retained and systemd pre-start recovery will block unsafe startup", cause, restoreErr, restartErr, healthErr)
+		return fmt.Errorf("%w; rollback incomplete (restore environment: %v; restart: %v; health: %v; service state: %v); journal retained and systemd pre-start recovery will block unsafe startup", cause, restoreErr, restartErr, healthErr, stateErr)
 	}
 	enabledEnv, err := setMasterNATSSetting(previousEnv, "true")
 	if err != nil { return rollback(fmt.Errorf("prepare Master NATS environment: %w", err)) }
@@ -406,6 +412,10 @@ func runRecoverMasterNATS(args []string)error{
 	if !preStart{
 		if err:=runNATSSystemctl("restart",masterNATSActivationService);err!=nil{return fmt.Errorf("restore previous Master service state; restart failed and journal retained: %w",err)}
 		if err:=waitForMasterHealth("disabled",20*time.Second);err!=nil{return fmt.Errorf("restore previous Master service health failed; journal retained: %w",err)}
+		unit,active,stateErr:=masterNATSSystemdState()
+		if stateErr!=nil || unit!=journal.PreviousUnitFileState || active!=journal.PreviousActiveState {
+			return fmt.Errorf("restored Master service state does not match the journal (enabled=%q active=%q err=%v); journal retained",unit,active,stateErr)
+		}
 	}
 	if err:=removeMasterNATSActivationJournal();err!=nil{return fmt.Errorf("previous environment restored but journal cleanup failed: %w",err)}
 	state:="restored_previous_environment"
