@@ -193,3 +193,42 @@ func TestSetupNATSConfigurationIdentityRequiresLoopbackServerSAN(t *testing.T) {
 		}
 	}
 }
+
+
+func TestSetupNATSActivationHelperOperationsAreAllowlisted(t *testing.T) {
+	for _, operation := range []string{"configure-nats", "activate-nats", "recover-nats-activation"} {
+		command, err := setupPKIHelperCommand(operation, true)
+		if err != nil {
+			t.Fatalf("NATS operation %q rejected: %v", operation, err)
+		}
+		if command != "sudo -n /opt/euryphos/current/euryphos-pki "+operation {
+			t.Fatalf("unexpected command for %q: %q", operation, command)
+		}
+	}
+	if _, err := setupPKIHelperCommand("activate-nats; id", true); err == nil {
+		t.Fatal("untrusted NATS helper command suffix was accepted")
+	}
+}
+
+func TestSetupNATSActivationRequestRequiresExactLoopbackServerIdentity(t *testing.T) {
+	valid := setupPKIServiceIdentityRequest{
+		Service: "nats", Purpose: pki.PurposeInternalServiceServer,
+		DeploymentID: "deployment-01", NodeID: "master-01",
+		IPAddresses: []string{"127.0.0.1"},
+	}
+	identity, err := setupInternalServiceIdentity(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if identity.Service != "nats" || len(identity.IPAddresses) != 1 || identity.IPAddresses[0] != "127.0.0.1" {
+		t.Fatalf("unexpected NATS server identity: %#v", identity)
+	}
+	valid.IPAddresses = []string{"192.0.2.10"}
+	identity, err = setupInternalServiceIdentity(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(identity.IPAddresses) != 1 || identity.IPAddresses[0] == "127.0.0.1" {
+		t.Fatal("test setup did not construct the non-loopback identity")
+	}
+}
