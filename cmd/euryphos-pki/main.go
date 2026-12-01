@@ -307,6 +307,13 @@ func runCreateMasterCSR(args []string) error {
 	if !os.IsNotExist(keyErr) {
 		return fmt.Errorf("inspect existing Master key before CSR generation: %w", keyErr)
 	}
+	// A CSR without its matching private key is also an incomplete identity.
+	// Do not generate a replacement key into an already-partial slot.
+	if _, csrErr := store.ReadMasterCSR(); csrErr == nil {
+		return errors.New("Master CSR exists without its private key; refusing to generate a replacement key")
+	} else if !os.IsNotExist(csrErr) {
+		return fmt.Errorf("inspect existing Master CSR before key generation: %w", csrErr)
+	}
 
 	keyRequest, err := pki.GenerateServiceCSR(request.Identity)
 	if err != nil {
