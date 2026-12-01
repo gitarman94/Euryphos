@@ -1,0 +1,68 @@
+package natsconfig
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestRenderRequiresTypedMasterClientIdentity(t *testing.T) {
+	if _, err := Render("", "master-01"); err == nil {
+		t.Fatal("empty deployment ID was accepted")
+	}
+	if _, err := Render("deployment-01", ""); err == nil {
+		t.Fatal("empty node ID was accepted")
+	}
+	if _, err := Render("deployment-01", "../master"); err == nil {
+		t.Fatal("path-like node ID was accepted")
+	}
+	if _, err := Render("deployment-01\nlisten: 0.0.0.0:4222", "master-01"); err == nil {
+		t.Fatal("newline-bearing deployment ID was accepted")
+	}
+}
+
+func TestRenderRequiresLoopbackTLSAndURIIdentityMapping(t *testing.T) {
+	got, err := Render("deployment-01", "master-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := string(got)
+	for _, required := range []string{
+		"listen: \"127.0.0.1:4222\"",
+		"cert_file: \"/etc/euryphos/pki/services/nats-internal_service_server/tls.crt\"",
+		"key_file: \"/etc/euryphos/pki/services/nats-internal_service_server/tls.key\"",
+		"ca_file: \"/etc/euryphos/pki/trust/trust-roots.pem\"",
+		"verify_and_map: true",
+		"user: \"spiffe://euryphos/deployment-01/master-01/master\"",
+		"publish: { allow: [\"euryphos.v1.health.probe\"] }",
+		"subscribe: { allow: [\"euryphos.v1.health.probe\"] }",
+	} {
+		if !strings.Contains(config, required) {
+			t.Errorf("rendered config is missing %q:\n%s", required, config)
+		}
+	}
+}
+
+func TestRenderDoesNotCreatePlaintextOrBroadPermissions(t *testing.T) {
+	got, err := Render("deployment-01", "master-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := string(got)
+	for _, forbidden := range []string{
+		"0.0.0.0:",
+		"password:",
+		"token:",
+		"allow: [\">\"]",
+		"publish: { allow: [\">\"] }",
+		"subscribe: { allow: [\">\"] }",
+		"cluster {",
+		"routes:",
+	} {
+		if strings.Contains(config, forbidden) {
+			t.Errorf("rendered config contains forbidden setting %q:\n%s", forbidden, config)
+		}
+	}
+	if strings.Contains(config, "verify: false") || strings.Contains(config, "verify_and_map: false") {
+		t.Fatalf("rendered config disables client certificate verification:\n%s", config)
+	}
+}
