@@ -268,3 +268,115 @@ func TestStageRenewalRejectsTrustBundleReplacement(t *testing.T) {
 		t.Fatal("renewal staging accepted trust-root replacement input")
 	}
 }
+
+
+func TestInspectAndApproveRenewalBindsExactCandidateAndIsIdempotent(t *testing.T) {
+	now := testTime()
+	fixture := newRenewalFixture(t, pki.Identity{
+		Purpose: pki.PurposeBrowserHTTPS, Service: "master",
+		DNSNames: []string{"console.example.test"},
+	})
+	defer zero(fixture.intermediateKey)
+	operationID := "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+	request := helperRequest{OperationID: operationID, Identity: fixture.identity}
+	if _, err := createLeafRenewalCSR(fixture.store, request, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := issueRenewalCertificate(fixture.store, request, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	inspection, err := inspectLeafRenewal(fixture.store, operationID, now.Add(2*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inspection.State != "staged" || !inspection.ActiveMatches ||
+		inspection.CandidateCertificate == nil || !inspection.CandidatePresent ||
+		inspection.CSRPEM == "" {
+		t.Fatalf("unexpected staged renewal inspection: %#v", inspection)
+	}
+	approvalRequest := helperRequest{
+		OperationID: operationID,
+		ExpectedPreviousFingerprint: inspection.PreviousFingerprintSHA256,
+		ExpectedCandidateFingerprint: inspection.CandidateCertificate.FingerprintSHA256,
+	}
+	approval, err := approveLeafRenewal(fixture.store, approvalRequest, now.Add(3*time.Minute))
+	if err != nil {
+		t.Fatalf("approve exact candidate: %v", err)
+	}
+	if approval.OperationID != operationID ||
+		approval.PreviousFingerprintSHA256 != inspection.PreviousFingerprintSHA256 ||
+		approval.CandidateFingerprintSHA256 != inspection.CandidateCertificate.FingerprintSHA256 ||
+		approval.ApprovalDigestSHA256 == "" || approval.ApprovedAt.IsZero() {
+		t.Fatalf("approval receipt is incomplete: %#v", approval)
+	}
+	retry, err := approveLeafRenewal(fixture.store, approvalRequest, now.Add(4*time.Minute))
+	if err != nil {
+		t.Fatalf("identical approval retry failed: %v", err)
+	}
+	if retry.ApprovalDigestSHA256 != approval.ApprovalDigestSHA256 ||
+		!retry.ApprovedAt.Equal(approval.ApprovedAt) {
+		t.Fatal("idempotent retry changed the durable approval receipt")
+	}
+	approved, err := inspectLeafRenewal(fixture.store, operationID, now.Add(5*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if approved.State != "approved" || approved.Approval == nil {
+		t.Fatalf("target receipt not reconciled as approved: %#v", approved)
+	}
+	activeKey, err := fixture.store.ReadMasterKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeCert, err := fixture.store.ReadMasterCertificate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(activeKey, fixture.activeKey) || !bytes.Equal(activeCert, fixture.activeCert) {
+		t.Fatal("approval changed the active certificate or key")
+	}
+}
+
+func TestApproveRenewalRejectsFingerprintMismatchAndStaleActiveIdentity(t *testing.T) {
+	now := testTime()
+	fixture := newRenewalFixture(t, pki.Identity{
+		Purpose: pki.PurposeBrowserHTTPS, Service: "master",
+		DNSNames: []string{"console.example.test"},
+	})
+	defer zero(fixture.intermediateKey)
+	operationID := "ffffffffffffffffffffffffffffffff"
+	request := helperRequest{OperationID: operationID, Identity: fixture.identity}
+	if _, err := createLeafRenewalCSR(fixture.store, request, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := issueRenewalCertificate(fixture.store, request, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	inspection, err := inspectLeafRenewal(fixture.store, operationID, now.Add(2*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := approveLeafRenewal(fixture.store, helperRequest{
+		OperationID: operationID,
+		ExpectedPreviousFingerprint: inspection.PreviousFingerprintSHA256,
+		ExpectedCandidateFingerprint: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+	}, now.Add(3*time.Minute)); err == nil {
+		t.Fatal("approval accepted a candidate fingerprint different from the staged certificate")
+	}
+	replacementLeaf, err := pki.IssueServiceCertificate(fixture.intermediateCert, fixture.intermediateKey, fixture.activeCSR, fixture.identity, now.Add(4*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacementChain := append(append([]byte(nil), replacementLeaf...), fixture.intermediateCert...)
+	if err := os.WriteFile(filepath.Join(fixture.rootPath, "services", "master", "tls.crt"), replacementChain, 0640); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := approveLeafRenewal(fixture.store, helperRequest{
+		OperationID: operationID,
+		ExpectedPreviousFingerprint: inspection.PreviousFingerprintSHA256,
+		ExpectedCandidateFingerprint: inspection.CandidateCertificate.FingerprintSHA256,
+	}, now.Add(5*time.Minute)); err == nil {
+		t.Fatal("approval proceeded after active certificate fingerprint changed")
+	}
+}
+

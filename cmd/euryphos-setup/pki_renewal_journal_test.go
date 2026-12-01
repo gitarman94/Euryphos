@@ -54,6 +54,40 @@ func TestSetupPKIRenewalJournalRejectsInvalidAndDuplicateRecords(t *testing.T) {
 	if len(store.list())!=1 {t.Fatal("journal did not keep one operation per operation ID")}
 }
 
+
+func TestSetupPKIRenewalJournalReconcilesApprovalOnlyWithLocalIntent(t *testing.T) {
+	configDir := t.TempDir()
+	store, err := openSetupPKIRenewalJournalStoreAt(configDir)
+	if err != nil { t.Fatal(err) }
+	record := testSetupRenewalRecord()
+	record.State = "staged"
+	record.CandidateCertificate = &pki.CertificateMetadata{
+		FingerprintSHA256: "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+		SerialNumber: "2",
+		NotBefore: record.CreatedAt.Add(-time.Hour),
+		NotAfter: record.CreatedAt.Add(48*time.Hour),
+	}
+	if err := store.upsert(record); err != nil { t.Fatal(err) }
+	now := record.CreatedAt.Add(2*time.Hour)
+	if err := store.update(record.OperationID, func(current *setupPKIRenewalRecord) error {
+		current.State = "approval_pending"
+		current.ApprovalIntentAt = &now
+		return nil
+	}); err != nil { t.Fatal(err) }
+	if err := store.update(record.OperationID, func(current *setupPKIRenewalRecord) error {
+		current.State = "approved"
+		current.ApprovedAt = &now
+		current.ApprovalDigestSHA256 = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
+		return nil
+	}); err != nil { t.Fatal(err) }
+	reloaded, err := openSetupPKIRenewalJournalStoreAt(configDir)
+	if err != nil { t.Fatal(err) }
+	got, ok := reloaded.get(record.OperationID)
+	if !ok || got.State != "approved" || got.ApprovalIntentAt == nil || got.ApprovedAt == nil {
+		t.Fatalf("durable approval state was not recovered: %#v", got)
+	}
+}
+
 func TestSetupPKIRenewalJournalRequiresApprovalIntentAndCandidate(t *testing.T) {
 	record:=testSetupRenewalRecord()
 	record.State="approved"
