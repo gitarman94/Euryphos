@@ -34,13 +34,13 @@ func TestSetupMasterBrowserIdentityRequiresExactMasterSANs(t *testing.T) {
 
 func TestSetupPKIRequestRejectsUnknownFieldsAndTrailingJSON(t *testing.T) {
 	var request setupPKICSRRequest
-	if err := decodeSetupPKIJSON(strings.NewReader(\`{"dns_names":["console.example.test"],"extra":true}\`), &request); err == nil {
+	if err := decodeSetupPKIJSON(strings.NewReader(`{"dns_names":["console.example.test"],"extra":true}`), &request); err == nil {
 		t.Fatal("unknown field was accepted")
 	}
-	if err := decodeSetupPKIJSON(strings.NewReader(\`{"dns_names":["console.example.test"]} {}\`), &request); err == nil {
+	if err := decodeSetupPKIJSON(strings.NewReader(`{"dns_names":["console.example.test"]} {}`), &request); err == nil {
 		t.Fatal("trailing JSON value was accepted")
 	}
-	if err := decodeSetupPKIJSON(strings.NewReader(\`{"dns_names":["console.example.test"]}\`), &request); err != nil {
+	if err := decodeSetupPKIJSON(strings.NewReader(`{"dns_names":["console.example.test"]}`), &request); err != nil {
 		t.Fatal(err)
 	}
 }
