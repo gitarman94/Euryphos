@@ -377,11 +377,6 @@ func activateLeafRenewal(store *pki.ProtectedStore, request helperRequest, now t
 		!sameRenewalIdentity(approval.Identity, identity) {
 		return empty, errors.New("activation request, approval receipt and candidate fingerprints do not agree")
 	}
-	settings, err := runtime.Settings(identity)
-	if err != nil {
-		return empty, err
-	}
-
 	activation, readErr := store.ReadPendingLeafActivation(request.OperationID)
 	if readErr != nil {
 		if !errors.Is(readErr, os.ErrNotExist) && !errors.Is(readErr, unix.ENOENT) {
@@ -423,8 +418,19 @@ func activateLeafRenewal(store *pki.ProtectedStore, request helperRequest, now t
 		if active.FingerprintSHA256 != activation.CandidateFingerprintSHA256 {
 			return empty, errors.New("activation is recorded as complete but the live certificate no longer matches; manual inspection is required")
 		}
+		retained, retainedErr := store.PendingMasterActivationDirectoryFingerprint(request.OperationID, identity, now)
+		if retainedErr != nil || retained.FingerprintSHA256 != activation.PreviousFingerprintSHA256 {
+			return empty, errors.New("previous Master certificate is no longer retained as recorded; manual inspection is required")
+		}
 		return activation, nil
 	case "rolled_back":
+		if active.FingerprintSHA256 != activation.PreviousFingerprintSHA256 {
+			return empty, errors.New("rollback is recorded as complete but the previous Master certificate is not active")
+		}
+		retained, retainedErr := store.PendingMasterActivationDirectoryFingerprint(request.OperationID, identity, now)
+		if retainedErr != nil || retained.FingerprintSHA256 != activation.CandidateFingerprintSHA256 {
+			return empty, errors.New("rolled-back candidate is no longer retained as recorded; manual inspection is required")
+		}
 		return activation, nil
 	case "rollback_failed":
 		return activation, errors.New("previous certificate rollback could not be verified; manual recovery is required")
@@ -433,6 +439,10 @@ func activateLeafRenewal(store *pki.ProtectedStore, request helperRequest, now t
 	case "start_attempted":
 		if active.FingerprintSHA256 != activation.CandidateFingerprintSHA256 {
 			return empty, errors.New("systemd recovery restored the previous identity before activation could be confirmed")
+		}
+		retained, retainedErr := store.PendingMasterActivationDirectoryFingerprint(request.OperationID, identity, now)
+		if retainedErr != nil || retained.FingerprintSHA256 != activation.PreviousFingerprintSHA256 {
+			return empty, errors.New("the previous Master identity is not retained for rollback; manual inspection is required")
 		}
 		healthContext, cancelHealth := context.WithTimeout(context.Background(), 35*time.Second)
 		healthErr := runtime.HealthCheck(healthContext, settings, trust, activation.CandidateFingerprintSHA256)
@@ -467,10 +477,18 @@ func activateLeafRenewal(store *pki.ProtectedStore, request helperRequest, now t
 		if active.FingerprintSHA256 != activation.CandidateFingerprintSHA256 {
 			return empty, errors.New("candidate is not the active Master identity; activation state requires manual inspection")
 		}
+		retained, retainedErr := store.PendingMasterActivationDirectoryFingerprint(request.OperationID, identity, now)
+		if retainedErr != nil || retained.FingerprintSHA256 != activation.PreviousFingerprintSHA256 {
+			return empty, errors.New("the previous Master identity is not retained for rollback; manual inspection is required")
+		}
 	default:
 		return empty, fmt.Errorf("unsupported activation state %q", activation.State)
 	}
 
+	settings, err := runtime.Settings(identity)
+	if err != nil {
+		return empty, err
+	}
 	activation, err = updateLeafActivationRecord(store, activation, "restart_authorized", "The exact approved candidate is active on disk; the one permitted service start is authorized.", time.Now().UTC())
 	if err != nil { return empty, err }
 	restartContext, cancelRestart := context.WithTimeout(context.Background(), 90*time.Second)
@@ -486,6 +504,15 @@ func activateLeafRenewal(store *pki.ProtectedStore, request helperRequest, now t
 	if activation.State == "restart_authorized" {
 		activation, err = updateLeafActivationRecord(store, activation, "start_attempted", "Systemd restart returned; the service-start recovery hook state was not advanced.", time.Now().UTC())
 		if err != nil { return empty, err }
+	}
+	if activation.State == "rolled_back" {
+		healthContext, cancelHealth := context.WithTimeout(context.Background(), 35*time.Second)
+		healthErr := runtime.HealthCheck(healthContext, settings, trust, activation.PreviousFingerprintSHA256)
+		cancelHealth()
+		if healthErr != nil {
+			return markLeafActivationRollbackFailed(store, activation, fmt.Errorf("previous Master identity was restored before the candidate could be activated, but its HTTPS health check failed: %w", healthErr))
+		}
+		return activation, nil
 	}
 	active, err = store.MasterLeafFingerprint(identity, time.Now().UTC())
 	if err != nil || active.FingerprintSHA256 != activation.CandidateFingerprintSHA256 {
