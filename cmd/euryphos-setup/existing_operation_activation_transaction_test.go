@@ -81,7 +81,6 @@ func TestActivationTransactionCommandRequiresEveryRecoveryGateAndExactPublishedF
 	op.FinalRollbackOffHostVerifiedAt=ptrTime(now.Add(6*time.Minute))
 	op.FinalRollbackOffHostSizeBytes=5000;op.FinalRollbackOffHostSHA256=op.FinalRollbackBackupSHA256
 	op.FinalRollbackOffHostDestination=operation.OffHostDestination
-	stepsAt:=now.Add(6*time.Minute+5*time.Second)
 	operation.Steps=append(operation.Steps,
 		setupOperationStep{Name:"activation_preflight",Status:"succeeded",StartedAt:ptrTime(now.Add(time.Minute)),FinishedAt:ptrTime(now.Add(2*time.Minute))},
 		setupOperationStep{Name:"service_quiescence",Status:"succeeded",StartedAt:ptrTime(now.Add(3*time.Minute)),FinishedAt:ptrTime(now.Add(3*time.Minute+10*time.Second))},
@@ -94,7 +93,7 @@ func TestActivationTransactionCommandRequiresEveryRecoveryGateAndExactPublishedF
 	op.ActivationExecutionPreflightAt=&executionPreflightAt
 	op.ActivationExecutionPreflightSHA256=strings.Repeat("e",64)
 	op.PublishedAt=ptrTime(now.Add(90*time.Second))
-	op.Steps=append(op.Steps,setupOperationStep{
+	operation.Steps=append(operation.Steps,setupOperationStep{
 		Name:"activation_execution_preflight",Status:"succeeded",
 		StartedAt:&executionPreflightAt,FinishedAt:&executionPreflightAt,
 	})
