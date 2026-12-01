@@ -3,6 +3,9 @@ package natsconfig
 import (
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/gitarman94/euryphos/internal/pki"
 )
 
 func TestRenderRequiresTypedMasterClientIdentity(t *testing.T) {
@@ -64,5 +67,141 @@ func TestRenderDoesNotCreatePlaintextOrBroadPermissions(t *testing.T) {
 	}
 	if strings.Contains(config, "verify: false") || strings.Contains(config, "verify_and_map: false") {
 		t.Fatalf("rendered config disables client certificate verification:\n%s", config)
+	}
+}
+
+func TestValidateMaterialsRequiresBothExactRoleIdentities(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	root, err := pki.GenerateRootCA(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intermediateRequest, err := pki.GenerateIntermediateCSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	intermediateCertificate, err := pki.SignIntermediateCSR(
+		root.CertificatePEM, root.PrivateKeyPEM, intermediateRequest.CSRPEM, now,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deploymentID, nodeID := "deployment-01", "master-01"
+	serverIdentity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceServer,
+		Service: "nats",
+		DeploymentID: deploymentID,
+		NodeID: nodeID,
+		IPAddresses: []string{"127.0.0.1"},
+	}
+	serverRequest, err := pki.GenerateServiceCSR(serverIdentity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverLeaf, err := pki.IssueServiceCertificate(
+		intermediateCertificate, intermediateRequest.PrivateKeyPEM,
+		serverRequest.CSRPEM, serverIdentity, now,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientIdentity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceClient,
+		Service: "master",
+		DeploymentID: deploymentID,
+		NodeID: nodeID,
+	}
+	clientRequest, err := pki.GenerateServiceCSR(clientIdentity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientLeaf, err := pki.IssueServiceCertificate(
+		intermediateCertificate, intermediateRequest.PrivateKeyPEM,
+		clientRequest.CSRPEM, clientIdentity, now,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverChain := append(append([]byte(nil), serverLeaf...), intermediateCertificate...)
+	clientChain := append(append([]byte(nil), clientLeaf...), intermediateCertificate...)
+	if err := ValidateMaterials(
+		deploymentID, nodeID, serverChain, serverRequest.PrivateKeyPEM,
+		clientChain, clientRequest.PrivateKeyPEM, root.CertificatePEM, now,
+	); err != nil {
+		t.Fatalf("valid role-specific material was rejected: %v", err)
+	}
+	if err := ValidateMaterials(
+		deploymentID, nodeID, serverChain, serverRequest.PrivateKeyPEM,
+		clientChain, []byte("not a private key"), root.CertificatePEM, now,
+	); err == nil {
+		t.Fatal("mismatched Master client key was accepted")
+	}
+	if err := ValidateMaterials(
+		deploymentID, nodeID, serverChain, serverRequest.PrivateKeyPEM,
+		clientChain, clientRequest.PrivateKeyPEM, []byte("not a CA"), now,
+	); err == nil {
+		t.Fatal("invalid trust bundle was accepted")
+	}
+}
+
+func TestValidateMaterialsRejectsNATSServerWithoutLoopbackSAN(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	root, err := pki.GenerateRootCA(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intermediateRequest, err := pki.GenerateIntermediateCSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	intermediateCertificate, err := pki.SignIntermediateCSR(
+		root.CertificatePEM, root.PrivateKeyPEM, intermediateRequest.CSRPEM, now,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deploymentID, nodeID := "deployment-01", "master-01"
+	wrongServerIdentity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceServer,
+		Service: "nats",
+		DeploymentID: deploymentID,
+		NodeID: nodeID,
+		IPAddresses: []string{"127.0.0.2"},
+	}
+	serverRequest, err := pki.GenerateServiceCSR(wrongServerIdentity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverLeaf, err := pki.IssueServiceCertificate(
+		intermediateCertificate, intermediateRequest.PrivateKeyPEM,
+		serverRequest.CSRPEM, wrongServerIdentity, now,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientIdentity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceClient,
+		Service: "master",
+		DeploymentID: deploymentID,
+		NodeID: nodeID,
+	}
+	clientRequest, err := pki.GenerateServiceCSR(clientIdentity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientLeaf, err := pki.IssueServiceCertificate(
+		intermediateCertificate, intermediateRequest.PrivateKeyPEM,
+		clientRequest.CSRPEM, clientIdentity, now,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverChain := append(append([]byte(nil), serverLeaf...), intermediateCertificate...)
+	clientChain := append(append([]byte(nil), clientLeaf...), intermediateCertificate...)
+	if err := ValidateMaterials(
+		deploymentID, nodeID, serverChain, serverRequest.PrivateKeyPEM,
+		clientChain, clientRequest.PrivateKeyPEM, root.CertificatePEM, now,
+	); err == nil {
+		t.Fatal("NATS server certificate without the required loopback SAN was accepted")
 	}
 }
