@@ -287,7 +287,10 @@ func (a *setupApp) executePKIRevocation(w http.ResponseWriter,r *http.Request) {
 	after,inspectErr:=a.fetchRemotePKIInventory(client,useSudo)
 	certificate,found:=findSetupPKIInventoryCertificate(after,record.Slot)
 	if inspectErr!=nil || !found || certificate.RevocationStatus!="revoked" ||
-		after.CRLNumber!=result.CRLNumber || after.CRLStatus!="current" {
+		!strings.EqualFold(certificate.SerialNumber,record.SerialNumber) ||
+		!strings.EqualFold(certificate.FingerprintSHA256,record.FingerprintSHA256) ||
+		after.CRLNumber!=result.CRLNumber || !decimalGreaterThan(result.CRLNumber,record.ExpectedCRLNumber) ||
+		after.CRLStatus!="current" {
 		_ = a.revocationJournal.update(record.OperationID,func(current *setupPKIRevocationRecord)error{
 			current.State="needs_inspection"; current.Detail="The remote result was received but the subsequent inventory did not confirm the exact revoked serial and CRL number."
 			return nil
@@ -316,7 +319,7 @@ func (a *setupApp) inspectPKIRevocation(w http.ResponseWriter,r *http.Request) {
 	inventory,err:=a.fetchRemotePKIInventory(client,useSudo)
 	if err!=nil { writeSetupPKIError(w,http.StatusBadGateway,err); return }
 	certificate,found:=findSetupPKIInventoryCertificate(inventory,record.Slot)
-	if found && certificate.RevocationStatus=="revoked" && inventory.CRLStatus=="current" && validPositiveDecimal(inventory.CRLNumber) {
+	if found && certificate.RevocationStatus=="revoked" && strings.EqualFold(certificate.SerialNumber,record.SerialNumber) && strings.EqualFold(certificate.FingerprintSHA256,record.FingerprintSHA256) && inventory.CRLStatus=="current" && decimalGreaterThan(inventory.CRLNumber,record.ExpectedCRLNumber) {
 		if record.State=="running" || record.State=="needs_inspection" {
 			completed:=time.Now().UTC()
 			if err:=a.revocationJournal.update(record.OperationID,func(current *setupPKIRevocationRecord)error{
@@ -334,6 +337,12 @@ func (a *setupApp) inspectPKIRevocation(w http.ResponseWriter,r *http.Request) {
 		record,_=a.revocationJournal.get(record.OperationID)
 	}
 	writeSetupPKIJSON(w,http.StatusOK,map[string]any{"operation":record,"crl_status":inventory.CRLStatus,"crl_number":inventory.CRLNumber})
+}
+
+func decimalGreaterThan(candidate,baseline string) bool {
+	left,okLeft:=new(big.Int).SetString(candidate,10)
+	right,okRight:=new(big.Int).SetString(baseline,10)
+	return okLeft && okRight && left.Cmp(right)>0
 }
 
 func (a *setupApp) cancelPKIRevocation(w http.ResponseWriter,r *http.Request) {
