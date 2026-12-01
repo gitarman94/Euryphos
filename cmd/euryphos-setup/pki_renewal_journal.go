@@ -177,9 +177,11 @@ func validateSetupPKIRenewalRecord(record setupPKIRenewalRecord) error {
 			return errors.New("approved renewal state requires a durable local approval intent")
 		}
 	}
-	if record.State == "approved" {
+	if record.State == "approved" || record.State == "activation_pending" ||
+		record.State == "activated" || record.State == "activation_rolled_back" ||
+		record.State == "activation_needs_inspection" {
 		if record.ApprovedAt == nil || !validSetupFingerprint(record.ApprovalDigestSHA256) {
-			return errors.New("approved renewal state requires a target receipt and approval digest")
+			return errors.New("approved or activating renewal state requires a verified target receipt and approval digest")
 		}
 	}
 	if record.ApprovedAt != nil && record.ApprovalIntentAt == nil {
