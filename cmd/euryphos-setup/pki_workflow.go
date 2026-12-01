@@ -138,7 +138,7 @@ func validateSetupPKIPublicMaterial(chainText, trustText string) ([]byte, []byte
 func setupPKIHelperCommand(operation string, useSudo bool) (string, error) {
 	switch operation {
 	case "create-master-csr", "install-master-certificate", "issue-master-certificate", "init-intermediate", "install-intermediate",
-		"create-service-csr", "issue-service-certificate", "install-service-certificate", "configure-nats", "activate-nats", "recover-nats-activation",
+		"create-service-csr", "issue-service-certificate", "install-service-certificate", "configure-nats", "activate-nats", "recover-nats-activation", "activate-master-nats", "recover-master-nats",
 		"create-renewal-csr", "issue-renewal-certificate", "stage-renewal-certificate", "inspect-renewal", "approve-renewal", "activate-renewal":
 	default:
 		return "", fmt.Errorf("unsupported Setup PKI helper operation %q", operation)
@@ -563,6 +563,124 @@ func (a *setupApp) recoverNATSActivation(w http.ResponseWriter, r *http.Request)
 		(result.Recovered && result.State != "disabled_stopped") ||
 		(!result.Recovered && result.State != "no_pending_activation") {
 		writeSetupPKIError(w, http.StatusBadGateway, errors.New("remote helper returned an unexpected NATS recovery receipt"))
+		return
+	}
+	writeSetupPKIJSON(w, http.StatusOK, result)
+}
+
+type setupMasterNATSActivationRequest struct {
+	Service string `json:"service"`
+	Purpose pki.Purpose `json:"purpose"`
+	DeploymentID string `json:"deployment_id"`
+	NodeID string `json:"node_id"`
+	DNSNames []string `json:"dns_names,omitempty"`
+	IPAddresses []string `json:"ip_addresses,omitempty"`
+	ConfirmFingerprint string `json:"confirm_fingerprint"`
+	ConfirmClientFingerprint string `json:"confirm_client_fingerprint"`
+}
+
+type setupMasterNATSActivationRemoteRequest struct {
+	Identity pki.Identity `json:"identity"`
+	ConfirmFingerprint string `json:"confirm_fingerprint"`
+	ConfirmClientFingerprint string `json:"confirm_client_fingerprint"`
+}
+
+func (a *setupApp) activateMasterNATS(w http.ResponseWriter, r *http.Request) {
+	var request setupMasterNATSActivationRequest
+	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, err)
+		return
+	}
+	identity, err := setupNATSActivationIdentity(setupPKIServiceIdentityRequest{
+		Service: request.Service, Purpose: request.Purpose, DeploymentID: request.DeploymentID,
+		NodeID: request.NodeID, DNSNames: request.DNSNames, IPAddresses: request.IPAddresses,
+	})
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, err)
+		return
+	}
+	serverFingerprint, err := validateNATSActivationFingerprint(request.ConfirmFingerprint)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, err)
+		return
+	}
+	clientFingerprint, err := validateNATSActivationFingerprint(request.ConfirmClientFingerprint)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, fmt.Errorf("Master client fingerprint: %w", err))
+		return
+	}
+	client, useSudo, err := a.setupPKITarget()
+	if err != nil {
+		writeSetupPKIError(w, http.StatusConflict, err)
+		return
+	}
+	payload, err := json.Marshal(setupMasterNATSActivationRemoteRequest{
+		Identity: identity, ConfirmFingerprint: serverFingerprint, ConfirmClientFingerprint: clientFingerprint,
+	})
+	if err != nil {
+		writeSetupPKIError(w, http.StatusInternalServerError, err)
+		return
+	}
+	output, err := runSetupPKIHelper(client, "activate-master-nats", useSudo, payload, 16<<10)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadGateway, err)
+		return
+	}
+	var result struct {
+		Activated bool `json:"activated"`
+		Service string `json:"service"`
+		Enabled bool `json:"enabled"`
+		Active bool `json:"active"`
+		ServerFingerprint string `json:"server_fingerprint"`
+		ClientFingerprint string `json:"client_fingerprint"`
+		Messaging string `json:"messaging"`
+		Probe string `json:"probe"`
+	}
+	if err := decodeSetupPKIJSON(bytes.NewReader(output), &result); err != nil {
+		writeSetupPKIError(w, http.StatusBadGateway, fmt.Errorf("remote helper returned an invalid Master NATS activation receipt: %w", err))
+		return
+	}
+	if !result.Activated || result.Service != "euryphos.service" || !result.Active ||
+		!strings.EqualFold(result.ServerFingerprint, serverFingerprint) ||
+		!strings.EqualFold(result.ClientFingerprint, clientFingerprint) ||
+		result.Messaging != "nats-mtls" || result.Probe != "mTLS_authorized_publish_subscribe" {
+		writeSetupPKIError(w, http.StatusBadGateway, errors.New("remote helper returned an unexpected Master NATS activation receipt"))
+		return
+	}
+	writeSetupPKIJSON(w, http.StatusOK, result)
+}
+
+func (a *setupApp) recoverMasterNATS(w http.ResponseWriter, r *http.Request) {
+	if r.ContentLength > 0 {
+		var request struct{}
+		if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
+			writeSetupPKIError(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+	client, useSudo, err := a.setupPKITarget()
+	if err != nil {
+		writeSetupPKIError(w, http.StatusConflict, err)
+		return
+	}
+	output, err := runSetupPKIHelper(client, "recover-master-nats", useSudo, []byte("{}"), 8<<10)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadGateway, err)
+		return
+	}
+	var result struct {
+		Recovered bool `json:"recovered"`
+		Service string `json:"service"`
+		State string `json:"state"`
+	}
+	if err := decodeSetupPKIJSON(bytes.NewReader(output), &result); err != nil {
+		writeSetupPKIError(w, http.StatusBadGateway, fmt.Errorf("remote helper returned an invalid Master NATS recovery receipt: %w", err))
+		return
+	}
+	if result.Service != "euryphos.service" ||
+		(result.Recovered && result.State != "restored_previous_environment") ||
+		(!result.Recovered && result.State != "no_pending_activation") {
+		writeSetupPKIError(w, http.StatusBadGateway, errors.New("remote helper returned an unexpected Master NATS recovery receipt"))
 		return
 	}
 	writeSetupPKIJSON(w, http.StatusOK, result)
