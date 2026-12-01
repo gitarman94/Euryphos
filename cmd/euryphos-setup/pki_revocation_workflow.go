@@ -181,7 +181,7 @@ func setupPKIRevocationApprovalMaterial(payload setupPKIRevocationDigestPayload)
 	encoded,err:=json.Marshal(payload); if err!=nil { return "","","",err }
 	digestBytes:=sha256.Sum256(encoded)
 	digest=hex.EncodeToString(digestBytes[:])
-	phrase="REVOKE EURYPHOS CERTIFICATE "+payload.SerialNumber+" ON "+payload.Target.Host
+	phrase="REVOKE EURYPHOS CERTIFICATE "+payload.SerialNumber+" ON "+payload.Target.Host+" REVIEW "+payload.OperationID
 	phraseBytes:=sha256.Sum256([]byte(phrase))
 	phraseHash=hex.EncodeToString(phraseBytes[:])
 	return digest,phrase,phraseHash,nil
@@ -227,7 +227,7 @@ func (a *setupApp) approvePKIRevocation(w http.ResponseWriter,r *http.Request) {
 		ReasonCode:record.ReasonCode,ExpiresAt:record.ExpiresAt,
 	})
 	if err!=nil { writeSetupPKIError(w,http.StatusInternalServerError,err); return }
-	if request.ApprovalPhrase!=phrase || phraseHash!=record.ApprovalPhraseSHA256 || digest!=record.ReviewDigestSHA256 {
+	if len(request.ApprovalPhrase)>512 || request.ApprovalPhrase!=phrase || phraseHash!=record.ApprovalPhraseSHA256 || digest!=record.ReviewDigestSHA256 {
 		writeSetupPKIError(w,http.StatusForbidden,errors.New("typed approval phrase does not match this exact certificate review")); return
 	}
 	client,useSudo,state,err:=a.setupPKITargetSnapshot()
@@ -368,12 +368,10 @@ func decimalGreaterThan(candidate,baseline string) bool {
 func (a *setupApp) cancelPKIRevocation(w http.ResponseWriter,r *http.Request) {
 	var request setupPKIRevocationOperationRequest
 	if err:=decodeSetupPKIJSON(r.Body,&request); err!=nil { writeSetupPKIError(w,http.StatusBadRequest,err); return }
-	now:=time.Now().UTC()
 	if err:=a.revocationJournal.update(request.OperationID,func(record *setupPKIRevocationRecord)error{
 		if record.State!="approval_pending" { return errors.New("only a pending revocation review can be cancelled") }
 		record.State="cancelled"; record.Detail="The operator cancelled this review before approval; no remote mutation occurred."
 		record.CompletedAt=nil; record.ResultCRLNumber=""
-		_ = now
 		return nil
 	}); err!=nil { writeSetupPKIError(w,http.StatusConflict,err); return }
 	writeSetupPKIJSON(w,http.StatusOK,map[string]any{"operation_id":request.OperationID,"state":"cancelled"})
