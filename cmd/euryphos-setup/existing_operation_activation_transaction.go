@@ -264,11 +264,18 @@ wait_health() {
   return 1
 }
 verify_live_database() {
-  local quick foreign
+  local quick foreign tables admins primary
+  [[ -f "$database_path" && ! -L "$database_path" ]] || return 1
   quick="$(timeout -k 5 300 sqlite3 -readonly "$database_path" 'PRAGMA quick_check;' 2>/dev/null)" || return 1
   [[ "$quick" == ok ]] || return 1
   foreign="$(timeout -k 5 300 sqlite3 -readonly "$database_path" 'PRAGMA foreign_key_check;' 2>/dev/null)" || return 1
   [[ -z "$foreign" ]] || return 1
+  tables="$(timeout -k 5 30 sqlite3 -readonly "$database_path" "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('schema_migrations','users','devices','audit_log');" 2>/dev/null)" || return 1
+  [[ "$tables" == 4 ]] || return 1
+  admins="$(timeout -k 5 30 sqlite3 -readonly "$database_path" "SELECT count(*) FROM users WHERE role='admin' AND disabled=0;" 2>/dev/null)" || return 1
+  [[ "$admins" =~ ^[0-9]+$ && "$admins" -ge 1 ]] || return 1
+  primary="$(timeout -k 5 30 sqlite3 -readonly "$database_path" "SELECT count(*) FROM users WHERE is_primary=1 AND role='admin' AND disabled=0;" 2>/dev/null)" || return 1
+  [[ "$primary" == 1 ]] || return 1
   return 0
 }
 verify_activated_state() {
