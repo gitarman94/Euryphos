@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-01 (P1.6.4.6 protected CRL storage/NATS enforcement, Maintenance CRL status and browser HTTPS CRL enforcement merged in PRs #30–#32; P1.6.4.7 operator-reviewed internal certificate revocation merged in PR #34; Setup CRL inspection/refresh follow-up is in PR #35; disposable Debian 13/systemd execution remains outstanding)
+**Snapshot date:** 2026-12-01 (P1.6.4.6 protected CRL storage/NATS enforcement, Maintenance CRL status and browser HTTPS CRL enforcement merged in PRs #30–#32; P1.6.4.7 operator-reviewed internal certificate revocation and Setup CRL inspection/refresh merged in PRs #34–#35; central Maintenance audit integration remains open as issue #33; disposable Debian 13/systemd execution remains outstanding)
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -1914,9 +1914,9 @@ No live deployment was modified and no production release tag was created during
 4. **P1.5.5 multi-node lifecycle:** remain disabled until the P2/P3 trust, messaging, database and component lifecycle prerequisites are implemented and qualified.
 
 
-## P1.6.4.7 — operator-reviewed internal certificate revocation (core merged PR #34; CRL refresh follow-up PR #35)
+## P1.6.4.7 — operator-reviewed internal certificate revocation (merged PRs #34–#35; central audit follow-up issue #33)
 
-The revocation workflow is built on the P1.6.4.6 protected CRL store and runtime enforcement. PR #34 merged the root-only fixed-slot inventory and append-only revocation of one exact installed Euryphos-issued leaf, plus the workstation review/approval/execution/reconciliation flow. PR #35 adds explicit Setup inspection and initialization/expiry refresh of the protected CRL.
+The revocation workflow is built on the P1.6.4.6 protected CRL store and runtime enforcement. PR #34 merged the root-only fixed-slot inventory and append-only revocation of one exact installed Euryphos-issued leaf, plus the workstation review/approval/execution/reconciliation flow. PR #35 merged explicit Setup inspection and initialization/expiry refresh of the protected CRL.
 
 - Inventory reports fixed certificate slot, installation status, serial, SHA-256 fingerprint, subject/issuer, validity and SAN metadata, plus CRL status/number/nextUpdate/revoked count. It never returns private key bytes or CRL contents. Each leaf's revocation status is determined against the current signed CRL and exact installed issuing intermediate.
 - The revocation review is saved in a private workstation journal. It binds the verified SSH target and host-key fingerprint, fixed certificate slot, exact leaf serial and fingerprint, reason code, expected current CRL number, review digest and 15-minute expiry. The approval phrase is reconstructed from the journal and is not persisted in plaintext.
@@ -1925,8 +1925,8 @@ The revocation workflow is built on the P1.6.4.6 protected CRL store and runtime
 - Setup verifies the result by rereading inventory and confirming the same serial/fingerprint is reported revoked in the current newer CRL. An interrupted SSH command is never replayed automatically: the journal moves to needs_inspection and the operator must inspect/reconcile the target.
 - The Setup UI supports review, typed approval, execution, cancellation of pending reviews, operation history and explicit remote inspection. The API routes require the local Setup token; the Setup server remains loopback-only and uses the previously verified SSH connection.
 - Revocation affects new TLS handshakes only; established sessions are not terminated. This workflow does not replace certificates, restart services, revoke customer-PKI certificates, fetch arbitrary network CRLs, use OCSP, or enroll agents. The RFC 5280 removeFromCRL reason is rejected because the helper is append-only.
-- PR #34 merged at `58934798b15288b33bcd368d6ae2127d061b5181`. GitHub Actions run #46773507726 passed Go tests, vet, shell/static checks, Linux packaging, NATS mTLS integration, provenance guards, server/PKI/Setup builds and Windows/macOS Setup cross-compilation. PR #35 adds Setup CRL inspection and explicit initialization/expired-CRL refresh, with its CI run pending. This is CI validation only.
+- PR #34 merged at `58934798b15288b33bcd368d6ae2127d061b5181`. GitHub Actions run #46773507726 passed Go tests, vet, shell/static checks, Linux packaging, NATS mTLS integration, provenance guards, server/PKI/Setup builds and Windows/macOS Setup cross-compilation. PR #35 merged Setup CRL inspection and explicit initialization/expired-CRL refresh; GitHub Actions run #46774072384 passed. This is CI validation only.
 - Disposable Debian 13/systemd qualification for the preceding P1.6.4.3 and P1.6.4.4a–4g activation/recovery work remains outstanding. Do not mark the system production-qualified until the documented disposable-host failure matrix is run.
 
 
-**Remaining issue #33 acceptance item:** the Setup workstation journal records the operator workflow, but explicit posting of the revocation/refresh action and result into the server's Maintenance audit stream is not yet integrated. Keep issue #33 open until that audit-boundary integration and PR #35 are complete. Do not represent workstation journal history as a server-side Maintenance audit record.
+**Remaining issue #33:** the Setup workstation journal records the operator workflow, but explicit posting of the revocation/refresh action and result into the server's Maintenance audit stream is not yet integrated. Issue #33 is now scoped specifically to this central audit-boundary work. Do not represent workstation journal history as a server-side Maintenance audit record.
