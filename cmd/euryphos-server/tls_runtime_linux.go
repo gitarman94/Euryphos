@@ -3,8 +3,13 @@
 package main
 
 import (
+	"bytes"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
 	"fmt"
+	"os"
 	"os/user"
 	"strconv"
 	"time"
@@ -58,7 +63,59 @@ func loadBrowserTLSConfigFromStore(store *pki.ProtectedStore, serverName string,
 	if err != nil {
 		return nil, fmt.Errorf("read protected Master browser trust roots: %w", err)
 	}
-	return browserTLSConfigFromMaterial(certPEM, keyPEM, rootsPEM, serverName, now)
+	config, err := browserTLSConfigFromMaterial(certPEM, keyPEM, rootsPEM, serverName, now)
+	if err != nil { return nil, err }
+	if err := validateBrowserRevocationIfInternal(store, certPEM, keyPEM, rootsPEM, now); err != nil {
+		return nil, fmt.Errorf("validate Master browser certificate revocation status: %w", err)
+	}
+	return config, nil
+}
+
+// validateBrowserRevocationIfInternal applies CRL enforcement only when the
+// browser leaf is directly issued by the installed Euryphos intermediate.
+// Customer-PKI chains remain on their existing explicit trust/identity path.
+// A leaf claiming the reserved Euryphos issuer identity fails closed if its
+// issuing chain or CRL is missing or invalid.
+func validateBrowserRevocationIfInternal(store *pki.ProtectedStore, certPEM, keyPEM, rootsPEM []byte, now time.Time) error {
+	pair, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil { return fmt.Errorf("parse validated browser certificate pair: %w", err) }
+	if len(pair.Certificate) == 0 { return errors.New("browser certificate chain is empty") }
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil { return fmt.Errorf("parse browser leaf certificate: %w", err) }
+	const internalIssuerName = "Euryphos Online Issuing Intermediate"
+	if leaf.Issuer.CommonName != internalIssuerName { return nil }
+	if len(pair.Certificate) < 2 {
+		return errors.New("Euryphos-issued browser identity is missing its direct issuing intermediate")
+	}
+	leafIssuer, err := x509.ParseCertificate(pair.Certificate[1])
+	if err != nil { return fmt.Errorf("parse browser leaf issuer: %w", err) }
+	if leafIssuer.Subject.CommonName != internalIssuerName {
+		return errors.New("browser leaf claims the Euryphos issuer name but its chain does not contain that intermediate")
+	}
+	installedChain, err := store.ReadCAChain()
+	if err != nil { return fmt.Errorf("read required installed Euryphos issuing chain: %w", err) }
+	issuerBlock, _ := pem.Decode(installedChain)
+	if issuerBlock == nil || issuerBlock.Type != "CERTIFICATE" {
+		return errors.New("installed Euryphos issuing chain is malformed")
+	}
+	installedIssuer, err := x509.ParseCertificate(issuerBlock.Bytes)
+	if err != nil { return fmt.Errorf("parse installed Euryphos issuing intermediate: %w", err) }
+	// Same subject text is not sufficient: bind the decision to the exact
+	// installed issuer certificate and its public key.
+	if !bytes.Equal(installedIssuer.Raw, leafIssuer.Raw) {
+		return nil
+	}
+	crl, err := store.ReadCertificateRevocationList()
+	if err != nil { return fmt.Errorf("read required internal CA revocation list: %w", err) }
+	identity := pki.Identity{
+		Purpose: pki.PurposeBrowserHTTPS, Service: "master",
+		DNSNames: append([]string(nil), leaf.DNSNames...),
+	}
+	for _, ip := range leaf.IPAddresses { identity.IPAddresses = append(identity.IPAddresses, ip.String()) }
+	if _, _, err := pki.ValidateIdentityCertificateWithCRL(certPEM, keyPEM, rootsPEM, crl, identity, now); err != nil {
+		return err
+	}
+	return nil
 }
 
 func wipeTLSMaterial(value []byte) {
