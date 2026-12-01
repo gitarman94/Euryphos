@@ -1,0 +1,711 @@
+package main
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+type existingOperationActivationExecutionPreflightPayload struct {
+	OperationID              string
+	Target                   setupOperationTarget
+	ManifestSHA256           string
+	LiveIdentitySHA256       string
+	Artifact                 setupReleaseVerificationEvidence
+	ActivationBaselineSHA256 string
+	ServiceQuiescenceSHA256  string
+	RollbackInputsSHA256     string
+	FinalBackupReceiptSHA256 string
+	FinalBackupSHA256        string
+	FinalBackupSizeBytes     uint64
+	FinalBackupOffHostSHA256 string
+	OffHostDestination       string
+	StageReceiptSHA256       string
+	PayloadReceiptSHA256     string
+	PublishedReceiptSHA256   string
+	CurrentInspection        existingOperationActivationInspection
+	CapturedAt               time.Time
+}
+
+func calculateExistingOperationActivationExecutionPreflightDigest(
+	operation setupOperation,
+	artifact setupReleaseVerificationEvidence,
+	offHost existingOperationOffHostFingerprint,
+	inspection existingOperationActivationInspection,
+	capturedAt time.Time,
+) (string, error) {
+	record := operation.ExistingOperation
+	if operation.Kind != "existing_operation" || record == nil || record.ActivationBaseline == nil ||
+		record.ServiceQuiescedAt == nil || record.RollbackInputsAt == nil ||
+		record.FinalRollbackBackupAt == nil || record.FinalRollbackOffHostVerifiedAt == nil ||
+		record.PublishedAt == nil || capturedAt.IsZero() ||
+		!setupPlanDigestPattern.MatchString(record.ActivationBaseline.Digest) ||
+		!setupPlanDigestPattern.MatchString(record.ServiceQuiescenceReceiptSHA256) ||
+		!setupPlanDigestPattern.MatchString(record.RollbackInputsReceiptSHA256) ||
+		!setupPlanDigestPattern.MatchString(record.FinalRollbackBackupReceiptSHA256) ||
+		!setupPlanDigestPattern.MatchString(record.PublishedReceiptSHA256) ||
+		!setupPlanDigestPattern.MatchString(record.PayloadReceiptSHA256) ||
+		!setupPlanDigestPattern.MatchString(record.StagedReceiptSHA256) {
+		return "", errors.New("activation execution preflight is missing a saved publication or recovery receipt")
+	}
+	if offHost.SizeBytes != record.FinalRollbackBackupSizeBytes ||
+		offHost.SHA256 != record.FinalRollbackBackupSHA256 ||
+		offHost.Destination != record.FinalRollbackOffHostDestination ||
+		offHost.SizeBytes == 0 || !setupPlanDigestPattern.MatchString(offHost.SHA256) {
+		return "", errors.New("final off-host recovery copy does not match the approved snapshot")
+	}
+	if !existingOperationReleaseEvidenceMatches(record.Artifact, artifact) ||
+		artifact.VerifiedAt.After(capturedAt) || capturedAt.Sub(artifact.VerifiedAt) > existingOperationMaxReviewAge {
+		return "", errors.New("fresh release provenance no longer matches the approved operation")
+	}
+	if err := validateFinalRollbackSnapshotInspection(operation, inspection); err != nil {
+		return "", err
+	}
+	if err := validateRollbackInputsBaseline(operation, inspection); err != nil {
+		return "", err
+	}
+	payload := existingOperationActivationExecutionPreflightPayload{
+		OperationID: operation.ID,
+		Target: operation.Target,
+		ManifestSHA256: operation.ManifestSHA256,
+		LiveIdentitySHA256: operation.LiveIdentitySHA256,
+		Artifact: artifact,
+		ActivationBaselineSHA256: record.ActivationBaseline.Digest,
+		ServiceQuiescenceSHA256: record.ServiceQuiescenceReceiptSHA256,
+		RollbackInputsSHA256: record.RollbackInputsReceiptSHA256,
+		FinalBackupReceiptSHA256: record.FinalRollbackBackupReceiptSHA256,
+		FinalBackupSHA256: record.FinalRollbackBackupSHA256,
+		FinalBackupSizeBytes: record.FinalRollbackBackupSizeBytes,
+		FinalBackupOffHostSHA256: offHost.SHA256,
+		OffHostDestination: offHost.Destination,
+		StageReceiptSHA256: record.StagedReceiptSHA256,
+		PayloadReceiptSHA256: record.PayloadReceiptSHA256,
+		PublishedReceiptSHA256: record.PublishedReceiptSHA256,
+		CurrentInspection: inspection,
+		CapturedAt: capturedAt.UTC(),
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return "", fmt.Errorf("encode activation execution preflight: %w", err)
+	}
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func recordExistingOperationActivationExecutionPreflight(
+	operation *setupOperation,
+	artifact setupReleaseVerificationEvidence,
+	offHost existingOperationOffHostFingerprint,
+	inspection existingOperationActivationInspection,
+	at time.Time,
+) error {
+	if operation == nil || operation.ExistingOperation == nil ||
+		operation.Status != setupOperationApproved || operation.RequiresInspection ||
+		operation.ExistingOperation.ActivationExecutionPreflightAt != nil ||
+		operation.ExistingOperation.ActivationTransactionAt != nil {
+		return errors.New("approved operation is not ready for a one-time activation execution preflight")
+	}
+	if err := validateApprovedExistingOperationForPreflight(*operation, at); err != nil {
+		return err
+	}
+	if !successfulExistingOperationStep(*operation, "activation_preflight") ||
+		!successfulExistingOperationStep(*operation, "service_quiescence") ||
+		!successfulExistingOperationStep(*operation, "rollback_inputs_capture") ||
+		!successfulExistingOperationStep(*operation, "final_recovery_snapshot") ||
+		!successfulExistingOperationStep(*operation, "final_recovery_offhost_verification") ||
+		!successfulExistingOperationStep(*operation, "release_publication") {
+		return errors.New("the operation has not completed every activation and recovery preparation step")
+	}
+	digest, err := calculateExistingOperationActivationExecutionPreflightDigest(*operation, artifact, offHost, inspection, at)
+	if err != nil {
+		return err
+	}
+	at = at.UTC()
+	operation.ExistingOperation.ActivationExecutionPreflightAt = &at
+	operation.ExistingOperation.ActivationExecutionPreflightSHA256 = digest
+	found := false
+	for i := range operation.Steps {
+		if operation.Steps[i].Name != "activation_execution_preflight" {
+			continue
+		}
+		if found || operation.Steps[i].Status == "running" || operation.Steps[i].Status == "succeeded" {
+			return errors.New("an activation execution preflight already exists or is running")
+		}
+		found = true
+		operation.Steps[i].Status = "succeeded"
+		operation.Steps[i].StartedAt = &at
+		operation.Steps[i].FinishedAt = &at
+		operation.Steps[i].Detail = "The final target, inactive release, signed provenance, unit/configuration rollback inputs and stopped-service SQLite snapshot were freshly reverified. This digest authorizes only the immediately following one-shot activation transaction."
+	}
+	if !found {
+		if len(operation.Steps) >= 20 {
+			return errors.New("the operation journal has no room for an activation execution preflight")
+		}
+		operation.Steps = append(operation.Steps, setupOperationStep{
+			Name: "activation_execution_preflight", Status: "succeeded",
+			StartedAt: &at, FinishedAt: &at,
+			Detail: "The final target, inactive release, signed provenance, unit/configuration rollback inputs and stopped-service SQLite snapshot were freshly reverified. This digest authorizes only the immediately following one-shot activation transaction.",
+		})
+	}
+	operation.Events = appendSetupOperationEvent(operation.Events, at,
+		"Completed a fresh activation execution preflight bound to the exact final off-host SQLite snapshot and inactive release.")
+	return nil
+}
+
+func recordExistingOperationActivationTransaction(
+	operation *setupOperation,
+	receipt existingOperationActivationTransactionReceipt,
+	now time.Time,
+) error {
+	if operation == nil || operation.ExistingOperation == nil ||
+		operation.Status != setupOperationApproved || operation.RequiresInspection ||
+		operation.ExistingOperation.ActivationTransactionAt != nil ||
+		operation.ExistingOperation.ActivationExecutionPreflightAt == nil ||
+		now.IsZero() || receipt.PublishedAt.IsZero() || receipt.PublishedAt.After(now) ||
+		!receipt.PublishedAt.After(operation.ExistingOperation.ActivationExecutionPreflightAt.UTC()) {
+		return errors.New("operation is not ready to record a completed one-shot activation transaction")
+	}
+	digest, err := calculateExistingOperationActivationTransactionReceiptDigest(*operation, receipt)
+	if err != nil {
+		return err
+	}
+	if receipt.ReceiptSHA256 != "" && receipt.ReceiptSHA256 != digest {
+		return errors.New("activation transaction receipt digest does not match its contents")
+	}
+	found := false
+	for i := range operation.Steps {
+		if operation.Steps[i].Name != "activation_transaction" {
+			continue
+		}
+		if found || operation.Steps[i].Status != "running" || operation.Steps[i].StartedAt == nil {
+			return errors.New("activation transaction journal step is missing, duplicated or not running")
+		}
+		found = true
+		switch receipt.State {
+		case "activated_running", "activated_inactive":
+			operation.Steps[i].Status = "succeeded"
+			operation.Steps[i].Detail = "The target release is active in the original service state, with verified systemd unit, API/UI health where applicable and SQLite integrity."
+		case "rolled_back":
+			operation.Steps[i].Status = "failed"
+			operation.Steps[i].Detail = "Activation failed and the transaction restored the previous release, unit, configuration, SQLite snapshot and original service state."
+		case "not_activated":
+			operation.Steps[i].Status = "failed"
+			operation.Steps[i].Detail = "The candidate release was not activated. The previous release and original service state were verified."
+		case "rollback_failed":
+			operation.Steps[i].Status = "unknown"
+			operation.Steps[i].Detail = "The transaction could not prove a complete rollback. Manual remote inspection is required; automatic replay is disabled."
+		default:
+			return errors.New("activation transaction returned an unsupported outcome")
+		}
+		finished := receipt.PublishedAt.UTC()
+		operation.Steps[i].FinishedAt = &finished
+	}
+	if !found {
+		return errors.New("activation transaction journal step is missing")
+	}
+	at := receipt.PublishedAt.UTC()
+	record := operation.ExistingOperation
+	record.ActivationTransactionAt = &at
+	record.ActivationTransactionOutcome = receipt.State
+	record.ActivationTransactionCurrentPath = receipt.CurrentReleasePath
+	record.ActivationTransactionReceiptSHA256 = digest
+	record.ActivationTransactionAPIHealth = receipt.APIHealth
+	record.ActivationTransactionUIHealth = receipt.UIHealth
+	record.ActivationTransactionFailure = receipt.FailureReason
+	switch receipt.State {
+	case "activated_running", "activated_inactive", "rolled_back", "not_activated":
+		operation.Status = setupOperationCompleted
+		operation.RequiresInspection = false
+		operation.LastError = ""
+	case "rollback_failed":
+		operation.Status = setupOperationInterrupted
+		operation.RequiresInspection = true
+		operation.LastError = "The activation transaction could not prove a complete rollback. Inspect the current release link, systemd unit/configuration, service state and SQLite database over the verified SSH connection. The transaction will never be replayed automatically."
+	}
+	operation.UpdatedAt = now.UTC()
+	operation.Events = appendSetupOperationEvent(operation.Events, at,
+		"Activation transaction finished with outcome "+receipt.State+"; failure classification: "+receipt.FailureReason+".")
+	return validateSetupOperation(*operation)
+}
+
+func (a *setupApp) markActivationTransactionUnknown(operationID, reason string) {
+	if a == nil || a.journal == nil {
+		return
+	}
+	_ = a.journal.update(operationID, func(current *setupOperation) error {
+		if current.Kind != "existing_operation" || current.ExistingOperation == nil {
+			return errors.New("existing-deployment operation is unavailable")
+		}
+		now := time.Now().UTC()
+		current.Status = setupOperationInterrupted
+		current.RequiresInspection = true
+		current.LastError = "The activation transaction outcome could not be confirmed. Inspect the remote release link, systemd unit/configuration, service state and SQLite database before any further action. The transaction will not be replayed automatically."
+		for i := range current.Steps {
+			if current.Steps[i].Name == "activation_transaction" && current.Steps[i].Status == "running" {
+				current.Steps[i].Status = "unknown"
+				current.Steps[i].FinishedAt = &now
+				current.Steps[i].Detail = "The workstation lost a definitive transaction receipt or could not persist it. The server may have activated or rolled back; explicit read-only inspection is mandatory."
+			}
+		}
+		current.Events = appendSetupOperationEvent(current.Events, now,
+			"Activation transaction outcome is uncertain; manual inspection is required. "+boundedSetupDetail(reason, 220))
+		return validateSetupOperation(*current)
+	})
+}
+
+func activationTargetMatches(target *targetConnection, operation setupOperation) bool {
+	return target != nil && target.client != nil && target.state.Connected &&
+		target.state.ExistingInstallation &&
+		target.state.Host == operation.Target.Host &&
+		target.state.Port == operation.Target.Port &&
+		target.state.Username == operation.Target.Username &&
+		target.state.Username == operation.ExistingOperation.InitiatingPrincipal &&
+		target.state.Fingerprint == operation.Target.Fingerprint &&
+		strings.EqualFold(target.state.OS, operation.Target.OS) &&
+		target.state.Version == operation.Target.Version &&
+		target.state.Architecture == operation.Target.Architecture
+}
+
+func (a *setupApp) executeExistingDeploymentActivation(w http.ResponseWriter, r *http.Request) {
+	if a.journal == nil {
+		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable"})
+		return
+	}
+	operationID := strings.TrimSpace(r.URL.Query().Get("operation_id"))
+	if !setupPlanIDPattern.MatchString(operationID) {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "a valid operation ID is required"})
+		return
+	}
+	var operation setupOperation
+	found := false
+	for _, candidate := range a.journal.list() {
+		if candidate.ID == operationID {
+			operation, found = candidate, true
+			break
+		}
+	}
+	if !found || operation.Kind != "existing_operation" || operation.ExistingOperation == nil {
+		writeSetup(w, http.StatusNotFound, apiResponse{"error": "the saved existing-deployment operation was not found"})
+		return
+	}
+	if err := validateSetupOperation(operation); err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the saved operation is invalid: " + err.Error()})
+		return
+	}
+	record := operation.ExistingOperation
+	if err := validateApprovedExistingOperationForPreflight(operation, time.Now().UTC()); err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
+		return
+	}
+	if record.ActivationBaseline == nil || record.ActivationExecutionPreflightAt != nil ||
+		record.ActivationTransactionAt != nil || record.FinalRollbackOffHostVerifiedAt == nil ||
+		operation.Status != setupOperationApproved || operation.RequiresInspection {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "a clean approved operation with an unused final recovery gate is required"})
+		return
+	}
+	if err := validateExistingOperationActivationBaseline(operation, *record.ActivationBaseline); err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the saved activation baseline is invalid: " + err.Error()})
+		return
+	}
+	if !successfulExistingOperationStep(operation, "activation_preflight") ||
+		!successfulExistingOperationStep(operation, "service_quiescence") ||
+		!successfulExistingOperationStep(operation, "rollback_inputs_capture") ||
+		!successfulExistingOperationStep(operation, "final_recovery_snapshot") ||
+		!successfulExistingOperationStep(operation, "final_recovery_offhost_verification") ||
+		!successfulExistingOperationStep(operation, "release_publication") {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "all signed-release, quiescence and rollback prerequisites must be complete before activation"})
+		return
+	}
+	confirmation := "ACTIVATE EURYPHOS RELEASE " + record.Artifact.VersionTag + " FOR OPERATION " + operation.ID
+	if r.URL.Query().Get("confirmation") != confirmation {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "the typed activation confirmation does not match the exact approved release and operation"})
+		return
+	}
+
+	a.mu.Lock()
+	target := a.target
+	if !activationTargetMatches(target, operation) {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "reconnect to the exact approved SSH target using the initiating account and verified host key"})
+		return
+	}
+	client := target.client
+	useSudo := target.useSudo
+	a.mu.Unlock()
+
+	offHostOperation, err := newFinalRollbackOffHostOperation(operation)
+	if err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
+		return
+	}
+	offHost, err := hashExistingOperationOffHostUpload(w, r, offHostOperation)
+	if err != nil {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": err.Error()})
+		return
+	}
+
+	manifest, err := inspectRemoteDeploymentManifest(client, useSudo)
+	if err != nil || calculateDeploymentManifestFingerprint(manifest) != operation.ManifestSHA256 {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the Master deployment manifest no longer matches the approved review"})
+		return
+	}
+	master, ok := setupManifestMasterNode(manifest)
+	if !ok {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the manifest no longer identifies exactly one supported Master node"})
+		return
+	}
+	database, ok := setupManifestComponent(master, "database")
+	if !ok || database.Engine != "sqlite" || database.Placement != "embedded" {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the manifest no longer declares the approved single-node embedded SQLite profile"})
+		return
+	}
+
+	stage, err := inspectRemoteExistingOperationStage(client, operation, useSudo)
+	if err != nil || stage.State != "staged" || stage.Path != record.StagedPath ||
+		stage.SizeBytes != record.StagedSizeBytes || stage.SHA256 != record.StagedSHA256 ||
+		stage.ReceiptSHA256 != record.StagedReceiptSHA256 {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the staged signed archive no longer matches its saved receipt"})
+		return
+	}
+	payload, err := inspectRemoteExistingOperationPayload(client, operation, useSudo)
+	if err != nil || payload.State != "prepared" || payload.Path != record.PayloadPath {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the prepared four-file payload could not be re-confirmed"})
+		return
+	}
+	payloadDigest, err := calculateExistingOperationPayloadReceiptDigest(operation, payload)
+	if err != nil || payloadDigest != record.PayloadReceiptSHA256 ||
+		payload.ManifestSHA256 != record.PayloadManifestSHA256 {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the prepared payload no longer matches its saved receipt"})
+		return
+	}
+	published, err := inspectRemoteExistingOperationPublishedRelease(client, operation, payload.Files, useSudo)
+	if err != nil || published.State != "published" || published.Path != record.PublishedReleasePath ||
+		published.ManifestSHA256 != record.PublishedManifestSHA256 {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the inactive versioned release no longer matches its approved publication receipt"})
+		return
+	}
+	publishedDigest, err := calculateExistingOperationPublishedReleaseReceiptDigest(operation, published)
+	if err != nil || publishedDigest != record.PublishedReceiptSHA256 {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the published release receipt could not be revalidated"})
+		return
+	}
+
+	rollbackInputs, err := inspectRemoteExistingOperationRollbackInputs(client, operation, useSudo)
+	if err != nil || rollbackInputs.State != "present" {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the private unit/configuration rollback inputs are missing or unsafe"})
+		return
+	}
+	rollbackInputs.CapturedAt = record.RollbackInputsAt.UTC()
+	rollbackDigest, err := calculateExistingOperationRollbackInputsReceiptDigest(operation, rollbackInputs)
+	if err != nil || rollbackDigest != record.RollbackInputsReceiptSHA256 ||
+		rollbackInputs.Path != record.RollbackInputsPath ||
+		rollbackInputs.UnitSizeBytes != record.RollbackInputsUnitSizeBytes ||
+		rollbackInputs.ConfigSizeBytes != record.RollbackInputsConfigSizeBytes {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the private rollback inputs no longer match their saved baseline receipt"})
+		return
+	}
+
+	finalBackup, err := inspectRemoteExistingOperationFinalBackup(client, operation, useSudo)
+	if err != nil || finalBackup.State != "present" ||
+		finalBackup.Metadata.SizeBytes != record.FinalRollbackBackupSizeBytes ||
+		finalBackup.Metadata.SHA256 != record.FinalRollbackBackupSHA256 {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the final stopped-service SQLite snapshot no longer matches its saved receipt"})
+		return
+	}
+	if offHost.SizeBytes != finalBackup.Metadata.SizeBytes || offHost.SHA256 != finalBackup.Metadata.SHA256 ||
+		offHost.Destination != record.FinalRollbackOffHostDestination {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the reselected off-host SQLite snapshot does not match the verified target copy"})
+		return
+	}
+
+	verifier := a.releaseVerifier
+	if verifier == nil {
+		verifier = newSetupReleaseVerifier()
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), setupReleaseVerifierTimeout)
+	defer cancel()
+	evidence, err := verifier.Verify(ctx, record.Artifact.VersionTag, operation.Target.Architecture)
+	if err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "the exact signed release and checksum manifest could not be freshly verified"})
+		return
+	}
+	if !existingOperationReleaseEvidenceMatches(record.Artifact, evidence) {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "fresh signed-release provenance differs from the approved source, asset or signer"})
+		return
+	}
+
+	// This final remote inspection runs immediately before the transaction and
+	// refuses any service, release, unit, configuration or SQLite drift.
+	inspection, err := inspectRemoteExistingOperationActivation(client, operation, useSudo)
+	if err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "the quiesced target state could not be re-inspected before activation"})
+		return
+	}
+	if err := validateFinalRollbackSnapshotInspection(operation, inspection); err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the current target no longer matches the saved inactive activation baseline: " + err.Error()})
+		return
+	}
+	if err := validateRollbackInputsBaseline(operation, inspection); err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
+		return
+	}
+
+	a.mu.Lock()
+	stillConnected := a.target == target && target.client == client && activationTargetMatches(target, operation)
+	a.mu.Unlock()
+	if !stillConnected {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the verified SSH target changed during the final activation preflight"})
+		return
+	}
+
+	preflightAt := time.Now().UTC()
+	if err := recordExistingOperationActivationExecutionPreflight(&operation, evidence, offHost, inspection, preflightAt); err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "activation execution preflight failed: " + err.Error()})
+		return
+	}
+	var nonceBytes [8]byte
+	if _, err := rand.Read(nonceBytes[:]); err != nil {
+		writeSetup(w, http.StatusInternalServerError, apiResponse{"error": "could not generate a transaction nonce"})
+		return
+	}
+	nonce := hex.EncodeToString(nonceBytes[:])
+	command, err := buildExistingOperationActivationTransactionCommand(operation, payload.Files, nonce, useSudo)
+	if err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "activation transaction command failed its local safety gates: " + err.Error()})
+		return
+	}
+	_ = command // The runner rebuilds the same deterministic, validated command.
+
+	if err := a.journal.update(operationID, func(current *setupOperation) error {
+		if current.Status != setupOperationApproved || current.RequiresInspection ||
+			current.ExistingOperation == nil ||
+			current.ExistingOperation.ActivationExecutionPreflightSHA256 != operation.ExistingOperation.ActivationExecutionPreflightSHA256 ||
+			current.ExistingOperation.ActivationTransactionAt != nil {
+			return errors.New("the operation changed before activation transaction start")
+		}
+		if len(current.Steps) >= 20 {
+			return errors.New("the operation journal has no room for an activation transaction step")
+		}
+		current.Steps = append(current.Steps, setupOperationStep{
+			Name: "activation_transaction", Status: "running", StartedAt: &preflightAt,
+			Detail: "The exact signed versioned release is being activated once after fresh target, release and off-host rollback verification. The remote script holds a root-owned operation lock and performs compensating rollback on failure.",
+		})
+		current.Events = appendSetupOperationEvent(current.Events, preflightAt,
+			"Started the one-shot activation transaction after a fresh final recovery and release-provenance check.")
+		return validateSetupOperation(*current)
+	}); err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the activation transaction could not be durably started: " + err.Error()})
+		return
+	}
+	for _, candidate := range a.journal.list() {
+		if candidate.ID == operationID {
+			operation = candidate
+			break
+		}
+	}
+
+	receipt, err := runExistingOperationActivationTransaction(client, operation, payload.Files, nonce, useSudo)
+	if err != nil {
+		a.markActivationTransactionUnknown(operationID, err.Error())
+		a.setError(err)
+		writeSetup(w, http.StatusBadGateway, apiResponse{
+			"status": "activation_outcome_unknown",
+			"requires_manual_inspection": true,
+			"activation_enabled": false,
+			"execution_enabled": false,
+			"message": "The remote activation command did not return a definitive receipt. The operation is interrupted and will not be replayed automatically. Inspect the target before taking any further action.",
+		})
+		return
+	}
+	digest, err := calculateExistingOperationActivationTransactionReceiptDigest(operation, receipt)
+	if err != nil {
+		a.markActivationTransactionUnknown(operationID, err.Error())
+		writeSetup(w, http.StatusBadGateway, apiResponse{"status": "activation_outcome_unknown", "requires_manual_inspection": true, "message": "The remote result could not be bound to the saved operation. Manual inspection is required."})
+		return
+	}
+	receipt.ReceiptSHA256 = digest
+
+	if err := a.journal.update(operationID, func(current *setupOperation) error {
+		if current.ExistingOperation == nil ||
+			current.ExistingOperation.ActivationExecutionPreflightSHA256 != operation.ExistingOperation.ActivationExecutionPreflightSHA256 {
+			return errors.New("the saved activation preflight changed before transaction receipt persistence")
+		}
+		return recordExistingOperationActivationTransaction(current, receipt, time.Now().UTC())
+	}); err != nil {
+		a.markActivationTransactionUnknown(operationID, "the definitive remote receipt could not be durably persisted: "+err.Error())
+		writeSetup(w, http.StatusInternalServerError, apiResponse{
+			"status": "activation_receipt_persistence_unknown",
+			"requires_manual_inspection": true,
+			"message": "The remote transaction returned a receipt but the workstation could not durably save it. The journal is marked for inspection; the transaction will not be replayed.",
+		})
+		return
+	}
+	var updated setupOperation
+	for _, candidate := range a.journal.list() {
+		if candidate.ID == operationID {
+			updated = candidate
+			break
+		}
+	}
+	a.appendLog("Activation transaction for operation " + operationID + " finished with " + receipt.State + ".")
+	statusCode := http.StatusOK
+	if receipt.State == "rollback_failed" || receipt.State == "rolled_back" || receipt.State == "not_activated" {
+		statusCode = http.StatusConflict
+	}
+	writeSetup(w, statusCode, apiResponse{
+		"status": receipt.State,
+		"operation": updated,
+		"receipt_sha256": digest,
+		"failure_reason": receipt.FailureReason,
+		"requires_manual_inspection": receipt.State == "rollback_failed",
+		"activation_enabled": false,
+		"execution_enabled": false,
+		"message": activationTransactionOutcomeMessage(receipt.State),
+	})
+}
+
+func activationTransactionOutcomeMessage(state string) string {
+	switch state {
+	case "activated_running":
+		return "The approved release is active. The original enabled state was preserved, and API, UI and SQLite postconditions passed."
+	case "activated_inactive":
+		return "The approved release is now selected, and the service remains inactive exactly as it was before the operation. The release link, unit and SQLite state were verified."
+	case "rolled_back":
+		return "Activation did not pass its postconditions. The previous release, systemd unit, configuration, SQLite snapshot and original service state were restored and verified."
+	case "not_activated":
+		return "The candidate release was not activated. The previous release and original service state remain in place."
+	case "rollback_failed":
+		return "Activation or rollback did not reach a fully verified state. Manual remote inspection is required; automatic retry is disabled."
+	default:
+		return "The activation transaction returned an unknown state. Manual inspection is required."
+	}
+}
+
+// The inspection script is read-only. It never starts/stops services, changes
+// release links, writes configuration or modifies SQLite.
+const existingOperationActivationTransactionInspectScript = `set -euo pipefail
+umask 077
+operation_id="${1:-}"
+old_release="${2:-}"
+new_release="${3:-}"
+old_unit_sha="${4:-}"
+old_config_sha="${5:-}"
+new_unit_sha="${6:-}"
+database_path="${7:-}"
+old_user_version="${8:-}"
+[[ "$operation_id" =~ ^[a-f0-9]{32}$ ]] || exit 20
+[[ "$old_release" == /opt/euryphos/releases/* && "$old_release" != *'/../'* ]] || exit 21
+[[ "$new_release" == /opt/euryphos/releases/* && "$new_release" != *'/../'* ]] || exit 22
+[[ "$old_unit_sha" =~ ^[a-f0-9]{64}$ && "$old_config_sha" =~ ^[a-f0-9]{64}$ && "$new_unit_sha" =~ ^[a-f0-9]{64}$ ]] || exit 23
+[[ "$database_path" == /var/lib/euryphos/* && "$database_path" != *'/../'* ]] || exit 24
+[[ "$old_user_version" =~ ^[0-9]{1,9}$ ]] || exit 25
+current_link='/opt/euryphos/current'
+unit_file='/etc/systemd/system/euryphos.service'
+config_file='/etc/euryphos/euryphos.env'
+[[ -L "$current_link" ]] || exit 26
+current_path="$(readlink -f -- "$current_link" 2>/dev/null || true)"
+[[ "$current_path" == "$old_release" || "$current_path" == "$new_release" ]] || exit 27
+current_version="$(cat -- "$current_path/VERSION" 2>/dev/null || true)"
+unit_sha="$(sha256sum -- "$unit_file" 2>/dev/null | awk '{print $1}' || true)"
+config_sha="$(sha256sum -- "$config_file" 2>/dev/null | awk '{print $1}' || true)"
+load_state="$(systemctl show euryphos.service --property=LoadState --value 2>/dev/null || true)"
+active_state="$(systemctl show euryphos.service --property=ActiveState --value 2>/dev/null || true)"
+enabled_state="$(systemctl show euryphos.service --property=UnitFileState --value 2>/dev/null || true)"
+main_pid="$(systemctl show euryphos.service --property=MainPID --value 2>/dev/null || true)"
+process_exe=""
+if [[ "$main_pid" =~ ^[1-9][0-9]*$ ]]; then process_exe="$(readlink -f -- "/proc/$main_pid/exe" 2>/dev/null || true)"; fi
+db_quick=""
+db_foreign=""
+db_version=""
+db_sha=""
+db_size=0
+if [[ -f "$database_path" && ! -L "$database_path" ]]; then
+  db_size="$(stat -c '%s' -- "$database_path" 2>/dev/null || printf '0')"
+  db_sha="$(sha256sum -- "$database_path" 2>/dev/null | awk '{print $1}' || true)"
+  db_quick="$(timeout -k 5 300 sqlite3 -readonly "$database_path" 'PRAGMA quick_check;' 2>/dev/null || true)"
+  db_foreign="$(timeout -k 5 300 sqlite3 -readonly "$database_path" 'PRAGMA foreign_key_check;' 2>/dev/null || true)"
+  db_version="$(timeout -k 5 30 sqlite3 -readonly "$database_path" 'PRAGMA user_version;' 2>/dev/null || true)"
+fi
+api_health=not_run
+ui_health=not_run
+if [[ "$active_state" == active ]]; then
+  command -v curl >/dev/null 2>&1 || exit 28
+  command -v jq >/dev/null 2>&1 || exit 29
+  api_addr="$(awk -F= '$1 == "EURYPHOS_API_LISTEN" {v=substr($0,index($0,"=")+1)} END {print v}' "$config_file")"
+  api_addr="${api_addr:-:80}"
+  api_port="${api_addr##*:}"
+  ui_addr="$(awk -F= '$1 == "EURYPHOS_LISTEN" {v=substr($0,index($0,"=")+1)} END {print v}' "$config_file")"
+  ui_addr="${ui_addr:-:8080}"
+  ui_port="${ui_addr##*:}"
+  if [[ "$api_port" =~ ^[0-9]{1,5}$ && "$api_port" -gt 0 && "$api_port" -le 65535 ]] &&
+     curl -4 -fsS --connect-timeout 2 --max-time 4 "http://127.0.0.1:$api_port/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null; then api_health=passed; else api_health=failed; fi
+  if [[ "$ui_port" =~ ^[0-9]{1,5}$ && "$ui_port" -gt 0 && "$ui_port" -le 65535 ]] &&
+     curl -4 -fsS --connect-timeout 2 --max-time 4 "http://127.0.0.1:$ui_port/login" >/dev/null 2>&1; then ui_health=passed; else ui_health=failed; fi
+fi
+printf '__EURYPHOS_ACTIVATION_INSPECT_CURRENT__=%s\n' "$current_path"
+printf '__EURYPHOS_ACTIVATION_INSPECT_VERSION__=%s\n' "$current_version"
+printf '__EURYPHOS_ACTIVATION_INSPECT_UNIT_SHA256__=%s\n' "$unit_sha"
+printf '__EURYPHOS_ACTIVATION_INSPECT_CONFIG_SHA256__=%s\n' "$config_sha"
+printf '__EURYPHOS_ACTIVATION_INSPECT_LOAD__=%s\n' "$load_state"
+printf '__EURYPHOS_ACTIVATION_INSPECT_ACTIVE__=%s\n' "$active_state"
+printf '__EURYPHOS_ACTIVATION_INSPECT_ENABLED__=%s\n' "$enabled_state"
+printf '__EURYPHOS_ACTIVATION_INSPECT_PID__=%s\n' "$main_pid"
+printf '__EURYPHOS_ACTIVATION_INSPECT_PROCESS__=%s\n' "$process_exe"
+printf '__EURYPHOS_ACTIVATION_INSPECT_DB_SIZE__=%s\n' "$db_size"
+printf '__EURYPHOS_ACTIVATION_INSPECT_DB_SHA256__=%s\n' "$db_sha"
+printf '__EURYPHOS_ACTIVATION_INSPECT_DB_QUICK__=%s\n' "$db_quick"
+printf '__EURYPHOS_ACTIVATION_INSPECT_DB_FOREIGN__=%s\n' "$db_foreign"
+printf '__EURYPHOS_ACTIVATION_INSPECT_DB_VERSION__=%s\n' "$db_version"
+printf '__EURYPHOS_ACTIVATION_INSPECT_API__=%s\n' "$api_health"
+printf '__EURYPHOS_ACTIVATION_INSPECT_UI__=%s\n' "$ui_health"
+`
+
+type existingOperationActivationTransactionInspection struct {
+	CurrentPath    string
+	CurrentVersion string
+	UnitSHA256     string
+	ConfigSHA256   string
+	LoadState      string
+	ActiveState    string
+	EnabledState   string
+	MainPID        uint64
+	ProcessPath    string
+	DatabaseSize   uint64
+	DatabaseSHA256 string
+	DatabaseQuick  string
+	DatabaseForeign string
+	DatabaseVersion uint64
+	APIHealth      string
+	UIHealth       string
+}
+
+func inspectRemoteExistingOperationActivationTransaction(client *ssh.Client, operation setupOperation, useSudo bool) (existingOperationActivationTransactionInspection, error) {
+	var result existingOperationActivationTransactionInspection
+	record := operation.ExistingOperation
+	if record == nil || record.ActivationBaseline == nil {
+		return result, errors.New("saved activation baseline is unavailable")
+	}
+	args := []string{
+		operation.ID,
+		record.ActivationBaseline.PreviousReleasePath,
+		record.PublishedReleasePath,
+		record.ActivationBaseline.ServiceUnitSHA256,
+		record.ActivationBaseline.ConfigSHA256,
+		record.PayloadFilesUnitSHA256(),
+		record.ActivationBaseline.DatabasePath,
+		strconv.FormatUint(record.ActivationBaseline.SQLiteUserVersion, 10),
+	}
+	_ = args
+	return result, errors.New("activation transaction inspector helper is not yet completed")
+}
