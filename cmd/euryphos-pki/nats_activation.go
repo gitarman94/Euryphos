@@ -398,6 +398,9 @@ func writeNATSActivationJournal(journal natsActivationJournal) error {
 }
 
 func openNATSActivationDirectory() (*os.File, uint32, error) {
+	if err := ensureNoSymlinkPath(natsConfigDirectory); err != nil {
+		return nil, 0, fmt.Errorf("inspect NATS activation directory path: %w", err)
+	}
 	group, err := user.LookupGroup("nats")
 	if err != nil {
 		return nil, 0, fmt.Errorf("look up NATS group for activation journal: %w", err)
@@ -495,6 +498,9 @@ func validateNATSActivationJournal(journal natsActivationJournal) error {
 }
 
 func runRecoverNATSActivation(args []string) error {
+	if os.Geteuid() != 0 {
+		return errors.New("NATS activation recovery requires root privileges")
+	}
 	if len(args) != 0 {
 		return errors.New("usage: euryphos-pki recover-nats-activation")
 	}
@@ -510,6 +516,10 @@ func runRecoverNATSActivation(args []string) error {
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&journal); err != nil {
 		return errors.New("NATS activation journal is invalid; refusing automatic recovery")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return errors.New("NATS activation journal contains trailing data; refusing automatic recovery")
 	}
 	if err := validateNATSActivationJournal(journal); err != nil {
 		return fmt.Errorf("NATS activation journal is invalid; refusing automatic recovery: %w", err)
