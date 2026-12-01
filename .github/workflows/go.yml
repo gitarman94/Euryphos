@@ -178,6 +178,12 @@ jobs:
           grep -Fq 'Certificate revocation · review and approval' cmd/euryphos-setup/ui.html
           grep -Fq 'TestSetupPKIRevocationJournalPersistsPrivateBoundReview' cmd/euryphos-setup/pki_revocation_journal_test.go
           grep -Fq 'TestValidatePKIRevocationReviewAgainstFreshInventory' cmd/euryphos-setup/pki_revocation_workflow_test.go
+          grep -Fq 'func (a *setupApp) inspectPKICRL' cmd/euryphos-setup/pki_crl_workflow.go
+          grep -Fq 'func (a *setupApp) ensurePKICRL' cmd/euryphos-setup/pki_crl_workflow.go
+          grep -Fq 'func validateSetupPKICRLRefresh' cmd/euryphos-setup/pki_crl_workflow.go
+          grep -Fq 'POST /api/pki/ensure-crl' cmd/euryphos-setup/main.go
+          grep -Fq 'Initialize / refresh CRL' cmd/euryphos-setup/ui.html
+          grep -Fq 'TestValidateSetupPKICRLRefreshPreservesRevocationsAndIncrementsNumber' cmd/euryphos-setup/pki_crl_workflow_test.go
           grep -Fq 'decodeMasterNATSActivationJournal' cmd/euryphos-pki/master_nats_activation.go
           grep -Fq 'TestDecodeMasterNATSActivationJournalRejectsMalformedAndTrailingData' cmd/euryphos-pki/master_nats_activation_test.go
           grep -Fq 'TestMasterNATSActivationJournalPreservesArbitraryPriorEnvironmentBytes' cmd/euryphos-pki/master_nats_activation_test.go
