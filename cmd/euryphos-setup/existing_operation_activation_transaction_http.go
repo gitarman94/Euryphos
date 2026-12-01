@@ -1236,7 +1236,7 @@ func (a *setupApp) reconcileExistingDeploymentActivation(w http.ResponseWriter, 
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "a fresh read-only inspection of the interrupted transaction failed"})
 		return
 	}
-	observedState := classifyExistingOperationActivationTransactionInspection(operation, remote, unitSHA)
+	observedState := classifyExistingOperationActivationTransactionInspection(operation, remote, serverSHA, unitSHA)
 	if observedState != state {
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "the target's current read-only state no longer matches the typed reconciliation classification", "observed_state": observedState})
 		return
