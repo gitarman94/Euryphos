@@ -465,6 +465,17 @@ func setupNATSActivationIdentity(request setupPKIServiceIdentityRequest) (pki.Id
 	return identity, nil
 }
 
+func validateNATSActivationFingerprint(raw string) (string, error) {
+	fingerprint := strings.ToLower(strings.TrimSpace(raw))
+	if len(fingerprint) != 64 {
+		return "", errors.New("confirm_fingerprint must be the 64-character SHA-256 fingerprint shown for the NATS server leaf")
+	}
+	if decoded, err := hex.DecodeString(fingerprint); err != nil || len(decoded) != 32 {
+		return "", errors.New("confirm_fingerprint must be a 32-byte hexadecimal SHA-256 value")
+	}
+	return fingerprint, nil
+}
+
 func (a *setupApp) activateNATS(w http.ResponseWriter, r *http.Request) {
 	var request setupNATSActivationRequest
 	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
@@ -479,13 +490,9 @@ func (a *setupApp) activateNATS(w http.ResponseWriter, r *http.Request) {
 		writeSetupPKIError(w, http.StatusBadRequest, err)
 		return
 	}
-	fingerprint := strings.ToLower(strings.TrimSpace(request.ConfirmFingerprint))
-	if len(fingerprint) != 64 {
-		writeSetupPKIError(w, http.StatusBadRequest, errors.New("confirm_fingerprint must be the 64-character SHA-256 fingerprint shown for the NATS server leaf"))
-		return
-	}
-	if _, err := hex.DecodeString(fingerprint); err != nil {
-		writeSetupPKIError(w, http.StatusBadRequest, errors.New("confirm_fingerprint must be hexadecimal"))
+	fingerprint, err := validateNATSActivationFingerprint(request.ConfirmFingerprint)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, err)
 		return
 	}
 	client, useSudo, err := a.setupPKITarget()
