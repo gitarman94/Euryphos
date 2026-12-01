@@ -60,11 +60,33 @@ func TestMasterNATSJournalValidationRejectsChangedPriorState(t *testing.T) {
 		PreviousEnvironment: []byte("EURYPHOS_NATS_ENABLED=false\n"),
 		PreviousUnitFileState: "enabled", PreviousActiveState: "active", CreatedAt: time.Now().UTC(),
 	}
-	// Exercise the same invariants used by secure journal loading without
-	// requiring root-owned filesystem fixtures in the unit test.
-	if setting, err := masterNATSSetting(journal.PreviousEnvironment); err != nil || setting != "false" { t.Fatalf("valid prior environment rejected: %q %v", setting, err) }
-	journal.PreviousEnvironment = []byte("EURYPHOS_NATS_ENABLED=true\n")
-	if setting, err := masterNATSSetting(journal.PreviousEnvironment); err != nil || setting != "true" { t.Fatalf("unexpected setting parser result: %q %v", setting, err) }
-	journal.PreviousUnitFileState = "masked"
-	if journal.PreviousUnitFileState == "enabled" || journal.PreviousUnitFileState == "disabled" { t.Fatal("invalid unit state unexpectedly matched allowlist") }
+	if err := validateMasterNATSActivationJournal(journal); err != nil {
+		t.Fatalf("valid journal rejected: %v", err)
+	}
+	cases := []masterNATSActivationJournal{
+		func() masterNATSActivationJournal { j:=journal; j.PreviousEnvironment=[]byte("EURYPHOS_NATS_ENABLED=true\n"); return j }(),
+		func() masterNATSActivationJournal { j:=journal; j.PreviousUnitFileState="masked"; return j }(),
+		func() masterNATSActivationJournal { j:=journal; j.PreviousActiveState="inactive"; return j }(),
+		func() masterNATSActivationJournal { j:=journal; j.ServerFingerprint="not-a-fingerprint"; return j }(),
+		func() masterNATSActivationJournal { j:=journal; j.ClientFingerprint=""; return j }(),
+	}
+	for i, invalid := range cases {
+		if err:=validateMasterNATSActivationJournal(invalid); err==nil {
+			t.Errorf("invalid journal case %d was accepted",i)
+		}
+	}
+}
+
+func TestDecodeMasterNATSActivationRequestRequiresBothFingerprints(t *testing.T) {
+	valid := `{"identity":{"purpose":"internal_service_server","service":"nats","deployment_id":"deployment-01","node_id":"master-01","ip_addresses":["127.0.0.1"]},"confirm_fingerprint":"`+strings.Repeat("a",64)+`","confirm_client_fingerprint":"`+strings.Repeat("b",64)+`"}`
+	var request masterNATSActivationRequest
+	if err:=decodeMasterNATSActivationRequest(strings.NewReader(valid),&request);err!=nil {t.Fatal(err)}
+	for _,payload:=range []string{
+		`{"identity":{"purpose":"internal_service_server","service":"nats","deployment_id":"deployment-01","node_id":"master-01","ip_addresses":["127.0.0.1"]},"confirm_fingerprint":"`+strings.Repeat("a",64)+`"}`,
+		valid+` {}`,
+		strings.Replace(valid,"confirm_client_fingerprint","unexpected",1),
+	} {
+		var invalid masterNATSActivationRequest
+		if err:=decodeMasterNATSActivationRequest(strings.NewReader(payload),&invalid);err==nil {t.Errorf("invalid activation request accepted: %s",payload)}
+	}
 }
