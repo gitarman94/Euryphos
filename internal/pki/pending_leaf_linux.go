@@ -40,40 +40,12 @@ type PendingLeafRecord struct {
 
 
  
-// PendingLeafApproval is the root-only, durable receipt for an operator
-// approval of one exact staged candidate against one exact active certificate.
-// It contains public metadata only and does not authorize activation by itself.
-type PendingLeafApproval struct {
-	Version                     int       `json:"version"`
-	OperationID                 string    `json:"operation_id"`
-	Identity                    Identity  `json:"identity"`
-	PreviousFingerprintSHA256   string    `json:"previous_fingerprint_sha256"`
-	CandidateFingerprintSHA256  string    `json:"candidate_fingerprint_sha256"`
-	CandidateSerialNumber       string    `json:"candidate_serial_number"`
-	CandidateNotAfter            time.Time `json:"candidate_not_after"`
-	ApprovedAt                  time.Time `json:"approved_at"`
-	ApprovalDigestSHA256        string    `json:"approval_digest_sha256"`
-}
-
 // PendingLeafMaterial is returned only to the root-only PKI helper. PrivateKeyPEM
 // is never serialized by the Setup API and must be cleared by the caller.
 type PendingLeafMaterial struct {
 	Record       PendingLeafRecord
 	PrivateKeyPEM []byte
 	CSRPEM        []byte
-}
-
-// ValidPendingLeafOperationID accepts only 128-bit lowercase hexadecimal IDs.
-func ValidPendingLeafOperationID(value string) bool {
-	if len(value) != 32 {
-		return false
-	}
-	for _, character := range value {
-		if !((character >= '0' && character <= '9') || (character >= 'a' && character <= 'f')) {
-			return false
-		}
-	}
-	return true
 }
 
 // CreatePendingLeaf writes a new private, root-only renewal slot. Existing
