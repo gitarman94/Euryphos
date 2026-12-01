@@ -28,6 +28,15 @@ func loadMasterBrowserTLSConfig(serverName string, now time.Time) (*tls.Config, 
 	if err != nil {
 		return nil, fmt.Errorf("configure protected PKI storage: %w", err)
 	}
+	return loadBrowserTLSConfigFromStore(store, serverName, now)
+}
+
+// loadBrowserTLSConfigFromStore is separate from system path resolution so the
+// protected read/validation contract can be exercised with a temporary store.
+func loadBrowserTLSConfigFromStore(store *pki.ProtectedStore, serverName string, now time.Time) (*tls.Config, error) {
+	if store == nil {
+		return nil, fmt.Errorf("protected PKI store is not configured")
+	}
 	keyPEM, err := store.ReadMasterKey()
 	if err != nil {
 		return nil, fmt.Errorf("read protected Master browser private key: %w", err)
