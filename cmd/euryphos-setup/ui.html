@@ -1772,8 +1772,35 @@ async function refreshPKIRenewals(){
     card.append(approve);
    }
    if(record.state==="approved"){
-    const approved=document.createElement("p");approved.textContent="Approved "+(record.approved_at?new Date(record.approved_at).toLocaleString():"")+" · receipt "+(record.approval_digest_sha256||"recorded")+". Candidate is still inactive.";
+    const approved=document.createElement("p");approved.textContent="Approved "+(record.approved_at?new Date(record.approved_at).toLocaleString():"")+" · receipt "+(record.approval_digest_sha256||"recorded")+". Candidate remains inactive until a separate activation confirmation.";
     card.append(approved);
+    if(record.identity?.purpose==="browser_https"&&record.identity?.service==="master"&&record.candidate_certificate){
+     const activate=document.createElement("button");activate.type="button";activate.className="secondary";activate.textContent="Activate approved candidate";
+     activate.onclick=()=>activatePKIRenewal(record.operation_id,record.candidate_certificate.fingerprint_sha256);
+     card.append(activate);
+    }else{
+     const unavailable=document.createElement("p");unavailable.textContent="Activation is not enabled for this identity. Its service-specific runtime and health check must be implemented first.";
+     card.append(unavailable);
+    }
+   }
+   if(record.state==="activation_pending"&&record.identity?.purpose==="browser_https"&&record.identity?.service==="master"&&record.candidate_certificate){
+    const resume=document.createElement("button");resume.type="button";resume.className="secondary";resume.textContent="Resume / reconcile activation";
+    resume.onclick=()=>activatePKIRenewal(record.operation_id,record.candidate_certificate.fingerprint_sha256);
+    card.append(resume);
+    const pending=document.createElement("p");pending.textContent="Activation was requested or interrupted. Inspect target state before any additional action.";
+    card.append(pending);
+   }
+   if(record.state==="activated"){
+    const done=document.createElement("p");done.textContent="Activated. The Master HTTPS endpoint returned HTTP 200 with the exact approved certificate fingerprint. The previous identity remains retained for rollback.";
+    card.append(done);
+   }
+   if(record.state==="activation_rolled_back"){
+    const rolled=document.createElement("p");rolled.textContent="The previous Master certificate and key are restored. The candidate remains retained but inactive.";
+    card.append(rolled);
+   }
+   if(record.state==="activation_needs_inspection"){
+    const blocked=document.createElement("p");blocked.textContent="Automatic activation is blocked: rollback could not be verified. Manual recovery is required before further certificate changes.";
+    card.append(blocked);
    }
    card.append(document.createElement("hr"));
    root.append(card);
@@ -1790,12 +1817,34 @@ async function inspectPKIRenewal(operationID){
   document.getElementById("pki-renewal-issue-button").disabled=result.data.state!=="prepared";
   document.getElementById("pki-renewal-stage-button").disabled=result.data.state!=="prepared";
   const candidate=result.data.candidate_certificate;
+  let statusSuffix="Inspection is read-only; no runtime change was made.";
+  if(result.data.state==="approved")statusSuffix="Approval is recorded; the candidate remains inactive.";
+  if(result.data.state==="activation_pending")statusSuffix="An activation transaction exists; inspect and reconcile its saved target state.";
+  if(result.data.state==="activated")statusSuffix="The approved certificate is active and the HTTPS fingerprint health check passed.";
+  if(result.data.state==="activation_rolled_back")statusSuffix="The previous identity is restored; the candidate remains inactive.";
+  if(result.data.state==="activation_needs_inspection")statusSuffix="Rollback is unresolved; manual recovery is required.";
   setRenewalStatus("Target state: "+result.data.state+(result.data.detail?" · "+result.data.detail:"")+
    (candidate?" · candidate "+candidate.fingerprint_sha256+" · expires "+new Date(candidate.not_after).toLocaleString():"")+
-   (result.data.approval?" · approval receipt recorded":"")+". No runtime change was made.",result.data.state==="approved"?"good":"");
+   (result.data.approval?" · approval receipt recorded":"")+". "+statusSuffix,
+   result.data.state==="approved"||result.data.state==="activated"||result.data.state==="activation_rolled_back"?"good":
+   result.data.state==="activation_needs_inspection"?"bad":"");
   await refreshPKIRenewals();
   return result.data;
  }catch(e){setRenewalStatus(e.message,"bad");throw e}
+}
+async function activatePKIRenewal(operationID,fingerprint){
+ const confirmed=window.confirm("Activate this exact approved Master browser certificate?\n\nCandidate SHA-256:\n"+fingerprint+
+  "\n\nThis will atomically switch the Master HTTPS key and certificate and restart euryphos.service. The previous key and certificate will be retained. If the candidate HTTPS endpoint does not pass its trust and fingerprint health check, Euryphos will restore the previous identity and restart the service. The browser console may be briefly unavailable.");
+ if(!confirmed)return;
+ try{
+  const result=await api("/api/pki/activate-renewal",{operation_id:operationID,candidate_fingerprint:fingerprint,operator_confirmed:true});
+  const state=result.data.state||"unknown";
+  if(state==="active")setRenewalStatus("Certificate activation verified. The Master HTTPS health endpoint returned HTTP 200 with the exact approved fingerprint.","good");
+  else if(state==="rolled_back")setRenewalStatus("Activation did not complete. The previous Master identity was restored; the candidate remains inactive.","good");
+  else if(state==="rollback_failed")setRenewalStatus("Critical: automatic certificate rollback could not be verified. Stop further certificate changes and perform manual recovery.","bad");
+  else setRenewalStatus("Activation transaction state: "+state+". Inspect the target state before taking another action.", "bad");
+  await refreshPKIRenewals();
+ }catch(e){setRenewalStatus(e.message+" The activation request may have reached the target; inspect target state before retrying.","bad");await refreshPKIRenewals()}
 }
 async function approvePKIRenewal(operationID,fingerprint){
  const confirmed=window.confirm("Approve this exact staged certificate candidate?\n\nCandidate SHA-256:\n"+fingerprint+"\n\nThis records approval only. It does not activate the certificate or restart a service.");
