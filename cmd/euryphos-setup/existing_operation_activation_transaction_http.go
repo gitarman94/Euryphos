@@ -1209,6 +1209,18 @@ func (a *setupApp) reconcileExistingDeploymentActivation(w http.ResponseWriter, 
 		return
 	}
 
+	verifier := a.releaseVerifier
+	if verifier == nil {
+		verifier = newSetupReleaseVerifier()
+	}
+	verifyCtx, cancel := context.WithTimeout(r.Context(), setupReleaseVerifierTimeout)
+	defer cancel()
+	freshEvidence, err := verifier.Verify(verifyCtx, record.Artifact.VersionTag, operation.Target.Architecture)
+	if err != nil || !existingOperationReleaseEvidenceMatches(record.Artifact, freshEvidence) {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the exact signed release provenance could not be freshly reverified for reconciliation"})
+		return
+	}
+
 	remote, err := inspectRemoteExistingOperationActivationTransaction(client, operation, serverSHA, unitSHA, useSudo)
 	if err != nil {
 		a.setError(err)
