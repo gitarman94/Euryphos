@@ -22,6 +22,7 @@ const (
 	servicesDirectory   = "services"
 	masterDirectory     = "master"
 	intermediateKeyFile = "intermediate.key"
+	intermediateCSRFile = "intermediate.csr"
 	caChainFile         = "ca-chain.pem"
 	trustedRootsFile    = "trust-roots.pem"
 	masterKeyFile       = "tls.key"
@@ -127,6 +128,39 @@ func (s *ProtectedStore) StoreIntermediateKey(keyPEM []byte) error {
 	}
 	return writeNewFile(filepath.Join(s.rootPath, privateDirectory, intermediateKeyFile),
 		keyPEM, s.rootUID, s.rootGID, 0600)
+}
+
+func (s *ProtectedStore) StoreIntermediateCSR(csrPEM []byte) error {
+	if len(csrPEM) == 0 || len(csrPEM) > MaxCSRBytes {
+		return errors.New("intermediate CSR is empty or exceeds the size limit")
+	}
+	csr, err := parseCSR(csrPEM)
+	if err != nil {
+		return fmt.Errorf("refuse invalid intermediate CSR: %w", err)
+	}
+	if err := csr.CheckSignature(); err != nil {
+		return fmt.Errorf("refuse intermediate CSR with invalid signature: %w", err)
+	}
+	if csr.Subject.CommonName != "Euryphos Online Issuing Intermediate" ||
+		!subjectOnlyCommonName(csr.Subject) || len(csr.Extensions) != 0 || len(csr.Attributes) != 0 {
+		return errors.New("intermediate CSR does not match the required Euryphos intermediate identity")
+	}
+	if err := s.EnsureLayout(); err != nil {
+		return err
+	}
+	return writeNewFile(filepath.Join(s.rootPath, privateDirectory, intermediateCSRFile),
+		csrPEM, s.rootUID, s.rootGID, 0600)
+}
+
+func (s *ProtectedStore) ReadIntermediateCSR() ([]byte, error) {
+	if s == nil || os.Geteuid() != 0 {
+		return nil, errors.New("reading the online intermediate CSR record requires root privileges")
+	}
+	if err := s.EnsureLayout(); err != nil {
+		return nil, err
+	}
+	return readProtectedFile(filepath.Join(s.rootPath, privateDirectory, intermediateCSRFile),
+		s.rootUID, s.rootGID, 0600, MaxCSRBytes)
 }
 
 func (s *ProtectedStore) ReadIntermediateKey() ([]byte, error) {
