@@ -558,6 +558,14 @@ func activateLeafRenewal(store *pki.ProtectedStore, request helperRequest, now t
 }
 
 func rollbackLeafActivation(store *pki.ProtectedStore, activation pki.PendingLeafActivation, settings masterHTTPSSettings, trust []byte, runtime masterLeafActivationRuntime, now time.Time, cause error) (pki.PendingLeafActivation, error) {
+	current, readErr := store.ReadPendingLeafActivation(activation.OperationID)
+	if readErr != nil {
+		return markLeafActivationRollbackFailed(store, activation, fmt.Errorf("%v; read current activation state: %w", cause, readErr))
+	}
+	activation = current
+	if activation.State == "rollback_failed" {
+		return activation, fmt.Errorf("%v; previous certificate rollback is already marked unresolved", cause)
+	}
 	active, err := store.MasterLeafFingerprint(activation.Identity, time.Now().UTC())
 	if err != nil {
 		return markLeafActivationRollbackFailed(store, activation, fmt.Errorf("%v; cannot validate current identity for rollback: %w", cause, err))
@@ -566,20 +574,36 @@ func rollbackLeafActivation(store *pki.ProtectedStore, activation pki.PendingLea
 	if err != nil {
 		return markLeafActivationRollbackFailed(store, activation, fmt.Errorf("%v; cannot validate retained identity for rollback: %w", cause, err))
 	}
-	switch {
-	case active.FingerprintSHA256 == activation.CandidateFingerprintSHA256 &&
-		pending.FingerprintSHA256 == activation.PreviousFingerprintSHA256:
+	if active.FingerprintSHA256 == activation.CandidateFingerprintSHA256 &&
+		pending.FingerprintSHA256 == activation.PreviousFingerprintSHA256 {
 		if err := store.ExchangeMasterLeafActivationDirectories(activation.OperationID); err != nil {
 			return markLeafActivationRollbackFailed(store, activation, fmt.Errorf("%v; atomically restore previous identity: %w", cause, err))
 		}
-	case active.FingerprintSHA256 == activation.PreviousFingerprintSHA256 &&
-		pending.FingerprintSHA256 == activation.CandidateFingerprintSHA256:
-		// A concurrent systemd recovery hook already restored the previous files.
-	default:
+		active, err = store.MasterLeafFingerprint(activation.Identity, time.Now().UTC())
+		if err != nil || active.FingerprintSHA256 != activation.PreviousFingerprintSHA256 {
+			return markLeafActivationRollbackFailed(store, activation, fmt.Errorf("%v; restored previous identity could not be verified on disk", cause))
+		}
+		pending, err = store.PendingMasterActivationDirectoryFingerprint(activation.OperationID, activation.Identity, time.Now().UTC())
+		if err != nil || pending.FingerprintSHA256 != activation.CandidateFingerprintSHA256 {
+			return markLeafActivationRollbackFailed(store, activation, fmt.Errorf("%v; candidate identity was not retained after rollback exchange", cause))
+		}
+	} else if active.FingerprintSHA256 != activation.PreviousFingerprintSHA256 ||
+		pending.FingerprintSHA256 != activation.CandidateFingerprintSHA256 {
 		return markLeafActivationRollbackFailed(store, activation, fmt.Errorf("%v; active and retained fingerprints are ambiguous, so no further file exchange was attempted", cause))
 	}
-	activation, err = updateLeafActivationRecord(store, activation, "rollback_restart_authorized", "The previous Master key and certificate are restored on disk; one service start is authorized to reload them.", time.Now().UTC())
-	if err != nil { return activation, fmt.Errorf("%v; could not persist rollback restart intent: %w", cause, err) }
+
+	if activation.State != "rolled_back" && activation.State != "rollback_restart_authorized" {
+		updated, updateErr := updateLeafActivationRecord(store, activation, "rollback_restart_authorized",
+			"Previous Master key and certificate restored on disk; one service restart is authorized to reload the previous identity.", time.Now().UTC())
+		if updateErr != nil {
+			return activation, fmt.Errorf("%v; could not persist rollback restart intent: %w", cause, updateErr)
+		}
+		activation = updated
+	}
+
+	// Even when the pre-start recovery hook already recorded rolled_back, a failed
+	// candidate start may have left systemd stopped. Restart the previous identity
+	// and verify its live HTTPS endpoint before returning a successful rollback.
 	restartContext, cancelRestart := context.WithTimeout(context.Background(), 90*time.Second)
 	restartErr := runtime.RestartService(restartContext)
 	cancelRestart()
@@ -592,17 +616,22 @@ func rollbackLeafActivation(store *pki.ProtectedStore, activation pki.PendingLea
 	if healthErr != nil {
 		return markLeafActivationRollbackFailed(store, activation, fmt.Errorf("%v; previous identity was restored but its HTTPS health check failed: %w", cause, healthErr))
 	}
-	current, readErr := store.ReadPendingLeafActivation(activation.OperationID)
+	current, readErr = store.ReadPendingLeafActivation(activation.OperationID)
 	if readErr != nil {
 		return markLeafActivationRollbackFailed(store, activation, fmt.Errorf("%v; read rollback receipt: %w", cause, readErr))
 	}
-	if current.State != "rolled_back" {
-		activation, err = updateLeafActivationRecord(store, current, "rolled_back", "Candidate activation failed; the previous certificate was restored and verified by the Master HTTPS health endpoint.", time.Now().UTC())
-		if err != nil { return activation, fmt.Errorf("%v; could not persist rollback completion: %w", cause, err) }
-	} else {
-		activation = current
+	if current.State == "rollback_restart_authorized" {
+		updated, updateErr := updateLeafActivationRecord(store, current, "rolled_back",
+			"Previous Master identity was restarted and verified by the HTTPS health endpoint; candidate remains retained but inactive.", time.Now().UTC())
+		if updateErr != nil {
+			return markLeafActivationRollbackFailed(store, current, fmt.Errorf("%v; persist rollback completion: %w", cause, updateErr))
+		}
+		current = updated
 	}
-	return activation, nil
+	if current.State != "rolled_back" {
+		return markLeafActivationRollbackFailed(store, current, fmt.Errorf("%v; unexpected activation state after rollback restart: %s", cause, current.State))
+	}
+	return current, nil
 }
 
 func markLeafActivationRollbackFailed(store *pki.ProtectedStore, activation pki.PendingLeafActivation, cause error) (pki.PendingLeafActivation, error) {
