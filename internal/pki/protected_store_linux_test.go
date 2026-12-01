@@ -79,6 +79,24 @@ func TestProtectedStoreWritesMasterKeyReadOnlyForService(t *testing.T) {
 	}
 }
 
+func TestProtectedStoreReadRejectsDirectoryModeDrift(t *testing.T) {
+	store, rootPath := newTestStore(t)
+	root, err := GenerateRootCA(testNow())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreTrustedRoots(root.CertificatePEM, testNow()); err != nil {
+		t.Fatal(err)
+	}
+	trustPath := filepath.Join(rootPath, trustDirectory)
+	if err := os.Chmod(trustPath, 0777); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ReadTrustedRoots(); err == nil {
+		t.Fatal("service read succeeded after trust-directory permissions became unsafe")
+	}
+}
+
 func TestProtectedStoreRejectsSymlinkedRootAndFiles(t *testing.T) {
 	store, root := newTestStore(t)
 	if err := store.EnsureLayout(); err != nil {

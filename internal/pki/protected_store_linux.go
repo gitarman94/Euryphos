@@ -63,7 +63,7 @@ func (s *ProtectedStore) EnsureLayout() error {
 		// /etc/euryphos is execute-only for the service group: the service
 		// can traverse to its fixed PKI files but cannot list unrelated
 		// configuration names. The installer owns this parent directory.
-		if err := ensureDirectory(filepath.Dir(s.rootPath), s.rootUID, s.serviceGID, 0710); err != nil {
+		if err := ensureDirectory(filepath.Dir(s.rootPath), s.rootUID, s.serviceGID, 0750); err != nil {
 			return fmt.Errorf("prepare Euryphos configuration parent for PKI access: %w", err)
 		}
 	}
@@ -88,6 +88,35 @@ func (s *ProtectedStore) EnsureLayout() error {
 	return nil
 }
 
+// verifyServiceLayout checks only directories the euryphos service account
+// is expected to traverse. It deliberately does not open the root-only private
+// key directory, and fails closed on ownership or mode drift.
+func (s *ProtectedStore) verifyServiceLayout() error {
+	if s == nil {
+		return errors.New("PKI store is not configured")
+	}
+	parentMode := uint32(0700)
+	if s.rootPath == SystemPKIRoot {
+		parentMode = 0750
+	}
+	if err := ensureDirectory(filepath.Dir(s.rootPath), s.rootUID, s.serviceGID, parentMode); err != nil {
+		return fmt.Errorf("verify Euryphos configuration parent: %w", err)
+	}
+	if err := ensureDirectory(s.rootPath, s.rootUID, s.serviceGID, 0750); err != nil {
+		return fmt.Errorf("verify PKI root directory: %w", err)
+	}
+	for _, directory := range []string{
+		filepath.Join(s.rootPath, trustDirectory),
+		filepath.Join(s.rootPath, servicesDirectory),
+		filepath.Join(s.rootPath, servicesDirectory, masterDirectory),
+	} {
+		if err := ensureDirectory(directory, s.rootUID, s.serviceGID, 0750); err != nil {
+			return fmt.Errorf("verify PKI service-readable directory %s: %w", directory, err)
+		}
+	}
+	return nil
+}
+
 func (s *ProtectedStore) StoreIntermediateKey(keyPEM []byte) error {
 	if _, err := parsePrivateKey(keyPEM); err != nil {
 		return fmt.Errorf("refuse invalid intermediate key: %w", err)
@@ -102,6 +131,9 @@ func (s *ProtectedStore) StoreIntermediateKey(keyPEM []byte) error {
 func (s *ProtectedStore) ReadIntermediateKey() ([]byte, error) {
 	if s == nil || os.Geteuid() != 0 {
 		return nil, errors.New("reading the online intermediate key requires root privileges")
+	}
+	if err := s.EnsureLayout(); err != nil {
+		return nil, err
 	}
 	return readProtectedFile(filepath.Join(s.rootPath, privateDirectory, intermediateKeyFile),
 		s.rootUID, s.rootGID, 0600, MaxPEMBytes)
@@ -147,16 +179,16 @@ func (s *ProtectedStore) StoreTrustedRoots(bundlePEM []byte, now time.Time) erro
 }
 
 func (s *ProtectedStore) ReadTrustedRoots() ([]byte, error) {
-	if s == nil {
-		return nil, errors.New("PKI store is not configured")
+	if err := s.verifyServiceLayout(); err != nil {
+		return nil, err
 	}
 	return readProtectedFile(filepath.Join(s.rootPath, trustDirectory, trustedRootsFile),
 		s.rootUID, s.serviceGID, 0640, MaxPEMBytes)
 }
 
 func (s *ProtectedStore) ReadCAChain() ([]byte, error) {
-	if s == nil {
-		return nil, errors.New("PKI store is not configured")
+	if err := s.verifyServiceLayout(); err != nil {
+		return nil, err
 	}
 	return readProtectedFile(filepath.Join(s.rootPath, trustDirectory, caChainFile),
 		s.rootUID, s.serviceGID, 0640, MaxPEMBytes)
@@ -174,8 +206,8 @@ func (s *ProtectedStore) StoreMasterKey(keyPEM []byte) error {
 }
 
 func (s *ProtectedStore) ReadMasterKey() ([]byte, error) {
-	if s == nil {
-		return nil, errors.New("PKI store is not configured")
+	if err := s.verifyServiceLayout(); err != nil {
+		return nil, err
 	}
 	return readProtectedFile(filepath.Join(s.rootPath, servicesDirectory, masterDirectory, masterKeyFile),
 		s.rootUID, s.serviceGID, 0640, MaxPEMBytes)
@@ -196,8 +228,8 @@ func (s *ProtectedStore) StoreMasterCertificate(certChainPEM []byte) error {
 }
 
 func (s *ProtectedStore) ReadMasterCertificate() ([]byte, error) {
-	if s == nil {
-		return nil, errors.New("PKI store is not configured")
+	if err := s.verifyServiceLayout(); err != nil {
+		return nil, err
 	}
 	return readProtectedFile(filepath.Join(s.rootPath, servicesDirectory, masterDirectory, masterCertFile),
 		s.rootUID, s.serviceGID, 0640, MaxPEMBytes)
