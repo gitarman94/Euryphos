@@ -10,7 +10,7 @@ Repositories:
 - [Euryphos server](https://github.com/gitarman94/Euryphos)
 - [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent)
 
-Development workflow: see the [milestone operating model and current execution checkpoint](docs/IMPLEMENTATION_BACKLOG.md#milestone-operating-model). The detailed [Project Handoff](docs/PROJECT_HANDOFF.md) records technical decisions, validation evidence and continuation instructions.
+Development workflow: see the [milestone operating model and current execution checkpoint](docs/IMPLEMENTATION_BACKLOG.md#milestone-operating-model). The detailed [Project Handoff](docs/PROJECT_HANDOFF.md) records technical decisions, validation evidence and continuation instructions. PR #25 merged the P1.6.4.4g recovery-journal hardening and documented this delivery model. The current implementation milestone is [P1.6.4.5: internal CA CRL foundation](https://github.com/gitarman94/Euryphos/issues/26); revocation primitives are being added without changing active TLS validation behavior. Earlier Debian 13/systemd qualification remains outstanding.
 
 Project documents:
 - [Project handoff and architecture decisions](docs/PROJECT_HANDOFF.md)

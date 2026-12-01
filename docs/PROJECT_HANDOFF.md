@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-01 (P1.6.4.4a–4g implementation and systemd qualification harness merged; P1.6.4.4g recovery-hardening milestone in progress; disposable Debian 13/systemd execution remains outstanding)
+**Snapshot date:** 2026-12-01 (P1.6.4.4a–4g implementation and recovery-hardening code merged; disposable Debian 13/systemd execution remains outstanding; P1.6.4.5 CRL foundation in progress)
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -1464,7 +1464,7 @@ The default work unit for Euryphos is a complete milestone, not a single small t
 - Continue to the next unambiguous milestone after closing the current one. Do not wait for another prompt between ordinary milestones unless the next scope requires an owner decision or external access.
 - Throughput does not override project constraints: Go-first implementation, SQLite, Debian 13 Proxmox CT as the initial server target, no Docker Compose requirement, no host OS/package upgrades, least privilege, explicit approvals, data preservation and fail-closed recovery.
 
-Current active milestone: **P1.6.4.4g recovery hardening**. Expand journal decode/corruption tests and exact prior-environment preservation checks; retain the disposable systemd harness and CI guards; complete the canonical documentation updates. The actual systemd/broker/restart/SSH/reboot failure matrix requires a disposable Debian 13/systemd target and must remain explicitly unqualified until run there.
+Current active milestone: **P1.6.4.5 internal CA CRL foundation** (issue #26). Add bounded CRL generation/verification primitives for Euryphos-issued identities with strict issuer, signature, serial, validity-window and revoked-state checks. Keep existing certificate validation behavior unchanged until protected CRL distribution and enforcement are separately implemented. P1.6.4.4g's actual systemd/broker/restart/SSH/reboot failure matrix still requires a disposable Debian 13/systemd target and remains unqualified until run there.
 
 ### Documentation and implementation discipline
 
