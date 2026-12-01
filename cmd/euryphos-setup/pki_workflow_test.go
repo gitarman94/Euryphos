@@ -196,7 +196,7 @@ func TestSetupNATSConfigurationIdentityRequiresLoopbackServerSAN(t *testing.T) {
 
 
 func TestSetupNATSActivationHelperOperationsAreAllowlisted(t *testing.T) {
-	for _, operation := range []string{"configure-nats", "activate-nats", "recover-nats-activation", "activate-master-nats", "recover-master-nats"} {
+	for _, operation := range []string{"configure-nats", "activate-nats", "recover-nats-activation", "activate-master-nats", "inspect-master-nats", "recover-master-nats"} {
 		command, err := setupPKIHelperCommand(operation, true)
 		if err != nil {
 			t.Fatalf("NATS operation %q rejected: %v", operation, err)
