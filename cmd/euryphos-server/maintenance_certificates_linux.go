@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"crypto/x509"
 	"errors"
+	"math"
+	"net/http"
 	"net/url"
 	"os"
 	"sort"
@@ -145,13 +147,15 @@ func inspectMaintenanceCertificate(store *pki.ProtectedStore, slot maintenanceCe
 	}
 	defer wipeTLSMaterial(keyPEM)
 
-	item.DaysUntilExpiry = intPointer(int(leaf.NotAfter.Sub(now).Hours() / 24))
+	remaining := leaf.NotAfter.Sub(now)
+	daysRemaining := int(math.Ceil(remaining.Hours() / 24))
+	item.DaysUntilExpiry = intPointer(daysRemaining)
 	switch {
 	case now.Before(leaf.NotBefore):
 		item.ValidationStatus = "not_yet_valid"
 		item.ValidationError = "certificate validity has not started"
 		return item
-	case !now.Before(leaf.NotAfter):
+	case remaining <= 0:
 		item.ValidationStatus = "expired"
 		item.ValidationError = "certificate validity has ended"
 		return item
@@ -179,11 +183,10 @@ func inspectMaintenanceCertificate(store *pki.ProtectedStore, slot maintenanceCe
 			return item
 		}
 	}
-	days := *item.DaysUntilExpiry
 	switch {
-	case days <= 30:
+	case remaining <= 30*24*time.Hour:
 		item.ValidationStatus = "expires_within_30_days"
-	case days <= 90:
+	case remaining <= 90*24*time.Hour:
 		item.ValidationStatus = "expires_within_90_days"
 	default:
 		item.ValidationStatus = "valid"
