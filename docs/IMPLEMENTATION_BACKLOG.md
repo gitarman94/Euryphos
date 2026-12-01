@@ -49,6 +49,19 @@ PR #12 is merged into `main` at `14d25c7c0fc3732260c8e9dd8ad1707ea38e4d15`. Bran
 
 The active leaf must still be valid when this first workflow starts; expired-leaf recovery is a separate procedure. No database/schema changes, live deployment changes, listener changes or certificate activation are made by this increment.
  
+### P1.6.4.2 — durable renewal approval and inspection/recovery (in progress)
+
+Implementation is on `feature/p1.6.4.2-renewal-approval-recovery`. The latest branch validation passed all Go tests, vet, Linux packaging checks, server/helper/Setup builds and Windows/macOS Setup cross-compilation ([run 46724863327](https://github.com/gitarman94/Euryphos/actions/runs/46724863327)).
+
+- The workstation Setup app has a separate durable `pki-renewals.json` journal under its private Setup directory. It stores operation IDs, typed identities, verified SSH target binding, public certificate metadata, candidate fingerprint, local approval intent and reconciliation outcome. Journal files are mode `0600`; directories are mode `0700`; writes use a synced temporary file and atomic rename. No private key or passphrase is journaled.
+- Setup persists a fresh operation ID and exact SSH target binding before it asks the target to generate a renewal key/CSR. If the first SSH response is lost, the operator can reconnect to the same verified target and inspect the pending operation; the target returns the public CSR and prior-certificate metadata without generating a second key.
+- The root-only helper provides `inspect-renewal` and `approve-renewal`. Inspection revalidates the active certificate, staged candidate, exact identity, current trust and any stored target receipt. It reports stale, invalid or mismatched state rather than authorizing continuation.
+- The target stores a write-once root-only approval receipt bound to operation ID, typed identity, previous and candidate SHA-256 fingerprints, candidate serial/expiry, approval time and a deterministic domain-separated digest. It is public metadata only; pending private keys remain inaccessible to Setup and the Main Server process.
+- Setup writes a durable local approval intent before sending the approval request to the target. If SSH is interrupted, later inspection reconciles the target receipt only when the local intent, operation, identity and exact candidate fingerprint match. An unexplained target receipt or a missing/mismatched receipt becomes `needs_inspection`; it is never silently replayed.
+- Setup exposes a renewal review panel with saved-operation inspection and an explicit operator confirmation displaying the exact candidate fingerprint. This approval records intent/receipt only; it does not consume or activate the candidate.
+
+**Not included:** certificate/key activation or swapping, service reload/restart, listener health verification, automatic rollback, revocation, CA rotation, automatic scheduling, pending-slot cleanup or expired-leaf recovery. No live deployment, active certificate, listener, SQLite schema or server configuration is changed. The next increment must design activation/rollback as a separate transaction, retaining the prior identity until a health-checked switch succeeds.
+
 - The disposable Euryphos application-update/recovery drill remains a separate qualification task; it does not block certificate implementation. Keep multi-node mutation disabled until its prerequisites are implemented and qualified. No live deployment was modified.
 
 ## Product boundaries

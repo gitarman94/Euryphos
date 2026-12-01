@@ -139,7 +139,7 @@ func setupPKIHelperCommand(operation string, useSudo bool) (string, error) {
 	switch operation {
 	case "create-master-csr", "install-master-certificate", "issue-master-certificate", "init-intermediate", "install-intermediate",
 		"create-service-csr", "issue-service-certificate", "install-service-certificate",
-		"create-renewal-csr", "issue-renewal-certificate", "stage-renewal-certificate":
+		"create-renewal-csr", "issue-renewal-certificate", "stage-renewal-certificate", "inspect-renewal", "approve-renewal":
 	default:
 		return "", fmt.Errorf("unsupported Setup PKI helper operation %q", operation)
 	}

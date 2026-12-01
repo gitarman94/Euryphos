@@ -4,12 +4,15 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"reflect"
 	"time"
+	"strings"
 
 	"github.com/gitarman94/euryphos/internal/pki"
 )
@@ -302,4 +305,248 @@ func validateRenewalCandidate(chain, key, trust []byte, identity pki.Identity, a
 		return pki.CertificateMetadata{}, errors.New("renewal candidate must expire later than the active certificate")
 	}
 	return metadata, nil
+}
+
+ 
+type renewalInspection struct {
+	OperationID                 string                   `json:"operation_id"`
+	Identity                    pki.Identity             `json:"identity"`
+	CreatedAt                   time.Time                `json:"created_at"`
+	PreviousFingerprintSHA256   string                   `json:"previous_fingerprint_sha256"`
+	ActiveCertificate          *pki.CertificateMetadata `json:"active_certificate,omitempty"`
+	ActiveMatches              bool                     `json:"active_matches"`
+	CSRPEM                     string                   `json:"csr_pem,omitempty"`
+	CandidatePresent           bool                     `json:"candidate_present"`
+	CandidateCertificate       *pki.CertificateMetadata `json:"candidate_certificate,omitempty"`
+	Approval                   *pki.PendingLeafApproval `json:"approval,omitempty"`
+	State                      string                   `json:"state"`
+	Detail                     string                   `json:"detail,omitempty"`
+}
+
+type renewalApprovalRequest struct {
+	OperationID                  string `json:"operation_id"`
+	ExpectedPreviousFingerprint  string `json:"expected_previous_fingerprint"`
+	ExpectedCandidateFingerprint string `json:"expected_candidate_fingerprint"`
+}
+
+type renewalApprovalDigestPayload struct {
+	Domain                       string      `json:"domain"`
+	OperationID                  string      `json:"operation_id"`
+	Identity                     pki.Identity `json:"identity"`
+	PreviousFingerprintSHA256    string      `json:"previous_fingerprint_sha256"`
+	CandidateFingerprintSHA256   string      `json:"candidate_fingerprint_sha256"`
+	CandidateSerialNumber        string      `json:"candidate_serial_number"`
+	CandidateNotAfter            time.Time   `json:"candidate_not_after"`
+	ApprovedAt                   time.Time   `json:"approved_at"`
+}
+
+func runInspectRenewal(args []string) error {
+	if len(args) != 0 {
+		return errors.New("usage: euryphos-pki inspect-renewal < request.json")
+	}
+	store, err := systemStore()
+	if err != nil {
+		return err
+	}
+	request, err := decodeRequest(os.Stdin)
+	if err != nil {
+		return err
+	}
+	result, err := inspectLeafRenewal(store, request.OperationID, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(result)
+}
+
+func runApproveRenewal(args []string) error {
+	if len(args) != 0 {
+		return errors.New("usage: euryphos-pki approve-renewal < request.json")
+	}
+	store, err := systemStore()
+	if err != nil {
+		return err
+	}
+	request, err := decodeRequest(os.Stdin)
+	if err != nil {
+		return err
+	}
+	approval, err := approveLeafRenewal(store, request, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(approval)
+}
+
+func inspectLeafRenewal(store *pki.ProtectedStore, operationID string, now time.Time) (renewalInspection, error) {
+	var result renewalInspection
+	if store == nil || !pki.ValidPendingLeafOperationID(operationID) || now.IsZero() {
+		return result, errors.New("PKI store, valid operation ID and inspection time are required")
+	}
+	material, err := store.ReadPendingLeaf(operationID)
+	if err != nil {
+		return result, fmt.Errorf("read pending renewal operation: %w", err)
+	}
+	defer zero(material.PrivateKeyPEM)
+	result.OperationID = operationID
+	result.Identity = material.Record.Identity
+	result.CreatedAt = material.Record.CreatedAt
+	result.PreviousFingerprintSHA256 = material.Record.PreviousFingerprintSHA256
+	result.CSRPEM = string(material.CSRPEM)
+	result.State = "prepared"
+
+	active, trust, activeErr := inspectActiveRenewalIdentity(store, material.Record.Identity, now)
+	if activeErr != nil {
+		result.State = "stale"
+		result.Detail = "The active certificate is no longer valid and available for renewal approval. A new operator review is required."
+		return result, nil
+	}
+	result.ActiveCertificate = &active
+	if active.FingerprintSHA256 != material.Record.PreviousFingerprintSHA256 {
+		result.State = "stale"
+		result.Detail = "The active certificate fingerprint changed after this renewal operation was created."
+		return result, nil
+	}
+	result.ActiveMatches = true
+
+	candidate, candidateErr := store.ReadPendingLeafCertificate(operationID)
+	if candidateErr != nil {
+		if isPKIPathMissing(candidateErr) {
+			return result, nil
+		}
+		result.State = "needs_inspection"
+		result.Detail = "The staged candidate could not be read safely; inspect protected PKI file ownership and permissions."
+		return result, nil
+	}
+	metadata, err := validateRenewalCandidate(candidate, material.PrivateKeyPEM, trust, material.Record.Identity, active, now)
+	if err != nil {
+		result.State = "invalid_candidate"
+		result.Detail = "The staged certificate candidate no longer validates against the active trust chain and exact service identity."
+		return result, nil
+	}
+	result.CandidatePresent = true
+	result.CandidateCertificate = &metadata
+	result.State = "staged"
+
+	approval, approvalErr := store.ReadPendingLeafApproval(operationID)
+	if approvalErr != nil && !isPKIPathMissing(approvalErr) {
+		result.State = "needs_inspection"
+		result.Detail = "The stored approval receipt is unreadable or inconsistent with the pending operation."
+		return result, nil
+	}
+	if approvalErr == nil {
+		if approval.PreviousFingerprintSHA256 != active.FingerprintSHA256 ||
+			approval.CandidateFingerprintSHA256 != metadata.FingerprintSHA256 ||
+			approval.CandidateSerialNumber != metadata.SerialNumber ||
+			!approval.CandidateNotAfter.Equal(metadata.NotAfter) ||
+			!pkiIdentityEqual(approval.Identity, material.Record.Identity) {
+			result.State = "approval_mismatch"
+			result.Detail = "The approval receipt does not match the currently staged candidate and active certificate."
+			return result, nil
+		}
+		expectedDigest, err := renewalApprovalDigest(approval.OperationID, approval.Identity,
+			approval.PreviousFingerprintSHA256, approval.CandidateFingerprintSHA256,
+			approval.CandidateSerialNumber, approval.CandidateNotAfter, approval.ApprovedAt)
+		if err != nil || expectedDigest != approval.ApprovalDigestSHA256 {
+			result.State = "approval_mismatch"
+			result.Detail = "The approval receipt digest does not match its public metadata."
+			return result, nil
+		}
+		result.Approval = &approval
+		result.State = "approved"
+	}
+	return result, nil
+}
+
+func approveLeafRenewal(store *pki.ProtectedStore, request helperRequest, now time.Time) (pki.PendingLeafApproval, error) {
+	var empty pki.PendingLeafApproval
+	if store == nil || !pki.ValidPendingLeafOperationID(request.OperationID) ||
+		!validFingerprintText(request.ExpectedPreviousFingerprint) ||
+		!validFingerprintText(request.ExpectedCandidateFingerprint) || now.IsZero() {
+		return empty, errors.New("valid pending operation, expected certificate fingerprints and approval time are required")
+	}
+	inspection, err := inspectLeafRenewal(store, request.OperationID, now)
+	if err != nil {
+		return empty, err
+	}
+	if inspection.State != "staged" && inspection.State != "approved" {
+		return empty, fmt.Errorf("renewal cannot be approved while target state is %q", inspection.State)
+	}
+	if !inspection.ActiveMatches || inspection.ActiveCertificate == nil ||
+		inspection.CandidateCertificate == nil ||
+		inspection.PreviousFingerprintSHA256 != request.ExpectedPreviousFingerprint ||
+		inspection.CandidateCertificate.FingerprintSHA256 != request.ExpectedCandidateFingerprint {
+		return empty, errors.New("approval fingerprints do not match the currently active and staged certificates")
+	}
+	if inspection.State == "approved" && inspection.Approval != nil {
+		return *inspection.Approval, nil
+	}
+	approvedAt := now.UTC()
+	metadata := *inspection.CandidateCertificate
+	digest, err := renewalApprovalDigest(request.OperationID, inspection.Identity,
+		inspection.PreviousFingerprintSHA256, metadata.FingerprintSHA256,
+		metadata.SerialNumber, metadata.NotAfter, approvedAt)
+	if err != nil {
+		return empty, err
+	}
+	approval := pki.PendingLeafApproval{
+		Version: 1,
+		OperationID: request.OperationID,
+		Identity: inspection.Identity,
+		PreviousFingerprintSHA256: inspection.PreviousFingerprintSHA256,
+		CandidateFingerprintSHA256: metadata.FingerprintSHA256,
+		CandidateSerialNumber: metadata.SerialNumber,
+		CandidateNotAfter: metadata.NotAfter.UTC(),
+		ApprovedAt: approvedAt,
+		ApprovalDigestSHA256: digest,
+	}
+	if err := store.StorePendingLeafApproval(request.OperationID, approval); err != nil {
+		// A lost SSH response after a successful write is a safe, identical retry.
+		existing, readErr := store.ReadPendingLeafApproval(request.OperationID)
+		if readErr != nil || existing.ApprovalDigestSHA256 != approval.ApprovalDigestSHA256 {
+			return empty, fmt.Errorf("persist root-only renewal approval receipt: %w", err)
+		}
+		return existing, nil
+	}
+	return approval, nil
+}
+
+func renewalApprovalDigest(operationID string, identity pki.Identity, previousFingerprint, candidateFingerprint, serial string, notAfter, approvedAt time.Time) (string, error) {
+	payload := renewalApprovalDigestPayload{
+		Domain: "euryphos-certificate-renewal-approval-v1",
+		OperationID: operationID,
+		Identity: identity,
+		PreviousFingerprintSHA256: previousFingerprint,
+		CandidateFingerprintSHA256: candidateFingerprint,
+		CandidateSerialNumber: serial,
+		CandidateNotAfter: notAfter.UTC(),
+		ApprovedAt: approvedAt.UTC(),
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(encoded)
+	return strings.ToUpper(hex.EncodeToString(sum[:])), nil
+}
+
+func pkiIdentityEqual(left, right pki.Identity) bool {
+	if left.Purpose != right.Purpose || left.Service != right.Service ||
+		left.DeploymentID != right.DeploymentID || left.NodeID != right.NodeID ||
+		len(left.DNSNames) != len(right.DNSNames) || len(left.IPAddresses) != len(right.IPAddresses) {
+		return false
+	}
+	for i := range left.DNSNames {
+		if left.DNSNames[i] != right.DNSNames[i] { return false }
+	}
+	for i := range left.IPAddresses {
+		if left.IPAddresses[i] != right.IPAddresses[i] { return false }
+	}
+	return true
+}
+
+func validFingerprintText(value string) bool {
+	if len(value) != 64 { return false }
+	decoded, err := hex.DecodeString(value)
+	return err == nil && len(decoded) == 32 && value == strings.ToUpper(value)
 }

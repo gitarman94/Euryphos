@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-01 (P1.6.4a/b/c/d and P1.6.4.1 merged)
+**Snapshot date:** 2026-12-01 (P1.6.4a/b/c/d and P1.6.4.1 merged; P1.6.4.2 in progress)
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -293,6 +293,34 @@ PR #12 is merged into `main` at `14d25c7c0fc3732260c8e9dd8ad1707ea38e4d15`. The 
 - No SQLite schema, deployment configuration, listener or live certificate is changed.
 
 **Next:** add durable operator approval and pending-operation inspection/recovery; then design the atomic, health-checked activation/rollback transaction as a separate increment. Never activate a staged identity before the old identity is retained for rollback and the listener health-check contract is implemented.
+ 
+## P1.6.4.2 — durable renewal approval and inspection/recovery (in progress)
+
+Implementation branch: `feature/p1.6.4.2-renewal-approval-recovery`. Branch validation passed ([run 46724863327](https://github.com/gitarman94/Euryphos/actions/runs/46724863327)).
+
+**Added source**
+- `internal/pki/pending_leaf.go` — cross-platform approval receipt DTO and operation-ID validator shared by Setup builds; filesystem persistence remains Linux-only.
+- `internal/pki/pending_leaf_linux.go` — write-once root-owned `approval.json` receipt storage under the pending operation directory.
+- `cmd/euryphos-pki/renewal_linux.go` — root-only `inspect-renewal` and `approve-renewal` operations; inspection validates the active and candidate identities, approval receipt and receipt digest.
+- `cmd/euryphos-setup/pki_renewal_journal.go` — durable workstation-local renewal journal at `Euryphos/Setup/pki-renewals.json`, with atomic writes, bounded records, target binding and no secret material.
+- `cmd/euryphos-setup/pki_renewal_workflow.go` — Setup routes to list, inspect/reconcile and approve the exact candidate through the verified SSH helper allowlist.
+- `cmd/euryphos-setup/ui.html` — operator panel for renewal preparation, candidate staging, saved-operation inspection and explicit fingerprint-bound approval.
+
+**Current behavior**
+- Setup persists a unique operation ID and exact SSH host/port/user/host-key fingerprint before remote CSR creation. After a lost SSH response, reinspection against the same target can retrieve the target-held public CSR and active certificate metadata.
+- The local journal stores public metadata and approval intent only. The target approval receipt is root-owned `0600` under the root-only pending slot and binds the candidate to the prior active fingerprint and typed service identity.
+- Approval requires an explicit confirmation and exact candidate SHA-256 fingerprint. Setup writes local intent first, calls the target helper second and stores the returned receipt digest only after matching operation, identity and fingerprints.
+- Reinspection reconciles interrupted approvals only when the local intent and target receipt agree. Unexplained receipts, stale active identities, invalid candidates and receipt mismatches require manual inspection.
+- Approval does not change active key/certificate paths. The active identity remains in use; the candidate remains staged and inert.
+
+**Boundaries**
+- No activation, file swap, listener reload/restart, health check, rollback, revocation, CA rotation, automatic scheduling, pending-operation garbage collection or expired-leaf recovery.
+- No private key, passphrase or candidate private material is returned to Setup/browser or recorded in the workstation journal.
+- No SQLite schema, Main Server, live deployment, listener or runtime configuration change.
+
+**Next:** define the separate approval-consuming activation transaction with prior-key/certificate retention, atomic switching, service-specific reload, health checks, crash recovery and automatic rollback. Do not activate a candidate until that transaction is independently tested.
+
+
 
 
 

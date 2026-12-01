@@ -23,7 +23,9 @@ const (
 	pendingLeafCSRFile         = "request.csr"
 	pendingLeafRecordFile      = "record.json"
 	pendingLeafCertificateFile = "certificate-chain.pem"
+	pendingLeafApprovalFile    = "approval.json"
 	pendingLeafRecordVersion   = 1
+	pendingLeafApprovalVersion = 1
 )
 
 // PendingLeafRecord describes the active identity this staged renewal was
@@ -36,25 +38,14 @@ type PendingLeafRecord struct {
 	CreatedAt                     time.Time `json:"created_at"`
 }
 
+
+ 
 // PendingLeafMaterial is returned only to the root-only PKI helper. PrivateKeyPEM
 // is never serialized by the Setup API and must be cleared by the caller.
 type PendingLeafMaterial struct {
 	Record       PendingLeafRecord
 	PrivateKeyPEM []byte
 	CSRPEM        []byte
-}
-
-// ValidPendingLeafOperationID accepts only 128-bit lowercase hexadecimal IDs.
-func ValidPendingLeafOperationID(value string) bool {
-	if len(value) != 32 {
-		return false
-	}
-	for _, character := range value {
-		if !((character >= '0' && character <= '9') || (character >= 'a' && character <= 'f')) {
-			return false
-		}
-	}
-	return true
 }
 
 // CreatePendingLeaf writes a new private, root-only renewal slot. Existing
@@ -230,6 +221,113 @@ func (s *ProtectedStore) ReadPendingLeafCertificate(operationID string) ([]byte,
 	zeroBytes(material.PrivateKeyPEM)
 	path := filepath.Join(s.rootPath, pendingLeafDirectory, operationID, pendingLeafCertificateFile)
 	return readProtectedFile(path, s.rootUID, s.rootGID, 0600, MaxPEMBytes)
+}
+
+
+ 
+// StorePendingLeafApproval persists a write-once receipt bound to the
+// protected pending record. The root-only helper must validate the candidate
+// certificate and active identity before calling this method.
+func (s *ProtectedStore) StorePendingLeafApproval(operationID string, approval PendingLeafApproval) error {
+	material, err := s.ReadPendingLeaf(operationID)
+	if err != nil {
+		return err
+	}
+	zeroBytes(material.PrivateKeyPEM)
+	if approval.Version != pendingLeafApprovalVersion ||
+		approval.OperationID != operationID ||
+		approval.OperationID != material.Record.OperationID ||
+		!sameIdentity(approval.Identity, material.Record.Identity) ||
+		approval.PreviousFingerprintSHA256 != material.Record.PreviousFingerprintSHA256 ||
+		!validSHA256Fingerprint(approval.CandidateFingerprintSHA256) ||
+		approval.CandidateSerialNumber == "" || len(approval.CandidateSerialNumber) > 128 ||
+		approval.CandidateNotAfter.IsZero() || approval.ApprovedAt.IsZero() ||
+		!validSHA256Fingerprint(approval.ApprovalDigestSHA256) {
+		return errors.New("pending leaf approval receipt does not match the protected operation record")
+	}
+	candidatePath := filepath.Join(s.rootPath, pendingLeafDirectory, operationID, pendingLeafCertificateFile)
+	if _, err := readProtectedFile(candidatePath, s.rootUID, s.rootGID, 0600, MaxPEMBytes); err != nil {
+		return fmt.Errorf("pending leaf candidate certificate is unavailable: %w", err)
+	}
+	encoded, err := json.Marshal(approval)
+	if err != nil {
+		return fmt.Errorf("encode pending leaf approval: %w", err)
+	}
+	path := filepath.Join(s.rootPath, pendingLeafDirectory, operationID, pendingLeafApprovalFile)
+	existing, readErr := readProtectedFile(path, s.rootUID, s.rootGID, 0600, MaxPEMBytes)
+	if readErr == nil {
+		if bytes.Equal(existing, encoded) {
+			return nil
+		}
+		return errors.New("a different approval receipt already exists for this pending operation")
+	}
+	if !errors.Is(readErr, os.ErrNotExist) && !errors.Is(readErr, unix.ENOENT) {
+		return fmt.Errorf("inspect existing pending leaf approval: %w", readErr)
+	}
+	return writeNewFile(path, encoded, s.rootUID, s.rootGID, 0600)
+}
+
+// ReadPendingLeafApproval returns only the public approval receipt and verifies
+// that it remains bound to the protected pending identity.
+func (s *ProtectedStore) ReadPendingLeafApproval(operationID string) (PendingLeafApproval, error) {
+	var approval PendingLeafApproval
+	material, err := s.ReadPendingLeaf(operationID)
+	if err != nil {
+		return approval, err
+	}
+	zeroBytes(material.PrivateKeyPEM)
+	path := filepath.Join(s.rootPath, pendingLeafDirectory, operationID, pendingLeafApprovalFile)
+	encoded, err := readProtectedFile(path, s.rootUID, s.rootGID, 0600, MaxPEMBytes)
+	if err != nil {
+		return approval, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&approval); err != nil {
+		return PendingLeafApproval{}, fmt.Errorf("decode pending leaf approval: %w", err)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return PendingLeafApproval{}, errors.New("pending leaf approval contains trailing JSON data")
+	}
+	if approval.Version != pendingLeafApprovalVersion ||
+		approval.OperationID != operationID ||
+		!sameIdentity(approval.Identity, material.Record.Identity) ||
+		approval.PreviousFingerprintSHA256 != material.Record.PreviousFingerprintSHA256 ||
+		!validSHA256Fingerprint(approval.CandidateFingerprintSHA256) ||
+		approval.CandidateSerialNumber == "" || len(approval.CandidateSerialNumber) > 128 ||
+		approval.CandidateNotAfter.IsZero() || approval.ApprovedAt.IsZero() ||
+		!validSHA256Fingerprint(approval.ApprovalDigestSHA256) {
+		return PendingLeafApproval{}, errors.New("pending leaf approval receipt is malformed or no longer matches its operation")
+	}
+	return approval, nil
+}
+
+func sameIdentity(left, right Identity) bool {
+	if left.Purpose != right.Purpose || left.Service != right.Service ||
+		left.DeploymentID != right.DeploymentID || left.NodeID != right.NodeID ||
+		len(left.DNSNames) != len(right.DNSNames) || len(left.IPAddresses) != len(right.IPAddresses) {
+		return false
+	}
+	for i := range left.DNSNames {
+		if left.DNSNames[i] != right.DNSNames[i] {
+			return false
+		}
+	}
+	for i := range left.IPAddresses {
+		if left.IPAddresses[i] != right.IPAddresses[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func validSHA256Fingerprint(value string) bool {
+	if len(value) != 64 {
+		return false
+	}
+	decoded, err := hex.DecodeString(value)
+	return err == nil && len(decoded) == 32 && value == strings.ToUpper(value)
 }
 
 func createPrivateDirectoryExclusive(path string, uid, gid uint32) error {

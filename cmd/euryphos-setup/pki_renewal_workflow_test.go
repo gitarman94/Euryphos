@@ -31,7 +31,7 @@ func TestSetupRenewalIdentityAllowsOnlyProvisionedLeafRoles(t *testing.T) {
 }
 
 func TestSetupPKIHelperAllowsOnlyStagedRenewalOperations(t *testing.T) {
-	for _, operation := range []string{"create-renewal-csr", "issue-renewal-certificate", "stage-renewal-certificate"} {
+	for _, operation := range []string{"create-renewal-csr", "issue-renewal-certificate", "stage-renewal-certificate", "inspect-renewal", "approve-renewal"} {
 		command, err := setupPKIHelperCommand(operation, true)
 		if err != nil {
 			t.Fatalf("renewal operation %q rejected: %v", operation, err)
@@ -39,5 +39,38 @@ func TestSetupPKIHelperAllowsOnlyStagedRenewalOperations(t *testing.T) {
 		if !strings.HasPrefix(command, "sudo -n /opt/euryphos/current/euryphos-pki ") {
 			t.Fatalf("unexpected helper command: %q", command)
 		}
+	}
+}
+
+func TestSetupPKIRenewalTargetRequiresExactSSHIdentity(t *testing.T) {
+	record := setupOperationTarget{
+		Host: "master.example.test", Port: 22, Username: "root",
+		Fingerprint: "SHA256:trusted-host-key",
+	}
+	state := targetState{
+		Host: "master.example.test", Port: 22, Username: "root",
+		Fingerprint: "SHA256:trusted-host-key",
+	}
+	if !setupPKIRenewalTargetMatches(record, state) {
+		t.Fatal("same verified SSH target rejected")
+	}
+	tests := []struct {
+		name string
+		mutate func(*targetState)
+	}{
+		{name: "host", mutate: func(s *targetState) { s.Host = "other.example.test" }},
+		{name: "port", mutate: func(s *targetState) { s.Port = 2222 }},
+		{name: "user", mutate: func(s *targetState) { s.Username = "admin" }},
+		{name: "host key", mutate: func(s *targetState) { s.Fingerprint = "SHA256:different-key" }},
+		{name: "missing fingerprint", mutate: func(s *targetState) { s.Fingerprint = "" }},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			changed := state
+			test.mutate(&changed)
+			if setupPKIRenewalTargetMatches(record, changed) {
+				t.Fatal("mismatched SSH target was accepted")
+			}
+		})
 	}
 }
