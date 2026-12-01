@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -433,6 +434,20 @@ func removeNATSActivationJournal() error {
 	return dir.Sync()
 }
 
+func validateNATSActivationJournal(journal natsActivationJournal) error {
+	if journal.Version != 1 || journal.PreviousEnabled != "disabled" || journal.PreviousActive != "inactive" {
+		return errors.New("unsupported version or unexpected pre-activation systemd state")
+	}
+	if strings.TrimSpace(journal.DeploymentID) == "" || strings.TrimSpace(journal.NodeID) == "" ||
+		journal.CreatedAt.IsZero() || len(journal.ServerFingerprint) != 64 {
+		return errors.New("required deployment, node, timestamp or fingerprint field is missing")
+	}
+	if _, err := hex.DecodeString(journal.ServerFingerprint); err != nil {
+		return errors.New("server fingerprint is not hexadecimal")
+	}
+	return nil
+}
+
 func runRecoverNATSActivation(args []string) error {
 	if len(args) != 0 {
 		return errors.New("usage: euryphos-pki recover-nats-activation")
@@ -454,10 +469,11 @@ func runRecoverNATSActivation(args []string) error {
 	var journal natsActivationJournal
 	decoder := json.NewDecoder(bytes.NewReader(payload))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&journal); err != nil || journal.Version != 1 ||
-		journal.PreviousEnabled != "disabled" || journal.PreviousActive != "inactive" ||
-		journal.ServerFingerprint == "" || journal.DeploymentID == "" || journal.NodeID == "" {
+	if err := decoder.Decode(&journal); err != nil {
 		return errors.New("NATS activation journal is invalid; refusing automatic recovery")
+	}
+	if err := validateNATSActivationJournal(journal); err != nil {
+		return fmt.Errorf("NATS activation journal is invalid; refusing automatic recovery: %w", err)
 	}
 	stopErr := runNATSSystemctl("stop", natsActivationService)
 	disableErr := runNATSSystemctl("disable", natsActivationService)
