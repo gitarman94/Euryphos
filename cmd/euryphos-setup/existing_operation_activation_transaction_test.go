@@ -26,6 +26,7 @@ func TestActivationTransactionScriptIncludesAutomaticRollbackAndPreservesOrigina
 		"__EURYPHOS_ACTIVATION_TRANSACTION_FAILURE__", "original_service_restore_failed",
 		"original_inactive_state_restore_failed", "systemctl start euryphos.service",
 		"PRAGMA foreign_key_check", "PRAGMA quick_check",
+		"schema_migrations','users','devices','audit_log", "is_primary=1",
 	} {
 		if !strings.Contains(existingOperationActivationTransactionScript, required) {
 			t.Errorf("activation transaction safety logic is missing %q", required)
