@@ -144,7 +144,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 
 <hr>
 <h2>Optional: Euryphos two-tier private CA</h2>
-<p class="help">Use this path only when the deployment will use an Euryphos-managed CA. Customer PKI users can skip it. The offline root is generated and signed locally by this Setup workstation; only its public certificate and the signed issuing chain are sent to the Master. The encrypted root-key export must be backed up offline with its passphrase stored separately.</p>
+<p class="help">Use this path only when the deployment will use an Euryphos-managed CA. Customer PKI users can skip it. Run Setup on a trusted administrator workstation that is separate from the Master; do not create the offline root while running Setup on the Master host. The root is generated and signed locally by this Setup workstation; only its public certificate and the signed issuing chain are sent to the Master. The encrypted root-key export must be backed up offline with its passphrase stored separately.</p>
 <div class="notice warn">The online intermediate signing key remains root-only on the Master. The offline root private key is never sent to the Master. Installing this chain stores trust material only; it does not activate TLS or start signing leaf certificates.</div>
 <h3>1. Create the offline root on this workstation</h3>
 <div class="grid">
