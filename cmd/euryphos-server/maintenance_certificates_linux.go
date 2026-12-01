@@ -108,6 +108,9 @@ func inspectMaintenanceCertificate(store *pki.ProtectedStore, slot maintenanceCe
 			Purpose: slot.Purpose, Service: slot.Service,
 			DeploymentID: "inventory", NodeID: "inventory",
 		}
+		if slot.Purpose == pki.PurposeInternalServiceServer {
+			identity.DNSNames = []string{"inventory.invalid"}
+		}
 		certPEM, err = store.ReadIdentityCertificate(identity)
 	}
 	if errors.Is(err, os.ErrNotExist) {
