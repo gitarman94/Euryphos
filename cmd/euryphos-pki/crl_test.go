@@ -78,4 +78,11 @@ func TestRefreshExpiredCRLPreservesRevokedSerialsAndAdvancesNumber(t *testing.T)
 	if _,err:=refreshExpiredCRL(issuer,request.PrivateKeyPEM,refreshed,recoveryTime); err==nil {
 		t.Fatal("current CRL was allowed to refresh without expiry")
 	}
+	appended,err:=appendRevocationsToCRL(issuer,request.PrivateKeyPEM,current,[]string{"def"},1,recoveryTime)
+	if err!=nil { t.Fatalf("append revocation to expired but authentic CRL: %v",err) }
+	appendedMeta,err:=pki.InspectCertificateRevocationList(issuer,appended,recoveryTime)
+	if err!=nil { t.Fatal(err) }
+	if appendedMeta.Number!="42" || appendedMeta.RevokedCount!=2 {
+		t.Fatalf("expired-CRL append did not preserve/increment state: %#v",appendedMeta)
+	}
 }
