@@ -523,7 +523,6 @@ func (a *setupApp) activateLeafRenewal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if record.State == "approved" {
-		now := time.Now().UTC()
 		if err := a.renewalJournal.update(request.OperationID, func(current *setupPKIRenewalRecord) error {
 			if current.State != "approved" || current.CandidateCertificate == nil ||
 				current.CandidateCertificate.FingerprintSHA256 != request.CandidateFingerprint ||
@@ -537,7 +536,6 @@ func (a *setupApp) activateLeafRenewal(w http.ResponseWriter, r *http.Request) {
 			writeSetupPKIError(w, http.StatusInsufficientStorage, fmt.Errorf("persist local activation intent before target mutation: %w", err))
 			return
 		}
-		_ = now
 	}
 	payload, err := json.Marshal(struct {
 		OperationID                     string `json:"operation_id"`
