@@ -294,3 +294,13 @@ func TestMaintenanceCACertificateInventoryMissingStoreEntries(t *testing.T) {
 		}
 	}
 }
+
+func TestMaintenanceCACertificateCountExcludesEmptySlots(t *testing.T) {
+	items := []maintenanceCACertificateItem{
+		{Slot: "trusted-root-1", Metadata: pki.CertificateMetadata{FingerprintSHA256: "ABC"}},
+		{Slot: "online-intermediate", ValidationStatus: "not_installed"},
+	}
+	if got := countInstalledMaintenanceCACertificates(items); got != 1 {
+		t.Fatalf("installed CA certificate count = %d, want 1", got)
+	}
+}
