@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-01 (post-merge P1.6.2/P1.6.3)
+**Snapshot date:** 2026-12-01 (post-merge P1.6.4a browser HTTPS runtime)
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -60,12 +60,14 @@ These decisions come from the project owner and must not be silently changed:
 ### Server repository: this project
 
 - `cmd/euryphos-server/main.go` — current Go HTTP API, SQLite migration/queries, device, group, job, audit, and authentication logic. It is currently a large consolidated entry point; do not split it into many packages without a clear testability or ownership benefit.
-- `cmd/euryphos-server/certificate_identity.go` — platform-independent, purpose-bound X.509 chain, SAN, EKU, validity and private-key-strength validation. This is a validation primitive only; certificate provisioning and TLS listeners are not yet connected.
-- `cmd/euryphos-server/ui.go` — Go-served browser console and UI assets.
+- `cmd/euryphos-server/certificate_identity.go` — platform-independent, purpose-bound X.509 chain, SAN, EKU, validity and private-key-strength validation used by the HTTPS runtime.
+- `cmd/euryphos-server/tls_runtime.go`, `tls_runtime_linux.go`, and `tls_runtime_other.go` — opt-in browser HTTPS configuration, protected Master identity loading on Linux, TLS listener routing and explicit unsupported-platform behavior.
+- `cmd/euryphos-server/tls_runtime_test.go` and `tls_runtime_linux_test.go` — certificate, trust, protected-store, routing, HSTS and custom-port regression tests.
+- `cmd/euryphos-server/ui.go` — Go-served browser console and UI assets; browser API calls retain the configured same-origin HTTPS port.
 - `cmd/euryphos-server/main_test.go` — SQLite-backed server integration and regression tests.
 - SQLite schema creation and compatibility upgrades are defined in `migrate()` and its helpers in `cmd/euryphos-server/main.go`. This is the single canonical schema source; there is no separate SQL migration file.
 - `scripts/install.sh` — root-run Debian 13 Proxmox CT installer/updater; Debian/APT-specific today. It supports source builds and release assets, preserves configuration, backs up SQLite, verifies both listeners, and rolls back a failed upgrade. Red Hat-family support must be added as a separate DNF/RPM/SELinux adapter, not by assuming this script is interchangeable.
-- `deploy/euryphos.service` — native systemd unit for the unprivileged `euryphos` account, with only `CAP_NET_BIND_SERVICE` granted so the API can bind TCP 80.
+- `deploy/euryphos.service` — native systemd unit for the unprivileged `euryphos` account, with only `CAP_NET_BIND_SERVICE` granted so the API can bind TCP 80 and the optional browser HTTPS listener can bind TCP 443.
 - `.github/workflows/release.yml` — validates tagged source and publishes Linux amd64/arm64 release archives with SHA-256 checksums.
 - There is no Dockerfile, Docker Compose deployment, standalone SQL migration file, or separate database service.
 - `go.mod`, `go.sum` — Go module and dependency lock.
@@ -138,7 +140,7 @@ Static groups have explicit membership. Dynamic groups use a bounded allowlist o
 
 ### Communication topology
 
-The current agent checks in over authenticated HTTP(S) requests and polls jobs; it does not yet use a persistent bidirectional message channel or broker. The protocol is an early contract, not a stable public API. TLS must currently be provided by a trusted deployment edge; clients must validate certificates. P1.6.1 adds purpose-bound X.509 validation primitives for browser, internal-service and endpoint identities, but those checks are not yet wired into the live listeners, enrollment or agent protocol. Enterprise CA/proxy support, certificate provisioning, retry/backoff, version negotiation, token rotation, and replay protection remain open.
+The current agent checks in over authenticated HTTP requests and polls jobs; it does not yet use a persistent bidirectional message channel or broker. The protocol is an early contract, not a stable public API. The browser console and its same-origin browser API can use the opt-in HTTPS listener backed by the protected Master browser identity. HTTPS remains disabled by default. The separate HTTP API on TCP 80 remains for current agents and workstation Setup compatibility; it is not secured by browser HTTPS and must be restricted to trusted networks. P1.6.1 supplies purpose-bound X.509 validation primitives, and P1.6.4a wires the browser-server purpose into the listener. Endpoint mTLS, secure enrollment, NATS transport, enterprise CA/proxy lifecycle, retry/backoff, version negotiation, token rotation and replay protection remain open.
 
 ## P1.6 certificate identity foundation — current increment
 
@@ -148,7 +150,7 @@ The first P1.6 code increment is implemented in `cmd/euryphos-server/certificate
 - Validation accepts no implicit system trust or trust-all mode. It requires an explicit CA bundle and matching certificate/private-key pair, checks the requested identity against DNS/IP or URI SANs, enforces one exact role-specific EKU, checks chain validity at the supplied time, and rejects CA leaf certificates.
 - RSA keys below 3072 bits, ECDSA curves below 256 bits and unsupported key types are rejected. PEM input and certificate-chain sizes are bounded.
 - Tests cover valid role identities, SAN/EKU mismatches, untrusted roots, expiry, key mismatch, malformed PEM/trailing data and weak keys. P1.6.1 is merged into `main` in PR #4. Main-branch CI passed at merge commit `9bab64a90d2fb55c1094f023a00c29cd0ee3160f` ([run 46632608084](https://github.com/gitarman94/Euryphos/actions/runs/46632608084)); the P1.5 merge also passed ([run 46632526375](https://github.com/gitarman94/Euryphos/actions/runs/46632526375)).
-- This does **not** yet generate or persist keys/certificates, create a CA, expose CSR/import UI, configure HTTPS listeners, or enable mTLS. Those remain subsequent P1.6 increments; current HTTP listeners must not be exposed to untrusted networks.
+- P1.6.1 by itself did not generate/persist keys, create a CA, expose CSR/import UI or wire a TLS listener. Those capabilities were added in later increments; endpoint mTLS remains unimplemented and the HTTP API must not be exposed to untrusted networks.
 
 ## P1.6.2 implementation — initial CA/key-storage slice merged
 
@@ -216,7 +218,22 @@ P1.6.3 PR #7 is merged into `main` at `1d841a039eb7173ea0c090bd804a0f207d32ca6e`
 - Post-merge `main` CI for merge commit `1d841a0` passed ([run 46662634102](https://github.com/gitarman94/Euryphos/actions/runs/46662634102)). The documentation/status synchronization commit also passed full CI ([run 46663102427](https://github.com/gitarman94/Euryphos/actions/runs/46663102427)).
 
 **Strict runtime boundary**
-All CA/service operations currently store inactive certificate material only. They do not activate HTTPS, configure NATS, enforce TLS/mTLS, change listeners or runtime trust, modify SQLite schema, or restart services. P1.6.4 owns those runtime changes. No live deployment was modified by the PR merges.
+P1.6.4a wires only the Master browser identity into an opt-in HTTPS listener for the console and same-origin browser API. HTTPS is disabled by default; invalid or missing enabled-mode certificate material stops startup. Internal-service and endpoint certificates remain inactive. This increment does not configure NATS, enforce agent/service mTLS, modify SQLite schema, or automatically enable/reconfigure any live deployment. No live deployment or customer certificate was modified by the PR merge.
+ 
+## P1.6.4a browser HTTPS runtime — merged
+
+PR #8 is merged into `main` at `b4ab456a1b9a2b0c6c6f2d17ca06e24af09692e1`. The branch validation job passed all checks ([run 46668881388](https://github.com/gitarman94/Euryphos/actions/runs/46668881388)); post-merge `main` validation is tracked separately ([run 46671274002](https://github.com/gitarman94/Euryphos/actions/runs/46671274002)).
+
+**Runtime behavior**
+- HTTPS is opt-in. Set `EURYPHOS_HTTPS_ENABLED=true`, `EURYPHOS_HTTPS_SERVER_NAME=master.example.com`, and optionally `EURYPHOS_HTTPS_LISTEN=0.0.0.0:443` in the root-owned `/etc/euryphos/euryphos.env` file. The server name must match the installed certificate's DNS/IP SAN. HTTPS remains disabled by default to preserve existing deployments.
+- The Linux server reads the Master key, leaf+issuer chain and explicit trust roots from the fixed protected PKI store. It verifies key correspondence, role EKU, certificate validity, chain trust and configured identity at startup. Missing or invalid material stops startup rather than falling back to HTTP.
+- The browser console and browser API share one TLS listener. The old browser UI listener on TCP 8080 is not opened in HTTPS mode. TLS 1.2 is the minimum; HSTS is sent on TLS responses and browser session cookies are forced secure.
+- The existing HTTP API on TCP 80 remains for current agents and workstation Setup compatibility. It is not protected by this browser HTTPS change. Keep it on a trusted endpoint/management network and restrict it with firewall policy. Agent mTLS and secure enrollment are separate future work.
+- The installer reports the configured HTTPS URL and validates both the HTTP API health endpoint and HTTPS browser endpoint using the protected trust bundle during an active-service install/upgrade. It does not enable HTTPS automatically or change existing configuration values.
+
+**Not included**
+Agent/API mTLS, NATS server or cluster runtime, SQL Server TLS configuration, certificate inventory/expiry warnings in Maintenance, certificate renewal/replacement/rotation, revocation and rollback are not implemented by this increment. P1.6.2/P1.6.3 storage, offline-root recovery, fault injection and target permission/SELinux qualification also remain open. Do not describe P1.6.4a as production-qualified solely because CI passes.
+
 
 ### Trust hierarchy
 
@@ -258,7 +275,7 @@ The offline root private key is not stored under the Master filesystem paths. Fu
 
 ### P1.6 scope boundary after P1.6.2/P1.6.3 merges
 
-The initial CA/key primitives and Setup CSR/import/issuance workflows are merged. Remaining work is recovery/rotation/failure-injection and actual target qualification as listed above. Keep HTTPS/mTLS listener activation, runtime trust enforcement and Maintenance certificate inventory/renewal in P1.6.4. The merged certificate workflows must not change current HTTP listener behavior or be represented as active TLS configuration.
+The initial CA/key primitives and Setup CSR/import/issuance workflows are merged. Remaining work is recovery/rotation/failure-injection and actual target qualification as listed above. Browser HTTPS runtime was integrated by P1.6.4a; endpoint/service mTLS, runtime trust enforcement for other services, and Maintenance certificate inventory/renewal remain in P1.6.4. The merged certificate workflows do not change current HTTP agent/Setup listener behavior or automatically enable HTTPS.
 
 ### Required tests before enabling CA issuance
 
@@ -1195,7 +1212,7 @@ These responsibilities are intentionally separate and this section supersedes an
 2. **Main Server → Maintenance — persistent server operations.** Always available as part of the running Main Server. It handles ongoing server administrator account creation/disablement/role changes, password resets and recovery, certificate inventory and routine leaf renewal/replacement, service health and approved controls, database maintenance/backup/restore, operational settings, audit, deployment status and issuance of an explicit local Setup handoff code. The operator starts Setup on the workstation; the Master does not launch it remotely. Retain a host-administrator break-glass recovery path.
 3. **Main Console — fleet operations.** Endpoint inventory, discovery, groups, policies, jobs, device status, performance and fleet reporting. Do not put server administration or server service/database controls in endpoint workflows.
 
-The first primary administrator is created only during initial Setup, after deployment configuration is validated and only while no primary administrator exists. Bootstrap closes after success. Ongoing account administration and password reset/recovery belong in Main Server → Maintenance, not Setup and not fleet pages. Existing routes and CLI recovery must remain until their replacements have passed fresh-install, upgrade and recovery tests.
+The first primary administrator is created only during initial Setup, after deployment configuration is validated and only while no primary administrator exists. Bootstrap closes after success. Ongoing account administration and password reset/recovery belong in Main Server → Maintenance, not Setup and not fleet pages. Certificate inventory/expiry alerts and renewal/replacement operations are intended Maintenance responsibilities but are not implemented yet. Existing routes and CLI recovery must remain until their replacements have passed fresh-install, upgrade and recovery tests.
 
 ### Setup lifecycle scope
 
@@ -1370,8 +1387,8 @@ Ongoing account creation, role/enablement changes and administrator-driven passw
 ### TLS/certificates and limitations
 
 - No HTTPS Master URL is needed to bootstrap a blank target. SSH encrypts the workstation-to-host connection before Euryphos is present.
-- The current Euryphos Main Server still does not implement its own TLS listener or consume the future imported/generated certificate configuration. Setup currently warns about this and does not claim HTTPS/mTLS is installed.
-- Certificate upload, self-signed service/web certificate generation, private CA, certificate renewal/rotation, and internal mTLS remain unimplemented.
+- The Main Server now has an opt-in HTTPS listener for the browser console and same-origin browser API. It consumes the provisioned Master browser certificate from protected storage; HTTPS is disabled by default and does not secure the legacy agent/Setup HTTP API.
+- Customer certificate import and Euryphos two-tier CA provisioning for the Master browser identity, plus typed internal-service CSR/import/issuance workflows, are implemented. Certificate inventory/expiry monitoring in Maintenance, leaf replacement/rotation/revocation, endpoint mTLS, internal-service/NATS mTLS and agent secure enrollment remain unimplemented.
 - Custom topology layout, node addition/removal, remote SQL Server, NATS, multi-Master, Windows remoting and coordinated multi-node upgrades remain unimplemented. The private persistent Setup operation journal is implemented (schema v4); distributed operation records and execution remain gated by later P2/P3 prerequisites.
 - Existing-cluster Setup now supports the bounded single-node Debian 13 + embedded SQLite upgrade lifecycle through a separate approved workflow; it still refuses to route an existing deployment through the clean-install path. Unsupported repair, arbitrary reconfiguration, component placement, node/topology changes and multi-node actions remain blocked.
 - `scripts/cluster-update.sh` is an interim CLI helper for an already-running single Master. It retrieves the manifest using the Master HTTPS API, so it requires a valid, workstation-trusted HTTPS certificate. It is not the clean-install bootstrap path, and it is not a multi-node updater.
