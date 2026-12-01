@@ -132,6 +132,10 @@ jobs:
           grep -Fq 'case "inspect-master-nats"' cmd/euryphos-pki/main.go
           grep -Fq 'case "recover-master-nats"' cmd/euryphos-pki/main.go
           grep -Fq 'validateMasterNATSActivationJournal' cmd/euryphos-pki/master_nats_activation.go
+          grep -Fq 'func CreateCertificateRevocationList' internal/pki/revocation.go
+          grep -Fq 'func ValidateCertificateRevocation' internal/pki/revocation.go
+          grep -Fq 'TestCreateAndValidateCertificateRevocationList' internal/pki/revocation_test.go
+          grep -Fq 'TestValidateCertificateRevocationFailsClosed' internal/pki/revocation_test.go
           grep -Fq 'decodeMasterNATSActivationJournal' cmd/euryphos-pki/master_nats_activation.go
           grep -Fq 'TestDecodeMasterNATSActivationJournalRejectsMalformedAndTrailingData' cmd/euryphos-pki/master_nats_activation_test.go
           grep -Fq 'TestMasterNATSActivationJournalPreservesArbitraryPriorEnvironmentBytes' cmd/euryphos-pki/master_nats_activation_test.go
