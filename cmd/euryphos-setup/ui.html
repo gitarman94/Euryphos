@@ -1268,7 +1268,6 @@ async function inspectExistingDeploymentActivationTransactionFromUI(operation,st
     note.textContent="This state is mixed, unknown, or missing a verified recovery input. The journal remains interrupted. No automatic replay or journal reconciliation is available.";
     status.parentNode.insertBefore(note,status.nextSibling);
    }
-   await refreshStatus();
   }catch(e){
    status.className="notice bad";status.textContent=e.message+". The operation remains blocked.";
   }finally{
