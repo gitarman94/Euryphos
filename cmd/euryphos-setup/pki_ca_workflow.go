@@ -93,6 +93,7 @@ func (a *setupApp) signOfflineIntermediate(w http.ResponseWriter, r *http.Reques
 		writeSetupPKIError(w, http.StatusBadRequest, errors.New("encrypted offline root key is not valid base64"))
 		return
 	}
+	defer wipe(encryptedRootKey)
 	csr := []byte(strings.TrimSpace(request.CSRPEM))
 	if len(rootCertificate) == 0 || len(rootCertificate) > pki.MaxPEMBytes ||
 		!bytes.Contains(rootCertificate, []byte("-----BEGIN CERTIFICATE-----")) {
