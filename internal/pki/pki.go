@@ -243,6 +243,30 @@ func GenerateServiceCSR(identity Identity) (KeyRequest, error) {
 	}, nil
 }
 
+// ValidateServiceCSR verifies a previously generated service CSR against its typed identity
+// and confirms that it was created by the supplied private key. The private key
+// is never returned or modified.
+func ValidateServiceCSR(csrPEM, privateKeyPEM []byte, identity Identity) error {
+	if err := identity.Validate(); err != nil {
+		return err
+	}
+	csr, err := parseCSR(csrPEM)
+	if err != nil {
+		return err
+	}
+	if err := validateCSRIdentity(csr, identity); err != nil {
+		return err
+	}
+	key, err := parsePrivateKey(privateKeyPEM)
+	if err != nil {
+		return err
+	}
+	if !publicKeysEqual(csr.PublicKey, key.Public()) {
+		return errors.New("CSR public key does not match the stored service private key")
+	}
+	return nil
+}
+
 // IssueServiceCertificate signs a leaf CSR with a path-length-zero online
 // intermediate. Requested names are checked against the approved identity;
 // the CSR cannot choose additional names, usages, or extensions.
