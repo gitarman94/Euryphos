@@ -15,7 +15,7 @@ func TestSetupPKIRevocationApprovalMaterialBindsTargetCertificateAndCRL(t *testi
 	}
 	digest,phrase,phraseHash,err:=setupPKIRevocationApprovalMaterial(payload)
 	if err!=nil { t.Fatal(err) }
-	if len(digest)!=64 || len(phraseHash)!=64 || phrase!="REVOKE EURYPHOS CERTIFICATE ABCD ON master.example.test" {
+	if len(digest)!=64 || len(phraseHash)!=64 || phrase!="REVOKE EURYPHOS CERTIFICATE ABCD ON master.example.test REVIEW 0123456789abcdef0123456789abcdef" {
 		t.Fatalf("unexpected approval material: %q %q %q",digest,phrase,phraseHash)
 	}
 	changed:=payload; changed.ExpectedCRLNumber="10"
