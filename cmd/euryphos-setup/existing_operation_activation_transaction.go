@@ -415,16 +415,32 @@ if [[ "$transaction_state" != activated_running && "$transaction_state" != activ
          [[ "$(sha256sum -- "$unit_file" 2>/dev/null | awk '{print $1}')" == "$old_unit_sha" ]] &&
          [[ "$(sha256sum -- "$config_file" 2>/dev/null | awk '{print $1}')" == "$old_config_sha" ]] &&
          systemctl start euryphos.service && wait_health &&
-         [[ "$(readlink -f -- "$current_link" 2>/dev/null || true)" == "$old_release" ]]; then
-        transaction_state=not_activated
+         [[ "$(readlink -f -- "$current_link" 2>/dev/null || true)" == "$old_release" ]] &&
+         [[ "$(systemctl show euryphos.service --property=ActiveState --value 2>/dev/null || true)" == active ]]; then
+        restored_pid="$(systemctl show euryphos.service --property=MainPID --value 2>/dev/null || true)"
+        restored_exe=""
+        if [[ "$restored_pid" =~ ^[1-9][0-9]*$ ]]; then
+          restored_exe="$(readlink -f -- "/proc/$restored_pid/exe" 2>/dev/null || true)"
+        fi
+        if [[ "$restored_exe" == "$old_release/euryphos-server" ]] && verify_live_database; then
+          transaction_state=not_activated
+        else
+          failure_reason=original_service_restore_failed
+          transaction_state=rollback_failed
+        fi
       else
+        failure_reason=original_service_restore_failed
         transaction_state=rollback_failed
       fi
     elif [[ "$(readlink -f -- "$current_link" 2>/dev/null || true)" == "$old_release" ]] &&
+         [[ "$(sha256sum -- "$unit_file" 2>/dev/null | awk '{print $1}')" == "$old_unit_sha" ]] &&
+         [[ "$(sha256sum -- "$config_file" 2>/dev/null | awk '{print $1}')" == "$old_config_sha" ]] &&
          [[ "$(systemctl show euryphos.service --property=ActiveState --value 2>/dev/null || true)" == inactive ]] &&
-         [[ "$(systemctl show euryphos.service --property=MainPID --value 2>/dev/null || true)" == 0 ]]; then
+         [[ "$(systemctl show euryphos.service --property=MainPID --value 2>/dev/null || true)" == 0 ]] &&
+         verify_live_database; then
       transaction_state=not_activated
     else
+      failure_reason=original_inactive_state_restore_failed
       transaction_state=rollback_failed
     fi
   fi
