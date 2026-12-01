@@ -115,6 +115,111 @@ func testTime() time.Time {
 	return time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 }
 
+
+func TestIssueAndStoreMasterCertificateIsIdempotentAndIdentityBound(t *testing.T) {
+	now := testTime()
+	root, err := pki.GenerateRootCA(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zero(root.PrivateKeyPEM)
+
+	intermediateRequest, err := pki.GenerateIntermediateCSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zero(intermediateRequest.PrivateKeyPEM)
+	intermediateCertificate, err := pki.SignIntermediateCSR(
+		root.CertificatePEM, root.PrivateKeyPEM, intermediateRequest.CSRPEM, now,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caChain := append(append([]byte(nil), intermediateCertificate...), root.CertificatePEM...)
+
+	rootDir := filepath.Join(t.TempDir(), "pki")
+	store, err := pki.NewProtectedStore(
+		rootDir, uint32(os.Getuid()), uint32(os.Getgid()), uint32(os.Getgid()),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreIntermediateKey(intermediateRequest.PrivateKeyPEM); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreCAChain(caChain, intermediateRequest.PrivateKeyPEM, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreTrustedRoots(root.CertificatePEM, now); err != nil {
+		t.Fatal(err)
+	}
+
+	identity := pki.Identity{
+		Purpose: pki.PurposeBrowserHTTPS, Service: "master",
+		DNSNames: []string{"console.example.test"}, IPAddresses: []string{"192.0.2.25"},
+	}
+	masterRequest, err := pki.GenerateServiceCSR(identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zero(masterRequest.PrivateKeyPEM)
+	if err := store.StoreMasterKey(masterRequest.PrivateKeyPEM); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreMasterCSR(masterRequest.CSRPEM); err != nil {
+		t.Fatal(err)
+	}
+	request := helperRequest{Identity: identity, CSRPEM: masterRequest.CSRPEM}
+
+	first, err := issueAndStoreMasterCertificate(store, request, now)
+	if err != nil {
+		t.Fatalf("issue and store Master leaf: %v", err)
+	}
+	stored, err := store.ReadMasterCertificate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(stored, []byte("PRIVATE KEY")) {
+		t.Fatal("stored Master certificate chain contains private-key material")
+	}
+	if _, err := pki.ValidateIdentityCertificate(
+		stored, masterRequest.PrivateKeyPEM, root.CertificatePEM, identity, now,
+	); err != nil {
+		t.Fatalf("stored Master certificate does not validate: %v", err)
+	}
+
+	second, err := issueAndStoreMasterCertificate(store, request, now)
+	if err != nil {
+		t.Fatalf("idempotent issuance retry failed: %v", err)
+	}
+	if first.FingerprintSHA256 != second.FingerprintSHA256 {
+		t.Fatalf("retry changed certificate fingerprint: %s != %s", first.FingerprintSHA256, second.FingerprintSHA256)
+	}
+	afterRetry, err := store.ReadMasterCertificate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(stored, afterRetry) {
+		t.Fatal("idempotent retry replaced the stored Master certificate")
+	}
+
+	wrongIdentity := identity
+	wrongIdentity.DNSNames = []string{"other.example.test"}
+	if _, err := issueAndStoreMasterCertificate(store, helperRequest{
+		Identity: wrongIdentity, CSRPEM: masterRequest.CSRPEM,
+	}, now); err == nil {
+		t.Fatal("stored Master CSR was accepted for a different DNS identity")
+	}
+	afterRejected, err := store.ReadMasterCertificate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(stored, afterRejected) {
+		t.Fatal("rejected identity change modified the stored Master certificate")
+	}
+}
+
+
 func TestIdentityJSONRequestDoesNotAcceptArbitraryPath(t *testing.T) {
 	request := helperRequest{Identity: pki.Identity{
 		Purpose: pki.PurposeBrowserHTTPS, Service: "master",
