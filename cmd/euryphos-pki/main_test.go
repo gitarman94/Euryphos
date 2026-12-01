@@ -137,7 +137,11 @@ func TestIssueAndStoreMasterCertificateIsIdempotentAndIdentityBound(t *testing.T
 	}
 	caChain := append(append([]byte(nil), intermediateCertificate...), root.CertificatePEM...)
 
-	rootDir := filepath.Join(t.TempDir(), "pki")
+	rootParent := t.TempDir()
+	if err := os.Chmod(rootParent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	rootDir := filepath.Join(rootParent, "pki")
 	store, err := pki.NewProtectedStore(
 		rootDir, uint32(os.Getuid()), uint32(os.Getgid()), uint32(os.Getgid()),
 	)
