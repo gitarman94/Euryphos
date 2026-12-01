@@ -411,12 +411,6 @@ func (s *ProtectedStore) ReadIdentityCertificate(identity Identity) ([]byte, err
 	return readProtectedFile(filepath.Join(directory, masterCertFile), s.rootUID, s.serviceGID, 0640, MaxPEMBytes)
 }
 
-func zeroBytes(value []byte) {
-	for index := range value {
-		value[index] = 0
-	}
-}
-
 func ensureDirectory(path string, uid, gid, mode uint32) error {
 	parentFD, leaf, err := openParentDirectory(path)
 	if err != nil {
