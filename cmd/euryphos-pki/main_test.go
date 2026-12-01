@@ -237,3 +237,173 @@ func TestIdentityJSONRequestDoesNotAcceptArbitraryPath(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestInternalServiceCSRAndCertificateProvisioningIsIdempotentAndIdentityBound(t *testing.T) {
+	now := testTime()
+	root, err := pki.GenerateRootCA(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zero(root.PrivateKeyPEM)
+	intermediateRequest, err := pki.GenerateIntermediateCSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zero(intermediateRequest.PrivateKeyPEM)
+	intermediateCertificate, err := pki.SignIntermediateCSR(
+		root.CertificatePEM, root.PrivateKeyPEM, intermediateRequest.CSRPEM, now,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caChain := append(append([]byte(nil), intermediateCertificate...), root.CertificatePEM...)
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := pki.NewProtectedStore(filepath.Join(parent, "pki"), uint32(os.Getuid()), uint32(os.Getgid()), uint32(os.Getgid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreIntermediateKey(intermediateRequest.PrivateKeyPEM); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreCAChain(caChain, intermediateRequest.PrivateKeyPEM, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreTrustedRoots(root.CertificatePEM, now); err != nil {
+		t.Fatal(err)
+	}
+	identity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceServer, Service: "nats",
+		DeploymentID: "deployment-01", NodeID: "master-01",
+		DNSNames: []string{"nats.example.test"}, IPAddresses: []string{"192.0.2.20"},
+	}
+	csr, err := createOrRetrieveServiceCSR(store, identity)
+	if err != nil {
+		t.Fatalf("create internal service CSR: %v", err)
+	}
+	retriedCSR, err := createOrRetrieveServiceCSR(store, identity)
+	if err != nil {
+		t.Fatalf("retrieve internal service CSR on retry: %v", err)
+	}
+	if !bytes.Equal(csr, retriedCSR) {
+		t.Fatal("CSR retry generated or returned different key-bound CSR bytes")
+	}
+	key, err := store.ReadIdentityKey(identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zero(key)
+	if err := pki.ValidateServiceCSR(csr, key, identity); err != nil {
+		t.Fatalf("stored service CSR does not match the target-held key: %v", err)
+	}
+	request := helperRequest{Identity: identity, CSRPEM: csr}
+	first, err := issueAndStoreServiceCertificate(store, request, now)
+	if err != nil {
+		t.Fatalf("issue internal service certificate: %v", err)
+	}
+	stored, err := store.ReadIdentityCertificate(identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(stored, []byte("PRIVATE KEY")) {
+		t.Fatal("stored certificate chain contains private-key material")
+	}
+	if _, err := pki.ValidateIdentityCertificate(stored, key, root.CertificatePEM, identity, now); err != nil {
+		t.Fatalf("stored internal service certificate does not validate: %v", err)
+	}
+	second, err := issueAndStoreServiceCertificate(store, request, now)
+	if err != nil {
+		t.Fatalf("idempotent internal service issuance retry failed: %v", err)
+	}
+	if first.FingerprintSHA256 != second.FingerprintSHA256 {
+		t.Fatal("internal service issuance retry changed the certificate fingerprint")
+	}
+	afterRetry, err := store.ReadIdentityCertificate(identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(stored, afterRetry) {
+		t.Fatal("idempotent retry replaced the stored service certificate")
+	}
+	wrongIdentity := identity
+	wrongIdentity.NodeID = "other-node"
+	if _, err := issueAndStoreServiceCertificate(store, helperRequest{Identity: wrongIdentity, CSRPEM: csr}, now); err == nil {
+		t.Fatal("stored service CSR was accepted for a different node identity")
+	}
+	afterRejected, err := store.ReadIdentityCertificate(identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(stored, afterRejected) {
+		t.Fatal("rejected identity substitution changed the stored certificate")
+	}
+}
+
+func TestInstallServiceCertificateImportsCustomerTrustWithoutReplacement(t *testing.T) {
+	now := testTime()
+	root, err := pki.GenerateRootCA(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zero(root.PrivateKeyPEM)
+	intermediateRequest, err := pki.GenerateIntermediateCSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zero(intermediateRequest.PrivateKeyPEM)
+	intermediateCertificate, err := pki.SignIntermediateCSR(root.CertificatePEM, root.PrivateKeyPEM, intermediateRequest.CSRPEM, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceClient, Service: "master",
+		DeploymentID: "deployment-01", NodeID: "master-01",
+	}
+	serviceRequest, err := pki.GenerateServiceCSR(identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zero(serviceRequest.PrivateKeyPEM)
+	leaf, err := pki.IssueServiceCertificate(intermediateCertificate, intermediateRequest.PrivateKeyPEM, serviceRequest.CSRPEM, identity, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain := append(append([]byte(nil), leaf...), intermediateCertificate...)
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := pki.NewProtectedStore(filepath.Join(parent, "pki"), uint32(os.Getuid()), uint32(os.Getgid()), uint32(os.Getgid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreIdentityKey(identity, serviceRequest.PrivateKeyPEM); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreIdentityCSR(identity, serviceRequest.CSRPEM); err != nil {
+		t.Fatal(err)
+	}
+	request := helperRequest{Identity: identity, CertificateChainPEM: chain, TrustBundlePEM: root.CertificatePEM}
+	first, err := installServiceCertificate(store, request, now)
+	if err != nil {
+		t.Fatalf("import customer-signed service certificate: %v", err)
+	}
+	second, err := installServiceCertificate(store, request, now)
+	if err != nil {
+		t.Fatalf("idempotent customer certificate import retry failed: %v", err)
+	}
+	if first.FingerprintSHA256 != second.FingerprintSHA256 {
+		t.Fatal("customer certificate import retry changed fingerprint")
+	}
+	otherRoot, err := pki.GenerateRootCA(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zero(otherRoot.PrivateKeyPEM)
+	request.TrustBundlePEM = otherRoot.CertificatePEM
+	if _, err := installServiceCertificate(store, request, now); err == nil {
+		t.Fatal("customer import replaced an existing trust bundle")
+	}
+}

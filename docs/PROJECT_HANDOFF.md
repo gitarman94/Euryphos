@@ -167,31 +167,34 @@ This section remains the authoritative implementation contract. The first implem
 
 ### P1.6.3 Setup certificate workflows — current implementation
 
-The dependent P1.6.3 work is on `p1.6.3/setup-cert-workflows` in draft [PR #7](https://github.com/gitarman94/Euryphos/pull/7), stacked on P1.6.2 [PR #6](https://github.com/gitarman94/Euryphos/pull/6).
+The dependent P1.6.3 work is on `p1.6.3/setup-cert-workflows` in draft [PR #7](https://github.com/gitarman94/Euryphos/pull/7), stacked on P1.6.2 [PR #6](https://github.com/gitarman94/Euryphos/pull/6). PR #6 must merge before PR #7.
 
 **Customer-PKI Master browser HTTPS flow**
+- Local-token-protected routes: `POST /api/pki/create-master-csr`, `POST /api/pki/import-master-certificate`, and `POST /api/pki/issue-master-certificate`.
+- The Master generates and stores its own key/CSR under `/etc/euryphos/pki/services/master`; only the public CSR and public certificate data cross the verified SSH session.
+- Customer-signed leaf/issuer chain and optional public trust bundle are validated against the stored key and exact browser identity before inactive storage.
 
-- Local-token-protected Setup routes: `POST /api/pki/create-master-csr` and `POST /api/pki/import-master-certificate`.
-- These require a verified SSH connection to an existing deployment and root access through the SSH account. The helper path and operation names are fixed/allowlisted.
-- The Master creates its own private key and stores it under `/etc/euryphos/pki/services/master/tls.key`; only the public CSR is returned. The CSR record is stored separately from the private intermediate directory for safe retries.
-- Customer certificate import sends only the public leaf/issuer chain and optional public trust bundle. The target validates certificate/key match, exact purpose/SAN/EKU, chain/trust and validity before storing the inactive certificate.
+**Euryphos-managed two-tier CA**
+- `POST /api/pki/create-offline-root` generates a P-256 offline root on the Setup workstation and returns the public root cert plus an age/scrypt-encrypted private-key export. The UI decodes the JSON base64 transport back to the exact binary `root-ca.key.age` download. The operator must run Setup on a trusted admin workstation separate from the Master and keep the encrypted export and passphrase separately backed up.
+- `POST /api/pki/create-intermediate-csr` creates/retrieves the intermediate key and CSR on the Master. The private key remains `/etc/euryphos/pki/private/intermediate.key`, root:root 0600; the public CSR is `/etc/euryphos/pki/trust/intermediate.csr`, root:euryphos 0640.
+- `POST /api/pki/sign-intermediate` decrypts the offline root in local memory and signs the Master CSR locally. The root private key is not written unencrypted to disk and is never sent to the Master.
+- `POST /api/pki/install-intermediate` installs only the public intermediate/root chain. A retry may complete a missing matching trust file, but different pre-existing trust material is never overwritten.
+- The Master leaf helper verifies the CSR against the key held on the Master, validates the installed CA chain and stores the 90-day leaf plus intermediate chain inactive. Retry returns the same certificate metadata and bytes.
 
-**Euryphos-managed two-tier CA flow**
+**Internal service identity workflows**
+- Local-token-protected Setup routes: `POST /api/pki/create-service-csr`, `POST /api/pki/issue-service-certificate`, and `POST /api/pki/import-service-certificate`.
+- Supported internal roles are `master/internal_service_client`, `nats/internal_service_server`, and `nats/internal_service_client`. The last is preparation for a future NATS cluster client, not current multi-node support.
+- Each role has a distinct fixed directory under `/etc/euryphos/pki/services`: `master-internal_service_client`, `nats-internal_service_server`, and `nats-internal_service_client`. Target-side helper commands generate the role's private key and CSR; Setup receives only the public CSR. Identities must include deployment ID and node ID. Server identity CSR requires DNS/IP SANs; client roles reject those endpoint SANs. Purpose-specific serverAuth/clientAuth EKUs and deployment/node-bound URI SANs are enforced by the shared PKI identity primitives.
+- Setup can issue these internal leaves through the installed Euryphos intermediate or import customer-signed public chain/trust. CSR creation and matching certificate issuance/import are retry-safe. Partial key/CSR state and different pre-existing trust/certificates fail closed; no key or certificate overwrite/rotation is offered.
+- **Important permission boundary:** internal service keys are currently stored root-owned, mode 0640, readable by the existing `euryphos` service group. This provides per-role file separation, not a separate NATS OS user/group. Dedicated NATS account/group permissions must be added with the NATS runtime and host installer; no NATS service is configured by P1.6.3.
 
-- `POST /api/pki/create-offline-root` generates a P-256 offline root locally in the Setup process. Setup returns the public `root-ca.crt` and an age/scrypt-encrypted root-key export. Because age output is binary, the local JSON API base64-encodes it for transport; the UI decodes it to the exact original binary `root-ca.key.age` download. The operator must run Setup on a trusted administrator workstation separate from the Master, then back up the encrypted export offline and store its passphrase separately.
-- `POST /api/pki/create-intermediate-csr` invokes the fixed `euryphos-pki init-intermediate` helper through the verified SSH session. The intermediate private key remains at `/etc/euryphos/pki/private/intermediate.key` as `root:root 0600`. The public CSR is stored at `/etc/euryphos/pki/trust/intermediate.csr` as `root:euryphos 0640`. A repeated request returns the same CSR for the same key; mismatched/partial key/CSR state fails closed.
-- `POST /api/pki/sign-intermediate` decrypts the encrypted root-key export in local process memory, checks the root and CSR, and signs locally. The response contains only the public intermediate certificate and public chain (intermediate followed by root). The unencrypted root key is not written to disk and is not sent over SSH.
-- `POST /api/pki/install-intermediate` sends only the public chain to the fixed `euryphos-pki install-intermediate` operation. The Master validates it against its stored intermediate key, then stores the public chain/root. If an earlier write partially succeeded, a retry may create a missing matching file; different existing trust files are not overwritten.
-- `POST /api/pki/issue-master-certificate` invokes `euryphos-pki issue-master-certificate` using the Master CSR and typed browser identity. The helper validates that the CSR matches the target-held Master key, signs a 90-day leaf using the online intermediate, builds the leaf+intermediate chain, validates it against the installed root, and stores it inactive. Repeated requests return the same stored certificate metadata; they do not mint another serial or replace the stored certificate. Identity mismatch, expired/invalid existing material or incomplete CA state fails closed.
-- The unprivileged Euryphos process cannot read the intermediate private key. The offline root private key never reaches the Master.
+**Validation and remaining qualification**
+- The previous Master-only implementation passed complete GitHub Actions at `483743f9145a998502c46df9e366c4531b0773c7` ([run 46653806511](https://github.com/gitarman94/Euryphos/actions/runs/46653806511)). The new multi-role increment requires a fresh full branch CI run; do not rely on the earlier result.
+- P1.6.3 remaining work: a reviewed certificate/key replacement transaction with staging, overlap, health checks and rollback; revocation/disablement semantics; encrypted backup and tested offline-root/intermediate recovery; injected low-disk/fsync/rename/partial-write failures; and qualification of actual target owner/mode/SELinux behavior. Dedicated NATS OS account/group handling must be aligned with the NATS runtime implementation.
 
-**Validation status:** the full P1.6.3 implementation, including internal-CA Master leaf issuance, idempotency/error-path tests and wrapped-ENOENT handling for absent protected files, passed full GitHub Actions at `483743f9145a998502c46df9e366c4531b0773c7` ([run 46653806511](https://github.com/gitarman94/Euryphos/actions/runs/46653806511)). Checks include `go test ./...`, `go vet ./...`, Linux release packaging, installer/provenance checks, server/helper builds and Setup Linux/Windows/macOS builds.
+**Strict boundary:** Setup stores inactive certificate material only. These operations do not enable HTTPS, configure NATS, enforce TLS/mTLS, change listener settings, modify SQLite schema, restart services or claim that the running deployment uses these certificates. No live target is modified by the code changes in this PR.
 
-**Remaining P1.6.3 work:** extend issuance to other service identities/groups; finish all customer-PKI intermediate/root transfer workflows; design approved certificate/key replacement and rotation with rollback; add offline-root/intermediate backup and recovery, partial-write/low-disk/fsync fault injection, and actual target/SELinux qualification.
-
-**Strict boundary:** root generation, intermediate signing/installation and Master leaf issuance only create and store inactive material. They do not activate TLS, change listeners/runtime trust, modify SQLite schema, restart services or claim HTTPS/mTLS is configured. No live target has been modified.
-
-
+ 
 ### Trust hierarchy
 
 1. **Customer PKI:** preferred for enterprise deployments. The destination host generates its own private key and CSR. The CSR leaves the host; the customer's PKI signs it; Setup imports the resulting leaf certificate and issuer chain. Euryphos never asks for the customer's CA private key.

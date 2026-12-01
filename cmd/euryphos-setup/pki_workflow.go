@@ -25,6 +25,18 @@ type setupPKICSRRequest struct {
 	IPAddresses []string `json:"ip_addresses,omitempty"`
 }
 
+type setupPKIServiceIdentityRequest struct {
+	Service             string     `json:"service"`
+	Purpose             pki.Purpose `json:"purpose"`
+	DeploymentID        string     `json:"deployment_id"`
+	NodeID              string     `json:"node_id"`
+	DNSNames            []string   `json:"dns_names,omitempty"`
+	IPAddresses         []string   `json:"ip_addresses,omitempty"`
+	CSRPEM              string     `json:"csr_pem,omitempty"`
+	CertificateChainPEM string     `json:"certificate_chain_pem,omitempty"`
+	TrustBundlePEM      string     `json:"trust_bundle_pem,omitempty"`
+}
+
 type setupPKIImportRequest struct {
 	DNSNames            []string `json:"dns_names,omitempty"`
 	IPAddresses         []string `json:"ip_addresses,omitempty"`
@@ -34,6 +46,7 @@ type setupPKIImportRequest struct {
 
 type setupPKIRemoteRequest struct {
 	Identity            pki.Identity `json:"identity"`
+	CSRPEM              []byte       `json:"csr_pem,omitempty"`
 	CertificateChainPEM []byte       `json:"certificate_chain_pem,omitempty"`
 	TrustBundlePEM      []byte       `json:"trust_bundle_pem,omitempty"`
 }
@@ -124,7 +137,8 @@ func validateSetupPKIPublicMaterial(chainText, trustText string) ([]byte, []byte
 
 func setupPKIHelperCommand(operation string, useSudo bool) (string, error) {
 	switch operation {
-	case "create-master-csr", "install-master-certificate", "issue-master-certificate", "init-intermediate", "install-intermediate":
+	case "create-master-csr", "install-master-certificate", "issue-master-certificate", "init-intermediate", "install-intermediate",
+		"create-service-csr", "issue-service-certificate", "install-service-certificate":
 	default:
 		return "", fmt.Errorf("unsupported Setup PKI helper operation %q", operation)
 	}
@@ -319,6 +333,149 @@ func (a *setupApp) importMasterPKICertificate(w http.ResponseWriter, r *http.Req
 	fingerprint, err := hex.DecodeString(metadata.FingerprintSHA256)
 	if err != nil || len(fingerprint) != 32 || metadata.SerialNumber == "" || metadata.NotAfter.IsZero() {
 		writeSetupPKIError(w, http.StatusBadGateway, errors.New("remote PKI helper returned incomplete certificate metadata"))
+		return
+	}
+	writeSetupPKIJSON(w, http.StatusOK, metadata)
+}
+
+
+func setupInternalServiceIdentity(request setupPKIServiceIdentityRequest) (pki.Identity, error) {
+	identity := pki.Identity{
+		Purpose: request.Purpose, Service: strings.TrimSpace(request.Service),
+		DeploymentID: strings.TrimSpace(request.DeploymentID), NodeID: strings.TrimSpace(request.NodeID),
+		DNSNames: cleanSetupPKIStrings(request.DNSNames), IPAddresses: cleanSetupPKIStrings(request.IPAddresses),
+	}
+	if identity.Purpose != pki.PurposeInternalServiceServer && identity.Purpose != pki.PurposeInternalServiceClient {
+		return pki.Identity{}, errors.New("Setup service workflow accepts only internal service server or client identities")
+	}
+	if err := identity.Validate(); err != nil {
+		return pki.Identity{}, err
+	}
+	return identity, nil
+}
+
+func (a *setupApp) createInternalServicePKICSR(w http.ResponseWriter, r *http.Request) {
+	var request setupPKIServiceIdentityRequest
+	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, err)
+		return
+	}
+	identity, err := setupInternalServiceIdentity(request)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, err)
+		return
+	}
+	client, useSudo, err := a.setupPKITarget()
+	if err != nil {
+		writeSetupPKIError(w, http.StatusConflict, err)
+		return
+	}
+	payload, err := json.Marshal(setupPKIRemoteRequest{Identity: identity})
+	if err != nil {
+		writeSetupPKIError(w, http.StatusInternalServerError, err)
+		return
+	}
+	csr, err := runSetupPKIHelper(client, "create-service-csr", useSudo, payload, pki.MaxCSRBytes)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadGateway, err)
+		return
+	}
+	if len(csr) == 0 || len(csr) > pki.MaxCSRBytes ||
+		!bytes.Contains(csr, []byte("-----BEGIN CERTIFICATE REQUEST-----")) ||
+		!bytes.Contains(csr, []byte("-----END CERTIFICATE REQUEST-----")) {
+		writeSetupPKIError(w, http.StatusBadGateway, errors.New("remote PKI helper returned an invalid or oversized internal service CSR"))
+		return
+	}
+	writeSetupPKIJSON(w, http.StatusOK, setupPKIOutput{CSRPEM: string(csr)})
+}
+
+func (a *setupApp) issueInternalServicePKICertificate(w http.ResponseWriter, r *http.Request) {
+	var request setupPKIServiceIdentityRequest
+	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, err)
+		return
+	}
+	identity, err := setupInternalServiceIdentity(request)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, err)
+		return
+	}
+	csr := []byte(strings.TrimSpace(request.CSRPEM))
+	if len(csr) == 0 || len(csr) > pki.MaxCSRBytes ||
+		!bytes.Contains(csr, []byte("-----BEGIN CERTIFICATE REQUEST-----")) ||
+		!bytes.Contains(csr, []byte("-----END CERTIFICATE REQUEST-----")) {
+		writeSetupPKIError(w, http.StatusBadRequest, errors.New("internal service CSR is empty, malformed or oversized"))
+		return
+	}
+	client, useSudo, err := a.setupPKITarget()
+	if err != nil {
+		writeSetupPKIError(w, http.StatusConflict, err)
+		return
+	}
+	payload, err := json.Marshal(setupPKIRemoteRequest{Identity: identity, CSRPEM: csr})
+	if err != nil {
+		writeSetupPKIError(w, http.StatusInternalServerError, err)
+		return
+	}
+	output, err := runSetupPKIHelper(client, "issue-service-certificate", useSudo, payload, 64<<10)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadGateway, err)
+		return
+	}
+	var metadata pki.CertificateMetadata
+	if err := decodeSetupPKIJSON(bytes.NewReader(output), &metadata); err != nil {
+		writeSetupPKIError(w, http.StatusBadGateway, fmt.Errorf("remote PKI helper returned invalid service certificate metadata: %w", err))
+		return
+	}
+	fingerprint, err := hex.DecodeString(metadata.FingerprintSHA256)
+	if err != nil || len(fingerprint) != 32 || metadata.SerialNumber == "" || metadata.NotAfter.IsZero() {
+		writeSetupPKIError(w, http.StatusBadGateway, errors.New("remote PKI helper returned incomplete service certificate metadata"))
+		return
+	}
+	writeSetupPKIJSON(w, http.StatusOK, metadata)
+}
+
+func (a *setupApp) importInternalServicePKICertificate(w http.ResponseWriter, r *http.Request) {
+	var request setupPKIServiceIdentityRequest
+	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, err)
+		return
+	}
+	identity, err := setupInternalServiceIdentity(request)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, err)
+		return
+	}
+	chain, trust, err := validateSetupPKIPublicMaterial(request.CertificateChainPEM, request.TrustBundlePEM)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, err)
+		return
+	}
+	client, useSudo, err := a.setupPKITarget()
+	if err != nil {
+		writeSetupPKIError(w, http.StatusConflict, err)
+		return
+	}
+	payload, err := json.Marshal(setupPKIRemoteRequest{
+		Identity: identity, CertificateChainPEM: chain, TrustBundlePEM: trust,
+	})
+	if err != nil {
+		writeSetupPKIError(w, http.StatusInternalServerError, err)
+		return
+	}
+	output, err := runSetupPKIHelper(client, "install-service-certificate", useSudo, payload, 64<<10)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadGateway, err)
+		return
+	}
+	var metadata pki.CertificateMetadata
+	if err := decodeSetupPKIJSON(bytes.NewReader(output), &metadata); err != nil {
+		writeSetupPKIError(w, http.StatusBadGateway, fmt.Errorf("remote PKI helper returned invalid service certificate metadata: %w", err))
+		return
+	}
+	fingerprint, err := hex.DecodeString(metadata.FingerprintSHA256)
+	if err != nil || len(fingerprint) != 32 || metadata.SerialNumber == "" || metadata.NotAfter.IsZero() {
+		writeSetupPKIError(w, http.StatusBadGateway, errors.New("remote PKI helper returned incomplete service certificate metadata"))
 		return
 	}
 	writeSetupPKIJSON(w, http.StatusOK, metadata)

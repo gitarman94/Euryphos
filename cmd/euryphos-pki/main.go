@@ -40,7 +40,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: euryphos-pki root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate")
+		return errors.New("usage: euryphos-pki root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate")
 	}
 	switch args[0] {
 	case "root-create":
@@ -57,6 +57,12 @@ func run(args []string) error {
 		return runIssueMasterCertificate(args[1:])
 	case "install-master-certificate":
 		return runInstallMasterCertificate(args[1:])
+	case "create-service-csr":
+		return runCreateServiceCSR(args[1:])
+	case "issue-service-certificate":
+		return runIssueServiceCertificate(args[1:])
+	case "install-service-certificate":
+		return runInstallServiceCertificate(args[1:])
 	default:
 		return fmt.Errorf("unsupported operation %q", args[0])
 	}
@@ -477,6 +483,254 @@ func issueAndStoreMasterCertificate(store *pki.ProtectedStore, request helperReq
 			return pki.CertificateMetadata{}, fmt.Errorf("a different or invalid Master certificate already exists; refusing replacement: %w", err)
 		}
 		return existingMetadata, nil
+	}
+	return metadata, nil
+}
+
+
+func validateInternalServiceIdentity(identity pki.Identity) error {
+	if err := identity.Validate(); err != nil {
+		return err
+	}
+	if identity.Purpose != pki.PurposeInternalServiceServer && identity.Purpose != pki.PurposeInternalServiceClient {
+		return errors.New("service helper accepts only internal service server or client identities")
+	}
+	return nil
+}
+
+func runCreateServiceCSR(args []string) error {
+	if len(args) != 0 {
+		return errors.New("usage: euryphos-pki create-service-csr < identity.json")
+	}
+	store, err := systemStore()
+	if err != nil {
+		return err
+	}
+	request, err := decodeRequest(os.Stdin)
+	if err != nil {
+		return err
+	}
+	csr, err := createOrRetrieveServiceCSR(store, request.Identity)
+	if err != nil {
+		return err
+	}
+	_, err = os.Stdout.Write(csr)
+	return err
+}
+
+// createOrRetrieveServiceCSR is create-once per (service,purpose) slot. A lost
+// SSH response returns the same CSR; incomplete or mismatched key/CSR state
+// blocks replacement and requires a separately reviewed recovery procedure.
+func createOrRetrieveServiceCSR(store *pki.ProtectedStore, identity pki.Identity) ([]byte, error) {
+	if store == nil {
+		return nil, errors.New("PKI store is not configured")
+	}
+	if err := validateInternalServiceIdentity(identity); err != nil {
+		return nil, err
+	}
+	existingKey, keyErr := store.ReadIdentityKey(identity)
+	if keyErr == nil {
+		defer zero(existingKey)
+		existingCSR, csrErr := store.ReadIdentityCSR(identity)
+		if csrErr != nil {
+			return nil, fmt.Errorf("service identity key exists without its CSR record; refusing key replacement: %w", csrErr)
+		}
+		if err := pki.ValidateServiceCSR(existingCSR, existingKey, identity); err != nil {
+			return nil, fmt.Errorf("stored service identity CSR/key pair is invalid: %w", err)
+		}
+		return existingCSR, nil
+	}
+	if !isPKIPathMissing(keyErr) {
+		return nil, fmt.Errorf("inspect existing service identity key: %w", keyErr)
+	}
+	if _, csrErr := store.ReadIdentityCSR(identity); csrErr == nil {
+		return nil, errors.New("service identity CSR exists without its private key; refusing to generate a replacement key")
+	} else if !isPKIPathMissing(csrErr) {
+		return nil, fmt.Errorf("inspect existing service identity CSR: %w", csrErr)
+	}
+	request, err := pki.GenerateServiceCSR(identity)
+	if err != nil {
+		return nil, err
+	}
+	defer zero(request.PrivateKeyPEM)
+	if err := store.StoreIdentityKey(identity, request.PrivateKeyPEM); err != nil {
+		return nil, err
+	}
+	if err := store.StoreIdentityCSR(identity, request.CSRPEM); err != nil {
+		return nil, fmt.Errorf("service identity key was stored but its CSR could not be persisted; inspect protected PKI state before retrying: %w", err)
+	}
+	return request.CSRPEM, nil
+}
+
+func runIssueServiceCertificate(args []string) error {
+	if len(args) != 0 {
+		return errors.New("usage: euryphos-pki issue-service-certificate < request.json")
+	}
+	store, err := systemStore()
+	if err != nil {
+		return err
+	}
+	request, err := decodeRequest(os.Stdin)
+	if err != nil {
+		return err
+	}
+	metadata, err := issueAndStoreServiceCertificate(store, request, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(metadata)
+}
+
+func issueAndStoreServiceCertificate(store *pki.ProtectedStore, request helperRequest, now time.Time) (pki.CertificateMetadata, error) {
+	if store == nil {
+		return pki.CertificateMetadata{}, errors.New("PKI store is not configured")
+	}
+	if err := validateInternalServiceIdentity(request.Identity); err != nil {
+		return pki.CertificateMetadata{}, err
+	}
+	if now.IsZero() {
+		return pki.CertificateMetadata{}, errors.New("certificate issuance time is required")
+	}
+	if len(request.CSRPEM) == 0 || len(request.CSRPEM) > pki.MaxCSRBytes {
+		return pki.CertificateMetadata{}, errors.New("service identity CSR is empty or exceeds the size limit")
+	}
+	serviceKey, err := store.ReadIdentityKey(request.Identity)
+	if err != nil {
+		return pki.CertificateMetadata{}, fmt.Errorf("read target-held service identity key: %w", err)
+	}
+	defer zero(serviceKey)
+	if err := pki.ValidateServiceCSR(request.CSRPEM, serviceKey, request.Identity); err != nil {
+		return pki.CertificateMetadata{}, fmt.Errorf("service identity CSR does not match its stored key and approved identity: %w", err)
+	}
+	trust, err := store.ReadTrustedRoots()
+	if err != nil {
+		return pki.CertificateMetadata{}, fmt.Errorf("read installed CA trust roots: %w", err)
+	}
+	existing, readErr := store.ReadIdentityCertificate(request.Identity)
+	if readErr == nil {
+		metadata, validateErr := pki.ValidateIdentityCertificate(existing, serviceKey, trust, request.Identity, now)
+		if validateErr != nil {
+			return pki.CertificateMetadata{}, fmt.Errorf("an existing service certificate is present but is not valid for this identity; replacement is a separate approved workflow: %w", validateErr)
+		}
+		return metadata, nil
+	}
+	if !isPKIPathMissing(readErr) {
+		return pki.CertificateMetadata{}, fmt.Errorf("inspect existing service certificate before issuance: %w", readErr)
+	}
+	caChain, err := store.ReadCAChain()
+	if err != nil {
+		return pki.CertificateMetadata{}, fmt.Errorf("read installed online issuing chain: %w", err)
+	}
+	intermediateKey, err := store.ReadIntermediateKey()
+	if err != nil {
+		return pki.CertificateMetadata{}, fmt.Errorf("read online intermediate signing key: %w", err)
+	}
+	defer zero(intermediateKey)
+	_, intermediatePEM, err := pki.ValidateIntermediateBundle(caChain, intermediateKey, now)
+	if err != nil {
+		return pki.CertificateMetadata{}, fmt.Errorf("validate installed online issuing chain: %w", err)
+	}
+	leafPEM, err := pki.IssueServiceCertificate(intermediatePEM, intermediateKey, request.CSRPEM, request.Identity, now)
+	if err != nil {
+		return pki.CertificateMetadata{}, fmt.Errorf("issue service certificate: %w", err)
+	}
+	certificateChain := append(append([]byte(nil), leafPEM...), intermediatePEM...)
+	metadata, err := pki.ValidateIdentityCertificate(certificateChain, serviceKey, trust, request.Identity, now)
+	if err != nil {
+		return pki.CertificateMetadata{}, fmt.Errorf("validate newly issued service certificate: %w", err)
+	}
+	if err := store.StoreIdentityCertificate(request.Identity, certificateChain); err != nil {
+		existing, readErr := store.ReadIdentityCertificate(request.Identity)
+		if readErr != nil {
+			return pki.CertificateMetadata{}, fmt.Errorf("store issued service certificate: %w", err)
+		}
+		existingMetadata, validateErr := pki.ValidateIdentityCertificate(existing, serviceKey, trust, request.Identity, now)
+		if validateErr != nil {
+			return pki.CertificateMetadata{}, fmt.Errorf("a different or invalid service certificate already exists; refusing replacement: %w", err)
+		}
+		return existingMetadata, nil
+	}
+	return metadata, nil
+}
+
+func runInstallServiceCertificate(args []string) error {
+	if len(args) != 0 {
+		return errors.New("usage: euryphos-pki install-service-certificate < request.json")
+	}
+	store, err := systemStore()
+	if err != nil {
+		return err
+	}
+	request, err := decodeRequest(os.Stdin)
+	if err != nil {
+		return err
+	}
+	metadata, err := installServiceCertificate(store, request, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(metadata)
+}
+
+// installServiceCertificate imports a customer-signed service leaf. Trust roots
+// and identity certificates are create-once: a matching retry succeeds, while
+// a different pre-existing trust bundle or leaf requires an approved rotation.
+func installServiceCertificate(store *pki.ProtectedStore, request helperRequest, now time.Time) (pki.CertificateMetadata, error) {
+	if store == nil {
+		return pki.CertificateMetadata{}, errors.New("PKI store is not configured")
+	}
+	if err := validateInternalServiceIdentity(request.Identity); err != nil {
+		return pki.CertificateMetadata{}, err
+	}
+	if now.IsZero() {
+		return pki.CertificateMetadata{}, errors.New("certificate validation time is required")
+	}
+	if len(request.CertificateChainPEM) == 0 || len(request.CertificateChainPEM) > pki.MaxPEMBytes {
+		return pki.CertificateMetadata{}, errors.New("service certificate chain is empty or oversized")
+	}
+	key, err := store.ReadIdentityKey(request.Identity)
+	if err != nil {
+		return pki.CertificateMetadata{}, fmt.Errorf("read target-held service identity key: %w", err)
+	}
+	defer zero(key)
+	trust := request.TrustBundlePEM
+	if len(trust) == 0 {
+		trust, err = store.ReadTrustedRoots()
+		if err != nil {
+			return pki.CertificateMetadata{}, fmt.Errorf("read installed trust roots: %w", err)
+		}
+	}
+	metadata, err := pki.ValidateIdentityCertificate(request.CertificateChainPEM, key, trust, request.Identity, now)
+	if err != nil {
+		return pki.CertificateMetadata{}, err
+	}
+	existingTrust, trustErr := store.ReadTrustedRoots()
+	if trustErr == nil {
+		if len(request.TrustBundlePEM) > 0 && !bytes.Equal(existingTrust, request.TrustBundlePEM) {
+			return pki.CertificateMetadata{}, errors.New("a different trust bundle is already installed; trust replacement is a separately approved lifecycle operation")
+		}
+	} else if isPKIPathMissing(trustErr) {
+		if len(request.TrustBundlePEM) == 0 {
+			return pki.CertificateMetadata{}, errors.New("customer trust bundle is required before first certificate import")
+		}
+		if err := store.StoreTrustedRoots(request.TrustBundlePEM, now); err != nil {
+			return pki.CertificateMetadata{}, err
+		}
+	} else {
+		return pki.CertificateMetadata{}, trustErr
+	}
+	existing, certErr := store.ReadIdentityCertificate(request.Identity)
+	if certErr == nil {
+		if !bytes.Equal(existing, request.CertificateChainPEM) {
+			return pki.CertificateMetadata{}, errors.New("a different service certificate is already installed; certificate replacement is a separate approved workflow")
+		}
+		return metadata, nil
+	}
+	if !isPKIPathMissing(certErr) {
+		return pki.CertificateMetadata{}, certErr
+	}
+	if err := store.StoreIdentityCertificate(request.Identity, request.CertificateChainPEM); err != nil {
+		return pki.CertificateMetadata{}, err
 	}
 	return metadata, nil
 }

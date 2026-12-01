@@ -116,3 +116,50 @@ func TestBoundedSetupPKIBufferRejectsOverflow(t *testing.T) {
 		t.Fatal("zero-value buffer accepted output without a configured limit")
 	}
 }
+
+func TestSetupInternalServiceIdentitySeparatesPurposeAndRequiresDeploymentBinding(t *testing.T) {
+	masterClient, err := setupInternalServiceIdentity(setupPKIServiceIdentityRequest{
+		Service: "master", Purpose: pki.PurposeInternalServiceClient,
+		DeploymentID: "deployment-01", NodeID: "master-01",
+	})
+	if err != nil {
+		t.Fatalf("valid Master internal client identity rejected: %v", err)
+	}
+	if masterClient.Service != "master" || masterClient.Purpose != pki.PurposeInternalServiceClient || len(masterClient.DNSNames)+len(masterClient.IPAddresses) != 0 {
+		t.Fatalf("unexpected Master client identity: %#v", masterClient)
+	}
+	natsServer, err := setupInternalServiceIdentity(setupPKIServiceIdentityRequest{
+		Service: "nats", Purpose: pki.PurposeInternalServiceServer,
+		DeploymentID: "deployment-01", NodeID: "master-01",
+		DNSNames: []string{"nats.example.test"}, IPAddresses: []string{"192.0.2.20"},
+	})
+	if err != nil {
+		t.Fatalf("valid NATS server identity rejected: %v", err)
+	}
+	if natsServer.Service != "nats" || len(natsServer.DNSNames) != 1 {
+		t.Fatalf("unexpected NATS server identity: %#v", natsServer)
+	}
+	cases := []setupPKIServiceIdentityRequest{
+		{Service: "nats", Purpose: pki.PurposeInternalServiceClient, DeploymentID: "deployment-01", NodeID: "master-01", DNSNames: []string{"nats.example.test"}},
+		{Service: "sql", Purpose: pki.PurposeInternalServiceServer, DeploymentID: "deployment-01", NodeID: "master-01", DNSNames: []string{"sql.example.test"}},
+		{Service: "nats", Purpose: pki.PurposeInternalServiceServer, NodeID: "master-01", DNSNames: []string{"nats.example.test"}},
+		{Service: "master", Purpose: pki.PurposeBrowserHTTPS, DNSNames: []string{"console.example.test"}},
+	}
+	for i, request := range cases {
+		if _, err := setupInternalServiceIdentity(request); err == nil {
+			t.Errorf("invalid service identity case %d was accepted", i)
+		}
+	}
+}
+
+func TestSetupPKIHelperCommandIncludesInternalServiceOperations(t *testing.T) {
+	for _, operation := range []string{"create-service-csr", "issue-service-certificate", "install-service-certificate"} {
+		command, err := setupPKIHelperCommand(operation, true)
+		if err != nil {
+			t.Fatalf("internal service helper operation %q rejected: %v", operation, err)
+		}
+		if command != "sudo -n /opt/euryphos/current/euryphos-pki "+operation {
+			t.Fatalf("unexpected command for %q: %q", operation, command)
+		}
+	}
+}
