@@ -141,6 +141,34 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="field full"><label for="pki-trust-bundle">Customer trust root bundle PEM (required on first import; optional after a trust root is installed)</label><textarea id="pki-trust-bundle" rows="5" maxlength="1048576" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></div>
 <div class="actions"><button id="pki-import-button" onclick="importMasterPKICertificate()">Validate and import signed certificate</button></div>
 <div id="pki-import-status" class="notice hidden"></div>
+
+<hr>
+<h2>Optional: Euryphos two-tier private CA</h2>
+<p class="help">Use this path only when the deployment will use an Euryphos-managed CA. Customer PKI users can skip it. The offline root is generated and signed locally by this Setup workstation; only its public certificate and the signed issuing chain are sent to the Master. The encrypted root-key export must be backed up offline with its passphrase stored separately.</p>
+<div class="notice warn">The online intermediate signing key remains root-only on the Master. The offline root private key is never sent to the Master. Installing this chain stores trust material only; it does not activate TLS or start signing leaf certificates.</div>
+<h3>1. Create the offline root on this workstation</h3>
+<div class="grid">
+<div class="field"><label for="pki-root-passphrase">Offline root passphrase (minimum 16 characters)</label><input id="pki-root-passphrase" type="password" minlength="16" maxlength="4096" autocomplete="new-password"></div>
+<div class="field"><label for="pki-root-passphrase-confirm">Confirm offline root passphrase</label><input id="pki-root-passphrase-confirm" type="password" minlength="16" maxlength="4096" autocomplete="new-password"></div>
+</div>
+<div class="actions"><button id="pki-root-create-button" onclick="createOfflineRoot()">Generate offline root</button><button class="secondary" id="pki-root-cert-download" onclick="downloadOfflineRootCertificate()" disabled>Download root-ca.crt</button><button class="secondary" id="pki-root-key-download" onclick="downloadOfflineRootEncryptedKey()" disabled>Download encrypted root-ca.key.age</button></div>
+<div id="pki-root-status" class="notice hidden"></div>
+<h3>2. Generate the online intermediate CSR on the Master</h3>
+<p class="help">The helper creates the intermediate private key in the root-only PKI directory and records the public CSR. Repeating this step returns the same CSR; it does not rotate the key.</p>
+<div class="actions"><button id="pki-intermediate-csr-button" onclick="createIntermediatePKICSR()">Generate / retrieve intermediate CSR</button><button class="secondary" id="pki-intermediate-csr-download" onclick="downloadIntermediatePKICSR()" disabled>Download intermediate CSR</button></div>
+<div id="pki-intermediate-csr-status" class="notice hidden"></div>
+<div class="field"><label for="pki-intermediate-csr-output">Online intermediate CSR (public; signing key remains on Master)</label><textarea id="pki-intermediate-csr-output" rows="8" readonly spellcheck="false"></textarea></div>
+<h3>3. Sign the intermediate CSR locally with the offline root</h3>
+<div class="grid">
+<div class="field"><label for="pki-root-certificate-file">Offline root certificate file (root-ca.crt)</label><input id="pki-root-certificate-file" type="file" accept=".crt,.pem,application/x-pem-file"></div>
+<div class="field"><label for="pki-root-encrypted-key-file">Encrypted offline root key file (root-ca.key.age)</label><input id="pki-root-encrypted-key-file" type="file" accept=".age,text/plain"></div>
+<div class="field full"><label for="pki-root-sign-passphrase">Offline root passphrase</label><input id="pki-root-sign-passphrase" type="password" maxlength="4096" autocomplete="off"></div>
+</div>
+<div class="actions"><button id="pki-sign-intermediate-button" onclick="signIntermediateLocally()">Sign intermediate CSR locally</button></div>
+<div id="pki-sign-intermediate-status" class="notice hidden"></div>
+<div class="field"><label for="pki-ca-chain-output">Public issuing chain (intermediate followed by root)</label><textarea id="pki-ca-chain-output" rows="10" readonly spellcheck="false"></textarea></div>
+<div class="actions"><button id="pki-install-intermediate-button" onclick="installIntermediateChain()" disabled>Install public issuing chain on Master</button></div>
+<div id="pki-install-intermediate-status" class="notice hidden"></div>
 </section>
 </main>
 <script>
@@ -1621,6 +1649,101 @@ async function importMasterPKICertificate(){
   status.textContent="Certificate chain validated and stored without activation. Fingerprint SHA-256: "+data.fingerprint_sha256+
    " · serial: "+data.serial_number+" · expires: "+data.not_after+
    ". HTTP listeners and runtime trust configuration are unchanged.";
+ }catch(e){status.className="notice bad";status.textContent=e.message}
+ finally{button.disabled=false}
+}
+
+
+let generatedOfflineRootMaterial=null;
+function downloadTextFile(value,name,type){
+ if(!value)return;
+ const blob=new Blob([value],{type:type||"application/octet-stream"});
+ const url=URL.createObjectURL(blob);
+ const link=document.createElement("a");link.href=url;link.download=name;
+ document.body.append(link);link.click();link.remove();
+ setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+async function createOfflineRoot(){
+ const button=document.getElementById("pki-root-create-button");
+ const status=document.getElementById("pki-root-status");
+ const passphrase=document.getElementById("pki-root-passphrase").value;
+ const confirm=document.getElementById("pki-root-passphrase-confirm").value;
+ button.disabled=true;status.className="notice";status.textContent="Generating the root CA locally and encrypting its private-key export with age. The unencrypted key is held in memory only and is not written to disk.";status.classList.remove("hidden");
+ try{
+  const result=await api("/api/pki/create-offline-root",{passphrase,confirm_passphrase:confirm});
+  generatedOfflineRootMaterial=result.data;
+  document.getElementById("pki-root-cert-download").disabled=false;
+  document.getElementById("pki-root-key-download").disabled=false;
+  status.className="notice good";status.textContent="Offline root generated. Download both files, back them up offline, and store the passphrase separately. Do not upload the encrypted key to the Master.";
+ }catch(e){status.className="notice bad";status.textContent=e.message}
+ finally{
+  document.getElementById("pki-root-passphrase").value="";
+  document.getElementById("pki-root-passphrase-confirm").value="";
+  button.disabled=false;
+ }
+}
+function downloadOfflineRootCertificate(){
+ if(!generatedOfflineRootMaterial)return;
+ downloadTextFile(generatedOfflineRootMaterial.root_certificate_pem,"root-ca.crt","application/x-pem-file");
+}
+function downloadOfflineRootEncryptedKey(){
+ if(!generatedOfflineRootMaterial)return;
+ downloadTextFile(generatedOfflineRootMaterial.encrypted_root_key_age,"root-ca.key.age","text/plain");
+}
+async function createIntermediatePKICSR(){
+ const button=document.getElementById("pki-intermediate-csr-button");
+ const status=document.getElementById("pki-intermediate-csr-status");
+ button.disabled=true;status.className="notice";status.textContent="Creating or retrieving the Master-held issuing key and CSR through the verified SSH session…";status.classList.remove("hidden");
+ try{
+  const result=await api("/api/pki/create-intermediate-csr",{});
+  if(!result.data.csr_pem||!result.data.csr_pem.includes("BEGIN CERTIFICATE REQUEST"))throw new Error("The target returned an invalid intermediate CSR.");
+  document.getElementById("pki-intermediate-csr-output").value=result.data.csr_pem;
+  document.getElementById("pki-intermediate-csr-download").disabled=false;
+  status.className="notice good";status.textContent="Intermediate CSR is ready. The private signing key remains in the Master host's root-only PKI directory.";
+ }catch(e){status.className="notice bad";status.textContent=e.message}
+ finally{button.disabled=false}
+}
+function downloadIntermediatePKICSR(){
+ const value=document.getElementById("pki-intermediate-csr-output").value;
+ downloadTextFile(value,"euryphos-online-intermediate.csr","application/pkcs10");
+}
+async function signIntermediateLocally(){
+ const button=document.getElementById("pki-sign-intermediate-button");
+ const status=document.getElementById("pki-sign-intermediate-status");
+ const rootFile=document.getElementById("pki-root-certificate-file").files[0];
+ const keyFile=document.getElementById("pki-root-encrypted-key-file").files[0];
+ const csr=document.getElementById("pki-intermediate-csr-output").value;
+ const passphrase=document.getElementById("pki-root-sign-passphrase").value;
+ if(!rootFile||!keyFile||!csr||!passphrase){status.className="notice bad";status.textContent="Select the offline root certificate and encrypted key, retrieve the intermediate CSR, and enter the offline root passphrase.";status.classList.remove("hidden");return}
+ button.disabled=true;status.className="notice";status.textContent="Decrypting the offline root key in local Setup memory and signing the CSR. The root key is not sent over SSH or to the Master.";status.classList.remove("hidden");
+ try{
+  const [rootCertificate,encryptedRootKey]=await Promise.all([rootFile.text(),keyFile.text()]);
+  const result=await api("/api/pki/sign-intermediate",{
+   root_certificate_pem:rootCertificate,
+   encrypted_root_key_age:encryptedRootKey,
+   csr_pem:csr,
+   passphrase
+  });
+  if(!result.data.ca_chain_pem||!result.data.ca_chain_pem.includes("BEGIN CERTIFICATE"))throw new Error("The local signer returned an invalid issuing chain.");
+  document.getElementById("pki-ca-chain-output").value=result.data.ca_chain_pem;
+  document.getElementById("pki-install-intermediate-button").disabled=false;
+  status.className="notice good";status.textContent="Intermediate CSR signed locally. Only the public intermediate certificate and root certificate are in the output chain.";
+ }catch(e){status.className="notice bad";status.textContent=e.message}
+ finally{
+  document.getElementById("pki-root-sign-passphrase").value="";
+  button.disabled=false;
+ }
+}
+async function installIntermediateChain(){
+ const button=document.getElementById("pki-install-intermediate-button");
+ const status=document.getElementById("pki-install-intermediate-status");
+ const chain=document.getElementById("pki-ca-chain-output").value;
+ if(!chain){status.className="notice bad";status.textContent="Sign the online intermediate CSR with the offline root first.";status.classList.remove("hidden");return}
+ button.disabled=true;status.className="notice";status.textContent="Validating the intermediate/root chain against the Master-held intermediate key, then installing only public trust material…";status.classList.remove("hidden");
+ try{
+  const result=await api("/api/pki/install-intermediate",{ca_chain_pem:chain});
+  if(result.data.installed!==true)throw new Error("The Master did not confirm issuing-chain installation.");
+  status.className="notice good";status.textContent="The online issuing chain and public trust root are installed. The intermediate private key remains root-only on the Master. No leaf was issued and no TLS listener or runtime trust was activated.";
  }catch(e){status.className="notice bad";status.textContent=e.message}
  finally{button.disabled=false}
 }
