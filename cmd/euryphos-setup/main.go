@@ -63,6 +63,7 @@ func run() error {
 	mux.HandleFunc("POST /api/connect", app.requireLocalToken(app.connect))
 	mux.HandleFunc("POST /api/pki/create-master-csr", app.requireLocalToken(app.createMasterPKICSR))
 	mux.HandleFunc("POST /api/pki/import-master-certificate", app.requireLocalToken(app.importMasterPKICertificate))
+	mux.HandleFunc("POST /api/pki/issue-master-certificate", app.requireLocalToken(app.issueMasterPKICertificate))
 	mux.HandleFunc("POST /api/pki/create-offline-root", app.requireLocalToken(app.createOfflineRoot))
 	mux.HandleFunc("POST /api/pki/sign-intermediate", app.requireLocalToken(app.signOfflineIntermediate))
 	mux.HandleFunc("POST /api/pki/create-intermediate-csr", app.requireLocalToken(app.createIntermediatePKICSR))
