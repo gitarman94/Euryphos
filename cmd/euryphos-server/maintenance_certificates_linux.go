@@ -39,6 +39,16 @@ type maintenanceCertificateItem struct {
 	Metadata             pki.CertificateMetadata `json:"metadata"`
 }
 
+type maintenanceCACertificateItem struct {
+	Slot             string                  `json:"slot"`
+	Label            string                  `json:"label"`
+	ValidationStatus string                  `json:"validation_status"`
+	ValidationError  string                  `json:"validation_error,omitempty"`
+	ChainLength      int                     `json:"chain_length,omitempty"`
+	DaysUntilExpiry  *int                    `json:"days_until_expiry,omitempty"`
+	Metadata         pki.CertificateMetadata `json:"metadata"`
+}
+
 func maintenanceCertificateSlots() []maintenanceCertificateSlot {
 	return []maintenanceCertificateSlot{
 		{ID: "master-browser", Label: "Master browser HTTPS", Purpose: pki.PurposeBrowserHTTPS, Service: "master", Browser: true},
@@ -68,12 +78,15 @@ func (s *Server) maintenanceCertificateInventory(w http.ResponseWriter, r *http.
 		item := inspectMaintenanceCertificate(store, slot, trustPEM, trustErr, httpsEnabled, serverName, now)
 		items = append(items, item)
 	}
+	caCertificates := inspectMaintenanceCACertificates(store, now)
 	write(w, 200, response{
 		"generated_at": now.Format(time.RFC3339),
 		"https_enabled": httpsEnabled,
 		"https_server_name": serverName,
 		"items": items,
 		"count": len(items),
+		"ca_certificates": caCertificates,
+		"ca_certificate_count": len(caCertificates),
 		"private_keys_exposed": false,
 	})
 }
@@ -276,3 +289,168 @@ func intPointer(value int) *int {
 	return &value
 }
 
+func inspectMaintenanceCACertificates(store *pki.ProtectedStore, now time.Time) []maintenanceCACertificateItem {
+	items := make([]maintenanceCACertificateItem, 0, 2)
+	if store == nil {
+		return append(items, maintenanceCACertificateItem{
+			Slot: "trusted-roots", Label: "Trusted root CA bundle",
+			ValidationStatus: "unavailable",
+			ValidationError: "protected PKI store is not configured",
+		})
+	}
+	rootsPEM, rootsErr := store.ReadTrustedRoots()
+	if rootsErr != nil {
+		status := "unavailable"
+		if errors.Is(rootsErr, os.ErrNotExist) {
+			status = "not_installed"
+		}
+		items = append(items, maintenanceCACertificateItem{
+			Slot: "trusted-roots", Label: "Trusted root CA bundle",
+			ValidationStatus: status,
+			ValidationError: "protected trusted-root bundle could not be read",
+		})
+	} else {
+		roots, parseErr := parseCertificatePEM(rootsPEM, maxTrustedRoots, "trusted root bundle")
+		if parseErr != nil || len(roots) == 0 {
+			items = append(items, maintenanceCACertificateItem{
+				Slot: "trusted-roots", Label: "Trusted root CA bundle",
+				ValidationStatus: "malformed",
+				ValidationError: "stored trusted-root bundle is not valid bounded CA PEM",
+			})
+		} else {
+			for index, root := range roots {
+				item := inspectMaintenanceCACertificate(
+					fmt.Sprintf("trusted-root-%d", index+1),
+					fmt.Sprintf("Trusted root CA %d", index+1),
+					root, len(roots), nil, now,
+				)
+				if !root.IsCA || !root.BasicConstraintsValid || root.KeyUsage&x509.KeyUsageCertSign == 0 {
+					item.ValidationStatus = "invalid_ca"
+					item.ValidationError = "trusted root entry is not a certificate-signing CA"
+				}
+				items = append(items, item)
+			}
+		}
+	}
+
+	chainPEM, chainErr := store.ReadCAChain()
+	if chainErr != nil {
+		status := "unavailable"
+		if errors.Is(chainErr, os.ErrNotExist) {
+			status = "not_installed"
+		}
+		items = append(items, maintenanceCACertificateItem{
+			Slot: "online-intermediate", Label: "Online issuing intermediate",
+			ValidationStatus: status,
+			ValidationError: "protected online issuing certificate chain could not be read",
+		})
+		return items
+	}
+	chain, parseErr := parseCertificatePEM(chainPEM, maxCertificateChain, "online CA chain")
+	if parseErr != nil || len(chain) == 0 {
+		items = append(items, maintenanceCACertificateItem{
+			Slot: "online-intermediate", Label: "Online issuing intermediate",
+			ValidationStatus: "malformed",
+			ValidationError: "stored online issuing chain is not valid bounded CA PEM",
+		})
+		return items
+	}
+	intermediate := chain[0]
+	item := inspectMaintenanceCACertificate(
+		"online-intermediate", "Online issuing intermediate",
+		intermediate, len(chain), chain[1:], now,
+	)
+	if !intermediate.IsCA || !intermediate.BasicConstraintsValid || intermediate.KeyUsage&x509.KeyUsageCertSign == 0 {
+		item.ValidationStatus = "invalid_ca"
+		item.ValidationError = "online issuing certificate is not a certificate-signing CA"
+		items = append(items, item)
+		return items
+	}
+	if rootsErr != nil {
+		item.ValidationStatus = "trust_unavailable"
+		item.ValidationError = "trusted-root bundle is unavailable; intermediate chain cannot be verified"
+		items = append(items, item)
+		return items
+	}
+	roots, rootParseErr := parseCertificatePEM(rootsPEM, maxTrustedRoots, "trusted root bundle")
+	if rootParseErr != nil || len(roots) == 0 {
+		item.ValidationStatus = "trust_unavailable"
+		item.ValidationError = "trusted-root bundle is malformed or empty; intermediate chain cannot be verified"
+		items = append(items, item)
+		return items
+	}
+	rootPool := x509.NewCertPool()
+	for _, root := range roots {
+		if root.IsCA && root.BasicConstraintsValid && root.KeyUsage&x509.KeyUsageCertSign != 0 {
+			rootPool.AddCert(root)
+		}
+	}
+	intermediatePool := x509.NewCertPool()
+	for _, certificate := range chain[1:] {
+		if certificate.IsCA && certificate.BasicConstraintsValid && certificate.KeyUsage&x509.KeyUsageCertSign != 0 {
+			intermediatePool.AddCert(certificate)
+		}
+	}
+	if _, verifyErr := intermediate.Verify(x509.VerifyOptions{
+		Roots: rootPool, Intermediates: intermediatePool,
+		CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
+	}); verifyErr != nil {
+		if now.Before(intermediate.NotBefore) {
+			item.ValidationStatus = "not_yet_valid"
+			item.ValidationError = "online intermediate validity has not started"
+		} else if !now.Before(intermediate.NotAfter) {
+			item.ValidationStatus = "expired"
+			item.ValidationError = "online intermediate validity has ended"
+		} else {
+			item.ValidationStatus = "invalid_or_untrusted"
+			item.ValidationError = "online intermediate chain does not validate to the protected trusted-root bundle"
+		}
+	} else {
+		item.ValidationStatus = maintenanceCAExpiryStatus(intermediate.NotAfter.Sub(now))
+	}
+	items = append(items, item)
+	return items
+}
+
+func inspectMaintenanceCACertificate(slot, label string, certificate *x509.Certificate, chainLength int, intermediates []*x509.Certificate, now time.Time) maintenanceCACertificateItem {
+	item := maintenanceCACertificateItem{
+		Slot: slot, Label: label, ChainLength: chainLength,
+		ValidationStatus: "invalid_ca",
+	}
+	if certificate == nil {
+		item.ValidationStatus = "malformed"
+		item.ValidationError = "certificate is unavailable"
+		return item
+	}
+	item.Metadata = maintenancePublicCertificateMetadata(certificate)
+	remaining := certificate.NotAfter.Sub(now)
+	item.DaysUntilExpiry = intPointer(int(math.Ceil(remaining.Hours() / 24)))
+	switch {
+	case !certificate.IsCA || !certificate.BasicConstraintsValid || certificate.KeyUsage&x509.KeyUsageCertSign == 0:
+		item.ValidationStatus = "invalid_ca"
+		item.ValidationError = "certificate is not a certificate-signing CA"
+	case now.Before(certificate.NotBefore):
+		item.ValidationStatus = "not_yet_valid"
+		item.ValidationError = "CA certificate validity has not started"
+	case remaining <= 0:
+		item.ValidationStatus = "expired"
+		item.ValidationError = "CA certificate validity has ended"
+	default:
+		item.ValidationStatus = maintenanceCAExpiryStatus(remaining)
+	}
+	_ = intermediates
+	return item
+}
+
+func maintenanceCAExpiryStatus(remaining time.Duration) string {
+	switch {
+	case remaining <= 0:
+		return "expired"
+	case remaining <= 30*24*time.Hour:
+		return "expires_within_30_days"
+	case remaining <= 90*24*time.Hour:
+		return "expires_within_90_days"
+	default:
+		return "valid"
+	}
+}
