@@ -25,6 +25,7 @@ const (
 	caChainFile         = "ca-chain.pem"
 	trustedRootsFile    = "trust-roots.pem"
 	masterKeyFile       = "tls.key"
+	masterCSRFile       = "tls.csr"
 	masterCertFile      = "tls.crt"
 )
 
@@ -211,6 +212,32 @@ func (s *ProtectedStore) ReadMasterKey() ([]byte, error) {
 	}
 	return readProtectedFile(filepath.Join(s.rootPath, servicesDirectory, masterDirectory, masterKeyFile),
 		s.rootUID, s.serviceGID, 0640, MaxPEMBytes)
+}
+
+func (s *ProtectedStore) StoreMasterCSR(csrPEM []byte) error {
+	if len(csrPEM) == 0 || len(csrPEM) > MaxCSRBytes {
+		return errors.New("Master CSR is empty or exceeds the size limit")
+	}
+	csr, err := parseCSR(csrPEM)
+	if err != nil {
+		return fmt.Errorf("refuse invalid Master CSR: %w", err)
+	}
+	if err := csr.CheckSignature(); err != nil {
+		return fmt.Errorf("refuse Master CSR with invalid signature: %w", err)
+	}
+	if err := s.EnsureLayout(); err != nil {
+		return err
+	}
+	return writeNewFile(filepath.Join(s.rootPath, servicesDirectory, masterDirectory, masterCSRFile),
+		csrPEM, s.rootUID, s.serviceGID, 0640)
+}
+
+func (s *ProtectedStore) ReadMasterCSR() ([]byte, error) {
+	if err := s.verifyServiceLayout(); err != nil {
+		return nil, err
+	}
+	return readProtectedFile(filepath.Join(s.rootPath, servicesDirectory, masterDirectory, masterCSRFile),
+		s.rootUID, s.serviceGID, 0640, MaxCSRBytes)
 }
 
 func (s *ProtectedStore) StoreMasterCertificate(certChainPEM []byte) error {
