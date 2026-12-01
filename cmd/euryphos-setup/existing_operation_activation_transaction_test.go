@@ -60,7 +60,14 @@ func TestActivationTransactionCommandRequiresEveryRecoveryGateAndExactPublishedF
 	op.FinalRollbackOffHostVerifiedAt=ptrTime(now.Add(6*time.Minute))
 	op.FinalRollbackOffHostSizeBytes=5000;op.FinalRollbackOffHostSHA256=op.FinalRollbackBackupSHA256
 	op.FinalRollbackOffHostDestination=operation.OffHostDestination
+	executionPreflightAt:=now.Add(6*time.Minute+30*time.Second)
+	op.ActivationExecutionPreflightAt=&executionPreflightAt
+	op.ActivationExecutionPreflightSHA256=strings.Repeat("e",64)
 	op.PublishedAt=ptrTime(now.Add(90*time.Second))
+	op.Steps=append(op.Steps,setupOperationStep{
+		Name:"activation_execution_preflight",Status:"succeeded",
+		StartedAt:&executionPreflightAt,FinishedAt:&executionPreflightAt,
+	})
 	op.PublishedReleasePath=op.ActivationBaseline.TargetReleasePath
 	op.PublishedVersionDirName=publishedDirName
 	op.PublishedVersion=evidence.VersionTag
