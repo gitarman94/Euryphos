@@ -47,11 +47,18 @@ func ValidateMaterials(deploymentID, nodeID string, serverCertificatePEM, server
 	return nil
 }
 
-// Render returns a fail-closed NATS configuration for one Master-to-NATS
-// client identity. Call ValidateMaterials before writing or activating this
-// configuration. NATS maps the client's URI SAN to the configured user;
-// publish and subscribe are separately restricted to the health-probe subject.
-func Render(deploymentID, nodeID string) ([]byte, error) {
+// RenderValidated returns a NATS configuration only after both role-specific
+// certificate chains, key pairs, EKUs and exact SANs have been validated.
+func RenderValidated(deploymentID, nodeID string, serverCertificatePEM, serverKeyPEM, clientCertificatePEM, clientKeyPEM, trustBundlePEM []byte, now time.Time) ([]byte, error) {
+	if err := ValidateMaterials(deploymentID, nodeID, serverCertificatePEM, serverKeyPEM, clientCertificatePEM, clientKeyPEM, trustBundlePEM, now); err != nil {
+		return nil, err
+	}
+	return render(deploymentID, nodeID)
+}
+
+// render returns the fixed fail-closed NATS configuration after the caller
+// has established the certificate-material preconditions.
+func render(deploymentID, nodeID string) ([]byte, error) {
 	identity := pki.Identity{
 		Purpose: pki.PurposeInternalServiceClient,
 		Service: "master",
