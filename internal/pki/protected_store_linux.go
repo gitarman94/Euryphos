@@ -41,8 +41,9 @@ type ProtectedStore struct {
 }
 
 // NewProtectedStore creates a fixed-root store. Production uses
-// /etc/euryphos/pki, root:root ownership and the euryphos service group.
-// Tests may inject a private temporary root owned by the current user.
+// /etc/euryphos/pki, root-owned public paths, and separate euryphos/nats
+// groups for Master and NATS private-key files. Tests may inject a private
+// temporary root owned by the current user.
 func NewProtectedStore(rootPath string, rootUID, rootGID, serviceGID uint32) (*ProtectedStore, error) {
 	if !filepath.IsAbs(rootPath) || filepath.Clean(rootPath) != rootPath ||
 		strings.Contains(rootPath, "..") || rootPath == "/" {
@@ -61,9 +62,9 @@ func NewProtectedStore(rootPath string, rootUID, rootGID, serviceGID uint32) (*P
 	return NewProtectedStoreWithServiceGroups(rootPath, rootUID, rootGID, serviceGID, natsGID)
 }
 
-// NewProtectedStoreWithServiceGroups assigns NATS identity directories to a
-// distinct OS group. The legacy constructor deliberately keeps test and
-// non-NATS callers compatible by using one group for both services.
+// NewProtectedStoreWithServiceGroups assigns NATS identity files to a
+// distinct OS group. The legacy constructor uses one group for temporary
+// test stores and resolves the nats group automatically for the system path.
 func NewProtectedStoreWithServiceGroups(rootPath string, rootUID, rootGID, serviceGID, natsGID uint32) (*ProtectedStore, error) {
 	if !filepath.IsAbs(rootPath) || filepath.Clean(rootPath) != rootPath ||
 		strings.Contains(rootPath, "..") || rootPath == "/" {
@@ -92,8 +93,8 @@ func (s *ProtectedStore) EnsureLayout() error {
 		return errors.New("PKI store is not configured")
 	}
 	if s.rootPath == SystemPKIRoot {
-		// Parent directories are root-owned and execute-only. Neither service
-		// group can list configuration or sibling service identities.
+		// Parent directories are root-owned and traversable by both services.
+		// Private keys remain protected by their role-specific file groups.
 		if err := ensureDirectory(filepath.Dir(s.rootPath), s.rootUID, s.rootGID, 0755); err != nil {
 			return fmt.Errorf("prepare Euryphos configuration parent for PKI access: %w", err)
 		}
