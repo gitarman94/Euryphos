@@ -342,3 +342,34 @@ func TestProtectedStoreKeepsInternalServiceIdentitiesInSeparateSlots(t *testing.
 		t.Fatal("unknown service identity was accepted into protected storage")
 	}
 }
+
+func TestProtectedStoreSelectsDedicatedIdentityGroups(t *testing.T) {
+	base := t.TempDir()
+	masterGID := uint32(os.Getgid())
+	natsGID := masterGID + 1
+	store, err := NewProtectedStoreWithServiceGroups(
+		filepath.Join(base, "pki"), uint32(os.Getuid()), uint32(os.Getgid()), masterGID, natsGID,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	master := Identity{Purpose: PurposeInternalServiceClient, Service: "master", DeploymentID: "d1", NodeID: "m1"}
+	natsServer := Identity{Purpose: PurposeInternalServiceServer, Service: "nats", DeploymentID: "d1", NodeID: "m1"}
+	natsClient := Identity{Purpose: PurposeInternalServiceClient, Service: "nats", DeploymentID: "d1", NodeID: "m1"}
+	for _, test := range []struct {
+		identity Identity
+		want     uint32
+	}{
+		{master, masterGID},
+		{natsServer, natsGID},
+		{natsClient, natsGID},
+	} {
+		got, err := store.identityGroup(test.identity)
+		if err != nil {
+			t.Fatalf("resolve %s group: %v", test.identity.Service, err)
+		}
+		if got != test.want {
+			t.Errorf("%s/%s group = %d, want %d", test.identity.Service, test.identity.Purpose, got, test.want)
+		}
+	}
+}
