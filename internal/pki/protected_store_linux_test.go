@@ -33,15 +33,15 @@ func TestProtectedStoreCreatesRestrictedLayout(t *testing.T) {
 		path string
 		mode os.FileMode
 	}{
-		{root, 0711},
+		{root, 0755},
 		{filepath.Join(root, privateDirectory), 0700},
 		{filepath.Join(root, trustDirectory), 0755},
-		{filepath.Join(root, servicesDirectory), 0711},
+		{filepath.Join(root, servicesDirectory), 0755},
 		{filepath.Join(root, servicesDirectory, masterDirectory), 0750},
 		{filepath.Join(root, servicesDirectory, "master-internal_service_server"), 0750},
 		{filepath.Join(root, servicesDirectory, "master-internal_service_client"), 0750},
-		{filepath.Join(root, servicesDirectory, "nats-internal_service_server"), 0750},
-		{filepath.Join(root, servicesDirectory, "nats-internal_service_client"), 0750},
+		{filepath.Join(root, servicesDirectory, "nats-internal_service_server"), 0755},
+		{filepath.Join(root, servicesDirectory, "nats-internal_service_client"), 0755},
 	}
 	for _, directory := range directories {
 		info, err := os.Stat(directory.path)
@@ -320,6 +320,18 @@ func TestProtectedStoreKeepsInternalServiceIdentitiesInSeparateSlots(t *testing.
 			t.Fatal(err)
 		}
 		keyPath := filepath.Join(root, servicesDirectory, directory, masterKeyFile)
+		csrPath := filepath.Join(root, servicesDirectory, directory, masterCSRFile)
+		csrInfo, err := os.Stat(csrPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantCSRMode := os.FileMode(0640)
+		if identity.Service == "nats" {
+			wantCSRMode = 0644
+		}
+		if csrInfo.Mode().Perm() != wantCSRMode {
+			t.Errorf("%s CSR mode = %04o, want %04o", csrPath, csrInfo.Mode().Perm(), wantCSRMode)
+		}
 		info, err := os.Stat(keyPath)
 		if err != nil {
 			t.Fatal(err)
@@ -404,9 +416,9 @@ func TestProtectedStoreMigratesOnlyKnownLegacyDirectoryModes(t *testing.T) {
 		t.Fatalf("known legacy layout was not migrated: %v", err)
 	}
 	for path, want := range map[string]os.FileMode{
-		root: 0711,
+		root: 0755,
 		filepath.Join(root, trustDirectory): 0755,
-		filepath.Join(root, servicesDirectory): 0711,
+		filepath.Join(root, servicesDirectory): 0755,
 		filepath.Join(root, privateDirectory): 0700,
 		filepath.Join(root, servicesDirectory, masterDirectory): 0750,
 	} {
