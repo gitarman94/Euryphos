@@ -30,6 +30,7 @@
 - **P1.5 and P1.6.1 merged:** PR #3 (single-node product update and Maintenance-to-Setup handoff) and PR #4 (purpose-bound X.509 validation) are merged into `main`. The merge commits passed main-branch CI: [P1.5 run 46632526375](https://github.com/gitarman94/Euryphos/actions/runs/46632526375), [P1.6.1 run 46632608084](https://github.com/gitarman94/Euryphos/actions/runs/46632608084).
 - **P1.6.2 merged (PR #6):** the initial CA/key-storage implementation is integrated into `main` at merge commit `4d59beb54608ef889342de1caa6d956101e4aa66`. It includes P-256 offline-root/online-intermediate issuance primitives, age v1.2.1 encrypted offline-root export/import, Linux fixed-path protected storage, the constrained PKI helper, release/source-build packaging and crypto/storage/helper tests. Full validation passed on the branch and documentation heads ([run 46644496328](https://github.com/gitarman94/Euryphos/actions/runs/46644496328), [run 46646821058](https://github.com/gitarman94/Euryphos/actions/runs/46646821058)). The installer sets `/etc/euryphos` to `root:euryphos 0750`; `euryphos.env` remains `root:root 0600`. This is an initial implementation slice, not full qualification: age CLI interoperability, storage failure injection and actual target owner/mode/SELinux qualification remain open. No listener/runtime trust is activated.
 - **P1.6.3 merged (PR #7):** the Setup certificate workflows are integrated into `main` at merge commit `1d841a039eb7173ea0c090bd804a0f207d32ca6e`, on top of P1.6.2. It adds the Master browser customer-PKI/internal-CA CSR/import/issuance path and isolated internal service slots for Master-to-NATS client, NATS server and future cluster-client identities. The implementation is CI-validated; certificates remain inactive and NATS itself is not integrated. Full post-merge main CI passed ([run 46662634102](https://github.com/gitarman94/Euryphos/actions/runs/46662634102)); the documentation/status follow-up also passed ([run 46663102427](https://github.com/gitarman94/Euryphos/actions/runs/46663102427)). Remaining P1.6.3 qualification includes rotation/rollback, revocation semantics, offline-root/intermediate recovery, filesystem failure injection, target owner/mode/SELinux checks and future dedicated service-account groups.
+- **P1.6.4a browser HTTPS runtime (draft PR #8):** adds an opt-in TLS listener that serves the browser console and same-origin browser API together. It reads the already-provisioned Master key/certificate/trust bundle from fixed protected storage, validates the configured DNS/IP SAN and explicit trust chain at startup, requires TLS 1.2 or later, sets HSTS, and forces secure cookies. With HTTPS enabled the old browser UI listener is not opened; the existing HTTP API remains for current agents and Setup compatibility. HTTPS is disabled by default and enabled-mode startup fails closed on missing/invalid certificate material. Focused tests cover configuration parsing, wrong SAN, untrusted/expired certificates, browser/API routing and HSTS. PR #8 is draft pending GitHub Actions validation and review; no production listener is enabled by this code. This slice does not add agent mTLS, NATS TLS, rotation/revocation or Maintenance certificate lifecycle.
 - The disposable Euryphos application-update/recovery drill remains a separate qualification task; it does not block certificate implementation. Keep multi-node mutation disabled until its prerequisites are implemented and qualified. No live deployment was modified.
 
 ## Product boundaries
@@ -219,12 +220,23 @@ The multi-role code and regression tests passed the full GitHub Actions validati
  
 ### P1.6.4 Runtime trust enforcement and Maintenance lifecycle
 
-- Add HTTPS for the Main Server UI/API and verified TLS/mTLS where required; do not provide a trust-all or `TrustServerCertificate` bypass.
-- Master↔NATS uses mTLS plus NATS authentication and subject-level authorization.
+**P1.6.4a — browser HTTPS runtime (draft PR #8; validation/review pending)**
+
+- The Main Server can opt into a browser HTTPS listener using `EURYPHOS_HTTPS_ENABLED=true`, `EURYPHOS_HTTPS_SERVER_NAME=<DNS-or-IP-SAN>` and optional `EURYPHOS_HTTPS_LISTEN` (default `:443`). The setting is off by default to preserve existing installations.
+- The Linux server reads the Master browser key, certificate chain and explicit trust roots from the fixed root-owned PKI store. Startup verifies key correspondence, the configured DNS/IP SAN, the browser-server EKU, certificate validity and the trusted chain. A missing/invalid identity is a startup error; it does not fall back to cleartext when HTTPS is enabled.
+- Browser UI pages and browser-origin API calls share the same TLS listener. TLS 1.2 is the minimum, HSTS is emitted on TLS responses and session cookies are forced secure. The legacy UI listener is not opened in HTTPS mode.
+- The existing HTTP API listener remains for current agents and workstation Setup compatibility. It is not protected by this increment and must be restricted to trusted networks. Agent TLS/mTLS is not yet implemented. This is therefore not a claim that all Main Server traffic is encrypted.
+- Focused tests cover flag parsing, invalid server name/SAN, untrusted and expired certificates, same-origin UI/API routing and HSTS. GitHub Actions must pass before merging; no listener is enabled by default or on a live deployment by this code change.
+
+**Remaining P1.6.4 work**
+
+- Complete certificate lifecycle integration in Maintenance: inventory, issuer/fingerprint/serial/purpose/identity/expiry status, expiry warnings, leaf renewal/replacement and safe rollback. Key material must never be returned to the browser or persisted in the ordinary database or audit log.
+- Add verified TLS/mTLS for endpoint-agent transport and secure enrollment; plan a backwards-compatible agent rollout and explicit legacy-HTTP retirement instead of silently breaking deployed agents.
+- Master↔NATS uses mTLS plus NATS authentication and subject-level authorization once NATS runtime is implemented.
 - NATS cluster routes use separately configured cluster TLS/mTLS.
 - Master↔SQL Server uses verified server TLS/hostname plus least-privilege database credentials; do not assume ordinary SQL Server TDS uses the same client-certificate mTLS model as NATS.
-- Maintenance monitors expiry and supports leaf renewal/replacement; CA-root/topology migrations invoke a reviewed Setup operation.
-- Acceptance: invalid, untrusted, wrong-host and expired peer certificates fail closed; renewal can be completed without exposing private keys.
+- CA/root/intermediate recovery, certificate rotation overlap, revocation semantics, filesystem failure injection and actual target owner/mode/SELinux qualification remain required; certificate expiry must never be handled by silently disabling validation.
+- Acceptance: invalid, untrusted, wrong-host and expired peer certificates fail closed; renewal/rotation can complete with old identity retained until a health-checked switch, and no private keys are exposed to the browser, UI, logs or journals.
 
 ## P1.7 — Cross-distribution Linux server deployment
 

@@ -16,7 +16,7 @@ MANIFEST_DIR="${DATA_DIR}/deployment"
 MANIFEST_FILE="${MANIFEST_DIR}/manifest.json"
 SERVICE="euryphos.service"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-12-01.1"
+INSTALLER_REVISION="2026-12-01.2"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -187,6 +187,7 @@ offer_container_reboot() {
 
 show_web_access() {
   local listen_addr port api_addr api_port addresses ip found=0 cookie_secure api_host api_base
+  local https_enabled https_addr https_port https_name
   listen_addr="$(read_env_value EURYPHOS_LISTEN)"
   listen_addr="${listen_addr:-:8080}"
   port="${listen_addr##*:}"
@@ -194,9 +195,15 @@ show_web_access() {
   api_addr="${api_addr:-:80}"
   api_port="${api_addr##*:}"
   cookie_secure="$(read_env_value EURYPHOS_COOKIE_SECURE)"
+  https_enabled="$(read_env_value EURYPHOS_HTTPS_ENABLED)"
+  https_enabled="${https_enabled,,}"
+  https_addr="$(read_env_value EURYPHOS_HTTPS_LISTEN)"
+  https_addr="${https_addr:-:443}"
+  https_port="${https_addr##*:}"
+  https_name="$(read_env_value EURYPHOS_HTTPS_SERVER_NAME)"
   ui_section "5/5  Installation complete"
   if systemctl is-active --quiet "$SERVICE" 2>/dev/null; then
-    ui_ok "Euryphos service is active; API and web UI health checks passed."
+    ui_ok "Euryphos service is active; listener health checks passed."
   else
     ui_warn "The update is staged; the service was inactive before upgrade and remains stopped."
     ui_warn "Start it when ready with: systemctl start $SERVICE"
@@ -209,34 +216,55 @@ show_web_access() {
   for ip in $addresses; do
     case "$ip" in *:*|127.*|169.254.*) continue ;; esac
     api_host="$ip"
-    printf '  Web UI:   http://%s:%s/login\n' "$ip" "$port"
+    if [[ "$https_enabled" == "true" || "$https_enabled" == "1" || "$https_enabled" == "t" ]]; then
+      if [[ "$https_port" == "443" ]]; then
+        printf '  Browser:  https://%s/login\n' "${https_name:-<certificate-name>}"
+      else
+        printf '  Browser:  https://%s:%s/login\n' "${https_name:-<certificate-name>}" "$https_port"
+      fi
+    else
+      printf '  Web UI:   http://%s:%s/login\n' "$ip" "$port"
+    fi
     if [[ "$api_port" == "80" ]]; then
       api_base="http://${api_host}"
     else
       api_base="http://${api_host}:${api_port}"
     fi
-    printf '  Agent API: %s\n' "$api_base"
+    printf '  Agent/Setup API: %s\n' "$api_base"
     found=1
   done
   if (( found == 0 )); then
-    printf '  Web UI:   http://<CT-IPv4>:%s/login\n' "$port"
-    if [[ "$api_port" == "80" ]]; then
-      printf '  Agent API: http://<CT-IPv4>\n'
+    if [[ "$https_enabled" == "true" || "$https_enabled" == "1" || "$https_enabled" == "t" ]]; then
+      if [[ "$https_port" == "443" ]]; then
+        printf '  Browser:  https://%s/login\n' "${https_name:-<certificate-name>}"
+      else
+        printf '  Browser:  https://%s:%s/login\n' "${https_name:-<certificate-name>}" "$https_port"
+      fi
     else
-      printf '  Agent API: http://<CT-IPv4>:%s\n' "$api_port"
+      printf '  Web UI:   http://<CT-IPv4>:%s/login\n' "$port"
+    fi
+    if [[ "$api_port" == "80" ]]; then
+      printf '  Agent/Setup API: http://<CT-IPv4>\n'
+    else
+      printf '  Agent/Setup API: http://<CT-IPv4>:%s\n' "$api_port"
     fi
     printf '  Find the CT IPv4 address in Proxmox or run: ip -4 -brief address\n'
   fi
-  if [[ "$cookie_secure" == "true" ]]; then
+  if [[ "$https_enabled" == "true" || "$https_enabled" == "1" || "$https_enabled" == "t" ]]; then
+    ui_ok "Browser HTTPS is enabled; secure session cookies are enforced."
+    ui_warn "The agent/Setup API remains plaintext HTTP on TCP ${api_port}; restrict it to trusted networks."
+    ui_warn "IPv4-only listeners: browser HTTPS TCP ${https_port}; agent/Setup API TCP ${api_port}."
+  elif [[ "$cookie_secure" == "true" ]]; then
     printf '\n'
     ui_warn "Secure cookies are enabled. Authenticated browser sessions require HTTPS."
     ui_warn "Use a trusted HTTPS reverse proxy before normal browser login or external exposure."
+    ui_warn "Both listeners are IPv4-only: web UI TCP ${port}; agent/API TCP ${api_port}."
   else
     printf '\n'
     ui_warn "Secure cookies are disabled. Use the HTTP UI/API only on an isolated trusted network; enable HTTPS before exposure."
+    ui_warn "Both listeners are IPv4-only: web UI TCP ${port}; agent/API TCP ${api_port}."
   fi
-  ui_warn "Both listeners are IPv4-only: web UI TCP ${port}; agent/API TCP ${api_port}."
-  ui_warn "Do not expose either raw HTTP listener directly to the public internet."
+  ui_warn "Do not expose raw HTTP listeners directly to the public internet."
 }
 
 case "$MODE" in
@@ -1071,14 +1099,27 @@ fi
 API_LISTEN_ADDR="$(read_env_value EURYPHOS_API_LISTEN)"
 API_LISTEN_ADDR="${API_LISTEN_ADDR:-:80}"
 API_PORT="${API_LISTEN_ADDR##*:}"
+HTTPS_ENABLED="$(read_env_value EURYPHOS_HTTPS_ENABLED)"
+HTTPS_ENABLED="${HTTPS_ENABLED,,}"
+HTTPS_MODE=0
+case "$HTTPS_ENABLED" in true|1|t) HTTPS_MODE=1 ;; esac
 UI_LISTEN_ADDR="$(read_env_value EURYPHOS_LISTEN)"
 UI_LISTEN_ADDR="${UI_LISTEN_ADDR:-:8080}"
 UI_PORT="${UI_LISTEN_ADDR##*:}"
-for listener in "$API_PORT" "$UI_PORT"; do
+HTTPS_LISTEN_ADDR="$(read_env_value EURYPHOS_HTTPS_LISTEN)"
+HTTPS_LISTEN_ADDR="${HTTPS_LISTEN_ADDR:-:443}"
+HTTPS_PORT="${HTTPS_LISTEN_ADDR##*:}"
+HTTPS_SERVER_NAME="$(read_env_value EURYPHOS_HTTPS_SERVER_NAME)"
+if [[ "$HTTPS_MODE" -eq 1 ]]; then
+  listeners=("$API_PORT" "$HTTPS_PORT")
+else
+  listeners=("$API_PORT" "$UI_PORT")
+fi
+for listener in "${listeners[@]}"; do
   [[ "$listener" =~ ^[0-9]{1,5}$ && "$listener" -gt 0 && "$listener" -le 65535 ]] || {
     show_service_diagnostics
     restore_previous_installation
-    die "Both EURYPHOS_API_LISTEN and EURYPHOS_LISTEN must end in valid TCP port numbers."
+    die "Configured Euryphos listener addresses must end in valid TCP port numbers."
   }
 done
 if [[ "$VERIFY_SERVICE" -eq 1 ]]; then
@@ -1102,12 +1143,34 @@ if [[ "$VERIFY_SERVICE" -eq 1 ]]; then
     restore_previous_installation
     die "API health check failed for $VERSION. The diagnostics above show why the service did not become healthy."
   fi
-  if ! curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:${UI_PORT}/login" >/dev/null 2>&1; then
-    show_service_diagnostics
-    restore_previous_installation
-    die "Web UI check failed on TCP port ${UI_PORT}; the previous installation was restored when available."
+  if [[ "$HTTPS_MODE" -eq 1 ]]; then
+    TLS_CA_BUNDLE="${CONFIG_DIR}/pki/trust/trust-roots.pem"
+    if [[ -z "$HTTPS_SERVER_NAME" || ! -s "$TLS_CA_BUNDLE" ]]; then
+      show_service_diagnostics
+      restore_previous_installation
+      die "HTTPS is enabled but the configured server name or protected trust bundle is missing."
+    fi
+    HTTPS_BIND_HOST="${HTTPS_LISTEN_ADDR%:*}"
+    case "$HTTPS_BIND_HOST" in ""|0.0.0.0) HTTPS_PROBE_IP="127.0.0.1" ;;
+      *) HTTPS_PROBE_IP="$(getent ahostsv4 "$HTTPS_BIND_HOST" | awk 'NR==1 { print $1 }')" ;;
+    esac
+    if [[ -z "$HTTPS_PROBE_IP" ]] || ! curl -fsS --noproxy '*' --cacert "$TLS_CA_BUNDLE" \
+      --resolve "${HTTPS_SERVER_NAME}:${HTTPS_PORT}:${HTTPS_PROBE_IP}" \
+      --connect-timeout 2 --max-time 3 \
+      "https://${HTTPS_SERVER_NAME}:${HTTPS_PORT}/login" >/dev/null 2>&1; then
+      show_service_diagnostics
+      restore_previous_installation
+      die "Browser HTTPS health check failed on TCP port ${HTTPS_PORT}; certificate trust and the previous release were not changed."
+    fi
+    log "HTTP API and verified browser HTTPS listener checks passed."
+  else
+    if ! curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:${UI_PORT}/login" >/dev/null 2>&1; then
+      show_service_diagnostics
+      restore_previous_installation
+      die "Web UI check failed on TCP port ${UI_PORT}; the previous installation was restored when available."
+    fi
+    log "HTTP API and web UI listener checks passed."
   fi
-  log "API and web UI listener checks passed."
 else
   ui_warn "The service was inactive before this upgrade and remains inactive; listener checks were skipped to preserve operator intent."
 fi

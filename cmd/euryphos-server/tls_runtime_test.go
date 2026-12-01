@@ -1,0 +1,153 @@
+package main
+
+import (
+	"crypto/tls"
+	"crypto/x509"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestParseHTTPSEnabled(t *testing.T) {
+	tests := []struct {
+		name string
+		raw string
+		want bool
+		wantErr bool
+	}{
+		{name: "unset disables HTTPS", raw: "", want: false},
+		{name: "false disables HTTPS", raw: "false", want: false},
+		{name: "true enables HTTPS", raw: "true", want: true},
+		{name: "case insensitive", raw: " TRUE ", want: true},
+		{name: "invalid value fails", raw: "enabled", wantErr: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := parseHTTPSEnabled(test.raw)
+			if (err != nil) != test.wantErr {
+				t.Fatalf("parseHTTPSEnabled(%q) error=%v, wantErr=%v", test.raw, err, test.wantErr)
+			}
+			if err == nil && got != test.want {
+				t.Fatalf("parseHTTPSEnabled(%q)=%v, want %v", test.raw, got, test.want)
+			}
+		})
+	}
+}
+
+func TestBrowserTLSConfigFromMaterial(t *testing.T) {
+	fixture := newCertificateFixture(t,
+		[]x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		[]string{"console.example.test"}, nil,
+		fixtureDefaultNotBefore(), fixtureDefaultNotAfter())
+
+	config, err := browserTLSConfigFromMaterial(
+		fixture.certPEM, fixture.keyPEM, fixture.rootPEM,
+		"console.example.test", fixture.now,
+	)
+	if err != nil {
+		t.Fatalf("browserTLSConfigFromMaterial() error = %v", err)
+	}
+	if config.MinVersion != tls.VersionTLS12 {
+		t.Fatalf("TLS minimum = %d, want TLS 1.2", config.MinVersion)
+	}
+	if len(config.Certificates) != 1 || config.Certificates[0].Leaf == nil {
+		t.Fatal("validated browser certificate was not installed in TLS config")
+	}
+	if err := config.Certificates[0].Leaf.VerifyHostname("console.example.test"); err != nil {
+		t.Fatalf("configured certificate does not verify for expected hostname: %v", err)
+	}
+	if len(config.NextProtos) != 1 || config.NextProtos[0] != "http/1.1" {
+		t.Fatalf("unexpected ALPN configuration: %#v", config.NextProtos)
+	}
+}
+
+func TestBrowserTLSConfigRejectsInvalidIdentityAndTrust(t *testing.T) {
+	fixture := newCertificateFixture(t,
+		[]x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		[]string{"console.example.test"}, nil,
+		fixtureDefaultNotBefore(), fixtureDefaultNotAfter())
+	other := newCertificateFixture(t,
+		[]x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		[]string{"other.example.test"}, nil,
+		fixtureDefaultNotBefore(), fixtureDefaultNotAfter())
+	expired := newCertificateFixture(t,
+		[]x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		[]string{"console.example.test"}, nil,
+		fixture.now.Add(-48*time.Hour), fixture.now.Add(-time.Hour))
+
+	tests := []struct {
+		name string
+		cert []byte
+		key []byte
+		roots []byte
+		serverName string
+		now time.Time
+	}{
+		{name: "wrong SAN", cert: fixture.certPEM, key: fixture.keyPEM, roots: fixture.rootPEM, serverName: "wrong.example.test", now: fixture.now},
+		{name: "untrusted root", cert: fixture.certPEM, key: fixture.keyPEM, roots: other.rootPEM, serverName: "console.example.test", now: fixture.now},
+		{name: "expired certificate", cert: expired.certPEM, key: expired.keyPEM, roots: expired.rootPEM, serverName: "console.example.test", now: expired.now},
+		{name: "empty server name", cert: fixture.certPEM, key: fixture.keyPEM, roots: fixture.rootPEM, serverName: " ", now: fixture.now},
+		{name: "missing trust bundle", cert: fixture.certPEM, key: fixture.keyPEM, serverName: "console.example.test", now: fixture.now},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := browserTLSConfigFromMaterial(test.cert, test.key, test.roots, test.serverName, test.now); err == nil {
+				t.Fatal("invalid browser TLS material was accepted")
+			}
+		})
+	}
+}
+
+func TestBrowserHTTPSRoutesServeUIAndSameOriginAPI(t *testing.T) {
+	server := &Server{uiPort: "8443"}
+	handler := browserHTTPSRoutes(server)
+
+	uiRequest := httptest.NewRequest(http.MethodGet, "https://console.example.test:8443/assets/login.js", nil)
+	uiRequest.TLS = &tls.ConnectionState{}
+	uiResponse := httptest.NewRecorder()
+	handler.ServeHTTP(uiResponse, uiRequest)
+	if uiResponse.Code != http.StatusOK {
+		t.Fatalf("HTTPS login route status = %d, want %d", uiResponse.Code, http.StatusOK)
+	}
+	if uiResponse.Header().Get("X-Frame-Options") != "DENY" {
+		t.Fatal("browser HTTPS UI response is missing security headers")
+	}
+	if uiResponse.Header().Get("Strict-Transport-Security") != "max-age=31536000" {
+		t.Fatal("browser HTTPS UI response is missing the HSTS policy")
+	}
+
+	apiRequest := httptest.NewRequest(http.MethodOptions, "https://console.example.test:8443/api/v1/auth/session", nil)
+	apiRequest.TLS = &tls.ConnectionState{}
+	apiRequest.Host = "console.example.test:8443"
+	apiRequest.Header.Set("Origin", "https://console.example.test:8443")
+	apiRequest.Header.Set("Access-Control-Request-Method", "POST")
+	apiResponse := httptest.NewRecorder()
+	handler.ServeHTTP(apiResponse, apiRequest)
+	if apiResponse.Code != http.StatusNoContent {
+		t.Fatalf("same-origin HTTPS API preflight status = %d, want %d", apiResponse.Code, http.StatusNoContent)
+	}
+	if got := apiResponse.Header().Get("Access-Control-Allow-Origin"); got != "https://console.example.test:8443" {
+		t.Fatalf("allowed browser origin = %q, want exact HTTPS origin", got)
+	}
+
+	clearRequest := httptest.NewRequest(http.MethodOptions, "http://console.example.test:8443/api/v1/auth/session", nil)
+	clearRequest.Host = "console.example.test:8443"
+	clearRequest.Header.Set("Origin", "https://console.example.test:8443")
+	clearRequest.Header.Set("Access-Control-Request-Method", "POST")
+	clearResponse := httptest.NewRecorder()
+	handler.ServeHTTP(clearResponse, clearRequest)
+	if clearResponse.Code != http.StatusForbidden {
+		t.Fatalf("cleartext request with HTTPS origin status = %d, want %d", clearResponse.Code, http.StatusForbidden)
+	}
+}
+
+func TestBrowserScriptsPreserveCustomHTTPSOrigin(t *testing.T) {
+	expected := `if(window.location.protocol==="http:")apiURL.port="80";`
+	for name, script := range map[string]string{"login": loginJS, "console": consoleJS} {
+		if !strings.Contains(script, expected) {
+			t.Errorf("%s script does not retain the HTTPS origin port", name)
+		}
+	}
+}

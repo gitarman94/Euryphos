@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -141,8 +142,28 @@ func run() error {
 	}
 	uiAddr := env("EURYPHOS_LISTEN", ":8080")
 	apiAddr := env("EURYPHOS_API_LISTEN", ":80")
-	if uiAddr == apiAddr {
+	httpsEnabled, err := parseHTTPSEnabled(os.Getenv("EURYPHOS_HTTPS_ENABLED"))
+	if err != nil {
+		return err
+	}
+	browserAddr := uiAddr
+	var browserTLSConfig *tls.Config
+	if httpsEnabled {
+		browserAddr = env("EURYPHOS_HTTPS_LISTEN", ":443")
+		serverName := strings.TrimSpace(os.Getenv("EURYPHOS_HTTPS_SERVER_NAME"))
+		if serverName == "" {
+			return errors.New("EURYPHOS_HTTPS_SERVER_NAME is required when EURYPHOS_HTTPS_ENABLED is true")
+		}
+		browserTLSConfig, err = loadMasterBrowserTLSConfig(serverName, time.Now().UTC())
+		if err != nil {
+			return fmt.Errorf("load and validate the stored Master browser HTTPS identity: %w", err)
+		}
+	}
+	if !httpsEnabled && uiAddr == apiAddr {
 		return errors.New("EURYPHOS_LISTEN and EURYPHOS_API_LISTEN must use different addresses")
+	}
+	if httpsEnabled && browserAddr == apiAddr {
+		return errors.New("EURYPHOS_HTTPS_LISTEN and EURYPHOS_API_LISTEN must use different addresses")
 	}
 	s := &Server{db: db, dbPath: dbPath,
 		backupDir: env("EURYPHOS_BACKUP_DIR", "/var/lib/euryphos/backups"),
@@ -150,19 +171,32 @@ func run() error {
 		jobStaleAfter: time.Duration(jobStaleSeconds) * time.Second,
 		onlineGraceEnvOverride: onlineGraceEnvOverride, jobStaleEnvOverride: jobStaleEnvOverride,
 		deploymentManifestPath: defaultDeploymentManifestPath,
-		cookieSecure: !strings.EqualFold(env("EURYPHOS_COOKIE_SECURE", "true"), "false"),
-		uiPort: listenPort(uiAddr, "8080"), startedAt: time.Now().UTC()}
+		cookieSecure: httpsEnabled || !strings.EqualFold(env("EURYPHOS_COOKIE_SECURE", "true"), "false"),
+		uiPort: listenPort(browserAddr, map[bool]string{true: "443", false: "8080"}[httpsEnabled]),
+		startedAt: time.Now().UTC()}
 
-	uiListener, err := net.Listen(serverListenNetwork, uiAddr)
-	if err != nil {
-		return fmt.Errorf("listen for Euryphos web UI on %s: %w", uiAddr, err)
+	var uiListener, httpsListener net.Listener
+	if httpsEnabled {
+		httpsListener, err = net.Listen(serverListenNetwork, browserAddr)
+		if err != nil {
+			return fmt.Errorf("listen for Euryphos browser HTTPS on %s: %w", browserAddr, err)
+		}
+	} else {
+		uiListener, err = net.Listen(serverListenNetwork, uiAddr)
+		if err != nil {
+			return fmt.Errorf("listen for Euryphos web UI on %s: %w", uiAddr, err)
+		}
 	}
 	apiListener, err := net.Listen(serverListenNetwork, apiAddr)
 	if err != nil {
-		_ = uiListener.Close()
+		if uiListener != nil {
+			_ = uiListener.Close()
+		}
+		if httpsListener != nil {
+			_ = httpsListener.Close()
+		}
 		return fmt.Errorf("listen for Euryphos API on %s: %w", apiAddr, err)
 	}
-	log.Printf("Euryphos web UI listening on %s; API listening on %s (SQLite: %s)", uiAddr, apiAddr, env("EURYPHOS_DB_PATH", "./data/euryphos.db"))
 
 	serverTimeouts := func(addr string, handler http.Handler) *http.Server {
 		return &http.Server{
@@ -174,24 +208,53 @@ func run() error {
 			IdleTimeout:       120 * time.Second,
 		}
 	}
-	uiServer := serverTimeouts(uiAddr, securityHeaders(uiRoutes(s)))
+	type servingServer struct {
+		name   string
+		server *http.Server
+		serve  func() error
+	}
+	serving := make([]servingServer, 0, 2)
+	if httpsEnabled {
+		browserServer := serverTimeouts(browserAddr, browserHTTPSRoutes(s))
+		tlsListener := tls.NewListener(httpsListener, browserTLSConfig)
+		serving = append(serving, servingServer{
+			name: "browser HTTPS listener", server: browserServer,
+			serve: func() error { return browserServer.Serve(tlsListener) },
+		})
+		log.Printf("Euryphos browser console and browser API listening with HTTPS on %s; compatibility HTTP API listening on %s (SQLite: %s)",
+			browserAddr, apiAddr, env("EURYPHOS_DB_PATH", "./data/euryphos.db"))
+	} else {
+		browserServer := serverTimeouts(uiAddr, securityHeaders(uiRoutes(s)))
+		serving = append(serving, servingServer{
+			name: "web UI listener", server: browserServer,
+			serve: func() error { return browserServer.Serve(uiListener) },
+		})
+		log.Printf("Euryphos web UI listening on %s; API listening on %s (SQLite: %s)",
+			uiAddr, apiAddr, env("EURYPHOS_DB_PATH", "./data/euryphos.db"))
+	}
 	apiServer := serverTimeouts(apiAddr, securityHeaders(apiCORS(apiRoutes(s), s.uiPort)))
+	serving = append(serving, servingServer{
+		name: "API listener", server: apiServer,
+		serve: func() error { return apiServer.Serve(apiListener) },
+	})
 
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(signals)
-	serverErrors := make(chan error, 2)
-	go func() { serverErrors <- uiServer.Serve(uiListener) }()
-	go func() { serverErrors <- apiServer.Serve(apiListener) }()
+	serverErrors := make(chan error, len(serving))
+	for _, entry := range serving {
+		entry := entry
+		go func() { serverErrors <- entry.serve() }()
+	}
 
 	shutdown := func() error {
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer shutdownCancel()
 		var shutdownErrors []error
-		for _, server := range []*http.Server{uiServer, apiServer} {
-			if err := server.Shutdown(shutdownCtx); err != nil {
-				_ = server.Close()
-				shutdownErrors = append(shutdownErrors, err)
+		for _, entry := range serving {
+			if err := entry.server.Shutdown(shutdownCtx); err != nil {
+				_ = entry.server.Close()
+				shutdownErrors = append(shutdownErrors, fmt.Errorf("%s: %w", entry.name, err))
 			}
 		}
 		return errors.Join(shutdownErrors...)
@@ -201,17 +264,17 @@ func run() error {
 	case serveErr := <-serverErrors:
 		shutdownErr := shutdown()
 		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-			return fmt.Errorf("Euryphos HTTP listener failed: %w", serveErr)
+			return fmt.Errorf("Euryphos listener failed: %w", serveErr)
 		}
 		if shutdownErr != nil {
-			return fmt.Errorf("shut down Euryphos HTTP listeners: %w", shutdownErr)
+			return fmt.Errorf("shut down Euryphos listeners: %w", shutdownErr)
 		}
 	case sig := <-signals:
-		log.Printf("Received %s; gracefully shutting down web UI and API listeners", sig)
+		log.Printf("Received %s; gracefully shutting down Euryphos listeners", sig)
 		if err := shutdown(); err != nil {
-			return fmt.Errorf("graceful HTTP shutdown: %w", err)
+			return fmt.Errorf("graceful Euryphos shutdown: %w", err)
 		}
-		for i := 0; i < 2; i++ {
+		for i := 0; i < len(serving); i++ {
 			if serveErr := <-serverErrors; serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 				return serveErr
 			}
@@ -3684,6 +3747,9 @@ func securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Frame-Options", "DENY")
+		if r.TLS != nil {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		host := requestHostname(r.Host)
 		if net.ParseIP(host) != nil && strings.Contains(host, ":") {
 			host = "[" + host + "]"
