@@ -63,10 +63,16 @@ func NewProtectedStoreWithServiceGroups(rootPath string, rootUID, rootGID, servi
 }
 
 func NewSystemProtectedStore(serviceGID uint32) (*ProtectedStore, error) {
+	return NewSystemProtectedStoreWithServiceGroups(serviceGID, serviceGID)
+}
+
+// NewSystemProtectedStoreWithServiceGroups configures root-only PKI management
+// with separate Master and NATS service groups.
+func NewSystemProtectedStoreWithServiceGroups(serviceGID, natsGID uint32) (*ProtectedStore, error) {
 	if os.Geteuid() != 0 {
 		return nil, errors.New("PKI file operations require root privileges")
 	}
-	return NewProtectedStore(SystemPKIRoot, 0, 0, serviceGID)
+	return NewProtectedStoreWithServiceGroups(SystemPKIRoot, 0, 0, serviceGID, natsGID)
 }
 
 func (s *ProtectedStore) EnsureLayout() error {
@@ -240,7 +246,7 @@ func (s *ProtectedStore) ReadCAChain() ([]byte, error) {
 		return nil, err
 	}
 	return readProtectedFile(filepath.Join(s.rootPath, trustDirectory, caChainFile),
-		s.rootUID, s.serviceGID, 0640, MaxPEMBytes)
+		s.rootUID, s.rootGID, 0644, MaxPEMBytes)
 }
 
 func (s *ProtectedStore) StoreMasterKey(keyPEM []byte) error {
