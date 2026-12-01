@@ -104,7 +104,7 @@ func TestBrowserHTTPSRoutesServeUIAndSameOriginAPI(t *testing.T) {
 	server := &Server{uiPort: "8443"}
 	handler := browserHTTPSRoutes(server)
 
-	uiRequest := httptest.NewRequest(http.MethodGet, "https://console.example.test:8443/login", nil)
+	uiRequest := httptest.NewRequest(http.MethodGet, "https://console.example.test:8443/assets/login.js", nil)
 	uiRequest.TLS = &tls.ConnectionState{}
 	uiResponse := httptest.NewRecorder()
 	handler.ServeHTTP(uiResponse, uiRequest)
