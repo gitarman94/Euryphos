@@ -162,6 +162,13 @@ jobs:
           grep -Fq 'ValidateIdentityCertificateWithCRL' cmd/euryphos-pki/master_nats_activation.go
           grep -Fq 'ValidateIdentityCertificateWithCRL' cmd/euryphos-pki/main.go
           grep -Fq 'ensure-crl' cmd/euryphos-setup/pki_workflow.go
+          grep -Fq 'inspect-pki-inventory' cmd/euryphos-pki/main.go
+          grep -Fq 'revoke-identity' cmd/euryphos-pki/main.go
+          grep -Fq 'func inspectPKIInventory' cmd/euryphos-pki/crl_inventory.go
+          grep -Fq 'func revokeIdentityFromStore' cmd/euryphos-pki/crl_inventory.go
+          grep -Fq 'TestInspectPKIInventoryReturnsPublicFixedSlotMetadataOnly' cmd/euryphos-pki/crl_inventory_test.go
+          grep -Fq 'TestRevokeIdentityRequiresExactSlotFingerprintAndCRLNumber' cmd/euryphos-pki/crl_inventory_test.go
+          grep -Fq 'inspect-pki-inventory' cmd/euryphos-setup/pki_workflow.go
           grep -Fq 'decodeMasterNATSActivationJournal' cmd/euryphos-pki/master_nats_activation.go
           grep -Fq 'TestDecodeMasterNATSActivationJournalRejectsMalformedAndTrailingData' cmd/euryphos-pki/master_nats_activation_test.go
           grep -Fq 'TestMasterNATSActivationJournalPreservesArbitraryPriorEnvironmentBytes' cmd/euryphos-pki/master_nats_activation_test.go
