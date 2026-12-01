@@ -117,6 +117,17 @@ CI now checks both Linux release archives contain the NATS unit and checks the p
 
 Acceptance requires isolated Debian 13 tests with actual service users, systemd and NATS process/configuration; success and failure mTLS probes; interrupted activation recovery; least-privilege file access; and full CI. No live NATS service or certificate is configured by this increment.
 
+
+#### P1.6.4.4c — NATS client identity and least-privilege authorization contract (implementation branch)
+
+Branch: `feature/p1.6.4.4c-nats-auth-contract`.
+
+The new `internal/natsconfig` package renders a single-node, loopback-only NATS configuration. It uses the existing Master-to-NATS client certificate's SPIFFE URI SAN (`spiffe://euryphos/{deployment}/{node}/master`) as the NATS user through `verify_and_map: true`. The NATS server presents its dedicated server leaf and trusts the installed CA bundle. The mapped user receives separate publish and subscribe permissions for exactly `euryphos.v1.health.probe`; no wildcard subjects, password/token, plaintext listener, cluster route or external listener is rendered.
+
+This is a configuration contract and unit-tested renderer only. It is not yet called by the installer, Setup or Master process; no `nats.conf` is written and no NATS process is started. The current health-probe subject is reserved for a later real mTLS/authorization probe. Business message subjects must be specified and authorized individually when their producers/consumers are implemented; do not widen the current ACL preemptively.
+
+Next: wire Setup to validate the NATS server and Master client leaf identities (including the server's loopback SAN), write the rendered configuration through a root-only atomic file operation, validate it with the pinned `nats-server --test`, and enable/start only after all required certs/config are present. Then add the Go Master client with explicit server-name verification, client certificate, CA roots, connection timeout/reconnect bounds, and a live authorized publish/subscribe probe. Add negative tests for missing client certificate, wrong CA, wrong SAN, and denied subjects. No cluster routing or endpoint mTLS is included.
+
 ## Product boundaries
 
 | Experience | Responsibility | Lifetime |
