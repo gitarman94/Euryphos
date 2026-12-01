@@ -393,28 +393,98 @@ func runIssueMasterCertificate(args []string) error {
 	if err := validateMasterIdentity(request.Identity); err != nil {
 		return err
 	}
-	if len(request.CSRPEM) == 0 {
-		return errors.New("CSR is required")
-	}
-	chain, err := store.ReadCAChain()
+	metadata, err := issueAndStoreMasterCertificate(store, request, time.Now().UTC())
 	if err != nil {
 		return err
 	}
-	key, err := store.ReadIntermediateKey()
-	if err != nil {
-		return err
+	return json.NewEncoder(os.Stdout).Encode(metadata)
+}
+
+// issueAndStoreMasterCertificate signs the exact CSR generated for the
+// target-held Master key, validates the resulting leaf through the installed
+// trust root, and stores it inactive. Repeated invocations return the existing
+// matching certificate rather than minting a new serial or replacing it.
+func issueAndStoreMasterCertificate(store *pki.ProtectedStore, request helperRequest, now time.Time) (pki.CertificateMetadata, error) {
+	if store == nil {
+		return pki.CertificateMetadata{}, errors.New("PKI store is not configured")
 	}
-	defer zero(key)
-	_, intermediate, err := pki.ValidateIntermediateBundle(chain, key, time.Now().UTC())
-	if err != nil {
-		return err
+	if err := validateMasterIdentity(request.Identity); err != nil {
+		return pki.CertificateMetadata{}, err
 	}
-	certificate, err := pki.IssueServiceCertificate(intermediate, key, request.CSRPEM, request.Identity, time.Now().UTC())
-	if err != nil {
-		return err
+	if now.IsZero() {
+		return pki.CertificateMetadata{}, errors.New("certificate issuance time is required")
 	}
-	_, err = os.Stdout.Write(certificate)
-	return err
+	if len(request.CSRPEM) == 0 || len(request.CSRPEM) > pki.MaxCSRBytes {
+		return pki.CertificateMetadata{}, errors.New("Master CSR is empty or exceeds the size limit")
+	}
+	masterKey, err := store.ReadMasterKey()
+	if err != nil {
+		return pki.CertificateMetadata{}, fmt.Errorf("read target-held Master private key: %w", err)
+	}
+	defer zero(masterKey)
+	if err := pki.ValidateServiceCSR(request.CSRPEM, masterKey, request.Identity); err != nil {
+		return pki.CertificateMetadata{}, fmt.Errorf("Master CSR does not match its stored key and approved identity: %w", err)
+	}
+	trust, err := store.ReadTrustedRoots()
+	if err != nil {
+		return pki.CertificateMetadata{}, fmt.Errorf("read installed CA trust roots: %w", err)
+	}
+
+	existing, readErr := store.ReadMasterCertificate()
+	if readErr == nil {
+		metadata, validateErr := pki.ValidateIdentityCertificate(existing, masterKey, trust, request.Identity, now)
+		if validateErr != nil {
+			return pki.CertificateMetadata{}, fmt.Errorf("an existing Master certificate is present but is not valid for this identity; replacement is a separate approved workflow: %w", validateErr)
+		}
+		return metadata, nil
+	}
+	if !os.IsNotExist(readErr) {
+		return pki.CertificateMetadata{}, fmt.Errorf("inspect existing Master certificate before issuance: %w", readErr)
+	}
+
+	caChain, err := store.ReadCAChain()
+	if err != nil {
+		return pki.CertificateMetadata{}, fmt.Errorf("read installed online issuing chain: %w", err)
+	}
+	_, intermediatePEM, err := pki.ValidateIntermediateBundle(caChain, nil, now)
+	if err != nil {
+		// ValidateIntermediateBundle requires the key; load it below and retry
+		// with the authoritative host-held private key.
+		_ = intermediatePEM
+	}
+	intermediateKey, err := store.ReadIntermediateKey()
+	if err != nil {
+		return pki.CertificateMetadata{}, fmt.Errorf("read online intermediate signing key: %w", err)
+	}
+	defer zero(intermediateKey)
+	_, intermediatePEM, err = pki.ValidateIntermediateBundle(caChain, intermediateKey, now)
+	if err != nil {
+		return pki.CertificateMetadata{}, fmt.Errorf("validate installed online issuing chain: %w", err)
+	}
+
+	leafPEM, err := pki.IssueServiceCertificate(intermediatePEM, intermediateKey, request.CSRPEM, request.Identity, now)
+	if err != nil {
+		return pki.CertificateMetadata{}, fmt.Errorf("issue Master browser certificate: %w", err)
+	}
+	certificateChain := append(append([]byte(nil), leafPEM...), intermediatePEM...)
+	metadata, err := pki.ValidateIdentityCertificate(certificateChain, masterKey, trust, request.Identity, now)
+	if err != nil {
+		return pki.CertificateMetadata{}, fmt.Errorf("validate newly issued Master certificate: %w", err)
+	}
+	if err := store.StoreMasterCertificate(certificateChain); err != nil {
+		// A concurrent identical operation may have published first. Accept
+		// only that already-persisted certificate if it validates identically.
+		existing, readErr := store.ReadMasterCertificate()
+		if readErr != nil {
+			return pki.CertificateMetadata{}, fmt.Errorf("store issued Master certificate: %w", err)
+		}
+		existingMetadata, validateErr := pki.ValidateIdentityCertificate(existing, masterKey, trust, request.Identity, now)
+		if validateErr != nil {
+			return pki.CertificateMetadata{}, fmt.Errorf("a different or invalid Master certificate already exists; refusing replacement: %w", err)
+		}
+		return existingMetadata, nil
+	}
+	return metadata, nil
 }
 
 func runInstallMasterCertificate(args []string) error {
