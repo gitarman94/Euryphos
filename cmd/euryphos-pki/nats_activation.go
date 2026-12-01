@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/gitarman94/euryphos/internal/natsclient"
+	"github.com/gitarman94/euryphos/internal/natsconfig"
 	"github.com/gitarman94/euryphos/internal/pki"
 	"golang.org/x/sys/unix"
 )
@@ -126,6 +127,20 @@ func runActivateNATS(args []string) error {
 	}); err != nil {
 		return fmt.Errorf("validate Master-to-NATS client identity: %w", err)
 	}
+	expectedConfig, err := natsconfig.RenderValidated(
+		identity.DeploymentID, identity.NodeID, serverCertificate, serverKey,
+		clientCertificate, clientKey, trustBundle, time.Now().UTC(),
+	)
+	if err != nil {
+		return fmt.Errorf("revalidate NATS identities and expected configuration: %w", err)
+	}
+	installedConfig, err := os.ReadFile(natsConfigPath)
+	if err != nil {
+		return fmt.Errorf("read installed NATS configuration: %w", err)
+	}
+	if !bytes.Equal(installedConfig, expectedConfig) {
+		return errors.New("installed NATS configuration does not match the currently approved service identities and trust roots; configure it again before activation")
+	}
 	if err := validateNATSActivationPrerequisites(); err != nil {
 		return err
 	}
@@ -184,6 +199,10 @@ func runActivateNATS(args []string) error {
 	if err := runNATSSystemctl("enable", natsActivationService); err != nil {
 		return rollback(fmt.Errorf("enable NATS service after successful health probe: %w", err))
 	}
+	finalEnabled, finalActive, err := natsSystemdState()
+	if err != nil || finalEnabled != "enabled" || finalActive != "active" {
+		return rollback(fmt.Errorf("NATS service did not remain enabled and active after activation (enabled=%q active=%q err=%v)", finalEnabled, finalActive, err))
+	}
 	if err := removeNATSActivationJournal(); err != nil {
 		return rollback(fmt.Errorf("finalize NATS activation journal: %w", err))
 	}
@@ -201,14 +220,31 @@ func decodeNATSActivationRequest(reader io.Reader, target *natsActivationRequest
 	if len(data) == 0 || len(data) > 16<<10 {
 		return errors.New("NATS activation request is empty or exceeds the size limit")
 	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil {
-		return fmt.Errorf("decode NATS activation request: %w", err)
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil || fields == nil {
+		return errors.New("NATS activation request must be a JSON object")
 	}
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
-		return errors.New("NATS activation request contains trailing data")
+	for key := range fields {
+		if key != "identity" && key != "Identity" && key != "confirm_fingerprint" && key != "ConfirmFingerprint" {
+			return fmt.Errorf("NATS activation request contains unsupported field %q", key)
+		}
+	}
+	identityJSON := fields["identity"]
+	if len(identityJSON) == 0 {
+		identityJSON = fields["Identity"]
+	}
+	fingerprintJSON := fields["confirm_fingerprint"]
+	if len(fingerprintJSON) == 0 {
+		fingerprintJSON = fields["ConfirmFingerprint"]
+	}
+	if len(identityJSON) == 0 || len(fingerprintJSON) == 0 {
+		return errors.New("NATS activation request requires identity and confirm_fingerprint")
+	}
+	if err := json.Unmarshal(identityJSON, &target.Identity); err != nil {
+		return fmt.Errorf("decode NATS activation identity: %w", err)
+	}
+	if err := json.Unmarshal(fingerprintJSON, &target.ConfirmFingerprint); err != nil {
+		return fmt.Errorf("decode NATS activation fingerprint: %w", err)
 	}
 	return nil
 }
