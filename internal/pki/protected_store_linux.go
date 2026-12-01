@@ -82,11 +82,11 @@ func (s *ProtectedStore) EnsureLayout() error {
 	if s.rootPath == SystemPKIRoot {
 		// Parent directories are root-owned and execute-only. Neither service
 		// group can list configuration or sibling service identities.
-		if err := ensureDirectory(filepath.Dir(s.rootPath), s.rootUID, s.rootGID, 0711); err != nil {
+		if err := ensureDirectory(filepath.Dir(s.rootPath), s.rootUID, s.rootGID, 0755); err != nil {
 			return fmt.Errorf("prepare Euryphos configuration parent for PKI access: %w", err)
 		}
 	}
-	if err := ensureDirectoryWithLegacy(s.rootPath, s.rootUID, s.rootGID, 0711, s.serviceGID, 0750); err != nil {
+	if err := ensureDirectoryWithLegacy(s.rootPath, s.rootUID, s.rootGID, 0755, s.serviceGID, 0750); err != nil {
 		return fmt.Errorf("prepare PKI root: %w", err)
 	}
 	for _, directory := range []struct {
@@ -97,7 +97,7 @@ func (s *ProtectedStore) EnsureLayout() error {
 	}{
 		{privateDirectory, s.rootUID, s.rootGID, 0700},
 		{trustDirectory, s.rootUID, s.rootGID, 0755},
-		{servicesDirectory, s.rootUID, s.rootGID, 0711},
+		{servicesDirectory, s.rootUID, s.rootGID, 0755},
 		{filepath.Join(servicesDirectory, masterDirectory), s.rootUID, s.serviceGID, 0750},
 		{filepath.Join(servicesDirectory, "master-internal_service_server"), s.rootUID, s.serviceGID, 0750},
 		{filepath.Join(servicesDirectory, "master-internal_service_client"), s.rootUID, s.serviceGID, 0750},
@@ -132,12 +132,12 @@ func (s *ProtectedStore) verifyServiceLayout() error {
 	}
 	parentMode := uint32(0700)
 	if s.rootPath == SystemPKIRoot {
-		parentMode = 0711
+		parentMode = 0755
 	}
 	if err := ensureDirectory(filepath.Dir(s.rootPath), s.rootUID, s.rootGID, parentMode); err != nil {
 		return fmt.Errorf("verify Euryphos configuration parent: %w", err)
 	}
-	if err := ensureDirectory(s.rootPath, s.rootUID, s.rootGID, 0711); err != nil {
+	if err := ensureDirectory(s.rootPath, s.rootUID, s.rootGID, 0755); err != nil {
 		return fmt.Errorf("verify PKI root directory: %w", err)
 	}
 	for _, directory := range []struct {
@@ -146,7 +146,7 @@ func (s *ProtectedStore) verifyServiceLayout() error {
 		mode uint32
 	}{
 		{filepath.Join(s.rootPath, trustDirectory), s.rootGID, 0755},
-		{filepath.Join(s.rootPath, servicesDirectory), s.rootGID, 0711},
+		{filepath.Join(s.rootPath, servicesDirectory), s.rootGID, 0755},
 		{filepath.Join(s.rootPath, servicesDirectory, masterDirectory), s.serviceGID, 0750},
 		{filepath.Join(s.rootPath, servicesDirectory, "master-internal_service_server"), s.serviceGID, 0750},
 		{filepath.Join(s.rootPath, servicesDirectory, "master-internal_service_client"), s.serviceGID, 0750},
