@@ -170,8 +170,13 @@ func inspectMaintenanceCertificate(store *pki.ProtectedStore, slot maintenanceCe
 		keyPEM, err = store.ReadIdentityKey(identity)
 	}
 	if err != nil {
-		item.ValidationStatus = "key_unavailable"
-		item.ValidationError = "the matching protected private-key slot could not be read"
+		if slot.Service == "nats" && errors.Is(err, os.ErrPermission) {
+			item.ValidationStatus = "key_isolated"
+			item.ValidationError = "the NATS private key is restricted to the dedicated NATS service account"
+		} else {
+			item.ValidationStatus = "key_unavailable"
+			item.ValidationError = "the matching protected private-key slot could not be read"
+		}
 		return item
 	}
 	defer wipeTLSMaterial(keyPEM)
