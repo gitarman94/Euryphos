@@ -194,6 +194,44 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="field"><label for="pki-ca-chain-output">Public issuing chain (intermediate followed by root)</label><textarea id="pki-ca-chain-output" rows="10" readonly spellcheck="false"></textarea></div>
 <div class="actions"><button id="pki-install-intermediate-button" onclick="installIntermediateChain()" disabled>Install public issuing chain on Master</button></div>
 <div id="pki-install-intermediate-status" class="notice hidden"></div>
+<div class="notice">
+<h2>Certificate renewal · review and approval</h2>
+<p class="help">Prepare a replacement key/CSR on the target, stage a validated candidate, inspect it, then explicitly approve the exact candidate. Approval is recorded locally and on the target; it does not activate the certificate or restart a service.</p>
+<div class="field">
+<label for="pki-renewal-identity">Identity to renew</label>
+<select id="pki-renewal-identity">
+<option value="master_browser">Master browser HTTPS identity</option>
+<option value="master_internal_client">Master → NATS client identity</option>
+<option value="nats_internal_server">NATS server identity</option>
+<option value="nats_internal_client">NATS cluster client identity (future)</option>
+</select>
+</div>
+<div class="actions">
+<button id="pki-renewal-prepare-button" onclick="prepareLeafRenewal()">Prepare renewal CSR on target</button>
+<button class="secondary" id="pki-renewal-download-button" onclick="downloadRenewalCSR()" disabled>Download renewal CSR</button>
+</div>
+<div id="pki-renewal-status" class="notice hidden"></div>
+<div class="field">
+<label for="pki-renewal-operation-id">Renewal operation ID</label>
+<input id="pki-renewal-operation-id" readonly spellcheck="false">
+</div>
+<div class="field">
+<label for="pki-renewal-csr">Renewal CSR (public; replacement private key stays in root-only target storage)</label>
+<textarea id="pki-renewal-csr" rows="7" readonly spellcheck="false"></textarea>
+</div>
+<div class="actions">
+<button id="pki-renewal-issue-button" onclick="issueRenewalWithInternalCA()" disabled>Issue candidate using Euryphos CA</button>
+</div>
+<div class="field">
+<label for="pki-renewal-customer-chain">Customer-signed renewal chain (leaf first, followed by issuer certificates)</label>
+<textarea id="pki-renewal-customer-chain" rows="7" maxlength="1048576" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
+</div>
+<div class="actions">
+<button id="pki-renewal-stage-button" onclick="stageCustomerRenewal()" disabled>Validate and stage customer-signed candidate</button>
+<button class="secondary" onclick="refreshPKIRenewals()">Refresh saved renewal operations</button>
+</div>
+<div id="pki-renewal-operations" class="notice">No renewal operations loaded.</div>
+</div>
 </section>
 </main>
 <script>
@@ -203,6 +241,7 @@ let planState=null;
 let existingPlanState=null;
 let operationHistoryItems=[];
 let pollHandle=null;
+let activeRenewalOperationID="";
 async function api(path,body){
  const response=await fetch(path,{method:body===undefined?"GET":"POST",headers:{"Content-Type":"application/json","X-Euryphos-Setup-Token":setupToken},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store"});
  const data=await response.json().catch(()=>({error:"Unexpected response from local Setup"}));
@@ -319,6 +358,7 @@ function connected(){
  document.getElementById("existing-backup-status").classList.add("hidden");
  existingPlanState=null;
  if(targetState.existing_installation){
+  refreshPKIRenewals();
   box.className="notice warn";box.replaceChildren();
   const message=document.createElement("p");
   message.textContent="An Euryphos installation already exists on "+targetState.host+". The clean-install path will not overwrite it.";
@@ -1626,6 +1666,145 @@ async function refreshStatus(){
   else if(s.installed){box.className="notice good";box.textContent="Installation completed and remote Master health check passed. Create the primary administrator to finish Setup.";clearInterval(pollHandle);show("admin");step(4)}
   else if(s.last_error){box.className="notice bad";box.textContent=s.last_error;clearInterval(pollHandle);document.getElementById("install-button").disabled=false}
  }catch(e){document.getElementById("install-state").textContent=e.message}
+}
+
+function selectedRenewalIdentity(){
+ const selected=document.getElementById("pki-renewal-identity").value;
+ if(selected==="master_browser"){
+  return {purpose:"browser_https",service:"master",dns_names:splitPKISANs("pki-dns-names"),ip_addresses:splitPKISANs("pki-ip-addresses")};
+ }
+ const serviceMap={
+  master_internal_client:["master","internal_service_client"],
+  nats_internal_server:["nats","internal_service_server"],
+  nats_internal_client:["nats","internal_service_client"]
+ };
+ const role=serviceMap[selected];
+ if(!role)throw new Error("Select a supported renewal identity.");
+ return {
+  purpose:role[1],service:role[0],
+  deployment_id:document.getElementById("pki-service-deployment-id").value.trim(),
+  node_id:document.getElementById("pki-service-node-id").value.trim(),
+  dns_names:splitPKISANs("pki-service-dns-names"),
+  ip_addresses:splitPKISANs("pki-service-ip-addresses")
+ };
+}
+function setRenewalStatus(message,kind){
+ const status=document.getElementById("pki-renewal-status");
+ status.className="notice "+(kind||"");status.textContent=message;status.classList.remove("hidden");
+}
+async function prepareLeafRenewal(){
+ const button=document.getElementById("pki-renewal-prepare-button");
+ button.disabled=true;
+ try{
+  const identity=selectedRenewalIdentity();
+  const result=await api("/api/pki/create-renewal-csr",{identity});
+  activeRenewalOperationID=result.data.operation_id;
+  document.getElementById("pki-renewal-operation-id").value=activeRenewalOperationID;
+  document.getElementById("pki-renewal-csr").value=result.data.csr_pem||"";
+  document.getElementById("pki-renewal-download-button").disabled=!result.data.csr_pem;
+  document.getElementById("pki-renewal-issue-button").disabled=false;
+  document.getElementById("pki-renewal-stage-button").disabled=false;
+  setRenewalStatus("New target-held key and CSR prepared. Prior certificate SHA-256: "+result.data.previous_certificate.fingerprint_sha256+". The existing active identity has not changed.","good");
+  await refreshPKIRenewals();
+ }catch(e){setRenewalStatus(e.message,"bad")}
+ finally{button.disabled=false}
+}
+function downloadRenewalCSR(){
+ const value=document.getElementById("pki-renewal-csr").value;
+ if(!value)return;
+ const blob=new Blob([value],{type:"application/pkcs10"});
+ const url=URL.createObjectURL(blob);
+ const link=document.createElement("a");link.href=url;link.download="euryphos-renewal.csr";
+ document.body.append(link);link.click();link.remove();URL.revokeObjectURL(url);
+}
+async function issueRenewalWithInternalCA(){
+ const operationID=document.getElementById("pki-renewal-operation-id").value.trim();
+ if(!operationID){setRenewalStatus("Prepare a renewal operation first.","bad");return}
+ const button=document.getElementById("pki-renewal-issue-button");button.disabled=true;
+ try{
+  const identity=selectedRenewalIdentity();
+  const result=await api("/api/pki/issue-renewal-certificate",{identity,operation_id:operationID});
+  setRenewalStatus("Candidate staged. Fingerprint: "+result.data.fingerprint_sha256+" · expires "+new Date(result.data.not_after).toLocaleString()+". It remains inactive.","good");
+  await refreshPKIRenewals();
+  await inspectPKIRenewal(operationID);
+ }catch(e){setRenewalStatus(e.message,"bad")}
+ finally{button.disabled=false}
+}
+async function stageCustomerRenewal(){
+ const operationID=document.getElementById("pki-renewal-operation-id").value.trim();
+ const chain=document.getElementById("pki-renewal-customer-chain").value;
+ if(!operationID||!chain.trim()){setRenewalStatus("Prepare an operation and provide the customer-signed chain.","bad");return}
+ const button=document.getElementById("pki-renewal-stage-button");button.disabled=true;
+ try{
+  const identity=selectedRenewalIdentity();
+  const result=await api("/api/pki/stage-renewal-certificate",{identity,operation_id:operationID,certificate_chain_pem:chain});
+  setRenewalStatus("Customer-signed candidate validated and staged. Fingerprint: "+result.data.fingerprint_sha256+". It remains inactive.","good");
+  await refreshPKIRenewals();
+  await inspectPKIRenewal(operationID);
+ }catch(e){setRenewalStatus(e.message,"bad")}
+ finally{button.disabled=false}
+}
+async function refreshPKIRenewals(){
+ const root=document.getElementById("pki-renewal-operations");
+ if(!root)return;
+ root.replaceChildren();
+ try{
+  const result=await api("/api/pki/renewals");
+  const records=result.data.records||[];
+  if(!result.data.journal_available){root.textContent="Durable PKI renewal journal unavailable: "+(result.data.journal_error||"unknown error");return}
+  if(records.length===0){root.textContent="No pending or previously approved renewal operations are recorded on this workstation.";return}
+  for(const record of records){
+   const card=document.createElement("div");
+   const heading=document.createElement("strong");
+   heading.textContent=(record.state||"unknown").replaceAll("_"," ").toUpperCase()+" · "+record.identity.service+" / "+record.identity.purpose+" · "+record.target.host;
+   const detail=document.createElement("p");
+   detail.textContent="Operation "+record.operation_id+" · created "+new Date(record.created_at).toLocaleString()+
+    " · prior SHA-256 "+(record.previous_certificate?.fingerprint_sha256||"not yet captured")+
+    (record.candidate_certificate?" · candidate SHA-256 "+record.candidate_certificate.fingerprint_sha256:"");
+   card.append(heading,detail);
+   if(record.detail){const note=document.createElement("p");note.textContent=record.detail;card.append(note)}
+   const inspect=document.createElement("button");inspect.type="button";inspect.textContent="Inspect target state";
+   inspect.onclick=()=>inspectPKIRenewal(record.operation_id);
+   card.append(inspect);
+   if(record.candidate_certificate&&(record.state==="staged"||record.state==="approval_pending")){
+    const approve=document.createElement("button");approve.type="button";approve.className="secondary";approve.textContent="Approve exact candidate";
+    approve.onclick=()=>approvePKIRenewal(record.operation_id,record.candidate_certificate.fingerprint_sha256);
+    card.append(approve);
+   }
+   if(record.state==="approved"){
+    const approved=document.createElement("p");approved.textContent="Approved "+(record.approved_at?new Date(record.approved_at).toLocaleString():"")+" · receipt "+(record.approval_digest_sha256||"recorded")+". Candidate is still inactive.";
+    card.append(approved);
+   }
+   card.append(document.createElement("hr"));
+   root.append(card);
+  }
+ }catch(e){root.textContent="Could not load durable PKI renewal journal: "+e.message}
+}
+async function inspectPKIRenewal(operationID){
+ try{
+  const result=await api("/api/pki/inspect-renewal",{operation_id:operationID});
+  activeRenewalOperationID=operationID;
+  document.getElementById("pki-renewal-operation-id").value=operationID;
+  document.getElementById("pki-renewal-csr").value=result.data.csr_pem||"";
+  document.getElementById("pki-renewal-download-button").disabled=!(result.data.csr_pem||"");
+  document.getElementById("pki-renewal-issue-button").disabled=result.data.state!=="prepared";
+  document.getElementById("pki-renewal-stage-button").disabled=result.data.state!=="prepared";
+  const candidate=result.data.candidate_certificate;
+  setRenewalStatus("Target state: "+result.data.state+(result.data.detail?" · "+result.data.detail:"")+
+   (candidate?" · candidate "+candidate.fingerprint_sha256+" · expires "+new Date(candidate.not_after).toLocaleString():"")+
+   (result.data.approval?" · approval receipt recorded":"")+". No runtime change was made.",result.data.state==="approved"?"good":"");
+  await refreshPKIRenewals();
+  return result.data;
+ }catch(e){setRenewalStatus(e.message,"bad");throw e}
+}
+async function approvePKIRenewal(operationID,fingerprint){
+ const confirmed=window.confirm("Approve this exact staged certificate candidate?\n\nCandidate SHA-256:\n"+fingerprint+"\n\nThis records approval only. It does not activate the certificate or restart a service.");
+ if(!confirmed)return;
+ try{
+  const result=await api("/api/pki/approve-renewal",{operation_id:operationID,candidate_fingerprint:fingerprint,operator_confirmed:true});
+  setRenewalStatus("Target approval receipt verified at "+new Date(result.data.approved_at).toLocaleString()+". Candidate remains inactive; no certificate files or listeners were switched.","good");
+  await refreshPKIRenewals();
+ }catch(e){setRenewalStatus(e.message,"bad");await refreshPKIRenewals()}
 }
 
 function splitPKISANs(id){
