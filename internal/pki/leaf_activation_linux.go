@@ -246,17 +246,17 @@ func (s *ProtectedStore) ExchangeMasterLeafActivationDirectories(operationID str
 	if err := verifyDirectoryContents(pendingDirectory); err != nil {
 		return err
 	}
-	servicesFD, masterLeaf, err := openParentDirectory(filepath.Join(s.rootPath, servicesDirectory, masterDirectory, "placeholder"))
+	servicesFD, masterLeaf, err := openParentDirectory(filepath.Join(s.rootPath, servicesDirectory, masterDirectory))
 	if err != nil {
 		return err
 	}
 	defer unix.Close(servicesFD)
-	operationFD, activationLeaf, err := openParentDirectory(filepath.Join(operationDirectory, pendingLeafActivationDirectory, "placeholder"))
+	operationFD, activationLeaf, err := openParentDirectory(filepath.Join(operationDirectory, pendingLeafActivationDirectory))
 	if err != nil {
 		return err
 	}
 	defer unix.Close(operationFD)
-	if masterLeaf != "placeholder" || activationLeaf != "placeholder" {
+	if masterLeaf != masterDirectory || activationLeaf != pendingLeafActivationDirectory {
 		return errors.New("unexpected fixed activation directory names")
 	}
 	if err := unix.Renameat2(servicesFD, masterDirectory, operationFD, pendingLeafActivationDirectory, unix.RENAME_EXCHANGE); err != nil {
