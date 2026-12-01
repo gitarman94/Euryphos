@@ -1998,7 +1998,6 @@ async function issueInternalServiceCertificate(){
   const data=result.data||{};
   if(request.service==="nats"&&request.purpose==="internal_service_server")document.getElementById("nats-activation-fingerprint").value=data.fingerprint_sha256||"";
   if(request.service==="master"&&request.purpose==="internal_service_client")document.getElementById("master-nats-client-fingerprint").value=data.fingerprint_sha256||"";
-  if(request.service==="master"&&request.purpose==="internal_service_client")document.getElementById("master-nats-client-fingerprint").value=data.fingerprint_sha256||"";
   status.className="notice good";status.textContent="Internal service certificate issued and stored inactive. Fingerprint SHA-256: "+data.fingerprint_sha256+" · serial: "+data.serial_number+" · expires: "+data.not_after+". No service listener or runtime trust was changed.";
  }catch(e){status.className="notice bad";status.textContent=e.message}
  finally{button.disabled=false}
@@ -2095,6 +2094,7 @@ async function importInternalServiceCertificate(){
   const result=await api("/api/pki/import-service-certificate",request);
   const data=result.data||{};
   if(request.service==="nats"&&request.purpose==="internal_service_server")document.getElementById("nats-activation-fingerprint").value=data.fingerprint_sha256||"";
+  if(request.service==="master"&&request.purpose==="internal_service_client")document.getElementById("master-nats-client-fingerprint").value=data.fingerprint_sha256||"";
   status.className="notice good";status.textContent="Customer-signed internal service certificate validated and stored inactive. Fingerprint SHA-256: "+data.fingerprint_sha256+" · serial: "+data.serial_number+" · expires: "+data.not_after+". A different existing trust bundle or certificate cannot be silently replaced.";
  }catch(e){status.className="notice bad";status.textContent=e.message}
  finally{button.disabled=false}
