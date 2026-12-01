@@ -366,7 +366,7 @@ func TestProtectedStoreSelectsDedicatedIdentityGroups(t *testing.T) {
 		t.Fatal(err)
 	}
 	master := Identity{Purpose: PurposeInternalServiceClient, Service: "master", DeploymentID: "d1", NodeID: "m1"}
-	natsServer := Identity{Purpose: PurposeInternalServiceServer, Service: "nats", DeploymentID: "d1", NodeID: "m1"}
+	natsServer := Identity{Purpose: PurposeInternalServiceServer, Service: "nats", DeploymentID: "d1", NodeID: "m1", DNSNames: []string{"nats.example.test"}}
 	natsClient := Identity{Purpose: PurposeInternalServiceClient, Service: "nats", DeploymentID: "d1", NodeID: "m1"}
 	for _, test := range []struct {
 		identity Identity
@@ -415,7 +415,7 @@ func TestProtectedStoreMigratesOnlyKnownLegacyDirectoryModes(t *testing.T) {
 	if err := store.EnsureLayout(); err != nil {
 		t.Fatalf("known legacy layout was not migrated: %v", err)
 	}
-	natsIdentity := Identity{Purpose: PurposeInternalServiceServer, Service: "nats", DeploymentID: "d1", NodeID: "n1"}
+	natsIdentity := Identity{Purpose: PurposeInternalServiceServer, Service: "nats", DeploymentID: "d1", NodeID: "n1", DNSNames: []string{"nats.example.test"}}
 	request, err := GenerateServiceCSR(natsIdentity)
 	if err != nil {
 		t.Fatal(err)
