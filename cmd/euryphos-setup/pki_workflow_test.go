@@ -216,19 +216,21 @@ func TestSetupNATSActivationRequestRequiresExactLoopbackServerIdentity(t *testin
 		DeploymentID: "deployment-01", NodeID: "master-01",
 		IPAddresses: []string{"127.0.0.1"},
 	}
-	identity, err := setupInternalServiceIdentity(valid)
+	identity, err := setupNATSActivationIdentity(valid)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if identity.Service != "nats" || len(identity.IPAddresses) != 1 || identity.IPAddresses[0] != "127.0.0.1" {
 		t.Fatalf("unexpected NATS server identity: %#v", identity)
 	}
-	valid.IPAddresses = []string{"192.0.2.10"}
-	identity, err = setupInternalServiceIdentity(valid)
-	if err != nil {
-		t.Fatal(err)
+	invalid := valid
+	invalid.IPAddresses = []string{"192.0.2.10"}
+	if _, err := setupNATSActivationIdentity(invalid); err == nil {
+		t.Fatal("non-loopback NATS server identity was accepted")
 	}
-	if len(identity.IPAddresses) != 1 || identity.IPAddresses[0] == "127.0.0.1" {
-		t.Fatal("test setup did not construct the non-loopback identity")
+	invalid = valid
+	invalid.DNSNames = []string{"nats.example.test"}
+	if _, err := setupNATSActivationIdentity(invalid); err == nil {
+		t.Fatal("DNS SAN was accepted for the loopback-only NATS listener")
 	}
 }
