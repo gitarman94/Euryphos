@@ -456,7 +456,7 @@ func allowedPendingLeafActivationTransition(from, to string) bool {
 	case "restart_authorized":
 		return to == "start_attempted" || to == "rollback_restart_authorized" || to == "rollback_failed"
 	case "start_attempted":
-		return to == "active" || to == "rollback_restart_authorized" || to == "rollback_failed"
+		return to == "active" || to == "rollback_restart_authorized" || to == "rolled_back" || to == "rollback_failed"
 	case "rollback_restart_authorized":
 		return to == "rolled_back" || to == "rollback_failed"
 	case "rolled_back":
