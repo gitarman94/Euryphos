@@ -13,17 +13,29 @@ import (
 )
 
 type renewalFixture struct {
-	store      *pki.ProtectedStore
-	identity   pki.Identity
-	activeKey  []byte
-	activeCert []byte
-	rootPEM    []byte
+	store          *pki.ProtectedStore
+	rootPath       string
+	identity       pki.Identity
+	activeKey      []byte
+	activeCSR      []byte
+	activeCert     []byte
+	rootPEM        []byte
+	intermediateKey []byte
+	intermediateCert []byte
 }
 
 func newRenewalFixture(t *testing.T, identity pki.Identity) renewalFixture {
 	t.Helper()
 	now := testTime()
-	store := newTestProtectedStore(t)
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	rootPath := filepath.Join(parent, "pki")
+	store, err := pki.NewProtectedStore(rootPath, uint32(os.Getuid()), uint32(os.Getgid()), uint32(os.Getgid()))
+	if err != nil {
+		t.Fatal(err)
+	}
 	root, err := pki.GenerateRootCA(now)
 	if err != nil {
 		t.Fatal(err)
@@ -80,10 +92,13 @@ func newRenewalFixture(t *testing.T, identity pki.Identity) renewalFixture {
 		}
 	}
 	return renewalFixture{
-		store: store, identity: identity,
+		store: store, rootPath: rootPath, identity: identity,
 		activeKey: append([]byte(nil), active.PrivateKeyPEM...),
+		activeCSR: append([]byte(nil), active.CSRPEM...),
 		activeCert: append([]byte(nil), activeChain...),
 		rootPEM: append([]byte(nil), root.CertificatePEM...),
+		intermediateKey: append([]byte(nil), intermediate.PrivateKeyPEM...),
+		intermediateCert: append([]byte(nil), intermediateCert...),
 	}
 }
 
@@ -94,6 +109,7 @@ func TestCreateAndIssueLeafRenewalStagesCandidateWithoutChangingActiveIdentity(t
 		DNSNames: []string{"console.example.test"},
 	})
 	defer zero(fixture.activeKey)
+	defer zero(fixture.intermediateKey)
 	operationID := "0123456789abcdef0123456789abcdef"
 	request := helperRequest{OperationID: operationID, Identity: fixture.identity}
 	first, err := createLeafRenewalCSR(fixture.store, request, now)
@@ -153,63 +169,66 @@ func TestCustomerSignedRenewalStagesOnlyAgainstExistingTrust(t *testing.T) {
 		DNSNames: []string{"nats.example.test"},
 	}
 	fixture := newRenewalFixture(t, identity)
+	defer zero(fixture.intermediateKey)
 	operationID := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	created, err := createLeafRenewalCSR(fixture.store, helperRequest{OperationID: operationID, Identity: identity}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pending, err := fixture.store.ReadPendingLeaf(operationID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer zero(pending.PrivateKeyPEM)
 
-	root, err := pki.GenerateRootCA(now)
+	untrustedRoot, err := pki.GenerateRootCA(now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer zero(root.PrivateKeyPEM)
-	intermediate, err := pki.GenerateIntermediateCSR()
+	defer zero(untrustedRoot.PrivateKeyPEM)
+	untrustedIntermediate, err := pki.GenerateIntermediateCSR()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer zero(intermediate.PrivateKeyPEM)
-	intermediateCert, err := pki.SignIntermediateCSR(root.CertificatePEM, root.PrivateKeyPEM, intermediate.CSRPEM, now)
+	defer zero(untrustedIntermediate.PrivateKeyPEM)
+	untrustedIntermediateCert, err := pki.SignIntermediateCSR(untrustedRoot.CertificatePEM, untrustedRoot.PrivateKeyPEM, untrustedIntermediate.CSRPEM, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	leaf, err := pki.IssueServiceCertificate(intermediateCert, intermediate.PrivateKeyPEM, []byte(created.CSRPEM), identity, now.Add(2*time.Minute))
+	untrustedLeaf, err := pki.IssueServiceCertificate(untrustedIntermediateCert, untrustedIntermediate.PrivateKeyPEM, []byte(created.CSRPEM), identity, now.Add(2*time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
-	candidateChain := append(append([]byte(nil), leaf...), intermediateCert...)
-	request := helperRequest{
-		OperationID: operationID, Identity: identity,
-		CertificateChainPEM: candidateChain,
+	untrustedChain := append(append([]byte(nil), untrustedLeaf...), untrustedIntermediateCert...)
+	if _, err := stageRenewalCertificate(fixture.store, helperRequest{
+		OperationID: operationID, Identity: identity, CertificateChainPEM: untrustedChain,
+	}, now.Add(2*time.Minute)); err == nil {
+		t.Fatal("candidate signed by an untrusted root was accepted")
 	}
-	if _, err := stageRenewalCertificate(fixture.store, request, now.Add(2*time.Minute)); err == nil {
-		t.Fatal("candidate signed by a new, untrusted customer root was accepted")
-	}
-	// A chain issued by the already installed trust root is accepted.
-	installedRoot := fixture.rootPEM
-	installedIntermediate, err := pki.GenerateIntermediateCSR()
+
+	leaf, err := pki.IssueServiceCertificate(fixture.intermediateCert, fixture.intermediateKey, []byte(created.CSRPEM), identity, now.Add(3*time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer zero(installedIntermediate.PrivateKeyPEM)
-	installedIntermediateCert, err := pki.SignIntermediateCSR(installedRoot, root.PrivateKeyPEM, installedIntermediate.CSRPEM, now)
+	chain := append(append([]byte(nil), leaf...), fixture.intermediateCert...)
+	metadata, err := stageRenewalCertificate(fixture.store, helperRequest{
+		OperationID: operationID, Identity: identity, CertificateChainPEM: chain,
+	}, now.Add(3*time.Minute))
 	if err != nil {
-		// The fixture root private key is intentionally unavailable. The first
-		// untrusted-customer-chain case above is sufficient for the trust gate.
-		return
+		t.Fatalf("valid customer-signed chain under existing trust rejected: %v", err)
 	}
-	_ = installedIntermediateCert
+	if metadata.FingerprintSHA256 == "" || !metadata.NotAfter.After(created.PreviousCertificate.NotAfter) {
+		t.Fatal("customer-signed renewal metadata is incomplete or not later-expiring")
+	}
+	staged, err := fixture.store.ReadPendingLeafCertificate(operationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(staged, chain) {
+		t.Fatal("customer-signed chain was not staged exactly")
+	}
 }
 
 func TestRenewalRejectsIdentitySubstitutionAndStaleActiveCertificate(t *testing.T) {
 	now := testTime()
 	identity := pki.Identity{Purpose: pki.PurposeBrowserHTTPS, Service: "master", DNSNames: []string{"console.example.test"}}
 	fixture := newRenewalFixture(t, identity)
+	defer zero(fixture.intermediateKey)
 	operationID := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	if _, err := createLeafRenewalCSR(fixture.store, helperRequest{OperationID: operationID, Identity: identity}, now); err != nil {
 		t.Fatal(err)
@@ -219,37 +238,18 @@ func TestRenewalRejectsIdentitySubstitutionAndStaleActiveCertificate(t *testing.
 	if _, err := issueRenewalCertificate(fixture.store, helperRequest{OperationID: operationID, Identity: wrong}, now.Add(time.Minute)); err == nil {
 		t.Fatal("renewal candidate was issued for a substituted identity")
 	}
-	activePath := filepath.Join(fixture.storeRootForTest(t), "services", "master", "tls.crt")
-	_ = activePath
-	// The record's old fingerprint must stop staging after the active slot changes.
-	material, err := fixture.store.ReadPendingLeaf(operationID)
+	replacementLeaf, err := pki.IssueServiceCertificate(fixture.intermediateCert, fixture.intermediateKey, fixture.activeCSR, identity, now.Add(2*time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer zero(material.PrivateKeyPEM)
-	other, err := pki.GenerateServiceCSR(identity)
-	if err != nil {
+	replacementChain := append(append([]byte(nil), replacementLeaf...), fixture.intermediateCert...)
+	activePath := filepath.Join(fixture.rootPath, "services", "master", "tls.crt")
+	if err := os.WriteFile(activePath, replacementChain, 0640); err != nil {
 		t.Fatal(err)
 	}
-	defer zero(other.PrivateKeyPEM)
-	// A new certificate under the same CA/key is not needed here: replacing
-	// active bytes with malformed data must fail closed before a candidate is staged.
-	if identity.Purpose == pki.PurposeBrowserHTTPS {
-		path := filepath.Join(fixture.storeRootForTest(t), "services", "master", "tls.crt")
-		if err := os.WriteFile(path, []byte("not a valid active certificate"), 0640); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := issueRenewalCertificate(fixture.store, helperRequest{OperationID: operationID, Identity: identity}, now.Add(3*time.Minute)); err == nil {
+		t.Fatal("staging proceeded after the active certificate fingerprint changed")
 	}
-	if _, err := issueRenewalCertificate(fixture.store, helperRequest{OperationID: operationID, Identity: identity}, now.Add(time.Minute)); err == nil {
-		t.Fatal("renewal proceeded after the active certificate became invalid")
-	}
-}
-
-func (f renewalFixture) storeRootForTest(t *testing.T) string {
-	t.Helper()
-	// The in-memory fixture exposes only the ProtectedStore API; recover its
-	// temp-root through its known test helper layout is intentionally avoided.
-	return ""
 }
 
 func TestStageRenewalRejectsTrustBundleReplacement(t *testing.T) {

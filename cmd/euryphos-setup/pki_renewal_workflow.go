@@ -12,6 +12,12 @@ import (
 	"github.com/gitarman94/euryphos/internal/pki"
 )
 
+type setupRenewalCSRResponse struct {
+	OperationID         string                  `json:"operation_id"`
+	CSRPEM              string                  `json:"csr_pem"`
+	PreviousCertificate pki.CertificateMetadata `json:"previous_certificate"`
+}
+
 type setupLeafRenewalRequest struct {
 	Identity            pki.Identity `json:"identity"`
 	OperationID         string       `json:"operation_id"`
@@ -89,7 +95,7 @@ func (a *setupApp) createLeafRenewalCSR(w http.ResponseWriter, r *http.Request) 
 		writeSetupPKIError(w, http.StatusBadGateway, err)
 		return
 	}
-	var result renewalCSRResponse
+	var result setupRenewalCSRResponse
 	if err := decodeSetupPKIJSON(strings.NewReader(string(output)), &result); err != nil {
 		writeSetupPKIError(w, http.StatusBadGateway, fmt.Errorf("remote helper returned invalid renewal CSR data: %w", err))
 		return

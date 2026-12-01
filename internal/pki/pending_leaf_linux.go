@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -142,10 +143,10 @@ func (s *ProtectedStore) ReadPendingLeaf(operationID string) (PendingLeafMateria
 		return material, err
 	}
 	operationDirectory := filepath.Join(s.rootPath, pendingLeafDirectory, operationID)
-	if err := ensurePrivateDirectory(filepath.Join(s.rootPath, pendingLeafDirectory), s.rootUID, s.rootGID, true); err != nil {
+	if err := ensurePrivateDirectory(filepath.Join(s.rootPath, pendingLeafDirectory), s.rootUID, s.rootGID, false); err != nil {
 		return material, err
 	}
-	if err := ensurePrivateDirectory(operationDirectory, s.rootUID, s.rootGID, true); err != nil {
+	if err := ensurePrivateDirectory(operationDirectory, s.rootUID, s.rootGID, false); err != nil {
 		return material, err
 	}
 	recordBytes, err := readProtectedFile(filepath.Join(operationDirectory, pendingLeafRecordFile), s.rootUID, s.rootGID, 0600, MaxPEMBytes)
@@ -158,7 +159,7 @@ func (s *ProtectedStore) ReadPendingLeaf(operationID string) (PendingLeafMateria
 		return PendingLeafMaterial{}, fmt.Errorf("decode pending leaf record: %w", err)
 	}
 	var extra any
-	if err := decoder.Decode(&extra); err.Error() != "EOF" {
+	if err := decoder.Decode(&extra); err != io.EOF {
 		return PendingLeafMaterial{}, errors.New("pending leaf record contains trailing JSON data")
 	}
 	if material.Record.Version != pendingLeafRecordVersion ||
@@ -289,20 +290,21 @@ func removePendingLeafDirectory(path string) error {
 		return errors.New("open pending operation directory for cleanup")
 	}
 	names, err := dir.Readdirnames(-1)
-	closeErr := dir.Close()
 	if err != nil {
+		_ = dir.Close()
 		return err
-	}
-	if closeErr != nil {
-		return closeErr
 	}
 	for _, name := range names {
 		if name == "." || name == ".." || strings.Contains(name, "/") {
 			continue
 		}
 		if err := unix.Unlinkat(fd, name, 0); err != nil {
+			_ = dir.Close()
 			return err
 		}
+	}
+	if err := dir.Close(); err != nil {
+		return err
 	}
 	if err := unix.Unlinkat(parentFD, leaf, unix.AT_REMOVEDIR); err != nil {
 		return err
