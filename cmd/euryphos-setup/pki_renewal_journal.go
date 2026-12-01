@@ -29,6 +29,7 @@ type setupPKIRenewalRecord struct {
 	Target            setupOperationTarget    `json:"target"`
 	State             string                  `json:"state"`
 	PreviousCertificate pki.CertificateMetadata `json:"previous_certificate"`
+	PreviousFingerprintSHA256 string `json:"previous_fingerprint_sha256,omitempty"`
 	CandidateCertificate *pki.CertificateMetadata `json:"candidate_certificate,omitempty"`
 	ApprovalIntentAt  *time.Time              `json:"approval_intent_at,omitempty"`
 	ApprovedAt        *time.Time              `json:"approved_at,omitempty"`
@@ -143,8 +144,17 @@ func validateSetupPKIRenewalRecord(record setupPKIRenewalRecord) error {
 	if record.CreatedAt.IsZero() || record.UpdatedAt.IsZero() {
 		return errors.New("pending renewal timestamps are required")
 	}
-	if record.State != "preparing" && !validSetupCertificateMetadata(record.PreviousCertificate) {
-		return errors.New("pending renewal previous certificate metadata is incomplete")
+	if record.State != "preparing" && !validSetupFingerprint(record.PreviousFingerprintSHA256) {
+		return errors.New("pending renewal previous certificate fingerprint is missing")
+	}
+	if record.PreviousCertificate.FingerprintSHA256 != "" {
+		if !validSetupCertificateMetadata(record.PreviousCertificate) ||
+			record.PreviousCertificate.FingerprintSHA256 != record.PreviousFingerprintSHA256 {
+			return errors.New("pending renewal previous certificate metadata is inconsistent")
+		}
+	} else if record.State == "prepared" || record.State == "staged" ||
+		record.State == "approval_pending" || record.State == "approved" {
+		return errors.New("prepared or staged renewal requires complete previous certificate metadata")
 	}
 	if record.CandidateCertificate != nil && !validSetupCertificateMetadata(*record.CandidateCertificate) {
 		return errors.New("pending renewal candidate certificate metadata is invalid")

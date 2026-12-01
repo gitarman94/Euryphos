@@ -126,6 +126,7 @@ func (a *setupApp) createLeafRenewalCSR(w http.ResponseWriter, r *http.Request) 
 			return errors.New("workstation renewal record changed during target preparation")
 		}
 		current.PreviousCertificate = result.PreviousCertificate
+		current.PreviousFingerprintSHA256 = result.PreviousCertificate.FingerprintSHA256
 		current.State = "prepared"
 		return nil
 	}); err != nil {
@@ -279,41 +280,82 @@ func mustHaveRenewalIdentity(a *setupApp,operationID string) pki.Identity {
 	return record.Identity
 }
 
-func (a *setupApp) reconcileLeafRenewalRecord(operationID string,inspection setupRenewalInspection) error {
-	return a.renewalJournal.update(operationID,func(record *setupPKIRenewalRecord)error{
-		if !pkiIdentityEqualSetup(record.Identity,inspection.Identity)||record.PreviousCertificate.FingerprintSHA256!=inspection.PreviousFingerprintSHA256{
-			return errors.New("pending operation identity or previous certificate changed")
+func (a *setupApp) reconcileLeafRenewalRecord(operationID string, inspection setupRenewalInspection) error {
+	return a.renewalJournal.update(operationID, func(record *setupPKIRenewalRecord) error {
+		if !pkiIdentityEqualSetup(record.Identity, inspection.Identity) {
+			return errors.New("pending operation identity changed")
 		}
-		now:=time.Now().UTC()
-		record.LastInspectedAt=&now
-		record.Detail=inspection.Detail
+		if record.PreviousFingerprintSHA256 != "" &&
+			record.PreviousFingerprintSHA256 != inspection.PreviousFingerprintSHA256 {
+			return errors.New("pending operation previous certificate fingerprint changed")
+		}
+		if !validSetupFingerprint(inspection.PreviousFingerprintSHA256) {
+			return errors.New("remote operation returned an invalid previous certificate fingerprint")
+		}
+		record.PreviousFingerprintSHA256 = inspection.PreviousFingerprintSHA256
+		if inspection.ActiveCertificate != nil {
+			if !validSetupCertificateMetadata(*inspection.ActiveCertificate) ||
+				inspection.ActiveCertificate.FingerprintSHA256 != inspection.PreviousFingerprintSHA256 {
+				return errors.New("remote active certificate metadata does not match the recorded previous fingerprint")
+			}
+			record.PreviousCertificate = *inspection.ActiveCertificate
+		}
+		if record.PreviousCertificate.FingerprintSHA256 != "" &&
+			record.PreviousCertificate.FingerprintSHA256 != inspection.PreviousFingerprintSHA256 {
+			return errors.New("local previous certificate metadata does not match the pending operation")
+		}
+		now := time.Now().UTC()
+		record.LastInspectedAt = &now
+		record.Detail = inspection.Detail
 		switch inspection.State {
 		case "prepared":
-			record.CandidateCertificate=nil
-			if record.ApprovalIntentAt==nil {record.State="prepared"} else {record.State="approval_pending"}
+			record.CandidateCertificate = nil
+			if record.ApprovalIntentAt == nil {
+				record.State = "prepared"
+			} else {
+				record.State = "needs_inspection"
+				record.Detail = "The remote candidate is missing after a local approval intent; a fresh staging review is required."
+			}
 		case "staged":
-			if inspection.CandidateCertificate==nil{return errors.New("remote staged state has no candidate metadata")}
-			record.CandidateCertificate=inspection.CandidateCertificate
-			if record.ApprovalIntentAt==nil {record.State="staged"} else {record.State="approval_pending";record.Detail="Local approval intent exists but the target receipt is not yet confirmed."}
+			if inspection.CandidateCertificate == nil {
+				return errors.New("remote staged state has no candidate metadata")
+			}
+			if record.CandidateCertificate != nil &&
+				record.CandidateCertificate.FingerprintSHA256 != inspection.CandidateCertificate.FingerprintSHA256 {
+				return errors.New("remote candidate fingerprint changed since the local review")
+			}
+			record.CandidateCertificate = inspection.CandidateCertificate
+			if record.ApprovalIntentAt == nil {
+				record.State = "staged"
+			} else if record.ApprovedAt != nil {
+				record.State = "needs_inspection"
+				record.Detail = "The target approval receipt is missing even though this workstation recorded it previously."
+			} else {
+				record.State = "approval_pending"
+				record.Detail = "Local approval intent exists but the target receipt is not yet confirmed."
+			}
 		case "approved":
-			if inspection.CandidateCertificate==nil||inspection.Approval==nil{return errors.New("remote approved state has no candidate or receipt")}
-			if record.ApprovalIntentAt==nil {
-				record.State="needs_inspection"
-				record.Detail="Target approval exists without a matching durable local approval intent; automatic continuation is blocked."
+			if inspection.CandidateCertificate == nil || inspection.Approval == nil {
+				return errors.New("remote approved state has no candidate or approval receipt")
+			}
+			if record.ApprovalIntentAt == nil {
+				record.State = "needs_inspection"
+				record.Detail = "Target approval exists without a matching durable local approval intent; automatic continuation is blocked."
 				return nil
 			}
-			if record.CandidateCertificate!=nil&&record.CandidateCertificate.FingerprintSHA256!=inspection.CandidateCertificate.FingerprintSHA256{
+			if record.CandidateCertificate != nil &&
+				record.CandidateCertificate.FingerprintSHA256 != inspection.CandidateCertificate.FingerprintSHA256 {
 				return errors.New("target approval receipt is bound to a different candidate")
 			}
-			record.CandidateCertificate=inspection.CandidateCertificate
-			approvedAt:=inspection.Approval.ApprovedAt
-			record.ApprovedAt=&approvedAt
-			record.ApprovalDigestSHA256=inspection.Approval.ApprovalDigestSHA256
-			record.State="approved"
+			record.CandidateCertificate = inspection.CandidateCertificate
+			approvedAt := inspection.Approval.ApprovedAt
+			record.ApprovedAt = &approvedAt
+			record.ApprovalDigestSHA256 = inspection.Approval.ApprovalDigestSHA256
+			record.State = "approved"
 		case "stale":
-			record.State="stale"
+			record.State = "stale"
 		default:
-			record.State="needs_inspection"
+			record.State = "needs_inspection"
 		}
 		return nil
 	})

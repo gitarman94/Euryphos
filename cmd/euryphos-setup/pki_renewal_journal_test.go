@@ -17,6 +17,7 @@ func testSetupRenewalRecord() setupPKIRenewalRecord {
 		Identity: pki.Identity{Purpose:pki.PurposeBrowserHTTPS,Service:"master",DNSNames:[]string{"console.example.test"}},
 		Target: setupOperationTarget{Host:"master.example.test",Port:22,Username:"root",Fingerprint:"SHA256:trusted-host-key"},
 		State:"prepared",
+		PreviousFingerprintSHA256:"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 		PreviousCertificate:pki.CertificateMetadata{
 			FingerprintSHA256:"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 			SerialNumber:"1",NotBefore:now.Add(-time.Hour),NotAfter:now.Add(24*time.Hour),
@@ -102,4 +103,32 @@ func TestSetupPKIRenewalJournalRequiresApprovalIntentAndCandidate(t *testing.T) 
 		SerialNumber:"2",NotBefore:now.Add(-time.Hour),NotAfter:now.Add(48*time.Hour),
 	}
 	if err:=validateSetupPKIRenewalRecord(record);err!=nil {t.Fatalf("valid approval intent rejected: %v",err)}
+}
+
+func TestSetupRenewalJournalRecoversInterruptedCSRPreparationFromRemoteInspection(t *testing.T) {
+	configDir := t.TempDir()
+	store, err := openSetupPKIRenewalJournalStoreAt(configDir)
+	if err != nil { t.Fatal(err) }
+	record := testSetupRenewalRecord()
+	record.State = "preparing"
+	record.PreviousFingerprintSHA256 = ""
+	record.PreviousCertificate = pki.CertificateMetadata{}
+	if err := store.upsert(record); err != nil { t.Fatal(err) }
+	metadata := pki.CertificateMetadata{
+		FingerprintSHA256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		SerialNumber: "1", NotBefore: record.CreatedAt.Add(-time.Hour), NotAfter: record.CreatedAt.Add(24*time.Hour),
+	}
+	inspection := setupRenewalInspection{
+		OperationID: record.OperationID, Identity: record.Identity, CreatedAt: record.CreatedAt,
+		PreviousFingerprintSHA256: metadata.FingerprintSHA256, ActiveCertificate: &metadata,
+		ActiveMatches: true, State: "prepared",
+		CSRPEM: "-----BEGIN CERTIFICATE REQUEST-----\npublic-csr\n-----END CERTIFICATE REQUEST-----",
+	}
+	app := &setupApp{renewalJournal: store}
+	if err := app.reconcileLeafRenewalRecord(record.OperationID, inspection); err != nil { t.Fatal(err) }
+	got, ok := store.get(record.OperationID)
+	if !ok || got.State != "prepared" || got.PreviousFingerprintSHA256 != metadata.FingerprintSHA256 ||
+		got.PreviousCertificate.FingerprintSHA256 != metadata.FingerprintSHA256 {
+		t.Fatalf("interrupted CSR preparation was not reconciled: %#v", got)
+	}
 }
