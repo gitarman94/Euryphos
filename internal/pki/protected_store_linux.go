@@ -118,7 +118,11 @@ func (s *ProtectedStore) verifyServiceLayout() error {
 	if s == nil {
 		return errors.New("PKI store is not configured")
 	}
-	if err := ensureDirectory(filepath.Dir(s.rootPath), s.rootUID, s.rootGID, 0711); err != nil {
+	parentMode := uint32(0700)
+	if s.rootPath == SystemPKIRoot {
+		parentMode = 0711
+	}
+	if err := ensureDirectory(filepath.Dir(s.rootPath), s.rootUID, s.rootGID, parentMode); err != nil {
 		return fmt.Errorf("verify Euryphos configuration parent: %w", err)
 	}
 	if err := ensureDirectory(s.rootPath, s.rootUID, s.rootGID, 0711); err != nil {
