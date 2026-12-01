@@ -267,8 +267,8 @@ func TestActivationTransactionScriptDeclaresFailureAndCompensationForEachBoundar
 		"systemd_unit_or_reload_failed", "service_or_health_check_failed",
 		"sqlite_post_activation_check_failed", "original_service_restore_failed",
 		"original_inactive_state_restore_failed", "rollback_activation",
-		"atomic_link \"$old_release\"", "euryphos.service.rollback",
-		"euryphos.env.rollback", "mv -Tf -- \"$db_temp\" \"$database_path\"",
+		"atomic_link \"$old_release\"", `"${unit_file}.rollback.$nonce"`,
+		`"${config_file}.rollback.$nonce"`, "mv -Tf -- \"$db_temp\" \"$database_path\"",
 		"systemctl daemon-reload", "verify_live_database",
 	} {
 		if !strings.Contains(existingOperationActivationTransactionScript, required) {
