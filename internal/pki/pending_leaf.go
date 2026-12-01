@@ -32,3 +32,20 @@ func ValidPendingLeafOperationID(value string) bool {
 	return true
 }
 
+
+ 
+// PendingLeafActivation is the durable target-side record for one approved
+// Master browser certificate switch. It contains public fingerprints only;
+// private key material remains in the protected pending operation directory.
+type PendingLeafActivation struct {
+	Version                      int       `json:"version"`
+	OperationID                  string    `json:"operation_id"`
+	Identity                     Identity  `json:"identity"`
+	PreviousFingerprintSHA256    string    `json:"previous_fingerprint_sha256"`
+	CandidateFingerprintSHA256   string    `json:"candidate_fingerprint_sha256"`
+	ApprovalDigestSHA256         string    `json:"approval_digest_sha256"`
+	State                        string    `json:"state"`
+	CreatedAt                    time.Time `json:"created_at"`
+	UpdatedAt                    time.Time `json:"updated_at"`
+	Detail                       string    `json:"detail,omitempty"`
+}
