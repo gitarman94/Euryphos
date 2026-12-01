@@ -10,6 +10,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -198,14 +199,12 @@ func localHTTPSProbeAddress(listen string) (string, error) {
 		host = "127.0.0.1"
 	case host == "::":
 		host = "::1"
+	case host == "localhost":
+		host = "127.0.0.1"
 	default:
 		ip := net.ParseIP(host)
-		if ip != nil && ip.IsUnspecified() {
-			if ip.To4() != nil {
-				host = "127.0.0.1"
-			} else {
-				host = "::1"
-			}
+		if ip == nil || !ip.IsLoopback() {
+			return "", errors.New("activation health checks require EURYPHOS_HTTPS_LISTEN to use a wildcard or loopback address")
 		}
 	}
 	return "https://" + net.JoinHostPort(host, port) + "/api/health", nil
@@ -304,7 +303,14 @@ func runActivateRenewal(args []string) error {
 	}
 	result, err := activateLeafRenewal(store, request, time.Now().UTC(), newSystemdMasterLeafActivationRuntime())
 	if err != nil {
-		return err
+		if !pki.ValidPendingLeafOperationID(request.OperationID) {
+			return err
+		}
+		persisted, readErr := store.ReadPendingLeafActivation(request.OperationID)
+		if readErr != nil {
+			return err
+		}
+		result = persisted
 	}
 	return json.NewEncoder(os.Stdout).Encode(result)
 }
