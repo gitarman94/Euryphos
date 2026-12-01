@@ -388,6 +388,9 @@ func TestProtectedStoreSelectsDedicatedIdentityGroups(t *testing.T) {
 
 func TestProtectedStoreMigratesOnlyKnownLegacyDirectoryModes(t *testing.T) {
 	base := t.TempDir()
+	if err := os.Chmod(base, 0700); err != nil {
+		t.Fatal(err)
+	}
 	root := filepath.Join(base, "pki")
 	legacyDirs := []string{
 		root,
