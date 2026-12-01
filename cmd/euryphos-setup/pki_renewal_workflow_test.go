@@ -31,7 +31,7 @@ func TestSetupRenewalIdentityAllowsOnlyProvisionedLeafRoles(t *testing.T) {
 }
 
 func TestSetupPKIHelperAllowsOnlyStagedRenewalOperations(t *testing.T) {
-	for _, operation := range []string{"create-renewal-csr", "issue-renewal-certificate", "stage-renewal-certificate", "inspect-renewal", "approve-renewal"} {
+	for _, operation := range []string{"create-renewal-csr", "issue-renewal-certificate", "stage-renewal-certificate", "inspect-renewal", "approve-renewal", "activate-renewal"} {
 		command, err := setupPKIHelperCommand(operation, true)
 		if err != nil {
 			t.Fatalf("renewal operation %q rejected: %v", operation, err)
