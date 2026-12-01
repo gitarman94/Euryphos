@@ -50,6 +50,15 @@ type maintenanceCACertificateItem struct {
 	Metadata         pki.CertificateMetadata `json:"metadata"`
 }
 
+type maintenanceCertificateExpirySummary struct {
+	InstalledCount            int `json:"installed_count"`
+	ExpiredCount              int `json:"expired_count"`
+	ExpiresWithin30DaysCount  int `json:"expires_within_30_days_count"`
+	ExpiresWithin90DaysCount  int `json:"expires_within_90_days_count"`
+	InvalidCount              int `json:"invalid_count"`
+	MissingCACount            int `json:"missing_ca_count"`
+}
+
 func maintenanceCertificateSlots() []maintenanceCertificateSlot {
 	return []maintenanceCertificateSlot{
 		{ID: "master-browser", Label: "Master browser HTTPS", Purpose: pki.PurposeBrowserHTTPS, Service: "master", Browser: true},
@@ -81,6 +90,7 @@ func (s *Server) maintenanceCertificateInventory(w http.ResponseWriter, r *http.
 	}
 	caCertificates := inspectMaintenanceCACertificates(store, now)
 	caCertificateCount := countInstalledMaintenanceCACertificates(caCertificates)
+	expirySummary := summarizeMaintenanceCertificateExpiry(items, caCertificates)
 	write(w, 200, response{
 		"generated_at": now.Format(time.RFC3339),
 		"https_enabled": httpsEnabled,
@@ -89,6 +99,7 @@ func (s *Server) maintenanceCertificateInventory(w http.ResponseWriter, r *http.
 		"count": len(items),
 		"ca_certificates": caCertificates,
 		"ca_certificate_count": caCertificateCount,
+		"expiry_summary": expirySummary,
 		"private_keys_exposed": false,
 	})
 }
@@ -464,4 +475,36 @@ func countInstalledMaintenanceCACertificates(items []maintenanceCACertificateIte
 		}
 	}
 	return count
+}
+
+func summarizeMaintenanceCertificateExpiry(leaves []maintenanceCertificateItem, caCertificates []maintenanceCACertificateItem) maintenanceCertificateExpirySummary {
+	summary := maintenanceCertificateExpirySummary{}
+	record := func(status string, installed bool, ca bool) {
+		if installed {
+			summary.InstalledCount++
+		}
+		switch status {
+		case "expired":
+			summary.ExpiredCount++
+		case "expires_within_30_days":
+			summary.ExpiresWithin30DaysCount++
+		case "expires_within_90_days":
+			summary.ExpiresWithin90DaysCount++
+		case "invalid_ca", "invalid_identity", "invalid_or_untrusted",
+			"invalid_for_configured_name", "trust_unavailable", "key_unavailable",
+			"malformed", "not_yet_valid", "unavailable":
+			summary.InvalidCount++
+		case "not_installed":
+			if ca {
+				summary.MissingCACount++
+			}
+		}
+	}
+	for _, item := range leaves {
+		record(item.ValidationStatus, item.Metadata.FingerprintSHA256 != "", false)
+	}
+	for _, item := range caCertificates {
+		record(item.ValidationStatus, item.Metadata.FingerprintSHA256 != "", true)
+	}
+	return summary
 }

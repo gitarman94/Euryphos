@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-01 (P1.6.4a/b/c merged)
+**Snapshot date:** 2026-12-01 (P1.6.4a/b/c merged; P1.6.4d expiry summary in progress)
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -253,6 +253,21 @@ PR #10 is merged into `main` at merge commit `11fb03fba2191c505d58b2f2427e63f33c
 
 **Not included**
 CA rotation/renewal, offline-root recovery, intermediate key replacement, backup/restore drills, failure injection, agent mTLS, NATS runtime/mTLS and secure enrollment remain outstanding. The additional CA metadata does not change SQLite schema, trust configuration or runtime listeners.
+
+## P1.6.4d Maintenance expiry/trust attention summary — in progress
+
+This branch extends the existing read-only certificate inventory response with an aggregate `expiry_summary` object and adds summary counts to the Main Server → Maintenance landing page.
+
+**Summary fields**
+- Installed certificate count across leaf and CA inventory entries.
+- Expired certificate count.
+- Expiring within 30 days and within 90 days (the 90-day count is the additional 31–90-day band).
+- Invalid/untrusted/unavailable certificate count.
+- Missing trusted-root or online-intermediate entry count.
+- Missing internal-service leaf slots are expected while NATS is not integrated and do not inflate the warning count.
+
+**Boundaries**
+This is a read-only operator attention summary. It does not send email/SMS/webhook notifications, create recurring audit events, renew/replace/rotate/revoke anything, access CA private keys, or modify SQLite/configuration/listeners. The Certificates page remains the source for per-certificate public metadata. Proactive notification delivery and approval-bound certificate lifecycle operations remain separate work.
 
 ## P1.6.4a browser HTTPS runtime — merged
 
@@ -1246,7 +1261,7 @@ These responsibilities are intentionally separate and this section supersedes an
 2. **Main Server → Maintenance — persistent server operations.** Always available as part of the running Main Server. It handles ongoing server administrator account creation/disablement/role changes, password resets and recovery, certificate inventory and routine leaf renewal/replacement, service health and approved controls, database maintenance/backup/restore, operational settings, audit, deployment status and issuance of an explicit local Setup handoff code. The operator starts Setup on the workstation; the Master does not launch it remotely. Retain a host-administrator break-glass recovery path.
 3. **Main Console — fleet operations.** Endpoint inventory, discovery, groups, policies, jobs, device status, performance and fleet reporting. Do not put server administration or server service/database controls in endpoint workflows.
 
-The first primary administrator is created only during initial Setup, after deployment configuration is validated and only while no primary administrator exists. Bootstrap closes after success. Ongoing account administration and password reset/recovery belong in Main Server → Maintenance, not Setup and not fleet pages. Read-only leaf-certificate inventory and expiry metadata are implemented in Maintenance; proactive expiry alerting and renewal/replacement operations remain outstanding. Existing routes and CLI recovery must remain until their replacements have passed fresh-install, upgrade and recovery tests.
+The first primary administrator is created only during initial Setup, after deployment configuration is validated and only while no primary administrator exists. Bootstrap closes after success. Ongoing account administration and password reset/recovery belong in Main Server → Maintenance, not Setup and not fleet pages. P1.6.4d adds aggregate expiry/trust attention counts to the existing read-only leaf and CA inventory on the Maintenance landing page. Proactive email/SMS/webhook notifications and renewal/replacement operations remain outstanding. Existing routes and CLI recovery must remain until their replacements have passed fresh-install, upgrade and recovery tests.
 
 ### Setup lifecycle scope
 
