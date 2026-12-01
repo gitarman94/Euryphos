@@ -356,13 +356,17 @@ func inspectMaintenanceCRL(store *pki.ProtectedStore, now time.Time) maintenance
 		return status
 	}
 	issuerPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: issuer.Raw})
-	metadata, err := pki.InspectCertificateRevocationList(issuerPEM, crl, now)
+	metadata, err := pki.InspectCertificateRevocationListForUpdate(issuerPEM, crl, now)
 	if err != nil {
 		status.Status = "invalid"
-		status.ValidationError = "internal CA revocation list failed signature, issuer or freshness validation"
+		status.ValidationError = "internal CA revocation list failed signature, issuer or structural validation"
 		return status
 	}
 	status.Status = "current"
+	if !metadata.NextUpdate.After(now) {
+		status.Status = "stale"
+		status.ValidationError = "internal CA revocation list has passed its nextUpdate time"
+	}
 	status.Issuer = metadata.Issuer
 	status.Number = metadata.Number
 	status.ThisUpdate = metadata.ThisUpdate
