@@ -266,7 +266,6 @@ show_web_access() {
   fi
   ui_warn "Do not expose raw HTTP listeners directly to the public internet."
 }
-}
 
 case "$MODE" in
   install|upgrade)
