@@ -312,6 +312,7 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/logout", s.admin(s.logoutSession))
 	mux.HandleFunc("POST /api/v1/auth/password", s.admin(s.changeOwnPassword))
 	mux.HandleFunc("GET /api/v1/maintenance/database", s.admin(s.maintenanceDatabaseStatus))
+	mux.HandleFunc("GET /api/v1/maintenance/certificates", s.admin(s.maintenanceCertificateInventory))
 	mux.HandleFunc("POST /api/v1/maintenance/database/check", s.admin(s.maintenanceDatabaseCheck))
 	mux.HandleFunc("POST /api/v1/maintenance/database/optimize", s.admin(s.optimizeMaintenanceDatabase))
 	mux.HandleFunc("GET /api/v1/maintenance/database/backups", s.admin(s.listMaintenanceBackups))
