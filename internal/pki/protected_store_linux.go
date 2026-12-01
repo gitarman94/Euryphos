@@ -86,7 +86,7 @@ func (s *ProtectedStore) EnsureLayout() error {
 			return fmt.Errorf("prepare Euryphos configuration parent for PKI access: %w", err)
 		}
 	}
-	if err := ensureDirectory(s.rootPath, s.rootUID, s.rootGID, 0711); err != nil {
+	if err := ensureDirectoryWithLegacy(s.rootPath, s.rootUID, s.rootGID, 0711, s.serviceGID, 0750); err != nil {
 		return fmt.Errorf("prepare PKI root: %w", err)
 	}
 	for _, directory := range []struct {
@@ -104,7 +104,19 @@ func (s *ProtectedStore) EnsureLayout() error {
 		{filepath.Join(servicesDirectory, "nats-internal_service_server"), s.rootUID, s.natsGID, 0750},
 		{filepath.Join(servicesDirectory, "nats-internal_service_client"), s.rootUID, s.natsGID, 0750},
 	} {
-		if err := ensureDirectory(filepath.Join(s.rootPath, directory.name), directory.uid, directory.gid, directory.mode); err != nil {
+		path := filepath.Join(s.rootPath, directory.name)
+		var err error
+		switch directory.name {
+		case trustDirectory:
+			err = ensureDirectoryWithLegacy(path, directory.uid, directory.gid, directory.mode, s.serviceGID, 0750)
+		case servicesDirectory:
+			err = ensureDirectoryWithLegacy(path, directory.uid, directory.gid, directory.mode, s.serviceGID, 0750)
+		case filepath.Join(servicesDirectory, "nats-internal_service_server"), filepath.Join(servicesDirectory, "nats-internal_service_client"):
+			err = ensureDirectoryWithLegacy(path, directory.uid, directory.gid, directory.mode, s.serviceGID, 0750)
+		default:
+			err = ensureDirectory(path, directory.uid, directory.gid, directory.mode)
+		}
+		if err != nil {
 			return fmt.Errorf("prepare PKI directory %s: %w", directory.name, err)
 		}
 	}
@@ -447,6 +459,44 @@ func (s *ProtectedStore) ReadIdentityCertificate(identity Identity) ([]byte, err
 	directory, _ := s.identityDirectory(identity)
 	gid, _ := s.identityGroup(identity)
 	return readProtectedFile(filepath.Join(directory, masterCertFile), s.rootUID, gid, 0640, MaxPEMBytes)
+}
+
+// ensureDirectoryWithLegacy permits exactly one known P1.6.3-to-P1.6.4.4
+// ownership transition. Unknown ownership or permission drift remains fatal.
+func ensureDirectoryWithLegacy(path string, uid, gid, mode, legacyGID, legacyMode uint32) error {
+	if err := ensureDirectory(path, uid, gid, mode); err == nil {
+		return nil
+	}
+	parentFD, leaf, err := openParentDirectory(path)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(parentFD)
+	fd, err := unix.Openat(parentFD, leaf, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return fmt.Errorf("open legacy PKI directory without following symlinks: %w", err)
+	}
+	defer unix.Close(fd)
+	var stat unix.Stat_t
+	if err := unix.Fstat(fd, &stat); err != nil {
+		return err
+	}
+	if stat.Mode&unix.S_IFMT != unix.S_IFDIR || stat.Uid != uid || stat.Gid != legacyGID || stat.Mode&07777 != legacyMode {
+		return errors.New("existing PKI directory does not match the one permitted legacy ownership state")
+	}
+	if err := unix.Fchown(fd, int(uid), int(gid)); err != nil {
+		return fmt.Errorf("migrate PKI directory group ownership: %w", err)
+	}
+	if err := unix.Fchmod(fd, mode); err != nil {
+		return fmt.Errorf("migrate PKI directory permissions: %w", err)
+	}
+	if err := unix.Fsync(fd); err != nil {
+		return err
+	}
+	if err := unix.Fsync(parentFD); err != nil {
+		return err
+	}
+	return nil
 }
 
 func ensureDirectory(path string, uid, gid, mode uint32) error {
