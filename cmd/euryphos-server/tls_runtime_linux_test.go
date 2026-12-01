@@ -4,9 +4,12 @@ package main
 
 import (
 	"crypto/x509"
+	"encoding/pem"
+	"math/big"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/gitarman94/euryphos/internal/pki"
 )
@@ -61,5 +64,62 @@ func TestLoadBrowserTLSConfigFromProtectedStoreRejectsMissingCertificate(t *test
 	}
 	if _, err := loadBrowserTLSConfigFromStore(store, "console.example.test", fixtureDefaultNotBefore()); err == nil {
 		t.Fatal("missing Master browser certificate material was accepted")
+	}
+}
+
+func TestLoadBrowserTLSConfigRequiresCRLForEuryphosIssuedIdentity(t *testing.T) {
+	fixture := newMaintenancePKIFixture(t)
+	if _, err := loadBrowserTLSConfigFromStore(fixture.store, "console.example.test", fixture.now); err == nil {
+		t.Fatal("Euryphos-issued browser certificate was accepted without a CRL")
+	}
+	chain, err := fixture.store.ReadCAChain()
+	if err != nil { t.Fatal(err) }
+	block, _ := pem.Decode(chain)
+	if block == nil { t.Fatal("installed CA chain has no intermediate certificate") }
+	issuer := pem.EncodeToMemory(&pem.Block{Type:"CERTIFICATE",Bytes:block.Bytes})
+	current, err := pki.CreateCertificateRevocationList(issuer, fixture.intermediateKey, nil,
+		big.NewInt(1), fixture.now.Add(-time.Minute), fixture.now.Add(24*time.Hour))
+	if err != nil { t.Fatal(err) }
+	if err := fixture.store.StoreCertificateRevocationList(current, fixture.now); err != nil { t.Fatal(err) }
+	if _, err := loadBrowserTLSConfigFromStore(fixture.store, "console.example.test", fixture.now); err != nil {
+		t.Fatalf("browser TLS rejected with a current non-revoking CRL: %v", err)
+	}
+	browserChain, err := fixture.store.ReadMasterCertificate()
+	if err != nil { t.Fatal(err) }
+	leafBlock, _ := pem.Decode(browserChain)
+	if leafBlock == nil { t.Fatal("browser chain has no leaf certificate") }
+	leaf, err := x509.ParseCertificate(leafBlock.Bytes)
+	if err != nil { t.Fatal(err) }
+	revoked, err := pki.CreateCertificateRevocationList(issuer, fixture.intermediateKey,
+		[]pki.RevokedCertificate{{SerialNumber:leaf.SerialNumber,RevocationTime:fixture.now.Add(-time.Minute),ReasonCode:1}},
+		big.NewInt(3), fixture.now.Add(-time.Minute), fixture.now.Add(24*time.Hour))
+	if err != nil { t.Fatal(err) }
+	if err := fixture.store.StoreCertificateRevocationList(revoked, fixture.now); err != nil { t.Fatal(err) }
+	if _, err := loadBrowserTLSConfigFromStore(fixture.store, "console.example.test", fixture.now); err == nil {
+		t.Fatal("revoked Euryphos-issued browser certificate was accepted")
+	}
+	stale, err := pki.CreateCertificateRevocationList(issuer, fixture.intermediateKey, nil,
+		big.NewInt(4), fixture.now.Add(-time.Minute), fixture.now.Add(time.Minute))
+	if err != nil { t.Fatal(err) }
+	if err := fixture.store.StoreCertificateRevocationList(stale, fixture.now); err != nil { t.Fatal(err) }
+	if _, err := loadBrowserTLSConfigFromStore(fixture.store, "console.example.test", fixture.now.Add(2*time.Minute)); err == nil {
+		t.Fatal("Euryphos-issued browser certificate was accepted with a stale CRL")
+	}
+}
+
+func TestLoadBrowserTLSConfigKeepsCustomerPKIIndependentOfInternalCRL(t *testing.T) {
+	fixture := newCertificateFixture(t,
+		[]x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		[]string{"console.example.test"}, nil,
+		fixtureDefaultNotBefore(), fixtureDefaultNotAfter())
+	base := t.TempDir()
+	if err := os.Chmod(base,0700); err != nil { t.Fatal(err) }
+	store,err:=pki.NewProtectedStore(filepath.Join(base,"pki"),uint32(os.Getuid()),uint32(os.Getgid()),uint32(os.Getgid()))
+	if err!=nil { t.Fatal(err) }
+	if err:=store.StoreMasterKey(fixture.keyPEM); err!=nil { t.Fatal(err) }
+	if err:=store.StoreMasterCertificate(fixture.certPEM); err!=nil { t.Fatal(err) }
+	if err:=store.StoreTrustedRoots(fixture.rootPEM,fixture.now); err!=nil { t.Fatal(err) }
+	if _,err:=loadBrowserTLSConfigFromStore(store,"console.example.test",fixture.now); err!=nil {
+		t.Fatalf("customer-PKI browser identity was incorrectly made dependent on the internal CRL: %v",err)
 	}
 }

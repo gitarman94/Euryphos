@@ -45,8 +45,19 @@ func TestProtectedStoreStoresAndAtomicallyReplacesCRL(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	if info.Mode().Perm() != 0644 { t.Fatalf("CRL mode = %04o, want 0644", info.Mode().Perm()) }
 
-	if err := store.StoreCertificateRevocationList(first, now); err == nil {
-		t.Fatal("CRL number rollback was accepted")
+	recoveryNow := now.Add(25*time.Hour)
+	recovered, err := CreateCertificateRevocationList(intermediate, intermediateRequest.PrivateKeyPEM,
+		[]RevokedCertificate{{SerialNumber:big.NewInt(123),RevocationTime:now.Add(-time.Minute),ReasonCode:1}},
+		big.NewInt(3), recoveryNow.Add(-time.Minute), recoveryNow.Add(24*time.Hour))
+	if err != nil { t.Fatal(err) }
+	if err := store.StoreCertificateRevocationList(recovered, recoveryNow); err != nil {
+		t.Fatalf("expired CRL could not be replaced with a fresh higher-numbered CRL: %v", err)
+	}
+	rollback, err := CreateCertificateRevocationList(intermediate, intermediateRequest.PrivateKeyPEM, nil,
+		big.NewInt(2), recoveryNow.Add(-time.Minute), recoveryNow.Add(24*time.Hour))
+	if err != nil { t.Fatal(err) }
+	if err := store.StoreCertificateRevocationList(rollback, recoveryNow); err == nil {
+		t.Fatal("CRL number rollback after expiry recovery was accepted")
 	}
 }
 

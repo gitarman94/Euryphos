@@ -46,3 +46,18 @@ func TestValidateIdentityCertificateWithCRL(t *testing.T) {
 		t.Fatal("internal identity accepted without a CRL")
 	}
 }
+
+func TestExpiredCRLCanBeInspectedOnlyForControlledUpdate(t *testing.T) {
+	now, issuer, key, _, _ := newRevocationFixture(t)
+	crl, err := CreateCertificateRevocationList(issuer,key,nil,big.NewInt(1),now.Add(-time.Minute),now.Add(time.Minute))
+	if err != nil { t.Fatal(err) }
+	expiredAt:=now.Add(2*time.Minute)
+	if _,err:=InspectCertificateRevocationList(issuer,crl,expiredAt); err==nil {
+		t.Fatal("expired CRL was accepted for runtime validation")
+	}
+	meta,err:=InspectCertificateRevocationListForUpdate(issuer,crl,expiredAt)
+	if err!=nil { t.Fatalf("signature-valid stale CRL rejected for controlled recovery: %v",err) }
+	if meta.Number!="1" || !meta.NextUpdate.Equal(now.Add(time.Minute)) {
+		t.Fatalf("unexpected stale CRL metadata: %#v",meta)
+	}
+}

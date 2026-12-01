@@ -31,8 +31,18 @@ func runEnsureCRL(args []string) error {
 	now:=time.Now().UTC()
 	existing, readErr:=store.ReadCertificateRevocationList()
 	if readErr==nil {
-		meta, err:=pki.InspectCertificateRevocationList(issuer,existing,now)
-		if err!=nil { return fmt.Errorf("existing CRL is present but invalid; refusing replacement: %w",err) }
+		meta, inspectErr:=pki.InspectCertificateRevocationList(issuer,existing,now)
+		if inspectErr==nil { return json.NewEncoder(os.Stdout).Encode(meta) }
+		oldMeta, updateErr:=pki.InspectCertificateRevocationListForUpdate(issuer,existing,now)
+		if updateErr!=nil { return fmt.Errorf("existing CRL is invalid; refusing automatic recovery: %w",updateErr) }
+		if oldMeta.NextUpdate.After(now) {
+			return fmt.Errorf("existing CRL failed current validation and is not eligible for expiry recovery: %w",inspectErr)
+		}
+		refreshed, refreshErr:=refreshExpiredCRL(issuer,key,existing,now)
+		if refreshErr!=nil { return refreshErr }
+		if err:=store.StoreCertificateRevocationList(refreshed,now); err!=nil { return err }
+		meta,err=pki.InspectCertificateRevocationList(issuer,refreshed,now)
+		if err!=nil { return err }
 		return json.NewEncoder(os.Stdout).Encode(meta)
 	}
 	if !isPKIPathMissing(readErr) { return fmt.Errorf("inspect stored CRL: %w",readErr) }
@@ -44,6 +54,27 @@ func runEnsureCRL(args []string) error {
 	return json.NewEncoder(os.Stdout).Encode(meta)
 }
 
+// refreshExpiredCRL renews only the validity window and CRL number. It
+// preserves every prior revoked serial and reason; it cannot remove entries.
+func refreshExpiredCRL(issuer, issuerKey, current []byte, now time.Time) ([]byte,error) {
+	meta,err:=pki.InspectCertificateRevocationListForUpdate(issuer,current,now)
+	if err!=nil { return nil,fmt.Errorf("validate expired CRL before recovery: %w",err) }
+	if meta.NextUpdate.After(now) { return nil,errors.New("CRL is not expired; refresh is not permitted") }
+	block,rest:=pem.Decode(current)
+	if block==nil || block.Type!="X509 CRL" || len(bytes.TrimSpace(rest))!=0 { return nil,errors.New("stored CRL PEM is malformed") }
+	parsed,err:=x509.ParseRevocationList(block.Bytes)
+	if err!=nil { return nil,errors.New("stored CRL cannot be parsed") }
+	entries:=make([]pki.RevokedCertificate,0,len(parsed.RevokedCertificateEntries))
+	for _,entry:=range parsed.RevokedCertificateEntries {
+		entries=append(entries,pki.RevokedCertificate{SerialNumber:new(big.Int).Set(entry.SerialNumber),RevocationTime:entry.RevocationTime,ReasonCode:entry.ReasonCode})
+	}
+	number,ok:=new(big.Int).SetString(meta.Number,10)
+	if !ok { return nil,errors.New("stored CRL number is invalid") }
+	number.Add(number,big.NewInt(1))
+	if len(number.Bytes())>20 { return nil,errors.New("CRL number space is exhausted") }
+	return pki.CreateCertificateRevocationList(issuer,issuerKey,entries,number,now.Add(-time.Minute),now.Add(7*24*time.Hour))
+}
+
 func runInspectCRL(args []string) error {
 	if len(args)!=0 { return errors.New("usage: euryphos-pki inspect-crl") }
 	store,issuer,key,err:=loadCRLIssuer()
@@ -51,9 +82,16 @@ func runInspectCRL(args []string) error {
 	defer zero(key)
 	crl,err:=store.ReadCertificateRevocationList()
 	if err!=nil { return err }
-	meta,err:=pki.InspectCertificateRevocationList(issuer,crl,time.Now().UTC())
+	now:=time.Now().UTC()
+	meta,err:=pki.InspectCertificateRevocationListForUpdate(issuer,crl,now)
 	if err!=nil { return err }
-	return json.NewEncoder(os.Stdout).Encode(meta)
+	state:="current"
+	if !meta.NextUpdate.After(now) { state="stale" }
+	return json.NewEncoder(os.Stdout).Encode(map[string]any{
+		"status":state,"issuer":meta.Issuer,"number":meta.Number,
+		"this_update":meta.ThisUpdate,"next_update":meta.NextUpdate,
+		"revoked_count":meta.RevokedCount,
+	})
 }
 
 func runRevokeCertificates(args []string) error {
@@ -81,7 +119,7 @@ func appendRevocationsToCRL(issuer, issuerKey, current []byte, serialNumbers []s
 		return nil, errors.New("revocation request must contain 1 to 4096 serial numbers and a validation time")
 	}
 	if reasonCode<0 || reasonCode>10 || reasonCode==7 { return nil, errors.New("revocation reason code is invalid") }
-	meta,err:=pki.InspectCertificateRevocationList(issuer,current,now)
+	meta,err:=pki.InspectCertificateRevocationListForUpdate(issuer,current,now)
 	if err!=nil { return nil,fmt.Errorf("current CRL is invalid; refusing mutation: %w",err) }
 	block,rest:=pem.Decode(current)
 	if block==nil || block.Type!="X509 CRL" || len(bytes.TrimSpace(rest))!=0 { return nil,errors.New("stored CRL PEM is malformed") }

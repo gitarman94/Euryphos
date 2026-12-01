@@ -404,6 +404,14 @@ func TestMaintenanceCRLStatusReportsMissingCurrentAndInvalidStates(t *testing.T)
 		t.Fatal("CRL maintenance metadata exposed private key material")
 	}
 	crlPath := filepath.Join(fixture.rootPath, "trust", "intermediate.crl.pem")
+	stale, err := pki.CreateCertificateRevocationList(issuer, fixture.intermediateKey, nil,
+		big.NewInt(2), fixture.now.Add(-time.Minute), fixture.now.Add(time.Minute))
+	if err != nil { t.Fatal(err) }
+	if err := os.WriteFile(crlPath, stale, 0644); err != nil { t.Fatal(err) }
+	staleStatus := inspectMaintenanceCRL(fixture.store, fixture.now.Add(2*time.Minute))
+	if staleStatus.Status != "stale" || staleStatus.Number != "2" {
+		t.Fatalf("stale CRL status = %#v, want stale with authenticated metadata", staleStatus)
+	}
 	if err := os.WriteFile(crlPath, []byte("corrupt CRL"), 0644); err != nil { t.Fatal(err) }
 	invalid := inspectMaintenanceCRL(fixture.store, fixture.now)
 	if invalid.Status != "invalid" || invalid.ValidationError == "" {

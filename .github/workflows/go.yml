@@ -149,6 +149,16 @@ jobs:
           grep -Fq '"crl_status": crlStatus' cmd/euryphos-server/maintenance_certificates_linux.go
           grep -Fq 'Internal CA revocation list' cmd/euryphos-server/ui.go
           grep -Fq 'TestMaintenanceCRLStatusReportsMissingCurrentAndInvalidStates' cmd/euryphos-server/maintenance_certificates_linux_test.go
+          grep -Fq 'TestExpiredCRLCanBeInspectedOnlyForControlledUpdate' internal/pki/revocation_enforcement_test.go
+          grep -Fq 'TestRefreshExpiredCRLPreservesRevokedSerialsAndAdvancesNumber' cmd/euryphos-pki/crl_test.go
+          grep -Fq 'validateBrowserRevocationIfInternal' cmd/euryphos-server/tls_runtime_linux.go
+          grep -Fq 'TestLoadBrowserTLSConfigRequiresCRLForEuryphosIssuedIdentity' cmd/euryphos-server/tls_runtime_linux_test.go
+          grep -Fq 'TestLoadBrowserTLSConfigKeepsCustomerPKIIndependentOfInternalCRL' cmd/euryphos-server/tls_runtime_linux_test.go
+          grep -Fq 'func InspectCertificateRevocationListForUpdate' internal/pki/revocation_identity.go
+          grep -Fq 'func refreshExpiredCRL' cmd/euryphos-pki/crl.go
+          grep -Fq 'TestRefreshExpiredCRLPreservesRevokedSerialsAndAdvancesNumber' cmd/euryphos-pki/crl_test.go
+          grep -Fq 'TestExpiredCRLCanBeInspectedOnlyForControlledUpdate' internal/pki/revocation_enforcement_test.go
+          grep -Fq 'Status = "stale"' cmd/euryphos-server/maintenance_certificates_linux.go
           grep -Fq 'ValidateIdentityCertificateWithCRL' cmd/euryphos-pki/master_nats_activation.go
           grep -Fq 'ValidateIdentityCertificateWithCRL' cmd/euryphos-pki/main.go
           grep -Fq 'ensure-crl' cmd/euryphos-setup/pki_workflow.go
