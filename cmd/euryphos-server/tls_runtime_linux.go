@@ -15,7 +15,7 @@ import (
 // loadMasterBrowserTLSConfig reads only the fixed, root-owned Master identity
 // files. The server process receives read access through the euryphos group;
 // it cannot create, replace, or rotate PKI material.
-func loadMasterBrowserTLSConfig(serverName string, now time.Time) (*tls.Config, error) {
+func newProtectedServicePKIStore() (*pki.ProtectedStore, error) {
 	serviceGroup, err := user.LookupGroup("euryphos")
 	if err != nil {
 		return nil, fmt.Errorf("look up the euryphos service group: %w", err)
@@ -27,6 +27,14 @@ func loadMasterBrowserTLSConfig(serverName string, now time.Time) (*tls.Config, 
 	store, err := pki.NewProtectedStore(pki.SystemPKIRoot, 0, 0, uint32(gid))
 	if err != nil {
 		return nil, fmt.Errorf("configure protected PKI storage: %w", err)
+	}
+	return store, nil
+}
+
+func loadMasterBrowserTLSConfig(serverName string, now time.Time) (*tls.Config, error) {
+	store, err := newProtectedServicePKIStore()
+	if err != nil {
+		return nil, err
 	}
 	return loadBrowserTLSConfigFromStore(store, serverName, now)
 }
