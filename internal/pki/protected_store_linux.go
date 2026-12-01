@@ -161,7 +161,7 @@ func (s *ProtectedStore) ReadIntermediateCSR() ([]byte, error) {
 }
 
 func (s *ProtectedStore) ReadIntermediateKey() ([]byte, error) {
-	if s == nil || os.Geteuid() != 0 {
+	if s == nil || (s.rootPath == SystemPKIRoot && os.Geteuid() != 0) {
 		return nil, errors.New("reading the online intermediate key requires root privileges")
 	}
 	if err := s.EnsureLayout(); err != nil {
