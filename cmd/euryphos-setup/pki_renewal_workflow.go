@@ -264,7 +264,7 @@ func (a *setupApp) inspectLeafRenewal(w http.ResponseWriter,r *http.Request) {
 		writeSetupPKIError(w,http.StatusBadGateway,fmt.Errorf("remote renewal inspection is malformed: %w",err));return
 	}
 	if inspection.OperationID!=request.OperationID||!pkiIdentityEqualSetup(inspection.Identity,record.Identity)||
-		inspection.PreviousFingerprintSHA256!=record.PreviousCertificate.FingerprintSHA256||inspection.CreatedAt.IsZero()||
+		!validSetupFingerprint(inspection.PreviousFingerprintSHA256)||(record.PreviousFingerprintSHA256!=""&&inspection.PreviousFingerprintSHA256!=record.PreviousFingerprintSHA256)||(record.PreviousFingerprintSHA256==""&&record.State!="preparing")||inspection.CreatedAt.IsZero()||
 		(inspection.CandidatePresent&&(inspection.CandidateCertificate==nil||!validSetupCertificateMetadata(*inspection.CandidateCertificate))) {
 		writeSetupPKIError(w,http.StatusConflict,errors.New("remote pending operation does not match the durable workstation operation record"));return
 	}
