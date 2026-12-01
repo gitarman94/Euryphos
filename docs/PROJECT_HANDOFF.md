@@ -165,6 +165,20 @@ This section remains the authoritative implementation contract. The first implem
 
 **Not yet implemented or qualified:** Setup does not invoke the helper; no CSR export/import screen or operator workflow exists; the helper currently stores Master service material only (NATS/endpoint storage policy remains future work); offline root commands currently require a Linux workstation; age CLI interoperability, low-disk/fsync/rename fault injection, actual target ownership/SELinux validation and the full recovery drill remain outstanding. No certificate is activated. HTTPS/mTLS, Maintenance certificate inventory/renewal and listener rollback remain P1.6.4 work. Do not use this branch to configure or expose a production listener.
 
+### P1.6.3 Setup certificate workflow — current implementation
+
+The next feature increment is being developed on `p1.6.3/setup-cert-workflows` in draft [PR #7](https://github.com/gitarman94/Euryphos/pull/7), stacked on draft P1.6.2 [PR #6](https://github.com/gitarman94/Euryphos/pull/6). The branch implements the first Master browser-HTTPS CSR and customer-certificate import path:
+
+- Setup registers two local-token-protected endpoints: `POST /api/pki/create-master-csr` and `POST /api/pki/import-master-certificate`.
+- Both endpoints require a connected existing Euryphos deployment over the already verified SSH host key, and require root privileges (direct root or non-interactive sudo). The helper command path and operation names are fixed/allowlisted. No arbitrary shell command or file path is accepted.
+- The target host generates the Master browser-HTTPS private key and CSR. The private key remains under `/etc/euryphos/pki/services/master/`; the public CSR is also stored there with service-readable, non-writable permissions so a lost SSH response can be retried and the same CSR returned for the same identity. A changed SAN identity or incomplete stored key/CSR pair is rejected; no overwrite occurs.
+- Setup returns the public CSR for customer signing. Certificate import forwards only public leaf/intermediate PEM and an optional public root trust bundle. The target helper validates exact identity/SAN/EKU, certificate chain/trust, validity and CSR-key match before it stores the public certificate and trust root.
+- Tests cover Master browser identity/SAN validation, strict and bounded request decoding, private-key rejection in import payloads, helper operation allowlisting, bounded SSH output and protected CSR storage/no-overwrite behavior.
+
+**Validation status:** the P1.6.2 parent branch passed full GitHub Actions at commit `81b453f43327c622366bff1f677fe69f555d8588` ([run 46644496328](https://github.com/gitarman94/Euryphos/actions/runs/46644496328)). The P1.6.3 workflow has been opened as draft PR #7; its current CI result is pending and must be checked before this increment is considered validated.
+
+**Strict boundary:** import stores inactive material only. It does not activate certificates, change listeners, alter runtime trust, modify SQLite schema, restart services or claim HTTPS/mTLS is configured. CSR creation is create-once per target key slot; a different identity requires a separately designed replacement workflow. If the key exists without its CSR record, the helper refuses to replace it and requires manual recovery. Offline root creation/signing remains a separate administrator-controlled workflow. No live target has been modified.
+
 ### Trust hierarchy
 
 1. **Customer PKI:** preferred for enterprise deployments. The destination host generates its own private key and CSR. The CSR leaves the host; the customer's PKI signs it; Setup imports the resulting leaf certificate and issuer chain. Euryphos never asks for the customer's CA private key.
