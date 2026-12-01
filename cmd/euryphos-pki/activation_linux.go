@@ -503,6 +503,10 @@ func activateLeafRenewal(store *pki.ProtectedStore, request helperRequest, now t
 		} else if active.FingerprintSHA256 != activation.CandidateFingerprintSHA256 {
 			return empty, errors.New("active Master fingerprint matches neither side of the prepared activation")
 		}
+		retained, retainedErr := store.PendingMasterActivationDirectoryFingerprint(request.OperationID, identity, now)
+		if retainedErr != nil || retained.FingerprintSHA256 != activation.PreviousFingerprintSHA256 {
+			return empty, errors.New("prepared activation does not retain the exact previous Master identity")
+		}
 		activation, err = updateLeafActivationRecord(store, activation, "switched", "The active Master key and certificate directory was atomically exchanged; previous files remain retained.", time.Now().UTC())
 		if err != nil { return empty, err }
 	case "switched", "restart_authorized":
