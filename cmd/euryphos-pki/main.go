@@ -49,7 +49,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: euryphos-pki ensure-layout|root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate|create-renewal-csr|issue-renewal-certificate|stage-renewal-certificate|inspect-renewal|approve-renewal|activate-renewal|recover-master-activation|configure-nats|activate-nats|recover-nats-activation")
+		return errors.New("usage: euryphos-pki ensure-layout|root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate|create-renewal-csr|issue-renewal-certificate|stage-renewal-certificate|inspect-renewal|approve-renewal|activate-renewal|recover-master-activation|configure-nats|activate-nats|recover-nats-activation|activate-master-nats|recover-master-nats")
 	}
 	switch args[0] {
 	case "ensure-layout":
@@ -94,6 +94,10 @@ func run(args []string) error {
 		return runActivateNATS(args[1:])
 	case "recover-nats-activation":
 		return runRecoverNATSActivation(args[1:])
+	case "activate-master-nats":
+		return runActivateMasterNATS(args[1:])
+	case "recover-master-nats":
+		return runRecoverMasterNATS(args[1:])
 	default:
 		return fmt.Errorf("unsupported operation %q", args[0])
 	}
