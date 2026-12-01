@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -690,22 +691,252 @@ type existingOperationActivationTransactionInspection struct {
 	UIHealth       string
 }
 
-func inspectRemoteExistingOperationActivationTransaction(client *ssh.Client, operation setupOperation, useSudo bool) (existingOperationActivationTransactionInspection, error) {
+func inspectRemoteExistingOperationActivationTransaction(
+	client *ssh.Client,
+	operation setupOperation,
+	newUnitSHA string,
+	useSudo bool,
+) (existingOperationActivationTransactionInspection, error) {
 	var result existingOperationActivationTransactionInspection
 	record := operation.ExistingOperation
-	if record == nil || record.ActivationBaseline == nil {
-		return result, errors.New("saved activation baseline is unavailable")
+	if operation.Kind != "existing_operation" || record == nil || record.ActivationBaseline == nil ||
+		!setupPlanDigestPattern.MatchString(newUnitSHA) {
+		return result, errors.New("saved activation baseline or candidate unit fingerprint is unavailable")
 	}
+	baseline := record.ActivationBaseline
 	args := []string{
 		operation.ID,
-		record.ActivationBaseline.PreviousReleasePath,
+		baseline.PreviousReleasePath,
 		record.PublishedReleasePath,
-		record.ActivationBaseline.ServiceUnitSHA256,
-		record.ActivationBaseline.ConfigSHA256,
-		record.PayloadFilesUnitSHA256(),
-		record.ActivationBaseline.DatabasePath,
-		strconv.FormatUint(record.ActivationBaseline.SQLiteUserVersion, 10),
+		baseline.ServiceUnitSHA256,
+		baseline.ConfigSHA256,
+		newUnitSHA,
+		baseline.DatabasePath,
+		strconv.FormatUint(baseline.SQLiteUserVersion, 10),
 	}
-	_ = args
-	return result, errors.New("activation transaction inspector helper is not yet completed")
+	quoted := make([]string, len(args))
+	for i, value := range args {
+		quoted[i] = existingOperationShellQuote(value)
+	}
+	prefix := ""
+	if useSudo {
+		prefix = "sudo -n "
+	}
+	command := prefix + "bash -s -- " + strings.Join(quoted, " ") +
+		" <<'EURYPHOS_ACTIVATION_TRANSACTION_INSPECT'\n" +
+		existingOperationActivationTransactionInspectScript + "\nEURYPHOS_ACTIVATION_TRANSACTION_INSPECT"
+	output, err := remoteOutputWithTimeout(client, command, 45*time.Second, existingOperationActivationTransactionOutput)
+	if err != nil {
+		return result, fmt.Errorf("inspect interrupted activation transaction state over SSH: %w", err)
+	}
+	fields := make(map[string]string, 20)
+	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
+		parts := strings.SplitN(line, "=", 2)
+		if len(parts) != 2 || !strings.HasPrefix(parts[0], "__EURYPHOS_ACTIVATION_INSPECT_") {
+			continue
+		}
+		if _, duplicate := fields[parts[0]]; duplicate {
+			return result, errors.New("activation transaction inspection returned duplicate metadata")
+		}
+		fields[parts[0]] = parts[1]
+	}
+	value := func(name string) string { return fields["__EURYPHOS_ACTIVATION_INSPECT_"+name+"__"] }
+	result.CurrentPath = value("CURRENT")
+	result.CurrentVersion = value("VERSION")
+	result.UnitSHA256 = value("UNIT_SHA256")
+	result.ConfigSHA256 = value("CONFIG_SHA256")
+	result.LoadState = value("LOAD")
+	result.ActiveState = value("ACTIVE")
+	result.EnabledState = value("ENABLED")
+	result.ProcessPath = value("PROCESS")
+	result.DatabaseQuick = value("DB_QUICK")
+	result.DatabaseForeign = value("DB_FOREIGN")
+	result.APIHealth = value("API")
+	result.UIHealth = value("UI")
+	var parseErr error
+	result.MainPID, parseErr = strconv.ParseUint(value("PID"), 10, 32)
+	if parseErr != nil {
+		return result, errors.New("activation inspection returned an invalid systemd PID")
+	}
+	result.DatabaseSize, parseErr = strconv.ParseUint(value("DB_SIZE"), 10, 64)
+	if parseErr != nil || result.DatabaseSize == 0 {
+		return result, errors.New("activation inspection returned an invalid SQLite file size")
+	}
+	result.DatabaseSHA256 = value("DB_SHA256")
+	if !setupPlanDigestPattern.MatchString(result.DatabaseSHA256) {
+		return result, errors.New("activation inspection returned an invalid SQLite checksum")
+	}
+	result.DatabaseVersion, parseErr = strconv.ParseUint(value("DB_VERSION"), 10, 32)
+	if parseErr != nil {
+		return result, errors.New("activation inspection returned an invalid SQLite schema version")
+	}
+	if result.CurrentPath != baseline.PreviousReleasePath && result.CurrentPath != record.PublishedReleasePath {
+		return result, errors.New("activation inspection returned an unexpected current release path")
+	}
+	if result.LoadState != "loaded" ||
+		(result.ActiveState != "active" && result.ActiveState != "inactive" &&
+			result.ActiveState != "activating" && result.ActiveState != "deactivating" && result.ActiveState != "failed") ||
+		(result.EnabledState != "enabled" && result.EnabledState != "disabled") {
+		return result, errors.New("activation inspection returned an unsupported systemd state")
+	}
+	if (result.ActiveState == "active" && result.MainPID == 0) ||
+		(result.ActiveState != "active" && result.MainPID != 0) {
+		return result, errors.New("activation inspection returned an inconsistent systemd PID")
+	}
+	return result, nil
+}
+
+func classifyExistingOperationActivationTransactionInspection(
+	operation setupOperation,
+	inspection existingOperationActivationTransactionInspection,
+	newUnitSHA string,
+) string {
+	record := operation.ExistingOperation
+	if record == nil || record.ActivationBaseline == nil {
+		return "mixed_or_unknown"
+	}
+	baseline := record.ActivationBaseline
+	if inspection.LoadState != "loaded" ||
+		inspection.EnabledState != baseline.ServiceEnabledState ||
+		inspection.ConfigSHA256 != baseline.ConfigSHA256 ||
+		inspection.DatabaseQuick != "ok" || inspection.DatabaseForeign != "" ||
+		inspection.DatabaseVersion != baseline.SQLiteUserVersion ||
+		inspection.DatabaseSize == 0 {
+		return "mixed_or_unknown"
+	}
+	if inspection.CurrentPath == record.PublishedReleasePath &&
+		inspection.CurrentVersion == record.PublishedVersion &&
+		inspection.UnitSHA256 == newUnitSHA {
+		if baseline.ServiceActiveState == "active" &&
+			inspection.ActiveState == "active" &&
+			inspection.ProcessPath == record.PublishedReleasePath+"/euryphos-server" &&
+			inspection.APIHealth == "passed" && inspection.UIHealth == "passed" {
+			return "candidate_release_active"
+		}
+		if baseline.ServiceActiveState == "inactive" &&
+			inspection.ActiveState == "inactive" && inspection.MainPID == 0 &&
+			inspection.APIHealth == "not_run" && inspection.UIHealth == "not_run" {
+			return "candidate_release_selected_service_remains_inactive"
+		}
+		return "mixed_or_unknown"
+	}
+	if inspection.CurrentPath == baseline.PreviousReleasePath &&
+		inspection.CurrentVersion == baseline.PreviousReleaseVersion &&
+		inspection.UnitSHA256 == baseline.ServiceUnitSHA256 {
+		if baseline.ServiceActiveState == "active" &&
+			inspection.ActiveState == "active" &&
+			inspection.ProcessPath == baseline.PreviousReleasePath+"/euryphos-server" &&
+			inspection.APIHealth == "passed" && inspection.UIHealth == "passed" {
+			return "previous_release_restored"
+		}
+		if baseline.ServiceActiveState == "inactive" &&
+			inspection.ActiveState == "inactive" && inspection.MainPID == 0 &&
+			inspection.APIHealth == "not_run" && inspection.UIHealth == "not_run" {
+			return "previous_release_restored"
+		}
+	}
+	return "mixed_or_unknown"
+}
+
+func (a *setupApp) inspectExistingDeploymentActivationTransaction(w http.ResponseWriter, r *http.Request) {
+	if a.journal == nil {
+		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable"})
+		return
+	}
+	operationID := strings.TrimSpace(r.URL.Query().Get("operation_id"))
+	if !setupPlanIDPattern.MatchString(operationID) {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "a valid operation ID is required"})
+		return
+	}
+	var operation setupOperation
+	found := false
+	for _, candidate := range a.journal.list() {
+		if candidate.ID == operationID {
+			operation, found = candidate, true
+			break
+		}
+	}
+	if !found || operation.Kind != "existing_operation" || operation.ExistingOperation == nil {
+		writeSetup(w, http.StatusNotFound, apiResponse{"error": "the saved existing-deployment operation was not found"})
+		return
+	}
+	record := operation.ExistingOperation
+	if err := validateSetupOperation(operation); err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the saved operation is invalid: " + err.Error()})
+		return
+	}
+	if operation.Status != setupOperationInterrupted || !operation.RequiresInspection ||
+		record.ActivationTransactionAt != nil || record.ActivationExecutionPreflightAt == nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "read-only transaction inspection is available only for an interrupted, uncertain activation attempt"})
+		return
+	}
+	a.mu.Lock()
+	target := a.target
+	if !activationTargetMatches(target, operation) {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "reconnect to the exact approved SSH target using the initiating account and verified host key"})
+		return
+	}
+	client := target.client
+	useSudo := target.useSudo
+	a.mu.Unlock()
+
+	payload, err := inspectRemoteExistingOperationPayload(client, operation, useSudo)
+	if err != nil || payload.State != "prepared" || payload.Path != record.PayloadPath {
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "the prepared payload could not be read during interrupted-transaction inspection"})
+		return
+	}
+	unitSHA := ""
+	for _, file := range payload.Files {
+		if file.Name == "euryphos.service" {
+			unitSHA = file.SHA256
+			break
+		}
+	}
+	if !setupPlanDigestPattern.MatchString(unitSHA) {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the candidate systemd unit fingerprint is unavailable"})
+		return
+	}
+	remote, err := inspectRemoteExistingOperationActivationTransaction(client, operation, unitSHA, useSudo)
+	if err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "read-only activation transaction inspection failed; the operation remains blocked"})
+		return
+	}
+	finalBackup, backupErr := inspectRemoteExistingOperationFinalBackup(client, operation, useSudo)
+	backupVerified := backupErr == nil && finalBackup.State == "present" &&
+		finalBackup.Metadata.SizeBytes == record.FinalRollbackBackupSizeBytes &&
+		finalBackup.Metadata.SHA256 == record.FinalRollbackBackupSHA256
+	rollbackInputs, rollbackErr := inspectRemoteExistingOperationRollbackInputs(client, operation, useSudo)
+	rollbackInputsVerified := false
+	if rollbackErr == nil && rollbackInputs.State == "present" {
+		rollbackInputs.CapturedAt = record.RollbackInputsAt.UTC()
+		digest, digestErr := calculateExistingOperationRollbackInputsReceiptDigest(operation, rollbackInputs)
+		rollbackInputsVerified = digestErr == nil && digest == record.RollbackInputsReceiptSHA256 &&
+			rollbackInputs.Path == record.RollbackInputsPath &&
+			rollbackInputs.UnitSizeBytes == record.RollbackInputsUnitSizeBytes &&
+			rollbackInputs.ConfigSizeBytes == record.RollbackInputsConfigSizeBytes
+	}
+	state := classifyExistingOperationActivationTransactionInspection(operation, remote, unitSHA)
+	if !backupVerified || !rollbackInputsVerified {
+		state = "mixed_or_unknown"
+	}
+	now := time.Now().UTC()
+	_ = a.journal.update(operationID, func(current *setupOperation) error {
+		current.Events = appendSetupOperationEvent(current.Events, now,
+			"Read-only interrupted activation inspection classified the remote state as "+state+"; no service, release, configuration or SQLite mutation was performed.")
+		return nil
+	})
+	a.appendLog("Read-only activation transaction inspection for operation " + operationID + " returned " + state + ". The interrupted operation remains blocked.")
+	writeSetup(w, http.StatusOK, apiResponse{
+		"status": state,
+		"operation_id": operationID,
+		"inspection": remote,
+		"final_backup_verified": backupVerified,
+		"rollback_inputs_verified": rollbackInputsVerified,
+		"requires_manual_inspection": true,
+		"activation_enabled": false,
+		"execution_enabled": false,
+		"message": "This is a read-only state classification, not a recovery authorization. The journal remains interrupted and the transaction cannot be replayed automatically.",
+	})
 }
