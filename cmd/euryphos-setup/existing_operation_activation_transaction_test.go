@@ -203,3 +203,76 @@ func TestActivationTransactionBuilderRequiresFreshExecutionPreflight(t *testing.
 	}
 }
 
+
+func TestActivationTransactionInspectionClassifiesCandidateRollbackAndUnknownStates(t *testing.T) {
+	baseline := &existingOperationActivationBaseline{
+		PreviousReleasePath: "/opt/euryphos/releases/v1.0.0-" + strings.Repeat("a", 12),
+		PreviousReleaseVersion: "v1.0.0",
+		ServiceActiveState: "active",
+		ServiceEnabledState: "enabled",
+		ServiceUnitSHA256: strings.Repeat("b", 64),
+		ConfigSHA256: strings.Repeat("c", 64),
+		DatabasePath: "/var/lib/euryphos/euryphos.db",
+		SQLiteUserVersion: 0,
+	}
+	newPath := "/opt/euryphos/releases/v1.1.0-" + strings.Repeat("d", 12)
+	newUnitSHA := strings.Repeat("e", 64)
+	op := setupOperation{Kind: "existing_operation", ExistingOperation: &setupExistingOperationRecord{
+		ActivationBaseline: baseline,
+		PublishedReleasePath: newPath,
+		PublishedVersion: "v1.1.0",
+	}}
+	base := existingOperationActivationTransactionInspection{
+		CurrentPath: newPath, CurrentVersion: "v1.1.0",
+		UnitSHA256: newUnitSHA, ConfigSHA256: baseline.ConfigSHA256,
+		LoadState: "loaded", ActiveState: "active", EnabledState: "enabled",
+		MainPID: 123, ProcessPath: newPath + "/euryphos-server",
+		DatabaseSize: 8192, DatabaseSHA256: strings.Repeat("f", 64),
+		DatabaseQuick: "ok", DatabaseForeign: "", DatabaseVersion: baseline.SQLiteUserVersion,
+		APIHealth: "passed", UIHealth: "passed",
+	}
+	if got := classifyExistingOperationActivationTransactionInspection(op, base, newUnitSHA); got != "candidate_release_active" {
+		t.Fatalf("candidate active state classified as %q", got)
+	}
+	inactiveBaseline := *baseline
+	inactiveBaseline.ServiceActiveState = "inactive"
+	op.ExistingOperation.ActivationBaseline = &inactiveBaseline
+	inactive := base
+	inactive.ActiveState = "inactive"
+	inactive.MainPID = 0
+	inactive.ProcessPath = ""
+	inactive.APIHealth = "not_run"
+	inactive.UIHealth = "not_run"
+	if got := classifyExistingOperationActivationTransactionInspection(op, inactive, newUnitSHA); got != "candidate_release_selected_service_remains_inactive" {
+		t.Fatalf("candidate inactive state classified as %q", got)
+	}
+	old := base
+	old.CurrentPath = baseline.PreviousReleasePath
+	old.CurrentVersion = baseline.PreviousReleaseVersion
+	old.UnitSHA256 = baseline.ServiceUnitSHA256
+	old.ProcessPath = baseline.PreviousReleasePath + "/euryphos-server"
+	if got := classifyExistingOperationActivationTransactionInspection(op, old, newUnitSHA); got != "previous_release_restored" {
+		t.Fatalf("restored old release classified as %q", got)
+	}
+	mixed := base
+	mixed.ConfigSHA256 = strings.Repeat("9", 64)
+	if got := classifyExistingOperationActivationTransactionInspection(op, mixed, newUnitSHA); got != "mixed_or_unknown" {
+		t.Fatalf("drifted activation state classified as %q", got)
+	}
+}
+
+func TestActivationTransactionScriptDeclaresFailureAndCompensationForEachBoundary(t *testing.T) {
+	for _, required := range []string{
+		"release_link_switch_failed", "release_link_switch_durability_failed",
+		"systemd_unit_or_reload_failed", "service_or_health_check_failed",
+		"sqlite_post_activation_check_failed", "original_service_restore_failed",
+		"original_inactive_state_restore_failed", "rollback_activation",
+		"atomic_link \"$old_release\"", "euryphos.service.rollback",
+		"euryphos.env.rollback", "mv -Tf -- \"$db_temp\" \"$database_path\"",
+		"systemctl daemon-reload", "verify_live_database",
+	} {
+		if !strings.Contains(existingOperationActivationTransactionScript, required) {
+			t.Errorf("activation rollback boundary is missing %q", required)
+		}
+	}
+}
