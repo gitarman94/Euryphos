@@ -80,12 +80,7 @@ func (s *Server) maintenanceCertificateInventory(w http.ResponseWriter, r *http.
 		items = append(items, item)
 	}
 	caCertificates := inspectMaintenanceCACertificates(store, now)
-	caCertificateCount := 0
-	for _, item := range caCertificates {
-		if item.Metadata.FingerprintSHA256 != "" {
-			caCertificateCount++
-		}
-	}
+	caCertificateCount := countInstalledMaintenanceCACertificates(caCertificates)
 	write(w, 200, response{
 		"generated_at": now.Format(time.RFC3339),
 		"https_enabled": httpsEnabled,
@@ -459,4 +454,14 @@ func maintenanceCAExpiryStatus(remaining time.Duration) string {
 	default:
 		return "valid"
 	}
+}
+
+func countInstalledMaintenanceCACertificates(items []maintenanceCACertificateItem) int {
+	count := 0
+	for _, item := range items {
+		if item.Metadata.FingerprintSHA256 != "" {
+			count++
+		}
+	}
+	return count
 }
