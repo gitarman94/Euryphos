@@ -22,7 +22,7 @@ import (
 	"golang.org/x/term"
 )
 
-const maxRequestBytes = 2 << 20
+const maxRequestBytes = 3 << 20
 
 type helperRequest struct {
 	Identity            pki.Identity `json:"identity"`
