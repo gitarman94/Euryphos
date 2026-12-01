@@ -120,7 +120,12 @@ func Probe(connection *nats.Conn) error {
 	if err != nil {
 		return fmt.Errorf("subscribe to authorized NATS health-probe subject: %w", err)
 	}
-	defer subscription.Unsubscribe()
+	unsubscribed := false
+	defer func() {
+		if !unsubscribed {
+			_ = subscription.Unsubscribe()
+		}
+	}()
 	if err := connection.FlushTimeout(defaultFlushTimeout); err != nil {
 		return fmt.Errorf("confirm NATS health-probe subscription: %w", err)
 	}
@@ -145,6 +150,7 @@ func Probe(connection *nats.Conn) error {
 	if err := subscription.Unsubscribe(); err != nil {
 		return fmt.Errorf("remove NATS health-probe subscription: %w", err)
 	}
+	unsubscribed = true
 	if err := connection.FlushTimeout(defaultFlushTimeout); err != nil {
 		return fmt.Errorf("confirm NATS health-probe subscription removal: %w", err)
 	}
