@@ -15,6 +15,7 @@ import (
 
 type maintenancePKIFixture struct {
 	store *pki.ProtectedStore
+	rootPath string
 	rootPEM []byte
 	rootKey []byte
 	intermediateKey []byte
@@ -29,8 +30,9 @@ func newMaintenancePKIFixture(t *testing.T) maintenancePKIFixture {
 	if err := os.Chmod(parent, 0700); err != nil {
 		t.Fatal(err)
 	}
+	rootPath := filepath.Join(parent, "pki")
 	store, err := pki.NewProtectedStore(
-		filepath.Join(parent, "pki"),
+		rootPath,
 		uint32(os.Getuid()), uint32(os.Getgid()), uint32(os.Getgid()),
 	)
 	if err != nil {
@@ -57,7 +59,7 @@ func newMaintenancePKIFixture(t *testing.T) maintenancePKIFixture {
 	}
 
 	fixture := maintenancePKIFixture{
-		store: store, rootPEM: root.CertificatePEM, rootKey: root.PrivateKeyPEM,
+		store: store, rootPath: rootPath, rootPEM: root.CertificatePEM, rootKey: root.PrivateKeyPEM,
 		intermediateKey: intermediateRequest.PrivateKeyPEM, now: now,
 	}
 	install := func(identity pki.Identity, browser bool) {
@@ -345,5 +347,31 @@ func TestSummarizeMaintenanceCertificateExpiry(t *testing.T) {
 	}
 	if got != want {
 		t.Fatalf("expiry summary = %#v, want %#v", got, want)
+	}
+}
+
+func TestMaintenanceNATSPrivateKeyIsolationReported(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can bypass DAC permissions; least-privilege probe requires an unprivileged test process")
+	}
+	fixture := newMaintenancePKIFixture(t)
+	keyPath := filepath.Join(fixture.rootPath, "services", "nats-internal_service_server", "tls.key")
+	if err := os.Chmod(keyPath, 0000); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(keyPath, 0640)
+	trust, err := fixture.store.ReadTrustedRoots()
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := inspectMaintenanceCertificate(
+		fixture.store, maintenanceCertificateSlots()[2], trust, nil,
+		false, "", fixture.now,
+	)
+	if item.ValidationStatus != "key_isolated" {
+		t.Fatalf("NATS key status = %q, want key_isolated (%s)", item.ValidationStatus, item.ValidationError)
+	}
+	if item.Metadata.FingerprintSHA256 == "" {
+		t.Fatal("public NATS certificate metadata should remain readable when its private key is isolated")
 	}
 }
