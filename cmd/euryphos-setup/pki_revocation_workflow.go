@@ -131,7 +131,7 @@ func (a *setupApp) createPKIRevocationReview(w http.ResponseWriter,r *http.Reque
 	if !ok || serial.Sign()<=0 || len(serial.Bytes())>20 { writeSetupPKIError(w,http.StatusBadRequest,errors.New("certificate serial number must be positive hexadecimal")); return }
 	fingerprint:=strings.ToUpper(strings.TrimSpace(request.FingerprintSHA256))
 	if !validSetupFingerprint(fingerprint) { writeSetupPKIError(w,http.StatusBadRequest,errors.New("certificate fingerprint must be a SHA-256 hex value")); return }
-	if request.ReasonCode<0 || request.ReasonCode>10 || request.ReasonCode==7 { writeSetupPKIError(w,http.StatusBadRequest,errors.New("select a valid certificate revocation reason")); return }
+	if request.ReasonCode<0 || request.ReasonCode>10 || request.ReasonCode==7 || request.ReasonCode==8 { writeSetupPKIError(w,http.StatusBadRequest,errors.New("select a valid certificate revocation reason")); return }
 	client,useSudo,state,err:=a.setupPKITargetSnapshot()
 	if err!=nil { writeSetupPKIError(w,http.StatusConflict,err); return }
 	inventory,err:=a.fetchRemotePKIInventory(client,useSudo)
