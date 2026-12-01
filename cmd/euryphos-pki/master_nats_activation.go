@@ -152,7 +152,8 @@ func runActivateMasterNATS(args []string) error {
 			}
 		}
 		if restoreErr == nil && restartErr == nil && healthErr == nil && stateErr == nil {
-			if removeErr := removeMasterNATSActivationJournal(); removeErr == nil { return cause }
+			removeErr := removeMasterNATSActivationJournal()
+			if removeErr == nil { return cause }
 			return fmt.Errorf("%w; rollback verified but journal cleanup failed: %v", cause, removeErr)
 		}
 		return fmt.Errorf("%w; rollback incomplete (restore environment: %v; restart: %v; health: %v; service state: %v); journal retained and systemd pre-start recovery will block unsafe startup", cause, restoreErr, restartErr, healthErr, stateErr)
