@@ -94,3 +94,15 @@ func TestRevokeIdentityRequiresExactSlotFingerprintAndCRLNumber(t *testing.T) {
 		t.Fatal("unsupported certificate slot was accepted")
 	}
 }
+
+func TestDecodeRevokeIdentityRequestRejectsUnknownAndTrailingFields(t *testing.T) {
+	var request revokeIdentityRequest
+	valid:=`{"slot":"nats-server","serial_number":"ABCD","fingerprint_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","expected_crl_number":"4","reason_code":1}`
+	if err:=decodeRevokeIdentityRequest(strings.NewReader(valid),&request); err!=nil { t.Fatalf("valid request rejected: %v",err) }
+	if err:=decodeRevokeIdentityRequest(strings.NewReader(strings.TrimSuffix(valid,"}")+`, "path":"/tmp/key"}`),&request); err==nil {
+		t.Fatal("unknown field was accepted")
+	}
+	if err:=decodeRevokeIdentityRequest(strings.NewReader(valid+` {}`),&request); err==nil {
+		t.Fatal("trailing JSON was accepted")
+	}
+}
