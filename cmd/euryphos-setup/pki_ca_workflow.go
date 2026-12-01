@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/gitarman94/euryphos/internal/pki"
-	"golang.org/x/crypto/ssh"
 )
 
 type createOfflineRootRequest struct {
@@ -182,4 +181,3 @@ func (a *setupApp) installIntermediatePKI(w http.ResponseWriter, r *http.Request
 	writeSetupPKIJSON(w, http.StatusOK, result)
 }
 
-var _ *ssh.Client
