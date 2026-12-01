@@ -86,7 +86,10 @@ func runActivateMasterNATS(args []string) error {
 	if err != nil { return fmt.Errorf("read protected NATS server certificate: %w", err) }
 	trust, err := store.ReadTrustedRoots()
 	if err != nil { return fmt.Errorf("read protected CA trust roots: %w", err) }
-	serverMeta, err := pki.ValidateIdentityCertificate(serverCert, serverKey, trust, serverIdentity, time.Now().UTC())
+	crl, err := store.ReadCertificateRevocationList()
+	if err != nil { return fmt.Errorf("read required internal CA revocation list: %w", err) }
+	now := time.Now().UTC()
+	serverMeta, _, err := pki.ValidateIdentityCertificateWithCRL(serverCert, serverKey, trust, crl, serverIdentity, now)
 	if err != nil { return fmt.Errorf("validate NATS server certificate and key: %w", err) }
 	if !validMasterNATSFingerprint(request.ConfirmFingerprint, serverMeta.FingerprintSHA256) {
 		return fmt.Errorf("confirmed NATS server fingerprint does not match the installed leaf; expected %s", serverMeta.FingerprintSHA256)
@@ -98,7 +101,7 @@ func runActivateMasterNATS(args []string) error {
 	defer zero(clientKey)
 	clientCert, err := store.ReadIdentityCertificate(clientIdentity)
 	if err != nil { return fmt.Errorf("read protected Master NATS client certificate: %w", err) }
-	clientMeta, err := pki.ValidateIdentityCertificate(clientCert, clientKey, trust, clientIdentity, time.Now().UTC())
+	clientMeta, _, err := pki.ValidateIdentityCertificateWithCRL(clientCert, clientKey, trust, crl, clientIdentity, now)
 	if err != nil { return fmt.Errorf("validate Master NATS client certificate and key: %w", err) }
 	if !validMasterNATSFingerprint(request.ConfirmClientFingerprint, clientMeta.FingerprintSHA256) {
 		return fmt.Errorf("confirmed Master client fingerprint does not match the installed leaf; expected %s", clientMeta.FingerprintSHA256)
