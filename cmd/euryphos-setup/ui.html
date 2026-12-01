@@ -1686,9 +1686,27 @@ function downloadOfflineRootCertificate(){
  if(!generatedOfflineRootMaterial)return;
  downloadTextFile(generatedOfflineRootMaterial.root_certificate_pem,"root-ca.crt","application/x-pem-file");
 }
+function base64ToBytes(value){
+ const binary=atob(value);const bytes=new Uint8Array(binary.length);
+ for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
+ return bytes;
+}
+function bytesToBase64(bytes){
+ let binary="";const chunkSize=0x8000;
+ for(let i=0;i<bytes.length;i+=chunkSize)binary+=String.fromCharCode(...bytes.subarray(i,i+chunkSize));
+ return btoa(binary);
+}
+function downloadBinaryFile(value,name,type){
+ const blob=new Blob([value],{type:type||"application/octet-stream"});
+ const url=URL.createObjectURL(blob);
+ const link=document.createElement("a");link.href=url;link.download=name;
+ document.body.append(link);link.click();link.remove();
+ setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
 function downloadOfflineRootEncryptedKey(){
  if(!generatedOfflineRootMaterial)return;
- downloadTextFile(generatedOfflineRootMaterial.encrypted_root_key_age,"root-ca.key.age","text/plain");
+ const bytes=base64ToBytes(generatedOfflineRootMaterial.encrypted_root_key_age_base64);
+ downloadBinaryFile(bytes,"root-ca.key.age","application/octet-stream");
 }
 async function createIntermediatePKICSR(){
  const button=document.getElementById("pki-intermediate-csr-button");
@@ -1717,10 +1735,11 @@ async function signIntermediateLocally(){
  if(!rootFile||!keyFile||!csr||!passphrase){status.className="notice bad";status.textContent="Select the offline root certificate and encrypted key, retrieve the intermediate CSR, and enter the offline root passphrase.";status.classList.remove("hidden");return}
  button.disabled=true;status.className="notice";status.textContent="Decrypting the offline root key in local Setup memory and signing the CSR. The root key is not sent over SSH or to the Master.";status.classList.remove("hidden");
  try{
-  const [rootCertificate,encryptedRootKey]=await Promise.all([rootFile.text(),keyFile.text()]);
+  const [rootCertificate,keyBuffer]=await Promise.all([rootFile.text(),keyFile.arrayBuffer()]);
+  const encryptedRootKeyBase64=bytesToBase64(new Uint8Array(keyBuffer));
   const result=await api("/api/pki/sign-intermediate",{
    root_certificate_pem:rootCertificate,
-   encrypted_root_key_age:encryptedRootKey,
+   encrypted_root_key_age_base64:encryptedRootKeyBase64,
    csr_pem:csr,
    passphrase
   });
