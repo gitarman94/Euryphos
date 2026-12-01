@@ -439,7 +439,12 @@ func (a *setupApp) issueInternalServicePKICertificate(w http.ResponseWriter, r *
 
 
 type setupNATSActivationRequest struct {
-	setupPKIServiceIdentityRequest
+	Service string `json:"service"`
+	Purpose pki.Purpose `json:"purpose"`
+	DeploymentID string `json:"deployment_id"`
+	NodeID string `json:"node_id"`
+	DNSNames []string `json:"dns_names,omitempty"`
+	IPAddresses []string `json:"ip_addresses,omitempty"`
 	ConfirmFingerprint string `json:"confirm_fingerprint"`
 }
 
@@ -454,7 +459,10 @@ func (a *setupApp) activateNATS(w http.ResponseWriter, r *http.Request) {
 		writeSetupPKIError(w, http.StatusBadRequest, err)
 		return
 	}
-	identity, err := setupInternalServiceIdentity(request.setupPKIServiceIdentityRequest)
+	identity, err := setupInternalServiceIdentity(setupPKIServiceIdentityRequest{
+		Service: request.Service, Purpose: request.Purpose, DeploymentID: request.DeploymentID,
+		NodeID: request.NodeID, DNSNames: request.DNSNames, IPAddresses: request.IPAddresses,
+	})
 	if err != nil {
 		writeSetupPKIError(w, http.StatusBadRequest, err)
 		return
