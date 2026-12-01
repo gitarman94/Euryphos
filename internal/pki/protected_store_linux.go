@@ -148,19 +148,16 @@ func (s *ProtectedStore) StoreIntermediateCSR(csrPEM []byte) error {
 	if err := s.EnsureLayout(); err != nil {
 		return err
 	}
-	return writeNewFile(filepath.Join(s.rootPath, privateDirectory, intermediateCSRFile),
-		csrPEM, s.rootUID, s.rootGID, 0600)
+	return writeNewFile(filepath.Join(s.rootPath, trustDirectory, intermediateCSRFile),
+		csrPEM, s.rootUID, s.serviceGID, 0640)
 }
 
 func (s *ProtectedStore) ReadIntermediateCSR() ([]byte, error) {
-	if s == nil || os.Geteuid() != 0 {
-		return nil, errors.New("reading the online intermediate CSR record requires root privileges")
-	}
-	if err := s.EnsureLayout(); err != nil {
+	if err := s.verifyServiceLayout(); err != nil {
 		return nil, err
 	}
-	return readProtectedFile(filepath.Join(s.rootPath, privateDirectory, intermediateCSRFile),
-		s.rootUID, s.rootGID, 0600, MaxCSRBytes)
+	return readProtectedFile(filepath.Join(s.rootPath, trustDirectory, intermediateCSRFile),
+		s.rootUID, s.serviceGID, 0640, MaxCSRBytes)
 }
 
 func (s *ProtectedStore) ReadIntermediateKey() ([]byte, error) {
