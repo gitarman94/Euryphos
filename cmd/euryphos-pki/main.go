@@ -288,15 +288,37 @@ func runCreateMasterCSR(args []string) error {
 	if err := validateMasterIdentity(request.Identity); err != nil {
 		return err
 	}
+
+	// If an earlier invocation completed but the SSH response was lost,
+	// return the exact same CSR rather than replacing or regenerating its key.
+	existingKey, keyErr := store.ReadMasterKey()
+	if keyErr == nil {
+		defer zero(existingKey)
+		existingCSR, csrErr := store.ReadMasterCSR()
+		if csrErr != nil {
+			return fmt.Errorf("Master private key exists but its CSR record is unavailable; refusing to replace key material: %w", csrErr)
+		}
+		if err := pki.ValidateServiceCSR(existingCSR, existingKey, request.Identity); err != nil {
+			return fmt.Errorf("existing Master CSR does not match the requested identity and stored key: %w", err)
+		}
+		_, err := os.Stdout.Write(existingCSR)
+		return err
+	}
+	if !os.IsNotExist(keyErr) {
+		return fmt.Errorf("inspect existing Master key before CSR generation: %w", keyErr)
+	}
+
 	keyRequest, err := pki.GenerateServiceCSR(request.Identity)
 	if err != nil {
 		return err
 	}
+	defer zero(keyRequest.PrivateKeyPEM)
 	if err := store.StoreMasterKey(keyRequest.PrivateKeyPEM); err != nil {
-		zero(keyRequest.PrivateKeyPEM)
 		return err
 	}
-	zero(keyRequest.PrivateKeyPEM)
+	if err := store.StoreMasterCSR(keyRequest.CSRPEM); err != nil {
+		return fmt.Errorf("store generated Master CSR after saving its key; inspect the protected PKI directory before retrying: %w", err)
+	}
 	_, err = os.Stdout.Write(keyRequest.CSRPEM)
 	return err
 }
