@@ -64,7 +64,8 @@ func TestSetupPKIRevocationJournalRejectsInvalidReviewBindings(t *testing.T) {
 		"bad serial":func(r *setupPKIRevocationRecord){r.SerialNumber="0"},
 		"bad fingerprint":func(r *setupPKIRevocationRecord){r.FingerprintSHA256="not-a-fingerprint"},
 		"bad CRL number":func(r *setupPKIRevocationRecord){r.ExpectedCRLNumber="0"},
-		"bad reason":func(r *setupPKIRevocationRecord){r.ReasonCode=7},
+		"bad reason":func(r *setupPKIRevocationRecord){r.ReasonCode=7},"bad reason":func(r *setupPKIRevocationRecord){r.ReasonCode=7},
+		"remove from CRL":func(r *setupPKIRevocationRecord){r.ReasonCode=8},
 		"excessive review lifetime":func(r *setupPKIRevocationRecord){r.ExpiresAt=r.CreatedAt.Add(time.Hour)},
 		"missing approval":func(r *setupPKIRevocationRecord){r.State="approved"},
 	}
