@@ -1,0 +1,417 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gitarman94/euryphos/internal/natsclient"
+	"github.com/gitarman94/euryphos/internal/pki"
+	"golang.org/x/sys/unix"
+)
+
+const (
+	natsActivationJournalPath = "/etc/euryphos/nats/activation.pending"
+	natsActivationService     = "euryphos-nats.service"
+	natsActivationTimeout     = 20 * time.Second
+)
+
+type natsActivationRequest struct {
+	Identity           pki.Identity
+	ConfirmFingerprint string
+}
+
+type natsActivationJournal struct {
+	Version           int
+	DeploymentID      string
+	NodeID            string
+	ServerFingerprint string
+	PreviousEnabled   string
+	PreviousActive    string
+	CreatedAt         time.Time
+}
+
+type natsActivationReceipt struct {
+	Activated         bool
+	AlreadyActive     bool
+	Service           string
+	Enabled           bool
+	Active            bool
+	ServerFingerprint string
+	Probe             string
+}
+
+type natsRecoveryReceipt struct {
+	Recovered bool
+	Service   string
+	State     string
+}
+
+func runActivateNATS(args []string) error {
+	if len(args) != 0 {
+		return errors.New("usage: euryphos-pki activate-nats < helper-request.json")
+	}
+	var request natsActivationRequest
+	if err := decodeNATSActivationRequest(os.Stdin, &request); err != nil {
+		return err
+	}
+	identity := request.Identity
+	if err := identity.Validate(); err != nil {
+		return fmt.Errorf("validate NATS server identity: %w", err)
+	}
+	if identity.Purpose != pki.PurposeInternalServiceServer || identity.Service != "nats" ||
+		len(identity.DNSNames) != 0 || len(identity.IPAddresses) != 1 || identity.IPAddresses[0] != "127.0.0.1" {
+		return errors.New("NATS activation requires the nats server identity with exactly the 127.0.0.1 IP SAN")
+	}
+
+	store, err := systemStore()
+	if err != nil {
+		return err
+	}
+	serverKey, err := store.ReadIdentityKey(identity)
+	if err != nil {
+		return fmt.Errorf("read protected NATS server key: %w", err)
+	}
+	defer zero(serverKey)
+	serverCertificate, err := store.ReadIdentityCertificate(identity)
+	if err != nil {
+		return fmt.Errorf("read protected NATS server certificate: %w", err)
+	}
+	trustBundle, err := store.ReadTrustedRoots()
+	if err != nil {
+		return fmt.Errorf("read trusted CA roots: %w", err)
+	}
+	serverMetadata, err := pki.ValidateIdentityCertificate(
+		serverCertificate, serverKey, trustBundle, identity, time.Now().UTC(),
+	)
+	if err != nil {
+		return fmt.Errorf("validate NATS server identity before activation: %w", err)
+	}
+	if request.ConfirmFingerprint == "" ||
+		!strings.EqualFold(request.ConfirmFingerprint, serverMetadata.FingerprintSHA256) {
+		return fmt.Errorf("activation confirmation fingerprint does not match the installed NATS leaf; expected %s", serverMetadata.FingerprintSHA256)
+	}
+
+	clientIdentity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceClient,
+		Service: "master",
+		DeploymentID: identity.DeploymentID,
+		NodeID: identity.NodeID,
+	}
+	clientKey, err := store.ReadIdentityKey(clientIdentity)
+	if err != nil {
+		return fmt.Errorf("read protected Master-to-NATS client key: %w", err)
+	}
+	defer zero(clientKey)
+	clientCertificate, err := store.ReadIdentityCertificate(clientIdentity)
+	if err != nil {
+		return fmt.Errorf("read protected Master-to-NATS client certificate: %w", err)
+	}
+	if _, err := natsclient.NewTLSConfig(natsclient.Config{
+		DeploymentID: identity.DeploymentID,
+		NodeID: identity.NodeID,
+		ClientCertificatePEM: clientCertificate,
+		ClientPrivateKeyPEM: clientKey,
+		TrustedRootsPEM: trustBundle,
+	}); err != nil {
+		return fmt.Errorf("validate Master-to-NATS client identity: %w", err)
+	}
+	if err := validateNATSActivationPrerequisites(); err != nil {
+		return err
+	}
+	enabled, active, err := natsSystemdState()
+	if err != nil {
+		return err
+	}
+	if enabled == "enabled" && active == "active" {
+		if err := probeNATSUntilReady(identity, clientCertificate, clientKey, trustBundle, 2*time.Second); err != nil {
+			return fmt.Errorf("NATS is already enabled and active but its authenticated probe failed: %w", err)
+		}
+		return json.NewEncoder(os.Stdout).Encode(natsActivationReceipt{
+			AlreadyActive: true, Service: natsActivationService, Enabled: true, Active: true,
+			ServerFingerprint: serverMetadata.FingerprintSHA256, Probe: "mTLS_authorized_publish_subscribe",
+		})
+	}
+	if enabled != "disabled" || active != "inactive" {
+		return fmt.Errorf("NATS service has a mixed or externally managed state (enabled=%q active=%q); inspect and recover it before activation", enabled, active)
+	}
+	if _, err := os.Lstat(natsActivationJournalPath); err == nil {
+		return errors.New("an interrupted NATS activation journal exists; run recover-nats-activation before retrying")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inspect NATS activation journal: %w", err)
+	}
+
+	journal := natsActivationJournal{
+		Version: 1, DeploymentID: identity.DeploymentID, NodeID: identity.NodeID,
+		ServerFingerprint: serverMetadata.FingerprintSHA256,
+		PreviousEnabled: enabled, PreviousActive: active, CreatedAt: time.Now().UTC(),
+	}
+	if err := writeNATSActivationJournal(journal); err != nil {
+		return err
+	}
+	rollback := func(cause error) error {
+		stopErr := runNATSSystemctl("stop", natsActivationService)
+		disableErr := runNATSSystemctl("disable", natsActivationService)
+		if stopErr == nil && disableErr == nil {
+			if removeErr := removeNATSActivationJournal(); removeErr == nil {
+				return cause
+			} else {
+				return fmt.Errorf("%w; rollback completed but activation journal cleanup failed: %v", cause, removeErr)
+			}
+		}
+		return fmt.Errorf("%w; rollback incomplete (stop: %v; disable: %v); activation journal retained to block unattended service start", cause, stopErr, disableErr)
+	}
+
+	if err := runNATSSystemctl("daemon-reload"); err != nil {
+		return rollback(fmt.Errorf("reload systemd before NATS activation: %w", err))
+	}
+	if err := runNATSSystemctl("start", natsActivationService); err != nil {
+		return rollback(fmt.Errorf("start NATS service: %w", err))
+	}
+	if err := probeNATSUntilReady(identity, clientCertificate, clientKey, trustBundle, natsActivationTimeout); err != nil {
+		return rollback(fmt.Errorf("NATS did not pass its authenticated mTLS/authorization probe: %w", err))
+	}
+	if err := runNATSSystemctl("enable", natsActivationService); err != nil {
+		return rollback(fmt.Errorf("enable NATS service after successful health probe: %w", err))
+	}
+	if err := removeNATSActivationJournal(); err != nil {
+		return rollback(fmt.Errorf("finalize NATS activation journal: %w", err))
+	}
+	return json.NewEncoder(os.Stdout).Encode(natsActivationReceipt{
+		Activated: true, Service: natsActivationService, Enabled: true, Active: true,
+		ServerFingerprint: serverMetadata.FingerprintSHA256, Probe: "mTLS_authorized_publish_subscribe",
+	})
+}
+
+func decodeNATSActivationRequest(reader io.Reader, target *natsActivationRequest) error {
+	data, err := io.ReadAll(io.LimitReader(reader, (16<<10)+1))
+	if err != nil {
+		return fmt.Errorf("read NATS activation request: %w", err)
+	}
+	if len(data) == 0 || len(data) > 16<<10 {
+		return errors.New("NATS activation request is empty or exceeds the size limit")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return fmt.Errorf("decode NATS activation request: %w", err)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return errors.New("NATS activation request contains trailing data")
+	}
+	return nil
+}
+
+func validateNATSActivationPrerequisites() error {
+	info, err := os.Lstat(natsConfigPath)
+	if err != nil {
+		return fmt.Errorf("inspect protected NATS configuration: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0640 {
+		return errors.New("NATS configuration must be a regular non-symlink file with mode 0640")
+	}
+	group, err := user.LookupGroup("nats")
+	if err != nil {
+		return fmt.Errorf("look up NATS service group: %w", err)
+	}
+	gid, err := strconv.ParseUint(group.Gid, 10, 32)
+	if err != nil {
+		return errors.New("NATS service group has an invalid numeric ID")
+	}
+	stat, ok := info.Sys().(*unix.Stat_t)
+	if !ok || stat.Uid != 0 || stat.Gid != uint32(gid) {
+		return errors.New("NATS configuration must be owned by root:nats")
+	}
+	if err := validatePinnedNATSServer(); err != nil {
+		return err
+	}
+	if err := validateNATSConfigWithPinnedServer(natsConfigPath); err != nil {
+		return fmt.Errorf("validate installed NATS configuration: %w", err)
+	}
+	loadState, err := natsSystemctlOutput("show", natsActivationService, "--property=LoadState", "--value")
+	if err != nil {
+		return fmt.Errorf("inspect NATS systemd unit: %w", err)
+	}
+	if strings.TrimSpace(loadState) != "loaded" {
+		return errors.New("NATS systemd unit is not installed and loaded")
+	}
+	return nil
+}
+
+func natsSystemdState() (string, string, error) {
+	enabled, err := natsSystemctlOutput("show", natsActivationService, "--property=UnitFileState", "--value")
+	if err != nil {
+		return "", "", fmt.Errorf("read NATS systemd enablement state: %w", err)
+	}
+	active, err := natsSystemctlOutput("show", natsActivationService, "--property=ActiveState", "--value")
+	if err != nil {
+		return "", "", fmt.Errorf("read NATS systemd active state: %w", err)
+	}
+	return strings.TrimSpace(enabled), strings.TrimSpace(active), nil
+}
+
+func natsSystemctlOutput(args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, "/usr/bin/systemctl", args...)
+	var output bytes.Buffer
+	command.Stdout, command.Stderr = &output, &output
+	if err := command.Run(); err != nil {
+		return "", fmt.Errorf("systemctl %s: %s: %w", strings.Join(args, " "), strings.TrimSpace(output.String()), err)
+	}
+	return output.String(), nil
+}
+
+func runNATSSystemctl(args ...string) error {
+	_, err := natsSystemctlOutput(args...)
+	return err
+}
+
+func probeNATSUntilReady(identity pki.Identity, clientCertificate, clientKey, trustBundle []byte, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	var lastErr error
+	for {
+		connection, err := natsclient.ConnectAndProbe(natsclient.Config{
+			DeploymentID: identity.DeploymentID,
+			NodeID: identity.NodeID,
+			ClientCertificatePEM: clientCertificate,
+			ClientPrivateKeyPEM: clientKey,
+			TrustedRootsPEM: trustBundle,
+		})
+		if err == nil {
+			connection.Close()
+			return nil
+		}
+		lastErr = err
+		if time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	return fmt.Errorf("timed out waiting for the authorized NATS probe: %w", lastErr)
+}
+
+func writeNATSActivationJournal(journal natsActivationJournal) error {
+	group, err := user.LookupGroup("nats")
+	if err != nil {
+		return fmt.Errorf("look up NATS group for activation journal: %w", err)
+	}
+	gid, err := strconv.ParseUint(group.Gid, 10, 32)
+	if err != nil {
+		return errors.New("NATS group has an invalid numeric ID")
+	}
+	dir, err := os.Open(natsConfigDirectory)
+	if err != nil {
+		return fmt.Errorf("open NATS configuration directory for activation journal: %w", err)
+	}
+	defer dir.Close()
+	payload, err := json.Marshal(journal)
+	if err != nil {
+		return err
+	}
+	var nonce [8]byte
+	if _, err := unix.Getrandom(nonce[:], 0); err != nil {
+		return fmt.Errorf("generate NATS activation journal name: %w", err)
+	}
+	tempName := ".activation.pending." + hex.EncodeToString(nonce[:])
+	fd, err := unix.Openat(int(dir.Fd()), tempName, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0600)
+	if err != nil {
+		return fmt.Errorf("create NATS activation journal: %w", err)
+	}
+	file := os.NewFile(uintptr(fd), tempName)
+	defer file.Close()
+	if _, err := file.Write(payload); err != nil {
+		_ = unix.Unlinkat(int(dir.Fd()), tempName, 0)
+		return fmt.Errorf("write NATS activation journal: %w", err)
+	}
+	if err := file.Chown(0, int(gid)); err != nil {
+		_ = unix.Unlinkat(int(dir.Fd()), tempName, 0)
+		return fmt.Errorf("set NATS activation journal ownership: %w", err)
+	}
+	if err := file.Chmod(0640); err != nil {
+		_ = unix.Unlinkat(int(dir.Fd()), tempName, 0)
+		return fmt.Errorf("set NATS activation journal permissions: %w", err)
+	}
+	if err := file.Sync(); err != nil {
+		_ = unix.Unlinkat(int(dir.Fd()), tempName, 0)
+		return fmt.Errorf("sync NATS activation journal: %w", err)
+	}
+	if err := unix.Renameat2(int(dir.Fd()), tempName, int(dir.Fd()), filepath.Base(natsActivationJournalPath), unix.RENAME_NOREPLACE); err != nil {
+		_ = unix.Unlinkat(int(dir.Fd()), tempName, 0)
+		return fmt.Errorf("install NATS activation journal without replacement: %w", err)
+	}
+	if err := dir.Sync(); err != nil {
+		return fmt.Errorf("sync NATS activation journal directory: %w", err)
+	}
+	return nil
+}
+
+func removeNATSActivationJournal() error {
+	info, err := os.Lstat(natsActivationJournalPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0640 {
+		return errors.New("NATS activation journal is not a protected regular file")
+	}
+	if err := os.Remove(natsActivationJournalPath); err != nil {
+		return fmt.Errorf("remove NATS activation journal: %w", err)
+	}
+	dir, err := os.Open(natsConfigDirectory)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
+}
+
+func runRecoverNATSActivation(args []string) error {
+	if len(args) != 0 {
+		return errors.New("usage: euryphos-pki recover-nats-activation")
+	}
+	info, err := os.Lstat(natsActivationJournalPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return json.NewEncoder(os.Stdout).Encode(natsRecoveryReceipt{Recovered: false, Service: natsActivationService, State: "no_pending_activation"})
+	}
+	if err != nil {
+		return fmt.Errorf("inspect NATS activation journal: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0640 {
+		return errors.New("NATS activation journal is unsafe; refusing automatic recovery")
+	}
+	payload, err := os.ReadFile(natsActivationJournalPath)
+	if err != nil {
+		return fmt.Errorf("read NATS activation journal: %w", err)
+	}
+	var journal natsActivationJournal
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&journal); err != nil || journal.Version != 1 ||
+		journal.PreviousEnabled != "disabled" || journal.PreviousActive != "inactive" ||
+		journal.ServerFingerprint == "" || journal.DeploymentID == "" || journal.NodeID == "" {
+		return errors.New("NATS activation journal is invalid; refusing automatic recovery")
+	}
+	stopErr := runNATSSystemctl("stop", natsActivationService)
+	disableErr := runNATSSystemctl("disable", natsActivationService)
+	if stopErr != nil || disableErr != nil {
+		return fmt.Errorf("NATS recovery could not restore disabled/stopped state (stop: %v; disable: %v); journal retained", stopErr, disableErr)
+	}
+	if err := removeNATSActivationJournal(); err != nil {
+		return fmt.Errorf("NATS service was restored to disabled/stopped but journal cleanup failed: %w", err)
+	}
+	return json.NewEncoder(os.Stdout).Encode(natsRecoveryReceipt{Recovered: true, Service: natsActivationService, State: "disabled_stopped"})
+}
