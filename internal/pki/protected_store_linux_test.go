@@ -33,15 +33,15 @@ func TestProtectedStoreCreatesRestrictedLayout(t *testing.T) {
 		path string
 		mode os.FileMode
 	}{
-		{root, 0750},
+		{root, 0755},
 		{filepath.Join(root, privateDirectory), 0700},
-		{filepath.Join(root, trustDirectory), 0750},
-		{filepath.Join(root, servicesDirectory), 0750},
+		{filepath.Join(root, trustDirectory), 0755},
+		{filepath.Join(root, servicesDirectory), 0755},
 		{filepath.Join(root, servicesDirectory, masterDirectory), 0750},
 		{filepath.Join(root, servicesDirectory, "master-internal_service_server"), 0750},
 		{filepath.Join(root, servicesDirectory, "master-internal_service_client"), 0750},
-		{filepath.Join(root, servicesDirectory, "nats-internal_service_server"), 0750},
-		{filepath.Join(root, servicesDirectory, "nats-internal_service_client"), 0750},
+		{filepath.Join(root, servicesDirectory, "nats-internal_service_server"), 0755},
+		{filepath.Join(root, servicesDirectory, "nats-internal_service_client"), 0755},
 	}
 	for _, directory := range directories {
 		info, err := os.Stat(directory.path)
@@ -153,8 +153,8 @@ func TestProtectedStoreStoresIntermediateCSRWithoutOverwriting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0640 {
-		t.Fatalf("intermediate CSR mode = %04o, want 0640", info.Mode().Perm())
+	if info.Mode().Perm() != 0644 {
+		t.Fatalf("intermediate CSR mode = %04o, want 0644", info.Mode().Perm())
 	}
 }
 
@@ -250,8 +250,8 @@ func TestProtectedStoreStoresOnlyValidatedPublicTrustRoots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0640 {
-		t.Fatalf("trust bundle mode = %04o, want 0640", info.Mode().Perm())
+	if info.Mode().Perm() != 0644 {
+		t.Fatalf("trust bundle mode = %04o, want 0644", info.Mode().Perm())
 	}
 	if bytes.Contains(restored, []byte("PRIVATE KEY")) {
 		t.Fatal("trusted root bundle contains private-key data")
@@ -320,6 +320,18 @@ func TestProtectedStoreKeepsInternalServiceIdentitiesInSeparateSlots(t *testing.
 			t.Fatal(err)
 		}
 		keyPath := filepath.Join(root, servicesDirectory, directory, masterKeyFile)
+		csrPath := filepath.Join(root, servicesDirectory, directory, masterCSRFile)
+		csrInfo, err := os.Stat(csrPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantCSRMode := os.FileMode(0640)
+		if identity.Service == "nats" {
+			wantCSRMode = 0644
+		}
+		if csrInfo.Mode().Perm() != wantCSRMode {
+			t.Errorf("%s CSR mode = %04o, want %04o", csrPath, csrInfo.Mode().Perm(), wantCSRMode)
+		}
 		info, err := os.Stat(keyPath)
 		if err != nil {
 			t.Fatal(err)
@@ -340,5 +352,110 @@ func TestProtectedStoreKeepsInternalServiceIdentitiesInSeparateSlots(t *testing.
 		Purpose: PurposeInternalServiceClient, Service: "arbitrary", DeploymentID: "deployment-01", NodeID: "node-01",
 	}); err == nil {
 		t.Fatal("unknown service identity was accepted into protected storage")
+	}
+}
+
+func TestProtectedStoreSelectsDedicatedIdentityGroups(t *testing.T) {
+	base := t.TempDir()
+	masterGID := uint32(os.Getgid())
+	natsGID := masterGID + 1
+	store, err := NewProtectedStoreWithServiceGroups(
+		filepath.Join(base, "pki"), uint32(os.Getuid()), uint32(os.Getgid()), masterGID, natsGID,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	master := Identity{Purpose: PurposeInternalServiceClient, Service: "master", DeploymentID: "d1", NodeID: "m1"}
+	natsServer := Identity{Purpose: PurposeInternalServiceServer, Service: "nats", DeploymentID: "d1", NodeID: "m1", DNSNames: []string{"nats.example.test"}}
+	natsClient := Identity{Purpose: PurposeInternalServiceClient, Service: "nats", DeploymentID: "d1", NodeID: "m1"}
+	for _, test := range []struct {
+		identity Identity
+		want     uint32
+	}{
+		{master, masterGID},
+		{natsServer, natsGID},
+		{natsClient, natsGID},
+	} {
+		got, err := store.identityGroup(test.identity)
+		if err != nil {
+			t.Fatalf("resolve %s group: %v", test.identity.Service, err)
+		}
+		if got != test.want {
+			t.Errorf("%s/%s group = %d, want %d", test.identity.Service, test.identity.Purpose, got, test.want)
+		}
+	}
+}
+
+func TestProtectedStoreMigratesOnlyKnownLegacyDirectoryModes(t *testing.T) {
+	base := t.TempDir()
+	if err := os.Chmod(base, 0700); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(base, "pki")
+	legacyDirs := []string{
+		root,
+		filepath.Join(root, privateDirectory),
+		filepath.Join(root, trustDirectory),
+		filepath.Join(root, servicesDirectory),
+		filepath.Join(root, servicesDirectory, masterDirectory),
+		filepath.Join(root, servicesDirectory, "master-internal_service_server"),
+		filepath.Join(root, servicesDirectory, "master-internal_service_client"),
+		filepath.Join(root, servicesDirectory, "nats-internal_service_server"),
+		filepath.Join(root, servicesDirectory, "nats-internal_service_client"),
+	}
+	for _, path := range legacyDirs {
+		if err := os.MkdirAll(path, 0750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(filepath.Join(root, privateDirectory), 0700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewProtectedStore(root, uint32(os.Getuid()), uint32(os.Getgid()), uint32(os.Getgid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EnsureLayout(); err != nil {
+		t.Fatalf("known legacy layout was not migrated: %v", err)
+	}
+	natsIdentity := Identity{Purpose: PurposeInternalServiceServer, Service: "nats", DeploymentID: "d1", NodeID: "n1", DNSNames: []string{"nats.example.test"}}
+	request, err := GenerateServiceCSR(natsIdentity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreIdentityKey(natsIdentity, request.PrivateKeyPEM); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreIdentityCSR(natsIdentity, request.CSRPEM); err != nil {
+		t.Fatal(err)
+	}
+	natsCSRPath := filepath.Join(root, servicesDirectory, "nats-internal_service_server", masterCSRFile)
+	if err := os.Chmod(natsCSRPath, 0640); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EnsureLayout(); err != nil {
+		t.Fatalf("legacy NATS CSR permissions were not migrated: %v", err)
+	}
+	csrInfo, err := os.Stat(natsCSRPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if csrInfo.Mode().Perm() != 0644 {
+		t.Fatalf("migrated NATS CSR mode = %04o, want 0644", csrInfo.Mode().Perm())
+	}
+	for path, want := range map[string]os.FileMode{
+		root: 0755,
+		filepath.Join(root, trustDirectory): 0755,
+		filepath.Join(root, servicesDirectory): 0755,
+		filepath.Join(root, privateDirectory): 0700,
+		filepath.Join(root, servicesDirectory, masterDirectory): 0750,
+	} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != want {
+			t.Errorf("%s mode = %04o, want %04o", path, info.Mode().Perm(), want)
+		}
 	}
 }

@@ -16,7 +16,7 @@ MANIFEST_DIR="${DATA_DIR}/deployment"
 MANIFEST_FILE="${MANIFEST_DIR}/manifest.json"
 SERVICE="euryphos.service"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-12-01.2"
+INSTALLER_REVISION="2026-12-01.3"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -574,10 +574,27 @@ if ! getent passwd euryphos >/dev/null 2>&1; then
   useradd --system --home-dir "$DATA_DIR" --create-home --shell /usr/sbin/nologin --user-group euryphos
 fi
 
+# NATS is a separately sandboxed service identity. It is provisioned now so
+# PKI slots can be created with least-privilege ownership before its runtime
+# is installed in the next P1.6.4.4 increment.
+if ! getent group nats >/dev/null 2>&1; then
+  groupadd --system nats
+fi
+if ! getent passwd nats >/dev/null 2>&1; then
+  useradd --system --gid nats --home-dir /var/lib/nats --no-create-home --shell /usr/sbin/nologin nats
+fi
+[[ "$(id -gn nats 2>/dev/null || true)" == "nats" ]] || die "The nats service account must use the dedicated nats primary group."
+if id -nG nats | tr ' ' '\n' | grep -qx euryphos; then
+  die "The nats service account must not belong to the euryphos group; that would expose Master private keys."
+fi
+if id -nG euryphos | tr ' ' '\n' | grep -qx nats; then
+  die "The euryphos service account must not belong to the nats group; that would expose NATS private keys."
+fi
+
 install -d -o root -g root -m 0755 "$INSTALL_ROOT" "$RELEASES_DIR"
-# The service group must traverse into the fixed PKI paths, but may not
-# list unrelated configuration filenames; the env file remains root:root 0600.
-install -d -o root -g euryphos -m 0750 "$CONFIG_DIR"
+# Configuration and PKI parents are root-owned. Private keys remain
+# readable only by the owning service group; public identity metadata is readable.
+install -d -o root -g root -m 0755 "$CONFIG_DIR"
 install -d -o euryphos -g euryphos -m 0700 "$DATA_DIR"
 install -d -o euryphos -g euryphos -m 0700 "$MANIFEST_DIR"
 install -d -o euryphos -g euryphos -m 0700 "$BACKUP_DIR"
@@ -939,6 +956,10 @@ if ! su -s /bin/sh euryphos -c 'test -x "$1" && test -r "$1"' sh "${NEW_RELEASE}
   die "The euryphos service account cannot traverse to or execute the staged server binary; refusing to switch the active installation."
 fi
 log "Verified that the euryphos service account can access the server binary."
+
+# Apply the narrowly defined legacy PKI ownership transition only after the
+# upgrade approval above and before the candidate service is restarted.
+"${NEW_RELEASE}/euryphos-pki" ensure-layout || die "Could not safely prepare role-isolated PKI storage; the previous service release remains active."
 
 # Stage the authoritative cluster manifest before the maintenance window. The
 # live file is replaced only after the updated Master passes its health checks.

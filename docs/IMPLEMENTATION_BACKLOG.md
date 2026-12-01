@@ -91,9 +91,17 @@ PR #14 is merged into main at 834360412bbf4a86c9624a783e359160693fc6fe. Final PR
 
 **Outstanding qualification:** no isolated Debian 13/systemd target has been exercised from this chat. Before production use, run the disposable-host test procedure in PROJECT_HANDOFF.md, including ownership/mode inspection, normal activation, failed candidate health, interrupted directory exchange, interrupted post-exchange recovery and service-start blocking on ambiguous state. Keep P1.6.4.3 target qualification open until evidence is recorded. Do not deploy this feature to a production Master before that gate passes.
 
-### P1.6.4.4 — NATS/internal-service runtime and certificate activation (next)
+### P1.6.4.4 — NATS/internal-service runtime and certificate activation (in progress)
 
-This phase must first deliver the missing NATS runtime integration rather than pretending the existing certificate slots are already operational.
+#### P1.6.4.4a — Role-specific PKI ownership (draft PR #15)
+
+The first source increment is in [draft PR #15](https://github.com/gitarman94/Euryphos/pull/15). It provisions a dedicated non-login NATS account/group; assigns Master internal identity private keys to the euryphos group and NATS server/cluster-client private keys to the nats group; keeps NATS public CSR/certificate metadata readable to Maintenance without exposing its private key; and adds a root-only `euryphos-pki ensure-layout` operation to the approved installer transaction. It migrates only the known P1.6.3 root:euryphos 0750 directory state and legacy NATS 0640 files, with restart-safe retry for partially applied group/mode changes. Unknown ownership, symlinks and permission drift remain fail-closed. Maintenance distinguishes a deliberately isolated NATS key from a missing/unreadable key.
+
+This PR does not install or start NATS. CI and isolated Debian 13 permission/migration qualification remain required before merge or use. No NATS TLS listener, mTLS probe, subject authorization, or certificate activation is included yet.
+
+#### Remaining P1.6.4.4 scope
+
+This phase must deliver the missing NATS runtime integration rather than pretending the existing certificate slots are already operational.
 
 1. Add a separately managed NATS server service and installer/runtime contract, with dedicated nats OS account/group, service unit, protected configuration and explicit version pinning/licence record.
 2. Split internal-service private-key access from the common euryphos group. Master-to-NATS client key material must be readable only by the Master service; NATS server and cluster-route keys only by their corresponding NATS service identity.

@@ -44,9 +44,11 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: euryphos-pki root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate|create-renewal-csr|issue-renewal-certificate|stage-renewal-certificate|inspect-renewal|approve-renewal|activate-renewal|recover-master-activation")
+		return errors.New("usage: euryphos-pki ensure-layout|root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate|create-renewal-csr|issue-renewal-certificate|stage-renewal-certificate|inspect-renewal|approve-renewal|activate-renewal|recover-master-activation")
 	}
 	switch args[0] {
+	case "ensure-layout":
+		return runEnsureLayout(args[1:])
 	case "root-create":
 		return runRootCreate(args[1:])
 	case "sign-intermediate":
@@ -88,6 +90,20 @@ func run(args []string) error {
 
 // root-create runs on an administrator-controlled offline workstation. It
 // writes only a public root certificate and an age-encrypted private-key export.
+func runEnsureLayout(args []string) error {
+	if len(args) != 0 {
+		return errors.New("usage: euryphos-pki ensure-layout")
+	}
+	store, err := systemStore()
+	if err != nil {
+		return err
+	}
+	if err := store.EnsureLayout(); err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(map[string]bool{"ready": true})
+}
+
 func runRootCreate(args []string) error {
 	flags := flag.NewFlagSet("root-create", flag.ContinueOnError)
 	outputDir := flags.String("output-dir", "", "new directory for the public root certificate and encrypted private-key export")
@@ -869,7 +885,15 @@ func systemStore() (*pki.ProtectedStore, error) {
 	if err != nil {
 		return nil, errors.New("the euryphos service group has an invalid numeric ID")
 	}
-	return pki.NewSystemProtectedStore(uint32(gid))
+	natsGroup, err := user.LookupGroup("nats")
+	if err != nil {
+		return nil, fmt.Errorf("look up the dedicated nats service group: %w", err)
+	}
+	natsGID, err := strconv.ParseUint(natsGroup.Gid, 10, 32)
+	if err != nil {
+		return nil, errors.New("the nats service group has an invalid numeric ID")
+	}
+	return pki.NewSystemProtectedStoreWithServiceGroups(uint32(gid), uint32(natsGID))
 }
 
 func validateMasterIdentity(identity pki.Identity) error {

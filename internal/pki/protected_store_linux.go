@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,26 +37,55 @@ type ProtectedStore struct {
 	rootUID    uint32
 	rootGID    uint32
 	serviceGID uint32
+	natsGID    uint32
 }
 
 // NewProtectedStore creates a fixed-root store. Production uses
-// /etc/euryphos/pki, root:root ownership and the euryphos service group.
-// Tests may inject a private temporary root owned by the current user.
+// /etc/euryphos/pki, root-owned public paths, and separate euryphos/nats
+// groups for Master and NATS private-key files. Tests may inject a private
+// temporary root owned by the current user.
 func NewProtectedStore(rootPath string, rootUID, rootGID, serviceGID uint32) (*ProtectedStore, error) {
 	if !filepath.IsAbs(rootPath) || filepath.Clean(rootPath) != rootPath ||
 		strings.Contains(rootPath, "..") || rootPath == "/" {
 		return nil, errors.New("PKI storage root must be a clean absolute path")
 	}
+	natsGID := serviceGID
+	if rootPath == SystemPKIRoot {
+		if natsGroup, err := user.LookupGroup("nats"); err == nil {
+			parsed, parseErr := strconv.ParseUint(natsGroup.Gid, 10, 32)
+			if parseErr != nil {
+				return nil, errors.New("the nats service group has an invalid numeric ID")
+			}
+			natsGID = uint32(parsed)
+		}
+	}
+	return NewProtectedStoreWithServiceGroups(rootPath, rootUID, rootGID, serviceGID, natsGID)
+}
+
+// NewProtectedStoreWithServiceGroups assigns NATS identity files to a
+// distinct OS group. The legacy constructor uses one group for temporary
+// test stores and resolves the nats group automatically for the system path.
+func NewProtectedStoreWithServiceGroups(rootPath string, rootUID, rootGID, serviceGID, natsGID uint32) (*ProtectedStore, error) {
+	if !filepath.IsAbs(rootPath) || filepath.Clean(rootPath) != rootPath ||
+		strings.Contains(rootPath, "..") || rootPath == "/" {
+		return nil, errors.New("PKI storage root must be a clean absolute path")
+	}
 	return &ProtectedStore{
-		rootPath: rootPath, rootUID: rootUID, rootGID: rootGID, serviceGID: serviceGID,
+		rootPath: rootPath, rootUID: rootUID, rootGID: rootGID, serviceGID: serviceGID, natsGID: natsGID,
 	}, nil
 }
 
 func NewSystemProtectedStore(serviceGID uint32) (*ProtectedStore, error) {
+	return NewSystemProtectedStoreWithServiceGroups(serviceGID, serviceGID)
+}
+
+// NewSystemProtectedStoreWithServiceGroups configures root-only PKI management
+// with separate Master and NATS service groups.
+func NewSystemProtectedStoreWithServiceGroups(serviceGID, natsGID uint32) (*ProtectedStore, error) {
 	if os.Geteuid() != 0 {
 		return nil, errors.New("PKI file operations require root privileges")
 	}
-	return NewProtectedStore(SystemPKIRoot, 0, 0, serviceGID)
+	return NewProtectedStoreWithServiceGroups(SystemPKIRoot, 0, 0, serviceGID, natsGID)
 }
 
 func (s *ProtectedStore) EnsureLayout() error {
@@ -62,14 +93,13 @@ func (s *ProtectedStore) EnsureLayout() error {
 		return errors.New("PKI store is not configured")
 	}
 	if s.rootPath == SystemPKIRoot {
-		// /etc/euryphos is execute-only for the service group: the service
-		// can traverse to its fixed PKI files but cannot list unrelated
-		// configuration names. The installer owns this parent directory.
-		if err := ensureDirectory(filepath.Dir(s.rootPath), s.rootUID, s.serviceGID, 0750); err != nil {
+		// Parent directories are root-owned and traversable by both services.
+		// Private keys remain protected by their role-specific file groups.
+		if err := ensureDirectory(filepath.Dir(s.rootPath), s.rootUID, s.rootGID, 0755); err != nil {
 			return fmt.Errorf("prepare Euryphos configuration parent for PKI access: %w", err)
 		}
 	}
-	if err := ensureDirectory(s.rootPath, s.rootUID, s.serviceGID, 0750); err != nil {
+	if err := ensureDirectoryWithLegacy(s.rootPath, s.rootUID, s.rootGID, 0755, s.serviceGID, 0750); err != nil {
 		return fmt.Errorf("prepare PKI root: %w", err)
 	}
 	for _, directory := range []struct {
@@ -79,16 +109,50 @@ func (s *ProtectedStore) EnsureLayout() error {
 		mode uint32
 	}{
 		{privateDirectory, s.rootUID, s.rootGID, 0700},
-		{trustDirectory, s.rootUID, s.serviceGID, 0750},
-		{servicesDirectory, s.rootUID, s.serviceGID, 0750},
+		{trustDirectory, s.rootUID, s.rootGID, 0755},
+		{servicesDirectory, s.rootUID, s.rootGID, 0755},
 		{filepath.Join(servicesDirectory, masterDirectory), s.rootUID, s.serviceGID, 0750},
 		{filepath.Join(servicesDirectory, "master-internal_service_server"), s.rootUID, s.serviceGID, 0750},
 		{filepath.Join(servicesDirectory, "master-internal_service_client"), s.rootUID, s.serviceGID, 0750},
-		{filepath.Join(servicesDirectory, "nats-internal_service_server"), s.rootUID, s.serviceGID, 0750},
-		{filepath.Join(servicesDirectory, "nats-internal_service_client"), s.rootUID, s.serviceGID, 0750},
+		{filepath.Join(servicesDirectory, "nats-internal_service_server"), s.rootUID, s.rootGID, 0755},
+		{filepath.Join(servicesDirectory, "nats-internal_service_client"), s.rootUID, s.rootGID, 0755},
 	} {
-		if err := ensureDirectory(filepath.Join(s.rootPath, directory.name), directory.uid, directory.gid, directory.mode); err != nil {
+		path := filepath.Join(s.rootPath, directory.name)
+		var err error
+		switch directory.name {
+		case trustDirectory:
+			err = ensureDirectoryWithLegacy(path, directory.uid, directory.gid, directory.mode, s.serviceGID, 0750)
+		case servicesDirectory:
+			err = ensureDirectoryWithLegacy(path, directory.uid, directory.gid, directory.mode, s.serviceGID, 0750)
+		case "services/nats-internal_service_server", "services/nats-internal_service_client":
+			err = ensureDirectoryWithLegacy(path, directory.uid, directory.gid, directory.mode, s.serviceGID, 0750)
+		default:
+			err = ensureDirectory(path, directory.uid, directory.gid, directory.mode)
+		}
+		if err != nil {
 			return fmt.Errorf("prepare PKI directory %s: %w", directory.name, err)
+		}
+	}
+	for _, identity := range []Identity{
+		{Purpose: PurposeInternalServiceServer, Service: "nats", DeploymentID: "layout", NodeID: "layout", DNSNames: []string{"layout.invalid"}},
+		{Purpose: PurposeInternalServiceClient, Service: "nats", DeploymentID: "layout", NodeID: "layout"},
+	} {
+		directory, err := s.identityDirectory(identity)
+		if err != nil {
+			return err
+		}
+		for _, file := range []struct {
+			name string
+			mode uint32
+			max  int
+		}{
+			{masterKeyFile, 0640, MaxPEMBytes},
+			{masterCSRFile, 0644, MaxCSRBytes},
+			{masterCertFile, 0644, MaxPEMBytes},
+		} {
+			if err := migrateProtectedFileGroup(filepath.Join(directory, file.name), s.rootUID, s.serviceGID, s.natsGID, file.mode, file.max); err != nil {
+				return fmt.Errorf("migrate NATS identity file %s: %w", file.name, err)
+			}
 		}
 	}
 	return nil
@@ -103,25 +167,29 @@ func (s *ProtectedStore) verifyServiceLayout() error {
 	}
 	parentMode := uint32(0700)
 	if s.rootPath == SystemPKIRoot {
-		parentMode = 0750
+		parentMode = 0755
 	}
-	if err := ensureDirectory(filepath.Dir(s.rootPath), s.rootUID, s.serviceGID, parentMode); err != nil {
+	if err := ensureDirectory(filepath.Dir(s.rootPath), s.rootUID, s.rootGID, parentMode); err != nil {
 		return fmt.Errorf("verify Euryphos configuration parent: %w", err)
 	}
-	if err := ensureDirectory(s.rootPath, s.rootUID, s.serviceGID, 0750); err != nil {
+	if err := ensureDirectory(s.rootPath, s.rootUID, s.rootGID, 0755); err != nil {
 		return fmt.Errorf("verify PKI root directory: %w", err)
 	}
-	for _, directory := range []string{
-		filepath.Join(s.rootPath, trustDirectory),
-		filepath.Join(s.rootPath, servicesDirectory),
-		filepath.Join(s.rootPath, servicesDirectory, masterDirectory),
-		filepath.Join(s.rootPath, servicesDirectory, "master-internal_service_server"),
-		filepath.Join(s.rootPath, servicesDirectory, "master-internal_service_client"),
-		filepath.Join(s.rootPath, servicesDirectory, "nats-internal_service_server"),
-		filepath.Join(s.rootPath, servicesDirectory, "nats-internal_service_client"),
+	for _, directory := range []struct {
+		path string
+		gid  uint32
+		mode uint32
+	}{
+		{filepath.Join(s.rootPath, trustDirectory), s.rootGID, 0755},
+		{filepath.Join(s.rootPath, servicesDirectory), s.rootGID, 0755},
+		{filepath.Join(s.rootPath, servicesDirectory, masterDirectory), s.serviceGID, 0750},
+		{filepath.Join(s.rootPath, servicesDirectory, "master-internal_service_server"), s.serviceGID, 0750},
+		{filepath.Join(s.rootPath, servicesDirectory, "master-internal_service_client"), s.serviceGID, 0750},
+		{filepath.Join(s.rootPath, servicesDirectory, "nats-internal_service_server"), s.rootGID, 0755},
+		{filepath.Join(s.rootPath, servicesDirectory, "nats-internal_service_client"), s.rootGID, 0755},
 	} {
-		if err := ensureDirectory(directory, s.rootUID, s.serviceGID, 0750); err != nil {
-			return fmt.Errorf("verify PKI service-readable directory %s: %w", directory, err)
+		if err := ensureDirectory(directory.path, s.rootUID, directory.gid, directory.mode); err != nil {
+			return fmt.Errorf("verify PKI service-readable directory %s: %w", directory.path, err)
 		}
 	}
 	return nil
@@ -157,7 +225,7 @@ func (s *ProtectedStore) StoreIntermediateCSR(csrPEM []byte) error {
 		return err
 	}
 	return writeNewFile(filepath.Join(s.rootPath, trustDirectory, intermediateCSRFile),
-		csrPEM, s.rootUID, s.serviceGID, 0640)
+		csrPEM, s.rootUID, s.rootGID, 0644)
 }
 
 func (s *ProtectedStore) ReadIntermediateCSR() ([]byte, error) {
@@ -165,7 +233,7 @@ func (s *ProtectedStore) ReadIntermediateCSR() ([]byte, error) {
 		return nil, err
 	}
 	return readProtectedFile(filepath.Join(s.rootPath, trustDirectory, intermediateCSRFile),
-		s.rootUID, s.serviceGID, 0640, MaxCSRBytes)
+		s.rootUID, s.rootGID, 0644, MaxCSRBytes)
 }
 
 func (s *ProtectedStore) ReadIntermediateKey() ([]byte, error) {
@@ -190,7 +258,7 @@ func (s *ProtectedStore) StoreCAChain(chainPEM, intermediateKeyPEM []byte, now t
 		return err
 	}
 	return writeNewFile(filepath.Join(s.rootPath, trustDirectory, caChainFile),
-		chainPEM, s.rootUID, s.serviceGID, 0640)
+		chainPEM, s.rootUID, s.rootGID, 0644)
 }
 
 func (s *ProtectedStore) StoreTrustedRoots(bundlePEM []byte, now time.Time) error {
@@ -215,7 +283,7 @@ func (s *ProtectedStore) StoreTrustedRoots(bundlePEM []byte, now time.Time) erro
 		return err
 	}
 	return writeNewFile(filepath.Join(s.rootPath, trustDirectory, trustedRootsFile),
-		bundlePEM, s.rootUID, s.serviceGID, 0640)
+		bundlePEM, s.rootUID, s.rootGID, 0644)
 }
 
 func (s *ProtectedStore) ReadTrustedRoots() ([]byte, error) {
@@ -223,7 +291,7 @@ func (s *ProtectedStore) ReadTrustedRoots() ([]byte, error) {
 		return nil, err
 	}
 	return readProtectedFile(filepath.Join(s.rootPath, trustDirectory, trustedRootsFile),
-		s.rootUID, s.serviceGID, 0640, MaxPEMBytes)
+		s.rootUID, s.rootGID, 0644, MaxPEMBytes)
 }
 
 func (s *ProtectedStore) ReadCAChain() ([]byte, error) {
@@ -231,7 +299,7 @@ func (s *ProtectedStore) ReadCAChain() ([]byte, error) {
 		return nil, err
 	}
 	return readProtectedFile(filepath.Join(s.rootPath, trustDirectory, caChainFile),
-		s.rootUID, s.serviceGID, 0640, MaxPEMBytes)
+		s.rootUID, s.rootGID, 0644, MaxPEMBytes)
 }
 
 func (s *ProtectedStore) StoreMasterKey(keyPEM []byte) error {
@@ -315,6 +383,32 @@ func identityDirectoryName(identity Identity) (string, error) {
 	return identity.Service + "-" + string(identity.Purpose), nil
 }
 
+func (s *ProtectedStore) identityPublicFileMode(identity Identity) (uint32, error) {
+	if err := identity.Validate(); err != nil {
+		return 0, err
+	}
+	if identity.Service == "nats" {
+		return 0644, nil
+	}
+	if identity.Service == "master" {
+		return 0640, nil
+	}
+	return 0, errors.New("unknown internal service identity")
+}
+
+func (s *ProtectedStore) identityGroup(identity Identity) (uint32, error) {
+	if err := identity.Validate(); err != nil {
+		return 0, err
+	}
+	if identity.Service == "nats" {
+		return s.natsGID, nil
+	}
+	if identity.Service == "master" {
+		return s.serviceGID, nil
+	}
+	return 0, errors.New("unknown internal service identity")
+}
+
 func (s *ProtectedStore) identityDirectory(identity Identity) (string, error) {
 	name, err := identityDirectoryName(identity)
 	if err != nil {
@@ -339,7 +433,8 @@ func (s *ProtectedStore) StoreIdentityKey(identity Identity, keyPEM []byte) erro
 		return err
 	}
 	directory, _ := s.identityDirectory(identity)
-	return writeNewFile(filepath.Join(directory, masterKeyFile), keyPEM, s.rootUID, s.serviceGID, 0640)
+	gid, _ := s.identityGroup(identity)
+	return writeNewFile(filepath.Join(directory, masterKeyFile), keyPEM, s.rootUID, gid, 0640)
 }
 
 func (s *ProtectedStore) ReadIdentityKey(identity Identity) ([]byte, error) {
@@ -350,7 +445,8 @@ func (s *ProtectedStore) ReadIdentityKey(identity Identity) ([]byte, error) {
 		return nil, err
 	}
 	directory, _ := s.identityDirectory(identity)
-	return readProtectedFile(filepath.Join(directory, masterKeyFile), s.rootUID, s.serviceGID, 0640, MaxPEMBytes)
+	gid, _ := s.identityGroup(identity)
+	return readProtectedFile(filepath.Join(directory, masterKeyFile), s.rootUID, gid, 0640, MaxPEMBytes)
 }
 
 func (s *ProtectedStore) StoreIdentityCSR(identity Identity, csrPEM []byte) error {
@@ -369,7 +465,9 @@ func (s *ProtectedStore) StoreIdentityCSR(identity Identity, csrPEM []byte) erro
 		return err
 	}
 	directory, _ := s.identityDirectory(identity)
-	return writeNewFile(filepath.Join(directory, masterCSRFile), csrPEM, s.rootUID, s.serviceGID, 0640)
+	gid, _ := s.identityGroup(identity)
+	mode, _ := s.identityPublicFileMode(identity)
+	return writeNewFile(filepath.Join(directory, masterCSRFile), csrPEM, s.rootUID, gid, mode)
 }
 
 func (s *ProtectedStore) ReadIdentityCSR(identity Identity) ([]byte, error) {
@@ -380,7 +478,9 @@ func (s *ProtectedStore) ReadIdentityCSR(identity Identity) ([]byte, error) {
 		return nil, err
 	}
 	directory, _ := s.identityDirectory(identity)
-	return readProtectedFile(filepath.Join(directory, masterCSRFile), s.rootUID, s.serviceGID, 0640, MaxCSRBytes)
+	gid, _ := s.identityGroup(identity)
+	mode, _ := s.identityPublicFileMode(identity)
+	return readProtectedFile(filepath.Join(directory, masterCSRFile), s.rootUID, gid, mode, MaxCSRBytes)
 }
 
 func (s *ProtectedStore) StoreIdentityCertificate(identity Identity, chainPEM []byte) error {
@@ -397,7 +497,9 @@ func (s *ProtectedStore) StoreIdentityCertificate(identity Identity, chainPEM []
 	if err != nil {
 		return err
 	}
-	return writeNewFile(filepath.Join(directory, masterCertFile), chainPEM, s.rootUID, s.serviceGID, 0640)
+	gid, _ := s.identityGroup(identity)
+	mode, _ := s.identityPublicFileMode(identity)
+	return writeNewFile(filepath.Join(directory, masterCertFile), chainPEM, s.rootUID, gid, mode)
 }
 
 func (s *ProtectedStore) ReadIdentityCertificate(identity Identity) ([]byte, error) {
@@ -408,7 +510,87 @@ func (s *ProtectedStore) ReadIdentityCertificate(identity Identity) ([]byte, err
 		return nil, err
 	}
 	directory, _ := s.identityDirectory(identity)
-	return readProtectedFile(filepath.Join(directory, masterCertFile), s.rootUID, s.serviceGID, 0640, MaxPEMBytes)
+	gid, _ := s.identityGroup(identity)
+	mode, _ := s.identityPublicFileMode(identity)
+	return readProtectedFile(filepath.Join(directory, masterCertFile), s.rootUID, gid, mode, MaxPEMBytes)
+}
+
+// ensureDirectoryWithLegacy permits exactly one known P1.6.3-to-P1.6.4.4
+// ownership transition. Unknown ownership or permission drift remains fatal.
+func ensureDirectoryWithLegacy(path string, uid, gid, mode, legacyGID, legacyMode uint32) error {
+	if err := ensureDirectory(path, uid, gid, mode); err == nil {
+		return nil
+	}
+	parentFD, leaf, err := openParentDirectory(path)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(parentFD)
+	fd, err := unix.Openat(parentFD, leaf, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return fmt.Errorf("open legacy PKI directory without following symlinks: %w", err)
+	}
+	defer unix.Close(fd)
+	var stat unix.Stat_t
+	if err := unix.Fstat(fd, &stat); err != nil {
+		return err
+	}
+	if stat.Mode&unix.S_IFMT != unix.S_IFDIR || stat.Uid != uid ||
+		(stat.Gid != legacyGID && stat.Gid != gid) || stat.Mode&07777 != legacyMode {
+		return errors.New("existing PKI directory does not match the one permitted legacy ownership state")
+	}
+	if err := unix.Fchown(fd, int(uid), int(gid)); err != nil {
+		return fmt.Errorf("migrate PKI directory group ownership: %w", err)
+	}
+	if err := unix.Fchmod(fd, mode); err != nil {
+		return fmt.Errorf("migrate PKI directory permissions: %w", err)
+	}
+	if err := unix.Fsync(fd); err != nil {
+		return err
+	}
+	if err := unix.Fsync(parentFD); err != nil {
+		return err
+	}
+	return nil
+}
+
+func migrateProtectedFileGroup(path string, uid, oldGID, newGID, mode uint32, maxBytes int) error {
+	parentFD, leaf, err := openParentDirectory(path)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(parentFD)
+	fd, err := unix.Openat(parentFD, leaf, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err == unix.ENOENT {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("open NATS PKI file without following symlinks: %w", err)
+	}
+	defer unix.Close(fd)
+	var stat unix.Stat_t
+	if err := unix.Fstat(fd, &stat); err != nil {
+		return err
+	}
+	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Uid != uid || stat.Size < 1 || stat.Size > int64(maxBytes) {
+		return errors.New("NATS PKI file type, owner, or size is unsafe")
+	}
+	if stat.Gid == newGID && stat.Mode&07777 == mode {
+		return nil
+	}
+	if (stat.Gid != oldGID && stat.Gid != newGID) || stat.Mode&07777 != 0640 {
+		return errors.New("NATS PKI file does not match the one permitted legacy ownership state")
+	}
+	if err := unix.Fchown(fd, int(uid), int(newGID)); err != nil {
+		return fmt.Errorf("migrate NATS PKI file group: %w", err)
+	}
+	if err := unix.Fchmod(fd, mode); err != nil {
+		return fmt.Errorf("migrate NATS PKI file permissions: %w", err)
+	}
+	if err := unix.Fsync(fd); err != nil {
+		return err
+	}
+	return unix.Fsync(parentFD)
 }
 
 func ensureDirectory(path string, uid, gid, mode uint32) error {
