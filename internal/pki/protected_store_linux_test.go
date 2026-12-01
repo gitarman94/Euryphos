@@ -122,6 +122,39 @@ func TestProtectedStoreStoresMasterCSRWithoutOverwriting(t *testing.T) {
 }
 
 
+func TestProtectedStoreStoresIntermediateCSRWithoutOverwriting(t *testing.T) {
+	store, root := newTestStore(t)
+	request, err := GenerateIntermediateCSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreIntermediateCSR(request.CSRPEM); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := store.ReadIntermediateCSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(restored, request.CSRPEM) {
+		t.Fatal("stored intermediate CSR differs from generated CSR")
+	}
+	if err := ValidateIntermediateCSR(restored, request.PrivateKeyPEM); err != nil {
+		t.Fatalf("stored CSR/key pair failed validation: %v", err)
+	}
+	if err := store.StoreIntermediateCSR(request.CSRPEM); err == nil {
+		t.Fatal("store replaced an existing intermediate CSR")
+	}
+	path := filepath.Join(root, trustDirectory, intermediateCSRFile)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0640 {
+		t.Fatalf("intermediate CSR mode = %04o, want 0640", info.Mode().Perm())
+	}
+}
+
+
 func TestProtectedStoreReadRejectsDirectoryModeDrift(t *testing.T) {
 	store, rootPath := newTestStore(t)
 	root, err := GenerateRootCA(testNow())
