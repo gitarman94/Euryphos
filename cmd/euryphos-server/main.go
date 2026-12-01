@@ -1003,10 +1003,18 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
 	if err := s.db.PingContext(ctx); err != nil {
-		write(w, http.StatusServiceUnavailable, response{"status": "degraded"})
+		write(w, http.StatusServiceUnavailable, response{"status": "degraded", "database": "unavailable"})
 		return
 	}
-	write(w, http.StatusOK, response{"status": "ok", "service": "Euryphos", "runtime": "go", "database": "sqlite"})
+	messaging := "disabled"
+	if s.natsConn != nil {
+		if !s.natsConn.IsConnected() {
+			write(w, http.StatusServiceUnavailable, response{"status": "degraded", "service": "Euryphos", "runtime": "go", "database": "sqlite", "messaging": "disconnected"})
+			return
+		}
+		messaging = "nats-mtls"
+	}
+	write(w, http.StatusOK, response{"status": "ok", "service": "Euryphos", "runtime": "go", "database": "sqlite", "messaging": messaging})
 }
 
 type auditExecutor interface {
