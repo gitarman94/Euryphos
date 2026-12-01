@@ -869,7 +869,15 @@ func systemStore() (*pki.ProtectedStore, error) {
 	if err != nil {
 		return nil, errors.New("the euryphos service group has an invalid numeric ID")
 	}
-	return pki.NewSystemProtectedStore(uint32(gid))
+	natsGroup, err := user.LookupGroup("nats")
+	if err != nil {
+		return nil, fmt.Errorf("look up the dedicated nats service group: %w", err)
+	}
+	natsGID, err := strconv.ParseUint(natsGroup.Gid, 10, 32)
+	if err != nil {
+		return nil, errors.New("the nats service group has an invalid numeric ID")
+	}
+	return pki.NewSystemProtectedStoreWithServiceGroups(uint32(gid), uint32(natsGID))
 }
 
 func validateMasterIdentity(identity pki.Identity) error {
