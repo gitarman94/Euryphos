@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,7 +48,17 @@ func NewProtectedStore(rootPath string, rootUID, rootGID, serviceGID uint32) (*P
 		strings.Contains(rootPath, "..") || rootPath == "/" {
 		return nil, errors.New("PKI storage root must be a clean absolute path")
 	}
-	return NewProtectedStoreWithServiceGroups(rootPath, rootUID, rootGID, serviceGID, serviceGID)
+	natsGID := serviceGID
+	if rootPath == SystemPKIRoot {
+		if natsGroup, err := user.LookupGroup("nats"); err == nil {
+			parsed, parseErr := strconv.ParseUint(natsGroup.Gid, 10, 32)
+			if parseErr != nil {
+				return nil, errors.New("the nats service group has an invalid numeric ID")
+			}
+			natsGID = uint32(parsed)
+		}
+	}
+	return NewProtectedStoreWithServiceGroups(rootPath, rootUID, rootGID, serviceGID, natsGID)
 }
 
 // NewProtectedStoreWithServiceGroups assigns NATS identity directories to a
@@ -120,6 +132,28 @@ func (s *ProtectedStore) EnsureLayout() error {
 			return fmt.Errorf("prepare PKI directory %s: %w", directory.name, err)
 		}
 	}
+	for _, identity := range []Identity{
+		{Purpose: PurposeInternalServiceServer, Service: "nats", DeploymentID: "layout", NodeID: "layout"},
+		{Purpose: PurposeInternalServiceClient, Service: "nats", DeploymentID: "layout", NodeID: "layout"},
+	} {
+		directory, err := s.identityDirectory(identity)
+		if err != nil {
+			return err
+		}
+		for _, file := range []struct {
+			name string
+			mode uint32
+			max  int
+		}{
+			{masterKeyFile, 0640, MaxPEMBytes},
+			{masterCSRFile, 0644, MaxCSRBytes},
+			{masterCertFile, 0644, MaxPEMBytes},
+		} {
+			if err := migrateProtectedFileGroup(filepath.Join(directory, file.name), s.rootUID, s.serviceGID, s.natsGID, file.mode, file.max); err != nil {
+				return fmt.Errorf("migrate NATS identity file %s: %w", file.name, err)
+			}
+		}
+	}
 	return nil
 }
 
@@ -150,6 +184,8 @@ func (s *ProtectedStore) verifyServiceLayout() error {
 		{filepath.Join(s.rootPath, servicesDirectory, masterDirectory), s.serviceGID, 0750},
 		{filepath.Join(s.rootPath, servicesDirectory, "master-internal_service_server"), s.serviceGID, 0750},
 		{filepath.Join(s.rootPath, servicesDirectory, "master-internal_service_client"), s.serviceGID, 0750},
+		{filepath.Join(s.rootPath, servicesDirectory, "nats-internal_service_server"), s.rootGID, 0755},
+		{filepath.Join(s.rootPath, servicesDirectory, "nats-internal_service_client"), s.rootGID, 0755},
 		{filepath.Join(s.rootPath, servicesDirectory, "nats-internal_service_server"), s.rootGID, 0755},
 		{filepath.Join(s.rootPath, servicesDirectory, "nats-internal_service_client"), s.rootGID, 0755},
 	} {
@@ -516,6 +552,45 @@ func ensureDirectoryWithLegacy(path string, uid, gid, mode, legacyGID, legacyMod
 		return err
 	}
 	return nil
+}
+
+func migrateProtectedFileGroup(path string, uid, oldGID, newGID, mode uint32, maxBytes int) error {
+	parentFD, leaf, err := openParentDirectory(path)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(parentFD)
+	fd, err := unix.Openat(parentFD, leaf, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err == unix.ENOENT {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("open NATS PKI file without following symlinks: %w", err)
+	}
+	defer unix.Close(fd)
+	var stat unix.Stat_t
+	if err := unix.Fstat(fd, &stat); err != nil {
+		return err
+	}
+	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Uid != uid || stat.Size < 1 || stat.Size > int64(maxBytes) {
+		return errors.New("NATS PKI file type, owner, or size is unsafe")
+	}
+	if stat.Gid == newGID && stat.Mode&07777 == mode {
+		return nil
+	}
+	if stat.Gid != oldGID || stat.Mode&07777 != 0640 {
+		return errors.New("NATS PKI file does not match the one permitted legacy ownership state")
+	}
+	if err := unix.Fchown(fd, int(uid), int(newGID)); err != nil {
+		return fmt.Errorf("migrate NATS PKI file group: %w", err)
+	}
+	if err := unix.Fchmod(fd, mode); err != nil {
+		return fmt.Errorf("migrate NATS PKI file permissions: %w", err)
+	}
+	if err := unix.Fsync(fd); err != nil {
+		return err
+	}
+	return unix.Fsync(parentFD)
 }
 
 func ensureDirectory(path string, uid, gid, mode uint32) error {
