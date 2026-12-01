@@ -583,6 +583,7 @@ fi
 if ! getent passwd nats >/dev/null 2>&1; then
   useradd --system --gid nats --home-dir /var/lib/nats --no-create-home --shell /usr/sbin/nologin nats
 fi
+[[ "$(id -gn nats 2>/dev/null || true)" == "nats" ]] || die "The nats service account must use the dedicated nats primary group."
 
 install -d -o root -g root -m 0755 "$INSTALL_ROOT" "$RELEASES_DIR"
 # Configuration and PKI parents are root-owned and execute-only. Master and
@@ -949,6 +950,10 @@ if ! su -s /bin/sh euryphos -c 'test -x "$1" && test -r "$1"' sh "${NEW_RELEASE}
   die "The euryphos service account cannot traverse to or execute the staged server binary; refusing to switch the active installation."
 fi
 log "Verified that the euryphos service account can access the server binary."
+
+# Apply the narrowly defined legacy PKI ownership transition only after the
+# upgrade approval above and before the candidate service is restarted.
+"${NEW_RELEASE}/euryphos-pki" ensure-layout || die "Could not safely prepare role-isolated PKI storage; the previous service release remains active."
 
 # Stage the authoritative cluster manifest before the maintenance window. The
 # live file is replaced only after the updated Master passes its health checks.
