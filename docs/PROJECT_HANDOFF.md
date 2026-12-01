@@ -144,6 +144,14 @@ Static groups have explicit membership. Dynamic groups use a bounded allowlist o
 
 The current agent checks in over authenticated HTTP requests and polls jobs; it does not yet use a persistent bidirectional message channel or broker. The protocol is an early contract, not a stable public API. The browser console and its same-origin browser API can use the opt-in HTTPS listener backed by the protected Master browser identity. HTTPS remains disabled by default. The separate HTTP API on TCP 80 remains for current agents and workstation Setup compatibility; it is not secured by browser HTTPS and must be restricted to trusted networks. P1.6.1 supplies purpose-bound X.509 validation primitives, and P1.6.4a wires the browser-server purpose into the listener. Endpoint mTLS, secure enrollment, NATS transport, enterprise CA/proxy lifecycle, retry/backoff, version negotiation, token rotation and replay protection remain open.
 
+## P1.6.4.4c — NATS client identity and authorization contract (branch implementation)
+
+Branch: `feature/p1.6.4.4c-nats-auth-contract`.
+
+The `internal/natsconfig` package renders a single-node NATS configuration bound to `127.0.0.1:4222). It configures the dedicated NATS server leaf and trusted-root bundle, requires client certificates, and maps the Master client certificate's SPIFFE URI SAN to the configured NATS user. The only current permission is separate publish and subscribe access to `euryphos.v1.health.probe`; no wildcard ACL, password/token, plaintext listener or cluster route is emitted.
+
+This is currently a tested renderer contract only. It is not wired to Setup, the installer or the Master process, does not write `nats.conf`, and does not start NATS. Before operational use, Setup must validate both role-specific leaf identities and the loopback SAN, atomically write the protected config, and validate it with the pinned server binary. The Master must then use an explicit TLS client configuration and prove an authorized health-probe exchange. Do not add broad subject permissions until concrete producers/consumers are implemented.
+
 ## P1.6.4.4b — pinned NATS runtime and systemd packaging (branch implementation)
 
 Branch: `feature/p1.6.4.4b-nats-runtime`.
