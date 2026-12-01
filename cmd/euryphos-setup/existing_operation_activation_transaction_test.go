@@ -98,3 +98,18 @@ func TestActivationTransactionUsesBracedSixteenthPositionalArgument(t *testing.T
 		t.Fatal("unbraced $16 expands as $1 followed by a literal 6 in Bash")
 	}
 }
+
+func TestExistingOperationRecordAllowsCompletedTransactionState(t *testing.T) {
+	operation := setupOperation{
+		Kind: "existing_operation",
+		Status: setupOperationCompleted,
+		ExistingOperation: &setupExistingOperationRecord{},
+	}
+	err := validateExistingOperationRecord(operation)
+	if err == nil {
+		t.Fatal("an empty existing-deployment record unexpectedly passed validation")
+	}
+	if strings.Contains(err.Error(), "unsupported existing-deployment operation state") {
+		t.Fatal("completed transaction state was rejected before record validation")
+	}
+}
