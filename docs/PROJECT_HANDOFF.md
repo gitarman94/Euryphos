@@ -147,7 +147,7 @@ The first P1.6 code increment is implemented in `cmd/euryphos-server/certificate
 - Certificate purposes are explicit: browser HTTPS, internal service server, internal service client and endpoint device. Telemetry data-encryption keys are deliberately separate from TLS peer identities.
 - Validation accepts no implicit system trust or trust-all mode. It requires an explicit CA bundle and matching certificate/private-key pair, checks the requested identity against DNS/IP or URI SANs, enforces one exact role-specific EKU, checks chain validity at the supplied time, and rejects CA leaf certificates.
 - RSA keys below 3072 bits, ECDSA curves below 256 bits and unsupported key types are rejected. PEM input and certificate-chain sizes are bounded.
-- Tests cover valid role identities, SAN/EKU mismatches, untrusted roots, expiry, key mismatch, malformed PEM/trailing data and weak keys.
+- Tests cover valid role identities, SAN/EKU mismatches, untrusted roots, expiry, key mismatch, malformed PEM/trailing data and weak keys. Full CI passed at commit `38e478e2f7ad2fd2d51fe53e0848343eb660b166` ([push run 46631388896](https://github.com/gitarman94/Euryphos/actions/runs/46631388896), [PR run 46631400033](https://github.com/gitarman94/Euryphos/actions/runs/46631400033)).
 - This does **not** yet generate or persist keys/certificates, create a CA, expose CSR/import UI, configure HTTPS listeners, or enable mTLS. Those remain subsequent P1.6 increments; current HTTP listeners must not be exposed to untrusted networks.
 
 ## Server distribution portability
