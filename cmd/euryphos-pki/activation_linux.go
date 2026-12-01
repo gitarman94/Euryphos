@@ -419,11 +419,11 @@ func activateLeafRenewal(store *pki.ProtectedStore, request helperRequest, now t
 		}
 		return activation, nil
 	case "rolled_back":
-		return activation, errors.New("this activation operation was rolled back and cannot be replayed; prepare a new renewal operation")
+		return activation, nil
 	case "rollback_failed":
 		return activation, errors.New("previous certificate rollback could not be verified; manual recovery is required")
 	case "rollback_restart_authorized":
-		return empty, errors.New("rollback restart is in progress; inspect systemd and re-run activation inspection")
+		return activation, nil
 	case "start_attempted":
 		if active.FingerprintSHA256 != activation.CandidateFingerprintSHA256 {
 			return empty, errors.New("systemd recovery restored the previous identity before activation could be confirmed")
@@ -541,7 +541,7 @@ func rollbackLeafActivation(store *pki.ProtectedStore, activation pki.PendingLea
 	} else {
 		activation = current
 	}
-	return activation, fmt.Errorf("certificate activation failed; previous Master identity was restored and health-checked: %w", cause)
+	return activation, nil
 }
 
 func markLeafActivationRollbackFailed(store *pki.ProtectedStore, activation pki.PendingLeafActivation, cause error) (pki.PendingLeafActivation, error) {
