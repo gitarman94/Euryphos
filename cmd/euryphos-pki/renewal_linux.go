@@ -600,8 +600,7 @@ func inspectPendingLeafActivation(store *pki.ProtectedStore, material pki.Pendin
 		return result, nil
 	}
 	candidate, err := pki.ValidateIdentityCertificate(candidateChain, material.PrivateKeyPEM, trust, identity, now)
-	if err != nil || candidate.FingerprintSHA256 != activation.CandidateFingerprintSHA256 ||
-		!candidate.NotAfter.After(material.Record.CreatedAt.Add(-100*365*24*time.Hour)) {
+	if err != nil || candidate.FingerprintSHA256 != activation.CandidateFingerprintSHA256 {
 		result.State = "needs_inspection"
 		result.Detail = "The candidate certificate no longer matches the activation journal or protected pending key."
 		return result, nil
