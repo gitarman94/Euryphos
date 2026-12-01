@@ -23,11 +23,11 @@
 - **Remote transaction and rollback:** the target-side script takes a root-owned per-operation `flock`, atomically switches `/opt/euryphos/current`, installs the candidate systemd unit and preserves original enabled/active state. Active services must pass process identity, API/UI health and SQLite data invariants; originally inactive services remain inactive. Failure attempts rollback of release link, unit, environment and final SQLite snapshot. All remote arguments are individually shell-quoted. Outcomes are journaled as `activated_running`, `activated_inactive`, `rolled_back`, `not_activated` or `rollback_failed`.
 - **Interrupted-operation recovery:** `POST /api/inspect-existing-deployment-activation-transaction` performs read-only inspection of the current release/binary, systemd unit/config, service state, API/UI health and SQLite invariants. `POST /api/reconcile-existing-deployment-activation` can record only a freshly reverified candidate-active, candidate-inactive or previous-release-restored state after the operator types `RECONCILE EURYPHOS OPERATION <id> AS <classification>` and reselects the exact off-host snapshot. Reconciliation changes only the workstation journal; it never issues remote activation, rollback, service or database commands. Mixed/unknown states remain interrupted and blocked. No transaction is automatically replayed.
 - **Regression coverage:** Bash syntax checks cover the activation and inspection scripts. Go tests cover argument expansion and shell quoting, preflight/recovery gates, journal states, terminal receipt validation, interrupted-state classification and journal-only reconciliation receipt construction.
-- Full GitHub Actions validation passed at the final P1.5 branch head `f60e3bf5325a02de8f88fcedf5a372aa973708c5`: [push run 46626416845](https://github.com/gitarman94/Euryphos/actions/runs/46626416845) and [PR run 46626429939](https://github.com/gitarman94/Euryphos/actions/runs/46626429939). The merged P1.5 main commit also passed [run 46632526375](https://github.com/gitarman94/Euryphos/actions/runs/46632526375). It includes `go test ./...`, `go vet ./...`, embedded Bash syntax and approval-order checks, Linux release packaging/provenance guards, server and Setup builds, and Windows/macOS Setup cross-compilation.
+- Full GitHub Actions validation passed at commit `8ebf2f4362d0a4d48d42008d4cf65e4590cd3a77`: [run 46550629857](https://github.com/gitarman94/Euryphos/actions/runs/46550629857). It includes `go test ./...`, `go vet ./...`, embedded Bash syntax and approval-order checks, Linux release packaging/provenance guards, server and Setup builds, and Windows/macOS Setup cross-compilation.
 - **Maintenance-to-Setup handoff implemented (2026-12-01):** Maintenance → Deployment issues a cryptographically random 256-bit code valid for five minutes. Only the hash is stored in SQLite; issuing a new code for the same administrator invalidates their previous unused code. Redemption is accepted only from a loopback request, reached by the workstation Setup app through the already-verified SSH connection to the Master API at `127.0.0.1:80`. Redemption is atomic, single-use and audited. Setup checks that the deployment and Master node IDs returned by the API match the manifest read over the same SSH session. The operator starts Setup locally; the server never launches a workstation process, and the code carries no SSH credential or reusable access token.
 - **Qualification boundary:** CI contract tests do not prove real-host Euryphos product update/rollback behavior. No disposable host has yet run a destructive end-to-end Euryphos application update/failure-injection drill. The updater changes Euryphos application files only; host OS upgrades and OS package updates are explicitly out of scope. No public GitHub product release has been published; exercising the release workflow against a published Euryphos artifact is a later packaging/release check, not a prerequisite for continued implementation.
-- **P1.6.1 certificate identity foundation implemented (2026-12-01):** role-specific X.509 validation for browser HTTPS, internal service server/client and endpoint identities; mandatory explicit trust roots; SAN/EKU/validity/chain checks; key-pair matching and minimum key-strength enforcement; telemetry encryption kept separate. Full CI passed on the merged `main` commit `9bab64a90d2fb55c1094f023a00c29cd0ee3160f` ([main run 46632608084](https://github.com/gitarman94/Euryphos/actions/runs/46632608084)); the pre-merge head also passed push and PR checks. No CA/key provisioning, live HTTPS or mTLS is enabled yet.
-- **Next work:** continue P1.6 from the implemented purpose-bound X.509 validation foundation into CA/key storage, CSR/import and listener TLS; then implement the P1.7 Debian + Red Hat-family server deployment adapters. Separately run the real-host Euryphos application-update/recovery drill when a disposable target is available. Keep multi-node mutation blocked until distributed trust, messaging, external database and component lifecycle prerequisites are implemented and qualified. No live deployment was modified.
+- **P1.6.1 certificate identity foundation implemented (2026-12-01):** role-specific X.509 validation for browser HTTPS, internal service server/client and endpoint identities; mandatory explicit trust roots; SAN/EKU/validity/chain checks; key-pair matching and minimum key-strength enforcement; telemetry encryption kept separate. Full CI passed after merge to `main` at `9bab64a90d2fb55c1094f023a00c29cd0ee3160f` ([main run 46632608084](https://github.com/gitarman94/Euryphos/actions/runs/46632608084)). No CA/key provisioning, live HTTPS or mTLS is enabled yet.
+- **P1.5 and P1.6.1 merged:** PR #3 (single-node product update and Maintenance-to-Setup handoff) and PR #4 (purpose-bound X.509 validation) are merged into `main`. The merge commits passed main-branch CI: [P1.5 run 46632526375](https://github.com/gitarman94/Euryphos/actions/runs/46632526375), [P1.6.1 run 46632608084](https://github.com/gitarman94/Euryphos/actions/runs/46632608084). **Next:** implement P1.6.2 from the CA custody/key-storage contract below. The disposable Euryphos application-update/recovery drill remains a separate qualification task; it does not block certificate implementation. Keep multi-node mutation disabled until its prerequisites are implemented and qualified. No live deployment was modified.
 
 ## Product boundaries
 
@@ -158,14 +158,44 @@ The P1.6 implementation sequence advances this platform-independent PKI/TLS work
 - Regression tests cover valid browser/service/device identities, wrong EKU/SAN, untrusted roots, expired certificates, mismatched keys, malformed trust bundles, trailing PEM data and weak keys.
 - This increment is validation groundwork only: no CA or leaf certificate is generated, no private key is persisted, no certificate is uploaded, no listener is switched to HTTPS, and no mTLS path is enabled yet.
 
-### P1.6.2 Certificate purposes, CA custody and protected storage
+### P1.6.2 CA custody and protected key-storage contract (prework defined; implementation not started)
 
-- Keep browser HTTPS, internal service server/client, endpoint device identity and telemetry data-encryption keys separate; do not reuse a certificate/key across these purposes.
-- Support customer-provided PKI and an Euryphos-generated private service CA.
-- Generate each service private key on its destination host; issue a unique leaf certificate with role-specific SAN and EKU.
-- Keep the CA private key in protected host storage separate from service-readable leaf private keys. Distribute only public CA certificates to trust participants.
-- Define CA custody, backup, renewal, rotation, revocation, expiry monitoring and recovery before enabling issuance.
-- Acceptance: every service has a unique identity; private keys remain local and permissions are verified on supported platforms.
+**Selected trust model**
+
+- Customer-provided PKI is the preferred enterprise path. Euryphos generates each service key on its destination host, exports only the CSR, imports the customer-signed leaf and issuer chain, and never receives or stores the customer CA private key.
+- The Euryphos-managed private CA uses a two-tier hierarchy: an offline root CA and a distinct online issuing intermediate. The root private key is created and retained on an administrator-controlled offline workstation or HSM-backed trust authority. Only its public certificate is installed on Euryphos hosts. Setup temporarily uses the protected root key to sign an intermediate CSR; the root key is not copied to the Master and is not stored in the Setup journal, manifest, database, environment file, application release or ordinary backup.
+- The intermediate private key is generated on the Master and stored root-owned, mode 0600. Only a fixed-purpose root helper invoked by the verified-SSH Setup workflow may use it to sign approved CSRs. The unprivileged `euryphos` server process must never read the root or intermediate signing key.
+- Each service leaf private key is generated on the host where that service runs. The leaf key is root-owned and readable by only that service account/group; the service can read but cannot replace or rotate its own key. A service private key is never copied to another host.
+
+**Linux path and permission contract**
+
+- CA/intermediate signing material: `/etc/euryphos/pki/private/`, directory `root:root 0700`, private key `root:root 0600`.
+- Public trust chain: `/etc/euryphos/pki/trust/ca-chain.pem`, directory `root:euryphos 0750`, chain file `root:euryphos 0640`.
+- Master leaf identity: `/etc/euryphos/pki/services/master/tls.key` and `tls.crt`; directory `root:euryphos 0750`, key `root:euryphos 0640`, certificate `root:euryphos 0640`. The Master daemon receives read access only; it does not own or write these files.
+- Future service identities use distinct directories and service-specific groups. Do not grant the common `euryphos` group read access to keys for unrelated services.
+- Paths are fixed by the host helper, not supplied as arbitrary API or UI paths. Every path component is checked for symlinks and unexpected ownership/type before use. Creation uses restrictive umask, exclusive temporary files, fsync and atomic rename. SELinux labels are handled by the later cross-distribution adapter; disabling SELinux is never an acceptable workaround.
+
+**Cryptographic profile and lifecycle defaults**
+
+- Default generated service keys use ECDSA P-256 with SHA-256 signatures. Customer-supplied RSA keys must be at least 3072 bits; supported alternatives must pass the common validator and compatibility tests.
+- Default validity targets: offline root 10 years, issuing intermediate 3 years and service leaf 90 days. A leaf renewal review begins 30 days before expiry. These are product defaults, not a promise of automatic rotation; activation remains a separately approved and verified operation.
+- Every CA and leaf has a stable fingerprint, serial number, issuer fingerprint, purpose, exact SAN/EKU, validity period and lifecycle status. These public metadata may be recorded; private keys and passphrases never enter SQLite.
+- Replacement is staged as new material, validated against the active trust chain and exact identity, then atomically installed. The old identity remains available for rollback until the listener health check passes. Certificate activation remains disabled until P1.6.4 implements HTTPS/mTLS runtime checks.
+- Use the Go library `filippo.io/age` v1.2.1 for encrypted offline-root exports. Its tagged `go.mod` declares Go 1.19 compatibility and its license is BSD-3-Clause. Use the standard age v1 passphrase format via `ScryptRecipient` and `ScryptIdentity`, explicitly set the generation work factor to 18 and cap decryption at 22, and bound encrypted input size. Pin the dependency and test interoperability with the age CLI. The upstream v1.3.2 line requires Go 1.25, so do not raise Euryphos's Go 1.23 baseline solely for this feature; reconsider only during an intentional toolchain upgrade. References: [age v1.2.1](https://github.com/FiloSottile/age/tree/v1.2.1), [go.mod](https://github.com/FiloSottile/age/blob/v1.2.1/go.mod), [license](https://github.com/FiloSottile/age/blob/v1.2.1/LICENSE), [Go API](https://pkg.go.dev/filippo.io/age@v1.2.1).
+- The offline root backup is operator/customer-controlled and separate from the Euryphos database backup. The online intermediate-key backup is also separately protected; neither is silently bundled into ordinary application or SQLite backups. Root loss, intermediate compromise, CA replacement and dependent-leaf reissuance require explicit recovery procedures.
+
+**Implementation boundary**
+
+P1.6.2 will implement CA/CSR/key generation primitives, protected file operations and their tests. Setup screens for CSR transfer/import belong to P1.6.3. Live HTTPS/mTLS listeners, Maintenance certificate inventory/renewal and network trust enforcement remain P1.6.4. No certificate operation may change current HTTP listener behavior until those later acceptance tests pass.
+
+**Acceptance**
+
+- The Master process cannot read CA signing keys and cannot write certificate directories.
+- Root/intermediate/service keys are distinct; each service's key remains on its destination host.
+- Customer PKI import never asks for or persists the customer's CA private key.
+- Root and intermediate compromise/rotation paths are documented and tested before enabling signing.
+- Symlink, path traversal, owner/mode, malformed PEM, key mismatch, invalid identity, expiry and interrupted/low-disk writes fail closed without replacing the active material.
+- Logs and workstation journals contain only operation IDs, fingerprints, serials, role/identity and outcomes—not private-key bytes, passphrases or raw secret files.
 
 ### P1.6.3 Setup certificate workflows
 
@@ -198,33 +228,6 @@ The server application and database must remain shared Go/SQLite components. Dis
 - Support systemd on both families. Define SELinux file contexts and a least-privilege policy for `/opt/euryphos`, `/etc/euryphos`, `/var/lib/euryphos`, runtime sockets and configured data paths. Do not recommend disabling SELinux as a workaround.
 - Do not run `apt upgrade`, `dnf upgrade`, broad OS updates or host reboots from Euryphos. Dependency installation must be explicit, limited to Euryphos prerequisites, reviewed and audited.
 - Acceptance: clean install, upgrade, recovery, uninstall and service confinement pass on actual Debian 13 and RHEL-family test machines; RPM/DEB packages preserve data and use the same application behavior.
-
-## P2 — Fleet telemetry and operational visibility
-
-### P2.1 Certificate purposes and identities
-- Maintain separate certificate purposes for browser HTTPS, internal service identity, endpoint/device identity and telemetry data encryption.
-- Use customer-provided PKI or an Euryphos-generated private service CA.
-- Generate each service private key on its destination host; issue a unique leaf certificate with correct SAN and EKU.
-- Distribute only public CA certificates to trust participants. Never share service private keys or distribute the CA private key to service nodes.
-- Define CA custody, backup, renewal, rotation, revocation, expiry monitoring and recovery.
-- Acceptance: each service has a unique identity; private keys remain local and permissions are verified.
-
-### P2.2 Setup certificate workflows
-- Upload CA/public certificate chains and signed leaf certificates through protected upload handling.
-- Generate local keys and CSRs, export CSRs for customer signing and import the signed response.
-- Offer generation of an internal self-signed private service CA for deployments that need a quick internal trust setup.
-- Validate PEM parsing, key/certificate match, chain, validity period, SAN, EKU, algorithm and file permissions before activation.
-- Stage replacements atomically, test the affected connections and roll back on failure.
-- Never log, display, return or place private key material in ordinary application settings.
-- Acceptance: malformed, mismatched, expired or wrong-role certificates are rejected without changing the active certificate.
-
-### P2.3 Runtime trust enforcement and Maintenance lifecycle
-- Enforce verified TLS and mTLS where required; do not provide a trust-all or `TrustServerCertificate` bypass.
-- Master↔NATS uses mTLS plus NATS authentication and subject-level authorization.
-- NATS cluster routes use separately configured cluster TLS/mTLS.
-- Master↔SQL Server uses verified server TLS/hostname plus least-privilege database credentials; do not assume ordinary SQL Server TDS uses the same client-certificate mTLS model as NATS.
-- Maintenance monitors expiry and supports leaf renewal/replacement; CA-root/topology migrations invoke a reviewed Setup operation.
-- Acceptance: invalid, untrusted, wrong-host and expired peer certificates fail closed; renewal can be completed without exposing private keys.
 
 ## P3 — Modular server deployment and persistent messaging
 

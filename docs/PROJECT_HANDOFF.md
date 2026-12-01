@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-11-30
+**Snapshot date:** 2026-12-01
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -147,8 +147,57 @@ The first P1.6 code increment is implemented in `cmd/euryphos-server/certificate
 - Certificate purposes are explicit: browser HTTPS, internal service server, internal service client and endpoint device. Telemetry data-encryption keys are deliberately separate from TLS peer identities.
 - Validation accepts no implicit system trust or trust-all mode. It requires an explicit CA bundle and matching certificate/private-key pair, checks the requested identity against DNS/IP or URI SANs, enforces one exact role-specific EKU, checks chain validity at the supplied time, and rejects CA leaf certificates.
 - RSA keys below 3072 bits, ECDSA curves below 256 bits and unsupported key types are rejected. PEM input and certificate-chain sizes are bounded.
-- Tests cover valid role identities, SAN/EKU mismatches, untrusted roots, expiry, key mismatch, malformed PEM/trailing data and weak keys. Full CI passed on the merged `main` commit `9bab64a90d2fb55c1094f023a00c29cd0ee3160f` ([main run 46632608084](https://github.com/gitarman94/Euryphos/actions/runs/46632608084)).
+- Tests cover valid role identities, SAN/EKU mismatches, untrusted roots, expiry, key mismatch, malformed PEM/trailing data and weak keys. P1.6.1 is merged into `main` in PR #4. Main-branch CI passed at merge commit `9bab64a90d2fb55c1094f023a00c29cd0ee3160f` ([run 46632608084](https://github.com/gitarman94/Euryphos/actions/runs/46632608084)); the P1.5 merge also passed ([run 46632526375](https://github.com/gitarman94/Euryphos/actions/runs/46632526375)).
 - This does **not** yet generate or persist keys/certificates, create a CA, expose CSR/import UI, configure HTTPS listeners, or enable mTLS. Those remain subsequent P1.6 increments; current HTTP listeners must not be exposed to untrusted networks.
+
+## P1.6.2 implementation prework — CA custody and protected key storage
+
+This is the implementation contract for the next increment. It refines the existing private-service-trust architecture into a concrete trust hierarchy and filesystem boundary. It is **prework only**; the CA/key-generation implementation is not yet present.
+
+### Trust hierarchy
+
+1. **Customer PKI:** preferred for enterprise deployments. The destination host generates its own private key and CSR. The CSR leaves the host; the customer's PKI signs it; Setup imports the resulting leaf certificate and issuer chain. Euryphos never asks for the customer's CA private key.
+2. **Euryphos private CA:** use an offline root CA plus a distinct online issuing intermediate. The offline root private key is created and retained on an administrator-controlled offline workstation or HSM-backed trust authority. The Master receives the public root certificate only. Setup uses the protected root key locally to sign an intermediate CSR. The root private key is never copied to the Master.
+3. **Online intermediate:** its key is generated on the Master and stored root-owned mode 0600. A narrow, fixed-purpose root helper invoked through the verified-SSH Setup workflow may use it to sign approved CSRs. The unprivileged `euryphos` service never reads the root or intermediate signing key.
+4. **Service leaf:** every service generates its own key on its destination host and receives a unique role-bound certificate. Its private key remains on that host, readable by that service account only, and not writable by the service process.
+
+The hierarchy prevents compromise of the running Master process from directly exposing the offline root signing key. Compromise of the host/root helper can still compromise the online intermediate, so intermediate rotation and leaf reissuance are required recovery procedures.
+
+### Filesystem contract for Linux targets
+
+| Material | Path | Owner/mode | Access |
+| --- | --- | --- | --- |
+| Online intermediate private key | `/etc/euryphos/pki/private/intermediate.key` | `root:root 0600`; parent `root:root 0700` | Root helper only |
+| Public CA chain | `/etc/euryphos/pki/trust/ca-chain.pem` | `root:euryphos 0640`; parent `root:euryphos 0750` | Euryphos services read |
+| Master leaf private key | `/etc/euryphos/pki/services/master/tls.key` | `root:euryphos 0640`; parent `root:euryphos 0750` | Master read-only |
+| Master leaf certificate | `/etc/euryphos/pki/services/master/tls.crt` | `root:euryphos 0640`; parent `root:euryphos 0750` | Master read-only |
+
+The offline root private key is not stored under the Master filesystem paths. Future service identities use separate directories and service-specific groups; a shared group must not expose one service's private key to another. The path contract must remain distribution-neutral. RHEL-family SELinux labels and RPM-owned paths are added by the cross-distribution deployment adapter, not by weakening Unix permissions or disabling SELinux.
+
+### Key and certificate profile
+
+- Default generated service keys: ECDSA P-256 with SHA-256. Imported RSA keys: minimum 3072 bits. All imported material passes the same purpose/SAN/EKU/chain validator.
+- Initial lifetime defaults: offline root 10 years, issuing intermediate 3 years, service leaf 90 days. Begin a leaf renewal review 30 days before expiry. Rotation is explicit and approved; no silent replacement or unreviewed restart.
+- Internal service URI SANs bind deployment ID, role and node ID. Browser certificates use the actual DNS/IP SANs selected for the UI endpoint. Endpoint/device identities remain distinct from service identities. Telemetry encryption is not an X.509 TLS identity.
+- Record only public metadata such as certificate fingerprint, serial, issuer fingerprint, purpose, SANs, EKUs, validity, node/service identity and lifecycle state. Never store private keys or passphrases in SQLite, server settings, environment files, manifests, workstation journals, application archives or logs.
+- Use the Go library `filippo.io/age` v1.2.1 for encrypted offline-root exports. Its tagged `go.mod` declares Go 1.19 compatibility and its license is BSD-3-Clause. Use the standard age v1 passphrase format via `ScryptRecipient` and `ScryptIdentity`, explicitly set the generation work factor to 18 and cap decryption at 22, and bound encrypted input size. Pin the dependency and test interoperability with the age CLI. The upstream v1.3.2 line requires Go 1.25, so do not raise Euryphos's Go 1.23 baseline solely for this feature; reconsider only during an intentional toolchain upgrade. References: [age v1.2.1](https://github.com/FiloSottile/age/tree/v1.2.1), [go.mod](https://github.com/FiloSottile/age/blob/v1.2.1/go.mod), [license](https://github.com/FiloSottile/age/blob/v1.2.1/LICENSE), [Go API](https://pkg.go.dev/filippo.io/age@v1.2.1).
+
+### Safe file operations and recovery
+
+- The root helper owns a fixed allowlist of operations and fixed Euryphos paths; no arbitrary path or shell/SQL field is exposed.
+- Reject symlinked path components, unsafe existing files, unexpected owners/modes, non-regular files and path traversal. Use restrictive umask, exclusive temporary files, file and directory fsync, atomic rename and bounded input sizes.
+- Generate the leaf key on its destination. Generate and export only the CSR; never download the private key to the workstation.
+- Validate key/certificate match, chain, validity, exact SAN/EKU, signature profile and expected deployment/node identity before staging.
+- Preserve the prior key/certificate pair until the replacement is fully validated and the later runtime health check passes. Keep rollback material protected and exclude keys from ordinary SQLite backup and Euryphos release archives.
+- The offline root backup is customer/operator-controlled and separate from Euryphos backups. The online intermediate key requires a separately protected backup/recovery plan. Root loss, intermediate compromise and trust-root replacement require explicit reissuance/re-enrollment plans.
+
+### P1.6.2 scope boundary
+
+Implement pure-Go CA/key/CSR primitives, a narrow privileged file-operation helper and their tests. Keep Setup workflows for CSR export/import in P1.6.3. Keep HTTPS/mTLS listener activation and Maintenance certificate inventory/renewal in P1.6.4. This increment must not change current HTTP listener behavior.
+
+### Required tests before enabling CA issuance
+
+Test CA hierarchy and issuer constraints, SAN/EKU boundaries, signature/key strength, certificate expiry, serial uniqueness, customer-CA import, offline-root never sent to the Master, intermediate key inaccessible to the Euryphos service account, leaf key unreadable by unrelated service accounts, and no key bytes in database/journal/logs. Failure-inject symlink/path traversal, wrong owner/mode, oversized PEM, low disk, interrupted writes, fsync/rename failure and rollback. Validate the same file ownership contract on Debian and the later RHEL/SELinux target matrix.
 
 ## Server distribution portability
 
@@ -896,7 +945,7 @@ Do not imply that any protocol becomes HTTP-compatible simply because it listens
 - Workstation-driven local browser Setup UI for clean Debian 13 Basic-profile installation and first-admin bootstrap: implemented. The guarded single-node Euryphos application update is also implemented. Existing-deployment repair/reinstall, expansion, arbitrary reconfiguration, node/topology changes and multi-node lifecycle operations remain unavailable.
 - Remote NATS install/configuration and Master connection: NATS not yet integrated in Go code or installer.
 - External SQL Server backend: not implemented; customer installation remains future option.
-- Private service CA, node CSR enrollment, mTLS enforcement, certificate rotation/revocation: architecture specified; two-tier offline-root/online-intermediate custody and Linux key-file permissions are now detailed in P1.6.2 prework, but implementation has not started.
+- Private service CA, node CSR enrollment, mTLS enforcement, certificate rotation/revocation: architecture specified, not implemented.
 - Existing agent HTTP polling remains the only working connection protocol; persistent NATS transport is not implemented.
 
 ---
@@ -1009,12 +1058,12 @@ During initial installation or a deployment-level trust change in Setup, the ope
 - If an existing private key must be imported, accept it only through a protected upload path, never echo/log/display key bytes, write it with strict ownership/modes, and clear temporary buffers/files. Do not distribute a customer CA private key to service nodes.
 
 **Generate internal Euryphos service CA:**
-- Generate a dedicated self-signed private root CA for Euryphos service trust.
-- Protect its private key in a dedicated root-owned directory or other protected key store; do not distribute it.
-- Generate each service's private key locally and issue a unique leaf certificate with role-specific EKU and DNS/IP SANs.
+- Use an offline root CA plus a distinct online issuing intermediate. Create and retain the root private key on an administrator-controlled offline workstation or HSM-backed trust authority; install only the root public certificate on the Master.
+- Generate the intermediate private key on the Master and protect it root-only for use by a fixed-purpose host signer; the Main Server process cannot read it.
+- Generate each service's private key locally and issue a unique leaf certificate with role-specific EKU, DNS/IP SANs and the deployment/node-bound URI SAN where required.
 - Distribute only the CA public certificate and each service's own leaf certificate.
 - Never share one leaf certificate/private key between Master, NATS or other services.
-- Show CA and leaf fingerprints, issuers, SANs, EKUs and expiration in the Setup review summary. Warn that every participant must trust the internal CA.
+- Show root/intermediate and leaf fingerprints, issuers, SANs, EKUs and expiration in the Setup review summary. Warn that every participant must trust the public CA chain; the root private key remains offline.
 - Establish expiry monitoring, renewal, rotation, revocation and audit as persistent Server → Maintenance functions.
 
 Separate certificate purposes:
