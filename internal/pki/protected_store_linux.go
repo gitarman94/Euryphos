@@ -1,0 +1,439 @@
+//go:build linux
+
+package pki
+
+import (
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+const (
+	SystemPKIRoot       = "/etc/euryphos/pki"
+	privateDirectory    = "private"
+	trustDirectory      = "trust"
+	servicesDirectory   = "services"
+	masterDirectory     = "master"
+	intermediateKeyFile = "intermediate.key"
+	caChainFile         = "ca-chain.pem"
+	trustedRootsFile    = "trust-roots.pem"
+	masterKeyFile       = "tls.key"
+	masterCertFile      = "tls.crt"
+)
+
+type ProtectedStore struct {
+	rootPath   string
+	rootUID    uint32
+	rootGID    uint32
+	serviceGID uint32
+}
+
+// NewProtectedStore creates a fixed-root store. Production uses
+// /etc/euryphos/pki, root:root ownership and the euryphos service group.
+// Tests may inject a private temporary root owned by the current user.
+func NewProtectedStore(rootPath string, rootUID, rootGID, serviceGID uint32) (*ProtectedStore, error) {
+	if !filepath.IsAbs(rootPath) || filepath.Clean(rootPath) != rootPath ||
+		strings.Contains(rootPath, "..") || rootPath == "/" {
+		return nil, errors.New("PKI storage root must be a clean absolute path")
+	}
+	return &ProtectedStore{
+		rootPath: rootPath, rootUID: rootUID, rootGID: rootGID, serviceGID: serviceGID,
+	}, nil
+}
+
+func NewSystemProtectedStore(serviceGID uint32) (*ProtectedStore, error) {
+	if os.Geteuid() != 0 {
+		return nil, errors.New("PKI file operations require root privileges")
+	}
+	return NewProtectedStore(SystemPKIRoot, 0, 0, serviceGID)
+}
+
+func (s *ProtectedStore) EnsureLayout() error {
+	if s == nil {
+		return errors.New("PKI store is not configured")
+	}
+	if s.rootPath == SystemPKIRoot {
+		// /etc/euryphos is execute-only for the service group: the service
+		// can traverse to its fixed PKI files but cannot list unrelated
+		// configuration names. The installer owns this parent directory.
+		if err := ensureDirectory(filepath.Dir(s.rootPath), s.rootUID, s.serviceGID, 0750); err != nil {
+			return fmt.Errorf("prepare Euryphos configuration parent for PKI access: %w", err)
+		}
+	}
+	if err := ensureDirectory(s.rootPath, s.rootUID, s.serviceGID, 0750); err != nil {
+		return fmt.Errorf("prepare PKI root: %w", err)
+	}
+	for _, directory := range []struct {
+		name string
+		uid  uint32
+		gid  uint32
+		mode uint32
+	}{
+		{privateDirectory, s.rootUID, s.rootGID, 0700},
+		{trustDirectory, s.rootUID, s.serviceGID, 0750},
+		{servicesDirectory, s.rootUID, s.serviceGID, 0750},
+		{filepath.Join(servicesDirectory, masterDirectory), s.rootUID, s.serviceGID, 0750},
+	} {
+		if err := ensureDirectory(filepath.Join(s.rootPath, directory.name), directory.uid, directory.gid, directory.mode); err != nil {
+			return fmt.Errorf("prepare PKI directory %s: %w", directory.name, err)
+		}
+	}
+	return nil
+}
+
+// verifyServiceLayout checks only directories the euryphos service account
+// is expected to traverse. It deliberately does not open the root-only private
+// key directory, and fails closed on ownership or mode drift.
+func (s *ProtectedStore) verifyServiceLayout() error {
+	if s == nil {
+		return errors.New("PKI store is not configured")
+	}
+	parentMode := uint32(0700)
+	if s.rootPath == SystemPKIRoot {
+		parentMode = 0750
+	}
+	if err := ensureDirectory(filepath.Dir(s.rootPath), s.rootUID, s.serviceGID, parentMode); err != nil {
+		return fmt.Errorf("verify Euryphos configuration parent: %w", err)
+	}
+	if err := ensureDirectory(s.rootPath, s.rootUID, s.serviceGID, 0750); err != nil {
+		return fmt.Errorf("verify PKI root directory: %w", err)
+	}
+	for _, directory := range []string{
+		filepath.Join(s.rootPath, trustDirectory),
+		filepath.Join(s.rootPath, servicesDirectory),
+		filepath.Join(s.rootPath, servicesDirectory, masterDirectory),
+	} {
+		if err := ensureDirectory(directory, s.rootUID, s.serviceGID, 0750); err != nil {
+			return fmt.Errorf("verify PKI service-readable directory %s: %w", directory, err)
+		}
+	}
+	return nil
+}
+
+func (s *ProtectedStore) StoreIntermediateKey(keyPEM []byte) error {
+	if _, err := parsePrivateKey(keyPEM); err != nil {
+		return fmt.Errorf("refuse invalid intermediate key: %w", err)
+	}
+	if err := s.EnsureLayout(); err != nil {
+		return err
+	}
+	return writeNewFile(filepath.Join(s.rootPath, privateDirectory, intermediateKeyFile),
+		keyPEM, s.rootUID, s.rootGID, 0600)
+}
+
+func (s *ProtectedStore) ReadIntermediateKey() ([]byte, error) {
+	if s == nil || os.Geteuid() != 0 {
+		return nil, errors.New("reading the online intermediate key requires root privileges")
+	}
+	if err := s.EnsureLayout(); err != nil {
+		return nil, err
+	}
+	return readProtectedFile(filepath.Join(s.rootPath, privateDirectory, intermediateKeyFile),
+		s.rootUID, s.rootGID, 0600, MaxPEMBytes)
+}
+
+func (s *ProtectedStore) StoreCAChain(chainPEM, intermediateKeyPEM []byte, now time.Time) error {
+	if now.IsZero() {
+		return errors.New("CA chain validation time is required")
+	}
+	if _, _, err := ValidateIntermediateBundle(chainPEM, intermediateKeyPEM, now); err != nil {
+		return fmt.Errorf("refuse invalid issuing CA chain: %w", err)
+	}
+	if err := s.EnsureLayout(); err != nil {
+		return err
+	}
+	return writeNewFile(filepath.Join(s.rootPath, trustDirectory, caChainFile),
+		chainPEM, s.rootUID, s.serviceGID, 0640)
+}
+
+func (s *ProtectedStore) StoreTrustedRoots(bundlePEM []byte, now time.Time) error {
+	if now.IsZero() {
+		return errors.New("trusted-root validation time is required")
+	}
+	certificates, err := parseCertificates(bundlePEM, 16, "trusted root bundle")
+	if err != nil {
+		return err
+	}
+	if len(certificates) == 0 {
+		return errors.New("trusted root bundle is empty")
+	}
+	for _, certificate := range certificates {
+		if !certificate.IsCA || !certificate.BasicConstraintsValid ||
+			certificate.KeyUsage&x509.KeyUsageCertSign == 0 ||
+			now.Before(certificate.NotBefore) || !now.Before(certificate.NotAfter) {
+			return errors.New("trusted root bundle contains a non-signing or invalid CA certificate")
+		}
+	}
+	if err := s.EnsureLayout(); err != nil {
+		return err
+	}
+	return writeNewFile(filepath.Join(s.rootPath, trustDirectory, trustedRootsFile),
+		bundlePEM, s.rootUID, s.serviceGID, 0640)
+}
+
+func (s *ProtectedStore) ReadTrustedRoots() ([]byte, error) {
+	if err := s.verifyServiceLayout(); err != nil {
+		return nil, err
+	}
+	return readProtectedFile(filepath.Join(s.rootPath, trustDirectory, trustedRootsFile),
+		s.rootUID, s.serviceGID, 0640, MaxPEMBytes)
+}
+
+func (s *ProtectedStore) ReadCAChain() ([]byte, error) {
+	if err := s.verifyServiceLayout(); err != nil {
+		return nil, err
+	}
+	return readProtectedFile(filepath.Join(s.rootPath, trustDirectory, caChainFile),
+		s.rootUID, s.serviceGID, 0640, MaxPEMBytes)
+}
+
+func (s *ProtectedStore) StoreMasterKey(keyPEM []byte) error {
+	if _, err := parsePrivateKey(keyPEM); err != nil {
+		return fmt.Errorf("refuse invalid Master service key: %w", err)
+	}
+	if err := s.EnsureLayout(); err != nil {
+		return err
+	}
+	return writeNewFile(filepath.Join(s.rootPath, servicesDirectory, masterDirectory, masterKeyFile),
+		keyPEM, s.rootUID, s.serviceGID, 0640)
+}
+
+func (s *ProtectedStore) ReadMasterKey() ([]byte, error) {
+	if err := s.verifyServiceLayout(); err != nil {
+		return nil, err
+	}
+	return readProtectedFile(filepath.Join(s.rootPath, servicesDirectory, masterDirectory, masterKeyFile),
+		s.rootUID, s.serviceGID, 0640, MaxPEMBytes)
+}
+
+func (s *ProtectedStore) StoreMasterCertificate(certChainPEM []byte) error {
+	if len(certChainPEM) == 0 || len(certChainPEM) > MaxPEMBytes {
+		return errors.New("Master certificate chain is empty or exceeds the size limit")
+	}
+	if _, err := parseCertificates(certChainPEM, maxCertificateChain, "Master certificate chain"); err != nil {
+		return err
+	}
+	if err := s.EnsureLayout(); err != nil {
+		return err
+	}
+	return writeNewFile(filepath.Join(s.rootPath, servicesDirectory, masterDirectory, masterCertFile),
+		certChainPEM, s.rootUID, s.serviceGID, 0640)
+}
+
+func (s *ProtectedStore) ReadMasterCertificate() ([]byte, error) {
+	if err := s.verifyServiceLayout(); err != nil {
+		return nil, err
+	}
+	return readProtectedFile(filepath.Join(s.rootPath, servicesDirectory, masterDirectory, masterCertFile),
+		s.rootUID, s.serviceGID, 0640, MaxPEMBytes)
+}
+
+func ensureDirectory(path string, uid, gid, mode uint32) error {
+	parentFD, leaf, err := openParentDirectory(path)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(parentFD)
+
+	fd, err := unix.Openat(parentFD, leaf, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	created := false
+	if err == unix.ENOENT {
+		mkdirErr := unix.Mkdirat(parentFD, leaf, 0700)
+		if mkdirErr != nil && mkdirErr != unix.EEXIST {
+			return mkdirErr
+		}
+		created = mkdirErr == nil
+		fd, err = unix.Openat(parentFD, leaf, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+		if err != nil {
+			return fmt.Errorf("open PKI directory without following symlinks: %w", err)
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("open directory without following symlinks: %w", err)
+	}
+	defer unix.Close(fd)
+
+	var stat unix.Stat_t
+	if err := unix.Fstat(fd, &stat); err != nil {
+		return err
+	}
+	if stat.Mode&unix.S_IFMT != unix.S_IFDIR {
+		return errors.New("PKI path component is not a directory")
+	}
+	if created {
+		if err := unix.Fchown(fd, int(uid), int(gid)); err != nil {
+			return fmt.Errorf("set PKI directory owner: %w", err)
+		}
+		if err := unix.Fchmod(fd, mode); err != nil {
+			return fmt.Errorf("set PKI directory permissions: %w", err)
+		}
+		if err := unix.Fsync(parentFD); err != nil {
+			return err
+		}
+		return nil
+	}
+	if stat.Uid != uid || stat.Gid != gid || stat.Mode&07777 != mode {
+		return fmt.Errorf("unsafe directory owner or permissions (uid=%d gid=%d mode=%04o; expected uid=%d gid=%d mode=%04o)",
+			stat.Uid, stat.Gid, stat.Mode&07777, uid, gid, mode)
+	}
+	return nil
+}
+
+func writeNewFile(path string, data []byte, uid, gid, mode uint32) error {
+	if len(data) == 0 || len(data) > MaxPEMBytes {
+		return errors.New("PKI file content is empty or exceeds the size limit")
+	}
+	parentFD, leaf, err := openParentDirectory(path)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(parentFD)
+
+	var existing unix.Stat_t
+	if err := unix.Fstatat(parentFD, leaf, &existing, unix.AT_SYMLINK_NOFOLLOW); err == nil {
+		if existing.Mode&unix.S_IFMT == unix.S_IFLNK {
+			return errors.New("refuse to write through a PKI file symlink")
+		}
+		if existing.Mode&unix.S_IFMT != unix.S_IFREG {
+			return errors.New("existing PKI path is not a regular file")
+		}
+		return errors.New("refuse to replace existing PKI material")
+	} else if err != unix.ENOENT {
+		return fmt.Errorf("inspect destination PKI file: %w", err)
+	}
+
+	randomName, err := randomTemporaryName()
+	if err != nil {
+		return err
+	}
+	fd, err := unix.Openat(parentFD, randomName,
+		unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0600)
+	if err != nil {
+		return fmt.Errorf("create temporary PKI file: %w", err)
+	}
+	committed := false
+	defer func() {
+		if fd >= 0 {
+			_ = unix.Close(fd)
+		}
+		if !committed {
+			_ = unix.Unlinkat(parentFD, randomName, 0)
+		}
+	}()
+
+	for len(data) > 0 {
+		n, writeErr := unix.Write(fd, data)
+		if writeErr != nil {
+			return fmt.Errorf("write PKI file: %w", writeErr)
+		}
+		if n == 0 {
+			return io.ErrShortWrite
+		}
+		data = data[n:]
+	}
+	if err := unix.Fsync(fd); err != nil {
+		return fmt.Errorf("sync PKI file: %w", err)
+	}
+	if err := unix.Fchown(fd, int(uid), int(gid)); err != nil {
+		return fmt.Errorf("set PKI file owner: %w", err)
+	}
+	if err := unix.Fchmod(fd, mode); err != nil {
+		return fmt.Errorf("set PKI file permissions: %w", err)
+	}
+	if err := unix.Close(fd); err != nil {
+		fd = -1
+		return fmt.Errorf("close PKI file: %w", err)
+	}
+	fd = -1
+
+	if err := unix.Renameat2(parentFD, randomName, parentFD, leaf, unix.RENAME_NOREPLACE); err != nil {
+		return fmt.Errorf("publish PKI file without replacing existing material: %w", err)
+	}
+	committed = true
+	if err := unix.Fsync(parentFD); err != nil {
+		return fmt.Errorf("sync PKI directory after publishing file: %w", err)
+	}
+	return nil
+}
+
+func readProtectedFile(path string, uid, gid, mode uint32, maxBytes int) ([]byte, error) {
+	parentFD, leaf, err := openParentDirectory(path)
+	if err != nil {
+		return nil, err
+	}
+	defer unix.Close(parentFD)
+	fd, err := unix.Openat(parentFD, leaf, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, fmt.Errorf("open PKI file without following symlinks: %w", err)
+	}
+
+	var stat unix.Stat_t
+	if err := unix.Fstat(fd, &stat); err != nil {
+		_ = unix.Close(fd)
+		return nil, err
+	}
+	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Uid != uid || stat.Gid != gid ||
+		stat.Mode&07777 != mode || stat.Size < 1 || stat.Size > int64(maxBytes) {
+		_ = unix.Close(fd)
+		return nil, errors.New("PKI file type, owner, permissions, or size is unsafe")
+	}
+	file := os.NewFile(uintptr(fd), path)
+	if file == nil {
+		_ = unix.Close(fd)
+		return nil, errors.New("could not wrap PKI file descriptor")
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, int64(maxBytes)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 || len(data) > maxBytes {
+		return nil, errors.New("PKI file content is empty or exceeds the size limit")
+	}
+	return data, nil
+}
+
+func openParentDirectory(path string) (int, string, error) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return -1, "", errors.New("PKI file path must be clean and absolute")
+	}
+	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	if len(parts) < 2 {
+		return -1, "", errors.New("PKI file path has no parent directory")
+	}
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." {
+			return -1, "", errors.New("PKI file path contains an unsafe component")
+		}
+	}
+	fd, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, "", err
+	}
+	for _, part := range parts[:len(parts)-1] {
+		next, openErr := unix.Openat(fd, part,
+			unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+		if openErr != nil {
+			_ = unix.Close(fd)
+			return -1, "", fmt.Errorf("open PKI parent directory %s without following symlinks: %w", part, openErr)
+		}
+		_ = unix.Close(fd)
+		fd = next
+	}
+	return fd, parts[len(parts)-1], nil
+}
+
+func randomTemporaryName() (string, error) {
+	var random [16]byte
+	if _, err := unix.Getrandom(random[:], 0); err != nil {
+		return "", fmt.Errorf("generate temporary PKI file name: %w", err)
+	}
+	return ".euryphos-pki-" + fmt.Sprintf("%x", random[:]), nil
+}

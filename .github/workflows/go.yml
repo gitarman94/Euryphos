@@ -68,6 +68,8 @@ jobs:
             sha256sum --check SHA256SUMS
             test -s euryphos-linux-amd64.tar.gz
             test -s euryphos-linux-arm64.tar.gz
+            tar -tzf euryphos-linux-amd64.tar.gz | grep -Fxq './euryphos-pki'
+            tar -tzf euryphos-linux-arm64.tar.gz | grep -Fxq './euryphos-pki'
           )
 
       - name: Verify installer enforces signed release provenance before extraction
@@ -96,6 +98,9 @@ jobs:
 
       - name: Build server
         run: go build -trimpath ./cmd/euryphos-server
+
+      - name: Build Linux PKI helper
+        run: go build -trimpath ./cmd/euryphos-pki
 
       - name: Build workstation Setup
         run: go build -trimpath ./cmd/euryphos-setup

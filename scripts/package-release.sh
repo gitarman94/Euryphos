@@ -54,20 +54,23 @@ for architecture in amd64 arm64; do
     GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=linux GOARCH="$architecture" \
       go build -trimpath -ldflags="-s -w" \
       -o "$package_dir/euryphos-server" ./cmd/euryphos-server
+    GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=linux GOARCH="$architecture" \
+      go build -trimpath -ldflags="-s -w" \
+      -o "$package_dir/euryphos-pki" ./cmd/euryphos-pki
   )
 
   install -m 0644 -- "$REPO_ROOT/deploy/euryphos.service" "$package_dir/euryphos.service"
   install -m 0644 -- "$REPO_ROOT/LICENSE" "$package_dir/LICENSE"
   printf '%s\n' "$VERSION_TAG" > "$package_dir/VERSION"
   chmod 0644 "$package_dir/VERSION"
-  chmod 0755 "$package_dir/euryphos-server"
+  chmod 0755 "$package_dir/euryphos-server" "$package_dir/euryphos-pki"
 
   tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
     -C "$package_dir" -cf - . | gzip -n -9 > "$STAGING_DIR/$archive"
 
   archive_listing="$WORK_DIR/$architecture.list"
   tar -tzf "$STAGING_DIR/$archive" > "$archive_listing"
-  for required in euryphos-server euryphos.service LICENSE VERSION; do
+  for required in euryphos-server euryphos-pki euryphos.service LICENSE VERSION; do
     grep -Fxq "./$required" "$archive_listing" || {
       echo "$archive is missing ./$required." >&2
       exit 1

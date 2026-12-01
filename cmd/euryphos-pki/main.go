@@ -1,0 +1,497 @@
+//go:build linux
+
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/user"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/gitarman94/euryphos/internal/pki"
+	"golang.org/x/sys/unix"
+	"golang.org/x/term"
+)
+
+const maxRequestBytes = 2 << 20
+
+type helperRequest struct {
+	Identity            pki.Identity `json:"identity"`
+	CSRPEM              []byte       `json:"csr_pem,omitempty"`
+	CertificateChainPEM []byte       `json:"certificate_chain_pem,omitempty"`
+	TrustBundlePEM      []byte       `json:"trust_bundle_pem,omitempty"`
+}
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "euryphos-pki:", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: euryphos-pki root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate")
+	}
+	switch args[0] {
+	case "root-create":
+		return runRootCreate(args[1:])
+	case "sign-intermediate":
+		return runSignIntermediate(args[1:])
+	case "init-intermediate":
+		return runInitIntermediate(args[1:])
+	case "install-intermediate":
+		return runInstallIntermediate(args[1:])
+	case "create-master-csr":
+		return runCreateMasterCSR(args[1:])
+	case "issue-master-certificate":
+		return runIssueMasterCertificate(args[1:])
+	case "install-master-certificate":
+		return runInstallMasterCertificate(args[1:])
+	default:
+		return fmt.Errorf("unsupported operation %q", args[0])
+	}
+}
+
+// root-create runs on an administrator-controlled offline workstation. It
+// writes only a public root certificate and an age-encrypted private-key export.
+func runRootCreate(args []string) error {
+	flags := flag.NewFlagSet("root-create", flag.ContinueOnError)
+	outputDir := flags.String("output-dir", "", "new directory for the public root certificate and encrypted private-key export")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 || *outputDir == "" {
+		return errors.New("usage: euryphos-pki root-create --output-dir <new-private-directory>")
+	}
+	passphrase, err := readPassphrase("Offline root export passphrase: ")
+	if err != nil {
+		return err
+	}
+	if len(passphrase) < 16 {
+		return errors.New("offline root export passphrase must contain at least 16 characters")
+	}
+	confirmation, err := readPassphrase("Repeat passphrase: ")
+	if err != nil {
+		return err
+	}
+	if passphrase != confirmation {
+		return errors.New("passphrases do not match")
+	}
+	root, err := pki.GenerateRootCA(time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	defer zero(root.PrivateKeyPEM)
+	encrypted, err := pki.EncryptOfflineRootKey(root.PrivateKeyPEM, passphrase)
+	if err != nil {
+		return err
+	}
+	defer zero(encrypted)
+	if err := writeOfflineRootFiles(*outputDir, root.CertificatePEM, encrypted); err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stderr, "Offline root created. Keep root-ca.key.age and its passphrase offline and separately backed up.")
+	fmt.Fprintln(os.Stderr, "Only root-ca.crt may be transferred to an Euryphos host.")
+	return nil
+}
+
+func writeOfflineRootFiles(directory string, certificatePEM, encryptedKey []byte) error {
+	absolute, err := filepath.Abs(directory)
+	if err != nil {
+		return err
+	}
+	if filepath.Clean(absolute) != absolute || absolute == "/" {
+		return errors.New("offline root output directory is unsafe")
+	}
+	if err := ensureNoSymlinkPath(filepath.Dir(absolute)); err != nil {
+		return err
+	}
+	if err := os.Mkdir(absolute, 0700); err != nil {
+		return fmt.Errorf("create offline root directory: %w", err)
+	}
+	if err := writeExclusive(filepath.Join(absolute, "root-ca.crt"), certificatePEM, 0600); err != nil {
+		return err
+	}
+	if err := writeExclusive(filepath.Join(absolute, "root-ca.key.age"), encryptedKey, 0600); err != nil {
+		return err
+	}
+	dir, err := os.Open(absolute)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
+}
+
+func ensureNoSymlinkPath(path string) error {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	current := string(filepath.Separator)
+	for _, component := range strings.Split(strings.TrimPrefix(filepath.Clean(absolute), string(filepath.Separator)), string(filepath.Separator)) {
+		if component == "" {
+			continue
+		}
+		current = filepath.Join(current, component)
+		info, err := os.Lstat(current)
+		if err != nil {
+			return fmt.Errorf("inspect output path component: %w", err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return errors.New("offline root output path contains a symlink or non-directory component")
+		}
+	}
+	return nil
+}
+
+func writeExclusive(path string, data []byte, mode os.FileMode) error {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, mode)
+	if err != nil {
+		return fmt.Errorf("create protected PKI output: %w", err)
+	}
+	_, writeErr := file.Write(data)
+	if writeErr == nil {
+		writeErr = file.Sync()
+	}
+	closeErr := file.Close()
+	if writeErr != nil {
+		_ = os.Remove(path)
+		return writeErr
+	}
+	if closeErr != nil {
+		_ = os.Remove(path)
+		return closeErr
+	}
+	return nil
+}
+
+func runSignIntermediate(args []string) error {
+	flags := flag.NewFlagSet("sign-intermediate", flag.ContinueOnError)
+	rootCertPath := flags.String("root-cert", "", "offline root public certificate PEM path")
+	encryptedKeyPath := flags.String("root-key-age", "", "age-encrypted offline root private-key export path")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 || *rootCertPath == "" || *encryptedKeyPath == "" {
+		return errors.New("usage: euryphos-pki sign-intermediate --root-cert <root-ca.crt> --root-key-age <root-ca.key.age> < intermediate.csr")
+	}
+	rootCert, err := readBoundedFile(*rootCertPath, pki.MaxPEMBytes)
+	if err != nil {
+		return err
+	}
+	encryptedKey, err := readBoundedFile(*encryptedKeyPath, pki.OfflineRootExportMaxBytes)
+	if err != nil {
+		return err
+	}
+	passphrase, err := readPassphrase("Offline root export passphrase: ")
+	if err != nil {
+		return err
+	}
+	rootKey, err := pki.DecryptOfflineRootKey(encryptedKey, passphrase)
+	if err != nil {
+		return err
+	}
+	defer zero(rootKey)
+	csr, err := io.ReadAll(io.LimitReader(os.Stdin, pki.MaxCSRBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(csr) == 0 || len(csr) > pki.MaxCSRBytes {
+		return errors.New("intermediate CSR is empty or exceeds the size limit")
+	}
+	certificate, err := pki.SignIntermediateCSR(rootCert, rootKey, csr, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	_, err = os.Stdout.Write(certificate)
+	return err
+}
+
+func runInitIntermediate(args []string) error {
+	if len(args) != 0 {
+		return errors.New("usage: euryphos-pki init-intermediate")
+	}
+	store, err := systemStore()
+	if err != nil {
+		return err
+	}
+	request, err := pki.GenerateIntermediateCSR()
+	if err != nil {
+		return err
+	}
+	if err := store.StoreIntermediateKey(request.PrivateKeyPEM); err != nil {
+		zero(request.PrivateKeyPEM)
+		return err
+	}
+	zero(request.PrivateKeyPEM)
+	_, err = os.Stdout.Write(request.CSRPEM)
+	return err
+}
+
+func runInstallIntermediate(args []string) error {
+	if len(args) != 0 {
+		return errors.New("usage: euryphos-pki install-intermediate < intermediate-chain.pem")
+	}
+	store, err := systemStore()
+	if err != nil {
+		return err
+	}
+	chain, err := io.ReadAll(io.LimitReader(os.Stdin, pki.MaxPEMBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(chain) == 0 || len(chain) > pki.MaxPEMBytes {
+		return errors.New("intermediate certificate chain is empty or exceeds the size limit")
+	}
+	key, err := store.ReadIntermediateKey()
+	if err != nil {
+		return err
+	}
+	defer zero(key)
+	root, _, err := pki.ValidateIntermediateBundle(chain, key, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	if err := store.StoreCAChain(chain, key, time.Now().UTC()); err != nil {
+		return err
+	}
+	if err := store.StoreTrustedRoots(root, time.Now().UTC()); err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stderr, "Installed the public issuing chain and trust anchor. No private root material was transferred.")
+	return nil
+}
+
+func runCreateMasterCSR(args []string) error {
+	if len(args) != 0 {
+		return errors.New("usage: euryphos-pki create-master-csr < identity.json")
+	}
+	store, err := systemStore()
+	if err != nil {
+		return err
+	}
+	request, err := decodeRequest(os.Stdin)
+	if err != nil {
+		return err
+	}
+	if err := validateMasterIdentity(request.Identity); err != nil {
+		return err
+	}
+	keyRequest, err := pki.GenerateServiceCSR(request.Identity)
+	if err != nil {
+		return err
+	}
+	if err := store.StoreMasterKey(keyRequest.PrivateKeyPEM); err != nil {
+		zero(keyRequest.PrivateKeyPEM)
+		return err
+	}
+	zero(keyRequest.PrivateKeyPEM)
+	_, err = os.Stdout.Write(keyRequest.CSRPEM)
+	return err
+}
+
+func runIssueMasterCertificate(args []string) error {
+	if len(args) != 0 {
+		return errors.New("usage: euryphos-pki issue-master-certificate < request.json")
+	}
+	store, err := systemStore()
+	if err != nil {
+		return err
+	}
+	request, err := decodeRequest(os.Stdin)
+	if err != nil {
+		return err
+	}
+	if err := validateMasterIdentity(request.Identity); err != nil {
+		return err
+	}
+	if len(request.CSRPEM) == 0 {
+		return errors.New("CSR is required")
+	}
+	chain, err := store.ReadCAChain()
+	if err != nil {
+		return err
+	}
+	key, err := store.ReadIntermediateKey()
+	if err != nil {
+		return err
+	}
+	defer zero(key)
+	_, intermediate, err := pki.ValidateIntermediateBundle(chain, key, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	certificate, err := pki.IssueServiceCertificate(intermediate, key, request.CSRPEM, request.Identity, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	_, err = os.Stdout.Write(certificate)
+	return err
+}
+
+func runInstallMasterCertificate(args []string) error {
+	if len(args) != 0 {
+		return errors.New("usage: euryphos-pki install-master-certificate < request.json")
+	}
+	store, err := systemStore()
+	if err != nil {
+		return err
+	}
+	request, err := decodeRequest(os.Stdin)
+	if err != nil {
+		return err
+	}
+	if err := validateMasterIdentity(request.Identity); err != nil {
+		return err
+	}
+	if len(request.CertificateChainPEM) == 0 {
+		return errors.New("certificate chain is required")
+	}
+	key, err := store.ReadMasterKey()
+	if err != nil {
+		return err
+	}
+	defer zero(key)
+
+	trust := request.TrustBundlePEM
+	if len(trust) == 0 {
+		trust, err = store.ReadTrustedRoots()
+		if err != nil {
+			return err
+		}
+	}
+	metadata, err := pki.ValidateIdentityCertificate(request.CertificateChainPEM, key, trust, request.Identity, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	if len(request.TrustBundlePEM) > 0 {
+		existing, readErr := store.ReadTrustedRoots()
+		if readErr == nil {
+			if !bytes.Equal(existing, request.TrustBundlePEM) {
+				return errors.New("a different trust bundle is already installed; trust replacement is a separately approved lifecycle operation")
+			}
+		} else if os.IsNotExist(readErr) {
+			if err := store.StoreTrustedRoots(request.TrustBundlePEM, time.Now().UTC()); err != nil {
+				return err
+			}
+		} else {
+			return readErr
+		}
+	}
+	if err := store.StoreMasterCertificate(request.CertificateChainPEM); err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(metadata)
+}
+
+func systemStore() (*pki.ProtectedStore, error) {
+	if os.Geteuid() != 0 {
+		return nil, errors.New("this operation must be invoked by the verified-SSH Setup workflow through the root-only helper")
+	}
+	serviceGroup, err := user.LookupGroup("euryphos")
+	if err != nil {
+		return nil, fmt.Errorf("look up the euryphos service group: %w", err)
+	}
+	gid, err := strconv.ParseUint(serviceGroup.Gid, 10, 32)
+	if err != nil {
+		return nil, errors.New("the euryphos service group has an invalid numeric ID")
+	}
+	return pki.NewSystemProtectedStore(uint32(gid))
+}
+
+func validateMasterIdentity(identity pki.Identity) error {
+	if err := identity.Validate(); err != nil {
+		return err
+	}
+	if identity.Service != "master" || identity.Purpose == pki.PurposeEndpointDevice {
+		return errors.New("the initial PKI helper supports only Master service identities")
+	}
+	return nil
+}
+
+func decodeRequest(reader io.Reader) (helperRequest, error) {
+	var request helperRequest
+	payload, err := io.ReadAll(io.LimitReader(reader, maxRequestBytes+1))
+	if err != nil {
+		return request, err
+	}
+	if len(payload) == 0 || len(payload) > maxRequestBytes {
+		return request, errors.New("PKI request is empty or exceeds the size limit")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil {
+		return request, fmt.Errorf("decode PKI request: %w", err)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return request, errors.New("PKI request contains trailing JSON data")
+	}
+	return request, nil
+}
+
+func readPassphrase(prompt string) (string, error) {
+	if !term.IsTerminal(int(syscall.Stdin)) {
+		return "", errors.New("offline root operations require an interactive terminal for passphrase entry")
+	}
+	fmt.Fprint(os.Stderr, prompt)
+	value, err := term.ReadPassword(int(syscall.Stdin))
+	fmt.Fprintln(os.Stderr)
+	if err != nil {
+		return "", fmt.Errorf("read passphrase: %w", err)
+	}
+	if len(value) == 0 || len(value) > 4096 {
+		zero(value)
+		return "", errors.New("passphrase is empty or too long")
+	}
+	passphrase := string(value)
+	zero(value)
+	return passphrase, nil
+}
+
+func readBoundedFile(path string, maximum int64) ([]byte, error) {
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, fmt.Errorf("open input file without following symlinks: %w", err)
+	}
+	var stat unix.Stat_t
+	if err := unix.Fstat(fd, &stat); err != nil {
+		_ = unix.Close(fd)
+		return nil, err
+	}
+	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Size < 1 || stat.Size > maximum {
+		_ = unix.Close(fd)
+		return nil, errors.New("input file type or size is unsafe")
+	}
+	file := os.NewFile(uintptr(fd), path)
+	if file == nil {
+		_ = unix.Close(fd)
+		return nil, errors.New("could not wrap input file descriptor")
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maximum+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 || int64(len(data)) > maximum {
+		return nil, errors.New("input file exceeds the size limit")
+	}
+	return data, nil
+}
+
+func zero(value []byte) {
+	for index := range value {
+		value[index] = 0
+	}
+}

@@ -16,7 +16,7 @@ MANIFEST_DIR="${DATA_DIR}/deployment"
 MANIFEST_FILE="${MANIFEST_DIR}/manifest.json"
 SERVICE="euryphos.service"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-11-30.2"
+INSTALLER_REVISION="2026-12-01.1"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -547,7 +547,9 @@ if ! getent passwd euryphos >/dev/null 2>&1; then
 fi
 
 install -d -o root -g root -m 0755 "$INSTALL_ROOT" "$RELEASES_DIR"
-install -d -o root -g root -m 0750 "$CONFIG_DIR"
+# The service group must traverse into the fixed PKI paths, but may not
+# list unrelated configuration filenames; the env file remains root:root 0600.
+install -d -o root -g euryphos -m 0750 "$CONFIG_DIR"
 install -d -o euryphos -g euryphos -m 0700 "$DATA_DIR"
 install -d -o euryphos -g euryphos -m 0700 "$MANIFEST_DIR"
 install -d -o euryphos -g euryphos -m 0700 "$BACKUP_DIR"
@@ -776,7 +778,7 @@ if [[ "${EURYPHOS_SOURCE_BUILD:-0}" == "1" ]]; then
   curl -fsSL "${API}/tarball/${SOURCE_SHA}" -o "${TMP_DIR}/source.tar.gz" || die "Could not download the source archive."
   tar -tzf "${TMP_DIR}/source.tar.gz" >/dev/null || die "The source archive is invalid."
   tar --no-same-owner --no-same-permissions -xzf "${TMP_DIR}/source.tar.gz" --strip-components=1 -C "$SOURCE_DIR"
-  for required_source in go.mod cmd/euryphos-server/main.go deploy/euryphos.service LICENSE; do
+  for required_source in go.mod cmd/euryphos-server/main.go cmd/euryphos-pki/main.go deploy/euryphos.service LICENSE; do
     [[ -f "${SOURCE_DIR}/${required_source}" ]] || die "Source archive is missing ${required_source}."
   done
 
@@ -784,12 +786,16 @@ if [[ "${EURYPHOS_SOURCE_BUILD:-0}" == "1" ]]; then
     cd "$SOURCE_DIR"
     GOTOOLCHAIN=local GOMODCACHE="${TMP_DIR}/gomodcache" GOCACHE="${TMP_DIR}/gocache" \
       CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" \
-      go build -trimpath -ldflags="-s -w" -o "${TMP_DIR}/euryphos-server" ./cmd/euryphos-server
+      go build -trimpath -ldflags="-s -w" -o "${TMP_DIR}/euryphos-server" ./cmd/euryphos-server && \
+    GOTOOLCHAIN=local GOMODCACHE="${TMP_DIR}/gomodcache" GOCACHE="${TMP_DIR}/gocache" \
+      CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" \
+      go build -trimpath -ldflags="-s -w" -o "${TMP_DIR}/euryphos-pki" ./cmd/euryphos-pki
   ); then
-    die "Building the Euryphos server from source failed."
+    die "Building the Euryphos server and PKI helper from source failed."
   fi
 
   install -m 0755 "${TMP_DIR}/euryphos-server" "${PACKAGE_DIR}/euryphos-server"
+  install -m 0755 "${TMP_DIR}/euryphos-pki" "${PACKAGE_DIR}/euryphos-pki"
   install -m 0644 "${SOURCE_DIR}/deploy/euryphos.service" "${PACKAGE_DIR}/euryphos.service"
   install -m 0644 "${SOURCE_DIR}/LICENSE" "${PACKAGE_DIR}/LICENSE"
   VERSION="main-${SOURCE_SHA:0:12}"
@@ -873,7 +879,7 @@ if [[ ! -d "$NEW_RELEASE" ]]; then
     rm -rf "$STAGE_DIR"
     die "Release archive contains an unsafe path."
   fi
-  for required_file in ./euryphos-server ./euryphos.service ./LICENSE ./VERSION; do
+  for required_file in ./euryphos-server ./euryphos-pki ./euryphos.service ./LICENSE ./VERSION; do
     grep -Fxq "$required_file" "${TMP_DIR}/archive.list" || {
       rm -rf "$STAGE_DIR"
       die "Release archive is missing $required_file."
@@ -884,9 +890,10 @@ if [[ ! -d "$NEW_RELEASE" ]]; then
     die "Could not unpack the GitHub release."
   fi
   [[ -x "${STAGE_DIR}/euryphos-server" ]] || { rm -rf "$STAGE_DIR"; die "Release archive is missing euryphos-server."; }
+  [[ -x "${STAGE_DIR}/euryphos-pki" ]] || { rm -rf "$STAGE_DIR"; die "Release archive is missing euryphos-pki."; }
   [[ -f "${STAGE_DIR}/euryphos.service" ]] || { rm -rf "$STAGE_DIR"; die "Release archive is missing euryphos.service."; }
   [[ "$(cat "${STAGE_DIR}/VERSION")" == "$VERSION" ]] || { rm -rf "$STAGE_DIR"; die "Release archive version does not match the GitHub release tag."; }
-  chmod 0755 "${STAGE_DIR}/euryphos-server"
+  chmod 0755 "${STAGE_DIR}/euryphos-server" "${STAGE_DIR}/euryphos-pki"
   chown -R root:root "$STAGE_DIR"
   # The installer runs with umask 077; explicitly restore traversal permissions
   # after staging so the unprivileged systemd account can enter the release.
@@ -898,8 +905,8 @@ fi
 # umask by an earlier installer revision. The executable bit alone is not enough:
 # every parent directory must be searchable by the service account.
 chmod 0755 "$INSTALL_ROOT" "$RELEASES_DIR" "$NEW_RELEASE"
-chmod 0755 "${NEW_RELEASE}/euryphos-server"
-chown root:root "$NEW_RELEASE" "${NEW_RELEASE}/euryphos-server"
+chmod 0755 "${NEW_RELEASE}/euryphos-server" "${NEW_RELEASE}/euryphos-pki"
+chown root:root "$NEW_RELEASE" "${NEW_RELEASE}/euryphos-server" "${NEW_RELEASE}/euryphos-pki"
 if ! su -s /bin/sh euryphos -c 'test -x "$1" && test -r "$1"' sh "${NEW_RELEASE}/euryphos-server"; then
   die "The euryphos service account cannot traverse to or execute the staged server binary; refusing to switch the active installation."
 fi
