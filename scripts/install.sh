@@ -15,8 +15,12 @@ BACKUP_DIR="${DATA_DIR}/backups"
 MANIFEST_DIR="${DATA_DIR}/deployment"
 MANIFEST_FILE="${MANIFEST_DIR}/manifest.json"
 SERVICE="euryphos.service"
+NATS_SERVICE="euryphos-nats.service"
+NATS_VERSION="2.15.3"
+NATS_COMPONENTS_DIR="${INSTALL_ROOT}/components/nats"
+NATS_VERSION_DIR="${NATS_COMPONENTS_DIR}/v${NATS_VERSION}"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-12-01.3"
+INSTALLER_REVISION="2026-12-01.4"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -429,6 +433,3219 @@ restore_database() {
     ui_ok "Database restored. The service was inactive before restore and remains stopped."
     ui_info "Start and verify the service when ready: systemctl start $SERVICE"
   fi
+}
+
+install_nats_runtime() {
+  local machine architecture digest archive url stage archive_list binary_member license_member binary_count license_count
+  machine="$(uname -m)"
+  case "$machine" in
+    x86_64|amd64)
+      architecture="linux-amd64"
+      digest="32e18c1e78d7ef4f86e483070eef3abb2647c3d4d67e29668077c7ad81da0797"
+      ;;
+    aarch64|arm64)
+      architecture="linux-arm64"
+      digest="4a2088b3ec7103bf79d6484f55e80ab5d10204811d9ae6f7a33e8544d98dd45d"
+      ;;
+    *)
+      die "NATS Server v2.15.3 has no pinned Euryphos runtime artifact for architecture $machine."
+      ;;
+  esac
+
+  install -d -o root -g root -m 0755 "$NATS_COMPONENTS_DIR"
+  if [[ -e "$NATS_VERSION_DIR" || -L "$NATS_VERSION_DIR" ]]; then
+    [[ -d "$NATS_VERSION_DIR" && ! -L "$NATS_VERSION_DIR" ]] || die "The pinned NATS component path is not a real directory."
+    [[ -x "$NATS_VERSION_DIR/nats-server" && -f "$NATS_VERSION_DIR/LICENSE" ]] || die "The existing pinned NATS component is incomplete."
+    [[ "$(cat "$NATS_VERSION_DIR/VERSION" 2>/dev/null || true)" == "v2.15.3" ]] || die "The existing NATS component has an unexpected version record."
+    [[ "$(cat "$NATS_VERSION_DIR/ARCHIVE_SHA256" 2>/dev/null || true)" == "$digest" ]] || die "The existing NATS component does not match the pinned upstream archive checksum."
+    "$NATS_VERSION_DIR/nats-server" --version 2>&1 | grep -Fq "v2.15.3" || die "The existing NATS binary does not report the pinned version."
+  else
+    archive="$TMP_DIR/nats-server-v2.15.3-$architecture.tar.gz"
+    url="https://github.com/nats-io/nats-server/releases/download/v2.15.3/nats-server-v2.15.3-$architecture.tar.gz"
+    log "Downloading pinned NATS Server v2.15.3 for $architecture."
+    curl --fail --location --silent --show-error "$url" -o "$archive" || die "Could not download the pinned NATS Server release."
+    printf '%s  %s\n' "$digest" "$archive" | sha256sum -c --status - || die "NATS Server archive SHA-256 verification failed."
+
+    archive_list="$TMP_DIR/nats-server-$architecture.list"
+    tar -tzf "$archive" > "$archive_list" || die "Could not read the NATS Server archive."
+    if grep -Eq '(^/|(^|/)\.\.(/|$))' "$archive_list"; then
+      die "NATS Server archive contains an unsafe path."
+    fi
+    binary_count="$(grep -Ec '(^|/)nats-server  local purge="${1:-0}"
+  ui_section "Removing Euryphos server"
+  if systemctl is-active --quiet "$SERVICE" 2>/dev/null; then
+    log "Stopping ${SERVICE}."
+    systemctl stop "$SERVICE" || die "Could not stop ${SERVICE}; nothing was deleted."
+  fi
+  systemctl disable "$SERVICE" >/dev/null 2>&1 || true
+  rm -f -- "/etc/systemd/system/${SERVICE}"
+  systemctl daemon-reload || die "systemd could not reload after removing the Euryphos unit."
+  systemctl reset-failed "$SERVICE" >/dev/null 2>&1 || true
+  rm -rf -- "$INSTALL_ROOT"
+  if [[ "$purge" == "1" ]]; then
+    log "Removing Euryphos configuration, SQLite database, backups, and service account."
+    rm -rf -- "$CONFIG_DIR" "$DATA_DIR"
+    if getent passwd euryphos >/dev/null 2>&1; then
+      userdel euryphos || die "Could not remove the euryphos service account."
+    fi
+    if getent group euryphos >/dev/null 2>&1; then
+      groupdel euryphos || die "Could not remove the euryphos service group."
+    fi
+    ui_ok "Euryphos and all local data have been removed."
+  else
+    ui_ok "Euryphos binaries and systemd service have been removed."
+    ui_warn "Configuration, local accounts, device credentials, SQLite database, backups, and the euryphos service account were preserved."
+    printf '  Preserved configuration: %s\n  Preserved data:          %s\n' "$CONFIG_DIR" "$DATA_DIR"
+  fi
+}
+
+
+[[ "${EUID}" -eq 0 ]] || die "Run as root inside the Debian 13 Proxmox CT."
+[[ -r /etc/os-release ]] || die "Cannot identify the operating system."
+. /etc/os-release
+[[ "${ID:-}" == "debian" && "${VERSION_ID:-}" == "13" ]] || die "This installer targets Debian 13 only."
+[[ -d /run/systemd/system ]] || die "systemd is not running. Enable systemd in the Proxmox CT before installing."
+
+ui_header
+log "Requested action: ${MODE}"
+
+if [[ "$MODE" == "reset-password" ]]; then
+  reset_primary_password
+  exit 0
+fi
+if [[ "$MODE" == "restore-database" ]]; then
+  restore_database "$@"
+  exit 0
+fi
+
+if [[ "$MODE" == "uninstall" ]]; then
+  if [[ "${2:-}" == "--purge" ]]; then
+    confirm_data_purge
+    remove_installation 1
+  else
+    remove_installation 0
+  fi
+  exit 0
+fi
+
+if [[ "$MODE" == "reinstall" && "${2:-}" == "--purge" ]]; then
+  log "Checking resources before any destructive action."
+  preflight_resources
+  confirm_data_purge
+  remove_installation 1
+  MODE="install"
+  ui_warn "Starting a clean installation with a new database. Create the primary administrator from the web setup page."
+elif [[ "$MODE" == "reinstall" && "${2:-}" == "--preserve-data" ]]; then
+  log "Reinstalling server software while preserving the SQLite database and accounts."
+  preflight_resources
+  MODE="upgrade"
+else
+  log "Install mode: ${MODE}"
+  preflight_resources
+fi
+
+# Resource and operating-system pre-flight is read-only. Complete it before
+# asking the operator to authorize package changes and release staging.
+if [[ "$MODE" == "upgrade" ]]; then
+  confirm_upgrade_window
+fi
+
+install_gh_attestation_verifier() {
+  local architecture keyring_tmp gh_version
+  architecture="$(dpkg --print-architecture)"
+  case "$architecture" in
+    amd64|arm64) ;;
+    *) die "GitHub CLI attestation verification is not configured for Debian architecture $architecture." ;;
+  esac
+
+  # Pin the official GitHub CLI repository keyring to the SHA-256 published by
+  # GitHub CLI. APT then verifies package metadata and package signatures.
+  keyring_tmp="$(mktemp)"
+  if ! curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o "$keyring_tmp"; then
+    rm -f -- "$keyring_tmp"
+    die "Could not download the official GitHub CLI signing keyring."
+  fi
+  if ! printf '%s  %s\n' \
+    "6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b" \
+    "$keyring_tmp" | sha256sum -c --status -; then
+    rm -f -- "$keyring_tmp"
+    die "The GitHub CLI signing keyring checksum does not match the published value."
+  fi
+
+  install -d -o root -g root -m 0755 /etc/apt/keyrings /etc/apt/sources.list.d
+  install -o root -g root -m 0644 "$keyring_tmp" /etc/apt/keyrings/githubcli-archive-keyring.gpg
+  rm -f -- "$keyring_tmp"
+  printf 'deb [arch=%s signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' \
+    "$architecture" > /etc/apt/sources.list.d/github-cli.list
+
+  log "Refreshing package indexes for the signed GitHub CLI repository."
+  apt-get update
+  log "Installing GitHub CLI for signed release-provenance verification."
+  apt-get install -y --no-install-recommends gh
+  command -v gh >/dev/null 2>&1 || die "GitHub CLI installation did not provide gh."
+  if ! gh attestation verify --help 2>&1 | grep -Fq -- "--signer-workflow"; then
+    die "The installed GitHub CLI does not support strict attestation signer-workflow verification."
+  fi
+  gh_version="$(gh version | awk 'NR == 1 { print $3 }')"
+  [[ "$gh_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Could not determine the installed GitHub CLI version."
+  if ! dpkg --compare-versions "$gh_version" ge "2.63.0"; then
+    die "GitHub CLI $gh_version is too old for the required SLSA attestation verification."
+  fi
+  ui_ok "GitHub CLI $gh_version is installed for SLSA provenance verification."
+}
+
+ui_section "1/5  Install operating-system dependencies"
+export DEBIAN_FRONTEND=noninteractive
+log "Refreshing Debian package indexes."
+apt-get update
+log "Installing required runtime and verification tools."
+apt-get install -y --no-install-recommends ca-certificates curl jq sqlite3 util-linux
+
+for command_name in curl jq sqlite3 sha256sum systemctl su runuser dpkg; do
+  command -v "$command_name" >/dev/null 2>&1 || die "Required command not found after package installation: $command_name"
+done
+
+if [[ "${EURYPHOS_SOURCE_BUILD:-0}" != "1" ]]; then
+  install_gh_attestation_verifier
+fi
+
+if ! getent passwd euryphos >/dev/null 2>&1; then
+  useradd --system --home-dir "$DATA_DIR" --create-home --shell /usr/sbin/nologin --user-group euryphos
+fi
+
+# NATS is a separately sandboxed service identity. It is provisioned now so
+# PKI slots can be created with least-privilege ownership before its runtime
+# is installed in the next P1.6.4.4 increment.
+if ! getent group nats >/dev/null 2>&1; then
+  groupadd --system nats
+fi
+if ! getent passwd nats >/dev/null 2>&1; then
+  useradd --system --gid nats --home-dir /var/lib/nats --no-create-home --shell /usr/sbin/nologin nats
+fi
+[[ "$(id -gn nats 2>/dev/null || true)" == "nats" ]] || die "The nats service account must use the dedicated nats primary group."
+if id -nG nats | tr ' ' '\n' | grep -qx euryphos; then
+  die "The nats service account must not belong to the euryphos group; that would expose Master private keys."
+fi
+if id -nG euryphos | tr ' ' '\n' | grep -qx nats; then
+  die "The euryphos service account must not belong to the nats group; that would expose NATS private keys."
+fi
+
+install -d -o root -g root -m 0755 "$INSTALL_ROOT" "$RELEASES_DIR"
+# Configuration and PKI parents are root-owned. Private keys remain
+# readable only by the owning service group; public identity metadata is readable.
+install -d -o root -g root -m 0755 "$CONFIG_DIR"
+install -d -o euryphos -g euryphos -m 0700 "$DATA_DIR"
+install -d -o euryphos -g euryphos -m 0700 "$MANIFEST_DIR"
+install -d -o euryphos -g euryphos -m 0700 "$BACKUP_DIR"
+
+if [[ -f "$ENV_FILE" ]]; then
+  [[ "$MODE" != "upgrade" || -s "$ENV_FILE" ]] || die "The existing configuration file is empty; refusing to replace it."
+  log "Existing server configuration found; listener and database settings will be preserved."
+else
+  [[ "$MODE" != "upgrade" ]] || die "No existing installation configuration found; use install for a first installation."
+  tmp_config="$(mktemp "${CONFIG_DIR}/euryphos.env.XXXXXX")"
+  cat > "$tmp_config" <<EOF
+EURYPHOS_DB_PATH=${DATA_DIR}/euryphos.db
+EURYPHOS_LISTEN=0.0.0.0:8080
+EURYPHOS_API_LISTEN=0.0.0.0:80
+EURYPHOS_AUTO_MIGRATE=true
+EURYPHOS_COOKIE_SECURE=true
+EOF
+  chown root:root "$tmp_config"
+  chmod 0600 "$tmp_config"
+  mv "$tmp_config" "$ENV_FILE"
+  log "Created server configuration at $ENV_FILE."
+fi
+
+read_env_value() {
+  local key="$1"
+  awk -F= -v key="$key" '$1 == key { value=substr($0,index($0,"=")+1) } END { print value }' "$ENV_FILE"
+}
+
+# The online-presence and stale-job values now live in the database-backed
+# configuration service. Remove only the old installer-seeded defaults so the
+# Maintenance UI can manage them. Preserve non-default operator overrides.
+migrate_runtime_setting_defaults() {
+  local key="$1" default="$2" current temporary
+  current="$(read_env_value "$key")"
+  [[ "$current" == "$default" ]] || return 0
+  temporary="$(mktemp "\${CONFIG_DIR}/euryphos.env.XXXXXX")"
+  awk -F= -v key="$key" '$1 != key' "$ENV_FILE" > "$temporary" || {
+    rm -f "$temporary"
+    die "Could not migrate default runtime setting $key."
+  }
+  chown root:root "$temporary"
+  chmod 0600 "$temporary"
+  mv "$temporary" "$ENV_FILE"
+  log "Moved the default $key value into the database-backed server configuration."
+}
+if [[ "$MODE" == "install" || "$MODE" == "upgrade" ]]; then
+  migrate_runtime_setting_defaults EURYPHOS_ONLINE_GRACE_SECONDS 90
+  migrate_runtime_setting_defaults EURYPHOS_JOB_STALE_SECONDS 180
+fi
+
+validate_deployment_manifest() {
+  [[ -e "$MANIFEST_FILE" ]] || return 0
+  [[ -f "$MANIFEST_FILE" && ! -L "$MANIFEST_FILE" ]] || die "The deployment manifest must be a regular file, not a symlink or special file."
+  local manifest_size
+  manifest_size="$(stat -c '%s' -- "$MANIFEST_FILE" 2>/dev/null || printf '0')"
+  [[ "$manifest_size" =~ ^[0-9]+$ && "$manifest_size" -gt 0 && "$manifest_size" -le 1048576 ]] || die "The existing deployment manifest is empty or exceeds the 1 MiB safety limit."
+  jq -e '
+    type == "object" and
+    .schema_version == 1 and
+    (.deployment_id | type == "string" and length > 0) and
+    (.master_node_id | type == "string" and length > 0) and
+    (.nodes | type == "array" and length > 0 and length <= 1024) and
+    (.master_node_id as $master | any(.nodes[]; .id == $master)) and
+    ([.nodes[].id] | length == (unique | length))
+  ' "$MANIFEST_FILE" >/dev/null 2>&1 || die "The existing deployment manifest is invalid or uses an unsupported schema. It was not overwritten."
+}
+
+stage_deployment_manifest() {
+  local now hostname_value fqdn_value addresses_json architecture node_id deployment_id master_node_id
+  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  hostname_value="$(hostname 2>/dev/null || printf 'unknown')"
+  fqdn_value="$(hostname -f 2>/dev/null || printf '%s' "$hostname_value")"
+  addresses_json="$(hostname -I 2>/dev/null | awk '{$1=$1; print}' | jq -Rsc 'split(" ") | map(select(length > 0))')"
+  architecture="$(uname -m)"
+  case "$architecture" in
+    x86_64|amd64) architecture="amd64" ;;
+    aarch64|arm64) architecture="arm64" ;;
+  esac
+
+  STAGED_MANIFEST_FILE="$(mktemp "${MANIFEST_DIR}/.manifest.json.XXXXXX")"
+  if [[ -e "$MANIFEST_FILE" || -L "$MANIFEST_FILE" ]]; then
+    validate_deployment_manifest
+    master_node_id="$(jq -er '.master_node_id' "$MANIFEST_FILE")" || die "Could not read the master node identity from the deployment manifest."
+    jq -e --arg master "$master_node_id" '.nodes | any(.[]; .id == $master)' "$MANIFEST_FILE" >/dev/null || die "The deployment manifest does not contain its declared master node."
+    jq --arg master "$master_node_id" --arg now "$now" --arg version "$VERSION" '
+      .updated_at = $now
+      | .nodes |= map(
+          if .id == $master then
+            .last_observed_at = $now
+            | .components = (
+                (.components // [])
+                | if any(.[]; .name == "master") then
+                    map(if .name == "master" then .state = "installed" | .version = $version else . end)
+                  else
+                    . + [{"name":"master","state":"installed","version":$version}]
+                  end
+              )
+          else . end
+        )
+    ' "$MANIFEST_FILE" > "$STAGED_MANIFEST_FILE" || die "Could not stage the updated deployment manifest."
+  else
+    deployment_id="$(cat /proc/sys/kernel/random/uuid 2>/dev/null)" || die "Could not generate a deployment identity."
+    node_id="$(cat /proc/sys/kernel/random/uuid 2>/dev/null)" || die "Could not generate a master node identity."
+    jq -n \
+      --arg deployment_id "$deployment_id" \
+      --arg node_id "$node_id" \
+      --arg now "$now" \
+      --arg hostname "$hostname_value" \
+      --arg fqdn "$fqdn_value" \
+      --arg architecture "$architecture" \
+      --arg version "$VERSION" \
+      --argjson addresses "$addresses_json" '
+      {
+        schema_version: 1,
+        deployment_id: $deployment_id,
+        profile: "single-node-sqlite",
+        created_at: $now,
+        updated_at: $now,
+        master_node_id: $node_id,
+        nodes: [{
+          id: $node_id,
+          hostname: $hostname,
+          fqdn: $fqdn,
+          addresses: $addresses,
+          platform: {family:"debian", version:"13", architecture:$architecture},
+          roles: ["master", "database"],
+          management: {
+            transport:"ssh",
+            host:$fqdn,
+            port:22,
+            auth_method:"ssh_agent_or_client_config",
+            privilege_escalation:"sudo"
+          },
+          components: [
+            {name:"master", state:"installed", version:$version},
+            {name:"database", state:"active", engine:"sqlite", placement:"embedded"}
+          ],
+          last_observed_at: $now
+        }]
+      }
+    ' > "$STAGED_MANIFEST_FILE" || die "Could not create the initial deployment manifest."
+  fi
+
+  jq -e '
+    type == "object" and
+    .schema_version == 1 and
+    (.deployment_id | type == "string" and length > 0) and
+    (.master_node_id | type == "string" and length > 0) and
+    (.nodes | type == "array" and length > 0) and
+    (.master_node_id as $master | any(.nodes[]; .id == $master))
+  ' "$STAGED_MANIFEST_FILE" >/dev/null 2>&1 || die "The staged deployment manifest failed validation."
+  chown euryphos:euryphos "$STAGED_MANIFEST_FILE"
+  chmod 0600 "$STAGED_MANIFEST_FILE"
+  log "Deployment manifest staged with the installed Master version; cluster topology and credentials remain untouched."
+}
+
+# Retire legacy server-wide bearer secrets when upgrading from older versions.
+if grep -qE '^EURYPHOS_(ADMIN|ENROLLMENT)_TOKEN=' "$ENV_FILE"; then
+  legacy_tmp="$(mktemp "${CONFIG_DIR}/euryphos.env.XXXXXX")"
+  awk '$0 !~ /^EURYPHOS_(ADMIN|ENROLLMENT)_TOKEN=/' "$ENV_FILE" > "$legacy_tmp"
+  chown root:root "$legacy_tmp"
+  chmod 0600 "$legacy_tmp"
+  mv "$legacy_tmp" "$ENV_FILE"
+  log "Removed retired global administrator and enrollment tokens."
+fi
+
+if ! grep -q '^EURYPHOS_API_LISTEN=' "$ENV_FILE"; then
+  printf '\nEURYPHOS_API_LISTEN=0.0.0.0:80\n' >> "$ENV_FILE"
+  chown root:root "$ENV_FILE"
+  chmod 0600 "$ENV_FILE"
+  log "Added the API listener on TCP port 80; existing secrets and database settings were preserved."
+fi
+
+DB_PATH="$(read_env_value EURYPHOS_DB_PATH)"
+DB_PATH="${DB_PATH:-${DATA_DIR}/euryphos.db}"
+DB_PATH="${DB_PATH#\"}"
+DB_PATH="${DB_PATH%\"}"
+[[ "$DB_PATH" == /var/lib/euryphos/* ]] || die "EURYPHOS_DB_PATH must remain under /var/lib/euryphos for service sandboxing and automatic backups."
+[[ "$DB_PATH" != *"'"* && "$DB_PATH" != *$'\n'* ]] || die "EURYPHOS_DB_PATH contains unsupported characters."
+install -d -o euryphos -g euryphos -m 0700 "$(dirname "$DB_PATH")"
+
+ARCH="$(uname -m)"
+case "$ARCH" in
+  x86_64|amd64) ARCH="amd64" ;;
+  aarch64|arm64) ARCH="arm64" ;;
+  *) die "Unsupported Proxmox CT architecture: $(uname -m). Supported architectures are amd64 and arm64." ;;
+esac
+
+TMP_DIR="$(mktemp -d)"
+STAGED_MANIFEST_FILE=""
+trap '[[ -z "${STAGED_MANIFEST_FILE:-}" ]] || rm -f -- "$STAGED_MANIFEST_FILE"; rm -rf "$TMP_DIR"' EXIT
+ARCHIVE="euryphos-linux-${ARCH}.tar.gz"
+
+ui_section "2/5  Obtain server software"
+if [[ "${EURYPHOS_SOURCE_BUILD:-0}" == "1" ]]; then
+  log "Source-build mode enabled; resolving the current main commit."
+  apt-get install -y --no-install-recommends golang-go
+
+  GO_VERSION="$(go env GOVERSION)"
+  if [[ "$GO_VERSION" =~ ^go([0-9]+)\.([0-9]+) ]]; then
+    GO_MAJOR="${BASH_REMATCH[1]}"
+    GO_MINOR="${BASH_REMATCH[2]}"
+  else
+    die "Could not parse the installed Go version: $GO_VERSION"
+  fi
+  if (( GO_MAJOR < 1 || (GO_MAJOR == 1 && GO_MINOR < 23) )); then
+    die "Source builds require Go 1.23 or later; found $GO_VERSION."
+  fi
+
+  api_headers=(-H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28")
+  if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+    api_headers+=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+  fi
+  if [[ -n "${EURYPHOS_SOURCE_SHA:-}" ]]; then
+    SOURCE_SHA="$EURYPHOS_SOURCE_SHA"
+    log "Using the source commit pinned by the remote deployment updater."
+  else
+    SOURCE_SHA="$(curl -fsSL "${api_headers[@]}" "${API}/commits/main" | jq -er '.sha')" || die "Could not resolve the current public main commit."
+  fi
+  [[ "$SOURCE_SHA" =~ ^[[:xdigit:]]{40}$ ]] || die "GitHub returned an invalid source commit SHA."
+
+  SOURCE_DIR="${TMP_DIR}/source"
+  PACKAGE_DIR="${TMP_DIR}/package"
+  mkdir -m 0700 "$SOURCE_DIR" "$PACKAGE_DIR"
+  log "Downloading source commit ${SOURCE_SHA:0:12} and building Linux $ARCH."
+  curl -fsSL "${API}/tarball/${SOURCE_SHA}" -o "${TMP_DIR}/source.tar.gz" || die "Could not download the source archive."
+  tar -tzf "${TMP_DIR}/source.tar.gz" >/dev/null || die "The source archive is invalid."
+  tar --no-same-owner --no-same-permissions -xzf "${TMP_DIR}/source.tar.gz" --strip-components=1 -C "$SOURCE_DIR"
+  for required_source in go.mod cmd/euryphos-server/main.go cmd/euryphos-pki/main.go deploy/euryphos.service deploy/euryphos-nats.service LICENSE; do
+    [[ -f "${SOURCE_DIR}/${required_source}" ]] || die "Source archive is missing ${required_source}."
+  done
+
+  if ! (
+    cd "$SOURCE_DIR"
+    GOTOOLCHAIN=local GOMODCACHE="${TMP_DIR}/gomodcache" GOCACHE="${TMP_DIR}/gocache" \
+      CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" \
+      go build -trimpath -ldflags="-s -w" -o "${TMP_DIR}/euryphos-server" ./cmd/euryphos-server && \
+    GOTOOLCHAIN=local GOMODCACHE="${TMP_DIR}/gomodcache" GOCACHE="${TMP_DIR}/gocache" \
+      CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" \
+      go build -trimpath -ldflags="-s -w" -o "${TMP_DIR}/euryphos-pki" ./cmd/euryphos-pki
+  ); then
+    die "Building the Euryphos server and PKI helper from source failed."
+  fi
+
+  install -m 0755 "${TMP_DIR}/euryphos-server" "${PACKAGE_DIR}/euryphos-server"
+  install -m 0755 "${TMP_DIR}/euryphos-pki" "${PACKAGE_DIR}/euryphos-pki"
+  install -m 0644 "${SOURCE_DIR}/deploy/euryphos.service" "${PACKAGE_DIR}/euryphos.service"
+  install -m 0644 "${SOURCE_DIR}/deploy/euryphos-nats.service" "${PACKAGE_DIR}/euryphos-nats.service"
+  install -m 0644 "${SOURCE_DIR}/LICENSE" "${PACKAGE_DIR}/LICENSE"
+  VERSION="main-${SOURCE_SHA:0:12}"
+  printf '%s\n' "$VERSION" > "${PACKAGE_DIR}/VERSION"
+  tar -C "$PACKAGE_DIR" -czf "${TMP_DIR}/${ARCHIVE}" .
+  EXPECTED_SHA="$(sha256sum "${TMP_DIR}/${ARCHIVE}" | awk '{ print $1 }')"
+  log "Built test package $VERSION from source."
+else
+  api_headers=(-H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28")
+  asset_headers=(-H "Accept: application/octet-stream" -H "X-GitHub-Api-Version: 2022-11-28")
+  if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+    api_headers+=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+    asset_headers+=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+  fi
+
+  if [[ -n "${EURYPHOS_VERSION:-}" ]]; then
+    RELEASE_URL="${API}/releases/tags/${EURYPHOS_VERSION}"
+  else
+    RELEASE_URL="${API}/releases/latest"
+  fi
+
+  log "Resolving the GitHub release."
+  if ! RELEASE_JSON="$(curl -fsSL "${api_headers[@]}" "$RELEASE_URL")"; then
+    die "Could not read the requested GitHub release. A published release is required; use EURYPHOS_SOURCE_BUILD=1 for an untagged test build."
+  fi
+
+  VERSION="$(jq -er '.tag_name' <<< "$RELEASE_JSON")" || die "GitHub response did not contain a release tag."
+  ARCHIVE_ID="$(jq -er --arg name "$ARCHIVE" '.assets[] | select(.name == $name) | .id' <<< "$RELEASE_JSON")" || die "Release $VERSION has no asset named $ARCHIVE."
+  CHECKSUM_ID="$(jq -er '.assets[] | select(.name == "SHA256SUMS") | .id' <<< "$RELEASE_JSON")" || die "Release $VERSION has no SHA256SUMS asset."
+
+  log "Downloading $VERSION for Linux $ARCH."
+  curl -fsSL -L "${asset_headers[@]}" "${API}/releases/assets/${ARCHIVE_ID}" -o "${TMP_DIR}/${ARCHIVE}"
+  curl -fsSL -L "${asset_headers[@]}" "${API}/releases/assets/${CHECKSUM_ID}" -o "${TMP_DIR}/SHA256SUMS"
+
+  EXPECTED_SHA="$(awk -v name="$ARCHIVE" '$2 == name { print $1; exit }' "${TMP_DIR}/SHA256SUMS")"
+fi
+
+ui_section "3/5  Verify and stage server package"
+[[ "$EXPECTED_SHA" =~ ^[[:xdigit:]]{64}$ ]] || die "The expected SHA-256 checksum is missing or invalid."
+printf '%s  %s\n' "$EXPECTED_SHA" "$ARCHIVE" | (cd "$TMP_DIR" && sha256sum -c -) || die "Package checksum verification failed."
+
+if [[ "${EURYPHOS_SOURCE_BUILD:-0}" != "1" ]]; then
+  [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]] ||
+    die "The selected release tag is not a supported semantic version."
+  command -v gh >/dev/null 2>&1 || die "GitHub CLI is required to verify release provenance."
+  local_signer_workflow="github.com/${OWNER}/${REPO}/.github/workflows/release.yml"
+  expected_source_ref="refs/tags/${VERSION}"
+
+  log "Verifying signed SLSA provenance for the Linux package."
+  if ! gh attestation verify "${TMP_DIR}/${ARCHIVE}" \
+    --repo "${OWNER}/${REPO}" \
+    --signer-workflow "$local_signer_workflow" \
+    --source-ref "$expected_source_ref" \
+    --predicate-type "https://slsa.dev/provenance/v1" \
+    --cert-oidc-issuer "https://token.actions.githubusercontent.com" \
+    --deny-self-hosted-runners; then
+    die "The release archive does not have valid provenance from the expected Euryphos release workflow and tag."
+  fi
+  if ! gh attestation verify "${TMP_DIR}/SHA256SUMS" \
+    --repo "${OWNER}/${REPO}" \
+    --signer-workflow "$local_signer_workflow" \
+    --source-ref "$expected_source_ref" \
+    --predicate-type "https://slsa.dev/provenance/v1" \
+    --cert-oidc-issuer "https://token.actions.githubusercontent.com" \
+    --deny-self-hosted-runners; then
+    die "SHA256SUMS does not have valid provenance from the expected Euryphos release workflow and tag."
+  fi
+  ui_ok "Release archive and SHA256SUMS provenance are valid for ${VERSION}."
+fi
+
+VERSION_DIR_NAME="${VERSION//[^A-Za-z0-9._-]/_}-${EXPECTED_SHA:0:12}"
+NEW_RELEASE="${RELEASES_DIR}/${VERSION_DIR_NAME}"
+if [[ ! -d "$NEW_RELEASE" ]]; then
+  STAGE_DIR="${RELEASES_DIR}/.${VERSION_DIR_NAME}.tmp.$$"
+  mkdir -m 0755 "$STAGE_DIR"
+  if ! tar -tzf "${TMP_DIR}/${ARCHIVE}" > "${TMP_DIR}/archive.list"; then
+    rm -rf "$STAGE_DIR"
+    die "Could not read the GitHub release archive."
+  fi
+  if grep -Eq '(^/|(^|/)\.\.(/|$))' "${TMP_DIR}/archive.list"; then
+    rm -rf "$STAGE_DIR"
+    die "Release archive contains an unsafe path."
+  fi
+  for required_file in ./euryphos-server ./euryphos-pki ./euryphos.service ./euryphos-nats.service ./LICENSE ./VERSION; do
+    grep -Fxq "$required_file" "${TMP_DIR}/archive.list" || {
+      rm -rf "$STAGE_DIR"
+      die "Release archive is missing $required_file."
+    }
+  done
+  if ! tar --no-same-owner --no-same-permissions -xzf "${TMP_DIR}/${ARCHIVE}" -C "$STAGE_DIR"; then
+    rm -rf "$STAGE_DIR"
+    die "Could not unpack the GitHub release."
+  fi
+  [[ -x "${STAGE_DIR}/euryphos-server" ]] || { rm -rf "$STAGE_DIR"; die "Release archive is missing euryphos-server."; }
+  [[ -x "${STAGE_DIR}/euryphos-pki" ]] || { rm -rf "$STAGE_DIR"; die "Release archive is missing euryphos-pki."; }
+  [[ -f "${STAGE_DIR}/euryphos.service" ]] || { rm -rf "$STAGE_DIR"; die "Release archive is missing euryphos.service."; }
+  [[ -f "${STAGE_DIR}/euryphos-nats.service" ]] || { rm -rf "$STAGE_DIR"; die "Release archive is missing euryphos-nats.service."; }
+  [[ "$(cat "${STAGE_DIR}/VERSION")" == "$VERSION" ]] || { rm -rf "$STAGE_DIR"; die "Release archive version does not match the GitHub release tag."; }
+  chmod 0755 "${STAGE_DIR}/euryphos-server" "${STAGE_DIR}/euryphos-pki"
+  chown -R root:root "$STAGE_DIR"
+  # The installer runs with umask 077; explicitly restore traversal permissions
+  # after staging so the unprivileged systemd account can enter the release.
+  chmod 0755 "$STAGE_DIR"
+  mv "$STAGE_DIR" "$NEW_RELEASE"
+fi
+
+# Also repair a previously staged release that was created with the restrictive
+# umask by an earlier installer revision. The executable bit alone is not enough:
+# every parent directory must be searchable by the service account.
+chmod 0755 "$INSTALL_ROOT" "$RELEASES_DIR" "$NEW_RELEASE"
+chmod 0755 "${NEW_RELEASE}/euryphos-server" "${NEW_RELEASE}/euryphos-pki"
+chown root:root "$NEW_RELEASE" "${NEW_RELEASE}/euryphos-server" "${NEW_RELEASE}/euryphos-pki"
+if ! su -s /bin/sh euryphos -c 'test -x "$1" && test -r "$1"' sh "${NEW_RELEASE}/euryphos-server"; then
+  die "The euryphos service account cannot traverse to or execute the staged server binary; refusing to switch the active installation."
+fi
+log "Verified that the euryphos service account can access the server binary."
+
+# Apply the narrowly defined legacy PKI ownership transition only after the
+# upgrade approval above and before the candidate service is restarted.
+"${NEW_RELEASE}/euryphos-pki" ensure-layout || die "Could not safely prepare role-isolated PKI storage; the previous service release remains active."
+install_nats_runtime
+
+# Stage the authoritative cluster manifest before the maintenance window. The
+# live file is replaced only after the updated Master passes its health checks.
+stage_deployment_manifest
+
+ui_section "4/5  Preserve data and activate service"
+OLD_TARGET="$(readlink -f "$CURRENT_LINK" 2>/dev/null || true)"
+if [[ -e "$CURRENT_LINK" && ! -L "$CURRENT_LINK" ]]; then
+  die "$CURRENT_LINK exists but is not a symbolic link; refusing to replace it."
+fi
+
+# Refresh systemd's view before deciding whether there is a service to stop.
+systemctl daemon-reload || die "Could not reload systemd unit definitions."
+
+UNIT_LOAD_STATE="$(systemctl show "$SERVICE" --property=LoadState --value 2>/dev/null || true)"
+UNIT_ACTIVE_STATE="not-loaded"
+if [[ "$UNIT_LOAD_STATE" == "loaded" ]]; then
+  UNIT_ACTIVE_STATE="$(systemctl show "$SERVICE" --property=ActiveState --value 2>/dev/null || true)"
+fi
+
+WAS_INSTALLED=0
+SERVICE_WAS_ACTIVE=0
+if [[ -n "$OLD_TARGET" || "$UNIT_LOAD_STATE" == "loaded" ]]; then
+  WAS_INSTALLED=1
+fi
+
+case "$UNIT_ACTIVE_STATE" in
+  active|activating|reloading|deactivating)
+    SERVICE_WAS_ACTIVE=1
+    log "The active Euryphos service remains online until release staging is complete and the final maintenance window begins."
+    ;;
+  inactive|failed|dead|not-loaded)
+    log "The Euryphos service is not active (systemd state: $UNIT_ACTIVE_STATE); its inactive state will be preserved."
+    ;;
+  *)
+    die "Cannot safely determine whether $SERVICE is running (load state: $UNIT_LOAD_STATE; active state: $UNIT_ACTIVE_STATE)."
+    ;;
+esac
+
+# Binary download, checksum validation, build, and release staging are complete.
+# The single operator approval authorizes activation after a verified backup; do not prompt again.
+confirm_service_activation
+
+# Stop only the Euryphos application service after the operator approves activation.
+# SQLite is embedded in this process, so it has no separate daemon to restart.
+if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+  log "Stopping $SERVICE for the final database backup and release activation."
+  systemctl stop "$SERVICE" || die "Could not stop active $SERVICE; the active release link was not changed."
+fi
+
+BACKUP_PATH=""
+if [[ -s "$DB_PATH" ]]; then
+  BACKUP_PATH="${BACKUP_DIR}/euryphos-$(date -u +%Y%m%dT%H%M%SZ)-${VERSION_DIR_NAME}.sqlite"
+  log "Creating the final pre-upgrade SQLite backup with the application stopped: $BACKUP_PATH."
+  if ! sqlite3 "$DB_PATH" ".backup '$BACKUP_PATH'"; then
+    if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+      systemctl start "$SERVICE" || log "WARNING: the previous Euryphos service could not be restarted after backup failure."
+    fi
+    die "SQLite backup failed; the previous release remains active."
+  fi
+  BACKUP_CHECK="$(sqlite3 "$BACKUP_PATH" 'PRAGMA integrity_check;' 2>/dev/null || true)"
+  if [[ "$BACKUP_CHECK" != "ok" ]]; then
+    rm -f "$BACKUP_PATH"
+    if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+      systemctl start "$SERVICE" || log "WARNING: the previous Euryphos service could not be restarted after backup validation failure."
+    fi
+    die "SQLite backup integrity check failed; the previous release remains active."
+  fi
+  chown root:root "$BACKUP_PATH"
+  chmod 0600 "$BACKUP_PATH"
+fi
+
+atomic_link() {
+  local target="$1"
+  local temporary="${CURRENT_LINK}.tmp.$$"
+  rm -f "$temporary"
+  ln -s "$target" "$temporary"
+  mv -Tf "$temporary" "$CURRENT_LINK"
+}
+
+restore_previous_installation() {
+  log "The new service did not become healthy; restoring the previous installation."
+  systemctl stop "$SERVICE" >/dev/null 2>&1 || true
+  if [[ -n "$OLD_TARGET" && -x "${OLD_TARGET}/euryphos-server" ]]; then
+    atomic_link "$OLD_TARGET"
+    if [[ -f "${OLD_TARGET}/euryphos.service" ]]; then
+      install -o root -g root -m 0644 "${OLD_TARGET}/euryphos.service" "/etc/systemd/system/${SERVICE}"
+    fi
+  else
+    rm -f "$CURRENT_LINK"
+  fi
+  if [[ -n "$BACKUP_PATH" && -s "$BACKUP_PATH" ]]; then
+    rm -f "${DB_PATH}-wal" "${DB_PATH}-shm"
+    install -o euryphos -g euryphos -m 0600 "$BACKUP_PATH" "$DB_PATH"
+    log "Restored the pre-upgrade SQLite backup."
+  fi
+  systemctl daemon-reload
+  if [[ -n "$OLD_TARGET" && -x "${OLD_TARGET}/euryphos-server" ]]; then
+    if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+      systemctl start "$SERVICE" || log "WARNING: the previous service version did not restart automatically."
+    else
+      log "The previous service was not running before the update; leaving it stopped after rollback."
+    fi
+  else
+    systemctl disable "$SERVICE" >/dev/null 2>&1 || true
+  fi
+}
+
+show_service_diagnostics() {
+  log "Service diagnostics:"
+  systemctl status "$SERVICE" --no-pager -l 2>&1 | tail -n 60 || true
+  log "Recent service journal:"
+  journalctl -u "$SERVICE" -n 80 --no-pager 2>&1 | tail -n 80 || true
+}
+
+if ! atomic_link "$NEW_RELEASE"; then
+  show_service_diagnostics
+  restore_previous_installation
+  die "Could not switch the active release link; the previous installation was restored when available."
+fi
+if ! install -o root -g root -m 0644 "${NEW_RELEASE}/euryphos.service" "/etc/systemd/system/${SERVICE}"; then
+  show_service_diagnostics
+  restore_previous_installation
+  die "Could not install the updated systemd unit; the previous installation was restored when available."
+fi
+log "Reloading systemd and enabling ${SERVICE}."
+if ! systemctl daemon-reload; then
+  show_service_diagnostics
+  restore_previous_installation
+  die "systemd could not reload the updated service definition; the previous installation was restored when available."
+fi
+if ! systemctl enable "$SERVICE"; then
+  show_service_diagnostics
+  restore_previous_installation
+  die "systemd could not enable the updated service; the previous installation was restored when available."
+fi
+
+VERIFY_SERVICE=1
+if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+  log "Restarting only $SERVICE to activate $VERSION."
+  if ! systemctl restart "$SERVICE"; then
+    show_service_diagnostics
+    restore_previous_installation
+    die "The updated Euryphos service failed to restart. The previous installation was restored when available."
+  fi
+elif [[ "$WAS_INSTALLED" -eq 1 ]]; then
+  VERIFY_SERVICE=0
+  log "Preserving the previously inactive service state; the updated release will be used on its next start."
+else
+  log "Starting $SERVICE for the first installation."
+  if ! systemctl start "$SERVICE"; then
+    show_service_diagnostics
+    restore_previous_installation
+    die "The initial Euryphos service start failed."
+  fi
+fi
+
+API_LISTEN_ADDR="$(read_env_value EURYPHOS_API_LISTEN)"
+API_LISTEN_ADDR="${API_LISTEN_ADDR:-:80}"
+API_PORT="${API_LISTEN_ADDR##*:}"
+HTTPS_ENABLED="$(read_env_value EURYPHOS_HTTPS_ENABLED)"
+HTTPS_ENABLED="${HTTPS_ENABLED,,}"
+HTTPS_MODE=0
+case "$HTTPS_ENABLED" in true|1|t) HTTPS_MODE=1 ;; esac
+UI_LISTEN_ADDR="$(read_env_value EURYPHOS_LISTEN)"
+UI_LISTEN_ADDR="${UI_LISTEN_ADDR:-:8080}"
+UI_PORT="${UI_LISTEN_ADDR##*:}"
+HTTPS_LISTEN_ADDR="$(read_env_value EURYPHOS_HTTPS_LISTEN)"
+HTTPS_LISTEN_ADDR="${HTTPS_LISTEN_ADDR:-:443}"
+HTTPS_PORT="${HTTPS_LISTEN_ADDR##*:}"
+HTTPS_SERVER_NAME="$(read_env_value EURYPHOS_HTTPS_SERVER_NAME)"
+if [[ "$HTTPS_MODE" -eq 1 ]]; then
+  listeners=("$API_PORT" "$HTTPS_PORT")
+else
+  listeners=("$API_PORT" "$UI_PORT")
+fi
+for listener in "${listeners[@]}"; do
+  [[ "$listener" =~ ^[0-9]{1,5}$ && "$listener" -gt 0 && "$listener" -le 65535 ]] || {
+    show_service_diagnostics
+    restore_previous_installation
+    die "Configured Euryphos listener addresses must end in valid TCP port numbers."
+  }
+done
+if [[ "$VERIFY_SERVICE" -eq 1 ]]; then
+  log "Waiting for API health on 127.0.0.1:${API_PORT} (up to 120 seconds)."
+  HEALTHY=0
+  for attempt in {1..120}; do
+    if curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:${API_PORT}/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null 2>&1; then
+      HEALTHY=1
+      break
+    fi
+    if (( attempt % 10 == 0 )); then
+      ACTIVE_STATE="$(systemctl show "$SERVICE" --property=ActiveState --value 2>/dev/null || true)"
+      SUB_STATE="$(systemctl show "$SERVICE" --property=SubState --value 2>/dev/null || true)"
+      log "API health check pending (${attempt}/120 seconds; systemd state: ${ACTIVE_STATE:-unknown}/${SUB_STATE:-unknown})."
+      if [[ "$ACTIVE_STATE" == "failed" ]]; then break; fi
+    fi
+    sleep 1
+  done
+  if [[ "$HEALTHY" -ne 1 ]]; then
+    show_service_diagnostics
+    restore_previous_installation
+    die "API health check failed for $VERSION. The diagnostics above show why the service did not become healthy."
+  fi
+  if [[ "$HTTPS_MODE" -eq 1 ]]; then
+    TLS_CA_BUNDLE="${CONFIG_DIR}/pki/trust/trust-roots.pem"
+    if [[ -z "$HTTPS_SERVER_NAME" || ! -s "$TLS_CA_BUNDLE" ]]; then
+      show_service_diagnostics
+      restore_previous_installation
+      die "HTTPS is enabled but the configured server name or protected trust bundle is missing."
+    fi
+    HTTPS_BIND_HOST="${HTTPS_LISTEN_ADDR%:*}"
+    case "$HTTPS_BIND_HOST" in ""|0.0.0.0) HTTPS_PROBE_IP="127.0.0.1" ;;
+      *) HTTPS_PROBE_IP="$(getent ahostsv4 "$HTTPS_BIND_HOST" | awk 'NR==1 { print $1 }')" ;;
+    esac
+    if [[ -z "$HTTPS_PROBE_IP" ]] || ! curl -fsS --noproxy '*' --cacert "$TLS_CA_BUNDLE" \
+      --resolve "${HTTPS_SERVER_NAME}:${HTTPS_PORT}:${HTTPS_PROBE_IP}" \
+      --connect-timeout 2 --max-time 3 \
+      "https://${HTTPS_SERVER_NAME}:${HTTPS_PORT}/login" >/dev/null 2>&1; then
+      show_service_diagnostics
+      restore_previous_installation
+      die "Browser HTTPS health check failed on TCP port ${HTTPS_PORT}; certificate trust and the previous release were not changed."
+    fi
+    log "HTTP API and verified browser HTTPS listener checks passed."
+  else
+    if ! curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:${UI_PORT}/login" >/dev/null 2>&1; then
+      show_service_diagnostics
+      restore_previous_installation
+      die "Web UI check failed on TCP port ${UI_PORT}; the previous installation was restored when available."
+    fi
+    log "HTTP API and web UI listener checks passed."
+  fi
+else
+  ui_warn "The service was inactive before this upgrade and remains inactive; listener checks were skipped to preserve operator intent."
+fi
+
+chown euryphos:euryphos "$DATA_DIR"
+chmod 0700 "$DATA_DIR"
+log "Euryphos $VERSION is active and passed its local SQLite health check."
+if [[ -n "$STAGED_MANIFEST_FILE" && -s "$STAGED_MANIFEST_FILE" ]]; then
+  chown euryphos:euryphos "$STAGED_MANIFEST_FILE"
+  chmod 0600 "$STAGED_MANIFEST_FILE"
+  mv -f -- "$STAGED_MANIFEST_FILE" "$MANIFEST_FILE" || die "Could not atomically publish the updated deployment manifest."
+  STAGED_MANIFEST_FILE=""
+  log "Deployment manifest updated at $MANIFEST_FILE; existing cluster node and connection entries were preserved."
+fi
+if [[ -n "$BACKUP_PATH" ]]; then
+  log "Pre-upgrade database backup retained at $BACKUP_PATH."
+fi
+log "Sign in with a local administrator username and password."
+log "Administrator account management is currently transitional; the target location is Main Server → Maintenance."
+log "Service status: systemctl status $SERVICE"
+log "Logs: journalctl -u $SERVICE -f"
+show_web_access
+offer_container_reboot
+ "$archive_list" || true)"
+    license_count="$(grep -Ec '(^|/)LICENSE  local purge="${1:-0}"
+  ui_section "Removing Euryphos server"
+  if systemctl is-active --quiet "$SERVICE" 2>/dev/null; then
+    log "Stopping ${SERVICE}."
+    systemctl stop "$SERVICE" || die "Could not stop ${SERVICE}; nothing was deleted."
+  fi
+  systemctl disable "$SERVICE" >/dev/null 2>&1 || true
+  rm -f -- "/etc/systemd/system/${SERVICE}"
+  systemctl daemon-reload || die "systemd could not reload after removing the Euryphos unit."
+  systemctl reset-failed "$SERVICE" >/dev/null 2>&1 || true
+  rm -rf -- "$INSTALL_ROOT"
+  if [[ "$purge" == "1" ]]; then
+    log "Removing Euryphos configuration, SQLite database, backups, and service account."
+    rm -rf -- "$CONFIG_DIR" "$DATA_DIR"
+    if getent passwd euryphos >/dev/null 2>&1; then
+      userdel euryphos || die "Could not remove the euryphos service account."
+    fi
+    if getent group euryphos >/dev/null 2>&1; then
+      groupdel euryphos || die "Could not remove the euryphos service group."
+    fi
+    ui_ok "Euryphos and all local data have been removed."
+  else
+    ui_ok "Euryphos binaries and systemd service have been removed."
+    ui_warn "Configuration, local accounts, device credentials, SQLite database, backups, and the euryphos service account were preserved."
+    printf '  Preserved configuration: %s\n  Preserved data:          %s\n' "$CONFIG_DIR" "$DATA_DIR"
+  fi
+}
+
+
+[[ "${EUID}" -eq 0 ]] || die "Run as root inside the Debian 13 Proxmox CT."
+[[ -r /etc/os-release ]] || die "Cannot identify the operating system."
+. /etc/os-release
+[[ "${ID:-}" == "debian" && "${VERSION_ID:-}" == "13" ]] || die "This installer targets Debian 13 only."
+[[ -d /run/systemd/system ]] || die "systemd is not running. Enable systemd in the Proxmox CT before installing."
+
+ui_header
+log "Requested action: ${MODE}"
+
+if [[ "$MODE" == "reset-password" ]]; then
+  reset_primary_password
+  exit 0
+fi
+if [[ "$MODE" == "restore-database" ]]; then
+  restore_database "$@"
+  exit 0
+fi
+
+if [[ "$MODE" == "uninstall" ]]; then
+  if [[ "${2:-}" == "--purge" ]]; then
+    confirm_data_purge
+    remove_installation 1
+  else
+    remove_installation 0
+  fi
+  exit 0
+fi
+
+if [[ "$MODE" == "reinstall" && "${2:-}" == "--purge" ]]; then
+  log "Checking resources before any destructive action."
+  preflight_resources
+  confirm_data_purge
+  remove_installation 1
+  MODE="install"
+  ui_warn "Starting a clean installation with a new database. Create the primary administrator from the web setup page."
+elif [[ "$MODE" == "reinstall" && "${2:-}" == "--preserve-data" ]]; then
+  log "Reinstalling server software while preserving the SQLite database and accounts."
+  preflight_resources
+  MODE="upgrade"
+else
+  log "Install mode: ${MODE}"
+  preflight_resources
+fi
+
+# Resource and operating-system pre-flight is read-only. Complete it before
+# asking the operator to authorize package changes and release staging.
+if [[ "$MODE" == "upgrade" ]]; then
+  confirm_upgrade_window
+fi
+
+install_gh_attestation_verifier() {
+  local architecture keyring_tmp gh_version
+  architecture="$(dpkg --print-architecture)"
+  case "$architecture" in
+    amd64|arm64) ;;
+    *) die "GitHub CLI attestation verification is not configured for Debian architecture $architecture." ;;
+  esac
+
+  # Pin the official GitHub CLI repository keyring to the SHA-256 published by
+  # GitHub CLI. APT then verifies package metadata and package signatures.
+  keyring_tmp="$(mktemp)"
+  if ! curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o "$keyring_tmp"; then
+    rm -f -- "$keyring_tmp"
+    die "Could not download the official GitHub CLI signing keyring."
+  fi
+  if ! printf '%s  %s\n' \
+    "6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b" \
+    "$keyring_tmp" | sha256sum -c --status -; then
+    rm -f -- "$keyring_tmp"
+    die "The GitHub CLI signing keyring checksum does not match the published value."
+  fi
+
+  install -d -o root -g root -m 0755 /etc/apt/keyrings /etc/apt/sources.list.d
+  install -o root -g root -m 0644 "$keyring_tmp" /etc/apt/keyrings/githubcli-archive-keyring.gpg
+  rm -f -- "$keyring_tmp"
+  printf 'deb [arch=%s signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' \
+    "$architecture" > /etc/apt/sources.list.d/github-cli.list
+
+  log "Refreshing package indexes for the signed GitHub CLI repository."
+  apt-get update
+  log "Installing GitHub CLI for signed release-provenance verification."
+  apt-get install -y --no-install-recommends gh
+  command -v gh >/dev/null 2>&1 || die "GitHub CLI installation did not provide gh."
+  if ! gh attestation verify --help 2>&1 | grep -Fq -- "--signer-workflow"; then
+    die "The installed GitHub CLI does not support strict attestation signer-workflow verification."
+  fi
+  gh_version="$(gh version | awk 'NR == 1 { print $3 }')"
+  [[ "$gh_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Could not determine the installed GitHub CLI version."
+  if ! dpkg --compare-versions "$gh_version" ge "2.63.0"; then
+    die "GitHub CLI $gh_version is too old for the required SLSA attestation verification."
+  fi
+  ui_ok "GitHub CLI $gh_version is installed for SLSA provenance verification."
+}
+
+ui_section "1/5  Install operating-system dependencies"
+export DEBIAN_FRONTEND=noninteractive
+log "Refreshing Debian package indexes."
+apt-get update
+log "Installing required runtime and verification tools."
+apt-get install -y --no-install-recommends ca-certificates curl jq sqlite3 util-linux
+
+for command_name in curl jq sqlite3 sha256sum systemctl su runuser dpkg; do
+  command -v "$command_name" >/dev/null 2>&1 || die "Required command not found after package installation: $command_name"
+done
+
+if [[ "${EURYPHOS_SOURCE_BUILD:-0}" != "1" ]]; then
+  install_gh_attestation_verifier
+fi
+
+if ! getent passwd euryphos >/dev/null 2>&1; then
+  useradd --system --home-dir "$DATA_DIR" --create-home --shell /usr/sbin/nologin --user-group euryphos
+fi
+
+# NATS is a separately sandboxed service identity. It is provisioned now so
+# PKI slots can be created with least-privilege ownership before its runtime
+# is installed in the next P1.6.4.4 increment.
+if ! getent group nats >/dev/null 2>&1; then
+  groupadd --system nats
+fi
+if ! getent passwd nats >/dev/null 2>&1; then
+  useradd --system --gid nats --home-dir /var/lib/nats --no-create-home --shell /usr/sbin/nologin nats
+fi
+[[ "$(id -gn nats 2>/dev/null || true)" == "nats" ]] || die "The nats service account must use the dedicated nats primary group."
+if id -nG nats | tr ' ' '\n' | grep -qx euryphos; then
+  die "The nats service account must not belong to the euryphos group; that would expose Master private keys."
+fi
+if id -nG euryphos | tr ' ' '\n' | grep -qx nats; then
+  die "The euryphos service account must not belong to the nats group; that would expose NATS private keys."
+fi
+
+install -d -o root -g root -m 0755 "$INSTALL_ROOT" "$RELEASES_DIR"
+# Configuration and PKI parents are root-owned. Private keys remain
+# readable only by the owning service group; public identity metadata is readable.
+install -d -o root -g root -m 0755 "$CONFIG_DIR"
+install -d -o euryphos -g euryphos -m 0700 "$DATA_DIR"
+install -d -o euryphos -g euryphos -m 0700 "$MANIFEST_DIR"
+install -d -o euryphos -g euryphos -m 0700 "$BACKUP_DIR"
+
+if [[ -f "$ENV_FILE" ]]; then
+  [[ "$MODE" != "upgrade" || -s "$ENV_FILE" ]] || die "The existing configuration file is empty; refusing to replace it."
+  log "Existing server configuration found; listener and database settings will be preserved."
+else
+  [[ "$MODE" != "upgrade" ]] || die "No existing installation configuration found; use install for a first installation."
+  tmp_config="$(mktemp "${CONFIG_DIR}/euryphos.env.XXXXXX")"
+  cat > "$tmp_config" <<EOF
+EURYPHOS_DB_PATH=${DATA_DIR}/euryphos.db
+EURYPHOS_LISTEN=0.0.0.0:8080
+EURYPHOS_API_LISTEN=0.0.0.0:80
+EURYPHOS_AUTO_MIGRATE=true
+EURYPHOS_COOKIE_SECURE=true
+EOF
+  chown root:root "$tmp_config"
+  chmod 0600 "$tmp_config"
+  mv "$tmp_config" "$ENV_FILE"
+  log "Created server configuration at $ENV_FILE."
+fi
+
+read_env_value() {
+  local key="$1"
+  awk -F= -v key="$key" '$1 == key { value=substr($0,index($0,"=")+1) } END { print value }' "$ENV_FILE"
+}
+
+# The online-presence and stale-job values now live in the database-backed
+# configuration service. Remove only the old installer-seeded defaults so the
+# Maintenance UI can manage them. Preserve non-default operator overrides.
+migrate_runtime_setting_defaults() {
+  local key="$1" default="$2" current temporary
+  current="$(read_env_value "$key")"
+  [[ "$current" == "$default" ]] || return 0
+  temporary="$(mktemp "\${CONFIG_DIR}/euryphos.env.XXXXXX")"
+  awk -F= -v key="$key" '$1 != key' "$ENV_FILE" > "$temporary" || {
+    rm -f "$temporary"
+    die "Could not migrate default runtime setting $key."
+  }
+  chown root:root "$temporary"
+  chmod 0600 "$temporary"
+  mv "$temporary" "$ENV_FILE"
+  log "Moved the default $key value into the database-backed server configuration."
+}
+if [[ "$MODE" == "install" || "$MODE" == "upgrade" ]]; then
+  migrate_runtime_setting_defaults EURYPHOS_ONLINE_GRACE_SECONDS 90
+  migrate_runtime_setting_defaults EURYPHOS_JOB_STALE_SECONDS 180
+fi
+
+validate_deployment_manifest() {
+  [[ -e "$MANIFEST_FILE" ]] || return 0
+  [[ -f "$MANIFEST_FILE" && ! -L "$MANIFEST_FILE" ]] || die "The deployment manifest must be a regular file, not a symlink or special file."
+  local manifest_size
+  manifest_size="$(stat -c '%s' -- "$MANIFEST_FILE" 2>/dev/null || printf '0')"
+  [[ "$manifest_size" =~ ^[0-9]+$ && "$manifest_size" -gt 0 && "$manifest_size" -le 1048576 ]] || die "The existing deployment manifest is empty or exceeds the 1 MiB safety limit."
+  jq -e '
+    type == "object" and
+    .schema_version == 1 and
+    (.deployment_id | type == "string" and length > 0) and
+    (.master_node_id | type == "string" and length > 0) and
+    (.nodes | type == "array" and length > 0 and length <= 1024) and
+    (.master_node_id as $master | any(.nodes[]; .id == $master)) and
+    ([.nodes[].id] | length == (unique | length))
+  ' "$MANIFEST_FILE" >/dev/null 2>&1 || die "The existing deployment manifest is invalid or uses an unsupported schema. It was not overwritten."
+}
+
+stage_deployment_manifest() {
+  local now hostname_value fqdn_value addresses_json architecture node_id deployment_id master_node_id
+  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  hostname_value="$(hostname 2>/dev/null || printf 'unknown')"
+  fqdn_value="$(hostname -f 2>/dev/null || printf '%s' "$hostname_value")"
+  addresses_json="$(hostname -I 2>/dev/null | awk '{$1=$1; print}' | jq -Rsc 'split(" ") | map(select(length > 0))')"
+  architecture="$(uname -m)"
+  case "$architecture" in
+    x86_64|amd64) architecture="amd64" ;;
+    aarch64|arm64) architecture="arm64" ;;
+  esac
+
+  STAGED_MANIFEST_FILE="$(mktemp "${MANIFEST_DIR}/.manifest.json.XXXXXX")"
+  if [[ -e "$MANIFEST_FILE" || -L "$MANIFEST_FILE" ]]; then
+    validate_deployment_manifest
+    master_node_id="$(jq -er '.master_node_id' "$MANIFEST_FILE")" || die "Could not read the master node identity from the deployment manifest."
+    jq -e --arg master "$master_node_id" '.nodes | any(.[]; .id == $master)' "$MANIFEST_FILE" >/dev/null || die "The deployment manifest does not contain its declared master node."
+    jq --arg master "$master_node_id" --arg now "$now" --arg version "$VERSION" '
+      .updated_at = $now
+      | .nodes |= map(
+          if .id == $master then
+            .last_observed_at = $now
+            | .components = (
+                (.components // [])
+                | if any(.[]; .name == "master") then
+                    map(if .name == "master" then .state = "installed" | .version = $version else . end)
+                  else
+                    . + [{"name":"master","state":"installed","version":$version}]
+                  end
+              )
+          else . end
+        )
+    ' "$MANIFEST_FILE" > "$STAGED_MANIFEST_FILE" || die "Could not stage the updated deployment manifest."
+  else
+    deployment_id="$(cat /proc/sys/kernel/random/uuid 2>/dev/null)" || die "Could not generate a deployment identity."
+    node_id="$(cat /proc/sys/kernel/random/uuid 2>/dev/null)" || die "Could not generate a master node identity."
+    jq -n \
+      --arg deployment_id "$deployment_id" \
+      --arg node_id "$node_id" \
+      --arg now "$now" \
+      --arg hostname "$hostname_value" \
+      --arg fqdn "$fqdn_value" \
+      --arg architecture "$architecture" \
+      --arg version "$VERSION" \
+      --argjson addresses "$addresses_json" '
+      {
+        schema_version: 1,
+        deployment_id: $deployment_id,
+        profile: "single-node-sqlite",
+        created_at: $now,
+        updated_at: $now,
+        master_node_id: $node_id,
+        nodes: [{
+          id: $node_id,
+          hostname: $hostname,
+          fqdn: $fqdn,
+          addresses: $addresses,
+          platform: {family:"debian", version:"13", architecture:$architecture},
+          roles: ["master", "database"],
+          management: {
+            transport:"ssh",
+            host:$fqdn,
+            port:22,
+            auth_method:"ssh_agent_or_client_config",
+            privilege_escalation:"sudo"
+          },
+          components: [
+            {name:"master", state:"installed", version:$version},
+            {name:"database", state:"active", engine:"sqlite", placement:"embedded"}
+          ],
+          last_observed_at: $now
+        }]
+      }
+    ' > "$STAGED_MANIFEST_FILE" || die "Could not create the initial deployment manifest."
+  fi
+
+  jq -e '
+    type == "object" and
+    .schema_version == 1 and
+    (.deployment_id | type == "string" and length > 0) and
+    (.master_node_id | type == "string" and length > 0) and
+    (.nodes | type == "array" and length > 0) and
+    (.master_node_id as $master | any(.nodes[]; .id == $master))
+  ' "$STAGED_MANIFEST_FILE" >/dev/null 2>&1 || die "The staged deployment manifest failed validation."
+  chown euryphos:euryphos "$STAGED_MANIFEST_FILE"
+  chmod 0600 "$STAGED_MANIFEST_FILE"
+  log "Deployment manifest staged with the installed Master version; cluster topology and credentials remain untouched."
+}
+
+# Retire legacy server-wide bearer secrets when upgrading from older versions.
+if grep -qE '^EURYPHOS_(ADMIN|ENROLLMENT)_TOKEN=' "$ENV_FILE"; then
+  legacy_tmp="$(mktemp "${CONFIG_DIR}/euryphos.env.XXXXXX")"
+  awk '$0 !~ /^EURYPHOS_(ADMIN|ENROLLMENT)_TOKEN=/' "$ENV_FILE" > "$legacy_tmp"
+  chown root:root "$legacy_tmp"
+  chmod 0600 "$legacy_tmp"
+  mv "$legacy_tmp" "$ENV_FILE"
+  log "Removed retired global administrator and enrollment tokens."
+fi
+
+if ! grep -q '^EURYPHOS_API_LISTEN=' "$ENV_FILE"; then
+  printf '\nEURYPHOS_API_LISTEN=0.0.0.0:80\n' >> "$ENV_FILE"
+  chown root:root "$ENV_FILE"
+  chmod 0600 "$ENV_FILE"
+  log "Added the API listener on TCP port 80; existing secrets and database settings were preserved."
+fi
+
+DB_PATH="$(read_env_value EURYPHOS_DB_PATH)"
+DB_PATH="${DB_PATH:-${DATA_DIR}/euryphos.db}"
+DB_PATH="${DB_PATH#\"}"
+DB_PATH="${DB_PATH%\"}"
+[[ "$DB_PATH" == /var/lib/euryphos/* ]] || die "EURYPHOS_DB_PATH must remain under /var/lib/euryphos for service sandboxing and automatic backups."
+[[ "$DB_PATH" != *"'"* && "$DB_PATH" != *$'\n'* ]] || die "EURYPHOS_DB_PATH contains unsupported characters."
+install -d -o euryphos -g euryphos -m 0700 "$(dirname "$DB_PATH")"
+
+ARCH="$(uname -m)"
+case "$ARCH" in
+  x86_64|amd64) ARCH="amd64" ;;
+  aarch64|arm64) ARCH="arm64" ;;
+  *) die "Unsupported Proxmox CT architecture: $(uname -m). Supported architectures are amd64 and arm64." ;;
+esac
+
+TMP_DIR="$(mktemp -d)"
+STAGED_MANIFEST_FILE=""
+trap '[[ -z "${STAGED_MANIFEST_FILE:-}" ]] || rm -f -- "$STAGED_MANIFEST_FILE"; rm -rf "$TMP_DIR"' EXIT
+ARCHIVE="euryphos-linux-${ARCH}.tar.gz"
+
+ui_section "2/5  Obtain server software"
+if [[ "${EURYPHOS_SOURCE_BUILD:-0}" == "1" ]]; then
+  log "Source-build mode enabled; resolving the current main commit."
+  apt-get install -y --no-install-recommends golang-go
+
+  GO_VERSION="$(go env GOVERSION)"
+  if [[ "$GO_VERSION" =~ ^go([0-9]+)\.([0-9]+) ]]; then
+    GO_MAJOR="${BASH_REMATCH[1]}"
+    GO_MINOR="${BASH_REMATCH[2]}"
+  else
+    die "Could not parse the installed Go version: $GO_VERSION"
+  fi
+  if (( GO_MAJOR < 1 || (GO_MAJOR == 1 && GO_MINOR < 23) )); then
+    die "Source builds require Go 1.23 or later; found $GO_VERSION."
+  fi
+
+  api_headers=(-H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28")
+  if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+    api_headers+=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+  fi
+  if [[ -n "${EURYPHOS_SOURCE_SHA:-}" ]]; then
+    SOURCE_SHA="$EURYPHOS_SOURCE_SHA"
+    log "Using the source commit pinned by the remote deployment updater."
+  else
+    SOURCE_SHA="$(curl -fsSL "${api_headers[@]}" "${API}/commits/main" | jq -er '.sha')" || die "Could not resolve the current public main commit."
+  fi
+  [[ "$SOURCE_SHA" =~ ^[[:xdigit:]]{40}$ ]] || die "GitHub returned an invalid source commit SHA."
+
+  SOURCE_DIR="${TMP_DIR}/source"
+  PACKAGE_DIR="${TMP_DIR}/package"
+  mkdir -m 0700 "$SOURCE_DIR" "$PACKAGE_DIR"
+  log "Downloading source commit ${SOURCE_SHA:0:12} and building Linux $ARCH."
+  curl -fsSL "${API}/tarball/${SOURCE_SHA}" -o "${TMP_DIR}/source.tar.gz" || die "Could not download the source archive."
+  tar -tzf "${TMP_DIR}/source.tar.gz" >/dev/null || die "The source archive is invalid."
+  tar --no-same-owner --no-same-permissions -xzf "${TMP_DIR}/source.tar.gz" --strip-components=1 -C "$SOURCE_DIR"
+  for required_source in go.mod cmd/euryphos-server/main.go cmd/euryphos-pki/main.go deploy/euryphos.service deploy/euryphos-nats.service LICENSE; do
+    [[ -f "${SOURCE_DIR}/${required_source}" ]] || die "Source archive is missing ${required_source}."
+  done
+
+  if ! (
+    cd "$SOURCE_DIR"
+    GOTOOLCHAIN=local GOMODCACHE="${TMP_DIR}/gomodcache" GOCACHE="${TMP_DIR}/gocache" \
+      CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" \
+      go build -trimpath -ldflags="-s -w" -o "${TMP_DIR}/euryphos-server" ./cmd/euryphos-server && \
+    GOTOOLCHAIN=local GOMODCACHE="${TMP_DIR}/gomodcache" GOCACHE="${TMP_DIR}/gocache" \
+      CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" \
+      go build -trimpath -ldflags="-s -w" -o "${TMP_DIR}/euryphos-pki" ./cmd/euryphos-pki
+  ); then
+    die "Building the Euryphos server and PKI helper from source failed."
+  fi
+
+  install -m 0755 "${TMP_DIR}/euryphos-server" "${PACKAGE_DIR}/euryphos-server"
+  install -m 0755 "${TMP_DIR}/euryphos-pki" "${PACKAGE_DIR}/euryphos-pki"
+  install -m 0644 "${SOURCE_DIR}/deploy/euryphos.service" "${PACKAGE_DIR}/euryphos.service"
+  install -m 0644 "${SOURCE_DIR}/deploy/euryphos-nats.service" "${PACKAGE_DIR}/euryphos-nats.service"
+  install -m 0644 "${SOURCE_DIR}/LICENSE" "${PACKAGE_DIR}/LICENSE"
+  VERSION="main-${SOURCE_SHA:0:12}"
+  printf '%s\n' "$VERSION" > "${PACKAGE_DIR}/VERSION"
+  tar -C "$PACKAGE_DIR" -czf "${TMP_DIR}/${ARCHIVE}" .
+  EXPECTED_SHA="$(sha256sum "${TMP_DIR}/${ARCHIVE}" | awk '{ print $1 }')"
+  log "Built test package $VERSION from source."
+else
+  api_headers=(-H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28")
+  asset_headers=(-H "Accept: application/octet-stream" -H "X-GitHub-Api-Version: 2022-11-28")
+  if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+    api_headers+=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+    asset_headers+=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+  fi
+
+  if [[ -n "${EURYPHOS_VERSION:-}" ]]; then
+    RELEASE_URL="${API}/releases/tags/${EURYPHOS_VERSION}"
+  else
+    RELEASE_URL="${API}/releases/latest"
+  fi
+
+  log "Resolving the GitHub release."
+  if ! RELEASE_JSON="$(curl -fsSL "${api_headers[@]}" "$RELEASE_URL")"; then
+    die "Could not read the requested GitHub release. A published release is required; use EURYPHOS_SOURCE_BUILD=1 for an untagged test build."
+  fi
+
+  VERSION="$(jq -er '.tag_name' <<< "$RELEASE_JSON")" || die "GitHub response did not contain a release tag."
+  ARCHIVE_ID="$(jq -er --arg name "$ARCHIVE" '.assets[] | select(.name == $name) | .id' <<< "$RELEASE_JSON")" || die "Release $VERSION has no asset named $ARCHIVE."
+  CHECKSUM_ID="$(jq -er '.assets[] | select(.name == "SHA256SUMS") | .id' <<< "$RELEASE_JSON")" || die "Release $VERSION has no SHA256SUMS asset."
+
+  log "Downloading $VERSION for Linux $ARCH."
+  curl -fsSL -L "${asset_headers[@]}" "${API}/releases/assets/${ARCHIVE_ID}" -o "${TMP_DIR}/${ARCHIVE}"
+  curl -fsSL -L "${asset_headers[@]}" "${API}/releases/assets/${CHECKSUM_ID}" -o "${TMP_DIR}/SHA256SUMS"
+
+  EXPECTED_SHA="$(awk -v name="$ARCHIVE" '$2 == name { print $1; exit }' "${TMP_DIR}/SHA256SUMS")"
+fi
+
+ui_section "3/5  Verify and stage server package"
+[[ "$EXPECTED_SHA" =~ ^[[:xdigit:]]{64}$ ]] || die "The expected SHA-256 checksum is missing or invalid."
+printf '%s  %s\n' "$EXPECTED_SHA" "$ARCHIVE" | (cd "$TMP_DIR" && sha256sum -c -) || die "Package checksum verification failed."
+
+if [[ "${EURYPHOS_SOURCE_BUILD:-0}" != "1" ]]; then
+  [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]] ||
+    die "The selected release tag is not a supported semantic version."
+  command -v gh >/dev/null 2>&1 || die "GitHub CLI is required to verify release provenance."
+  local_signer_workflow="github.com/${OWNER}/${REPO}/.github/workflows/release.yml"
+  expected_source_ref="refs/tags/${VERSION}"
+
+  log "Verifying signed SLSA provenance for the Linux package."
+  if ! gh attestation verify "${TMP_DIR}/${ARCHIVE}" \
+    --repo "${OWNER}/${REPO}" \
+    --signer-workflow "$local_signer_workflow" \
+    --source-ref "$expected_source_ref" \
+    --predicate-type "https://slsa.dev/provenance/v1" \
+    --cert-oidc-issuer "https://token.actions.githubusercontent.com" \
+    --deny-self-hosted-runners; then
+    die "The release archive does not have valid provenance from the expected Euryphos release workflow and tag."
+  fi
+  if ! gh attestation verify "${TMP_DIR}/SHA256SUMS" \
+    --repo "${OWNER}/${REPO}" \
+    --signer-workflow "$local_signer_workflow" \
+    --source-ref "$expected_source_ref" \
+    --predicate-type "https://slsa.dev/provenance/v1" \
+    --cert-oidc-issuer "https://token.actions.githubusercontent.com" \
+    --deny-self-hosted-runners; then
+    die "SHA256SUMS does not have valid provenance from the expected Euryphos release workflow and tag."
+  fi
+  ui_ok "Release archive and SHA256SUMS provenance are valid for ${VERSION}."
+fi
+
+VERSION_DIR_NAME="${VERSION//[^A-Za-z0-9._-]/_}-${EXPECTED_SHA:0:12}"
+NEW_RELEASE="${RELEASES_DIR}/${VERSION_DIR_NAME}"
+if [[ ! -d "$NEW_RELEASE" ]]; then
+  STAGE_DIR="${RELEASES_DIR}/.${VERSION_DIR_NAME}.tmp.$$"
+  mkdir -m 0755 "$STAGE_DIR"
+  if ! tar -tzf "${TMP_DIR}/${ARCHIVE}" > "${TMP_DIR}/archive.list"; then
+    rm -rf "$STAGE_DIR"
+    die "Could not read the GitHub release archive."
+  fi
+  if grep -Eq '(^/|(^|/)\.\.(/|$))' "${TMP_DIR}/archive.list"; then
+    rm -rf "$STAGE_DIR"
+    die "Release archive contains an unsafe path."
+  fi
+  for required_file in ./euryphos-server ./euryphos-pki ./euryphos.service ./euryphos-nats.service ./LICENSE ./VERSION; do
+    grep -Fxq "$required_file" "${TMP_DIR}/archive.list" || {
+      rm -rf "$STAGE_DIR"
+      die "Release archive is missing $required_file."
+    }
+  done
+  if ! tar --no-same-owner --no-same-permissions -xzf "${TMP_DIR}/${ARCHIVE}" -C "$STAGE_DIR"; then
+    rm -rf "$STAGE_DIR"
+    die "Could not unpack the GitHub release."
+  fi
+  [[ -x "${STAGE_DIR}/euryphos-server" ]] || { rm -rf "$STAGE_DIR"; die "Release archive is missing euryphos-server."; }
+  [[ -x "${STAGE_DIR}/euryphos-pki" ]] || { rm -rf "$STAGE_DIR"; die "Release archive is missing euryphos-pki."; }
+  [[ -f "${STAGE_DIR}/euryphos.service" ]] || { rm -rf "$STAGE_DIR"; die "Release archive is missing euryphos.service."; }
+  [[ -f "${STAGE_DIR}/euryphos-nats.service" ]] || { rm -rf "$STAGE_DIR"; die "Release archive is missing euryphos-nats.service."; }
+  [[ "$(cat "${STAGE_DIR}/VERSION")" == "$VERSION" ]] || { rm -rf "$STAGE_DIR"; die "Release archive version does not match the GitHub release tag."; }
+  chmod 0755 "${STAGE_DIR}/euryphos-server" "${STAGE_DIR}/euryphos-pki"
+  chown -R root:root "$STAGE_DIR"
+  # The installer runs with umask 077; explicitly restore traversal permissions
+  # after staging so the unprivileged systemd account can enter the release.
+  chmod 0755 "$STAGE_DIR"
+  mv "$STAGE_DIR" "$NEW_RELEASE"
+fi
+
+# Also repair a previously staged release that was created with the restrictive
+# umask by an earlier installer revision. The executable bit alone is not enough:
+# every parent directory must be searchable by the service account.
+chmod 0755 "$INSTALL_ROOT" "$RELEASES_DIR" "$NEW_RELEASE"
+chmod 0755 "${NEW_RELEASE}/euryphos-server" "${NEW_RELEASE}/euryphos-pki"
+chown root:root "$NEW_RELEASE" "${NEW_RELEASE}/euryphos-server" "${NEW_RELEASE}/euryphos-pki"
+if ! su -s /bin/sh euryphos -c 'test -x "$1" && test -r "$1"' sh "${NEW_RELEASE}/euryphos-server"; then
+  die "The euryphos service account cannot traverse to or execute the staged server binary; refusing to switch the active installation."
+fi
+log "Verified that the euryphos service account can access the server binary."
+
+# Apply the narrowly defined legacy PKI ownership transition only after the
+# upgrade approval above and before the candidate service is restarted.
+"${NEW_RELEASE}/euryphos-pki" ensure-layout || die "Could not safely prepare role-isolated PKI storage; the previous service release remains active."
+
+# Stage the authoritative cluster manifest before the maintenance window. The
+# live file is replaced only after the updated Master passes its health checks.
+stage_deployment_manifest
+
+ui_section "4/5  Preserve data and activate service"
+OLD_TARGET="$(readlink -f "$CURRENT_LINK" 2>/dev/null || true)"
+if [[ -e "$CURRENT_LINK" && ! -L "$CURRENT_LINK" ]]; then
+  die "$CURRENT_LINK exists but is not a symbolic link; refusing to replace it."
+fi
+
+# Refresh systemd's view before deciding whether there is a service to stop.
+systemctl daemon-reload || die "Could not reload systemd unit definitions."
+
+UNIT_LOAD_STATE="$(systemctl show "$SERVICE" --property=LoadState --value 2>/dev/null || true)"
+UNIT_ACTIVE_STATE="not-loaded"
+if [[ "$UNIT_LOAD_STATE" == "loaded" ]]; then
+  UNIT_ACTIVE_STATE="$(systemctl show "$SERVICE" --property=ActiveState --value 2>/dev/null || true)"
+fi
+
+WAS_INSTALLED=0
+SERVICE_WAS_ACTIVE=0
+if [[ -n "$OLD_TARGET" || "$UNIT_LOAD_STATE" == "loaded" ]]; then
+  WAS_INSTALLED=1
+fi
+
+case "$UNIT_ACTIVE_STATE" in
+  active|activating|reloading|deactivating)
+    SERVICE_WAS_ACTIVE=1
+    log "The active Euryphos service remains online until release staging is complete and the final maintenance window begins."
+    ;;
+  inactive|failed|dead|not-loaded)
+    log "The Euryphos service is not active (systemd state: $UNIT_ACTIVE_STATE); its inactive state will be preserved."
+    ;;
+  *)
+    die "Cannot safely determine whether $SERVICE is running (load state: $UNIT_LOAD_STATE; active state: $UNIT_ACTIVE_STATE)."
+    ;;
+esac
+
+# Binary download, checksum validation, build, and release staging are complete.
+# The single operator approval authorizes activation after a verified backup; do not prompt again.
+confirm_service_activation
+
+# Stop only the Euryphos application service after the operator approves activation.
+# SQLite is embedded in this process, so it has no separate daemon to restart.
+if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+  log "Stopping $SERVICE for the final database backup and release activation."
+  systemctl stop "$SERVICE" || die "Could not stop active $SERVICE; the active release link was not changed."
+fi
+
+BACKUP_PATH=""
+if [[ -s "$DB_PATH" ]]; then
+  BACKUP_PATH="${BACKUP_DIR}/euryphos-$(date -u +%Y%m%dT%H%M%SZ)-${VERSION_DIR_NAME}.sqlite"
+  log "Creating the final pre-upgrade SQLite backup with the application stopped: $BACKUP_PATH."
+  if ! sqlite3 "$DB_PATH" ".backup '$BACKUP_PATH'"; then
+    if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+      systemctl start "$SERVICE" || log "WARNING: the previous Euryphos service could not be restarted after backup failure."
+    fi
+    die "SQLite backup failed; the previous release remains active."
+  fi
+  BACKUP_CHECK="$(sqlite3 "$BACKUP_PATH" 'PRAGMA integrity_check;' 2>/dev/null || true)"
+  if [[ "$BACKUP_CHECK" != "ok" ]]; then
+    rm -f "$BACKUP_PATH"
+    if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+      systemctl start "$SERVICE" || log "WARNING: the previous Euryphos service could not be restarted after backup validation failure."
+    fi
+    die "SQLite backup integrity check failed; the previous release remains active."
+  fi
+  chown root:root "$BACKUP_PATH"
+  chmod 0600 "$BACKUP_PATH"
+fi
+
+atomic_link() {
+  local target="$1"
+  local temporary="${CURRENT_LINK}.tmp.$$"
+  rm -f "$temporary"
+  ln -s "$target" "$temporary"
+  mv -Tf "$temporary" "$CURRENT_LINK"
+}
+
+restore_previous_installation() {
+  log "The new service did not become healthy; restoring the previous installation."
+  systemctl stop "$SERVICE" >/dev/null 2>&1 || true
+  if [[ -n "$OLD_TARGET" && -x "${OLD_TARGET}/euryphos-server" ]]; then
+    atomic_link "$OLD_TARGET"
+    if [[ -f "${OLD_TARGET}/euryphos.service" ]]; then
+      install -o root -g root -m 0644 "${OLD_TARGET}/euryphos.service" "/etc/systemd/system/${SERVICE}"
+    fi
+  else
+    rm -f "$CURRENT_LINK"
+  fi
+  if [[ -n "$BACKUP_PATH" && -s "$BACKUP_PATH" ]]; then
+    rm -f "${DB_PATH}-wal" "${DB_PATH}-shm"
+    install -o euryphos -g euryphos -m 0600 "$BACKUP_PATH" "$DB_PATH"
+    log "Restored the pre-upgrade SQLite backup."
+  fi
+  systemctl daemon-reload
+  if [[ -n "$OLD_TARGET" && -x "${OLD_TARGET}/euryphos-server" ]]; then
+    if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+      systemctl start "$SERVICE" || log "WARNING: the previous service version did not restart automatically."
+    else
+      log "The previous service was not running before the update; leaving it stopped after rollback."
+    fi
+  else
+    systemctl disable "$SERVICE" >/dev/null 2>&1 || true
+  fi
+}
+
+show_service_diagnostics() {
+  log "Service diagnostics:"
+  systemctl status "$SERVICE" --no-pager -l 2>&1 | tail -n 60 || true
+  log "Recent service journal:"
+  journalctl -u "$SERVICE" -n 80 --no-pager 2>&1 | tail -n 80 || true
+}
+
+if ! atomic_link "$NEW_RELEASE"; then
+  show_service_diagnostics
+  restore_previous_installation
+  die "Could not switch the active release link; the previous installation was restored when available."
+fi
+if ! install -o root -g root -m 0644 "${NEW_RELEASE}/euryphos.service" "/etc/systemd/system/${SERVICE}"; then
+  show_service_diagnostics
+  restore_previous_installation
+  die "Could not install the updated systemd unit; the previous installation was restored when available."
+fi
+log "Reloading systemd and enabling ${SERVICE}."
+if ! systemctl daemon-reload; then
+  show_service_diagnostics
+  restore_previous_installation
+  die "systemd could not reload the updated service definition; the previous installation was restored when available."
+fi
+if ! systemctl enable "$SERVICE"; then
+  show_service_diagnostics
+  restore_previous_installation
+  die "systemd could not enable the updated service; the previous installation was restored when available."
+fi
+
+VERIFY_SERVICE=1
+if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+  log "Restarting only $SERVICE to activate $VERSION."
+  if ! systemctl restart "$SERVICE"; then
+    show_service_diagnostics
+    restore_previous_installation
+    die "The updated Euryphos service failed to restart. The previous installation was restored when available."
+  fi
+elif [[ "$WAS_INSTALLED" -eq 1 ]]; then
+  VERIFY_SERVICE=0
+  log "Preserving the previously inactive service state; the updated release will be used on its next start."
+else
+  log "Starting $SERVICE for the first installation."
+  if ! systemctl start "$SERVICE"; then
+    show_service_diagnostics
+    restore_previous_installation
+    die "The initial Euryphos service start failed."
+  fi
+fi
+
+API_LISTEN_ADDR="$(read_env_value EURYPHOS_API_LISTEN)"
+API_LISTEN_ADDR="${API_LISTEN_ADDR:-:80}"
+API_PORT="${API_LISTEN_ADDR##*:}"
+HTTPS_ENABLED="$(read_env_value EURYPHOS_HTTPS_ENABLED)"
+HTTPS_ENABLED="${HTTPS_ENABLED,,}"
+HTTPS_MODE=0
+case "$HTTPS_ENABLED" in true|1|t) HTTPS_MODE=1 ;; esac
+UI_LISTEN_ADDR="$(read_env_value EURYPHOS_LISTEN)"
+UI_LISTEN_ADDR="${UI_LISTEN_ADDR:-:8080}"
+UI_PORT="${UI_LISTEN_ADDR##*:}"
+HTTPS_LISTEN_ADDR="$(read_env_value EURYPHOS_HTTPS_LISTEN)"
+HTTPS_LISTEN_ADDR="${HTTPS_LISTEN_ADDR:-:443}"
+HTTPS_PORT="${HTTPS_LISTEN_ADDR##*:}"
+HTTPS_SERVER_NAME="$(read_env_value EURYPHOS_HTTPS_SERVER_NAME)"
+if [[ "$HTTPS_MODE" -eq 1 ]]; then
+  listeners=("$API_PORT" "$HTTPS_PORT")
+else
+  listeners=("$API_PORT" "$UI_PORT")
+fi
+for listener in "${listeners[@]}"; do
+  [[ "$listener" =~ ^[0-9]{1,5}$ && "$listener" -gt 0 && "$listener" -le 65535 ]] || {
+    show_service_diagnostics
+    restore_previous_installation
+    die "Configured Euryphos listener addresses must end in valid TCP port numbers."
+  }
+done
+if [[ "$VERIFY_SERVICE" -eq 1 ]]; then
+  log "Waiting for API health on 127.0.0.1:${API_PORT} (up to 120 seconds)."
+  HEALTHY=0
+  for attempt in {1..120}; do
+    if curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:${API_PORT}/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null 2>&1; then
+      HEALTHY=1
+      break
+    fi
+    if (( attempt % 10 == 0 )); then
+      ACTIVE_STATE="$(systemctl show "$SERVICE" --property=ActiveState --value 2>/dev/null || true)"
+      SUB_STATE="$(systemctl show "$SERVICE" --property=SubState --value 2>/dev/null || true)"
+      log "API health check pending (${attempt}/120 seconds; systemd state: ${ACTIVE_STATE:-unknown}/${SUB_STATE:-unknown})."
+      if [[ "$ACTIVE_STATE" == "failed" ]]; then break; fi
+    fi
+    sleep 1
+  done
+  if [[ "$HEALTHY" -ne 1 ]]; then
+    show_service_diagnostics
+    restore_previous_installation
+    die "API health check failed for $VERSION. The diagnostics above show why the service did not become healthy."
+  fi
+  if [[ "$HTTPS_MODE" -eq 1 ]]; then
+    TLS_CA_BUNDLE="${CONFIG_DIR}/pki/trust/trust-roots.pem"
+    if [[ -z "$HTTPS_SERVER_NAME" || ! -s "$TLS_CA_BUNDLE" ]]; then
+      show_service_diagnostics
+      restore_previous_installation
+      die "HTTPS is enabled but the configured server name or protected trust bundle is missing."
+    fi
+    HTTPS_BIND_HOST="${HTTPS_LISTEN_ADDR%:*}"
+    case "$HTTPS_BIND_HOST" in ""|0.0.0.0) HTTPS_PROBE_IP="127.0.0.1" ;;
+      *) HTTPS_PROBE_IP="$(getent ahostsv4 "$HTTPS_BIND_HOST" | awk 'NR==1 { print $1 }')" ;;
+    esac
+    if [[ -z "$HTTPS_PROBE_IP" ]] || ! curl -fsS --noproxy '*' --cacert "$TLS_CA_BUNDLE" \
+      --resolve "${HTTPS_SERVER_NAME}:${HTTPS_PORT}:${HTTPS_PROBE_IP}" \
+      --connect-timeout 2 --max-time 3 \
+      "https://${HTTPS_SERVER_NAME}:${HTTPS_PORT}/login" >/dev/null 2>&1; then
+      show_service_diagnostics
+      restore_previous_installation
+      die "Browser HTTPS health check failed on TCP port ${HTTPS_PORT}; certificate trust and the previous release were not changed."
+    fi
+    log "HTTP API and verified browser HTTPS listener checks passed."
+  else
+    if ! curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:${UI_PORT}/login" >/dev/null 2>&1; then
+      show_service_diagnostics
+      restore_previous_installation
+      die "Web UI check failed on TCP port ${UI_PORT}; the previous installation was restored when available."
+    fi
+    log "HTTP API and web UI listener checks passed."
+  fi
+else
+  ui_warn "The service was inactive before this upgrade and remains inactive; listener checks were skipped to preserve operator intent."
+fi
+
+chown euryphos:euryphos "$DATA_DIR"
+chmod 0700 "$DATA_DIR"
+log "Euryphos $VERSION is active and passed its local SQLite health check."
+if [[ -n "$STAGED_MANIFEST_FILE" && -s "$STAGED_MANIFEST_FILE" ]]; then
+  chown euryphos:euryphos "$STAGED_MANIFEST_FILE"
+  chmod 0600 "$STAGED_MANIFEST_FILE"
+  mv -f -- "$STAGED_MANIFEST_FILE" "$MANIFEST_FILE" || die "Could not atomically publish the updated deployment manifest."
+  STAGED_MANIFEST_FILE=""
+  log "Deployment manifest updated at $MANIFEST_FILE; existing cluster node and connection entries were preserved."
+fi
+if [[ -n "$BACKUP_PATH" ]]; then
+  log "Pre-upgrade database backup retained at $BACKUP_PATH."
+fi
+log "Sign in with a local administrator username and password."
+log "Administrator account management is currently transitional; the target location is Main Server → Maintenance."
+log "Service status: systemctl status $SERVICE"
+log "Logs: journalctl -u $SERVICE -f"
+show_web_access
+offer_container_reboot
+ "$archive_list" || true)"
+    [[ "$binary_count" -eq 1 ]] || die "NATS Server archive must contain exactly one nats-server binary."
+    [[ "$license_count" -eq 1 ]] || die "NATS Server archive must contain exactly one LICENSE file."
+    binary_member="$(grep -E '(^|/)nats-server  local purge="${1:-0}"
+  ui_section "Removing Euryphos server"
+  if systemctl is-active --quiet "$SERVICE" 2>/dev/null; then
+    log "Stopping ${SERVICE}."
+    systemctl stop "$SERVICE" || die "Could not stop ${SERVICE}; nothing was deleted."
+  fi
+  systemctl disable "$SERVICE" >/dev/null 2>&1 || true
+  rm -f -- "/etc/systemd/system/${SERVICE}"
+  systemctl daemon-reload || die "systemd could not reload after removing the Euryphos unit."
+  systemctl reset-failed "$SERVICE" >/dev/null 2>&1 || true
+  rm -rf -- "$INSTALL_ROOT"
+  if [[ "$purge" == "1" ]]; then
+    log "Removing Euryphos configuration, SQLite database, backups, and service account."
+    rm -rf -- "$CONFIG_DIR" "$DATA_DIR"
+    if getent passwd euryphos >/dev/null 2>&1; then
+      userdel euryphos || die "Could not remove the euryphos service account."
+    fi
+    if getent group euryphos >/dev/null 2>&1; then
+      groupdel euryphos || die "Could not remove the euryphos service group."
+    fi
+    ui_ok "Euryphos and all local data have been removed."
+  else
+    ui_ok "Euryphos binaries and systemd service have been removed."
+    ui_warn "Configuration, local accounts, device credentials, SQLite database, backups, and the euryphos service account were preserved."
+    printf '  Preserved configuration: %s\n  Preserved data:          %s\n' "$CONFIG_DIR" "$DATA_DIR"
+  fi
+}
+
+
+[[ "${EUID}" -eq 0 ]] || die "Run as root inside the Debian 13 Proxmox CT."
+[[ -r /etc/os-release ]] || die "Cannot identify the operating system."
+. /etc/os-release
+[[ "${ID:-}" == "debian" && "${VERSION_ID:-}" == "13" ]] || die "This installer targets Debian 13 only."
+[[ -d /run/systemd/system ]] || die "systemd is not running. Enable systemd in the Proxmox CT before installing."
+
+ui_header
+log "Requested action: ${MODE}"
+
+if [[ "$MODE" == "reset-password" ]]; then
+  reset_primary_password
+  exit 0
+fi
+if [[ "$MODE" == "restore-database" ]]; then
+  restore_database "$@"
+  exit 0
+fi
+
+if [[ "$MODE" == "uninstall" ]]; then
+  if [[ "${2:-}" == "--purge" ]]; then
+    confirm_data_purge
+    remove_installation 1
+  else
+    remove_installation 0
+  fi
+  exit 0
+fi
+
+if [[ "$MODE" == "reinstall" && "${2:-}" == "--purge" ]]; then
+  log "Checking resources before any destructive action."
+  preflight_resources
+  confirm_data_purge
+  remove_installation 1
+  MODE="install"
+  ui_warn "Starting a clean installation with a new database. Create the primary administrator from the web setup page."
+elif [[ "$MODE" == "reinstall" && "${2:-}" == "--preserve-data" ]]; then
+  log "Reinstalling server software while preserving the SQLite database and accounts."
+  preflight_resources
+  MODE="upgrade"
+else
+  log "Install mode: ${MODE}"
+  preflight_resources
+fi
+
+# Resource and operating-system pre-flight is read-only. Complete it before
+# asking the operator to authorize package changes and release staging.
+if [[ "$MODE" == "upgrade" ]]; then
+  confirm_upgrade_window
+fi
+
+install_gh_attestation_verifier() {
+  local architecture keyring_tmp gh_version
+  architecture="$(dpkg --print-architecture)"
+  case "$architecture" in
+    amd64|arm64) ;;
+    *) die "GitHub CLI attestation verification is not configured for Debian architecture $architecture." ;;
+  esac
+
+  # Pin the official GitHub CLI repository keyring to the SHA-256 published by
+  # GitHub CLI. APT then verifies package metadata and package signatures.
+  keyring_tmp="$(mktemp)"
+  if ! curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o "$keyring_tmp"; then
+    rm -f -- "$keyring_tmp"
+    die "Could not download the official GitHub CLI signing keyring."
+  fi
+  if ! printf '%s  %s\n' \
+    "6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b" \
+    "$keyring_tmp" | sha256sum -c --status -; then
+    rm -f -- "$keyring_tmp"
+    die "The GitHub CLI signing keyring checksum does not match the published value."
+  fi
+
+  install -d -o root -g root -m 0755 /etc/apt/keyrings /etc/apt/sources.list.d
+  install -o root -g root -m 0644 "$keyring_tmp" /etc/apt/keyrings/githubcli-archive-keyring.gpg
+  rm -f -- "$keyring_tmp"
+  printf 'deb [arch=%s signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' \
+    "$architecture" > /etc/apt/sources.list.d/github-cli.list
+
+  log "Refreshing package indexes for the signed GitHub CLI repository."
+  apt-get update
+  log "Installing GitHub CLI for signed release-provenance verification."
+  apt-get install -y --no-install-recommends gh
+  command -v gh >/dev/null 2>&1 || die "GitHub CLI installation did not provide gh."
+  if ! gh attestation verify --help 2>&1 | grep -Fq -- "--signer-workflow"; then
+    die "The installed GitHub CLI does not support strict attestation signer-workflow verification."
+  fi
+  gh_version="$(gh version | awk 'NR == 1 { print $3 }')"
+  [[ "$gh_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Could not determine the installed GitHub CLI version."
+  if ! dpkg --compare-versions "$gh_version" ge "2.63.0"; then
+    die "GitHub CLI $gh_version is too old for the required SLSA attestation verification."
+  fi
+  ui_ok "GitHub CLI $gh_version is installed for SLSA provenance verification."
+}
+
+ui_section "1/5  Install operating-system dependencies"
+export DEBIAN_FRONTEND=noninteractive
+log "Refreshing Debian package indexes."
+apt-get update
+log "Installing required runtime and verification tools."
+apt-get install -y --no-install-recommends ca-certificates curl jq sqlite3 util-linux
+
+for command_name in curl jq sqlite3 sha256sum systemctl su runuser dpkg; do
+  command -v "$command_name" >/dev/null 2>&1 || die "Required command not found after package installation: $command_name"
+done
+
+if [[ "${EURYPHOS_SOURCE_BUILD:-0}" != "1" ]]; then
+  install_gh_attestation_verifier
+fi
+
+if ! getent passwd euryphos >/dev/null 2>&1; then
+  useradd --system --home-dir "$DATA_DIR" --create-home --shell /usr/sbin/nologin --user-group euryphos
+fi
+
+# NATS is a separately sandboxed service identity. It is provisioned now so
+# PKI slots can be created with least-privilege ownership before its runtime
+# is installed in the next P1.6.4.4 increment.
+if ! getent group nats >/dev/null 2>&1; then
+  groupadd --system nats
+fi
+if ! getent passwd nats >/dev/null 2>&1; then
+  useradd --system --gid nats --home-dir /var/lib/nats --no-create-home --shell /usr/sbin/nologin nats
+fi
+[[ "$(id -gn nats 2>/dev/null || true)" == "nats" ]] || die "The nats service account must use the dedicated nats primary group."
+if id -nG nats | tr ' ' '\n' | grep -qx euryphos; then
+  die "The nats service account must not belong to the euryphos group; that would expose Master private keys."
+fi
+if id -nG euryphos | tr ' ' '\n' | grep -qx nats; then
+  die "The euryphos service account must not belong to the nats group; that would expose NATS private keys."
+fi
+
+install -d -o root -g root -m 0755 "$INSTALL_ROOT" "$RELEASES_DIR"
+# Configuration and PKI parents are root-owned. Private keys remain
+# readable only by the owning service group; public identity metadata is readable.
+install -d -o root -g root -m 0755 "$CONFIG_DIR"
+install -d -o euryphos -g euryphos -m 0700 "$DATA_DIR"
+install -d -o euryphos -g euryphos -m 0700 "$MANIFEST_DIR"
+install -d -o euryphos -g euryphos -m 0700 "$BACKUP_DIR"
+
+if [[ -f "$ENV_FILE" ]]; then
+  [[ "$MODE" != "upgrade" || -s "$ENV_FILE" ]] || die "The existing configuration file is empty; refusing to replace it."
+  log "Existing server configuration found; listener and database settings will be preserved."
+else
+  [[ "$MODE" != "upgrade" ]] || die "No existing installation configuration found; use install for a first installation."
+  tmp_config="$(mktemp "${CONFIG_DIR}/euryphos.env.XXXXXX")"
+  cat > "$tmp_config" <<EOF
+EURYPHOS_DB_PATH=${DATA_DIR}/euryphos.db
+EURYPHOS_LISTEN=0.0.0.0:8080
+EURYPHOS_API_LISTEN=0.0.0.0:80
+EURYPHOS_AUTO_MIGRATE=true
+EURYPHOS_COOKIE_SECURE=true
+EOF
+  chown root:root "$tmp_config"
+  chmod 0600 "$tmp_config"
+  mv "$tmp_config" "$ENV_FILE"
+  log "Created server configuration at $ENV_FILE."
+fi
+
+read_env_value() {
+  local key="$1"
+  awk -F= -v key="$key" '$1 == key { value=substr($0,index($0,"=")+1) } END { print value }' "$ENV_FILE"
+}
+
+# The online-presence and stale-job values now live in the database-backed
+# configuration service. Remove only the old installer-seeded defaults so the
+# Maintenance UI can manage them. Preserve non-default operator overrides.
+migrate_runtime_setting_defaults() {
+  local key="$1" default="$2" current temporary
+  current="$(read_env_value "$key")"
+  [[ "$current" == "$default" ]] || return 0
+  temporary="$(mktemp "\${CONFIG_DIR}/euryphos.env.XXXXXX")"
+  awk -F= -v key="$key" '$1 != key' "$ENV_FILE" > "$temporary" || {
+    rm -f "$temporary"
+    die "Could not migrate default runtime setting $key."
+  }
+  chown root:root "$temporary"
+  chmod 0600 "$temporary"
+  mv "$temporary" "$ENV_FILE"
+  log "Moved the default $key value into the database-backed server configuration."
+}
+if [[ "$MODE" == "install" || "$MODE" == "upgrade" ]]; then
+  migrate_runtime_setting_defaults EURYPHOS_ONLINE_GRACE_SECONDS 90
+  migrate_runtime_setting_defaults EURYPHOS_JOB_STALE_SECONDS 180
+fi
+
+validate_deployment_manifest() {
+  [[ -e "$MANIFEST_FILE" ]] || return 0
+  [[ -f "$MANIFEST_FILE" && ! -L "$MANIFEST_FILE" ]] || die "The deployment manifest must be a regular file, not a symlink or special file."
+  local manifest_size
+  manifest_size="$(stat -c '%s' -- "$MANIFEST_FILE" 2>/dev/null || printf '0')"
+  [[ "$manifest_size" =~ ^[0-9]+$ && "$manifest_size" -gt 0 && "$manifest_size" -le 1048576 ]] || die "The existing deployment manifest is empty or exceeds the 1 MiB safety limit."
+  jq -e '
+    type == "object" and
+    .schema_version == 1 and
+    (.deployment_id | type == "string" and length > 0) and
+    (.master_node_id | type == "string" and length > 0) and
+    (.nodes | type == "array" and length > 0 and length <= 1024) and
+    (.master_node_id as $master | any(.nodes[]; .id == $master)) and
+    ([.nodes[].id] | length == (unique | length))
+  ' "$MANIFEST_FILE" >/dev/null 2>&1 || die "The existing deployment manifest is invalid or uses an unsupported schema. It was not overwritten."
+}
+
+stage_deployment_manifest() {
+  local now hostname_value fqdn_value addresses_json architecture node_id deployment_id master_node_id
+  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  hostname_value="$(hostname 2>/dev/null || printf 'unknown')"
+  fqdn_value="$(hostname -f 2>/dev/null || printf '%s' "$hostname_value")"
+  addresses_json="$(hostname -I 2>/dev/null | awk '{$1=$1; print}' | jq -Rsc 'split(" ") | map(select(length > 0))')"
+  architecture="$(uname -m)"
+  case "$architecture" in
+    x86_64|amd64) architecture="amd64" ;;
+    aarch64|arm64) architecture="arm64" ;;
+  esac
+
+  STAGED_MANIFEST_FILE="$(mktemp "${MANIFEST_DIR}/.manifest.json.XXXXXX")"
+  if [[ -e "$MANIFEST_FILE" || -L "$MANIFEST_FILE" ]]; then
+    validate_deployment_manifest
+    master_node_id="$(jq -er '.master_node_id' "$MANIFEST_FILE")" || die "Could not read the master node identity from the deployment manifest."
+    jq -e --arg master "$master_node_id" '.nodes | any(.[]; .id == $master)' "$MANIFEST_FILE" >/dev/null || die "The deployment manifest does not contain its declared master node."
+    jq --arg master "$master_node_id" --arg now "$now" --arg version "$VERSION" '
+      .updated_at = $now
+      | .nodes |= map(
+          if .id == $master then
+            .last_observed_at = $now
+            | .components = (
+                (.components // [])
+                | if any(.[]; .name == "master") then
+                    map(if .name == "master" then .state = "installed" | .version = $version else . end)
+                  else
+                    . + [{"name":"master","state":"installed","version":$version}]
+                  end
+              )
+          else . end
+        )
+    ' "$MANIFEST_FILE" > "$STAGED_MANIFEST_FILE" || die "Could not stage the updated deployment manifest."
+  else
+    deployment_id="$(cat /proc/sys/kernel/random/uuid 2>/dev/null)" || die "Could not generate a deployment identity."
+    node_id="$(cat /proc/sys/kernel/random/uuid 2>/dev/null)" || die "Could not generate a master node identity."
+    jq -n \
+      --arg deployment_id "$deployment_id" \
+      --arg node_id "$node_id" \
+      --arg now "$now" \
+      --arg hostname "$hostname_value" \
+      --arg fqdn "$fqdn_value" \
+      --arg architecture "$architecture" \
+      --arg version "$VERSION" \
+      --argjson addresses "$addresses_json" '
+      {
+        schema_version: 1,
+        deployment_id: $deployment_id,
+        profile: "single-node-sqlite",
+        created_at: $now,
+        updated_at: $now,
+        master_node_id: $node_id,
+        nodes: [{
+          id: $node_id,
+          hostname: $hostname,
+          fqdn: $fqdn,
+          addresses: $addresses,
+          platform: {family:"debian", version:"13", architecture:$architecture},
+          roles: ["master", "database"],
+          management: {
+            transport:"ssh",
+            host:$fqdn,
+            port:22,
+            auth_method:"ssh_agent_or_client_config",
+            privilege_escalation:"sudo"
+          },
+          components: [
+            {name:"master", state:"installed", version:$version},
+            {name:"database", state:"active", engine:"sqlite", placement:"embedded"}
+          ],
+          last_observed_at: $now
+        }]
+      }
+    ' > "$STAGED_MANIFEST_FILE" || die "Could not create the initial deployment manifest."
+  fi
+
+  jq -e '
+    type == "object" and
+    .schema_version == 1 and
+    (.deployment_id | type == "string" and length > 0) and
+    (.master_node_id | type == "string" and length > 0) and
+    (.nodes | type == "array" and length > 0) and
+    (.master_node_id as $master | any(.nodes[]; .id == $master))
+  ' "$STAGED_MANIFEST_FILE" >/dev/null 2>&1 || die "The staged deployment manifest failed validation."
+  chown euryphos:euryphos "$STAGED_MANIFEST_FILE"
+  chmod 0600 "$STAGED_MANIFEST_FILE"
+  log "Deployment manifest staged with the installed Master version; cluster topology and credentials remain untouched."
+}
+
+# Retire legacy server-wide bearer secrets when upgrading from older versions.
+if grep -qE '^EURYPHOS_(ADMIN|ENROLLMENT)_TOKEN=' "$ENV_FILE"; then
+  legacy_tmp="$(mktemp "${CONFIG_DIR}/euryphos.env.XXXXXX")"
+  awk '$0 !~ /^EURYPHOS_(ADMIN|ENROLLMENT)_TOKEN=/' "$ENV_FILE" > "$legacy_tmp"
+  chown root:root "$legacy_tmp"
+  chmod 0600 "$legacy_tmp"
+  mv "$legacy_tmp" "$ENV_FILE"
+  log "Removed retired global administrator and enrollment tokens."
+fi
+
+if ! grep -q '^EURYPHOS_API_LISTEN=' "$ENV_FILE"; then
+  printf '\nEURYPHOS_API_LISTEN=0.0.0.0:80\n' >> "$ENV_FILE"
+  chown root:root "$ENV_FILE"
+  chmod 0600 "$ENV_FILE"
+  log "Added the API listener on TCP port 80; existing secrets and database settings were preserved."
+fi
+
+DB_PATH="$(read_env_value EURYPHOS_DB_PATH)"
+DB_PATH="${DB_PATH:-${DATA_DIR}/euryphos.db}"
+DB_PATH="${DB_PATH#\"}"
+DB_PATH="${DB_PATH%\"}"
+[[ "$DB_PATH" == /var/lib/euryphos/* ]] || die "EURYPHOS_DB_PATH must remain under /var/lib/euryphos for service sandboxing and automatic backups."
+[[ "$DB_PATH" != *"'"* && "$DB_PATH" != *$'\n'* ]] || die "EURYPHOS_DB_PATH contains unsupported characters."
+install -d -o euryphos -g euryphos -m 0700 "$(dirname "$DB_PATH")"
+
+ARCH="$(uname -m)"
+case "$ARCH" in
+  x86_64|amd64) ARCH="amd64" ;;
+  aarch64|arm64) ARCH="arm64" ;;
+  *) die "Unsupported Proxmox CT architecture: $(uname -m). Supported architectures are amd64 and arm64." ;;
+esac
+
+TMP_DIR="$(mktemp -d)"
+STAGED_MANIFEST_FILE=""
+trap '[[ -z "${STAGED_MANIFEST_FILE:-}" ]] || rm -f -- "$STAGED_MANIFEST_FILE"; rm -rf "$TMP_DIR"' EXIT
+ARCHIVE="euryphos-linux-${ARCH}.tar.gz"
+
+ui_section "2/5  Obtain server software"
+if [[ "${EURYPHOS_SOURCE_BUILD:-0}" == "1" ]]; then
+  log "Source-build mode enabled; resolving the current main commit."
+  apt-get install -y --no-install-recommends golang-go
+
+  GO_VERSION="$(go env GOVERSION)"
+  if [[ "$GO_VERSION" =~ ^go([0-9]+)\.([0-9]+) ]]; then
+    GO_MAJOR="${BASH_REMATCH[1]}"
+    GO_MINOR="${BASH_REMATCH[2]}"
+  else
+    die "Could not parse the installed Go version: $GO_VERSION"
+  fi
+  if (( GO_MAJOR < 1 || (GO_MAJOR == 1 && GO_MINOR < 23) )); then
+    die "Source builds require Go 1.23 or later; found $GO_VERSION."
+  fi
+
+  api_headers=(-H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28")
+  if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+    api_headers+=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+  fi
+  if [[ -n "${EURYPHOS_SOURCE_SHA:-}" ]]; then
+    SOURCE_SHA="$EURYPHOS_SOURCE_SHA"
+    log "Using the source commit pinned by the remote deployment updater."
+  else
+    SOURCE_SHA="$(curl -fsSL "${api_headers[@]}" "${API}/commits/main" | jq -er '.sha')" || die "Could not resolve the current public main commit."
+  fi
+  [[ "$SOURCE_SHA" =~ ^[[:xdigit:]]{40}$ ]] || die "GitHub returned an invalid source commit SHA."
+
+  SOURCE_DIR="${TMP_DIR}/source"
+  PACKAGE_DIR="${TMP_DIR}/package"
+  mkdir -m 0700 "$SOURCE_DIR" "$PACKAGE_DIR"
+  log "Downloading source commit ${SOURCE_SHA:0:12} and building Linux $ARCH."
+  curl -fsSL "${API}/tarball/${SOURCE_SHA}" -o "${TMP_DIR}/source.tar.gz" || die "Could not download the source archive."
+  tar -tzf "${TMP_DIR}/source.tar.gz" >/dev/null || die "The source archive is invalid."
+  tar --no-same-owner --no-same-permissions -xzf "${TMP_DIR}/source.tar.gz" --strip-components=1 -C "$SOURCE_DIR"
+  for required_source in go.mod cmd/euryphos-server/main.go cmd/euryphos-pki/main.go deploy/euryphos.service deploy/euryphos-nats.service LICENSE; do
+    [[ -f "${SOURCE_DIR}/${required_source}" ]] || die "Source archive is missing ${required_source}."
+  done
+
+  if ! (
+    cd "$SOURCE_DIR"
+    GOTOOLCHAIN=local GOMODCACHE="${TMP_DIR}/gomodcache" GOCACHE="${TMP_DIR}/gocache" \
+      CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" \
+      go build -trimpath -ldflags="-s -w" -o "${TMP_DIR}/euryphos-server" ./cmd/euryphos-server && \
+    GOTOOLCHAIN=local GOMODCACHE="${TMP_DIR}/gomodcache" GOCACHE="${TMP_DIR}/gocache" \
+      CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" \
+      go build -trimpath -ldflags="-s -w" -o "${TMP_DIR}/euryphos-pki" ./cmd/euryphos-pki
+  ); then
+    die "Building the Euryphos server and PKI helper from source failed."
+  fi
+
+  install -m 0755 "${TMP_DIR}/euryphos-server" "${PACKAGE_DIR}/euryphos-server"
+  install -m 0755 "${TMP_DIR}/euryphos-pki" "${PACKAGE_DIR}/euryphos-pki"
+  install -m 0644 "${SOURCE_DIR}/deploy/euryphos.service" "${PACKAGE_DIR}/euryphos.service"
+  install -m 0644 "${SOURCE_DIR}/deploy/euryphos-nats.service" "${PACKAGE_DIR}/euryphos-nats.service"
+  install -m 0644 "${SOURCE_DIR}/LICENSE" "${PACKAGE_DIR}/LICENSE"
+  VERSION="main-${SOURCE_SHA:0:12}"
+  printf '%s\n' "$VERSION" > "${PACKAGE_DIR}/VERSION"
+  tar -C "$PACKAGE_DIR" -czf "${TMP_DIR}/${ARCHIVE}" .
+  EXPECTED_SHA="$(sha256sum "${TMP_DIR}/${ARCHIVE}" | awk '{ print $1 }')"
+  log "Built test package $VERSION from source."
+else
+  api_headers=(-H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28")
+  asset_headers=(-H "Accept: application/octet-stream" -H "X-GitHub-Api-Version: 2022-11-28")
+  if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+    api_headers+=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+    asset_headers+=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+  fi
+
+  if [[ -n "${EURYPHOS_VERSION:-}" ]]; then
+    RELEASE_URL="${API}/releases/tags/${EURYPHOS_VERSION}"
+  else
+    RELEASE_URL="${API}/releases/latest"
+  fi
+
+  log "Resolving the GitHub release."
+  if ! RELEASE_JSON="$(curl -fsSL "${api_headers[@]}" "$RELEASE_URL")"; then
+    die "Could not read the requested GitHub release. A published release is required; use EURYPHOS_SOURCE_BUILD=1 for an untagged test build."
+  fi
+
+  VERSION="$(jq -er '.tag_name' <<< "$RELEASE_JSON")" || die "GitHub response did not contain a release tag."
+  ARCHIVE_ID="$(jq -er --arg name "$ARCHIVE" '.assets[] | select(.name == $name) | .id' <<< "$RELEASE_JSON")" || die "Release $VERSION has no asset named $ARCHIVE."
+  CHECKSUM_ID="$(jq -er '.assets[] | select(.name == "SHA256SUMS") | .id' <<< "$RELEASE_JSON")" || die "Release $VERSION has no SHA256SUMS asset."
+
+  log "Downloading $VERSION for Linux $ARCH."
+  curl -fsSL -L "${asset_headers[@]}" "${API}/releases/assets/${ARCHIVE_ID}" -o "${TMP_DIR}/${ARCHIVE}"
+  curl -fsSL -L "${asset_headers[@]}" "${API}/releases/assets/${CHECKSUM_ID}" -o "${TMP_DIR}/SHA256SUMS"
+
+  EXPECTED_SHA="$(awk -v name="$ARCHIVE" '$2 == name { print $1; exit }' "${TMP_DIR}/SHA256SUMS")"
+fi
+
+ui_section "3/5  Verify and stage server package"
+[[ "$EXPECTED_SHA" =~ ^[[:xdigit:]]{64}$ ]] || die "The expected SHA-256 checksum is missing or invalid."
+printf '%s  %s\n' "$EXPECTED_SHA" "$ARCHIVE" | (cd "$TMP_DIR" && sha256sum -c -) || die "Package checksum verification failed."
+
+if [[ "${EURYPHOS_SOURCE_BUILD:-0}" != "1" ]]; then
+  [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]] ||
+    die "The selected release tag is not a supported semantic version."
+  command -v gh >/dev/null 2>&1 || die "GitHub CLI is required to verify release provenance."
+  local_signer_workflow="github.com/${OWNER}/${REPO}/.github/workflows/release.yml"
+  expected_source_ref="refs/tags/${VERSION}"
+
+  log "Verifying signed SLSA provenance for the Linux package."
+  if ! gh attestation verify "${TMP_DIR}/${ARCHIVE}" \
+    --repo "${OWNER}/${REPO}" \
+    --signer-workflow "$local_signer_workflow" \
+    --source-ref "$expected_source_ref" \
+    --predicate-type "https://slsa.dev/provenance/v1" \
+    --cert-oidc-issuer "https://token.actions.githubusercontent.com" \
+    --deny-self-hosted-runners; then
+    die "The release archive does not have valid provenance from the expected Euryphos release workflow and tag."
+  fi
+  if ! gh attestation verify "${TMP_DIR}/SHA256SUMS" \
+    --repo "${OWNER}/${REPO}" \
+    --signer-workflow "$local_signer_workflow" \
+    --source-ref "$expected_source_ref" \
+    --predicate-type "https://slsa.dev/provenance/v1" \
+    --cert-oidc-issuer "https://token.actions.githubusercontent.com" \
+    --deny-self-hosted-runners; then
+    die "SHA256SUMS does not have valid provenance from the expected Euryphos release workflow and tag."
+  fi
+  ui_ok "Release archive and SHA256SUMS provenance are valid for ${VERSION}."
+fi
+
+VERSION_DIR_NAME="${VERSION//[^A-Za-z0-9._-]/_}-${EXPECTED_SHA:0:12}"
+NEW_RELEASE="${RELEASES_DIR}/${VERSION_DIR_NAME}"
+if [[ ! -d "$NEW_RELEASE" ]]; then
+  STAGE_DIR="${RELEASES_DIR}/.${VERSION_DIR_NAME}.tmp.$$"
+  mkdir -m 0755 "$STAGE_DIR"
+  if ! tar -tzf "${TMP_DIR}/${ARCHIVE}" > "${TMP_DIR}/archive.list"; then
+    rm -rf "$STAGE_DIR"
+    die "Could not read the GitHub release archive."
+  fi
+  if grep -Eq '(^/|(^|/)\.\.(/|$))' "${TMP_DIR}/archive.list"; then
+    rm -rf "$STAGE_DIR"
+    die "Release archive contains an unsafe path."
+  fi
+  for required_file in ./euryphos-server ./euryphos-pki ./euryphos.service ./euryphos-nats.service ./LICENSE ./VERSION; do
+    grep -Fxq "$required_file" "${TMP_DIR}/archive.list" || {
+      rm -rf "$STAGE_DIR"
+      die "Release archive is missing $required_file."
+    }
+  done
+  if ! tar --no-same-owner --no-same-permissions -xzf "${TMP_DIR}/${ARCHIVE}" -C "$STAGE_DIR"; then
+    rm -rf "$STAGE_DIR"
+    die "Could not unpack the GitHub release."
+  fi
+  [[ -x "${STAGE_DIR}/euryphos-server" ]] || { rm -rf "$STAGE_DIR"; die "Release archive is missing euryphos-server."; }
+  [[ -x "${STAGE_DIR}/euryphos-pki" ]] || { rm -rf "$STAGE_DIR"; die "Release archive is missing euryphos-pki."; }
+  [[ -f "${STAGE_DIR}/euryphos.service" ]] || { rm -rf "$STAGE_DIR"; die "Release archive is missing euryphos.service."; }
+  [[ -f "${STAGE_DIR}/euryphos-nats.service" ]] || { rm -rf "$STAGE_DIR"; die "Release archive is missing euryphos-nats.service."; }
+  [[ "$(cat "${STAGE_DIR}/VERSION")" == "$VERSION" ]] || { rm -rf "$STAGE_DIR"; die "Release archive version does not match the GitHub release tag."; }
+  chmod 0755 "${STAGE_DIR}/euryphos-server" "${STAGE_DIR}/euryphos-pki"
+  chown -R root:root "$STAGE_DIR"
+  # The installer runs with umask 077; explicitly restore traversal permissions
+  # after staging so the unprivileged systemd account can enter the release.
+  chmod 0755 "$STAGE_DIR"
+  mv "$STAGE_DIR" "$NEW_RELEASE"
+fi
+
+# Also repair a previously staged release that was created with the restrictive
+# umask by an earlier installer revision. The executable bit alone is not enough:
+# every parent directory must be searchable by the service account.
+chmod 0755 "$INSTALL_ROOT" "$RELEASES_DIR" "$NEW_RELEASE"
+chmod 0755 "${NEW_RELEASE}/euryphos-server" "${NEW_RELEASE}/euryphos-pki"
+chown root:root "$NEW_RELEASE" "${NEW_RELEASE}/euryphos-server" "${NEW_RELEASE}/euryphos-pki"
+if ! su -s /bin/sh euryphos -c 'test -x "$1" && test -r "$1"' sh "${NEW_RELEASE}/euryphos-server"; then
+  die "The euryphos service account cannot traverse to or execute the staged server binary; refusing to switch the active installation."
+fi
+log "Verified that the euryphos service account can access the server binary."
+
+# Apply the narrowly defined legacy PKI ownership transition only after the
+# upgrade approval above and before the candidate service is restarted.
+"${NEW_RELEASE}/euryphos-pki" ensure-layout || die "Could not safely prepare role-isolated PKI storage; the previous service release remains active."
+
+# Stage the authoritative cluster manifest before the maintenance window. The
+# live file is replaced only after the updated Master passes its health checks.
+stage_deployment_manifest
+
+ui_section "4/5  Preserve data and activate service"
+OLD_TARGET="$(readlink -f "$CURRENT_LINK" 2>/dev/null || true)"
+if [[ -e "$CURRENT_LINK" && ! -L "$CURRENT_LINK" ]]; then
+  die "$CURRENT_LINK exists but is not a symbolic link; refusing to replace it."
+fi
+
+# Refresh systemd's view before deciding whether there is a service to stop.
+systemctl daemon-reload || die "Could not reload systemd unit definitions."
+
+UNIT_LOAD_STATE="$(systemctl show "$SERVICE" --property=LoadState --value 2>/dev/null || true)"
+UNIT_ACTIVE_STATE="not-loaded"
+if [[ "$UNIT_LOAD_STATE" == "loaded" ]]; then
+  UNIT_ACTIVE_STATE="$(systemctl show "$SERVICE" --property=ActiveState --value 2>/dev/null || true)"
+fi
+
+WAS_INSTALLED=0
+SERVICE_WAS_ACTIVE=0
+if [[ -n "$OLD_TARGET" || "$UNIT_LOAD_STATE" == "loaded" ]]; then
+  WAS_INSTALLED=1
+fi
+
+case "$UNIT_ACTIVE_STATE" in
+  active|activating|reloading|deactivating)
+    SERVICE_WAS_ACTIVE=1
+    log "The active Euryphos service remains online until release staging is complete and the final maintenance window begins."
+    ;;
+  inactive|failed|dead|not-loaded)
+    log "The Euryphos service is not active (systemd state: $UNIT_ACTIVE_STATE); its inactive state will be preserved."
+    ;;
+  *)
+    die "Cannot safely determine whether $SERVICE is running (load state: $UNIT_LOAD_STATE; active state: $UNIT_ACTIVE_STATE)."
+    ;;
+esac
+
+# Binary download, checksum validation, build, and release staging are complete.
+# The single operator approval authorizes activation after a verified backup; do not prompt again.
+confirm_service_activation
+
+# Stop only the Euryphos application service after the operator approves activation.
+# SQLite is embedded in this process, so it has no separate daemon to restart.
+if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+  log "Stopping $SERVICE for the final database backup and release activation."
+  systemctl stop "$SERVICE" || die "Could not stop active $SERVICE; the active release link was not changed."
+fi
+
+BACKUP_PATH=""
+if [[ -s "$DB_PATH" ]]; then
+  BACKUP_PATH="${BACKUP_DIR}/euryphos-$(date -u +%Y%m%dT%H%M%SZ)-${VERSION_DIR_NAME}.sqlite"
+  log "Creating the final pre-upgrade SQLite backup with the application stopped: $BACKUP_PATH."
+  if ! sqlite3 "$DB_PATH" ".backup '$BACKUP_PATH'"; then
+    if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+      systemctl start "$SERVICE" || log "WARNING: the previous Euryphos service could not be restarted after backup failure."
+    fi
+    die "SQLite backup failed; the previous release remains active."
+  fi
+  BACKUP_CHECK="$(sqlite3 "$BACKUP_PATH" 'PRAGMA integrity_check;' 2>/dev/null || true)"
+  if [[ "$BACKUP_CHECK" != "ok" ]]; then
+    rm -f "$BACKUP_PATH"
+    if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+      systemctl start "$SERVICE" || log "WARNING: the previous Euryphos service could not be restarted after backup validation failure."
+    fi
+    die "SQLite backup integrity check failed; the previous release remains active."
+  fi
+  chown root:root "$BACKUP_PATH"
+  chmod 0600 "$BACKUP_PATH"
+fi
+
+atomic_link() {
+  local target="$1"
+  local temporary="${CURRENT_LINK}.tmp.$$"
+  rm -f "$temporary"
+  ln -s "$target" "$temporary"
+  mv -Tf "$temporary" "$CURRENT_LINK"
+}
+
+restore_previous_installation() {
+  log "The new service did not become healthy; restoring the previous installation."
+  systemctl stop "$SERVICE" >/dev/null 2>&1 || true
+  if [[ -n "$OLD_TARGET" && -x "${OLD_TARGET}/euryphos-server" ]]; then
+    atomic_link "$OLD_TARGET"
+    if [[ -f "${OLD_TARGET}/euryphos.service" ]]; then
+      install -o root -g root -m 0644 "${OLD_TARGET}/euryphos.service" "/etc/systemd/system/${SERVICE}"
+    fi
+  else
+    rm -f "$CURRENT_LINK"
+  fi
+  if [[ -n "$BACKUP_PATH" && -s "$BACKUP_PATH" ]]; then
+    rm -f "${DB_PATH}-wal" "${DB_PATH}-shm"
+    install -o euryphos -g euryphos -m 0600 "$BACKUP_PATH" "$DB_PATH"
+    log "Restored the pre-upgrade SQLite backup."
+  fi
+  systemctl daemon-reload
+  if [[ -n "$OLD_TARGET" && -x "${OLD_TARGET}/euryphos-server" ]]; then
+    if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+      systemctl start "$SERVICE" || log "WARNING: the previous service version did not restart automatically."
+    else
+      log "The previous service was not running before the update; leaving it stopped after rollback."
+    fi
+  else
+    systemctl disable "$SERVICE" >/dev/null 2>&1 || true
+  fi
+}
+
+show_service_diagnostics() {
+  log "Service diagnostics:"
+  systemctl status "$SERVICE" --no-pager -l 2>&1 | tail -n 60 || true
+  log "Recent service journal:"
+  journalctl -u "$SERVICE" -n 80 --no-pager 2>&1 | tail -n 80 || true
+}
+
+if ! atomic_link "$NEW_RELEASE"; then
+  show_service_diagnostics
+  restore_previous_installation
+  die "Could not switch the active release link; the previous installation was restored when available."
+fi
+if ! install -o root -g root -m 0644 "${NEW_RELEASE}/euryphos.service" "/etc/systemd/system/${SERVICE}"; then
+  show_service_diagnostics
+  restore_previous_installation
+  die "Could not install the updated systemd unit; the previous installation was restored when available."
+fi
+log "Reloading systemd and enabling ${SERVICE}."
+if ! systemctl daemon-reload; then
+  show_service_diagnostics
+  restore_previous_installation
+  die "systemd could not reload the updated service definition; the previous installation was restored when available."
+fi
+if ! systemctl enable "$SERVICE"; then
+  show_service_diagnostics
+  restore_previous_installation
+  die "systemd could not enable the updated service; the previous installation was restored when available."
+fi
+
+VERIFY_SERVICE=1
+if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+  log "Restarting only $SERVICE to activate $VERSION."
+  if ! systemctl restart "$SERVICE"; then
+    show_service_diagnostics
+    restore_previous_installation
+    die "The updated Euryphos service failed to restart. The previous installation was restored when available."
+  fi
+elif [[ "$WAS_INSTALLED" -eq 1 ]]; then
+  VERIFY_SERVICE=0
+  log "Preserving the previously inactive service state; the updated release will be used on its next start."
+else
+  log "Starting $SERVICE for the first installation."
+  if ! systemctl start "$SERVICE"; then
+    show_service_diagnostics
+    restore_previous_installation
+    die "The initial Euryphos service start failed."
+  fi
+fi
+
+API_LISTEN_ADDR="$(read_env_value EURYPHOS_API_LISTEN)"
+API_LISTEN_ADDR="${API_LISTEN_ADDR:-:80}"
+API_PORT="${API_LISTEN_ADDR##*:}"
+HTTPS_ENABLED="$(read_env_value EURYPHOS_HTTPS_ENABLED)"
+HTTPS_ENABLED="${HTTPS_ENABLED,,}"
+HTTPS_MODE=0
+case "$HTTPS_ENABLED" in true|1|t) HTTPS_MODE=1 ;; esac
+UI_LISTEN_ADDR="$(read_env_value EURYPHOS_LISTEN)"
+UI_LISTEN_ADDR="${UI_LISTEN_ADDR:-:8080}"
+UI_PORT="${UI_LISTEN_ADDR##*:}"
+HTTPS_LISTEN_ADDR="$(read_env_value EURYPHOS_HTTPS_LISTEN)"
+HTTPS_LISTEN_ADDR="${HTTPS_LISTEN_ADDR:-:443}"
+HTTPS_PORT="${HTTPS_LISTEN_ADDR##*:}"
+HTTPS_SERVER_NAME="$(read_env_value EURYPHOS_HTTPS_SERVER_NAME)"
+if [[ "$HTTPS_MODE" -eq 1 ]]; then
+  listeners=("$API_PORT" "$HTTPS_PORT")
+else
+  listeners=("$API_PORT" "$UI_PORT")
+fi
+for listener in "${listeners[@]}"; do
+  [[ "$listener" =~ ^[0-9]{1,5}$ && "$listener" -gt 0 && "$listener" -le 65535 ]] || {
+    show_service_diagnostics
+    restore_previous_installation
+    die "Configured Euryphos listener addresses must end in valid TCP port numbers."
+  }
+done
+if [[ "$VERIFY_SERVICE" -eq 1 ]]; then
+  log "Waiting for API health on 127.0.0.1:${API_PORT} (up to 120 seconds)."
+  HEALTHY=0
+  for attempt in {1..120}; do
+    if curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:${API_PORT}/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null 2>&1; then
+      HEALTHY=1
+      break
+    fi
+    if (( attempt % 10 == 0 )); then
+      ACTIVE_STATE="$(systemctl show "$SERVICE" --property=ActiveState --value 2>/dev/null || true)"
+      SUB_STATE="$(systemctl show "$SERVICE" --property=SubState --value 2>/dev/null || true)"
+      log "API health check pending (${attempt}/120 seconds; systemd state: ${ACTIVE_STATE:-unknown}/${SUB_STATE:-unknown})."
+      if [[ "$ACTIVE_STATE" == "failed" ]]; then break; fi
+    fi
+    sleep 1
+  done
+  if [[ "$HEALTHY" -ne 1 ]]; then
+    show_service_diagnostics
+    restore_previous_installation
+    die "API health check failed for $VERSION. The diagnostics above show why the service did not become healthy."
+  fi
+  if [[ "$HTTPS_MODE" -eq 1 ]]; then
+    TLS_CA_BUNDLE="${CONFIG_DIR}/pki/trust/trust-roots.pem"
+    if [[ -z "$HTTPS_SERVER_NAME" || ! -s "$TLS_CA_BUNDLE" ]]; then
+      show_service_diagnostics
+      restore_previous_installation
+      die "HTTPS is enabled but the configured server name or protected trust bundle is missing."
+    fi
+    HTTPS_BIND_HOST="${HTTPS_LISTEN_ADDR%:*}"
+    case "$HTTPS_BIND_HOST" in ""|0.0.0.0) HTTPS_PROBE_IP="127.0.0.1" ;;
+      *) HTTPS_PROBE_IP="$(getent ahostsv4 "$HTTPS_BIND_HOST" | awk 'NR==1 { print $1 }')" ;;
+    esac
+    if [[ -z "$HTTPS_PROBE_IP" ]] || ! curl -fsS --noproxy '*' --cacert "$TLS_CA_BUNDLE" \
+      --resolve "${HTTPS_SERVER_NAME}:${HTTPS_PORT}:${HTTPS_PROBE_IP}" \
+      --connect-timeout 2 --max-time 3 \
+      "https://${HTTPS_SERVER_NAME}:${HTTPS_PORT}/login" >/dev/null 2>&1; then
+      show_service_diagnostics
+      restore_previous_installation
+      die "Browser HTTPS health check failed on TCP port ${HTTPS_PORT}; certificate trust and the previous release were not changed."
+    fi
+    log "HTTP API and verified browser HTTPS listener checks passed."
+  else
+    if ! curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:${UI_PORT}/login" >/dev/null 2>&1; then
+      show_service_diagnostics
+      restore_previous_installation
+      die "Web UI check failed on TCP port ${UI_PORT}; the previous installation was restored when available."
+    fi
+    log "HTTP API and web UI listener checks passed."
+  fi
+else
+  ui_warn "The service was inactive before this upgrade and remains inactive; listener checks were skipped to preserve operator intent."
+fi
+
+chown euryphos:euryphos "$DATA_DIR"
+chmod 0700 "$DATA_DIR"
+log "Euryphos $VERSION is active and passed its local SQLite health check."
+if [[ -n "$STAGED_MANIFEST_FILE" && -s "$STAGED_MANIFEST_FILE" ]]; then
+  chown euryphos:euryphos "$STAGED_MANIFEST_FILE"
+  chmod 0600 "$STAGED_MANIFEST_FILE"
+  mv -f -- "$STAGED_MANIFEST_FILE" "$MANIFEST_FILE" || die "Could not atomically publish the updated deployment manifest."
+  STAGED_MANIFEST_FILE=""
+  log "Deployment manifest updated at $MANIFEST_FILE; existing cluster node and connection entries were preserved."
+fi
+if [[ -n "$BACKUP_PATH" ]]; then
+  log "Pre-upgrade database backup retained at $BACKUP_PATH."
+fi
+log "Sign in with a local administrator username and password."
+log "Administrator account management is currently transitional; the target location is Main Server → Maintenance."
+log "Service status: systemctl status $SERVICE"
+log "Logs: journalctl -u $SERVICE -f"
+show_web_access
+offer_container_reboot
+ "$archive_list")"
+    license_member="$(grep -E '(^|/)LICENSE  local purge="${1:-0}"
+  ui_section "Removing Euryphos server"
+  if systemctl is-active --quiet "$SERVICE" 2>/dev/null; then
+    log "Stopping ${SERVICE}."
+    systemctl stop "$SERVICE" || die "Could not stop ${SERVICE}; nothing was deleted."
+  fi
+  systemctl disable "$SERVICE" >/dev/null 2>&1 || true
+  rm -f -- "/etc/systemd/system/${SERVICE}"
+  systemctl daemon-reload || die "systemd could not reload after removing the Euryphos unit."
+  systemctl reset-failed "$SERVICE" >/dev/null 2>&1 || true
+  rm -rf -- "$INSTALL_ROOT"
+  if [[ "$purge" == "1" ]]; then
+    log "Removing Euryphos configuration, SQLite database, backups, and service account."
+    rm -rf -- "$CONFIG_DIR" "$DATA_DIR"
+    if getent passwd euryphos >/dev/null 2>&1; then
+      userdel euryphos || die "Could not remove the euryphos service account."
+    fi
+    if getent group euryphos >/dev/null 2>&1; then
+      groupdel euryphos || die "Could not remove the euryphos service group."
+    fi
+    ui_ok "Euryphos and all local data have been removed."
+  else
+    ui_ok "Euryphos binaries and systemd service have been removed."
+    ui_warn "Configuration, local accounts, device credentials, SQLite database, backups, and the euryphos service account were preserved."
+    printf '  Preserved configuration: %s\n  Preserved data:          %s\n' "$CONFIG_DIR" "$DATA_DIR"
+  fi
+}
+
+
+[[ "${EUID}" -eq 0 ]] || die "Run as root inside the Debian 13 Proxmox CT."
+[[ -r /etc/os-release ]] || die "Cannot identify the operating system."
+. /etc/os-release
+[[ "${ID:-}" == "debian" && "${VERSION_ID:-}" == "13" ]] || die "This installer targets Debian 13 only."
+[[ -d /run/systemd/system ]] || die "systemd is not running. Enable systemd in the Proxmox CT before installing."
+
+ui_header
+log "Requested action: ${MODE}"
+
+if [[ "$MODE" == "reset-password" ]]; then
+  reset_primary_password
+  exit 0
+fi
+if [[ "$MODE" == "restore-database" ]]; then
+  restore_database "$@"
+  exit 0
+fi
+
+if [[ "$MODE" == "uninstall" ]]; then
+  if [[ "${2:-}" == "--purge" ]]; then
+    confirm_data_purge
+    remove_installation 1
+  else
+    remove_installation 0
+  fi
+  exit 0
+fi
+
+if [[ "$MODE" == "reinstall" && "${2:-}" == "--purge" ]]; then
+  log "Checking resources before any destructive action."
+  preflight_resources
+  confirm_data_purge
+  remove_installation 1
+  MODE="install"
+  ui_warn "Starting a clean installation with a new database. Create the primary administrator from the web setup page."
+elif [[ "$MODE" == "reinstall" && "${2:-}" == "--preserve-data" ]]; then
+  log "Reinstalling server software while preserving the SQLite database and accounts."
+  preflight_resources
+  MODE="upgrade"
+else
+  log "Install mode: ${MODE}"
+  preflight_resources
+fi
+
+# Resource and operating-system pre-flight is read-only. Complete it before
+# asking the operator to authorize package changes and release staging.
+if [[ "$MODE" == "upgrade" ]]; then
+  confirm_upgrade_window
+fi
+
+install_gh_attestation_verifier() {
+  local architecture keyring_tmp gh_version
+  architecture="$(dpkg --print-architecture)"
+  case "$architecture" in
+    amd64|arm64) ;;
+    *) die "GitHub CLI attestation verification is not configured for Debian architecture $architecture." ;;
+  esac
+
+  # Pin the official GitHub CLI repository keyring to the SHA-256 published by
+  # GitHub CLI. APT then verifies package metadata and package signatures.
+  keyring_tmp="$(mktemp)"
+  if ! curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o "$keyring_tmp"; then
+    rm -f -- "$keyring_tmp"
+    die "Could not download the official GitHub CLI signing keyring."
+  fi
+  if ! printf '%s  %s\n' \
+    "6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b" \
+    "$keyring_tmp" | sha256sum -c --status -; then
+    rm -f -- "$keyring_tmp"
+    die "The GitHub CLI signing keyring checksum does not match the published value."
+  fi
+
+  install -d -o root -g root -m 0755 /etc/apt/keyrings /etc/apt/sources.list.d
+  install -o root -g root -m 0644 "$keyring_tmp" /etc/apt/keyrings/githubcli-archive-keyring.gpg
+  rm -f -- "$keyring_tmp"
+  printf 'deb [arch=%s signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' \
+    "$architecture" > /etc/apt/sources.list.d/github-cli.list
+
+  log "Refreshing package indexes for the signed GitHub CLI repository."
+  apt-get update
+  log "Installing GitHub CLI for signed release-provenance verification."
+  apt-get install -y --no-install-recommends gh
+  command -v gh >/dev/null 2>&1 || die "GitHub CLI installation did not provide gh."
+  if ! gh attestation verify --help 2>&1 | grep -Fq -- "--signer-workflow"; then
+    die "The installed GitHub CLI does not support strict attestation signer-workflow verification."
+  fi
+  gh_version="$(gh version | awk 'NR == 1 { print $3 }')"
+  [[ "$gh_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Could not determine the installed GitHub CLI version."
+  if ! dpkg --compare-versions "$gh_version" ge "2.63.0"; then
+    die "GitHub CLI $gh_version is too old for the required SLSA attestation verification."
+  fi
+  ui_ok "GitHub CLI $gh_version is installed for SLSA provenance verification."
+}
+
+ui_section "1/5  Install operating-system dependencies"
+export DEBIAN_FRONTEND=noninteractive
+log "Refreshing Debian package indexes."
+apt-get update
+log "Installing required runtime and verification tools."
+apt-get install -y --no-install-recommends ca-certificates curl jq sqlite3 util-linux
+
+for command_name in curl jq sqlite3 sha256sum systemctl su runuser dpkg; do
+  command -v "$command_name" >/dev/null 2>&1 || die "Required command not found after package installation: $command_name"
+done
+
+if [[ "${EURYPHOS_SOURCE_BUILD:-0}" != "1" ]]; then
+  install_gh_attestation_verifier
+fi
+
+if ! getent passwd euryphos >/dev/null 2>&1; then
+  useradd --system --home-dir "$DATA_DIR" --create-home --shell /usr/sbin/nologin --user-group euryphos
+fi
+
+# NATS is a separately sandboxed service identity. It is provisioned now so
+# PKI slots can be created with least-privilege ownership before its runtime
+# is installed in the next P1.6.4.4 increment.
+if ! getent group nats >/dev/null 2>&1; then
+  groupadd --system nats
+fi
+if ! getent passwd nats >/dev/null 2>&1; then
+  useradd --system --gid nats --home-dir /var/lib/nats --no-create-home --shell /usr/sbin/nologin nats
+fi
+[[ "$(id -gn nats 2>/dev/null || true)" == "nats" ]] || die "The nats service account must use the dedicated nats primary group."
+if id -nG nats | tr ' ' '\n' | grep -qx euryphos; then
+  die "The nats service account must not belong to the euryphos group; that would expose Master private keys."
+fi
+if id -nG euryphos | tr ' ' '\n' | grep -qx nats; then
+  die "The euryphos service account must not belong to the nats group; that would expose NATS private keys."
+fi
+
+install -d -o root -g root -m 0755 "$INSTALL_ROOT" "$RELEASES_DIR"
+# Configuration and PKI parents are root-owned. Private keys remain
+# readable only by the owning service group; public identity metadata is readable.
+install -d -o root -g root -m 0755 "$CONFIG_DIR"
+install -d -o euryphos -g euryphos -m 0700 "$DATA_DIR"
+install -d -o euryphos -g euryphos -m 0700 "$MANIFEST_DIR"
+install -d -o euryphos -g euryphos -m 0700 "$BACKUP_DIR"
+
+if [[ -f "$ENV_FILE" ]]; then
+  [[ "$MODE" != "upgrade" || -s "$ENV_FILE" ]] || die "The existing configuration file is empty; refusing to replace it."
+  log "Existing server configuration found; listener and database settings will be preserved."
+else
+  [[ "$MODE" != "upgrade" ]] || die "No existing installation configuration found; use install for a first installation."
+  tmp_config="$(mktemp "${CONFIG_DIR}/euryphos.env.XXXXXX")"
+  cat > "$tmp_config" <<EOF
+EURYPHOS_DB_PATH=${DATA_DIR}/euryphos.db
+EURYPHOS_LISTEN=0.0.0.0:8080
+EURYPHOS_API_LISTEN=0.0.0.0:80
+EURYPHOS_AUTO_MIGRATE=true
+EURYPHOS_COOKIE_SECURE=true
+EOF
+  chown root:root "$tmp_config"
+  chmod 0600 "$tmp_config"
+  mv "$tmp_config" "$ENV_FILE"
+  log "Created server configuration at $ENV_FILE."
+fi
+
+read_env_value() {
+  local key="$1"
+  awk -F= -v key="$key" '$1 == key { value=substr($0,index($0,"=")+1) } END { print value }' "$ENV_FILE"
+}
+
+# The online-presence and stale-job values now live in the database-backed
+# configuration service. Remove only the old installer-seeded defaults so the
+# Maintenance UI can manage them. Preserve non-default operator overrides.
+migrate_runtime_setting_defaults() {
+  local key="$1" default="$2" current temporary
+  current="$(read_env_value "$key")"
+  [[ "$current" == "$default" ]] || return 0
+  temporary="$(mktemp "\${CONFIG_DIR}/euryphos.env.XXXXXX")"
+  awk -F= -v key="$key" '$1 != key' "$ENV_FILE" > "$temporary" || {
+    rm -f "$temporary"
+    die "Could not migrate default runtime setting $key."
+  }
+  chown root:root "$temporary"
+  chmod 0600 "$temporary"
+  mv "$temporary" "$ENV_FILE"
+  log "Moved the default $key value into the database-backed server configuration."
+}
+if [[ "$MODE" == "install" || "$MODE" == "upgrade" ]]; then
+  migrate_runtime_setting_defaults EURYPHOS_ONLINE_GRACE_SECONDS 90
+  migrate_runtime_setting_defaults EURYPHOS_JOB_STALE_SECONDS 180
+fi
+
+validate_deployment_manifest() {
+  [[ -e "$MANIFEST_FILE" ]] || return 0
+  [[ -f "$MANIFEST_FILE" && ! -L "$MANIFEST_FILE" ]] || die "The deployment manifest must be a regular file, not a symlink or special file."
+  local manifest_size
+  manifest_size="$(stat -c '%s' -- "$MANIFEST_FILE" 2>/dev/null || printf '0')"
+  [[ "$manifest_size" =~ ^[0-9]+$ && "$manifest_size" -gt 0 && "$manifest_size" -le 1048576 ]] || die "The existing deployment manifest is empty or exceeds the 1 MiB safety limit."
+  jq -e '
+    type == "object" and
+    .schema_version == 1 and
+    (.deployment_id | type == "string" and length > 0) and
+    (.master_node_id | type == "string" and length > 0) and
+    (.nodes | type == "array" and length > 0 and length <= 1024) and
+    (.master_node_id as $master | any(.nodes[]; .id == $master)) and
+    ([.nodes[].id] | length == (unique | length))
+  ' "$MANIFEST_FILE" >/dev/null 2>&1 || die "The existing deployment manifest is invalid or uses an unsupported schema. It was not overwritten."
+}
+
+stage_deployment_manifest() {
+  local now hostname_value fqdn_value addresses_json architecture node_id deployment_id master_node_id
+  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  hostname_value="$(hostname 2>/dev/null || printf 'unknown')"
+  fqdn_value="$(hostname -f 2>/dev/null || printf '%s' "$hostname_value")"
+  addresses_json="$(hostname -I 2>/dev/null | awk '{$1=$1; print}' | jq -Rsc 'split(" ") | map(select(length > 0))')"
+  architecture="$(uname -m)"
+  case "$architecture" in
+    x86_64|amd64) architecture="amd64" ;;
+    aarch64|arm64) architecture="arm64" ;;
+  esac
+
+  STAGED_MANIFEST_FILE="$(mktemp "${MANIFEST_DIR}/.manifest.json.XXXXXX")"
+  if [[ -e "$MANIFEST_FILE" || -L "$MANIFEST_FILE" ]]; then
+    validate_deployment_manifest
+    master_node_id="$(jq -er '.master_node_id' "$MANIFEST_FILE")" || die "Could not read the master node identity from the deployment manifest."
+    jq -e --arg master "$master_node_id" '.nodes | any(.[]; .id == $master)' "$MANIFEST_FILE" >/dev/null || die "The deployment manifest does not contain its declared master node."
+    jq --arg master "$master_node_id" --arg now "$now" --arg version "$VERSION" '
+      .updated_at = $now
+      | .nodes |= map(
+          if .id == $master then
+            .last_observed_at = $now
+            | .components = (
+                (.components // [])
+                | if any(.[]; .name == "master") then
+                    map(if .name == "master" then .state = "installed" | .version = $version else . end)
+                  else
+                    . + [{"name":"master","state":"installed","version":$version}]
+                  end
+              )
+          else . end
+        )
+    ' "$MANIFEST_FILE" > "$STAGED_MANIFEST_FILE" || die "Could not stage the updated deployment manifest."
+  else
+    deployment_id="$(cat /proc/sys/kernel/random/uuid 2>/dev/null)" || die "Could not generate a deployment identity."
+    node_id="$(cat /proc/sys/kernel/random/uuid 2>/dev/null)" || die "Could not generate a master node identity."
+    jq -n \
+      --arg deployment_id "$deployment_id" \
+      --arg node_id "$node_id" \
+      --arg now "$now" \
+      --arg hostname "$hostname_value" \
+      --arg fqdn "$fqdn_value" \
+      --arg architecture "$architecture" \
+      --arg version "$VERSION" \
+      --argjson addresses "$addresses_json" '
+      {
+        schema_version: 1,
+        deployment_id: $deployment_id,
+        profile: "single-node-sqlite",
+        created_at: $now,
+        updated_at: $now,
+        master_node_id: $node_id,
+        nodes: [{
+          id: $node_id,
+          hostname: $hostname,
+          fqdn: $fqdn,
+          addresses: $addresses,
+          platform: {family:"debian", version:"13", architecture:$architecture},
+          roles: ["master", "database"],
+          management: {
+            transport:"ssh",
+            host:$fqdn,
+            port:22,
+            auth_method:"ssh_agent_or_client_config",
+            privilege_escalation:"sudo"
+          },
+          components: [
+            {name:"master", state:"installed", version:$version},
+            {name:"database", state:"active", engine:"sqlite", placement:"embedded"}
+          ],
+          last_observed_at: $now
+        }]
+      }
+    ' > "$STAGED_MANIFEST_FILE" || die "Could not create the initial deployment manifest."
+  fi
+
+  jq -e '
+    type == "object" and
+    .schema_version == 1 and
+    (.deployment_id | type == "string" and length > 0) and
+    (.master_node_id | type == "string" and length > 0) and
+    (.nodes | type == "array" and length > 0) and
+    (.master_node_id as $master | any(.nodes[]; .id == $master))
+  ' "$STAGED_MANIFEST_FILE" >/dev/null 2>&1 || die "The staged deployment manifest failed validation."
+  chown euryphos:euryphos "$STAGED_MANIFEST_FILE"
+  chmod 0600 "$STAGED_MANIFEST_FILE"
+  log "Deployment manifest staged with the installed Master version; cluster topology and credentials remain untouched."
+}
+
+# Retire legacy server-wide bearer secrets when upgrading from older versions.
+if grep -qE '^EURYPHOS_(ADMIN|ENROLLMENT)_TOKEN=' "$ENV_FILE"; then
+  legacy_tmp="$(mktemp "${CONFIG_DIR}/euryphos.env.XXXXXX")"
+  awk '$0 !~ /^EURYPHOS_(ADMIN|ENROLLMENT)_TOKEN=/' "$ENV_FILE" > "$legacy_tmp"
+  chown root:root "$legacy_tmp"
+  chmod 0600 "$legacy_tmp"
+  mv "$legacy_tmp" "$ENV_FILE"
+  log "Removed retired global administrator and enrollment tokens."
+fi
+
+if ! grep -q '^EURYPHOS_API_LISTEN=' "$ENV_FILE"; then
+  printf '\nEURYPHOS_API_LISTEN=0.0.0.0:80\n' >> "$ENV_FILE"
+  chown root:root "$ENV_FILE"
+  chmod 0600 "$ENV_FILE"
+  log "Added the API listener on TCP port 80; existing secrets and database settings were preserved."
+fi
+
+DB_PATH="$(read_env_value EURYPHOS_DB_PATH)"
+DB_PATH="${DB_PATH:-${DATA_DIR}/euryphos.db}"
+DB_PATH="${DB_PATH#\"}"
+DB_PATH="${DB_PATH%\"}"
+[[ "$DB_PATH" == /var/lib/euryphos/* ]] || die "EURYPHOS_DB_PATH must remain under /var/lib/euryphos for service sandboxing and automatic backups."
+[[ "$DB_PATH" != *"'"* && "$DB_PATH" != *$'\n'* ]] || die "EURYPHOS_DB_PATH contains unsupported characters."
+install -d -o euryphos -g euryphos -m 0700 "$(dirname "$DB_PATH")"
+
+ARCH="$(uname -m)"
+case "$ARCH" in
+  x86_64|amd64) ARCH="amd64" ;;
+  aarch64|arm64) ARCH="arm64" ;;
+  *) die "Unsupported Proxmox CT architecture: $(uname -m). Supported architectures are amd64 and arm64." ;;
+esac
+
+TMP_DIR="$(mktemp -d)"
+STAGED_MANIFEST_FILE=""
+trap '[[ -z "${STAGED_MANIFEST_FILE:-}" ]] || rm -f -- "$STAGED_MANIFEST_FILE"; rm -rf "$TMP_DIR"' EXIT
+ARCHIVE="euryphos-linux-${ARCH}.tar.gz"
+
+ui_section "2/5  Obtain server software"
+if [[ "${EURYPHOS_SOURCE_BUILD:-0}" == "1" ]]; then
+  log "Source-build mode enabled; resolving the current main commit."
+  apt-get install -y --no-install-recommends golang-go
+
+  GO_VERSION="$(go env GOVERSION)"
+  if [[ "$GO_VERSION" =~ ^go([0-9]+)\.([0-9]+) ]]; then
+    GO_MAJOR="${BASH_REMATCH[1]}"
+    GO_MINOR="${BASH_REMATCH[2]}"
+  else
+    die "Could not parse the installed Go version: $GO_VERSION"
+  fi
+  if (( GO_MAJOR < 1 || (GO_MAJOR == 1 && GO_MINOR < 23) )); then
+    die "Source builds require Go 1.23 or later; found $GO_VERSION."
+  fi
+
+  api_headers=(-H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28")
+  if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+    api_headers+=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+  fi
+  if [[ -n "${EURYPHOS_SOURCE_SHA:-}" ]]; then
+    SOURCE_SHA="$EURYPHOS_SOURCE_SHA"
+    log "Using the source commit pinned by the remote deployment updater."
+  else
+    SOURCE_SHA="$(curl -fsSL "${api_headers[@]}" "${API}/commits/main" | jq -er '.sha')" || die "Could not resolve the current public main commit."
+  fi
+  [[ "$SOURCE_SHA" =~ ^[[:xdigit:]]{40}$ ]] || die "GitHub returned an invalid source commit SHA."
+
+  SOURCE_DIR="${TMP_DIR}/source"
+  PACKAGE_DIR="${TMP_DIR}/package"
+  mkdir -m 0700 "$SOURCE_DIR" "$PACKAGE_DIR"
+  log "Downloading source commit ${SOURCE_SHA:0:12} and building Linux $ARCH."
+  curl -fsSL "${API}/tarball/${SOURCE_SHA}" -o "${TMP_DIR}/source.tar.gz" || die "Could not download the source archive."
+  tar -tzf "${TMP_DIR}/source.tar.gz" >/dev/null || die "The source archive is invalid."
+  tar --no-same-owner --no-same-permissions -xzf "${TMP_DIR}/source.tar.gz" --strip-components=1 -C "$SOURCE_DIR"
+  for required_source in go.mod cmd/euryphos-server/main.go cmd/euryphos-pki/main.go deploy/euryphos.service deploy/euryphos-nats.service LICENSE; do
+    [[ -f "${SOURCE_DIR}/${required_source}" ]] || die "Source archive is missing ${required_source}."
+  done
+
+  if ! (
+    cd "$SOURCE_DIR"
+    GOTOOLCHAIN=local GOMODCACHE="${TMP_DIR}/gomodcache" GOCACHE="${TMP_DIR}/gocache" \
+      CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" \
+      go build -trimpath -ldflags="-s -w" -o "${TMP_DIR}/euryphos-server" ./cmd/euryphos-server && \
+    GOTOOLCHAIN=local GOMODCACHE="${TMP_DIR}/gomodcache" GOCACHE="${TMP_DIR}/gocache" \
+      CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" \
+      go build -trimpath -ldflags="-s -w" -o "${TMP_DIR}/euryphos-pki" ./cmd/euryphos-pki
+  ); then
+    die "Building the Euryphos server and PKI helper from source failed."
+  fi
+
+  install -m 0755 "${TMP_DIR}/euryphos-server" "${PACKAGE_DIR}/euryphos-server"
+  install -m 0755 "${TMP_DIR}/euryphos-pki" "${PACKAGE_DIR}/euryphos-pki"
+  install -m 0644 "${SOURCE_DIR}/deploy/euryphos.service" "${PACKAGE_DIR}/euryphos.service"
+  install -m 0644 "${SOURCE_DIR}/deploy/euryphos-nats.service" "${PACKAGE_DIR}/euryphos-nats.service"
+  install -m 0644 "${SOURCE_DIR}/LICENSE" "${PACKAGE_DIR}/LICENSE"
+  VERSION="main-${SOURCE_SHA:0:12}"
+  printf '%s\n' "$VERSION" > "${PACKAGE_DIR}/VERSION"
+  tar -C "$PACKAGE_DIR" -czf "${TMP_DIR}/${ARCHIVE}" .
+  EXPECTED_SHA="$(sha256sum "${TMP_DIR}/${ARCHIVE}" | awk '{ print $1 }')"
+  log "Built test package $VERSION from source."
+else
+  api_headers=(-H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28")
+  asset_headers=(-H "Accept: application/octet-stream" -H "X-GitHub-Api-Version: 2022-11-28")
+  if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+    api_headers+=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+    asset_headers+=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+  fi
+
+  if [[ -n "${EURYPHOS_VERSION:-}" ]]; then
+    RELEASE_URL="${API}/releases/tags/${EURYPHOS_VERSION}"
+  else
+    RELEASE_URL="${API}/releases/latest"
+  fi
+
+  log "Resolving the GitHub release."
+  if ! RELEASE_JSON="$(curl -fsSL "${api_headers[@]}" "$RELEASE_URL")"; then
+    die "Could not read the requested GitHub release. A published release is required; use EURYPHOS_SOURCE_BUILD=1 for an untagged test build."
+  fi
+
+  VERSION="$(jq -er '.tag_name' <<< "$RELEASE_JSON")" || die "GitHub response did not contain a release tag."
+  ARCHIVE_ID="$(jq -er --arg name "$ARCHIVE" '.assets[] | select(.name == $name) | .id' <<< "$RELEASE_JSON")" || die "Release $VERSION has no asset named $ARCHIVE."
+  CHECKSUM_ID="$(jq -er '.assets[] | select(.name == "SHA256SUMS") | .id' <<< "$RELEASE_JSON")" || die "Release $VERSION has no SHA256SUMS asset."
+
+  log "Downloading $VERSION for Linux $ARCH."
+  curl -fsSL -L "${asset_headers[@]}" "${API}/releases/assets/${ARCHIVE_ID}" -o "${TMP_DIR}/${ARCHIVE}"
+  curl -fsSL -L "${asset_headers[@]}" "${API}/releases/assets/${CHECKSUM_ID}" -o "${TMP_DIR}/SHA256SUMS"
+
+  EXPECTED_SHA="$(awk -v name="$ARCHIVE" '$2 == name { print $1; exit }' "${TMP_DIR}/SHA256SUMS")"
+fi
+
+ui_section "3/5  Verify and stage server package"
+[[ "$EXPECTED_SHA" =~ ^[[:xdigit:]]{64}$ ]] || die "The expected SHA-256 checksum is missing or invalid."
+printf '%s  %s\n' "$EXPECTED_SHA" "$ARCHIVE" | (cd "$TMP_DIR" && sha256sum -c -) || die "Package checksum verification failed."
+
+if [[ "${EURYPHOS_SOURCE_BUILD:-0}" != "1" ]]; then
+  [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]] ||
+    die "The selected release tag is not a supported semantic version."
+  command -v gh >/dev/null 2>&1 || die "GitHub CLI is required to verify release provenance."
+  local_signer_workflow="github.com/${OWNER}/${REPO}/.github/workflows/release.yml"
+  expected_source_ref="refs/tags/${VERSION}"
+
+  log "Verifying signed SLSA provenance for the Linux package."
+  if ! gh attestation verify "${TMP_DIR}/${ARCHIVE}" \
+    --repo "${OWNER}/${REPO}" \
+    --signer-workflow "$local_signer_workflow" \
+    --source-ref "$expected_source_ref" \
+    --predicate-type "https://slsa.dev/provenance/v1" \
+    --cert-oidc-issuer "https://token.actions.githubusercontent.com" \
+    --deny-self-hosted-runners; then
+    die "The release archive does not have valid provenance from the expected Euryphos release workflow and tag."
+  fi
+  if ! gh attestation verify "${TMP_DIR}/SHA256SUMS" \
+    --repo "${OWNER}/${REPO}" \
+    --signer-workflow "$local_signer_workflow" \
+    --source-ref "$expected_source_ref" \
+    --predicate-type "https://slsa.dev/provenance/v1" \
+    --cert-oidc-issuer "https://token.actions.githubusercontent.com" \
+    --deny-self-hosted-runners; then
+    die "SHA256SUMS does not have valid provenance from the expected Euryphos release workflow and tag."
+  fi
+  ui_ok "Release archive and SHA256SUMS provenance are valid for ${VERSION}."
+fi
+
+VERSION_DIR_NAME="${VERSION//[^A-Za-z0-9._-]/_}-${EXPECTED_SHA:0:12}"
+NEW_RELEASE="${RELEASES_DIR}/${VERSION_DIR_NAME}"
+if [[ ! -d "$NEW_RELEASE" ]]; then
+  STAGE_DIR="${RELEASES_DIR}/.${VERSION_DIR_NAME}.tmp.$$"
+  mkdir -m 0755 "$STAGE_DIR"
+  if ! tar -tzf "${TMP_DIR}/${ARCHIVE}" > "${TMP_DIR}/archive.list"; then
+    rm -rf "$STAGE_DIR"
+    die "Could not read the GitHub release archive."
+  fi
+  if grep -Eq '(^/|(^|/)\.\.(/|$))' "${TMP_DIR}/archive.list"; then
+    rm -rf "$STAGE_DIR"
+    die "Release archive contains an unsafe path."
+  fi
+  for required_file in ./euryphos-server ./euryphos-pki ./euryphos.service ./euryphos-nats.service ./LICENSE ./VERSION; do
+    grep -Fxq "$required_file" "${TMP_DIR}/archive.list" || {
+      rm -rf "$STAGE_DIR"
+      die "Release archive is missing $required_file."
+    }
+  done
+  if ! tar --no-same-owner --no-same-permissions -xzf "${TMP_DIR}/${ARCHIVE}" -C "$STAGE_DIR"; then
+    rm -rf "$STAGE_DIR"
+    die "Could not unpack the GitHub release."
+  fi
+  [[ -x "${STAGE_DIR}/euryphos-server" ]] || { rm -rf "$STAGE_DIR"; die "Release archive is missing euryphos-server."; }
+  [[ -x "${STAGE_DIR}/euryphos-pki" ]] || { rm -rf "$STAGE_DIR"; die "Release archive is missing euryphos-pki."; }
+  [[ -f "${STAGE_DIR}/euryphos.service" ]] || { rm -rf "$STAGE_DIR"; die "Release archive is missing euryphos.service."; }
+  [[ -f "${STAGE_DIR}/euryphos-nats.service" ]] || { rm -rf "$STAGE_DIR"; die "Release archive is missing euryphos-nats.service."; }
+  [[ "$(cat "${STAGE_DIR}/VERSION")" == "$VERSION" ]] || { rm -rf "$STAGE_DIR"; die "Release archive version does not match the GitHub release tag."; }
+  chmod 0755 "${STAGE_DIR}/euryphos-server" "${STAGE_DIR}/euryphos-pki"
+  chown -R root:root "$STAGE_DIR"
+  # The installer runs with umask 077; explicitly restore traversal permissions
+  # after staging so the unprivileged systemd account can enter the release.
+  chmod 0755 "$STAGE_DIR"
+  mv "$STAGE_DIR" "$NEW_RELEASE"
+fi
+
+# Also repair a previously staged release that was created with the restrictive
+# umask by an earlier installer revision. The executable bit alone is not enough:
+# every parent directory must be searchable by the service account.
+chmod 0755 "$INSTALL_ROOT" "$RELEASES_DIR" "$NEW_RELEASE"
+chmod 0755 "${NEW_RELEASE}/euryphos-server" "${NEW_RELEASE}/euryphos-pki"
+chown root:root "$NEW_RELEASE" "${NEW_RELEASE}/euryphos-server" "${NEW_RELEASE}/euryphos-pki"
+if ! su -s /bin/sh euryphos -c 'test -x "$1" && test -r "$1"' sh "${NEW_RELEASE}/euryphos-server"; then
+  die "The euryphos service account cannot traverse to or execute the staged server binary; refusing to switch the active installation."
+fi
+log "Verified that the euryphos service account can access the server binary."
+
+# Apply the narrowly defined legacy PKI ownership transition only after the
+# upgrade approval above and before the candidate service is restarted.
+"${NEW_RELEASE}/euryphos-pki" ensure-layout || die "Could not safely prepare role-isolated PKI storage; the previous service release remains active."
+
+# Stage the authoritative cluster manifest before the maintenance window. The
+# live file is replaced only after the updated Master passes its health checks.
+stage_deployment_manifest
+
+ui_section "4/5  Preserve data and activate service"
+OLD_TARGET="$(readlink -f "$CURRENT_LINK" 2>/dev/null || true)"
+if [[ -e "$CURRENT_LINK" && ! -L "$CURRENT_LINK" ]]; then
+  die "$CURRENT_LINK exists but is not a symbolic link; refusing to replace it."
+fi
+
+# Refresh systemd's view before deciding whether there is a service to stop.
+systemctl daemon-reload || die "Could not reload systemd unit definitions."
+
+UNIT_LOAD_STATE="$(systemctl show "$SERVICE" --property=LoadState --value 2>/dev/null || true)"
+UNIT_ACTIVE_STATE="not-loaded"
+if [[ "$UNIT_LOAD_STATE" == "loaded" ]]; then
+  UNIT_ACTIVE_STATE="$(systemctl show "$SERVICE" --property=ActiveState --value 2>/dev/null || true)"
+fi
+
+WAS_INSTALLED=0
+SERVICE_WAS_ACTIVE=0
+if [[ -n "$OLD_TARGET" || "$UNIT_LOAD_STATE" == "loaded" ]]; then
+  WAS_INSTALLED=1
+fi
+
+case "$UNIT_ACTIVE_STATE" in
+  active|activating|reloading|deactivating)
+    SERVICE_WAS_ACTIVE=1
+    log "The active Euryphos service remains online until release staging is complete and the final maintenance window begins."
+    ;;
+  inactive|failed|dead|not-loaded)
+    log "The Euryphos service is not active (systemd state: $UNIT_ACTIVE_STATE); its inactive state will be preserved."
+    ;;
+  *)
+    die "Cannot safely determine whether $SERVICE is running (load state: $UNIT_LOAD_STATE; active state: $UNIT_ACTIVE_STATE)."
+    ;;
+esac
+
+# Binary download, checksum validation, build, and release staging are complete.
+# The single operator approval authorizes activation after a verified backup; do not prompt again.
+confirm_service_activation
+
+# Stop only the Euryphos application service after the operator approves activation.
+# SQLite is embedded in this process, so it has no separate daemon to restart.
+if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+  log "Stopping $SERVICE for the final database backup and release activation."
+  systemctl stop "$SERVICE" || die "Could not stop active $SERVICE; the active release link was not changed."
+fi
+
+BACKUP_PATH=""
+if [[ -s "$DB_PATH" ]]; then
+  BACKUP_PATH="${BACKUP_DIR}/euryphos-$(date -u +%Y%m%dT%H%M%SZ)-${VERSION_DIR_NAME}.sqlite"
+  log "Creating the final pre-upgrade SQLite backup with the application stopped: $BACKUP_PATH."
+  if ! sqlite3 "$DB_PATH" ".backup '$BACKUP_PATH'"; then
+    if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+      systemctl start "$SERVICE" || log "WARNING: the previous Euryphos service could not be restarted after backup failure."
+    fi
+    die "SQLite backup failed; the previous release remains active."
+  fi
+  BACKUP_CHECK="$(sqlite3 "$BACKUP_PATH" 'PRAGMA integrity_check;' 2>/dev/null || true)"
+  if [[ "$BACKUP_CHECK" != "ok" ]]; then
+    rm -f "$BACKUP_PATH"
+    if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+      systemctl start "$SERVICE" || log "WARNING: the previous Euryphos service could not be restarted after backup validation failure."
+    fi
+    die "SQLite backup integrity check failed; the previous release remains active."
+  fi
+  chown root:root "$BACKUP_PATH"
+  chmod 0600 "$BACKUP_PATH"
+fi
+
+atomic_link() {
+  local target="$1"
+  local temporary="${CURRENT_LINK}.tmp.$$"
+  rm -f "$temporary"
+  ln -s "$target" "$temporary"
+  mv -Tf "$temporary" "$CURRENT_LINK"
+}
+
+restore_previous_installation() {
+  log "The new service did not become healthy; restoring the previous installation."
+  systemctl stop "$SERVICE" >/dev/null 2>&1 || true
+  if [[ -n "$OLD_TARGET" && -x "${OLD_TARGET}/euryphos-server" ]]; then
+    atomic_link "$OLD_TARGET"
+    if [[ -f "${OLD_TARGET}/euryphos.service" ]]; then
+      install -o root -g root -m 0644 "${OLD_TARGET}/euryphos.service" "/etc/systemd/system/${SERVICE}"
+    fi
+  else
+    rm -f "$CURRENT_LINK"
+  fi
+  if [[ -n "$BACKUP_PATH" && -s "$BACKUP_PATH" ]]; then
+    rm -f "${DB_PATH}-wal" "${DB_PATH}-shm"
+    install -o euryphos -g euryphos -m 0600 "$BACKUP_PATH" "$DB_PATH"
+    log "Restored the pre-upgrade SQLite backup."
+  fi
+  systemctl daemon-reload
+  if [[ -n "$OLD_TARGET" && -x "${OLD_TARGET}/euryphos-server" ]]; then
+    if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+      systemctl start "$SERVICE" || log "WARNING: the previous service version did not restart automatically."
+    else
+      log "The previous service was not running before the update; leaving it stopped after rollback."
+    fi
+  else
+    systemctl disable "$SERVICE" >/dev/null 2>&1 || true
+  fi
+}
+
+show_service_diagnostics() {
+  log "Service diagnostics:"
+  systemctl status "$SERVICE" --no-pager -l 2>&1 | tail -n 60 || true
+  log "Recent service journal:"
+  journalctl -u "$SERVICE" -n 80 --no-pager 2>&1 | tail -n 80 || true
+}
+
+if ! atomic_link "$NEW_RELEASE"; then
+  show_service_diagnostics
+  restore_previous_installation
+  die "Could not switch the active release link; the previous installation was restored when available."
+fi
+if ! install -o root -g root -m 0644 "${NEW_RELEASE}/euryphos.service" "/etc/systemd/system/${SERVICE}"; then
+  show_service_diagnostics
+  restore_previous_installation
+  die "Could not install the updated systemd unit; the previous installation was restored when available."
+fi
+log "Reloading systemd and enabling ${SERVICE}."
+if ! systemctl daemon-reload; then
+  show_service_diagnostics
+  restore_previous_installation
+  die "systemd could not reload the updated service definition; the previous installation was restored when available."
+fi
+if ! systemctl enable "$SERVICE"; then
+  show_service_diagnostics
+  restore_previous_installation
+  die "systemd could not enable the updated service; the previous installation was restored when available."
+fi
+
+VERIFY_SERVICE=1
+if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+  log "Restarting only $SERVICE to activate $VERSION."
+  if ! systemctl restart "$SERVICE"; then
+    show_service_diagnostics
+    restore_previous_installation
+    die "The updated Euryphos service failed to restart. The previous installation was restored when available."
+  fi
+elif [[ "$WAS_INSTALLED" -eq 1 ]]; then
+  VERIFY_SERVICE=0
+  log "Preserving the previously inactive service state; the updated release will be used on its next start."
+else
+  log "Starting $SERVICE for the first installation."
+  if ! systemctl start "$SERVICE"; then
+    show_service_diagnostics
+    restore_previous_installation
+    die "The initial Euryphos service start failed."
+  fi
+fi
+
+API_LISTEN_ADDR="$(read_env_value EURYPHOS_API_LISTEN)"
+API_LISTEN_ADDR="${API_LISTEN_ADDR:-:80}"
+API_PORT="${API_LISTEN_ADDR##*:}"
+HTTPS_ENABLED="$(read_env_value EURYPHOS_HTTPS_ENABLED)"
+HTTPS_ENABLED="${HTTPS_ENABLED,,}"
+HTTPS_MODE=0
+case "$HTTPS_ENABLED" in true|1|t) HTTPS_MODE=1 ;; esac
+UI_LISTEN_ADDR="$(read_env_value EURYPHOS_LISTEN)"
+UI_LISTEN_ADDR="${UI_LISTEN_ADDR:-:8080}"
+UI_PORT="${UI_LISTEN_ADDR##*:}"
+HTTPS_LISTEN_ADDR="$(read_env_value EURYPHOS_HTTPS_LISTEN)"
+HTTPS_LISTEN_ADDR="${HTTPS_LISTEN_ADDR:-:443}"
+HTTPS_PORT="${HTTPS_LISTEN_ADDR##*:}"
+HTTPS_SERVER_NAME="$(read_env_value EURYPHOS_HTTPS_SERVER_NAME)"
+if [[ "$HTTPS_MODE" -eq 1 ]]; then
+  listeners=("$API_PORT" "$HTTPS_PORT")
+else
+  listeners=("$API_PORT" "$UI_PORT")
+fi
+for listener in "${listeners[@]}"; do
+  [[ "$listener" =~ ^[0-9]{1,5}$ && "$listener" -gt 0 && "$listener" -le 65535 ]] || {
+    show_service_diagnostics
+    restore_previous_installation
+    die "Configured Euryphos listener addresses must end in valid TCP port numbers."
+  }
+done
+if [[ "$VERIFY_SERVICE" -eq 1 ]]; then
+  log "Waiting for API health on 127.0.0.1:${API_PORT} (up to 120 seconds)."
+  HEALTHY=0
+  for attempt in {1..120}; do
+    if curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:${API_PORT}/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null 2>&1; then
+      HEALTHY=1
+      break
+    fi
+    if (( attempt % 10 == 0 )); then
+      ACTIVE_STATE="$(systemctl show "$SERVICE" --property=ActiveState --value 2>/dev/null || true)"
+      SUB_STATE="$(systemctl show "$SERVICE" --property=SubState --value 2>/dev/null || true)"
+      log "API health check pending (${attempt}/120 seconds; systemd state: ${ACTIVE_STATE:-unknown}/${SUB_STATE:-unknown})."
+      if [[ "$ACTIVE_STATE" == "failed" ]]; then break; fi
+    fi
+    sleep 1
+  done
+  if [[ "$HEALTHY" -ne 1 ]]; then
+    show_service_diagnostics
+    restore_previous_installation
+    die "API health check failed for $VERSION. The diagnostics above show why the service did not become healthy."
+  fi
+  if [[ "$HTTPS_MODE" -eq 1 ]]; then
+    TLS_CA_BUNDLE="${CONFIG_DIR}/pki/trust/trust-roots.pem"
+    if [[ -z "$HTTPS_SERVER_NAME" || ! -s "$TLS_CA_BUNDLE" ]]; then
+      show_service_diagnostics
+      restore_previous_installation
+      die "HTTPS is enabled but the configured server name or protected trust bundle is missing."
+    fi
+    HTTPS_BIND_HOST="${HTTPS_LISTEN_ADDR%:*}"
+    case "$HTTPS_BIND_HOST" in ""|0.0.0.0) HTTPS_PROBE_IP="127.0.0.1" ;;
+      *) HTTPS_PROBE_IP="$(getent ahostsv4 "$HTTPS_BIND_HOST" | awk 'NR==1 { print $1 }')" ;;
+    esac
+    if [[ -z "$HTTPS_PROBE_IP" ]] || ! curl -fsS --noproxy '*' --cacert "$TLS_CA_BUNDLE" \
+      --resolve "${HTTPS_SERVER_NAME}:${HTTPS_PORT}:${HTTPS_PROBE_IP}" \
+      --connect-timeout 2 --max-time 3 \
+      "https://${HTTPS_SERVER_NAME}:${HTTPS_PORT}/login" >/dev/null 2>&1; then
+      show_service_diagnostics
+      restore_previous_installation
+      die "Browser HTTPS health check failed on TCP port ${HTTPS_PORT}; certificate trust and the previous release were not changed."
+    fi
+    log "HTTP API and verified browser HTTPS listener checks passed."
+  else
+    if ! curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:${UI_PORT}/login" >/dev/null 2>&1; then
+      show_service_diagnostics
+      restore_previous_installation
+      die "Web UI check failed on TCP port ${UI_PORT}; the previous installation was restored when available."
+    fi
+    log "HTTP API and web UI listener checks passed."
+  fi
+else
+  ui_warn "The service was inactive before this upgrade and remains inactive; listener checks were skipped to preserve operator intent."
+fi
+
+chown euryphos:euryphos "$DATA_DIR"
+chmod 0700 "$DATA_DIR"
+log "Euryphos $VERSION is active and passed its local SQLite health check."
+if [[ -n "$STAGED_MANIFEST_FILE" && -s "$STAGED_MANIFEST_FILE" ]]; then
+  chown euryphos:euryphos "$STAGED_MANIFEST_FILE"
+  chmod 0600 "$STAGED_MANIFEST_FILE"
+  mv -f -- "$STAGED_MANIFEST_FILE" "$MANIFEST_FILE" || die "Could not atomically publish the updated deployment manifest."
+  STAGED_MANIFEST_FILE=""
+  log "Deployment manifest updated at $MANIFEST_FILE; existing cluster node and connection entries were preserved."
+fi
+if [[ -n "$BACKUP_PATH" ]]; then
+  log "Pre-upgrade database backup retained at $BACKUP_PATH."
+fi
+log "Sign in with a local administrator username and password."
+log "Administrator account management is currently transitional; the target location is Main Server → Maintenance."
+log "Service status: systemctl status $SERVICE"
+log "Logs: journalctl -u $SERVICE -f"
+show_web_access
+offer_container_reboot
+ "$archive_list")"
+
+    stage="$NATS_COMPONENTS_DIR/.v2.15.3.tmp.$"
+    mkdir -m 0700 "$stage"
+    if ! tar --no-same-owner --no-same-permissions -xzf "$archive" -C "$stage" "$binary_member" "$license_member"; then
+      rm -rf -- "$stage"
+      die "Could not extract the verified NATS Server binary and license."
+    fi
+    binary_member="$stage/$binary_member"
+    license_member="$stage/$license_member"
+    [[ -f "$binary_member" && ! -L "$binary_member" && -x "$binary_member" ]] || { rm -rf -- "$stage"; die "NATS archive did not contain a regular executable server binary."; }
+    [[ -f "$license_member" && ! -L "$license_member" ]] || { rm -rf -- "$stage"; die "NATS archive did not contain a regular license file."; }
+    "$binary_member" --version 2>&1 | grep -Fq "v2.15.3" || { rm -rf -- "$stage"; die "NATS binary version does not match the pinned release."; }
+
+    install -o root -g root -m 0755 "$binary_member" "$stage/nats-server"
+    install -o root -g root -m 0644 "$license_member" "$stage/LICENSE"
+    printf 'v%s\n' "2.15.3" > "$stage/VERSION"
+    printf '%s\n' "$digest" > "$stage/ARCHIVE_SHA256"
+    printf '%s\n' "$url" > "$stage/UPSTREAM_URL"
+    chmod 0644 "$stage/VERSION" "$stage/ARCHIVE_SHA256" "$stage/UPSTREAM_URL"
+    chown root:root "$stage"
+    mv -T "$stage" "$NATS_VERSION_DIR"
+    rm -f -- "$archive" "$archive_list"
+  fi
+
+  install -d -o root -g nats -m 0750 "$CONFIG_DIR/nats"
+  install -d -o nats -g nats -m 0700 /var/lib/nats
+  install -o root -g root -m 0644 "$NEW_RELEASE/euryphos-nats.service" "/etc/systemd/system/$NATS_SERVICE"
+  log "Installed NATS Server v2.15.3; its systemd unit remains disabled and stopped until Setup provisions TLS and authorization configuration."
 }
 
 remove_installation() {
