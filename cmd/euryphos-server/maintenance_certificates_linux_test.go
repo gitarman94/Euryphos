@@ -4,6 +4,8 @@ package main
 
 import (
 	"encoding/json"
+	"encoding/pem"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
@@ -373,5 +375,49 @@ func TestMaintenanceNATSPrivateKeyIsolationReported(t *testing.T) {
 	}
 	if item.Metadata.FingerprintSHA256 == "" {
 		t.Fatal("public NATS certificate metadata should remain readable when its private key is isolated")
+	}
+}
+
+func TestMaintenanceCRLStatusReportsMissingCurrentAndInvalidStates(t *testing.T) {
+	fixture := newMaintenancePKIFixture(t)
+	missing := inspectMaintenanceCRL(fixture.store, fixture.now)
+	if missing.Status != "not_initialized" {
+		t.Fatalf("missing CRL status = %q, want not_initialized (%s)", missing.Status, missing.ValidationError)
+	}
+	chain, err := fixture.store.ReadCAChain()
+	if err != nil { t.Fatal(err) }
+	block, _ := pem.Decode(chain)
+	if block == nil { t.Fatal("installed CA chain has no intermediate PEM block") }
+	issuer := pem.EncodeToMemory(&pem.Block{Type:"CERTIFICATE",Bytes:block.Bytes})
+	crl, err := pki.CreateCertificateRevocationList(issuer, fixture.intermediateKey, nil,
+		big.NewInt(1), fixture.now.Add(-time.Minute), fixture.now.Add(24*time.Hour))
+	if err != nil { t.Fatal(err) }
+	if err := fixture.store.StoreCertificateRevocationList(crl, fixture.now); err != nil { t.Fatal(err) }
+	current := inspectMaintenanceCRL(fixture.store, fixture.now)
+	if current.Status != "current" || current.Number != "1" || current.RevokedCount != 0 ||
+		current.Issuer == "" || current.NextUpdate.IsZero() {
+		t.Fatalf("current CRL status metadata incomplete: %#v", current)
+	}
+	encoded, err := json.Marshal(current)
+	if err != nil { t.Fatal(err) }
+	if strings.Contains(string(encoded), "PRIVATE KEY") || strings.Contains(string(encoded), string(fixture.intermediateKey)) {
+		t.Fatal("CRL maintenance metadata exposed private key material")
+	}
+	crlPath := filepath.Join(fixture.rootPath, "trust", "intermediate.crl.pem")
+	if err := os.WriteFile(crlPath, []byte("corrupt CRL"), 0644); err != nil { t.Fatal(err) }
+	invalid := inspectMaintenanceCRL(fixture.store, fixture.now)
+	if invalid.Status != "invalid" || invalid.ValidationError == "" {
+		t.Fatalf("corrupt CRL status = %#v, want invalid with a safe diagnostic", invalid)
+	}
+}
+
+func TestMaintenanceCRLStatusReportsUnavailableIssuer(t *testing.T) {
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0700); err != nil { t.Fatal(err) }
+	store, err := pki.NewProtectedStore(filepath.Join(parent, "pki"),uint32(os.Getuid()),uint32(os.Getgid()),uint32(os.Getgid()))
+	if err != nil { t.Fatal(err) }
+	status := inspectMaintenanceCRL(store,time.Date(2026,12,1,12,0,0,0,time.UTC))
+	if status.Status != "unavailable" || status.ValidationError == "" {
+		t.Fatalf("missing issuer status = %#v, want unavailable",status)
 	}
 }
