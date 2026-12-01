@@ -64,6 +64,25 @@ PR #13 is merged into `main` at `44943d0c3b37b104ac4463b55e4e91c37bd54888`. Bran
 
 - The disposable Euryphos application-update/recovery drill remains a separate qualification task; it does not block certificate implementation. Keep multi-node mutation disabled until its prerequisites are implemented and qualified. No live deployment was modified.
 
+### P1.6.4.3 — approval-bound Master leaf activation and rollback (implementation branch; validation pending)
+
+Branch: feature/p1.6.4.3-approved-leaf-activation (not merged).
+
+- Consumes the P1.6.4.2 target approval receipt and deterministic digest; activation requires a separate Setup confirmation of the exact candidate fingerprint.
+- Prepares a complete Master HTTPS identity directory and retains the previous key/certificate/CSR directory. A Linux renameat2(RENAME_EXCHANGE) operation switches the key and certificate together; no per-file partial swap is permitted.
+- Persists a root-only activation journal before mutation. The journal binds operation ID, typed identity, old and candidate fingerprints, and approval digest; state transitions are monotonic and reject changed bindings.
+- The Setup workflow records activation intent before SSH mutation and reconciles the target receipt after an interrupted/lost response. The UI differentiates pending, active, rolled-back and unresolved rollback states.
+- The Master service restart is guarded by a root-only systemd pre-start recovery command. An interrupted/unconfirmed switch is restored to the prior certificate before service start. Ambiguous fingerprints or an unresolved rollback block startup.
+- Activation preflight requires opt-in HTTPS, an exact configured server-name SAN, a local health-checkable listener and valid trust/candidate material. The health check requires HTTP 200 and the exact approved TLS leaf fingerprint. Candidate failure triggers previous-identity restore, restart and previous-fingerprint health verification.
+- Scope is only the Master browser HTTPS identity. Internal-service/NATS leaf activation is explicitly refused until dedicated runtime and health checks are implemented. No key is sent to Setup. Old identities remain retained; no automated cleanup is included.
+
+**Automated coverage added:** successful activation and retained previous identity; automatic rollback after candidate health failure; boot recovery after an interrupted directory exchange; refusal to activate internal-service certificates; HTTPS environment/probe validation; Setup journal binding and target-state reconciliation.
+
+**Still required before this increment can be marked complete:** green GitHub Actions validation; isolated Debian 13/systemd integration with actual root/service accounts and filesystem permissions; interruption and failed-start exercises; operator verification that the existing HTTPS service configuration is enabled and the server-name SAN/listener satisfy activation preflight. The implementation is not production-qualified merely because tests pass. Do not deploy to a production Master until those checks are recorded.
+
+**Follow-on:** separate NATS/internal-service activation work must implement runtime-specific reload/start, trust/mTLS handshake checks and rollback. Revocation, CA rotation/recovery, retained-identity cleanup, expired-certificate recovery and RHEL-family SELinux qualification remain separate increments.
+
+
 ## Product boundaries
 
 | Experience | Responsibility | Lifetime |
