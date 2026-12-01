@@ -122,7 +122,7 @@ func validateSetupPKIRevocationRecord(record setupPKIRevocationRecord) error {
 		!validSetupFingerprint(record.ApprovalPhraseSHA256) { return errors.New("invalid revocation fingerprint or review digest") }
 	crlNumber,ok:=new(big.Int).SetString(record.ExpectedCRLNumber,10)
 	if !ok || crlNumber.Sign()<=0 || len(crlNumber.Bytes())>20 { return errors.New("invalid expected CRL number") }
-	if record.ReasonCode<0 || record.ReasonCode>10 || record.ReasonCode==7 { return errors.New("invalid revocation reason code") }
+	if record.ReasonCode<0 || record.ReasonCode>10 || record.ReasonCode==7 || record.ReasonCode==8 { return errors.New("invalid revocation reason code") }
 	if record.CreatedAt.IsZero() || record.UpdatedAt.IsZero() || record.ExpiresAt.IsZero() ||
 		!record.ExpiresAt.After(record.CreatedAt) || record.ExpiresAt.Sub(record.CreatedAt)>30*time.Minute {
 		return errors.New("invalid revocation review timestamps")
