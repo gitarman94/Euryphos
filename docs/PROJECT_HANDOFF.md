@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-01 (P1.6.4.3, P1.6.4.4a, P1.6.4.4b, P1.6.4.4c and P1.6.4.4d merged; P1.6.4.4e Master NATS mTLS client and probe implemented on branch)
+**Snapshot date:** 2026-12-01 (P1.6.4.3, P1.6.4.4a, P1.6.4.4b, P1.6.4.4c, P1.6.4.4d and P1.6.4.4e merged; P1.6.4.4f NATS activation/recovery implemented on branch)
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -144,19 +144,21 @@ Static groups have explicit membership. Dynamic groups use a bounded allowlist o
 
 The current agent checks in over authenticated HTTP requests and polls jobs; it does not yet use a persistent bidirectional message channel or broker. The protocol is an early contract, not a stable public API. The browser console and its same-origin browser API can use the opt-in HTTPS listener backed by the protected Master browser identity. HTTPS remains disabled by default. The separate HTTP API on TCP 80 remains for current agents and workstation Setup compatibility; it is not secured by browser HTTPS and must be restricted to trusted networks. P1.6.1 supplies purpose-bound X.509 validation primitives, and P1.6.4a wires the browser-server purpose into the listener. Endpoint mTLS, secure enrollment, NATS transport, enterprise CA/proxy lifecycle, retry/backoff, version negotiation, token rotation and replay protection remain open.
 
-## P1.6.4.4e — Master NATS mTLS client and authorized probe (implementation branch)
+## P1.6.4.4f — explicit NATS service activation and recovery (implementation branch)
 
-Branch: `feature/p1.6.4.4e-master-nats-client-probe`.
+Branch: `feature/p1.6.4.4f-nats-service-activation`.
 
-The Master `internal/natsclient` uses `nats.go v1.48.0` and permits only `tls://127.0.0.1:<port>`. It validates the expected Master client identity and key pair against the explicit trusted-root bundle, presents the client certificate, requires normal TLS server verification with exact server name `127.0.0.1`, and applies bounded connection/flush/probe timeouts and reconnect limits. Its health probe subscribes and publishes a cryptographically random nonce on only `euryphos.v1.health.probe`, verifies the echoed payload and removes the temporary subscription.
+Setup provides distinct configuration, activation and recovery actions. Activation requires an explicit operator confirmation of the installed NATS server leaf's exact SHA-256 fingerprint. The root helper revalidates both role-specific identities and trust, checks that the installed config exactly matches those identities, validates the pinned NATS binary/config and checks the installed systemd unit has the pending-journal startup guard. It accepts only the prior disabled/inactive state.
 
-The server reads the Master client identity from the protected role-specific PKI store and connects only when `EURYPHOS_NATS_ENABLED=true` (also accepts `1` or `yes`). It is disabled by default. Invalid values fail startup; enabling without valid identity material or a successful mTLS/authorization probe also fails startup. The health endpoint reports whether the Master NATS connection is configured.
+Before starting, the helper writes a root:nats 0640 activation journal atomically with fsync and no-replace rename. It starts NATS, waits for the Master mTLS authorized publish/subscribe probe, enables the service only after the probe succeeds, verifies enabled/active state, then removes the journal. Failure triggers stop/disable rollback. If rollback is incomplete, the journal remains and systemd `ExecStartPre` blocks unattended service start. Recovery securely opens and validates the journal, restores disabled/stopped state, and removes the journal only after success. The Setup UI exposes configure, fingerprint-confirmed activate and recover controls. Installer still installs but never enables/starts NATS.
 
-The integration test starts the pinned NATS Server v2.15.3 binary with test-generated identities. It verifies successful mTLS publish/subscribe on the permitted probe subject, denial of unauthorized publish and subscribe, and rejection of a client without a certificate. GitHub Actions run [#46760686815](https://github.com/gitarman94/Euryphos/actions/runs/46760686815) passed the full validation pipeline, including the real NATS test. A follow-up CI run validates the corrected unauthorized-subject tests.
+CI run [#46762469194](https://github.com/gitarman94/Euryphos/actions/runs/46762469194) passed Go tests/vet, packaging, pinned NATS integration, server/PKI builds and Setup cross-compilation; workflow cleanup was still completing at snapshot time. Debian 13/systemd target qualification remains outstanding.
 
-This does not enable or start the broker. Service activation/rollback, reconnect supervision, business-message producers/consumers, identity/config rotation, cluster routes, endpoint mTLS and enrollment remain out of scope. Debian 13 systemd/permissions qualification remains outstanding.
+No automatic activation, business messaging, cluster routing, identity/config rotation, agent mTLS or enrollment is included. Next: complete review/merge and perform isolated Debian 13/systemd qualification.
 
-Next: add a separately approved service activation transaction with explicit enable/start, authenticated post-start health probe, rollback to disabled/stopped on failure and interrupted-activation recovery.
+## P1.6.4.4e — Master NATS mTLS client and authorized probe (merged PR #19)
+
+Merged in [PR #19](https://github.com/gitarman94/Euryphos/pull/19), commit `d2ef0f2ca298fd97477e713804056ccfe0e30b0a`. The Master uses pinned `nats.go v1.48.0`, TLS-only loopback endpoint, explicit trust and exact server-name validation, and a bounded random-nonce authorized publish/subscribe probe on `euryphos.v1.health.probe`. Server connection is disabled by default and only enabled with `EURYPHOS_NATS_ENABLED=true`. The pinned NATS Server 2.15.3 integration test validates positive mTLS/ACL behavior, denied unauthorized subjects and rejection without a client certificate. CI passed in [run #46760736986](https://github.com/gitarman94/Euryphos/actions/runs/46760736986).
 
 ## P1.6.4.4d — protected NATS configuration provisioning (merged PR #18)
 
