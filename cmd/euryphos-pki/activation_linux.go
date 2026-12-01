@@ -413,8 +413,7 @@ func activateLeafRenewal(store *pki.ProtectedStore, request helperRequest, now t
 	if err != nil {
 		return empty, fmt.Errorf("inspect current Master identity before activation: %w", err)
 	}
-	switch activation.State {
-	case "active":
+	if activation.State == "active" {
 		if active.FingerprintSHA256 != activation.CandidateFingerprintSHA256 {
 			return empty, errors.New("activation is recorded as complete but the live certificate no longer matches; manual inspection is required")
 		}
@@ -423,7 +422,8 @@ func activateLeafRenewal(store *pki.ProtectedStore, request helperRequest, now t
 			return empty, errors.New("previous Master certificate is no longer retained as recorded; manual inspection is required")
 		}
 		return activation, nil
-	case "rolled_back":
+	}
+	if activation.State == "rolled_back" {
 		if active.FingerprintSHA256 != activation.PreviousFingerprintSHA256 {
 			return empty, errors.New("rollback is recorded as complete but the previous Master certificate is not active")
 		}
@@ -432,10 +432,42 @@ func activateLeafRenewal(store *pki.ProtectedStore, request helperRequest, now t
 			return empty, errors.New("rolled-back candidate is no longer retained as recorded; manual inspection is required")
 		}
 		return activation, nil
-	case "rollback_failed":
+	}
+	if activation.State == "rollback_failed" {
 		return activation, errors.New("previous certificate rollback could not be verified; manual recovery is required")
+	}
+	settings, err := runtime.Settings(identity)
+	if err != nil {
+		return empty, err
+	}
+	switch activation.State {
 	case "rollback_restart_authorized":
-		return activation, nil
+		if active.FingerprintSHA256 != activation.PreviousFingerprintSHA256 {
+			return empty, errors.New("rollback restart is authorized but the previous Master certificate is not active")
+		}
+		retained, retainedErr := store.PendingMasterActivationDirectoryFingerprint(request.OperationID, identity, now)
+		if retainedErr != nil || retained.FingerprintSHA256 != activation.CandidateFingerprintSHA256 {
+			return empty, errors.New("rollback restart is authorized but the candidate is not retained as expected")
+		}
+		restartContext, cancelRestart := context.WithTimeout(context.Background(), 90*time.Second)
+		restartErr := runtime.RestartService(restartContext)
+		cancelRestart()
+		if restartErr != nil {
+			return markLeafActivationRollbackFailed(store, activation, fmt.Errorf("resume previous-identity restart: %w", restartErr))
+		}
+		healthContext, cancelHealth := context.WithTimeout(context.Background(), 35*time.Second)
+		healthErr := runtime.HealthCheck(healthContext, settings, trust, activation.PreviousFingerprintSHA256)
+		cancelHealth()
+		if healthErr != nil {
+			return markLeafActivationRollbackFailed(store, activation, fmt.Errorf("previous-identity HTTPS health check failed: %w", healthErr))
+		}
+		current, readErr := store.ReadPendingLeafActivation(request.OperationID)
+		if readErr != nil { return markLeafActivationRollbackFailed(store, activation, readErr) }
+		if current.State == "rollback_restart_authorized" {
+			current, err = updateLeafActivationRecord(store, current, "rolled_back", "Previous Master identity restarted and passed the HTTPS fingerprint health check.", time.Now().UTC())
+			if err != nil { return markLeafActivationRollbackFailed(store, activation, err) }
+		}
+		return current, nil
 	case "start_attempted":
 		if active.FingerprintSHA256 != activation.CandidateFingerprintSHA256 {
 			return empty, errors.New("systemd recovery restored the previous identity before activation could be confirmed")
@@ -485,10 +517,6 @@ func activateLeafRenewal(store *pki.ProtectedStore, request helperRequest, now t
 		return empty, fmt.Errorf("unsupported activation state %q", activation.State)
 	}
 
-	settings, err := runtime.Settings(identity)
-	if err != nil {
-		return empty, err
-	}
 	activation, err = updateLeafActivationRecord(store, activation, "restart_authorized", "The exact approved candidate is active on disk; the one permitted service start is authorized.", time.Now().UTC())
 	if err != nil { return empty, err }
 	restartContext, cancelRestart := context.WithTimeout(context.Background(), 90*time.Second)
