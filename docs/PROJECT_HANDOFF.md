@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-01 (P1.6.4.4a–4g merged; Master NATS client activation CI passed; Debian 13/systemd qualification remains outstanding)
+**Snapshot date:** 2026-12-01 (P1.6.4.4a–4g implementation and systemd qualification harness merged; P1.6.4.4g recovery-hardening milestone in progress; disposable Debian 13/systemd execution remains outstanding)
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -1449,6 +1449,22 @@ See [IMPLEMENTATION_BACKLOG.md](IMPLEMENTATION_BACKLOG.md). It consolidates the 
 - RBAC/MFA/SSO, security review, scale, failover and disaster-recovery qualification.
 
 The suggested sequence in the backlog is dependency-oriented only. The project owner will later create a concrete phase plan with scope, testable deliverables and acceptance gates. Keep each implementation increment small enough to build, test and review independently.
+
+### Milestone-based development and continuation rules
+
+The default work unit for Euryphos is a complete milestone, not a single small task.
+
+- Read this handoff and `docs/IMPLEMENTATION_BACKLOG.md` before starting a milestone. Select the next dependency-ready scope and record its objective, included work, exclusions, dependencies, acceptance criteria, validation matrix and external prerequisites in the backlog.
+- Batch related code, tests, CI guards, installer/package changes and documentation into one milestone branch and normally one consolidated pull request. Split work only for a real dependency, safety, ownership or reviewability reason.
+- Continue automatically through routine subtasks within that approved scope. Do not ask the owner to approve every file, test or minor implementation decision. Pause for material product-direction choices, credentials/access, live/destructive authorization, unresolved safety ambiguity or an external prerequisite.
+- Run focused checks while implementing and the full required CI once against the final PR head. Avoid repeated full CI cycles for isolated edits unless required by a failed check or repository policy.
+- At milestone completion, update README (short summary), implementation backlog (status and next scope) and this handoff (technical detail, exact commits/CI evidence and continuation instructions) together.
+- Maintain separate evidence states: planned, implemented, unit/integration tests passed, GitHub CI passed, disposable-target qualified, and production-ready. CI is not real-host qualification; do not promote one state into another.
+- Prefer one milestone PR with several coherent commits over a stream of tiny PRs. Preserve traceability and rollback; never combine unrelated features merely to reduce PR count.
+- Continue to the next unambiguous milestone after closing the current one. Do not wait for another prompt between ordinary milestones unless the next scope requires an owner decision or external access.
+- Throughput does not override project constraints: Go-first implementation, SQLite, Debian 13 Proxmox CT as the initial server target, no Docker Compose requirement, no host OS/package upgrades, least privilege, explicit approvals, data preservation and fail-closed recovery.
+
+Current active milestone: **P1.6.4.4g recovery hardening**. Expand journal decode/corruption tests and exact prior-environment preservation checks; retain the disposable systemd harness and CI guards; complete the canonical documentation updates. The actual systemd/broker/restart/SSH/reboot failure matrix requires a disposable Debian 13/systemd target and must remain explicitly unqualified until run there.
 
 ### Documentation and implementation discipline
 
