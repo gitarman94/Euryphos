@@ -2,9 +2,9 @@ package main
 
 import (
 	"strings"
+	"time"
 	"testing"
 
-	"github.com/gitarman94/euryphos/internal/pki"
 )
 
 func TestDecodeNATSActivationRequestRequiresIdentityAndFingerprint(t *testing.T) {
@@ -40,14 +40,19 @@ func TestDecodeNATSActivationRequestRejectsUnknownAndTrailingFields(t *testing.T
 func TestNATSActivationJournalRequiresDisabledStoppedOrigin(t *testing.T) {
 	journal := natsActivationJournal{
 		Version: 1, DeploymentID: "deployment-01", NodeID: "master-01",
-		ServerFingerprint: "fingerprint", PreviousEnabled: "disabled", PreviousActive: "inactive",
+		ServerFingerprint: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		PreviousEnabled: "disabled", PreviousActive: "inactive", CreatedAt: time.Now().UTC(),
 	}
-	if journal.Version != 1 || journal.PreviousEnabled != "disabled" || journal.PreviousActive != "inactive" {
-		t.Fatal("invalid activation journal test fixture")
+	if err := validateNATSActivationJournal(journal); err != nil {
+		t.Fatalf("valid activation journal rejected: %v", err)
 	}
 	journal.PreviousEnabled = "enabled"
-	if journal.PreviousEnabled == "disabled" {
-		t.Fatal("test fixture did not mutate prior state")
+	if err := validateNATSActivationJournal(journal); err == nil {
+		t.Fatal("journal with an enabled pre-activation state was accepted")
 	}
-	_ = pki.PurposeInternalServiceServer
+	journal.PreviousEnabled = "disabled"
+	journal.ServerFingerprint = "not-a-fingerprint"
+	if err := validateNATSActivationJournal(journal); err == nil {
+		t.Fatal("journal with malformed certificate fingerprint was accepted")
+	}
 }
