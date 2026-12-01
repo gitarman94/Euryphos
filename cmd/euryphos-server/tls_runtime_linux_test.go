@@ -99,7 +99,7 @@ func TestLoadBrowserTLSConfigRequiresCRLForEuryphosIssuedIdentity(t *testing.T) 
 		t.Fatal("revoked Euryphos-issued browser certificate was accepted")
 	}
 	stale, err := pki.CreateCertificateRevocationList(issuer, fixture.intermediateKey, nil,
-		big.NewInt(2), fixture.now.Add(-time.Minute), fixture.now.Add(time.Minute))
+		big.NewInt(4), fixture.now.Add(-time.Minute), fixture.now.Add(time.Minute))
 	if err != nil { t.Fatal(err) }
 	if err := fixture.store.StoreCertificateRevocationList(stale, fixture.now); err != nil { t.Fatal(err) }
 	if _, err := loadBrowserTLSConfigFromStore(fixture.store, "console.example.test", fixture.now.Add(2*time.Minute)); err == nil {
