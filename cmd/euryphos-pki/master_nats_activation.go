@@ -341,6 +341,46 @@ func waitForMasterHealth(expected string,timeout time.Duration)error{
 	return fmt.Errorf("Master API did not report messaging=%s before timeout: %s",expected,last)
 }
 
+type masterNATSInspection struct {
+	JournalPending bool `json:"journal_pending"`
+	EnvironmentEnabled bool `json:"environment_enabled"`
+	Service string `json:"service"`
+	UnitFileState string `json:"unit_file_state"`
+	ActiveState string `json:"active_state"`
+	Messaging string `json:"messaging"`
+	ServerFingerprint string `json:"server_fingerprint,omitempty"`
+	ClientFingerprint string `json:"client_fingerprint,omitempty"`
+}
+
+func runInspectMasterNATS(args []string) error {
+	if os.Geteuid()!=0 { return errors.New("Master NATS inspection requires root privileges") }
+	if len(args)!=0 { return errors.New("usage: euryphos-pki inspect-master-nats") }
+	envData,err:=readProtectedMasterEnvironment()
+	if err!=nil{return err}
+	setting,err:=masterNATSSetting(envData)
+	if err!=nil{return err}
+	unit,active,err:=masterNATSSystemdState()
+	if err!=nil{return err}
+	result:=masterNATSInspection{
+		Service:masterNATSActivationService,UnitFileState:unit,ActiveState:active,
+		EnvironmentEnabled:setting=="true",Messaging:"unknown",
+	}
+	journal,journalErr:=readMasterNATSActivationJournal()
+	if journalErr==nil {
+		result.JournalPending=true
+		result.ServerFingerprint=journal.ServerFingerprint
+		result.ClientFingerprint=journal.ClientFingerprint
+	} else if !errors.Is(journalErr,os.ErrNotExist) {
+		return fmt.Errorf("inspect Master NATS activation journal: %w",journalErr)
+	}
+	if !result.JournalPending {
+		expected:="disabled"
+		if result.EnvironmentEnabled { expected="nats-mtls" }
+		if waitForMasterHealth(expected,2*time.Second)==nil { result.Messaging=expected }
+	}
+	return json.NewEncoder(os.Stdout).Encode(result)
+}
+
 func runRecoverMasterNATS(args []string)error{
 	if os.Geteuid()!=0{return errors.New("Master NATS recovery requires root privileges")}
 	preStart:=len(args)==1 && args[0]=="--pre-start"
