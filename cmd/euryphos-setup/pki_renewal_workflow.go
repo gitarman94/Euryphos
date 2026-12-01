@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/rand"
+	"golang.org/x/crypto/ssh"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,21 @@ type setupRenewalCSRResponse struct {
 	OperationID         string                  `json:"operation_id"`
 	CSRPEM              string                  `json:"csr_pem"`
 	PreviousCertificate pki.CertificateMetadata `json:"previous_certificate"`
+}
+
+type setupRenewalInspection struct {
+	OperationID string `json:"operation_id"`
+	Identity pki.Identity `json:"identity"`
+	CreatedAt time.Time `json:"created_at"`
+	PreviousFingerprintSHA256 string `json:"previous_fingerprint_sha256"`
+	ActiveCertificate *pki.CertificateMetadata `json:"active_certificate,omitempty"`
+	ActiveMatches bool `json:"active_matches"`
+	CSRPEM string `json:"csr_pem,omitempty"`
+	CandidatePresent bool `json:"candidate_present"`
+	CandidateCertificate *pki.CertificateMetadata `json:"candidate_certificate,omitempty"`
+	Approval *pki.PendingLeafApproval `json:"approval,omitempty"`
+	State string `json:"state"`
+	Detail string `json:"detail,omitempty"`
 }
 
 type setupLeafRenewalRequest struct {
@@ -61,157 +77,311 @@ func newSetupPKIOperationID() (string, error) {
 }
 
 func (a *setupApp) createLeafRenewalCSR(w http.ResponseWriter, r *http.Request) {
-	var request struct {
-		Identity pki.Identity `json:"identity"`
-	}
+	var request struct { Identity pki.Identity `json:"identity"` }
 	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
-		writeSetupPKIError(w, http.StatusBadRequest, err)
-		return
+		writeSetupPKIError(w, http.StatusBadRequest, err); return
 	}
 	if err := setupRenewalIdentity(request.Identity); err != nil {
-		writeSetupPKIError(w, http.StatusBadRequest, err)
-		return
+		writeSetupPKIError(w, http.StatusBadRequest, err); return
+	}
+	if a.renewalJournal == nil {
+		writeSetupPKIError(w, http.StatusServiceUnavailable, errors.New("durable workstation PKI renewal journal unavailable: "+a.renewalJournalError)); return
 	}
 	client, useSudo, err := a.setupPKITarget()
-	if err != nil {
-		writeSetupPKIError(w, http.StatusConflict, err)
-		return
-	}
+	if err != nil { writeSetupPKIError(w, http.StatusConflict, err); return }
+	target, err := currentSetupPKIRenewalTarget(a, client)
+	if err != nil { writeSetupPKIError(w, http.StatusConflict, err); return }
 	operationID, err := newSetupPKIOperationID()
-	if err != nil {
-		writeSetupPKIError(w, http.StatusInternalServerError, err)
-		return
+	if err != nil { writeSetupPKIError(w, http.StatusInternalServerError, err); return }
+	now := time.Now().UTC()
+	record := setupPKIRenewalRecord{
+		OperationID: operationID, Identity: request.Identity,
+		Target: setupPKIRenewalTarget(target), State: "preparing",
+		CreatedAt: now, UpdatedAt: now,
+	}
+	// Persist the operation ID and host binding before target-side key generation.
+	if err := a.renewalJournal.upsert(record); err != nil {
+		writeSetupPKIError(w, http.StatusInsufficientStorage, fmt.Errorf("persist renewal operation before target key generation: %w", err)); return
 	}
 	payload, err := json.Marshal(struct {
-		Identity    pki.Identity `json:"identity"`
-		OperationID string       `json:"operation_id"`
-	}{Identity: request.Identity, OperationID: operationID})
-	if err != nil {
-		writeSetupPKIError(w, http.StatusInternalServerError, err)
-		return
-	}
+		Identity pki.Identity `json:"identity"`
+		OperationID string `json:"operation_id"`
+	}{request.Identity, operationID})
+	if err != nil { writeSetupPKIError(w, http.StatusInternalServerError, err); return }
 	output, err := runSetupPKIHelper(client, "create-renewal-csr", useSudo, payload, 2*pki.MaxCSRBytes)
-	if err != nil {
-		writeSetupPKIError(w, http.StatusBadGateway, err)
-		return
-	}
+	if err != nil { writeSetupPKIError(w, http.StatusBadGateway, err); return }
 	var result setupRenewalCSRResponse
 	if err := decodeSetupPKIJSON(strings.NewReader(string(output)), &result); err != nil {
-		writeSetupPKIError(w, http.StatusBadGateway, fmt.Errorf("remote helper returned invalid renewal CSR data: %w", err))
-		return
+		writeSetupPKIError(w, http.StatusBadGateway, fmt.Errorf("remote helper returned invalid renewal CSR data: %w", err)); return
 	}
-	if result.OperationID != operationID ||
-		len(result.CSRPEM) == 0 || len(result.CSRPEM) > pki.MaxCSRBytes ||
+	if result.OperationID != operationID || len(result.CSRPEM) == 0 || len(result.CSRPEM) > pki.MaxCSRBytes ||
 		!strings.Contains(result.CSRPEM, "-----BEGIN CERTIFICATE REQUEST-----") ||
 		!strings.Contains(result.CSRPEM, "-----END CERTIFICATE REQUEST-----") ||
-		len(result.PreviousCertificate.FingerprintSHA256) != 64 ||
-		result.PreviousCertificate.SerialNumber == "" || result.PreviousCertificate.NotAfter.IsZero() {
-		writeSetupPKIError(w, http.StatusBadGateway, errors.New("remote helper returned incomplete or mismatched renewal material"))
-		return
+		!validSetupCertificateMetadata(result.PreviousCertificate) {
+		writeSetupPKIError(w, http.StatusBadGateway, errors.New("remote helper returned incomplete or mismatched renewal material")); return
+	}
+	if err := a.renewalJournal.update(operationID, func(current *setupPKIRenewalRecord) error {
+		if !pkiIdentityEqualSetup(current.Identity, request.Identity) || current.Target != setupPKIRenewalTarget(target) {
+			return errors.New("workstation renewal record changed during target preparation")
+		}
+		current.PreviousCertificate = result.PreviousCertificate
+		current.State = "prepared"
+		return nil
+	}); err != nil {
+		writeSetupPKIError(w, http.StatusInsufficientStorage, fmt.Errorf("target CSR exists but its result could not be persisted locally; re-inspect the operation: %w", err)); return
 	}
 	writeSetupPKIJSON(w, http.StatusOK, result)
 }
 
 func (a *setupApp) issueLeafRenewalCertificate(w http.ResponseWriter, r *http.Request) {
 	var request setupLeafRenewalRequest
-	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
-		writeSetupPKIError(w, http.StatusBadRequest, err)
-		return
+	if err := decodeSetupPKIJSON(r.Body, &request); err != nil { writeSetupPKIError(w, http.StatusBadRequest, err); return }
+	if err := setupRenewalIdentity(request.Identity); err != nil { writeSetupPKIError(w, http.StatusBadRequest, err); return }
+	if !pki.ValidPendingLeafOperationID(request.OperationID) || request.CertificateChainPEM != "" || request.TrustBundlePEM != "" {
+		writeSetupPKIError(w, http.StatusBadRequest, errors.New("internal-CA renewal requires a valid operation ID and typed identity only")); return
 	}
-	if err := setupRenewalIdentity(request.Identity); err != nil {
-		writeSetupPKIError(w, http.StatusBadRequest, err)
-		return
-	}
-	if !setupPlanIDPattern.MatchString(request.OperationID) {
-		writeSetupPKIError(w, http.StatusBadRequest, errors.New("a valid renewal operation ID is required"))
-		return
-	}
-	if request.CertificateChainPEM != "" || request.TrustBundlePEM != "" {
-		writeSetupPKIError(w, http.StatusBadRequest, errors.New("internal-CA renewal accepts only an operation ID and typed identity"))
-		return
-	}
-	client, useSudo, err := a.setupPKITarget()
-	if err != nil {
-		writeSetupPKIError(w, http.StatusConflict, err)
-		return
-	}
+	record, client, useSudo, err := a.existingSetupRenewalTarget(request.OperationID, request.Identity)
+	if err != nil { writeSetupPKIError(w, http.StatusConflict, err); return }
 	payload, err := json.Marshal(struct {
-		Identity    pki.Identity `json:"identity"`
-		OperationID string       `json:"operation_id"`
-	}{Identity: request.Identity, OperationID: request.OperationID})
-	if err != nil {
-		writeSetupPKIError(w, http.StatusInternalServerError, err)
-		return
-	}
+		Identity pki.Identity `json:"identity"`
+		OperationID string `json:"operation_id"`
+	}{request.Identity, request.OperationID})
+	if err != nil { writeSetupPKIError(w, http.StatusInternalServerError, err); return }
 	output, err := runSetupPKIHelper(client, "issue-renewal-certificate", useSudo, payload, 64<<10)
-	if err != nil {
-		writeSetupPKIError(w, http.StatusBadGateway, err)
-		return
-	}
+	if err != nil { writeSetupPKIError(w, http.StatusBadGateway, err); return }
 	var metadata pki.CertificateMetadata
-	if err := decodeSetupPKIJSON(strings.NewReader(string(output)), &metadata); err != nil {
-		writeSetupPKIError(w, http.StatusBadGateway, fmt.Errorf("remote helper returned invalid renewal metadata: %w", err))
-		return
+	if err := decodeSetupPKIJSON(strings.NewReader(string(output)), &metadata); err != nil || !validSetupCertificateMetadata(metadata) {
+		writeSetupPKIError(w, http.StatusBadGateway, errors.New("remote helper returned invalid or incomplete renewal metadata")); return
 	}
-	fingerprint, err := hex.DecodeString(metadata.FingerprintSHA256)
-	if err != nil || len(fingerprint) != 32 || metadata.SerialNumber == "" || metadata.NotAfter.IsZero() {
-		writeSetupPKIError(w, http.StatusBadGateway, errors.New("remote helper returned incomplete renewal metadata"))
-		return
+	if err := a.renewalJournal.update(request.OperationID, func(current *setupPKIRenewalRecord) error {
+		if current.Target != record.Target || !pkiIdentityEqualSetup(current.Identity, request.Identity) { return errors.New("workstation renewal binding changed") }
+		if current.CandidateCertificate != nil && current.CandidateCertificate.FingerprintSHA256 != metadata.FingerprintSHA256 {
+			return errors.New("a different candidate fingerprint is already recorded for this operation")
+		}
+		current.CandidateCertificate = &metadata
+		current.State = "staged"
+		current.Detail = ""
+		return nil
+	}); err != nil {
+		writeSetupPKIError(w, http.StatusInsufficientStorage, fmt.Errorf("candidate was staged remotely but local journal update failed; inspect before continuing: %w", err)); return
 	}
 	writeSetupPKIJSON(w, http.StatusOK, metadata)
 }
 
 func (a *setupApp) stageLeafRenewalCertificate(w http.ResponseWriter, r *http.Request) {
 	var request setupLeafRenewalRequest
-	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
-		writeSetupPKIError(w, http.StatusBadRequest, err)
-		return
-	}
-	if err := setupRenewalIdentity(request.Identity); err != nil {
-		writeSetupPKIError(w, http.StatusBadRequest, err)
-		return
-	}
-	if !setupPlanIDPattern.MatchString(request.OperationID) {
-		writeSetupPKIError(w, http.StatusBadRequest, errors.New("a valid renewal operation ID is required"))
-		return
+	if err := decodeSetupPKIJSON(r.Body, &request); err != nil { writeSetupPKIError(w, http.StatusBadRequest, err); return }
+	if err := setupRenewalIdentity(request.Identity); err != nil { writeSetupPKIError(w, http.StatusBadRequest, err); return }
+	if !pki.ValidPendingLeafOperationID(request.OperationID) {
+		writeSetupPKIError(w, http.StatusBadRequest, errors.New("a valid renewal operation ID is required")); return
 	}
 	chain, trust, err := validateSetupPKIPublicMaterial(request.CertificateChainPEM, request.TrustBundlePEM)
-	if err != nil {
-		writeSetupPKIError(w, http.StatusBadRequest, err)
-		return
-	}
+	if err != nil { writeSetupPKIError(w, http.StatusBadRequest, err); return }
 	if len(trust) != 0 {
-		writeSetupPKIError(w, http.StatusBadRequest, errors.New("renewal staging cannot change the installed trust bundle"))
-		return
+		writeSetupPKIError(w, http.StatusBadRequest, errors.New("renewal staging cannot change installed trust roots")); return
 	}
-	client, useSudo, err := a.setupPKITarget()
-	if err != nil {
-		writeSetupPKIError(w, http.StatusConflict, err)
-		return
-	}
+	record, client, useSudo, err := a.existingSetupRenewalTarget(request.OperationID, request.Identity)
+	if err != nil { writeSetupPKIError(w, http.StatusConflict, err); return }
 	payload, err := json.Marshal(struct {
-		Identity            pki.Identity `json:"identity"`
-		OperationID         string       `json:"operation_id"`
-		CertificateChainPEM []byte       `json:"certificate_chain_pem"`
-	}{Identity: request.Identity, OperationID: request.OperationID, CertificateChainPEM: chain})
-	if err != nil {
-		writeSetupPKIError(w, http.StatusInternalServerError, err)
-		return
-	}
+		Identity pki.Identity `json:"identity"`
+		OperationID string `json:"operation_id"`
+		CertificateChainPEM []byte `json:"certificate_chain_pem"`
+	}{request.Identity, request.OperationID, chain})
+	if err != nil { writeSetupPKIError(w, http.StatusInternalServerError, err); return }
 	output, err := runSetupPKIHelper(client, "stage-renewal-certificate", useSudo, payload, 64<<10)
-	if err != nil {
-		writeSetupPKIError(w, http.StatusBadGateway, err)
-		return
-	}
+	if err != nil { writeSetupPKIError(w, http.StatusBadGateway, err); return }
 	var metadata pki.CertificateMetadata
-	if err := decodeSetupPKIJSON(strings.NewReader(string(output)), &metadata); err != nil {
-		writeSetupPKIError(w, http.StatusBadGateway, fmt.Errorf("remote helper returned invalid staged certificate metadata: %w", err))
-		return
+	if err := decodeSetupPKIJSON(strings.NewReader(string(output)), &metadata); err != nil || !validSetupCertificateMetadata(metadata) {
+		writeSetupPKIError(w, http.StatusBadGateway, errors.New("remote helper returned invalid or incomplete staged certificate metadata")); return
 	}
-	fingerprint, err := hex.DecodeString(metadata.FingerprintSHA256)
-	if err != nil || len(fingerprint) != 32 || metadata.SerialNumber == "" || metadata.NotAfter.IsZero() {
-		writeSetupPKIError(w, http.StatusBadGateway, errors.New("remote helper returned incomplete staged certificate metadata"))
-		return
+	if err := a.renewalJournal.update(request.OperationID, func(current *setupPKIRenewalRecord) error {
+		if current.Target != record.Target || !pkiIdentityEqualSetup(current.Identity, request.Identity) { return errors.New("workstation renewal binding changed") }
+		if current.CandidateCertificate != nil && current.CandidateCertificate.FingerprintSHA256 != metadata.FingerprintSHA256 {
+			return errors.New("a different candidate fingerprint is already recorded for this operation")
+		}
+		current.CandidateCertificate = &metadata
+		current.State = "staged"
+		current.Detail = ""
+		return nil
+	}); err != nil {
+		writeSetupPKIError(w, http.StatusInsufficientStorage, fmt.Errorf("candidate was staged remotely but local journal update failed; inspect before continuing: %w", err)); return
 	}
 	writeSetupPKIJSON(w, http.StatusOK, metadata)
+}
+
+
+ 
+func (a *setupApp) listLeafRenewals(w http.ResponseWriter, r *http.Request) {
+	if a.renewalJournal == nil {
+		writeSetupPKIJSON(w, http.StatusServiceUnavailable, map[string]any{"journal_available":false,"journal_error":a.renewalJournalError,"records":[]setupPKIRenewalRecord{}})
+		return
+	}
+	writeSetupPKIJSON(w, http.StatusOK, map[string]any{"journal_available":true,"records":a.renewalJournal.list()})
+}
+
+func currentSetupPKIRenewalTarget(a *setupApp, client *ssh.Client) (targetState, error) {
+	if a == nil || client == nil { return targetState{}, errors.New("verified SSH target is unavailable") }
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.target == nil || a.target.client != client || !a.target.state.Connected ||
+		!a.target.state.ExistingInstallation || !a.target.state.CanRoot {
+		return targetState{}, errors.New("verified SSH target changed or is no longer eligible for PKI renewal")
+	}
+	return a.target.state, nil
+}
+
+func (a *setupApp) existingSetupRenewalTarget(operationID string, identity pki.Identity) (setupPKIRenewalRecord, *ssh.Client, bool, error) {
+	var empty setupPKIRenewalRecord
+	if a == nil || a.renewalJournal == nil { return empty,nil,false,errors.New("durable workstation PKI renewal journal is unavailable") }
+	if !pki.ValidPendingLeafOperationID(operationID) { return empty,nil,false,errors.New("invalid renewal operation ID") }
+	record,ok:=a.renewalJournal.get(operationID)
+	if !ok { return empty,nil,false,errors.New("renewal operation is not recorded on this workstation; inspect the original Setup journal") }
+	if !pkiIdentityEqualSetup(record.Identity,identity) { return empty,nil,false,errors.New("renewal identity does not match the workstation operation record") }
+	client,useSudo,err:=a.setupPKITarget()
+	if err!=nil{return empty,nil,false,err}
+	target,err:=currentSetupPKIRenewalTarget(a,client)
+	if err!=nil{return empty,nil,false,err}
+	if !setupPKIRenewalTargetMatches(record.Target,target) {
+		return empty,nil,false,errors.New("connected SSH host key, host, account or port does not match the renewal operation target")
+	}
+	return record,client,useSudo,nil
+}
+
+func (a *setupApp) inspectLeafRenewal(w http.ResponseWriter,r *http.Request) {
+	var request struct { OperationID string `json:"operation_id"` }
+	if err:=decodeSetupPKIJSON(r.Body,&request);err!=nil{writeSetupPKIError(w,http.StatusBadRequest,err);return}
+	if a==nil||a.renewalJournal==nil{writeSetupPKIError(w,http.StatusServiceUnavailable,errors.New("durable workstation PKI renewal journal is unavailable"));return}
+	record,client,useSudo,err:=a.existingSetupRenewalTarget(request.OperationID,mustHaveRenewalIdentity(a,request.OperationID))
+	if err!=nil{writeSetupPKIError(w,http.StatusConflict,err);return}
+	payload,err:=json.Marshal(struct{OperationID string `json:"operation_id"`}{request.OperationID})
+	if err!=nil{writeSetupPKIError(w,http.StatusInternalServerError,err);return}
+	output,err:=runSetupPKIHelper(client,"inspect-renewal",useSudo,payload,2*pki.MaxPEMBytes)
+	if err!=nil{writeSetupPKIError(w,http.StatusBadGateway,err);return}
+	var inspection setupRenewalInspection
+	if err:=decodeSetupPKIJSON(strings.NewReader(string(output)),&inspection);err!=nil{
+		writeSetupPKIError(w,http.StatusBadGateway,fmt.Errorf("remote renewal inspection is malformed: %w",err));return
+	}
+	if inspection.OperationID!=request.OperationID||!pkiIdentityEqualSetup(inspection.Identity,record.Identity)||
+		inspection.PreviousFingerprintSHA256!=record.PreviousCertificate.FingerprintSHA256||inspection.CreatedAt.IsZero()||
+		(inspection.CandidatePresent&&(inspection.CandidateCertificate==nil||!validSetupCertificateMetadata(*inspection.CandidateCertificate))) {
+		writeSetupPKIError(w,http.StatusConflict,errors.New("remote pending operation does not match the durable workstation operation record"));return
+	}
+	if err:=a.reconcileLeafRenewalRecord(request.OperationID,inspection);err!=nil{
+		writeSetupPKIError(w,http.StatusInsufficientStorage,fmt.Errorf("remote operation inspected but local recovery state could not be persisted: %w",err));return
+	}
+	writeSetupPKIJSON(w,http.StatusOK,inspection)
+}
+
+func mustHaveRenewalIdentity(a *setupApp,operationID string) pki.Identity {
+	if a==nil||a.renewalJournal==nil{return pki.Identity{}}
+	record,ok:=a.renewalJournal.get(operationID);if !ok{return pki.Identity{}}
+	return record.Identity
+}
+
+func (a *setupApp) reconcileLeafRenewalRecord(operationID string,inspection setupRenewalInspection) error {
+	return a.renewalJournal.update(operationID,func(record *setupPKIRenewalRecord)error{
+		if !pkiIdentityEqualSetup(record.Identity,inspection.Identity)||record.PreviousCertificate.FingerprintSHA256!=inspection.PreviousFingerprintSHA256{
+			return errors.New("pending operation identity or previous certificate changed")
+		}
+		now:=time.Now().UTC()
+		record.LastInspectedAt=&now
+		record.Detail=inspection.Detail
+		switch inspection.State {
+		case "prepared":
+			record.CandidateCertificate=nil
+			if record.ApprovalIntentAt==nil {record.State="prepared"} else {record.State="approval_pending"}
+		case "staged":
+			if inspection.CandidateCertificate==nil{return errors.New("remote staged state has no candidate metadata")}
+			record.CandidateCertificate=inspection.CandidateCertificate
+			if record.ApprovalIntentAt==nil {record.State="staged"} else {record.State="approval_pending";record.Detail="Local approval intent exists but the target receipt is not yet confirmed."}
+		case "approved":
+			if inspection.CandidateCertificate==nil||inspection.Approval==nil{return errors.New("remote approved state has no candidate or receipt")}
+			if record.ApprovalIntentAt==nil {
+				record.State="needs_inspection"
+				record.Detail="Target approval exists without a matching durable local approval intent; automatic continuation is blocked."
+				return nil
+			}
+			if record.CandidateCertificate!=nil&&record.CandidateCertificate.FingerprintSHA256!=inspection.CandidateCertificate.FingerprintSHA256{
+				return errors.New("target approval receipt is bound to a different candidate")
+			}
+			record.CandidateCertificate=inspection.CandidateCertificate
+			approvedAt:=inspection.Approval.ApprovedAt
+			record.ApprovedAt=&approvedAt
+			record.ApprovalDigestSHA256=inspection.Approval.ApprovalDigestSHA256
+			record.State="approved"
+		case "stale":
+			record.State="stale"
+		default:
+			record.State="needs_inspection"
+		}
+		return nil
+	})
+}
+
+func (a *setupApp) approveLeafRenewal(w http.ResponseWriter,r *http.Request) {
+	var request struct {
+		OperationID string `json:"operation_id"`
+		CandidateFingerprint string `json:"candidate_fingerprint"`
+		OperatorConfirmed bool `json:"operator_confirmed"`
+	}
+	if err:=decodeSetupPKIJSON(r.Body,&request);err!=nil{writeSetupPKIError(w,http.StatusBadRequest,err);return}
+	if !request.OperatorConfirmed||!validSetupFingerprint(request.CandidateFingerprint){
+		writeSetupPKIError(w,http.StatusBadRequest,errors.New("explicit operator confirmation and exact candidate SHA-256 fingerprint are required"));return
+	}
+	record,client,useSudo,err:=a.existingSetupRenewalTarget(request.OperationID,mustHaveRenewalIdentity(a,request.OperationID))
+	if err!=nil{writeSetupPKIError(w,http.StatusConflict,err);return}
+	if record.CandidateCertificate==nil||record.CandidateCertificate.FingerprintSHA256!=request.CandidateFingerprint||
+		(record.State!="staged"&&record.State!="approval_pending"){
+		writeSetupPKIError(w,http.StatusConflict,errors.New("candidate is not staged for this approval or its fingerprint changed; inspect again"));return
+	}
+	if record.ApprovalIntentAt==nil {
+		now:=time.Now().UTC()
+		if err:=a.renewalJournal.update(request.OperationID,func(current *setupPKIRenewalRecord)error{
+			if current.State!="staged"||current.CandidateCertificate==nil||current.CandidateCertificate.FingerprintSHA256!=request.CandidateFingerprint{
+				return errors.New("candidate changed before approval intent could be persisted")
+			}
+			current.State="approval_pending"
+			current.ApprovalIntentAt=&now
+			current.Detail="Operator explicitly confirmed this exact candidate; target receipt is not yet confirmed."
+			return nil
+		});err!=nil{writeSetupPKIError(w,http.StatusInsufficientStorage,fmt.Errorf("persist local approval intent before target receipt: %w",err));return}
+	}
+	payload,err:=json.Marshal(struct{
+		OperationID string `json:"operation_id"`
+		ExpectedPreviousFingerprint string `json:"expected_previous_fingerprint"`
+		ExpectedCandidateFingerprint string `json:"expected_candidate_fingerprint"`
+	}{request.OperationID,record.PreviousCertificate.FingerprintSHA256,request.CandidateFingerprint})
+	if err!=nil{writeSetupPKIError(w,http.StatusInternalServerError,err);return}
+	output,err:=runSetupPKIHelper(client,"approve-renewal",useSudo,payload,64<<10)
+	if err!=nil{
+		writeSetupPKIError(w,http.StatusBadGateway,fmt.Errorf("approval intent is durable locally but target receipt is unconfirmed; inspect before retrying: %w",err));return
+	}
+	var approval pki.PendingLeafApproval
+	if err:=decodeSetupPKIJSON(strings.NewReader(string(output)),&approval);err!=nil||
+		approval.OperationID!=request.OperationID||approval.PreviousFingerprintSHA256!=record.PreviousCertificate.FingerprintSHA256||
+		approval.CandidateFingerprintSHA256!=request.CandidateFingerprint||!pkiIdentityEqualSetup(approval.Identity,record.Identity)||
+		!validSetupFingerprint(approval.ApprovalDigestSHA256)||approval.ApprovedAt.IsZero(){
+		writeSetupPKIError(w,http.StatusBadGateway,errors.New("target returned an incomplete or mismatched renewal approval receipt"));return
+	}
+	if err:=a.renewalJournal.update(request.OperationID,func(current *setupPKIRenewalRecord)error{
+		if current.State!="approval_pending"||current.ApprovalIntentAt==nil||current.CandidateCertificate==nil||
+			current.CandidateCertificate.FingerprintSHA256!=request.CandidateFingerprint{return errors.New("local approval intent or candidate changed before receipt persistence")}
+		approvedAt:=approval.ApprovedAt
+		current.ApprovedAt=&approvedAt
+		current.ApprovalDigestSHA256=approval.ApprovalDigestSHA256
+		current.State="approved"
+		current.Detail="Target approval receipt verified. Candidate remains inactive."
+		return nil
+	});err!=nil{
+		writeSetupPKIError(w,http.StatusInsufficientStorage,fmt.Errorf("target receipt exists but local journal could not record it; inspect before proceeding: %w",err));return
+	}
+	writeSetupPKIJSON(w,http.StatusOK,approval)
+}
+
+func pkiIdentityEqualSetup(left,right pki.Identity)bool{
+	if left.Purpose!=right.Purpose||left.Service!=right.Service||left.DeploymentID!=right.DeploymentID||left.NodeID!=right.NodeID||
+		len(left.DNSNames)!=len(right.DNSNames)||len(left.IPAddresses)!=len(right.IPAddresses){return false}
+	for i:=range left.DNSNames{if left.DNSNames[i]!=right.DNSNames[i]{return false}}
+	for i:=range left.IPAddresses{if left.IPAddresses[i]!=right.IPAddresses[i]{return false}}
+	return true
 }

@@ -315,6 +315,7 @@ type renewalInspection struct {
 	PreviousFingerprintSHA256   string                   `json:"previous_fingerprint_sha256"`
 	ActiveCertificate          *pki.CertificateMetadata `json:"active_certificate,omitempty"`
 	ActiveMatches              bool                     `json:"active_matches"`
+	CSRPEM                     string                   `json:"csr_pem,omitempty"`
 	CandidatePresent           bool                     `json:"candidate_present"`
 	CandidateCertificate       *pki.CertificateMetadata `json:"candidate_certificate,omitempty"`
 	Approval                   *pki.PendingLeafApproval `json:"approval,omitempty"`
@@ -391,6 +392,7 @@ func inspectLeafRenewal(store *pki.ProtectedStore, operationID string, now time.
 	result.Identity = material.Record.Identity
 	result.CreatedAt = material.Record.CreatedAt
 	result.PreviousFingerprintSHA256 = material.Record.PreviousFingerprintSHA256
+	result.CSRPEM = string(material.CSRPEM)
 	result.State = "prepared"
 
 	active, trust, activeErr := inspectActiveRenewalIdentity(store, material.Record.Identity, now)
