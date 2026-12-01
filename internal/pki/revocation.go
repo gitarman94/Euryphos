@@ -77,7 +77,7 @@ func CreateCertificateRevocationList(
 		if entry.RevocationTime.IsZero() || entry.RevocationTime.After(thisUpdate.Add(revocationClockSkew)) {
 			return nil, errors.New("revocation time is missing or later than the CRL issue time")
 		}
-		if entry.ReasonCode < 0 || entry.ReasonCode > 10 || entry.ReasonCode == 7 {
+		if entry.ReasonCode < 0 || entry.ReasonCode > 10 || entry.ReasonCode == 7 || entry.ReasonCode == 8 {
 			return nil, errors.New("revocation reason code is invalid")
 		}
 		serial := entry.SerialNumber.Text(16)

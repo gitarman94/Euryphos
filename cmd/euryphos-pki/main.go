@@ -49,7 +49,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: euryphos-pki ensure-layout|root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate|create-renewal-csr|issue-renewal-certificate|stage-renewal-certificate|inspect-renewal|approve-renewal|activate-renewal|recover-master-activation|configure-nats|activate-nats|recover-nats-activation|activate-master-nats|inspect-master-nats|recover-master-nats|ensure-crl|inspect-crl|revoke-certificates")
+		return errors.New("usage: euryphos-pki ensure-layout|root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate|create-renewal-csr|issue-renewal-certificate|stage-renewal-certificate|inspect-renewal|approve-renewal|activate-renewal|recover-master-activation|configure-nats|activate-nats|recover-nats-activation|activate-master-nats|inspect-master-nats|recover-master-nats|ensure-crl|inspect-crl|revoke-certificates|inspect-pki-inventory|revoke-identity")
 	}
 	switch args[0] {
 	case "ensure-layout":
@@ -106,6 +106,10 @@ func run(args []string) error {
 		return runInspectCRL(args[1:])
 	case "revoke-certificates":
 		return runRevokeCertificates(args[1:])
+	case "inspect-pki-inventory":
+		return runInspectPKIInventory(args[1:])
+	case "revoke-identity":
+		return runRevokeIdentity(args[1:])
 	default:
 		return fmt.Errorf("unsupported operation %q", args[0])
 	}

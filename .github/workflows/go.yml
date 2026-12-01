@@ -162,6 +162,22 @@ jobs:
           grep -Fq 'ValidateIdentityCertificateWithCRL' cmd/euryphos-pki/master_nats_activation.go
           grep -Fq 'ValidateIdentityCertificateWithCRL' cmd/euryphos-pki/main.go
           grep -Fq 'ensure-crl' cmd/euryphos-setup/pki_workflow.go
+          grep -Fq 'inspect-pki-inventory' cmd/euryphos-pki/main.go
+          grep -Fq 'revoke-identity' cmd/euryphos-pki/main.go
+          grep -Fq 'func inspectPKIInventory' cmd/euryphos-pki/crl_inventory.go
+          grep -Fq 'func revokeIdentityFromStore' cmd/euryphos-pki/crl_inventory.go
+          grep -Fq 'TestInspectPKIInventoryReturnsPublicFixedSlotMetadataOnly' cmd/euryphos-pki/crl_inventory_test.go
+          grep -Fq 'TestRevokeIdentityRequiresExactSlotFingerprintAndCRLNumber' cmd/euryphos-pki/crl_inventory_test.go
+          grep -Fq 'inspect-pki-inventory' cmd/euryphos-setup/pki_workflow.go
+          grep -Fq 'func openSetupPKIRevocationJournalStoreAt' cmd/euryphos-setup/pki_revocation_journal.go
+          grep -Fq 'func (a *setupApp) createPKIRevocationReview' cmd/euryphos-setup/pki_revocation_workflow.go
+          grep -Fq 'func (a *setupApp) approvePKIRevocation' cmd/euryphos-setup/pki_revocation_workflow.go
+          grep -Fq 'func (a *setupApp) executePKIRevocation' cmd/euryphos-setup/pki_revocation_workflow.go
+          grep -Fq 'POST /api/pki/review-revocation' cmd/euryphos-setup/main.go
+          grep -Fq 'POST /api/pki/execute-revocation' cmd/euryphos-setup/main.go
+          grep -Fq 'Certificate revocation · review and approval' cmd/euryphos-setup/ui.html
+          grep -Fq 'TestSetupPKIRevocationJournalPersistsPrivateBoundReview' cmd/euryphos-setup/pki_revocation_journal_test.go
+          grep -Fq 'TestValidatePKIRevocationReviewAgainstFreshInventory' cmd/euryphos-setup/pki_revocation_workflow_test.go
           grep -Fq 'decodeMasterNATSActivationJournal' cmd/euryphos-pki/master_nats_activation.go
           grep -Fq 'TestDecodeMasterNATSActivationJournalRejectsMalformedAndTrailingData' cmd/euryphos-pki/master_nats_activation_test.go
           grep -Fq 'TestMasterNATSActivationJournalPreservesArbitraryPriorEnvironmentBytes' cmd/euryphos-pki/master_nats_activation_test.go
