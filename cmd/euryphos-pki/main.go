@@ -29,6 +29,7 @@ type helperRequest struct {
 	CSRPEM              []byte       `json:"csr_pem,omitempty"`
 	CertificateChainPEM []byte       `json:"certificate_chain_pem,omitempty"`
 	TrustBundlePEM      []byte       `json:"trust_bundle_pem,omitempty"`
+	OperationID         string       `json:"operation_id,omitempty"`
 }
 
 func main() {
@@ -40,7 +41,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: euryphos-pki root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate")
+		return errors.New("usage: euryphos-pki root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate|create-renewal-csr|issue-renewal-certificate|stage-renewal-certificate")
 	}
 	switch args[0] {
 	case "root-create":
@@ -63,6 +64,12 @@ func run(args []string) error {
 		return runIssueServiceCertificate(args[1:])
 	case "install-service-certificate":
 		return runInstallServiceCertificate(args[1:])
+	case "create-renewal-csr":
+		return runCreateRenewalCSR(args[1:])
+	case "issue-renewal-certificate":
+		return runIssueRenewalCertificate(args[1:])
+	case "stage-renewal-certificate":
+		return runStageRenewalCertificate(args[1:])
 	default:
 		return fmt.Errorf("unsupported operation %q", args[0])
 	}
