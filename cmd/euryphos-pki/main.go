@@ -446,18 +446,12 @@ func issueAndStoreMasterCertificate(store *pki.ProtectedStore, request helperReq
 	if err != nil {
 		return pki.CertificateMetadata{}, fmt.Errorf("read installed online issuing chain: %w", err)
 	}
-	_, intermediatePEM, err := pki.ValidateIntermediateBundle(caChain, nil, now)
-	if err != nil {
-		// ValidateIntermediateBundle requires the key; load it below and retry
-		// with the authoritative host-held private key.
-		_ = intermediatePEM
-	}
 	intermediateKey, err := store.ReadIntermediateKey()
 	if err != nil {
 		return pki.CertificateMetadata{}, fmt.Errorf("read online intermediate signing key: %w", err)
 	}
 	defer zero(intermediateKey)
-	_, intermediatePEM, err = pki.ValidateIntermediateBundle(caChain, intermediateKey, now)
+	_, intermediatePEM, err := pki.ValidateIntermediateBundle(caChain, intermediateKey, now)
 	if err != nil {
 		return pki.CertificateMetadata{}, fmt.Errorf("validate installed online issuing chain: %w", err)
 	}
