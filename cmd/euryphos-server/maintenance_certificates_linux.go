@@ -322,7 +322,7 @@ func inspectMaintenanceCACertificates(store *pki.ProtectedStore, now time.Time) 
 				item := inspectMaintenanceCACertificate(
 					fmt.Sprintf("trusted-root-%d", index+1),
 					fmt.Sprintf("Trusted root CA %d", index+1),
-					root, len(roots), nil, now,
+					root, 1, now,
 				)
 				if !root.IsCA || !root.BasicConstraintsValid || root.KeyUsage&x509.KeyUsageCertSign == 0 {
 					item.ValidationStatus = "invalid_ca"
@@ -358,7 +358,7 @@ func inspectMaintenanceCACertificates(store *pki.ProtectedStore, now time.Time) 
 	intermediate := chain[0]
 	item := inspectMaintenanceCACertificate(
 		"online-intermediate", "Online issuing intermediate",
-		intermediate, len(chain), chain[1:], now,
+		intermediate, len(chain), now,
 	)
 	if !intermediate.IsCA || !intermediate.BasicConstraintsValid || intermediate.KeyUsage&x509.KeyUsageCertSign == 0 {
 		item.ValidationStatus = "invalid_ca"
@@ -412,7 +412,7 @@ func inspectMaintenanceCACertificates(store *pki.ProtectedStore, now time.Time) 
 	return items
 }
 
-func inspectMaintenanceCACertificate(slot, label string, certificate *x509.Certificate, chainLength int, intermediates []*x509.Certificate, now time.Time) maintenanceCACertificateItem {
+func inspectMaintenanceCACertificate(slot, label string, certificate *x509.Certificate, chainLength int, now time.Time) maintenanceCACertificateItem {
 	item := maintenanceCACertificateItem{
 		Slot: slot, Label: label, ChainLength: chainLength,
 		ValidationStatus: "invalid_ca",
@@ -438,7 +438,6 @@ func inspectMaintenanceCACertificate(slot, label string, certificate *x509.Certi
 	default:
 		item.ValidationStatus = maintenanceCAExpiryStatus(remaining)
 	}
-	_ = intermediates
 	return item
 }
 
