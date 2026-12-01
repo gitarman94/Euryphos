@@ -17,7 +17,11 @@ func TestLoadBrowserTLSConfigFromProtectedStore(t *testing.T) {
 		[]string{"console.example.test"}, nil,
 		fixtureDefaultNotBefore(), fixtureDefaultNotAfter())
 
-	root := filepath.Join(t.TempDir(), "pki")
+	base := t.TempDir()
+	if err := os.Chmod(base, 0700); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(base, "pki")
 	store, err := pki.NewProtectedStore(
 		root, uint32(os.Getuid()), uint32(os.Getgid()), uint32(os.Getgid()),
 	)
@@ -44,7 +48,11 @@ func TestLoadBrowserTLSConfigFromProtectedStore(t *testing.T) {
 }
 
 func TestLoadBrowserTLSConfigFromProtectedStoreRejectsMissingCertificate(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "pki")
+	base := t.TempDir()
+	if err := os.Chmod(base, 0700); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(base, "pki")
 	store, err := pki.NewProtectedStore(
 		root, uint32(os.Getuid()), uint32(os.Getgid()), uint32(os.Getgid()),
 	)
