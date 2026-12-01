@@ -588,7 +588,7 @@ fi
 install -d -o root -g root -m 0755 "$INSTALL_ROOT" "$RELEASES_DIR"
 # Configuration and PKI parents are root-owned and execute-only. Master and
 # NATS receive access only to their own role-specific identity directories.
-install -d -o root -g root -m 0711 "$CONFIG_DIR"
+install -d -o root -g root -m 0755 "$CONFIG_DIR"
 install -d -o euryphos -g euryphos -m 0700 "$DATA_DIR"
 install -d -o euryphos -g euryphos -m 0700 "$MANIFEST_DIR"
 install -d -o euryphos -g euryphos -m 0700 "$BACKUP_DIR"
