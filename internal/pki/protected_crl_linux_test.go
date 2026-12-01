@@ -27,6 +27,7 @@ func TestProtectedStoreStoresAndAtomicallyReplacesCRL(t *testing.T) {
 	first, err := CreateCertificateRevocationList(intermediate, intermediateRequest.PrivateKeyPEM, nil, big.NewInt(1), now.Add(-time.Minute), now.Add(24*time.Hour))
 	if err != nil { t.Fatal(err) }
 	if err := store.StoreCertificateRevocationList(first, now); err != nil { t.Fatal(err) }
+	if err := store.StoreCertificateRevocationList(first, now); err != nil { t.Fatalf("identical retry was not idempotent: %v", err) }
 	got, err := store.ReadCertificateRevocationList()
 	if err != nil { t.Fatal(err) }
 	if !bytes.Equal(got, first) { t.Fatal("stored CRL differs from input") }
