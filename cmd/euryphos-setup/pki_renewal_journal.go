@@ -198,18 +198,28 @@ func validateSetupPKIRenewalRecord(record setupPKIRenewalRecord) error {
 	}
 	if record.Activation != nil {
 		activation := record.Activation
-		if activation.Version != 1 || activation.OperationID != record.OperationID ||
-			!pkiIdentityEqualSetup(activation.Identity, record.Identity) ||
-			activation.PreviousFingerprintSHA256 != record.PreviousFingerprintSHA256 ||
-			record.CandidateCertificate == nil ||
+		if activation.Version != 1 || activation.OperationID != record.OperationID {
+			return errors.New("local activation receipt version or operation ID does not match the renewal")
+		}
+		if !pkiIdentityEqualSetup(activation.Identity, record.Identity) {
+			return errors.New("local activation receipt identity does not match the renewal identity")
+		}
+		if activation.PreviousFingerprintSHA256 != record.PreviousFingerprintSHA256 ||
+			!validSetupFingerprint(activation.PreviousFingerprintSHA256) {
+			return errors.New("local activation receipt previous fingerprint does not match the approved renewal")
+		}
+		if record.CandidateCertificate == nil ||
 			activation.CandidateFingerprintSHA256 != record.CandidateCertificate.FingerprintSHA256 ||
-			activation.ApprovalDigestSHA256 != record.ApprovalDigestSHA256 ||
-			!validSetupFingerprint(activation.PreviousFingerprintSHA256) ||
-			!validSetupFingerprint(activation.CandidateFingerprintSHA256) ||
-			!validSetupFingerprint(activation.ApprovalDigestSHA256) ||
-			activation.CreatedAt.IsZero() || activation.UpdatedAt.IsZero() ||
+			!validSetupFingerprint(activation.CandidateFingerprintSHA256) {
+			return errors.New("local activation receipt candidate fingerprint does not match the reviewed candidate")
+		}
+		if activation.ApprovalDigestSHA256 != record.ApprovalDigestSHA256 ||
+			!validSetupFingerprint(activation.ApprovalDigestSHA256) {
+			return errors.New("local activation receipt approval digest does not match the target approval receipt")
+		}
+		if activation.CreatedAt.IsZero() || activation.UpdatedAt.IsZero() ||
 			activation.UpdatedAt.Before(activation.CreatedAt) {
-			return errors.New("local activation receipt does not match the approved renewal operation")
+			return errors.New("local activation receipt timestamps are invalid")
 		}
 		switch activation.State {
 		case "prepared", "switched", "restart_authorized", "start_attempted",
