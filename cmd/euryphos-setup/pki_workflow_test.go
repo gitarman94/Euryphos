@@ -193,3 +193,61 @@ func TestSetupNATSConfigurationIdentityRequiresLoopbackServerSAN(t *testing.T) {
 		}
 	}
 }
+
+
+func TestSetupNATSActivationHelperOperationsAreAllowlisted(t *testing.T) {
+	for _, operation := range []string{"configure-nats", "activate-nats", "recover-nats-activation"} {
+		command, err := setupPKIHelperCommand(operation, true)
+		if err != nil {
+			t.Fatalf("NATS operation %q rejected: %v", operation, err)
+		}
+		if command != "sudo -n /opt/euryphos/current/euryphos-pki "+operation {
+			t.Fatalf("unexpected command for %q: %q", operation, command)
+		}
+	}
+	if _, err := setupPKIHelperCommand("activate-nats; id", true); err == nil {
+		t.Fatal("untrusted NATS helper command suffix was accepted")
+	}
+}
+
+func TestSetupNATSActivationRequestRequiresExactLoopbackServerIdentity(t *testing.T) {
+	valid := setupPKIServiceIdentityRequest{
+		Service: "nats", Purpose: pki.PurposeInternalServiceServer,
+		DeploymentID: "deployment-01", NodeID: "master-01",
+		IPAddresses: []string{"127.0.0.1"},
+	}
+	identity, err := setupNATSActivationIdentity(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if identity.Service != "nats" || len(identity.IPAddresses) != 1 || identity.IPAddresses[0] != "127.0.0.1" {
+		t.Fatalf("unexpected NATS server identity: %#v", identity)
+	}
+	invalid := valid
+	invalid.IPAddresses = []string{"192.0.2.10"}
+	if _, err := setupNATSActivationIdentity(invalid); err == nil {
+		t.Fatal("non-loopback NATS server identity was accepted")
+	}
+	invalid = valid
+	invalid.DNSNames = []string{"nats.example.test"}
+	if _, err := setupNATSActivationIdentity(invalid); err == nil {
+		t.Fatal("DNS SAN was accepted for the loopback-only NATS listener")
+	}
+}
+
+
+func TestNATSActivationFingerprintRequiresExactSHA256Hex(t *testing.T) {
+	valid := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	got, err := validateNATSActivationFingerprint(" "+strings.ToUpper(valid)+" ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != valid {
+		t.Fatalf("normalized fingerprint = %q, want %q", got, valid)
+	}
+	for _, invalid := range []string{"", "abcd", strings.Repeat("z", 64), strings.Repeat("a", 63)} {
+		if _, err := validateNATSActivationFingerprint(invalid); err == nil {
+			t.Errorf("invalid fingerprint %q was accepted", invalid)
+		}
+	}
+}

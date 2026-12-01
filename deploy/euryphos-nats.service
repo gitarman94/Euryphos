@@ -13,6 +13,7 @@ WorkingDirectory=/var/lib/nats
 ExecStartPre=/usr/bin/test -r /etc/euryphos/pki/services/nats-internal_service_server/tls.crt
 ExecStartPre=/usr/bin/test -r /etc/euryphos/pki/services/nats-internal_service_server/tls.key
 ExecStartPre=/usr/bin/test -r /etc/euryphos/pki/trust/trust-roots.pem
+ExecStartPre=/usr/bin/test ! -e /etc/euryphos/nats/activation.pending
 ExecStart=/opt/euryphos/components/nats/v2.15.3/nats-server --config /etc/euryphos/nats/nats.conf
 Restart=on-failure
 RestartSec=5s
