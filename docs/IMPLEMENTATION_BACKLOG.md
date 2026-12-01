@@ -201,6 +201,10 @@ P1.6.2 will implement CA/CSR/key generation primitives, protected file operation
 
 ### P1.6.3 Setup certificate workflows
 
+**Current implementation (dependent branch `p1.6.3/setup-cert-workflows`, draft PR #7 stacked on P1.6.2 PR #6):** the first Master browser-HTTPS workflow is implemented in Setup. The operator enters DNS/IP SANs; Setup invokes the fixed `euryphos-pki` command through the already verified SSH session; the Master generates and retains its private key and stores the matching public CSR; Setup returns/downloads only the CSR. Repeating the request for the same SAN identity returns the same stored CSR after a lost SSH response; a different identity or incomplete key/CSR state fails closed. Setup imports a customer-signed leaf/intermediate PEM chain and optional public root bundle; the remote helper validates the chain, trust, stored key match, SAN/EKU, purpose and validity before storing. This is **certificate provisioning only**, not certificate activation. No HTTP listener or runtime trust configuration changes. CI is pending for the current P1.6.3 head.
+
+**Still open:** customer-managed/offline private-CA root/intermediate Setup UX, protected upload/download handling for all certificate roles, service identities beyond Master browser HTTPS, replacement and rotation with rollback, CSR key-recovery for inconsistent partial state, target/SELinux qualification and the complete failure-injection matrix. Keep all listener and mTLS-dependent behavior disabled until P1.6.4.
+
 - Upload CA/public certificate chains and signed leaf certificates through protected upload handling.
 - Generate local keys and CSRs, export CSRs for customer signing and import the signed response.
 - Offer generation of an internal self-signed private service CA for deployments that need an internal trust setup.
