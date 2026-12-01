@@ -30,6 +30,8 @@ type helperRequest struct {
 	CertificateChainPEM []byte       `json:"certificate_chain_pem,omitempty"`
 	TrustBundlePEM      []byte       `json:"trust_bundle_pem,omitempty"`
 	OperationID         string       `json:"operation_id,omitempty"`
+	ExpectedPreviousFingerprint  string `json:"expected_previous_fingerprint,omitempty"`
+	ExpectedCandidateFingerprint string `json:"expected_candidate_fingerprint,omitempty"`
 }
 
 func main() {
@@ -41,7 +43,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: euryphos-pki root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate|create-renewal-csr|issue-renewal-certificate|stage-renewal-certificate")
+		return errors.New("usage: euryphos-pki root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate|create-renewal-csr|issue-renewal-certificate|stage-renewal-certificate|inspect-renewal|approve-renewal")
 	}
 	switch args[0] {
 	case "root-create":
@@ -70,6 +72,10 @@ func run(args []string) error {
 		return runIssueRenewalCertificate(args[1:])
 	case "stage-renewal-certificate":
 		return runStageRenewalCertificate(args[1:])
+	case "inspect-renewal":
+		return runInspectRenewal(args[1:])
+	case "approve-renewal":
+		return runApproveRenewal(args[1:])
 	default:
 		return fmt.Errorf("unsupported operation %q", args[0])
 	}
