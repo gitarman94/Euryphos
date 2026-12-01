@@ -148,11 +148,14 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 	}
 	wait := make(chan error, 1)
 	go func() { wait <- command.Wait() }()
+	waited := false
 	defer func() {
-		if command.ProcessState == nil || !command.ProcessState.Exited() {
-			_ = command.Process.Kill()
+		if !waited {
+			if command.ProcessState == nil || !command.ProcessState.Exited() {
+				_ = command.Process.Kill()
+			}
+			<-wait
 		}
-		<-wait
 	}()
 
 	deadline := time.Now().Add(5 * time.Second)
@@ -164,6 +167,7 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 		}
 		select {
 		case serverErr := <-wait:
+			waited = true
 			t.Fatalf("NATS server exited before listening: %v\n%s", serverErr, serverOutput.String())
 		default:
 		}
@@ -229,8 +233,8 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 			t.Fatalf("NATS server did not reject unauthorized %s on %q", action, subject)
 		}
 	}
-	assertPermissionDenied("euryphos.v1.admin.>", "publish")
-	assertPermissionDenied("euryphos.v1.admin.>", "subscribe")
+	assertPermissionDenied("euryphos.v1.admin.secret", "publish")
+	assertPermissionDenied("euryphos.v1.admin.secret", "subscribe")
 
 	// A TLS client without a client certificate must not pass the broker's
 	// verify_and_map gate, even when it trusts the server's issuing CA.
