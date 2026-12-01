@@ -130,6 +130,16 @@ func TestValidateMaterialsRequiresBothExactRoleIdentities(t *testing.T) {
 	); err != nil {
 		t.Fatalf("valid role-specific material was rejected: %v", err)
 	}
+	rendered, err := RenderValidated(
+		deploymentID, nodeID, serverChain, serverRequest.PrivateKeyPEM,
+		clientChain, clientRequest.PrivateKeyPEM, root.CertificatePEM, now,
+	)
+	if err != nil {
+		t.Fatalf("render validated NATS config: %v", err)
+	}
+	if !strings.Contains(string(rendered), "verify_and_map: true") {
+		t.Fatalf("validated NATS config is missing mandatory mTLS mapping: %s", rendered)
+	}
 	if err := ValidateMaterials(
 		deploymentID, nodeID, serverChain, serverRequest.PrivateKeyPEM,
 		clientChain, []byte("not a private key"), root.CertificatePEM, now,
