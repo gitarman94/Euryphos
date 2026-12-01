@@ -104,6 +104,7 @@ jobs:
           grep -Fq 'ProtectSystem=strict' deploy/euryphos-nats.service
           grep -Fq 'ExecStartPre=/usr/bin/test -r /etc/euryphos/pki/services/nats-internal_service_server/tls.key' deploy/euryphos-nats.service
           grep -Fq 'ExecStartPre=/usr/bin/test -r /etc/euryphos/pki/trust/trust-roots.pem' deploy/euryphos-nats.service
+          grep -Fq 'ExecStartPre=/usr/bin/test ! -e /etc/euryphos/nats/activation.pending' deploy/euryphos-nats.service
           ! grep -Eq 'systemctl (enable|start) .*NATS_SERVICE' scripts/install.sh
 
       - name: Verify protected NATS configuration remains fail-closed
@@ -115,6 +116,13 @@ jobs:
           grep -Fq 'verify_and_map: true' internal/natsconfig/config.go
           grep -Fq 'POST /api/pki/configure-nats' cmd/euryphos-setup/main.go
           grep -Fq '"configure-nats"' cmd/euryphos-setup/pki_workflow.go
+          grep -Fq 'case "activate-nats"' cmd/euryphos-pki/main.go
+          grep -Fq 'case "recover-nats-activation"' cmd/euryphos-pki/main.go
+          grep -Fq 'validateNATSActivationJournal' cmd/euryphos-pki/nats_activation.go
+          grep -Fq 'POST /api/pki/activate-nats' cmd/euryphos-setup/main.go
+          grep -Fq 'POST /api/pki/recover-nats-activation' cmd/euryphos-setup/main.go
+          grep -Fq 'activate-nats' cmd/euryphos-setup/pki_workflow.go
+          grep -Fq 'recover-nats-activation' cmd/euryphos-setup/pki_workflow.go
           ! grep -Eq 'systemctl (enable|start) .*NATS_SERVICE' cmd/euryphos-pki/main.go
 
       - name: Verify installer enforces signed release provenance before extraction
