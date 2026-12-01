@@ -13,6 +13,18 @@ import (
 // number, bounded entry count and current validity window without requiring a
 // particular leaf certificate.
 func InspectCertificateRevocationList(issuerCertificatePEM, crlPEM []byte, now time.Time) (RevocationListMetadata, error) {
+	return inspectCertificateRevocationList(issuerCertificatePEM, crlPEM, now, true)
+}
+
+// InspectCertificateRevocationListForUpdate validates the CRL issuer,
+// signature, number and entries but permits an expired nextUpdate. It is only
+// for controlled recovery/update flows that preserve every existing entry;
+// it must never be used to accept an identity for runtime use.
+func InspectCertificateRevocationListForUpdate(issuerCertificatePEM, crlPEM []byte, now time.Time) (RevocationListMetadata, error) {
+	return inspectCertificateRevocationList(issuerCertificatePEM, crlPEM, now, false)
+}
+
+func inspectCertificateRevocationList(issuerCertificatePEM, crlPEM []byte, now time.Time, requireCurrent bool) (RevocationListMetadata, error) {
 	var metadata RevocationListMetadata
 	if now.IsZero() || len(crlPEM) == 0 || len(crlPEM) > MaxCRLBytes {
 		return metadata, errors.New("revocation list validation time or input size is invalid")
@@ -37,8 +49,11 @@ func InspectCertificateRevocationList(issuerCertificatePEM, crlPEM []byte, now t
 	}
 	if crl.ThisUpdate.IsZero() || crl.NextUpdate.IsZero() ||
 		crl.ThisUpdate.After(now.Add(revocationClockSkew)) ||
-		!crl.NextUpdate.After(now) || crl.NextUpdate.Sub(crl.ThisUpdate) > MaxCRLValidity {
-		return metadata, errors.New("certificate revocation list is not currently valid")
+		!crl.NextUpdate.After(crl.ThisUpdate) || crl.NextUpdate.Sub(crl.ThisUpdate) > MaxCRLValidity {
+		return metadata, errors.New("certificate revocation list validity window is invalid")
+	}
+	if requireCurrent && !crl.NextUpdate.After(now) {
+		return metadata, errors.New("certificate revocation list is stale")
 	}
 	if len(crl.RevokedCertificateEntries) > MaxCRLEntries {
 		return metadata, errors.New("certificate revocation list exceeds the entry limit")
