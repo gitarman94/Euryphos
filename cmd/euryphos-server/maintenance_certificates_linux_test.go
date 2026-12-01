@@ -119,8 +119,8 @@ func TestMaintenanceCertificateInventoryMetadataAndActivation(t *testing.T) {
 		t.Fatalf("inventory slots = %d, want 4", len(items))
 	}
 	for _, item := range items {
-		if item.ValidationStatus != "valid" {
-			t.Errorf("%s validation = %q, want valid (%s)", item.Slot, item.ValidationStatus, item.ValidationError)
+		if item.ValidationStatus != "expires_within_90_days" {
+			t.Errorf("%s validation = %q, want expires_within_90_days (%s)", item.Slot, item.ValidationStatus, item.ValidationError)
 		}
 		if item.Metadata.FingerprintSHA256 == "" || item.Metadata.SerialNumber == "" ||
 			item.Metadata.Subject == "" || item.Metadata.Issuer == "" || item.Metadata.NotAfter.IsZero() {
