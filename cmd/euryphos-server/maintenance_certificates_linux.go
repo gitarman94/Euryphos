@@ -5,9 +5,8 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"crypto/x509"
 	"errors"
-	"fmt"
-	"net"
 	"net/url"
 	"os"
 	"sort"
@@ -192,10 +191,8 @@ func inspectMaintenanceCertificate(store *pki.ProtectedStore, slot maintenanceCe
 	return item
 }
 
-func maintenanceIdentityForCertificate(slot maintenanceCertificateSlot, leaf interface {
-}) (pki.Identity, error) {
-	certificate, ok := leaf.(*x509.Certificate)
-	if !ok || certificate == nil {
+func maintenanceIdentityForCertificate(slot maintenanceCertificateSlot, certificate *x509.Certificate) (pki.Identity, error) {
+	if certificate == nil {
 		return pki.Identity{}, errors.New("certificate is unavailable")
 	}
 	ips := make([]string, 0, len(certificate.IPAddresses))
@@ -240,7 +237,8 @@ func internalServiceIdentityFromURI(uri *url.URL, slot maintenanceCertificateSlo
 	if err := identity.Validate(); err != nil {
 		return pki.Identity{}, err
 	}
-	if identity.uriSAN() != uri.String() {
+	expectedURI := "spiffe://euryphos/" + identity.DeploymentID + "/" + identity.NodeID + "/" + identity.Service
+	if expectedURI != uri.String() {
 		return pki.Identity{}, errors.New("service URI SAN is not canonical")
 	}
 	return identity, nil
@@ -275,5 +273,3 @@ func intPointer(value int) *int {
 	return &value
 }
 
-var _ = fmt.Sprintf
-var _ = net.ParseIP
