@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-01 (P1.6.4.3 and P1.6.4.4a merged; P1.6.4.4b runtime packaging implementation in progress)
+**Snapshot date:** 2026-12-01 (P1.6.4.3, P1.6.4.4a, P1.6.4.4b and P1.6.4.4c merged; P1.6.4.4d protected NATS config provisioning in progress)
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -144,11 +144,21 @@ Static groups have explicit membership. Dynamic groups use a bounded allowlist o
 
 The current agent checks in over authenticated HTTP requests and polls jobs; it does not yet use a persistent bidirectional message channel or broker. The protocol is an early contract, not a stable public API. The browser console and its same-origin browser API can use the opt-in HTTPS listener backed by the protected Master browser identity. HTTPS remains disabled by default. The separate HTTP API on TCP 80 remains for current agents and workstation Setup compatibility; it is not secured by browser HTTPS and must be restricted to trusted networks. P1.6.1 supplies purpose-bound X.509 validation primitives, and P1.6.4a wires the browser-server purpose into the listener. Endpoint mTLS, secure enrollment, NATS transport, enterprise CA/proxy lifecycle, retry/backoff, version negotiation, token rotation and replay protection remain open.
 
+## P1.6.4.4d — protected NATS configuration provisioning (branch implementation)
+
+Branch: `feature/p1.6.4.4d-protected-nats-config`.
+
+The root-only `euryphos-pki configure-nats` helper reads the NATS server and Master client private keys/certificates and installed trusted roots. It validates both role-specific chains, key pairs, exact EKUs/SANs and trust, requiring the NATS server leaf to contain exactly the loopback IP SAN `127.0.0.1`. It renders the restricted NATS config and tests it with the pinned v2.15.3 server binary in `-t -c` mode. The file is installed as root:nats 0640 using a same-directory temporary file, fsync and no-replace atomic rename. Identical configuration is idempotent; a different existing config or unsafe ownership, mode, symlink or validation state is rejected.
+
+Setup exposes a local-token-protected `POST /api/pki/configure-nats` endpoint and invokes the helper over its verified SSH connection. The operation writes config only; it does not enable or start NATS, and does not replace a different existing config. Tests cover atomic creation, idempotence, no-overwrite, symlink rejection and validation failure. CI is pending. Debian 13 target qualification remains outstanding.
+
+Next: integrate the explicit Master Go NATS client, verify the exact server name and client certificate, and prove an authorized health-probe publish/subscribe. Start/enable the broker only in a later explicit operation after that probe succeeds. Certificate/config rotation and rollback remain separate work.
+
 ## P1.6.4.4c — NATS client identity and authorization contract (branch implementation)
 
 Branch: `feature/p1.6.4.4c-nats-auth-contract`.
 
-The `internal/natsconfig` package renders a single-node NATS configuration bound to `127.0.0.1:4222). It configures the dedicated NATS server leaf and trusted-root bundle, requires client certificates, and maps the Master client certificate's SPIFFE URI SAN to the configured NATS user. The only current permission is separate publish and subscribe access to `euryphos.v1.health.probe`; no wildcard ACL, password/token, plaintext listener or cluster route is emitted.
+The `internal/natsconfig` package renders a single-node NATS configuration bound to `127.0.0.1:4222`. It configures the dedicated NATS server leaf and trusted-root bundle, requires client certificates, and maps the Master client certificate's SPIFFE URI SAN to the configured NATS user. The only current permission is separate publish and subscribe access to `euryphos.v1.health.probe`; no wildcard ACL, password/token, plaintext listener or cluster route is emitted.
 
 This is currently a tested renderer contract only. It is not wired to Setup, the installer or the Master process, does not write `nats.conf`, and does not start NATS. Before operational use, Setup must validate both role-specific leaf identities and the loopback SAN, atomically write the protected config, and validate it with the pinned server binary. The Master must then use an explicit TLS client configuration and prove an authorized health-probe exchange. Do not add broad subject permissions until concrete producers/consumers are implemented.
 

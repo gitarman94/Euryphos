@@ -153,13 +153,43 @@ func TestSetupInternalServiceIdentitySeparatesPurposeAndRequiresDeploymentBindin
 }
 
 func TestSetupPKIHelperCommandIncludesInternalServiceOperations(t *testing.T) {
-	for _, operation := range []string{"create-service-csr", "issue-service-certificate", "install-service-certificate"} {
+	for _, operation := range []string{"create-service-csr", "issue-service-certificate", "install-service-certificate", "configure-nats"} {
 		command, err := setupPKIHelperCommand(operation, true)
 		if err != nil {
 			t.Fatalf("internal service helper operation %q rejected: %v", operation, err)
 		}
 		if command != "sudo -n /opt/euryphos/current/euryphos-pki "+operation {
 			t.Fatalf("unexpected command for %q: %q", operation, command)
+		}
+	}
+}
+
+
+func TestSetupNATSConfigurationIdentityRequiresLoopbackServerSAN(t *testing.T) {
+	valid, err := setupInternalServiceIdentity(setupPKIServiceIdentityRequest{
+		Service: "nats", Purpose: pki.PurposeInternalServiceServer,
+		DeploymentID: "deployment-01", NodeID: "master-01",
+		IPAddresses: []string{"127.0.0.1"},
+	})
+	if err != nil {
+		t.Fatalf("valid loopback NATS identity rejected: %v", err)
+	}
+	if valid.Service != "nats" || valid.Purpose != pki.PurposeInternalServiceServer ||
+		len(valid.IPAddresses) != 1 || valid.IPAddresses[0] != "127.0.0.1" {
+		t.Fatalf("unexpected NATS server identity: %#v", valid)
+	}
+	for _, request := range []setupPKIServiceIdentityRequest{
+		{Service: "nats", Purpose: pki.PurposeInternalServiceServer, DeploymentID: "deployment-01", NodeID: "master-01", DNSNames: []string{"nats.example.test"}},
+		{Service: "nats", Purpose: pki.PurposeInternalServiceServer, DeploymentID: "deployment-01", NodeID: "master-01", IPAddresses: []string{"192.0.2.10"}},
+		{Service: "master", Purpose: pki.PurposeInternalServiceServer, DeploymentID: "deployment-01", NodeID: "master-01", IPAddresses: []string{"127.0.0.1"}},
+	} {
+		identity, err := setupInternalServiceIdentity(request)
+		if err != nil {
+			continue
+		}
+		if identity.Service == "nats" && identity.Purpose == pki.PurposeInternalServiceServer &&
+			len(identity.IPAddresses) == 1 && identity.IPAddresses[0] == "127.0.0.1" {
+			t.Fatalf("invalid NATS server identity unexpectedly matched loopback contract: %#v", identity)
 		}
 	}
 }

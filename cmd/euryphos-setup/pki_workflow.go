@@ -138,7 +138,7 @@ func validateSetupPKIPublicMaterial(chainText, trustText string) ([]byte, []byte
 func setupPKIHelperCommand(operation string, useSudo bool) (string, error) {
 	switch operation {
 	case "create-master-csr", "install-master-certificate", "issue-master-certificate", "init-intermediate", "install-intermediate",
-		"create-service-csr", "issue-service-certificate", "install-service-certificate",
+		"create-service-csr", "issue-service-certificate", "install-service-certificate", "configure-nats",
 		"create-renewal-csr", "issue-renewal-certificate", "stage-renewal-certificate", "inspect-renewal", "approve-renewal", "activate-renewal":
 	default:
 		return "", fmt.Errorf("unsupported Setup PKI helper operation %q", operation)
@@ -434,6 +434,59 @@ func (a *setupApp) issueInternalServicePKICertificate(w http.ResponseWriter, r *
 		return
 	}
 	writeSetupPKIJSON(w, http.StatusOK, metadata)
+}
+
+
+func (a *setupApp) configureNATS(w http.ResponseWriter, r *http.Request) {
+	var request setupPKIServiceIdentityRequest
+	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, err)
+		return
+	}
+	identity, err := setupInternalServiceIdentity(request)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, err)
+		return
+	}
+	if identity.Service != "nats" || identity.Purpose != pki.PurposeInternalServiceServer ||
+		len(identity.DNSNames) != 0 || len(identity.IPAddresses) != 1 || identity.IPAddresses[0] != "127.0.0.1" {
+		writeSetupPKIError(w, http.StatusBadRequest, errors.New("NATS configuration requires the nats server identity with exactly the 127.0.0.1 IP SAN"))
+		return
+	}
+	client, useSudo, err := a.setupPKITarget()
+	if err != nil {
+		writeSetupPKIError(w, http.StatusConflict, err)
+		return
+	}
+	payload, err := json.Marshal(setupPKIRemoteRequest{Identity: identity})
+	if err != nil {
+		writeSetupPKIError(w, http.StatusInternalServerError, err)
+		return
+	}
+	output, err := runSetupPKIHelper(client, "configure-nats", useSudo, payload, 16<<10)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadGateway, err)
+		return
+	}
+	var result struct {
+		Ready           bool     `json:"ready"`
+		ConfigPath      string   `json:"config_path"`
+		Listen          string   `json:"listen"`
+		Authentication  string   `json:"authentication"`
+		AllowedSubjects []string `json:"allowed_subjects"`
+		ServiceStarted  bool     `json:"service_started"`
+	}
+	if err := decodeSetupPKIJSON(bytes.NewReader(output), &result); err != nil {
+		writeSetupPKIError(w, http.StatusBadGateway, fmt.Errorf("remote helper returned invalid NATS configuration receipt: %w", err))
+		return
+	}
+	if !result.Ready || result.ConfigPath != "/etc/euryphos/nats/nats.conf" ||
+		result.Listen != "127.0.0.1:4222" || result.Authentication != "mutual_tls_uri_san_mapping" ||
+		result.ServiceStarted || len(result.AllowedSubjects) != 1 || result.AllowedSubjects[0] != "euryphos.v1.health.probe" {
+		writeSetupPKIError(w, http.StatusBadGateway, errors.New("remote helper returned an unexpected NATS configuration receipt"))
+		return
+	}
+	writeSetupPKIJSON(w, http.StatusOK, result)
 }
 
 func (a *setupApp) importInternalServicePKICertificate(w http.ResponseWriter, r *http.Request) {

@@ -4,6 +4,9 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -11,12 +14,14 @@ import (
 	"io"
 	"os"
 	"os/user"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/gitarman94/euryphos/internal/natsconfig"
 	"github.com/gitarman94/euryphos/internal/pki"
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
@@ -44,7 +49,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: euryphos-pki ensure-layout|root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate|create-renewal-csr|issue-renewal-certificate|stage-renewal-certificate|inspect-renewal|approve-renewal|activate-renewal|recover-master-activation")
+		return errors.New("usage: euryphos-pki ensure-layout|root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate|create-renewal-csr|issue-renewal-certificate|stage-renewal-certificate|inspect-renewal|approve-renewal|activate-renewal|recover-master-activation|configure-nats")
 	}
 	switch args[0] {
 	case "ensure-layout":
@@ -83,6 +88,8 @@ func run(args []string) error {
 		return runActivateRenewal(args[1:])
 	case "recover-master-activation":
 		return runRecoverMasterActivation(args[1:])
+	case "configure-nats":
+		return runConfigureNATS(args[1:])
 	default:
 		return fmt.Errorf("unsupported operation %q", args[0])
 	}
@@ -871,6 +878,256 @@ func installMasterCertificate(store *pki.ProtectedStore, request helperRequest, 
 		return pki.CertificateMetadata{}, fmt.Errorf("store Master certificate without replacement: %w", err)
 	}
 	return metadata, nil
+}
+
+const (
+	natsConfigDirectory = "/etc/euryphos/nats"
+	natsConfigPath = "/etc/euryphos/nats/nats.conf"
+	natsServerBinaryPath = "/opt/euryphos/components/nats/v2.15.3/nats-server"
+	maxNATSConfigBytes = 32 << 10
+)
+
+func runConfigureNATS(args []string) error {
+	if len(args) != 0 {
+		return errors.New("usage: euryphos-pki configure-nats < helper-request.json")
+	}
+	request, err := decodeRequest(os.Stdin)
+	if err != nil {
+		return err
+	}
+	identity := request.Identity
+	if err := identity.Validate(); err != nil {
+		return fmt.Errorf("validate NATS server identity: %w", err)
+	}
+	if identity.Purpose != pki.PurposeInternalServiceServer || identity.Service != "nats" ||
+		len(identity.DNSNames) != 0 || len(identity.IPAddresses) != 1 || identity.IPAddresses[0] != "127.0.0.1" {
+		return errors.New("NATS configuration requires the nats server identity with exactly the 127.0.0.1 IP SAN")
+	}
+
+	store, err := systemStore()
+	if err != nil {
+		return err
+	}
+	serverKey, err := store.ReadIdentityKey(identity)
+	if err != nil {
+		return fmt.Errorf("read protected NATS server private key: %w", err)
+	}
+	defer zero(serverKey)
+	serverCertificate, err := store.ReadIdentityCertificate(identity)
+	if err != nil {
+		return fmt.Errorf("read protected NATS server certificate: %w", err)
+	}
+	clientIdentity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceClient,
+		Service: "master",
+		DeploymentID: identity.DeploymentID,
+		NodeID: identity.NodeID,
+	}
+	clientKey, err := store.ReadIdentityKey(clientIdentity)
+	if err != nil {
+		return fmt.Errorf("read protected Master-to-NATS client private key: %w", err)
+	}
+	defer zero(clientKey)
+	clientCertificate, err := store.ReadIdentityCertificate(clientIdentity)
+	if err != nil {
+		return fmt.Errorf("read protected Master-to-NATS client certificate: %w", err)
+	}
+	trustBundle, err := store.ReadTrustedRoots()
+	if err != nil {
+		return fmt.Errorf("read installed trusted CA roots: %w", err)
+	}
+	config, err := natsconfig.RenderValidated(
+		identity.DeploymentID, identity.NodeID,
+		serverCertificate, serverKey, clientCertificate, clientKey,
+		trustBundle, time.Now().UTC(),
+	)
+	if err != nil {
+		return fmt.Errorf("validate NATS identities and render protected configuration: %w", err)
+	}
+	if err := writeValidatedNATSConfig(config); err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(map[string]any{
+		"ready": true,
+		"config_path": natsConfigPath,
+		"listen": natsconfig.ListenAddress,
+		"authentication": "mutual_tls_uri_san_mapping",
+		"allowed_subjects": []string{natsconfig.HealthProbeSubject},
+		"service_started": false,
+	})
+}
+
+func writeValidatedNATSConfig(config []byte) error {
+	if len(config) == 0 || len(config) > maxNATSConfigBytes {
+		return errors.New("rendered NATS configuration is empty or exceeds the size limit")
+	}
+	group, err := user.LookupGroup("nats")
+	if err != nil {
+		return fmt.Errorf("look up dedicated nats service group: %w", err)
+	}
+	gidValue, err := strconv.ParseUint(group.Gid, 10, 32)
+	if err != nil {
+		return errors.New("the nats service group has an invalid numeric ID")
+	}
+	natsGID := uint32(gidValue)
+
+	if err := ensureNoSymlinkPath(natsConfigDirectory); err != nil {
+		return fmt.Errorf("inspect NATS configuration directory path: %w", err)
+	}
+	dirFD, err := unix.Open(natsConfigDirectory, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return fmt.Errorf("open protected NATS configuration directory without following symlinks: %w", err)
+	}
+	defer unix.Close(dirFD)
+	var dirStat unix.Stat_t
+	if err := unix.Fstat(dirFD, &dirStat); err != nil {
+		return fmt.Errorf("inspect protected NATS configuration directory: %w", err)
+	}
+	if dirStat.Mode&unix.S_IFMT != unix.S_IFDIR || dirStat.Uid != 0 ||
+		dirStat.Gid != natsGID || dirStat.Mode&07777 != 0750 {
+		return errors.New("NATS configuration directory must be root:nats mode 0750")
+	}
+	if err := validatePinnedNATSServer(); err != nil {
+		return err
+	}
+
+	return writeNATSConfigAt(dirFD, natsConfigDirectory, 0, natsGID, config, validateNATSConfigWithPinnedServer)
+}
+
+func writeNATSConfigAt(dirFD int, directoryPath string, ownerUID, natsGID uint32, config []byte, validate func(string) error) error {
+	if len(config) == 0 || len(config) > maxNATSConfigBytes || validate == nil {
+		return errors.New("NATS configuration is empty, oversized, or missing its validator")
+	}
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return fmt.Errorf("generate temporary NATS config name: %w", err)
+	}
+	tempName := ".nats.conf." + hex.EncodeToString(nonce[:])
+	fd, err := unix.Openat(dirFD, tempName,
+		unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0600)
+	if err != nil {
+		return fmt.Errorf("create temporary protected NATS configuration: %w", err)
+	}
+	tempPath := filepath.Join(directoryPath, tempName)
+	tempFile := os.NewFile(uintptr(fd), tempPath)
+	removeTemp := true
+	defer func() {
+		_ = tempFile.Close()
+		if removeTemp {
+			_ = unix.Unlinkat(dirFD, tempName, 0)
+		}
+	}()
+	if _, err := tempFile.Write(config); err != nil {
+		return fmt.Errorf("write temporary NATS configuration: %w", err)
+	}
+	if err := tempFile.Sync(); err != nil {
+		return fmt.Errorf("sync temporary NATS configuration: %w", err)
+	}
+	if err := tempFile.Chown(int(ownerUID), int(natsGID)); err != nil {
+		return fmt.Errorf("set NATS configuration ownership: %w", err)
+	}
+	if err := tempFile.Chmod(0640); err != nil {
+		return fmt.Errorf("set NATS configuration permissions: %w", err)
+	}
+	if err := tempFile.Sync(); err != nil {
+		return fmt.Errorf("sync protected NATS configuration metadata: %w", err)
+	}
+	if err := tempFile.Close(); err != nil {
+		return fmt.Errorf("close temporary NATS configuration: %w", err)
+	}
+
+	if err := validate(tempPath); err != nil {
+		return err
+	}
+	if matches, err := existingNATSConfigMatches(dirFD, ownerUID, natsGID, config); err != nil {
+		return err
+	} else if matches {
+		return nil
+	}
+	if err := unix.Renameat2(dirFD, tempName, dirFD, "nats.conf", unix.RENAME_NOREPLACE); err != nil {
+		if errors.Is(err, unix.EEXIST) {
+			if matches, compareErr := existingNATSConfigMatches(dirFD, ownerUID, natsGID, config); compareErr == nil && matches {
+				return nil
+			}
+			return errors.New("a different NATS configuration already exists; replacement requires a separate approved operation")
+		}
+		return fmt.Errorf("atomically install protected NATS configuration without replacement: %w", err)
+	}
+	removeTemp = false
+	if err := unix.Fsync(dirFD); err != nil {
+		return fmt.Errorf("sync NATS configuration directory after installation: %w", err)
+	}
+	return nil
+}
+
+func existingNATSConfigMatches(dirFD int, ownerUID, natsGID uint32, expected []byte) (bool, error) {
+	fd, err := unix.Openat(dirFD, "nats.conf", unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if errors.Is(err, unix.ENOENT) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("open existing NATS config without following symlinks: %w", err)
+	}
+	file := os.NewFile(uintptr(fd), natsConfigPath)
+	defer file.Close()
+	var stat unix.Stat_t
+	if err := unix.Fstat(fd, &stat); err != nil {
+		return false, fmt.Errorf("inspect existing NATS config: %w", err)
+	}
+	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Uid != ownerUID ||
+		stat.Gid != natsGID || stat.Mode&07777 != 0640 {
+		return false, errors.New("existing NATS config must be a regular root:nats mode 0640 file")
+	}
+	content, err := io.ReadAll(io.LimitReader(file, maxNATSConfigBytes+1))
+	if err != nil {
+		return false, fmt.Errorf("read existing NATS config: %w", err)
+	}
+	if len(content) > maxNATSConfigBytes {
+		return false, errors.New("existing NATS config exceeds the size limit")
+	}
+	return bytes.Equal(content, expected), nil
+}
+
+func validatePinnedNATSServer() error {
+	if err := ensureNoSymlinkPath(filepath.Dir(natsServerBinaryPath)); err != nil {
+		return fmt.Errorf("inspect pinned NATS binary directory path: %w", err)
+	}
+	fd, err := unix.Open(natsServerBinaryPath, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return fmt.Errorf("open pinned NATS server binary without following symlinks: %w", err)
+	}
+	var stat unix.Stat_t
+	statErr := unix.Fstat(fd, &stat)
+	closeErr := unix.Close(fd)
+	if statErr != nil {
+		return fmt.Errorf("inspect pinned NATS server binary: %w", statErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close pinned NATS server binary: %w", closeErr)
+	}
+	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Uid != 0 ||
+		stat.Gid != 0 || stat.Mode&07777 != 0755 {
+		return errors.New("pinned NATS server binary must be a root-owned regular 0755 file")
+	}
+	output, err := exec.Command(natsServerBinaryPath, "--version").CombinedOutput()
+	if err != nil || !strings.Contains(string(output), "v2.15.3") {
+		return fmt.Errorf("pinned NATS server binary version check failed: %s", strings.TrimSpace(string(output)))
+	}
+	return nil
+}
+
+func validateNATSConfigWithPinnedServer(configPath string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, natsServerBinaryPath, "-t", "-c", configPath)
+	output, err := command.CombinedOutput()
+	if ctx.Err() != nil {
+		return errors.New("pinned NATS server config validation timed out")
+	}
+	if err != nil {
+		return fmt.Errorf("pinned NATS server rejected the rendered TLS/auth configuration: %s", strings.TrimSpace(string(output)))
+	}
+	return nil
 }
 
 func systemStore() (*pki.ProtectedStore, error) {

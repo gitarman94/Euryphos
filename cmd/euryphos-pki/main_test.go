@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gitarman94/euryphos/internal/pki"
+	"golang.org/x/sys/unix"
 )
 
 func TestDecodeRequestRejectsUnknownAndTrailingJSON(t *testing.T) {
@@ -544,5 +546,115 @@ func TestInstallMasterCertificateIsIdempotentAndRejectsReplacementWithoutTrustSi
 	}
 	if !bytes.Equal(trust, firstRoot) {
 		t.Fatal("Master import stored a trust bundle other than the matching customer root")
+	}
+}
+
+
+func TestWriteNATSConfigAtIsAtomicIdempotentAndNoReplace(t *testing.T) {
+	directory := t.TempDir()
+	if err := os.Chmod(directory, 0750); err != nil {
+		t.Fatal(err)
+	}
+	dirFD, err := unix.Open(directory, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(dirFD)
+	config := []byte("listen: 127.0.0.1:4222\n")
+	validatorCalls := 0
+	validate := func(path string) error {
+		validatorCalls++
+		got, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(got, config) {
+			t.Fatal("validator received different NATS config content")
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		if info.Mode().Perm() != 0640 {
+			t.Fatalf("temporary NATS config mode = %04o, want 0640", info.Mode().Perm())
+		}
+		return nil
+	}
+	uid, gid := uint32(os.Getuid()), uint32(os.Getgid())
+	if err := writeNATSConfigAt(dirFD, directory, uid, gid, config, validate); err != nil {
+		t.Fatalf("install first NATS config: %v", err)
+	}
+	path := filepath.Join(directory, "nats.conf")
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0640 {
+		t.Fatalf("installed NATS config mode = %04o, want 0640", info.Mode().Perm())
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, config) {
+		t.Fatal("installed NATS config differs from validated content")
+	}
+	if err := writeNATSConfigAt(dirFD, directory, uid, gid, config, validate); err != nil {
+		t.Fatalf("identical NATS config was not idempotent: %v", err)
+	}
+	if validatorCalls != 2 {
+		t.Fatalf("NATS config validator called %d times, want 2", validatorCalls)
+	}
+	changed := []byte("listen: 0.0.0.0:4222\n")
+	if err := writeNATSConfigAt(dirFD, directory, uid, gid, changed, func(string) error { return nil }); err == nil {
+		t.Fatal("different existing NATS config was silently replaced")
+	}
+	got, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, config) {
+		t.Fatal("failed replacement changed the existing NATS config")
+	}
+}
+
+func TestWriteNATSConfigAtRejectsSymlinkDestinationAndValidatorFailure(t *testing.T) {
+	directory := t.TempDir()
+	dirFD, err := unix.Open(directory, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(dirFD)
+	target := filepath.Join(t.TempDir(), "target")
+	if err := os.WriteFile(target, []byte("outside"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(directory, "nats.conf")); err != nil {
+		t.Fatal(err)
+	}
+	uid, gid := uint32(os.Getuid()), uint32(os.Getgid())
+	if err := writeNATSConfigAt(dirFD, directory, uid, gid, []byte("listen: 127.0.0.1:4222\n"), func(string) error { return nil }); err == nil {
+		t.Fatal("symlinked NATS config destination was accepted")
+	}
+	got, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "outside" {
+		t.Fatal("symlink destination target was modified")
+	}
+
+	secondDirectory := t.TempDir()
+	secondFD, err := unix.Open(secondDirectory, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(secondFD)
+	wantErr := errors.New("NATS config parser rejected config")
+	if err := writeNATSConfigAt(secondFD, secondDirectory, uid, gid, []byte("invalid"), func(string) error { return wantErr }); !errors.Is(err, wantErr) {
+		t.Fatalf("validator failure was not returned: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(secondDirectory, "nats.conf")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("invalid NATS config was installed: %v", err)
 	}
 }

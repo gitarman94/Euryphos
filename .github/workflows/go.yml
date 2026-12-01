@@ -89,6 +89,17 @@ jobs:
           grep -Fq 'ExecStartPre=/usr/bin/test -r /etc/euryphos/pki/trust/trust-roots.pem' deploy/euryphos-nats.service
           ! grep -Eq 'systemctl (enable|start) .*NATS_SERVICE' scripts/install.sh
 
+      - name: Verify protected NATS configuration remains fail-closed
+        shell: bash
+        run: |
+          grep -Fq 'case "configure-nats"' cmd/euryphos-pki/main.go
+          grep -Fq 'unix.RENAME_NOREPLACE' cmd/euryphos-pki/main.go
+          grep -Fq 'validateNATSConfigWithPinnedServer' cmd/euryphos-pki/main.go
+          grep -Fq 'verify_and_map: true' internal/natsconfig/config.go
+          grep -Fq 'POST /api/pki/configure-nats' cmd/euryphos-setup/main.go
+          grep -Fq '"configure-nats"' cmd/euryphos-setup/pki_workflow.go
+          ! grep -Eq 'systemctl (enable|start) .*NATS_SERVICE' cmd/euryphos-pki/main.go
+
       - name: Verify installer enforces signed release provenance before extraction
         shell: bash
         run: |
