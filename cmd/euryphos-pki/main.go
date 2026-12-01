@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/gitarman94/euryphos/internal/pki"
+	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 )
 
@@ -460,16 +461,23 @@ func readPassphrase(prompt string) (string, error) {
 }
 
 func readBoundedFile(path string, maximum int64) ([]byte, error) {
-	info, err := os.Lstat(path)
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if err != nil {
+		return nil, fmt.Errorf("open input file without following symlinks: %w", err)
+	}
+	var stat unix.Stat_t
+	if err := unix.Fstat(fd, &stat); err != nil {
+		_ = unix.Close(fd)
 		return nil, err
 	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > maximum {
+	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Size < 1 || stat.Size > maximum {
+		_ = unix.Close(fd)
 		return nil, errors.New("input file type or size is unsafe")
 	}
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, err
+	file := os.NewFile(uintptr(fd), path)
+	if file == nil {
+		_ = unix.Close(fd)
+		return nil, errors.New("could not wrap input file descriptor")
 	}
 	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, maximum+1))

@@ -163,6 +163,9 @@ func SignIntermediateCSR(rootCertPEM, rootKeyPEM, csrPEM []byte, now time.Time) 
 	if err != nil {
 		return nil, err
 	}
+	if err := csr.CheckSignature(); err != nil {
+		return nil, fmt.Errorf("intermediate CSR signature is invalid: %w", err)
+	}
 	if csr.Subject.CommonName != "Euryphos Online Issuing Intermediate" ||
 		!subjectOnlyCommonName(csr.Subject) || len(csr.Extensions) != 0 || len(csr.Attributes) != 0 {
 		return nil, errors.New("intermediate CSR does not match the required Euryphos intermediate identity")
@@ -563,6 +566,9 @@ func validCSRAttributes(attributes []pkix.AttributeTypeAndValueSET) bool {
 }
 
 func exactCSRSANMatch(csr *x509.CertificateRequest, identity Identity) bool {
+	if len(csr.EmailAddresses) != 0 {
+		return false
+	}
 	if !equalStrings(sorted(csr.DNSNames), sorted(identity.DNSNames)) ||
 		!equalStrings(sortedIPs(csr.IPAddresses), sortedIPs(identity.parsedIPs())) {
 		return false
@@ -575,6 +581,9 @@ func exactCSRSANMatch(csr *x509.CertificateRequest, identity Identity) bool {
 }
 
 func exactSANMatch(cert *x509.Certificate, identity Identity) bool {
+	if len(cert.EmailAddresses) != 0 {
+		return false
+	}
 	if !equalStrings(sorted(cert.DNSNames), sorted(identity.DNSNames)) ||
 		!equalStrings(sortedIPs(cert.IPAddresses), sortedIPs(identity.parsedIPs())) {
 		return false

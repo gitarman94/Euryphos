@@ -36,6 +36,27 @@ func makeTestHierarchy(t *testing.T) (CertificateMaterial, KeyRequest, []byte) {
 	return root, intermediateRequest, intermediateCertificate
 }
 
+func TestSignIntermediateCSRRejectsInvalidSignature(t *testing.T) {
+	now := testNow()
+	root, err := GenerateRootCA(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := GenerateIntermediateCSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, rest := pem.Decode(request.CSRPEM)
+	if block == nil || block.Type != "CERTIFICATE REQUEST" || len(bytes.TrimSpace(rest)) != 0 {
+		t.Fatal("generated intermediate CSR is malformed")
+	}
+	block.Bytes[len(block.Bytes)-1] ^= 0x01
+	tampered := pem.EncodeToMemory(block)
+	if _, err := SignIntermediateCSR(root.CertificatePEM, root.PrivateKeyPEM, tampered, now); err == nil {
+		t.Fatal("CSR with an invalid signature was accepted")
+	}
+}
+
 func TestGenerateAndValidateCAHierarchy(t *testing.T) {
 	now := testNow()
 	root, intermediateRequest, intermediateCertificate := makeTestHierarchy(t)

@@ -59,6 +59,14 @@ func (s *ProtectedStore) EnsureLayout() error {
 	if s == nil {
 		return errors.New("PKI store is not configured")
 	}
+	if s.rootPath == SystemPKIRoot {
+		// /etc/euryphos is execute-only for the service group: the service
+		// can traverse to its fixed PKI files but cannot list unrelated
+		// configuration names. The installer owns this parent directory.
+		if err := ensureDirectory(filepath.Dir(s.rootPath), s.rootUID, s.serviceGID, 0710); err != nil {
+			return fmt.Errorf("prepare Euryphos configuration parent for PKI access: %w", err)
+		}
+	}
 	if err := ensureDirectory(s.rootPath, s.rootUID, s.serviceGID, 0750); err != nil {
 		return fmt.Errorf("prepare PKI root: %w", err)
 	}
@@ -205,11 +213,15 @@ func ensureDirectory(path string, uid, gid, mode uint32) error {
 	fd, err := unix.Openat(parentFD, leaf, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	created := false
 	if err == unix.ENOENT {
-		if err := unix.Mkdirat(parentFD, leaf, 0700); err != nil && err != unix.EEXIST {
-			return err
+		mkdirErr := unix.Mkdirat(parentFD, leaf, 0700)
+		if mkdirErr != nil && mkdirErr != unix.EEXIST {
+			return mkdirErr
 		}
+		created = mkdirErr == nil
 		fd, err = unix.Openat(parentFD, leaf, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
-		created = err == nil
+		if err != nil {
+			return fmt.Errorf("open PKI directory without following symlinks: %w", err)
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("open directory without following symlinks: %w", err)

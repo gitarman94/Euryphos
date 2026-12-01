@@ -547,7 +547,9 @@ if ! getent passwd euryphos >/dev/null 2>&1; then
 fi
 
 install -d -o root -g root -m 0755 "$INSTALL_ROOT" "$RELEASES_DIR"
-install -d -o root -g root -m 0750 "$CONFIG_DIR"
+# The service group must traverse into the fixed PKI paths, but may not
+# list unrelated configuration filenames; the env file remains root:root 0600.
+install -d -o root -g euryphos -m 0710 "$CONFIG_DIR"
 install -d -o euryphos -g euryphos -m 0700 "$DATA_DIR"
 install -d -o euryphos -g euryphos -m 0700 "$MANIFEST_DIR"
 install -d -o euryphos -g euryphos -m 0700 "$BACKUP_DIR"

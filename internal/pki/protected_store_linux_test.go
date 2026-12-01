@@ -10,6 +10,127 @@ import (
 	"time"
 )
 
+func newTestStore(t *testing.T) (*ProtectedStore, string) {
+	t.Helper()
+	base := t.TempDir()
+	root := filepath.Join(base, "pki")
+	store, err := NewProtectedStore(root, uint32(os.Getuid()), uint32(os.Getgid()), uint32(os.Getgid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store, root
+}
+
+func TestProtectedStoreCreatesRestrictedLayout(t *testing.T) {
+	store, root := newTestStore(t)
+	if err := store.EnsureLayout(); err != nil {
+		t.Fatal(err)
+	}
+	directories := []struct {
+		path string
+		mode os.FileMode
+	}{
+		{root, 0750},
+		{filepath.Join(root, privateDirectory), 0700},
+		{filepath.Join(root, trustDirectory), 0750},
+		{filepath.Join(root, servicesDirectory), 0750},
+		{filepath.Join(root, servicesDirectory, masterDirectory), 0750},
+	}
+	for _, directory := range directories {
+		info, err := os.Stat(directory.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !info.IsDir() || info.Mode().Perm() != directory.mode {
+			t.Errorf("%s mode = %v, want %v", directory.path, info.Mode().Perm(), directory.mode)
+		}
+	}
+}
+
+func TestProtectedStoreWritesMasterKeyReadOnlyForService(t *testing.T) {
+	store, root := newTestStore(t)
+	request, err := GenerateServiceCSR(Identity{
+		Purpose: PurposeBrowserHTTPS, Service: "master",
+		DNSNames: []string{"console.example.test"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreMasterKey(request.PrivateKeyPEM); err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(root, servicesDirectory, masterDirectory, masterKeyFile)
+	info, err := os.Stat(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0640 {
+		t.Fatalf("Master key mode = %04o, want 0640", info.Mode().Perm())
+	}
+	got, err := store.ReadMasterKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, request.PrivateKeyPEM) {
+		t.Fatal("stored Master key differs from generated key")
+	}
+	if err := store.StoreMasterKey(request.PrivateKeyPEM); err == nil {
+		t.Fatal("store replaced an existing Master key")
+	}
+}
+
+func TestProtectedStoreRejectsSymlinkedRootAndFiles(t *testing.T) {
+	store, root := newTestStore(t)
+	if err := store.EnsureLayout(); err != nil {
+		t.Fatal(err)
+	}
+
+	linkRoot := filepath.Join(t.TempDir(), "pki-link")
+	if err := os.Symlink(root, linkRoot); err != nil {
+		t.Fatal(err)
+	}
+	linked, err := NewProtectedStore(linkRoot, uint32(os.Getuid()), uint32(os.Getgid()), uint32(os.Getgid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := linked.EnsureLayout(); err == nil {
+		t.Fatal("symlinked PKI root was accepted")
+	}
+
+	caPath := filepath.Join(root, trustDirectory, caChainFile)
+	if err := os.Symlink("/etc/passwd", caPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeNewFile(caPath, []byte("test"), uint32(os.Getuid()), uint32(os.Getgid()), 0640); err == nil {
+		t.Fatal("symlinked PKI file was accepted")
+	}
+}
+
+func TestProtectedStoreRejectsUnsafeExistingDirectory(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "pki")
+	if err := os.Mkdir(root, 0777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(root, 0777); err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewProtectedStore(root, uint32(os.Getuid()), uint32(os.Getgid()), uint32(os.Getgid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EnsureLayout(); err == nil {
+		t.Fatal("world-writable PKI root directory was accepted")
+	}
+}
+
+func TestProtectedStoreRejectsInvalidPrivateKey(t *testing.T) {
+	store, _ := newTestStore(t)
+	if err := store.StoreIntermediateKey([]byte("not a private key")); err == nil {
+		t.Fatal("invalid intermediate private key was stored")
+	}
+}
+
 func TestProtectedStoreStoresOnlyValidatedPublicTrustRoots(t *testing.T) {
 	store, rootPath := newTestStore(t)
 	root, err := GenerateRootCA(testNow())

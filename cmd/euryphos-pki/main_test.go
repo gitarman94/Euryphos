@@ -66,6 +66,20 @@ func TestOfflineRootExportWritesEncryptedKeyOnly(t *testing.T) {
 	}
 }
 
+func TestReadBoundedFileRejectsSymlinks(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "target")
+	if err := os.WriteFile(target, []byte("safe"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readBoundedFile(link, 1024); err == nil {
+		t.Fatal("symlinked input file was accepted")
+	}
+}
+
 func TestOfflineRootExportRefusesExistingDirectory(t *testing.T) {
 	output := filepath.Join(t.TempDir(), "already-exists")
 	if err := os.Mkdir(output, 0700); err != nil {

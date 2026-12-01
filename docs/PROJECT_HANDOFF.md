@@ -152,17 +152,17 @@ The first P1.6 code increment is implemented in `cmd/euryphos-server/certificate
 
 ## P1.6.2 implementation — first code slice in progress
 
-This section remains the authoritative implementation contract. The first source increment is being developed on branch `p1.6.2/ca-primitives`; it is **not merged, not yet CI-qualified, and not ready for deployment**. The existing P1.6.1 validation foundation and the trust hierarchy below remain unchanged. The implementation has not changed the server's HTTP listeners, installer behavior, or runtime trust configuration.
+This section remains the authoritative implementation contract. The first source increment is being developed on branch `p1.6.2/ca-primitives`; it is **not merged, not yet CI-qualified, and not ready for deployment**. The existing P1.6.1 validation foundation and the trust hierarchy below remain unchanged. No server HTTP listener or runtime trust configuration has changed. The installer now prepares `/etc/euryphos` as `root:euryphos` mode `0710`; this grants the service group traversal to the later fixed PKI subtree but not directory listing. The existing environment file remains `root:root` mode `0600`. This is a host-filesystem prerequisite only; it does not install the helper or activate TLS.
 
 **Implemented in this branch (initial slice):**
 
-- `internal/pki/pki.go`: offline P-256 root generation, online-intermediate CSR generation/signing with path-length constraints, purpose-bound Master service CSR generation and leaf issuance, exact SAN/EKU/CSR checks, CA chain validation, customer trust-bundle and certificate/key/chain validation, and public certificate metadata.
+- `internal/pki/pki.go`: offline P-256 root generation, online-intermediate CSR generation/signing with path-length constraints, purpose-bound Master service CSR generation and leaf issuance, exact SAN/EKU/CSR-signature checks (including rejection of email SANs not selected by the typed identity), CA chain validation, customer trust-bundle and certificate/key/chain validation, and public certificate metadata.
 - `internal/pki/age.go`: age v1.2.1 encrypted offline-root key export/import with scrypt work factor 18, decryption cap 22, and bounded encrypted/plaintext inputs. Private root key bytes are not written into the Master storage tree.
-- `internal/pki/protected_store_linux.go`: Linux-only fixed-path storage under `/etc/euryphos/pki`; no-follow directory/file access; exact owner/mode checks; root-only intermediate key (`0600`); service-readable but service-nonwritable Master key/certificate (`0640`); public trust files; exclusive temporary writes, fsync and no-replace atomic publication. Existing material is not overwritten.
+- `internal/pki/protected_store_linux.go`: Linux-only fixed-path storage under `/etc/euryphos/pki`; no-follow directory/file access; exact owner/mode checks; a checked `root:euryphos 0710` `/etc/euryphos` parent; root-only intermediate key (`0600`); service-readable but service-nonwritable Master key/certificate (`0640`); public trust files; exclusive temporary writes, fsync and no-replace atomic publication. Concurrent directory-creation races and existing material are handled without changing ownership or overwriting files.
 - `cmd/euryphos-pki/main.go`: constrained CLI operations for offline `root-create`/`sign-intermediate` and root-only Master intermediate/key/CSR/certificate operations. The offline root commands run separately from the target host; remote helper commands accept bounded structured input and fixed identities/paths, not arbitrary paths or shell commands.
-- Linux regression tests cover hierarchy/path constraints, CSR substitution, purpose/expiry failures, encrypted-root round trips, unsafe directory/file modes, symlink rejection and no-overwrite behavior.
+- Linux regression tests cover hierarchy/path constraints, tampered CSR signature rejection, CSR identity substitution, purpose/expiry failures, encrypted-root round trips, unsafe directory/file modes, symlink rejection and no-overwrite behavior.
 
-**Not yet implemented or qualified:** the helper is not installed by `scripts/install.sh` or included in release archives; Setup does not call it; no root/CSR import screen or operator workflow exists; the initial helper only stores Master service material (NATS/endpoint storage policy remains for later work); age CLI interoperability, low-disk/fsync/rename fault injection, real target ownership/SELinux validation and the full recovery drill remain outstanding. No certificate is activated, and HTTPS/mTLS, Maintenance certificate inventory/renewal and listener rollback remain P1.6.4 work. Do not use this branch to configure or expose a production listener.
+**Not yet implemented or qualified:** the helper is not installed by `scripts/install.sh` or included in release archives; Setup does not call it; no root/CSR import screen or operator workflow exists; the initial helper only stores Master service material (NATS/endpoint storage policy remains for later work); age CLI interoperability, low-disk/fsync/rename fault injection, actual target ownership/SELinux validation and the full recovery drill remain outstanding. The installer permission change is limited to the `/etc/euryphos` parent directory mode/group and does not activate or load any certificate. No certificate is activated, and HTTPS/mTLS, Maintenance certificate inventory/renewal and listener rollback remain P1.6.4 work. Do not use this branch to configure or expose a production listener.
 
 ### Trust hierarchy
 
@@ -177,6 +177,7 @@ The hierarchy prevents compromise of the running Master process from directly ex
 
 | Material | Path | Owner/mode | Access |
 | --- | --- | --- | --- |
+| Configuration parent | `/etc/euryphos` | `root:euryphos 0710` | Service group may traverse only; environment file remains root-only |
 | Online intermediate private key | `/etc/euryphos/pki/private/intermediate.key` | `root:root 0600`; parent `root:root 0700` | Root helper only |
 | Public CA chain | `/etc/euryphos/pki/trust/ca-chain.pem` | `root:euryphos 0640`; parent `root:euryphos 0750` | Euryphos services read |
 | Master leaf private key | `/etc/euryphos/pki/services/master/tls.key` | `root:euryphos 0640`; parent `root:euryphos 0750` | Master read-only |
@@ -195,7 +196,7 @@ The offline root private key is not stored under the Master filesystem paths. Fu
 ### Safe file operations and recovery
 
 - The root helper owns a fixed allowlist of operations and fixed Euryphos paths; no arbitrary path or shell/SQL field is exposed.
-- Reject symlinked path components, unsafe existing files, unexpected owners/modes, non-regular files and path traversal. Use restrictive umask, exclusive temporary files, file and directory fsync, atomic rename and bounded input sizes.
+- Reject symlinked path components, unsafe existing files, unexpected owners/modes, non-regular files and path traversal. Use restrictive umask, exclusive temporary files, file and directory fsync, no-replace atomic publication and bounded input sizes. Verify intermediate CSR signatures before signing and reject any SAN type that is not part of the approved identity.
 - Generate the leaf key on its destination. Generate and export only the CSR; never download the private key to the workstation.
 - Validate key/certificate match, chain, validity, exact SAN/EKU, signature profile and expected deployment/node identity before staging.
 - Preserve the prior key/certificate pair until the replacement is fully validated and the later runtime health check passes. Keep rollback material protected and exclude keys from ordinary SQLite backup and Euryphos release archives.
