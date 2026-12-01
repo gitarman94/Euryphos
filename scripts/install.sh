@@ -216,7 +216,7 @@ show_web_access() {
   for ip in $addresses; do
     case "$ip" in *:*|127.*|169.254.*) continue ;; esac
     api_host="$ip"
-    if [[ "$https_enabled" == "true" || "$https_enabled" == "1" || "$https_enabled" == "yes" ]]; then
+    if [[ "$https_enabled" == "true" || "$https_enabled" == "1" || "$https_enabled" == "t" ]]; then
       if [[ "$https_port" == "443" ]]; then
         printf '  Browser:  https://%s/login\n' "${https_name:-<certificate-name>}"
       else
@@ -234,7 +234,7 @@ show_web_access() {
     found=1
   done
   if (( found == 0 )); then
-    if [[ "$https_enabled" == "true" || "$https_enabled" == "1" || "$https_enabled" == "yes" ]]; then
+    if [[ "$https_enabled" == "true" || "$https_enabled" == "1" || "$https_enabled" == "t" ]]; then
       if [[ "$https_port" == "443" ]]; then
         printf '  Browser:  https://%s/login\n' "${https_name:-<certificate-name>}"
       else
@@ -250,7 +250,7 @@ show_web_access() {
     fi
     printf '  Find the CT IPv4 address in Proxmox or run: ip -4 -brief address\n'
   fi
-  if [[ "$https_enabled" == "true" || "$https_enabled" == "1" || "$https_enabled" == "yes" ]]; then
+  if [[ "$https_enabled" == "true" || "$https_enabled" == "1" || "$https_enabled" == "t" ]]; then
     ui_ok "Browser HTTPS is enabled; secure session cookies are enforced."
     ui_warn "The agent/Setup API remains plaintext HTTP on TCP ${api_port}; restrict it to trusted networks."
     ui_warn "IPv4-only listeners: browser HTTPS TCP ${https_port}; agent/Setup API TCP ${api_port}."
@@ -1102,7 +1102,7 @@ API_PORT="${API_LISTEN_ADDR##*:}"
 HTTPS_ENABLED="$(read_env_value EURYPHOS_HTTPS_ENABLED)"
 HTTPS_ENABLED="${HTTPS_ENABLED,,}"
 HTTPS_MODE=0
-case "$HTTPS_ENABLED" in true|1|yes|t|y) HTTPS_MODE=1 ;; esac
+case "$HTTPS_ENABLED" in true|1|t) HTTPS_MODE=1 ;; esac
 UI_LISTEN_ADDR="$(read_env_value EURYPHOS_LISTEN)"
 UI_LISTEN_ADDR="${UI_LISTEN_ADDR:-:8080}"
 UI_PORT="${UI_LISTEN_ADDR##*:}"
