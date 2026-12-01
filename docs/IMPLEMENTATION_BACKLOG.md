@@ -85,6 +85,24 @@ Branch: feature/p1.6.4.3-approved-leaf-activation (not merged).
 **Follow-on:** separate NATS/internal-service activation work must implement runtime-specific reload/start, trust/mTLS handshake checks and rollback. Revocation, CA rotation/recovery, retained-identity cleanup, expired-certificate recovery and RHEL-family SELinux qualification remain separate increments.
 
 
+### P1.6.4.3 — Master browser HTTPS activation (source implementation merged; target qualification open)
+
+PR #14 is merged into main at 834360412bbf4a86c9624a783e359160693fc6fe. Final PR-head Go validation run #1946 passed: https://github.com/gitarman94/Euryphos/actions/runs/46750321893. The implementation includes the approval-bound activation journal, atomic Master identity directory exchange, retained previous identity, Setup confirmation, systemd pre-start recovery, exact-fingerprint HTTPS health check and compensating rollback.
+
+**Outstanding qualification:** no isolated Debian 13/systemd target has been exercised from this chat. Before production use, run the disposable-host test procedure in PROJECT_HANDOFF.md, including ownership/mode inspection, normal activation, failed candidate health, interrupted directory exchange, interrupted post-exchange recovery and service-start blocking on ambiguous state. Keep P1.6.4.3 target qualification open until evidence is recorded. Do not deploy this feature to a production Master before that gate passes.
+
+### P1.6.4.4 — NATS/internal-service runtime and certificate activation (next)
+
+This phase must first deliver the missing NATS runtime integration rather than pretending the existing certificate slots are already operational.
+
+1. Add a separately managed NATS server service and installer/runtime contract, with dedicated nats OS account/group, service unit, protected configuration and explicit version pinning/licence record.
+2. Split internal-service private-key access from the common euryphos group. Master-to-NATS client key material must be readable only by the Master service; NATS server and cluster-route keys only by their corresponding NATS service identity.
+3. Implement NATS client TLS and server TLS separately, including explicit trust roots, exact DNS/IP SAN checks, EKU/purpose checks, mTLS peer verification, and NATS authentication plus subject-level authorization. A trusted certificate alone must not grant publish/subscribe permissions.
+4. Add role-specific activation transactions. Master-to-NATS client rotation must verify a real mTLS connection and authorized request/response against the intended NATS account. NATS server leaf rotation must use NATS supported reload/restart semantics and verify a fresh mTLS client handshake and server identity. Retain previous identity and rollback on failed health checks.
+5. Keep NATS cluster route certificates inactive until cluster configuration/routing exists. Keep agent/device mTLS and enrollment out of scope until endpoint identity provisioning and agent transport are implemented.
+
+Acceptance requires isolated Debian 13 tests with actual service users, systemd, NATS process/configuration, successful and failed mTLS probes, interrupted activation recovery, least-privilege file access, and full CI. No live NATS service or certificate is configured by the current source increment.
+
 ## Product boundaries
 
 | Experience | Responsibility | Lifetime |
