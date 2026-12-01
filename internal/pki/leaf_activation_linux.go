@@ -50,6 +50,9 @@ func (s *ProtectedStore) PrepareMasterLeafActivation(operationID string, now tim
 	if err != nil {
 		return previous, candidate, fmt.Errorf("read current Master certificate: %w", err)
 	}
+	if err := verifyDirectoryContents(filepath.Join(s.rootPath, servicesDirectory, masterDirectory)); err != nil {
+		return previous, candidate, fmt.Errorf("current Master identity directory is not an exact activation set: %w", err)
+	}
 	trust, err := s.ReadTrustedRoots()
 	if err != nil {
 		return previous, candidate, fmt.Errorf("read explicit certificate trust roots: %w", err)
