@@ -717,11 +717,15 @@ func buildExistingOperationActivationTransactionCommand(
 		baseline.ServiceEnabledState,
 		nonce,
 	}
+	quoted := make([]string, len(args))
+	for i, value := range args {
+		quoted[i] = existingOperationShellQuote(value)
+	}
 	prefix := ""
 	if useSudo {
 		prefix = "sudo -n "
 	}
-	return prefix + "bash -s -- " + strings.Join(args, " ") + " <<'EURYPHOS_ACTIVATION_TRANSACTION'\n" +
+	return prefix + "bash -s -- " + strings.Join(quoted, " ") + " <<'EURYPHOS_ACTIVATION_TRANSACTION'\n" +
 		existingOperationActivationTransactionScript + "\nEURYPHOS_ACTIVATION_TRANSACTION", nil
 }
 
