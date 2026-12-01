@@ -971,6 +971,9 @@ func writeValidatedNATSConfig(config []byte) error {
 	}
 	natsGID := uint32(gidValue)
 
+	if err := ensureNoSymlinkPath(natsConfigDirectory); err != nil {
+		return fmt.Errorf("inspect NATS configuration directory path: %w", err)
+	}
 	dirFD, err := unix.Open(natsConfigDirectory, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if err != nil {
 		return fmt.Errorf("open protected NATS configuration directory without following symlinks: %w", err)
@@ -988,6 +991,13 @@ func writeValidatedNATSConfig(config []byte) error {
 		return err
 	}
 
+	return writeNATSConfigAt(dirFD, 0, natsGID, config, validateNATSConfigWithPinnedServer)
+}
+
+func writeNATSConfigAt(dirFD int, ownerUID, natsGID uint32, config []byte, validate func(string) error) error {
+	if len(config) == 0 || len(config) > maxNATSConfigBytes || validate == nil {
+		return errors.New("NATS configuration is empty, oversized, or missing its validator")
+	}
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return fmt.Errorf("generate temporary NATS config name: %w", err)
@@ -1013,7 +1023,7 @@ func writeValidatedNATSConfig(config []byte) error {
 	if err := tempFile.Sync(); err != nil {
 		return fmt.Errorf("sync temporary NATS configuration: %w", err)
 	}
-	if err := tempFile.Chown(0, int(natsGID)); err != nil {
+	if err := tempFile.Chown(int(ownerUID), int(natsGID)); err != nil {
 		return fmt.Errorf("set NATS configuration ownership: %w", err)
 	}
 	if err := tempFile.Chmod(0640); err != nil {
@@ -1026,17 +1036,17 @@ func writeValidatedNATSConfig(config []byte) error {
 		return fmt.Errorf("close temporary NATS configuration: %w", err)
 	}
 
-	if err := validateNATSConfigWithPinnedServer(tempPath); err != nil {
+	if err := validate(tempPath); err != nil {
 		return err
 	}
-	if matches, err := existingNATSConfigMatches(dirFD, natsGID, config); err != nil {
+	if matches, err := existingNATSConfigMatches(dirFD, ownerUID, natsGID, config); err != nil {
 		return err
 	} else if matches {
 		return nil
 	}
 	if err := unix.Renameat2(dirFD, tempName, dirFD, "nats.conf", unix.RENAME_NOREPLACE); err != nil {
 		if errors.Is(err, unix.EEXIST) {
-			if matches, compareErr := existingNATSConfigMatches(dirFD, natsGID, config); compareErr == nil && matches {
+			if matches, compareErr := existingNATSConfigMatches(dirFD, ownerUID, natsGID, config); compareErr == nil && matches {
 				return nil
 			}
 			return errors.New("a different NATS configuration already exists; replacement requires a separate approved operation")
@@ -1050,7 +1060,7 @@ func writeValidatedNATSConfig(config []byte) error {
 	return nil
 }
 
-func existingNATSConfigMatches(dirFD int, natsGID uint32, expected []byte) (bool, error) {
+func existingNATSConfigMatches(dirFD int, ownerUID, natsGID uint32, expected []byte) (bool, error) {
 	fd, err := unix.Openat(dirFD, "nats.conf", unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if errors.Is(err, unix.ENOENT) {
 		return false, nil
@@ -1064,7 +1074,7 @@ func existingNATSConfigMatches(dirFD int, natsGID uint32, expected []byte) (bool
 	if err := unix.Fstat(fd, &stat); err != nil {
 		return false, fmt.Errorf("inspect existing NATS config: %w", err)
 	}
-	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Uid != 0 ||
+	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Uid != ownerUID ||
 		stat.Gid != natsGID || stat.Mode&07777 != 0640 {
 		return false, errors.New("existing NATS config must be a regular root:nats mode 0640 file")
 	}
@@ -1079,9 +1089,18 @@ func existingNATSConfigMatches(dirFD int, natsGID uint32, expected []byte) (bool
 }
 
 func validatePinnedNATSServer() error {
+	fd, err := unix.Open(natsServerBinaryPath, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return fmt.Errorf("open pinned NATS server binary without following symlinks: %w", err)
+	}
 	var stat unix.Stat_t
-	if err := unix.Stat(natsServerBinaryPath, &stat); err != nil {
-		return fmt.Errorf("inspect pinned NATS server binary: %w", err)
+	statErr := unix.Fstat(fd, &stat)
+	closeErr := unix.Close(fd)
+	if statErr != nil {
+		return fmt.Errorf("inspect pinned NATS server binary: %w", statErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close pinned NATS server binary: %w", closeErr)
 	}
 	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Uid != 0 ||
 		stat.Gid != 0 || stat.Mode&07777 != 0755 {
