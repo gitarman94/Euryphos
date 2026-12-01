@@ -7,6 +7,7 @@ import (
 	"errors"
 	"encoding/json"
 	"os"
+	"strings"
 	"path/filepath"
 	"testing"
 	"time"
@@ -656,5 +657,18 @@ func TestWriteNATSConfigAtRejectsSymlinkDestinationAndValidatorFailure(t *testin
 	}
 	if _, err := os.Lstat(filepath.Join(secondDirectory, "nats.conf")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("invalid NATS config was installed: %v", err)
+	}
+}
+
+func TestDecodeCRLMutationRequestRejectsUnknownAndTrailingData(t *testing.T) {
+	var request crlMutationRequest
+	if err := decodeCRLMutationRequest(strings.NewReader(`{"serial_numbers":["01"],"reason_code":1}`), &request); err != nil {
+		t.Fatalf("valid request rejected: %v", err)
+	}
+	if err := decodeCRLMutationRequest(strings.NewReader(`{"serial_numbers":["01"],"reason_code":1,"path":"/tmp"}`), &request); err == nil {
+		t.Fatal("unknown field accepted")
+	}
+	if err := decodeCRLMutationRequest(strings.NewReader(`{"serial_numbers":["01"],"reason_code":1} {}`), &request); err == nil {
+		t.Fatal("trailing JSON accepted")
 	}
 }

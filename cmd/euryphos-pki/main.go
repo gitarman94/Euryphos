@@ -49,7 +49,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: euryphos-pki ensure-layout|root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate|create-renewal-csr|issue-renewal-certificate|stage-renewal-certificate|inspect-renewal|approve-renewal|activate-renewal|recover-master-activation|configure-nats|activate-nats|recover-nats-activation|activate-master-nats|inspect-master-nats|recover-master-nats")
+		return errors.New("usage: euryphos-pki ensure-layout|root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate|create-renewal-csr|issue-renewal-certificate|stage-renewal-certificate|inspect-renewal|approve-renewal|activate-renewal|recover-master-activation|configure-nats|activate-nats|recover-nats-activation|activate-master-nats|inspect-master-nats|recover-master-nats|ensure-crl|inspect-crl|revoke-certificates")
 	}
 	switch args[0] {
 	case "ensure-layout":
@@ -100,6 +100,12 @@ func run(args []string) error {
 		return runInspectMasterNATS(args[1:])
 	case "recover-master-nats":
 		return runRecoverMasterNATS(args[1:])
+	case "ensure-crl":
+		return runEnsureCRL(args[1:])
+	case "inspect-crl":
+		return runInspectCRL(args[1:])
+	case "revoke-certificates":
+		return runRevokeCertificates(args[1:])
 	default:
 		return fmt.Errorf("unsupported operation %q", args[0])
 	}
@@ -945,6 +951,15 @@ func runConfigureNATS(args []string) error {
 	trustBundle, err := store.ReadTrustedRoots()
 	if err != nil {
 		return fmt.Errorf("read installed trusted CA roots: %w", err)
+	}
+	crl, err := store.ReadCertificateRevocationList()
+	if err != nil { return fmt.Errorf("read required internal CA revocation list: %w", err) }
+	now := time.Now().UTC()
+	if _, _, err := pki.ValidateIdentityCertificateWithCRL(serverCertificate, serverKey, trustBundle, crl, identity, now); err != nil {
+		return fmt.Errorf("NATS server identity failed revocation-aware validation: %w", err)
+	}
+	if _, _, err := pki.ValidateIdentityCertificateWithCRL(clientCertificate, clientKey, trustBundle, crl, clientIdentity, now); err != nil {
+		return fmt.Errorf("Master NATS client identity failed revocation-aware validation: %w", err)
 	}
 	config, err := natsconfig.RenderValidated(
 		identity.DeploymentID, identity.NodeID,
