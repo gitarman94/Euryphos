@@ -99,8 +99,8 @@ jobs:
           grep -Fq 'if [[ "${EURYPHOS_SOURCE_BUILD:-0}" != "1" ]]' scripts/install.sh
           test -x scripts/install.sh
           test "$(grep -Fc 'gh attestation verify' scripts/install.sh)" -ge 2
-          attest_line="$(grep -n 'gh attestation verify' scripts/install.sh | head -n 1 | cut -d: -f1)"
-          extract_line="$(grep -n 'tar --no-same-owner --no-same-permissions -xzf' scripts/install.sh | head -n 1 | cut -d: -f1)"
+          attest_line="$(grep -n 'gh attestation verify "${TMP_DIR}/${ARCHIVE}"' scripts/install.sh | head -n 1 | cut -d: -f1)"
+          extract_line="$(grep -n 'tar --no-same-owner --no-same-permissions -xzf "${TMP_DIR}/${ARCHIVE}" -C "$STAGE_DIR"' scripts/install.sh | head -n 1 | cut -d: -f1)"
           [[ -n "$attest_line" && -n "$extract_line" && "$attest_line" -lt "$extract_line" ]]
 
       - name: Verify release provenance permissions and action pin
