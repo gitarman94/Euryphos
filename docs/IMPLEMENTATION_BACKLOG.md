@@ -64,7 +64,7 @@ PR #13 is merged into `main` at `44943d0c3b37b104ac4463b55e4e91c37bd54888`. Bran
 
 - The disposable Euryphos application-update/recovery drill remains a separate qualification task; it does not block certificate implementation. Keep multi-node mutation disabled until its prerequisites are implemented and qualified. No live deployment was modified.
 
-### P1.6.4.3 — approval-bound Master leaf activation and rollback (implementation branch; validation pending)
+### P1.6.4.3 — approval-bound Master leaf activation and rollback (implementation branch; CI passed; target validation pending)
 
 Branch: feature/p1.6.4.3-approved-leaf-activation (not merged).
 
@@ -78,7 +78,9 @@ Branch: feature/p1.6.4.3-approved-leaf-activation (not merged).
 
 **Automated coverage added:** successful activation and retained previous identity; automatic rollback after candidate health failure; boot recovery after an interrupted directory exchange; refusal to activate internal-service certificates; HTTPS environment/probe validation; Setup journal binding and target-state reconciliation.
 
-**Still required before this increment can be marked complete:** green GitHub Actions validation; isolated Debian 13/systemd integration with actual root/service accounts and filesystem permissions; interruption and failed-start exercises; operator verification that the existing HTTPS service configuration is enabled and the server-name SAN/listener satisfy activation preflight. The implementation is not production-qualified merely because tests pass. Do not deploy to a production Master until those checks are recorded.
+**CI passed:** Go validation run #1942 completed successfully, including tests, vet, shell/approval-order checks, release packaging and provenance checks, Linux builds, Setup build, and Windows/macOS Setup cross-compilation (https://github.com/gitarman94/Euryphos/actions/runs/46749982394).
+
+**Still required before production qualification:** isolated Debian 13/systemd integration with actual root/service accounts and filesystem permissions; interruption and failed-start exercises; operator verification that the existing HTTPS service configuration is enabled and the server-name SAN/listener satisfy activation preflight. CI passing does not substitute for those target checks. Do not deploy to a production Master until they are recorded.
 
 **Follow-on:** separate NATS/internal-service activation work must implement runtime-specific reload/start, trust/mTLS handshake checks and rollback. Revocation, CA rotation/recovery, retained-identity cleanup, expired-certificate recovery and RHEL-family SELinux qualification remain separate increments.
 
