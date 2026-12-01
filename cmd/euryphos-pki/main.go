@@ -461,7 +461,7 @@ func readPassphrase(prompt string) (string, error) {
 }
 
 func readBoundedFile(path string, maximum int64) ([]byte, error) {
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, fmt.Errorf("open input file without following symlinks: %w", err)
 	}

@@ -152,7 +152,7 @@ The first P1.6 code increment is implemented in `cmd/euryphos-server/certificate
 
 ## P1.6.2 implementation — first code slice in progress
 
-This section remains the authoritative implementation contract. The first source increment is being developed on branch `p1.6.2/ca-primitives`; it is **not merged, not yet CI-qualified, and not ready for deployment**. The existing P1.6.1 validation foundation and the trust hierarchy below remain unchanged. No server HTTP listener or runtime trust configuration has changed. The installer now prepares `/etc/euryphos` as `root:euryphos` mode `0710`; this grants the service group traversal to the later fixed PKI subtree but not directory listing. The existing environment file remains `root:root` mode `0600`. This is a host-filesystem prerequisite only; it does not install the helper or activate TLS.
+This section remains the authoritative implementation contract. The first source increment is being developed on branch `p1.6.2/ca-primitives`; it is **not merged, not yet CI-qualified, and not ready for deployment**. The existing P1.6.1 validation foundation and the trust hierarchy below remain unchanged. No server HTTP listener or runtime trust configuration has changed. The installer now prepares `/etc/euryphos` as `root:euryphos` mode `0710`; this grants the service group traversal to the later fixed PKI subtree but not directory listing. The existing environment file remains `root:root` mode `0600`. The helper is also included in the same versioned release as the server, but Setup does not invoke it yet. This permission preparation does not activate TLS.
 
 **Implemented in this branch (initial slice):**
 

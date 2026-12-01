@@ -68,6 +68,8 @@ jobs:
             sha256sum --check SHA256SUMS
             test -s euryphos-linux-amd64.tar.gz
             test -s euryphos-linux-arm64.tar.gz
+            tar -tzf euryphos-linux-amd64.tar.gz | grep -Fxq './euryphos-pki'
+            tar -tzf euryphos-linux-arm64.tar.gz | grep -Fxq './euryphos-pki'
           )
 
       - name: Verify installer enforces signed release provenance before extraction
