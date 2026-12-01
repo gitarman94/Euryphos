@@ -35,6 +35,7 @@ jobs:
           bash -n scripts/install.sh
           bash -n scripts/cluster-update.sh
           bash -n scripts/package-release.sh
+          bash -n scripts/qualify-master-nats-systemd.sh
 
       - name: Verify upgrade pre-flight precedes approval
         shell: bash
@@ -140,6 +141,9 @@ jobs:
           grep -Fq 'function inspectMasterNATS()' cmd/euryphos-setup/ui.html
           grep -Fq 'function recoverMasterNATS()' cmd/euryphos-setup/ui.html
           grep -Fq 'recover-master-nats --pre-start' deploy/euryphos.service
+          grep -Fq 'ExecStartPre=$HELPER recover-master-nats --pre-start' scripts/qualify-master-nats-systemd.sh
+          grep -Fq 'cmp -s "$ENV_FILE" "$backup_dir/prior.env"' scripts/qualify-master-nats-systemd.sh
+          grep -Fq 'euryphos.service was not restarted or stopped' scripts/qualify-master-nats-systemd.sh
 
       - name: Verify installer enforces signed release provenance before extraction
         shell: bash
