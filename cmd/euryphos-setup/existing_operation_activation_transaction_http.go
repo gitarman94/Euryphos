@@ -603,25 +603,41 @@ const existingOperationActivationTransactionInspectScript = `set -euo pipefail
 umask 077
 operation_id="${1:-}"
 old_release="${2:-}"
-new_release="${3:-}"
-old_unit_sha="${4:-}"
-old_config_sha="${5:-}"
-new_unit_sha="${6:-}"
-database_path="${7:-}"
-old_user_version="${8:-}"
+old_binary_sha="${3:-}"
+new_release="${4:-}"
+new_binary_sha="${5:-}"
+old_unit_sha="${6:-}"
+old_config_sha="${7:-}"
+new_unit_sha="${8:-}"
+database_path="${9:-}"
+old_user_version="${10:-}"
 [[ "$operation_id" =~ ^[a-f0-9]{32}$ ]] || exit 20
 [[ "$old_release" == /opt/euryphos/releases/* && "$old_release" != *'/../'* ]] || exit 21
 [[ "$new_release" == /opt/euryphos/releases/* && "$new_release" != *'/../'* ]] || exit 22
-[[ "$old_unit_sha" =~ ^[a-f0-9]{64}$ && "$old_config_sha" =~ ^[a-f0-9]{64}$ && "$new_unit_sha" =~ ^[a-f0-9]{64}$ ]] || exit 23
-[[ "$database_path" == /var/lib/euryphos/* && "$database_path" != *'/../'* ]] || exit 24
-[[ "$old_user_version" =~ ^[0-9]{1,9}$ ]] || exit 25
+[[ "$old_binary_sha" =~ ^[a-f0-9]{64}$ && "$new_binary_sha" =~ ^[a-f0-9]{64}$ ]] || exit 23
+[[ "$old_unit_sha" =~ ^[a-f0-9]{64}$ && "$old_config_sha" =~ ^[a-f0-9]{64}$ && "$new_unit_sha" =~ ^[a-f0-9]{64}$ ]] || exit 24
+[[ "$database_path" == /var/lib/euryphos/* && "$database_path" != *'/../'* ]] || exit 25
+[[ "$old_user_version" =~ ^[0-9]{1,9}$ ]] || exit 26
 current_link='/opt/euryphos/current'
 unit_file='/etc/systemd/system/euryphos.service'
 config_file='/etc/euryphos/euryphos.env'
-[[ -L "$current_link" ]] || exit 26
+[[ -L "$current_link" ]] || exit 27
 current_path="$(readlink -f -- "$current_link" 2>/dev/null || true)"
-[[ "$current_path" == "$old_release" || "$current_path" == "$new_release" ]] || exit 27
+[[ "$current_path" == "$old_release" || "$current_path" == "$new_release" ]] || exit 28
+[[ -d "$current_path" && ! -L "$current_path" ]] || exit 29
+[[ -f "$current_path/VERSION" && ! -L "$current_path/VERSION" ]] || exit 30
+[[ -f "$current_path/euryphos-server" && ! -L "$current_path/euryphos-server" ]] || exit 31
 current_version="$(cat -- "$current_path/VERSION" 2>/dev/null || true)"
+binary_sha="$(sha256sum -- "$current_path/euryphos-server" 2>/dev/null | awk '{print $1}' || true)"
+if [[ "$current_path" == "$old_release" ]]; then
+  [[ "$binary_sha" == "$old_binary_sha" ]] || exit 32
+else
+  [[ "$binary_sha" == "$new_binary_sha" ]] || exit 33
+fi
+[[ -f "$unit_file" && ! -L "$unit_file" ]] || exit 34
+[[ "$(stat -c '%U:%G:%a:%h' -- "$unit_file" 2>/dev/null || true)" == root:root:644:1 ]] || exit 35
+[[ -f "$config_file" && ! -L "$config_file" ]] || exit 36
+[[ "$(stat -c '%U:%G:%a:%h' -- "$config_file" 2>/dev/null || true)" == root:root:600:1 ]] || exit 37
 unit_sha="$(sha256sum -- "$unit_file" 2>/dev/null | awk '{print $1}' || true)"
 config_sha="$(sha256sum -- "$config_file" 2>/dev/null | awk '{print $1}' || true)"
 load_state="$(systemctl show euryphos.service --property=LoadState --value 2>/dev/null || true)"
@@ -635,18 +651,25 @@ db_foreign=""
 db_version=""
 db_sha=""
 db_size=0
-if [[ -f "$database_path" && ! -L "$database_path" ]]; then
-  db_size="$(stat -c '%s' -- "$database_path" 2>/dev/null || printf '0')"
-  db_sha="$(sha256sum -- "$database_path" 2>/dev/null | awk '{print $1}' || true)"
-  db_quick="$(timeout -k 5 300 sqlite3 -readonly "$database_path" 'PRAGMA quick_check;' 2>/dev/null || true)"
-  db_foreign="$(timeout -k 5 300 sqlite3 -readonly "$database_path" 'PRAGMA foreign_key_check;' 2>/dev/null || true)"
-  db_version="$(timeout -k 5 30 sqlite3 -readonly "$database_path" 'PRAGMA user_version;' 2>/dev/null || true)"
-fi
+[[ -f "$database_path" && ! -L "$database_path" ]] || exit 38
+[[ "$(stat -c '%U:%G:%h' -- "$database_path" 2>/dev/null || true)" == euryphos:euryphos:1 ]] || exit 39
+db_size="$(stat -c '%s' -- "$database_path" 2>/dev/null || printf '0')"
+db_sha="$(sha256sum -- "$database_path" 2>/dev/null | awk '{print $1}' || true)"
+db_quick="$(timeout -k 5 300 sqlite3 -readonly "$database_path" 'PRAGMA quick_check;' 2>/dev/null || true)"
+db_foreign="$(timeout -k 5 300 sqlite3 -readonly "$database_path" 'PRAGMA foreign_key_check;' 2>/dev/null || true)"
+db_version="$(timeout -k 5 30 sqlite3 -readonly "$database_path" 'PRAGMA user_version;' 2>/dev/null || true)"
+[[ "$db_size" =~ ^[1-9][0-9]{0,14}$ && "$db_quick" == ok && -z "$db_foreign" && "$db_version" == "$old_user_version" ]] || exit 40
+tables="$(timeout -k 5 30 sqlite3 -readonly "$database_path" "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('schema_migrations','users','devices','audit_log');" 2>/dev/null)" || exit 41
+[[ "$tables" == 4 ]] || exit 42
+admins="$(timeout -k 5 30 sqlite3 -readonly "$database_path" "SELECT count(*) FROM users WHERE role='admin' AND disabled=0;" 2>/dev/null)" || exit 43
+[[ "$admins" =~ ^[0-9]+$ && "$admins" -ge 1 ]] || exit 44
+primary="$(timeout -k 5 30 sqlite3 -readonly "$database_path" "SELECT count(*) FROM users WHERE is_primary=1 AND role='admin' AND disabled=0;" 2>/dev/null)" || exit 45
+[[ "$primary" == 1 ]] || exit 46
 api_health=not_run
 ui_health=not_run
 if [[ "$active_state" == active ]]; then
-  command -v curl >/dev/null 2>&1 || exit 28
-  command -v jq >/dev/null 2>&1 || exit 29
+  command -v curl >/dev/null 2>&1 || exit 47
+  command -v jq >/dev/null 2>&1 || exit 48
   api_addr="$(awk -F= '$1 == "EURYPHOS_API_LISTEN" {v=substr($0,index($0,"=")+1)} END {print v}' "$config_file")"
   api_addr="${api_addr:-:80}"
   api_port="${api_addr##*:}"
@@ -660,6 +683,7 @@ if [[ "$active_state" == active ]]; then
 fi
 printf '__EURYPHOS_ACTIVATION_INSPECT_CURRENT__=%s\n' "$current_path"
 printf '__EURYPHOS_ACTIVATION_INSPECT_VERSION__=%s\n' "$current_version"
+printf '__EURYPHOS_ACTIVATION_INSPECT_BINARY_SHA256__=%s\n' "$binary_sha"
 printf '__EURYPHOS_ACTIVATION_INSPECT_UNIT_SHA256__=%s\n' "$unit_sha"
 printf '__EURYPHOS_ACTIVATION_INSPECT_CONFIG_SHA256__=%s\n' "$config_sha"
 printf '__EURYPHOS_ACTIVATION_INSPECT_LOAD__=%s\n' "$load_state"
@@ -679,6 +703,7 @@ printf '__EURYPHOS_ACTIVATION_INSPECT_UI__=%s\n' "$ui_health"
 type existingOperationActivationTransactionInspection struct {
 	CurrentPath    string
 	CurrentVersion string
+	BinarySHA256   string
 	UnitSHA256     string
 	ConfigSHA256   string
 	LoadState      string
@@ -698,20 +723,23 @@ type existingOperationActivationTransactionInspection struct {
 func inspectRemoteExistingOperationActivationTransaction(
 	client *ssh.Client,
 	operation setupOperation,
+	newServerSHA string,
 	newUnitSHA string,
 	useSudo bool,
 ) (existingOperationActivationTransactionInspection, error) {
 	var result existingOperationActivationTransactionInspection
 	record := operation.ExistingOperation
 	if operation.Kind != "existing_operation" || record == nil || record.ActivationBaseline == nil ||
-		!setupPlanDigestPattern.MatchString(newUnitSHA) {
+		!setupPlanDigestPattern.MatchString(newServerSHA) || !setupPlanDigestPattern.MatchString(newUnitSHA) {
 		return result, errors.New("saved activation baseline or candidate unit fingerprint is unavailable")
 	}
 	baseline := record.ActivationBaseline
 	args := []string{
 		operation.ID,
 		baseline.PreviousReleasePath,
+		baseline.PreviousBinarySHA256,
 		record.PublishedReleasePath,
+		newServerSHA,
 		baseline.ServiceUnitSHA256,
 		baseline.ConfigSHA256,
 		newUnitSHA,
@@ -747,6 +775,10 @@ func inspectRemoteExistingOperationActivationTransaction(
 	value := func(name string) string { return fields["__EURYPHOS_ACTIVATION_INSPECT_"+name+"__"] }
 	result.CurrentPath = value("CURRENT")
 	result.CurrentVersion = value("VERSION")
+	result.BinarySHA256 = value("BINARY_SHA256")
+	if !setupPlanDigestPattern.MatchString(result.BinarySHA256) {
+		return result, errors.New("activation inspection returned an invalid server binary checksum")
+	}
 	result.UnitSHA256 = value("UNIT_SHA256")
 	result.ConfigSHA256 = value("CONFIG_SHA256")
 	result.LoadState = value("LOAD")
@@ -890,18 +922,20 @@ func (a *setupApp) inspectExistingDeploymentActivationTransaction(w http.Respons
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "the prepared payload could not be read during interrupted-transaction inspection"})
 		return
 	}
-	unitSHA := ""
+	unitSHA, serverSHA := "", ""
 	for _, file := range payload.Files {
-		if file.Name == "euryphos.service" {
+		switch file.Name {
+		case "euryphos.service":
 			unitSHA = file.SHA256
-			break
+		case "euryphos-server":
+			serverSHA = file.SHA256
 		}
 	}
-	if !setupPlanDigestPattern.MatchString(unitSHA) {
+	if !setupPlanDigestPattern.MatchString(unitSHA) || !setupPlanDigestPattern.MatchString(serverSHA) {
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "the candidate systemd unit fingerprint is unavailable"})
 		return
 	}
-	remote, err := inspectRemoteExistingOperationActivationTransaction(client, operation, unitSHA, useSudo)
+	remote, err := inspectRemoteExistingOperationActivationTransaction(client, operation, serverSHA, unitSHA, useSudo)
 	if err != nil {
 		a.setError(err)
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "read-only activation transaction inspection failed; the operation remains blocked"})
