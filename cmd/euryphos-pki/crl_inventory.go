@@ -198,6 +198,10 @@ func revokeIdentityFromStore(store *pki.ProtectedStore, issuer, issuerKey []byte
 	if err!=nil || !bytes.Equal(issuerCert.Raw,installedIssuer.Raw) {
 		return result,errors.New("selected certificate is not directly issued by the installed Euryphos intermediate")
 	}
+	leafPEM:=pem.EncodeToMemory(&pem.Block{Type:"CERTIFICATE",Bytes:leaf.Raw})
+	if _,err:=pki.ValidateCertificateRevocation(leafPEM,issuer,current,now); err!=nil {
+		return result,fmt.Errorf("selected identity is not currently eligible for revocation: %w",err)
+	}
 	candidate,err:=appendRevocationsToCRL(issuer,issuerKey,current,[]string{serial.Text(16)},request.ReasonCode,now)
 	if err!=nil { return result,err }
 	if err:=store.StoreCertificateRevocationList(candidate,now); err!=nil { return result,err }
@@ -214,6 +218,9 @@ func parsePEMCertificateChain(data []byte) ([]*x509.Certificate,error) {
 	remaining:=bytes.TrimSpace(data)
 	certificates:=make([]*x509.Certificate,0,3)
 	for len(remaining)>0 {
+		if !bytes.HasPrefix(remaining,[]byte("-----BEGIN CERTIFICATE-----")) {
+			return nil,errors.New("certificate chain contains leading or trailing non-certificate data")
+		}
 		block,rest:=pem.Decode(remaining)
 		if block==nil || block.Type!="CERTIFICATE" { return nil,errors.New("certificate chain contains malformed PEM or non-certificate data") }
 		cert,err:=x509.ParseCertificate(block.Bytes)
