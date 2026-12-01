@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-01 (post-merge P1.6.4a browser HTTPS runtime)
+**Snapshot date:** 2026-12-01 (P1.6.4a merged; P1.6.4b Maintenance certificate inventory in review)
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -63,7 +63,9 @@ These decisions come from the project owner and must not be silently changed:
 - `cmd/euryphos-server/certificate_identity.go` — platform-independent, purpose-bound X.509 chain, SAN, EKU, validity and private-key-strength validation used by the HTTPS runtime.
 - `cmd/euryphos-server/tls_runtime.go`, `tls_runtime_linux.go`, and `tls_runtime_other.go` — opt-in browser HTTPS configuration, protected Master identity loading on Linux, TLS listener routing and explicit unsupported-platform behavior.
 - `cmd/euryphos-server/tls_runtime_test.go` and `tls_runtime_linux_test.go` — certificate, trust, protected-store, routing, HSTS and custom-port regression tests.
-- `cmd/euryphos-server/ui.go` — Go-served browser console and UI assets; browser API calls retain the configured same-origin HTTPS port.
+- `cmd/euryphos-server/maintenance_certificates_linux.go` and `maintenance_certificates_other.go` — read-only protected-slot leaf-certificate inventory for Linux, plus an explicit unsupported-platform response.
+- `cmd/euryphos-server/maintenance_certificates_linux_test.go` — protected-store fixtures, four typed certificate slots, metadata non-disclosure, expiry and configured-name mismatch tests.
+- `cmd/euryphos-server/ui.go` — Go-served browser console and UI assets; browser API calls retain the configured same-origin HTTPS port, and Maintenance includes a Certificates view.
 - `cmd/euryphos-server/main_test.go` — SQLite-backed server integration and regression tests.
 - SQLite schema creation and compatibility upgrades are defined in `migrate()` and its helpers in `cmd/euryphos-server/main.go`. This is the single canonical schema source; there is no separate SQL migration file.
 - `scripts/install.sh` — root-run Debian 13 Proxmox CT installer/updater; Debian/APT-specific today. It supports source builds and release assets, preserves configuration, backs up SQLite, verifies both listeners, and rolls back a failed upgrade. Red Hat-family support must be added as a separate DNF/RPM/SELinux adapter, not by assuming this script is interchangeable.
@@ -218,8 +220,25 @@ P1.6.3 PR #7 is merged into `main` at `1d841a039eb7173ea0c090bd804a0f207d32ca6e`
 - Post-merge `main` CI for merge commit `1d841a0` passed ([run 46662634102](https://github.com/gitarman94/Euryphos/actions/runs/46662634102)). The documentation/status synchronization commit also passed full CI ([run 46663102427](https://github.com/gitarman94/Euryphos/actions/runs/46663102427)).
 
 **Strict runtime boundary**
-P1.6.4a wires only the Master browser identity into an opt-in HTTPS listener for the console and same-origin browser API. HTTPS is disabled by default; invalid or missing enabled-mode certificate material stops startup. Internal-service and endpoint certificates remain inactive. This increment does not configure NATS, enforce agent/service mTLS, modify SQLite schema, or automatically enable/reconfigure any live deployment. No live deployment or customer certificate was modified by the PR merge.
+P1.6.4a wires only the Master browser identity into an opt-in HTTPS listener for the console and same-origin browser API. HTTPS is disabled by default; invalid or missing enabled-mode certificate material stops startup. P1.6.4b adds read-only inventory of the Master browser leaf and three typed internal-service leaf slots; private key bytes are never returned to the API/UI. Internal-service certificates remain inactive because their runtimes are not integrated. Neither increment configures NATS, enforces agent/service mTLS, modifies SQLite schema, nor automatically enables/reconfigures a live deployment. No live deployment or customer certificate was modified.
  
+## P1.6.4b Maintenance leaf-certificate inventory — draft PR #9
+
+PR #9 adds a read-only Maintenance certificate inventory. Its latest implementation commit before documentation is `ca3a1cee02e9fb44dcbbf3ff83481cf246335d55`; full branch validation passed ([run 46674486049](https://github.com/gitarman94/Euryphos/actions/runs/46674486049)).
+
+**API and UI**
+- Authenticated administrator endpoint: `GET /api/v1/maintenance/certificates`.
+- Main Server → Maintenance → Certificates lists four protected leaf slots: Master browser HTTPS, Master-to-NATS client, NATS server, and NATS cluster client.
+- The response includes subject, issuer, DNS/IP/URI SANs, serial number, SHA-256 fingerprint, chain length, not-before/not-after, days remaining, validation status, activation state, configured browser server name and generation time.
+- The Linux handler reads certificates and corresponding private keys only from the protected PKI store. Private keys are used transiently to verify key correspondence and certificate trust, wiped from the temporary byte buffer, and never serialized or returned.
+- Identity is reconstructed from the typed URI/DNS/IP SANs. Internal service role and deployment/node identifiers must match the typed slot; the service EKU, key match, expiry and trust chain are validated.
+- The browser leaf is called active only when the HTTPS runtime flag is enabled. The three internal-service slots are reported inactive because NATS runtime/mTLS is not implemented. This view does not activate any certificate.
+- Missing, malformed, expired, not-yet-valid, trust-unavailable, key-unavailable, invalid-role, wrong configured browser name and expiry-band states are explicit. This inventory covers leaf identities only, not CA root/intermediate lifecycle.
+
+**Not included**
+Certificate upload/issuance, renewal/replacement/rotation, revocation, CA root/intermediate inventory/recovery, agent mTLS, NATS runtime/mTLS, secure enrollment and privileged systemd controls remain unimplemented. The inventory does not modify SQLite schema or certificate files and does not change runtime configuration.
+
+
 ## P1.6.4a browser HTTPS runtime — merged
 
 PR #8 is merged into `main` at `b4ab456a1b9a2b0c6c6f2d17ca06e24af09692e1`. The branch validation job passed all checks ([run 46668881388](https://github.com/gitarman94/Euryphos/actions/runs/46668881388)); post-merge `main` validation is tracked separately ([run 46671274002](https://github.com/gitarman94/Euryphos/actions/runs/46671274002)).
@@ -359,7 +378,7 @@ The job lifecycle is still **not** exactly-once execution or a complete retry sy
 
 ### Browser console
 
-The initial console is served at `/login` and `/console`. Fleet views include overview, Devices, device detail, duplicate review/merge, Groups and Jobs/per-device outcomes. Server administration is separated under **Maintenance**, with a landing page, Accounts, Database, Settings, Deployment and an audit-log view. Device detail includes system/category payloads and normalized network interfaces, disks, volumes and services. There is no Performance page yet. Maintenance is a partial implementation: certificate/TLS management and privileged service controls remain outstanding. The Deployment view issues a five-minute single-use Setup handoff code for an administrator to redeem in a locally started Setup app over verified SSH. The UI is an initial operator foundation, not a completed enterprise UX.
+The initial console is served at `/login` and `/console`. Fleet views include overview, Devices, device detail, duplicate review/merge, Groups and Jobs/per-device outcomes. Server administration is separated under **Maintenance**, with a landing page, Accounts, Database, Settings, Deployment, a read-only Certificates view (draft PR #9), and an audit-log view. Device detail includes system/category payloads and normalized network interfaces, disks, volumes and services. There is no Performance page yet. Maintenance is a partial implementation: certificate/TLS management and privileged service controls remain outstanding. The Deployment view issues a five-minute single-use Setup handoff code for an administrator to redeem in a locally started Setup app over verified SSH. The UI is an initial operator foundation, not a completed enterprise UX.
 
 ### Inventory and performance telemetry boundary
 
@@ -1188,7 +1207,7 @@ Initial certificate generation/import and trust topology changes belong in Setup
 - Maintenance → Accounts supports account listing/creation, administrator/enroller role change, enable/disable and admin-driven password reset. Primary-account and active-admin safeguards, session revocation and audit writes are enforced server-side.
 - The workstation-driven Setup UI remains an on-demand local application. Its existing-deployment single-node Euryphos application-update workflow and durable journal are implemented. Main Server → Maintenance now issues a five-minute single-use handoff code; the operator starts Setup locally, connects to the Master over host-key-verified SSH, then redeems the code through an SSH direct-tcpip connection to the Master API loopback listener. The handoff is audited and binds the deployment/Master identity. The server does not start a workstation process.
 - The root/installer `reset-password` action is the break-glass route for a forgotten primary password or unavailable browser session, and its command is shown on the login page. Self-service password change and administrator-driven resets are implemented for authenticated accounts.
-- The Maintenance area now includes SQLite database status, integrity/foreign-key checks, optimize/passive checkpoint, verified manual backups, host-side restore, validated operational settings, a read-only deployment manifest view and filtered Maintenance audit. It still lacks PKI/certificate/TLS lifecycle and privileged systemd controls. The secure Maintenance-to-Setup one-time workstation handoff is implemented; automatic process launch on the workstation is intentionally not provided.
+- The Maintenance area now includes SQLite database status, integrity/foreign-key checks, optimize/passive checkpoint, verified manual backups, host-side restore, validated operational settings, a read-only deployment manifest view, filtered Maintenance audit and (in draft PR #9) a read-only leaf-certificate inventory. Certificate issuance/renewal/replacement/rotation/revocation, CA root/intermediate lifecycle and privileged systemd controls remain outstanding. The secure Maintenance-to-Setup one-time workstation handoff is implemented; automatic process launch on the workstation is intentionally not provided.
 - Existing first-admin and password recovery mechanisms must not be removed until replacements are tested and an upgrade-safe transition is available. Prevent administrator lockout.
 - Do not leave the workstation Setup process/listener running after a lifecycle operation completes. A subsequent operation requires explicit authorized invocation.
 - NATS connection tier and external database support remain unimplemented; Setup must not offer a role or engine as operational until its corresponding runtime integration is implemented and qualified.
@@ -1429,7 +1448,7 @@ The always-running Main Server now exposes a separate **Maintenance** area in it
 
 The P1.4 Maintenance work is implemented for the existing Master + SQLite deployment profile: account lifecycle and password recovery, authenticated self-service password change, SQLite health/integrity/optimization, operator-triggered verified backup, host-installer restore with rollback and service health verification, the live device-presence/job-staleness settings, read-only deployment manifest/status, and filtered Maintenance audit. The browser does not attempt to restore its own database while the server is running.
 
-Dependency-gated items are still open: certificate/PKI/TLS inventory and renewal (P2 runtime prerequisite), privileged systemd start/stop/restart (requires a constrained host helper and service allowlist), and unsupported repair/reinstall/reconfigure, node and multi-node lifecycle actions. The single-node Euryphos application-update transaction and one-time Maintenance-to-Setup handoff are implemented. Scheduled maintenance/retention/archive belongs to P4. The absence of email/SMS reset remains deliberate: the login page explains the host-root installer reset; no unauthenticated reset endpoint is exposed.
+Dependency-gated items are still open: certificate issuance/renewal/replacement/rotation/revocation, CA root/intermediate lifecycle and recovery, agent/service mTLS, NATS runtime and privileged systemd start/stop/restart (requires a constrained host helper and service allowlist), and unsupported repair/reinstall/reconfigure, node and multi-node lifecycle actions. The read-only leaf-certificate inventory is in draft PR #9. The single-node Euryphos application-update transaction and one-time Maintenance-to-Setup handoff are implemented. Scheduled maintenance/retention/archive belongs to P4. The absence of email/SMS reset remains deliberate: the login page explains the host-root installer reset; no unauthenticated reset endpoint is exposed.
 
 Tests cover account lifecycle, password-reset/session invalidation, self-service password-change CSRF/current-password/policy/audit behavior, database status/check/optimize/backup/download, offline restore and pre-restore snapshot, scoped audit filtering, and Maintenance UI module/recovery links. Check the latest CI run before treating this implementation as validated.
 
