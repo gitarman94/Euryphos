@@ -26,11 +26,13 @@ type setupRenewalInspection struct {
 	CreatedAt time.Time `json:"created_at"`
 	PreviousFingerprintSHA256 string `json:"previous_fingerprint_sha256"`
 	ActiveCertificate *pki.CertificateMetadata `json:"active_certificate,omitempty"`
+	PreviousCertificate *pki.CertificateMetadata `json:"previous_certificate,omitempty"`
 	ActiveMatches bool `json:"active_matches"`
 	CSRPEM string `json:"csr_pem,omitempty"`
 	CandidatePresent bool `json:"candidate_present"`
 	CandidateCertificate *pki.CertificateMetadata `json:"candidate_certificate,omitempty"`
 	Approval *pki.PendingLeafApproval `json:"approval,omitempty"`
+	Activation *pki.PendingLeafActivation `json:"activation,omitempty"`
 	State string `json:"state"`
 	Detail string `json:"detail,omitempty"`
 }
@@ -293,12 +295,36 @@ func (a *setupApp) reconcileLeafRenewalRecord(operationID string, inspection set
 			return errors.New("remote operation returned an invalid previous certificate fingerprint")
 		}
 		record.PreviousFingerprintSHA256 = inspection.PreviousFingerprintSHA256
-		if inspection.ActiveCertificate != nil {
+		if inspection.PreviousCertificate != nil {
+			if !validSetupCertificateMetadata(*inspection.PreviousCertificate) ||
+				inspection.PreviousCertificate.FingerprintSHA256 != inspection.PreviousFingerprintSHA256 {
+				return errors.New("remote retained previous certificate metadata does not match the recorded fingerprint")
+			}
+			record.PreviousCertificate = *inspection.PreviousCertificate
+		} else if inspection.ActiveCertificate != nil && inspection.Activation == nil {
 			if !validSetupCertificateMetadata(*inspection.ActiveCertificate) ||
 				inspection.ActiveCertificate.FingerprintSHA256 != inspection.PreviousFingerprintSHA256 {
 				return errors.New("remote active certificate metadata does not match the recorded previous fingerprint")
 			}
 			record.PreviousCertificate = *inspection.ActiveCertificate
+		}
+		if inspection.ActiveCertificate != nil {
+			if !validSetupCertificateMetadata(*inspection.ActiveCertificate) {
+				return errors.New("remote active certificate metadata is invalid")
+			}
+			expectedActive := inspection.PreviousFingerprintSHA256
+			if inspection.State == "activated" {
+				if inspection.CandidateCertificate == nil { return errors.New("activated inspection has no candidate metadata") }
+				expectedActive = inspection.CandidateCertificate.FingerprintSHA256
+			} else if inspection.State == "activation_pending" && inspection.Activation != nil {
+				switch inspection.Activation.State {
+				case "switched", "restart_authorized", "start_attempted":
+					expectedActive = inspection.CandidateCertificate.FingerprintSHA256
+				}
+			}
+			if inspection.ActiveCertificate.FingerprintSHA256 != expectedActive {
+				return errors.New("remote live certificate fingerprint is inconsistent with the activation state")
+			}
 		}
 		if record.PreviousCertificate.FingerprintSHA256 != "" &&
 			record.PreviousCertificate.FingerprintSHA256 != inspection.PreviousFingerprintSHA256 {
@@ -352,6 +378,34 @@ func (a *setupApp) reconcileLeafRenewalRecord(operationID string, inspection set
 			record.ApprovedAt = &approvedAt
 			record.ApprovalDigestSHA256 = inspection.Approval.ApprovalDigestSHA256
 			record.State = "approved"
+		case "activated":
+			if inspection.Activation == nil || inspection.Activation.State != "active" {
+				return errors.New("remote activated state has no verified activation journal")
+			}
+			record.Activation = inspection.Activation
+			record.State = "activated"
+			record.Detail = inspection.Activation.Detail
+		case "activation_pending":
+			if inspection.Activation == nil {
+				return errors.New("remote activation-pending state has no activation journal")
+			}
+			record.Activation = inspection.Activation
+			record.State = "activation_pending"
+			record.Detail = inspection.Activation.Detail
+		case "activation_rolled_back":
+			if inspection.Activation == nil || inspection.Activation.State != "rolled_back" {
+				return errors.New("remote rollback state has no verified rollback journal")
+			}
+			record.Activation = inspection.Activation
+			record.State = "activation_rolled_back"
+			record.Detail = inspection.Activation.Detail
+		case "activation_needs_inspection":
+			if inspection.Activation == nil || inspection.Activation.State != "rollback_failed" {
+				return errors.New("remote unresolved activation state has no failure journal")
+			}
+			record.Activation = inspection.Activation
+			record.State = "activation_needs_inspection"
+			record.Detail = inspection.Activation.Detail
 		case "stale":
 			record.State = "stale"
 		default:
@@ -419,6 +473,130 @@ func (a *setupApp) approveLeafRenewal(w http.ResponseWriter,r *http.Request) {
 		writeSetupPKIError(w,http.StatusInsufficientStorage,fmt.Errorf("target receipt exists but local journal could not record it; inspect before proceeding: %w",err));return
 	}
 	writeSetupPKIJSON(w,http.StatusOK,approval)
+}
+
+func (a *setupApp) activateLeafRenewal(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		OperationID       string `json:"operation_id"`
+		CandidateFingerprint string `json:"candidate_fingerprint"`
+		OperatorConfirmed bool   `json:"operator_confirmed"`
+	}
+	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, err)
+		return
+	}
+	if !request.OperatorConfirmed || !validSetupFingerprint(request.CandidateFingerprint) {
+		writeSetupPKIError(w, http.StatusBadRequest, errors.New("explicit activation confirmation and the exact candidate SHA-256 fingerprint are required"))
+		return
+	}
+	record, client, useSudo, err := a.existingSetupRenewalTarget(request.OperationID, mustHaveRenewalIdentity(a, request.OperationID))
+	if err != nil {
+		writeSetupPKIError(w, http.StatusConflict, err)
+		return
+	}
+	if record.State == "activated" && record.Activation != nil && record.Activation.State == "active" {
+		writeSetupPKIJSON(w, http.StatusOK, *record.Activation)
+		return
+	}
+	if record.State == "activation_rolled_back" && record.Activation != nil {
+		writeSetupPKIJSON(w, http.StatusOK, *record.Activation)
+		return
+	}
+	if record.State == "activation_needs_inspection" {
+		writeSetupPKIError(w, http.StatusConflict, errors.New("the target reports an unresolved certificate rollback; automatic activation is blocked pending manual recovery"))
+		return
+	}
+	if record.State != "approved" && record.State != "activation_pending" {
+		writeSetupPKIError(w, http.StatusConflict, errors.New("only an exactly approved certificate candidate can be activated; inspect and approve the operation first"))
+		return
+	}
+	if record.Identity.Purpose != pki.PurposeBrowserHTTPS || record.Identity.Service != "master" {
+		writeSetupPKIError(w, http.StatusConflict, errors.New("only the Master browser HTTPS identity has an implemented service runtime and health check; internal service activation remains disabled"))
+		return
+	}
+	if record.CandidateCertificate == nil ||
+		record.CandidateCertificate.FingerprintSHA256 != request.CandidateFingerprint ||
+		!validSetupFingerprint(record.PreviousFingerprintSHA256) ||
+		!validSetupFingerprint(record.ApprovalDigestSHA256) ||
+		record.ApprovedAt == nil || record.ApprovalIntentAt == nil {
+		writeSetupPKIError(w, http.StatusConflict, errors.New("candidate fingerprint or durable local approval receipt does not match this activation request"))
+		return
+	}
+	if record.State == "approved" {
+		if err := a.renewalJournal.update(request.OperationID, func(current *setupPKIRenewalRecord) error {
+			if current.State != "approved" || current.CandidateCertificate == nil ||
+				current.CandidateCertificate.FingerprintSHA256 != request.CandidateFingerprint ||
+				current.ApprovalDigestSHA256 != record.ApprovalDigestSHA256 {
+				return errors.New("approved candidate changed before activation intent could be recorded")
+			}
+			current.State = "activation_pending"
+			current.Detail = "Operator explicitly confirmed activation of this exact candidate; target activation result is not yet reconciled."
+			return nil
+		}); err != nil {
+			writeSetupPKIError(w, http.StatusInsufficientStorage, fmt.Errorf("persist local activation intent before target mutation: %w", err))
+			return
+		}
+	}
+	payload, err := json.Marshal(struct {
+		OperationID                     string `json:"operation_id"`
+		ExpectedPreviousFingerprint     string `json:"expected_previous_fingerprint"`
+		ExpectedCandidateFingerprint    string `json:"expected_candidate_fingerprint"`
+		ExpectedApprovalDigestSHA256    string `json:"expected_approval_digest_sha256"`
+	}{
+		request.OperationID,
+		record.PreviousFingerprintSHA256,
+		request.CandidateFingerprint,
+		record.ApprovalDigestSHA256,
+	})
+	if err != nil {
+		writeSetupPKIError(w, http.StatusInternalServerError, err)
+		return
+	}
+	output, err := runSetupPKIHelper(client, "activate-renewal", useSudo, payload, 64<<10)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadGateway, fmt.Errorf("activation intent is durable locally but the target result is unconfirmed; inspect before retrying: %w", err))
+		return
+	}
+	var activation pki.PendingLeafActivation
+	if err := decodeSetupPKIJSON(strings.NewReader(string(output)), &activation); err != nil ||
+		activation.Version != 1 || activation.OperationID != request.OperationID ||
+		!pkiIdentityEqualSetup(activation.Identity, record.Identity) ||
+		activation.PreviousFingerprintSHA256 != record.PreviousFingerprintSHA256 ||
+		activation.CandidateFingerprintSHA256 != request.CandidateFingerprint ||
+		activation.ApprovalDigestSHA256 != record.ApprovalDigestSHA256 ||
+		activation.CreatedAt.IsZero() || activation.UpdatedAt.IsZero() {
+		writeSetupPKIError(w, http.StatusBadGateway, errors.New("target returned an incomplete or mismatched certificate activation receipt"))
+		return
+	}
+	localState := ""
+	switch activation.State {
+	case "active":
+		localState = "activated"
+	case "rolled_back":
+		localState = "activation_rolled_back"
+	case "prepared", "switched", "restart_authorized", "start_attempted", "rollback_restart_authorized":
+		localState = "activation_pending"
+	case "rollback_failed":
+		localState = "activation_needs_inspection"
+	default:
+		writeSetupPKIError(w, http.StatusBadGateway, errors.New("target returned an unsupported activation state"))
+		return
+	}
+	if err := a.renewalJournal.update(request.OperationID, func(current *setupPKIRenewalRecord) error {
+		if current.State != "activation_pending" || current.CandidateCertificate == nil ||
+			current.CandidateCertificate.FingerprintSHA256 != request.CandidateFingerprint ||
+			current.ApprovalDigestSHA256 != activation.ApprovalDigestSHA256 {
+			return errors.New("local activation intent or approved candidate changed before target result persistence")
+		}
+		current.Activation = &activation
+		current.State = localState
+		current.Detail = activation.Detail
+		return nil
+	}); err != nil {
+		writeSetupPKIError(w, http.StatusInsufficientStorage, fmt.Errorf("target activation receipt exists but local journal could not persist it; inspect before continuing: %w", err))
+		return
+	}
+	writeSetupPKIJSON(w, http.StatusOK, activation)
 }
 
 func pkiIdentityEqualSetup(left,right pki.Identity)bool{

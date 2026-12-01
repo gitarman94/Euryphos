@@ -314,11 +314,13 @@ type renewalInspection struct {
 	CreatedAt                   time.Time                `json:"created_at"`
 	PreviousFingerprintSHA256   string                   `json:"previous_fingerprint_sha256"`
 	ActiveCertificate          *pki.CertificateMetadata `json:"active_certificate,omitempty"`
+	PreviousCertificate        *pki.CertificateMetadata `json:"previous_certificate,omitempty"`
 	ActiveMatches              bool                     `json:"active_matches"`
 	CSRPEM                     string                   `json:"csr_pem,omitempty"`
 	CandidatePresent           bool                     `json:"candidate_present"`
 	CandidateCertificate       *pki.CertificateMetadata `json:"candidate_certificate,omitempty"`
 	Approval                   *pki.PendingLeafApproval `json:"approval,omitempty"`
+	Activation                 *pki.PendingLeafActivation `json:"activation,omitempty"`
 	State                      string                   `json:"state"`
 	Detail                     string                   `json:"detail,omitempty"`
 }
@@ -395,6 +397,17 @@ func inspectLeafRenewal(store *pki.ProtectedStore, operationID string, now time.
 	result.CSRPEM = string(material.CSRPEM)
 	result.State = "prepared"
 
+	activation, activationErr := store.ReadPendingLeafActivation(operationID)
+	if activationErr == nil {
+		result.Activation = &activation
+		return inspectPendingLeafActivation(store, material, activation, now, result)
+	}
+	if !isPKIPathMissing(activationErr) {
+		result.State = "needs_inspection"
+		result.Detail = "The target activation journal could not be read safely; inspect protected PKI ownership and permissions."
+		return result, nil
+	}
+
 	active, trust, activeErr := inspectActiveRenewalIdentity(store, material.Record.Identity, now)
 	if activeErr != nil {
 		result.State = "stale"
@@ -402,6 +415,7 @@ func inspectLeafRenewal(store *pki.ProtectedStore, operationID string, now time.
 		return result, nil
 	}
 	result.ActiveCertificate = &active
+	result.PreviousCertificate = &active
 	if active.FingerprintSHA256 != material.Record.PreviousFingerprintSHA256 {
 		result.State = "stale"
 		result.Detail = "The active certificate fingerprint changed after this renewal operation was created."
@@ -549,4 +563,117 @@ func validFingerprintText(value string) bool {
 	if len(value) != 64 { return false }
 	decoded, err := hex.DecodeString(value)
 	return err == nil && len(decoded) == 32 && value == strings.ToUpper(value)
+}
+
+
+func inspectPendingLeafActivation(store *pki.ProtectedStore, material pki.PendingLeafMaterial, activation pki.PendingLeafActivation, now time.Time, result renewalInspection) (renewalInspection, error) {
+	identity := material.Record.Identity
+	if activation.OperationID != result.OperationID ||
+		activation.PreviousFingerprintSHA256 != material.Record.PreviousFingerprintSHA256 ||
+		!pkiIdentityEqual(activation.Identity, identity) {
+		result.State = "needs_inspection"
+		result.Detail = "The target activation journal does not match the protected pending renewal identity and previous fingerprint."
+		return result, nil
+	}
+	current, err := store.MasterLeafFingerprint(identity, now)
+	if err != nil {
+		result.State = "needs_inspection"
+		result.Detail = "The live Master identity could not be validated while inspecting its activation transaction."
+		return result, nil
+	}
+	retained, err := store.PendingMasterActivationDirectoryFingerprint(result.OperationID, identity, now)
+	if err != nil {
+		result.State = "needs_inspection"
+		result.Detail = "The retained activation directory could not be validated; automatic continuation is blocked."
+		return result, nil
+	}
+	candidateChain, err := store.ReadPendingLeafCertificate(result.OperationID)
+	if err != nil {
+		result.State = "needs_inspection"
+		result.Detail = "The staged candidate certificate is unavailable during activation inspection."
+		return result, nil
+	}
+	trust, err := store.ReadTrustedRoots()
+	if err != nil {
+		result.State = "needs_inspection"
+		result.Detail = "The explicit trust roots are unavailable during activation inspection."
+		return result, nil
+	}
+	candidate, err := pki.ValidateIdentityCertificate(candidateChain, material.PrivateKeyPEM, trust, identity, now)
+	if err != nil || candidate.FingerprintSHA256 != activation.CandidateFingerprintSHA256 {
+		result.State = "needs_inspection"
+		result.Detail = "The candidate certificate no longer matches the activation journal or protected pending key."
+		return result, nil
+	}
+	var previous pki.CertificateMetadata
+	var candidateDirectoryMetadata pki.CertificateMetadata
+	switch {
+	case current.FingerprintSHA256 == activation.PreviousFingerprintSHA256 &&
+		retained.FingerprintSHA256 == activation.CandidateFingerprintSHA256:
+		previous = current
+		candidateDirectoryMetadata = retained
+	case current.FingerprintSHA256 == activation.CandidateFingerprintSHA256 &&
+		retained.FingerprintSHA256 == activation.PreviousFingerprintSHA256:
+		previous = retained
+		candidateDirectoryMetadata = current
+	default:
+		result.State = "needs_inspection"
+		result.Detail = "Live and retained certificate fingerprints do not match either side of the recorded activation transaction."
+		return result, nil
+	}
+	if candidateDirectoryMetadata.FingerprintSHA256 != candidate.FingerprintSHA256 ||
+		!candidate.NotAfter.After(previous.NotAfter) {
+		result.State = "needs_inspection"
+		result.Detail = "The active/retained certificate pair is inconsistent with the approved staged candidate."
+		return result, nil
+	}
+	approval, err := store.ReadPendingLeafApproval(result.OperationID)
+	if err != nil || approval.PreviousFingerprintSHA256 != previous.FingerprintSHA256 ||
+		approval.CandidateFingerprintSHA256 != candidate.FingerprintSHA256 ||
+		approval.CandidateSerialNumber != candidate.SerialNumber ||
+		!approval.CandidateNotAfter.Equal(candidate.NotAfter) ||
+		!pkiIdentityEqual(approval.Identity, identity) {
+		result.State = "needs_inspection"
+		result.Detail = "The target approval receipt does not match the live and retained certificate pair."
+		return result, nil
+	}
+	digest, err := renewalApprovalDigest(approval.OperationID, approval.Identity,
+		approval.PreviousFingerprintSHA256, approval.CandidateFingerprintSHA256,
+		approval.CandidateSerialNumber, approval.CandidateNotAfter, approval.ApprovedAt)
+	if err != nil || digest != approval.ApprovalDigestSHA256 ||
+		approval.ApprovalDigestSHA256 != activation.ApprovalDigestSHA256 {
+		result.State = "needs_inspection"
+		result.Detail = "The target approval digest does not match the activation transaction."
+		return result, nil
+	}
+	result.ActiveCertificate = &current
+	result.PreviousCertificate = &previous
+	result.ActiveMatches = current.FingerprintSHA256 == previous.FingerprintSHA256
+	result.CandidatePresent = true
+	result.CandidateCertificate = &candidate
+	result.Approval = &approval
+	switch activation.State {
+	case "active":
+		if current.FingerprintSHA256 != activation.CandidateFingerprintSHA256 ||
+			retained.FingerprintSHA256 != activation.PreviousFingerprintSHA256 {
+			result.State = "needs_inspection"
+			result.Detail = "Activation is recorded as complete but the live/retained certificate pair has changed."
+			return result, nil
+		}
+		result.State = "activated"
+	case "rolled_back":
+		if current.FingerprintSHA256 != activation.PreviousFingerprintSHA256 ||
+			retained.FingerprintSHA256 != activation.CandidateFingerprintSHA256 {
+			result.State = "needs_inspection"
+			result.Detail = "Rollback is recorded as complete but the previous/candidate directory pair has changed."
+			return result, nil
+		}
+		result.State = "activation_rolled_back"
+	case "rollback_failed":
+		result.State = "activation_needs_inspection"
+	default:
+		result.State = "activation_pending"
+	}
+	result.Detail = activation.Detail
+	return result, nil
 }

@@ -132,3 +132,56 @@ func TestSetupRenewalJournalRecoversInterruptedCSRPreparationFromRemoteInspectio
 		t.Fatalf("interrupted CSR preparation was not reconciled: %#v", got)
 	}
 }
+
+
+func TestSetupPKIRenewalJournalValidatesActivationReceiptBindings(t *testing.T) {
+	record := testSetupRenewalRecord()
+	now := record.CreatedAt.Add(2 * time.Hour)
+	record.State = "activation_pending"
+	record.CandidateCertificate = &pki.CertificateMetadata{
+		FingerprintSHA256: "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+		SerialNumber: "2",
+		NotBefore: now.Add(-time.Hour),
+		NotAfter: now.Add(48 * time.Hour),
+	}
+	record.ApprovalIntentAt = &now
+	record.ApprovedAt = &now
+	record.ApprovalDigestSHA256 = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
+	record.Activation = &pki.PendingLeafActivation{
+		Version: 1,
+		OperationID: record.OperationID,
+		Identity: record.Identity,
+		PreviousFingerprintSHA256: record.PreviousFingerprintSHA256,
+		CandidateFingerprintSHA256: record.CandidateCertificate.FingerprintSHA256,
+		ApprovalDigestSHA256: record.ApprovalDigestSHA256,
+		State: "prepared",
+		CreatedAt: now,
+		UpdatedAt: now,
+		Detail: "Prepared but not switched.",
+	}
+	if err := validateSetupPKIRenewalRecord(record); err != nil {
+		t.Fatalf("valid activation-pending record rejected: %v", err)
+	}
+
+	activated := record
+	activated.State = "activated"
+	activationCopy := *record.Activation
+	activated.Activation = &activationCopy
+	activated.Activation.State = "active"
+	activated.Activation.UpdatedAt = now.Add(time.Minute)
+	if err := validateSetupPKIRenewalRecord(activated); err != nil {
+		t.Fatalf("valid activated record rejected: %v", err)
+	}
+
+	mismatched := activated
+	mismatched.Activation = &activationCopy
+	mismatched.Activation.CandidateFingerprintSHA256 = record.PreviousFingerprintSHA256
+	if err := validateSetupPKIRenewalRecord(mismatched); err == nil {
+		t.Fatal("activation receipt with mismatched candidate fingerprint accepted")
+	}
+	unapproved := record
+	unapproved.ApprovedAt = nil
+	if err := validateSetupPKIRenewalRecord(unapproved); err == nil {
+		t.Fatal("activation state without a durable target approval receipt accepted")
+	}
+}

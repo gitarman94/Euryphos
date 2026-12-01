@@ -34,6 +34,7 @@ type setupPKIRenewalRecord struct {
 	ApprovalIntentAt  *time.Time              `json:"approval_intent_at,omitempty"`
 	ApprovedAt        *time.Time              `json:"approved_at,omitempty"`
 	ApprovalDigestSHA256 string               `json:"approval_digest_sha256,omitempty"`
+	Activation         *pki.PendingLeafActivation `json:"activation,omitempty"`
 	LastInspectedAt   *time.Time              `json:"last_inspected_at,omitempty"`
 	Detail            string                  `json:"detail,omitempty"`
 	CreatedAt         time.Time               `json:"created_at"`
@@ -137,7 +138,8 @@ func validateSetupPKIRenewalRecord(record setupPKIRenewalRecord) error {
 		return errors.New("invalid pending renewal target")
 	}
 	switch record.State {
-	case "preparing", "prepared", "staged", "approval_pending", "approved", "stale", "needs_inspection":
+	case "preparing", "prepared", "staged", "approval_pending", "approved", "activation_pending",
+		"activated", "activation_rolled_back", "activation_needs_inspection", "stale", "needs_inspection":
 	default:
 		return errors.New("invalid pending renewal state")
 	}
@@ -153,29 +155,78 @@ func validateSetupPKIRenewalRecord(record setupPKIRenewalRecord) error {
 			return errors.New("pending renewal previous certificate metadata is inconsistent")
 		}
 	} else if record.State == "prepared" || record.State == "staged" ||
-		record.State == "approval_pending" || record.State == "approved" {
+		record.State == "approval_pending" || record.State == "approved" ||
+		record.State == "activation_pending" || record.State == "activated" ||
+		record.State == "activation_rolled_back" || record.State == "activation_needs_inspection" {
 		return errors.New("prepared or staged renewal requires complete previous certificate metadata")
 	}
 	if record.CandidateCertificate != nil && !validSetupCertificateMetadata(*record.CandidateCertificate) {
 		return errors.New("pending renewal candidate certificate metadata is invalid")
 	}
-	if record.State == "staged" || record.State == "approval_pending" || record.State == "approved" {
+	if record.State == "staged" || record.State == "approval_pending" || record.State == "approved" ||
+		record.State == "activation_pending" || record.State == "activated" ||
+		record.State == "activation_rolled_back" || record.State == "activation_needs_inspection" {
 		if record.CandidateCertificate == nil {
 			return errors.New("staged renewal state requires candidate metadata")
 		}
 	}
-	if record.State == "approval_pending" || record.State == "approved" {
+	if record.State == "approval_pending" || record.State == "approved" ||
+		record.State == "activation_pending" || record.State == "activated" ||
+		record.State == "activation_rolled_back" || record.State == "activation_needs_inspection" {
 		if record.ApprovalIntentAt == nil {
 			return errors.New("approved renewal state requires a durable local approval intent")
 		}
 	}
-	if record.State == "approved" {
+	if record.State == "approved" || record.State == "activation_pending" ||
+		record.State == "activated" || record.State == "activation_rolled_back" ||
+		record.State == "activation_needs_inspection" {
 		if record.ApprovedAt == nil || !validSetupFingerprint(record.ApprovalDigestSHA256) {
-			return errors.New("approved renewal state requires a target receipt and approval digest")
+			return errors.New("approved or activating renewal state requires a verified target receipt and approval digest")
 		}
 	}
 	if record.ApprovedAt != nil && record.ApprovalIntentAt == nil {
 		return errors.New("approval completion cannot exist without a local approval intent")
+	}
+	if record.State == "activated" && (record.Activation == nil || record.Activation.State != "active") {
+		return errors.New("activated renewal requires a verified target activation receipt")
+	}
+	if record.State == "activation_rolled_back" && (record.Activation == nil || record.Activation.State != "rolled_back") {
+		return errors.New("rolled-back renewal requires a target rollback receipt")
+	}
+	if record.State == "activation_needs_inspection" && (record.Activation == nil || record.Activation.State != "rollback_failed") {
+		return errors.New("activation recovery state requires an unresolved target rollback receipt")
+	}
+	if record.Activation != nil {
+		activation := record.Activation
+		if activation.Version != 1 || activation.OperationID != record.OperationID {
+			return errors.New("local activation receipt version or operation ID does not match the renewal")
+		}
+		if !pkiIdentityEqualSetup(activation.Identity, record.Identity) {
+			return errors.New("local activation receipt identity does not match the renewal identity")
+		}
+		if activation.PreviousFingerprintSHA256 != record.PreviousFingerprintSHA256 ||
+			!validSetupFingerprint(activation.PreviousFingerprintSHA256) {
+			return errors.New("local activation receipt previous fingerprint does not match the approved renewal")
+		}
+		if record.CandidateCertificate == nil ||
+			activation.CandidateFingerprintSHA256 != record.CandidateCertificate.FingerprintSHA256 ||
+			!validSetupFingerprint(activation.CandidateFingerprintSHA256) {
+			return errors.New("local activation receipt candidate fingerprint does not match the reviewed candidate")
+		}
+		if activation.ApprovalDigestSHA256 != record.ApprovalDigestSHA256 ||
+			!validSetupFingerprint(activation.ApprovalDigestSHA256) {
+			return errors.New("local activation receipt approval digest does not match the target approval receipt")
+		}
+		if activation.CreatedAt.IsZero() || activation.UpdatedAt.IsZero() ||
+			activation.UpdatedAt.Before(activation.CreatedAt) {
+			return errors.New("local activation receipt timestamps are invalid")
+		}
+		switch activation.State {
+		case "prepared", "switched", "restart_authorized", "start_attempted",
+			"active", "rollback_restart_authorized", "rolled_back", "rollback_failed":
+		default:
+			return errors.New("local activation receipt has an unsupported state")
+		}
 	}
 	if len(record.Detail) > 1024 {
 		return errors.New("pending renewal detail exceeds its size limit")
