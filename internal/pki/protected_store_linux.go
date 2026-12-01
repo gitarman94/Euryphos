@@ -186,8 +186,6 @@ func (s *ProtectedStore) verifyServiceLayout() error {
 		{filepath.Join(s.rootPath, servicesDirectory, "master-internal_service_client"), s.serviceGID, 0750},
 		{filepath.Join(s.rootPath, servicesDirectory, "nats-internal_service_server"), s.rootGID, 0755},
 		{filepath.Join(s.rootPath, servicesDirectory, "nats-internal_service_client"), s.rootGID, 0755},
-		{filepath.Join(s.rootPath, servicesDirectory, "nats-internal_service_server"), s.rootGID, 0755},
-		{filepath.Join(s.rootPath, servicesDirectory, "nats-internal_service_client"), s.rootGID, 0755},
 	} {
 		if err := ensureDirectory(directory.path, s.rootUID, directory.gid, directory.mode); err != nil {
 			return fmt.Errorf("verify PKI service-readable directory %s: %w", directory.path, err)
