@@ -176,7 +176,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <h3>Master NATS client activation</h3>
 <p class="help">This is separate from broker activation. The broker must already be enabled and healthy. Confirm both exact leaf fingerprints; Setup changes only EURYPHOS_NATS_ENABLED in the Euryphos environment, restarts euryphos.service, checks API health for messaging=nats-mtls and runs a fresh authorized mTLS probe. A durable journal restores the prior disabled setting on failure or interrupted activation.</p>
 <div class="field full"><label for="master-nats-client-fingerprint">Master client leaf SHA-256 fingerprint (64 hexadecimal characters)</label><input id="master-nats-client-fingerprint" maxlength="64" autocomplete="off" spellcheck="false" placeholder="Copy the fingerprint returned for the Master internal-service client certificate"></div>
-<div class="actions"><button id="master-nats-activate-button" onclick="activateMasterNATS()">Confirm both fingerprints and enable Master NATS client</button><button class="secondary" id="master-nats-recover-button" onclick="recoverMasterNATS()">Recover interrupted Master activation</button></div>
+<div class="actions"><button class="secondary" id="master-nats-inspect-button" onclick="inspectMasterNATS()">Inspect Master NATS state</button><button id="master-nats-activate-button" onclick="activateMasterNATS()">Confirm both fingerprints and enable Master NATS client</button><button class="secondary" id="master-nats-recover-button" onclick="recoverMasterNATS()">Recover interrupted Master activation</button></div>
 <div id="master-nats-activation-status" class="notice hidden"></div>
 
 <hr>
@@ -2046,6 +2046,19 @@ async function recoverNATSActivation(){
   const result=await api("/api/pki/recover-nats-activation",{});
   if(!result.data||result.data.Service!=="euryphos-nats.service")throw new Error("The target returned an unexpected NATS recovery receipt.");
   status.className="notice good";status.textContent=result.data.Recovered?"Interrupted NATS activation recovered. Service is disabled and stopped.":"No pending NATS activation journal exists.";
+ }catch(e){status.className="notice bad";status.textContent=e.message}
+ finally{button.disabled=false}
+}
+async function inspectMasterNATS(){
+ const button=document.getElementById("master-nats-inspect-button");
+ const status=document.getElementById("master-nats-activation-status");
+ button.disabled=true;status.className="notice";status.textContent="Reading the protected activation journal, environment setting and systemd/API health without changing target state…";status.classList.remove("hidden");
+ try{
+  const result=await api("/api/pki/inspect-master-nats",{});
+  const data=result.data||{};
+  if(data.service!=="euryphos.service")throw new Error("The target returned an unexpected Master NATS inspection receipt.");
+  status.className=data.journal_pending?"notice warn":"notice";
+  status.textContent="Master service: "+data.active_state+" · unit: "+data.unit_file_state+" · EURYPHOS_NATS_ENABLED: "+(data.environment_enabled?"true":"false")+" · messaging health: "+data.messaging+(data.journal_pending?" · RECOVERY REQUIRED; server fingerprint "+data.server_fingerprint+"; client fingerprint "+data.client_fingerprint:" · no pending activation journal");
  }catch(e){status.className="notice bad";status.textContent=e.message}
  finally{button.disabled=false}
 }
