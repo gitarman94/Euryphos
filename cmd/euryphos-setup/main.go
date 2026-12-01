@@ -61,6 +61,7 @@ func run() error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", app.page)
 	mux.HandleFunc("POST /api/connect", app.requireLocalToken(app.connect))
+	mux.HandleFunc("POST /api/redeem-maintenance-setup-handoff", app.requireLocalToken(app.redeemMaintenanceSetupHandoff))
 	mux.HandleFunc("POST /api/trust-host-key", app.requireLocalToken(app.trustHostKey))
 	mux.HandleFunc("POST /api/inspect-deployment", app.requireLocalToken(app.inspectDeployment))
 	mux.HandleFunc("POST /api/plan-existing-deployment", app.requireLocalToken(app.createExistingDeploymentPlan))

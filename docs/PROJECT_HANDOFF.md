@@ -213,7 +213,7 @@ The job lifecycle is still **not** exactly-once execution or a complete retry sy
 
 ### Browser console
 
-The initial console is served at `/login` and `/console`. Fleet views include overview, Devices, device detail, duplicate review/merge, Groups and Jobs/per-device outcomes. Server administration is separated under **Maintenance**, with a landing page, Accounts and an audit-log link. Device detail includes system/category payloads and normalized network interfaces, disks, volumes and services. There is no Performance page yet. Maintenance is a partial implementation: certificate/TLS management, service health/controls, database operations, backup/restore, password recovery and deployment/Setup launch actions remain outstanding. The UI is an initial operator foundation, not a completed enterprise UX.
+The initial console is served at `/login` and `/console`. Fleet views include overview, Devices, device detail, duplicate review/merge, Groups and Jobs/per-device outcomes. Server administration is separated under **Maintenance**, with a landing page, Accounts, Database, Settings, Deployment and an audit-log view. Device detail includes system/category payloads and normalized network interfaces, disks, volumes and services. There is no Performance page yet. Maintenance is a partial implementation: certificate/TLS management and privileged service controls remain outstanding. The Deployment view issues a five-minute single-use Setup handoff code for an administrator to redeem in a locally started Setup app over verified SSH. The UI is an initial operator foundation, not a completed enterprise UX.
 
 ### Inventory and performance telemetry boundary
 
@@ -818,7 +818,7 @@ NATS Server is an independently configurable service role. Initial installation 
 
 ### Installer interaction
 
-The deployment installer launches an on-demand browser-based Setup UI, separate from the persistent Main Server → Maintenance area and from the Main Console's fleet pages. Setup is used for initial installation and later lifecycle operations: reinstall/repair, adding/removing nodes, expanding a cluster, changing supported topology/configuration, and coordinating upgrades of Euryphos server components. It is not an always-running service. The operator launches it explicitly from the installer/host or through an authorized action in Main Server → Maintenance; the temporary setup listener runs only for the selected operation and is stopped afterward. The primary targets are Debian 13 Proxmox containers, cloud VMs and headless machines administered over SSH. The installer prints a local setup URL for access through the Proxmox/local console browser or an SSH tunnel. A desktop app or terminal-only installer wizard is not the intended primary experience. Equivalent explicit CLI automation remains available.
+The installer can start the on-demand browser-based Setup UI locally on an administrator workstation, separate from the persistent Main Server → Maintenance area and Main Console fleet pages. Setup is used for initial installation and supported Euryphos server-component lifecycle work; it is not an always-running service. For an existing Master, an authorized Maintenance administrator generates a short-lived code; the operator starts Setup locally, connects to the Master over verified SSH and redeems the code. The Master does not launch a process on the workstation. The temporary Setup listener runs only for the selected operation and exits afterward. Supported target remains the Debian 13 Proxmox server deployment; the updater changes Euryphos application components only and never updates the host operating system. The installer prints a local setup URL for access through the Proxmox/local console browser or an SSH tunnel. A desktop app or terminal-only installer wizard is not the intended primary experience. Equivalent explicit CLI automation remains available.
 
 **Basic — all-in-one (default):**
 - Master application on the current host.
@@ -878,7 +878,7 @@ Do not imply that any protocol becomes HTTP-compatible simply because it listens
 ### Current status
 
 - Current installer: all-in-one Master + SQLite only.
-- Workstation-driven local browser Setup UI for clean Debian 13 Basic-profile installation and first-admin bootstrap: implemented. Existing-deployment repair/reinstall, expansion, reconfiguration, component upgrades and equivalent lifecycle automation: not implemented.
+- Workstation-driven local browser Setup UI for clean Debian 13 Basic-profile installation and first-admin bootstrap: implemented. The guarded single-node Euryphos application update is also implemented. Existing-deployment repair/reinstall, expansion, arbitrary reconfiguration, node/topology changes and multi-node lifecycle operations remain unavailable.
 - Remote NATS install/configuration and Master connection: NATS not yet integrated in Go code or installer.
 - External SQL Server backend: not implemented; customer installation remains future option.
 - Private service CA, node CSR enrollment, mTLS enforcement, certificate rotation/revocation: architecture specified, not implemented.
@@ -895,7 +895,7 @@ Do not imply that any protocol becomes HTTP-compatible simply because it listens
 There are three distinct areas. Setup is not just a first-install form, and it is not the ongoing maintenance interface.
 
 1. **Setup UI — deployment lifecycle, invoked on demand.** Used for initial installation, reinstall/repair, deployment expansion, topology/configuration changes, and coordinated upgrades of Euryphos server components. It runs only for the selected operation and exits after completion.
-2. **Main Server → Maintenance — persistent operations.** Served continuously by the always-running Main Server. It provides ongoing server administration and launches Setup when a deployment-level lifecycle operation is required.
+2. **Main Server → Maintenance — persistent operations.** Served continuously by the always-running Main Server. It provides ongoing server administration and issues a secure one-time handoff code when the operator needs to pair a locally started Setup session with this Master.
 3. **Main Console — fleet operations.** Device inventory, groups, policies, jobs, endpoint status/performance and fleet audit remain focused on managing the customer's computers.
 
 Do not build a second always-running Setup/Maintenance daemon. Do not put server administration into endpoint pages. Setup is an on-demand workflow; Maintenance is a persistent area of the Main Server.
@@ -948,8 +948,8 @@ Customer-managed external database engine upgrades are controlled by the custome
 
 ### Invocation, lifetime and security
 
-- Initial Setup is launched by the installer. Subsequent Setup runs are initiated explicitly by a host administrator or by an authorized Server → Maintenance action such as **Deployment → Reconfigure / Expand / Reinstall / Upgrade**.
-- When launched from Main Server → Maintenance, create a short-lived, scoped lifecycle session and direct the operator into the temporary Setup workflow. Maintenance remains the persistent service; Setup is not a permanent daemon.
+- Initial Setup is launched by the installer or explicitly by a host administrator. For an existing Master, an authorized Maintenance administrator issues a short-lived Setup handoff code under **Deployment**; the operator starts Setup on the workstation and redeems the code after verifying the SSH host key.
+- The handoff is a scoped pairing mechanism, not remote workstation process launch. Maintenance remains the persistent service; Setup is not a permanent daemon.
 - Setup listener should default to loopback-only (proposed 127.0.0.1:8090) and be accessed through the local console or SSH port forwarding. Do not expose an unauthenticated setup listener to the public internet.
 - Require host-level authorization for operations that replace binaries, change service topology, modify trust roots, or alter persistent storage. A Main Server session alone must not grant arbitrary operating-system command execution.
 - The browser-facing Setup process must not run as root. Use a narrowly scoped privileged helper/installer executor with a strict operation allowlist; validate operation schemas, component IDs, file paths, service names, certificate roles and requested target versions. Never provide arbitrary shell execution.
@@ -1040,9 +1040,9 @@ Initial certificate generation/import and trust topology changes belong in Setup
 
 - The Main Server now has a distinct Maintenance navigation area and landing page. Account administration and the audit-log link are separated from fleet navigation.
 - Maintenance → Accounts supports account listing/creation, administrator/enroller role change, enable/disable and admin-driven password reset. Primary-account and active-admin safeguards, session revocation and audit writes are enforced server-side.
-- The workstation-driven Setup UI remains an on-demand local application for clean bootstrap. Existing-deployment reconfiguration, Maintenance-launched Setup and durable lifecycle journaling are not implemented.
+- The workstation-driven Setup UI remains an on-demand local application. Its existing-deployment single-node Euryphos application-update workflow and durable journal are implemented. Main Server → Maintenance now issues a five-minute single-use handoff code; the operator starts Setup locally, connects to the Master over host-key-verified SSH, then redeems the code through an SSH direct-tcpip connection to the Master API loopback listener. The handoff is audited and binds the deployment/Master identity. The server does not start a workstation process.
 - The root/installer `reset-password` action is the break-glass route for a forgotten primary password or unavailable browser session, and its command is shown on the login page. Self-service password change and administrator-driven resets are implemented for authenticated accounts.
-- The Maintenance area now includes SQLite database status, integrity/foreign-key checks, optimize/passive checkpoint, verified manual backups, host-side restore, validated operational settings, a read-only deployment manifest view and filtered Maintenance audit. It still lacks PKI/certificate/TLS lifecycle, privileged systemd controls and launching workstation Setup for existing-deployment lifecycle operations.
+- The Maintenance area now includes SQLite database status, integrity/foreign-key checks, optimize/passive checkpoint, verified manual backups, host-side restore, validated operational settings, a read-only deployment manifest view and filtered Maintenance audit. It still lacks PKI/certificate/TLS lifecycle and privileged systemd controls. The secure Maintenance-to-Setup one-time workstation handoff is implemented; automatic process launch on the workstation is intentionally not provided.
 - Existing first-admin and password recovery mechanisms must not be removed until replacements are tested and an upgrade-safe transition is available. Prevent administrator lockout.
 - Do not leave the workstation Setup process/listener running after a lifecycle operation completes. A subsequent operation requires explicit authorized invocation.
 - NATS connection tier and external database support remain unimplemented; Setup must not offer a role or engine as operational until its corresponding runtime integration is implemented and qualified.
@@ -1063,14 +1063,14 @@ The repository documentation has three distinct jobs:
 These responsibilities are intentionally separate and this section supersedes any earlier wording in this handoff that conflates them:
 
 1. **Setup — deployment lifecycle, invoked on demand.** Initial install, reinstall/repair, expansion, component placement, topology and deployment configuration changes, trust topology changes, and coordinated upgrades of Euryphos-managed server components. It performs a selected lifecycle operation and exits. It is not a permanent daemon or day-to-day maintenance UI.
-2. **Main Server → Maintenance — persistent server operations.** Always available as part of the running Main Server. It handles ongoing server administrator account creation/disablement/role changes, password resets and recovery, certificate inventory and routine leaf renewal/replacement, service health and approved controls, database maintenance/backup/restore, operational settings, audit, deployment status and explicit launch of Setup for lifecycle work. Retain a host-administrator break-glass recovery path.
+2. **Main Server → Maintenance — persistent server operations.** Always available as part of the running Main Server. It handles ongoing server administrator account creation/disablement/role changes, password resets and recovery, certificate inventory and routine leaf renewal/replacement, service health and approved controls, database maintenance/backup/restore, operational settings, audit, deployment status and issuance of an explicit local Setup handoff code. The operator starts Setup on the workstation; the Master does not launch it remotely. Retain a host-administrator break-glass recovery path.
 3. **Main Console — fleet operations.** Endpoint inventory, discovery, groups, policies, jobs, device status, performance and fleet reporting. Do not put server administration or server service/database controls in endpoint workflows.
 
 The first primary administrator is created only during initial Setup, after deployment configuration is validated and only while no primary administrator exists. Bootstrap closes after success. Ongoing account administration and password reset/recovery belong in Main Server → Maintenance, not Setup and not fleet pages. Existing routes and CLI recovery must remain until their replacements have passed fresh-install, upgrade and recovery tests.
 
 ### Setup lifecycle scope
 
-Setup is a temporary workflow launched by the initial installer or explicitly by an authorized host operator / Main Server → Maintenance action. It must support the following as their underlying component integrations become available:
+Setup is a temporary workflow started by the initial installer or explicitly by an authorized host operator. For an existing Master, Main Server → Maintenance issues a one-time handoff code that pairs a locally started Setup session to that deployment over verified SSH. Setup must support the following as their underlying component integrations become available:
 
 - Basic all-in-one and supported Custom role placement; colocating roles remains valid.
 - Initial install, reinstall, repair and replacement of Euryphos-managed components.
@@ -1256,7 +1256,7 @@ Full CI for the activation/reconciliation implementation passed at commit `8ebf2
 Remaining gates:
 1. **Real signed release:** no production Euryphos tag or GitHub Release exists. Create one only after explicit owner approval, then verify both architecture assets, `SHA256SUMS` and SLSA attestations.
 2. **Real Debian 13 qualification:** run on disposable amd64 and arm64 systemd/SQLite hosts. Inject stop/start, link switch, unit replacement, daemon-reload, API/UI health, database restore, SSH loss, Setup termination and disk-full failures. Verify exact original service state and data recovery. CI tests do not replace this drill.
-3. **Maintenance-to-Setup pairing:** design a secure, auditable, explicit local workstation launch/handoff. The remote Master must not start arbitrary local processes or expose reusable credentials to the browser.
+3. **Maintenance-to-Setup pairing:** implemented as a five-minute single-use code, hash-only SQLite storage, loopback-only redemption via the verified SSH channel, deployment identity matching and audit. The operator starts Setup locally; remote arbitrary process execution and reusable credentials remain prohibited.
 4. **P1.5.5 multi-node lifecycle:** keep Custom/multi-node, node addition/removal, distributed upgrades, multi-Master, NATS and external SQL Server disabled until P2/P3 service identity/internal mTLS, messaging, database abstraction, component installers, remote authorization, dependency ordering, health and rollback contracts are implemented and qualified.
 
 No live deployment was modified and no production release was created during this implementation work.
@@ -1283,7 +1283,7 @@ The always-running Main Server now exposes a separate **Maintenance** area in it
 
 The P1.4 Maintenance work is implemented for the existing Master + SQLite deployment profile: account lifecycle and password recovery, authenticated self-service password change, SQLite health/integrity/optimization, operator-triggered verified backup, host-installer restore with rollback and service health verification, the live device-presence/job-staleness settings, read-only deployment manifest/status, and filtered Maintenance audit. The browser does not attempt to restore its own database while the server is running.
 
-Dependency-gated items are still open: certificate/PKI/TLS inventory and renewal (P2 runtime prerequisite), privileged systemd start/stop/restart (requires a constrained host helper and service allowlist), and existing-deployment Setup launch/reconfigure/upgrade (requires P1.5's SSH manifest inspection, safe operation orchestration and workstation lifecycle workflow; the Basic initial-install journal foundation is now implemented). Scheduled maintenance/retention/archive belongs to P4. The absence of email/SMS reset remains deliberate: the login page explains the host-root installer reset; no unauthenticated reset endpoint is exposed.
+Dependency-gated items are still open: certificate/PKI/TLS inventory and renewal (P2 runtime prerequisite), privileged systemd start/stop/restart (requires a constrained host helper and service allowlist), and unsupported repair/reinstall/reconfigure, node and multi-node lifecycle actions. The single-node Euryphos application-update transaction and one-time Maintenance-to-Setup handoff are implemented. Scheduled maintenance/retention/archive belongs to P4. The absence of email/SMS reset remains deliberate: the login page explains the host-root installer reset; no unauthenticated reset endpoint is exposed.
 
 Tests cover account lifecycle, password-reset/session invalidation, self-service password-change CSRF/current-password/policy/audit behavior, database status/check/optimize/backup/download, offline restore and pre-restore snapshot, scoped audit filtering, and Maintenance UI module/recovery links. Check the latest CI run before treating this implementation as validated.
 
@@ -1338,7 +1338,7 @@ The off-host flag is an operator attestation; Maintenance does not independently
 - Maintenance → Deployment reads `GET /api/v1/deployment/manifest` and shows deployment identity/profile and node platform/roles/component state. It is read-only.
 - Audit filtering accepts `scope=maintenance` for authentication/user/server/database/deployment events and `scope=fleet` for device/job/group/inventory events. Omitting the scope retains combined historical review. Unknown scopes are rejected.
 - The Main Server API health endpoint and SQLite status provide current process/database health. Systemd start/stop/restart controls are not exposed; those require a separately implemented constrained host helper and service allowlist.
-- The workstation Setup application runs locally on the administrator's workstation and is opened in a browser on loopback. It supports initial installation, read-only existing-deployment SSH manifest/live inspection, verified same-host/off-host recovery-copy fingerprinting, signed-release verification and a separate typed-approval record. Existing-deployment mutation, safe resume/rollback, multi-node orchestration and the Main Server → Maintenance launcher remain unimplemented.
+- The workstation Setup application runs locally on the administrator's workstation and is opened in a browser on loopback. It supports initial installation, read-only existing-deployment SSH manifest/live inspection, verified same-host/off-host recovery-copy fingerprinting, signed-release verification and a separate typed-approval record. Single-node existing-deployment mutation, compensating rollback, interruption inspection/reconciliation and the Maintenance-to-Setup handoff are implemented. Real-host product-update qualification and multi-node orchestration remain outstanding.
 
 
 
@@ -1514,13 +1514,24 @@ Implemented on branch `work/p1.5-activation-transaction`:
 - `cmd/euryphos-setup/main.go` registers the routes; `cmd/euryphos-setup/ui.html` provides final activation confirmation, read-only inspection and journal-only reconciliation controls; `cmd/euryphos-setup/existing_operation.go` stores and validates preflight and transaction receipt metadata. `remote_script_syntax_test.go` checks Bash syntax for activation and inspector scripts. Tests cover positional argument and shell quoting defects, preflight/recovery gates, journal states, state classification, receipt construction and rollback-boundary contracts.
 - Full GitHub Actions validation passed at commit `8ebf2f4362d0a4d48d42008d4cf65e4590cd3a77` ([run 46550629857](https://github.com/gitarman94/Euryphos/actions/runs/46550629857)): `go test ./...`, `go vet ./...`, Bash syntax/approval-order checks, Linux release packaging/provenance guards, server and Setup builds, and Windows/macOS Setup cross-compilation.
 
+### Maintenance-to-Setup one-time handoff
+
+The Main Server → Maintenance → Deployment view and workstation Setup client implement an explicit local handoff:
+
+- The server issues a 256-bit random hexadecimal code only through the authenticated, CSRF-protected administrator API. It is valid for five minutes, bound to the Master-held deployment and node identity, and returned with no-store caching.
+- SQLite stores only the SHA-256 code hash, creator, deployment identity, issue/expiry timestamps and redemption state. Issuing another code invalidates that administrator's previous unused code. Expired and old redeemed records are cleaned during issuance.
+- The redemption endpoint refuses non-loopback peers. Workstation Setup uses the already-verified SSH connection's direct-tcpip channel to request the Master API at 127.0.0.1:80; it does not make a public API call or execute a remote shell command for the handoff.
+- Redemption is atomic, single-use and audited. Setup first reads the deployment manifest over the same SSH connection, then checks that the redeemed deployment and Master node IDs match. Setup retains only paired deployment metadata and the SSH fingerprint; it never stores the handoff code.
+- The operator starts Setup locally. The Main Server does not remotely launch a workstation process, browser-to-local arbitrary process execution is not exposed, and no SSH password/private key is carried in the handoff.
+- Tests cover hash-only persistence, public/LAN rejection, expiry, replay rejection, audit records and local code-format validation.
+
 ### Remaining P1.5 work
 
 The source implementation is in place for the supported single-node activation and reconciliation path, but P1.5 is **not production-qualified or fully closed**:
 
-- **Real release qualification:** no production Euryphos tag or GitHub Release exists. Obtain explicit owner approval, publish a real signed SLSA release, verify both Linux assets and `SHA256SUMS`, and test the normal installer on Debian 13 amd64 and arm64.
-- **Real-host upgrade/recovery drill:** no disposable Debian 13 systemd/SQLite target has been upgraded with this workflow. Execute destructive failure injection at each stop/link/unit/start/health/database boundary; test SSH loss, Setup termination, disk-full and restart inspection/reconciliation; and verify the exact database restore plus original service state. CI's deterministic contracts do not replace this drill.
-- **Maintenance-to-Setup launch:** connect Main Server → Maintenance to a secure workstation launch/pairing handoff. The Master cannot directly start a process on an administrator's workstation; the design must require explicit local acceptance and must not create a reusable credential or browser-to-local arbitrary execution path.
+- **Product update/recovery drill:** no disposable Debian 13 systemd/SQLite target has completed an end-to-end Euryphos application update with destructive failure injection. Test service stop/start, release link, systemd unit/daemon reload, API/UI health, SQLite integrity/restore, SSH loss, Setup termination, disk-full and restart inspection/reconciliation. Verify exact Euryphos database/binary recovery and original service state. Do not update Debian or host packages in this drill.
+- **Published Euryphos artifact check (later release task, not a coding gate):** the release workflow packages the Euryphos application, `SHA256SUMS` and provenance attestations. No public version has been published yet. Test the installer against a published Euryphos build when the product is ready for a normal release; this is not an operating-system update.
+- **P2 service identity and TLS:** implement certificate lifecycle, HTTPS and verified internal service trust; leave TLS/mTLS-dependent topology unavailable until runtime and rollback checks pass.
 - **P1.5.5 multi-node lifecycle:** node add/remove, distributed upgrades, Custom topology, multi-Master, NATS and external SQL Server remain disabled until P2/P3 service trust/internal mTLS, messaging, external database, component installer, remote authorization, dependency ordering, health and rollback prerequisites are delivered and qualified.
 
 No live deployment was modified and no production release tag was created during this increment.
@@ -1529,5 +1540,5 @@ No live deployment was modified and no production release tag was created during
 
 1. **Owner-approved real release:** create a public tag only after explicit owner approval; exercise signed SLSA publication and verify/test both Linux architectures.
 2. **Disposable Debian 13 upgrade qualification:** run a real single-node systemd/SQLite upgrade and failure-injection/rollback/reconciliation matrix, including SSH loss and disk-full.
-3. **Maintenance-to-Setup pairing:** deliver a secure explicit local workstation handoff with authorization and audit.
+3. **Maintenance-to-Setup pairing:** implemented as the five-minute single-use, verified-SSH handoff described above; operator-driven local Setup launch remains by design.
 4. **P1.5.5 multi-node lifecycle:** remain disabled until the P2/P3 trust, messaging, database and component lifecycle prerequisites are implemented and qualified.

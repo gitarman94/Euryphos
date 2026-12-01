@@ -258,6 +258,8 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("GET /api/v1/audit", s.admin(s.auditList))
 	mux.HandleFunc("GET /api/v1/settings", s.admin(s.listServerSettings))
 	mux.HandleFunc("GET /api/v1/deployment/manifest", s.admin(s.deploymentManifest))
+	mux.HandleFunc("POST /api/v1/maintenance/setup-handoff", s.admin(s.createMaintenanceSetupHandoff))
+	mux.HandleFunc("POST /api/v1/setup/handoff/redeem", s.redeemMaintenanceSetupHandoff)
 	mux.HandleFunc("PUT /api/v1/settings/{key}", s.admin(s.updateServerSetting))
 	mux.HandleFunc("GET /api/v1/users", s.admin(s.listUsers))
 	mux.HandleFunc("POST /api/v1/users", s.admin(s.createUser))
@@ -518,6 +520,18 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`CREATE INDEX IF NOT EXISTS idx_audit_log_time ON audit_log(occurred_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_audit_log_target ON audit_log(target_type, target_id, occurred_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_audit_log_event ON audit_log(event_type, occurred_at DESC)`,
+		`CREATE TABLE IF NOT EXISTS setup_handoffs (
+			id TEXT PRIMARY KEY,
+			token_hash TEXT NOT NULL UNIQUE,
+			created_by TEXT NOT NULL,
+			deployment_id TEXT NOT NULL,
+			master_node_id TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			expires_at TEXT NOT NULL,
+			redeemed_at TEXT,
+			redeemed_from TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_setup_handoffs_expiry ON setup_handoffs(expires_at, redeemed_at)`,
 		`CREATE TABLE IF NOT EXISTS machine_groups (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			name TEXT NOT NULL COLLATE NOCASE UNIQUE,
@@ -736,6 +750,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (12)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (13)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (14)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (15)`,
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {

@@ -41,6 +41,13 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <h3>Existing deployment · read-only inspection</h3>
 <p>Inspect the Master-held manifest and live service state through the verified SSH connection. Checks are read-only; repair, reconfiguration and upgrades remain disabled.</p>
 <button id="inspect-deployment-button" onclick="inspectExistingDeployment()">Inspect deployment manifest over SSH</button>
+<div class="notice">
+<h3>Pair this workstation with Maintenance</h3>
+<p>Generate a one-time Setup handoff code from Main Server → Maintenance → Deployment, then enter it here. Setup redeems the code only through this verified SSH connection. The code expires after five minutes and can be used once.</p>
+<div class="field"><label for="maintenance-handoff-code">One-time handoff code</label><input id="maintenance-handoff-code" type="text" maxlength="64" autocomplete="one-time-code" spellcheck="false" placeholder="64-character code"></div>
+<div class="actions"><button id="redeem-maintenance-handoff" onclick="redeemMaintenanceHandoff()">Pair with Main Server</button></div>
+<div id="maintenance-handoff-status" class="notice hidden"></div>
+</div>
 <div id="existing-manifest-status" class="notice hidden"></div>
 <pre id="existing-manifest-detail">No manifest loaded.</pre>
 <div class="field">
@@ -284,6 +291,17 @@ function renderExistingManifest(manifest){
  status.className="notice good";
  status.textContent="Manifest schema and deployment/node identities validated. Read-only inspection completed; no remote changes were made.";
  status.classList.remove("hidden");
+}
+async function redeemMaintenanceHandoff(){
+ const code=document.getElementById("maintenance-handoff-code").value.trim().toLowerCase();
+ const button=document.getElementById("redeem-maintenance-handoff");
+ const status=document.getElementById("maintenance-handoff-status");
+ button.disabled=true;status.className="notice";status.textContent="Verifying the Master manifest over SSH and redeeming the code through its loopback API…";
+ try{
+  const result=await api("/api/redeem-maintenance-setup-handoff",{code:code});
+  status.className="notice good";status.textContent="Paired with "+result.data.handoff.target_host+" · deployment "+result.data.handoff.deployment_id+" · verified SSH fingerprint "+result.data.handoff.host_key_fingerprint+". The code has been consumed and is not retained.";
+  document.getElementById("maintenance-handoff-code").value="";
+ }catch(e){status.className="notice error";status.textContent=e.message||"Maintenance pairing failed.";}finally{button.disabled=false;}
 }
 async function inspectExistingDeployment(){
  const button=document.getElementById("inspect-deployment-button");
