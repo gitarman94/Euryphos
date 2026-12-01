@@ -453,23 +453,30 @@ type setupNATSActivationRemoteRequest struct {
 	ConfirmFingerprint string `json:"confirm_fingerprint"`
 }
 
+func setupNATSActivationIdentity(request setupPKIServiceIdentityRequest) (pki.Identity, error) {
+	identity, err := setupInternalServiceIdentity(request)
+	if err != nil {
+		return pki.Identity{}, err
+	}
+	if identity.Service != "nats" || identity.Purpose != pki.PurposeInternalServiceServer ||
+		len(identity.DNSNames) != 0 || len(identity.IPAddresses) != 1 || identity.IPAddresses[0] != "127.0.0.1" {
+		return pki.Identity{}, errors.New("NATS activation requires the nats server identity with exactly the 127.0.0.1 IP SAN")
+	}
+	return identity, nil
+}
+
 func (a *setupApp) activateNATS(w http.ResponseWriter, r *http.Request) {
 	var request setupNATSActivationRequest
 	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
 		writeSetupPKIError(w, http.StatusBadRequest, err)
 		return
 	}
-	identity, err := setupInternalServiceIdentity(setupPKIServiceIdentityRequest{
+	identity, err := setupNATSActivationIdentity(setupPKIServiceIdentityRequest{
 		Service: request.Service, Purpose: request.Purpose, DeploymentID: request.DeploymentID,
 		NodeID: request.NodeID, DNSNames: request.DNSNames, IPAddresses: request.IPAddresses,
 	})
 	if err != nil {
 		writeSetupPKIError(w, http.StatusBadRequest, err)
-		return
-	}
-	if identity.Service != "nats" || identity.Purpose != pki.PurposeInternalServiceServer ||
-		len(identity.DNSNames) != 0 || len(identity.IPAddresses) != 1 || identity.IPAddresses[0] != "127.0.0.1" {
-		writeSetupPKIError(w, http.StatusBadRequest, errors.New("NATS activation requires the nats server identity with exactly the 127.0.0.1 IP SAN"))
 		return
 	}
 	fingerprint := strings.ToLower(strings.TrimSpace(request.ConfirmFingerprint))
