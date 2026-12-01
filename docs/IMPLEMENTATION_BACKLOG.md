@@ -49,9 +49,9 @@ PR #12 is merged into `main` at `14d25c7c0fc3732260c8e9dd8ad1707ea38e4d15`. Bran
 
 The active leaf must still be valid when this first workflow starts; expired-leaf recovery is a separate procedure. No database/schema changes, live deployment changes, listener changes or certificate activation are made by this increment.
  
-### P1.6.4.2 — durable renewal approval and inspection/recovery (in progress)
+### P1.6.4.2 — durable renewal approval and inspection/recovery (merged PR #13)
 
-Implementation is on `feature/p1.6.4.2-renewal-approval-recovery`. The latest branch validation passed all Go tests, vet, Linux packaging checks, server/helper/Setup builds and Windows/macOS Setup cross-compilation ([run 46724863327](https://github.com/gitarman94/Euryphos/actions/runs/46724863327)).
+PR #13 is merged into `main` at `44943d0c3b37b104ac4463b55e4e91c37bd54888`. Branch and PR validation passed all Go tests, vet, Linux packaging checks, server/helper/Setup builds and Windows/macOS Setup cross-compilation ([runs 46725165311](https://github.com/gitarman94/Euryphos/actions/runs/46725165311), [46725203360](https://github.com/gitarman94/Euryphos/actions/runs/46725203360)); post-merge `main` validation passed ([run 46725444388](https://github.com/gitarman94/Euryphos/actions/runs/46725444388)). The implementation branch was `feature/p1.6.4.2-renewal-approval-recovery`.
 
 - The workstation Setup app has a separate durable `pki-renewals.json` journal under its private Setup directory. It stores operation IDs, typed identities, verified SSH target binding, public certificate metadata, candidate fingerprint, local approval intent and reconciliation outcome. Journal files are mode `0600`; directories are mode `0700`; writes use a synced temporary file and atomic rename. No private key or passphrase is journaled.
 - Setup persists a fresh operation ID and exact SSH target binding before it asks the target to generate a renewal key/CSR. If the first SSH response is lost, the operator can reconnect to the same verified target and inspect the pending operation; the target returns the public CSR and prior-certificate metadata without generating a second key.

@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-01 (P1.6.4a/b/c/d and P1.6.4.1 merged; P1.6.4.2 in progress)
+**Snapshot date:** 2026-12-01 (P1.6.4a/b/c/d, P1.6.4.1 and P1.6.4.2 merged)
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -294,9 +294,9 @@ PR #12 is merged into `main` at `14d25c7c0fc3732260c8e9dd8ad1707ea38e4d15`. The 
 
 **Next:** add durable operator approval and pending-operation inspection/recovery; then design the atomic, health-checked activation/rollback transaction as a separate increment. Never activate a staged identity before the old identity is retained for rollback and the listener health-check contract is implemented.
  
-## P1.6.4.2 — durable renewal approval and inspection/recovery (in progress)
+## P1.6.4.2 — durable renewal approval and inspection/recovery (merged PR #13)
 
-Implementation branch: `feature/p1.6.4.2-renewal-approval-recovery`. Branch validation passed ([run 46724863327](https://github.com/gitarman94/Euryphos/actions/runs/46724863327)).
+PR #13 is merged into `main` at `44943d0c3b37b104ac4463b55e4e91c37bd54888`. Branch and PR validation passed ([runs 46725165311](https://github.com/gitarman94/Euryphos/actions/runs/46725165311), [46725203360](https://github.com/gitarman94/Euryphos/actions/runs/46725203360)); post-merge `main` validation passed ([run 46725444388](https://github.com/gitarman94/Euryphos/actions/runs/46725444388)). The implementation branch was `feature/p1.6.4.2-renewal-approval-recovery`.
 
 **Added source**
 - `internal/pki/pending_leaf.go` — cross-platform approval receipt DTO and operation-ID validator shared by Setup builds; filesystem persistence remains Linux-only.
@@ -318,7 +318,7 @@ Implementation branch: `feature/p1.6.4.2-renewal-approval-recovery`. Branch vali
 - No private key, passphrase or candidate private material is returned to Setup/browser or recorded in the workstation journal.
 - No SQLite schema, Main Server, live deployment, listener or runtime configuration change.
 
-**Next:** define the separate approval-consuming activation transaction with prior-key/certificate retention, atomic switching, service-specific reload, health checks, crash recovery and automatic rollback. Do not activate a candidate until that transaction is independently tested.
+**Next:** implement P1.6.4.3 as a separate approval-consuming activation transaction with prior-key/certificate retention, atomic switching, service-specific reload, health checks, crash recovery and automatic rollback. Do not activate a candidate until that transaction is independently tested.
 
 
 
