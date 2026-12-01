@@ -825,6 +825,7 @@ func inspectRemoteExistingOperationActivationTransaction(
 func classifyExistingOperationActivationTransactionInspection(
 	operation setupOperation,
 	inspection existingOperationActivationTransactionInspection,
+	newServerSHA string,
 	newUnitSHA string,
 ) string {
 	record := operation.ExistingOperation
@@ -842,6 +843,7 @@ func classifyExistingOperationActivationTransactionInspection(
 	}
 	if inspection.CurrentPath == record.PublishedReleasePath &&
 		inspection.CurrentVersion == record.PublishedVersion &&
+		inspection.BinarySHA256 == newServerSHA &&
 		inspection.UnitSHA256 == newUnitSHA {
 		if baseline.ServiceActiveState == "active" &&
 			inspection.ActiveState == "active" &&
@@ -858,6 +860,7 @@ func classifyExistingOperationActivationTransactionInspection(
 	}
 	if inspection.CurrentPath == baseline.PreviousReleasePath &&
 		inspection.CurrentVersion == baseline.PreviousReleaseVersion &&
+		inspection.BinarySHA256 == baseline.PreviousBinarySHA256 &&
 		inspection.UnitSHA256 == baseline.ServiceUnitSHA256 {
 		if baseline.ServiceActiveState == "active" &&
 			inspection.ActiveState == "active" &&
@@ -922,6 +925,12 @@ func (a *setupApp) inspectExistingDeploymentActivationTransaction(w http.Respons
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "the prepared payload could not be read during interrupted-transaction inspection"})
 		return
 	}
+	payloadDigest, digestErr := calculateExistingOperationPayloadReceiptDigest(operation, payload)
+	if digestErr != nil || payloadDigest != record.PayloadReceiptSHA256 ||
+		payload.ManifestSHA256 != record.PayloadManifestSHA256 {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the prepared payload does not match its saved receipt"})
+		return
+	}
 	unitSHA, serverSHA := "", ""
 	for _, file := range payload.Files {
 		switch file.Name {
@@ -955,7 +964,7 @@ func (a *setupApp) inspectExistingDeploymentActivationTransaction(w http.Respons
 			rollbackInputs.UnitSizeBytes == record.RollbackInputsUnitSizeBytes &&
 			rollbackInputs.ConfigSizeBytes == record.RollbackInputsConfigSizeBytes
 	}
-	state := classifyExistingOperationActivationTransactionInspection(operation, remote, unitSHA)
+	state := classifyExistingOperationActivationTransactionInspection(operation, remote, serverSHA, unitSHA)
 	if !backupVerified || !rollbackInputsVerified {
 		state = "mixed_or_unknown"
 	}
@@ -987,7 +996,7 @@ func activationReceiptFromVerifiedInspection(
 ) (existingOperationActivationTransactionReceipt, error) {
 	var receipt existingOperationActivationTransactionReceipt
 	record := operation.ExistingOperation
-	if record == nil || record.ActivationBaseline == nil || at.IsZero() ||
+	if record == nil || record.ActivationBaseline == nil || record.ActivationExecutionPreflightAt == nil || at.IsZero() ||
 		!at.After(record.ActivationExecutionPreflightAt.UTC()) {
 		return receipt, errors.New("a saved execution preflight and later inspection timestamp are required")
 	}
