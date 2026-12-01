@@ -127,18 +127,13 @@ func inspectPKIInventory(store *pki.ProtectedStore, now time.Time) (pkiInventory
 			result.Certificates=append(result.Certificates,item)
 			continue
 		}
-		block,rest:=pem.Decode(certPEM)
-		if block==nil || block.Type!="CERTIFICATE" {
+		chainCerts,parseErr:=parsePEMCertificateChain(certPEM)
+		if parseErr!=nil || len(chainCerts)==0 {
 			item.Status="malformed"
 			result.Certificates=append(result.Certificates,item)
 			continue
 		}
-		cert,err:=x509.ParseCertificate(block.Bytes)
-		if err!=nil || len(bytes.TrimSpace(rest))==0 && len(certPEM)==0 {
-			item.Status="malformed"
-			result.Certificates=append(result.Certificates,item)
-			continue
-		}
+		cert:=chainCerts[0]
 		digest:=sha256.Sum256(cert.Raw)
 		item.Status="installed"
 		item.FingerprintSHA256=strings.ToUpper(hex.EncodeToString(digest[:]))
@@ -179,25 +174,18 @@ func runRevokeIdentity(args []string) error {
 	if meta.Number!=request.ExpectedCRLNumber { return errors.New("CRL number changed after the revocation review; create a new review") }
 	certPEM,err:=readPKICertificateSlot(store,slot)
 	if err!=nil { return fmt.Errorf("read selected protected certificate slot: %w",err) }
-	block,rest:=pem.Decode(certPEM)
-	if block==nil || block.Type!="CERTIFICATE" { return errors.New("selected certificate slot is malformed") }
-	leaf,err:=x509.ParseCertificate(block.Bytes)
-	if err!=nil { return errors.New("selected certificate slot contains a malformed leaf") }
+	certificates,err:=parsePEMCertificateChain(certPEM)
+	if err!=nil || len(certificates)==0 { return errors.New("selected certificate slot is malformed") }
+	leaf:=certificates[0]
 	digest:=sha256.Sum256(leaf.Raw)
 	actualFingerprint:=strings.ToUpper(hex.EncodeToString(digest[:]))
 	if actualFingerprint!=fingerprint || leaf.SerialNumber.Cmp(serial)!=0 {
 		return errors.New("selected certificate serial/fingerprint no longer matches the reviewed target slot")
 	}
-	if len(bytes.TrimSpace(rest))==0 { return errors.New("selected certificate chain is missing its issuing intermediate") }
-	chainCerts,err:=x509.ParseCertificates(block.Bytes)
-	if err!=nil { return err }
-	_ = chainCerts
-	// The slot's full PEM chain is parsed below; the direct issuer must match
-	// the exact installed Euryphos intermediate, not merely its subject name.
-	certificates,err:=parsePEMCertificateChain(certPEM)
-	if err!=nil || len(certificates)<2 { return errors.New("selected certificate chain does not contain its direct issuing intermediate") }
-	issuerCert,err:=x509.ParseCertificate(certificates[1])
-	if err!=nil { return errors.New("selected certificate issuer is malformed") }
+	// The direct issuer must match the exact installed Euryphos intermediate,
+	// not merely its subject name.
+	if len(certificates)<2 { return errors.New("selected certificate chain does not contain its direct issuing intermediate") }
+	issuerCert:=certificates[1]
 	installedBlock,_:=pem.Decode(issuer)
 	if installedBlock==nil { return errors.New("installed Euryphos intermediate is malformed") }
 	installedIssuer,err:=x509.ParseCertificate(installedBlock.Bytes)
@@ -213,6 +201,22 @@ func runRevokeIdentity(args []string) error {
 	result:=revokeIdentityResult{Status:"revoked",Slot:slot.name,SerialNumber:strings.ToUpper(serial.Text(16)),
 		FingerprintSHA256:actualFingerprint,CRLNumber:updated.Number,RevokedCount:updated.RevokedCount,NextUpdate:updated.NextUpdate}
 	return json.NewEncoder(os.Stdout).Encode(result)
+}
+
+func parsePEMCertificateChain(data []byte) ([]*x509.Certificate,error) {
+	if len(data)==0 || len(data)>pki.MaxPEMBytes { return nil,errors.New("certificate chain is empty or oversized") }
+	remaining:=bytes.TrimSpace(data)
+	certificates:=make([]*x509.Certificate,0,3)
+	for len(remaining)>0 {
+		block,rest:=pem.Decode(remaining)
+		if block==nil || block.Type!="CERTIFICATE" { return nil,errors.New("certificate chain contains malformed PEM or non-certificate data") }
+		cert,err:=x509.ParseCertificate(block.Bytes)
+		if err!=nil { return nil,errors.New("certificate chain contains malformed DER") }
+		certificates=append(certificates,cert)
+		if len(certificates)>pki.MaxCertificateChain { return nil,errors.New("certificate chain exceeds the certificate count limit") }
+		remaining=bytes.TrimSpace(rest)
+	}
+	return certificates,nil
 }
 
 func findPKICertificateSlot(name string) (pkiCertificateSlot,bool) {
