@@ -1243,22 +1243,23 @@ Ongoing account creation, role/enablement changes and administrator-driven passw
 - No HTTPS Master URL is needed to bootstrap a blank target. SSH encrypts the workstation-to-host connection before Euryphos is present.
 - The current Euryphos Main Server still does not implement its own TLS listener or consume the future imported/generated certificate configuration. Setup currently warns about this and does not claim HTTPS/mTLS is installed.
 - Certificate upload, self-signed service/web certificate generation, private CA, certificate renewal/rotation, and internal mTLS remain unimplemented.
-- Custom topology layout, node addition/removal, remote SQL Server, NATS, multi-Master, Windows remoting, coordinated multi-node upgrades and persistent Setup operation journal remain unimplemented.
-- Existing-cluster updates/reconfiguration are not yet handled by this local GUI. It detects existing Euryphos and refuses the clean-install path instead of overwriting it.
+- Custom topology layout, node addition/removal, remote SQL Server, NATS, multi-Master, Windows remoting and coordinated multi-node upgrades remain unimplemented. The private persistent Setup operation journal is implemented (schema v4); distributed operation records and execution remain gated by later P2/P3 prerequisites.
+- Existing-cluster Setup now supports the bounded single-node Debian 13 + embedded SQLite upgrade lifecycle through a separate approved workflow; it still refuses to route an existing deployment through the clean-install path. Unsupported repair, arbitrary reconfiguration, component placement, node/topology changes and multi-node actions remain blocked.
 - `scripts/cluster-update.sh` is an interim CLI helper for an already-running single Master. It retrieves the manifest using the Master HTTPS API, so it requires a valid, workstation-trusted HTTPS certificate. It is not the clean-install bootstrap path, and it is not a multi-node updater.
 
-### Current validation and safe next increments
+### Current validation and remaining P1.5 gates
 
-The Setup package tests cover target-preflight marker parsing, package-mirror failure handling, temporary APT-state/hook isolation, digest changes when plan target/actions change, rejection of direct install requests without a reviewed plan, SSH target validation, loopback-only API access and UI plan requirements. Server tests cover first-admin loopback restrictions, Maintenance account role/enablement safeguards, session revocation, audit events and separation of Maintenance navigation from fleet navigation. CI builds the server and workstation Setup application and cross-compiles Setup for Windows amd64 and macOS arm64.
+The Basic single-node P1.2 installation path remains implemented: measured CPU/RAM/disk, required-port and GitHub facts; isolated APT repository preflight; SHA-256-bound plan/review; one-time approval; execution of the pinned installer bytes; health verification; and first-primary-admin bootstrap. The existing-deployment P1.5 path now adds the saved-review/typed-approval workflow, signed release verification, protected staging, inactive publication, final recovery snapshot/off-host verification, one-shot activation, compensating rollback, terminal receipt journaling, read-only interruption inspection and typed journal-only reconciliation.
 
-The Basic single-node P1.2 increment is implemented: the Layout screen presents measured CPU/RAM/disk, required-port and GitHub facts; plan generation verifies the exact pinned source archive and configured APT repositories using isolated temporary APT state; Review displays the explicit action plan and SHA-256 digest; approval is tied to that plan, expires after 15 minutes, rechecks target blockers and executes the same pinned installer bytes. CPU/RAM/disk shortfalls remain warnings consistent with the installer. Custom and multi-node choices stay disabled.
+Full CI for the activation/reconciliation implementation passed at commit `8ebf2f4362d0a4d48d42008d4cf65e4590cd3a77` ([run 46550629857](https://github.com/gitarman94/Euryphos/actions/runs/46550629857)). It runs `go test ./...`, `go vet ./...`, embedded Bash syntax and approval-order guards, Linux release packaging/provenance checks, server/Setup builds and Windows/macOS Setup cross-compilation.
 
-Next work should continue from the validated P1.5 checkpoint rather than repeating the already-delivered review and approval foundation:
-1. Capture and verify the final stopped-service SQLite rollback snapshot, including the matching off-host copy. Bind it to the read-only activation baseline and require unchanged target/manifest/live/recovery identity.
-2. Complete the separately journaled activation and rollback transaction. Preserve the previous active/enabled service state, atomically switch the installer-compatible release link only after the final recovery gate, verify service/API/UI/SQLite invariants, and inject failures at every transition. Keep activation blocked until rollback and uncertain-outcome inspection are proven.
-3. Qualify a real signed release only after explicit project-owner approval. Verify both published amd64/arm64 assets and SHA256SUMS, then test the normal installer on actual Debian 13 targets of both architectures. Do not create a production tag as an implementation side effect.
-4. Connect Main Server → Maintenance to launch workstation Setup only after P1.5 activation, recovery and audit controls pass.
-5. Continue the independent P2/P3 requirements: certificate/PKI/TLS and internal mTLS, NATS and external SQL Server integration, signed workstation binaries for additional host OSes, and Entra/GSSAPI adapters.
+Remaining gates:
+1. **Real signed release:** no production Euryphos tag or GitHub Release exists. Create one only after explicit owner approval, then verify both architecture assets, `SHA256SUMS` and SLSA attestations.
+2. **Real Debian 13 qualification:** run on disposable amd64 and arm64 systemd/SQLite hosts. Inject stop/start, link switch, unit replacement, daemon-reload, API/UI health, database restore, SSH loss, Setup termination and disk-full failures. Verify exact original service state and data recovery. CI tests do not replace this drill.
+3. **Maintenance-to-Setup pairing:** design a secure, auditable, explicit local workstation launch/handoff. The remote Master must not start arbitrary local processes or expose reusable credentials to the browser.
+4. **P1.5.5 multi-node lifecycle:** keep Custom/multi-node, node addition/removal, distributed upgrades, multi-Master, NATS and external SQL Server disabled until P2/P3 service identity/internal mTLS, messaging, database abstraction, component installers, remote authorization, dependency ordering, health and rollback contracts are implemented and qualified.
+
+No live deployment was modified and no production release was created during this implementation work.
 
 
 
