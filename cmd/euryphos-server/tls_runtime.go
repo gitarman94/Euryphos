@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -15,7 +16,7 @@ func parseHTTPSEnabled(raw string) (bool, error) {
 	if strings.TrimSpace(raw) == "" {
 		return false, nil
 	}
-	enabled, err := strconvParseBool(strings.TrimSpace(raw))
+	enabled, err := strconv.ParseBool(strings.TrimSpace(raw))
 	if err != nil {
 		return false, fmt.Errorf("EURYPHOS_HTTPS_ENABLED must be true or false: %w", err)
 	}
