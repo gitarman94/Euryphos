@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -18,12 +19,12 @@ type createOfflineRootRequest struct {
 
 type offlineRootMaterialOutput struct {
 	RootCertificatePEM string `json:"root_certificate_pem"`
-	EncryptedRootKey   string `json:"encrypted_root_key_age"`
+	EncryptedRootKeyBase64 string `json:"encrypted_root_key_age_base64"`
 }
 
 type signIntermediateRequest struct {
 	RootCertificatePEM string `json:"root_certificate_pem"`
-	EncryptedRootKey   string `json:"encrypted_root_key_age"`
+	EncryptedRootKeyBase64 string `json:"encrypted_root_key_age_base64"`
 	CSRPEM             string `json:"csr_pem"`
 	Passphrase         string `json:"passphrase"`
 }
@@ -70,7 +71,7 @@ func (a *setupApp) createOfflineRoot(w http.ResponseWriter, r *http.Request) {
 	defer wipe(encrypted)
 	writeSetupPKIJSON(w, http.StatusOK, offlineRootMaterialOutput{
 		RootCertificatePEM: string(root.CertificatePEM),
-		EncryptedRootKey:   string(encrypted),
+		EncryptedRootKeyBase64: base64.StdEncoding.EncodeToString(encrypted),
 	})
 }
 
@@ -82,7 +83,16 @@ func (a *setupApp) signOfflineIntermediate(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	rootCertificate := []byte(strings.TrimSpace(request.RootCertificatePEM))
-	encryptedRootKey := []byte(strings.TrimSpace(request.EncryptedRootKey))
+	encryptedText := strings.TrimSpace(request.EncryptedRootKeyBase64)
+	if len(encryptedText) > base64.StdEncoding.EncodedLen(pki.OfflineRootExportMaxBytes) {
+		writeSetupPKIError(w, http.StatusBadRequest, errors.New("encrypted offline root key is oversized"))
+		return
+	}
+	encryptedRootKey, err := base64.StdEncoding.DecodeString(encryptedText)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, errors.New("encrypted offline root key is not valid base64"))
+		return
+	}
 	csr := []byte(strings.TrimSpace(request.CSRPEM))
 	if len(rootCertificate) == 0 || len(rootCertificate) > pki.MaxPEMBytes ||
 		!bytes.Contains(rootCertificate, []byte("-----BEGIN CERTIFICATE-----")) {
