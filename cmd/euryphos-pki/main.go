@@ -242,12 +242,12 @@ func runInitIntermediate(args []string) error {
 		_, err := os.Stdout.Write(existingCSR)
 		return err
 	}
-	if !os.IsNotExist(keyErr) {
+	if !isPKIPathMissing(keyErr) {
 		return fmt.Errorf("inspect existing online intermediate key: %w", keyErr)
 	}
 	if _, csrErr := store.ReadIntermediateCSR(); csrErr == nil {
 		return errors.New("online intermediate CSR exists without its private key; refusing to generate a replacement key")
-	} else if !os.IsNotExist(csrErr) {
+	} else if !isPKIPathMissing(csrErr) {
 		return fmt.Errorf("inspect existing online intermediate CSR: %w", csrErr)
 	}
 
@@ -295,11 +295,11 @@ func runInstallIntermediate(args []string) error {
 	// filesystem error interrupts the pair, a retry may fill only the missing
 	// matching file. A different existing chain or root is never overwritten.
 	existingChain, chainErr := store.ReadCAChain()
-	if chainErr != nil && !os.IsNotExist(chainErr) {
+	if chainErr != nil && !isPKIPathMissing(chainErr) {
 		return fmt.Errorf("inspect existing CA chain: %w", chainErr)
 	}
 	existingRoots, rootsErr := store.ReadTrustedRoots()
-	if rootsErr != nil && !os.IsNotExist(rootsErr) {
+	if rootsErr != nil && !isPKIPathMissing(rootsErr) {
 		return fmt.Errorf("inspect existing trust roots: %w", rootsErr)
 	}
 	if chainErr == nil && !bytes.Equal(existingChain, chain) {
@@ -352,14 +352,14 @@ func runCreateMasterCSR(args []string) error {
 		_, err := os.Stdout.Write(existingCSR)
 		return err
 	}
-	if !os.IsNotExist(keyErr) {
+	if !isPKIPathMissing(keyErr) {
 		return fmt.Errorf("inspect existing Master key before CSR generation: %w", keyErr)
 	}
 	// A CSR without its matching private key is also an incomplete identity.
 	// Do not generate a replacement key into an already-partial slot.
 	if _, csrErr := store.ReadMasterCSR(); csrErr == nil {
 		return errors.New("Master CSR exists without its private key; refusing to generate a replacement key")
-	} else if !os.IsNotExist(csrErr) {
+	} else if !isPKIPathMissing(csrErr) {
 		return fmt.Errorf("inspect existing Master CSR before key generation: %w", csrErr)
 	}
 
@@ -438,7 +438,7 @@ func issueAndStoreMasterCertificate(store *pki.ProtectedStore, request helperReq
 		}
 		return metadata, nil
 	}
-	if !os.IsNotExist(readErr) {
+	if !isPKIPathMissing(readErr) {
 		return pki.CertificateMetadata{}, fmt.Errorf("inspect existing Master certificate before issuance: %w", readErr)
 	}
 
@@ -522,7 +522,7 @@ func runInstallMasterCertificate(args []string) error {
 			if !bytes.Equal(existing, request.TrustBundlePEM) {
 				return errors.New("a different trust bundle is already installed; trust replacement is a separately approved lifecycle operation")
 			}
-		} else if os.IsNotExist(readErr) {
+		} else if isPKIPathMissing(readErr) {
 			if err := store.StoreTrustedRoots(request.TrustBundlePEM, time.Now().UTC()); err != nil {
 				return err
 			}
@@ -629,6 +629,12 @@ func readBoundedFile(path string, maximum int64) ([]byte, error) {
 		return nil, errors.New("input file exceeds the size limit")
 	}
 	return data, nil
+}
+
+// isPKIPathMissing recognizes both os.PathError and wrapped x/sys/unix
+// ENOENT errors returned by the no-follow protected-store implementation.
+func isPKIPathMissing(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, unix.ENOENT)
 }
 
 func zero(value []byte) {
