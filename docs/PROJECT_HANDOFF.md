@@ -324,6 +324,33 @@ PR #13 is merged into `main` at `44943d0c3b37b104ac4463b55e4e91c37bd54888`. Bran
 
 
 
+## P1.6.4.3 — approved Master leaf activation and rollback (implementation branch; not merged)
+
+Branch: feature/p1.6.4.3-approved-leaf-activation. This increment consumes the durable approval receipt from P1.6.4.2. Approval alone never changes the running identity. The operator must separately confirm activation of the exact candidate SHA-256 fingerprint in Setup.
+
+**Implemented on the branch**
+- internal/pki/pending_leaf.go adds a versioned activation receipt bound to the operation ID, typed Master browser identity, previous and candidate leaf fingerprints, and approval digest.
+- internal/pki/leaf_activation_linux.go prepares a complete service-readable candidate directory containing the candidate key, certificate chain and CSR. It checks the exact active directory contents and verifies the current certificate/key pair, candidate trust/identity, target approval receipt and fingerprints before creating activation intent.
+- The protected activation journal is root-only and atomically updated. Linux renameat2(RENAME_EXCHANGE) switches the complete Master identity directory in one filesystem operation; the previous directory is retained under the root-only pending operation for rollback.
+- cmd/euryphos-pki/activation_linux.go implements explicit request/receipt matching, HTTPS runtime configuration validation, service restart, HTTP 200 health verification against the explicit trust bundle and exact candidate leaf fingerprint, and compensating rollback with a restart and previous-fingerprint health check.
+- deploy/euryphos.service adds a root-only ExecStartPre recovery hook. Before a service start, it inspects unfinished activation records and restores the previous identity for interrupted or unconfirmed switches. Ambiguous identity pairs and unresolved rollback failures block startup rather than guessing.
+- Setup now has a distinct POST /api/pki/activate-renewal operation, durable activation journal states, and an explicit confirmation control. The confirmation explains that euryphos.service restarts and the browser console may be briefly unavailable. Reinspection reconciles target receipts after a lost SSH response.
+- Automated tests added for successful Master activation, candidate health-check rollback, interrupted exchange recovery, internal-service activation refusal, strict environment parsing/probe-address validation, Setup activation-journal bindings and Setup reconciliation states.
+
+**Supported scope and boundaries**
+- Only the Master browser HTTPS leaf has an activation runtime and health check in this increment. Activation requires EURYPHOS_HTTPS_ENABLED=true, a configured HTTPS server name exactly present in the approved identity SANs, and a loopback/wildcard listen address that can be checked locally. If this preflight fails, no key/certificate directory is switched.
+- NATS and the other internal-service leaf roles remain stageable and approvable, but activation is explicitly rejected until each service has its own runtime/reload behavior and health contract.
+- The active and previous private keys remain on the Master. Setup/browser receives only public metadata and a public activation receipt; no key material is sent to the workstation or written to its journal.
+- The old identity is retained with the pending operation. This increment does not add retention cleanup, revocation, CA rotation, renewal scheduling or expired-leaf recovery.
+- The restart/recovery implementation is Linux/systemd-specific. No Windows/macOS activation path is provided.
+
+**Validation status**
+- Tests have been added, but this branch has not yet been validated by the repository's GitHub Actions run at the time this handoff was updated. Do not mark P1.6.4.3 complete or production-qualified until CI is green and an isolated Debian 13 target exercise confirms file ownership/modes, systemd recovery, HTTPS restart, rollback and interruption behavior.
+- No live deployment or active certificate was changed by this repository work. Existing installations will only receive the new pre-start hook when they install an updated release; activation remains operator-initiated.
+
+**Next after merge:** qualify the Master flow on an isolated Debian 13 host, then implement separate NATS/internal-service activation adapters with service-specific restart and mTLS/health checks. Add controlled retention cleanup only after rollback and audit requirements are specified.
+
+
 ## P1.6.4a browser HTTPS runtime — merged
 
 PR #8 is merged into `main` at `b4ab456a1b9a2b0c6c6f2d17ca06e24af09692e1`. The branch validation job passed all checks ([run 46668881388](https://github.com/gitarman94/Euryphos/actions/runs/46668881388)); post-merge `main` validation is tracked separately ([run 46671274002](https://github.com/gitarman94/Euryphos/actions/runs/46671274002)).
