@@ -456,6 +456,8 @@ func allowedPendingLeafActivationTransition(from, to string) bool {
 		return to == "active" || to == "rollback_restart_authorized" || to == "rollback_failed"
 	case "rollback_restart_authorized":
 		return to == "rolled_back" || to == "rollback_failed"
+	case "rolled_back":
+		return to == "rollback_failed"
 	default:
 		return false
 	}
