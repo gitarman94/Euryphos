@@ -373,3 +373,49 @@ func TestProtectedStoreSelectsDedicatedIdentityGroups(t *testing.T) {
 		}
 	}
 }
+
+func TestProtectedStoreMigratesOnlyKnownLegacyDirectoryModes(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "pki")
+	legacyDirs := []string{
+		root,
+		filepath.Join(root, privateDirectory),
+		filepath.Join(root, trustDirectory),
+		filepath.Join(root, servicesDirectory),
+		filepath.Join(root, servicesDirectory, masterDirectory),
+		filepath.Join(root, servicesDirectory, "master-internal_service_server"),
+		filepath.Join(root, servicesDirectory, "master-internal_service_client"),
+		filepath.Join(root, servicesDirectory, "nats-internal_service_server"),
+		filepath.Join(root, servicesDirectory, "nats-internal_service_client"),
+	}
+	for _, path := range legacyDirs {
+		if err := os.MkdirAll(path, 0750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(filepath.Join(root, privateDirectory), 0700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewProtectedStore(root, uint32(os.Getuid()), uint32(os.Getgid()), uint32(os.Getgid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EnsureLayout(); err != nil {
+		t.Fatalf("known legacy layout was not migrated: %v", err)
+	}
+	for path, want := range map[string]os.FileMode{
+		root: 0711,
+		filepath.Join(root, trustDirectory): 0755,
+		filepath.Join(root, servicesDirectory): 0711,
+		filepath.Join(root, privateDirectory): 0700,
+		filepath.Join(root, servicesDirectory, masterDirectory): 0750,
+	} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != want {
+			t.Errorf("%s mode = %04o, want %04o", path, info.Mode().Perm(), want)
+		}
+	}
+}
