@@ -74,7 +74,7 @@ Type=oneshot
 RemainAfterExit=yes
 EnvironmentFile=$ENV_FILE
 ExecStartPre=$HELPER recover-master-nats --pre-start
-ExecStart=/bin/sh -c 'printf "%s\\n" "${EURYPHOS_NATS_ENABLED:-unset}" > $OUTPUT_FILE'
+ExecStart=/bin/sh -c 'printf "%s\\n" "\${EURYPHOS_NATS_ENABLED:-unset}" > $OUTPUT_FILE'
 UNIT
 chmod 0644 "$UNIT_FILE"
 created_unit=1
@@ -85,7 +85,7 @@ systemctl start "$UNIT_NAME"
 [[ -s "$OUTPUT_FILE" ]] || die "qualification service did not write its observed environment"
 observed=$(cat "$OUTPUT_FILE")
 [[ $observed == false ]] || die "systemd process received EURYPHOS_NATS_ENABLED=$observed; expected false after pre-start recovery"
-grep -Fxq 'EURYPHOS_NATS_ENABLED=false' "$ENV_FILE" || die "environment file was not restored to the journaled disabled setting"
+cmp -s "$ENV_FILE" "$backup_dir/prior.env" || die "environment file does not exactly match the journaled prior bytes"
 [[ ! -e "$JOURNAL_FILE" ]] || die "pre-start recovery did not remove the completed journal"
 log "PASS: systemd ExecStart observed the restored disabled setting"
 log "PASS: the exact prior environment fixture was restored and the pending journal was cleared"
