@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-01 (P1.6.4a/b/c/d merged; P1.6.4.1 staged leaf-renewal groundwork in progress)
+**Snapshot date:** 2026-12-01 (P1.6.4a/b/c/d and P1.6.4.1 merged)
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -269,9 +269,9 @@ PR #11 is merged into `main` at `af17cfca490c44a0f83c6a0832a9fb6aa3d317b1`. Fina
 **Boundaries**
 This is a read-only operator attention summary. It does not send email/SMS/webhook notifications, create recurring audit events, renew/replace/rotate/revoke anything, access CA private keys, or modify SQLite/configuration/listeners. The Certificates page remains the source for per-certificate public metadata. Proactive notification delivery and approval-bound certificate lifecycle operations remain separate work.
  
-## P1.6.4.1 — staged leaf-renewal foundation (in progress)
+## P1.6.4.1 — staged leaf-renewal foundation (merged PR #12)
 
-Implementation is on branch `feature/p1.6.4.1-staged-leaf-renewal`; it is the first non-activating certificate renewal slice.
+PR #12 is merged into `main` at `14d25c7c0fc3732260c8e9dd8ad1707ea38e4d15`. The implementation branch was `feature/p1.6.4.1-staged-leaf-renewal`. Branch and PR validation passed ([runs 46684276484](https://github.com/gitarman94/Euryphos/actions/runs/46684276484), [46684295358](https://github.com/gitarman94/Euryphos/actions/runs/46684295358)); post-merge `main` validation passed ([run 46684623799](https://github.com/gitarman94/Euryphos/actions/runs/46684623799)).
 
 **Added source**
 - `internal/pki/pending_leaf_linux.go` — fixed operation-ID-based protected pending slots, typed identity/active-fingerprint record, target-only key/CSR storage, public candidate-chain persistence and no-replace semantics.
