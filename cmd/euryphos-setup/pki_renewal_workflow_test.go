@@ -102,6 +102,8 @@ func TestSetupRenewalReconcilesActivationAndRollbackStates(t *testing.T) {
 		current.ApprovalDigestSHA256 = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
 		return nil
 	}); err != nil { t.Fatal(err) }
+	record, ok := store.get(record.OperationID)
+	if !ok { t.Fatal("approved renewal record missing from Setup journal") }
 
 	activation := &pki.PendingLeafActivation{
 		Version: 1,
