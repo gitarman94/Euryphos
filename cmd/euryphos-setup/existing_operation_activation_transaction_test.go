@@ -246,6 +246,7 @@ func TestActivationTransactionInspectionClassifiesCandidateRollbackAndUnknownSta
 	if got := classifyExistingOperationActivationTransactionInspection(op, inactive, newUnitSHA); got != "candidate_release_selected_service_remains_inactive" {
 		t.Fatalf("candidate inactive state classified as %q", got)
 	}
+	op.ExistingOperation.ActivationBaseline = baseline
 	old := base
 	old.CurrentPath = baseline.PreviousReleasePath
 	old.CurrentVersion = baseline.PreviousReleaseVersion
