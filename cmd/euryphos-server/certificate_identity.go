@@ -126,7 +126,7 @@ func validateCertificateForPurpose(certPEM, keyPEM, rootsPEM []byte, purpose cer
 	// Require a single, explicit EKU. A missing EKU or ExtKeyUsageAny would
 	// make the same certificate usable for unrelated Euryphos roles.
 	if len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != profile.extKeyUsage || len(leaf.UnknownExtKeyUsage) != 0 {
-		return nil, fmt.Errorf("leaf certificate must contain only the %s extended key usage", profile.extKeyUsage)
+		return nil, fmt.Errorf("leaf certificate must contain only the %v extended key usage", profile.extKeyUsage)
 	}
 	if !now.Before(leaf.NotAfter) || now.Before(leaf.NotBefore) {
 		return nil, errors.New("leaf certificate is not currently valid")
