@@ -3635,14 +3635,15 @@ offer_container_reboot
       rm -rf -- "$stage"
       die "Could not extract the verified NATS Server binary and license."
     fi
-    binary_member="$stage/$binary_member"
-    license_member="$stage/$license_member"
+    binary_member="$stage/extract/$binary_member"
+    license_member="$stage/extract/$license_member"
     [[ -f "$binary_member" && ! -L "$binary_member" && -x "$binary_member" ]] || { rm -rf -- "$stage"; die "NATS archive did not contain a regular executable server binary."; }
     [[ -f "$license_member" && ! -L "$license_member" ]] || { rm -rf -- "$stage"; die "NATS archive did not contain a regular license file."; }
     "$binary_member" --version 2>&1 | grep -Fq "v2.15.3" || { rm -rf -- "$stage"; die "NATS binary version does not match the pinned release."; }
 
     install -o root -g root -m 0755 "$binary_member" "$stage/nats-server"
     install -o root -g root -m 0644 "$license_member" "$stage/LICENSE"
+    rm -rf -- "$stage/extract"
     printf 'v%s\n' "2.15.3" > "$stage/VERSION"
     printf '%s\n' "$digest" > "$stage/ARCHIVE_SHA256"
     printf '%s\n' "$url" > "$stage/UPSTREAM_URL"
