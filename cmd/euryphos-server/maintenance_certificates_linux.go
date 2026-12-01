@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"net/url"
