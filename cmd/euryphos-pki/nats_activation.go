@@ -241,8 +241,14 @@ func decodeNATSActivationRequest(reader io.Reader, target *natsActivationRequest
 	if len(identityJSON) == 0 || len(fingerprintJSON) == 0 {
 		return errors.New("NATS activation request requires identity and confirm_fingerprint")
 	}
-	if err := json.Unmarshal(identityJSON, &target.Identity); err != nil {
+	identityDecoder := json.NewDecoder(bytes.NewReader(identityJSON))
+	identityDecoder.DisallowUnknownFields()
+	if err := identityDecoder.Decode(&target.Identity); err != nil {
 		return fmt.Errorf("decode NATS activation identity: %w", err)
+	}
+	var identityExtra any
+	if err := identityDecoder.Decode(&identityExtra); err != io.EOF {
+		return errors.New("NATS activation identity contains trailing data")
 	}
 	if err := json.Unmarshal(fingerprintJSON, &target.ConfirmFingerprint); err != nil {
 		return fmt.Errorf("decode NATS activation fingerprint: %w", err)
@@ -270,6 +276,11 @@ func validateNATSActivationPrerequisites() error {
 	if !ok || stat.Uid != 0 || stat.Gid != uint32(gid) {
 		return errors.New("NATS configuration must be owned by root:nats")
 	}
+	dir, _, err := openNATSActivationDirectory()
+	if err != nil {
+		return err
+	}
+	_ = dir.Close()
 	if err := validatePinnedNATSServer(); err != nil {
 		return err
 	}
@@ -412,6 +423,40 @@ func openNATSActivationDirectory() (*os.File, uint32, error) {
 	return os.NewFile(uintptr(fd), natsConfigDirectory), gid, nil
 }
 
+func readNATSActivationJournal() ([]byte, error) {
+	dir, gid, err := openNATSActivationDirectory()
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	name := filepath.Base(natsActivationJournalPath)
+	var before unix.Stat_t
+	if err := unix.Fstatat(int(dir.Fd()), name, &before, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		if errors.Is(err, unix.ENOENT) {
+			return nil, os.ErrNotExist
+		}
+		return nil, err
+	}
+	if before.Mode&unix.S_IFMT != unix.S_IFREG || before.Uid != 0 || before.Gid != gid || before.Mode&07777 != 0640 || before.Size <= 0 || before.Size > 16<<10 {
+		return nil, errors.New("NATS activation journal is not a bounded root:nats regular file")
+	}
+	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, fmt.Errorf("open NATS activation journal without following symlinks: %w", err)
+	}
+	file := os.NewFile(uintptr(fd), name)
+	defer file.Close()
+	var after unix.Stat_t
+	if err := unix.Fstat(fd, &after); err != nil {
+		return nil, err
+	}
+	if after.Dev != before.Dev || after.Ino != before.Ino || after.Uid != 0 || after.Gid != gid ||
+		after.Mode&unix.S_IFMT != unix.S_IFREG || after.Mode&07777 != 0640 || after.Size != before.Size {
+		return nil, errors.New("NATS activation journal changed during secure open")
+	}
+	return io.ReadAll(io.LimitReader(file, (16<<10)+1))
+}
+
 func removeNATSActivationJournal() error {
 	dir, gid, err := openNATSActivationDirectory()
 	if err != nil {
@@ -453,19 +498,12 @@ func runRecoverNATSActivation(args []string) error {
 	if len(args) != 0 {
 		return errors.New("usage: euryphos-pki recover-nats-activation")
 	}
-	info, err := os.Lstat(natsActivationJournalPath)
+	payload, err := readNATSActivationJournal()
 	if errors.Is(err, os.ErrNotExist) {
 		return json.NewEncoder(os.Stdout).Encode(natsRecoveryReceipt{Recovered: false, Service: natsActivationService, State: "no_pending_activation"})
 	}
 	if err != nil {
-		return fmt.Errorf("inspect NATS activation journal: %w", err)
-	}
-	if !info.Mode().IsRegular() || info.Mode().Perm() != 0640 {
-		return errors.New("NATS activation journal is unsafe; refusing automatic recovery")
-	}
-	payload, err := os.ReadFile(natsActivationJournalPath)
-	if err != nil {
-		return fmt.Errorf("read NATS activation journal: %w", err)
+		return fmt.Errorf("read protected NATS activation journal: %w", err)
 	}
 	var journal natsActivationJournal
 	decoder := json.NewDecoder(bytes.NewReader(payload))
