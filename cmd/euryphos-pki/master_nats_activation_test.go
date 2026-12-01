@@ -90,3 +90,59 @@ func TestDecodeMasterNATSActivationRequestRequiresBothFingerprints(t *testing.T)
 		if err:=decodeMasterNATSActivationRequest(strings.NewReader(payload),&invalid);err==nil {t.Errorf("invalid activation request accepted: %s",payload)}
 	}
 }
+
+func TestMasterAPIHealthURLUsesLoopbackAndConfiguredPort(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env []byte
+		want string
+		bad bool
+	}{
+		{name:"default", want:"http://127.0.0.1:80/api/health"},
+		{name:"configured", env:[]byte("EURYPHOS_API_LISTEN=0.0.0.0:18080\n"), want:"http://127.0.0.1:18080/api/health"},
+		{name:"ipv6 listener", env:[]byte("EURYPHOS_API_LISTEN=[::]:18443\n"), want:"http://127.0.0.1:18443/api/health"},
+		{name:"invalid listener", env:[]byte("EURYPHOS_API_LISTEN=not-a-listener\n"), bad:true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := masterAPIHealthURL(tc.env)
+			if tc.bad {
+				if err == nil { t.Fatalf("expected invalid listener to fail, got %q", got) }
+				return
+			}
+			if err != nil { t.Fatal(err) }
+			if got != tc.want { t.Fatalf("health URL = %q, want %q", got, tc.want) }
+		})
+	}
+}
+
+func TestMasterNATSJournalValidationRejectsMalformedPriorEnvironment(t *testing.T) {
+	journal := masterNATSActivationJournal{
+		Version: 1, DeploymentID: "deployment-01", NodeID: "master-01",
+		ServerFingerprint: strings.Repeat("a", 64), ClientFingerprint: strings.Repeat("b", 64),
+		PreviousEnvironment: []byte("EURYPHOS_NATS_ENABLED=false\n"),
+		PreviousUnitFileState: "disabled", PreviousActiveState: "active", CreatedAt: time.Now().UTC(),
+	}
+	for name, mutate := range map[string]func(*masterNATSActivationJournal){
+		"duplicate setting": func(j *masterNATSActivationJournal) { j.PreviousEnvironment = []byte("EURYPHOS_NATS_ENABLED=false\nEURYPHOS_NATS_ENABLED=false\n") },
+		"invalid setting": func(j *masterNATSActivationJournal) { j.PreviousEnvironment = []byte("EURYPHOS_NATS_ENABLED=maybe\n") },
+		"missing timestamp": func(j *masterNATSActivationJournal) { j.CreatedAt = time.Time{} },
+		"unsupported version": func(j *masterNATSActivationJournal) { j.Version = 2 },
+		"missing deployment": func(j *masterNATSActivationJournal) { j.DeploymentID = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			invalid := journal
+			mutate(&invalid)
+			if err := validateMasterNATSActivationJournal(invalid); err == nil {
+				t.Fatal("invalid journal was accepted")
+			}
+		})
+	}
+}
+
+func TestDecodeMasterNATSActivationRequestRejectsOversizedPayload(t *testing.T) {
+	payload := strings.Repeat(" ", (16<<10)+1)
+	var request masterNATSActivationRequest
+	if err := decodeMasterNATSActivationRequest(strings.NewReader(payload), &request); err == nil {
+		t.Fatal("oversized activation request was accepted")
+	}
+}
