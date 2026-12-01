@@ -1,0 +1,56 @@
+//go:build linux
+
+package main
+
+import (
+	"encoding/pem"
+	"math/big"
+	"testing"
+	"time"
+
+	"crypto/x509"
+	"github.com/gitarman94/euryphos/internal/pki"
+)
+
+func TestAppendRevocationsToCRLPreservesExistingSerialsAndIncrementsNumber(t *testing.T) {
+	now:=time.Date(2026,12,1,12,0,0,0,time.UTC)
+	root,err:=pki.GenerateRootCA(now); if err!=nil { t.Fatal(err) }
+	intermediateRequest,err:=pki.GenerateIntermediateCSR(); if err!=nil { t.Fatal(err) }
+	issuer,err:=pki.SignIntermediateCSR(root.CertificatePEM,root.PrivateKeyPEM,intermediateRequest.CSRPEM,now); if err!=nil { t.Fatal(err) }
+	current,err:=pki.CreateCertificateRevocationList(issuer,intermediateRequest.PrivateKeyPEM,
+		[]pki.RevokedCertificate{{SerialNumber:big.NewInt(1),RevocationTime:now.Add(-time.Minute),ReasonCode:1}},
+		big.NewInt(7),now.Add(-2*time.Minute),now.Add(time.Hour))
+	if err!=nil { t.Fatal(err) }
+	updated,err:=appendRevocationsToCRL(issuer,intermediateRequest.PrivateKeyPEM,current,[]string{"02","aBc"},1,now)
+	if err!=nil { t.Fatal(err) }
+	meta,err:=pki.InspectCertificateRevocationList(issuer,updated,now)
+	if err!=nil { t.Fatal(err) }
+	if meta.Number!="8" || meta.RevokedCount!=3 { t.Fatalf("unexpected updated CRL metadata: %#v",meta) }
+	block,_:=pem.Decode(updated)
+	parsed,err:=x509.ParseRevocationList(block.Bytes); if err!=nil { t.Fatal(err) }
+	seen:=map[string]bool{}
+	for _,entry:=range parsed.RevokedCertificateEntries { seen[entry.SerialNumber.Text(16)]=true }
+	for _,serial:=range []string{"1","2","abc"} { if !seen[serial] { t.Errorf("existing/new serial %s was not preserved",serial) } }
+}
+
+func TestAppendRevocationsToCRLRejectsDuplicateMalformedAndInvalidRequests(t *testing.T) {
+	now:=time.Date(2026,12,1,12,0,0,0,time.UTC)
+	root,err:=pki.GenerateRootCA(now); if err!=nil { t.Fatal(err) }
+	request,err:=pki.GenerateIntermediateCSR(); if err!=nil { t.Fatal(err) }
+	issuer,err:=pki.SignIntermediateCSR(root.CertificatePEM,root.PrivateKeyPEM,request.CSRPEM,now); if err!=nil { t.Fatal(err) }
+	current,err:=pki.CreateCertificateRevocationList(issuer,request.PrivateKeyPEM,nil,big.NewInt(1),now.Add(-time.Minute),now.Add(time.Hour))
+	if err!=nil { t.Fatal(err) }
+	for name,serials:=range map[string][]string{
+		"duplicate request":[]string{"01","1"},
+		"zero serial":[]string{"00"},
+		"hex prefix":[]string{"0x01"},
+		"invalid hex":[]string{"not-hex"},
+	} {
+		t.Run(name,func(t *testing.T){
+			if _,err:=appendRevocationsToCRL(issuer,request.PrivateKeyPEM,current,serials,1,now); err==nil { t.Fatal("invalid serial request accepted") }
+		})
+	}
+	if _,err:=appendRevocationsToCRL(issuer,request.PrivateKeyPEM,current,[]string{"01"},7,now); err==nil { t.Fatal("invalid reason code accepted") }
+	if _,err:=appendRevocationsToCRL(issuer,request.PrivateKeyPEM,current,nil,1,now); err==nil { t.Fatal("empty revocation request accepted") }
+	if _,err:=appendRevocationsToCRL(issuer,request.PrivateKeyPEM,[]byte("bad"),[]string{"01"},1,now); err==nil { t.Fatal("malformed current CRL accepted") }
+}
