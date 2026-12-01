@@ -45,7 +45,7 @@ type Config struct {
 // trust bundle and returns a TLS configuration with mandatory server
 // certificate verification and an explicit loopback server name.
 func NewTLSConfig(config Config) (*tls.Config, error) {
-	serverURL, serverName, err := validateEndpoint(config.ServerURL, config.ServerName)
+	_, serverName, err := validateEndpoint(config.ServerURL, config.ServerName)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +69,6 @@ func NewTLSConfig(config Config) (*tls.Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load Master-to-NATS client certificate and key: %w", err)
 	}
-	_ = serverURL
 	return &tls.Config{
 		MinVersion:   tls.VersionTLS12,
 		RootCAs:      roots,
