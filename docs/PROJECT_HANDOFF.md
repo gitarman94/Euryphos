@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-01 (P1.6.4.4a–4g implementation and recovery-hardening code merged; disposable Debian 13/systemd execution remains outstanding; P1.6.4.5 CRL foundation in progress)
+**Snapshot date:** 2026-12-01 (P1.6.4.4a–4g implementation and recovery-hardening code merged; P1.6.4.5 CRL primitives merged in PR #27; disposable Debian 13/systemd execution remains outstanding; P1.6.4.6 protected CRL storage/enforcement is next)
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -1464,7 +1464,7 @@ The default work unit for Euryphos is a complete milestone, not a single small t
 - Continue to the next unambiguous milestone after closing the current one. Do not wait for another prompt between ordinary milestones unless the next scope requires an owner decision or external access.
 - Throughput does not override project constraints: Go-first implementation, SQLite, Debian 13 Proxmox CT as the initial server target, no Docker Compose requirement, no host OS/package upgrades, least privilege, explicit approvals, data preservation and fail-closed recovery.
 
-Current active milestone: **P1.6.4.5 internal CA CRL foundation** (issue #26). Add bounded CRL generation/verification primitives for Euryphos-issued identities with strict issuer, signature, serial, validity-window and revoked-state checks. Keep existing certificate validation behavior unchanged until protected CRL distribution and enforcement are separately implemented. P1.6.4.4g's actual systemd/broker/restart/SSH/reboot failure matrix still requires a disposable Debian 13/systemd target and remains unqualified until run there.
+P1.6.4.5 is implemented and merged in [PR #27](https://github.com/gitarman94/Euryphos/pull/27), commit `9e0b2a93dd34e42efdd9fce3553531427e3900aa`; CI run [#46767560420](https://github.com/gitarman94/Euryphos/actions/runs/46767560420) passed. It adds bounded CRL generation signed by the online issuing intermediate and explicit leaf revocation checks against a supplied current CRL. It does not change existing runtime certificate validation. The next milestone is **P1.6.4.6 protected CRL storage and runtime enforcement** (issue #28): atomic protected CRL persistence, revocation-aware identity validation, internal service/NATS integration and Maintenance freshness/revocation status. P1.6.4.4g's actual systemd/broker/restart/SSH/reboot failure matrix still requires a disposable Debian 13/systemd target and remains unqualified until run there.
 
 ### Documentation and implementation discipline
 
