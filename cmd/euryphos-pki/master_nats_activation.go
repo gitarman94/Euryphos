@@ -1,0 +1,431 @@
+//go:build linux
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/gitarman94/euryphos/internal/natsclient"
+	"github.com/gitarman94/euryphos/internal/natsconfig"
+	"github.com/gitarman94/euryphos/internal/pki"
+	"golang.org/x/sys/unix"
+)
+
+const (
+	masterNATSActivationJournalPath = "/etc/euryphos/master-nats-activation.pending"
+	masterNATSActivationEnvPath = "/etc/euryphos/euryphos.env"
+	masterNATSActivationService = "euryphos.service"
+	masterNATSHealthTimeout = 35 * time.Second
+	maxMasterNATSEnvBytes = 1 << 20
+	maxMasterNATSJournalBytes = 2 << 20
+)
+
+type masterNATSActivationRequest struct {
+	Identity pki.Identity `json:"identity"`
+	ConfirmFingerprint string `json:"confirm_fingerprint"`
+	ConfirmClientFingerprint string `json:"confirm_client_fingerprint"`
+}
+
+type masterNATSActivationJournal struct {
+	Version int `json:"version"`
+	DeploymentID string `json:"deployment_id"`
+	NodeID string `json:"node_id"`
+	ServerFingerprint string `json:"server_fingerprint"`
+	ClientFingerprint string `json:"client_fingerprint"`
+	PreviousEnvironment []byte `json:"previous_environment"`
+	PreviousUnitFileState string `json:"previous_unit_file_state"`
+	PreviousActiveState string `json:"previous_active_state"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type masterNATSActivationReceipt struct {
+	Activated bool `json:"activated"`
+	Service string `json:"service"`
+	Enabled bool `json:"enabled"`
+	Active bool `json:"active"`
+	ServerFingerprint string `json:"server_fingerprint"`
+	ClientFingerprint string `json:"client_fingerprint"`
+	Messaging string `json:"messaging"`
+	Probe string `json:"probe"`
+}
+
+type masterNATSRecoveryReceipt struct {
+	Recovered bool `json:"recovered"`
+	Service string `json:"service"`
+	State string `json:"state"`
+}
+
+func runActivateMasterNATS(args []string) error {
+	if os.Geteuid() != 0 { return errors.New("Master NATS activation requires root privileges") }
+	if len(args) != 0 { return errors.New("usage: euryphos-pki activate-master-nats < helper-request.json") }
+	var request masterNATSActivationRequest
+	if err := decodeMasterNATSActivationRequest(os.Stdin, &request); err != nil { return err }
+	serverIdentity := request.Identity
+	if err := serverIdentity.Validate(); err != nil { return fmt.Errorf("validate NATS server identity: %w", err) }
+	if serverIdentity.Purpose != pki.PurposeInternalServiceServer || serverIdentity.Service != "nats" ||
+		len(serverIdentity.DNSNames) != 0 || len(serverIdentity.IPAddresses) != 1 || serverIdentity.IPAddresses[0] != "127.0.0.1" {
+		return errors.New("Master NATS activation requires the loopback-only NATS server identity")
+	}
+	store, err := systemStore()
+	if err != nil { return err }
+	serverKey, err := store.ReadIdentityKey(serverIdentity)
+	if err != nil { return fmt.Errorf("read protected NATS server key: %w", err) }
+	defer zero(serverKey)
+	serverCert, err := store.ReadIdentityCertificate(serverIdentity)
+	if err != nil { return fmt.Errorf("read protected NATS server certificate: %w", err) }
+	trust, err := store.ReadTrustedRoots()
+	if err != nil { return fmt.Errorf("read protected CA trust roots: %w", err) }
+	serverMeta, err := pki.ValidateIdentityCertificate(serverCert, serverKey, trust, serverIdentity, time.Now().UTC())
+	if err != nil { return fmt.Errorf("validate NATS server certificate and key: %w", err) }
+	if !validMasterNATSFingerprint(request.ConfirmFingerprint, serverMeta.FingerprintSHA256) {
+		return fmt.Errorf("confirmed NATS server fingerprint does not match the installed leaf; expected %s", serverMeta.FingerprintSHA256)
+	}
+
+	clientIdentity := pki.Identity{Purpose:pki.PurposeInternalServiceClient, Service:"master", DeploymentID:serverIdentity.DeploymentID, NodeID:serverIdentity.NodeID}
+	clientKey, err := store.ReadIdentityKey(clientIdentity)
+	if err != nil { return fmt.Errorf("read protected Master NATS client key: %w", err) }
+	defer zero(clientKey)
+	clientCert, err := store.ReadIdentityCertificate(clientIdentity)
+	if err != nil { return fmt.Errorf("read protected Master NATS client certificate: %w", err) }
+	clientMeta, err := pki.ValidateIdentityCertificate(clientCert, clientKey, trust, clientIdentity, time.Now().UTC())
+	if err != nil { return fmt.Errorf("validate Master NATS client certificate and key: %w", err) }
+	if !validMasterNATSFingerprint(request.ConfirmClientFingerprint, clientMeta.FingerprintSHA256) {
+		return fmt.Errorf("confirmed Master client fingerprint does not match the installed leaf; expected %s", clientMeta.FingerprintSHA256)
+	}
+	if _, err := natsclient.NewTLSConfig(natsclient.Config{
+		DeploymentID:serverIdentity.DeploymentID, NodeID:serverIdentity.NodeID,
+		ClientCertificatePEM:clientCert, ClientPrivateKeyPEM:clientKey, TrustedRootsPEM:trust,
+	}); err != nil { return fmt.Errorf("validate Master NATS mTLS identity: %w", err) }
+
+	expectedConfig, err := natsconfig.RenderValidated(serverIdentity.DeploymentID, serverIdentity.NodeID, serverCert, serverKey, clientCert, clientKey, trust, time.Now().UTC())
+	if err != nil { return fmt.Errorf("revalidate NATS identities and configuration: %w", err) }
+	installedConfig, err := os.ReadFile(natsConfigPath)
+	if err != nil { return fmt.Errorf("read protected NATS configuration: %w", err) }
+	if !bytes.Equal(installedConfig, expectedConfig) { return errors.New("installed NATS configuration no longer matches the confirmed server/client identities and trust roots") }
+	if err := validateNATSActivationPrerequisites(); err != nil { return fmt.Errorf("validate active NATS broker prerequisites: %w", err) }
+	natsEnabled, natsActive, err := natsSystemdState()
+	if err != nil { return err }
+	if natsEnabled != "enabled" || natsActive != "active" { return fmt.Errorf("NATS broker must be enabled and active before Master activation (enabled=%q active=%q)", natsEnabled, natsActive) }
+	if err := probeNATSUntilReady(serverIdentity, clientCert, clientKey, trust, 2*time.Second); err != nil { return fmt.Errorf("NATS broker's authenticated health probe failed: %w", err) }
+
+	previousEnv, err := readProtectedMasterEnvironment()
+	if err != nil { return err }
+	previousSetting, err := masterNATSSetting(previousEnv)
+	if err != nil { return err }
+	if previousSetting == "true" { return errors.New("Master NATS client is already enabled; inspect service health instead of replaying activation") }
+	unitState, activeState, err := masterNATSSystemdState()
+	if err != nil { return err }
+	if activeState != "active" { return fmt.Errorf("Euryphos service must already be active before controlled client activation (state=%q)", activeState) }
+	if unitState != "enabled" && unitState != "disabled" { return fmt.Errorf("Euryphos service has an unsupported enablement state %q", unitState) }
+	if _, err := os.Lstat(masterNATSActivationJournalPath); err == nil {
+		return errors.New("an interrupted Master NATS activation journal exists; run recover-master-nats before retrying")
+	} else if !errors.Is(err, os.ErrNotExist) { return fmt.Errorf("inspect Master NATS activation journal: %w", err) }
+
+	journal := masterNATSActivationJournal{
+		Version:1, DeploymentID:serverIdentity.DeploymentID, NodeID:serverIdentity.NodeID,
+		ServerFingerprint:serverMeta.FingerprintSHA256, ClientFingerprint:clientMeta.FingerprintSHA256,
+		PreviousEnvironment:previousEnv, PreviousUnitFileState:unitState, PreviousActiveState:activeState, CreatedAt:time.Now().UTC(),
+	}
+	if err := writeMasterNATSActivationJournal(journal); err != nil { return err }
+	rollback := func(cause error) error {
+		restoreErr := writeProtectedMasterEnvironment(previousEnv)
+		var restartErr, healthErr, stateErr error
+		if restoreErr == nil {
+			restartErr = runNATSSystemctl("restart", masterNATSActivationService)
+			if restartErr == nil { healthErr = waitForMasterHealth("disabled", 15*time.Second) }
+			if restartErr == nil && healthErr == nil {
+				restoredUnit, restoredActive, checkErr := masterNATSSystemdState()
+				if checkErr != nil || restoredUnit != unitState || restoredActive != activeState {
+					stateErr = fmt.Errorf("restored service state differs (enabled=%q active=%q err=%v)", restoredUnit, restoredActive, checkErr)
+				}
+			}
+		}
+		if restoreErr == nil && restartErr == nil && healthErr == nil && stateErr == nil {
+			removeErr := removeMasterNATSActivationJournal()
+			if removeErr == nil { return cause }
+			return fmt.Errorf("%w; rollback verified but journal cleanup failed: %v", cause, removeErr)
+		}
+		return fmt.Errorf("%w; rollback incomplete (restore environment: %v; restart: %v; health: %v; service state: %v); journal retained and systemd pre-start recovery will block unsafe startup", cause, restoreErr, restartErr, healthErr, stateErr)
+	}
+	enabledEnv, err := setMasterNATSSetting(previousEnv, "true")
+	if err != nil { return rollback(fmt.Errorf("prepare Master NATS environment: %w", err)) }
+	if err := writeProtectedMasterEnvironment(enabledEnv); err != nil { return rollback(fmt.Errorf("enable Master NATS product setting: %w", err)) }
+	writtenEnv, readErr := readProtectedMasterEnvironment()
+	if readErr != nil || !bytes.Equal(writtenEnv, enabledEnv) { return rollback(fmt.Errorf("verify enabled Euryphos environment: read=%v exact_match=%t", readErr, bytes.Equal(writtenEnv, enabledEnv))) }
+	if err := runNATSSystemctl("restart", masterNATSActivationService); err != nil { return rollback(fmt.Errorf("restart Euryphos after enabling Master NATS: %w", err)) }
+	if err := waitForMasterHealth("nats-mtls", masterNATSHealthTimeout); err != nil { return rollback(fmt.Errorf("Master API did not report messaging=nats-mtls: %w", err)) }
+	if err := probeNATSUntilReady(serverIdentity, clientCert, clientKey, trust, 5*time.Second); err != nil { return rollback(fmt.Errorf("fresh Master-authorized NATS probe failed after restart: %w", err)) }
+	finalUnit, finalActive, err := masterNATSSystemdState()
+	if err != nil || finalUnit != unitState || finalActive != "active" {
+		return rollback(fmt.Errorf("Euryphos service state changed unexpectedly after activation (enabled=%q active=%q err=%v)", finalUnit, finalActive, err))
+	}
+	if err := removeMasterNATSActivationJournal(); err != nil { return rollback(fmt.Errorf("finalize Master NATS activation: %w", err)) }
+	return json.NewEncoder(os.Stdout).Encode(masterNATSActivationReceipt{
+		Activated:true, Service:masterNATSActivationService, Enabled:finalUnit=="enabled", Active:true,
+		ServerFingerprint:serverMeta.FingerprintSHA256, ClientFingerprint:clientMeta.FingerprintSHA256,
+		Messaging:"nats-mtls", Probe:"mTLS_authorized_publish_subscribe",
+	})
+}
+
+func decodeMasterNATSActivationRequest(reader io.Reader, target *masterNATSActivationRequest) error {
+	data, err := io.ReadAll(io.LimitReader(reader, 16<<10+1))
+	if err != nil { return fmt.Errorf("read Master NATS activation request: %w", err) }
+	if len(data)==0 || len(data)>16<<10 { return errors.New("Master NATS activation request is empty or exceeds the size limit") }
+	decoder:=json.NewDecoder(bytes.NewReader(data)); decoder.DisallowUnknownFields()
+	if err:=decoder.Decode(target); err!=nil { return fmt.Errorf("decode Master NATS activation request: %w",err) }
+	var trailing any
+	if err:=decoder.Decode(&trailing); err!=io.EOF { return errors.New("Master NATS activation request contains trailing data") }
+	if target.ConfirmFingerprint=="" || target.ConfirmClientFingerprint=="" { return errors.New("both NATS server and Master client fingerprints are required") }
+	return nil
+}
+
+func validMasterNATSFingerprint(got, expected string) bool {
+	got=strings.ToLower(strings.TrimSpace(got)); expected=strings.ToLower(strings.TrimSpace(expected))
+	if len(got)!=64 || got!=expected { return false }
+	decoded,err:=hex.DecodeString(got); return err==nil && len(decoded)==32
+}
+
+func readProtectedMasterEnvironment() ([]byte,error) {
+	if err:=ensureNoSymlinkPath("/etc/euryphos");err!=nil{return nil,fmt.Errorf("inspect protected Euryphos configuration directory: %w",err)}
+	dirInfo,err:=os.Lstat("/etc/euryphos")
+	if err!=nil{return nil,err}
+	if !dirInfo.IsDir() || dirInfo.Mode().Perm()&0022!=0 {return nil,errors.New("Euryphos configuration directory is not protected")}
+	if stat,ok:=dirInfo.Sys().(*unix.Stat_t);!ok || stat.Uid!=0 || stat.Gid!=0{return nil,errors.New("Euryphos configuration directory must be owned by root:root")}
+	info,err:=os.Lstat(masterNATSActivationEnvPath)
+	if err!=nil{return nil,fmt.Errorf("inspect Euryphos environment file: %w",err)}
+	if !info.Mode().IsRegular() || info.Mode().Perm()!=0600 {return nil,errors.New("Euryphos environment file must be a regular root-only mode-0600 file")}
+	if stat,ok:=info.Sys().(*unix.Stat_t); !ok || stat.Uid!=0 || stat.Gid!=0 {return nil,errors.New("Euryphos environment file must be owned by root:root")}
+	data,err:=os.ReadFile(masterNATSActivationEnvPath)
+	if err!=nil{return nil,fmt.Errorf("read Euryphos environment file: %w",err)}
+	if len(data)==0 || len(data)>maxMasterNATSEnvBytes {return nil,errors.New("Euryphos environment file is empty or exceeds the size limit")}
+	if _,err:=masterNATSSetting(data);err!=nil{return nil,err}
+	return data,nil
+}
+
+func masterNATSSetting(data []byte)(string,error){
+	setting:=""
+	count:=0
+	for _,line:=range bytes.Split(data,[]byte("\n")){
+		line=bytes.TrimSuffix(line,[]byte("\r"))
+		if bytes.HasPrefix(line,[]byte("EURYPHOS_NATS_ENABLED=")){
+			count++; setting=strings.TrimSpace(string(bytes.TrimPrefix(line,[]byte("EURYPHOS_NATS_ENABLED="))))
+		}
+	}
+	if count>1{return "",errors.New("Euryphos environment contains duplicate EURYPHOS_NATS_ENABLED entries")}
+	switch strings.ToLower(setting){
+	case "", "false", "0", "no": return "false",nil
+	case "true", "1", "yes": return "true",nil
+	default: return "",errors.New("EURYPHOS_NATS_ENABLED has an invalid value")
+	}
+}
+
+func setMasterNATSSetting(data []byte,value string)([]byte,error){
+	if value!="true" && value!="false"{return nil,errors.New("invalid Master NATS setting")}
+	lines:=bytes.SplitAfter(data,[]byte("\n")); out:=make([]byte,0,len(data)+32); replaced:=false
+	for _,line:=range lines{
+		trimmed:=bytes.TrimSuffix(bytes.TrimSuffix(line,[]byte("\n")),[]byte("\r"))
+		if bytes.HasPrefix(trimmed,[]byte("EURYPHOS_NATS_ENABLED=")){
+			if replaced{return nil,errors.New("duplicate EURYPHOS_NATS_ENABLED entries")}
+			out=append(out,[]byte("EURYPHOS_NATS_ENABLED="+value)...)
+			if bytes.HasSuffix(line,[]byte("\n")){out=append(out,'\n')}
+			replaced=true
+		}else{out=append(out,line...)}
+	}
+	if !replaced{
+		if len(out)>0 && out[len(out)-1]!='\n'{out=append(out,'\n')}
+		out=append(out,[]byte("EURYPHOS_NATS_ENABLED="+value+"\n")...)
+	}
+	return out,nil
+}
+
+func writeProtectedMasterEnvironment(data []byte) error {
+	if len(data)==0 || len(data)>maxMasterNATSEnvBytes{return errors.New("refusing to write empty or oversized Euryphos environment")}
+	dir:="/etc/euryphos"
+	if err:=ensureNoSymlinkPath(dir);err!=nil{return err}
+	info,err:=os.Lstat(dir);if err!=nil{return err}
+	if !info.IsDir() || info.Mode().Perm()&0022!=0{return errors.New("Euryphos configuration directory is not a protected directory")}
+	if stat,ok:=info.Sys().(*unix.Stat_t);!ok || stat.Uid!=0 || stat.Gid!=0{return errors.New("Euryphos configuration directory must be owned by root:root")}
+	temp,err:=os.CreateTemp(dir,".euryphos.env.master-nats-*");if err!=nil{return fmt.Errorf("create temporary Euryphos environment: %w",err)}
+	name:=temp.Name();defer os.Remove(name)
+	if err:=temp.Chmod(0600);err!=nil{temp.Close();return err}
+	if err:=temp.Chown(0,0);err!=nil{temp.Close();return err}
+	if _,err:=temp.Write(data);err!=nil{temp.Close();return err}
+	if err:=temp.Sync();err!=nil{temp.Close();return err}
+	if err:=temp.Close();err!=nil{return err}
+	if err:=os.Rename(name,masterNATSActivationEnvPath);err!=nil{return fmt.Errorf("atomically replace Euryphos environment: %w",err)}
+	d,err:=os.Open(dir);if err!=nil{return err};defer d.Close()
+	return d.Sync()
+}
+
+func writeMasterNATSActivationJournal(journal masterNATSActivationJournal) error {
+	dir:="/etc/euryphos"
+	if err:=ensureNoSymlinkPath(dir);err!=nil{return err}
+	info,err:=os.Lstat(dir);if err!=nil{return err}
+	if !info.IsDir() || info.Mode().Perm()&0022!=0{return errors.New("Euryphos configuration directory is not protected")}
+	if stat,ok:=info.Sys().(*unix.Stat_t);!ok || stat.Uid!=0 || stat.Gid!=0{return errors.New("Euryphos configuration directory must be owned by root:root")}
+	payload,err:=json.Marshal(journal);if err!=nil{return err}
+	if len(payload)==0 || len(payload)>maxMasterNATSJournalBytes{return errors.New("Master NATS activation journal exceeds the size limit")}
+	temp,err:=os.CreateTemp(dir,".master-nats-activation-*");if err!=nil{return err}
+	name:=temp.Name();defer os.Remove(name)
+	if err:=temp.Chmod(0600);err!=nil{temp.Close();return err}
+	if err:=temp.Chown(0,0);err!=nil{temp.Close();return err}
+	if _,err:=temp.Write(payload);err!=nil{temp.Close();return err}
+	if err:=temp.Sync();err!=nil{temp.Close();return err}
+	if err:=temp.Close();err!=nil{return err}
+	if err:=unix.Renameat2(unix.AT_FDCWD,name,unix.AT_FDCWD,masterNATSActivationJournalPath,unix.RENAME_NOREPLACE);err!=nil{return fmt.Errorf("publish Master NATS activation journal without replacement: %w",err)}
+	d,err:=os.Open(dir);if err!=nil{return err};defer d.Close()
+	return d.Sync()
+}
+
+func readMasterNATSActivationJournal()(masterNATSActivationJournal,error){
+	var journal masterNATSActivationJournal
+	if err:=ensureNoSymlinkPath("/etc/euryphos");err!=nil{return journal,err}
+	info,err:=os.Lstat(masterNATSActivationJournalPath)
+	if err!=nil{return journal,err}
+	if !info.Mode().IsRegular() || info.Mode().Perm()!=0600 {return journal,errors.New("Master NATS activation journal must be a regular root-only mode-0600 file")}
+	if stat,ok:=info.Sys().(*unix.Stat_t);!ok || stat.Uid!=0 || stat.Gid!=0{return journal,errors.New("Master NATS activation journal must be owned by root:root")}
+	file,err:=os.Open(masterNATSActivationJournalPath);if err!=nil{return journal,err};defer file.Close()
+	data,err:=io.ReadAll(io.LimitReader(file,maxMasterNATSJournalBytes+1));if err!=nil{return journal,err}
+	if len(data)==0 || len(data)>maxMasterNATSJournalBytes{return journal,errors.New("Master NATS activation journal is empty or oversized")}
+	decoder:=json.NewDecoder(bytes.NewReader(data));decoder.DisallowUnknownFields()
+	if err:=decoder.Decode(&journal);err!=nil{return journal,errors.New("Master NATS activation journal is malformed")}
+	var trailing any;if err:=decoder.Decode(&trailing);err!=io.EOF{return journal,errors.New("Master NATS activation journal contains trailing data")}
+	if err:=validateMasterNATSActivationJournal(journal);err!=nil{return journal,err}
+	return journal,nil
+}
+
+func validateMasterNATSActivationJournal(journal masterNATSActivationJournal) error {
+	if journal.Version!=1 || journal.DeploymentID=="" || journal.NodeID=="" || journal.CreatedAt.IsZero() ||
+		len(journal.ServerFingerprint)!=64 || len(journal.ClientFingerprint)!=64 || len(journal.PreviousEnvironment)==0 ||
+		(journal.PreviousUnitFileState!="enabled" && journal.PreviousUnitFileState!="disabled") || journal.PreviousActiveState!="active" {
+		return errors.New("Master NATS activation journal fields are invalid")
+	}
+	if decoded,err:=hex.DecodeString(journal.ServerFingerprint);err!=nil || len(decoded)!=32{return errors.New("Master NATS journal server fingerprint is invalid")}
+	if decoded,err:=hex.DecodeString(journal.ClientFingerprint);err!=nil || len(decoded)!=32{return errors.New("Master NATS journal client fingerprint is invalid")}
+	if setting,err:=masterNATSSetting(journal.PreviousEnvironment);err!=nil || setting!="false"{return errors.New("Master NATS activation journal does not contain a disabled prior environment")}
+	return nil
+}
+
+func removeMasterNATSActivationJournal()error{
+	if err:=ensureNoSymlinkPath("/etc/euryphos");err!=nil{return err}
+	info,err:=os.Lstat(masterNATSActivationJournalPath)
+	if errors.Is(err,os.ErrNotExist){return nil};if err!=nil{return err}
+	if !info.Mode().IsRegular() || info.Mode().Perm()!=0600{return errors.New("refusing to remove an unprotected Master NATS activation journal")}
+	if stat,ok:=info.Sys().(*unix.Stat_t);!ok || stat.Uid!=0 || stat.Gid!=0{return errors.New("refusing to remove a non-root-owned Master NATS activation journal")}
+	if err:=os.Remove(masterNATSActivationJournalPath);err!=nil{return err}
+	d,err:=os.Open("/etc/euryphos");if err!=nil{return err};defer d.Close();return d.Sync()
+}
+
+func masterNATSSystemdState()(string,string,error){
+	unit,err:=natsSystemctlOutput("show",masterNATSActivationService,"--property=UnitFileState","--value");if err!=nil{return "","",err}
+	active,err:=natsSystemctlOutput("show",masterNATSActivationService,"--property=ActiveState","--value");if err!=nil{return "","",err}
+	load,err:=natsSystemctlOutput("show",masterNATSActivationService,"--property=LoadState","--value");if err!=nil{return "","",err}
+	if strings.TrimSpace(load)!="loaded"{return "","",errors.New("Euryphos systemd service is not loaded")}
+	return strings.TrimSpace(unit),strings.TrimSpace(active),nil
+}
+
+func masterAPIHealthURL(envData []byte)(string,error){
+	listen:="0.0.0.0:80"
+	for _,line:=range bytes.Split(envData,[]byte("\n")){
+		if bytes.HasPrefix(line,[]byte("EURYPHOS_API_LISTEN=")){listen=strings.TrimSpace(strings.TrimPrefix(string(line),"EURYPHOS_API_LISTEN="))}
+	}
+	_,port,err:=net.SplitHostPort(listen);if err!=nil || port==""{return "",errors.New("EURYPHOS_API_LISTEN is invalid")}
+	return "http://127.0.0.1:"+port+"/api/health",nil
+}
+
+func waitForMasterHealth(expected string,timeout time.Duration)error{
+	envData,err:=readProtectedMasterEnvironment();if err!=nil{return err}
+	endpoint,err:=masterAPIHealthURL(envData);if err!=nil{return err}
+	client:=&http.Client{Timeout:3*time.Second,Transport:&http.Transport{Proxy:nil},CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}
+	deadline:=time.Now().Add(timeout);var last string
+	for time.Now().Before(deadline){
+		ctx,cancel:=context.WithTimeout(context.Background(),3*time.Second)
+		req,reqErr:=http.NewRequestWithContext(ctx,http.MethodGet,endpoint,nil)
+		if reqErr==nil{
+			resp,doErr:=client.Do(req)
+			if doErr==nil{
+				var body struct{Status string `json:"status"`;Messaging string `json:"messaging"`}
+				decodeErr:=json.NewDecoder(io.LimitReader(resp.Body,16<<10)).Decode(&body);resp.Body.Close()
+				if resp.StatusCode==http.StatusOK && decodeErr==nil && body.Status=="ok" && body.Messaging==expected{cancel();return nil}
+				last=fmt.Sprintf("HTTP %d status=%q messaging=%q decode=%v",resp.StatusCode,body.Status,body.Messaging,decodeErr)
+			}else{last=doErr.Error()}
+		}else{last=reqErr.Error()}
+		cancel();time.Sleep(400*time.Millisecond)
+	}
+	return fmt.Errorf("Master API did not report messaging=%s before timeout: %s",expected,last)
+}
+
+type masterNATSInspection struct {
+	JournalPending bool `json:"journal_pending"`
+	EnvironmentEnabled bool `json:"environment_enabled"`
+	Service string `json:"service"`
+	UnitFileState string `json:"unit_file_state"`
+	ActiveState string `json:"active_state"`
+	Messaging string `json:"messaging"`
+	ServerFingerprint string `json:"server_fingerprint,omitempty"`
+	ClientFingerprint string `json:"client_fingerprint,omitempty"`
+}
+
+func runInspectMasterNATS(args []string) error {
+	if os.Geteuid()!=0 { return errors.New("Master NATS inspection requires root privileges") }
+	if len(args)!=0 { return errors.New("usage: euryphos-pki inspect-master-nats") }
+	envData,err:=readProtectedMasterEnvironment()
+	if err!=nil{return err}
+	setting,err:=masterNATSSetting(envData)
+	if err!=nil{return err}
+	unit,active,err:=masterNATSSystemdState()
+	if err!=nil{return err}
+	result:=masterNATSInspection{
+		Service:masterNATSActivationService,UnitFileState:unit,ActiveState:active,
+		EnvironmentEnabled:setting=="true",Messaging:"unknown",
+	}
+	journal,journalErr:=readMasterNATSActivationJournal()
+	if journalErr==nil {
+		result.JournalPending=true
+		result.ServerFingerprint=journal.ServerFingerprint
+		result.ClientFingerprint=journal.ClientFingerprint
+	} else if !errors.Is(journalErr,os.ErrNotExist) {
+		return fmt.Errorf("inspect Master NATS activation journal: %w",journalErr)
+	}
+	if !result.JournalPending {
+		expected:="disabled"
+		if result.EnvironmentEnabled { expected="nats-mtls" }
+		if waitForMasterHealth(expected,2*time.Second)==nil { result.Messaging=expected }
+	}
+	return json.NewEncoder(os.Stdout).Encode(result)
+}
+
+func runRecoverMasterNATS(args []string)error{
+	if os.Geteuid()!=0{return errors.New("Master NATS recovery requires root privileges")}
+	preStart:=len(args)==1 && args[0]=="--pre-start"
+	if len(args)>0 && !preStart{return errors.New("usage: euryphos-pki recover-master-nats [--pre-start]")}
+	journal,err:=readMasterNATSActivationJournal()
+	if errors.Is(err,os.ErrNotExist){return json.NewEncoder(os.Stdout).Encode(masterNATSRecoveryReceipt{Service:masterNATSActivationService,State:"no_pending_activation"})}
+	if err!=nil{return fmt.Errorf("read Master NATS activation journal: %w",err)}
+	if err:=writeProtectedMasterEnvironment(journal.PreviousEnvironment);err!=nil{return fmt.Errorf("restore previous Euryphos environment: %w",err)}
+	restoredEnv,verifyErr:=readProtectedMasterEnvironment()
+	if verifyErr!=nil || !bytes.Equal(restoredEnv,journal.PreviousEnvironment){return fmt.Errorf("restored Euryphos environment did not match the exact journaled bytes (read=%v)",verifyErr)}
+	if !preStart{
+		if err:=runNATSSystemctl("restart",masterNATSActivationService);err!=nil{return fmt.Errorf("restore previous Master service state; restart failed and journal retained: %w",err)}
+		if err:=waitForMasterHealth("disabled",20*time.Second);err!=nil{return fmt.Errorf("restore previous Master service health failed; journal retained: %w",err)}
+		unit,active,stateErr:=masterNATSSystemdState()
+		if stateErr!=nil || unit!=journal.PreviousUnitFileState || active!=journal.PreviousActiveState {
+			return fmt.Errorf("restored Master service state does not match the journal (enabled=%q active=%q err=%v); journal retained",unit,active,stateErr)
+		}
+	}
+	if err:=removeMasterNATSActivationJournal();err!=nil{return fmt.Errorf("previous environment restored but journal cleanup failed: %w",err)}
+	state:="restored_previous_environment"
+	if preStart{state="restored_before_service_start"}
+	return json.NewEncoder(os.Stdout).Encode(masterNATSRecoveryReceipt{Recovered:true,Service:masterNATSActivationService,State:state})
+}

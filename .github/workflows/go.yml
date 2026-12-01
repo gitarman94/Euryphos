@@ -127,6 +127,19 @@ jobs:
           grep -Fq 'activate-nats' cmd/euryphos-setup/pki_workflow.go
           grep -Fq 'recover-nats-activation' cmd/euryphos-setup/pki_workflow.go
           ! grep -Eq 'systemctl (enable|start) .*NATS_SERVICE' cmd/euryphos-pki/main.go
+          grep -Fq 'case "activate-master-nats"' cmd/euryphos-pki/main.go
+          grep -Fq 'case "inspect-master-nats"' cmd/euryphos-pki/main.go
+          grep -Fq 'case "recover-master-nats"' cmd/euryphos-pki/main.go
+          grep -Fq 'validateMasterNATSActivationJournal' cmd/euryphos-pki/master_nats_activation.go
+          grep -Fq 'PreviousEnvironment' cmd/euryphos-pki/master_nats_activation.go
+          grep -Fq 'waitForMasterHealth("nats-mtls"' cmd/euryphos-pki/master_nats_activation.go
+          grep -Fq 'POST /api/pki/activate-master-nats' cmd/euryphos-setup/main.go
+          grep -Fq 'POST /api/pki/inspect-master-nats' cmd/euryphos-setup/main.go
+          grep -Fq 'POST /api/pki/recover-master-nats' cmd/euryphos-setup/main.go
+          grep -Fq 'function activateMasterNATS()' cmd/euryphos-setup/ui.html
+          grep -Fq 'function inspectMasterNATS()' cmd/euryphos-setup/ui.html
+          grep -Fq 'function recoverMasterNATS()' cmd/euryphos-setup/ui.html
+          grep -Fq 'recover-master-nats --pre-start' deploy/euryphos.service
 
       - name: Verify installer enforces signed release provenance before extraction
         shell: bash

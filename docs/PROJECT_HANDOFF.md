@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-01 (P1.6.4.4a–4f merged; NATS broker activation/recovery in PR #20; Master client activation remains separately opt-in)
+**Snapshot date:** 2026-12-01 (P1.6.4.4a–4f merged; P1.6.4.4g implementation in progress on `feature/p1-6-4-4g-master-nats-client-activation`)
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -152,7 +152,7 @@ GitHub Actions validation passed on [run #46762469194](https://github.com/gitarm
 
 **Boundary:** PR #20 does not change `/etc/euryphos/euryphos.env`, set `EURYPHOS_NATS_ENABLED`, or restart the Master. The long-running Master NATS client remains separately opt-in and disabled by default. No business messaging, cluster routes, endpoint mTLS or secure enrollment are implemented.
 
-## P1.6.4.4g — Setup-controlled Master NATS client activation and recovery (next)
+## P1.6.4.4g — Setup-controlled Master NATS client activation and recovery (implementation branch; not yet merged)
 
 Implement a separate, operator-approved transaction for enabling the already-built Master NATS client after the local NATS broker has been configured and activated. Do not couple this to broker activation or installer execution.
 
@@ -165,6 +165,14 @@ Required behavior:
 - On failure, restore the exact prior environment and service state, then verify the prior health state. Retain the journal and block unattended startup if rollback is incomplete.
 - Provide read-only inspect and explicit recovery through Setup over the existing verified SSH channel. Recovery must never replay an uncertain activation automatically.
 - Test successful enablement, invalid/mismatched fingerprints, unavailable broker, failed mTLS/ACL probe, service restart failure, SSH interruption, process termination and reboot recovery. Preserve the disabled-by-default behavior.
+
+Implementation started on branch `feature/p1-6-4-4g-master-nats-client-activation` for [issue #22](https://github.com/gitarman94/Euryphos/issues/22). The current unmerged source adds:
+- `cmd/euryphos-pki/master_nats_activation.go`: root-only helper commands `activate-master-nats`, `inspect-master-nats` and `recover-master-nats`. Activation validates the exact NATS server and Master client certificate/key/trust identities, compares both operator-confirmed SHA-256 fingerprints, revalidates the rendered broker configuration and active broker, journals the prior environment and systemd state, changes only `EURYPHOS_NATS_ENABLED`, restarts only `euryphos.service`, checks API health for `messaging=nats-mtls`, and runs a fresh authorized NATS probe. Failure restores the exact prior environment and verifies disabled health; an incomplete rollback retains the journal.
+- `cmd/euryphos-setup/pki_workflow.go` and `main.go`: local-token-protected activation, read-only inspection and explicit recovery routes, using the existing verified SSH channel and strict helper-operation allowlist.
+- `cmd/euryphos-setup/ui.html`: separate Master-client controls and exact server/client fingerprint confirmations. Certificate issue/import flows prefill the Master client fingerprint when the Master client leaf is handled.
+- `deploy/euryphos.service`: root-only `ExecStartPre` recovery guard for a pending Master-client activation journal.
+
+**Current limitations / review gates:** the implementation is not merged or CI-qualified yet. The unit tests currently cover environment parsing/preservation and fingerprint validation, but the complete failure-injection matrix remains to be added. In particular, verify journal recovery across a real reboot and confirm the pre-start guard restores the environment before the server process receives its EnvironmentFile. A disposable Debian 13/systemd qualification target is mandatory. The helper requires the Euryphos service to be active before activation; it preserves whether the unit is enabled or disabled. No live target has been changed.
 
 Out of scope: broadening the current health-probe-only NATS ACL, business producers/consumers, agent persistent connections, cluster routing, certificate rotation, host OS updates, or enabling NATS from the installer. Debian 13/systemd qualification is a separate required gate.
 
