@@ -700,6 +700,7 @@ EURYPHOS_LISTEN=0.0.0.0:8080
 EURYPHOS_API_LISTEN=0.0.0.0:80
 EURYPHOS_AUTO_MIGRATE=true
 EURYPHOS_COOKIE_SECURE=true
+EURYPHOS_NATS_ENABLED=false
 EOF
   chown root:root "$tmp_config"
   chmod 0600 "$tmp_config"
@@ -855,6 +856,13 @@ if ! grep -q '^EURYPHOS_API_LISTEN=' "$ENV_FILE"; then
   chown root:root "$ENV_FILE"
   chmod 0600 "$ENV_FILE"
   log "Added the API listener on TCP port 80; existing secrets and database settings were preserved."
+fi
+
+if ! grep -q '^EURYPHOS_NATS_ENABLED=' "$ENV_FILE"; then
+  printf '\nEURYPHOS_NATS_ENABLED=false\n' >> "$ENV_FILE"
+  chown root:root "$ENV_FILE"
+  chmod 0600 "$ENV_FILE"
+  log "Added the disabled-by-default NATS client setting; no broker will be started or contacted."
 fi
 
 DB_PATH="$(read_env_value EURYPHOS_DB_PATH)"
