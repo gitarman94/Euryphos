@@ -54,3 +54,28 @@ func TestAppendRevocationsToCRLRejectsDuplicateMalformedAndInvalidRequests(t *te
 	if _,err:=appendRevocationsToCRL(issuer,request.PrivateKeyPEM,current,nil,1,now); err==nil { t.Fatal("empty revocation request accepted") }
 	if _,err:=appendRevocationsToCRL(issuer,request.PrivateKeyPEM,[]byte("bad"),[]string{"01"},1,now); err==nil { t.Fatal("malformed current CRL accepted") }
 }
+
+func TestRefreshExpiredCRLPreservesRevokedSerialsAndAdvancesNumber(t *testing.T) {
+	now:=time.Date(2026,12,1,12,0,0,0,time.UTC)
+	root,err:=pki.GenerateRootCA(now); if err!=nil { t.Fatal(err) }
+	request,err:=pki.GenerateIntermediateCSR(); if err!=nil { t.Fatal(err) }
+	issuer,err:=pki.SignIntermediateCSR(root.CertificatePEM,root.PrivateKeyPEM,request.CSRPEM,now); if err!=nil { t.Fatal(err) }
+	current,err:=pki.CreateCertificateRevocationList(issuer,request.PrivateKeyPEM,
+		[]pki.RevokedCertificate{{SerialNumber:big.NewInt(0xabc),RevocationTime:now.Add(-time.Minute),ReasonCode:1}},
+		big.NewInt(41),now.Add(-time.Minute),now.Add(time.Minute))
+	if err!=nil { t.Fatal(err) }
+	recoveryTime:=now.Add(2*time.Minute)
+	refreshed,err:=refreshExpiredCRL(issuer,request.PrivateKeyPEM,current,recoveryTime)
+	if err!=nil { t.Fatalf("refresh expired CRL: %v",err) }
+	meta,err:=pki.InspectCertificateRevocationList(issuer,refreshed,recoveryTime)
+	if err!=nil { t.Fatalf("refreshed CRL is not current: %v",err) }
+	if meta.Number!="42" || meta.RevokedCount!=1 { t.Fatalf("unexpected refreshed CRL metadata: %#v",meta) }
+	block,_:=pem.Decode(refreshed)
+	parsed,err:=x509.ParseRevocationList(block.Bytes); if err!=nil { t.Fatal(err) }
+	if len(parsed.RevokedCertificateEntries)!=1 || parsed.RevokedCertificateEntries[0].SerialNumber.Cmp(big.NewInt(0xabc))!=0 {
+		t.Fatal("refresh removed or changed the existing revoked serial")
+	}
+	if _,err:=refreshExpiredCRL(issuer,request.PrivateKeyPEM,refreshed,recoveryTime); err==nil {
+		t.Fatal("current CRL was allowed to refresh without expiry")
+	}
+}
