@@ -338,17 +338,9 @@ func probeNATSUntilReady(identity pki.Identity, clientCertificate, clientKey, tr
 }
 
 func writeNATSActivationJournal(journal natsActivationJournal) error {
-	group, err := user.LookupGroup("nats")
+	dir, gid, err := openNATSActivationDirectory()
 	if err != nil {
-		return fmt.Errorf("look up NATS group for activation journal: %w", err)
-	}
-	gid, err := strconv.ParseUint(group.Gid, 10, 32)
-	if err != nil {
-		return errors.New("NATS group has an invalid numeric ID")
-	}
-	dir, err := os.Open(natsConfigDirectory)
-	if err != nil {
-		return fmt.Errorf("open NATS configuration directory for activation journal: %w", err)
+		return err
 	}
 	defer dir.Close()
 	payload, err := json.Marshal(journal)
@@ -392,25 +384,52 @@ func writeNATSActivationJournal(journal natsActivationJournal) error {
 	return nil
 }
 
-func removeNATSActivationJournal() error {
-	info, err := os.Lstat(natsActivationJournalPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+func openNATSActivationDirectory() (*os.File, uint32, error) {
+	group, err := user.LookupGroup("nats")
 	if err != nil {
-		return err
+		return nil, 0, fmt.Errorf("look up NATS group for activation journal: %w", err)
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm() != 0640 {
-		return errors.New("NATS activation journal is not a protected regular file")
+	gidValue, err := strconv.ParseUint(group.Gid, 10, 32)
+	if err != nil {
+		return nil, 0, errors.New("NATS group has an invalid numeric ID")
 	}
-	if err := os.Remove(natsActivationJournalPath); err != nil {
-		return fmt.Errorf("remove NATS activation journal: %w", err)
+	gid := uint32(gidValue)
+	fd, err := unix.Open(natsConfigDirectory, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, 0, fmt.Errorf("open NATS activation directory without following symlinks: %w", err)
 	}
-	dir, err := os.Open(natsConfigDirectory)
+	var stat unix.Stat_t
+	if err := unix.Fstat(fd, &stat); err != nil {
+		_ = unix.Close(fd)
+		return nil, 0, fmt.Errorf("inspect NATS activation directory: %w", err)
+	}
+	if stat.Mode&unix.S_IFMT != unix.S_IFDIR || stat.Uid != 0 || stat.Gid != gid || stat.Mode&07777 != 0750 {
+		_ = unix.Close(fd)
+		return nil, 0, errors.New("NATS activation directory must be root:nats mode 0750")
+	}
+	return os.NewFile(uintptr(fd), natsConfigDirectory), gid, nil
+}
+
+func removeNATSActivationJournal() error {
+	dir, gid, err := openNATSActivationDirectory()
 	if err != nil {
 		return err
 	}
 	defer dir.Close()
+	var stat unix.Stat_t
+	err = unix.Fstatat(int(dir.Fd()), filepath.Base(natsActivationJournalPath), &stat, unix.AT_SYMLINK_NOFOLLOW)
+	if errors.Is(err, unix.ENOENT) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect NATS activation journal without following symlinks: %w", err)
+	}
+	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Uid != 0 || stat.Gid != gid || stat.Mode&07777 != 0640 {
+		return errors.New("NATS activation journal is not a protected root:nats regular file")
+	}
+	if err := unix.Unlinkat(int(dir.Fd()), filepath.Base(natsActivationJournalPath), 0); err != nil {
+		return fmt.Errorf("remove NATS activation journal: %w", err)
+	}
 	return dir.Sync()
 }
 
