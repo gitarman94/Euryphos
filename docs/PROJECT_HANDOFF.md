@@ -324,9 +324,9 @@ PR #13 is merged into `main` at `44943d0c3b37b104ac4463b55e4e91c37bd54888`. Bran
 
 
 
-## P1.6.4.3 — approved Master leaf activation and rollback (implementation branch; CI passed; not merged)
+## P1.6.4.3 — approved Master leaf activation and rollback (merged PR #14; CI passed; target qualification open)
 
-Branch: feature/p1.6.4.3-approved-leaf-activation. This increment consumes the durable approval receipt from P1.6.4.2. Approval alone never changes the running identity. The operator must separately confirm activation of the exact candidate SHA-256 fingerprint in Setup.
+PR #14 was squash-merged into main at 834360412bbf4a86c9624a783e359160693fc6fe after final PR-head GitHub Actions run #1946 passed (run https://github.com/gitarman94/Euryphos/actions/runs/46750321893). The implementation branch was feature/p1.6.4.3-approved-leaf-activation. This increment consumes the durable approval receipt from P1.6.4.2. Approval alone never changes the running identity. The operator must separately confirm activation of the exact candidate SHA-256 fingerprint in Setup.
 
 **Implemented on the branch**
 - internal/pki/pending_leaf.go adds a versioned activation receipt bound to the operation ID, typed Master browser identity, previous and candidate leaf fingerprints, and approval digest.
@@ -349,7 +349,11 @@ Branch: feature/p1.6.4.3-approved-leaf-activation. This increment consumes the d
 - The isolated Debian 13/systemd target exercise remains outstanding. It must confirm actual root/service account ownership and modes, ExecStartPre behavior, HTTPS restart, failed-start recovery, rollback and interruption handling. CI passing does not prove target filesystem/systemd integration or production readiness.
 - No live deployment or active certificate was changed by this repository work. Existing installations receive the new pre-start hook only when they install an updated release; activation remains operator-initiated.
 
-**Next after merge:** qualify the Master flow on an isolated Debian 13 host, then implement separate NATS/internal-service activation adapters with service-specific restart and mTLS/health checks. Add controlled retention cleanup only after rollback and audit requirements are specified.
+**Merge status:** PR #14 is merged. This closes the source implementation and CI portion of P1.6.4.3; it does not close the target qualification gate.
+
+**Debian 13/systemd target qualification — not yet executed:** use a disposable Debian 13 VM/Proxmox CT with no production certificates or data. Install the exact merged build and verify (1) euryphos user/group and root-only PKI parent/activation-journal ownership and modes, (2) service-readable 0640 candidate identity files, (3) installed ExecStartPre recovery hook and helper path, (4) candidate activation followed by HTTPS HTTP 200 and exact candidate leaf fingerprint, (5) forced candidate health failure and restoration/restart of the previous fingerprint, (6) power/process interruption between intent journal and directory exchange, (7) interruption after exchange but before confirmed health, and (8) unresolved/ambiguous directory state blocks service startup rather than guessing. Record systemd journal, helper receipts, fingerprints and file ownership/modes. Do not use production CA material or update Debian/host packages during this exercise. The chat session has no access to a disposable Debian target, so this qualification cannot be truthfully marked complete here.
+
+**Next section — P1.6.4.4 NATS/internal-service runtime and certificate activation:** do not start by reusing the Master HTTPS restart adapter. The current repository does not yet install or run NATS, and the three internal identity slots are still readable by the common euryphos group. First implement the separately managed NATS runtime/service account and configuration contract; then dedicated per-role key ownership, NATS server/client TLS configuration, mTLS handshake/authorization health checks, atomic certificate activation and rollback. The Master-to-NATS client identity and NATS server identity are separate transactions; NATS cluster route identity remains a later sub-scope until cluster routing is implemented. Never activate an internal-service leaf merely because its CSR was approved.
 
 
 ## P1.6.4a browser HTTPS runtime — merged
