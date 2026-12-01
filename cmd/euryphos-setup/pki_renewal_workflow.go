@@ -26,6 +26,7 @@ type setupRenewalInspection struct {
 	CreatedAt time.Time `json:"created_at"`
 	PreviousFingerprintSHA256 string `json:"previous_fingerprint_sha256"`
 	ActiveCertificate *pki.CertificateMetadata `json:"active_certificate,omitempty"`
+	PreviousCertificate *pki.CertificateMetadata `json:"previous_certificate,omitempty"`
 	ActiveMatches bool `json:"active_matches"`
 	CSRPEM string `json:"csr_pem,omitempty"`
 	CandidatePresent bool `json:"candidate_present"`
@@ -294,12 +295,36 @@ func (a *setupApp) reconcileLeafRenewalRecord(operationID string, inspection set
 			return errors.New("remote operation returned an invalid previous certificate fingerprint")
 		}
 		record.PreviousFingerprintSHA256 = inspection.PreviousFingerprintSHA256
-		if inspection.ActiveCertificate != nil {
+		if inspection.PreviousCertificate != nil {
+			if !validSetupCertificateMetadata(*inspection.PreviousCertificate) ||
+				inspection.PreviousCertificate.FingerprintSHA256 != inspection.PreviousFingerprintSHA256 {
+				return errors.New("remote retained previous certificate metadata does not match the recorded fingerprint")
+			}
+			record.PreviousCertificate = *inspection.PreviousCertificate
+		} else if inspection.ActiveCertificate != nil && inspection.Activation == nil {
 			if !validSetupCertificateMetadata(*inspection.ActiveCertificate) ||
 				inspection.ActiveCertificate.FingerprintSHA256 != inspection.PreviousFingerprintSHA256 {
 				return errors.New("remote active certificate metadata does not match the recorded previous fingerprint")
 			}
 			record.PreviousCertificate = *inspection.ActiveCertificate
+		}
+		if inspection.ActiveCertificate != nil {
+			if !validSetupCertificateMetadata(*inspection.ActiveCertificate) {
+				return errors.New("remote active certificate metadata is invalid")
+			}
+			expectedActive := inspection.PreviousFingerprintSHA256
+			if inspection.State == "activated" {
+				if inspection.CandidateCertificate == nil { return errors.New("activated inspection has no candidate metadata") }
+				expectedActive = inspection.CandidateCertificate.FingerprintSHA256
+			} else if inspection.State == "activation_pending" && inspection.Activation != nil {
+				switch inspection.Activation.State {
+				case "switched", "restart_authorized", "start_attempted":
+					expectedActive = inspection.CandidateCertificate.FingerprintSHA256
+				}
+			}
+			if inspection.ActiveCertificate.FingerprintSHA256 != expectedActive {
+				return errors.New("remote live certificate fingerprint is inconsistent with the activation state")
+			}
 		}
 		if record.PreviousCertificate.FingerprintSHA256 != "" &&
 			record.PreviousCertificate.FingerprintSHA256 != inspection.PreviousFingerprintSHA256 {
