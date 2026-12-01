@@ -991,10 +991,10 @@ func writeValidatedNATSConfig(config []byte) error {
 		return err
 	}
 
-	return writeNATSConfigAt(dirFD, 0, natsGID, config, validateNATSConfigWithPinnedServer)
+	return writeNATSConfigAt(dirFD, natsConfigDirectory, 0, natsGID, config, validateNATSConfigWithPinnedServer)
 }
 
-func writeNATSConfigAt(dirFD int, ownerUID, natsGID uint32, config []byte, validate func(string) error) error {
+func writeNATSConfigAt(dirFD int, directoryPath string, ownerUID, natsGID uint32, config []byte, validate func(string) error) error {
 	if len(config) == 0 || len(config) > maxNATSConfigBytes || validate == nil {
 		return errors.New("NATS configuration is empty, oversized, or missing its validator")
 	}
@@ -1008,7 +1008,7 @@ func writeNATSConfigAt(dirFD int, ownerUID, natsGID uint32, config []byte, valid
 	if err != nil {
 		return fmt.Errorf("create temporary protected NATS configuration: %w", err)
 	}
-	tempPath := filepath.Join(natsConfigDirectory, tempName)
+	tempPath := filepath.Join(directoryPath, tempName)
 	tempFile := os.NewFile(uintptr(fd), tempPath)
 	removeTemp := true
 	defer func() {
