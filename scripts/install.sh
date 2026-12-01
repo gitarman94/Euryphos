@@ -586,8 +586,8 @@ fi
 [[ "$(id -gn nats 2>/dev/null || true)" == "nats" ]] || die "The nats service account must use the dedicated nats primary group."
 
 install -d -o root -g root -m 0755 "$INSTALL_ROOT" "$RELEASES_DIR"
-# Configuration and PKI parents are root-owned and execute-only. Master and
-# NATS receive access only to their own role-specific identity directories.
+# Configuration and PKI parents are root-owned. Private keys remain
+# readable only by the owning service group; public identity metadata is readable.
 install -d -o root -g root -m 0755 "$CONFIG_DIR"
 install -d -o euryphos -g euryphos -m 0700 "$DATA_DIR"
 install -d -o euryphos -g euryphos -m 0700 "$MANIFEST_DIR"
