@@ -3747,6 +3747,9 @@ func securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Frame-Options", "DENY")
+		if r.TLS != nil {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		host := requestHostname(r.Host)
 		if net.ParseIP(host) != nil && strings.Contains(host, ":") {
 			host = "[" + host + "]"
