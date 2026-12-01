@@ -74,6 +74,23 @@ jobs:
             tar -tzf euryphos-linux-arm64.tar.gz | grep -Fxq './euryphos-nats.service'
           )
 
+      - name: Run real NATS mTLS and subject-authorization integration test
+        shell: bash
+        run: |
+          nats_dir="${RUNNER_TEMP}/nats-integration"
+          mkdir -p "$nats_dir"
+          archive="$nats_dir/nats-server-v2.15.3-linux-amd64.tar.gz"
+          curl --fail --location --silent --show-error \
+            "https://github.com/nats-io/nats-server/releases/download/v2.15.3/nats-server-v2.15.3-linux-amd64.tar.gz" \
+            -o "$archive"
+          printf '%s  %s\n' '32e18c1e78d7ef4f86e483070eef3abb2647c3d4d67e29668077c7ad81da0797' "$archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$nats_dir"
+          nats_bin="$(find "$nats_dir" -type f -name nats-server -print -quit)"
+          test -n "$nats_bin"
+          chmod 0755 "$nats_bin"
+          EURYPHOS_NATS_SERVER_BIN="$nats_bin" \
+            go test ./internal/natsclient -run TestConnectAndProbeAgainstPinnedNATSServer -count=1 -v
+
       - name: Verify pinned NATS runtime and fail-closed service contract
         shell: bash
         run: |
