@@ -138,6 +138,33 @@ func GenerateIntermediateCSR() (KeyRequest, error) {
 
 // SignIntermediateCSR uses the offline root only on the administrator-controlled
 // signing workstation. The returned bytes contain a public certificate only.
+// ValidateIntermediateCSR checks the fixed online-intermediate subject, CSR signature
+// and correspondence between its public key and the private key held on the Master.
+func ValidateIntermediateCSR(csrPEM, privateKeyPEM []byte) error {
+	csr, err := parseCSR(csrPEM)
+	if err != nil {
+		return err
+	}
+	if err := csr.CheckSignature(); err != nil {
+		return fmt.Errorf("intermediate CSR signature is invalid: %w", err)
+	}
+	if csr.Subject.CommonName != "Euryphos Online Issuing Intermediate" ||
+		!subjectOnlyCommonName(csr.Subject) || len(csr.Extensions) != 0 || len(csr.Attributes) != 0 {
+		return errors.New("intermediate CSR does not match the required Euryphos intermediate identity")
+	}
+	if err := validatePublicKeyStrength(csr.PublicKey); err != nil {
+		return fmt.Errorf("intermediate CSR key is not acceptable: %w", err)
+	}
+	key, err := parsePrivateKey(privateKeyPEM)
+	if err != nil {
+		return err
+	}
+	if !publicKeysEqual(csr.PublicKey, key.Public()) {
+		return errors.New("intermediate CSR public key does not match the stored private key")
+	}
+	return nil
+}
+
 func SignIntermediateCSR(rootCertPEM, rootKeyPEM, csrPEM []byte, now time.Time) ([]byte, error) {
 	if now.IsZero() {
 		return nil, errors.New("signing time is required")
@@ -241,6 +268,30 @@ func GenerateServiceCSR(identity Identity) (KeyRequest, error) {
 		CSRPEM:        pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}),
 		PrivateKeyPEM: keyPEM,
 	}, nil
+}
+
+// ValidateServiceCSR verifies a previously generated service CSR against its typed identity
+// and confirms that it was created by the supplied private key. The private key
+// is never returned or modified.
+func ValidateServiceCSR(csrPEM, privateKeyPEM []byte, identity Identity) error {
+	if err := identity.Validate(); err != nil {
+		return err
+	}
+	csr, err := parseCSR(csrPEM)
+	if err != nil {
+		return err
+	}
+	if err := validateCSRIdentity(csr, identity); err != nil {
+		return err
+	}
+	key, err := parsePrivateKey(privateKeyPEM)
+	if err != nil {
+		return err
+	}
+	if !publicKeysEqual(csr.PublicKey, key.Public()) {
+		return errors.New("CSR public key does not match the stored service private key")
+	}
+	return nil
 }
 
 // IssueServiceCertificate signs a leaf CSR with a path-length-zero online

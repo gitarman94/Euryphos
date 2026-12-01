@@ -22,9 +22,11 @@ const (
 	servicesDirectory   = "services"
 	masterDirectory     = "master"
 	intermediateKeyFile = "intermediate.key"
+	intermediateCSRFile = "intermediate.csr"
 	caChainFile         = "ca-chain.pem"
 	trustedRootsFile    = "trust-roots.pem"
 	masterKeyFile       = "tls.key"
+	masterCSRFile       = "tls.csr"
 	masterCertFile      = "tls.crt"
 )
 
@@ -80,6 +82,10 @@ func (s *ProtectedStore) EnsureLayout() error {
 		{trustDirectory, s.rootUID, s.serviceGID, 0750},
 		{servicesDirectory, s.rootUID, s.serviceGID, 0750},
 		{filepath.Join(servicesDirectory, masterDirectory), s.rootUID, s.serviceGID, 0750},
+		{filepath.Join(servicesDirectory, "master-internal_service_server"), s.rootUID, s.serviceGID, 0750},
+		{filepath.Join(servicesDirectory, "master-internal_service_client"), s.rootUID, s.serviceGID, 0750},
+		{filepath.Join(servicesDirectory, "nats-internal_service_server"), s.rootUID, s.serviceGID, 0750},
+		{filepath.Join(servicesDirectory, "nats-internal_service_client"), s.rootUID, s.serviceGID, 0750},
 	} {
 		if err := ensureDirectory(filepath.Join(s.rootPath, directory.name), directory.uid, directory.gid, directory.mode); err != nil {
 			return fmt.Errorf("prepare PKI directory %s: %w", directory.name, err)
@@ -109,6 +115,10 @@ func (s *ProtectedStore) verifyServiceLayout() error {
 		filepath.Join(s.rootPath, trustDirectory),
 		filepath.Join(s.rootPath, servicesDirectory),
 		filepath.Join(s.rootPath, servicesDirectory, masterDirectory),
+		filepath.Join(s.rootPath, servicesDirectory, "master-internal_service_server"),
+		filepath.Join(s.rootPath, servicesDirectory, "master-internal_service_client"),
+		filepath.Join(s.rootPath, servicesDirectory, "nats-internal_service_server"),
+		filepath.Join(s.rootPath, servicesDirectory, "nats-internal_service_client"),
 	} {
 		if err := ensureDirectory(directory, s.rootUID, s.serviceGID, 0750); err != nil {
 			return fmt.Errorf("verify PKI service-readable directory %s: %w", directory, err)
@@ -128,8 +138,38 @@ func (s *ProtectedStore) StoreIntermediateKey(keyPEM []byte) error {
 		keyPEM, s.rootUID, s.rootGID, 0600)
 }
 
+func (s *ProtectedStore) StoreIntermediateCSR(csrPEM []byte) error {
+	if len(csrPEM) == 0 || len(csrPEM) > MaxCSRBytes {
+		return errors.New("intermediate CSR is empty or exceeds the size limit")
+	}
+	csr, err := parseCSR(csrPEM)
+	if err != nil {
+		return fmt.Errorf("refuse invalid intermediate CSR: %w", err)
+	}
+	if err := csr.CheckSignature(); err != nil {
+		return fmt.Errorf("refuse intermediate CSR with invalid signature: %w", err)
+	}
+	if csr.Subject.CommonName != "Euryphos Online Issuing Intermediate" ||
+		!subjectOnlyCommonName(csr.Subject) || len(csr.Extensions) != 0 || len(csr.Attributes) != 0 {
+		return errors.New("intermediate CSR does not match the required Euryphos intermediate identity")
+	}
+	if err := s.EnsureLayout(); err != nil {
+		return err
+	}
+	return writeNewFile(filepath.Join(s.rootPath, trustDirectory, intermediateCSRFile),
+		csrPEM, s.rootUID, s.serviceGID, 0640)
+}
+
+func (s *ProtectedStore) ReadIntermediateCSR() ([]byte, error) {
+	if err := s.verifyServiceLayout(); err != nil {
+		return nil, err
+	}
+	return readProtectedFile(filepath.Join(s.rootPath, trustDirectory, intermediateCSRFile),
+		s.rootUID, s.serviceGID, 0640, MaxCSRBytes)
+}
+
 func (s *ProtectedStore) ReadIntermediateKey() ([]byte, error) {
-	if s == nil || os.Geteuid() != 0 {
+	if s == nil || (s.rootPath == SystemPKIRoot && os.Geteuid() != 0) {
 		return nil, errors.New("reading the online intermediate key requires root privileges")
 	}
 	if err := s.EnsureLayout(); err != nil {
@@ -213,6 +253,32 @@ func (s *ProtectedStore) ReadMasterKey() ([]byte, error) {
 		s.rootUID, s.serviceGID, 0640, MaxPEMBytes)
 }
 
+func (s *ProtectedStore) StoreMasterCSR(csrPEM []byte) error {
+	if len(csrPEM) == 0 || len(csrPEM) > MaxCSRBytes {
+		return errors.New("Master CSR is empty or exceeds the size limit")
+	}
+	csr, err := parseCSR(csrPEM)
+	if err != nil {
+		return fmt.Errorf("refuse invalid Master CSR: %w", err)
+	}
+	if err := csr.CheckSignature(); err != nil {
+		return fmt.Errorf("refuse Master CSR with invalid signature: %w", err)
+	}
+	if err := s.EnsureLayout(); err != nil {
+		return err
+	}
+	return writeNewFile(filepath.Join(s.rootPath, servicesDirectory, masterDirectory, masterCSRFile),
+		csrPEM, s.rootUID, s.serviceGID, 0640)
+}
+
+func (s *ProtectedStore) ReadMasterCSR() ([]byte, error) {
+	if err := s.verifyServiceLayout(); err != nil {
+		return nil, err
+	}
+	return readProtectedFile(filepath.Join(s.rootPath, servicesDirectory, masterDirectory, masterCSRFile),
+		s.rootUID, s.serviceGID, 0640, MaxCSRBytes)
+}
+
 func (s *ProtectedStore) StoreMasterCertificate(certChainPEM []byte) error {
 	if len(certChainPEM) == 0 || len(certChainPEM) > MaxPEMBytes {
 		return errors.New("Master certificate chain is empty or exceeds the size limit")
@@ -233,6 +299,116 @@ func (s *ProtectedStore) ReadMasterCertificate() ([]byte, error) {
 	}
 	return readProtectedFile(filepath.Join(s.rootPath, servicesDirectory, masterDirectory, masterCertFile),
 		s.rootUID, s.serviceGID, 0640, MaxPEMBytes)
+}
+
+
+// identityDirectoryName maps the deliberately small internal service identity
+// allowlist to a fixed protected directory. It does not accept filesystem paths
+// from callers and keeps Master/browser and each internal client/server key apart.
+func identityDirectoryName(identity Identity) (string, error) {
+	if err := identity.Validate(); err != nil {
+		return "", err
+	}
+	if identity.Purpose != PurposeInternalServiceServer && identity.Purpose != PurposeInternalServiceClient {
+		return "", errors.New("protected service identity storage accepts only internal service identities")
+	}
+	return identity.Service + "-" + string(identity.Purpose), nil
+}
+
+func (s *ProtectedStore) identityDirectory(identity Identity) (string, error) {
+	name, err := identityDirectoryName(identity)
+	if err != nil {
+		return "", err
+	}
+	if s == nil {
+		return "", errors.New("PKI store is not configured")
+	}
+	return filepath.Join(s.rootPath, servicesDirectory, name), nil
+}
+
+// StoreIdentityKey stores a service-specific key in its own root-owned,
+// service-readable slot. The key is never shared with another service or purpose.
+func (s *ProtectedStore) StoreIdentityKey(identity Identity, keyPEM []byte) error {
+	if _, err := identityDirectoryName(identity); err != nil {
+		return err
+	}
+	if _, err := parsePrivateKey(keyPEM); err != nil {
+		return fmt.Errorf("refuse invalid service identity key: %w", err)
+	}
+	if err := s.EnsureLayout(); err != nil {
+		return err
+	}
+	directory, _ := s.identityDirectory(identity)
+	return writeNewFile(filepath.Join(directory, masterKeyFile), keyPEM, s.rootUID, s.serviceGID, 0640)
+}
+
+func (s *ProtectedStore) ReadIdentityKey(identity Identity) ([]byte, error) {
+	if _, err := identityDirectoryName(identity); err != nil {
+		return nil, err
+	}
+	if err := s.verifyServiceLayout(); err != nil {
+		return nil, err
+	}
+	directory, _ := s.identityDirectory(identity)
+	return readProtectedFile(filepath.Join(directory, masterKeyFile), s.rootUID, s.serviceGID, 0640, MaxPEMBytes)
+}
+
+func (s *ProtectedStore) StoreIdentityCSR(identity Identity, csrPEM []byte) error {
+	if len(csrPEM) == 0 || len(csrPEM) > MaxCSRBytes {
+		return errors.New("service identity CSR is empty or exceeds the size limit")
+	}
+	key, err := s.ReadIdentityKey(identity)
+	if err != nil {
+		return fmt.Errorf("read stored service identity key before storing CSR: %w", err)
+	}
+	defer zeroBytes(key)
+	if err := ValidateServiceCSR(csrPEM, key, identity); err != nil {
+		return fmt.Errorf("refuse CSR that does not match the stored service identity key: %w", err)
+	}
+	if err := s.EnsureLayout(); err != nil {
+		return err
+	}
+	directory, _ := s.identityDirectory(identity)
+	return writeNewFile(filepath.Join(directory, masterCSRFile), csrPEM, s.rootUID, s.serviceGID, 0640)
+}
+
+func (s *ProtectedStore) ReadIdentityCSR(identity Identity) ([]byte, error) {
+	if _, err := identityDirectoryName(identity); err != nil {
+		return nil, err
+	}
+	if err := s.verifyServiceLayout(); err != nil {
+		return nil, err
+	}
+	directory, _ := s.identityDirectory(identity)
+	return readProtectedFile(filepath.Join(directory, masterCSRFile), s.rootUID, s.serviceGID, 0640, MaxCSRBytes)
+}
+
+func (s *ProtectedStore) StoreIdentityCertificate(identity Identity, chainPEM []byte) error {
+	if len(chainPEM) == 0 || len(chainPEM) > MaxPEMBytes {
+		return errors.New("service identity certificate chain is empty or exceeds the size limit")
+	}
+	if _, err := parseCertificates(chainPEM, maxCertificateChain, "service identity certificate chain"); err != nil {
+		return err
+	}
+	if err := s.EnsureLayout(); err != nil {
+		return err
+	}
+	directory, err := s.identityDirectory(identity)
+	if err != nil {
+		return err
+	}
+	return writeNewFile(filepath.Join(directory, masterCertFile), chainPEM, s.rootUID, s.serviceGID, 0640)
+}
+
+func (s *ProtectedStore) ReadIdentityCertificate(identity Identity) ([]byte, error) {
+	if _, err := identityDirectoryName(identity); err != nil {
+		return nil, err
+	}
+	if err := s.verifyServiceLayout(); err != nil {
+		return nil, err
+	}
+	directory, _ := s.identityDirectory(identity)
+	return readProtectedFile(filepath.Join(directory, masterCertFile), s.rootUID, s.serviceGID, 0640, MaxPEMBytes)
 }
 
 func ensureDirectory(path string, uid, gid, mode uint32) error {

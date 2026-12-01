@@ -38,6 +38,10 @@ func TestProtectedStoreCreatesRestrictedLayout(t *testing.T) {
 		{filepath.Join(root, trustDirectory), 0750},
 		{filepath.Join(root, servicesDirectory), 0750},
 		{filepath.Join(root, servicesDirectory, masterDirectory), 0750},
+		{filepath.Join(root, servicesDirectory, "master-internal_service_server"), 0750},
+		{filepath.Join(root, servicesDirectory, "master-internal_service_client"), 0750},
+		{filepath.Join(root, servicesDirectory, "nats-internal_service_server"), 0750},
+		{filepath.Join(root, servicesDirectory, "nats-internal_service_client"), 0750},
 	}
 	for _, directory := range directories {
 		info, err := os.Stat(directory.path)
@@ -81,6 +85,79 @@ func TestProtectedStoreWritesMasterKeyReadOnlyForService(t *testing.T) {
 		t.Fatal("store replaced an existing Master key")
 	}
 }
+
+func TestProtectedStoreStoresMasterCSRWithoutOverwriting(t *testing.T) {
+	store, root := newTestStore(t)
+	identity := Identity{
+		Purpose: PurposeBrowserHTTPS, Service: "master",
+		DNSNames: []string{"console.example.test"},
+	}
+	request, err := GenerateServiceCSR(identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreMasterKey(request.PrivateKeyPEM); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreMasterCSR(request.CSRPEM); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := store.ReadMasterCSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(restored, request.CSRPEM) {
+		t.Fatal("stored Master CSR differs from generated CSR")
+	}
+	if err := ValidateServiceCSR(restored, request.PrivateKeyPEM, identity); err != nil {
+		t.Fatalf("stored CSR/key pair failed validation: %v", err)
+	}
+	if err := store.StoreMasterCSR(request.CSRPEM); err == nil {
+		t.Fatal("store replaced an existing Master CSR")
+	}
+	path := filepath.Join(root, servicesDirectory, masterDirectory, masterCSRFile)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0640 {
+		t.Fatalf("Master CSR mode = %04o, want 0640", info.Mode().Perm())
+	}
+}
+
+
+func TestProtectedStoreStoresIntermediateCSRWithoutOverwriting(t *testing.T) {
+	store, root := newTestStore(t)
+	request, err := GenerateIntermediateCSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreIntermediateCSR(request.CSRPEM); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := store.ReadIntermediateCSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(restored, request.CSRPEM) {
+		t.Fatal("stored intermediate CSR differs from generated CSR")
+	}
+	if err := ValidateIntermediateCSR(restored, request.PrivateKeyPEM); err != nil {
+		t.Fatalf("stored CSR/key pair failed validation: %v", err)
+	}
+	if err := store.StoreIntermediateCSR(request.CSRPEM); err == nil {
+		t.Fatal("store replaced an existing intermediate CSR")
+	}
+	path := filepath.Join(root, trustDirectory, intermediateCSRFile)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0640 {
+		t.Fatalf("intermediate CSR mode = %04o, want 0640", info.Mode().Perm())
+	}
+}
+
 
 func TestProtectedStoreReadRejectsDirectoryModeDrift(t *testing.T) {
 	store, rootPath := newTestStore(t)
@@ -195,5 +272,73 @@ func TestProtectedStoreRejectsExpiredOrNonCATrustRoots(t *testing.T) {
 	}
 	if err := store.StoreTrustedRoots([]byte("not a certificate"), testNow()); err == nil {
 		t.Fatal("malformed trust root bundle was accepted")
+	}
+}
+
+func TestProtectedStoreKeepsInternalServiceIdentitiesInSeparateSlots(t *testing.T) {
+	store, root := newTestStore(t)
+	masterClient := Identity{
+		Purpose: PurposeInternalServiceClient, Service: "master",
+		DeploymentID: "deployment-01", NodeID: "master-01",
+	}
+	natsServer := Identity{
+		Purpose: PurposeInternalServiceServer, Service: "nats",
+		DeploymentID: "deployment-01", NodeID: "master-01",
+		DNSNames: []string{"nats.example.test"}, IPAddresses: []string{"192.0.2.20"},
+	}
+	natsClient := Identity{
+		Purpose: PurposeInternalServiceClient, Service: "nats",
+		DeploymentID: "deployment-01", NodeID: "master-01",
+	}
+	for _, identity := range []Identity{masterClient, natsServer, natsClient} {
+		request, err := GenerateServiceCSR(identity)
+		if err != nil {
+			t.Fatalf("generate %s/%s CSR: %v", identity.Service, identity.Purpose, err)
+		}
+		if err := store.StoreIdentityKey(identity, request.PrivateKeyPEM); err != nil {
+			t.Fatalf("store %s/%s key: %v", identity.Service, identity.Purpose, err)
+		}
+		if err := store.StoreIdentityCSR(identity, request.CSRPEM); err != nil {
+			t.Fatalf("store %s/%s CSR: %v", identity.Service, identity.Purpose, err)
+		}
+		key, err := store.ReadIdentityKey(identity)
+		if err != nil {
+			t.Fatalf("read %s/%s key: %v", identity.Service, identity.Purpose, err)
+		}
+		if !bytes.Equal(key, request.PrivateKeyPEM) {
+			t.Fatalf("%s/%s key changed after storage", identity.Service, identity.Purpose)
+		}
+		csr, err := store.ReadIdentityCSR(identity)
+		if err != nil {
+			t.Fatalf("read %s/%s CSR: %v", identity.Service, identity.Purpose, err)
+		}
+		if !bytes.Equal(csr, request.CSRPEM) {
+			t.Fatalf("%s/%s CSR changed after storage", identity.Service, identity.Purpose)
+		}
+		directory, err := identityDirectoryName(identity)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keyPath := filepath.Join(root, servicesDirectory, directory, masterKeyFile)
+		info, err := os.Stat(keyPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0640 {
+			t.Errorf("%s key mode = %04o, want 0640", keyPath, info.Mode().Perm())
+		}
+		if err := store.StoreIdentityKey(identity, request.PrivateKeyPEM); err == nil {
+			t.Errorf("%s/%s key slot allowed replacement", identity.Service, identity.Purpose)
+		}
+	}
+	if _, err := identityDirectoryName(Identity{
+		Purpose: PurposeEndpointDevice, Service: "agent", NodeID: "device-01",
+	}); err == nil {
+		t.Fatal("endpoint identity was accepted into server service-key storage")
+	}
+	if _, err := identityDirectoryName(Identity{
+		Purpose: PurposeInternalServiceClient, Service: "arbitrary", DeploymentID: "deployment-01", NodeID: "node-01",
+	}); err == nil {
+		t.Fatal("unknown service identity was accepted into protected storage")
 	}
 }

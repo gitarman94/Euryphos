@@ -126,6 +126,75 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div id="install-state" class="notice">Waiting to start.</div>
 <pre id="logs">No installer output yet.</pre>
 </section>
+<section id="pki-panel" class="hidden">
+<h2>Master browser HTTPS certificate</h2>
+<p class="help">Create the private key on the connected Master host, export only its certificate signing request, and import the customer-signed certificate chain. Private keys and passphrases never leave the target host.</p>
+<div class="notice warn">This workflow stores certificate material in protected PKI paths only. It does not activate a certificate, change HTTP listeners, or enable HTTPS. Those runtime changes are gated for P1.6.4.</div>
+<div class="grid">
+<div class="field full"><label for="pki-dns-names">DNS names in the browser certificate (comma-separated)</label><input id="pki-dns-names" maxlength="2048" placeholder="console.example.com, euryphos.example.com"></div>
+<div class="field full"><label for="pki-ip-addresses">IP addresses in the browser certificate (comma-separated, optional)</label><input id="pki-ip-addresses" maxlength="1024" placeholder="192.0.2.25, 2001:db8::25"></div>
+</div>
+<div class="actions"><button id="pki-create-csr-button" onclick="createMasterPKICSR()">Generate Master CSR on target</button><button class="secondary" id="pki-download-csr-button" onclick="downloadMasterPKICSR()" disabled>Download CSR</button><button class="secondary" id="pki-issue-internal-ca-button" onclick="issueMasterCertificateWithInternalCA()" disabled>Issue and store using Euryphos CA (inactive)</button></div>
+<div id="pki-csr-status" class="notice hidden"></div>
+<div id="pki-internal-issue-status" class="notice hidden"></div>
+<div class="field"><label for="pki-csr-output">Certificate signing request (public; private key remains on target)</label><textarea id="pki-csr-output" rows="8" readonly spellcheck="false"></textarea></div>
+<div class="field full"><label for="pki-certificate-chain">Customer-signed Master certificate chain PEM (leaf first, followed by issuing intermediates)</label><textarea id="pki-certificate-chain" rows="8" maxlength="1048576" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></div>
+<div class="field full"><label for="pki-trust-bundle">Customer trust root bundle PEM (required on first import; optional after a trust root is installed)</label><textarea id="pki-trust-bundle" rows="5" maxlength="1048576" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></div>
+<div class="actions"><button id="pki-import-button" onclick="importMasterPKICertificate()">Validate and import signed certificate</button></div>
+<div id="pki-import-status" class="notice hidden"></div>
+
+<hr>
+<h2>Internal service identities</h2>
+<p class="help">Provision distinct internal service identities for Master-to-NATS authentication, the NATS server listener, and a future NATS cluster client. Enter the deployment and node IDs exactly as recorded for this deployment. Server identities require DNS/IP SANs; client identities do not use endpoint SANs. Keys are generated and retained on the target Master.</p>
+<div class="notice warn">These certificates are stored inactive. NATS is not yet integrated or configured by this workflow, and no listener, mTLS policy, service account, or runtime trust setting is changed. The cluster client slot is preparatory only; multi-node operation remains unavailable.</div>
+<div class="grid">
+<div class="field full"><label for="pki-service-role">Internal service role</label><select id="pki-service-role">
+<option value="master|internal_service_client">Master → NATS client identity</option>
+<option value="nats|internal_service_server">NATS server identity</option>
+<option value="nats|internal_service_client">NATS cluster client identity (future cluster)</option>
+</select></div>
+<div class="field"><label for="pki-service-deployment-id">Deployment ID</label><input id="pki-service-deployment-id" maxlength="128" placeholder="deployment identifier"></div>
+<div class="field"><label for="pki-service-node-id">Node ID</label><input id="pki-service-node-id" maxlength="128" placeholder="node identifier"></div>
+<div class="field full"><label for="pki-service-dns-names">DNS SANs (required for server identity; comma-separated)</label><input id="pki-service-dns-names" maxlength="2048" placeholder="nats.example.com"></div>
+<div class="field full"><label for="pki-service-ip-addresses">IP SANs (optional; comma-separated)</label><input id="pki-service-ip-addresses" maxlength="1024" placeholder="192.0.2.26"></div>
+</div>
+<div class="actions"><button id="pki-service-csr-button" onclick="createInternalServicePKICSR()">Generate / retrieve internal service CSR</button><button class="secondary" id="pki-service-csr-download" onclick="downloadInternalServicePKICSR()" disabled>Download CSR</button><button class="secondary" id="pki-service-issue-button" onclick="issueInternalServiceCertificate()" disabled>Issue using Euryphos CA (inactive)</button></div>
+<div id="pki-service-csr-status" class="notice hidden"></div>
+<div id="pki-service-issue-status" class="notice hidden"></div>
+<div class="field"><label for="pki-service-csr-output">Internal service CSR (public; target-held private key is never exported)</label><textarea id="pki-service-csr-output" rows="8" readonly spellcheck="false"></textarea></div>
+<div class="field full"><label for="pki-service-certificate-chain">Customer-signed internal service certificate chain PEM (leaf first)</label><textarea id="pki-service-certificate-chain" rows="8" maxlength="1048576" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></div>
+<div class="field full"><label for="pki-service-trust-bundle">Customer trust root bundle PEM (required on first service import; must match installed trust afterwards)</label><textarea id="pki-service-trust-bundle" rows="5" maxlength="1048576" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></div>
+<div class="actions"><button id="pki-service-import-button" onclick="importInternalServiceCertificate()">Validate and import customer-signed service certificate</button></div>
+<div id="pki-service-import-status" class="notice hidden"></div>
+
+<hr>
+<h2>Optional: Euryphos two-tier private CA</h2>
+<p class="help">Use this path only when the deployment will use an Euryphos-managed CA. Customer PKI users can skip it. Run Setup on a trusted administrator workstation that is separate from the Master; do not create the offline root while running Setup on the Master host. The root is generated and signed locally by this Setup workstation; only its public certificate and the signed issuing chain are sent to the Master. The encrypted root-key export must be backed up offline with its passphrase stored separately.</p>
+<div class="notice warn">The online intermediate signing key remains root-only on the Master. The offline root private key is never sent to the Master. Installing this chain stores trust material only; it does not activate TLS or start signing leaf certificates.</div>
+<h3>1. Create the offline root on this workstation</h3>
+<div class="grid">
+<div class="field"><label for="pki-root-passphrase">Offline root passphrase (minimum 16 characters)</label><input id="pki-root-passphrase" type="password" minlength="16" maxlength="4096" autocomplete="new-password"></div>
+<div class="field"><label for="pki-root-passphrase-confirm">Confirm offline root passphrase</label><input id="pki-root-passphrase-confirm" type="password" minlength="16" maxlength="4096" autocomplete="new-password"></div>
+</div>
+<div class="actions"><button id="pki-root-create-button" onclick="createOfflineRoot()">Generate offline root</button><button class="secondary" id="pki-root-cert-download" onclick="downloadOfflineRootCertificate()" disabled>Download root-ca.crt</button><button class="secondary" id="pki-root-key-download" onclick="downloadOfflineRootEncryptedKey()" disabled>Download encrypted root-ca.key.age</button></div>
+<div id="pki-root-status" class="notice hidden"></div>
+<h3>2. Generate the online intermediate CSR on the Master</h3>
+<p class="help">The helper creates the intermediate private key in the root-only PKI directory and records the public CSR. Repeating this step returns the same CSR; it does not rotate the key.</p>
+<div class="actions"><button id="pki-intermediate-csr-button" onclick="createIntermediatePKICSR()">Generate / retrieve intermediate CSR</button><button class="secondary" id="pki-intermediate-csr-download" onclick="downloadIntermediatePKICSR()" disabled>Download intermediate CSR</button></div>
+<div id="pki-intermediate-csr-status" class="notice hidden"></div>
+<div class="field"><label for="pki-intermediate-csr-output">Online intermediate CSR (public; signing key remains on Master)</label><textarea id="pki-intermediate-csr-output" rows="8" readonly spellcheck="false"></textarea></div>
+<h3>3. Sign the intermediate CSR locally with the offline root</h3>
+<div class="grid">
+<div class="field"><label for="pki-root-certificate-file">Offline root certificate file (root-ca.crt)</label><input id="pki-root-certificate-file" type="file" accept=".crt,.pem,application/x-pem-file"></div>
+<div class="field"><label for="pki-root-encrypted-key-file">Encrypted offline root key file (root-ca.key.age)</label><input id="pki-root-encrypted-key-file" type="file" accept=".age,text/plain"></div>
+<div class="field full"><label for="pki-root-sign-passphrase">Offline root passphrase</label><input id="pki-root-sign-passphrase" type="password" maxlength="4096" autocomplete="off"></div>
+</div>
+<div class="actions"><button id="pki-sign-intermediate-button" onclick="signIntermediateLocally()">Sign intermediate CSR locally</button></div>
+<div id="pki-sign-intermediate-status" class="notice hidden"></div>
+<div class="field"><label for="pki-ca-chain-output">Public issuing chain (intermediate followed by root)</label><textarea id="pki-ca-chain-output" rows="10" readonly spellcheck="false"></textarea></div>
+<div class="actions"><button id="pki-install-intermediate-button" onclick="installIntermediateChain()" disabled>Install public issuing chain on Master</button></div>
+<div id="pki-install-intermediate-status" class="notice hidden"></div>
+</section>
 </main>
 <script>
 const setupToken="__EURYPHOS_SETUP_TOKEN__";
@@ -233,6 +302,8 @@ function renderPlan(plan){
  document.getElementById("plan-approval-result").classList.add("hidden");
 }
 function connected(){
+ const pkiPanel=document.getElementById("pki-panel");
+ if(pkiPanel)pkiPanel.classList.toggle("hidden",!targetState.existing_installation);
  const operationButton=document.getElementById("existing-operation-create-button");
  if(operationButton)operationButton.disabled=true;
  const operationStatus=document.getElementById("existing-operation-create-status");
@@ -1556,6 +1627,268 @@ async function refreshStatus(){
   else if(s.last_error){box.className="notice bad";box.textContent=s.last_error;clearInterval(pollHandle);document.getElementById("install-button").disabled=false}
  }catch(e){document.getElementById("install-state").textContent=e.message}
 }
+
+function splitPKISANs(id){
+ return document.getElementById(id).value.split(",").map(value=>value.trim()).filter(Boolean);
+}
+async function createMasterPKICSR(){
+ const button=document.getElementById("pki-create-csr-button");
+ const status=document.getElementById("pki-csr-status");
+ const output=document.getElementById("pki-csr-output");
+ button.disabled=true;status.className="notice";status.textContent="Generating a new private key on the Master host and creating its CSR through the verified SSH session…";status.classList.remove("hidden");
+ try{
+  const result=await api("/api/pki/create-master-csr",{
+   dns_names:splitPKISANs("pki-dns-names"),
+   ip_addresses:splitPKISANs("pki-ip-addresses")
+  });
+  if(!result.data.csr_pem||!result.data.csr_pem.includes("BEGIN CERTIFICATE REQUEST"))throw new Error("The target returned an invalid CSR.");
+  output.value=result.data.csr_pem;
+  document.getElementById("pki-download-csr-button").disabled=false;
+  document.getElementById("pki-issue-internal-ca-button").disabled=false;
+  status.className="notice good";status.textContent="CSR generated. The private key is stored on the target and was not transferred to this workstation. This key slot is create-once; use a reviewed replacement workflow rather than overwriting it.";
+ }catch(e){status.className="notice bad";status.textContent=e.message}
+ finally{button.disabled=false}
+}
+function downloadMasterPKICSR(){
+ const value=document.getElementById("pki-csr-output").value;
+ if(!value)return;
+ const blob=new Blob([value],{type:"application/pkcs10"});
+ const url=URL.createObjectURL(blob);
+ const link=document.createElement("a");link.href=url;link.download="euryphos-master.csr";
+ document.body.append(link);link.click();link.remove();URL.revokeObjectURL(url);
+}
+async function issueMasterCertificateWithInternalCA(){
+ const button=document.getElementById("pki-issue-internal-ca-button");
+ const status=document.getElementById("pki-internal-issue-status");
+ const csr=document.getElementById("pki-csr-output").value;
+ if(!csr){status.className="notice bad";status.textContent="Generate or retrieve the Master CSR first.";status.classList.remove("hidden");return}
+ button.disabled=true;status.className="notice";status.textContent="The Master helper is validating the CSR against its stored key and approved SANs, issuing through the installed intermediate, validating the chain and storing the leaf certificate inactive…";status.classList.remove("hidden");
+ try{
+  const result=await api("/api/pki/issue-master-certificate",{
+   dns_names:splitPKISANs("pki-dns-names"),
+   ip_addresses:splitPKISANs("pki-ip-addresses"),
+   csr_pem:csr
+  });
+  const data=result.data||{};
+  status.className="notice good";
+  status.textContent="Master certificate issued by the installed Euryphos intermediate and stored inactive. Fingerprint SHA-256: "+data.fingerprint_sha256+
+   " · serial: "+data.serial_number+" · expires: "+data.not_after+
+   ". No TLS listener or runtime trust setting was changed.";
+ }catch(e){status.className="notice bad";status.textContent=e.message}
+ finally{button.disabled=false}
+}
+async function importMasterPKICertificate(){
+ const button=document.getElementById("pki-import-button");
+ const status=document.getElementById("pki-import-status");
+ const chain=document.getElementById("pki-certificate-chain").value;
+ const trust=document.getElementById("pki-trust-bundle").value;
+ button.disabled=true;status.className="notice";status.textContent="Validating the exact Master identity, certificate chain, trust root, key pair, validity, SAN and EKU on the target…";status.classList.remove("hidden");
+ try{
+  const result=await api("/api/pki/import-master-certificate",{
+   dns_names:splitPKISANs("pki-dns-names"),
+   ip_addresses:splitPKISANs("pki-ip-addresses"),
+   certificate_chain_pem:chain,
+   trust_bundle_pem:trust
+  });
+  const data=result.data||{};
+  status.className="notice good";
+  status.textContent="Certificate chain validated and stored without activation. Fingerprint SHA-256: "+data.fingerprint_sha256+
+   " · serial: "+data.serial_number+" · expires: "+data.not_after+
+   ". HTTP listeners and runtime trust configuration are unchanged.";
+ }catch(e){status.className="notice bad";status.textContent=e.message}
+ finally{button.disabled=false}
+}
+
+
+
+let generatedInternalServiceCSR="";
+let generatedInternalServiceIdentity=null;
+function internalServicePKIRequest(){
+ const [service,purpose]=document.getElementById("pki-service-role").value.split("|");
+ const request={
+  service:service,
+  purpose:purpose,
+  deployment_id:document.getElementById("pki-service-deployment-id").value.trim(),
+  node_id:document.getElementById("pki-service-node-id").value.trim()
+ };
+ if(purpose==="internal_service_server"){
+  request.dns_names=splitPKISANs("pki-service-dns-names");
+  request.ip_addresses=splitPKISANs("pki-service-ip-addresses");
+ }
+ return request;
+}
+function requireGeneratedInternalServiceCSR(){
+ const request=internalServicePKIRequest();
+ if(!generatedInternalServiceCSR)throw new Error("Generate or retrieve the internal service CSR first.");
+ if(JSON.stringify(request)!==JSON.stringify(generatedInternalServiceIdentity))throw new Error("The selected role or identity fields changed after CSR generation. Generate or retrieve the CSR again for this exact identity.");
+ return request;
+}
+async function createInternalServicePKICSR(){
+ const button=document.getElementById("pki-service-csr-button");
+ const status=document.getElementById("pki-service-csr-status");
+ button.disabled=true;status.className="notice";status.textContent="Generating or retrieving the service-specific key and CSR on the Master through the verified SSH session…";status.classList.remove("hidden");
+ try{
+  const request=internalServicePKIRequest();
+  const result=await api("/api/pki/create-service-csr",request);
+  const csr=result.data.csr_pem;
+  if(!csr||!csr.includes("BEGIN CERTIFICATE REQUEST"))throw new Error("The target returned an invalid service CSR.");
+  generatedInternalServiceCSR=csr;
+  generatedInternalServiceIdentity=request;
+  document.getElementById("pki-service-csr-output").value=csr;
+  document.getElementById("pki-service-csr-download").disabled=false;
+  document.getElementById("pki-service-issue-button").disabled=false;
+  status.className="notice good";status.textContent="The service-specific CSR is ready. The private key remains in its separate protected target slot. Repeating this action retrieves the same CSR; it does not rotate the key.";
+ }catch(e){status.className="notice bad";status.textContent=e.message}
+ finally{button.disabled=false}
+}
+function downloadInternalServicePKICSR(){
+ if(!generatedInternalServiceCSR||!generatedInternalServiceIdentity)return;
+ const name="euryphos-"+generatedInternalServiceIdentity.service+"-"+generatedInternalServiceIdentity.purpose+".csr";
+ downloadTextFile(generatedInternalServiceCSR,name,"application/pkcs10");
+}
+async function issueInternalServiceCertificate(){
+ const button=document.getElementById("pki-service-issue-button");
+ const status=document.getElementById("pki-service-issue-status");
+ let request;
+ try{request=requireGeneratedInternalServiceCSR()}catch(e){status.className="notice bad";status.textContent=e.message;status.classList.remove("hidden");return}
+ request.csr_pem=generatedInternalServiceCSR;
+ button.disabled=true;status.className="notice";status.textContent="The target helper is checking the CSR against its role, deployment, node and stored key before signing and storing the inactive certificate…";status.classList.remove("hidden");
+ try{
+  const result=await api("/api/pki/issue-service-certificate",request);
+  const data=result.data||{};
+  status.className="notice good";status.textContent="Internal service certificate issued and stored inactive. Fingerprint SHA-256: "+data.fingerprint_sha256+" · serial: "+data.serial_number+" · expires: "+data.not_after+". No service listener or runtime trust was changed.";
+ }catch(e){status.className="notice bad";status.textContent=e.message}
+ finally{button.disabled=false}
+}
+async function importInternalServiceCertificate(){
+ const button=document.getElementById("pki-service-import-button");
+ const status=document.getElementById("pki-service-import-status");
+ let request;
+ try{request=requireGeneratedInternalServiceCSR()}catch(e){status.className="notice bad";status.textContent=e.message;status.classList.remove("hidden");return}
+ request.certificate_chain_pem=document.getElementById("pki-service-certificate-chain").value;
+ request.trust_bundle_pem=document.getElementById("pki-service-trust-bundle").value;
+ button.disabled=true;status.className="notice";status.textContent="Validating the customer chain, trust root, key pair, service role, deployment/node binding, SAN and EKU on the target…";status.classList.remove("hidden");
+ try{
+  const result=await api("/api/pki/import-service-certificate",request);
+  const data=result.data||{};
+  status.className="notice good";status.textContent="Customer-signed internal service certificate validated and stored inactive. Fingerprint SHA-256: "+data.fingerprint_sha256+" · serial: "+data.serial_number+" · expires: "+data.not_after+". A different existing trust bundle or certificate cannot be silently replaced.";
+ }catch(e){status.className="notice bad";status.textContent=e.message}
+ finally{button.disabled=false}
+}
+
+let generatedOfflineRootMaterial=null;
+function downloadTextFile(value,name,type){
+ if(!value)return;
+ const blob=new Blob([value],{type:type||"application/octet-stream"});
+ const url=URL.createObjectURL(blob);
+ const link=document.createElement("a");link.href=url;link.download=name;
+ document.body.append(link);link.click();link.remove();
+ setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+async function createOfflineRoot(){
+ const button=document.getElementById("pki-root-create-button");
+ const status=document.getElementById("pki-root-status");
+ const passphrase=document.getElementById("pki-root-passphrase").value;
+ const confirm=document.getElementById("pki-root-passphrase-confirm").value;
+ button.disabled=true;status.className="notice";status.textContent="Generating the root CA locally and encrypting its private-key export with age. The unencrypted key is held in memory only and is not written to disk.";status.classList.remove("hidden");
+ try{
+  const result=await api("/api/pki/create-offline-root",{passphrase,confirm_passphrase:confirm});
+  generatedOfflineRootMaterial=result.data;
+  document.getElementById("pki-root-cert-download").disabled=false;
+  document.getElementById("pki-root-key-download").disabled=false;
+  status.className="notice good";status.textContent="Offline root generated. Download both files, back them up offline, and store the passphrase separately. Do not upload the encrypted key to the Master.";
+ }catch(e){status.className="notice bad";status.textContent=e.message}
+ finally{
+  document.getElementById("pki-root-passphrase").value="";
+  document.getElementById("pki-root-passphrase-confirm").value="";
+  button.disabled=false;
+ }
+}
+function downloadOfflineRootCertificate(){
+ if(!generatedOfflineRootMaterial)return;
+ downloadTextFile(generatedOfflineRootMaterial.root_certificate_pem,"root-ca.crt","application/x-pem-file");
+}
+function base64ToBytes(value){
+ const binary=atob(value);const bytes=new Uint8Array(binary.length);
+ for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
+ return bytes;
+}
+function bytesToBase64(bytes){
+ let binary="";const chunkSize=0x8000;
+ for(let i=0;i<bytes.length;i+=chunkSize)binary+=String.fromCharCode(...bytes.subarray(i,i+chunkSize));
+ return btoa(binary);
+}
+function downloadBinaryFile(value,name,type){
+ const blob=new Blob([value],{type:type||"application/octet-stream"});
+ const url=URL.createObjectURL(blob);
+ const link=document.createElement("a");link.href=url;link.download=name;
+ document.body.append(link);link.click();link.remove();
+ setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function downloadOfflineRootEncryptedKey(){
+ if(!generatedOfflineRootMaterial)return;
+ const bytes=base64ToBytes(generatedOfflineRootMaterial.encrypted_root_key_age_base64);
+ downloadBinaryFile(bytes,"root-ca.key.age","application/octet-stream");
+}
+async function createIntermediatePKICSR(){
+ const button=document.getElementById("pki-intermediate-csr-button");
+ const status=document.getElementById("pki-intermediate-csr-status");
+ button.disabled=true;status.className="notice";status.textContent="Creating or retrieving the Master-held issuing key and CSR through the verified SSH session…";status.classList.remove("hidden");
+ try{
+  const result=await api("/api/pki/create-intermediate-csr",{});
+  if(!result.data.csr_pem||!result.data.csr_pem.includes("BEGIN CERTIFICATE REQUEST"))throw new Error("The target returned an invalid intermediate CSR.");
+  document.getElementById("pki-intermediate-csr-output").value=result.data.csr_pem;
+  document.getElementById("pki-intermediate-csr-download").disabled=false;
+  status.className="notice good";status.textContent="Intermediate CSR is ready. The private signing key remains in the Master host's root-only PKI directory.";
+ }catch(e){status.className="notice bad";status.textContent=e.message}
+ finally{button.disabled=false}
+}
+function downloadIntermediatePKICSR(){
+ const value=document.getElementById("pki-intermediate-csr-output").value;
+ downloadTextFile(value,"euryphos-online-intermediate.csr","application/pkcs10");
+}
+async function signIntermediateLocally(){
+ const button=document.getElementById("pki-sign-intermediate-button");
+ const status=document.getElementById("pki-sign-intermediate-status");
+ const rootFile=document.getElementById("pki-root-certificate-file").files[0];
+ const keyFile=document.getElementById("pki-root-encrypted-key-file").files[0];
+ const csr=document.getElementById("pki-intermediate-csr-output").value;
+ const passphrase=document.getElementById("pki-root-sign-passphrase").value;
+ if(!rootFile||!keyFile||!csr||!passphrase){status.className="notice bad";status.textContent="Select the offline root certificate and encrypted key, retrieve the intermediate CSR, and enter the offline root passphrase.";status.classList.remove("hidden");return}
+ button.disabled=true;status.className="notice";status.textContent="Decrypting the offline root key in local Setup memory and signing the CSR. The root key is not sent over SSH or to the Master.";status.classList.remove("hidden");
+ try{
+  const [rootCertificate,keyBuffer]=await Promise.all([rootFile.text(),keyFile.arrayBuffer()]);
+  const encryptedRootKeyBase64=bytesToBase64(new Uint8Array(keyBuffer));
+  const result=await api("/api/pki/sign-intermediate",{
+   root_certificate_pem:rootCertificate,
+   encrypted_root_key_age_base64:encryptedRootKeyBase64,
+   csr_pem:csr,
+   passphrase
+  });
+  if(!result.data.ca_chain_pem||!result.data.ca_chain_pem.includes("BEGIN CERTIFICATE"))throw new Error("The local signer returned an invalid issuing chain.");
+  document.getElementById("pki-ca-chain-output").value=result.data.ca_chain_pem;
+  document.getElementById("pki-install-intermediate-button").disabled=false;
+  status.className="notice good";status.textContent="Intermediate CSR signed locally. Only the public intermediate certificate and root certificate are in the output chain.";
+ }catch(e){status.className="notice bad";status.textContent=e.message}
+ finally{
+  document.getElementById("pki-root-sign-passphrase").value="";
+  button.disabled=false;
+ }
+}
+async function installIntermediateChain(){
+ const button=document.getElementById("pki-install-intermediate-button");
+ const status=document.getElementById("pki-install-intermediate-status");
+ const chain=document.getElementById("pki-ca-chain-output").value;
+ if(!chain){status.className="notice bad";status.textContent="Sign the online intermediate CSR with the offline root first.";status.classList.remove("hidden");return}
+ button.disabled=true;status.className="notice";status.textContent="Validating the intermediate/root chain against the Master-held intermediate key, then installing only public trust material…";status.classList.remove("hidden");
+ try{
+  const result=await api("/api/pki/install-intermediate",{ca_chain_pem:chain});
+  if(result.data.installed!==true)throw new Error("The Master did not confirm issuing-chain installation.");
+  status.className="notice good";status.textContent="The online issuing chain and public trust root are installed. The intermediate private key remains root-only on the Master. No leaf was issued and no TLS listener or runtime trust was activated.";
+ }catch(e){status.className="notice bad";status.textContent=e.message}
+ finally{button.disabled=false}
+}
+
 refreshStatus();
 </script>
 </body></html>

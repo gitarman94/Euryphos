@@ -165,6 +165,36 @@ This section remains the authoritative implementation contract. The first implem
 
 **Not yet implemented or qualified:** Setup does not invoke the helper; no CSR export/import screen or operator workflow exists; the helper currently stores Master service material only (NATS/endpoint storage policy remains future work); offline root commands currently require a Linux workstation; age CLI interoperability, low-disk/fsync/rename fault injection, actual target ownership/SELinux validation and the full recovery drill remain outstanding. No certificate is activated. HTTPS/mTLS, Maintenance certificate inventory/renewal and listener rollback remain P1.6.4 work. Do not use this branch to configure or expose a production listener.
 
+### P1.6.3 Setup certificate workflows — current implementation
+
+The dependent P1.6.3 work is on `p1.6.3/setup-cert-workflows` in draft [PR #7](https://github.com/gitarman94/Euryphos/pull/7), stacked on P1.6.2 [PR #6](https://github.com/gitarman94/Euryphos/pull/6). PR #6 must merge before PR #7.
+
+**Customer-PKI Master browser HTTPS flow**
+- Local-token-protected routes: `POST /api/pki/create-master-csr`, `POST /api/pki/import-master-certificate`, and `POST /api/pki/issue-master-certificate`.
+- The Master generates and stores its own key/CSR under `/etc/euryphos/pki/services/master`; only the public CSR and public certificate data cross the verified SSH session.
+- Customer-signed leaf/issuer chain and optional public trust bundle are validated against the stored key and exact browser identity before inactive storage.
+
+**Euryphos-managed two-tier CA**
+- `POST /api/pki/create-offline-root` generates a P-256 offline root on the Setup workstation and returns the public root cert plus an age/scrypt-encrypted private-key export. The UI decodes the JSON base64 transport back to the exact binary `root-ca.key.age` download. The operator must run Setup on a trusted admin workstation separate from the Master and keep the encrypted export and passphrase separately backed up.
+- `POST /api/pki/create-intermediate-csr` creates/retrieves the intermediate key and CSR on the Master. The private key remains `/etc/euryphos/pki/private/intermediate.key`, root:root 0600; the public CSR is `/etc/euryphos/pki/trust/intermediate.csr`, root:euryphos 0640.
+- `POST /api/pki/sign-intermediate` decrypts the offline root in local memory and signs the Master CSR locally. The root private key is not written unencrypted to disk and is never sent to the Master.
+- `POST /api/pki/install-intermediate` installs only the public intermediate/root chain. A retry may complete a missing matching trust file, but different pre-existing trust material is never overwritten.
+- The Master leaf helper verifies the CSR against the key held on the Master, validates the installed CA chain and stores the 90-day leaf plus intermediate chain inactive. Retry returns the same certificate metadata and bytes.
+
+**Internal service identity workflows**
+- Local-token-protected Setup routes: `POST /api/pki/create-service-csr`, `POST /api/pki/issue-service-certificate`, and `POST /api/pki/import-service-certificate`.
+- Supported internal roles are `master/internal_service_client`, `nats/internal_service_server`, and `nats/internal_service_client`. The last is preparation for a future NATS cluster client, not current multi-node support.
+- Each role has a distinct fixed directory under `/etc/euryphos/pki/services`: `master-internal_service_client`, `nats-internal_service_server`, and `nats-internal_service_client`. Target-side helper commands generate the role's private key and CSR; Setup receives only the public CSR. Identities must include deployment ID and node ID. Server identity CSR requires DNS/IP SANs; client roles reject those endpoint SANs. Purpose-specific serverAuth/clientAuth EKUs and deployment/node-bound URI SANs are enforced by the shared PKI identity primitives.
+- Setup can issue these internal leaves through the installed Euryphos intermediate or import customer-signed public chain/trust. CSR creation and matching certificate issuance/import are retry-safe. Partial key/CSR state and different pre-existing trust/certificates fail closed; no key or certificate overwrite/rotation is offered.
+- **Important permission boundary:** internal service keys are currently stored root-owned, mode 0640, readable by the existing `euryphos` service group. This provides per-role file separation, not a separate NATS OS user/group. Dedicated NATS account/group permissions must be added with the NATS runtime and host installer; no NATS service is configured by P1.6.3.
+
+**Validation and remaining qualification**
+- The current multi-role implementation and customer-PKI no-side-effect import fixes passed complete GitHub Actions at code head `3a9772cc63d31651ca7edeca0ce3fdbff0eaf1d0` ([run 46658245541](https://github.com/gitarman94/Euryphos/actions/runs/46658245541), [run 46658235197](https://github.com/gitarman94/Euryphos/actions/runs/46658235197)). Both runs passed `go test ./...`, `go vet ./...`, shell checks, Linux release packaging, installer/provenance checks, server/helper builds and Setup Linux/Windows/macOS builds.
+- P1.6.3 remaining work: a reviewed certificate/key replacement transaction with staging, overlap, health checks and rollback; revocation/disablement semantics; encrypted backup and tested offline-root/intermediate recovery; injected low-disk/fsync/rename/partial-write failures; and qualification of actual target owner/mode/SELinux behavior. Dedicated NATS OS account/group handling must be aligned with the NATS runtime implementation.
+
+**Strict boundary:** Setup stores inactive certificate material only. These operations do not enable HTTPS, configure NATS, enforce TLS/mTLS, change listener settings, modify SQLite schema, restart services or claim that the running deployment uses these certificates. No live target is modified by the code changes in this PR.
+
+ 
 ### Trust hierarchy
 
 1. **Customer PKI:** preferred for enterprise deployments. The destination host generates its own private key and CSR. The CSR leaves the host; the customer's PKI signs it; Setup imports the resulting leaf certificate and issuer chain. Euryphos never asks for the customer's CA private key.

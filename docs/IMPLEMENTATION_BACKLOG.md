@@ -201,14 +201,21 @@ P1.6.2 will implement CA/CSR/key generation primitives, protected file operation
 
 ### P1.6.3 Setup certificate workflows
 
-- Upload CA/public certificate chains and signed leaf certificates through protected upload handling.
-- Generate local keys and CSRs, export CSRs for customer signing and import the signed response.
-- Offer generation of an internal self-signed private service CA for deployments that need an internal trust setup.
-- Validate PEM parsing, key/certificate match, chain, validity period, SAN, EKU, algorithm and file permissions before activation.
-- Stage replacements atomically, test the affected connections and roll back on failure.
-- Never log, display, return or place private key material in ordinary application settings.
-- Acceptance: malformed, mismatched, expired or wrong-role certificates are rejected without changing the active certificate.
+**Current implementation (branch `p1.6.3/setup-cert-workflows`, draft PR #7 stacked on P1.6.2 PR #6):**
 
+- **Customer-PKI Master browser HTTPS:** the Master generates and retains its private key and CSR. Setup imports a customer-signed leaf/issuer chain and optional public trust bundle; the target validates exact purpose/SAN/EKU, chain/trust, validity and key match before storing inactive material.
+- **Euryphos-managed two-tier CA:** local Setup generates the offline P-256 root and age/scrypt-encrypted private-key export. The root key is backed up offline with its passphrase stored separately. Setup creates/retrieves the online intermediate CSR on the Master, signs it locally with the offline root, and sends only the public intermediate/root chain back to the Master. The intermediate private key remains root-only.
+- **Master browser leaf:** Setup invokes the fixed helper to issue a 90-day leaf from the target-held CSR and stored key. The leaf plus intermediate chain is validated and stored inactive. Repeated issuance returns the matching stored certificate rather than generating a new serial.
+- **Additional internal identities:** separate CSR/key/certificate slots are implemented for `master/internal_service_client` (Master-to-NATS client), `nats/internal_service_server` (NATS listener), and `nats/internal_service_client` (future NATS cluster client). Identities are bound to deployment ID and node ID through the typed identity and URI SAN. Server identities require DNS/IP SANs and serverAuth EKU; clients reject endpoint SANs and use clientAuth EKU.
+- **Customer PKI and internal CA for service identities:** local-token-protected Setup routes create/retrieve each CSR, issue through the installed intermediate, or import a customer-signed leaf chain plus public trust bundle. The target generates and retains private keys; no customer CA private key is requested or transferred. CSR retrieval, issuance and identical imports are retry-safe.
+- **Storage isolation / current limitation:** service and purpose use separate fixed directories under `/etc/euryphos/pki/services`. The current files are root-owned and readable by the existing `euryphos` group; this is not yet a dedicated NATS service-account boundary. Dedicated service users/groups must be designed and qualified together with the future NATS runtime/installer.
+- **No silent replacement:** partial or mismatched key/CSR state is rejected. Existing different trust roots, service keys or leaf certificates are not overwritten. Certificate/key rotation with overlap, rollback and revocation is a separate lifecycle operation and is not implemented here.
+- **Boundaries:** the offline root private key never reaches the Master, and the unprivileged Master service cannot read the online intermediate key. All browser and internal service certificates remain inactive. No HTTP/TLS listener, NATS runtime, mTLS policy, runtime trust, SQLite schema or service state is changed.
+
+The multi-role code and regression tests passed the full GitHub Actions validation job at code head `3a9772cc63d31651ca7edeca0ce3fdbff0eaf1d0` ([run 46658245541](https://github.com/gitarman94/Euryphos/actions/runs/46658245541), [run 46658235197](https://github.com/gitarman94/Euryphos/actions/runs/46658235197)). Both runs passed `go test ./...`, `go vet ./...`, shell checks, Linux release packaging, installer/provenance checks, server/helper builds and Setup Linux/Windows/macOS builds. Tests cover separate service identity slots, target-key-bound CSR storage, idempotent issuance/import, identity substitution rejection, customer trust replacement refusal and no trust side effect after a rejected certificate replacement.
+
+**Still open within P1.6.3:** approved certificate/key replacement and rotation with rollback; offline-root/intermediate backup and recovery drills; low-disk/fsync/rename failure injection; and actual target ownership/mode/SELinux qualification. Dedicated OS service users/groups wait for NATS runtime integration. HTTPS/mTLS listener activation and Maintenance renewal/inventory remain P1.6.4.
+ 
 ### P1.6.4 Runtime trust enforcement and Maintenance lifecycle
 
 - Add HTTPS for the Main Server UI/API and verified TLS/mTLS where required; do not provide a trust-all or `TrustServerCertificate` bypass.
