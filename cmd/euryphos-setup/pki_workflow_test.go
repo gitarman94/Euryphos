@@ -234,3 +234,20 @@ func TestSetupNATSActivationRequestRequiresExactLoopbackServerIdentity(t *testin
 		t.Fatal("DNS SAN was accepted for the loopback-only NATS listener")
 	}
 }
+
+
+func TestNATSActivationFingerprintRequiresExactSHA256Hex(t *testing.T) {
+	valid := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	got, err := validateNATSActivationFingerprint(" "+strings.ToUpper(valid)+" ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != valid {
+		t.Fatalf("normalized fingerprint = %q, want %q", got, valid)
+	}
+	for _, invalid := range []string{"", "abcd", strings.Repeat("z", 64), strings.Repeat("a", 63)} {
+		if _, err := validateNATSActivationFingerprint(invalid); err == nil {
+			t.Errorf("invalid fingerprint %q was accepted", invalid)
+		}
+	}
+}
