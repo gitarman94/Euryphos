@@ -37,7 +37,7 @@ func TestPendingLeafIsRootOnlyAndDoesNotOverwrite(t *testing.T) {
 		if info.Mode().Perm() != 0700 {
 			t.Fatalf("%s mode = %04o, want 0700", directory, info.Mode().Perm())
 		}
-		if info.Sys().(*syscall.Stat_t).Uid != os.Getuid() {
+		if info.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
 			t.Fatalf("%s owner is not the test root owner", directory)
 		}
 	}
