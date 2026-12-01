@@ -161,11 +161,11 @@ func TestSignOfflineIntermediateRejectsWrongPassphraseAndWrongCSR(t *testing.T) 
 		body signIntermediateRequest
 	}{
 		{name: "wrong passphrase", body: signIntermediateRequest{
-			RootCertificatePEM: string(root.CertificatePEM), EncryptedRootKey: string(encrypted),
+			RootCertificatePEM: string(root.CertificatePEM), EncryptedRootKeyBase64: base64.StdEncoding.EncodeToString(encrypted),
 			CSRPEM: string(intermediate.CSRPEM), Passphrase: "incorrect-passphrase",
 		}},
 		{name: "wrong CSR purpose", body: signIntermediateRequest{
-			RootCertificatePEM: string(root.CertificatePEM), EncryptedRootKey: string(encrypted),
+			RootCertificatePEM: string(root.CertificatePEM), EncryptedRootKeyBase64: base64.StdEncoding.EncodeToString(encrypted),
 			CSRPEM: string(wrongIdentity.CSRPEM), Passphrase: passphrase,
 		}},
 	}
