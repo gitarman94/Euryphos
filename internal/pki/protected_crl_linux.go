@@ -45,7 +45,7 @@ func (s *ProtectedStore) StoreCertificateRevocationList(crlPEM []byte, now time.
 	path := filepath.Join(s.rootPath, trustDirectory, intermediateCRLFile)
 	existing, readErr := readProtectedFile(path, s.rootUID, s.rootGID, 0644, MaxCRLBytes)
 	if readErr == nil {
-		old, inspectErr := InspectCertificateRevocationList(issuerPEM, existing, now)
+		old, inspectErr := InspectCertificateRevocationListForUpdate(issuerPEM, existing, now)
 		if inspectErr != nil { return fmt.Errorf("existing stored CRL is invalid; refusing replacement: %w", inspectErr) }
 		if bytes.Equal(existing, crlPEM) { return nil }
 		oldNumber, okOld := new(big.Int).SetString(old.Number, 10)
