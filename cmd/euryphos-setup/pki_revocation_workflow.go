@@ -25,14 +25,20 @@ type setupPKIInventoryCertificate struct {
 	SerialNumber string `json:"serial_number"`
 	Subject string `json:"subject"`
 	Issuer string `json:"issuer"`
+	NotBefore time.Time `json:"not_before"`
 	NotAfter time.Time `json:"not_after"`
+	DNSNames []string `json:"dns_names,omitempty"`
+	IPAddresses []string `json:"ip_addresses,omitempty"`
+	URISANs []string `json:"uri_sans,omitempty"`
 }
 
 type setupPKIInventory struct {
+	GeneratedAt time.Time `json:"generated_at"`
 	CRLStatus string `json:"crl_status"`
-	CRLNumber string `json:"crl_number"`
-	CRLNextUpdate time.Time `json:"crl_next_update"`
-	CRLRevokedCount int `json:"crl_revoked_count"`
+	CRLIssuer string `json:"crl_issuer,omitempty"`
+	CRLNumber string `json:"crl_number,omitempty"`
+	CRLNextUpdate time.Time `json:"crl_next_update,omitempty"`
+	CRLRevokedCount int `json:"crl_revoked_count,omitempty"`
 	Certificates []setupPKIInventoryCertificate `json:"certificates"`
 	PrivateKeysExposed bool `json:"private_keys_exposed"`
 }
@@ -195,13 +201,13 @@ func (a *setupApp) approvePKIRevocation(w http.ResponseWriter,r *http.Request) {
 	if record.State!="approval_pending" || !record.ExpiresAt.After(now) {
 		writeSetupPKIError(w,http.StatusConflict,errors.New("revocation review is no longer pending or has expired")); return
 	}
-	_,phrase,phraseHash,err:=setupPKIRevocationApprovalMaterial(setupPKIRevocationDigestPayload{
+	digest,phrase,phraseHash,err:=setupPKIRevocationApprovalMaterial(setupPKIRevocationDigestPayload{
 		OperationID:record.OperationID,Target:record.Target,Slot:record.Slot,SerialNumber:record.SerialNumber,
 		FingerprintSHA256:record.FingerprintSHA256,ExpectedCRLNumber:record.ExpectedCRLNumber,
 		ReasonCode:record.ReasonCode,ExpiresAt:record.ExpiresAt,
 	})
 	if err!=nil { writeSetupPKIError(w,http.StatusInternalServerError,err); return }
-	if request.ApprovalPhrase!=phrase || phraseHash!=record.ApprovalPhraseSHA256 {
+	if request.ApprovalPhrase!=phrase || phraseHash!=record.ApprovalPhraseSHA256 || digest!=record.ReviewDigestSHA256 {
 		writeSetupPKIError(w,http.StatusForbidden,errors.New("typed approval phrase does not match this exact certificate review")); return
 	}
 	client,useSudo,state,err:=a.setupPKITargetSnapshot()
