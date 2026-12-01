@@ -32,6 +32,7 @@ type helperRequest struct {
 	OperationID         string       `json:"operation_id,omitempty"`
 	ExpectedPreviousFingerprint  string `json:"expected_previous_fingerprint,omitempty"`
 	ExpectedCandidateFingerprint string `json:"expected_candidate_fingerprint,omitempty"`
+	ExpectedApprovalDigestSHA256 string `json:"expected_approval_digest_sha256,omitempty"`
 }
 
 func main() {
@@ -43,7 +44,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: euryphos-pki root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate|create-renewal-csr|issue-renewal-certificate|stage-renewal-certificate|inspect-renewal|approve-renewal")
+		return errors.New("usage: euryphos-pki root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate|create-renewal-csr|issue-renewal-certificate|stage-renewal-certificate|inspect-renewal|approve-renewal|activate-renewal|recover-master-activation")
 	}
 	switch args[0] {
 	case "root-create":
@@ -76,6 +77,10 @@ func run(args []string) error {
 		return runInspectRenewal(args[1:])
 	case "approve-renewal":
 		return runApproveRenewal(args[1:])
+	case "activate-renewal":
+		return runActivateRenewal(args[1:])
+	case "recover-master-activation":
+		return runRecoverMasterActivation(args[1:])
 	default:
 		return fmt.Errorf("unsupported operation %q", args[0])
 	}
