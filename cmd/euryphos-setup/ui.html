@@ -1246,15 +1246,61 @@ async function inspectExistingDeploymentActivationTransactionFromUI(operation,st
   status.className="notice";status.textContent="Read-only inspection of the current release link, service, systemd unit/configuration and SQLite state. No recovery or mutation will be attempted.";
   status.classList.remove("hidden");
   try{
-   const result=await api("/api/inspect-existing-deployment-activation-transaction",{operation_id:operation.id});
-   const data=result.data||{};
+   const data=await api("/api/inspect-existing-deployment-activation-transaction",{operation_id:operation.id});
    status.className="notice bad";
    status.textContent="Remote classification: "+(data.status||"unknown")+". "+(data.message||"The operation remains blocked pending manual review.");
+   const prior=status.parentNode.querySelector("[data-activation-reconcile]");
+   if(prior)prior.remove();
+   const allowed=["candidate_release_active","candidate_release_selected_service_remains_inactive","previous_release_restored"];
+   if(allowed.includes(data.status)&&data.final_backup_verified===true&&data.rollback_inputs_verified===true){
+    const panel=document.createElement("div");panel.setAttribute("data-activation-reconcile","1");panel.className="detail-item";
+    const expected="RECONCILE EURYPHOS OPERATION "+operation.id+" AS "+data.status;
+    const note=document.createElement("p");note.textContent="The read-only inspector verified this state and both target-side rollback inputs. To accept only this observed state into the workstation journal, select the exact off-host snapshot again and type: "+expected+". This action does not change the remote host.";
+    const file=document.createElement("input");file.type="file";file.accept=".sqlite,application/octet-stream";file.setAttribute("aria-label","Reselect exact off-host final SQLite rollback snapshot for journal reconciliation");
+    const destination=document.createElement("input");destination.type="text";destination.maxLength=128;destination.value=(operation.existing_operation||{}).final_rollback_offhost_destination||"";destination.placeholder="Previously verified off-host destination label";
+    const confirmation=document.createElement("input");confirmation.type="text";confirmation.maxLength=220;confirmation.placeholder=expected;confirmation.setAttribute("aria-label","Type exact activation reconciliation phrase");
+    const accept=document.createElement("button");accept.type="button";accept.textContent="Accept verified observed state (journal only)";
+    const result=document.createElement("p");result.className="notice hidden";
+    accept.onclick=()=>reconcileExistingDeploymentActivationTransactionFromUI(operation,data.status,file,destination,confirmation,result,accept);
+    panel.append(note,file,destination,confirmation,accept,result);status.parentNode.insertBefore(panel,status.nextSibling);
+   }else{
+    const note=document.createElement("p");note.className="tiny muted";
+    note.textContent="This state is mixed, unknown, or missing a verified recovery input. The journal remains interrupted. No automatic replay or journal reconciliation is available.";
+    status.parentNode.insertBefore(note,status.nextSibling);
+   }
    await refreshStatus();
   }catch(e){
    status.className="notice bad";status.textContent=e.message+". The operation remains blocked.";
   }finally{
    button.disabled=false;button.textContent="Inspect interrupted activation transaction (read-only)";
+  }
+}
+async function reconcileExistingDeploymentActivationTransactionFromUI(operation,state,fileInput,destinationInput,confirmationInput,status,button){
+  const file=fileInput.files&&fileInput.files[0];
+  const record=operation.existing_operation||{};
+  const destination=destinationInput.value.trim();
+  const confirmation=confirmationInput.value.trim();
+  const expected="RECONCILE EURYPHOS OPERATION "+operation.id+" AS "+state;
+  if(!file){status.className="notice bad";status.textContent="Select the exact off-host final SQLite rollback snapshot.";status.classList.remove("hidden");return}
+  if(file.name!==record.final_rollback_backup_name){status.className="notice bad";status.textContent="The filename must match "+record.final_rollback_backup_name+".";status.classList.remove("hidden");return}
+  if(Number(file.size)!==Number(record.final_rollback_backup_size_bytes)){status.className="notice bad";status.textContent="The selected file size does not match the final rollback snapshot.";status.classList.remove("hidden");return}
+  if(destination!==record.final_rollback_offhost_destination){status.className="notice bad";status.textContent="The destination label must match the verified off-host recovery record.";status.classList.remove("hidden");return}
+  if(confirmation!==expected){status.className="notice bad";status.textContent="Type the exact reconciliation phrase shown above.";status.classList.remove("hidden");return}
+  const body=new FormData();body.append("backup_file",file,file.name);body.append("destination",destination);
+  const url="/api/reconcile-existing-deployment-activation?operation_id="+encodeURIComponent(operation.id)+
+    "&state="+encodeURIComponent(state)+"&confirmation="+encodeURIComponent(confirmation);
+  button.disabled=true;button.textContent="Rechecking and recording observed state…";
+  status.className="notice";status.textContent="Rechecking the target, signed payload, release, rollback inputs and selected off-host snapshot. No remote mutation will be performed.";status.classList.remove("hidden");
+  try{
+   const response=await fetch(url,{method:"POST",headers:{"X-Euryphos-Setup-Token":setupToken},body,cache:"no-store"});
+   const data=await response.json().catch(()=>({error:"Unexpected local Setup response"}));
+   if(!response.ok)throw new Error(data.error||"The activation outcome could not be reconciled");
+   status.className="notice good";status.textContent=data.message||"The journal was reconciled from the verified remote state.";
+   await refreshStatus();
+  }catch(e){
+   status.className="notice bad";status.textContent=e.message+". The interrupted operation remains blocked unless the journal records a verified receipt.";
+  }finally{
+   button.disabled=false;button.textContent="Accept verified observed state (journal only)";
   }
 }
 async function captureExistingOperationActivationBaseline(operation,fileInput,destinationInput,status,button){
