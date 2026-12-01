@@ -42,6 +42,7 @@ type existingOperationActivationTransactionDigestPayload struct {
 	ManifestSHA256        string
 	LiveIdentitySHA256    string
 	ActivationBaselineSHA string
+	ExecutionPreflightSHA string
 	QuiescenceReceiptSHA  string
 	RollbackInputsSHA     string
 	FinalBackupSHA        string
@@ -552,6 +553,7 @@ if receipt.State == "not_activated" && (receipt.CurrentReleasePath != record.Act
 		ManifestSHA256: operation.ManifestSHA256,
 		LiveIdentitySHA256: operation.LiveIdentitySHA256,
 		ActivationBaselineSHA: record.ActivationBaseline.Digest,
+		ExecutionPreflightSHA: record.ActivationExecutionPreflightSHA256,
 		QuiescenceReceiptSHA: record.ServiceQuiescenceReceiptSHA256,
 		RollbackInputsSHA: record.RollbackInputsReceiptSHA256,
 		FinalBackupSHA: record.FinalRollbackBackupSHA256,
