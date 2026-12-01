@@ -1,0 +1,44 @@
+[Unit]
+Description=Euryphos internal NATS messaging service
+Documentation=https://docs.nats.io/
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/euryphos/nats/nats.conf
+
+[Service]
+Type=simple
+User=nats
+Group=nats
+WorkingDirectory=/var/lib/nats
+ExecStartPre=/usr/bin/test -r /etc/euryphos/pki/services/nats-internal_service_server/tls.crt
+ExecStartPre=/usr/bin/test -r /etc/euryphos/pki/services/nats-internal_service_server/tls.key
+ExecStartPre=/usr/bin/test -r /etc/euryphos/pki/trust/trust-roots.pem
+ExecStart=/opt/euryphos/components/nats/v2.15.3/nats-server --config /etc/euryphos/nats/nats.conf
+Restart=on-failure
+RestartSec=5s
+KillSignal=SIGTERM
+TimeoutStopSec=30s
+LimitNOFILE=65536
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+LockPersonality=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+ReadOnlyPaths=/etc/euryphos/nats /etc/euryphos/pki
+ReadWritePaths=/var/lib/nats
+
+[Install]
+WantedBy=multi-user.target
