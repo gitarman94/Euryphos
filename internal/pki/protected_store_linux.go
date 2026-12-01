@@ -536,7 +536,8 @@ func ensureDirectoryWithLegacy(path string, uid, gid, mode, legacyGID, legacyMod
 	if err := unix.Fstat(fd, &stat); err != nil {
 		return err
 	}
-	if stat.Mode&unix.S_IFMT != unix.S_IFDIR || stat.Uid != uid || stat.Gid != legacyGID || stat.Mode&07777 != legacyMode {
+	if stat.Mode&unix.S_IFMT != unix.S_IFDIR || stat.Uid != uid ||
+		(stat.Gid != legacyGID && stat.Gid != gid) || stat.Mode&07777 != legacyMode {
 		return errors.New("existing PKI directory does not match the one permitted legacy ownership state")
 	}
 	if err := unix.Fchown(fd, int(uid), int(gid)); err != nil {
@@ -578,7 +579,7 @@ func migrateProtectedFileGroup(path string, uid, oldGID, newGID, mode uint32, ma
 	if stat.Gid == newGID && stat.Mode&07777 == mode {
 		return nil
 	}
-	if stat.Gid != oldGID || stat.Mode&07777 != 0640 {
+	if (stat.Gid != oldGID && stat.Gid != newGID) || stat.Mode&07777 != 0640 {
 		return errors.New("NATS PKI file does not match the one permitted legacy ownership state")
 	}
 	if err := unix.Fchown(fd, int(uid), int(newGID)); err != nil {
