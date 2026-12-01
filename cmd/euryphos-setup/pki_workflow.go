@@ -469,12 +469,12 @@ func (a *setupApp) configureNATS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var result struct {
-		Ready           bool     \`json:"ready"\`
-		ConfigPath      string   \`json:"config_path"\`
-		Listen          string   \`json:"listen"\`
-		Authentication  string   \`json:"authentication"\`
-		AllowedSubjects []string \`json:"allowed_subjects"\`
-		ServiceStarted  bool     \`json:"service_started"\`
+		Ready           bool     `json:"ready"`
+		ConfigPath      string   `json:"config_path"`
+		Listen          string   `json:"listen"`
+		Authentication  string   `json:"authentication"`
+		AllowedSubjects []string `json:"allowed_subjects"`
+		ServiceStarted  bool     `json:"service_started"`
 	}
 	if err := decodeSetupPKIJSON(bytes.NewReader(output), &result); err != nil {
 		writeSetupPKIError(w, http.StatusBadGateway, fmt.Errorf("remote helper returned invalid NATS configuration receipt: %w", err))
