@@ -308,7 +308,7 @@ func (a *setupApp) executeExistingDeploymentActivation(w http.ResponseWriter, r 
 		return
 	}
 	if record.ActivationBaseline == nil || record.ActivationExecutionPreflightAt != nil ||
-		record.ActivationTransactionAt != nil || record.FinalRollbackOffHostVerifiedAt == nil ||
+		record.ActivationTransactionAt != nil || record.FinalRollbackOffHostVerifiedAt == nil || record.RollbackInputsAt == nil ||
 		operation.Status != setupOperationApproved || operation.RequiresInspection {
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "a clean approved operation with an unused final recovery gate is required"})
 		return
@@ -481,19 +481,23 @@ func (a *setupApp) executeExistingDeploymentActivation(w http.ResponseWriter, r 
 		return
 	}
 	nonce := hex.EncodeToString(nonceBytes[:])
-	command, err := buildExistingOperationActivationTransactionCommand(operation, payload.Files, nonce, useSudo)
-	if err != nil {
+	if _, err := buildExistingOperationActivationTransactionCommand(operation, payload.Files, nonce, useSudo); err != nil {
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "activation transaction command failed its local safety gates: " + err.Error()})
 		return
 	}
-	_ = command // The runner rebuilds the same deterministic, validated command.
 
 	if err := a.journal.update(operationID, func(current *setupOperation) error {
 		if current.Status != setupOperationApproved || current.RequiresInspection ||
 			current.ExistingOperation == nil ||
-			current.ExistingOperation.ActivationExecutionPreflightSHA256 != operation.ExistingOperation.ActivationExecutionPreflightSHA256 ||
+			current.ExistingOperation.ActivationExecutionPreflightAt != nil ||
 			current.ExistingOperation.ActivationTransactionAt != nil {
 			return errors.New("the operation changed before activation transaction start")
+		}
+		if err := recordExistingOperationActivationExecutionPreflight(current, evidence, offHost, inspection, preflightAt); err != nil {
+			return err
+		}
+		if current.ExistingOperation.ActivationExecutionPreflightSHA256 != operation.ExistingOperation.ActivationExecutionPreflightSHA256 {
+			return errors.New("the activation execution preflight changed before it could be persisted")
 		}
 		if len(current.Steps) >= 20 {
 			return errors.New("the operation journal has no room for an activation transaction step")
