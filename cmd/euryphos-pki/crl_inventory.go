@@ -100,10 +100,21 @@ func inspectPKIInventory(store *pki.ProtectedStore, now time.Time) (pkiInventory
 	var issuerPEM []byte
 	var crlPEM []byte
 	if chainErr==nil {
-		block,_:=pem.Decode(chain)
-		if block==nil || block.Type!="CERTIFICATE" { result.CRLStatus="invalid" } else if issuer,parseErr:=x509.ParseCertificate(block.Bytes); parseErr!=nil {
+		intermediateKey,keyErr:=store.ReadIntermediateKey()
+		if keyErr!=nil {
 			result.CRLStatus="invalid"
-		} else { issuerPEM=pem.EncodeToMemory(&pem.Block{Type:"CERTIFICATE",Bytes:issuer.Raw}) }
+		} else {
+			_,_,bundleErr:=pki.ValidateIntermediateBundle(chain,intermediateKey,now)
+			zero(intermediateKey)
+			if bundleErr!=nil {
+				result.CRLStatus="invalid"
+			} else {
+				block,_:=pem.Decode(chain)
+				if block==nil || block.Type!="CERTIFICATE" { result.CRLStatus="invalid" } else if issuer,parseErr:=x509.ParseCertificate(block.Bytes); parseErr!=nil {
+					result.CRLStatus="invalid"
+				} else { issuerPEM=pem.EncodeToMemory(&pem.Block{Type:"CERTIFICATE",Bytes:issuer.Raw}) }
+			}
+		}
 	} else if !isPKIPathMissing(chainErr) {
 		result.CRLStatus="unavailable"
 	}
