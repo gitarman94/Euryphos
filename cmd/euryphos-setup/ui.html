@@ -277,6 +277,7 @@ let existingPlanState=null;
 let operationHistoryItems=[];
 let pollHandle=null;
 let activeRenewalOperationID="";
+let activeRevocationOperationID="";
 async function api(path,body){
  const response=await fetch(path,{method:body===undefined?"GET":"POST",headers:{"Content-Type":"application/json","X-Euryphos-Setup-Token":setupToken},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store"});
  const data=await response.json().catch(()=>({error:"Unexpected response from local Setup"}));
@@ -394,6 +395,7 @@ function connected(){
  existingPlanState=null;
  if(targetState.existing_installation){
   refreshPKIRenewals();
+  refreshPKIRevocations();
   box.className="notice warn";box.replaceChildren();
   const message=document.createElement("p");
   message.textContent="An Euryphos installation already exists on "+targetState.host+". The clean-install path will not overwrite it.";
@@ -2249,6 +2251,116 @@ async function installIntermediateChain(){
  finally{button.disabled=false}
 }
 
+async function refreshPKIRevocations(){
+ const container=document.getElementById("pki-revocation-operations");
+ if(!container)return;
+ try{
+  const result=await api("/api/pki/revocations");
+  container.replaceChildren();
+  const records=result.data.operations||[];
+  if(!records.length){container.textContent="No saved revocation reviews.";return}
+  for(const record of records){
+   const row=document.createElement("div");row.className="operation-row";
+   const title=document.createElement("strong");
+   title.textContent=record.slot+" · serial "+record.serial_number+" · "+record.state;
+   const detail=document.createElement("p");detail.className="tiny muted";
+   detail.textContent="CRL "+record.expected_crl_number+" · "+record.target.host+" · expires "+new Date(record.expires_at).toLocaleString();
+   row.append(title,detail);
+   const select=document.createElement("button");select.type="button";select.className="secondary";select.textContent="Select operation";
+   select.onclick=()=>{activeRevocationOperationID=record.operation_id;document.getElementById("pki-revocation-operation-id").value=record.operation_id;setRevocationOperationState(record.state)};
+   row.append(select);
+   if(record.state==="needs_inspection"||record.state==="running"){
+    const inspect=document.createElement("button");inspect.type="button";inspect.className="secondary";inspect.textContent="Inspect target";inspect.onclick=async()=>{activeRevocationOperationID=record.operation_id;document.getElementById("pki-revocation-operation-id").value=record.operation_id;await inspectPKIRevocation()};row.append(inspect);
+   }
+   container.append(row);
+  }
+ }catch(e){container.textContent="Could not load revocation journal: "+e.message}
+}
+function setRevocationOperationState(state){
+ document.getElementById("pki-revocation-approve-button").disabled=state!=="approval_pending";
+ document.getElementById("pki-revocation-execute-button").disabled=state!=="approved";
+ document.getElementById("pki-revocation-inspect-button").disabled=state!=="needs_inspection"&&state!=="running";
+ document.getElementById("pki-revocation-cancel-button").disabled=state!=="approval_pending";
+}
+function renderPKIRevocationReview(review){
+ const box=document.getElementById("pki-revocation-review");box.replaceChildren();box.className="notice warn";
+ const title=document.createElement("strong");title.textContent="Review expires "+new Date(review.expires_at).toLocaleString();
+ const summary=document.createElement("p");summary.textContent=review.slot+" · serial "+review.serial_number+" · fingerprint "+review.fingerprint_sha256+" · current CRL "+review.expected_crl_number;
+ const digest=document.createElement("p");digest.className="mono tiny";digest.textContent="Review digest: "+review.review_digest_sha256;
+ const impact=document.createElement("ul");for(const item of review.impact||[]){const li=document.createElement("li");li.textContent=item;impact.append(li)}
+ const warning=document.createElement("p");warning.textContent=review.warning;
+ const phrase=document.createElement("p");phrase.className="mono";phrase.textContent="Type exactly: "+review.approval_phrase;
+ box.append(title,summary,digest,impact,warning,phrase);box.classList.remove("hidden");
+ document.getElementById("pki-revocation-operation-id").value=review.operation_id;
+ document.getElementById("pki-revocation-approval-phrase").value="";
+ activeRevocationOperationID=review.operation_id;
+ setRevocationOperationState("approval_pending");
+}
+function setRevocationOperationMessage(message,kind){
+ const box=document.getElementById("pki-revocation-operation-status");
+ box.className="notice "+(kind||"");box.textContent=message;box.classList.remove("hidden");
+}
+async function createPKIRevocationReview(){
+ const button=document.getElementById("pki-revocation-review-button");
+ button.disabled=true;setRevocationOperationMessage("Inspecting the protected certificate slots and current CRL on the verified target…","");
+ try{
+  const result=await api("/api/pki/review-revocation",{
+   slot:document.getElementById("pki-revocation-slot").value,
+   serial_number:document.getElementById("pki-revocation-serial").value.trim(),
+   fingerprint_sha256:document.getElementById("pki-revocation-fingerprint").value.trim(),
+   reason_code:Number(document.getElementById("pki-revocation-reason").value)
+  });
+  renderPKIRevocationReview(result.data);
+  setRevocationOperationMessage("Review created and saved locally. No remote mutation has occurred.","good");
+  await refreshPKIRevocations();
+ }catch(e){setRevocationOperationMessage(e.message,"bad")}
+ finally{button.disabled=false}
+}
+async function approvePKIRevocation(){
+ const button=document.getElementById("pki-revocation-approve-button");button.disabled=true;
+ try{
+  const result=await api("/api/pki/approve-revocation",{
+   operation_id:activeRevocationOperationID,
+   approval_phrase:document.getElementById("pki-revocation-approval-phrase").value
+  });
+  setRevocationOperationState(result.data.state);
+  setRevocationOperationMessage("Explicit approval recorded locally after the target certificate and CRL were rechecked. No revocation has executed yet.","good");
+  await refreshPKIRevocations();
+ }catch(e){setRevocationOperationMessage(e.message,"bad")}
+ finally{button.disabled=false}
+}
+async function executePKIRevocation(){
+ const button=document.getElementById("pki-revocation-execute-button");button.disabled=true;
+ setRevocationOperationMessage("Rechecking the approved target, certificate fingerprint and CRL number, then requesting the root-only append operation…","");
+ try{
+  const result=await api("/api/pki/execute-revocation",{operation_id:activeRevocationOperationID});
+  setRevocationOperationState(result.data.state);
+  setRevocationOperationMessage("Revocation confirmed. CRL number "+result.data.result.crl_number+"; revoked entries "+result.data.result.revoked_count+". Existing TLS sessions were not terminated.","good");
+  await refreshPKIRevocations();
+ }catch(e){setRevocationOperationState("needs_inspection");setRevocationOperationMessage(e.message+" Do not replay the operation; inspect the remote outcome.","bad");await refreshPKIRevocations()}
+ finally{button.disabled=false}
+}
+async function inspectPKIRevocation(){
+ const button=document.getElementById("pki-revocation-inspect-button");button.disabled=true;
+ try{
+  const result=await api("/api/pki/inspect-revocation",{operation_id:activeRevocationOperationID});
+  const operation=result.data.operation;
+  setRevocationOperationState(operation.state);
+  setRevocationOperationMessage("Remote inspection: "+operation.state+" · CRL "+result.data.crl_number+". "+(operation.detail||""),operation.state==="completed"?"good":"warn");
+  await refreshPKIRevocations();
+ }catch(e){setRevocationOperationMessage(e.message,"bad")}
+ finally{button.disabled=false}
+}
+async function cancelPKIRevocation(){
+ const button=document.getElementById("pki-revocation-cancel-button");button.disabled=true;
+ try{
+  const result=await api("/api/pki/cancel-revocation",{operation_id:activeRevocationOperationID});
+  setRevocationOperationState(result.data.state);
+  setRevocationOperationMessage("Pending review cancelled. No remote mutation occurred.","good");
+  await refreshPKIRevocations();
+ }catch(e){setRevocationOperationMessage(e.message,"bad")}
+ finally{button.disabled=false}
+}
 refreshStatus();
 </script>
 </body></html>
