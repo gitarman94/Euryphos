@@ -133,7 +133,7 @@ func (s *ProtectedStore) EnsureLayout() error {
 		}
 	}
 	for _, identity := range []Identity{
-		{Purpose: PurposeInternalServiceServer, Service: "nats", DeploymentID: "layout", NodeID: "layout"},
+		{Purpose: PurposeInternalServiceServer, Service: "nats", DeploymentID: "layout", NodeID: "layout", DNSNames: []string{"layout.invalid"}},
 		{Purpose: PurposeInternalServiceClient, Service: "nats", DeploymentID: "layout", NodeID: "layout"},
 	} {
 		directory, err := s.identityDirectory(identity)
