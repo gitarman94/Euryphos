@@ -487,7 +487,8 @@ func calculateExistingOperationActivationTransactionReceiptDigest(
 		receipt.ServiceEnabledState != record.ActivationBaseline.ServiceEnabledState ||
 		receipt.CurrentReleasePath != record.PublishedReleasePath &&
 			receipt.State != "rolled_back" &&
-			receipt.State != "not_activated" {
+			receipt.State != "not_activated" &&
+			receipt.State != "rollback_failed" {
 		return "", errors.New("activation transaction receipt is not bound to completed release and recovery prerequisites")
 	}
 	if receipt.State != "activated_running" && receipt.State != "activated_inactive" &&
@@ -521,6 +522,13 @@ func calculateExistingOperationActivationTransactionReceiptDigest(
 		receipt.ServiceEnabledState != record.ActivationBaseline.ServiceEnabledState ||
 		receipt.SQLiteUserVersion != record.ActivationBaseline.SQLiteUserVersion) {
 		return "", errors.New("rolled-back receipt does not match the original deployment state")
+	}
+if receipt.State == "not_activated" && (receipt.CurrentReleasePath != record.ActivationBaseline.PreviousReleasePath ||
+		receipt.CurrentReleaseVersion != record.ActivationBaseline.PreviousReleaseVersion ||
+		receipt.ServiceActiveState != record.ActivationBaseline.ServiceActiveState ||
+		receipt.ServiceEnabledState != record.ActivationBaseline.ServiceEnabledState ||
+		receipt.SQLiteUserVersion != record.ActivationBaseline.SQLiteUserVersion) {
+		return "", errors.New("not-activated receipt does not preserve the original deployment state")
 	}
 	payload := existingOperationActivationTransactionDigestPayload{
 		OperationID: operation.ID,
@@ -632,11 +640,19 @@ func buildExistingOperationActivationTransactionCommand(
 	if operation.Kind != "existing_operation" || operation.ExistingOperation == nil ||
 		operation.Status != setupOperationApproved || operation.RequiresInspection ||
 		operation.ExistingOperation.ActivationBaseline == nil ||
+		operation.ExistingOperation.ActivationExecutionPreflightAt == nil ||
+		!setupPlanDigestPattern.MatchString(operation.ExistingOperation.ActivationExecutionPreflightSHA256) ||
+		!successfulExistingOperationStep(operation, "activation_execution_preflight") ||
 		operation.ExistingOperation.ServiceQuiescedAt == nil ||
 		operation.ExistingOperation.RollbackInputsAt == nil ||
 		operation.ExistingOperation.FinalRollbackBackupAt == nil ||
 		operation.ExistingOperation.FinalRollbackOffHostVerifiedAt == nil ||
 		operation.ExistingOperation.ActivationTransactionAt != nil ||
+		!successfulExistingOperationStep(operation, "service_quiescence") ||
+		!successfulExistingOperationStep(operation, "rollback_inputs_capture") ||
+		!successfulExistingOperationStep(operation, "final_recovery_snapshot") ||
+		!successfulExistingOperationStep(operation, "final_recovery_offhost_verification") ||
+		!successfulExistingOperationStep(operation, "release_publication") ||
 		!existingOperationStageNoncePattern.MatchString(nonce) {
 		return "", errors.New("approved operation has not completed the required activation and rollback prerequisites")
 	}
