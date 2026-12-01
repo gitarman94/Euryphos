@@ -103,6 +103,8 @@ type setupExistingOperationRecord struct {
 	RollbackInputsConfigSizeBytes uint64 `json:"rollback_inputs_config_size_bytes,omitempty"`
 	RollbackInputsConfigSHA256 string `json:"rollback_inputs_config_sha256,omitempty"`
 	RollbackInputsReceiptSHA256 string `json:"rollback_inputs_receipt_sha256,omitempty"`
+	ActivationExecutionPreflightAt *time.Time `json:"activation_execution_preflight_at,omitempty"`
+	ActivationExecutionPreflightSHA256 string `json:"activation_execution_preflight_sha256,omitempty"`
 	ActivationTransactionAt *time.Time `json:"activation_transaction_at,omitempty"`
 	ActivationTransactionOutcome string `json:"activation_transaction_outcome,omitempty"`
 	ActivationTransactionCurrentPath string `json:"activation_transaction_current_path,omitempty"`
@@ -542,6 +544,21 @@ func validateExistingOperationRecord(operation setupOperation) error {
 			!setupPlanDigestPattern.MatchString(record.PayloadPreflightSHA256) ||
 			!successfulExistingOperationStep(operation, "payload_preparation") {
 			return errors.New("existing-deployment prepared-payload receipt is invalid")
+		}
+	}
+
+	if record.ActivationExecutionPreflightAt == nil {
+		if record.ActivationExecutionPreflightSHA256 != "" ||
+			successfulExistingOperationStep(operation, "activation_execution_preflight") {
+			return errors.New("activation execution preflight metadata is incomplete")
+		}
+	} else {
+		if record.ActivationBaseline == nil || record.FinalRollbackOffHostVerifiedAt == nil ||
+			!record.ActivationExecutionPreflightAt.After(record.FinalRollbackOffHostVerifiedAt.UTC()) ||
+			!setupPlanDigestPattern.MatchString(record.ActivationExecutionPreflightSHA256) ||
+			!successfulExistingOperationStep(operation, "activation_execution_preflight") ||
+			(record.ActivationTransactionAt != nil && !record.ActivationTransactionAt.After(record.ActivationExecutionPreflightAt.UTC())) {
+			return errors.New("activation execution preflight is not bound to the final recovery snapshot or transaction")
 		}
 	}
 
