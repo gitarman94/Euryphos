@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-01 (P1.6.4.3, P1.6.4.4a, P1.6.4.4b and P1.6.4.4c merged; P1.6.4.4d protected NATS config provisioning in progress)
+**Snapshot date:** 2026-12-01 (P1.6.4.3, P1.6.4.4a, P1.6.4.4b, P1.6.4.4c and P1.6.4.4d merged; P1.6.4.4e Master NATS mTLS client and probe implemented on branch)
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -144,15 +144,23 @@ Static groups have explicit membership. Dynamic groups use a bounded allowlist o
 
 The current agent checks in over authenticated HTTP requests and polls jobs; it does not yet use a persistent bidirectional message channel or broker. The protocol is an early contract, not a stable public API. The browser console and its same-origin browser API can use the opt-in HTTPS listener backed by the protected Master browser identity. HTTPS remains disabled by default. The separate HTTP API on TCP 80 remains for current agents and workstation Setup compatibility; it is not secured by browser HTTPS and must be restricted to trusted networks. P1.6.1 supplies purpose-bound X.509 validation primitives, and P1.6.4a wires the browser-server purpose into the listener. Endpoint mTLS, secure enrollment, NATS transport, enterprise CA/proxy lifecycle, retry/backoff, version negotiation, token rotation and replay protection remain open.
 
-## P1.6.4.4d — protected NATS configuration provisioning (branch implementation)
+## P1.6.4.4e — Master NATS mTLS client and authorized probe (implementation branch)
 
-Branch: `feature/p1.6.4.4d-protected-nats-config`.
+Branch: `feature/p1.6.4.4e-master-nats-client-probe`.
 
-The root-only `euryphos-pki configure-nats` helper reads the NATS server and Master client private keys/certificates and installed trusted roots. It validates both role-specific chains, key pairs, exact EKUs/SANs and trust, requiring the NATS server leaf to contain exactly the loopback IP SAN `127.0.0.1`. It renders the restricted NATS config and tests it with the pinned v2.15.3 server binary in `-t -c` mode. The file is installed as root:nats 0640 using a same-directory temporary file, fsync and no-replace atomic rename. Identical configuration is idempotent; a different existing config or unsafe ownership, mode, symlink or validation state is rejected.
+The Master `internal/natsclient` uses `nats.go v1.48.0` and permits only `tls://127.0.0.1:<port>`. It validates the expected Master client identity and key pair against the explicit trusted-root bundle, presents the client certificate, requires normal TLS server verification with exact server name `127.0.0.1`, and applies bounded connection/flush/probe timeouts and reconnect limits. Its health probe subscribes and publishes a cryptographically random nonce on only `euryphos.v1.health.probe`, verifies the echoed payload and removes the temporary subscription.
 
-Setup exposes a local-token-protected `POST /api/pki/configure-nats` endpoint and invokes the helper over its verified SSH connection. The operation writes config only; it does not enable or start NATS, and does not replace a different existing config. Tests cover atomic creation, idempotence, no-overwrite, symlink rejection and validation failure. CI is pending. Debian 13 target qualification remains outstanding.
+The server reads the Master client identity from the protected role-specific PKI store and connects only when `EURYPHOS_NATS_ENABLED=true` (also accepts `1` or `yes`). It is disabled by default. Invalid values fail startup; enabling without valid identity material or a successful mTLS/authorization probe also fails startup. The health endpoint reports whether the Master NATS connection is configured.
 
-Next: integrate the explicit Master Go NATS client, verify the exact server name and client certificate, and prove an authorized health-probe publish/subscribe. Start/enable the broker only in a later explicit operation after that probe succeeds. Certificate/config rotation and rollback remain separate work.
+The integration test starts the pinned NATS Server v2.15.3 binary with test-generated identities. It verifies successful mTLS publish/subscribe on the permitted probe subject, denial of unauthorized publish and subscribe, and rejection of a client without a certificate. GitHub Actions run [#46760686815](https://github.com/gitarman94/Euryphos/actions/runs/46760686815) passed the full validation pipeline, including the real NATS test. A follow-up CI run validates the corrected unauthorized-subject tests.
+
+This does not enable or start the broker. Service activation/rollback, reconnect supervision, business-message producers/consumers, identity/config rotation, cluster routes, endpoint mTLS and enrollment remain out of scope. Debian 13 systemd/permissions qualification remains outstanding.
+
+Next: add a separately approved service activation transaction with explicit enable/start, authenticated post-start health probe, rollback to disabled/stopped on failure and interrupted-activation recovery.
+
+## P1.6.4.4d — protected NATS configuration provisioning (merged PR #18)
+
+Merged in [PR #18](https://github.com/gitarman94/Euryphos/pull/18), commit `1e580ba4f440cdca8abc7eefb6e947271c45152e`. The root-only `euryphos-pki configure-nats` helper validates both role-specific chains, key pairs, exact EKUs/SANs and trust roots; requires the NATS server leaf to contain exactly the loopback IP SAN `127.0.0.1`; and validates the rendered config with pinned NATS Server v2.15.3 `-t -c` mode. It installs `/etc/euryphos/nats/nats.conf` as root:nats 0640 via same-directory temporary file, fsync and no-replace atomic rename. Setup exposes local-token-protected `POST /api/pki/configure-nats`. This writes configuration only, never enables or starts the broker. CI passed in [run #46759151538](https://github.com/gitarman94/Euryphos/actions/runs/46759151538). Debian 13 target qualification remains outstanding.
 
 ## P1.6.4.4c — NATS client identity and authorization contract (branch implementation)
 
