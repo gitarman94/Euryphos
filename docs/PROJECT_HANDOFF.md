@@ -324,7 +324,7 @@ PR #13 is merged into `main` at `44943d0c3b37b104ac4463b55e4e91c37bd54888`. Bran
 
 
 
-## P1.6.4.3 — approved Master leaf activation and rollback (implementation branch; not merged)
+## P1.6.4.3 — approved Master leaf activation and rollback (implementation branch; CI passed; not merged)
 
 Branch: feature/p1.6.4.3-approved-leaf-activation. This increment consumes the durable approval receipt from P1.6.4.2. Approval alone never changes the running identity. The operator must separately confirm activation of the exact candidate SHA-256 fingerprint in Setup.
 
@@ -345,8 +345,9 @@ Branch: feature/p1.6.4.3-approved-leaf-activation. This increment consumes the d
 - The restart/recovery implementation is Linux/systemd-specific. No Windows/macOS activation path is provided.
 
 **Validation status**
-- Tests have been added, but this branch has not yet been validated by the repository's GitHub Actions run at the time this handoff was updated. Do not mark P1.6.4.3 complete or production-qualified until CI is green and an isolated Debian 13 target exercise confirms file ownership/modes, systemd recovery, HTTPS restart, rollback and interruption behavior.
-- No live deployment or active certificate was changed by this repository work. Existing installations will only receive the new pre-start hook when they install an updated release; activation remains operator-initiated.
+- GitHub Actions Go validation run #1942 passed in full: go test ./..., go vet ./..., Debian/release shell syntax, upgrade/maintenance approval-order checks, Linux release packaging, signed-release provenance checks, server build, Linux PKI-helper build, Setup build, and Windows/macOS Setup cross-compilation. Run: https://github.com/gitarman94/Euryphos/actions/runs/46749982394
+- The isolated Debian 13/systemd target exercise remains outstanding. It must confirm actual root/service account ownership and modes, ExecStartPre behavior, HTTPS restart, failed-start recovery, rollback and interruption handling. CI passing does not prove target filesystem/systemd integration or production readiness.
+- No live deployment or active certificate was changed by this repository work. Existing installations receive the new pre-start hook only when they install an updated release; activation remains operator-initiated.
 
 **Next after merge:** qualify the Master flow on an isolated Debian 13 host, then implement separate NATS/internal-service activation adapters with service-specific restart and mTLS/health checks. Add controlled retention cleanup only after rollback and audit requirements are specified.
 
