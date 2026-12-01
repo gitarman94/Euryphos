@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/hex"
 	"math/big"
 	"encoding/json"
 	"errors"
@@ -116,7 +115,7 @@ func validateSetupPKIRevocationRecord(record setupPKIRevocationRecord) error {
 		len(record.Target.Username)>128 || strings.TrimSpace(record.Target.Fingerprint)=="" || len(record.Target.Fingerprint)>256 {
 		return errors.New("invalid revocation target binding")
 	}
-	if _,ok:=findPKICertificateSlot(record.Slot); !ok { return errors.New("unsupported revocation certificate slot") }
+	if !validSetupRevocationSlot(record.Slot) { return errors.New("unsupported revocation certificate slot") }
 	serial,ok:=new(big.Int).SetString(strings.TrimSpace(record.SerialNumber),16)
 	if !ok || serial.Sign()<=0 || len(serial.Bytes())>20 { return errors.New("invalid revocation certificate serial") }
 	if !validSetupFingerprint(record.FingerprintSHA256) || !validSetupFingerprint(record.ReviewDigestSHA256) ||
@@ -145,6 +144,15 @@ func validateSetupPKIRevocationRecord(record setupPKIRevocationRecord) error {
 	}
 	if len(record.Detail)>1024 { return errors.New("revocation journal detail exceeds its size limit") }
 	return nil
+}
+
+func validSetupRevocationSlot(slot string) bool {
+	switch slot {
+	case "master-browser","master-nats-client","nats-server","nats-cluster-client":
+		return true
+	default:
+		return false
+	}
 }
 
 func validPositiveDecimal(value string) bool {
