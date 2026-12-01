@@ -477,25 +477,35 @@ install_nats_runtime() {
     log "Stopping ${SERVICE}."
     systemctl stop "$SERVICE" || die "Could not stop ${SERVICE}; nothing was deleted."
   fi
-  systemctl disable "$SERVICE" >/dev/null 2>&1 || true
-  rm -f -- "/etc/systemd/system/${SERVICE}"
-  systemctl daemon-reload || die "systemd could not reload after removing the Euryphos unit."
-  systemctl reset-failed "$SERVICE" >/dev/null 2>&1 || true
+  if systemctl is-active --quiet "$NATS_SERVICE" 2>/dev/null; then
+    log "Stopping ${NATS_SERVICE}."
+    systemctl stop "$NATS_SERVICE" || die "Could not stop ${NATS_SERVICE}; nothing was deleted."
+  fi
+  systemctl disable "$SERVICE" "$NATS_SERVICE" >/dev/null 2>&1 || true
+  rm -f -- "/etc/systemd/system/${SERVICE}" "/etc/systemd/system/${NATS_SERVICE}"
+  systemctl daemon-reload || die "systemd could not reload after removing the Euryphos units."
+  systemctl reset-failed "$SERVICE" "$NATS_SERVICE" >/dev/null 2>&1 || true
   rm -rf -- "$INSTALL_ROOT"
   if [[ "$purge" == "1" ]]; then
     log "Removing Euryphos configuration, SQLite database, backups, and service account."
-    rm -rf -- "$CONFIG_DIR" "$DATA_DIR"
+    rm -rf -- "$CONFIG_DIR" "$DATA_DIR" /var/lib/nats
     if getent passwd euryphos >/dev/null 2>&1; then
       userdel euryphos || die "Could not remove the euryphos service account."
     fi
     if getent group euryphos >/dev/null 2>&1; then
       groupdel euryphos || die "Could not remove the euryphos service group."
     fi
+    if getent passwd nats >/dev/null 2>&1; then
+      userdel nats || die "Could not remove the nats service account."
+    fi
+    if getent group nats >/dev/null 2>&1; then
+      groupdel nats || die "Could not remove the nats service group."
+    fi
     ui_ok "Euryphos and all local data have been removed."
   else
     ui_ok "Euryphos binaries and systemd service have been removed."
     ui_warn "Configuration, local accounts, device credentials, SQLite database, backups, and the euryphos service account were preserved."
-    printf '  Preserved configuration: %s\n  Preserved data:          %s\n' "$CONFIG_DIR" "$DATA_DIR"
+    printf '  Preserved configuration: %s\n  Preserved data:          %s\n  Preserved NATS data:      %s\n' "$CONFIG_DIR" "$DATA_DIR" /var/lib/nats
   fi
 }
 
@@ -3638,6 +3648,7 @@ offer_container_reboot
     printf '%s\n' "$url" > "$stage/UPSTREAM_URL"
     chmod 0644 "$stage/VERSION" "$stage/ARCHIVE_SHA256" "$stage/UPSTREAM_URL"
     chown root:root "$stage"
+    chmod 0755 "$stage"
     mv -T "$stage" "$NATS_VERSION_DIR"
     rm -f -- "$archive" "$archive_list"
   fi
