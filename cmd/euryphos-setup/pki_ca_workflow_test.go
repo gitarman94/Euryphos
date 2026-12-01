@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -29,18 +30,22 @@ func TestCreateOfflineRootReturnsOnlyPublicAndEncryptedMaterial(t *testing.T) {
 	if err := json.Unmarshal(recorder.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.RootCertificatePEM == "" || result.EncryptedRootKey == "" {
+	if result.RootCertificatePEM == "" || result.EncryptedRootKeyBase64 == "" {
 		t.Fatal("offline root result is incomplete")
 	}
-	if bytes.Contains([]byte(result.EncryptedRootKey), []byte("PRIVATE KEY")) {
+	encrypted, err := base64.StdEncoding.DecodeString(result.EncryptedRootKeyBase64)
+	if err != nil {
+		t.Fatalf("offline root export is not valid base64: %v", err)
+	}
+	if bytes.Contains(encrypted, []byte("PRIVATE KEY")) {
 		t.Fatal("offline root export contains an unencrypted private key")
 	}
-	rootKey, err := pki.DecryptOfflineRootKey([]byte(result.EncryptedRootKey), passphrase)
+	rootKey, err := pki.DecryptOfflineRootKey(encrypted, passphrase)
 	if err != nil {
 		t.Fatalf("decrypt exported root key: %v", err)
 	}
 	defer wipe(rootKey)
-	if _, err := pki.DecryptOfflineRootKey([]byte(result.EncryptedRootKey), "incorrect-passphrase"); err == nil {
+	if _, err := pki.DecryptOfflineRootKey(encrypted, "incorrect-passphrase"); err == nil {
 		t.Fatal("offline root export decrypted with the wrong passphrase")
 	}
 }
@@ -89,7 +94,7 @@ func TestSignOfflineIntermediateReturnsOnlyPublicChain(t *testing.T) {
 
 	body, err := json.Marshal(signIntermediateRequest{
 		RootCertificatePEM: string(root.CertificatePEM),
-		EncryptedRootKey:   string(encrypted),
+		EncryptedRootKeyBase64: base64.StdEncoding.EncodeToString(encrypted),
 		CSRPEM:             string(intermediate.CSRPEM),
 		Passphrase:         passphrase,
 	})
