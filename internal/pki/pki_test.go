@@ -57,6 +57,33 @@ func TestSignIntermediateCSRRejectsInvalidSignature(t *testing.T) {
 	}
 }
 
+func TestValidateServiceCSRChecksIdentityAndPrivateKey(t *testing.T) {
+	identity := Identity{
+		Purpose: PurposeBrowserHTTPS, Service: "master",
+		DNSNames: []string{"console.example.test"},
+	}
+	request, err := GenerateServiceCSR(identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateServiceCSR(request.CSRPEM, request.PrivateKeyPEM, identity); err != nil {
+		t.Fatalf("valid stored CSR and key rejected: %v", err)
+	}
+	wrongIdentity := identity
+	wrongIdentity.DNSNames = []string{"other.example.test"}
+	if err := ValidateServiceCSR(request.CSRPEM, request.PrivateKeyPEM, wrongIdentity); err == nil {
+		t.Fatal("CSR was accepted for a different DNS identity")
+	}
+	otherRequest, err := GenerateServiceCSR(identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateServiceCSR(request.CSRPEM, otherRequest.PrivateKeyPEM, identity); err == nil {
+		t.Fatal("CSR was accepted with a different private key")
+	}
+}
+
+
 func TestGenerateAndValidateCAHierarchy(t *testing.T) {
 	now := testNow()
 	root, intermediateRequest, intermediateCertificate := makeTestHierarchy(t)
