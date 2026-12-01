@@ -112,6 +112,9 @@ func TestBrowserHTTPSRoutesServeUIAndSameOriginAPI(t *testing.T) {
 	if uiResponse.Header().Get("X-Frame-Options") != "DENY" {
 		t.Fatal("browser HTTPS UI response is missing security headers")
 	}
+	if uiResponse.Header().Get("Strict-Transport-Security") != "max-age=31536000" {
+		t.Fatal("browser HTTPS UI response is missing the HSTS policy")
+	}
 
 	apiRequest := httptest.NewRequest(http.MethodOptions, "https://console.example.test:8443/api/v1/auth/session", nil)
 	apiRequest.TLS = &tls.ConnectionState{}
