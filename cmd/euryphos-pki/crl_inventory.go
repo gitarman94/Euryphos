@@ -23,6 +23,7 @@ import (
 type pkiInventoryCertificate struct {
 	Slot string `json:"slot"`
 	Status string `json:"status"`
+	RevocationStatus string `json:"revocation_status,omitempty"`
 	FingerprintSHA256 string `json:"fingerprint_sha256,omitempty"`
 	SerialNumber string `json:"serial_number,omitempty"`
 	Subject string `json:"subject,omitempty"`
@@ -97,6 +98,7 @@ func inspectPKIInventory(store *pki.ProtectedStore, now time.Time) (pkiInventory
 	if store==nil || now.IsZero() { return result,errors.New("protected PKI store and inventory time are required") }
 	chain,chainErr:=store.ReadCAChain()
 	var issuerPEM []byte
+	var crlPEM []byte
 	if chainErr==nil {
 		block,_:=pem.Decode(chain)
 		if block==nil || block.Type!="CERTIFICATE" { result.CRLStatus="invalid" } else if issuer,parseErr:=x509.ParseCertificate(block.Bytes); parseErr!=nil {
@@ -108,6 +110,7 @@ func inspectPKIInventory(store *pki.ProtectedStore, now time.Time) (pkiInventory
 	if len(issuerPEM)>0 {
 		crl,readErr:=store.ReadCertificateRevocationList()
 		if readErr==nil {
+			crlPEM=crl
 			meta,inspectErr:=pki.InspectCertificateRevocationListForUpdate(issuerPEM,crl,now)
 			if inspectErr!=nil { result.CRLStatus="invalid" } else {
 				result.CRLStatus="current"
@@ -136,6 +139,29 @@ func inspectPKIInventory(store *pki.ProtectedStore, now time.Time) (pkiInventory
 		cert:=chainCerts[0]
 		digest:=sha256.Sum256(cert.Raw)
 		item.Status="installed"
+		item.RevocationStatus="unavailable"
+		if len(issuerPEM)>0 && len(crlPEM)>0 && len(chainCerts)>1 {
+			issuerBlock,_:=pem.Decode(issuerPEM)
+			if issuerBlock!=nil {
+				installedIssuer,issuerErr:=x509.ParseCertificate(issuerBlock.Bytes)
+				if issuerErr==nil && bytes.Equal(chainCerts[1].Raw,installedIssuer.Raw) {
+					leafPEM:=pem.EncodeToMemory(&pem.Block{Type:"CERTIFICATE",Bytes:cert.Raw})
+					if _,revocationErr:=pki.ValidateCertificateRevocation(leafPEM,issuerPEM,crlPEM,now); revocationErr==nil {
+						item.RevocationStatus="not_revoked"
+					} else if strings.Contains(revocationErr.Error(),"revoked") {
+						item.RevocationStatus="revoked"
+					} else {
+						item.RevocationStatus="invalid"
+					}
+				} else {
+					item.RevocationStatus="not_applicable"
+				}
+			}
+		} else if len(issuerPEM)>0 && len(crlPEM)==0 {
+			item.RevocationStatus="unavailable"
+		} else {
+			item.RevocationStatus="not_applicable"
+		}
 		item.FingerprintSHA256=strings.ToUpper(hex.EncodeToString(digest[:]))
 		item.SerialNumber=strings.ToUpper(cert.SerialNumber.Text(16))
 		item.Subject=cert.Subject.String()
