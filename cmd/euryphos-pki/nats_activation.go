@@ -281,6 +281,9 @@ func validateNATSActivationPrerequisites() error {
 		return err
 	}
 	_ = dir.Close()
+	if err := validateNATSUnitFile(); err != nil {
+		return err
+	}
 	if err := validatePinnedNATSServer(); err != nil {
 		return err
 	}
@@ -293,6 +296,41 @@ func validateNATSActivationPrerequisites() error {
 	}
 	if strings.TrimSpace(loadState) != "loaded" {
 		return errors.New("NATS systemd unit is not installed and loaded")
+	}
+	return nil
+}
+
+func validateNATSUnitFile() error {
+	const unitPath = "/etc/systemd/system/euryphos-nats.service"
+	info, err := os.Lstat(unitPath)
+	if err != nil {
+		return fmt.Errorf("inspect installed NATS systemd unit: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0644 {
+		return errors.New("NATS systemd unit must be a regular non-symlink file with mode 0644")
+	}
+	stat, ok := info.Sys().(*unix.Stat_t)
+	if !ok || stat.Uid != 0 || stat.Gid != 0 || info.Size() <= 0 || info.Size() > 64<<10 {
+		return errors.New("NATS systemd unit must be a bounded root:root file")
+	}
+	content, err := os.ReadFile(unitPath)
+	if err != nil {
+		return fmt.Errorf("read installed NATS systemd unit: %w", err)
+	}
+	required := []string{
+		"User=nats",
+		"Group=nats",
+		"ExecStart=/opt/euryphos/components/nats/v2.15.3/nats-server --config /etc/euryphos/nats/nats.conf",
+		"ExecStartPre=/usr/bin/test ! -e /etc/euryphos/nats/activation.pending",
+		"ExecStartPre=/usr/bin/test -r /etc/euryphos/pki/services/nats-internal_service_server/tls.key",
+		"ExecStartPre=/usr/bin/test -r /etc/euryphos/pki/trust/trust-roots.pem",
+		"NoNewPrivileges=true",
+		"ProtectSystem=strict",
+	}
+	for _, value := range required {
+		if !bytes.Contains(content, []byte(value)) {
+			return fmt.Errorf("installed NATS systemd unit is missing required fail-closed setting %q", value)
+		}
 	}
 	return nil
 }
