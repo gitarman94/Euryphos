@@ -72,9 +72,9 @@ type pkiCertificateSlot struct {
 func pkiCertificateSlots() []pkiCertificateSlot {
 	return []pkiCertificateSlot{
 		{name:"master-browser",browser:true},
-		{name:"master-nats-client",identity:pki.Identity{Purpose:pki.PurposeInternalServiceClient,Service:"master"}},
-		{name:"nats-server",identity:pki.Identity{Purpose:pki.PurposeInternalServiceServer,Service:"nats"}},
-		{name:"nats-cluster-client",identity:pki.Identity{Purpose:pki.PurposeInternalServiceClient,Service:"nats"}},
+		{name:"master-nats-client",identity:pki.Identity{Purpose:pki.PurposeInternalServiceClient,Service:"master",DeploymentID:"inventory",NodeID:"inventory"}},
+		{name:"nats-server",identity:pki.Identity{Purpose:pki.PurposeInternalServiceServer,Service:"nats",DeploymentID:"inventory",NodeID:"inventory",DNSNames:[]string{"inventory.invalid"}}},
+		{name:"nats-cluster-client",identity:pki.Identity{Purpose:pki.PurposeInternalServiceClient,Service:"nats",DeploymentID:"inventory",NodeID:"inventory"}},
 	}
 }
 
@@ -213,7 +213,7 @@ func parsePEMCertificateChain(data []byte) ([]*x509.Certificate,error) {
 		cert,err:=x509.ParseCertificate(block.Bytes)
 		if err!=nil { return nil,errors.New("certificate chain contains malformed DER") }
 		certificates=append(certificates,cert)
-		if len(certificates)>pki.MaxCertificateChain { return nil,errors.New("certificate chain exceeds the certificate count limit") }
+		if len(certificates)>9 { return nil,errors.New("certificate chain exceeds the certificate count limit") }
 		remaining=bytes.TrimSpace(rest)
 	}
 	return certificates,nil
