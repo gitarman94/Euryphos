@@ -209,6 +209,7 @@ func TestActivationTransactionInspectionClassifiesCandidateRollbackAndUnknownSta
 	baseline := &existingOperationActivationBaseline{
 		PreviousReleasePath: "/opt/euryphos/releases/v1.0.0-" + strings.Repeat("a", 12),
 		PreviousReleaseVersion: "v1.0.0",
+		PreviousBinarySHA256: strings.Repeat("a", 64),
 		ServiceActiveState: "active",
 		ServiceEnabledState: "enabled",
 		ServiceUnitSHA256: strings.Repeat("b", 64),
@@ -217,6 +218,7 @@ func TestActivationTransactionInspectionClassifiesCandidateRollbackAndUnknownSta
 		SQLiteUserVersion: 0,
 	}
 	newPath := "/opt/euryphos/releases/v1.1.0-" + strings.Repeat("d", 12)
+	newServerSHA := strings.Repeat("f", 64)
 	newUnitSHA := strings.Repeat("e", 64)
 	op := setupOperation{Kind: "existing_operation", ExistingOperation: &setupExistingOperationRecord{
 		ActivationBaseline: baseline,
@@ -225,14 +227,14 @@ func TestActivationTransactionInspectionClassifiesCandidateRollbackAndUnknownSta
 	}}
 	base := existingOperationActivationTransactionInspection{
 		CurrentPath: newPath, CurrentVersion: "v1.1.0",
-		UnitSHA256: newUnitSHA, ConfigSHA256: baseline.ConfigSHA256,
+		BinarySHA256: newServerSHA, UnitSHA256: newUnitSHA, ConfigSHA256: baseline.ConfigSHA256,
 		LoadState: "loaded", ActiveState: "active", EnabledState: "enabled",
 		MainPID: 123, ProcessPath: newPath + "/euryphos-server",
 		DatabaseSize: 8192, DatabaseSHA256: strings.Repeat("f", 64),
 		DatabaseQuick: "ok", DatabaseForeign: "", DatabaseVersion: baseline.SQLiteUserVersion,
 		APIHealth: "passed", UIHealth: "passed",
 	}
-	if got := classifyExistingOperationActivationTransactionInspection(op, base, newUnitSHA); got != "candidate_release_active" {
+	if got := classifyExistingOperationActivationTransactionInspection(op, base, newServerSHA, newUnitSHA); got != "candidate_release_active" {
 		t.Fatalf("candidate active state classified as %q", got)
 	}
 	inactiveBaseline := *baseline
@@ -244,21 +246,22 @@ func TestActivationTransactionInspectionClassifiesCandidateRollbackAndUnknownSta
 	inactive.ProcessPath = ""
 	inactive.APIHealth = "not_run"
 	inactive.UIHealth = "not_run"
-	if got := classifyExistingOperationActivationTransactionInspection(op, inactive, newUnitSHA); got != "candidate_release_selected_service_remains_inactive" {
+	if got := classifyExistingOperationActivationTransactionInspection(op, inactive, newServerSHA, newUnitSHA); got != "candidate_release_selected_service_remains_inactive" {
 		t.Fatalf("candidate inactive state classified as %q", got)
 	}
 	op.ExistingOperation.ActivationBaseline = baseline
 	old := base
 	old.CurrentPath = baseline.PreviousReleasePath
+	old.BinarySHA256 = baseline.PreviousBinarySHA256
 	old.CurrentVersion = baseline.PreviousReleaseVersion
 	old.UnitSHA256 = baseline.ServiceUnitSHA256
 	old.ProcessPath = baseline.PreviousReleasePath + "/euryphos-server"
-	if got := classifyExistingOperationActivationTransactionInspection(op, old, newUnitSHA); got != "previous_release_restored" {
+	if got := classifyExistingOperationActivationTransactionInspection(op, old, newServerSHA, newUnitSHA); got != "previous_release_restored" {
 		t.Fatalf("restored old release classified as %q", got)
 	}
 	mixed := base
 	mixed.ConfigSHA256 = strings.Repeat("9", 64)
-	if got := classifyExistingOperationActivationTransactionInspection(op, mixed, newUnitSHA); got != "mixed_or_unknown" {
+	if got := classifyExistingOperationActivationTransactionInspection(op, mixed, newServerSHA, newUnitSHA); got != "mixed_or_unknown" {
 		t.Fatalf("drifted activation state classified as %q", got)
 	}
 }
@@ -278,3 +281,53 @@ func TestActivationTransactionScriptDeclaresFailureAndCompensationForEachBoundar
 		}
 	}
 }
+
+func TestActivationReceiptCanBeBuiltOnlyFromVerifiedInspectionState(t *testing.T) {
+	preflightAt := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	baseline := &existingOperationActivationBaseline{
+		PreviousReleasePath: "/opt/euryphos/releases/v1.0.0-" + strings.Repeat("a", 12),
+		PreviousReleaseVersion: "v1.0.0",
+		PreviousBinarySHA256: strings.Repeat("a", 64),
+		ServiceActiveState: "active", ServiceEnabledState: "enabled",
+		DatabasePath: "/var/lib/euryphos/euryphos.db", SQLiteUserVersion: 14,
+	}
+	op := setupOperation{Kind:"existing_operation", ExistingOperation:&setupExistingOperationRecord{
+		ActivationBaseline: baseline,
+		ActivationExecutionPreflightAt: &preflightAt,
+		PublishedReleasePath: "/opt/euryphos/releases/v1.1.0-" + strings.Repeat("b", 12),
+		PublishedVersion: "v1.1.0",
+	}}
+	inspection := existingOperationActivationTransactionInspection{
+		CurrentPath: op.ExistingOperation.PublishedReleasePath, CurrentVersion:"v1.1.0",
+		BinarySHA256: strings.Repeat("c",64), UnitSHA256:strings.Repeat("d",64),
+		ConfigSHA256:strings.Repeat("e",64), LoadState:"loaded",
+		ActiveState:"active", EnabledState:"enabled", MainPID:123,
+		ProcessPath:op.ExistingOperation.PublishedReleasePath+"/euryphos-server",
+		DatabaseSize:4096, DatabaseSHA256:strings.Repeat("f",64),
+		DatabaseQuick:"ok", DatabaseVersion:14, APIHealth:"passed", UIHealth:"passed",
+	}
+	now:=preflightAt.Add(time.Minute)
+	receipt,err:=activationReceiptFromVerifiedInspection(op,"candidate_release_active",inspection,now)
+	if err!=nil{t.Fatal(err)}
+	if receipt.State!="activated_running"||receipt.FailureReason!="none"||receipt.CurrentReleasePath!=op.ExistingOperation.PublishedReleasePath{
+		t.Fatalf("unexpected active receipt: %#v",receipt)
+	}
+	inspection.ActiveState="inactive";inspection.MainPID=0;inspection.ProcessPath=""
+	inspection.APIHealth="not_run";inspection.UIHealth="not_run"
+	if _,err:=activationReceiptFromVerifiedInspection(op,"candidate_release_active",inspection,now);err==nil{
+		t.Fatal("candidate-active reconciliation accepted an inactive service")
+	}
+	inspection.CurrentPath=baseline.PreviousReleasePath;inspection.CurrentVersion=baseline.PreviousReleaseVersion
+	inspection.BinarySHA256=baseline.PreviousBinarySHA256;inspection.UnitSHA256=baseline.ServiceUnitSHA256
+	inspection.ActiveState="active";inspection.MainPID=9;inspection.ProcessPath=baseline.PreviousReleasePath+"/euryphos-server"
+	inspection.APIHealth="passed";inspection.UIHealth="passed"
+	receipt,err=activationReceiptFromVerifiedInspection(op,"previous_release_restored",inspection,now)
+	if err!=nil{t.Fatal(err)}
+	if receipt.State!="rolled_back"||receipt.FailureReason!="reconciled_previous_release"{
+		t.Fatalf("unexpected restored receipt: %#v",receipt)
+	}
+	if _,err:=activationReceiptFromVerifiedInspection(op,"mixed_or_unknown",inspection,now);err==nil{
+		t.Fatal("mixed state was eligible for reconciliation")
+	}
+}
+
