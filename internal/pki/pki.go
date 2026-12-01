@@ -368,7 +368,11 @@ func ValidateIdentityCertificate(certChainPEM, privateKeyPEM, trustBundlePEM []b
 	if err != nil {
 		return CertificateMetadata{}, fmt.Errorf("certificate and private key do not match: %w", err)
 	}
-	if err := validatePrivateKeyStrength(pair.PrivateKey); err != nil {
+	privateSigner, ok := pair.PrivateKey.(crypto.Signer)
+	if !ok {
+		return CertificateMetadata{}, errors.New("certificate private key does not implement crypto.Signer")
+	}
+	if err := validatePrivateKeyStrength(privateSigner); err != nil {
 		return CertificateMetadata{}, err
 	}
 	certs, err := parseCertificates(certChainPEM, maxCertificateChain, "certificate chain")

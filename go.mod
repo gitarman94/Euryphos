@@ -5,7 +5,7 @@ go 1.23.0
 require (
 	filippo.io/age v1.2.1
 	golang.org/x/crypto v0.40.0
-	golang.org/x/term v0.21.0
+	golang.org/x/term v0.33.0
 	modernc.org/sqlite v1.36.3
 )
 
