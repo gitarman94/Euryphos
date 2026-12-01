@@ -119,6 +119,9 @@ jobs:
           grep -Fq 'case "activate-nats"' cmd/euryphos-pki/main.go
           grep -Fq 'case "recover-nats-activation"' cmd/euryphos-pki/main.go
           grep -Fq 'validateNATSActivationJournal' cmd/euryphos-pki/nats_activation.go
+          grep -Fq 'func validateNATSUnitFile' cmd/euryphos-pki/nats_activation.go
+          grep -Fq 'function activateNATS()' cmd/euryphos-setup/ui.html
+          grep -Fq 'function recoverNATSActivation()' cmd/euryphos-setup/ui.html
           grep -Fq 'POST /api/pki/activate-nats' cmd/euryphos-setup/main.go
           grep -Fq 'POST /api/pki/recover-nats-activation' cmd/euryphos-setup/main.go
           grep -Fq 'activate-nats' cmd/euryphos-setup/pki_workflow.go
