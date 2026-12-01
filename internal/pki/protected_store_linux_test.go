@@ -415,6 +415,31 @@ func TestProtectedStoreMigratesOnlyKnownLegacyDirectoryModes(t *testing.T) {
 	if err := store.EnsureLayout(); err != nil {
 		t.Fatalf("known legacy layout was not migrated: %v", err)
 	}
+	natsIdentity := Identity{Purpose: PurposeInternalServiceServer, Service: "nats", DeploymentID: "d1", NodeID: "n1"}
+	request, err := GenerateServiceCSR(natsIdentity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreIdentityKey(natsIdentity, request.PrivateKeyPEM); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreIdentityCSR(natsIdentity, request.CSRPEM); err != nil {
+		t.Fatal(err)
+	}
+	natsCSRPath := filepath.Join(root, servicesDirectory, "nats-internal_service_server", masterCSRFile)
+	if err := os.Chmod(natsCSRPath, 0640); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EnsureLayout(); err != nil {
+		t.Fatalf("legacy NATS CSR permissions were not migrated: %v", err)
+	}
+	csrInfo, err := os.Stat(natsCSRPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if csrInfo.Mode().Perm() != 0644 {
+		t.Fatalf("migrated NATS CSR mode = %04o, want 0644", csrInfo.Mode().Perm())
+	}
 	for path, want := range map[string]os.FileMode{
 		root: 0755,
 		filepath.Join(root, trustDirectory): 0755,
