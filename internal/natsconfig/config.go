@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gitarman94/euryphos/internal/pki"
 )
@@ -20,8 +21,35 @@ const (
 	trustedRoots        = "/etc/euryphos/pki/trust/trust-roots.pem"
 )
 
+// ValidateMaterials verifies both role-specific leaf chains and key pairs
+// against the installed trust roots. The server identity is deliberately
+// bound to loopback because this increment does not support remote NATS clients.
+func ValidateMaterials(deploymentID, nodeID string, serverCertificatePEM, serverKeyPEM, clientCertificatePEM, clientKeyPEM, trustBundlePEM []byte, now time.Time) error {
+	serverIdentity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceServer,
+		Service: "nats",
+		DeploymentID: deploymentID,
+		NodeID: nodeID,
+		IPAddresses: []string{"127.0.0.1"},
+	}
+	if _, err := pki.ValidateIdentityCertificate(serverCertificatePEM, serverKeyPEM, trustBundlePEM, serverIdentity, now); err != nil {
+		return fmt.Errorf("validate NATS server identity for loopback TLS: %w", err)
+	}
+	clientIdentity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceClient,
+		Service: "master",
+		DeploymentID: deploymentID,
+		NodeID: nodeID,
+	}
+	if _, err := pki.ValidateIdentityCertificate(clientCertificatePEM, clientKeyPEM, trustBundlePEM, clientIdentity, now); err != nil {
+		return fmt.Errorf("validate Master-to-NATS client identity: %w", err)
+	}
+	return nil
+}
+
 // Render returns a fail-closed NATS configuration for one Master-to-NATS
-// client identity. NATS maps the client's URI SAN to the configured user;
+// client identity. Call ValidateMaterials before writing or activating this
+// configuration. NATS maps the client's URI SAN to the configured user;
 // publish and subscribe are separately restricted to the health-probe subject.
 func Render(deploymentID, nodeID string) ([]byte, error) {
 	identity := pki.Identity{
