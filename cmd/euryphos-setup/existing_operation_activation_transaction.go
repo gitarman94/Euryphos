@@ -20,6 +20,7 @@ const (
 
 type existingOperationActivationTransactionReceipt struct {
 	State                  string
+	FailureReason          string
 	CurrentReleasePath     string
 	CurrentReleaseVersion  string
 	ServiceActiveState     string
@@ -49,6 +50,7 @@ type existingOperationActivationTransactionDigestPayload struct {
 	FinalBackupDestination string
 	PublishedReceiptSHA   string
 	Outcome               string
+	FailureReason         string
 	CurrentReleasePath    string
 	CurrentReleaseVersion string
 	ServiceActiveState    string
@@ -106,7 +108,7 @@ nonce="${24:-}"
 [[ "$old_unit_sha" =~ ^[a-f0-9]{64}$ ]] || exit 33
 [[ "$old_config_sha" =~ ^[a-f0-9]{64}$ ]] || exit 34
 [[ "$rollback_inputs" == /var/lib/euryphos/staging/"$operation_id"/rollback-inputs ]] || exit 35
-[[ "$backup_name" =~ ^euryphos-final-rollback-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}\.sqlite$ ]] || exit 36
+[[ "$backup_name" =~ ^euryphos-backup-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}\.sqlite$ ]] || exit 36
 [[ "$backup_size" =~ ^[1-9][0-9]{0,14}$ ]] || exit 37
 [[ "$backup_sha" =~ ^[a-f0-9]{64}$ ]] || exit 38
 [[ "$database_path" == /var/lib/euryphos/* && "$database_path" != *'/../'* && "$database_path" != *"'"* ]] || exit 39
@@ -124,6 +126,17 @@ config_file='/etc/euryphos/euryphos.env'
 data_root='/var/lib/euryphos'
 backup_dir="$data_root/backups"
 backup_path="$backup_dir/$backup_name"
+# Serialize activation attempts for this operation on the target host.
+lock_file="/run/lock/euryphos-setup-${operation_id}.lock"
+[[ -d /run/lock && ! -L /run/lock ]] || exit 44
+command -v flock >/dev/null 2>&1 || exit 45
+if [[ ! -e "$lock_file" && ! -L "$lock_file" ]]; then
+  (set -o noclobber; : > "$lock_file") 2>/dev/null || true
+fi
+[[ -f "$lock_file" && ! -L "$lock_file" ]] || exit 46
+[[ "$(stat -c '%U:%G:%a:%h' -- "$lock_file" 2>/dev/null || true)" == root:root:600:1 ]] || exit 47
+exec 9>>"$lock_file"
+flock -n 9 || exit 48
 # Final rollback snapshot and private unit/config inputs are mandatory before any activation mutation.
 
 [[ -d /opt && ! -L /opt ]] || exit 45
@@ -344,7 +357,13 @@ failure_reason=activation_failed
 if atomic_link "$new_release"; then
   activation_mutated=1
 else
-  failure_reason=release_link_switch_failed
+  # mv may have switched current before a later fsync/verification failed.
+  if [[ "$(readlink -f -- "$current_link" 2>/dev/null || true)" == "$new_release" ]]; then
+    activation_mutated=1
+    failure_reason=release_link_switch_durability_failed
+  else
+    failure_reason=release_link_switch_failed
+  fi
 fi
 
 if [[ "$activation_mutated" -eq 1 ]]; then
@@ -359,6 +378,7 @@ if [[ "$activation_mutated" -eq 1 ]]; then
         ui_state=passed
         if verify_activated_state; then
           transaction_state=activated_running
+          failure_reason=none
         else
           failure_reason=sqlite_post_activation_check_failed
         fi
@@ -368,6 +388,7 @@ if [[ "$activation_mutated" -eq 1 ]]; then
     else
       if verify_activated_state; then
         transaction_state=activated_inactive
+        failure_reason=none
         api_state=not_run_service_was_inactive
         ui_state=not_run_service_was_inactive
       else
@@ -387,7 +408,25 @@ if [[ "$transaction_state" != activated_running && "$transaction_state" != activ
       transaction_state=rollback_failed
     fi
   else
-    transaction_state=not_activated
+    # Quiescence has already stopped an originally active service. Even if
+    # the current symlink never changed, restore that original service state.
+    if [[ "$service_was_active" == active ]]; then
+      if [[ "$(readlink -f -- "$current_link" 2>/dev/null || true)" == "$old_release" ]] &&
+         [[ "$(sha256sum -- "$unit_file" 2>/dev/null | awk '{print $1}')" == "$old_unit_sha" ]] &&
+         [[ "$(sha256sum -- "$config_file" 2>/dev/null | awk '{print $1}')" == "$old_config_sha" ]] &&
+         systemctl start euryphos.service && wait_health &&
+         [[ "$(readlink -f -- "$current_link" 2>/dev/null || true)" == "$old_release" ]]; then
+        transaction_state=not_activated
+      else
+        transaction_state=rollback_failed
+      fi
+    elif [[ "$(readlink -f -- "$current_link" 2>/dev/null || true)" == "$old_release" ]] &&
+         [[ "$(systemctl show euryphos.service --property=ActiveState --value 2>/dev/null || true)" == inactive ]] &&
+         [[ "$(systemctl show euryphos.service --property=MainPID --value 2>/dev/null || true)" == 0 ]]; then
+      transaction_state=not_activated
+    else
+      transaction_state=rollback_failed
+    fi
   fi
 fi
 
@@ -497,6 +536,7 @@ func calculateExistingOperationActivationTransactionReceiptDigest(
 		FinalBackupDestination: record.FinalRollbackOffHostDestination,
 		PublishedReceiptSHA: record.PublishedReceiptSHA256,
 		Outcome: receipt.State,
+		FailureReason: receipt.FailureReason,
 		CurrentReleasePath: receipt.CurrentReleasePath,
 		CurrentReleaseVersion: receipt.CurrentReleaseVersion,
 		ServiceActiveState: receipt.ServiceActiveState,
@@ -538,6 +578,17 @@ func parseExistingOperationActivationTransactionOutput(
 	}
 	value := func(name string) string { return fields["__EURYPHOS_ACTIVATION_TRANSACTION_"+name+"__"] }
 	receipt.State = value("STATE")
+	receipt.FailureReason = value("FAILURE")
+	if len(receipt.FailureReason) == 0 || len(receipt.FailureReason) > 64 ||
+		strings.Trim(receipt.FailureReason, "abcdefghijklmnopqrstuvwxyz0123456789_") != "" {
+		return receipt, errors.New("activation transaction returned an invalid failure classification")
+	}
+	if (receipt.State == "activated_running" || receipt.State == "activated_inactive") && receipt.FailureReason != "none" {
+		return receipt, errors.New("successful activation returned a failure classification")
+	}
+	if receipt.State != "activated_running" && receipt.State != "activated_inactive" && receipt.FailureReason == "none" {
+		return receipt, errors.New("unsuccessful activation returned no failure classification")
+	}
 	receipt.CurrentReleasePath = value("CURRENT_PATH")
 	receipt.CurrentReleaseVersion = value("VERSION")
 	receipt.ServiceActiveState = value("SERVICE_ACTIVE")
