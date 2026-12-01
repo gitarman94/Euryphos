@@ -82,6 +82,46 @@ func TestProtectedStoreWritesMasterKeyReadOnlyForService(t *testing.T) {
 	}
 }
 
+func TestProtectedStoreStoresMasterCSRWithoutOverwriting(t *testing.T) {
+	store, root := newTestStore(t)
+	identity := Identity{
+		Purpose: PurposeBrowserHTTPS, Service: "master",
+		DNSNames: []string{"console.example.test"},
+	}
+	request, err := GenerateServiceCSR(identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreMasterKey(request.PrivateKeyPEM); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreMasterCSR(request.CSRPEM); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := store.ReadMasterCSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(restored, request.CSRPEM) {
+		t.Fatal("stored Master CSR differs from generated CSR")
+	}
+	if err := ValidateServiceCSR(restored, request.PrivateKeyPEM, identity); err != nil {
+		t.Fatalf("stored CSR/key pair failed validation: %v", err)
+	}
+	if err := store.StoreMasterCSR(request.CSRPEM); err == nil {
+		t.Fatal("store replaced an existing Master CSR")
+	}
+	path := filepath.Join(root, servicesDirectory, masterDirectory, masterCSRFile)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0640 {
+		t.Fatalf("Master CSR mode = %04o, want 0640", info.Mode().Perm())
+	}
+}
+
+
 func TestProtectedStoreReadRejectsDirectoryModeDrift(t *testing.T) {
 	store, rootPath := newTestStore(t)
 	root, err := GenerateRootCA(testNow())
