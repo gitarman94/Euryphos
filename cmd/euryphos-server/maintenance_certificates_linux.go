@@ -5,6 +5,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/pem"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -14,10 +15,21 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/gitarman94/euryphos/internal/pki"
 )
+
+type maintenanceCRLStatus struct {
+	Status string `json:"status"`
+	Issuer string `json:"issuer,omitempty"`
+	Number string `json:"number,omitempty"`
+	ThisUpdate time.Time `json:"this_update,omitempty"`
+	NextUpdate time.Time `json:"next_update,omitempty"`
+	RevokedCount int `json:"revoked_count,omitempty"`
+	ValidationError string `json:"validation_error,omitempty"`
+}
 
 type maintenanceCertificateSlot struct {
 	ID        string
@@ -89,6 +101,7 @@ func (s *Server) maintenanceCertificateInventory(w http.ResponseWriter, r *http.
 		items = append(items, item)
 	}
 	caCertificates := inspectMaintenanceCACertificates(store, now)
+	crlStatus := inspectMaintenanceCRL(store, now)
 	caCertificateCount := countInstalledMaintenanceCACertificates(caCertificates)
 	expirySummary := summarizeMaintenanceCertificateExpiry(items, caCertificates)
 	write(w, 200, response{
@@ -98,6 +111,7 @@ func (s *Server) maintenanceCertificateInventory(w http.ResponseWriter, r *http.
 		"items": items,
 		"count": len(items),
 		"ca_certificates": caCertificates,
+		"crl_status": crlStatus,
 		"ca_certificate_count": caCertificateCount,
 		"expiry_summary": expirySummary,
 		"private_keys_exposed": false,
@@ -305,6 +319,56 @@ func maintenancePublicCertificateMetadata(leaf *x509.Certificate) pki.Certificat
 
 func intPointer(value int) *int {
 	return &value
+}
+
+func inspectMaintenanceCRL(store *pki.ProtectedStore, now time.Time) maintenanceCRLStatus {
+	status := maintenanceCRLStatus{Status: "unavailable"}
+	if store == nil || now.IsZero() {
+		status.ValidationError = "protected PKI store or validation time is unavailable"
+		return status
+	}
+	chain, err := store.ReadCAChain()
+	if err != nil {
+		status.ValidationError = "installed issuing CA chain is unavailable"
+		return status
+	}
+	block, _ := pem.Decode(chain)
+	if block == nil || block.Type != "CERTIFICATE" {
+		status.Status = "invalid"
+		status.ValidationError = "installed issuing CA chain is malformed"
+		return status
+	}
+	issuer, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		status.Status = "invalid"
+		status.ValidationError = "installed issuing CA certificate is malformed"
+		return status
+	}
+	crl, err := store.ReadCertificateRevocationList()
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) {
+			status.Status = "not_initialized"
+			status.ValidationError = "no internal CA revocation list is installed"
+			return status
+		}
+		status.Status = "invalid"
+		status.ValidationError = "protected internal CA revocation list could not be read safely"
+		return status
+	}
+	issuerPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: issuer.Raw})
+	metadata, err := pki.InspectCertificateRevocationList(issuerPEM, crl, now)
+	if err != nil {
+		status.Status = "invalid"
+		status.ValidationError = "internal CA revocation list failed signature, issuer or freshness validation"
+		return status
+	}
+	status.Status = "current"
+	status.Issuer = metadata.Issuer
+	status.Number = metadata.Number
+	status.ThisUpdate = metadata.ThisUpdate
+	status.NextUpdate = metadata.NextUpdate
+	status.RevokedCount = metadata.RevokedCount
+	return status
 }
 
 func inspectMaintenanceCACertificates(store *pki.ProtectedStore, now time.Time) []maintenanceCACertificateItem {
