@@ -545,10 +545,7 @@ remove_installation() {
   else
     ui_ok "Euryphos binaries and systemd services have been removed."
     ui_warn "Configuration, local accounts, device credentials, SQLite database, backups, and both service accounts were preserved."
-    printf '  Preserved configuration: %s
-  Preserved data:          %s
-  Preserved NATS data:      %s
-' "$CONFIG_DIR" "$DATA_DIR" /var/lib/nats
+    printf '  Preserved configuration: %s\n  Preserved data:          %s\n  Preserved NATS data:      %s\n' "$CONFIG_DIR" "$DATA_DIR" /var/lib/nats
   fi
 }
 
@@ -668,7 +665,7 @@ fi
 
 # NATS is a separately sandboxed service identity. It is provisioned now so
 # PKI slots can be created with least-privilege ownership before its runtime
-# is installed in the next P1.6.4.4 increment.
+# is installed in the NATS runtime increment of P1.6.4.4.
 if ! getent group nats >/dev/null 2>&1; then
   groupadd --system nats
 fi
