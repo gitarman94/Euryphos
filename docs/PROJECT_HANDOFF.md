@@ -150,9 +150,19 @@ The first P1.6 code increment is implemented in `cmd/euryphos-server/certificate
 - Tests cover valid role identities, SAN/EKU mismatches, untrusted roots, expiry, key mismatch, malformed PEM/trailing data and weak keys. P1.6.1 is merged into `main` in PR #4. Main-branch CI passed at merge commit `9bab64a90d2fb55c1094f023a00c29cd0ee3160f` ([run 46632608084](https://github.com/gitarman94/Euryphos/actions/runs/46632608084)); the P1.5 merge also passed ([run 46632526375](https://github.com/gitarman94/Euryphos/actions/runs/46632526375)).
 - This does **not** yet generate or persist keys/certificates, create a CA, expose CSR/import UI, configure HTTPS listeners, or enable mTLS. Those remain subsequent P1.6 increments; current HTTP listeners must not be exposed to untrusted networks.
 
-## P1.6.2 implementation prework — CA custody and protected key storage
+## P1.6.2 implementation — first code slice in progress
 
-This is the implementation contract for the next increment. It refines the existing private-service-trust architecture into a concrete trust hierarchy and filesystem boundary. It is **prework only**; the CA/key-generation implementation is not yet present.
+This section remains the authoritative implementation contract. The first source increment is being developed on branch `p1.6.2/ca-primitives`; it is **not merged, not yet CI-qualified, and not ready for deployment**. The existing P1.6.1 validation foundation and the trust hierarchy below remain unchanged. The implementation has not changed the server's HTTP listeners, installer behavior, or runtime trust configuration.
+
+**Implemented in this branch (initial slice):**
+
+- `internal/pki/pki.go`: offline P-256 root generation, online-intermediate CSR generation/signing with path-length constraints, purpose-bound Master service CSR generation and leaf issuance, exact SAN/EKU/CSR checks, CA chain validation, customer trust-bundle and certificate/key/chain validation, and public certificate metadata.
+- `internal/pki/age.go`: age v1.2.1 encrypted offline-root key export/import with scrypt work factor 18, decryption cap 22, and bounded encrypted/plaintext inputs. Private root key bytes are not written into the Master storage tree.
+- `internal/pki/protected_store_linux.go`: Linux-only fixed-path storage under `/etc/euryphos/pki`; no-follow directory/file access; exact owner/mode checks; root-only intermediate key (`0600`); service-readable but service-nonwritable Master key/certificate (`0640`); public trust files; exclusive temporary writes, fsync and no-replace atomic publication. Existing material is not overwritten.
+- `cmd/euryphos-pki/main.go`: constrained CLI operations for offline `root-create`/`sign-intermediate` and root-only Master intermediate/key/CSR/certificate operations. The offline root commands run separately from the target host; remote helper commands accept bounded structured input and fixed identities/paths, not arbitrary paths or shell commands.
+- Linux regression tests cover hierarchy/path constraints, CSR substitution, purpose/expiry failures, encrypted-root round trips, unsafe directory/file modes, symlink rejection and no-overwrite behavior.
+
+**Not yet implemented or qualified:** the helper is not installed by `scripts/install.sh` or included in release archives; Setup does not call it; no root/CSR import screen or operator workflow exists; the initial helper only stores Master service material (NATS/endpoint storage policy remains for later work); age CLI interoperability, low-disk/fsync/rename fault injection, real target ownership/SELinux validation and the full recovery drill remain outstanding. No certificate is activated, and HTTPS/mTLS, Maintenance certificate inventory/renewal and listener rollback remain P1.6.4 work. Do not use this branch to configure or expose a production listener.
 
 ### Trust hierarchy
 

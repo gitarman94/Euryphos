@@ -3,11 +3,14 @@ module github.com/gitarman94/euryphos
 go 1.23.0
 
 require (
+	filippo.io/age v1.2.1
 	golang.org/x/crypto v0.40.0
+	golang.org/x/term v0.21.0
 	modernc.org/sqlite v1.36.3
 )
 
 require (
+	filippo.io/edwards25519 v1.1.0 // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/mattn/go-isatty v0.0.20 // indirect

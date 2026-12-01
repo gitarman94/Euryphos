@@ -97,6 +97,9 @@ jobs:
       - name: Build server
         run: go build -trimpath ./cmd/euryphos-server
 
+      - name: Build Linux PKI helper
+        run: go build -trimpath ./cmd/euryphos-pki
+
       - name: Build workstation Setup
         run: go build -trimpath ./cmd/euryphos-setup
 
