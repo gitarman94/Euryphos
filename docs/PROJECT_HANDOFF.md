@@ -213,7 +213,7 @@ P1.6.3 PR #7 is merged into `main` at `1d841a039eb7173ea0c090bd804a0f207d32ca6e`
 - P1.6.2 branch/docs full CI passed ([run 46644496328](https://github.com/gitarman94/Euryphos/actions/runs/46644496328), [run 46646821058](https://github.com/gitarman94/Euryphos/actions/runs/46646821058)).
 - P1.6.3 multi-role code full CI passed ([run 46658245541](https://github.com/gitarman94/Euryphos/actions/runs/46658245541), [run 46658235197](https://github.com/gitarman94/Euryphos/actions/runs/46658235197)).
 - P1.6.3 documentation follow-up full CI passed ([run 46658593237](https://github.com/gitarman94/Euryphos/actions/runs/46658593237), [run 46658575847](https://github.com/gitarman94/Euryphos/actions/runs/46658575847)).
-- Post-merge `main` CI for merge commit `1d841a0` is tracked separately; do not confuse PR-head validation with the post-merge result.
+- Post-merge `main` CI for merge commit `1d841a0` passed ([run 46662634102](https://github.com/gitarman94/Euryphos/actions/runs/46662634102)). The documentation/status synchronization commit also passed full CI ([run 46663102427](https://github.com/gitarman94/Euryphos/actions/runs/46663102427)).
 
 **Strict runtime boundary**
 All CA/service operations currently store inactive certificate material only. They do not activate HTTPS, configure NATS, enforce TLS/mTLS, change listeners or runtime trust, modify SQLite schema, or restart services. P1.6.4 owns those runtime changes. No live deployment was modified by the PR merges.
