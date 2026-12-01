@@ -138,7 +138,7 @@ func validateSetupPKIPublicMaterial(chainText, trustText string) ([]byte, []byte
 func setupPKIHelperCommand(operation string, useSudo bool) (string, error) {
 	switch operation {
 	case "create-master-csr", "install-master-certificate", "issue-master-certificate", "init-intermediate", "install-intermediate",
-		"create-service-csr", "issue-service-certificate", "install-service-certificate", "configure-nats",
+		"create-service-csr", "issue-service-certificate", "install-service-certificate", "configure-nats", "activate-nats", "recover-nats-activation",
 		"create-renewal-csr", "issue-renewal-certificate", "stage-renewal-certificate", "inspect-renewal", "approve-renewal", "activate-renewal":
 	default:
 		return "", fmt.Errorf("unsupported Setup PKI helper operation %q", operation)
@@ -436,6 +436,115 @@ func (a *setupApp) issueInternalServicePKICertificate(w http.ResponseWriter, r *
 	writeSetupPKIJSON(w, http.StatusOK, metadata)
 }
 
+
+
+type setupNATSActivationRequest struct {
+	setupPKIServiceIdentityRequest
+	ConfirmFingerprint string `json:"confirm_fingerprint"`
+}
+
+type setupNATSActivationRemoteRequest struct {
+	Identity pki.Identity `json:"identity"`
+	ConfirmFingerprint string `json:"confirm_fingerprint"`
+}
+
+func (a *setupApp) activateNATS(w http.ResponseWriter, r *http.Request) {
+	var request setupNATSActivationRequest
+	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, err)
+		return
+	}
+	identity, err := setupInternalServiceIdentity(request.setupPKIServiceIdentityRequest)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, err)
+		return
+	}
+	if identity.Service != "nats" || identity.Purpose != pki.PurposeInternalServiceServer ||
+		len(identity.DNSNames) != 0 || len(identity.IPAddresses) != 1 || identity.IPAddresses[0] != "127.0.0.1" {
+		writeSetupPKIError(w, http.StatusBadRequest, errors.New("NATS activation requires the nats server identity with exactly the 127.0.0.1 IP SAN"))
+		return
+	}
+	fingerprint := strings.ToLower(strings.TrimSpace(request.ConfirmFingerprint))
+	if len(fingerprint) != 64 {
+		writeSetupPKIError(w, http.StatusBadRequest, errors.New("confirm_fingerprint must be the 64-character SHA-256 fingerprint shown for the NATS server leaf"))
+		return
+	}
+	if _, err := hex.DecodeString(fingerprint); err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, errors.New("confirm_fingerprint must be hexadecimal"))
+		return
+	}
+	client, useSudo, err := a.setupPKITarget()
+	if err != nil {
+		writeSetupPKIError(w, http.StatusConflict, err)
+		return
+	}
+	payload, err := json.Marshal(setupNATSActivationRemoteRequest{Identity: identity, ConfirmFingerprint: fingerprint})
+	if err != nil {
+		writeSetupPKIError(w, http.StatusInternalServerError, err)
+		return
+	}
+	output, err := runSetupPKIHelper(client, "activate-nats", useSudo, payload, 16<<10)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadGateway, err)
+		return
+	}
+	var result struct {
+		Activated bool `json:"Activated"`
+		AlreadyActive bool `json:"AlreadyActive"`
+		Service string `json:"Service"`
+		Enabled bool `json:"Enabled"`
+		Active bool `json:"Active"`
+		ServerFingerprint string `json:"ServerFingerprint"`
+		Probe string `json:"Probe"`
+	}
+	if err := decodeSetupPKIJSON(bytes.NewReader(output), &result); err != nil {
+		writeSetupPKIError(w, http.StatusBadGateway, fmt.Errorf("remote helper returned an invalid NATS activation receipt: %w", err))
+		return
+	}
+	if (!result.Activated && !result.AlreadyActive) || result.Service != "euryphos-nats.service" ||
+		!result.Enabled || !result.Active || !strings.EqualFold(result.ServerFingerprint, fingerprint) ||
+		result.Probe != "mTLS_authorized_publish_subscribe" {
+		writeSetupPKIError(w, http.StatusBadGateway, errors.New("remote helper returned an unexpected NATS activation receipt"))
+		return
+	}
+	writeSetupPKIJSON(w, http.StatusOK, result)
+}
+
+func (a *setupApp) recoverNATSActivation(w http.ResponseWriter, r *http.Request) {
+	if r.ContentLength > 0 {
+		var request struct{}
+		if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
+			writeSetupPKIError(w, http.StatusBadRequest, err)
+			return
+		}
+	}
+	client, useSudo, err := a.setupPKITarget()
+	if err != nil {
+		writeSetupPKIError(w, http.StatusConflict, err)
+		return
+	}
+	output, err := runSetupPKIHelper(client, "recover-nats-activation", useSudo, []byte("{}"), 8<<10)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadGateway, err)
+		return
+	}
+	var result struct {
+		Recovered bool `json:"Recovered"`
+		Service string `json:"Service"`
+		State string `json:"State"`
+	}
+	if err := decodeSetupPKIJSON(bytes.NewReader(output), &result); err != nil {
+		writeSetupPKIError(w, http.StatusBadGateway, fmt.Errorf("remote helper returned an invalid NATS recovery receipt: %w", err))
+		return
+	}
+	if result.Service != "euryphos-nats.service" ||
+		(result.Recovered && result.State != "disabled_stopped") ||
+		(!result.Recovered && result.State != "no_pending_activation") {
+		writeSetupPKIError(w, http.StatusBadGateway, errors.New("remote helper returned an unexpected NATS recovery receipt"))
+		return
+	}
+	writeSetupPKIJSON(w, http.StatusOK, result)
+}
 
 func (a *setupApp) configureNATS(w http.ResponseWriter, r *http.Request) {
 	var request setupPKIServiceIdentityRequest
