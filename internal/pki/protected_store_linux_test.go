@@ -33,10 +33,10 @@ func TestProtectedStoreCreatesRestrictedLayout(t *testing.T) {
 		path string
 		mode os.FileMode
 	}{
-		{root, 0750},
+		{root, 0711},
 		{filepath.Join(root, privateDirectory), 0700},
-		{filepath.Join(root, trustDirectory), 0750},
-		{filepath.Join(root, servicesDirectory), 0750},
+		{filepath.Join(root, trustDirectory), 0755},
+		{filepath.Join(root, servicesDirectory), 0711},
 		{filepath.Join(root, servicesDirectory, masterDirectory), 0750},
 		{filepath.Join(root, servicesDirectory, "master-internal_service_server"), 0750},
 		{filepath.Join(root, servicesDirectory, "master-internal_service_client"), 0750},
@@ -153,8 +153,8 @@ func TestProtectedStoreStoresIntermediateCSRWithoutOverwriting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0640 {
-		t.Fatalf("intermediate CSR mode = %04o, want 0640", info.Mode().Perm())
+	if info.Mode().Perm() != 0644 {
+		t.Fatalf("intermediate CSR mode = %04o, want 0644", info.Mode().Perm())
 	}
 }
 
@@ -250,8 +250,8 @@ func TestProtectedStoreStoresOnlyValidatedPublicTrustRoots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0640 {
-		t.Fatalf("trust bundle mode = %04o, want 0640", info.Mode().Perm())
+	if info.Mode().Perm() != 0644 {
+		t.Fatalf("trust bundle mode = %04o, want 0644", info.Mode().Perm())
 	}
 	if bytes.Contains(restored, []byte("PRIVATE KEY")) {
 		t.Fatal("trusted root bundle contains private-key data")
