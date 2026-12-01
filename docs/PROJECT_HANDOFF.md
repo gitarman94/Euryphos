@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-01 (P1.6.4.6 protected CRL storage/NATS enforcement, Maintenance CRL status and browser HTTPS CRL enforcement merged in PRs #30–#32; issue #28 closed; disposable Debian 13/systemd execution remains outstanding)
+**Snapshot date:** 2026-12-01 (P1.6.4.6 protected CRL storage/NATS enforcement, Maintenance CRL status and browser HTTPS CRL enforcement merged in PRs #30–#32; P1.6.4.7 operator-reviewed internal certificate revocation is under review in PR #34; disposable Debian 13/systemd execution remains outstanding)
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -1912,3 +1912,18 @@ No live deployment was modified and no production release tag was created during
 2. **Disposable Debian 13 upgrade qualification:** run a real single-node systemd/SQLite upgrade and failure-injection/rollback/reconciliation matrix, including SSH loss and disk-full.
 3. **Maintenance-to-Setup pairing:** implemented as the five-minute single-use, verified-SSH handoff described above; operator-driven local Setup launch remains by design.
 4. **P1.5.5 multi-node lifecycle:** remain disabled until the P2/P3 trust, messaging, database and component lifecycle prerequisites are implemented and qualified.
+
+
+## P1.6.4.7 — operator-reviewed internal certificate revocation (PR #34, in review)
+
+The revocation workflow is built on the P1.6.4.6 protected CRL store and runtime enforcement. The remote Linux PKI helper exposes only two relevant root-only named operations: read-only fixed-slot inventory and append-only revocation of one exact installed Euryphos-issued leaf.
+
+- Inventory reports fixed certificate slot, installation status, serial, SHA-256 fingerprint, subject/issuer, validity and SAN metadata, plus CRL status/number/nextUpdate/revoked count. It never returns private key bytes or CRL contents. Each leaf's revocation status is determined against the current signed CRL and exact installed issuing intermediate.
+- The revocation review is saved in a private workstation journal. It binds the verified SSH target and host-key fingerprint, fixed certificate slot, exact leaf serial and fingerprint, reason code, expected current CRL number, review digest and 15-minute expiry. The approval phrase is reconstructed from the journal and is not persisted in plaintext.
+- Approval requires the operator to type the exact phrase. Setup rechecks the connected target, exact certificate and current CRL number before recording approval. Execution repeats those checks immediately before calling the root-only helper.
+- The helper independently rechecks the expected CRL number and exact installed certificate, verifies the direct issuing intermediate, appends the serial, atomically publishes a strictly newer CRL and returns public receipt metadata. No private key leaves the target.
+- Setup verifies the result by rereading inventory and confirming the same serial/fingerprint is reported revoked in the current newer CRL. An interrupted SSH command is never replayed automatically: the journal moves to needs_inspection and the operator must inspect/reconcile the target.
+- The Setup UI supports review, typed approval, execution, cancellation of pending reviews, operation history and explicit remote inspection. The API routes require the local Setup token; the Setup server remains loopback-only and uses the previously verified SSH connection.
+- Revocation affects new TLS handshakes only; established sessions are not terminated. This workflow does not replace certificates, restart services, revoke customer-PKI certificates, fetch arbitrary network CRLs, use OCSP, or enroll agents. The RFC 5280 removeFromCRL reason is rejected because the helper is append-only.
+- PR #34 is open. The latest GitHub Actions run at the time of this snapshot is #46773507726: Go tests, vet, shell/static checks, Linux packaging, NATS mTLS integration, provenance guards, server/PKI/Setup builds and Windows/macOS Setup cross-compilation have passed their reported steps; workflow cleanup/final completion is pending. This is CI validation only.
+- Disposable Debian 13/systemd qualification for the preceding P1.6.4.3 and P1.6.4.4a–4g activation/recovery work remains outstanding. Do not mark the system production-qualified until the documented disposable-host failure matrix is run.
