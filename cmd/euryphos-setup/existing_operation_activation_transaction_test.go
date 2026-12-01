@@ -21,10 +21,31 @@ func TestActivationTransactionScriptIncludesAutomaticRollbackAndPreservesOrigina
 			t.Errorf("activation transaction script is missing %q", required)
 		}
 	}
+	 for _, required := range []string{
+		"flock -n 9", "release_link_switch_durability_failed",
+		"__EURYPHOS_ACTIVATION_TRANSACTION_FAILURE__", "original_service_restore_failed",
+		"original_inactive_state_restore_failed", "systemctl start euryphos.service",
+		"PRAGMA foreign_key_check", "PRAGMA quick_check",
+	} {
+		if !strings.Contains(existingOperationActivationTransactionScript, required) {
+			t.Errorf("activation transaction safety logic is missing %q", required)
+		}
+	}
 	for _, forbidden := range []string{"systemctl enable", "systemctl disable", "apt-get", "curl -fsSL", "gh attestation verify"} {
 		if strings.Contains(existingOperationActivationTransactionScript, forbidden) {
 			t.Errorf("activation transaction script contains an unapproved install or enablement action %q", forbidden)
 		}
+	}
+	finalName, err := existingOperationFinalBackupName(
+		setupOperation{ID: strings.Repeat("a", 32)},
+		time.Date(2026, 11, 30, 12, 34, 56, 0, time.UTC),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(existingOperationActivationTransactionScript, "^"+strings.TrimSuffix(finalName, ".sqlite")) &&
+		!strings.Contains(existingOperationActivationTransactionScript, "^euryphos-backup-") {
+		t.Fatal("activation transaction backup filename contract does not match final snapshot naming")
 	}
 }
 
@@ -129,3 +150,45 @@ func TestExistingOperationRecordAllowsCompletedTransactionState(t *testing.T) {
 		t.Fatal("completed transaction state was rejected before record validation")
 	}
 }
+
+func TestActivationTransactionParserRejectsMissingOrUnsafeFailureClassification(t *testing.T) {
+	operation := setupOperation{ExistingOperation: &setupExistingOperationRecord{
+		ActivationBaseline: &existingOperationActivationBaseline{DatabasePath: "/var/lib/euryphos/euryphos.db"},
+	}}
+	base := "__EURYPHOS_ACTIVATION_TRANSACTION_STATE__=rolled_back\n"
+	if _, err := parseExistingOperationActivationTransactionOutput(base, operation); err == nil ||
+		!strings.Contains(err.Error(), "failure classification") {
+		t.Fatalf("missing failure classification was not rejected clearly: %v", err)
+	}
+	bad := base + "__EURYPHOS_ACTIVATION_TRANSACTION_FAILURE__=oops;touch\n"
+	if _, err := parseExistingOperationActivationTransactionOutput(bad, operation); err == nil ||
+		!strings.Contains(err.Error(), "failure classification") {
+		t.Fatalf("unsafe failure classification was not rejected: %v", err)
+	}
+}
+
+func TestActivationTransactionBuilderRequiresFreshExecutionPreflight(t *testing.T) {
+	review, evidence, now := existingOperationTestInputs(t)
+	operation, err := newExistingDeploymentOperation(review, evidence, now)
+	if err != nil { t.Fatal(err) }
+	operation.Status = setupOperationApproved
+	operation.ExistingOperation.ActivationBaseline = &existingOperationActivationBaseline{
+		Digest: strings.Repeat("1", 64),
+		PreviousReleasePath: "/opt/euryphos/releases/v1.0.0-" + strings.Repeat("c", 12),
+		PreviousBinarySHA256: strings.Repeat("d", 64),
+		ServiceUnitSHA256: strings.Repeat("e", 64),
+		ConfigSHA256: strings.Repeat("f", 64),
+		DatabasePath: "/var/lib/euryphos/euryphos.db",
+		SQLiteUserVersion: 4,
+	}
+	files := []existingOperationPayloadFile{
+		{Name:"euryphos-server",SizeBytes:100000,SHA256:strings.Repeat("9",64)},
+		{Name:"euryphos.service",SizeBytes:2048,SHA256:strings.Repeat("a",64)},
+		{Name:"LICENSE",SizeBytes:1024,SHA256:strings.Repeat("b",64)},
+		{Name:"VERSION",SizeBytes:uint64(len(evidence.VersionTag)+1),SHA256:strings.Repeat("c",64)},
+	}
+	if _, err := buildExistingOperationActivationTransactionCommand(operation, files, strings.Repeat("d",16), true); err == nil {
+		t.Fatal("activation command was accepted without a fresh execution preflight and recovery receipts")
+	}
+}
+
