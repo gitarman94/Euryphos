@@ -59,6 +59,7 @@ func decodeSetupPKIJSON(reader io.Reader, target any) error {
 	if err != nil {
 		return fmt.Errorf("read PKI request: %w", err)
 	}
+	defer wipe(payload)
 	if len(payload) == 0 || len(payload) > setupPKIRequestMaxBytes {
 		return errors.New("PKI request is empty or exceeds the size limit")
 	}
