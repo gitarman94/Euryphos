@@ -81,7 +81,7 @@ func appendRevocationsToCRL(issuer, issuerKey, current []byte, serialNumbers []s
 		return nil, errors.New("revocation request must contain 1 to 4096 serial numbers and a validation time")
 	}
 	if reasonCode<0 || reasonCode>10 || reasonCode==7 { return nil, errors.New("revocation reason code is invalid") }
-	meta,err:=pki.InspectCertificateRevocationList(issuer,current,now)
+	meta,err:=pki.InspectCertificateRevocationListForUpdate(issuer,current,now)
 	if err!=nil { return nil,fmt.Errorf("current CRL is invalid; refusing mutation: %w",err) }
 	block,rest:=pem.Decode(current)
 	if block==nil || block.Type!="X509 CRL" || len(bytes.TrimSpace(rest))!=0 { return nil,errors.New("stored CRL PEM is malformed") }
