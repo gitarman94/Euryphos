@@ -584,10 +584,10 @@ if ! getent passwd nats >/dev/null 2>&1; then
   useradd --system --gid nats --home-dir /var/lib/nats --no-create-home --shell /usr/sbin/nologin nats
 fi
 [[ "$(id -gn nats 2>/dev/null || true)" == "nats" ]] || die "The nats service account must use the dedicated nats primary group."
-if id -nG nats | tr ' ' '\\n' | grep -qx euryphos; then
+if id -nG nats | tr ' ' '\n' | grep -qx euryphos; then
   die "The nats service account must not belong to the euryphos group; that would expose Master private keys."
 fi
-if id -nG euryphos | tr ' ' '\\n' | grep -qx nats; then
+if id -nG euryphos | tr ' ' '\n' | grep -qx nats; then
   die "The euryphos service account must not belong to the nats group; that would expose NATS private keys."
 fi
 
