@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-01
+**Snapshot date:** 2026-12-01 (post-merge P1.6.2/P1.6.3)
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -150,51 +150,74 @@ The first P1.6 code increment is implemented in `cmd/euryphos-server/certificate
 - Tests cover valid role identities, SAN/EKU mismatches, untrusted roots, expiry, key mismatch, malformed PEM/trailing data and weak keys. P1.6.1 is merged into `main` in PR #4. Main-branch CI passed at merge commit `9bab64a90d2fb55c1094f023a00c29cd0ee3160f` ([run 46632608084](https://github.com/gitarman94/Euryphos/actions/runs/46632608084)); the P1.5 merge also passed ([run 46632526375](https://github.com/gitarman94/Euryphos/actions/runs/46632526375)).
 - This does **not** yet generate or persist keys/certificates, create a CA, expose CSR/import UI, configure HTTPS listeners, or enable mTLS. Those remain subsequent P1.6 increments; current HTTP listeners must not be exposed to untrusted networks.
 
-## P1.6.2 implementation — first code slice in progress
+## P1.6.2 implementation — initial CA/key-storage slice merged
 
-This section remains the authoritative implementation contract. The first implementation is on branch `p1.6.2/ca-primitives`; it is **CI-qualified on the current branch head, but not merged and not production-ready**. GitHub Actions passed at `99e5a3ddde882ea3ec41f121613840e38504a2bc` ([run 46644154586](https://github.com/gitarman94/Euryphos/actions/runs/46644154586)). No server HTTP listener or runtime trust configuration has changed. The installer prepares `/etc/euryphos` as `root:euryphos 0750` so the service group can traverse the PKI tree; `euryphos.env` remains `root:root 0600`.
+P1.6.2 PR #6 is merged into `main` at `4d59beb54608ef889342de1caa6d956101e4aa66`. This is an initial implementation slice, not production qualification. P1.6.3 Setup workflows are also merged in PR #7 at `1d841a039eb7173ea0c090bd804a0f207d32ca6e`.
 
-**Implemented in this branch (initial slice):**
+**Implemented foundations**
+- `internal/pki/pki.go`: P-256 offline-root generation, online-intermediate CSR/signing with path-length constraints, purpose-bound browser/internal/device identity CSR generation, leaf issuance, signature/identity validation, exact SAN/EKU rules, chain and customer-trust validation, certificate/key matching and public metadata.
+- `internal/pki/age.go`: age v1.2.1 encrypted offline-root export/import using scrypt work factor 18, decryption cap 22 and bounded encrypted/plaintext input sizes. Plaintext root key material is not stored on the Master.
+- `internal/pki/protected_store_linux.go`: fixed-path Linux storage below `/etc/euryphos/pki`; no-follow path operations, owner/mode checks, root-only intermediate key (`0600`), service-readable/non-writable key and certificate slots (`0640`), exclusive temporary writes, fsync and no-replace publication. Service-readable directory/ownership state is rechecked on reads.
+- `cmd/euryphos-pki/main.go`: Linux-only fixed-purpose root helper; bounded typed input; fixed command/path allowlists; no arbitrary shell command or caller-supplied filesystem path.
+- `scripts/package-release.sh`, `scripts/install.sh` and CI package checks build and ship the helper alongside the server binary. Release switching keeps the helper and server binary in the same versioned release.
+- Regression tests cover CA hierarchy and constraints, CSR signatures/identity/key matching, encrypted-root round trips, protected storage modes, symlink/mode drift and no-overwrite behavior.
 
-- `internal/pki/pki.go`: P-256 offline-root generation, online-intermediate CSR generation/signing with path-length constraints, purpose-bound Master service CSR generation and leaf issuance, CSR signature validation, exact SAN/EKU checks, CA-chain and customer trust-bundle validation, certificate/key matching and public certificate metadata.
-- `internal/pki/age.go`: age v1.2.1 encrypted offline-root key export/import with scrypt work factor 18, decryption cap 22 and bounded encrypted/plaintext inputs. Private root key bytes are never stored in the Master PKI tree.
-- `internal/pki/protected_store_linux.go`: fixed-path Linux storage under `/etc/euryphos/pki`; no-follow file and directory access; checked owner/mode for service-readable paths; root-only intermediate key (`0600`); service-readable but service-nonwritable Master key/certificate (`0640`); public trust files; exclusive temporary writes, fsync and no-replace atomic publication. Read operations recheck directory ownership/permissions and fail closed on drift.
-- `cmd/euryphos-pki/main.go`: Linux-only CLI for offline `root-create`/`sign-intermediate` and root-only Master intermediate/key/CSR/certificate operations. Inputs are bounded and typed; server-side operations use fixed paths and do not accept arbitrary shell commands or arbitrary filesystem paths.
-- `scripts/package-release.sh` and `scripts/install.sh`: build and ship the helper in tagged Linux release archives and source-build installs beside the server executable. The installer verifies both binaries before switching the versioned release, so release rollback switches the helper and server together.
-- Linux regression tests cover CA hierarchy/path constraints, tampered intermediate CSR signatures, CSR identity substitution, purpose/expiry failures, encrypted-root round trips, protected directory/file modes, mode drift, symlink rejection and no-overwrite behavior.
+**Current protected storage**
+- Intermediate signing key: `/etc/euryphos/pki/private/intermediate.key`, root:root `0600`.
+- Public chain/trust and CSR material: `/etc/euryphos/pki/trust/`, root:euryphos `0640`.
+- Master browser identity: `/etc/euryphos/pki/services/master/`, root:euryphos `0640`.
+- Internal service roles each use a separate protected directory (details below). The current internal key slots are still readable by the common `euryphos` group; they are not yet dedicated NATS OS-account boundaries.
+- The installer prepares `/etc/euryphos` as root:euryphos `0750`; `euryphos.env` remains root:root `0600`.
 
-**Not yet implemented or qualified:** Setup does not invoke the helper; no CSR export/import screen or operator workflow exists; the helper currently stores Master service material only (NATS/endpoint storage policy remains future work); offline root commands currently require a Linux workstation; age CLI interoperability, low-disk/fsync/rename fault injection, actual target ownership/SELinux validation and the full recovery drill remain outstanding. No certificate is activated. HTTPS/mTLS, Maintenance certificate inventory/renewal and listener rollback remain P1.6.4 work. Do not use this branch to configure or expose a production listener.
+**P1.6.2 qualification still open**
+- age CLI interoperability has not yet been established.
+- Low-disk/fsync/rename/interrupted-write fault injection remains.
+- Actual target ownership/mode and SELinux behavior remain unqualified.
+- Offline-root/intermediate backup, compromise and recovery drills remain.
+- Do not describe P1.6.2 as production-ready or fully qualified. No certificate is activated; the current HTTP listener/runtime trust configuration is unchanged.
 
-### P1.6.3 Setup certificate workflows — current implementation
+## P1.6.3 Setup certificate workflows — merged
 
-The dependent P1.6.3 work is on `p1.6.3/setup-cert-workflows` in draft [PR #7](https://github.com/gitarman94/Euryphos/pull/7), stacked on P1.6.2 [PR #6](https://github.com/gitarman94/Euryphos/pull/6). PR #6 must merge before PR #7.
+P1.6.3 PR #7 is merged into `main` at `1d841a039eb7173ea0c090bd804a0f207d32ca6e`. Its 15-file change is integrated on top of P1.6.2.
 
 **Customer-PKI Master browser HTTPS flow**
 - Local-token-protected routes: `POST /api/pki/create-master-csr`, `POST /api/pki/import-master-certificate`, and `POST /api/pki/issue-master-certificate`.
 - The Master generates and stores its own key/CSR under `/etc/euryphos/pki/services/master`; only the public CSR and public certificate data cross the verified SSH session.
-- Customer-signed leaf/issuer chain and optional public trust bundle are validated against the stored key and exact browser identity before inactive storage.
+- Customer-signed leaf/issuer chain and optional public trust bundle are validated against the stored key and exact browser identity before inactive storage. Internal-CA issuance uses the installed intermediate.
 
 **Euryphos-managed two-tier CA**
-- `POST /api/pki/create-offline-root` generates a P-256 offline root on the Setup workstation and returns the public root cert plus an age/scrypt-encrypted private-key export. The UI decodes the JSON base64 transport back to the exact binary `root-ca.key.age` download. The operator must run Setup on a trusted admin workstation separate from the Master and keep the encrypted export and passphrase separately backed up.
-- `POST /api/pki/create-intermediate-csr` creates/retrieves the intermediate key and CSR on the Master. The private key remains `/etc/euryphos/pki/private/intermediate.key`, root:root 0600; the public CSR is `/etc/euryphos/pki/trust/intermediate.csr`, root:euryphos 0640.
-- `POST /api/pki/sign-intermediate` decrypts the offline root in local memory and signs the Master CSR locally. The root private key is not written unencrypted to disk and is never sent to the Master.
+- `POST /api/pki/create-offline-root` generates a P-256 offline root on the Setup workstation and returns the public root cert plus age/scrypt-encrypted private-key export. The UI decodes the JSON base64 transport back to the exact binary `root-ca.key.age` download. Setup must run on a trusted admin workstation separate from the Master; keep encrypted export/passphrase separately backed up.
+- `POST /api/pki/create-intermediate-csr` creates/retrieves the intermediate key and CSR on the Master. The private key remains `/etc/euryphos/pki/private/intermediate.key`, root:root `0600`; the public CSR is `/etc/euryphos/pki/trust/intermediate.csr`, root:euryphos `0640`.
+- `POST /api/pki/sign-intermediate` decrypts the offline root in local memory and signs the Master CSR locally. The root private key is never sent to the Master.
 - `POST /api/pki/install-intermediate` installs only the public intermediate/root chain. A retry may complete a missing matching trust file, but different pre-existing trust material is never overwritten.
-- The Master leaf helper verifies the CSR against the key held on the Master, validates the installed CA chain and stores the 90-day leaf plus intermediate chain inactive. Retry returns the same certificate metadata and bytes.
+- Master leaf issuance validates the target-held CSR/key pair, issues a 90-day leaf through the installed intermediate and stores the leaf+intermediate chain inactive. A retry returns the matching stored certificate.
 
 **Internal service identity workflows**
-- Local-token-protected Setup routes: `POST /api/pki/create-service-csr`, `POST /api/pki/issue-service-certificate`, and `POST /api/pki/import-service-certificate`.
-- Supported internal roles are `master/internal_service_client`, `nats/internal_service_server`, and `nats/internal_service_client`. The last is preparation for a future NATS cluster client, not current multi-node support.
-- Each role has a distinct fixed directory under `/etc/euryphos/pki/services`: `master-internal_service_client`, `nats-internal_service_server`, and `nats-internal_service_client`. Target-side helper commands generate the role's private key and CSR; Setup receives only the public CSR. Identities must include deployment ID and node ID. Server identity CSR requires DNS/IP SANs; client roles reject those endpoint SANs. Purpose-specific serverAuth/clientAuth EKUs and deployment/node-bound URI SANs are enforced by the shared PKI identity primitives.
-- Setup can issue these internal leaves through the installed Euryphos intermediate or import customer-signed public chain/trust. CSR creation and matching certificate issuance/import are retry-safe. Partial key/CSR state and different pre-existing trust/certificates fail closed; no key or certificate overwrite/rotation is offered.
-- **Important permission boundary:** internal service keys are currently stored root-owned, mode 0640, readable by the existing `euryphos` service group. This provides per-role file separation, not a separate NATS OS user/group. Dedicated NATS account/group permissions must be added with the NATS runtime and host installer; no NATS service is configured by P1.6.3.
+- Local-token-protected routes: `POST /api/pki/create-service-csr`, `POST /api/pki/issue-service-certificate`, and `POST /api/pki/import-service-certificate`.
+- Supported roles: `master/internal_service_client` (Master-to-NATS client), `nats/internal_service_server` (NATS listener/server) and `nats/internal_service_client` (preparatory NATS cluster client).
+- Each role has a distinct fixed directory: `master-internal_service_client`, `nats-internal_service_server`, and `nats-internal_service_client`. Target-side helper commands generate private keys/CSRs; Setup receives only the public CSR.
+- Identity validation binds deployment ID, node ID, service, purpose, SAN and EKU. Server identities require DNS/IP SANs; client identities reject endpoint SANs.
+- Setup supports internal-CA issuance or customer-signed public chain/trust import. CSR creation and identical issuance/import retries are safe. Partial key/CSR state and different existing trust/certificate material fail closed.
+- Internal service keys are currently root-owned mode `0640` and readable by the common `euryphos` group. This is per-purpose file separation, not dedicated NATS OS-user/group isolation. Dedicated NATS account/group permissions must be implemented with the NATS runtime and installer.
+- Certificate/key replacement, rotation, revocation and rollback are not implemented.
 
-**Validation and remaining qualification**
-- The current multi-role implementation and customer-PKI no-side-effect import fixes passed complete GitHub Actions at code head `3a9772cc63d31651ca7edeca0ce3fdbff0eaf1d0` ([run 46658245541](https://github.com/gitarman94/Euryphos/actions/runs/46658245541), [run 46658235197](https://github.com/gitarman94/Euryphos/actions/runs/46658235197)). Both runs passed `go test ./...`, `go vet ./...`, shell checks, Linux release packaging, installer/provenance checks, server/helper builds and Setup Linux/Windows/macOS builds.
-- P1.6.3 remaining work: a reviewed certificate/key replacement transaction with staging, overlap, health checks and rollback; revocation/disablement semantics; encrypted backup and tested offline-root/intermediate recovery; injected low-disk/fsync/rename/partial-write failures; and qualification of actual target owner/mode/SELinux behavior. Dedicated NATS OS account/group handling must be aligned with the NATS runtime implementation.
+**P1.6.3 qualification remaining**
+- A reviewed replacement/rotation transaction with staging, overlap, connection checks and rollback.
+- Revocation/disablement semantics and leaf reissuance workflow.
+- Encrypted backup and tested offline-root/intermediate recovery.
+- Injected low-disk, fsync, rename and partial-write failures.
+- Actual target owner/mode/SELinux qualification.
+- Dedicated NATS OS account/group integration with the future NATS runtime.
 
-**Strict boundary:** Setup stores inactive certificate material only. These operations do not enable HTTPS, configure NATS, enforce TLS/mTLS, change listener settings, modify SQLite schema, restart services or claim that the running deployment uses these certificates. No live target is modified by the code changes in this PR.
+**Validation**
+- P1.6.2 branch/docs full CI passed ([run 46644496328](https://github.com/gitarman94/Euryphos/actions/runs/46644496328), [run 46646821058](https://github.com/gitarman94/Euryphos/actions/runs/46646821058)).
+- P1.6.3 multi-role code full CI passed ([run 46658245541](https://github.com/gitarman94/Euryphos/actions/runs/46658245541), [run 46658235197](https://github.com/gitarman94/Euryphos/actions/runs/46658235197)).
+- P1.6.3 documentation follow-up full CI passed ([run 46658593237](https://github.com/gitarman94/Euryphos/actions/runs/46658593237), [run 46658575847](https://github.com/gitarman94/Euryphos/actions/runs/46658575847)).
+- Post-merge `main` CI for merge commit `1d841a0` is tracked separately; do not confuse PR-head validation with the post-merge result.
 
- 
+**Strict runtime boundary**
+All CA/service operations currently store inactive certificate material only. They do not activate HTTPS, configure NATS, enforce TLS/mTLS, change listeners or runtime trust, modify SQLite schema, or restart services. P1.6.4 owns those runtime changes. No live deployment was modified by the PR merges.
+
 ### Trust hierarchy
 
 1. **Customer PKI:** preferred for enterprise deployments. The destination host generates its own private key and CSR. The CSR leaves the host; the customer's PKI signs it; Setup imports the resulting leaf certificate and issuer chain. Euryphos never asks for the customer's CA private key.
@@ -233,9 +256,9 @@ The offline root private key is not stored under the Master filesystem paths. Fu
 - Preserve the prior key/certificate pair until the replacement is fully validated and the later runtime health check passes. Keep rollback material protected and exclude keys from ordinary SQLite backup and Euryphos release archives.
 - The offline root backup is customer/operator-controlled and separate from Euryphos backups. The online intermediate key requires a separately protected backup/recovery plan. Root loss, intermediate compromise and trust-root replacement require explicit reissuance/re-enrollment plans.
 
-### P1.6.2 scope boundary
+### P1.6 scope boundary after P1.6.2/P1.6.3 merges
 
-Implement pure-Go CA/key/CSR primitives, a narrow privileged file-operation helper and their tests. Keep Setup workflows for CSR export/import in P1.6.3. Keep HTTPS/mTLS listener activation and Maintenance certificate inventory/renewal in P1.6.4. This increment must not change current HTTP listener behavior.
+The initial CA/key primitives and Setup CSR/import/issuance workflows are merged. Remaining work is recovery/rotation/failure-injection and actual target qualification as listed above. Keep HTTPS/mTLS listener activation, runtime trust enforcement and Maintenance certificate inventory/renewal in P1.6.4. The merged certificate workflows must not change current HTTP listener behavior or be represented as active TLS configuration.
 
 ### Required tests before enabling CA issuance
 
