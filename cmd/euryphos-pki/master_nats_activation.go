@@ -187,6 +187,11 @@ func validMasterNATSFingerprint(got, expected string) bool {
 }
 
 func readProtectedMasterEnvironment() ([]byte,error) {
+	if err:=ensureNoSymlinkPath("/etc/euryphos");err!=nil{return nil,fmt.Errorf("inspect protected Euryphos configuration directory: %w",err)}
+	dirInfo,err:=os.Lstat("/etc/euryphos")
+	if err!=nil{return nil,err}
+	if !dirInfo.IsDir() || dirInfo.Mode().Perm()&0022!=0 {return nil,errors.New("Euryphos configuration directory is not protected")}
+	if stat,ok:=dirInfo.Sys().(*unix.Stat_t);!ok || stat.Uid!=0 || stat.Gid!=0{return nil,errors.New("Euryphos configuration directory must be owned by root:root")}
 	info,err:=os.Lstat(masterNATSActivationEnvPath)
 	if err!=nil{return nil,fmt.Errorf("inspect Euryphos environment file: %w",err)}
 	if !info.Mode().IsRegular() || info.Mode().Perm()!=0600 {return nil,errors.New("Euryphos environment file must be a regular root-only mode-0600 file")}
@@ -240,6 +245,7 @@ func writeProtectedMasterEnvironment(data []byte) error {
 	if err:=ensureNoSymlinkPath(dir);err!=nil{return err}
 	info,err:=os.Lstat(dir);if err!=nil{return err}
 	if !info.IsDir() || info.Mode().Perm()&0022!=0{return errors.New("Euryphos configuration directory is not a protected directory")}
+	if stat,ok:=info.Sys().(*unix.Stat_t);!ok || stat.Uid!=0 || stat.Gid!=0{return errors.New("Euryphos configuration directory must be owned by root:root")}
 	temp,err:=os.CreateTemp(dir,".euryphos.env.master-nats-*");if err!=nil{return fmt.Errorf("create temporary Euryphos environment: %w",err)}
 	name:=temp.Name();defer os.Remove(name)
 	if err:=temp.Chmod(0600);err!=nil{temp.Close();return err}
@@ -257,6 +263,7 @@ func writeMasterNATSActivationJournal(journal masterNATSActivationJournal) error
 	if err:=ensureNoSymlinkPath(dir);err!=nil{return err}
 	info,err:=os.Lstat(dir);if err!=nil{return err}
 	if !info.IsDir() || info.Mode().Perm()&0022!=0{return errors.New("Euryphos configuration directory is not protected")}
+	if stat,ok:=info.Sys().(*unix.Stat_t);!ok || stat.Uid!=0 || stat.Gid!=0{return errors.New("Euryphos configuration directory must be owned by root:root")}
 	payload,err:=json.Marshal(journal);if err!=nil{return err}
 	temp,err:=os.CreateTemp(dir,".master-nats-activation-*");if err!=nil{return err}
 	name:=temp.Name();defer os.Remove(name)
@@ -272,6 +279,7 @@ func writeMasterNATSActivationJournal(journal masterNATSActivationJournal) error
 
 func readMasterNATSActivationJournal()(masterNATSActivationJournal,error){
 	var journal masterNATSActivationJournal
+	if err:=ensureNoSymlinkPath("/etc/euryphos");err!=nil{return journal,err}
 	info,err:=os.Lstat(masterNATSActivationJournalPath)
 	if err!=nil{return journal,err}
 	if !info.Mode().IsRegular() || info.Mode().Perm()!=0600 {return journal,errors.New("Master NATS activation journal must be a regular root-only mode-0600 file")}
@@ -299,6 +307,7 @@ func validateMasterNATSActivationJournal(journal masterNATSActivationJournal) er
 }
 
 func removeMasterNATSActivationJournal()error{
+	if err:=ensureNoSymlinkPath("/etc/euryphos");err!=nil{return err}
 	info,err:=os.Lstat(masterNATSActivationJournalPath)
 	if errors.Is(err,os.ErrNotExist){return nil};if err!=nil{return err}
 	if !info.Mode().IsRegular() || info.Mode().Perm()!=0600{return errors.New("refusing to remove an unprotected Master NATS activation journal")}
