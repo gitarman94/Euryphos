@@ -9,22 +9,22 @@ import (
 )
 
 func TestRenderRequiresTypedMasterClientIdentity(t *testing.T) {
-	if _, err := Render("", "master-01"); err == nil {
+	if _, err := render("", "master-01"); err == nil {
 		t.Fatal("empty deployment ID was accepted")
 	}
-	if _, err := Render("deployment-01", ""); err == nil {
+	if _, err := render("deployment-01", ""); err == nil {
 		t.Fatal("empty node ID was accepted")
 	}
-	if _, err := Render("deployment-01", "../master"); err == nil {
+	if _, err := render("deployment-01", "../master"); err == nil {
 		t.Fatal("path-like node ID was accepted")
 	}
-	if _, err := Render("deployment-01\nlisten: 0.0.0.0:4222", "master-01"); err == nil {
+	if _, err := render("deployment-01\nlisten: 0.0.0.0:4222", "master-01"); err == nil {
 		t.Fatal("newline-bearing deployment ID was accepted")
 	}
 }
 
 func TestRenderRequiresLoopbackTLSAndURIIdentityMapping(t *testing.T) {
-	got, err := Render("deployment-01", "master-01")
+	got, err := render("deployment-01", "master-01")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestRenderRequiresLoopbackTLSAndURIIdentityMapping(t *testing.T) {
 }
 
 func TestRenderDoesNotCreatePlaintextOrBroadPermissions(t *testing.T) {
-	got, err := Render("deployment-01", "master-01")
+	got, err := render("deployment-01", "master-01")
 	if err != nil {
 		t.Fatal(err)
 	}
