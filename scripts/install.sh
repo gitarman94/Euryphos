@@ -16,7 +16,7 @@ MANIFEST_DIR="${DATA_DIR}/deployment"
 MANIFEST_FILE="${MANIFEST_DIR}/manifest.json"
 SERVICE="euryphos.service"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-12-01.2"
+INSTALLER_REVISION="2026-12-01.3"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -574,10 +574,20 @@ if ! getent passwd euryphos >/dev/null 2>&1; then
   useradd --system --home-dir "$DATA_DIR" --create-home --shell /usr/sbin/nologin --user-group euryphos
 fi
 
+# NATS is a separately sandboxed service identity. It is provisioned now so
+# PKI slots can be created with least-privilege ownership before its runtime
+# is installed in the next P1.6.4.4 increment.
+if ! getent group nats >/dev/null 2>&1; then
+  groupadd --system nats
+fi
+if ! getent passwd nats >/dev/null 2>&1; then
+  useradd --system --gid nats --home-dir /var/lib/nats --no-create-home --shell /usr/sbin/nologin nats
+fi
+
 install -d -o root -g root -m 0755 "$INSTALL_ROOT" "$RELEASES_DIR"
-# The service group must traverse into the fixed PKI paths, but may not
-# list unrelated configuration filenames; the env file remains root:root 0600.
-install -d -o root -g euryphos -m 0750 "$CONFIG_DIR"
+# Configuration and PKI parents are root-owned and execute-only. Master and
+# NATS receive access only to their own role-specific identity directories.
+install -d -o root -g root -m 0711 "$CONFIG_DIR"
 install -d -o euryphos -g euryphos -m 0700 "$DATA_DIR"
 install -d -o euryphos -g euryphos -m 0700 "$MANIFEST_DIR"
 install -d -o euryphos -g euryphos -m 0700 "$BACKUP_DIR"
