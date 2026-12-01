@@ -226,19 +226,45 @@ func runInitIntermediate(args []string) error {
 	if err != nil {
 		return err
 	}
+
+	// Return the same CSR if the first SSH response was lost. Never rotate or
+	// silently replace an existing intermediate key.
+	existingKey, keyErr := store.ReadIntermediateKey()
+	if keyErr == nil {
+		defer zero(existingKey)
+		existingCSR, csrErr := store.ReadIntermediateCSR()
+		if csrErr != nil {
+			return fmt.Errorf("online intermediate key exists without its CSR record; refusing key replacement: %w", csrErr)
+		}
+		if err := pki.ValidateIntermediateCSR(existingCSR, existingKey); err != nil {
+			return fmt.Errorf("stored online intermediate CSR/key pair is invalid: %w", err)
+		}
+		_, err := os.Stdout.Write(existingCSR)
+		return err
+	}
+	if !os.IsNotExist(keyErr) {
+		return fmt.Errorf("inspect existing online intermediate key: %w", keyErr)
+	}
+	if _, csrErr := store.ReadIntermediateCSR(); csrErr == nil {
+		return errors.New("online intermediate CSR exists without its private key; refusing to generate a replacement key")
+	} else if !os.IsNotExist(csrErr) {
+		return fmt.Errorf("inspect existing online intermediate CSR: %w", csrErr)
+	}
+
 	request, err := pki.GenerateIntermediateCSR()
 	if err != nil {
 		return err
 	}
+	defer zero(request.PrivateKeyPEM)
 	if err := store.StoreIntermediateKey(request.PrivateKeyPEM); err != nil {
-		zero(request.PrivateKeyPEM)
 		return err
 	}
-	zero(request.PrivateKeyPEM)
+	if err := store.StoreIntermediateCSR(request.CSRPEM); err != nil {
+		return fmt.Errorf("online intermediate key was stored but its CSR could not be persisted; inspect PKI state before retrying: %w", err)
+	}
 	_, err = os.Stdout.Write(request.CSRPEM)
 	return err
 }
-
 func runInstallIntermediate(args []string) error {
 	if len(args) != 0 {
 		return errors.New("usage: euryphos-pki install-intermediate < intermediate-chain.pem")
@@ -259,18 +285,40 @@ func runInstallIntermediate(args []string) error {
 		return err
 	}
 	defer zero(key)
-	root, _, err := pki.ValidateIntermediateBundle(chain, key, time.Now().UTC())
+	now := time.Now().UTC()
+	root, _, err := pki.ValidateIntermediateBundle(chain, key, now)
 	if err != nil {
 		return err
 	}
-	if err := store.StoreCAChain(chain, key, time.Now().UTC()); err != nil {
-		return err
+
+	// Each public file is individually atomic/no-replace. If a low-disk or
+	// filesystem error interrupts the pair, a retry may fill only the missing
+	// matching file. A different existing chain or root is never overwritten.
+	existingChain, chainErr := store.ReadCAChain()
+	if chainErr != nil && !os.IsNotExist(chainErr) {
+		return fmt.Errorf("inspect existing CA chain: %w", chainErr)
 	}
-	if err := store.StoreTrustedRoots(root, time.Now().UTC()); err != nil {
-		return err
+	existingRoots, rootsErr := store.ReadTrustedRoots()
+	if rootsErr != nil && !os.IsNotExist(rootsErr) {
+		return fmt.Errorf("inspect existing trust roots: %w", rootsErr)
 	}
-	fmt.Fprintln(os.Stderr, "Installed the public issuing chain and trust anchor. No private root material was transferred.")
-	return nil
+	if chainErr == nil && !bytes.Equal(existingChain, chain) {
+		return errors.New("a different CA chain is already installed; CA replacement is a separately approved operation")
+	}
+	if rootsErr == nil && !bytes.Equal(existingRoots, root) {
+		return errors.New("a different trust root is already installed; trust replacement is a separately approved operation")
+	}
+	if chainErr != nil {
+		if err := store.StoreCAChain(chain, key, now); err != nil {
+			return err
+		}
+	}
+	if rootsErr != nil {
+		if err := store.StoreTrustedRoots(root, now); err != nil {
+			return err
+		}
+	}
+	return json.NewEncoder(os.Stdout).Encode(map[string]bool{"installed": true})
 }
 
 func runCreateMasterCSR(args []string) error {
