@@ -47,7 +47,7 @@ These decisions come from the project owner and must not be silently changed:
 - **Implementation language:** Go. Do not introduce Python or Rust dependencies, helper services, installer runtimes, or build requirements.
 - **Database:** Embedded SQLite is the default all-in-one option, using the pure-Go `modernc.org/sqlite` driver. Large deployments must be able to use a customer-provided network database engine on a separate host. Microsoft SQL Server is the leading external-backend candidate, subject to an explicit implementation decision and customer-provided installation/licensing. Do not treat SQLite as a network database or place its WAL file on a shared network filesystem. Do not reintroduce PostgreSQL or MariaDB without explicit approval.
 - **Repository split:** server and endpoint agent remain separate repositories. The server repository must not contain the agent source or binary; the agent repository must not contain the server, admin UI, migrations, or a SQLite runtime.
-- **Server deployment target:** first production deployment is intended for a Debian 13 Proxmox LXC container.
+- **Server deployment targets:** Debian 13 Proxmox LXC is the first implemented deployment target. The intended Linux server support matrix also includes RHEL 9/10 and compatible Rocky Linux/AlmaLinux systems through separate native deployment adapters. The current installer and Setup preflight are Debian-specific; do not claim Red Hat compatibility until its DNF/RPM/SELinux path is implemented and qualified.
 - **Endpoint targets:** Linux distributions in the Arch, Debian, and Fedora families, Windows client/server, and a native macOS client in a later phase.
 - **Keep the project compact:** avoid unnecessary files, duplicate documentation, speculative abstractions, and unrelated refactors. Add a new source file only when it creates a useful platform or responsibility boundary.
 - **Performance matters:** bound request sizes, work concurrency, memory, database connections, inventory collection, and UI result sets. Do not load the whole fleet or repository into memory/context.
@@ -60,10 +60,11 @@ These decisions come from the project owner and must not be silently changed:
 ### Server repository: this project
 
 - `cmd/euryphos-server/main.go` — current Go HTTP API, SQLite migration/queries, device, group, job, audit, and authentication logic. It is currently a large consolidated entry point; do not split it into many packages without a clear testability or ownership benefit.
+- `cmd/euryphos-server/certificate_identity.go` — platform-independent, purpose-bound X.509 chain, SAN, EKU, validity and private-key-strength validation. This is a validation primitive only; certificate provisioning and TLS listeners are not yet connected.
 - `cmd/euryphos-server/ui.go` — Go-served browser console and UI assets.
 - `cmd/euryphos-server/main_test.go` — SQLite-backed server integration and regression tests.
 - SQLite schema creation and compatibility upgrades are defined in `migrate()` and its helpers in `cmd/euryphos-server/main.go`. This is the single canonical schema source; there is no separate SQL migration file.
-- `scripts/install.sh` — root-run Debian 13 Proxmox CT installer/updater; supports source builds and release assets, preserves configuration, backs up SQLite, verifies both listeners, and rolls back a failed upgrade.
+- `scripts/install.sh` — root-run Debian 13 Proxmox CT installer/updater; Debian/APT-specific today. It supports source builds and release assets, preserves configuration, backs up SQLite, verifies both listeners, and rolls back a failed upgrade. Red Hat-family support must be added as a separate DNF/RPM/SELinux adapter, not by assuming this script is interchangeable.
 - `deploy/euryphos.service` — native systemd unit for the unprivileged `euryphos` account, with only `CAP_NET_BIND_SERVICE` granted so the API can bind TCP 80.
 - `.github/workflows/release.yml` — validates tagged source and publishes Linux amd64/arm64 release archives with SHA-256 checksums.
 - There is no Dockerfile, Docker Compose deployment, standalone SQL migration file, or separate database service.
@@ -121,7 +122,7 @@ Backups must use SQLite's online backup API or a tested quiesced procedure. A li
 - `job_alerts`: durable, claim-specific overdue-heartbeat review records. Each record moves through `open`, `acknowledged`, `recovered`, or `resolved`; a later delivery claim creates a separate alert identity.
 - `audit_log`: operational events, including alert creation/recovery/closure and administrator acknowledgement/resolution decisions.
 - `admin_sessions`: hashed server-side browser sessions and CSRF material.
-- `schema_migrations`: startup schema marker table. The schema is defined only in Go in `migrate()`; there is no standalone SQL migration file or second schema copy. The current startup routine creates missing tables and indexes and additively adds missing columns, with markers through version **14**. This is intentionally an in-code, idempotent schema initializer for the ground-up product. Future upgrades must preserve existing device rows, identifiers, credentials, inventory, groups, memberships, jobs, job outcomes, audit records, and sessions. Do not drop, truncate, recreate, or reset populated tables during an ordinary application upgrade. Any non-additive data transformation requires an explicit tested conversion and a verified backup/restore path before it can ship.
+- `schema_migrations`: startup schema marker table. The schema is defined only in Go in `migrate()`; there is no standalone SQL migration file or second schema copy. The current startup routine creates missing tables and indexes and additively adds missing columns, with markers through version **15**. This is intentionally an in-code, idempotent schema initializer for the ground-up product. Future upgrades must preserve existing device rows, identifiers, credentials, inventory, groups, memberships, jobs, job outcomes, audit records, and sessions. Do not drop, truncate, recreate, or reset populated tables during an ordinary application upgrade. Any non-additive data transformation requires an explicit tested conversion and a verified backup/restore path before it can ship.
 
 JSON is retained for extensible provider payloads, not as a substitute for typed columns on frequently queried facts. Never create columns from arbitrary client-supplied field names. Timestamps are stored in UTC. Child-table replacement must respect collection status: unsupported, unavailable, failed, or permission-denied collection must not erase last-known good records.
 
@@ -137,7 +138,21 @@ Static groups have explicit membership. Dynamic groups use a bounded allowlist o
 
 ### Communication topology
 
-The current agent checks in over authenticated HTTP(S) requests and polls jobs; it does not yet use a persistent bidirectional message channel or broker. The protocol is an early contract, not a stable public API. TLS must be provided by a trusted deployment edge; clients must validate certificates. Enterprise CA/proxy support, retry/backoff, version negotiation, token rotation, and replay protection remain open.
+The current agent checks in over authenticated HTTP(S) requests and polls jobs; it does not yet use a persistent bidirectional message channel or broker. The protocol is an early contract, not a stable public API. TLS must currently be provided by a trusted deployment edge; clients must validate certificates. P1.6.1 adds purpose-bound X.509 validation primitives for browser, internal-service and endpoint identities, but those checks are not yet wired into the live listeners, enrollment or agent protocol. Enterprise CA/proxy support, certificate provisioning, retry/backoff, version negotiation, token rotation, and replay protection remain open.
+
+## P1.6 certificate identity foundation — current increment
+
+The first P1.6 code increment is implemented in `cmd/euryphos-server/certificate_identity.go` with regression coverage in `certificate_identity_test.go`:
+
+- Certificate purposes are explicit: browser HTTPS, internal service server, internal service client and endpoint device. Telemetry data-encryption keys are deliberately separate from TLS peer identities.
+- Validation accepts no implicit system trust or trust-all mode. It requires an explicit CA bundle and matching certificate/private-key pair, checks the requested identity against DNS/IP or URI SANs, enforces one exact role-specific EKU, checks chain validity at the supplied time, and rejects CA leaf certificates.
+- RSA keys below 3072 bits, ECDSA curves below 256 bits and unsupported key types are rejected. PEM input and certificate-chain sizes are bounded.
+- Tests cover valid role identities, SAN/EKU mismatches, untrusted roots, expiry, key mismatch, malformed PEM/trailing data and weak keys.
+- This does **not** yet generate or persist keys/certificates, create a CA, expose CSR/import UI, configure HTTPS listeners, or enable mTLS. Those remain subsequent P1.6 increments; current HTTP listeners must not be exposed to untrusted networks.
+
+## Server distribution portability
+
+The Go server binary and SQLite runtime are Linux-portable, but the current host integration is not distribution-neutral. Debian 13 is the first implemented server target. `scripts/install.sh` and Setup's package-mirror preflight use Debian/APT assumptions. RHEL 9/10 and compatible Rocky Linux/AlmaLinux targets require a separate DNF/RPM/SELinux adapter, including packaging, service confinement, file labels, dependency checks, upgrade/rollback and actual-host qualification. Do not disable SELinux to force an installation, and do not let Euryphos run broad OS updates. The product updater remains limited to Euryphos files.
 
 ## 5. Implemented server capabilities (source baseline)
 
