@@ -253,7 +253,7 @@ func TestNATSActivationFingerprintRequiresExactSHA256Hex(t *testing.T) {
 }
 
 func TestSetupPKIHelperAllowsOnlyNamedCRLOperations(t *testing.T) {
-	for _, operation := range []string{"ensure-crl", "inspect-crl", "revoke-certificates"} {
+	for _, operation := range []string{"ensure-crl", "inspect-crl", "revoke-certificates", "inspect-pki-inventory", "revoke-identity"} {
 		if _, err := setupPKIHelperCommand(operation, true); err != nil {
 			t.Fatalf("CRL operation %q rejected: %v", operation, err)
 		}
