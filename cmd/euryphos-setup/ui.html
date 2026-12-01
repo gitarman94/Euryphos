@@ -79,13 +79,13 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <h3>Target preflight</h3><div class="plan" id="layout-preflight"></div><div class="notice" id="layout-preflight-note"></div>
 <div class="grid">
 <div class="field full"><label for="profile">Deployment profile</label><select id="profile"><option value="basic">Basic · single-node Master + SQLite</option><option value="custom" disabled>Custom · multi-node (not available yet)</option></select></div>
-<div class="notice good field full" id="basic-note">Executable now: Master + local SQLite on the connected Debian server.</div>
+<div class="notice good field full" id="basic-note">Executable now: Master + local SQLite + optional single-node NATS broker (disabled by default) on the connected Debian server.</div>
 <div class="field"><label>Master / control plane</label><input value="Connected remote Debian server" disabled></div>
 <div class="field"><label>Database</label><select disabled><option>Embedded SQLite · available</option></select></div>
-<div class="field"><label>NATS messaging</label><select disabled><option>Not integrated yet</option></select></div>
+<div class="field"><label>NATS messaging</label><select disabled><option>Single-node local broker · disabled until explicit activation</option></select></div>
 <div class="field"><label>Additional Master nodes</label><input value="Not supported yet" disabled></div>
 </div>
-<div class="notice warn" id="custom-note">Custom topology is disabled. Remote SQL Server, NATS nodes, multiple Masters and coordinated multi-node installation are not implemented and cannot be selected.</div>
+<div class="notice warn" id="custom-note">Custom topology is disabled. External NATS nodes, NATS clustering, multiple Masters, remote SQL Server and coordinated multi-node installation are not implemented and cannot be selected.</div>
 <div class="actions"><button id="review-plan-button" onclick="goReview()">Check package mirrors and generate plan</button><button class="secondary" onclick="backToConnect()">Back</button></div>
 <div id="plan-build-result" class="notice hidden"></div>
 </section>
