@@ -2285,7 +2285,7 @@ function setRevocationOperationState(state){
 function renderPKIRevocationReview(review){
  const box=document.getElementById("pki-revocation-review");box.replaceChildren();box.className="notice warn";
  const title=document.createElement("strong");title.textContent="Review expires "+new Date(review.expires_at).toLocaleString();
- const summary=document.createElement("p");summary.textContent=review.slot+" · serial "+review.serial_number+" · fingerprint "+review.fingerprint_sha256+" · current CRL "+review.expected_crl_number;
+ const summary=document.createElement("p");summary.textContent=review.target.host+" · "+review.slot+" · serial "+review.serial_number+" · fingerprint "+review.fingerprint_sha256+" · CRL "+review.expected_crl_number+" · reason code "+review.reason_code;
  const digest=document.createElement("p");digest.className="mono tiny";digest.textContent="Review digest: "+review.review_digest_sha256;
  const impact=document.createElement("ul");for(const item of review.impact||[]){const li=document.createElement("li");li.textContent=item;impact.append(li)}
  const warning=document.createElement("p");warning.textContent=review.warning;
