@@ -124,7 +124,7 @@ func validateSetupPKIPublicMaterial(chainText, trustText string) ([]byte, []byte
 
 func setupPKIHelperCommand(operation string, useSudo bool) (string, error) {
 	switch operation {
-	case "create-master-csr", "install-master-certificate", "init-intermediate", "install-intermediate":
+	case "create-master-csr", "install-master-certificate", "issue-master-certificate", "init-intermediate", "install-intermediate":
 	default:
 		return "", fmt.Errorf("unsupported Setup PKI helper operation %q", operation)
 	}
@@ -219,6 +219,68 @@ func (a *setupApp) createMasterPKICSR(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeSetupPKIJSON(w, http.StatusOK, setupPKIOutput{CSRPEM: string(csr)})
+}
+
+type setupPKIIssueMasterRequest struct {
+	DNSNames    []string `json:"dns_names,omitempty"`
+	IPAddresses []string `json:"ip_addresses,omitempty"`
+	CSRPEM      string   `json:"csr_pem"`
+}
+
+func (a *setupApp) issueMasterPKICertificate(w http.ResponseWriter, r *http.Request) {
+	var request setupPKIIssueMasterRequest
+	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, err)
+		return
+	}
+	identity, err := setupMasterBrowserIdentity(request.DNSNames, request.IPAddresses)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, err)
+		return
+	}
+	csr := []byte(strings.TrimSpace(request.CSRPEM))
+	if len(csr) == 0 || len(csr) > pki.MaxCSRBytes ||
+		!bytes.Contains(csr, []byte("-----BEGIN CERTIFICATE REQUEST-----")) ||
+		!bytes.Contains(csr, []byte("-----END CERTIFICATE REQUEST-----")) {
+		writeSetupPKIError(w, http.StatusBadRequest, errors.New("Master CSR is empty, malformed or oversized"))
+		return
+	}
+	client, useSudo, err := a.setupPKITarget()
+	if err != nil {
+		writeSetupPKIError(w, http.StatusConflict, err)
+		return
+	}
+	payload, err := json.Marshal(setupPKIRemoteRequest{Identity: identity, CertificateChainPEM: nil})
+	if err != nil {
+		writeSetupPKIError(w, http.StatusInternalServerError, err)
+		return
+	}
+	// helperRequest uses csr_pem for the requested CSR; keep its wire shape
+	// explicit instead of allowing the browser to supply paths or commands.
+	payload, err = json.Marshal(struct {
+		Identity pki.Identity `json:"identity"`
+		CSRPEM   []byte       `json:"csr_pem"`
+	}{Identity: identity, CSRPEM: csr})
+	if err != nil {
+		writeSetupPKIError(w, http.StatusInternalServerError, err)
+		return
+	}
+	output, err := runSetupPKIHelper(client, "issue-master-certificate", useSudo, payload, 64<<10)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadGateway, err)
+		return
+	}
+	var metadata pki.CertificateMetadata
+	if err := decodeSetupPKIJSON(bytes.NewReader(output), &metadata); err != nil {
+		writeSetupPKIError(w, http.StatusBadGateway, fmt.Errorf("remote PKI helper returned invalid certificate metadata: %w", err))
+		return
+	}
+	fingerprint, err := hex.DecodeString(metadata.FingerprintSHA256)
+	if err != nil || len(fingerprint) != 32 || metadata.SerialNumber == "" || metadata.NotAfter.IsZero() {
+		writeSetupPKIError(w, http.StatusBadGateway, errors.New("remote PKI helper returned incomplete certificate metadata"))
+		return
+	}
+	writeSetupPKIJSON(w, http.StatusOK, metadata)
 }
 
 func (a *setupApp) importMasterPKICertificate(w http.ResponseWriter, r *http.Request) {
