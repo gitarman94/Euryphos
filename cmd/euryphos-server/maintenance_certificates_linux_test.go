@@ -304,3 +304,46 @@ func TestMaintenanceCACertificateCountExcludesEmptySlots(t *testing.T) {
 		t.Fatalf("installed CA certificate count = %d, want 1", got)
 	}
 }
+
+func TestSummarizeMaintenanceCertificateExpiry(t *testing.T) {
+	installedLeaf := func(status string) maintenanceCertificateItem {
+		return maintenanceCertificateItem{
+			ValidationStatus: status,
+			Metadata: pki.CertificateMetadata{FingerprintSHA256: "ABCD"},
+		}
+	}
+	installedCA := func(status string) maintenanceCACertificateItem {
+		return maintenanceCACertificateItem{
+			ValidationStatus: status,
+			Metadata: pki.CertificateMetadata{FingerprintSHA256: "EF01"},
+		}
+	}
+	leaves := []maintenanceCertificateItem{
+		installedLeaf("valid"),
+		installedLeaf("expires_within_30_days"),
+		installedLeaf("expires_within_90_days"),
+		installedLeaf("expired"),
+		installedLeaf("invalid_or_untrusted"),
+		{ValidationStatus: "not_installed"},
+	}
+	cas := []maintenanceCACertificateItem{
+		installedCA("valid"),
+		installedCA("expires_within_30_days"),
+		installedCA("expires_within_90_days"),
+		installedCA("expired"),
+		installedCA("invalid_ca"),
+		{ValidationStatus: "not_installed"},
+	}
+	got := summarizeMaintenanceCertificateExpiry(leaves, cas)
+	want := maintenanceCertificateExpirySummary{
+		InstalledCount: 10,
+		ExpiredCount: 2,
+		ExpiresWithin30DaysCount: 2,
+		ExpiresWithin90DaysCount: 2,
+		InvalidCount: 2,
+		MissingCACount: 1,
+	}
+	if got != want {
+		t.Fatalf("expiry summary = %#v, want %#v", got, want)
+	}
+}
