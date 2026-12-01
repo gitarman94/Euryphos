@@ -678,7 +678,7 @@ func recoverMasterLeafActivation(store *pki.ProtectedStore, now time.Time) error
 	if store == nil || now.IsZero() {
 		return errors.New("PKI store and recovery time are required")
 	}
-	ids, err := store.activationOperationIDs()
+	ids, err := store.PendingLeafActivationIDs()
 	if err != nil {
 		return err
 	}
