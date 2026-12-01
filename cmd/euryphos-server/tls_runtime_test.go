@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -104,6 +105,7 @@ func TestBrowserHTTPSRoutesServeUIAndSameOriginAPI(t *testing.T) {
 	handler := browserHTTPSRoutes(server)
 
 	uiRequest := httptest.NewRequest(http.MethodGet, "https://console.example.test:8443/login", nil)
+	uiRequest.TLS = &tls.ConnectionState{}
 	uiResponse := httptest.NewRecorder()
 	handler.ServeHTTP(uiResponse, uiRequest)
 	if uiResponse.Code != http.StatusOK {
@@ -138,5 +140,14 @@ func TestBrowserHTTPSRoutesServeUIAndSameOriginAPI(t *testing.T) {
 	handler.ServeHTTP(clearResponse, clearRequest)
 	if clearResponse.Code != http.StatusForbidden {
 		t.Fatalf("cleartext request with HTTPS origin status = %d, want %d", clearResponse.Code, http.StatusForbidden)
+	}
+}
+
+func TestBrowserScriptsPreserveCustomHTTPSOrigin(t *testing.T) {
+	expected := `if(window.location.protocol==="http:")apiURL.port="80";`
+	for name, script := range map[string]string{"login": loginJS, "console": consoleJS} {
+		if !strings.Contains(script, expected) {
+			t.Errorf("%s script does not retain the HTTPS origin port", name)
+		}
 	}
 }
