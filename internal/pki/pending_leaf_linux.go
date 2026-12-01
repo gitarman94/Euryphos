@@ -91,7 +91,7 @@ func (s *ProtectedStore) CreatePendingLeaf(operationID string, identity Identity
 		return fmt.Errorf("prepare root-only pending leaf directory: %w", err)
 	}
 	operationDirectory := filepath.Join(pendingRoot, operationID)
-	if err := ensurePrivateDirectory(operationDirectory, s.rootUID, s.rootGID, false); err != nil {
+	if err := createPrivateDirectoryExclusive(operationDirectory, s.rootUID, s.rootGID); err != nil {
 		return fmt.Errorf("create unique pending leaf operation directory: %w", err)
 	}
 
@@ -230,6 +230,40 @@ func (s *ProtectedStore) ReadPendingLeafCertificate(operationID string) ([]byte,
 	zeroBytes(material.PrivateKeyPEM)
 	path := filepath.Join(s.rootPath, pendingLeafDirectory, operationID, pendingLeafCertificateFile)
 	return readProtectedFile(path, s.rootUID, s.rootGID, 0600, MaxPEMBytes)
+}
+
+func createPrivateDirectoryExclusive(path string, uid, gid uint32) error {
+	parentFD, leaf, err := openParentDirectory(path)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(parentFD)
+	if err := unix.Mkdirat(parentFD, leaf, 0700); err != nil {
+		return fmt.Errorf("create unique pending operation directory: %w", err)
+	}
+	fd, err := unix.Openat(parentFD, leaf, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		_ = unix.Unlinkat(parentFD, leaf, unix.AT_REMOVEDIR)
+		return fmt.Errorf("open newly created pending operation directory: %w", err)
+	}
+	fail := func(cause error) error {
+		_ = unix.Close(fd)
+		_ = unix.Unlinkat(parentFD, leaf, unix.AT_REMOVEDIR)
+		return cause
+	}
+	if err := unix.Fchown(fd, int(uid), int(gid)); err != nil {
+		return fail(fmt.Errorf("set pending operation directory owner: %w", err))
+	}
+	if err := unix.Fchmod(fd, 0700); err != nil {
+		return fail(fmt.Errorf("set pending operation directory permissions: %w", err))
+	}
+	if err := unix.Fsync(fd); err != nil {
+		return fail(fmt.Errorf("sync pending operation directory: %w", err))
+	}
+	if err := unix.Fsync(parentFD); err != nil {
+		return fail(fmt.Errorf("sync pending directory parent: %w", err))
+	}
+	return unix.Close(fd)
 }
 
 func ensurePrivateDirectory(path string, uid, gid uint32, create bool) error {
