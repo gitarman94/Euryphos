@@ -126,6 +126,22 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div id="install-state" class="notice">Waiting to start.</div>
 <pre id="logs">No installer output yet.</pre>
 </section>
+<section id="pki-panel" class="hidden">
+<h2>Master browser HTTPS certificate</h2>
+<p class="help">Create the private key on the connected Master host, export only its certificate signing request, and import the customer-signed certificate chain. Private keys and passphrases never leave the target host.</p>
+<div class="notice warn">This workflow stores certificate material in protected PKI paths only. It does not activate a certificate, change HTTP listeners, or enable HTTPS. Those runtime changes are gated for P1.6.4.</div>
+<div class="grid">
+<div class="field full"><label for="pki-dns-names">DNS names in the browser certificate (comma-separated)</label><input id="pki-dns-names" maxlength="2048" placeholder="console.example.com, euryphos.example.com"></div>
+<div class="field full"><label for="pki-ip-addresses">IP addresses in the browser certificate (comma-separated, optional)</label><input id="pki-ip-addresses" maxlength="1024" placeholder="192.0.2.25, 2001:db8::25"></div>
+</div>
+<div class="actions"><button id="pki-create-csr-button" onclick="createMasterPKICSR()">Generate Master CSR on target</button><button class="secondary" id="pki-download-csr-button" onclick="downloadMasterPKICSR()" disabled>Download CSR</button></div>
+<div id="pki-csr-status" class="notice hidden"></div>
+<div class="field"><label for="pki-csr-output">Certificate signing request (public; private key remains on target)</label><textarea id="pki-csr-output" rows="8" readonly spellcheck="false"></textarea></div>
+<div class="field full"><label for="pki-certificate-chain">Customer-signed Master certificate chain PEM (leaf first, followed by issuing intermediates)</label><textarea id="pki-certificate-chain" rows="8" maxlength="1048576" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></div>
+<div class="field full"><label for="pki-trust-bundle">Customer trust root bundle PEM (required on first import; optional after a trust root is installed)</label><textarea id="pki-trust-bundle" rows="5" maxlength="1048576" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></div>
+<div class="actions"><button id="pki-import-button" onclick="importMasterPKICertificate()">Validate and import signed certificate</button></div>
+<div id="pki-import-status" class="notice hidden"></div>
+</section>
 </main>
 <script>
 const setupToken="__EURYPHOS_SETUP_TOKEN__";
@@ -233,6 +249,8 @@ function renderPlan(plan){
  document.getElementById("plan-approval-result").classList.add("hidden");
 }
 function connected(){
+ const pkiPanel=document.getElementById("pki-panel");
+ if(pkiPanel)pkiPanel.classList.toggle("hidden",!targetState.existing_installation);
  const operationButton=document.getElementById("existing-operation-create-button");
  if(operationButton)operationButton.disabled=true;
  const operationStatus=document.getElementById("existing-operation-create-status");
@@ -1556,6 +1574,57 @@ async function refreshStatus(){
   else if(s.last_error){box.className="notice bad";box.textContent=s.last_error;clearInterval(pollHandle);document.getElementById("install-button").disabled=false}
  }catch(e){document.getElementById("install-state").textContent=e.message}
 }
+
+function splitPKISANs(id){
+ return document.getElementById(id).value.split(",").map(value=>value.trim()).filter(Boolean);
+}
+async function createMasterPKICSR(){
+ const button=document.getElementById("pki-create-csr-button");
+ const status=document.getElementById("pki-csr-status");
+ const output=document.getElementById("pki-csr-output");
+ button.disabled=true;status.className="notice";status.textContent="Generating a new private key on the Master host and creating its CSR through the verified SSH session…";status.classList.remove("hidden");
+ try{
+  const result=await api("/api/pki/create-master-csr",{
+   dns_names:splitPKISANs("pki-dns-names"),
+   ip_addresses:splitPKISANs("pki-ip-addresses")
+  });
+  if(!result.data.csr_pem||!result.data.csr_pem.includes("BEGIN CERTIFICATE REQUEST"))throw new Error("The target returned an invalid CSR.");
+  output.value=result.data.csr_pem;
+  document.getElementById("pki-download-csr-button").disabled=false;
+  status.className="notice good";status.textContent="CSR generated. The private key is stored on the target and was not transferred to this workstation. This key slot is create-once; use a reviewed replacement workflow rather than overwriting it.";
+ }catch(e){status.className="notice bad";status.textContent=e.message}
+ finally{button.disabled=false}
+}
+function downloadMasterPKICSR(){
+ const value=document.getElementById("pki-csr-output").value;
+ if(!value)return;
+ const blob=new Blob([value],{type:"application/pkcs10"});
+ const url=URL.createObjectURL(blob);
+ const link=document.createElement("a");link.href=url;link.download="euryphos-master.csr";
+ document.body.append(link);link.click();link.remove();URL.revokeObjectURL(url);
+}
+async function importMasterPKICertificate(){
+ const button=document.getElementById("pki-import-button");
+ const status=document.getElementById("pki-import-status");
+ const chain=document.getElementById("pki-certificate-chain").value;
+ const trust=document.getElementById("pki-trust-bundle").value;
+ button.disabled=true;status.className="notice";status.textContent="Validating the exact Master identity, certificate chain, trust root, key pair, validity, SAN and EKU on the target…";status.classList.remove("hidden");
+ try{
+  const result=await api("/api/pki/import-master-certificate",{
+   dns_names:splitPKISANs("pki-dns-names"),
+   ip_addresses:splitPKISANs("pki-ip-addresses"),
+   certificate_chain_pem:chain,
+   trust_bundle_pem:trust
+  });
+  const data=result.data||{};
+  status.className="notice good";
+  status.textContent="Certificate chain validated and stored without activation. Fingerprint SHA-256: "+data.fingerprint_sha256+
+   " · serial: "+data.serial_number+" · expires: "+data.not_after+
+   ". HTTP listeners and runtime trust configuration are unchanged.";
+ }catch(e){status.className="notice bad";status.textContent=e.message}
+ finally{button.disabled=false}
+}
+
 refreshStatus();
 </script>
 </body></html>
