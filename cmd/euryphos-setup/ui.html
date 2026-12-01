@@ -146,7 +146,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <hr>
 <h2>Internal service identities</h2>
 <p class="help">Provision distinct internal service identities for Master-to-NATS authentication, the NATS server listener, and a future NATS cluster client. Enter the deployment and node IDs exactly as recorded for this deployment. Server identities require DNS/IP SANs; client identities do not use endpoint SANs. Keys are generated and retained on the target Master.</p>
-<div class="notice warn">These certificates are stored inactive. NATS is not yet integrated or configured by this workflow, and no listener, mTLS policy, service account, or runtime trust setting is changed. The cluster client slot is preparatory only; multi-node operation remains unavailable.</div>
+<div class="notice warn">NATS is installed but remains disabled/stopped by default. Configure the protected single-node mTLS policy only after both Master client and NATS server identities are installed. Activation is a separate fingerprint-confirmed transaction; failed or interrupted activation is rolled back or blocked until explicit recovery. The cluster client slot is preparatory only; multi-node operation remains unavailable.</div>
 <div class="grid">
 <div class="field full"><label for="pki-service-role">Internal service role</label><select id="pki-service-role">
 <option value="master|internal_service_client">Master → NATS client identity</option>
@@ -166,6 +166,12 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="field full"><label for="pki-service-trust-bundle">Customer trust root bundle PEM (required on first service import; must match installed trust afterwards)</label><textarea id="pki-service-trust-bundle" rows="5" maxlength="1048576" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></div>
 <div class="actions"><button id="pki-service-import-button" onclick="importInternalServiceCertificate()">Validate and import customer-signed service certificate</button></div>
 <div id="pki-service-import-status" class="notice hidden"></div>
+<hr>
+<h3>NATS single-node service configuration and activation</h3>
+<p class="help">Use the NATS server identity above with IP SAN exactly 127.0.0.1 and the same deployment/node IDs as the Master client identity. Configure writes protected server configuration only. Activation requires the installed server certificate SHA-256 fingerprint and a separate confirmation; it enables/starts NATS only after an authenticated publish/subscribe probe passes.</p>
+<div class="field full"><label for="nats-activation-fingerprint">NATS server leaf SHA-256 fingerprint (64 hexadecimal characters)</label><input id="nats-activation-fingerprint" maxlength="64" autocomplete="off" spellcheck="false" placeholder="Copy the fingerprint returned when importing/issuing the NATS server certificate"></div>
+<div class="actions"><button id="nats-configure-button" onclick="configureNATS()">Validate and write protected NATS configuration</button><button id="nats-activate-button" onclick="activateNATS()">Confirm fingerprint and activate NATS service</button><button class="secondary" id="nats-recover-button" onclick="recoverNATSActivation()">Recover interrupted activation</button></div>
+<div id="nats-activation-status" class="notice hidden"></div>
 
 <hr>
 <h2>Optional: Euryphos two-tier private CA</h2>
@@ -1984,7 +1990,55 @@ async function issueInternalServiceCertificate(){
  try{
   const result=await api("/api/pki/issue-service-certificate",request);
   const data=result.data||{};
+  if(request.service==="nats"&&request.purpose==="internal_service_server")document.getElementById("nats-activation-fingerprint").value=data.fingerprint_sha256||"";
   status.className="notice good";status.textContent="Internal service certificate issued and stored inactive. Fingerprint SHA-256: "+data.fingerprint_sha256+" · serial: "+data.serial_number+" · expires: "+data.not_after+". No service listener or runtime trust was changed.";
+ }catch(e){status.className="notice bad";status.textContent=e.message}
+ finally{button.disabled=false}
+}
+function natsServerActivationIdentity(){
+ const deploymentId=document.getElementById("pki-service-deployment-id").value.trim();
+ const nodeId=document.getElementById("pki-service-node-id").value.trim();
+ if(!deploymentId||!nodeId)throw new Error("Enter the deployment ID and Master node ID used by the internal service certificates.");
+ return {service:"nats",purpose:"internal_service_server",deployment_id:deploymentId,node_id:nodeId,ip_addresses:["127.0.0.1"]};
+}
+async function configureNATS(){
+ const button=document.getElementById("nats-configure-button");
+ const status=document.getElementById("nats-activation-status");
+ button.disabled=true;status.className="notice";status.textContent="Validating the installed NATS server and Master client identities, then validating and atomically writing the protected configuration…";status.classList.remove("hidden");
+ try{
+  const result=await api("/api/pki/configure-nats",natsServerActivationIdentity());
+  if(!result.data||result.data.ready!==true||result.data.service_started!==false)throw new Error("The target returned an unexpected NATS configuration receipt.");
+  status.className="notice good";status.textContent="Protected NATS configuration is valid and installed. The broker remains disabled/stopped.";
+ }catch(e){status.className="notice bad";status.textContent=e.message}
+ finally{button.disabled=false}
+}
+async function activateNATS(){
+ const button=document.getElementById("nats-activate-button");
+ const status=document.getElementById("nats-activation-status");
+ let identity,fingerprint;
+ try{
+  identity=natsServerActivationIdentity();
+  fingerprint=document.getElementById("nats-activation-fingerprint").value.trim().toLowerCase();
+  if(!/^[0-9a-f]{64}$/.test(fingerprint))throw new Error("Enter the exact 64-character SHA-256 fingerprint of the installed NATS server leaf.");
+  if(!window.confirm("Enable and start euryphos-nats.service using this exact server certificate fingerprint?\n\n"+fingerprint+"\n\nSetup will verify mTLS and the authorized health-probe subject before enabling the service."))return;
+ }catch(e){status.className="notice bad";status.textContent=e.message;status.classList.remove("hidden");return}
+ button.disabled=true;status.className="notice";status.textContent="Starting NATS under a durable activation journal and waiting for the authenticated publish/subscribe health probe…";status.classList.remove("hidden");
+ try{
+  const result=await api("/api/pki/activate-nats",{...identity,confirm_fingerprint:fingerprint});
+  if(!result.data||(!result.data.Activated&&!result.data.AlreadyActive)||result.data.Enabled!==true||result.data.Active!==true)throw new Error("The target returned an unexpected NATS activation receipt.");
+  status.className="notice good";status.textContent="NATS is enabled and active. The Master mTLS health probe and exact subject authorization passed. Certificate fingerprint: "+result.data.ServerFingerprint;
+ }catch(e){status.className="notice bad";status.textContent=e.message}
+ finally{button.disabled=false}
+}
+async function recoverNATSActivation(){
+ const button=document.getElementById("nats-recover-button");
+ const status=document.getElementById("nats-activation-status");
+ if(!window.confirm("Recover an interrupted NATS activation by restoring the service to disabled/stopped?"))return;
+ button.disabled=true;status.className="notice";status.textContent="Checking the durable activation journal and restoring the prior disabled/stopped state if required…";status.classList.remove("hidden");
+ try{
+  const result=await api("/api/pki/recover-nats-activation",{});
+  if(!result.data||result.data.Service!=="euryphos-nats.service")throw new Error("The target returned an unexpected NATS recovery receipt.");
+  status.className="notice good";status.textContent=result.data.Recovered?"Interrupted NATS activation recovered. Service is disabled and stopped.":"No pending NATS activation journal exists.";
  }catch(e){status.className="notice bad";status.textContent=e.message}
  finally{button.disabled=false}
 }
@@ -1999,6 +2053,7 @@ async function importInternalServiceCertificate(){
  try{
   const result=await api("/api/pki/import-service-certificate",request);
   const data=result.data||{};
+  if(request.service==="nats"&&request.purpose==="internal_service_server")document.getElementById("nats-activation-fingerprint").value=data.fingerprint_sha256||"";
   status.className="notice good";status.textContent="Customer-signed internal service certificate validated and stored inactive. Fingerprint SHA-256: "+data.fingerprint_sha256+" · serial: "+data.serial_number+" · expires: "+data.not_after+". A different existing trust bundle or certificate cannot be silently replaced.";
  }catch(e){status.className="notice bad";status.textContent=e.message}
  finally{button.disabled=false}
