@@ -123,7 +123,7 @@ func validateSetupPKIPublicMaterial(chainText, trustText string) ([]byte, []byte
 
 func setupPKIHelperCommand(operation string, useSudo bool) (string, error) {
 	switch operation {
-	case "create-master-csr", "install-master-certificate":
+	case "create-master-csr", "install-master-certificate", "init-intermediate", "install-intermediate":
 	default:
 		return "", fmt.Errorf("unsupported Setup PKI helper operation %q", operation)
 	}
