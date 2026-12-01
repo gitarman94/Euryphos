@@ -75,6 +75,7 @@ func run() error {
 	mux.HandleFunc("POST /api/pki/activate-nats", app.requireLocalToken(app.activateNATS))
 	mux.HandleFunc("POST /api/pki/recover-nats-activation", app.requireLocalToken(app.recoverNATSActivation))
 	mux.HandleFunc("POST /api/pki/activate-master-nats", app.requireLocalToken(app.activateMasterNATS))
+	mux.HandleFunc("POST /api/pki/inspect-master-nats", app.requireLocalToken(app.inspectMasterNATS))
 	mux.HandleFunc("POST /api/pki/recover-master-nats", app.requireLocalToken(app.recoverMasterNATS))
 	mux.HandleFunc("POST /api/pki/create-renewal-csr", app.requireLocalToken(app.createLeafRenewalCSR))
 	mux.HandleFunc("POST /api/pki/issue-renewal-certificate", app.requireLocalToken(app.issueLeafRenewalCertificate))
