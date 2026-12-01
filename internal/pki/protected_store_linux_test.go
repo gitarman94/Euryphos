@@ -13,6 +13,9 @@ import (
 func newTestStore(t *testing.T) (*ProtectedStore, string) {
 	t.Helper()
 	base := t.TempDir()
+	if err := os.Chmod(base, 0700); err != nil {
+		t.Fatal(err)
+	}
 	root := filepath.Join(base, "pki")
 	store, err := NewProtectedStore(root, uint32(os.Getuid()), uint32(os.Getgid()), uint32(os.Getgid()))
 	if err != nil {
