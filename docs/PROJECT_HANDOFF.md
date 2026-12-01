@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-01 (P1.6.4a/b/c/d, P1.6.4.1 and P1.6.4.2 merged)
+**Snapshot date:** 2026-12-01 (P1.6.4.3 merged; P1.6.4.4a in draft PR #15)
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -353,7 +353,9 @@ PR #14 was squash-merged into main at 834360412bbf4a86c9624a783e359160693fc6fe a
 
 **Debian 13/systemd target qualification — not yet executed:** use a disposable Debian 13 VM/Proxmox CT with no production certificates or data. Install the exact merged build and verify (1) euryphos user/group and root-only PKI parent/activation-journal ownership and modes, (2) service-readable 0640 candidate identity files, (3) installed ExecStartPre recovery hook and helper path, (4) candidate activation followed by HTTPS HTTP 200 and exact candidate leaf fingerprint, (5) forced candidate health failure and restoration/restart of the previous fingerprint, (6) power/process interruption between intent journal and directory exchange, (7) interruption after exchange but before confirmed health, and (8) unresolved/ambiguous directory state blocks service startup rather than guessing. Record systemd journal, helper receipts, fingerprints and file ownership/modes. Do not use production CA material or update Debian/host packages during this exercise. The chat session has no access to a disposable Debian target, so this qualification cannot be truthfully marked complete here.
 
-**Next section — P1.6.4.4 NATS/internal-service runtime and certificate activation:** do not start by reusing the Master HTTPS restart adapter. The current repository does not yet install or run NATS, and the three internal identity slots are still readable by the common euryphos group. First implement the separately managed NATS runtime/service account and configuration contract; then dedicated per-role key ownership, NATS server/client TLS configuration, mTLS handshake/authorization health checks, atomic certificate activation and rollback. The Master-to-NATS client identity and NATS server identity are separate transactions; NATS cluster route identity remains a later sub-scope until cluster routing is implemented. Never activate an internal-service leaf merely because its CSR was approved.
+**P1.6.4.4a — role-specific PKI ownership (draft PR #15):** the branch introduces a dedicated `nats` system group and non-login account; separates Master-owned private keys from NATS server/cluster-client private keys; makes public trust, CSR and certificate metadata readable without granting Master access to NATS private keys; and adds a root-only `euryphos-pki ensure-layout` command invoked by the approved installer transaction. The layout transition accepts only the known P1.6.3 root:euryphos 0750 directory state and legacy NATS 0640 file state; unknown ownership, symlinks, or permission drift fail closed. Maintenance inventory reports `key_isolated` when it cannot read the NATS key while preserving public certificate metadata. NATS is still not installed or running. PR #15 is draft pending CI review and Debian 13 qualification; do not merge/use until checks pass.
+
+**Remaining P1.6.4.4 scope:** add a pinned and provenance-verified NATS runtime, dedicated systemd service/configuration, separate Master-client and NATS-server TLS configuration, explicit mTLS and NATS subject authorization, real service-specific health probes, then independent activation/rollback transactions. Keep cluster route activation inactive until cluster routing exists. Never activate an internal-service leaf merely because its CSR was approved.
 
 
 ## P1.6.4a browser HTTPS runtime — merged
