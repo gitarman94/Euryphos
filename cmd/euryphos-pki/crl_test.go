@@ -51,6 +51,7 @@ func TestAppendRevocationsToCRLRejectsDuplicateMalformedAndInvalidRequests(t *te
 		})
 	}
 	if _,err:=appendRevocationsToCRL(issuer,request.PrivateKeyPEM,current,[]string{"01"},7,now); err==nil { t.Fatal("invalid reason code accepted") }
+	if _,err:=appendRevocationsToCRL(issuer,request.PrivateKeyPEM,current,[]string{"01"},8,now); err==nil { t.Fatal("removeFromCRL reason code accepted") }
 	if _,err:=appendRevocationsToCRL(issuer,request.PrivateKeyPEM,current,nil,1,now); err==nil { t.Fatal("empty revocation request accepted") }
 	if _,err:=appendRevocationsToCRL(issuer,request.PrivateKeyPEM,[]byte("bad"),[]string{"01"},1,now); err==nil { t.Fatal("malformed current CRL accepted") }
 }
