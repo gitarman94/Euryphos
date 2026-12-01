@@ -134,8 +134,9 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="field full"><label for="pki-dns-names">DNS names in the browser certificate (comma-separated)</label><input id="pki-dns-names" maxlength="2048" placeholder="console.example.com, euryphos.example.com"></div>
 <div class="field full"><label for="pki-ip-addresses">IP addresses in the browser certificate (comma-separated, optional)</label><input id="pki-ip-addresses" maxlength="1024" placeholder="192.0.2.25, 2001:db8::25"></div>
 </div>
-<div class="actions"><button id="pki-create-csr-button" onclick="createMasterPKICSR()">Generate Master CSR on target</button><button class="secondary" id="pki-download-csr-button" onclick="downloadMasterPKICSR()" disabled>Download CSR</button></div>
+<div class="actions"><button id="pki-create-csr-button" onclick="createMasterPKICSR()">Generate Master CSR on target</button><button class="secondary" id="pki-download-csr-button" onclick="downloadMasterPKICSR()" disabled>Download CSR</button><button class="secondary" id="pki-issue-internal-ca-button" onclick="issueMasterCertificateWithInternalCA()" disabled>Issue and store using Euryphos CA (inactive)</button></div>
 <div id="pki-csr-status" class="notice hidden"></div>
+<div id="pki-internal-issue-status" class="notice hidden"></div>
 <div class="field"><label for="pki-csr-output">Certificate signing request (public; private key remains on target)</label><textarea id="pki-csr-output" rows="8" readonly spellcheck="false"></textarea></div>
 <div class="field full"><label for="pki-certificate-chain">Customer-signed Master certificate chain PEM (leaf first, followed by issuing intermediates)</label><textarea id="pki-certificate-chain" rows="8" maxlength="1048576" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></div>
 <div class="field full"><label for="pki-trust-bundle">Customer trust root bundle PEM (required on first import; optional after a trust root is installed)</label><textarea id="pki-trust-bundle" rows="5" maxlength="1048576" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></div>
@@ -1619,6 +1620,7 @@ async function createMasterPKICSR(){
   if(!result.data.csr_pem||!result.data.csr_pem.includes("BEGIN CERTIFICATE REQUEST"))throw new Error("The target returned an invalid CSR.");
   output.value=result.data.csr_pem;
   document.getElementById("pki-download-csr-button").disabled=false;
+  document.getElementById("pki-issue-internal-ca-button").disabled=false;
   status.className="notice good";status.textContent="CSR generated. The private key is stored on the target and was not transferred to this workstation. This key slot is create-once; use a reviewed replacement workflow rather than overwriting it.";
  }catch(e){status.className="notice bad";status.textContent=e.message}
  finally{button.disabled=false}
@@ -1630,6 +1632,26 @@ function downloadMasterPKICSR(){
  const url=URL.createObjectURL(blob);
  const link=document.createElement("a");link.href=url;link.download="euryphos-master.csr";
  document.body.append(link);link.click();link.remove();URL.revokeObjectURL(url);
+}
+async function issueMasterCertificateWithInternalCA(){
+ const button=document.getElementById("pki-issue-internal-ca-button");
+ const status=document.getElementById("pki-internal-issue-status");
+ const csr=document.getElementById("pki-csr-output").value;
+ if(!csr){status.className="notice bad";status.textContent="Generate or retrieve the Master CSR first.";status.classList.remove("hidden");return}
+ button.disabled=true;status.className="notice";status.textContent="The Master helper is validating the CSR against its stored key and approved SANs, issuing through the installed intermediate, validating the chain and storing the leaf certificate inactive…";status.classList.remove("hidden");
+ try{
+  const result=await api("/api/pki/issue-master-certificate",{
+   dns_names:splitPKISANs("pki-dns-names"),
+   ip_addresses:splitPKISANs("pki-ip-addresses"),
+   csr_pem:csr
+  });
+  const data=result.data||{};
+  status.className="notice good";
+  status.textContent="Master certificate issued by the installed Euryphos intermediate and stored inactive. Fingerprint SHA-256: "+data.fingerprint_sha256+
+   " · serial: "+data.serial_number+" · expires: "+data.not_after+
+   ". No TLS listener or runtime trust setting was changed.";
+ }catch(e){status.className="notice bad";status.textContent=e.message}
+ finally{button.disabled=false}
 }
 async function importMasterPKICertificate(){
  const button=document.getElementById("pki-import-button");
