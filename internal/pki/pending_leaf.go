@@ -1,5 +1,7 @@
 package pki
 
+import "time"
+
 // PendingLeafApproval is the root-only, durable receipt for an operator
 // approval of one exact staged candidate against one exact active certificate.
 // It contains public metadata only and does not authorize activation by itself.
