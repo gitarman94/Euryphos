@@ -243,6 +243,29 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <button class="secondary" onclick="refreshPKIRenewals()">Refresh saved renewal operations</button>
 </div>
 <div id="pki-renewal-operations" class="notice">No renewal operations loaded.</div>
+<hr>
+<h2>Certificate revocation · review and approval</h2>
+<p class="help">Select an installed Euryphos-issued certificate by its exact slot, serial and SHA-256 fingerprint. Setup rechecks the target and current CRL before approval and again before execution. Revocation is irreversible.</p>
+<div class="notice warn">Publishing a CRL affects new TLS handshakes. It does not terminate already-established NATS or HTTPS sessions. This workflow does not automatically replace certificates or restart services.</div>
+<div class="grid">
+ <div class="field"><label for="pki-revocation-slot">Certificate slot</label><select id="pki-revocation-slot"><option value="master-browser">Master browser HTTPS</option><option value="master-nats-client">Master → NATS client</option><option value="nats-server">NATS server</option><option value="nats-cluster-client">NATS cluster client</option></select></div>
+ <div class="field"><label for="pki-revocation-reason">Revocation reason</label><select id="pki-revocation-reason"><option value="1">Key compromise</option><option value="2">CA compromise</option><option value="3">Affiliation changed</option><option value="4">Superseded</option><option value="5">Cessation of operation</option><option value="6">Certificate hold</option><option value="9">Privilege withdrawn</option><option value="10">Attribute authority compromise</option><option value="0">Unspecified</option></select></div>
+ <div class="field"><label for="pki-revocation-serial">Certificate serial (hexadecimal)</label><input id="pki-revocation-serial" maxlength="40" autocomplete="off" spellcheck="false" placeholder="Copy from Maintenance → Certificates"></div>
+ <div class="field"><label for="pki-revocation-fingerprint">Certificate SHA-256 fingerprint</label><input id="pki-revocation-fingerprint" maxlength="64" autocomplete="off" spellcheck="false" placeholder="64 hexadecimal characters"></div>
+</div>
+<div class="actions"><button id="pki-revocation-review-button" onclick="createPKIRevocationReview()">Create bound revocation review</button><button class="secondary" onclick="refreshPKIRevocations()">Refresh saved revocation operations</button></div>
+<div id="pki-revocation-review-status" class="notice hidden"></div>
+<div id="pki-revocation-review" class="notice hidden"></div>
+<div class="field"><label for="pki-revocation-operation-id">Revocation operation ID</label><input id="pki-revocation-operation-id" readonly spellcheck="false"></div>
+<div class="field"><label for="pki-revocation-approval-phrase">Type the exact approval phrase shown in the review</label><input id="pki-revocation-approval-phrase" autocomplete="off" spellcheck="false" maxlength="512"></div>
+<div class="actions">
+ <button id="pki-revocation-approve-button" onclick="approvePKIRevocation()" disabled>Record explicit approval</button>
+ <button id="pki-revocation-execute-button" onclick="executePKIRevocation()" disabled>Execute approved revocation</button>
+ <button class="secondary" id="pki-revocation-inspect-button" onclick="inspectPKIRevocation()" disabled>Inspect remote outcome</button>
+ <button class="secondary" id="pki-revocation-cancel-button" onclick="cancelPKIRevocation()" disabled>Cancel pending review</button>
+</div>
+<div id="pki-revocation-operation-status" class="notice hidden"></div>
+<div id="pki-revocation-operations" class="notice">No revocation operations loaded.</div>
 </div>
 </section>
 </main>
