@@ -320,10 +320,6 @@ func runRecoverMasterActivation(args []string) error {
 	return recoverMasterLeafActivation(store, time.Now().UTC())
 }
 
-func newSystemdMasterLeafActivationRuntime() *systemdMasterLeafActivationRuntime {
-	return newSystemdMasterLeafActivationRuntime()
-}
-
 func activateLeafRenewal(store *pki.ProtectedStore, request helperRequest, now time.Time, runtime masterLeafActivationRuntime) (pki.PendingLeafActivation, error) {
 	var empty pki.PendingLeafActivation
 	if store == nil || runtime == nil || !pki.ValidPendingLeafOperationID(request.OperationID) ||
@@ -432,12 +428,17 @@ func activateLeafRenewal(store *pki.ProtectedStore, request helperRequest, now t
 		if active.FingerprintSHA256 != activation.CandidateFingerprintSHA256 {
 			return empty, errors.New("systemd recovery restored the previous identity before activation could be confirmed")
 		}
-		if err := runtime.HealthCheck(withActivationTimeout(context.Background(), 35*time.Second), settings, trust, activation.CandidateFingerprintSHA256); err == nil {
-			activation = updateLeafActivationRecord(store, activation, "active", "Candidate fingerprint was verified by the live Master HTTPS health endpoint.", time.Now().UTC())
-			return activation, nil
-		} else {
-			return rollbackLeafActivation(store, activation, settings, trust, runtime, now, fmt.Errorf("candidate HTTPS health check failed: %w", err))
+		healthContext, cancelHealth := context.WithTimeout(context.Background(), 35*time.Second)
+		healthErr := runtime.HealthCheck(healthContext, settings, trust, activation.CandidateFingerprintSHA256)
+		cancelHealth()
+		if healthErr == nil {
+			updated, updateErr := updateLeafActivationRecord(store, activation, "active", "Candidate fingerprint was verified by the live Master HTTPS health endpoint.", time.Now().UTC())
+			if updateErr != nil {
+				return updated, updateErr
+			}
+			return updated, nil
 		}
+		return rollbackLeafActivation(store, activation, settings, trust, runtime, now, fmt.Errorf("candidate HTTPS health check failed: %w", healthErr))
 	case "prepared":
 		if active.FingerprintSHA256 == activation.PreviousFingerprintSHA256 {
 			pending, pendingErr := store.PendingMasterActivationDirectoryFingerprint(request.OperationID, identity, now)
@@ -667,10 +668,3 @@ func sameRenewalIdentity(left, right pki.Identity) bool {
 	return true
 }
 
-func withActivationTimeout(ctx context.Context, timeout time.Duration) context.Context {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	contextWithTimeout, _ := context.WithTimeout(ctx, timeout)
-	return contextWithTimeout
-}
