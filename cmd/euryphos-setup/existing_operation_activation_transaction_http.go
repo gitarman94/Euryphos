@@ -978,3 +978,311 @@ func (a *setupApp) inspectExistingDeploymentActivationTransaction(w http.Respons
 		"message": "This is a read-only state classification, not a recovery authorization. The journal remains interrupted and the transaction cannot be replayed automatically.",
 	})
 }
+
+func activationReceiptFromVerifiedInspection(
+	operation setupOperation,
+	state string,
+	inspection existingOperationActivationTransactionInspection,
+	at time.Time,
+) (existingOperationActivationTransactionReceipt, error) {
+	var receipt existingOperationActivationTransactionReceipt
+	record := operation.ExistingOperation
+	if record == nil || record.ActivationBaseline == nil || at.IsZero() ||
+		!at.After(record.ActivationExecutionPreflightAt.UTC()) {
+		return receipt, errors.New("a saved execution preflight and later inspection timestamp are required")
+	}
+	receipt = existingOperationActivationTransactionReceipt{
+		State: state,
+		CurrentReleasePath: inspection.CurrentPath,
+		CurrentReleaseVersion: inspection.CurrentVersion,
+		ServiceActiveState: inspection.ActiveState,
+		ServiceMainPID: inspection.MainPID,
+		ServiceEnabledState: inspection.EnabledState,
+		DatabasePath: record.ActivationBaseline.DatabasePath,
+		DatabaseSizeBytes: inspection.DatabaseSize,
+		DatabaseSHA256: inspection.DatabaseSHA256,
+		SQLiteUserVersion: inspection.DatabaseVersion,
+		APIHealth: inspection.APIHealth,
+		UIHealth: inspection.UIHealth,
+		PublishedAt: at.UTC(),
+		FailureReason: "none",
+	}
+	switch state {
+	case "candidate_release_active":
+		if receipt.CurrentReleasePath != record.PublishedReleasePath ||
+			receipt.CurrentReleaseVersion != record.PublishedVersion ||
+			receipt.ServiceActiveState != "active" ||
+			receipt.APIHealth != "passed" || receipt.UIHealth != "passed" {
+			return existingOperationActivationTransactionReceipt{}, errors.New("candidate-active inspection no longer satisfies activation postconditions")
+		}
+		receipt.State = "activated_running"
+	case "candidate_release_selected_service_remains_inactive":
+		if receipt.CurrentReleasePath != record.PublishedReleasePath ||
+			receipt.CurrentReleaseVersion != record.PublishedVersion ||
+			receipt.ServiceActiveState != "inactive" || receipt.ServiceMainPID != 0 ||
+			receipt.APIHealth != "not_run" || receipt.UIHealth != "not_run" {
+			return existingOperationActivationTransactionReceipt{}, errors.New("candidate-inactive inspection no longer preserves the original inactive state")
+		}
+		receipt.State = "activated_inactive"
+		receipt.APIHealth = "not_run_service_was_inactive"
+		receipt.UIHealth = "not_run_service_was_inactive"
+	case "previous_release_restored":
+		baseline := record.ActivationBaseline
+		if receipt.CurrentReleasePath != baseline.PreviousReleasePath ||
+			receipt.CurrentReleaseVersion != baseline.PreviousReleaseVersion ||
+			receipt.ServiceActiveState != baseline.ServiceActiveState ||
+			receipt.ServiceEnabledState != baseline.ServiceEnabledState ||
+			receipt.SQLiteUserVersion != baseline.SQLiteUserVersion {
+			return existingOperationActivationTransactionReceipt{}, errors.New("previous-release inspection does not match the original deployment baseline")
+		}
+		receipt.State = "rolled_back"
+		receipt.FailureReason = "reconciled_previous_release"
+	default:
+		return existingOperationActivationTransactionReceipt{}, errors.New("mixed or unknown activation state cannot be reconciled")
+	}
+	if receipt.DatabaseSizeBytes == 0 || !setupPlanDigestPattern.MatchString(receipt.DatabaseSHA256) ||
+		(receipt.ServiceActiveState == "active" && receipt.ServiceMainPID == 0) ||
+		(receipt.ServiceActiveState == "inactive" && receipt.ServiceMainPID != 0) {
+		return existingOperationActivationTransactionReceipt{}, errors.New("verified activation inspection has incomplete service or database facts")
+	}
+	return receipt, nil
+}
+
+func (a *setupApp) reconcileExistingDeploymentActivation(w http.ResponseWriter, r *http.Request) {
+	if a.journal == nil {
+		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable"})
+		return
+	}
+	operationID := strings.TrimSpace(r.URL.Query().Get("operation_id"))
+	if !setupPlanIDPattern.MatchString(operationID) {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "a valid operation ID is required"})
+		return
+	}
+	var operation setupOperation
+	found := false
+	for _, candidate := range a.journal.list() {
+		if candidate.ID == operationID {
+			operation, found = candidate, true
+			break
+		}
+	}
+	if !found || operation.Kind != "existing_operation" || operation.ExistingOperation == nil {
+		writeSetup(w, http.StatusNotFound, apiResponse{"error": "the saved existing-deployment operation was not found"})
+		return
+	}
+	if err := validateSetupOperation(operation); err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the saved operation is invalid: " + err.Error()})
+		return
+	}
+	record := operation.ExistingOperation
+	if operation.Status != setupOperationInterrupted || !operation.RequiresInspection ||
+		record.ActivationTransactionAt != nil || record.ActivationExecutionPreflightAt == nil ||
+		!setupPlanDigestPattern.MatchString(record.ActivationExecutionPreflightSHA256) {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "only an interrupted, unreceipted activation transaction can be reconciled"})
+		return
+	}
+	var step *setupOperationStep
+	for i := range operation.Steps {
+		if operation.Steps[i].Name == "activation_transaction" {
+			step = &operation.Steps[i]
+			break
+		}
+	}
+	if step == nil || step.Status != "unknown" || step.StartedAt == nil || step.FinishedAt == nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the activation transaction does not have an interrupted running step to reconcile"})
+		return
+	}
+	state := strings.TrimSpace(r.URL.Query().Get("state"))
+	if state != "candidate_release_active" &&
+		state != "candidate_release_selected_service_remains_inactive" &&
+		state != "previous_release_restored" {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "only a fully verified candidate-active, candidate-inactive or previous-release-restored state can be reconciled"})
+		return
+	}
+	expectedConfirmation := "RECONCILE EURYPHOS OPERATION " + operation.ID + " AS " + state
+	if r.URL.Query().Get("confirmation") != expectedConfirmation {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "the typed reconciliation confirmation does not match the operation and observed state"})
+		return
+	}
+
+	a.mu.Lock()
+	target := a.target
+	if !activationTargetMatches(target, operation) {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "reconnect to the exact approved SSH target using the initiating account and verified host key"})
+		return
+	}
+	client := target.client
+	useSudo := target.useSudo
+	a.mu.Unlock()
+
+	// The reconciliation path is deliberately journal-only. It does not run
+	// an activation, rollback, service-control, or database-write command.
+	manifest, err := inspectRemoteDeploymentManifest(client, useSudo)
+	if err != nil || calculateDeploymentManifestFingerprint(manifest) != operation.ManifestSHA256 {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the Master manifest no longer matches the saved operation; reconciliation remains blocked"})
+		return
+	}
+	master, ok := setupManifestMasterNode(manifest)
+	if !ok {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the manifest no longer identifies exactly one supported Master node"})
+		return
+	}
+	database, ok := setupManifestComponent(master, "database")
+	if !ok || database.Engine != "sqlite" || database.Placement != "embedded" {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the manifest no longer declares the supported single-node embedded SQLite profile"})
+		return
+	}
+
+	offHostOperation, err := newFinalRollbackOffHostOperation(operation)
+	if err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
+		return
+	}
+	offHost, err := hashExistingOperationOffHostUpload(w, r, offHostOperation)
+	if err != nil {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": err.Error()})
+		return
+	}
+
+	payload, err := inspectRemoteExistingOperationPayload(client, operation, useSudo)
+	if err != nil || payload.State != "prepared" || payload.Path != record.PayloadPath {
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "the prepared signed payload could not be reverified; reconciliation remains blocked"})
+		return
+	}
+	payloadDigest, err := calculateExistingOperationPayloadReceiptDigest(operation, payload)
+	if err != nil || payloadDigest != record.PayloadReceiptSHA256 || payload.ManifestSHA256 != record.PayloadManifestSHA256 {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the prepared payload no longer matches its saved receipt"})
+		return
+	}
+	serverSHA, unitSHA := "", ""
+	for _, file := range payload.Files {
+		switch file.Name {
+		case "euryphos-server":
+			serverSHA = file.SHA256
+		case "euryphos.service":
+			unitSHA = file.SHA256
+		}
+	}
+	if !setupPlanDigestPattern.MatchString(serverSHA) || !setupPlanDigestPattern.MatchString(unitSHA) {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the published server and unit fingerprints are unavailable"})
+		return
+	}
+	published, err := inspectRemoteExistingOperationPublishedRelease(client, operation, payload.Files, useSudo)
+	if err != nil || published.State != "published" ||
+		published.Path != record.PublishedReleasePath ||
+		published.ManifestSHA256 != record.PublishedManifestSHA256 {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the inactive published release no longer matches its approved receipt"})
+		return
+	}
+	publishedDigest, err := calculateExistingOperationPublishedReleaseReceiptDigest(operation, published)
+	if err != nil || publishedDigest != record.PublishedReceiptSHA256 {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the published release receipt no longer matches"})
+		return
+	}
+
+	rollbackInputs, err := inspectRemoteExistingOperationRollbackInputs(client, operation, useSudo)
+	if err != nil || rollbackInputs.State != "present" {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the private unit/configuration rollback inputs are missing or unsafe"})
+		return
+	}
+	rollbackInputs.CapturedAt = record.RollbackInputsAt.UTC()
+	rollbackDigest, err := calculateExistingOperationRollbackInputsReceiptDigest(operation, rollbackInputs)
+	if err != nil || rollbackDigest != record.RollbackInputsReceiptSHA256 ||
+		rollbackInputs.Path != record.RollbackInputsPath ||
+		rollbackInputs.UnitSizeBytes != record.RollbackInputsUnitSizeBytes ||
+		rollbackInputs.ConfigSizeBytes != record.RollbackInputsConfigSizeBytes {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the exact rollback-input files no longer match the saved baseline"})
+		return
+	}
+	finalBackup, err := inspectRemoteExistingOperationFinalBackup(client, operation, useSudo)
+	if err != nil || finalBackup.State != "present" ||
+		finalBackup.Metadata.SizeBytes != record.FinalRollbackBackupSizeBytes ||
+		finalBackup.Metadata.SHA256 != record.FinalRollbackBackupSHA256 {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the final stopped-service SQLite snapshot no longer matches its saved receipt"})
+		return
+	}
+	if offHost.SizeBytes != finalBackup.Metadata.SizeBytes ||
+		offHost.SHA256 != finalBackup.Metadata.SHA256 ||
+		offHost.Destination != record.FinalRollbackOffHostDestination {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the reselected off-host snapshot does not match the verified target backup"})
+		return
+	}
+
+	remote, err := inspectRemoteExistingOperationActivationTransaction(client, operation, serverSHA, unitSHA, useSudo)
+	if err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "a fresh read-only inspection of the interrupted transaction failed"})
+		return
+	}
+	observedState := classifyExistingOperationActivationTransactionInspection(operation, remote, unitSHA)
+	if observedState != state {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the target's current read-only state no longer matches the typed reconciliation classification", "observed_state": observedState})
+		return
+	}
+	receiptAt := time.Now().UTC()
+	receipt, err := activationReceiptFromVerifiedInspection(operation, observedState, remote, receiptAt)
+	if err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
+		return
+	}
+
+	a.mu.Lock()
+	stillConnected := a.target == target && target.client == client && activationTargetMatches(target, operation)
+	a.mu.Unlock()
+	if !stillConnected {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the verified SSH target changed during reconciliation"})
+		return
+	}
+	if err := a.journal.update(operationID, func(current *setupOperation) error {
+		if current.Status != setupOperationInterrupted || !current.RequiresInspection ||
+			current.ExistingOperation == nil ||
+			current.ExistingOperation.ActivationExecutionPreflightSHA256 != record.ActivationExecutionPreflightSHA256 ||
+			current.ExistingOperation.ActivationTransactionAt != nil {
+			return errors.New("the interrupted operation changed before reconciliation")
+		}
+		running := false
+		for i := range current.Steps {
+			if current.Steps[i].Name != "activation_transaction" {
+				continue
+			}
+			if running || current.Steps[i].Status != "unknown" ||
+				current.Steps[i].StartedAt == nil || current.Steps[i].FinishedAt == nil {
+				return errors.New("the activation transaction step is no longer in a reconcilable unknown state")
+			}
+			running = true
+			current.Steps[i].Status = "running"
+			current.Steps[i].FinishedAt = nil
+			current.Steps[i].Detail = "The operator explicitly accepted a freshly re-inspected remote state. No remote mutation was issued; this step records only the verified observation."
+		}
+		if !running {
+			return errors.New("the activation transaction step is missing")
+		}
+		current.Status = setupOperationApproved
+		current.RequiresInspection = false
+		current.LastError = ""
+		current.Events = appendSetupOperationEvent(current.Events, receiptAt,
+			"Operator explicitly reconciled activation outcome as "+observedState+" after fresh read-only target and recovery verification; no remote mutation was issued.")
+		return recordExistingOperationActivationTransaction(current, receipt, receiptAt)
+	}); err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the verified remote outcome could not be safely reconciled into the journal: " + err.Error()})
+		return
+	}
+	var updated setupOperation
+	for _, candidate := range a.journal.list() {
+		if candidate.ID == operationID {
+			updated = candidate
+			break
+		}
+	}
+	a.appendLog("Operator reconciled interrupted activation operation " + operationID + " as " + observedState + " from a fresh read-only inspection; no remote mutation was issued.")
+	writeSetup(w, http.StatusOK, apiResponse{
+		"status": receipt.State,
+		"operation": updated,
+		"receipt_sha256": updated.ExistingOperation.ActivationTransactionReceiptSHA256,
+		"requires_manual_inspection": false,
+		"activation_enabled": false,
+		"execution_enabled": false,
+		"message": "The journal was reconciled from a fresh read-only observation and explicit operator confirmation. No remote activation, rollback, service or database mutation was performed.",
+	})
+}
