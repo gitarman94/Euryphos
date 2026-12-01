@@ -250,14 +250,9 @@ func (a *setupApp) issueMasterPKICertificate(w http.ResponseWriter, r *http.Requ
 		writeSetupPKIError(w, http.StatusConflict, err)
 		return
 	}
-	payload, err := json.Marshal(setupPKIRemoteRequest{Identity: identity, CertificateChainPEM: nil})
-	if err != nil {
-		writeSetupPKIError(w, http.StatusInternalServerError, err)
-		return
-	}
 	// helperRequest uses csr_pem for the requested CSR; keep its wire shape
 	// explicit instead of allowing the browser to supply paths or commands.
-	payload, err = json.Marshal(struct {
+	payload, err := json.Marshal(struct {
 		Identity pki.Identity `json:"identity"`
 		CSRPEM   []byte       `json:"csr_pem"`
 	}{Identity: identity, CSRPEM: csr})
