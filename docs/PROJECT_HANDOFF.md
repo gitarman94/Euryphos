@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-01 (P1.6.4a/b merged; P1.6.4c CA hierarchy inventory in review)
+**Snapshot date:** 2026-12-01 (P1.6.4a/b/c merged)
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -239,9 +239,9 @@ PR #9 is merged into `main` at merge commit `3760a3581850b547c23745d8e8ef72bffde
 Certificate upload/issuance, renewal/replacement/rotation, revocation, CA root/intermediate inventory/recovery, agent mTLS, NATS runtime/mTLS, secure enrollment and privileged systemd controls remain unimplemented. The inventory does not modify SQLite schema or certificate files and does not change runtime configuration.
 
 
-## P1.6.4c CA trust hierarchy metadata inventory — draft PR #10
+## P1.6.4c CA trust hierarchy metadata inventory — merged PR #10
 
-PR #10 adds read-only public metadata for the protected CA hierarchy. It extends the Maintenance endpoint and Certificates view; no CA private-key file is read.
+PR #10 is merged into `main` at merge commit `11fb03fba2191c505d58b2f2427e63f33c9eda82`. Final branch push and pull-request validation both passed ([run 46678133065](https://github.com/gitarman94/Euryphos/actions/runs/46678133065), [run 46678191756](https://github.com/gitarman94/Euryphos/actions/runs/46678191756)); post-merge `main` validation is tracked separately. The implementation extends the Maintenance endpoint and Certificates view; no CA private-key file is read.
 
 **Runtime behavior**
 - Reads every certificate in the protected trusted-root bundle and the online issuing intermediate chain from the fixed protected PKI store.
@@ -393,7 +393,7 @@ The job lifecycle is still **not** exactly-once execution or a complete retry sy
 
 ### Browser console
 
-The initial console is served at `/login` and `/console`. Fleet views include overview, Devices, device detail, duplicate review/merge, Groups and Jobs/per-device outcomes. Server administration is separated under **Maintenance**, with a landing page, Accounts, Database, Settings, Deployment, a read-only Certificates view (merged PR #9, with CA hierarchy metadata proposed in PR #10), and an audit-log view. Device detail includes system/category payloads and normalized network interfaces, disks, volumes and services. There is no Performance page yet. Maintenance is a partial implementation: certificate/TLS management and privileged service controls remain outstanding. The Deployment view issues a five-minute single-use Setup handoff code for an administrator to redeem in a locally started Setup app over verified SSH. The UI is an initial operator foundation, not a completed enterprise UX.
+The initial console is served at `/login` and `/console`. Fleet views include overview, Devices, device detail, duplicate review/merge, Groups and Jobs/per-device outcomes. Server administration is separated under **Maintenance**, with a landing page, Accounts, Database, Settings, Deployment, a read-only Certificates view (leaf and CA hierarchy inventories merged in PRs #9 and #10), and an audit-log view. Device detail includes system/category payloads and normalized network interfaces, disks, volumes and services. There is no Performance page yet. Maintenance is a partial implementation: certificate/TLS management and privileged service controls remain outstanding. The Deployment view issues a five-minute single-use Setup handoff code for an administrator to redeem in a locally started Setup app over verified SSH. The UI is an initial operator foundation, not a completed enterprise UX.
 
 ### Inventory and performance telemetry boundary
 
@@ -1222,7 +1222,7 @@ Initial certificate generation/import and trust topology changes belong in Setup
 - Maintenance → Accounts supports account listing/creation, administrator/enroller role change, enable/disable and admin-driven password reset. Primary-account and active-admin safeguards, session revocation and audit writes are enforced server-side.
 - The workstation-driven Setup UI remains an on-demand local application. Its existing-deployment single-node Euryphos application-update workflow and durable journal are implemented. Main Server → Maintenance now issues a five-minute single-use handoff code; the operator starts Setup locally, connects to the Master over host-key-verified SSH, then redeems the code through an SSH direct-tcpip connection to the Master API loopback listener. The handoff is audited and binds the deployment/Master identity. The server does not start a workstation process.
 - The root/installer `reset-password` action is the break-glass route for a forgotten primary password or unavailable browser session, and its command is shown on the login page. Self-service password change and administrator-driven resets are implemented for authenticated accounts.
-- The Maintenance area now includes SQLite database status, integrity/foreign-key checks, optimize/passive checkpoint, verified manual backups, host-side restore, validated operational settings, a read-only deployment manifest view, filtered Maintenance audit and a read-only leaf-certificate inventory (merged PR #9), with public CA root/intermediate metadata proposed in PR #10. Certificate issuance/renewal/replacement/rotation/revocation, CA root/intermediate lifecycle and privileged systemd controls remain outstanding. The secure Maintenance-to-Setup one-time workstation handoff is implemented; automatic process launch on the workstation is intentionally not provided.
+- The Maintenance area now includes SQLite database status, integrity/foreign-key checks, optimize/passive checkpoint, verified manual backups, host-side restore, validated operational settings, a read-only deployment manifest view, filtered Maintenance audit and read-only leaf-certificate and CA trust-hierarchy inventories (merged PRs #9 and #10). Certificate issuance/renewal/replacement/rotation/revocation, CA root/intermediate lifecycle and privileged systemd controls remain outstanding. The secure Maintenance-to-Setup one-time workstation handoff is implemented; automatic process launch on the workstation is intentionally not provided.
 - Existing first-admin and password recovery mechanisms must not be removed until replacements are tested and an upgrade-safe transition is available. Prevent administrator lockout.
 - Do not leave the workstation Setup process/listener running after a lifecycle operation completes. A subsequent operation requires explicit authorized invocation.
 - NATS connection tier and external database support remain unimplemented; Setup must not offer a role or engine as operational until its corresponding runtime integration is implemented and qualified.
@@ -1463,7 +1463,7 @@ The always-running Main Server now exposes a separate **Maintenance** area in it
 
 The P1.4 Maintenance work is implemented for the existing Master + SQLite deployment profile: account lifecycle and password recovery, authenticated self-service password change, SQLite health/integrity/optimization, operator-triggered verified backup, host-installer restore with rollback and service health verification, the live device-presence/job-staleness settings, read-only deployment manifest/status, and filtered Maintenance audit. The browser does not attempt to restore its own database while the server is running.
 
-Dependency-gated items are still open: certificate issuance/renewal/replacement/rotation/revocation, CA root/intermediate lifecycle and recovery, agent/service mTLS, NATS runtime and privileged systemd start/stop/restart (requires a constrained host helper and service allowlist), and unsupported repair/reinstall/reconfigure, node and multi-node lifecycle actions. The read-only leaf-certificate inventory is implemented in merged PR #9. The single-node Euryphos application-update transaction and one-time Maintenance-to-Setup handoff are implemented. Scheduled maintenance/retention/archive belongs to P4. The absence of email/SMS reset remains deliberate: the login page explains the host-root installer reset; no unauthenticated reset endpoint is exposed.
+Dependency-gated items are still open: certificate issuance/renewal/replacement/rotation/revocation, CA root/intermediate rotation and recovery, agent/service mTLS, NATS runtime and privileged systemd start/stop/restart (requires a constrained host helper and service allowlist), and unsupported repair/reinstall/reconfigure, node and multi-node lifecycle actions. Read-only leaf and CA hierarchy inventories are implemented in merged PRs #9 and #10. The single-node Euryphos application-update transaction and one-time Maintenance-to-Setup handoff are implemented. Scheduled maintenance/retention/archive belongs to P4. The absence of email/SMS reset remains deliberate: the login page explains the host-root installer reset; no unauthenticated reset endpoint is exposed.
 
 Tests cover account lifecycle, password-reset/session invalidation, self-service password-change CSRF/current-password/policy/audit behavior, database status/check/optimize/backup/download, offline restore and pre-restore snapshot, scoped audit filtering, and Maintenance UI module/recovery links. Check the latest CI run before treating this implementation as validated.
 
