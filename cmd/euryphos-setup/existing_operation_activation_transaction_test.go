@@ -89,3 +89,12 @@ func TestActivationTransactionCommandRequiresEveryRecoveryGateAndExactPublishedF
 		t.Fatal("activation transaction replay was accepted")
 	}
 }
+
+func TestActivationTransactionUsesBracedSixteenthPositionalArgument(t *testing.T) {
+	if !strings.Contains(existingOperationActivationTransactionScript, `rollback_inputs="${16:-}"`) {
+		t.Fatal("rollback-input path must be read from the complete sixteenth positional argument")
+	}
+	if strings.Contains(existingOperationActivationTransactionScript, `rollback_inputs="$16"`) {
+		t.Fatal("unbraced $16 expands as $1 followed by a literal 6 in Bash")
+	}
+}
