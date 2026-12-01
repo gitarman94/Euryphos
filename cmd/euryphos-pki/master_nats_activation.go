@@ -282,15 +282,20 @@ func readMasterNATSActivationJournal()(masterNATSActivationJournal,error){
 	decoder:=json.NewDecoder(bytes.NewReader(data));decoder.DisallowUnknownFields()
 	if err:=decoder.Decode(&journal);err!=nil{return journal,errors.New("Master NATS activation journal is malformed")}
 	var trailing any;if err:=decoder.Decode(&trailing);err!=io.EOF{return journal,errors.New("Master NATS activation journal contains trailing data")}
+	if err:=validateMasterNATSActivationJournal(journal);err!=nil{return journal,err}
+	return journal,nil
+}
+
+func validateMasterNATSActivationJournal(journal masterNATSActivationJournal) error {
 	if journal.Version!=1 || journal.DeploymentID=="" || journal.NodeID=="" || journal.CreatedAt.IsZero() ||
 		len(journal.ServerFingerprint)!=64 || len(journal.ClientFingerprint)!=64 || len(journal.PreviousEnvironment)==0 ||
-		journal.PreviousUnitFileState!="enabled" && journal.PreviousUnitFileState!="disabled" || journal.PreviousActiveState!="active" {
-		return journal,errors.New("Master NATS activation journal fields are invalid")
+		(journal.PreviousUnitFileState!="enabled" && journal.PreviousUnitFileState!="disabled") || journal.PreviousActiveState!="active" {
+		return errors.New("Master NATS activation journal fields are invalid")
 	}
-	if _,err:=hex.DecodeString(journal.ServerFingerprint);err!=nil{return journal,err}
-	if _,err:=hex.DecodeString(journal.ClientFingerprint);err!=nil{return journal,err}
-	if setting,err:=masterNATSSetting(journal.PreviousEnvironment);err!=nil || setting!="false"{return journal,errors.New("Master NATS activation journal does not contain a disabled prior environment")}
-	return journal,nil
+	if decoded,err:=hex.DecodeString(journal.ServerFingerprint);err!=nil || len(decoded)!=32{return errors.New("Master NATS journal server fingerprint is invalid")}
+	if decoded,err:=hex.DecodeString(journal.ClientFingerprint);err!=nil || len(decoded)!=32{return errors.New("Master NATS journal client fingerprint is invalid")}
+	if setting,err:=masterNATSSetting(journal.PreviousEnvironment);err!=nil || setting!="false"{return errors.New("Master NATS activation journal does not contain a disabled prior environment")}
+	return nil
 }
 
 func removeMasterNATSActivationJournal()error{
