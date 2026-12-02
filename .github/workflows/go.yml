@@ -56,7 +56,7 @@ jobs:
         run: |
           grep -Fq 'euryphos_install_base_packages "$PLATFORM_PACKAGE_MANAGER"' scripts/install.sh
           grep -Fq 'euryphos_install_gh_cli_dnf' scripts/install.sh
-          grep -Fq 'dnf install -y --repo=gh-cli gh' scripts/package-manager.sh
+          grep -Fq 'dnf install -y --setopt=gpgcheck=1 --repo=gh-cli gh' scripts/package-manager.sh
           grep -Fq 'restorecon -RF' scripts/selinux-labels.sh
           grep -Fq 'SELinux is disabled' scripts/selinux-labels.sh
           ! grep -Eq 'setenforce[[:space:]]+(0|Permissive)' scripts/*.sh
