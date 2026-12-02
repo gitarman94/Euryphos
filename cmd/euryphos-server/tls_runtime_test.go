@@ -36,6 +36,26 @@ func TestParseHTTPSEnabled(t *testing.T) {
 	}
 }
 
+func TestValidateHTTPSRequired(t *testing.T) {
+	tests := []struct {
+		name string
+		raw string
+		wantErr bool
+	}{
+		{name: "unset requires HTTPS", raw: ""},
+		{name: "explicit true is accepted", raw: "true"},
+		{name: "explicit false is rejected", raw: "false", wantErr: true},
+		{name: "invalid value is rejected", raw: "enabled", wantErr: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if err := validateHTTPSRequired(test.raw); (err != nil) != test.wantErr {
+				t.Fatalf("validateHTTPSRequired(%q) error=%v, wantErr=%v", test.raw, err, test.wantErr)
+			}
+		})
+	}
+}
+
 func TestBrowserTLSConfigFromMaterial(t *testing.T) {
 	fixture := newCertificateFixture(t,
 		[]x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
@@ -143,11 +163,14 @@ func TestBrowserHTTPSRoutesServeUIAndSameOriginAPI(t *testing.T) {
 	}
 }
 
-func TestBrowserScriptsPreserveCustomHTTPSOrigin(t *testing.T) {
-	expected := `if(window.location.protocol==="http:")apiURL.port="80";`
+func TestBrowserScriptsDoNotDowngradeAPIRequestsToHTTP(t *testing.T) {
 	for name, script := range map[string]string{"login": loginJS, "console": consoleJS} {
-		if !strings.Contains(script, expected) {
-			t.Errorf("%s script does not retain the HTTPS origin port", name)
+		if !strings.Contains(script, "const API_BASE=apiURL.origin;") {
+			t.Errorf("%s script does not use the current secure origin", name)
+		}
+		if strings.Contains(script, `window.location.protocol==="http:"`) ||
+			strings.Contains(script, `apiURL.port="80"`) {
+			t.Errorf("%s script still contains a plaintext API fallback", name)
 		}
 	}
 }
