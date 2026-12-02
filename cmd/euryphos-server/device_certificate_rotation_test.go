@@ -94,6 +94,11 @@ func TestDeviceCertificateRenewalStagesAndRetriesIdempotently(t *testing.T) {
 		firstResponse.PreviousFingerprintSHA256 != certFingerprint(cert.leaf) || firstResponse.Idempotent {
 		t.Fatalf("first staged renewal response is incomplete or inconsistent: %#v", firstResponse)
 	}
+	stagedExpiry, err := time.Parse(time.RFC3339Nano, firstResponse.ExpiresAt)
+	if err != nil || !stagedExpiry.After(cert.leaf.NotAfter) {
+		t.Fatalf("staged certificate must outlive active certificate: staged=%q active=%s err=%v",
+			firstResponse.ExpiresAt, cert.leaf.NotAfter.Format(time.RFC3339Nano), err)
+	}
 	if issuerCalls != 1 {
 		t.Fatalf("renewal issuer called %d times, want 1", issuerCalls)
 	}
