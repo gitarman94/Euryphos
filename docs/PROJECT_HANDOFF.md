@@ -615,7 +615,7 @@ Keep `Euryphos-Agent/docs/PROJECT_HANDOFF.md` synchronized with actual handler b
 
 ### Server CI
 
-The following older server CI runs completed successfully on 2026-11-25. Each passed `go mod tidy`, `go test ./...`, `go vet ./...`, `bash -n scripts/install.sh`, and `go build -trimpath ./cmd/euryphos-server`:
+The following historical server CI runs completed successfully on 2026-11-25. Each passed `go mod tidy`, `go test ./...`, `go vet ./...`, `bash -n scripts/install.sh`, and `go build -trimpath ./cmd/euryphos-server`:
 
 - **[45631229526](https://github.com/gitarman94/Euryphos/actions/runs/45631229526)** — stale-running heartbeat classification and API output on commit `752bb1e08643686d197ab62a3fdd40a1c19027d6`.
 - **[45631313260](https://github.com/gitarman94/Euryphos/actions/runs/45631313260)** — regression test proving overdue is distinct from execution status and does not mutate a running target, commit `9eb2f91de43099c75a6425fee0571f16ad3969ac`.
@@ -677,7 +677,7 @@ These are separate evidence levels.
 **Repositories reviewed:** [Euryphos server](https://github.com/gitarman94/Euryphos) and [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent). The server repository contains the Go server, PKI helper, workstation Setup, embedded UI, deployment units, release/install scripts, CI and two authoritative project documents. The agent repository contains the separate Go endpoint binary, Linux/Windows inventory providers, Linux installer and systemd unit, tests, CI, and its own handoff. No agent source is vendored into the server repository.
 
 **Verified source/CI facts:**
-- Server Go tests and `go vet` passed in P1.7.1 run #46777867695, as did shell syntax, distro fixture tests, release packaging and the real NATS mTLS integration test. That run then failed the installer provenance contract because `scripts/install.sh` had Git mode `100644` while CI requires it to be executable. The file mode was corrected to `100755` on the active P1.7.1 branch in commit `4e84da46163fc64c6f9953ff1d169ed93a17591b`; new PR validation run #46778503843 was started and must pass before merge. Do not treat the failed run as a passing full workflow.
+- The initial P1.7.1 run #46777867695 failed at the signed-provenance installer contract because `scripts/install.sh` had Git mode `100644` while CI requires it to be executable. The mode was corrected to `100755` in commit `4e84da46163fc64c6f9953ff1d169ed93a17591b`. After module metadata was normalized, final PR-head run #46779282583 passed the complete workflow; P1.7.1 was merged in PR #38.
 - The agent's latest main-branch CI run #46304564469 passed its Go tests, vet, Linux build, Windows amd64 cross-build and macOS arm64 cross-build. This does not establish real OS runtime qualification.
 - The agent README correctly marks the client as early development and not production-ready. Its current implementation uses HTTP heartbeat/job polling; NATS agent transport, patch/software/configuration deployment, signed self-update, Windows service installation and native macOS support are not implemented. The agent release workflow now emits GitHub artifact attestations for release archives and checksums; CI validates this contract, but the agent installer does not yet verify the attestations.
 - The server README now reflects that P1.6.4.8 is merged in PR #37 and distinguishes the existing NATS service/Master client foundation from the still-missing agent NATS transport.
@@ -1986,7 +1986,7 @@ Issue #33 is limited to central audit records for the existing Setup certificate
 - Next: verify the post-merge main workflow, then select the next dependency-driven milestone. Keep disposable Debian 13/systemd qualification separate; do not infer target qualification from CI.
 
 
-## P1.7.1 — Distribution identification and fail-closed support gate (active branch)
+## P1.7.1 — Distribution identification and fail-closed support gate (merged PR #38)
 
 **Branch:** `feature/p1-7-1-platform-detection`  
 **Base:** main commit `36a03554f12c9a111cb02b1d1c03b11fd7e59dfb`
