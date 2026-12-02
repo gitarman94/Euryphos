@@ -34,9 +34,11 @@ The Agent uses direct HTTPS requests to the Server machine API for enrollment, h
 
 For asynchronous work, distinguish queueing, claim, execution and verified result. For certificates, distinguish stored material from the identity currently loaded by the service.
 
-## 2A. Endpoint management lifecycle — Agent ↔ Server
+## 2. Runtime lifecycles
 
-**CURRENT IMPLEMENTATION:** the Agent initiates direct HTTPS requests to the Server machine API. The server does not initiate a browser session to the Agent. The current Agent communication model is periodic request/response polling, not a persistent push connection.
+### 2A. Endpoint management — Agent ↔ Server
+
+**CURRENT IMPLEMENTATION:** the Agent polls the Server machine API over HTTPS for heartbeat, inventory and available jobs. Persistent push delivery is not implemented.
 
 ~~~mermaid
 sequenceDiagram
@@ -70,13 +72,13 @@ sequenceDiagram
     end
 ~~~
 
-**Security boundary:** HTTPS server certificate and hostname verification are mandatory. Device authorization is separate from transport encryption. Current bearer authentication is the default on the shared machine API; dedicated mTLS is optional and remains a separate owner decision. Agents do not use browser cookies, browser sessions or administrator credentials.
+**Security boundary:** the Agent verifies the server certificate and hostname. The shared machine API currently uses device bearer credentials; the dedicated mTLS listener remains optional and is not the default.
 
 **Failure/recovery:** a failed request is retried by the Agent's request/polling loop; an interrupted claimed job is recovered by the server's lease/staleness logic. A failed TLS identity check is a hard connection failure, never a reason to retry over HTTP. Exact retry/backoff and offline action policies remain subject to the Agent configuration and policy decisions.
 
-## 2B. Durable data lifecycle — Server ↔ SQLite
+### 2B. Durable data — Server ↔ SQLite
 
-**CURRENT IMPLEMENTATION:** SQLite is local to the server host and is the durable system-of-record for server-managed state. Agents do not connect to SQLite directly. NATS does not replace the database.
+**CURRENT IMPLEMENTATION:** local SQLite is the durable system of record. NATS is an optional internal health-probe dependency.
 
 ~~~mermaid
 flowchart TD
@@ -109,7 +111,7 @@ flowchart TD
 
 **Failure/recovery:** an unavailable database, failed startup check or schema-upgrade error blocks server readiness. A failed transaction must not be reported as successful. Backup/restore must preserve ownership and permissions and must be integrity-checked before activation. Horizontal/distributed database topology is not implemented or owner-approved.
 
-## 2C. Internal messaging lifecycle — Server ↔ NATS
+### 2C. Internal messaging — Server ↔ NATS
 
 **CURRENT IMPLEMENTATION:** NATS is an optional server-side internal component. The Master can establish an mTLS connection and perform a narrow authorized health-probe round trip. It is **not** currently used to deliver Agent jobs, inventory or policy.
 
@@ -136,17 +138,11 @@ sequenceDiagram
 
 **Not currently provided:** Agent command delivery, durable business events, fleet-wide subjects, multi-broker clustering or horizontal broker routing.
 
-## 2D. Endpoint messaging lifecycle — Agent ↔ NATS
+### 2D. Agent messaging — Agent ↔ NATS
 
 **STATUS: NOT IMPLEMENTED**
 
-There is no current Agent-to-NATS lifecycle. The Agent does not connect to the NATS broker, hold a NATS credential, subscribe to a device subject, publish inventory/results to NATS or maintain broker presence.
-
-~~~mermaid
-flowchart LR
-    Agent[Headless Agent] -. "No connection implemented" .-> NATS[Internal NATS broker]
-    Agent -->|"Current approved path: HTTPS polling"| API[Server machine API]
-~~~
+No Agent-to-NATS transport exists. Enrollment, inventory, jobs and results use the HTTPS machine API (§2A).
 
 **Current behavior:** all Agent enrollment, heartbeat, inventory, job polling and result reporting use direct HTTPS requests to the Server machine API.
 
@@ -201,7 +197,7 @@ flowchart TD
 | Dedicated Agent mTLS API | `:8443` by default when explicitly enabled | Restricted device routes using verified client certificates; remains separately gated and is not made mandatory by this ingress change. |
 | Plaintext HTTP | **Prohibited** | No application listener, port-80 compatibility route, browser downgrade, or plaintext fallback is permitted. |
 
-The mandatory listener binds once and serves the browser console plus the server API routes over the same TLS connection. The Agent remains a headless client: browser cookies and administrator sessions are not used for Agent authentication. The separate mTLS listener is not implicitly enabled by making HTTPS mandatory.
+The mandatory listener binds once and serves the browser console plus the server API routes over the same TLS connection. Device authentication remains separate from administrator session authentication. Mandatory HTTPS does not enable the optional mTLS listener.
 
 The installer removes retired `EURYPHOS_LISTEN`, `EURYPHOS_API_LISTEN` and `EURYPHOS_HTTPS_ENABLED` settings, provisions or verifies the Master browser identity, and uses CA-verified HTTPS health checks for both `/api/health` and `/login`. A configured HTTPS port of 80 is rejected. Server startup fails if the server name or certificate is missing/invalid; there is no plaintext compatibility listener.
 
@@ -287,7 +283,7 @@ The first primary administrator is created during initial Setup. Subsequent acco
 
 ## 5. Setup workstation and server handoff lifecycle
 
-Setup is an on-demand Go application launched locally by the operator. Its local browser UI binds only to loopback and, on the implementation branch, serves HTTPS using a short-lived in-memory self-signed certificate for localhost and the selected loopback IP. The temporary local key is not persisted or reused as the remote Master identity; the browser may display a self-signed warning for that workstation-only session. Setup reaches the Linux target through SSH; the operator verifies the SSH host-key fingerprint before trusting it.
+Setup is a locally launched Go application. Its UI binds to loopback and uses a short-lived in-memory HTTPS certificate. Deployment operations run over SSH after host-key verification.
 
 ~~~mermaid
 sequenceDiagram
@@ -584,7 +580,7 @@ The documented Agent API includes:
 
 The Agent polls approximately every 30 seconds and claims at most one job per poll. The server assigns a claim ID and attempt number. Old claim results are rejected; duplicate terminal results for the same claim and same outcome can be acknowledged as already recorded. This does not guarantee exactly-once execution.
 
-The Agent persists job phases in its existing protected configuration file. It does not blindly repeat an uncertain action after restart. If a claim is stale, server-authorized reconciliation determines whether the exact local journal entry can be retired. An administrator's alert acknowledgement is not the same as deciding that a job executed successfully.
+The Agent persists job phases in its protected configuration. After an interrupted action, it retains the journal until server-side claim reconciliation authorizes retirement; uncertain actions are not replayed automatically.
 
 ### Current executor coverage
 
@@ -929,26 +925,8 @@ Required future design/validation:
 Follow [OWNER_WORKING_AGREEMENT.md](OWNER_WORKING_AGREEMENT.md) in the server repository. Owner approval labels are mandatory. Do not treat existing code or assistant proposals as approval. Keep routine progress reports concise and include completed, not completed, approval needed, validation and exact documentation links.
 
 
-## Scalability flow — target architecture, not current deployment
+## Scaling design questions
 
-The following is a **conceptual scaling flow**, not a claim that these distributed components are implemented or owner-approved. It illustrates the scaling concerns to be resolved before selecting a topology.
+The owner-approved objective is to design for horizontal growth beyond one million endpoints. No capacity claim or distributed topology is approved yet.
 
-```mermaid
-flowchart TD
-    A[Admin Console] -->|HTTPS admin operations| B[Control Plane API]
-    C[Endpoint Agents] -->|Outbound HTTPS machine API| D[Ingress and Identity Validation]
-    D --> E[Device and Policy Services]
-    E --> F[Durable Job and State Store]
-    E --> G[Inventory Ingestion]
-    G --> H[Partitioned Inventory Storage]
-    F --> I[Job Dispatch and Result Reconciliation]
-    I --> D
-    E --> J[Certificate and Identity Lifecycle]
-    E --> K[Audit Pipeline]
-    F --> L[Horizontal partition / shard boundaries]
-    H --> L
-    K --> M[Retention, export and security monitoring]
-```
-
-**Owner decisions still required:** whether this logical separation maps to processes, services or deployment tiers; how data is partitioned; whether/where a broker is used; consistency and failover guarantees; and which database/storage technologies are acceptable. Direct Agent HTTPS is the approved communication direction; the specific dispatch mechanism beyond the current polling implementation remains open.
-
+Open design work: service boundaries and process placement, partition keys, queueing/backpressure, consistency and failover guarantees, storage technology, and measured capacity. Direct Agent HTTPS remains the approved communication direction; the current delivery model is polling.
