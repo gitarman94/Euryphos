@@ -23,6 +23,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -39,9 +40,16 @@ func run() error {
 	noBrowser := flag.Bool("no-browser", false, "do not open the local Setup UI in the default browser")
 	flag.Parse()
 
-	host, _, err := net.SplitHostPort(*listenAddr)
+	host, portText, err := net.SplitHostPort(*listenAddr)
 	if err != nil {
 		return fmt.Errorf("invalid listen address: %w", err)
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil || port < 0 || port > 65535 {
+		return errors.New("Setup HTTPS listener port must be between 0 and 65535")
+	}
+	if port == 80 {
+		return errors.New("TCP port 80 is prohibited; Setup requires HTTPS on a non-80 loopback port")
 	}
 	ip := net.ParseIP(strings.Trim(host, "[]"))
 	if ip == nil || !ip.IsLoopback() {
@@ -234,7 +242,7 @@ func generateSetupHTTPSIdentity(loopbackHost string, now time.Time) (*tls.Config
 	if err != nil { return nil,nil,"",fmt.Errorf("parse local Setup certificate: %w",err) }
 	pair.Leaf=leaf
 	fingerprint:=sha256.Sum256(der)
-	config:=&tls.Config{MinVersion:tls.VersionTLS12,Certificates:[]tls.Certificate{pair},NextProtos:[]string{"h2","http/1.1"}}
+	config:=&tls.Config{MinVersion:tls.VersionTLS12,Certificates:[]tls.Certificate{pair},NextProtos:[]string{"http/1.1"}}
 	return config,certificatePEM,hex.EncodeToString(fingerprint[:]),nil
 }
 
