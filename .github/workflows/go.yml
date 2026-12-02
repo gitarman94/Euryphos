@@ -172,8 +172,8 @@ jobs:
             tar -tzf euryphos-linux-arm64.tar.gz | grep -Fxq './euryphos-nats.service'
             rpm -qlp euryphos-linux-amd64.rpm | grep -Fxq '/usr/share/euryphos/selinux/euryphos.pp'
             rpm -qlp euryphos-linux-arm64.rpm | grep -Fxq '/usr/share/euryphos/selinux/euryphos.pp'
-            test -s <(tar -xOzf euryphos-linux-amd64.tar.gz ./euryphos-selinux.pp)
-            test -s <(tar -xOzf euryphos-linux-arm64.tar.gz ./euryphos-selinux.pp)
+            test "$(tar -xOzf euryphos-linux-amd64.tar.gz ./euryphos-selinux.pp | wc -c)" -gt 0
+            test "$(tar -xOzf euryphos-linux-arm64.tar.gz ./euryphos-selinux.pp | wc -c)" -gt 0
           )
 
       - name: Run real NATS mTLS and subject-authorization integration test
