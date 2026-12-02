@@ -38,9 +38,9 @@ The desired operator experience is one guided process: provide or generate, vali
 
 **Current implementation gap:** the server still has opt-in browser HTTPS and a plaintext compatibility listener. The HTTPS-only requirement is not satisfied until all application listeners and loopback application endpoints use HTTPS and the port-80 listener is removed.
 
-## Endpoint identity certificate policy
+## Endpoint identity certificate lifecycle
 
-## Owner-approved certificate policy
+### Owner-approved endpoint certificate policy
 
 **OWNER-APPROVED (DEC-003):**
 - Endpoint leaf-certificate lifetime default: **365 days**.
