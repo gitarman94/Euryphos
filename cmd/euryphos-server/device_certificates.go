@@ -19,6 +19,8 @@ import (
 
 const maxEndpointDeviceCSRBytes = pki.MaxCSRBytes
 
+type deviceCertificateIssuer func(deviceID string, csrPEM []byte, now time.Time) ([]byte, error)
+
 type deviceCertificateMetadata struct {
 	DeviceID          string    `json:"device_id"`
 	Status            string    `json:"status"`
