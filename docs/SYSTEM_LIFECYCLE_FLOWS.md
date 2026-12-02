@@ -61,7 +61,7 @@ flowchart LR
     Core <--> DB
     Core --> PKI
     Core -. "optional Master health probe" .-> NATS
-    Setup -->|"verified SSH; loopback handoff"| Host
+    Setup -->|"verified SSH; HTTPS loopback handoff"| Host
     Agent -. "persistent Agent NATS transport not implemented" .-> NATS
 ~~~
 
@@ -126,7 +126,7 @@ flowchart TD
 | Plaintext HTTP | **Prohibited — no port 80 listener** | No application traffic may be served over plaintext HTTP. Remove the compatibility listener and all HTTP fallback paths. |
 | Agent mTLS API | :8443 by default when enabled | Device-authenticated routes using verified client certificates; separate from browser HTTPS. |
 
-The server checks for listener collisions. HTTPS is mandatory. Setup must provision a server certificate before first service start: use a customer-provided trusted certificate when supplied, otherwise generate a self-signed certificate. Missing, invalid, expired or hostname-mismatched certificate material must block startup; never fall back to HTTP.
+The server checks for listener collisions. HTTPS is mandatory. Setup must provision a server certificate before first service start: use a customer-provided trusted certificate when supplied, otherwise generate a self-signed certificate. Missing, invalid, expired or hostname-mismatched certificate material must block startup; never fall back to HTTP. This prohibition also applies to loopback application endpoints: health checks and Setup handoffs must use HTTPS (including when carried inside the verified SSH tunnel), not HTTP on port 80.
 
 **OWNER-APPROVED target:** enrollment/bootstrap and all normal Agent requests use direct HTTPS to the machine API. Browser UI routes, cookies and administrator sessions are not Agent authentication. The existence of browser HTTPS does not make the separate port-80 listener encrypted; the current plaintext Agent compatibility route is a production blocker.
 
@@ -134,7 +134,7 @@ The server checks for listener collisions. HTTPS is mandatory. Setup must provis
 
 **OWNER-APPROVED REQUIREMENTS:** HTTPS is available from the first launch. During initial Setup, the operator may provide a customer-issued certificate and matching private key. If none is provided, Setup generates and installs a self-signed server certificate before starting application services. Setup must provide a later workflow to replace/update certificates on each server as routine maintenance.
 
-A self-signed certificate encrypts traffic but is not automatically trusted by browsers or Agents. Setup must make the certificate fingerprint and trust-establishment instructions available to the operator. Until trust is established, clients must not silently ignore certificate warnings or disable certificate/hostname verification. The exact trust-distribution mechanism remains an open design decision.
+A self-signed certificate encrypts traffic but is not automatically trusted by browsers or Agents. Setup must make the certificate fingerprint and trust-establishment instructions available to the operator. Until trust is established, clients must not silently ignore certificate warnings or disable certificate/hostname verification. The exact trust-distribution mechanism remains an open design decision. The same HTTPS-only rule applies to local health checks and Setup handoff APIs; SSH tunneling does not justify exposing a plaintext HTTP application listener on loopback.
 
 The intended lifecycle is: collect server names/SANs and certificate choice; validate certificate/key match, validity, SAN coverage, key permissions and chain; stage the candidate without disturbing the active identity; present the fingerprint and impact; obtain the required operator approval; atomically activate/reload the affected listener; verify a fresh HTTPS connection and correct identity; retain a recoverable prior configuration and roll back on failure; record the operation in the audit trail. Expiry visibility and replacement must be available through Setup/Maintenance. These are required workflow outcomes, not claims that the complete workflow is already implemented.
 
