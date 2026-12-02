@@ -180,7 +180,7 @@ euryphos_selinux_remove() {
     semodule -r euryphos || { die "Could not unload the Euryphos SELinux policy module."; return 1; }
   fi
   euryphos_selinux_remove_legacy_fcontexts || return 1
-  euryphos_selinux_restore_contexts "$install_root" "$config_dir" "$data_dir" || return 1
+  euryphos_selinux_restore_contexts "$install_root" "$config_dir" "$data_dir" "$systemd_dir" || return 1
   log "Dedicated Euryphos SELinux policy has been removed; preserved files were relabeled using the remaining host policy."
 }
 
