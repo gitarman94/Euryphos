@@ -9,7 +9,7 @@ This reference documents the system's separate runtime and operational flows. Ea
 
 The reference deployment is a single Debian 13 host or Proxmox container with local SQLite. RHEL-family deployment adapters exist but still require host qualification. Multi-node and high-availability deployments are not implemented.
 
-The Agent uses direct HTTPS requests to the Server machine API for enrollment, heartbeat, inventory, job polling and results. The Server uses SQLite for durable application state. Its optional NATS integration is limited to a Master mTLS health probe; Agent-to-NATS messaging is not implemented or approved.
+The Agent polls the Server machine API for enrollment, heartbeat, inventory, jobs and results. It supports verified HTTPS, but `main` still defaults the API listener to plaintext port 80; PR #52 moves application ingress to HTTPS on port 443. The Server uses SQLite for durable state. Optional NATS integration is limited to a Master mTLS health probe; Agent-to-NATS messaging is not approved.
 
 **HTTPS status:** DEC-052 requires HTTPS for every application endpoint from first launch. On `main`, browser HTTPS remains opt-in and the compatibility API listener remains plaintext. [PR #52](https://github.com/gitarman94/Euryphos/pull/52) implements mandatory HTTPS ingress and first-run certificate provisioning; it is under review and has not been merged or qualified on Debian 13.
 
@@ -18,7 +18,7 @@ The Agent uses direct HTTPS requests to the Server machine API for enrollment, h
 | Initiator | Destination | Purpose | Transport and identity | Flow |
 |---|---|---|---|---|
 | Administrator browser | Server Console and Maintenance | Authentication, fleet and server administration | HTTPS; administrator account, session and CSRF validation | §4 |
-| Agent | Server machine API | Enrollment, heartbeat, inventory, job polling and results | HTTPS; device credential. Dedicated mTLS is available but not the default | §§2A, 6–10 |
+| Agent | Server machine API | Enrollment, heartbeat, inventory, job polling and results | HTTPS required; main default listener is still plaintext. Device bearer credential by default; dedicated mTLS is optional | §§2A, 6–10 |
 | Setup workstation | Server host | Install, inspect, upgrade and recover deployment | Verified SSH; local UI uses loopback HTTPS. Setup API calls through the SSH tunnel still use HTTP port 80 and are a PR #52 blocker | §5 |
 | Server | Local SQLite | Durable devices, inventory, accounts, jobs and audit | Local database file; server-owned writes | §2B |
 | Server | NATS | Optional internal health probe | mTLS and subject authorization | §2C |
@@ -38,7 +38,7 @@ For asynchronous work, distinguish queueing, claim, execution and verified resul
 
 ### 2A. Endpoint management — Agent ↔ Server
 
-**CURRENT IMPLEMENTATION:** the Agent polls the Server machine API over HTTPS for heartbeat, inventory and available jobs. Persistent push delivery is not implemented.
+**CURRENT IMPLEMENTATION:** the Agent polls the Server machine API for heartbeat, inventory and available jobs. The Agent supports verified HTTPS, but the main-branch API listener defaults to plaintext port 80. PR #52 moves it to the mandatory HTTPS listener. Persistent push delivery is not implemented.
 
 ~~~mermaid
 sequenceDiagram
