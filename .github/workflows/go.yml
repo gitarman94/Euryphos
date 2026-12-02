@@ -39,6 +39,9 @@ jobs:
           bash -n scripts/platform.sh
           bash -n scripts/package-manager.sh
           bash -n scripts/selinux-labels.sh
+          bash -n scripts/selinux-policy.sh
+          bash -n scripts/test-selinux-policy.sh
+          bash -n scripts/build-selinux-policy.sh
           bash -n scripts/test-platform.sh
           bash -n scripts/test-package-manager.sh
           bash -n scripts/test-selinux-labels.sh
@@ -53,6 +56,9 @@ jobs:
       - name: Test SELinux file-context adapter
         run: bash scripts/test-selinux-labels.sh
 
+      - name: Test dedicated SELinux policy lifecycle adapter
+        run: sudo bash scripts/test-selinux-policy.sh
+
       - name: Verify RHEL deployment path remains fail-closed
         shell: bash
         run: |
@@ -63,6 +69,19 @@ jobs:
           grep -Fq 'SELinux is disabled' scripts/selinux-labels.sh
           ! grep -Eq 'setenforce[[:space:]]+(0|Permissive)' scripts/*.sh
           ! grep -Eq 'dnf[[:space:]]+(upgrade|distro-sync)' scripts/*.sh
+
+      - name: Verify SELinux policy has separate server, PKI-helper and NATS domains
+        shell: bash
+        run: |
+          grep -Fq 'init_daemon_domain(euryphos_t, euryphos_exec_t)' deploy/selinux/euryphos.te
+          grep -Fq 'init_daemon_domain(euryphos_pki_t, euryphos_pki_exec_t)' deploy/selinux/euryphos.te
+          grep -Fq 'init_daemon_domain(euryphos_nats_t, euryphos_nats_exec_t)' deploy/selinux/euryphos.te
+          grep -Fq 'euryphos_nats_port_t' deploy/selinux/euryphos.te
+          grep -Fq '/etc/systemd/system/[^/]+\.wants/euryphos\.service' deploy/selinux/euryphos.fc
+          grep -Fq '/etc/systemd/system/[^/]+\.wants/euryphos-nats\.service' deploy/selinux/euryphos.fc
+          grep -Fq 'semanage port -a -t euryphos_nats_port_t -p tcp 4222' scripts/selinux-policy.sh
+          ! grep -Eq '^[[:space:]]*permissive[[:space:]]' deploy/selinux/euryphos.te
+          ! grep -Eq 'audit2allow|setenforce' deploy/selinux/* scripts/selinux-policy.sh
 
       - name: Verify RPM release transport and pinned helper bootstrap
         shell: bash
@@ -131,7 +150,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends rpm cpio
-          scripts/package-release.sh "v0.0.0-ci${GITHUB_RUN_NUMBER}" "${RUNNER_TEMP}/euryphos-release-package"
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/src:ro" \
+            --volume "$RUNNER_TEMP:/out" \
+            almalinux:9 bash -lc '
+              dnf install -y selinux-policy-devel make
+              bash /src/scripts/build-selinux-policy.sh /out/euryphos-selinux.pp
+            '
+          EURYPHOS_SELINUX_POLICY="$RUNNER_TEMP/euryphos-selinux.pp" scripts/package-release.sh "v0.0.0-ci${GITHUB_RUN_NUMBER}" "${RUNNER_TEMP}/euryphos-release-package"
           (
             cd "${RUNNER_TEMP}/euryphos-release-package"
             sha256sum --check SHA256SUMS
@@ -147,6 +173,10 @@ jobs:
             tar -tzf euryphos-linux-arm64.tar.gz | grep -Fxq './euryphos-pki'
             tar -tzf euryphos-linux-amd64.tar.gz | grep -Fxq './euryphos-nats.service'
             tar -tzf euryphos-linux-arm64.tar.gz | grep -Fxq './euryphos-nats.service'
+            rpm -qlp euryphos-linux-amd64.rpm | grep -Fxq '/usr/share/euryphos/selinux/euryphos.pp'
+            rpm -qlp euryphos-linux-arm64.rpm | grep -Fxq '/usr/share/euryphos/selinux/euryphos.pp'
+            test "$(tar -xOzf euryphos-linux-amd64.tar.gz ./euryphos-selinux.pp | wc -c)" -gt 0
+            test "$(tar -xOzf euryphos-linux-arm64.tar.gz ./euryphos-selinux.pp | wc -c)" -gt 0
           )
 
       - name: Run real NATS mTLS and subject-authorization integration test

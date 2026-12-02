@@ -14,7 +14,7 @@ fi
 [[ -d "$PAYLOAD_DIR" && ! -L "$PAYLOAD_DIR" ]] || { echo "Payload directory is missing or unsafe." >&2; exit 1; }
 [[ -n "$OUTPUT_RPM" && ! -e "$OUTPUT_RPM" && ! -L "$OUTPUT_RPM" ]] || { echo "Refusing to overwrite an existing RPM output." >&2; exit 1; }
 mkdir -p -- "$(dirname -- "$OUTPUT_RPM")"
-for file in euryphos-server euryphos-pki euryphos.service euryphos-nats.service LICENSE VERSION; do
+for file in euryphos-server euryphos-pki euryphos.service euryphos-nats.service LICENSE VERSION euryphos-selinux.pp; do
   [[ -f "$PAYLOAD_DIR/$file" && ! -L "$PAYLOAD_DIR/$file" ]] || { echo "Missing regular payload file: $file" >&2; exit 1; }
 done
 [[ -x "$PAYLOAD_DIR/euryphos-server" && -x "$PAYLOAD_DIR/euryphos-pki" ]] || { echo "Payload binaries must be executable." >&2; exit 1; }
@@ -47,23 +47,27 @@ rm -rf %{buildroot}
 install -d -m 0755 %{buildroot}/usr/lib/euryphos
 install -d -m 0755 %{buildroot}/usr/lib/systemd/system
 install -d -m 0755 %{buildroot}/usr/share/euryphos
+install -d -m 0755 %{buildroot}/usr/share/euryphos/selinux
 install -m 0755 "%{_payload_dir}/euryphos-server" "%{buildroot}/usr/lib/euryphos/euryphos-server"
 install -m 0755 "%{_payload_dir}/euryphos-pki" "%{buildroot}/usr/lib/euryphos/euryphos-pki"
 install -m 0644 "%{_payload_dir}/euryphos.service" "%{buildroot}/usr/lib/systemd/system/euryphos.service"
 install -m 0644 "%{_payload_dir}/euryphos-nats.service" "%{buildroot}/usr/lib/systemd/system/euryphos-nats.service"
 install -m 0644 "%{_payload_dir}/LICENSE" "%{buildroot}/usr/share/euryphos/LICENSE"
 install -m 0644 "%{_payload_dir}/VERSION" "%{buildroot}/usr/share/euryphos/VERSION"
+install -m 0644 "%{_payload_dir}/euryphos-selinux.pp" "%{buildroot}/usr/share/euryphos/selinux/euryphos.pp"
 
 %files
 %dir %attr(0755,root,root) /usr/lib/euryphos
 %dir %attr(0755,root,root) /usr/lib/systemd/system
 %dir %attr(0755,root,root) /usr/share/euryphos
+%dir %attr(0755,root,root) /usr/share/euryphos/selinux
 %attr(0755,root,root) /usr/lib/euryphos/euryphos-server
 %attr(0755,root,root) /usr/lib/euryphos/euryphos-pki
 %attr(0644,root,root) /usr/lib/systemd/system/euryphos.service
 %attr(0644,root,root) /usr/lib/systemd/system/euryphos-nats.service
 %attr(0644,root,root) /usr/share/euryphos/LICENSE
 %attr(0644,root,root) /usr/share/euryphos/VERSION
+%attr(0644,root,root) /usr/share/euryphos/selinux/euryphos.pp
 SPEC
 sed -i "s/@RPM_VERSION@/$RPM_VERSION/g; s/@RPM_ARCH@/$RPM_ARCH/g" "$SPEC"
 # This is a transport RPM, not a compiler package: preserve prebuilt Go binaries byte-for-byte.

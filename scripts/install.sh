@@ -33,7 +33,7 @@ bootstrap_deployment_helpers() {
   BOOTSTRAP_DIR=""
 
   local helper missing=0 response
-  local required_helpers=(platform.sh package-manager.sh selinux-labels.sh package-rpm-payload.sh extract-rpm-payload.sh)
+  local required_helpers=(platform.sh package-manager.sh selinux-labels.sh selinux-policy.sh build-selinux-policy.sh package-rpm-payload.sh extract-rpm-payload.sh)
   for helper in "${required_helpers[@]}"; do
     [[ -r "${SCRIPT_DIR}/${helper}" ]] || missing=1
   done
@@ -577,6 +577,10 @@ remove_installation() {
   rm -f -- "/etc/systemd/system/${SERVICE}" "/etc/systemd/system/${NATS_SERVICE}"
   systemctl daemon-reload || die "systemd could not reload after removing the Euryphos units."
   systemctl reset-failed "$SERVICE" "$NATS_SERVICE" >/dev/null 2>&1 || true
+  if [[ "$PLATFORM_FAMILY" == "rhel" ]]; then
+    euryphos_selinux_remove "$INSTALL_ROOT" "$CONFIG_DIR" "$DATA_DIR" ||
+      die "Could not safely remove the Euryphos SELinux module during uninstall."
+  fi
   rm -rf -- "$INSTALL_ROOT"
   if [[ "$purge" == "1" ]]; then
     log "Removing Euryphos configuration, SQLite database, backups, and service accounts."
@@ -609,20 +613,24 @@ trap '[[ -z "${BOOTSTRAP_DIR:-}" ]] || rm -rf -- "$BOOTSTRAP_DIR"' EXIT
 PLATFORM_HELPER="${SCRIPT_DIR}/platform.sh"
 PACKAGE_MANAGER_HELPER="${SCRIPT_DIR}/package-manager.sh"
 SELINUX_HELPER="${SCRIPT_DIR}/selinux-labels.sh"
+SELINUX_POLICY_HELPER="${SCRIPT_DIR}/selinux-policy.sh"
+SELINUX_POLICY_BUILD_HELPER="${SCRIPT_DIR}/build-selinux-policy.sh"
 RPM_PACKAGE_HELPER="${SCRIPT_DIR}/package-rpm-payload.sh"
 RPM_EXTRACTOR_HELPER="${SCRIPT_DIR}/extract-rpm-payload.sh"
-for helper in "$PLATFORM_HELPER" "$PACKAGE_MANAGER_HELPER" "$SELINUX_HELPER" "$RPM_PACKAGE_HELPER" "$RPM_EXTRACTOR_HELPER"; do
+for helper in "$PLATFORM_HELPER" "$PACKAGE_MANAGER_HELPER" "$SELINUX_HELPER" "$SELINUX_POLICY_HELPER" "$SELINUX_POLICY_BUILD_HELPER" "$RPM_PACKAGE_HELPER" "$RPM_EXTRACTOR_HELPER"; do
   [[ -r "$helper" && -f "$helper" && ! -L "$helper" ]] || die "Required host-deployment helper is missing or unsafe: $helper"
 done
 . "$PLATFORM_HELPER"
 . "$PACKAGE_MANAGER_HELPER"
 . "$SELINUX_HELPER"
+. "$SELINUX_POLICY_HELPER"
 PLATFORM_INFO="$(euryphos_platform_info /etc/os-release)" || die "Cannot identify the operating system."
 IFS="|" read -r PLATFORM_FAMILY PLATFORM_ID PLATFORM_VERSION PLATFORM_PACKAGE_MANAGER PLATFORM_STATUS <<< "$PLATFORM_INFO"
 [[ "$PLATFORM_STATUS" == "supported" ]] || die "Detected ${PLATFORM_ID:-unknown} ${PLATFORM_VERSION:-unknown} (${PLATFORM_FAMILY}); supported server targets are Debian 13 and RHEL, Rocky Linux or AlmaLinux 9/10."
 [[ -d /run/systemd/system ]] || die "systemd is not running. Start a systemd-based Linux host before installing."
 
 SELINUX_MODE="not-applicable"
+SELINUX_POLICY_WAS_INSTALLED=0
 if [[ "$PLATFORM_FAMILY" == "rhel" ]]; then
   command -v getenforce >/dev/null 2>&1 || die "getenforce is unavailable; install/repair the host SELinux tools before running Euryphos."
   SELINUX_MODE="$(getenforce 2>/dev/null || true)"
@@ -635,6 +643,9 @@ if [[ "$PLATFORM_FAMILY" == "rhel" ]]; then
       die "Could not determine SELinux mode (getenforce returned: ${SELINUX_MODE:-empty}); refusing host changes."
       ;;
   esac
+  if euryphos_selinux_module_installed; then
+    SELINUX_POLICY_WAS_INSTALLED=1
+  fi
 fi
 
 ui_header
@@ -1001,6 +1012,10 @@ fi
 ui_section "2/5  Obtain server software"
 if [[ "${EURYPHOS_SOURCE_BUILD:-0}" == "1" ]]; then
   log "Source-build mode enabled; resolving the current main commit."
+  if [[ "$PLATFORM_FAMILY" == "rhel" ]]; then
+    euryphos_install_selinux_policy_build_dependency "$PLATFORM_PACKAGE_MANAGER" ||
+      die "Could not install the source-only SELinux policy compiler dependency."
+  fi
   euryphos_install_go_build_dependency "$PLATFORM_PACKAGE_MANAGER" || die "Could not install the Go source-build toolchain."
 
   GO_VERSION="$(go env GOVERSION)"
@@ -1039,7 +1054,7 @@ if [[ "${EURYPHOS_SOURCE_BUILD:-0}" == "1" ]]; then
     tar -tzf "${TMP_DIR}/source.tar.gz" >/dev/null || die "The source archive is invalid."
     tar --no-same-owner --no-same-permissions -xzf "${TMP_DIR}/source.tar.gz" --strip-components=1 -C "$SOURCE_DIR"
   fi
-  for required_source in go.mod cmd/euryphos-server/main.go cmd/euryphos-pki/main.go deploy/euryphos.service deploy/euryphos-nats.service LICENSE; do
+  for required_source in go.mod cmd/euryphos-server/main.go cmd/euryphos-pki/main.go deploy/euryphos.service deploy/euryphos-nats.service deploy/selinux/euryphos.te deploy/selinux/euryphos.fc scripts/build-selinux-policy.sh LICENSE; do
     [[ -f "${SOURCE_DIR}/${required_source}" ]] || die "Source archive is missing ${required_source}."
   done
 
@@ -1060,6 +1075,10 @@ if [[ "${EURYPHOS_SOURCE_BUILD:-0}" == "1" ]]; then
   install -m 0644 "${SOURCE_DIR}/deploy/euryphos.service" "${PACKAGE_DIR}/euryphos.service"
   install -m 0644 "${SOURCE_DIR}/deploy/euryphos-nats.service" "${PACKAGE_DIR}/euryphos-nats.service"
   install -m 0644 "${SOURCE_DIR}/LICENSE" "${PACKAGE_DIR}/LICENSE"
+  if [[ "$PLATFORM_FAMILY" == "rhel" ]]; then
+    bash "${SOURCE_DIR}/scripts/build-selinux-policy.sh" "${PACKAGE_DIR}/euryphos-selinux.pp" ||
+      die "Could not compile the pinned Euryphos SELinux policy for the source-built RPM."
+  fi
   VERSION="main-${SOURCE_SHA:0:12}"
   printf '%s\n' "$VERSION" > "${PACKAGE_DIR}/VERSION"
   if [[ "$PACKAGE_FORMAT" == "rpm" ]]; then
@@ -1165,6 +1184,10 @@ if [[ ! -d "$NEW_RELEASE" ]]; then
   [[ -x "${STAGE_DIR}/euryphos-pki" ]] || { rm -rf "$STAGE_DIR"; die "Release archive is missing euryphos-pki."; }
   [[ -f "${STAGE_DIR}/euryphos.service" ]] || { rm -rf "$STAGE_DIR"; die "Release archive is missing euryphos.service."; }
   [[ -f "${STAGE_DIR}/euryphos-nats.service" ]] || { rm -rf "$STAGE_DIR"; die "Release archive is missing euryphos-nats.service."; }
+  if [[ "$PLATFORM_FAMILY" == "rhel" ]]; then
+    [[ -f "${STAGE_DIR}/euryphos-selinux.pp" && ! -L "${STAGE_DIR}/euryphos-selinux.pp" ]] || { rm -rf "$STAGE_DIR"; die "Verified RPM payload is missing the compiled Euryphos SELinux policy module."; }
+    chmod 0644 "${STAGE_DIR}/euryphos-selinux.pp"
+  fi
   [[ "$(cat "${STAGE_DIR}/VERSION")" == "$VERSION" ]] || { rm -rf "$STAGE_DIR"; die "Release archive version does not match the GitHub release tag."; }
   chmod 0755 "${STAGE_DIR}/euryphos-server" "${STAGE_DIR}/euryphos-pki"
   chown -R root:root "$STAGE_DIR"
@@ -1270,6 +1293,10 @@ atomic_link() {
 }
 
 restore_previous_installation() {
+  if [[ "$PLATFORM_FAMILY" == "rhel" && "$SELINUX_POLICY_WAS_INSTALLED" -eq 0 ]] && euryphos_selinux_module_installed; then
+    euryphos_selinux_remove "$INSTALL_ROOT" "$CONFIG_DIR" "$DATA_DIR" ||
+      log "WARNING: could not remove the newly installed Euryphos SELinux module during rollback."
+  fi
   log "The new service did not become healthy; restoring the previous installation."
   systemctl stop "$SERVICE" >/dev/null 2>&1 || true
   if [[ -n "$OLD_TARGET" && -x "${OLD_TARGET}/euryphos-server" ]]; then
@@ -1315,13 +1342,11 @@ if ! install -o root -g root -m 0644 "${NEW_RELEASE}/euryphos.service" "/etc/sys
   die "Could not install the updated systemd unit; the previous installation was restored when available."
 fi
 if [[ "$PLATFORM_FAMILY" == "rhel" ]]; then
-  log "Applying persistent SELinux file contexts without changing the host SELinux mode."
-  if ! euryphos_apply_selinux_file_contexts \
-    "$INSTALL_ROOT" "$CONFIG_DIR" "$DATA_DIR" "/var/lib/nats" \
-    "/etc/systemd/system/$SERVICE" "/etc/systemd/system/$NATS_SERVICE"; then
+  log "Installing the compiled Euryphos SELinux policy and applying its persistent file/port contexts."
+  if ! euryphos_selinux_install "${NEW_RELEASE}/euryphos-selinux.pp" "$INSTALL_ROOT" "$CONFIG_DIR" "$DATA_DIR"; then
     show_service_diagnostics
     restore_previous_installation
-    die "Could not verify/apply SELinux file contexts; the previous service release was restored where available."
+    die "Could not install/verify the Euryphos SELinux policy; the previous service release was restored where available."
   fi
 fi
 log "Reloading systemd and enabling ${SERVICE}."
@@ -1334,6 +1359,15 @@ if ! systemctl enable "$SERVICE"; then
   show_service_diagnostics
   restore_previous_installation
   die "systemd could not enable the updated service; the previous installation was restored when available."
+fi
+if [[ "$PLATFORM_FAMILY" == "rhel" ]]; then
+  # systemctl enable creates the Wants symlink after the policy's first
+  # restorecon pass. Apply and verify the exact Euryphos unit/symlink labels.
+  if ! euryphos_selinux_restore_contexts "$INSTALL_ROOT" "$CONFIG_DIR" "$DATA_DIR"; then
+    show_service_diagnostics
+    restore_previous_installation
+    die "Could not verify SELinux labels on the enabled Euryphos systemd unit links."
+  fi
 fi
 
 VERIFY_SERVICE=1
