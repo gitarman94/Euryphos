@@ -81,8 +81,15 @@ func (s *Server) submitDeviceCertificateCSR(w http.ResponseWriter, r *http.Reque
 			write(w, http.StatusConflict, response{"error": "device_certificate_already_issued", "message": "A different or revoked device certificate exists; certificate rotation is a separate approved operation."})
 			return
 		}
-		if _, err := time.Parse(time.RFC3339Nano, expiresAt); err != nil {
-			write(w, http.StatusInternalServerError, response{"error": "stored_device_certificate_metadata_invalid"})
+		storedMetadata, validationErr := inspectIssuedEndpointCertificate(deviceID, []byte(storedChain), now)
+		if validationErr != nil || storedMetadata.FingerprintSHA256 != fingerprint ||
+			storedMetadata.SerialNumber != serial {
+			write(w, http.StatusInternalServerError, response{"error": "stored_device_certificate_invalid"})
+			return
+		}
+		storedExpiry, parseErr := time.Parse(time.RFC3339Nano, expiresAt)
+		if parseErr != nil || !now.Before(storedExpiry) || !now.Before(storedMetadata.ExpiresAt) {
+			write(w, http.StatusConflict, response{"error": "device_certificate_expired_rotation_required"})
 			return
 		}
 		if err := tx.Commit(); err != nil {
@@ -182,7 +189,7 @@ func (s *Server) deviceCertificateStatus(w http.ResponseWriter, r *http.Request)
 		metadata.Status = "revoked"
 	} else if metadata.Status == "approved" && time.Now().UTC().Before(metadata.ExpiresAt) {
 		metadata.Status = "active"
-	} else if time.Now().UTC().After(metadata.ExpiresAt) {
+	} else if !time.Now().UTC().Before(metadata.ExpiresAt) {
 		metadata.Status = "expired"
 	}
 	write(w, http.StatusOK, metadata)
