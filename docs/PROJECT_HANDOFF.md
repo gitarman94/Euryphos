@@ -1755,7 +1755,7 @@ It binds to `127.0.0.1:0`, prints the random local URL, and opens the default br
 - Requires the remote SSH service to already be installed, enabled and reachable. A server with no SSH daemon/reachable management channel cannot be bootstrapped over the network; use the hosting console to enable SSH first.
 - Checks for an existing Euryphos binary at `/opt/euryphos/current/euryphos-server` and refuses to treat an existing deployment as a clean first install.
 
-No Master URL, service HTTPS certificate or remote Setup port is used during this bootstrap. The workstation's SSH connection is the initial secure channel.
+No pre-existing Master URL or HTTPS certificate is required to begin the SSH-based clean install. After the installer provisions the Master HTTPS identity, Setup obtains the public trust material over the verified SSH channel and performs health checks and application handoffs over verified HTTPS.
 
 ### Deployment plan and explicit approval
 
@@ -1777,14 +1777,14 @@ The UI currently offers an executable Basic profile only: **Master + embedded SQ
 After the operator approves the reviewed plan, the workstation controller:
 1. Transfers the exact installer bytes held by the plan over the authenticated SSH session to a uniquely scoped temporary file.
 2. Runs those bytes on the target with `EURYPHOS_SOURCE_BUILD=1` and the reviewed `EURYPHOS_SOURCE_SHA`, as root or with `sudo -n`.
-3. Collects remote output and checks `http://127.0.0.1:80/api/health` from the target over SSH after install.
+3. Collects remote output and checks the Master health endpoint over HTTPS from the target, using the installed CA trust bundle or the exact self-signed server certificate exported over the verified SSH channel.
 4. Uses the installer's existing local manifest creation path. Master manifest default remains `/var/lib/euryphos/deployment/manifest.json`.
 
 The local controller requires workstation and remote host connectivity to GitHub and Debian package repositories for this source-build workflow. A packaged signed workstation binary and offline artifact bundle are future release work.
 
 ### First primary administrator creation
 
-The Main Server-hosted `GET /setup` page and `/assets/setup.js` route have been removed. After the Master health check succeeds, the workstation Setup UI asks for the first primary administrator and posts the JSON request through SSH to the Master localhost endpoint `http://127.0.0.1:80/api/v1/auth/setup`. The request body is streamed to remote `curl` stdin; the password is not placed in the shell command, persisted in the manifest or stored in remote config.
+The Main Server-hosted `GET /setup` page and `/assets/setup.js` route have been removed. After the Master HTTPS health check succeeds, the workstation Setup UI asks for the first primary administrator and posts the JSON request through the verified SSH channel to the Master HTTPS endpoint `/api/v1/auth/setup`. The remote request pins the installed CA trust bundle or exact self-signed server certificate; the request body is streamed to remote `curl` stdin, and the password is not placed in the shell command, persisted in the manifest or stored in remote config.
 
 The server-side `POST /api/v1/auth/setup` endpoint now rejects non-loopback source addresses. It still checks that no administrator exists and uses the existing password validation/hash/audit behavior. Login UI for an uninitialized server explains that initial Setup must be run from the workstation.
 
@@ -1793,7 +1793,7 @@ Ongoing account creation, role/enablement changes and administrator-driven passw
 ### TLS/certificates and limitations
 
 - No HTTPS Master URL is needed to bootstrap a blank target. SSH encrypts the workstation-to-host connection before Euryphos is present.
-- **HISTORICAL IMPLEMENTATION STATUS — SECURITY GAP:** the browser HTTPS listener was opt-in and did not secure the legacy Agent/Setup HTTP API. This is superseded by DEC-052; both HTTPS enablement and removal of plaintext ingress are required before production.
+- **IMPLEMENTATION IN PR #51 — NOT YET MERGED/QUALIFIED:** the server browser/API/Agent/Setup routes use one mandatory HTTPS listener; plaintext compatibility ingress is removed. Server Setup health checks and handoffs use verified HTTPS. The workstation Setup UI is loopback-only HTTPS with an ephemeral self-signed certificate and displayed fingerprint. No Euryphos application listener may bind TCP 80.
 - Customer certificate import and Euryphos two-tier CA provisioning for the Master browser identity, plus typed internal-service CSR/import/issuance workflows, are implemented. Certificate inventory/expiry monitoring in Maintenance, leaf replacement/rotation/revocation, endpoint mTLS, internal-service/NATS mTLS and agent secure enrollment remain unimplemented.
 - Custom topology layout, node addition/removal, remote SQL Server, NATS, multi-Master, Windows remoting and coordinated multi-node upgrades remain unimplemented. The private persistent Setup operation journal is implemented (schema v4); distributed operation records and execution remain gated by later P2/P3 prerequisites.
 - Existing-cluster Setup now supports the bounded single-node Debian 13 + embedded SQLite upgrade lifecycle through a separate approved workflow; it still refuses to route an existing deployment through the clean-install path. Unsupported repair, arbitrary reconfiguration, component placement, node/topology changes and multi-node actions remain blocked.
@@ -1801,7 +1801,7 @@ Ongoing account creation, role/enablement changes and administrator-driven passw
 
 ### Current validation and remaining P1.5 gates
 
-The Basic single-node P1.2 installation path remains implemented: measured CPU/RAM/disk, required-port and GitHub facts; isolated APT repository preflight; SHA-256-bound plan/review; one-time approval; execution of the pinned installer bytes; health verification; and first-primary-admin bootstrap. The existing-deployment P1.5 path now adds the saved-review/typed-approval workflow, signed release verification, protected staging, inactive publication, final recovery snapshot/off-host verification, one-shot activation, compensating rollback, terminal receipt journaling, read-only interruption inspection and typed journal-only reconciliation.
+The Basic single-node P1.2 installation path remains implemented: measured CPU/RAM/disk, configured HTTPS-port and GitHub facts; isolated APT repository preflight; SHA-256-bound plan/review; one-time approval; execution of the pinned installer bytes; health verification; and first-primary-admin bootstrap. The existing-deployment P1.5 path now adds the saved-review/typed-approval workflow, signed release verification, protected staging, inactive publication, final recovery snapshot/off-host verification, one-shot activation, compensating rollback, terminal receipt journaling, read-only interruption inspection and typed journal-only reconciliation.
 
 Full CI for the activation/reconciliation implementation passed at commit `8ebf2f4362d0a4d48d42008d4cf65e4590cd3a77` ([run 46550629857](https://github.com/gitarman94/Euryphos/actions/runs/46550629857)). It runs `go test ./...`, `go vet ./...`, embedded Bash syntax and approval-order guards, Linux release packaging/provenance checks, server/Setup builds and Windows/macOS Setup cross-compilation.
 
@@ -1970,7 +1970,7 @@ The inspection is bounded to a 60-second remote command and a 16 KiB stdout/stde
 - the active `/opt/euryphos/current` release target, its `VERSION`, executable presence and SHA-256;
 - the running process executable path from `/proc/<MainPID>/exe`, compared with the active release executable;
 - total/free bytes and used percent on the filesystems containing `/var/lib/euryphos` and `/opt/euryphos`;
-- the local Master health endpoint at `http://127.0.0.1:80/api/health`;
+- the local Master health endpoint over verified HTTPS, with the configured server name and pinned trust material;
 - SQLite `quick_check` and `foreign_key_check` using the SQLite CLI in read-only mode, but only when the validated manifest explicitly declares embedded SQLite. The measured database size includes a regular, non-symlink WAL file when present.
 
 External or unsupported database backends are not probed with SQLite commands; the database result is `not_applicable`/unknown and is not described as healthy. Unavailable storage measurements, missing release metadata, health failures and unknown results remain distinct from passed checks. The parser validates release paths, version/checksum formats, database path confinement and numeric storage values. The command uses fixed paths and read-only operations; it does not stop/restart services, edit files, create backups or change the database. SQLite checks have a bounded 40-second timeout; the overall SSH operation is bounded separately.
