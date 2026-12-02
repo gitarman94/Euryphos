@@ -12,7 +12,18 @@ type euryphos_pki_t;
 type euryphos_pki_exec_t;
 init_daemon_domain(euryphos_pki_t, euryphos_pki_exec_t)
 # Verified-SSH Setup invokes the same root helper from an administrator shell.
-domtrans_pattern(unconfined_t, euryphos_pki_exec_t, euryphos_pki_t)
+optional_policy(`
+  gen_require(`
+    type unconfined_t;
+  ')
+  domtrans_pattern(unconfined_t, euryphos_pki_exec_t, euryphos_pki_t)
+')
+optional_policy(`
+  gen_require(`
+    type sysadm_t;
+  ')
+  domtrans_pattern(sysadm_t, euryphos_pki_exec_t, euryphos_pki_t)
+')
 
 type euryphos_nats_t;
 type euryphos_nats_exec_t;
