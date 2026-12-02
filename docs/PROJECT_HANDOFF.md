@@ -258,7 +258,7 @@ JSON is retained for extensible provider payloads, not as a substitute for typed
 
 Duplicate detection creates candidates; it never merges automatically. Strong match: normalized SMBIOS UUID. Fallback: serial number + manufacturer + model. Reject placeholder values such as unknown/OEM defaults. An administrator reviews candidates and explicitly chooses the canonical record.
 
-A merge transfers relevant history, normalized child rows, memberships, and job associations; fills missing canonical scalar facts where appropriate; leaves a merged alias; and preserves old agent-token continuity by routing authenticated alias requests to the approved canonical device. Any change to merge semantics requires regression tests.
+A merge transfers relevant history, normalized child rows, memberships, and job associations; fills missing canonical scalar facts where appropriate; leaves a merged alias; and preserves old agent-token continuity by routing authenticated alias requests to the canonical device identity. Current code still requires the canonical device to be `approved`; that legacy gate is to be removed under DEC-016. Any change to merge semantics requires regression tests.
 
 ### Groups
 
@@ -571,7 +571,7 @@ The Go server binary and SQLite runtime are Linux-portable, but host integration
 - The installer `reset-password` action prompts for a new primary administrator password twice with terminal echo disabled, changes the password hash in SQLite without restarting the service, revokes the primary administrator's sessions, and adds an `auth.admin.password_reset` audit event. It requires an existing active primary administrator and a server binary that supports the reset CLI; the installer checks for that capability and refuses to proceed with older binaries. Upgrade the server once before using `reset-password` if the currently installed binary predates this feature. There is no web-based password recovery flow; use the installer `reset-password` action when primary administrator access must be restored. `reinstall --preserve-data` only reinstalls software and preserves the database; it does not reset account passwords.
 - Administrators manage accounts in **Main Server → Maintenance → Accounts**. The page supports account creation, role changes between administrator/enroller, enable/disable and administrator-driven password reset. An `enroller` can enroll endpoints but cannot sign in to the management console. Password resets, role changes and disablement revoke the target user's sessions. The primary administrator cannot be disabled or demoted; active-admin safeguards remain in the API.
 - Enrollment uses the enrolling account's username/password once. Both `admin` and `enroller` roles can enroll endpoints. The agent installer does not persist that account password; the server returns a unique per-device bearer credential and stores only its hash.
-- New endpoints remain pending until administrator approval. Approved-device authentication is checked on heartbeat, inventory, job polling, and result routes. Revocation clears the stored token hash.
+- **Current implementation mismatch (DEC-016):** new endpoints remain pending until administrator approval, and the `approved` state is checked on heartbeat, inventory, job polling and result routes. Remove this manual gate: valid authorized enrollment should establish a usable device identity. Preserve authenticated device identity checks and explicit revocation; revocation clears the stored token hash.
 - Merged aliases can continue through the canonical device identity path.
 - Browser login creates an eight-hour server-side session tied to an individual user ID. Session cookies are HttpOnly and SameSite Strict; state-changing browser requests use CSRF protection.
 - Login success/failure, initial administrator creation and failed setup attempts, password reset, account disable, enrollment, and device lifecycle events are recorded in the SQLite audit log.
@@ -590,7 +590,7 @@ Initial audit coverage includes administrator login success/failure, enrollment,
 
 ### Groups and fleet targeting
 
-The server can create/edit/delete static or dynamic groups, manage static membership, reevaluate dynamic rules, and target approved devices and/or groups with jobs. Group membership is expanded transactionally at job creation; overlapping targets are deduplicated; selected group ID/name snapshots remain in job history even if the live group changes or is deleted.
+The server can create/edit/delete static or dynamic groups, manage static membership, reevaluate dynamic rules, and target enrolled devices eligible for authenticated management and/or groups with jobs. The current approved-state check is a legacy implementation gate to remove under DEC-016. Group membership is expanded transactionally at job creation; overlapping targets are deduplicated; selected group ID/name snapshots remain in job history even if the live group changes or is deleted.
 
 ### Jobs and service control
 
@@ -654,9 +654,9 @@ Do not add a visible placeholder page or sample chart before the metrics pipelin
 
 Endpoint/device-authenticated routes:
 
-- `POST /api/v1/enrollment` — JSON username/password plus endpoint hostname/OS identity; accepts an active `admin` or `enroller` account and returns a new device UUID, per-device bearer credential, and pending-approval state.
-- `POST /api/v1/devices/{id}/heartbeat` — approved device bearer.
-- `POST /api/v1/devices/{id}/inventory` — approved device bearer.
+- `POST /api/v1/enrollment` — JSON username/password plus endpoint hostname/OS identity; accepts an active `admin` or `enroller` account and returns a new device UUID and per-device bearer credential. **Current mismatch:** the response also creates a pending-approval state; remove that manual approval gate under DEC-016.
+- `POST /api/v1/devices/{id}/heartbeat` — device bearer (current code additionally requires the legacy approved state; remove under DEC-016).
+- `POST /api/v1/devices/{id}/inventory` — device bearer (current code additionally requires the legacy approved state; remove under DEC-016).
 - `GET /api/v1/devices/{id}/jobs/next` — atomically claim one queued device target; a returned job includes `claim_id` and incrementing `attempt`.
 - `POST /api/v1/devices/{id}/jobs/{job}/result` — report started/succeeded/failed/cancelled outcome and the required `claim_id`; stale claims are rejected and duplicate matching terminal results are idempotently acknowledged.
 
@@ -665,7 +665,7 @@ Administrator-authenticated routes use an individual administrator's server-side
 - `POST /api/v1/auth/setup` — loopback-only bootstrap endpoint called over SSH by workstation Setup after the clean installation health check. It creates the first administrator only while the users table is empty; it is not available to remote browser clients.
 - `POST /api/v1/auth/session`, `POST /api/v1/auth/logout` — authenticate with username/password and end an individual user session.
 - `GET /api/v1/users`, `POST /api/v1/users`, `PUT /api/v1/users/{id}`, `POST /api/v1/users/{id}/password`, `POST /api/v1/users/{id}/disable`, `POST /api/v1/users/{id}/enable` — list/create accounts, change administrator/enroller role, reset another user's password, or disable/enable an account. Role and account-state mutations are audited; role/password/disable operations revoke target sessions where applicable.
-- `POST /api/v1/devices/{id}/approve`, `POST /api/v1/devices/{id}/revoke`.
+- `POST /api/v1/devices/{id}/approve` — legacy manual-approval route to remove under DEC-016. `POST /api/v1/devices/{id}/revoke` — explicit device revocation route to retain.
 - `GET /api/v1/devices`, `GET /api/v1/devices/{id}`, `GET /api/v1/devices/{id}/inventory/history`.
 - `GET /api/v1/devices/{id}/duplicates`, `POST /api/v1/devices/{id}/merge`.
 - `GET /api/v1/jobs` — paginated jobs with target counts, `last_updated_at`, calculated `stale_running`, and indeterminate counts; `POST /api/v1/jobs`; `GET /api/v1/jobs/{id}` — per-target `updated_at` and `heartbeat_state` (`current`, `overdue`, or `not_applicable`) alongside real execution status/error.
@@ -772,7 +772,7 @@ These are separate evidence levels.
 
 ### Fleet/device record
 
-One computer per device row. The Devices view must be server-paginated and searchable. Required default columns: hostname, local IP, server-observed connecting IP, OS/version, agent version, connectivity, last connected, and last boot. Administrative state (pending/approved/revoked) is separate from connection state (online/offline/never connected).
+One computer per device row. The Devices view must be server-paginated and searchable. Required default columns: hostname, local IP, server-observed connecting IP, OS/version, agent version, connectivity, last connected, and last boot. Device identity validity and explicit revocation are separate from connection state (online/offline/never connected). The pending/approved manual gate is not part of the intended product workflow (DEC-016).
 
 Device detail should group and expose:
 
@@ -788,7 +788,7 @@ Every fact should carry observation/receipt time, source/provider, schema versio
 
 ### Dashboard, search, and charts
 
-Fleet overview should include total/approved/pending/revoked, online/offline, OS/version, hardware/software summaries, patch/compliance, vulnerable/unsupported devices, agent version drift, job activity/failures, configuration drift, and inventory freshness. Every count drills down to real matching devices.
+Fleet overview should include total/enrolled/revoked devices, online/offline, OS/version, hardware/software summaries, patch/compliance, vulnerable/unsupported devices, agent version drift, job activity/failures, configuration drift, and inventory freshness. Every count drills down to real matching devices.
 
 Search/filter should eventually include hostname/FQDN/domain, serial/asset tag/UUID, local and connecting IP, MAC, OS/build, hardware, software name/publisher/version, services/processes/configuration, patch/CVE state, agent version, groups/tags/site/owner/environment, compliance, and activity. Always bound pagination server-side; never load an entire fleet into browser memory.
 
