@@ -65,6 +65,18 @@ func TestLoadBrowserTLSConfigAcceptsSetupSelfSignedIdentity(t *testing.T) {
 		t.Fatalf("generate Setup self-signed browser identity: %v", err)
 	}
 
+	strictConfig, err := browserBootstrapTLSConfigFromMaterial(
+		material.CertificateChainPEM, material.PrivateKeyPEM, material.TrustBundlePEM,
+		identity.DNSNames[0], now,
+	)
+	if err != nil {
+		t.Fatalf("strictly validate Setup bootstrap browser identity: %v", err)
+	}
+	if len(strictConfig.Certificates) != 1 || strictConfig.Certificates[0].Leaf == nil ||
+		strictConfig.Certificates[0].Leaf.IsCA {
+		t.Fatal("strict bootstrap validator did not return the non-CA TLS leaf")
+	}
+
 	base := t.TempDir()
 	if err := os.Chmod(base, 0700); err != nil {
 		t.Fatal(err)
