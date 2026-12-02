@@ -5,7 +5,7 @@ umask 077
 RPM_FILE="$1"; DEST_DIR="$2"; EXPECTED_VERSION="$3"; ARCH="$4"
 case "$ARCH" in amd64) EXPECTED_ARCH=x86_64 ;; arm64) EXPECTED_ARCH=aarch64 ;; *) echo "Unsupported RPM architecture: $ARCH" >&2; exit 2 ;; esac
 if [[ "$EXPECTED_VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
-  EXPECTED_RPM_VERSION="${BASH_REMATCH[1]}${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
+  EXPECTED_RPM_VERSION="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
 elif [[ "$EXPECTED_VERSION" =~ ^main-[[:xdigit:]]{12}$ ]]; then EXPECTED_RPM_VERSION=0
 else echo "Unsupported expected payload version: $EXPECTED_VERSION" >&2; exit 2; fi
 
