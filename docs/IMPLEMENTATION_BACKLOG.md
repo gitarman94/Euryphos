@@ -449,7 +449,7 @@ Continue with one small outcome per milestone, keeping server and agent changes 
 1. Agent transport hardening P5.1.1 is merged. Next: P5.1.2 customer trust-anchor configuration and tests.
 2. Complete a real Debian 13 server + agent vertical slice: install/enroll/approve/inventory, execute one harmless typed service operation, report/verify result, revoke, reconnect and recover. Qualify Windows separately after a native Windows service installer exists.
 3. Add unique device certificates and mTLS (P5.1.3), then contain the legacy plaintext API (P5.1.4) without breaking the verified-SSH Setup tunnel.
-4. Implement the agent persistent NATS/WSS connection using per-device authorization and database-backed reconnect synchronization. NATS currently proves Master/broker health; it is not yet the agent transport.
+4. **PROPOSED — NOT OWNER-APPROVED:** a persistent Agent NATS/WSS connection with per-device authorization and reconnect synchronization was proposed earlier. It is not part of the approved Agent communication plan. Current Agent traffic uses the direct HTTPS machine API. Do not implement Agent NATS/WSS without a separate owner approval.
 5. Complete protected local durable agent state and least privilege; then read-only patch discovery, patch execution, software/configuration lifecycle and telemetry as separately testable capabilities.
 6. Finish actual platform lifecycle qualification, published signed releases, RBAC/MFA/SSO, threat review, load/failover and disaster-recovery gates before production claims.
 
@@ -511,7 +511,7 @@ P1.7.2.4 is split by one outcome per gate. Do not combine these into one qualifi
 
 ### P3.1 NATS integration
 - Add NATS Server lifecycle/configuration and a Go NATS client integration for the Master.
-- Implement agent persistent outbound connections over TLS or WSS only after P5.1.3c's dedicated per-device mTLS endpoint is deployed and qualified; bind permissions to unique, approved device certificate identities and per-device subjects. Do not route agents through broad shared credentials or make NATS the first device-authentication channel.
+- **PROPOSED — NOT APPROVED:** Agent persistent outbound NATS/TLS or NATS/WSS with per-device subjects and certificate identities. Do not implement unless the owner explicitly approves the transport, delivery semantics, broker topology and scale target. Direct HTTPS machine API communication is the confirmed direction.
 - Keep the database as the durable source of truth for jobs/policies/results. NATS Core is a notification/transport path; reconnect synchronization recovers missed notifications.
 - Add reconnect backoff/jitter, keepalive, connection limits, graceful shutdown, authorization and observability.
 - Do not create per-device durable JetStream consumers without a demonstrated need.
