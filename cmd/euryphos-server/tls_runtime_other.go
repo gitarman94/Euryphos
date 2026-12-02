@@ -21,3 +21,7 @@ func wipeTLSMaterial(value []byte) {
 		value[i] = 0
 	}
 }
+
+func loadDeviceCertificateRevocationMaterial() ([]byte, []byte, error) {
+	return nil, nil, errors.New("protected device certificate revocation material is currently supported only on Linux server hosts")
+}
