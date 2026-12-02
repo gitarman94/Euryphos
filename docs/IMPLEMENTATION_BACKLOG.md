@@ -29,6 +29,40 @@ For every material decision, record: a short ID; status; the owner's answer (or 
 - Mark an item implemented only when code, tests and required documentation are present. Track CI validation and real-target qualification separately; neither substitutes for the other.
 - Keep the README concise. Do not create another roadmap/status document that duplicates this backlog.
 
+## Operator experience and workflow simplification
+
+**OWNER-DIRECTED PRODUCT REQUIREMENT:** The system must be straightforward to install, secure, connect, operate and maintain. Internal complexity may exist in the implementation, but routine administrators should not have to understand or configure it.
+
+The primary operator journey is:
+
+1. **Install:** Setup installs the server and verifies host prerequisites.
+2. **Secure:** Setup accepts a trusted HTTPS certificate or generates a self-signed server certificate. It establishes the initial server identity and provides clear trust instructions.
+3. **Connect:** Install Agents using the server's HTTPS address; approve pending devices in the Server Console.
+4. **Manage:** Use the Server Console for devices, inventory, groups and supported endpoint actions.
+5. **Maintain:** Use Server Maintenance for accounts, settings, certificate status/replacement, server health and backups. Use Setup for installation, repair and deployment-level upgrades.
+
+### Documentation and UI acceptance criteria
+
+- README files explain the product and the normal five-step journey; they do not duplicate engineering history.
+- The lifecycle document starts with a plain-language operator overview and one simple end-to-end diagram. Detailed internal diagrams follow as an engineering reference.
+- The certificate guide clearly separates the server HTTPS certificate from per-device identity certificates.
+- Setup presents a guided path with sensible defaults and validates prerequisites before making changes.
+- Do not expose unimplemented or unapproved infrastructure choices as selectable options. In particular, do not imply that clustering, remote database engines or persistent Agent NATS transport are available.
+- Keep internal services, queues, database tables, API routes and certificate-signing internals out of routine operator workflows.
+- Every error shown to an operator should state what failed, whether the system remains safe/available, and the next corrective action.
+- Destructive or security-sensitive changes must show their impact, require explicit approval, be audited and provide a tested recovery path.
+- Routine server certificate replacement must be possible without reinstalling the server.
+- Keep the implementation backlog as the authoritative work list. Do not create duplicate roadmaps or status documents.
+
+### Implementation work created by this requirement
+
+- [ ] Map the current installer, Setup, Main Console and Maintenance UI to the five workflows; remove duplicate or confusing paths.
+- [ ] Enforce HTTPS-only from first launch and remove TCP 80 and all HTTP exceptions, including loopback health checks and Setup handoffs.
+- [ ] Implement guided initial certificate import or self-signed generation, explicit trust establishment and clear failure messages.
+- [ ] Implement safe routine server-certificate replacement with validation, staging, activation, verification, audit and rollback.
+- [ ] Align Agent installer prompts and trust provisioning with the same HTTPS-only workflow.
+- [ ] Validate the complete journey on the Debian 13 reference deployment and at least one real endpoint before calling it qualified.
+
 ## Milestone operating model
 
 The delivery unit is a **small, independently verifiable milestone**. The goal is to increase completed, reviewable outcomes without creating oversized PRs or fragmenting work into trivial edits.
@@ -437,7 +471,7 @@ The architecture is directionally sound for an enterprise systems-management pro
 
 **Material gaps to close before enterprise claims:**
 - Agent execution: the real executor currently implements inventory refresh and service control. Patch scan/install, software install/uninstall, configuration apply, reboot/shutdown and agent update are not implemented despite the server accepting those action names. Keep them unavailable/clearly unsupported in operator UX until real executors exist.
-- Identity/transport: the agent currently uses a per-device bearer token, not a unique client certificate/mTLS identity. Agent custom CA trust configuration is not complete. HTTPS is available through the browser HTTPS listener when enabled; that listener serves both the browser UI and `/api/` routes using the Master browser HTTPS identity. The separate compatibility API listener defaults to port 80 and remains plaintext for legacy agent/Setup traffic. Do not expose that listener to untrusted networks; a staged migration and containment plan is required.
+- **HTTPS-only requirement (DEC-052):** current code still has opt-in browser HTTPS and a plaintext compatibility listener. Remove both; Setup must provision a server certificate before first launch and support routine replacement. No plaintext application path is permitted.
 - Endpoint runtime: Linux agent service currently runs as root. Windows has inventory and service-control source but no Windows service installer/lifecycle. macOS is a later platform. The encrypted local segment store, telemetry spool/rollups and signed self-update/rollback remain outstanding.
 - Product depth: performance telemetry, patch discovery/deployment, software lifecycle, desired-state configuration/drift, compliance reporting and staged fleet rollout are not complete.
 - Operations: no real Linux or Windows server-agent vertical-slice qualification has been demonstrated; no tagged server or agent release has completed published-artifact installation qualification; no RHEL/Rocky/AlmaLinux runtime support is certified; no representative fleet load, HA/failover or disaster-recovery results exist.
