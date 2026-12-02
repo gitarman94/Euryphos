@@ -85,7 +85,7 @@ func browserBootstrapTLSConfigFromMaterial(certPEM, keyPEM, rootsPEM []byte, ser
 	if err := validateCertificatePrivateKeyStrength(pair.PrivateKey); err != nil {
 		return nil, err
 	}
-	chain, err := parseCertificatePEM(certPEM, 1, "self-signed browser certificate")
+	chain, err := parseCertificatePEM(certPEM, 2, "self-signed browser certificate chain")
 	if err != nil {
 		return nil, err
 	}
