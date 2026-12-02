@@ -423,6 +423,60 @@ func IssueServiceCertificate(intermediateCertPEM, intermediateKeyPEM, csrPEM []b
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), nil
 }
 
+// ValidateSelfSignedBrowserCertificate validates a standalone self-signed
+// server leaf used only as an explicit HTTPS trust anchor. It is not a CA and
+// must never be used to issue other certificates.
+func ValidateSelfSignedBrowserCertificate(certPEM, privateKeyPEM []byte, identity Identity, now time.Time) (CertificateMetadata, error) {
+	if identity.Purpose != PurposeBrowserHTTPS || identity.Service != "master" {
+		return CertificateMetadata{}, errors.New("self-signed certificate is restricted to the Master browser HTTPS identity")
+	}
+	if err := identity.Validate(); err != nil { return CertificateMetadata{}, err }
+	if now.IsZero() || len(certPEM) == 0 || len(privateKeyPEM) == 0 ||
+		len(certPEM) > MaxPEMBytes || len(privateKeyPEM) > MaxPEMBytes {
+		return CertificateMetadata{}, errors.New("self-signed certificate validation input is empty, oversized or missing validation time")
+	}
+	pair, err := tls.X509KeyPair(certPEM, privateKeyPEM)
+	if err != nil { return CertificateMetadata{}, fmt.Errorf("certificate and private key do not match: %w", err) }
+	key, ok := pair.PrivateKey.(crypto.Signer)
+	if !ok { return CertificateMetadata{}, errors.New("browser private key does not implement crypto.Signer") }
+	if err := validatePrivateKeyStrength(key); err != nil { return CertificateMetadata{}, err }
+	certs, err := parseCertificates(certPEM, 1, "self-signed browser certificate")
+	if err != nil { return CertificateMetadata{}, err }
+	if len(certs) != 1 { return CertificateMetadata{}, errors.New("self-signed browser certificate must contain exactly one certificate") }
+	leaf := certs[0]
+	if leaf.IsCA || !leaf.BasicConstraintsValid || leaf.KeyUsage&x509.KeyUsageCertSign != 0 ||
+		leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 {
+		return CertificateMetadata{}, errors.New("self-signed browser identity must be a non-CA digital-signature leaf")
+	}
+	if len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != x509.ExtKeyUsageServerAuth || len(leaf.UnknownExtKeyUsage) != 0 {
+		return CertificateMetadata{}, errors.New("self-signed browser identity must have ServerAuth-only extended key usage")
+	}
+	if !now.Before(leaf.NotAfter) || now.Before(leaf.NotBefore) {
+		return CertificateMetadata{}, errors.New("self-signed browser certificate is not currently valid")
+	}
+	if !bytes.Equal(leaf.RawSubject, leaf.RawIssuer) || leaf.CheckSignatureFrom(leaf) != nil {
+		return CertificateMetadata{}, errors.New("browser fallback certificate is not self-signed")
+	}
+	if !exactSANMatch(leaf, identity) {
+		return CertificateMetadata{}, errors.New("self-signed browser certificate SANs do not exactly match the configured server identity")
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(leaf)
+	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}); err != nil {
+		return CertificateMetadata{}, fmt.Errorf("verify self-signed browser trust anchor: %w", err)
+	}
+	fingerprint := sha256.Sum256(leaf.Raw)
+	metadata := CertificateMetadata{
+		FingerprintSHA256: hex.EncodeToString(fingerprint[:]),
+		SerialNumber: leaf.SerialNumber.String(), Subject: leaf.Subject.String(), Issuer: leaf.Issuer.String(),
+		NotBefore: leaf.NotBefore.UTC(), NotAfter: leaf.NotAfter.UTC(),
+		DNSNames: append([]string(nil), leaf.DNSNames...),
+	}
+	for _, ip := range leaf.IPAddresses { metadata.IPAddresses = append(metadata.IPAddresses, ip.String()) }
+	for _, uri := range leaf.URIs { metadata.URISANs = append(metadata.URISANs, uri.String()) }
+	return metadata, nil
+}
+
 // ValidateIntermediateBundle expects PEM certificates ordered intermediate,
 // root. It verifies path length, validity, issuer linkage and key matching.
 func ValidateIntermediateBundle(chainPEM, intermediateKeyPEM []byte, now time.Time) (rootPEM, intermediatePEM []byte, err error) {
