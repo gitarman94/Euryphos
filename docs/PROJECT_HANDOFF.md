@@ -68,7 +68,7 @@ These decisions come from the project owner and must not be silently changed:
 - `cmd/euryphos-server/ui.go` — Go-served browser console and UI assets; browser API calls retain the configured same-origin HTTPS port, and Maintenance includes a Certificates view.
 - `cmd/euryphos-server/main_test.go` — SQLite-backed server integration and regression tests.
 - SQLite schema creation and compatibility upgrades are defined in `migrate()` and its helpers in `cmd/euryphos-server/main.go`. This is the single canonical schema source; there is no separate SQL migration file.
-- `scripts/install.sh` — root-run Linux server installer/updater. On main, Debian 13 is the only supported target. P1.7.2.1's active branch adds DNF prerequisites and baseline SELinux file-context integration for RHEL/Rocky/AlmaLinux 9/10; it is not yet merged or target-qualified. The shared installer preserves configuration, backs up SQLite, verifies listeners, and rolls back failed activation.
+- `scripts/install.sh` — root-run Linux server installer/updater. It now has APT dependency handling for Debian 13 and a DNF/baseline SELinux file-context path for RHEL/Rocky/AlmaLinux 9/10 (P1.7.2.1, merged PR #39). Red Hat-family runtime qualification, application RPM release assets and a dedicated SELinux service domain remain open. The shared installer preserves configuration, backs up SQLite, verifies listeners, and rolls back failed activation.
 - `deploy/euryphos.service` — native systemd unit for the unprivileged `euryphos` account, with only `CAP_NET_BIND_SERVICE` granted so the API can bind TCP 80 and the optional browser HTTPS listener can bind TCP 443.
 - `.github/workflows/release.yml` — validates tagged source and publishes Linux amd64/arm64 release archives with SHA-256 checksums.
 - There is no Dockerfile, Docker Compose deployment, standalone SQL migration file, or separate database service.
@@ -489,7 +489,7 @@ Test CA hierarchy and issuer constraints, SAN/EKU boundaries, signature/key stre
 
 ## Server distribution portability
 
-The Go server binary and SQLite runtime are Linux-portable, but host integration is distribution-specific. Debian 13 is the only merged/qualified target on main. P1.7.2.1 is active on feature/p1-7-2-dnf-selinux-adapter: APT/DNF dependency adapters, GitHub CLI RPM signing-key verification, Setup DNF repository preflight, early SELinux state checks, persistent file-context mappings and deployment-manifest distribution metadata. This branch is not yet merged or qualified on a live RHEL-family host. RPM release artifacts and a dedicated SELinux confined service domain remain open. Do not disable SELinux or run broad OS updates; the product updater remains limited to Euryphos files.
+The Go server binary and SQLite runtime are Linux-portable, but host integration remains distribution-specific. P1.7.2.1 is merged in PR #39 at `09aaa9fb42c2d3abf104f1490a3ca69491f1c7f7`: APT/DNF dependency adapters, GitHub CLI RPM signing-key verification, Setup DNF repository preflight, early SELinux state checks, persistent file-context mappings and deployment-manifest distribution metadata. CI passed on PR head in run #46784143875. No actual RHEL-family target drill has been completed. Application RPM release assets and a dedicated SELinux confined service domain remain open. Do not disable SELinux or run broad OS updates; the product updater remains limited to Euryphos files.
 
 ## 5. Implemented server capabilities (source baseline)
 
@@ -1986,9 +1986,9 @@ Issue #33 is limited to central audit records for the existing Setup certificate
 - Next: verify the post-merge main workflow, then select the next dependency-driven milestone. Keep disposable Debian 13/systemd qualification separate; do not infer target qualification from CI.
 
 
-### P1.7.2.1 — DNF and baseline SELinux adapter (active branch)
+### P1.7.2.1 — DNF and baseline SELinux adapter (merged PR #39)
 
-Branch: feature/p1-7-2-dnf-selinux-adapter
+Merge commit: `09aaa9fb42c2d3abf104f1490a3ca69491f1c7f7`; PR-head CI run #46784143875 passed.
 
 Implemented in this branch (pending CI and review):
 - APT/DNF prerequisite adapter and Go build dependency adapter; DNF package GPG checking is explicit. No OS upgrade, distro-sync or reboot operation is added.
@@ -1998,7 +1998,7 @@ Implemented in this branch (pending CI and review):
 - Deployment manifests record platform family, distribution ID, version and architecture; prior schema-1 manifests lacking optional distribution remain readable.
 - Tests cover the explicit distribution allowlist, invalid/unsupported versions, missing tools, SELinux Disabled/unknown modes, DNF/APT operation boundaries, SELinux label idempotence and embedded Setup script Bash syntax.
 
-Limits: no Euryphos application RPM release asset yet; no dedicated SELinux process domain/custom policy yet; standard file contexts are not process confinement. No actual RHEL/Rocky/AlmaLinux target was available for install, upgrade, rollback, reboot recovery, uninstall or SELinux AVC testing. The branch is not production-qualified and main remains Debian 13 only.
+Limits: no Euryphos application RPM release asset yet; no dedicated SELinux process domain/custom policy yet; standard file contexts are not process confinement. No actual RHEL/Rocky/AlmaLinux target was available for install, upgrade, rollback, reboot recovery, uninstall or SELinux AVC testing. The code-level adapter is merged, but Red Hat-family runtime support is not certified until those target drills pass.
 
 
 ## P1.7.1 — Distribution identification and fail-closed support gate (merged PR #38)
