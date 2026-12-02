@@ -617,7 +617,7 @@ SELINUX_POLICY_HELPER="${SCRIPT_DIR}/selinux-policy.sh"
 SELINUX_POLICY_BUILD_HELPER="${SCRIPT_DIR}/build-selinux-policy.sh"
 RPM_PACKAGE_HELPER="${SCRIPT_DIR}/package-rpm-payload.sh"
 RPM_EXTRACTOR_HELPER="${SCRIPT_DIR}/extract-rpm-payload.sh"
-for helper in "$PLATFORM_HELPER" "$PACKAGE_MANAGER_HELPER" "$SELINUX_HELPER" "$RPM_PACKAGE_HELPER" "$RPM_EXTRACTOR_HELPER"; do
+for helper in "$PLATFORM_HELPER" "$PACKAGE_MANAGER_HELPER" "$SELINUX_HELPER" "$SELINUX_POLICY_HELPER" "$SELINUX_POLICY_BUILD_HELPER" "$RPM_PACKAGE_HELPER" "$RPM_EXTRACTOR_HELPER"; do
   [[ -r "$helper" && -f "$helper" && ! -L "$helper" ]] || die "Required host-deployment helper is missing or unsafe: $helper"
 done
 . "$PLATFORM_HELPER"
