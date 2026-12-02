@@ -4,6 +4,7 @@ package main
 
 import (
 	"crypto/x509"
+	"crypto/tls"
 	"encoding/pem"
 	"math/big"
 	"os"
@@ -121,5 +122,65 @@ func TestLoadBrowserTLSConfigKeepsCustomerPKIIndependentOfInternalCRL(t *testing
 	if err:=store.StoreTrustedRoots(fixture.rootPEM,fixture.now); err!=nil { t.Fatal(err) }
 	if _,err:=loadBrowserTLSConfigFromStore(store,"console.example.test",fixture.now); err!=nil {
 		t.Fatalf("customer-PKI browser identity was incorrectly made dependent on the internal CRL: %v",err)
+	}
+}
+
+func TestLoadAgentAPIMTLSConfigRequiresDedicatedIdentityAndCurrentCRL(t *testing.T) {
+	fixture := newMaintenancePKIFixture(t)
+	identity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceServer, Service: "agent",
+		DeploymentID: "dep-test", NodeID: "api",
+		DNSNames: []string{"agent.example.test"},
+	}
+	if _, err := loadAgentAPIMTLSConfigFromStore(fixture.store, identity, fixture.now); err == nil {
+		t.Fatal("Agent API TLS identity was accepted without a current CRL")
+	}
+	caChain, err := fixture.store.ReadCAChain()
+	if err != nil { t.Fatal(err) }
+	issuer, err := parseFirstCertificate(caChain)
+	if err != nil { t.Fatal(err) }
+	issuerPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: issuer.Raw})
+	crl, err := pki.CreateCertificateRevocationList(issuerPEM, fixture.intermediateKey, nil,
+		big.NewInt(1), fixture.now.Add(-time.Minute), fixture.now.Add(24*time.Hour))
+	if err != nil { t.Fatal(err) }
+	if err := fixture.store.StoreCertificateRevocationList(crl, fixture.now); err != nil { t.Fatal(err) }
+
+	config, err := loadAgentAPIMTLSConfigFromStore(fixture.store, identity, fixture.now)
+	if err != nil { t.Fatalf("valid Agent API mTLS identity was rejected: %v", err) }
+	if config.ClientAuth != tls.RequireAndVerifyClientCert {
+		t.Fatalf("Agent API ClientAuth=%v, want RequireAndVerifyClientCert", config.ClientAuth)
+	}
+	if config.ClientCAs == nil {
+		t.Fatal("Agent API TLS config has no client CA pool")
+	}
+	if config.MinVersion != tls.VersionTLS12 {
+		t.Fatalf("Agent API minimum TLS version=%d, want TLS 1.2", config.MinVersion)
+	}
+	if len(config.Certificates) != 1 {
+		t.Fatalf("Agent API server certificate count=%d, want 1", len(config.Certificates))
+	}
+	if _, err := loadAgentAPIMTLSConfigFromStore(fixture.store, pki.Identity{
+		Purpose: pki.PurposeInternalServiceServer, Service: "master",
+		DeploymentID: "dep-test", NodeID: "api", DNSNames: []string{"agent.example.test"},
+	}, fixture.now); err == nil {
+		t.Fatal("browser/master identity was accepted for the Agent API listener")
+	}
+}
+
+func TestLoadBrowserTLSConfigDoesNotRequireEndpointClientCertificate(t *testing.T) {
+	fixture := newMaintenancePKIFixture(t)
+	caChain, err := fixture.store.ReadCAChain()
+	if err != nil { t.Fatal(err) }
+	issuer, err := parseFirstCertificate(caChain)
+	if err != nil { t.Fatal(err) }
+	issuerPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: issuer.Raw})
+	crl, err := pki.CreateCertificateRevocationList(issuerPEM, fixture.intermediateKey, nil,
+		big.NewInt(1), fixture.now.Add(-time.Minute), fixture.now.Add(24*time.Hour))
+	if err != nil { t.Fatal(err) }
+	if err := fixture.store.StoreCertificateRevocationList(crl, fixture.now); err != nil { t.Fatal(err) }
+	config, err := loadBrowserTLSConfigFromStore(fixture.store, "console.example.test", fixture.now)
+	if err != nil { t.Fatal(err) }
+	if config.ClientAuth != tls.NoClientCert {
+		t.Fatalf("browser listener ClientAuth=%v, want NoClientCert", config.ClientAuth)
 	}
 }
