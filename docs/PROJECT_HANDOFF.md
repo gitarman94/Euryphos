@@ -2018,6 +2018,12 @@ Implementation:
 
 This is source/CI implementation, not target certification. No live RHEL/Rocky/AlmaLinux host, AVC review, service relabel/reboot, upgrade or rollback drill has been completed.
 
+### P1.7.2.4a — Tagged-release provenance preflight
+
+The release workflow performs an additional prepublication gate after generating GitHub/SLSA attestations. It checks that the runner's GitHub CLI supports strict verification and validates the provenance for each of the four architecture-specific tar/RPM assets plus SHA256SUMS. Verification is pinned to this repository's release workflow, the exact pushed tag ref, the SLSA provenance predicate, GitHub Actions OIDC issuer and GitHub-hosted runners. The Go validation workflow statically guards the presence of this check and its complete five-asset list.
+
+This is workflow hardening only. It does not establish that a release candidate has been published or consumed successfully. P1.7.2.4a remains open until an approved tag runs the release workflow, all published asset digests and attestations are verified, and the RPM is installed on a disposable RHEL-compatible VM through the normal installer path. Verify that SELinux remains in its original mode and that no RPM scriptlets execute. No production host is to be used.
+
 ### P1.7.2.4 — Real target qualification (next)
 
 Run disposable clean-install, upgrade, rollback, restore, reboot recovery, uninstall and SELinux denial/AVC drills on RHEL 9/10, Rocky 9/10 and AlmaLinux 9/10, alongside Debian 13 reference testing. Verify service domains, actual executable transitions, SQLite/data access, NATS mTLS, PKI role isolation, systemd recovery hooks and operator port mapping on each supported minor release. Confirm the exact minor-version support matrix before declaring a platform supported. The first tagged RPM release must exercise signed publication and installation from published assets. No RHEL-family runtime support is certified until those drills pass.
