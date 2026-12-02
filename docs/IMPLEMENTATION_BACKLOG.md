@@ -33,7 +33,10 @@ Split a milestone when its acceptance criteria require a different OS image, lif
 
 ## Current execution checkpoint — 2026-12-02
 
-- **P1.7.2.4a.1 merged:** PR #42 (`c56d06572ba34c2d9bdaab84e12067a6ded24a83`) adds prepublication SLSA verification for all four Linux release artifacts and `SHA256SUMS`; PR-head validation runs #46873007453 and #46872981409 passed. Main-branch run #46873868708 was still running at the last check. Remaining release work is split into 4a.2 (approved published release verification) and 4a.3 (disposable RPM artifact-consumption smoke).
+- **P1.7.2.4a.1 merged:** PR #42 (`c56d06572ba34c2d9bdaab84e12067a6ded24a83`) adds prepublication SLSA verification for all four Linux release artifacts and `SHA256SUMS`; PR-head validation runs #46873007453 and #46872981409 passed, and post-merge `main` run #46873868708 passed. Remaining release work is split into 4a.2 (approved published release verification) and 4a.3 (disposable RPM artifact-consumption smoke).
+- **Milestone model updated:** PR #43 merged at `66fdd70c41abddc1cc740ed1b089f686ae05f6e0`; smaller qualification gates and the one-outcome-per-milestone rules are now canonical. PR validation #46874230639 and post-merge `main` validation #46875156557 passed.
+- **Agent P5.1.1 merged in companion repository:** Euryphos-Agent PR #1 merged at `9d57a668bead19e21d12d4258489d2140430d1aa`; HTTPS is the agent runtime default, HTTP requires a persisted local exception, and API redirects are not followed. Agent PR validation #46876173692 and post-merge `main` run #46876430949 passed. This is scheme/downgrade hardening, not device mTLS or real endpoint qualification.
+- **Cross-repository enterprise-readiness audit:** server inventory, groups, job queue/claims, audit, Setup, SQLite and PKI/SELinux foundations are present. The companion agent remains early-stage: only inventory refresh and service control have actual executors; patch/software/configuration/reboot/update actions are not implemented. No real Linux/Windows end-to-end qualification or production release exists. The built-in browser HTTPS listener also serves `/api/` over TLS when enabled; the separate compatibility API listener (default port 80) remains plaintext. Device communication currently uses bearer tokens, not unique device mTLS certificates. See the cross-repository audit in the Project Handoff.
 
 
 ### Production-readiness audit checkpoint — 2026-12-02
@@ -42,7 +45,7 @@ Split a milestone when its acceptance criteria require a different OS image, lif
 - Corrected `scripts/install.sh` Git executable mode to `100755` and merged it in PR #38. The prior CI failure was caused by this mode mismatch; the signed-provenance checks remain required and were not weakened.
 - Corrected the server README's stale P1.6.4.8 status and clarified that the server's optional NATS infrastructure is not yet the agent's persistent transport.
 - Tightened Go dependency hygiene: CI and release validation now require `go mod tidy -diff`; this exposed stale `go.mod` ordering/unused dependency metadata and stale `go.sum` entries. The module files were normalized. The final PR-head validation run #46779282583 passed the tidy check, tests, vet, platform fixtures, packaging, NATS integration, provenance checks and all builds.
-- Agent CI #46304564469 passed tests/vet and cross-builds; this remains CI evidence only. Agent production blockers include root service execution, no Windows installer, no signed agent update, HTTP test-only allowance, and no real endpoint E2E qualification.
+- Agent CI baseline passed tests/vet and Linux/Windows/macOS cross-builds. Companion Agent PR #1 (P5.1.1) subsequently merged and passed PR-head validation #46876173692/#46876127709 plus post-merge main run #46876430949. The agent remains early development: Linux service runs as root, Windows service installer/lifecycle and macOS native support are absent, device mTLS/custom CA trust and signed updater remain incomplete, and no real endpoint E2E qualification has passed.
 - Server production blockers remain real end-to-end server/agent validation, tagged RPM release/installation verification, Red Hat-family runtime certification (including SELinux AVC and install/upgrade/rollback/recovery drills), Debian 13 disposable-target regression, security review and scale/failover qualification. Dedicated SELinux process confinement is implemented and CI-validated in merged PR #41; actual-host qualification is still open.
 - P1.7.1 merged in PR #38 at `44276436f1d4cd06abc1219e007395e434e0eab8`; final PR-head validation run #46779282583 passed. Post-merge `main` validation passed in run #46779713596.
 - P1.7.2.1 merged in PR #39 at `09aaa9fb42c2d3abf104f1490a3ca69491f1c7f7`; PR-head CI run #46784143875 passed. It adds DNF dependency operations, GitHub CLI RPM repository key verification, early SELinux state checks and persistent baseline file contexts, Setup DNF repository preflight, and platform-aware deployment manifest metadata. At that milestone, tagged RPM publication, dedicated process confinement and real RHEL-family target testing remained outstanding; process confinement was implemented next in merged P1.7.2.3/PR #41.
@@ -397,6 +400,36 @@ The multi-role code and regression tests passed the full GitHub Actions validati
 - CA/root/intermediate recovery, certificate rotation overlap, revocation semantics, filesystem failure injection and actual target owner/mode/SELinux qualification remain required; certificate expiry must never be handled by silently disabling validation.
 - Acceptance: invalid, untrusted, wrong-host and expired peer certificates fail closed; renewal/rotation can complete with old identity retained until a health-checked switch, and no private keys are exposed to the browser, UI, logs or journals.
 
+## Cross-repository enterprise-readiness audit — 2026-12-02
+
+### Assessment
+
+The architecture is directionally sound for an enterprise systems-management product, but the current implementation is **not production-ready and is not yet an enterprise endpoint-management release**. The central server has meaningful foundations; the end-to-end agent control plane and actual endpoint qualification are the limiting factors.
+
+**Implemented server foundations:** SQLite device and normalized inventory tables; enrollment/approval/revocation and duplicate-device merge; device details and inventory history; static/dynamic groups; durable job/target records, delivery claims and job alerts; account/session management and audit records; Setup lifecycle and recovery work; protected PKI/CRL workflows; optional NATS mTLS health-probe infrastructure; browser HTTPS; Linux APT/DNF packaging and SELinux policy source.
+
+**Implemented agent foundations:** Go client, initial Linux/Windows system/hardware/network/storage/service/software inventory providers, enrollment with per-device bearer credentials, heartbeat and HTTP job polling, persistent pending-job journal in the local JSON config, and initial typed service control. Agent P5.1.1 now rejects HTTP by default and refuses API redirects.
+
+**Material gaps to close before enterprise claims:**
+- Agent execution: the real executor currently implements inventory refresh and service control. Patch scan/install, software install/uninstall, configuration apply, reboot/shutdown and agent update are not implemented despite the server accepting those action names. Keep them unavailable/clearly unsupported in operator UX until real executors exist.
+- Identity/transport: the agent currently uses a per-device bearer token, not a unique client certificate/mTLS identity. Agent custom CA trust configuration is not complete. HTTPS is available through the browser HTTPS listener when enabled; that listener serves both the browser UI and `/api/` routes using the Master browser HTTPS identity. The separate compatibility API listener defaults to port 80 and remains plaintext for legacy agent/Setup traffic. Do not expose that listener to untrusted networks; a staged migration and containment plan is required.
+- Endpoint runtime: Linux agent service currently runs as root. Windows has inventory and service-control source but no Windows service installer/lifecycle. macOS is a later platform. The encrypted local segment store, telemetry spool/rollups and signed self-update/rollback remain outstanding.
+- Product depth: performance telemetry, patch discovery/deployment, software lifecycle, desired-state configuration/drift, compliance reporting and staged fleet rollout are not complete.
+- Operations: no real Linux or Windows server-agent vertical-slice qualification has been demonstrated; no tagged server or agent release has completed published-artifact installation qualification; no RHEL/Rocky/AlmaLinux runtime support is certified; no representative fleet load, HA/failover or disaster-recovery results exist.
+- Enterprise controls: fine-grained RBAC, MFA/SSO, independent threat/security review, high-impact change approvals, and measured audit/recovery/scale evidence remain release gates.
+
+### Enterprise delivery order
+
+Continue with one small outcome per milestone, keeping server and agent changes in their correct repositories:
+1. Agent transport hardening P5.1.1 is merged. Next: P5.1.2 customer trust-anchor configuration and tests.
+2. Complete a real Debian 13 server + agent vertical slice: install/enroll/approve/inventory, execute one harmless typed service operation, report/verify result, revoke, reconnect and recover. Qualify Windows separately after a native Windows service installer exists.
+3. Add unique device certificates and mTLS (P5.1.3), then contain the legacy plaintext API (P5.1.4) without breaking the verified-SSH Setup tunnel.
+4. Implement the agent persistent NATS/WSS connection using per-device authorization and database-backed reconnect synchronization. NATS currently proves Master/broker health; it is not yet the agent transport.
+5. Complete protected local durable agent state and least privilege; then read-only patch discovery, patch execution, software/configuration lifecycle and telemetry as separately testable capabilities.
+6. Finish actual platform lifecycle qualification, published signed releases, RBAC/MFA/SSO, threat review, load/failover and disaster-recovery gates before production claims.
+
+The server browser HTTPS listener currently shares one TLS endpoint for the console and browser/API routes. This allows an agent configured with the HTTPS origin to reach the same API route, but it is not a substitute for device mTLS or a separate endpoint trust identity. The compatibility HTTP listener remains a migration concern.
+
 ## P1.7 — Cross-distribution Linux server deployment
 
 The server application and SQLite runtime remain shared Go components. Distribution differences belong in the host-deployment adapter, not duplicated server implementations.
@@ -453,7 +486,7 @@ P1.7.2.4 is split by one outcome per gate. Do not combine these into one qualifi
 
 ### P3.1 NATS integration
 - Add NATS Server lifecycle/configuration and a Go NATS client integration for the Master.
-- Implement agent persistent outbound connections over TLS or WSS, device identity, authorization and per-device subjects.
+- Implement agent persistent outbound connections over TLS or WSS only after P5.1 device identity/trust contracts are ready; bind permissions to unique per-device identities and per-device subjects. Do not route agents through broad shared credentials.
 - Keep the database as the durable source of truth for jobs/policies/results. NATS Core is a notification/transport path; reconnect synchronization recovers missed notifications.
 - Add reconnect backoff/jitter, keepalive, connection limits, graceful shutdown, authorization and observability.
 - Do not create per-device durable JetStream consumers without a demonstrated need.
@@ -506,6 +539,12 @@ P1.7.2.4 is split by one outcome per gate. Do not combine these into one qualifi
 - Implement unique revocable device certificates or an equivalent reviewed identity model, secure enrollment/approval and rotation.
 - Support revocation and compromised endpoint containment.
 - Acceptance: one endpoint cannot impersonate another; revocation blocks subsequent authenticated communication.
+
+**Delivery slices**
+- **P5.1.1 — Agent HTTPS-by-default and no-downgrade: completed in Euryphos-Agent PR #1**, merge commit `9d57a668bead19e21d12d4258489d2140430d1aa`. Agent startup validates the configured URL, permits HTTPS by default, requires a locally persisted explicit exception for HTTP, and refuses redirects. PR-head runs #46876173692 and #46876127709 and post-merge `main` run #46876430949 passed. This does not add mTLS or prove endpoint interoperability.
+- **P5.1.2 — Customer trust-anchor configuration (next agent code milestone):** add explicit, protected CA bundle configuration for private/customer HTTPS endpoints, retain normal hostname and chain verification, reject malformed/empty trust bundles, and test rotation/update behavior. Never add an insecure skip-verify switch. Acceptance: Linux and Windows agent tests prove trusted roots work and untrusted/expired/wrong-name certificates fail.
+- **P5.1.3 — Unique device mTLS identity:** generate private keys on endpoints; submit CSRs through enrollment/approval; bind issued device identities to server device records; require the approved certificate for agent API and later NATS access; support rotation overlap, expiry and revocation. Acceptance: a device cannot impersonate another by copying its bearer token/config, and revocation blocks new authenticated sessions.
+- **P5.1.4 — Legacy HTTP compatibility containment:** after secure agent and Setup transport migration, make the plaintext compatibility listener loopback-only or explicitly operator-controlled, retaining the existing verified-SSH Setup tunnel. Do not break current Setup/agent installations without a staged migration and rollback.
 
 ### P5.2 Protected local durable state
 - Implement bounded encrypted segment files rather than a client-side SQLite database.
