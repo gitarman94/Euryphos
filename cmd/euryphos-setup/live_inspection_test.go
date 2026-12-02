@@ -138,7 +138,7 @@ func TestExistingLiveInspectionCommandIsReadOnlyAndUsesFixedTargets(t *testing.T
 			"--cacert",
 			"--connect-to",
 			"https://$url_host:$https_port/api/health",
-			"export trust_bundle https_port url_host connect_to",
+			"connect_to=\"$url_host:$https_port:127.0.0.1:$https_port\"",
 			"df -Pk",
 			"${db_path}-wal",
 			"wal_valid",
