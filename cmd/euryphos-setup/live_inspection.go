@@ -117,9 +117,7 @@ if command -v curl >/dev/null 2>&1; then
         "$https_port" != "80" ]]; then
     trust_bundle="$(mktemp 2>/dev/null || true)"
     if [[ -n "$trust_bundle" ]]; then
-      if [[ -s /etc/euryphos/pki/trust/trust-roots.pem ]]; then
-        cp -- /etc/euryphos/pki/trust/trust-roots.pem "$trust_bundle" 2>/dev/null || true
-      elif [[ -x /opt/euryphos/current/euryphos-pki ]]; then
+      if [[ -x /opt/euryphos/current/euryphos-pki ]]; then
         /opt/euryphos/current/euryphos-pki export-master-certificate > "$trust_bundle" 2>/dev/null || true
       fi
       case "$https_server_name" in *:*) url_host="[$https_server_name]" ;; *) url_host="$https_server_name" ;; esac
