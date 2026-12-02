@@ -135,7 +135,9 @@ euryphos_selinux_restore_contexts() {
   local -a paths=()
   local path
   for path in "$install_root" "$config_dir" "$data_dir" "$nats_data" \
-    /etc/systemd/system/euryphos.service /etc/systemd/system/euryphos-nats.service; do
+    /etc/systemd/system/euryphos.service /etc/systemd/system/euryphos-nats.service \
+    /etc/systemd/system/multi-user.target.wants/euryphos.service \
+    /etc/systemd/system/multi-user.target.wants/euryphos-nats.service; do
     [[ -e "$path" || -L "$path" ]] && paths+=("$path")
   done
   if (("${#paths[@]}" > 0)); then
