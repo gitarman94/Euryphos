@@ -1293,6 +1293,10 @@ atomic_link() {
 }
 
 restore_previous_installation() {
+  if [[ "$PLATFORM_FAMILY" == "rhel" && "$SELINUX_POLICY_WAS_INSTALLED" -eq 0 ]] && euryphos_selinux_module_installed; then
+    euryphos_selinux_remove "$INSTALL_ROOT" "$CONFIG_DIR" "$DATA_DIR" ||
+      log "WARNING: could not remove the newly installed Euryphos SELinux module during rollback."
+  fi
   log "The new service did not become healthy; restoring the previous installation."
   systemctl stop "$SERVICE" >/dev/null 2>&1 || true
   if [[ -n "$OLD_TARGET" && -x "${OLD_TARGET}/euryphos-server" ]]; then
