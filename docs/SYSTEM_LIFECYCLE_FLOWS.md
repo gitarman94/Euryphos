@@ -19,7 +19,7 @@ The Agent uses direct HTTPS requests to the Server machine API for enrollment, h
 |---|---|---|---|---|
 | Administrator browser | Server Console and Maintenance | Authentication, fleet and server administration | HTTPS; administrator account, session and CSRF validation | §4 |
 | Agent | Server machine API | Enrollment, heartbeat, inventory, job polling and results | HTTPS; device credential. Dedicated mTLS is available but not the default | §§2A, 6–10 |
-| Setup workstation | Server host | Install, inspect, upgrade and recover deployment | Verified SSH; Setup UI is local loopback HTTPS | §5 |
+| Setup workstation | Server host | Install, inspect, upgrade and recover deployment | Verified SSH; local UI uses loopback HTTPS. Setup API calls through the SSH tunnel still use HTTP port 80 and are a PR #52 blocker | §5 |
 | Server | Local SQLite | Durable devices, inventory, accounts, jobs and audit | Local database file; server-owned writes | §2B |
 | Server | NATS | Optional internal health probe | mTLS and subject authorization | §2C |
 | Agent | NATS | No current data path | Not implemented or approved | §2D |
@@ -197,7 +197,7 @@ The mandatory listener binds once and serves the browser console plus the server
 
 The installer removes retired `EURYPHOS_LISTEN`, `EURYPHOS_API_LISTEN` and `EURYPHOS_HTTPS_ENABLED` settings, provisions or verifies the Master browser identity, and uses CA-verified HTTPS health checks for both `/api/health` and `/login`. A configured HTTPS port of 80 is rejected. Server startup fails if the server name or certificate is missing/invalid; there is no plaintext compatibility listener.
 
-**Setup integration blocker in PR #52:** `cmd/euryphos-setup/http.go` still sends the post-install health check and first-administrator request to `http://127.0.0.1:80`. The new server does not open that listener. Convert both requests to CA-verified HTTPS on the mandatory listener before accepting the milestone.
+**Setup integration blocker in PR #52:** five Setup paths still use port 80 through SSH: post-install health and first-admin bootstrap in `http.go`, existing-deployment health inspection in `live_inspection.go`, and handoff redemption plus PKI audit receipt in `maintenance_handoff.go`. The new server no longer opens port 80. Convert all five to TLS with server-name and CA verification before accepting the milestone.
 
 ### 3A. First-launch HTTPS identity provisioning
 
