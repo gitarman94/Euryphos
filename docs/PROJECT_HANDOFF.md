@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-02 (P1.7.2.1 merged in PR #39; P1.7.2.2 RPM release/staging merged in PR #40 at `82cd62cc27980a4aef7124641967380b7363b8ab`; PR-head validation runs #46792450629 and #46792443606 passed; post-merge `main` validation run #46855928791 passed; first tagged RPM release and Red Hat-family live-host qualification remain outstanding)
+**Snapshot date:** 2026-12-02 (P1.7.2.1 merged in PR #39; P1.7.2.2 RPM release/staging merged in PR #40; P1.7.2.3 SELinux process-confinement implementation is in draft PR #41 on branch `feature/p1-7-2-3-selinux-process-confinement`; PR-head CI run #46867443611 passed. First tagged RPM release and real Red Hat-family live-host/AVC qualification remain outstanding.)
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -1998,13 +1998,29 @@ Implementation included in merged PR #39:
 - Deployment manifests record platform family, distribution ID, version and architecture; prior schema-1 manifests without optional distribution remain readable.
 - Tests cover the explicit distribution allowlist, invalid/unsupported versions, missing tools, SELinux Disabled/unknown modes, DNF/APT operation boundaries, SELinux label idempotence and embedded Setup script Bash syntax.
 
-Limits: P1.7.2.2's RPM build/publication and DNF staging path is merged and passed both-architecture CI round-trip validation, but no tagged release has yet exercised publication and installation from a published RPM asset. No dedicated SELinux process domain/custom policy exists; standard file contexts are not process confinement. No actual RHEL/Rocky/AlmaLinux target was available for install, upgrade, rollback, reboot recovery, uninstall or SELinux AVC testing. The code-level adapter is merged, but Red Hat-family runtime support is not certified until those target drills pass.
+Limits: P1.7.2.2's RPM build/publication and DNF staging path is merged and passed both-architecture CI round-trip validation, but no tagged release has yet exercised publication and installation from a published RPM asset. P1.7.2.3 now adds dedicated SELinux process domains and a compiled targeted-policy module (draft PR #41; CI run #46867443611 passed). No actual RHEL/Rocky/AlmaLinux target has yet been used for install, upgrade, rollback, reboot recovery, uninstall or SELinux AVC testing. Red Hat-family runtime support is not certified until those target drills pass.
 
-### Next within P1.7.2
+### P1.7.2.2 — RPM release and verified staging (merged PR #40)
 
-P1.7.2.2 is merged in PR #40 at `82cd62cc27980a4aef7124641967380b7363b8ab`. It builds architecture-specific x86_64/aarch64 scriptless RPM transport payloads from the same six-file release payload as the tar archives; adds all four Linux assets to `SHA256SUMS` and the pinned SLSA attestation subject set; and uses a DNF-specific installer path that verifies the exact release tag, checksum and provenance before validating RPM header metadata, file inventory, modes, SHA-256 digests and CPIO member types. It extracts only the six approved files into inactive release staging and never invokes the host RPM installation transaction or RPM scripts. Setup's single-file installer transfer retrieves helpers from the exact source SHA and reuses that archive for source builds. PR-head validation runs #46792450629 and #46792443606 passed, including byte-for-byte round trips for both architectures. The first tagged release and real RHEL-family qualification remain outstanding. P1.7.2.3 SELinux process confinement and P1.7.2.4 real-target qualification are the next follow-on gates.
+PR #40 at `82cd62cc27980a4aef7124641967380b7363b8ab` builds architecture-specific x86_64/aarch64 scriptless RPM transport payloads from the release payload, adds all Linux assets to `SHA256SUMS` and the pinned SLSA attestation subject set, and uses strict non-installing RPM extraction for DNF hosts. The installer verifies tag, checksum, provenance, RPM metadata, file inventory, modes, SHA-256 digests and CPIO members before extracting only approved files into inactive staging. It does not install the RPM into the host database or execute scriptlets. Setup's one-file transfer bootstraps helpers from the exact pinned source SHA. PR-head validation runs #46792450629 and #46792443606 passed, including both-architecture byte-for-byte round trips. A tagged release remains outstanding.
 
-P1.7.2.3 defines dedicated SELinux process confinement. P1.7.2.4 performs disposable real-target install/upgrade/rollback/restore/reboot-recovery/uninstall and AVC qualification for RHEL/Rocky/AlmaLinux 9/10. No RHEL-family runtime support is certified before those gates pass.
+### P1.7.2.3 — SELinux process confinement (implemented in draft PR #41)
+
+Draft PR #41 on branch `feature/p1-7-2-3-selinux-process-confinement`; full PR-head CI run #46867443611 passed.
+
+Implementation:
+- Defines distinct SELinux process domains and executable entrypoints for the Go Master, root-only PKI/recovery helper and NATS broker.
+- Separates labels for release binaries, SQLite/application state, NATS data/configuration, activation journals, PKI store/private/public roots, Master service keys, NATS service keys and Euryphos systemd unit files/symlinks.
+- Restricts the Master to its own application state, trust material, service identities, HTTP listener ports and NATS client port. NATS accesses only NATS-specific configuration/data, its service identity and public trust; it is not allowed to read Master private-key slots.
+- Limits the root helper's systemd service-control permissions to the separately labelled Euryphos unit files and named enablement links; network probes are limited to loopback and the required Master/NATS service ports.
+- Adds fail-closed module install/remove operations. SELinux Disabled/unknown state is rejected; Enforcing and Permissive are not changed. The helper checks administrator-defined mappings before managing the exact TCP 4222 NATS port label.
+- Compiles the module against the AlmaLinux 9 targeted policy in CI and includes the resulting module in tar and RPM release payloads. RPM remains a scriptless transport artifact.
+
+This is source/CI implementation, not target certification. No live RHEL/Rocky/AlmaLinux host, AVC review, service relabel/reboot, upgrade or rollback drill has been completed.
+
+### P1.7.2.4 — Real target qualification (next)
+
+Run disposable clean-install, upgrade, rollback, restore, reboot recovery, uninstall and SELinux denial/AVC drills on RHEL 9/10, Rocky 9/10 and AlmaLinux 9/10, alongside Debian 13 reference testing. Verify service domains, actual executable transitions, SQLite/data access, NATS mTLS, PKI role isolation, systemd recovery hooks and operator port mapping on each supported minor release. Confirm the exact minor-version support matrix before declaring a platform supported. The first tagged RPM release must exercise signed publication and installation from published assets. No RHEL-family runtime support is certified until those drills pass.
 
 ## P1.7.1 — Distribution identification and fail-closed support gate (merged PR #38)
 
