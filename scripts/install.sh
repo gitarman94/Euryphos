@@ -242,85 +242,38 @@ offer_container_reboot() {
 }
 
 show_web_access() {
-  local listen_addr port api_addr api_port addresses ip found=0 cookie_secure api_host api_base
-  local https_enabled https_addr https_port https_name
-  listen_addr="$(read_env_value EURYPHOS_LISTEN)"
-  listen_addr="${listen_addr:-:8080}"
-  port="${listen_addr##*:}"
-  api_addr="$(read_env_value EURYPHOS_API_LISTEN)"
-  api_addr="${api_addr:-:80}"
-  api_port="${api_addr##*:}"
-  cookie_secure="$(read_env_value EURYPHOS_COOKIE_SECURE)"
-  https_enabled="$(read_env_value EURYPHOS_HTTPS_ENABLED)"
-  https_enabled="${https_enabled,,}"
+  local https_addr https_port https_name url
   https_addr="$(read_env_value EURYPHOS_HTTPS_LISTEN)"
-  https_addr="${https_addr:-:443}"
   https_port="${https_addr##*:}"
   https_name="$(read_env_value EURYPHOS_HTTPS_SERVER_NAME)"
+  url="https://${https_name}"
+  [[ "$https_port" == "443" ]] || url="https://${https_name}:${https_port}"
   ui_section "5/5  Installation complete"
   if systemctl is-active --quiet "$SERVICE" 2>/dev/null; then
-    ui_ok "Euryphos service is active; listener health checks passed."
+    ui_ok "Euryphos service is active; the HTTPS application health checks passed."
   else
-    ui_warn "The update is staged; the service was inactive before upgrade and remains stopped."
+    ui_warn "The updated service remains stopped because it was inactive before maintenance."
     ui_warn "Start it when ready with: systemctl start $SERVICE"
   fi
   printf '  Service:  systemctl status %s\n' "$SERVICE"
   printf '  Logs:     journalctl -u %s -f\n' "$SERVICE"
-  printf '  Accounts: local user accounts; manage them in Access.\n'
-  printf '  %sWeb and API access%s\n' "$UI_BOLD" "$UI_RESET"
-  addresses="$(hostname -I 2>/dev/null || true)"
-  for ip in $addresses; do
-    case "$ip" in *:*|127.*|169.254.*) continue ;; esac
-    api_host="$ip"
-    if [[ "$https_enabled" == "true" || "$https_enabled" == "1" || "$https_enabled" == "t" ]]; then
-      if [[ "$https_port" == "443" ]]; then
-        printf '  Browser:  https://%s/login\n' "${https_name:-<certificate-name>}"
-      else
-        printf '  Browser:  https://%s:%s/login\n' "${https_name:-<certificate-name>}" "$https_port"
-      fi
-    else
-      printf '  Web UI:   http://%s:%s/login\n' "$ip" "$port"
-    fi
-    if [[ "$api_port" == "80" ]]; then
-      api_base="http://${api_host}"
-    else
-      api_base="http://${api_host}:${api_port}"
-    fi
-    printf '  Agent/Setup API: %s\n' "$api_base"
-    found=1
-  done
-  if (( found == 0 )); then
-    if [[ "$https_enabled" == "true" || "$https_enabled" == "1" || "$https_enabled" == "t" ]]; then
-      if [[ "$https_port" == "443" ]]; then
-        printf '  Browser:  https://%s/login\n' "${https_name:-<certificate-name>}"
-      else
-        printf '  Browser:  https://%s:%s/login\n' "${https_name:-<certificate-name>}" "$https_port"
-      fi
-    else
-      printf '  Web UI:   http://<CT-IPv4>:%s/login\n' "$port"
-    fi
-    if [[ "$api_port" == "80" ]]; then
-      printf '  Agent/Setup API: http://<CT-IPv4>\n'
-    else
-      printf '  Agent/Setup API: http://<CT-IPv4>:%s\n' "$api_port"
-    fi
-    printf '  Find the CT IPv4 address in Proxmox or run: ip -4 -brief address\n'
-  fi
-  if [[ "$https_enabled" == "true" || "$https_enabled" == "1" || "$https_enabled" == "t" ]]; then
-    ui_ok "Browser HTTPS is enabled; secure session cookies are enforced."
-    ui_warn "The agent/Setup API remains plaintext HTTP on TCP ${api_port}; restrict it to trusted networks."
-    ui_warn "IPv4-only listeners: browser HTTPS TCP ${https_port}; agent/Setup API TCP ${api_port}."
-  elif [[ "$cookie_secure" == "true" ]]; then
+  printf '  Console:  %s/login\n' "$url"
+  printf '  Agent API: %s\n' "$url"
+  printf '  Setup API: %s\n' "$url"
+  printf '  HTTPS:    mandatory; TCP port 80 is not used by Euryphos.\n'
+  if [[ ! -s "${CONFIG_DIR}/pki/trust/trust-roots.pem" ]]; then
     printf '\n'
-    ui_warn "Secure cookies are enabled. Authenticated browser sessions require HTTPS."
-    ui_warn "Use a trusted HTTPS reverse proxy before normal browser login or external exposure."
-    ui_warn "Both listeners are IPv4-only: web UI TCP ${port}; agent/API TCP ${api_port}."
+    ui_warn "A standalone self-signed HTTPS certificate was generated."
+    ui_warn "Establish trust for this exact certificate on administrator browsers and each Agent; never bypass certificate warnings."
+    printf '  Export public certificate: sudo %s/current/euryphos-pki export-master-certificate\n' "$INSTALL_ROOT"
+    printf '  Agent install option:      --server-ca-file <copied-server-certificate.pem>\n'
+    printf '  Certificate fingerprint:  %s\n' "${HTTPS_CERT_FINGERPRINT:-inspect in Maintenance → Certificates}"
   else
-    printf '\n'
-    ui_warn "Secure cookies are disabled. Use the HTTP UI/API only on an isolated trusted network; enable HTTPS before exposure."
-    ui_warn "Both listeners are IPv4-only: web UI TCP ${port}; agent/API TCP ${api_port}."
+    ui_ok "A customer/Euryphos trusted CA bundle is installed; clients must retain normal chain and hostname validation."
   fi
-  ui_warn "Do not expose raw HTTP listeners directly to the public internet."
+  printf '\n'
+  ui_info "Use the exact HTTPS name above when enrolling Agents; it must match the server certificate SAN."
+  printf '  CT address: ip -4 -brief address\n'
 }
 
 case "$MODE" in
@@ -803,8 +756,6 @@ else
   tmp_config="$(mktemp "${CONFIG_DIR}/euryphos.env.XXXXXX")"
   cat > "$tmp_config" <<EOF
 EURYPHOS_DB_PATH=${DATA_DIR}/euryphos.db
-EURYPHOS_LISTEN=0.0.0.0:8080
-EURYPHOS_API_LISTEN=0.0.0.0:80
 EURYPHOS_AUTO_MIGRATE=true
 EURYPHOS_COOKIE_SECURE=true
 EURYPHOS_NATS_ENABLED=false
@@ -818,6 +769,45 @@ fi
 read_env_value() {
   local key="$1"
   awk -F= -v key="$key" '$1 == key { value=substr($0,index($0,"=")+1) } END { print value }' "$ENV_FILE"
+}
+
+detect_default_https_name() {
+  local fqdn address
+  fqdn="$(hostname -f 2>/dev/null || true)"
+  case "$fqdn" in ""|localhost|localhost.*) fqdn="" ;; esac
+  if [[ -n "$fqdn" && "$fqdn" == *.* ]]; then
+    printf '%s' "$fqdn"
+    return 0
+  fi
+  address="$(hostname -I 2>/dev/null | tr ' ' '\n' | awk '$0 ~ /^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$/ && $0 !~ /^127[.]/ && $0 !~ /^169[.]254[.]/ {print; exit}')"
+  [[ -n "$address" ]] || die "Could not determine a usable HTTPS DNS name or IP. Set EURYPHOS_HTTPS_SERVER_NAME in $ENV_FILE and rerun."
+  printf '%s' "$address"
+}
+
+configure_https_only_environment() {
+  local https_addr https_name port temporary
+  https_addr="${EURYPHOS_HTTPS_LISTEN:-$(read_env_value EURYPHOS_HTTPS_LISTEN)}"
+  https_addr="${https_addr:-0.0.0.0:443}"
+  port="${https_addr##*:}"
+  [[ "$port" =~ ^[0-9]{1,5}$ && "$port" -ge 1 && "$port" -le 65535 ]] ||
+    die "EURYPHOS_HTTPS_LISTEN must end with a valid TCP port number."
+  [[ "$port" != "80" ]] || die "TCP port 80 is prohibited for every Euryphos application listener."
+  https_name="${EURYPHOS_HTTPS_SERVER_NAME:-$(read_env_value EURYPHOS_HTTPS_SERVER_NAME)}"
+  https_name="${https_name:-$(detect_default_https_name)}"
+  [[ "$https_name" != *[[:space:]/?#@]* && -n "$https_name" ]] ||
+    die "EURYPHOS_HTTPS_SERVER_NAME must be one DNS name or IP address without whitespace, path, query or credentials."
+  temporary="$(mktemp "${CONFIG_DIR}/euryphos.env.XXXXXX")"
+  awk -F= '$1 !~ /^EURYPHOS_(LISTEN|API_LISTEN|HTTPS_ENABLED|HTTPS_LISTEN|HTTPS_SERVER_NAME|COOKIE_SECURE)$/' "$ENV_FILE" > "$temporary" ||
+    { rm -f "$temporary"; die "Could not stage HTTPS-only server configuration."; }
+  {
+    printf '\nEURYPHOS_HTTPS_LISTEN=%s\n' "$https_addr"
+    printf 'EURYPHOS_HTTPS_SERVER_NAME=%s\n' "$https_name"
+    printf 'EURYPHOS_COOKIE_SECURE=true\n'
+  } >> "$temporary"
+  chown root:root "$temporary"
+  chmod 0600 "$temporary"
+  mv -f "$temporary" "$ENV_FILE"
+  log "Configured one HTTPS-only application origin at https://$https_name (port $port); retired HTTP listener settings."
 }
 
 # The online-presence and stale-job values now live in the database-backed
@@ -982,6 +972,8 @@ if ! grep -q '^EURYPHOS_NATS_ENABLED=' "$ENV_FILE"; then
   chmod 0600 "$ENV_FILE"
   log "Added the disabled-by-default NATS client setting; no broker will be started or contacted."
 fi
+
+configure_https_only_environment
 
 DB_PATH="$(read_env_value EURYPHOS_DB_PATH)"
 DB_PATH="${DB_PATH:-${DATA_DIR}/euryphos.db}"
