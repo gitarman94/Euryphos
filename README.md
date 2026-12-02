@@ -18,7 +18,23 @@ Project documents:
 
 ## Enterprise readiness
 
-The server and agent are both active development projects, not a production-certified endpoint-management release. The server has a substantial SQLite inventory/group/job/Setup/PKI foundation; the companion agent currently has initial Linux/Windows inventory and service-control capabilities. Agent P5.1.1 HTTPS-by-default, P5.1.2 custom CA trust and P5.1.2a Linux first-enrollment CA bootstrap are merged and CI-validated. Device mTLS (local key/CSR, server issuance, dedicated mTLS listener and rotation/revocation), persistent agent transport, encrypted offline state, patch/software/configuration executors, Windows service lifecycle, end-to-end endpoint qualification, release/rollback and scale/HA validation remain outstanding. See the [cross-repository enterprise-readiness audit and next milestones](docs/IMPLEMENTATION_BACKLOG.md#cross-repository-enterprise-readiness-audit--2026-12-02).
+The server and agent are both active development projects, not a production-certified endpoint-management release. The server has a substantial SQLite inventory/group/job/Setup/PKI foundation; the companion agent currently has initial Linux/Windows inventory and service-control capabilities. Agent P5.1.1–P5.1.3b (HTTPS enforcement, customer CA trust, Linux local device key/CSR, approved certificate issuance and protected certificate receipt) are merged and CI-validated. The server-side P5.1.3c1 dedicated Agent mTLS listener is implemented on a feature branch and has passed its full 31-step push workflow, but is not merged or enabled by default. The Agent client has not switched to it; normal requests still use bearer HTTPS. Agent mTLS integration and Debian 13 endpoint qualification, certificate rotation/revocation, persistent agent transport, encrypted offline state, patch/software/configuration executors, Windows service lifecycle, release/rollback and scale/HA validation remain outstanding. See the [cross-repository enterprise-readiness audit and next milestones](docs/IMPLEMENTATION_BACKLOG.md#cross-repository-enterprise-readiness-audit--2026-12-02).
+
+### Optional Agent API mutual TLS listener
+
+The server-side Agent mTLS listener is currently an implementation-branch feature, disabled by default, and not yet a production deployment instruction. It requires a dedicated protected internal-service server certificate with service `agent` and a DNS SAN matching the configured server name. The generic Setup PKI workflow accepts this identity.
+
+When the server PR is merged and the Agent client P5.1.3c2 is ready, the intended configuration is:
+
+```ini
+EURYPHOS_AGENT_MTLS_ENABLED=true
+EURYPHOS_AGENT_MTLS_LISTEN=:8443
+EURYPHOS_AGENT_MTLS_SERVER_NAME=agent.example.com
+EURYPHOS_AGENT_MTLS_DEPLOYMENT_ID=deployment-01
+EURYPHOS_AGENT_MTLS_NODE_ID=api
+```
+
+This listener is separate from browser HTTPS and the legacy HTTP compatibility API. It requires verified endpoint client certificates and exposes only heartbeat, inventory and job-operation routes. It is not currently used by the Agent; do not enable it for a live fleet until the Agent mTLS client and Debian 13 end-to-end qualification are complete.
 
 ## Product responsibilities
 
