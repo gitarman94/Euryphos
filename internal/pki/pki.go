@@ -454,7 +454,7 @@ func ValidateSelfSignedBrowserCertificate(certPEM, privateKeyPEM []byte, identit
 	if !now.Before(leaf.NotAfter) || now.Before(leaf.NotBefore) {
 		return CertificateMetadata{}, errors.New("self-signed browser certificate is not currently valid")
 	}
-	if !bytes.Equal(leaf.RawSubject, leaf.RawIssuer) || leaf.CheckSignatureFrom(leaf) != nil {
+	if !bytes.Equal(leaf.RawSubject, leaf.RawIssuer) || leaf.CheckSignature(leaf.SignatureAlgorithm, leaf.RawTBSCertificate, leaf.Signature) != nil {
 		return CertificateMetadata{}, errors.New("browser fallback certificate is not self-signed")
 	}
 	if !exactSANMatch(leaf, identity) {
