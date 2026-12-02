@@ -1,8 +1,47 @@
-# Endpoint Certificate Renewal — Flow and State Transitions
+# Euryphos Certificate Lifecycles — Server HTTPS and Endpoint Identity
 
-**Scope:** Euryphos Server + Euryphos-Agent, P5.1.3d
+**Scope:** endpoint device-identity certificate renewal only (mTLS); this is separate from the server HTTPS certificate described above.
 **Snapshot:** 2026-12-02
 **Purpose:** Describe how an endpoint renews its device mTLS certificate without interrupting its current authenticated connection, and what remains before rotation is complete.
+
+**Snapshot:** 2026-12-02  
+**Repositories:** [Server](https://github.com/gitarman94/Euryphos) · [Agent](https://github.com/gitarman94/Euryphos-Agent)
+
+## Read this first: there are two different certificate jobs
+
+Euryphos uses certificates for two separate purposes. They must not be confused:
+
+| Certificate | What it protects | Where it is managed |
+|---|---|---|
+| **Server HTTPS certificate** | Browser-to-server and Agent-to-server encrypted connections; proves the server's identity | Initial Setup, then Server Maintenance for routine replacement |
+| **Endpoint identity certificate** | Identifies an individual Agent to the server when device mTLS is enabled | Agent + server device-identity lifecycle |
+
+**OWNER-APPROVED server requirement:** HTTPS is mandatory from first launch. Port 80 and plaintext HTTP are prohibited. During initial Setup, the operator can supply a trusted server certificate and matching private key. If unavailable, Setup must generate and install a self-signed server certificate. Setup/Maintenance must support routine certificate replacement on each server. A missing or invalid certificate must never cause HTTP fallback.
+
+A self-signed certificate encrypts traffic but is not automatically trusted. The server identity must be explicitly trusted by administrators and Agents, and normal certificate-chain and hostname verification must remain enabled. The trust-distribution method and exact generated certificate hierarchy remain open design decisions.
+
+### Simple server HTTPS certificate workflow
+
+~~~mermaid
+flowchart TD
+    A["Initial Setup or Server Maintenance"] --> B{"Trusted certificate supplied?"}
+    B -->|"Yes"| C["Import certificate, key and chain"]
+    B -->|"No"| D["Generate self-signed server certificate"]
+    C --> E["Validate key, names, dates and chain"]
+    D --> E
+    E --> F["Stage certificate without replacing active one"]
+    F --> G["Activate HTTPS identity"]
+    G --> H["Verify a fresh HTTPS connection"]
+    H --> I["Record audit event and retain rollback"]
+    E -->|"Invalid"| X["Stop; keep existing service identity"]
+    H -->|"Failed"| Y["Rollback to prior identity; keep HTTPS only"]
+~~~
+
+The desired operator experience is one guided process: provide or generate, validate, stage, activate, verify. Replacing a server certificate must not require reinstalling Euryphos. This workflow is an approved requirement, not a claim that every step is implemented today.
+
+**Current implementation gap:** the server still has opt-in browser HTTPS and a plaintext compatibility listener. The HTTPS-only requirement is not satisfied until all application listeners and loopback application endpoints use HTTPS and the port-80 listener is removed.
+
+## Endpoint identity certificate policy
 
 ## Owner-approved certificate policy
 
