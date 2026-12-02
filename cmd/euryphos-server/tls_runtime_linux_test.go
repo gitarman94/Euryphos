@@ -53,6 +53,53 @@ func TestLoadBrowserTLSConfigFromProtectedStore(t *testing.T) {
 	}
 }
 
+func TestLoadBrowserTLSConfigAcceptsSetupSelfSignedIdentity(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	identity := pki.Identity{
+		Purpose: pki.PurposeBrowserHTTPS, Service: "master",
+		DNSNames: []string{"console.example.test"},
+		IPAddresses: []string{"192.0.2.15"},
+	}
+	material, err := pki.GenerateSelfSignedBrowserCertificate(identity, now)
+	if err != nil {
+		t.Fatalf("generate Setup self-signed browser identity: %v", err)
+	}
+
+	base := t.TempDir()
+	if err := os.Chmod(base, 0700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := pki.NewProtectedStore(
+		filepath.Join(base, "pki"), uint32(os.Getuid()), uint32(os.Getgid()), uint32(os.Getgid()),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.StoreMasterKey(material.PrivateKeyPEM); err != nil {
+		t.Fatalf("store Setup browser key: %v", err)
+	}
+	if err := store.StoreMasterCertificate(material.CertificatePEM); err != nil {
+		t.Fatalf("store Setup browser certificate: %v", err)
+	}
+	if err := store.StoreTrustedRoots(material.CertificatePEM, now); err != nil {
+		t.Fatalf("store Setup browser trust anchor: %v", err)
+	}
+
+	config, err := loadBrowserTLSConfigFromStore(store, identity.DNSNames[0], now)
+	if err != nil {
+		t.Fatalf("load Setup self-signed browser identity: %v", err)
+	}
+	if len(config.Certificates) != 1 || config.Certificates[0].Leaf == nil {
+		t.Fatal("Setup self-signed certificate was not loaded into TLS config")
+	}
+	if !config.Certificates[0].Leaf.IsCA {
+		t.Fatal("Setup bootstrap trust anchor must be recognized as the explicitly trusted self-signed identity")
+	}
+	if config.MinVersion != tls.VersionTLS12 {
+		t.Fatalf("TLS minimum version=%d, want TLS 1.2", config.MinVersion)
+	}
+}
+
 func TestLoadBrowserTLSConfigFromProtectedStoreRejectsMissingCertificate(t *testing.T) {
 	base := t.TempDir()
 	if err := os.Chmod(base, 0700); err != nil {
