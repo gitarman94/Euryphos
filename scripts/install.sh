@@ -107,7 +107,7 @@ preflight_resources() {
   local disk_total_kib disk_free_kib disk_total_bytes disk_free_bytes
   local warnings=0
   ui_section "PRE-FLIGHT  System and resource checks"
-  ui_ok "Operating system: Debian ${VERSION_ID}; systemd is running."
+  ui_ok "Operating system: ${PLATFORM_ID} ${PLATFORM_VERSION}; package manager family: ${PLATFORM_PACKAGE_MANAGER}; systemd is running."
   ui_ok "Architecture: $(uname -m)."
   cpu_count="$(detect_cpu_count)"
   if (( cpu_count < 2 )); then
@@ -550,10 +550,13 @@ remove_installation() {
 }
 
 
-[[ "${EUID}" -eq 0 ]] || die "Run as root inside the Debian 13 Proxmox CT."
-[[ -r /etc/os-release ]] || die "Cannot identify the operating system."
-. /etc/os-release
-[[ "${ID:-}" == "debian" && "${VERSION_ID:-}" == "13" ]] || die "This installer targets Debian 13 only."
+[[ "${EUID}" -eq 0 ]] || die "Run as root inside a supported Linux server."
+PLATFORM_HELPER="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/platform.sh"
+[[ -r "$PLATFORM_HELPER" ]] || die "The platform detection helper is missing."
+. "$PLATFORM_HELPER"
+PLATFORM_INFO="$(euryphos_platform_info /etc/os-release)" || die "Cannot identify the operating system."
+IFS="|" read -r PLATFORM_FAMILY PLATFORM_ID PLATFORM_VERSION PLATFORM_PACKAGE_MANAGER PLATFORM_STATUS <<< "$PLATFORM_INFO"
+[[ "$PLATFORM_STATUS" == "supported" ]] || die "Detected ${PLATFORM_ID:-unknown} ${PLATFORM_VERSION:-unknown} (${PLATFORM_FAMILY}); this installer currently supports Debian 13 only. RHEL-family 9/10 is recognized but its deployment adapter is not implemented."
 [[ -d /run/systemd/system ]] || die "systemd is not running. Enable systemd in the Proxmox CT before installing."
 
 ui_header
