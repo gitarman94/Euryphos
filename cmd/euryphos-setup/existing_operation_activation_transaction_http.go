@@ -674,8 +674,7 @@ if [[ "$active_state" == active ]]; then
   https_listen_addr="$(awk -F= '$1 == "EURYPHOS_HTTPS_LISTEN" {v=substr($0,index($0,"=")+1)} END {print v}' "$config_file")"
   https_listen_addr="${https_listen_addr:-0.0.0.0:443}"
   https_port="${https_listen_addr##*:}"
-  trust_bundle="/etc/euryphos/pki/trust/trust-roots.pem"
-  [[ -s "$trust_bundle" ]] || trust_bundle="/etc/euryphos/pki/services/master/tls.crt"
+  trust_bundle="/etc/euryphos/pki/services/master/tls.crt"
   [[ -n "$https_server_name" && "$https_server_name" != *[!A-Za-z0-9.:-]* &&
      "$https_port" =~ ^[0-9]{1,5}$ && "$https_port" -gt 0 && "$https_port" -le 65535 &&
      "$https_port" != "80" && -s "$trust_bundle" ]] || exit 49
