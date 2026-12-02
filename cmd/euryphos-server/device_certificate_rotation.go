@@ -195,7 +195,7 @@ func (s *Server) stageDeviceCertificateRenewal(w http.ResponseWriter, r *http.Re
 }
 
 func validateDeviceCertificateRenewalRequest(deviceID string, csrPEM []byte) (string, error) {
-	if !validEndpointDeviceID(deviceID) || len(csrPEM) == 0 || len(csrPEM) > maxEndpointDeviceCSRBytes {
+	if len(deviceID) == 0 || len(csrPEM) == 0 || len(csrPEM) > maxEndpointDeviceCSRBytes {
 		return "", errors.New("device certificate renewal request is invalid")
 	}
 	if err := pki.ValidateEndpointDeviceCSR(csrPEM, deviceID); err != nil {
