@@ -16,7 +16,6 @@ This lifecycle document separates **OWNER-APPROVED** requirements, **CURRENT IMP
 **OPEN OWNER DECISION:** mandatory mTLS after enrollment, bootstrap/recovery authentication, dedicated API hostname/listener, removal of the HTTP test exception, formal government/defense assurance baseline, and whether Agent transport should ever use NATS. Do not implement these choices by assumption.
 
 ## 1. How to read the diagrams
-## 1. How to read the diagrams
 
 | Label | Meaning |
 |---|---|
