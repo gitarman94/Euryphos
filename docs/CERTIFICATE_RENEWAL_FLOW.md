@@ -114,33 +114,35 @@ flowchart TD
 
 ## Request and response sequence
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Agent as Euryphos-Agent
-    participant TLS as Dedicated mTLS listener
-    participant API as Server renewal handler
-    participant PKI as Protected issuing PKI
-    participant DB as SQLite
+~~~mermaid
+flowchart TD
+    Cycle["Agent renewal cycle"] --> Config{"Dedicated mTLS transport configured?"}
+    Config -->|"No"| Keep["Keep current identity; no renewal request"]
+    Config -->|"Yes"| Active["Validate active key and certificate"]
+    Active --> Valid{"Active certificate valid and not expired?"}
+    Valid -->|"No"| Recovery["Stop; administrator recovery required"]
+    Valid -->|"Yes"| Window{"Inside renewal window? Current code uses 30 days"}
+    Window -->|"No"| Later["Keep active identity; check on a later cycle"]
+    Window -->|"Yes"| Stage["Create or reuse protected staged P-256 key and CSR"]
+    Stage --> Submit["POST renewal CSR over dedicated mTLS"]
+    Submit --> Peer["Server verifies the active device certificate"]
+    Peer --> Device{"Approved canonical device and active identity?"}
+    Device -->|"No"| Reject["Reject request; keep active identity"]
+    Device -->|"Yes"| Policy{"Current certificate eligible and CSR valid for this device?"}
+    Policy -->|"No"| Reject
+    Policy -->|"Yes"| Issue["Issue replacement certificate"]
+    Issue --> Record["Persist one staged rotation record and audit event"]
+    Record --> Return["Return staged chain and rotation ID"]
+    Return --> Check["Agent verifies identity, chain, key match and metadata"]
+    Check --> Match{"All certificate checks pass?"}
+    Match -->|"No"| Fail["Fail closed; retain active identity"]
+    Match -->|"Yes"| Save["Store staged certificate and rotation ID separately"]
+    Save --> Staged["Staged only; active certificate remains in use"]
+~~~
 
-    Agent->>Agent: Validate active identity
-    Agent->>Agent: Reuse or generate protected staged key and CSR
-    Agent->>TLS: POST /api/v1/devices/{id}/identity/certificate/renewal
-    Note over Agent,TLS: Current active client certificate; no bearer Authorization header
-    TLS->>API: Forward only after verified TLS client authentication
-    API->>DB: Check approved canonical device and active certificate record
-    API->>API: Check not expired and within the configured renewal window (current code hard-codes 30 days)
-    API->>PKI: Validate exact device CSR and issue replacement
-    PKI-->>API: Leaf plus issuing intermediate
-    API->>API: Validate certificate identity, dates and extended lifetime
-    API->>DB: Insert staged rotation record and audit event
-    API-->>Agent: Staged chain, rotation ID, prior fingerprint and metadata
-    Note over API,DB: Exact retries return the same staged record; a competing CSR conflicts
-    Agent->>Agent: Validate chain against staged private key and response metadata
-    Agent->>Agent: Store staged files separately; persist rotation ID
-    Note over Agent,DB: Active key, CSR and certificate are not replaced or revoked
-    Note over Agent,DB: Activation and old-certificate revocation are future milestones
-```
+An exact retry with the same CSR and previous active fingerprint returns the existing staged record. A different CSR conflicts while that device has a staged rotation. The Server does not store the replacement private key. The Agent stores its staged key and public chain separately from the active identity.
+
+**This flow ends at staging.** Proof-of-possession activation, recoverable cutover, old-certificate revocation and CRL publication are later milestones; none is implied by a successful staging response.
 
 ## Server-side checks
 
