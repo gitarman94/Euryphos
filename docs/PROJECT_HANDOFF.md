@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-02 (Server P1.7.2.1–2.3 and PRs #42–#47 through the merged P5.1.3b documentation update have passed CI. Agent P5.1.1–P5.1.3b PRs #1–#6 are merged; Agent post-merge P5.1.3b #46885041518 passed. Server P5.1.3b PR #46 post-merge #46885718604 passed. Server P5.1.3c1 dedicated mTLS listener is implemented on branch `feature/p5-1-3c1-agent-mtls-server-listener`, head `7aa4fc47a2f4efcce7e80220e247cdca646743bc`; full push CI #46890065233 passed, but PR/merge and Agent client integration remain outstanding. Production mTLS and real Debian 13 endpoint qualification have not been demonstrated.)
+**Snapshot date:** 2026-12-02 (Server P1.7.2.1–2.3 and PRs #42–#47 through the merged P5.1.3b documentation update have passed CI. Agent P5.1.1–P5.1.3b PRs #1–#6 are merged; Agent post-merge P5.1.3b #46885041518 passed. Server P5.1.3b PR #46 post-merge #46885718604 passed. Server P5.1.3c1 dedicated mTLS listener is under review in PR #48 from branch `feature/p5-1-3c1-agent-mtls-server-listener`. Push CI #46890065233 passed all 31 steps on prior head `7aa4fc47a2f4efcce7e80220e247cdca646743bc`; PR head `56c92fff59de059030b8ffec01d719c78da0ad67` still requires current-head validation before merge. Agent P5.1.3c2 client transport is under review in Euryphos-Agent PR #7; the cross-repository handshake remains outstanding. Production mTLS and real Debian 13 endpoint qualification have not been demonstrated.)
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -25,8 +25,8 @@ This document deliberately consolidates the product definition, architecture dec
 
 ### Exact mTLS transition order
 
-1. Complete/merge Server P5.1.3c1 after current-head PR validation.
-2. Implement Agent P5.1.3c2 with a dedicated client-certificate HTTP client and explicit mTLS URL/configuration. No bearer fallback when mTLS is enabled; enrollment/certificate acquisition remain on the existing bearer HTTPS route.
+1. Complete current-head validation and merge Server P5.1.3c1 (PR #48).
+2. Complete review/CI and merge Agent P5.1.3c2 (Euryphos-Agent PR #7). It routes device traffic to the dedicated listener and sends no bearer token when mTLS is enabled; enrollment/certificate acquisition remain on the existing HTTPS origin.
 3. Run P5.1.3c3 on disposable Debian 13 endpoints: prove a valid client works and bearer-only, missing, wrong-device, pending, merged, expired and CRL-revoked certificates fail. Verify the browser console and Setup tunnel are unaffected.
 4. Only after those results should P5.1.3d certificate renewal/rotation/CRL lifecycle be completed and the persistent NATS/WSS Agent transport be built on per-device identities.
 
