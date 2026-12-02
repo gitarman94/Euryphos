@@ -267,7 +267,7 @@ Static groups have explicit membership. Dynamic groups use a bounded allowlist o
 
 ### Communication topology
 
-The Agent uses authenticated request/response polling for heartbeat, inventory, job claims and results. Version negotiation, retry/backoff, token rotation and replay protection remain open. **Main-branch ingress:** browser HTTPS is opt-in and the default API listener on TCP 80 is plaintext. PR #52 replaces that layout with mandatory HTTPS; Setup's health-check, first-admin, existing-deployment preflight, handoff redemption and PKI receipt calls still require conversion to verified HTTPS. Agent NATS transport is not approved.
+The Agent uses authenticated request/response polling for heartbeat, inventory, job claims and results. Version negotiation, retry/backoff, token rotation and replay protection remain open. **Main-branch ingress:** browser HTTPS is opt-in and the default API listener on TCP 80 is plaintext. PR #52 replaces that layout with mandatory HTTPS; Setup's health, first-admin, existing-deployment inspection, handoff and PKI receipt calls still target port 80. Agent NATS transport is not approved.
 
 ## P1.6.4.4f — explicit NATS service activation and recovery (merged PR #20)
 
@@ -1796,7 +1796,7 @@ P1.7.2.1, P1.7.2.2 and P1.7.2.3 are merged (PRs #39, #40 and #41). The next work
 - Regression tests cover the bootstrap chain and EKU/key-usage boundaries, create-once idempotence, partial-state rejection, server TLS loading, no HTTP browser downgrade, Setup TLS and port-443 preflight.
 
 ### Required review and qualification
-1. **Implementation blocker:** cmd/euryphos-setup/http.go still calls the Master health and first-admin endpoints at http://127.0.0.1:80. The server branch no longer opens port 80. Convert both to CA-verified HTTPS and add tests before treating the branch as complete.
+1. **Implementation blocker:** `http.go` uses port 80 for post-install health and first-admin bootstrap; `live_inspection.go` uses it for existing-deployment health; `maintenance_handoff.go` uses it for handoff redemption and PKI audit receipts. PR #52's server no longer binds port 80. Migrate all five paths to HTTPS with CA/hostname verification and test each flow.
 2. **Owner design review:** the branch chooses a separate bootstrap CA plus a server leaf. DEC-052 approves a self-signed HTTPS fallback, but the leaf-versus-local-CA topology was previously recorded as an open design choice. Confirm that this separation is acceptable before merge.
 3. **Operator UX review:** the workstation Setup UI uses an ephemeral self-signed local certificate, so a browser warning can appear. Confirm that this is acceptable for a loopback-only, per-process Setup session.
 4. **CI:** final-head `go test ./...`, `go vet ./...`, shell syntax and build/cross-build jobs must pass. Current results must be checked against the final branch SHA; a prior run on an older commit is not sufficient.
