@@ -663,7 +663,7 @@ func exactSANMatch(cert *x509.Certificate, identity Identity) bool {
 }
 
 func validService(value string) bool {
-	return value == "master" || value == "nats"
+	return value == "master" || value == "nats" || value == "agent"
 }
 
 func validIdentifier(value string) bool {

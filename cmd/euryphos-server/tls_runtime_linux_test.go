@@ -4,6 +4,9 @@ package main
 
 import (
 	"crypto/x509"
+	"crypto/tls"
+	"net/http"
+	"net/http/httptest"
 	"encoding/pem"
 	"math/big"
 	"os"
@@ -123,3 +126,118 @@ func TestLoadBrowserTLSConfigKeepsCustomerPKIIndependentOfInternalCRL(t *testing
 		t.Fatalf("customer-PKI browser identity was incorrectly made dependent on the internal CRL: %v",err)
 	}
 }
+
+func TestLoadAgentAPIMTLSConfigRequiresDedicatedIdentityAndCurrentCRL(t *testing.T) {
+	fixture := newMaintenancePKIFixture(t)
+	identity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceServer, Service: "agent",
+		DeploymentID: "dep-test", NodeID: "api",
+		DNSNames: []string{"agent.example.test"},
+	}
+	if _, err := loadAgentAPIMTLSConfigFromStore(fixture.store, identity, fixture.now); err == nil {
+		t.Fatal("Agent API TLS identity was accepted without a current CRL")
+	}
+	caChain, err := fixture.store.ReadCAChain()
+	if err != nil { t.Fatal(err) }
+	issuer, err := parseFirstCertificate(caChain)
+	if err != nil { t.Fatal(err) }
+	issuerPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: issuer.Raw})
+	crl, err := pki.CreateCertificateRevocationList(issuerPEM, fixture.intermediateKey, nil,
+		big.NewInt(1), fixture.now.Add(-time.Minute), fixture.now.Add(24*time.Hour))
+	if err != nil { t.Fatal(err) }
+	if err := fixture.store.StoreCertificateRevocationList(crl, fixture.now); err != nil { t.Fatal(err) }
+
+	config, err := loadAgentAPIMTLSConfigFromStore(fixture.store, identity, fixture.now)
+	if err != nil { t.Fatalf("valid Agent API mTLS identity was rejected: %v", err) }
+	if config.ClientAuth != tls.RequireAndVerifyClientCert {
+		t.Fatalf("Agent API ClientAuth=%v, want RequireAndVerifyClientCert", config.ClientAuth)
+	}
+	if config.ClientCAs == nil {
+		t.Fatal("Agent API TLS config has no client CA pool")
+	}
+	if config.MinVersion != tls.VersionTLS12 {
+		t.Fatalf("Agent API minimum TLS version=%d, want TLS 1.2", config.MinVersion)
+	}
+	if len(config.Certificates) != 1 {
+		t.Fatalf("Agent API server certificate count=%d, want 1", len(config.Certificates))
+	}
+	if _, err := loadAgentAPIMTLSConfigFromStore(fixture.store, pki.Identity{
+		Purpose: pki.PurposeInternalServiceServer, Service: "master",
+		DeploymentID: "dep-test", NodeID: "api", DNSNames: []string{"agent.example.test"},
+	}, fixture.now); err == nil {
+		t.Fatal("browser/master identity was accepted for the Agent API listener")
+	}
+}
+
+func TestLoadBrowserTLSConfigDoesNotRequireEndpointClientCertificate(t *testing.T) {
+	fixture := newMaintenancePKIFixture(t)
+	caChain, err := fixture.store.ReadCAChain()
+	if err != nil { t.Fatal(err) }
+	issuer, err := parseFirstCertificate(caChain)
+	if err != nil { t.Fatal(err) }
+	issuerPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: issuer.Raw})
+	crl, err := pki.CreateCertificateRevocationList(issuerPEM, fixture.intermediateKey, nil,
+		big.NewInt(1), fixture.now.Add(-time.Minute), fixture.now.Add(24*time.Hour))
+	if err != nil { t.Fatal(err) }
+	if err := fixture.store.StoreCertificateRevocationList(crl, fixture.now); err != nil { t.Fatal(err) }
+	config, err := loadBrowserTLSConfigFromStore(fixture.store, "console.example.test", fixture.now)
+	if err != nil { t.Fatal(err) }
+	if config.ClientAuth != tls.NoClientCert {
+		t.Fatalf("browser listener ClientAuth=%v, want NoClientCert", config.ClientAuth)
+	}
+}
+func TestAgentAPIMTLSHandshakeRequiresDeviceCertificate(t *testing.T) {
+	fixture := newMaintenancePKIFixture(t)
+	caChain, err := fixture.store.ReadCAChain()
+	if err != nil { t.Fatal(err) }
+	issuer, err := parseFirstCertificate(caChain)
+	if err != nil { t.Fatal(err) }
+	issuerPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: issuer.Raw})
+	crl, err := pki.CreateCertificateRevocationList(issuerPEM, fixture.intermediateKey, nil,
+		big.NewInt(10), fixture.now.Add(-time.Minute), fixture.now.Add(24*time.Hour))
+	if err != nil { t.Fatal(err) }
+	if err := fixture.store.StoreCertificateRevocationList(crl, fixture.now); err != nil { t.Fatal(err) }
+
+	identity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceServer, Service: "agent",
+		DeploymentID: "dep-test", NodeID: "api", DNSNames: []string{"agent.example.test"},
+	}
+	serverTLS, err := loadAgentAPIMTLSConfigFromStore(fixture.store, identity, fixture.now)
+	if err != nil { t.Fatalf("load Agent API mTLS config: %v", err) }
+	httpsServer := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	httpsServer.TLS = serverTLS
+	httpsServer.StartTLS()
+	defer httpsServer.Close()
+
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(fixture.rootPEM) { t.Fatal("test root certificate could not be added") }
+	withoutCertificate := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{
+		RootCAs: roots, ServerName: "agent.example.test", MinVersion: tls.VersionTLS12,
+	}}}
+	if response, err := withoutCertificate.Get(httpsServer.URL); err == nil {
+		if response != nil { _ = response.Body.Close() }
+		t.Fatal("Agent API mTLS listener accepted a TLS connection without a client certificate")
+	}
+
+	deviceIdentity := pki.Identity{Purpose: pki.PurposeEndpointDevice, Service: "agent", NodeID: "device_tls_test"}
+	deviceRequest, err := pki.GenerateServiceCSR(deviceIdentity)
+	if err != nil { t.Fatal(err) }
+	leafPEM, err := pki.IssueServiceCertificate(issuerPEM, fixture.intermediateKey, deviceRequest.CSRPEM, deviceIdentity, time.Now().UTC())
+	if err != nil { t.Fatal(err) }
+	clientChain := append(append([]byte(nil), leafPEM...), issuerPEM...)
+	clientPair, err := tls.X509KeyPair(clientChain, deviceRequest.PrivateKeyPEM)
+	if err != nil { t.Fatal(err) }
+	withCertificate := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{
+		RootCAs: roots, ServerName: "agent.example.test", MinVersion: tls.VersionTLS12,
+		Certificates: []tls.Certificate{clientPair},
+	}}}
+	response, err := withCertificate.Get(httpsServer.URL)
+	if err != nil { t.Fatalf("Agent API mTLS listener rejected a valid endpoint client certificate: %v", err) }
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusNoContent {
+		t.Fatalf("mTLS request status=%d, want %d", response.StatusCode, http.StatusNoContent)
+	}
+}
+

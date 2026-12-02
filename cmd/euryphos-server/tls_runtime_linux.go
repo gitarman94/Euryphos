@@ -35,6 +35,67 @@ func newProtectedServicePKIStore() (*pki.ProtectedStore, error) {
 	return store, nil
 }
 
+// loadAgentAPIMTLSConfig loads the server identity dedicated to device
+// traffic. It is intentionally separate from the browser HTTPS certificate
+// and requires an independently provisioned internal-service identity.
+func loadAgentAPIMTLSConfig(deploymentID, nodeID, serverName string, now time.Time) (*tls.Config, error) {
+	store, err := newProtectedServicePKIStore()
+	if err != nil {
+		return nil, err
+	}
+	identity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceServer, Service: "agent",
+		DeploymentID: deploymentID, NodeID: nodeID, DNSNames: []string{serverName},
+	}
+	return loadAgentAPIMTLSConfigFromStore(store, identity, now)
+}
+
+// loadAgentAPIMTLSConfigFromStore keeps the protected-store contract testable
+// without reading system PKI paths. It deliberately requires verified client
+// certificates and never shares the browser HTTPS configuration.
+func loadAgentAPIMTLSConfigFromStore(store *pki.ProtectedStore, identity pki.Identity, now time.Time) (*tls.Config, error) {
+	if store == nil {
+		return nil, errors.New("protected PKI store is not configured")
+	}
+	if identity.Purpose != pki.PurposeInternalServiceServer || identity.Service != "agent" {
+		return nil, errors.New("Agent API listener requires the dedicated agent internal-service server identity")
+	}
+	keyPEM, err := store.ReadIdentityKey(identity)
+	if err != nil {
+		return nil, fmt.Errorf("read protected Agent API server private key: %w", err)
+	}
+	defer wipeTLSMaterial(keyPEM)
+	certPEM, err := store.ReadIdentityCertificate(identity)
+	if err != nil {
+		return nil, fmt.Errorf("read protected Agent API server certificate: %w", err)
+	}
+	rootsPEM, err := store.ReadTrustedRoots()
+	if err != nil {
+		return nil, fmt.Errorf("read protected endpoint device trust roots: %w", err)
+	}
+	crlPEM, err := store.ReadCertificateRevocationList()
+	if err != nil {
+		return nil, fmt.Errorf("read protected internal certificate revocation list: %w", err)
+	}
+	if _, _, err := pki.ValidateIdentityCertificateWithCRL(certPEM, keyPEM, rootsPEM, crlPEM, identity, now); err != nil {
+		return nil, fmt.Errorf("validate protected Agent API server identity and revocation: %w", err)
+	}
+	pair, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		return nil, fmt.Errorf("load Agent API server certificate/key pair: %w", err)
+	}
+	clientRoots := x509.NewCertPool()
+	if !clientRoots.AppendCertsFromPEM(rootsPEM) {
+		return nil, errors.New("protected endpoint device trust bundle contains no trusted certificates")
+	}
+	return &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		Certificates: []tls.Certificate{pair},
+		ClientAuth: tls.RequireAndVerifyClientCert,
+		ClientCAs: clientRoots,
+	}, nil
+}
+
 func loadMasterBrowserTLSConfig(serverName string, now time.Time) (*tls.Config, error) {
 	store, err := newProtectedServicePKIStore()
 	if err != nil {
@@ -121,4 +182,25 @@ func wipeTLSMaterial(value []byte) {
 	for i := range value {
 		value[i] = 0
 	}
+}
+
+func loadDeviceCertificateRevocationMaterial() ([]byte, []byte, error) {
+	store, err := newProtectedServicePKIStore()
+	if err != nil {
+		return nil, nil, err
+	}
+	caChain, err := store.ReadCAChain()
+	if err != nil {
+		return nil, nil, fmt.Errorf("read installed Euryphos issuing CA chain: %w", err)
+	}
+	issuer, err := parseFirstCertificate(caChain)
+	if err != nil {
+		return nil, nil, fmt.Errorf("parse installed Euryphos issuing intermediate: %w", err)
+	}
+	issuerPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: issuer.Raw})
+	crlPEM, err := store.ReadCertificateRevocationList()
+	if err != nil {
+		return nil, nil, fmt.Errorf("read current Euryphos certificate revocation list: %w", err)
+	}
+	return issuerPEM, crlPEM, nil
 }

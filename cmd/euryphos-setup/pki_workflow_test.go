@@ -139,6 +139,18 @@ func TestSetupInternalServiceIdentitySeparatesPurposeAndRequiresDeploymentBindin
 	if natsServer.Service != "nats" || len(natsServer.DNSNames) != 1 {
 		t.Fatalf("unexpected NATS server identity: %#v", natsServer)
 	}
+	agentServer, err := setupInternalServiceIdentity(setupPKIServiceIdentityRequest{
+		Service: "agent", Purpose: pki.PurposeInternalServiceServer,
+		DeploymentID: "deployment-01", NodeID: "api",
+		DNSNames: []string{"agent.example.test"},
+	})
+	if err != nil {
+		t.Fatalf("valid Agent API server identity rejected by Setup PKI workflow: %v", err)
+	}
+	if agentServer.Service != "agent" || agentServer.Purpose != pki.PurposeInternalServiceServer ||
+		len(agentServer.DNSNames) != 1 || agentServer.DNSNames[0] != "agent.example.test" {
+		t.Fatalf("unexpected Agent API server identity: %#v", agentServer)
+	}
 	cases := []setupPKIServiceIdentityRequest{
 		{Service: "nats", Purpose: pki.PurposeInternalServiceClient, DeploymentID: "deployment-01", NodeID: "master-01", DNSNames: []string{"nats.example.test"}},
 		{Service: "sql", Purpose: pki.PurposeInternalServiceServer, DeploymentID: "deployment-01", NodeID: "master-01", DNSNames: []string{"sql.example.test"}},
