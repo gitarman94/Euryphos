@@ -43,7 +43,7 @@ euryphos_install_selinux_policy_build_dependency() {
       dnf install -y --setopt=gpgcheck=1 selinux-policy-devel make
       ;;
     *)
-      printf 'SELinux policy compilation is not configured for package manager: %s\\n' "$manager" >&2
+      printf 'SELinux policy compilation is not configured for package manager: %s\n' "$manager" >&2
       return 2
       ;;
   esac
