@@ -159,17 +159,22 @@ func runEnsureMasterHTTPSIdentity(args []string) error {
 	if keyErr == nil && certErr == nil {
 		now := time.Now().UTC()
 		var metadata pki.CertificateMetadata
+		certificateType := ""
 		roots, rootsErr := store.ReadTrustedRoots()
 		switch {
 		case rootsErr == nil:
 			metadata, err = pki.ValidateIdentityCertificate(cert, key, roots, identity, now)
-			if err != nil {
+			if err == nil {
+				certificateType = "ca_issued"
+			} else {
 				// A standalone self-signed leaf is an approved fallback even when
 				// the deployment also has unrelated internal CA trust roots.
 				metadata, err = pki.ValidateSelfSignedBrowserCertificate(cert, key, identity, now)
+				if err == nil { certificateType = "self_signed" }
 			}
 		case isPKIPathMissing(rootsErr):
 			metadata, err = pki.ValidateSelfSignedBrowserCertificate(cert, key, identity, now)
+			if err == nil { certificateType = "self_signed" }
 		default:
 			err = fmt.Errorf("read Master HTTPS trust roots: %w", rootsErr)
 		}
@@ -177,7 +182,7 @@ func runEnsureMasterHTTPSIdentity(args []string) error {
 			return fmt.Errorf("existing Master HTTPS identity is invalid for %s: %w", *serverName, err)
 		}
 		return json.NewEncoder(os.Stdout).Encode(map[string]any{
-			"status":"existing","server_name":*serverName,
+			"status":"existing","server_name":*serverName,"certificate_type":certificateType,
 			"fingerprint_sha256":metadata.FingerprintSHA256,"not_after":metadata.NotAfter,
 		})
 	}
@@ -197,7 +202,7 @@ func runEnsureMasterHTTPSIdentity(args []string) error {
 	if err != nil { return fmt.Errorf("validate generated Master HTTPS identity: %w", err) }
 	return json.NewEncoder(os.Stdout).Encode(map[string]any{
 		"status":"generated",
-		"server_name":*serverName,
+		"server_name":*serverName,"certificate_type":"self_signed",
 		"fingerprint_sha256":metadata.FingerprintSHA256,
 		"not_after":metadata.NotAfter,
 	})
