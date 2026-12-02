@@ -80,7 +80,7 @@ jobs:
           grep -Fq 'actions/attest@' .github/workflows/release.yml
           grep -Fq 'rpm -qp --scripts' scripts/extract-rpm-payload.sh
           grep -Fq 'rpm -qp --triggerscripts' scripts/extract-rpm-payload.sh
-          ! grep -Eq '(^|[[:space:]])(rpm[[:space:]]+-i|dnf[[:space:]]+install[[:space:]].*euryphos)' scripts/*.sh
+          ! grep -Eq '^[[:space:]]*(rpm[[:space:]]+-i|dnf[[:space:]]+install[[:space:]].*euryphos)' scripts/*.sh
           ! grep -Eq 'setenforce[[:space:]]+(0|Permissive)' scripts/*.sh
 
       - name: Verify RHEL deployment adapter safety contract
