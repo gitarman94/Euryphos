@@ -198,10 +198,16 @@ func TestDeviceCertificateRenewalRequiresMTLS(t *testing.T) {
 	defer cleanup()
 	addDeviceMTLSCertificateRecord(t, server, deviceID, cert, now)
 
-	response := sendDeviceCertificateRenewalRequest(t, deviceMTLSRoutes(server), deviceID,
-		cert, newEndpointRenewalCSR(t, deviceID), false)
+	handler := deviceMTLSRoutes(server)
+	csrPEM := newEndpointRenewalCSR(t, deviceID)
+	response := sendDeviceCertificateRenewalRequest(t, handler, deviceID, cert, csrPEM, false)
 	if response.Code != http.StatusUnauthorized {
 		t.Fatalf("bearer/unauthenticated renewal request status=%d body=%s", response.Code, response.Body.String())
+	}
+
+	valid := sendDeviceCertificateRenewalRequest(t, handler, deviceID, cert, csrPEM, true)
+	if valid.Code != http.StatusConflict || !strings.Contains(valid.Body.String(), "device_certificate_renewal_not_due") {
+		t.Fatalf("valid device certificate did not reach renewal policy: status=%d body=%s", valid.Code, valid.Body.String())
 	}
 }
 
