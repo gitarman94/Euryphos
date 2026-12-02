@@ -1,6 +1,9 @@
 package main
 
 import (
+	"crypto/tls"
+	"crypto/x509"
+	"net" 
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,6 +12,39 @@ import (
 	"testing"
 	"time"
 )
+
+func TestSetupLocalUIRequiresHTTPS(t *testing.T) {
+	handler:=requireHTTPS(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){ w.WriteHeader(http.StatusNoContent) }))
+	clear:=httptest.NewRequest(http.MethodGet,"http://127.0.0.1/",nil)
+	clearRecorder:=httptest.NewRecorder()
+	handler.ServeHTTP(clearRecorder,clear)
+	if clearRecorder.Code!=http.StatusUpgradeRequired { t.Fatalf("cleartext Setup request status=%d want=%d",clearRecorder.Code,http.StatusUpgradeRequired) }
+	secure:=httptest.NewRequest(http.MethodGet,"https://127.0.0.1/",nil)
+	if secure.TLS==nil { secure.TLS=&tls.ConnectionState{} }
+	secureRecorder:=httptest.NewRecorder()
+	handler.ServeHTTP(secureRecorder,secure)
+	if secureRecorder.Code!=http.StatusNoContent { t.Fatalf("HTTPS Setup request status=%d want=%d",secureRecorder.Code,http.StatusNoContent) }
+}
+
+func TestGenerateSetupHTTPSIdentityIsLoopbackBoundAndSelfSigned(t *testing.T) {
+	now:=time.Date(2026,12,2,12,0,0,0,time.UTC)
+	config,certificatePEM,fingerprint,err:=generateSetupHTTPSIdentity("127.0.0.1",now)
+	if err!=nil { t.Fatal(err) }
+	if config.MinVersion!=tls.VersionTLS12 || len(config.Certificates)!=1 || config.Certificates[0].Leaf==nil {
+		t.Fatalf("unexpected local Setup TLS configuration: %+v",config)
+	}
+	leaf:=config.Certificates[0].Leaf
+	if leaf.IsCA || !leaf.BasicConstraintsValid || len(leaf.ExtKeyUsage)!=1 || leaf.ExtKeyUsage[0]!=x509.ExtKeyUsageServerAuth {
+		t.Fatalf("local Setup certificate has invalid constraints or EKU: %+v",leaf)
+	}
+	if err:=leaf.VerifyHostname("127.0.0.1");err!=nil { t.Fatalf("certificate does not cover IPv4 loopback: %v",err) }
+	if err:=leaf.VerifyHostname("localhost");err!=nil { t.Fatalf("certificate does not cover localhost: %v",err) }
+	if err:=leaf.CheckSignature(leaf.SignatureAlgorithm,leaf.RawTBSCertificate,leaf.Signature);err!=nil {
+		t.Fatalf("local Setup certificate is not self-signed: %v",err)
+	}
+	if net.ParseIP("::1")==nil { t.Fatal("IPv6 loopback parser unavailable") }
+	if len(fingerprint)!=64 || len(certificatePEM)==0 { t.Fatal("certificate fingerprint or PEM output is missing") }
+}
 
 func TestLocalSetupTokenRequired(t *testing.T) {
 	app := newSetupApp("local-token")
