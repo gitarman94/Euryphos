@@ -132,7 +132,7 @@ allow euryphos_nats_t euryphos_nats_journal_t:file { getattr open read };
 allow euryphos_nats_t self:tcp_socket create_stream_socket_perms;
 corenet_tcp_bind_generic_node(euryphos_nats_t)
 corenet_tcp_sendrecv_generic_node(euryphos_nats_t)
-NATS loopback-only interface access (no generic external interface permission).
+# NATS loopback-only interface access (no generic external interface permission).
 optional_policy(`
   gen_require(`
     type lo_netif_t;
@@ -188,7 +188,7 @@ allow euryphos_pki_t self:capability { dac_override dac_read_search chown fowner
 # Activation probes are restricted to the local Master/NATS TCP listeners.
 allow euryphos_pki_t self:tcp_socket create_stream_socket_perms;
 allow euryphos_pki_t node_t:node { tcp_send tcp_recv sendto recvfrom };
-PKI recovery/health probes are limited to the loopback interface.
+# PKI recovery/health probes are limited to the loopback interface.
 optional_policy(`
   gen_require(`
     type lo_netif_t;
