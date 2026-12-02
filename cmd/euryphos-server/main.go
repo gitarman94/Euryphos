@@ -409,10 +409,7 @@ func originIsUI(originValue, requestHost string, requestTLS bool, uiPort string)
 	if err != nil || origin.User != nil || origin.RawQuery != "" || origin.Fragment != "" || origin.Path != "" {
 		return false
 	}
-	if origin.Scheme != "http" && origin.Scheme != "https" {
-		return false
-	}
-	if (origin.Scheme == "https") != requestTLS {
+	if origin.Scheme != "https" || !requestTLS {
 		return false
 	}
 	if !strings.EqualFold(origin.Hostname(), requestHostname(requestHost)) {
@@ -420,11 +417,7 @@ func originIsUI(originValue, requestHost string, requestTLS bool, uiPort string)
 	}
 	port := origin.Port()
 	if port == "" {
-		if origin.Scheme == "https" {
-			port = "443"
-		} else {
-			port = "80"
-		}
+		port = "443"
 	}
 	return port == uiPort
 }
@@ -3859,7 +3852,7 @@ func securityHeaders(next http.Handler) http.Handler {
 		}
 		connectSources := "'self'"
 		if host != "" {
-			connectSources += " http://" + host + " https://" + host
+			connectSources += " https://" + host
 		}
 		policy := "default-src 'self'; script-src 'self'; style-src 'self'; connect-src " + connectSources + "; img-src 'self' data:; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 		w.Header().Set("Content-Security-Policy", policy)
