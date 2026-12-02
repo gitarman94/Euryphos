@@ -38,6 +38,8 @@ ASSETS=(
 )
 
 WORK_DIR="$(mktemp -d)"
+SELINUX_POLICY="$WORK_DIR/euryphos-selinux.pp"
+"$SCRIPT_DIR/build-selinux-policy.sh" "$SELINUX_POLICY"
 STAGING_DIR="$(mktemp -d "$OUTPUT_PARENT/.$OUTPUT_BASE.release.XXXXXX")"
 cleanup() {
   rm -rf -- "$WORK_DIR"
@@ -64,6 +66,7 @@ for architecture in amd64 arm64; do
   install -m 0644 -- "$REPO_ROOT/deploy/euryphos.service" "$package_dir/euryphos.service"
   install -m 0644 -- "$REPO_ROOT/deploy/euryphos-nats.service" "$package_dir/euryphos-nats.service"
   install -m 0644 -- "$REPO_ROOT/LICENSE" "$package_dir/LICENSE"
+  install -m 0644 -- "$SELINUX_POLICY" "$package_dir/euryphos-selinux.pp"
   printf '%s\n' "$VERSION_TAG" > "$package_dir/VERSION"
   chmod 0644 "$package_dir/VERSION"
   chmod 0755 "$package_dir/euryphos-server" "$package_dir/euryphos-pki"
@@ -73,7 +76,7 @@ for architecture in amd64 arm64; do
 
   archive_listing="$WORK_DIR/$architecture.list"
   tar -tzf "$STAGING_DIR/$archive" > "$archive_listing"
-  for required in euryphos-server euryphos-pki euryphos.service euryphos-nats.service LICENSE VERSION; do
+  for required in euryphos-server euryphos-pki euryphos.service euryphos-nats.service LICENSE VERSION euryphos-selinux.pp; do
     grep -Fxq "./$required" "$archive_listing" || {
       echo "$archive is missing ./$required." >&2
       exit 1
@@ -93,7 +96,7 @@ for architecture in amd64 arm64; do
   roundtrip_dir="$WORK_DIR/roundtrip-$architecture"
   mkdir -m 0700 -- "$roundtrip_dir"
   "$SCRIPT_DIR/extract-rpm-payload.sh" "$rpm_output" "$roundtrip_dir" "$VERSION_TAG" "$architecture"
-  for required in euryphos-server euryphos-pki euryphos.service euryphos-nats.service LICENSE VERSION; do
+  for required in euryphos-server euryphos-pki euryphos.service euryphos-nats.service LICENSE VERSION euryphos-selinux.pp; do
     cmp -- "$package_dir/$required" "$roundtrip_dir/$required" || {
       echo "$rpm_asset did not round-trip the exact $required payload." >&2
       exit 1
