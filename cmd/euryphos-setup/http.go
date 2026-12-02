@@ -83,8 +83,8 @@ type setupPlanDigestPayload struct {
 }
 
 // remoteMasterHTTPSCommand builds a root-executed command on the already
-// SSH-authenticated Master. It uses the installed CA roots or, for the
-// standalone self-signed fallback, pins the exact public Master certificate.
+// SSH-authenticated Master. It always pins the exact public Master server
+// certificate, independent of unrelated internal CA roots in the PKI store.
 // It never disables certificate or hostname verification and has no HTTP path.
 func remoteMasterHTTPSCommand(curlCommand string) string {
 	script := `set -eu
