@@ -48,8 +48,12 @@ type Server struct {
 	dbPath                  string
 	backupDir               string
 	startedAt               time.Time
-	deviceCertificateIssuer func(deviceID string, csrPEM []byte, now time.Time) ([]byte, error)
-	deviceMTLSRevocationMaterial func() (issuerPEM, crlPEM []byte, err error)
+	deviceCertificateIssuer      func(deviceID string, csrPEM []byte, now time.Time) ([]byte, error)
+	deviceMTLSRevocationMaterial  func() (issuerPEM, crlPEM []byte, err error) // Test override; production uses the short-lived protected-file cache.
+	deviceMTLSCacheMu             sync.Mutex
+	deviceMTLSCacheUntil          time.Time
+	deviceMTLSCachedIssuerPEM     []byte
+	deviceMTLSCachedCRLPEM        []byte
 }
 
 type response map[string]any
