@@ -417,11 +417,18 @@ restore_database() {
 
   if [[ "$service_was_active" -eq 1 ]]; then
     systemctl start "$SERVICE" || true
-    api_addr="$(awk -F= '$1 == "EURYPHOS_API_LISTEN" { value=substr($0,index($0,"=")+1) } END { print value }' "$ENV_FILE")"
-    api_port="${api_addr##*:}"
-    [[ "$api_port" =~ ^[0-9]+$ ]] || api_port=80
+    https_addr="$(read_env_value EURYPHOS_HTTPS_LISTEN)"
+    https_name="$(read_env_value EURYPHOS_HTTPS_SERVER_NAME)"
+    https_port="${https_addr##*:}"
+    trust_bundle="${CONFIG_DIR}/pki/trust/trust-roots.pem"
+    [[ -s "$trust_bundle" ]] || trust_bundle="${CONFIG_DIR}/pki/services/master/tls.crt"
+    bind_host="${https_addr%:*}"
+    case "$bind_host" in ""|0.0.0.0|::) probe_ip="127.0.0.1" ;; *) probe_ip="$(getent ahostsv4 "$bind_host" | awk 'NR==1 {print $1}')" ;; esac
+    [[ -s "$trust_bundle" && -n "$https_name" && -n "$probe_ip" && "$https_port" != "80" ]] ||
+      die "Cannot safely verify the restored database because the mandatory HTTPS trust configuration is incomplete."
+    healthy=0
     for attempt in $(seq 1 45); do
-      if curl -4 -fsS --max-time 2 "http://127.0.0.1:$api_port/api/health" >/dev/null 2>&1; then healthy=1; break; fi
+      if curl -4 -fsS --noproxy '*' --cacert "$trust_bundle" --resolve "${https_name}:${https_port}:${probe_ip}" --max-time 2 "https://${https_name}:${https_port}/api/health" | jq -e '.status == "ok"' >/dev/null 2>&1; then healthy=1; break; fi
       sleep 1
     done
     if [[ "$healthy" -ne 1 ]]; then
@@ -433,7 +440,7 @@ restore_database() {
       systemctl start "$SERVICE" || true
       die "The restored database failed its health check. The pre-restore database was restored instead."
     fi
-    ui_ok "Database restored, service restarted, and the local API health check passed."
+    ui_ok "Database restored, service restarted, and the verified HTTPS API health check passed."
   else
     ui_ok "Database restored. The service was inactive before restore and remains stopped."
     ui_info "Start and verify the service when ready: systemctl start $SERVICE"
@@ -957,13 +964,6 @@ if grep -qE '^EURYPHOS_(ADMIN|ENROLLMENT)_TOKEN=' "$ENV_FILE"; then
   chmod 0600 "$legacy_tmp"
   mv "$legacy_tmp" "$ENV_FILE"
   log "Removed retired global administrator and enrollment tokens."
-fi
-
-if ! grep -q '^EURYPHOS_API_LISTEN=' "$ENV_FILE"; then
-  printf '\nEURYPHOS_API_LISTEN=0.0.0.0:80\n' >> "$ENV_FILE"
-  chown root:root "$ENV_FILE"
-  chmod 0600 "$ENV_FILE"
-  log "Added the API listener on TCP port 80; existing secrets and database settings were preserved."
 fi
 
 if ! grep -q '^EURYPHOS_NATS_ENABLED=' "$ENV_FILE"; then
