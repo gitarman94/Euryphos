@@ -47,6 +47,10 @@ func (s *Server) submitDeviceCertificateCSR(w http.ResponseWriter, r *http.Reque
 		write(w, http.StatusBadRequest, response{"error": "invalid_device_csr"})
 		return
 	}
+	if err := pki.ValidateEndpointDeviceCSR(csrPEM, deviceID); err != nil {
+		write(w, http.StatusBadRequest, response{"error": "invalid_device_csr"})
+		return
+	}
 	csrDigest := sha256.Sum256(csrPEM)
 	csrHash := hex.EncodeToString(csrDigest[:])
 	now := time.Now().UTC()
