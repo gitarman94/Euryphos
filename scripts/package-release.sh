@@ -39,7 +39,7 @@ ASSETS=(
 
 WORK_DIR="$(mktemp -d)"
 SELINUX_POLICY="$WORK_DIR/euryphos-selinux.pp"
-"$SCRIPT_DIR/build-selinux-policy.sh" "$SELINUX_POLICY"
+bash "$SCRIPT_DIR/build-selinux-policy.sh" "$SELINUX_POLICY"
 STAGING_DIR="$(mktemp -d "$OUTPUT_PARENT/.$OUTPUT_BASE.release.XXXXXX")"
 cleanup() {
   rm -rf -- "$WORK_DIR"
