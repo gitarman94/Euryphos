@@ -49,6 +49,7 @@ type Server struct {
 	backupDir               string
 	startedAt               time.Time
 	deviceCertificateIssuer func(deviceID string, csrPEM []byte, now time.Time) ([]byte, error)
+	deviceMTLSRevocationMaterial func() (issuerPEM, crlPEM []byte, err error)
 }
 
 type response map[string]any
