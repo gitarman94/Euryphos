@@ -162,13 +162,20 @@ func run() error {
 		jobStaleSeconds = parsed
 		jobStaleEnvOverride = true
 	}
-	uiAddr := env("EURYPHOS_LISTEN", ":8080")
-	apiAddr := env("EURYPHOS_API_LISTEN", ":80")
-	httpsEnabled, err := parseHTTPSEnabled(os.Getenv("EURYPHOS_HTTPS_ENABLED"))
-	if err != nil {
-		return err
+	httpsAddr := env("EURYPHOS_HTTPS_LISTEN", "0.0.0.0:443")
+	httpsServerName := strings.TrimSpace(os.Getenv("EURYPHOS_HTTPS_SERVER_NAME"))
+	if httpsServerName == "" {
+		return errors.New("EURYPHOS_HTTPS_SERVER_NAME is required; configure the DNS name or IP address that clients will use")
 	}
-	agentMTLSEnabled, err := parseHTTPSEnabled(os.Getenv("EURYPHOS_AGENT_MTLS_ENABLED"))
+	httpsPort := listenPort(httpsAddr, "443")
+	if httpsPort == "80" {
+		return errors.New("Euryphos application ingress must use HTTPS; TCP port 80 is prohibited")
+	}
+	browserTLSConfig, err := loadMasterBrowserTLSConfig(httpsServerName, time.Now().UTC())
+	if err != nil {
+		return fmt.Errorf("load and validate the mandatory Master HTTPS identity: %w", err)
+	}
+	agentMTLSEnabled, err := parseOptionalBoolean(os.Getenv("EURYPHOS_AGENT_MTLS_ENABLED"))
 	if err != nil {
 		return fmt.Errorf("invalid EURYPHOS_AGENT_MTLS_ENABLED setting: %w", err)
 	}
@@ -186,27 +193,8 @@ func run() error {
 			return fmt.Errorf("load and validate dedicated Agent API mTLS identity: %w", err)
 		}
 	}
-	browserAddr := uiAddr
-	var browserTLSConfig *tls.Config
-	if httpsEnabled {
-		browserAddr = env("EURYPHOS_HTTPS_LISTEN", ":443")
-		serverName := strings.TrimSpace(os.Getenv("EURYPHOS_HTTPS_SERVER_NAME"))
-		if serverName == "" {
-			return errors.New("EURYPHOS_HTTPS_SERVER_NAME is required when EURYPHOS_HTTPS_ENABLED is true")
-		}
-		browserTLSConfig, err = loadMasterBrowserTLSConfig(serverName, time.Now().UTC())
-		if err != nil {
-			return fmt.Errorf("load and validate the stored Master browser HTTPS identity: %w", err)
-		}
-	}
-	if !httpsEnabled && uiAddr == apiAddr {
-		return errors.New("EURYPHOS_LISTEN and EURYPHOS_API_LISTEN must use different addresses")
-	}
-	if httpsEnabled && browserAddr == apiAddr {
-		return errors.New("EURYPHOS_HTTPS_LISTEN and EURYPHOS_API_LISTEN must use different addresses")
-	}
-	if agentMTLSEnabled && (agentMTLSAddr == apiAddr || agentMTLSAddr == browserAddr) {
-		return errors.New("EURYPHOS_AGENT_MTLS_LISTEN must use an address separate from the browser and compatibility API listeners")
+	if agentMTLSEnabled && agentMTLSAddr == httpsAddr {
+		return errors.New("EURYPHOS_AGENT_MTLS_LISTEN must use an address separate from the mandatory HTTPS application listener")
 	}
 	s := &Server{db: db, natsConn: natsConnection, dbPath: dbPath,
 		backupDir: env("EURYPHOS_BACKUP_DIR", "/var/lib/euryphos/backups"),
@@ -214,39 +202,19 @@ func run() error {
 		jobStaleAfter: time.Duration(jobStaleSeconds) * time.Second,
 		onlineGraceEnvOverride: onlineGraceEnvOverride, jobStaleEnvOverride: jobStaleEnvOverride,
 		deploymentManifestPath: defaultDeploymentManifestPath,
-		cookieSecure: httpsEnabled || !strings.EqualFold(env("EURYPHOS_COOKIE_SECURE", "true"), "false"),
-		uiPort: listenPort(browserAddr, map[bool]string{true: "443", false: "8080"}[httpsEnabled]),
+		cookieSecure: true,
+		uiPort: httpsPort,
 		startedAt: time.Now().UTC()}
 
-	var uiListener, httpsListener net.Listener
-	if httpsEnabled {
-		httpsListener, err = net.Listen(serverListenNetwork, browserAddr)
-		if err != nil {
-			return fmt.Errorf("listen for Euryphos browser HTTPS on %s: %w", browserAddr, err)
-		}
-	} else {
-		uiListener, err = net.Listen(serverListenNetwork, uiAddr)
-		if err != nil {
-			return fmt.Errorf("listen for Euryphos web UI on %s: %w", uiAddr, err)
-		}
-	}
-	apiListener, err := net.Listen(serverListenNetwork, apiAddr)
+	httpsListener, err := net.Listen(serverListenNetwork, httpsAddr)
 	if err != nil {
-		if uiListener != nil {
-			_ = uiListener.Close()
-		}
-		if httpsListener != nil {
-			_ = httpsListener.Close()
-		}
-		return fmt.Errorf("listen for Euryphos API on %s: %w", apiAddr, err)
+		return fmt.Errorf("listen for mandatory Euryphos HTTPS on %s: %w", httpsAddr, err)
 	}
 	var agentMTLSListener net.Listener
 	if agentMTLSEnabled {
 		agentMTLSListener, err = net.Listen(serverListenNetwork, agentMTLSAddr)
 		if err != nil {
-			_ = apiListener.Close()
-			if uiListener != nil { _ = uiListener.Close() }
-			if httpsListener != nil { _ = httpsListener.Close() }
+			_ = httpsListener.Close()
 			return fmt.Errorf("listen for Agent API mTLS on %s: %w", agentMTLSAddr, err)
 		}
 	}
@@ -266,36 +234,21 @@ func run() error {
 		server *http.Server
 		serve  func() error
 	}
-	serving := make([]servingServer, 0, 3)
-	if httpsEnabled {
-		browserServer := serverTimeouts(browserAddr, browserHTTPSRoutes(s))
-		tlsListener := tls.NewListener(httpsListener, browserTLSConfig)
-		serving = append(serving, servingServer{
-			name: "browser HTTPS listener", server: browserServer,
-			serve: func() error { return browserServer.Serve(tlsListener) },
-		})
-		log.Printf("Euryphos browser console and browser API listening with HTTPS on %s; compatibility HTTP API listening on %s (SQLite: %s)",
-			browserAddr, apiAddr, env("EURYPHOS_DB_PATH", "./data/euryphos.db"))
-	} else {
-		browserServer := serverTimeouts(uiAddr, securityHeaders(uiRoutes(s)))
-		serving = append(serving, servingServer{
-			name: "web UI listener", server: browserServer,
-			serve: func() error { return browserServer.Serve(uiListener) },
-		})
-		log.Printf("Euryphos web UI listening on %s; API listening on %s (SQLite: %s)",
-			uiAddr, apiAddr, env("EURYPHOS_DB_PATH", "./data/euryphos.db"))
-	}
-	apiServer := serverTimeouts(apiAddr, securityHeaders(apiCORS(apiRoutes(s), s.uiPort)))
+	serving := make([]servingServer, 0, 2)
+	browserServer := serverTimeouts(httpsAddr, browserHTTPSRoutes(s))
+	httpsListener = tls.NewListener(httpsListener, browserTLSConfig)
 	serving = append(serving, servingServer{
-		name: "API listener", server: apiServer,
-		serve: func() error { return apiServer.Serve(apiListener) },
+		name: "mandatory HTTPS application listener", server: browserServer,
+		serve: func() error { return browserServer.Serve(httpsListener) },
 	})
+	log.Printf("Euryphos console, browser API, Agent machine API, enrollment and Setup endpoints listening with HTTPS on %s (SQLite: %s)",
+		httpsAddr, env("EURYPHOS_DB_PATH", "./data/euryphos.db"))
 	if agentMTLSEnabled {
 		agentMTLSServer := serverTimeouts(agentMTLSAddr, deviceMTLSRoutes(s))
-		tlsListener := tls.NewListener(agentMTLSListener, agentMTLSTLSConfig)
+		mtlsListener := tls.NewListener(agentMTLSListener, agentMTLSTLSConfig)
 		serving = append(serving, servingServer{
 			name: "Agent API mTLS listener", server: agentMTLSServer,
-			serve: func() error { return agentMTLSServer.Serve(tlsListener) },
+			serve: func() error { return agentMTLSServer.Serve(mtlsListener) },
 		})
 		log.Printf("Euryphos Agent API mTLS listener enabled on %s; device bearer credentials are not accepted on this listener", agentMTLSAddr)
 	}
