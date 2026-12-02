@@ -48,6 +48,7 @@ type Server struct {
 	dbPath                  string
 	backupDir               string
 	startedAt               time.Time
+	deviceCertificateIssuer func(deviceID string, csrPEM []byte, now time.Time) ([]byte, error)
 }
 
 type response map[string]any
@@ -351,6 +352,8 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("POST /api/v1/enrollment", s.enroll)
 	mux.HandleFunc("POST /api/v1/devices/{id}/approve", s.approve)
 	mux.HandleFunc("POST /api/v1/devices/{id}/revoke", s.revoke)
+	mux.HandleFunc("POST /api/v1/devices/{id}/identity/certificate", s.deviceCertificate(s.deviceAuth))
+	mux.HandleFunc("GET /api/v1/devices/{id}/identity/certificate", s.admin(s.deviceCertificateStatus))
 	mux.HandleFunc("POST /api/v1/devices/{id}/merge", s.admin(s.mergeDevice))
 	mux.HandleFunc("GET /api/v1/devices/{id}/duplicates", s.admin(s.deviceDuplicates))
 	mux.HandleFunc("POST /api/v1/devices/{id}/heartbeat", s.deviceAuth(s.heartbeat))
@@ -575,6 +578,18 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			last_inventory_at TEXT,
 			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)`,
+		`CREATE TABLE IF NOT EXISTS device_certificate_identities (
+			device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+			csr_sha256 TEXT NOT NULL,
+			certificate_chain_pem TEXT NOT NULL,
+			fingerprint_sha256 TEXT NOT NULL UNIQUE,
+			serial_number TEXT NOT NULL UNIQUE,
+			issued_at TEXT NOT NULL,
+			expires_at TEXT NOT NULL,
+			revoked_at TEXT,
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_device_certificates_expiry ON device_certificate_identities(expires_at, revoked_at)`,
 		`CREATE TABLE IF NOT EXISTS device_duplicate_candidates (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			device_id TEXT NOT NULL REFERENCES devices(id),
