@@ -22,7 +22,7 @@ cat > "$TMP_DIR/bin/semodule" <<'MOCK'
 #!/usr/bin/env bash
 set -e
 case "$1" in
-  -l) [[ "$EURYPHOS_SELINUX_TEST_MODULE" == 1 ]] && echo 'euryphos 1.0.0' ;;
+  -l) [[ "$(cat "$EURYPHOS_SELINUX_TEST_MODULE_STATE")" == 1 ]] && echo 'euryphos 1.0.0' ;;
   -i) [[ -s "$2" ]]; export EURYPHOS_SELINUX_TEST_MODULE=1; printf 'install %s\n' "$2" >> "$EURYPHOS_SELINUX_TEST_LOG";;
   -r) [[ "$EURYPHOS_SELINUX_TEST_MODULE" == 1 ]]; export EURYPHOS_SELINUX_TEST_MODULE=0; printf 'remove %s\n' "$2" >> "$EURYPHOS_SELINUX_TEST_LOG";;
   *) exit 2;;
