@@ -1055,42 +1055,16 @@ TLS trust is separate: clients validate the server TLS certificate/CA, and each 
 
 This protects against ordinary local users and offline media theft. It cannot make data absolutely inaccessible to a fully privileged local root/Administrator while the service is running: such an administrator can inspect process memory or keys available to the agent. TPM/OS-backed key storage and least-privilege service execution reduce exposure but do not provide an absolute secrecy guarantee against the host owner.
 
-### Persistent connection and connector tier
+### Agent communication and internal broker boundary
 
-The selected leading implementation is **NATS Server as the live endpoint connection and message-routing tier**, rather than a custom Euryphos gRPC gateway farm. NATS Server and its maintained Go client are Apache-2.0 licensed. Confirm and record exact release/component licenses in the dependency inventory when integrating it.
+**Current Agent transport:** direct HTTPS to the Master machine API. The Agent polls for heartbeat acknowledgement, inventory, jobs and results. The database remains the durable job/result record.
 
-### Deployment and data flow
+**NATS role:** NATS is retained as an internal server/service broker. The current implementation is an optional loopback-only broker with a Master mTLS health-probe client. The owner-directed topology allows this broker to run beside the Master or on dedicated node(s) according to load. Remote broker connectivity, broader internal message contracts, multi-node Setup, cluster routing and failover still require implementation and qualification.
 
-- Start with one NATS Server process on the same host as the Euryphos master/control plane. This adds no separate physical server; NATS runs as a separately managed service/process.
-- Scale out by joining additional NATS servers into a cluster. NATS forms a server routing mesh. Clients that connect to one cluster member learn available members and can reconnect to another member after a connection failure.
-- Agents use one logical customer-facing connection service. Prefer TLS-native NATS or secure WebSocket (WSS) on TCP 443 according to customer firewall/proxy requirements. The official Go client supports WebSocket transport. If a customer permits raw outbound TLS but blocks WebSocket, expose native NATS/TLS on 443; if the network requires HTTP-compatible proxying, use WSS and test proxy behavior.
-- Each endpoint has a unique revocable NATS identity/credential and tightly scoped permissions to publish/subscribe only to its own device subjects. Use TLS/mTLS and never embed a shared fleet-wide secret.
-- The agent maintains a long-lived subscription such as `euryphos.device.<device-id>.command`. Euryphos writes the job and target to durable storage first, then publishes a NATS notification. NATS routes it to the node holding the endpoint connection.
-- The same live channel carries command delivery, acknowledgements, results, policy update notifications and telemetry-transfer control messages.
+**Not approved:** Agent-to-NATS, NATS/TLS Agent sessions, NATS/WSS, per-device NATS subjects or broker-based Agent command delivery. Do not treat the earlier persistent-Agent-connection proposal as selected architecture. An Agent transport change requires a separate explicit owner decision and a complete identity, authorization, durability, reconnect, proxy and recovery contract.
 
-### Durability and recovery boundary
+The internal broker's placement is independent of the SQL/database placement. Either role may be co-located with the Master or placed on dedicated node(s); each separated role requires its own supported connection, identity, deployment, health and recovery lifecycle.
 
-Use **Core NATS** as the live notification/transport plane initially, not as the authoritative job store. Core NATS is intentionally not the durable record of a command. The Euryphos database remains the source of truth for queued jobs, policy versions, acknowledgements and results. If a notification is missed or a NATS node restarts, the agent reconnects and synchronizes to retrieve outstanding work. This avoids tying job durability to transient broker memory or requiring a per-device durable stream/consumer for every endpoint.
-
-Do not use broker delivery as proof that an endpoint received or completed a job. Keep the existing claim/acknowledgement/result state machine and make delivery idempotent. NATS is a wake-up/transport signal; durable server-side state determines what work remains.
-
-### High availability and NICs
-
-A NATS cluster routes between server nodes, and clients can reconnect to other known members when one server disappears. A load balancer may distribute *new* connections, but it cannot move an established TCP/WebSocket session or preserve its live process/socket state after a node crash. On broker failure, agents reconnect with exponential backoff and jitter; commands remain durable and are reconciled after reconnection. This is fast recovery, not zero packet loss or transparent session migration.
-
-For a minimal deployment, one host with NATS and Euryphos together is viable as a starting profile but is a single point of failure. For better availability, use at least two independently reachable NATS nodes or an appropriate cluster topology. If JetStream replication is later used, use the documented odd-sized quorum topology (typically three nodes) rather than a two-node quorum. The current plan does not require JetStream because Euryphos DB is the durable source of truth.
-
-Multiple NIC ports are optional network capacity/redundancy, not a prerequisite for many TCP sessions. Linux bonding/LACP can distribute different client flows across physical links; a single TCP connection normally remains on one member link. NATS connection count is instead constrained by RAM for connection/subscription state, file descriptors, CPU (especially TLS handshakes and reconnect storms), kernel socket/network state, NIC throughput and actual message rates. The NATS sizing guide identifies connections/subscriptions as memory consumers and recommends raising `LimitNOFILE` substantially for large installations (its example hardened service uses 800,000); this is a tuning reference, not a 300,000-connection guarantee.
-
-### Alternatives and licensing
-
-EMQX is not the preferred dependency for Euryphos: since 5.9.0, its BSL 1.1 license requires a commercial license for clustered deployments and restricts third-party hosted/embedded use. Do not assume older Apache-licensed EMQX versions describe current releases. NATS Apache-2.0 is materially better aligned with the no-per-connection/no-cluster-license requirement. Recheck license notices when pinning exact versions.
-
-### Scale qualification
-
-300,000 persistent endpoint connections remains a target, not a tested capacity. Load-test one-node and clustered NATS with representative TLS/WSS sessions, unique device authentication, idle keepalives, command bursts, telemetry throughput, slow consumers, server restarts, node failure, DNS/LB changes and synchronized reconnect storms. Measure RAM per client, total FDs, CPU/TLS, p95/p99 command delivery, message loss/recovery and aggregate network throughput before publishing server sizing.
-
-The master/control plane is a separate availability problem. NATS can remain connected while the master is down, but operators cannot issue new commands until an active master returns. A standby master needs safe database ownership/failover and durable database recovery. Do not run two active Euryphos processes against one SQLite database file over a network share; SQLite remains a single-host database here. Broker HA does not automatically make the master or SQLite state highly available.
 
 ## 17. Current implementation status for this scope
 
@@ -1101,7 +1075,7 @@ The master/control plane is a separate availability problem. NATS can remain con
 - Client encrypted segment format/key wrapping: architecture documented; no implementation committed yet.
 - Client metric collection, hierarchical rollups, local retention cleanup and upload: not implemented.
 - Device certificate issuance/rotation and dedicated server data-encryption certificate delivery: not implemented.
-- Persistent connector tier, broker and connection failover: architecture required; not implemented.
+- NATS local service and optional Master mTLS health probe: implemented. Dedicated remote broker placement and broader internal messaging are not implemented. Agent-to-NATS transport is not approved; Agents use direct HTTPS.
 - Linux systemd service: initial implementation exists. Windows service and macOS launchd: not implemented.
 
 
