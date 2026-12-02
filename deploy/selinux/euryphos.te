@@ -156,7 +156,7 @@ allow euryphos_pki_t { http_port_t http_cache_port_t euryphos_nats_port_t }:tcp_
 #
 type_transition euryphos_pki_t euryphos_pki_store_t:dir euryphos_pki_private_t "private";
 type_transition euryphos_pki_t euryphos_pki_store_t:dir euryphos_pki_public_t "trust";
-type_transition euryphos_pki_t euryphos_pki_store_t:dir euryphos_pki_store_t services;
+type_transition euryphos_pki_t euryphos_pki_store_t:dir euryphos_pki_store_t "services";
 type_transition euryphos_pki_t euryphos_pki_store_t:dir euryphos_master_key_t master;
 type_transition euryphos_pki_t euryphos_pki_store_t:dir euryphos_master_key_t master-internal_service_server;
 type_transition euryphos_pki_t euryphos_pki_store_t:dir euryphos_master_key_t master-internal_service_client;
