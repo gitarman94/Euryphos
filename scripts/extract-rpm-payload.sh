@@ -46,14 +46,20 @@ while IFS='|' read -r path size digest mode owner group; do
   canonical="${path#/}"
   [[ -z "${metadata_seen[$canonical]+x}" ]] || { echo "Duplicate RPM file entry: $path" >&2; exit 1; }
   metadata_seen["$canonical"]=1
-  [[ "$owner" == root && "$group" == root && "$size" =~ ^[0-9]+$ && "$mode" =~ ^[0-9]+$ ]] || { echo "Invalid RPM ownership/size/mode metadata: $path" >&2; exit 1; }
+  [[ "$mode" =~ ^[0-9]+$ ]] || { echo "Invalid RPM file mode metadata: $path (mode=$mode)" >&2; exit 1; }
   mode_octal="$(printf '%o' "$((10#$mode))")"
   if [[ -n "${expected_file_mode[$canonical]+x}" ]]; then
-    [[ "$mode_octal" == "${expected_file_mode[$canonical]}" && "$digest" =~ ^[[:xdigit:]]{64}$ ]] || { echo "Invalid RPM file mode or SHA-256 metadata: $path" >&2; exit 1; }
+    [[ "$owner" == root && "$group" == root && "$size" =~ ^[0-9]+$ ]] ||
+      { echo "Invalid RPM file ownership or size metadata: $path (owner=$owner group=$group size=$size)" >&2; exit 1; }
+    [[ "$mode_octal" == "${expected_file_mode[$canonical]}" && "$digest" =~ ^[[:xdigit:]]{64}$ ]] ||
+      { echo "Invalid RPM file mode or SHA-256 metadata: $path" >&2; exit 1; }
     (( size > 0 && size <= 150000000 )) || { echo "RPM file size outside allowed range: $path" >&2; exit 1; }
     total_bytes=$((total_bytes + size)); file_digest["$canonical"]="${digest,,}"; file_size["$canonical"]="$size"
   elif [[ -n "${expected_dir_mode[$canonical]+x}" ]]; then
-    [[ "$mode_octal" == "${expected_dir_mode[$canonical]}" && "$size" == 0 && ( "$digest" == "(none)" || -z "$digest" ) ]] || { echo "Invalid RPM directory metadata: $path" >&2; exit 1; }
+    [[ ( "$owner" == root && "$group" == root ) || ( "$owner" == "(none)" && "$group" == "(none)" ) ]] ||
+      { echo "Invalid RPM directory ownership metadata: $path (owner=$owner group=$group)" >&2; exit 1; }
+    [[ ( -z "$size" || "$size" == 0 ) && ( "$digest" == "(none)" || -z "$digest" ) && "$mode_octal" == "${expected_dir_mode[$canonical]}" ]] ||
+      { echo "Invalid RPM directory size, digest or mode metadata: $path (size=$size digest=$digest mode=$mode_octal)" >&2; exit 1; }
   else echo "Unexpected RPM payload path: $path" >&2; exit 1; fi
 done <<< "$metadata"
 [[ "$metadata_count" -eq 9 && ${#file_digest[@]} -eq 6 ]] || { echo "RPM must contain exactly six files and three directory entries." >&2; exit 1; }
