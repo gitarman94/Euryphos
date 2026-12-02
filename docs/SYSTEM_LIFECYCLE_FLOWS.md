@@ -7,11 +7,42 @@ This reference documents the system's separate runtime and operational flows. Ea
 
 ## Deployment baseline
 
-The reference deployment is a single Debian 13 host or Proxmox container with local SQLite. RHEL-family deployment adapters exist but still require host qualification. Multi-node and high-availability deployments are not implemented.
+The current supported deployment profile is one Debian 13 host or Proxmox container: one Master process, local SQLite, and an optional NATS service on the same host. The owner-directed architecture must allow the database and NATS roles to be co-located with the Master or placed on dedicated nodes according to load. Separate-node placement is not implemented or qualified yet. SQLite remains local to one host; a separate SQL node requires a real remote-database backend and must never be implemented by sharing a SQLite file over the network. RHEL-family deployment adapters still require host qualification.
 
 The Agent polls the Server machine API for enrollment, heartbeat, inventory, jobs and results. It supports verified HTTPS, but `main` still defaults the API listener to plaintext port 80; PR #52 moves application ingress to HTTPS on port 443. The Server uses SQLite for durable state. Optional NATS integration is limited to a Master mTLS health probe; Agent-to-NATS messaging is not approved.
 
 **HTTPS status:** DEC-052 requires HTTPS for every application endpoint from first launch. On `main`, browser HTTPS remains opt-in and the compatibility API listener remains plaintext. [PR #52](https://github.com/gitarman94/Euryphos/pull/52) implements mandatory HTTPS ingress and first-run certificate provisioning; it is under review and has not been merged or qualified on Debian 13.
+
+## Whole-system architecture and placement
+
+~~~mermaid
+flowchart TB
+    Browser["Administrator browser"] -->|"HTTPS"| Ingress
+    Agent["Managed endpoint Agent"] -->|"HTTPS API polling and results"| Ingress
+    Setup["Setup workstation"] -->|"Verified SSH"| MasterNode
+
+    subgraph MasterNode["Master / control-plane node"]
+        Ingress["HTTPS ingress"]
+        App["Console, Maintenance, enrollment and machine API"]
+        Core["Authorization and application services"]
+        SQLite["Embedded SQLite database"]
+        NATSLocal["Optional local NATS broker"]
+        Ingress --> App --> Core
+        Core -->|"Local file access"| SQLite
+        Core -->|"mTLS health probe only today"| NATSLocal
+    end
+
+    RemoteSQL["Dedicated SQL database node"]
+    RemoteNATS["Dedicated NATS broker node or nodes"]
+    Core -.->|"Remote database backend not implemented"| RemoteSQL
+    Core -.->|"Remote broker connection not implemented"| RemoteNATS
+~~~
+
+Solid connections show the current single-node implementation. Dashed connections show owner-directed placement options that still require design, implementation and qualification.
+
+The current database is embedded SQLite on the Master host. A separate SQL node requires a supported remote database backend, repository/schema handling, credential protection, backup/restore and failure-recovery work. Never place the live SQLite file on a network share or let multiple Masters open the same file.
+
+NATS is a separate service role. It may run beside the Master for a small deployment or on dedicated broker node(s) when load justifies the separation. The current broker and Master client are loopback-only; remote NATS addressing, remote service identity, network policy, Setup orchestration and recovery are not implemented. Agent traffic remains direct HTTPS to the Master API; this topology does not add an Agent-to-NATS connection.
 
 ## System connection map
 
@@ -21,8 +52,9 @@ The Agent polls the Server machine API for enrollment, heartbeat, inventory, job
 | Agent | Server machine API | Enrollment, heartbeat, inventory, job polling and results | HTTPS required; main default listener is still plaintext. Device bearer credential by default; dedicated mTLS is optional | §§2A, 6–10 |
 | Setup workstation | Server host | Install, inspect, upgrade and recover deployment | Verified SSH; local UI uses loopback HTTPS. Setup API calls through the SSH tunnel still use HTTP port 80 and are a PR #52 blocker | §5 |
 | Server | Local SQLite | Durable devices, inventory, accounts, jobs and audit | Local database file; server-owned writes | §2B |
-| Server | NATS | Optional internal health probe | mTLS and subject authorization | §2C |
-| Agent | NATS | No current data path | Not implemented or approved | §2D |
+| Server | NATS | Optional internal health probe | Current mTLS connection is loopback-only; dedicated broker placement is a future option | §2C |
+| Master | Separate SQL node | Owner-directed scale-out placement option | Requires a remote database backend; not implemented | Whole-system architecture |
+| Agent | NATS | No current data path | Agent uses the HTTPS machine API; NATS transport is not approved | §2D |
 
 ## Reading status
 
@@ -38,105 +70,127 @@ For asynchronous work, distinguish queueing, claim, execution and verified resul
 
 ### 2A. Endpoint management — Agent ↔ Server
 
-**CURRENT IMPLEMENTATION:** the Agent polls the Server machine API for heartbeat, inventory and available jobs. The Agent supports verified HTTPS, but the main-branch API listener defaults to plaintext port 80. PR #52 moves it to the mandatory HTTPS listener. Persistent push delivery is not implemented.
+**CURRENT IMPLEMENTATION:** the Agent uses HTTPS request/response for heartbeat, inventory, job polling and results. The shared machine API uses a per-device bearer credential by default; the dedicated mTLS API is optional. Persistent push delivery is not implemented.
 
-~~~mermaid
-sequenceDiagram
-    participant Agent as Headless Agent
-    participant TLS as HTTPS ingress
-    participant Auth as Device authentication
-    participant API as Server machine API
-    participant DB as SQLite
-    loop Agent check-in cycle
-        Agent->>TLS: HTTPS request with device identity
-        TLS->>Auth: Validate server-side TLS and request identity
-        Auth->>API: Authorize device and route
-        API->>DB: Read/write device and job state
-        DB-->>API: Committed result
-        API-->>Agent: HTTPS response
-    end
-    loop Job polling
-        Agent->>TLS: HTTPS GET next job
-        TLS->>Auth: Authenticate device
-        Auth->>API: Authorize claim request
-        API->>DB: Atomically claim one eligible target
-        DB-->>API: Job or no work
-        API-->>Agent: Job/empty response
-        Agent->>Agent: Execute supported action locally
-        Agent->>TLS: HTTPS POST result
-        TLS->>Auth: Authenticate same device identity
-        Auth->>API: Validate claim and result
-        API->>DB: Persist result and audit event
-        DB-->>API: Commit
-        API-->>Agent: Acknowledge result
-    end
-~~~
-
-**Security boundary:** the Agent verifies the server certificate and hostname. The shared machine API currently uses device bearer credentials; the dedicated mTLS listener remains optional and is not the default.
-
-**Failure/recovery:** a failed request is retried by the Agent's request/polling loop; an interrupted claimed job is recovered by the server's lease/staleness logic. A failed TLS identity check is a hard connection failure, never a reason to retry over HTTP. Exact retry/backoff and offline action policies remain subject to the Agent configuration and policy decisions.
-
-### 2B. Durable data — Server ↔ SQLite
-
-**CURRENT IMPLEMENTATION:** local SQLite is the durable system of record. NATS is an optional internal health-probe dependency.
+#### Check-in and inventory
 
 ~~~mermaid
 flowchart TD
-    Request[Authenticated browser or Agent request] --> Handler[Server API / business handler]
-    Handler --> Validate[Validate identity, permissions and payload]
-    Validate --> Tx[Begin SQLite transaction]
-    Tx --> Read[Read current state and constraints]
-    Read --> Mutate[Apply related device, inventory, job or account changes]
-    Mutate --> Audit[Write required audit/event rows in transaction]
-    Audit --> Commit[Commit transaction]
-    Commit --> Reply[Return success response]
-    Tx -->|validation or SQL error| Rollback[Rollback transaction]
-    Rollback --> Error[Return safe error; preserve prior committed state]
-    Start[Server startup] --> Open[Open database file and connection pool]
-    Open --> Check[Ping and schema initialization/upgrade]
-    Check --> Ready[Application may continue startup]
-    Check -->|failure| Stop[Abort startup]
+    Agent["Agent check-in cycle"] --> Trust["Verify Server certificate and hostname"]
+    Trust --> Send["POST heartbeat or inventory"]
+    Send --> Ingress["Master HTTPS ingress"]
+    Ingress --> Identity{"Device identity valid?"}
+    Identity -->|"No"| Reject["Reject request; no state change"]
+    Reject --> Retry["Agent retries on a later request cycle"]
+    Identity -->|"Yes"| Validate["Validate payload and device state"]
+    Validate -->|"Invalid"| Invalid["Return validation error"]
+    Validate -->|"Valid"| Persist["Persist device and inventory state"]
+    Persist --> Ack["Return acknowledgement"]
 ~~~
 
-**Lifecycle:**
-1. Server startup opens the configured local SQLite database.
-2. Startup checks connectivity and applies the in-code schema initialization/upgrade path when enabled.
-3. Requests are authenticated and authorized before business mutations.
-4. Handlers validate input and execute related writes using SQLite transactions where required.
-5. Audit events are persisted with the associated operation where the handler's transaction boundary supports it.
-6. A successful response follows the successful persistence operation; failed transactions are rolled back and errors are returned.
-7. Maintenance operations perform supported integrity checks, optimization, backup and restore workflows.
+#### Job delivery and result
 
-**Ownership and boundaries:** only the server process owns normal application writes. Agents send data through the HTTPS API. Setup uses approved maintenance/deployment operations; it must not bypass the supported database safety workflow. SQLite file access is restricted to the server service and authorized maintenance tooling.
+~~~mermaid
+flowchart TD
+    Poll["Agent polls for next job"] --> Ingress["HTTPS ingress and device authentication"]
+    Ingress --> Auth{"Device authorized?"}
+    Auth -->|"No"| Deny["Reject claim request"]
+    Auth -->|"Yes"| Claim["Atomically claim one eligible target"]
+    Claim --> Available{"Job returned?"}
+    Available -->|"No"| Wait["Wait for next polling cycle"]
+    Available -->|"Yes"| Check["Validate action and parameters"]
+    Check -->|"Unsupported"| Unsupported["Prepare unsupported-executor result"]
+    Check -->|"Supported"| Execute["Execute action locally"]
+    Execute -->|"Completed"| Result["Prepare result with claim ID"]
+    Execute -->|"Uncertain or interrupted"| Journal["Keep local journal; do not replay automatically"]
+    Unsupported --> Result
+    Result --> Submit["POST result to Server"]
+    Submit --> Verify["Validate current claim and result"]
+    Verify --> Store["Persist outcome and required audit event"]
+    Store --> Ack["Acknowledge result"]
+    Ack --> Clear["Agent clears acknowledged journal"]
+~~~
 
-**Failure/recovery:** an unavailable database, failed startup check or schema-upgrade error blocks server readiness. A failed transaction must not be reported as successful. Backup/restore must preserve ownership and permissions and must be integrity-checked before activation. Horizontal/distributed database topology is not implemented or owner-approved.
+The Agent verifies the Server certificate and hostname before sending requests. The Server authenticates the device credential and applies route-specific authorization. On the shared API this is normally bearer authentication; the dedicated mTLS listener requires a verified device certificate and does not accept bearer fallback.
+
+**Failure and recovery:** a TLS or identity failure is a hard failure, never a reason to retry over HTTP. Network failures leave the last committed Server state unchanged. An interrupted job remains subject to server claim-lease reconciliation; the Agent retains uncertain local state and does not automatically replay an action whose outcome is unknown. A stale claim cannot overwrite a newer attempt.
+
+### 2B. Durable data — Server ↔ SQLite
+
+**CURRENT IMPLEMENTATION:** SQLite is the durable system of record on the Master host. The Server owns normal application writes; Agents send data through the HTTPS API and never connect directly to the database.
+
+#### Startup and readiness
+
+~~~mermaid
+flowchart TD
+    Start["Master process starts"] --> Open["Open protected local SQLite file"]
+    Open --> Configure["Enable WAL, foreign keys and bounded connection pool"]
+    Configure --> Ping["Verify database connection"]
+    Ping --> Schema["Run in-code schema initialization and upgrades"]
+    Schema --> Ready["Database ready; application startup continues"]
+    Open -->|"Failure"| Stop["Abort startup"]
+    Ping -->|"Failure"| Stop
+    Schema -->|"Failure"| Stop
+~~~
+
+#### Request write transaction
+
+~~~mermaid
+flowchart TD
+    Request["Authorized request reaches business handler"] --> Validate["Validate input"]
+    Validate -->|"Invalid"| Reject["Return validation error; no commit"]
+    Validate -->|"Valid"| Begin["Begin SQLite transaction"]
+    Begin -->|"SQL error"| Error["Return error; no success response"]
+    Begin --> Read["Read current records and constraints"]
+    Read --> State{"Current state permits change?"}
+    State -->|"No"| Rollback["Rollback transaction"]
+    State -->|"Yes"| Write["Apply related state changes"]
+    Write --> Audit{"Coupled audit record required?"}
+    Audit -->|"Yes"| AuditWrite["Write audit event in the same transaction"]
+    Audit -->|"No"| Commit["Commit transaction"]
+    AuditWrite --> Commit
+    Commit -->|"Success"| Success["Return success after commit"]
+    Commit -->|"Failure"| Error
+    Read -->|"SQL error"| Rollback
+    Write -->|"SQL error"| Rollback
+    AuditWrite -->|"SQL error"| Rollback
+    Rollback --> Error
+~~~
+
+**Database behavior:** the current SQLite configuration uses WAL, foreign keys, a 10-second busy timeout, synchronous NORMAL and a bounded eight-connection pool. WAL permits concurrent readers; SQLite still serializes writers. The schema is defined and initialized in Go; there is no separate SQL migration file.
+
+Handlers use explicit transactions where related state changes must commit or roll back together. Audit records are included in that transaction when the operation requires coupled business and audit persistence. Read-only requests do not need a write transaction.
+
+**Backup and recovery:** use SQLite's online backup API or a tested quiesced procedure. Verify integrity, foreign keys and required application invariants before restore activation. Preserve file ownership and permissions. A database failure, failed startup check or schema initialization error blocks readiness; an uncommitted operation must never be reported as successful.
+
+**Placement boundary:** SQLite is a single-host database, not a network database server. Multiple Master processes must not share the same SQLite file. The owner-directed option to place the SQL role on a dedicated node requires a separate supported SQL backend, dialect-aware schema and query behavior, protected remote credentials, connection handling, backups and end-to-end failure testing. That backend is not implemented today.
 
 ### 2C. Internal messaging — Server ↔ NATS
 
-**CURRENT IMPLEMENTATION:** NATS is an optional server-side internal component. The Master can establish an mTLS connection and perform a narrow authorized health-probe round trip. It is **not** currently used to deliver Agent jobs, inventory or policy.
+**CURRENT IMPLEMENTATION:** NATS is an optional server-internal service. When enabled, the Master connects using its protected mTLS client identity and completes an authorized health-probe round trip. The current broker binds to loopback; it carries no Agent jobs, inventory or policy.
 
 ~~~mermaid
-sequenceDiagram
-    participant Systemd
-    participant Master as Euryphos Server
-    participant TLS as Master mTLS identity
-    participant NATS as Local NATS broker
-    Systemd->>NATS: Start broker with protected configuration
-    NATS-->>Systemd: Broker process active
-    Master->>TLS: Load protected Master service identity
-    TLS-->>Master: Validated certificate and private key
-    Master->>NATS: Connect using verified mTLS
-    NATS->>NATS: Enforce account and subject ACL
-    Master->>NATS: Publish/round-trip authorized health probe
-    NATS-->>Master: Health-probe response
-    Master->>Master: Continue startup only if enabled probe succeeds
+flowchart TD
+    Enabled{"NATS explicitly enabled?"}
+    Enabled -->|"No"| Skip["Skip the NATS dependency"]
+    Enabled -->|"Yes"| Broker["NATS service available on loopback"]
+    Master["Master loads protected client identity and trust roots"]
+    Broker --> Connect["Establish TLS connection with mutual authentication"]
+    Master --> Connect
+    Connect --> Auth{"Server and client identities verified?"}
+    Auth -->|"No"| Fail["Fail startup; do not bypass TLS"]
+    Auth -->|"Yes"| ACL["NATS maps Master identity and enforces subject permissions"]
+    ACL --> Probe["Run nonce-based publish and subscribe health probe"]
+    Probe --> Result{"Expected probe response received?"}
+    Result -->|"No"| Fail
+    Result -->|"Yes"| Ready["NATS dependency verified; startup continues"]
 ~~~
 
-**Data and permissions:** the current business payload scope is limited to the health-probe subject. NATS has protected configuration, a dedicated service account and narrow ACLs. The Master identity is not an Agent identity and must not be reused for endpoint authentication.
+**Current permissions:** the Master identity can publish and subscribe only to the health-probe subject. NATS uses a separate service identity and protected configuration. The Master identity is not an Agent identity and must not be reused for endpoint authentication.
 
-**Failure/recovery:** when NATS is explicitly enabled and its mTLS connection or authorized probe fails, server startup fails closed. When NATS is disabled, the server continues using its direct database/API paths. Broker recovery is through the managed service and Setup/Maintenance deployment workflow; do not silently bypass mTLS or widen ACLs.
+**Placement:** the current NATS configuration and Master client are restricted to 127.0.0.1:4222. The owner-directed deployment design allows the broker to remain on the Master host or move to dedicated broker node(s) as load requires. Remote address/SAN support, remote trust and ACL policy, network rules, Setup node orchestration, recovery and target qualification are not implemented. The dashed remote link in the whole-system architecture is a placement option, not a currently supported install mode.
 
-**Not currently provided:** Agent command delivery, durable business events, fleet-wide subjects, multi-broker clustering or horizontal broker routing.
+**Failure and scope:** when NATS is enabled, connection, identity, authorization or probe failure blocks Server startup. When disabled, the Server skips the NATS dependency. Agent enrollment, heartbeat, jobs and results continue through the HTTPS machine API. Agent-to-NATS transport, durable business messaging, broker clustering and horizontal broker routing are not implemented or approved.
 
 ### 2D. Agent messaging — Agent ↔ NATS
 
@@ -248,36 +302,42 @@ The current server-side Master activation foundation is implemented, but real ta
 
 ## 4. Administrator sign-in and browser request lifecycle
 
-**Implemented:** local accounts, hashed server-side sessions, CSRF material, role checks, account enable/disable and session revocation after sensitive account changes.
+**IMPLEMENTED:** local administrator accounts, password verification, hashed server-side sessions, CSRF validation, login auditing, role checks and session revocation after sensitive account changes.
 
 ~~~mermaid
-sequenceDiagram
-    actor Operator
-    participant Browser
-    participant Ingress as Browser UI / HTTPS ingress
-    participant Auth as Main Server authentication
-    participant DB as SQLite
-    Operator->>Browser: Open Euryphos
-    Browser->>Ingress: Request console
-    Ingress-->>Browser: UI assets
-    Operator->>Browser: Submit credentials
-    Browser->>Ingress: Sign-in request
-    Ingress->>Auth: Authenticate account
-    Auth->>DB: Load account and password verifier
-    DB-->>Auth: Account, role and enabled state
-    alt Valid, enabled account
-      Auth->>DB: Store hashed session and CSRF material
-      Auth-->>Browser: Session cookie and response
-      Browser->>Ingress: Authenticated API request
-      Ingress->>Auth: Validate session, CSRF and role
-      Auth->>DB: Read or update authorized records
-      Auth-->>Browser: JSON response
-    else Invalid, disabled or unauthorized
-      Auth-->>Browser: Reject request
-    end
+flowchart TD
+    Operator["Administrator"] --> Browser["Open Console over HTTPS"]
+    Browser --> Login["Submit username and password"]
+    Login --> Rate{"Login rate limit allows attempt?"}
+    Rate -->|"No"| Limited["Return rate-limit response"]
+    Rate -->|"Yes"| Verify["Load account and verify password"]
+    Verify --> Valid{"Enabled administrator account?"}
+    Valid -->|"No"| AuditFail["Record login failure"]
+    AuditFail --> Deny["Return unauthorized response"]
+    Valid -->|"Yes"| Begin["Begin SQLite transaction"]
+    Begin --> Store["Store hashes of session and CSRF tokens"]
+    Store --> Update["Update last-login time and write success audit"]
+    Update --> Commit["Commit session transaction"]
+    Commit --> Cookie["Return session and CSRF cookies"]
+    Cookie --> Browser
+
+    Browser --> Request["Send later API request with session cookie"]
+    Request --> Ingress["HTTPS ingress"]
+    Ingress --> Session{"Session hash, expiry and account status valid?"}
+    Session -->|"No"| Unauthorized["Return unauthorized response"]
+    Session -->|"Yes"| Mutation{"State-changing request?"}
+    Mutation -->|"No"| Handler["Run authorized handler"]
+    Mutation -->|"Yes"| CSRF{"CSRF cookie and header match stored hash?"}
+    CSRF -->|"No"| Forbidden["Return forbidden response"]
+    CSRF -->|"Yes"| Handler
+    Handler --> Response["Return API response"]
 ~~~
 
-The first primary administrator is created during initial Setup. Subsequent account creation, role changes, enable/disable, administrator-driven resets and self-service password changes belong in Main Server → Maintenance → Accounts. Password or role changes revoke affected browser sessions. Host-side primary-account recovery is a separate interactive root operation.
+A successful login creates a random session token and CSRF token. Only their hashes are stored in SQLite; the session, last-login update and success audit are committed together before the cookies are returned. The session cookie is HttpOnly, Secure and SameSite Strict. The CSRF cookie is readable by the browser code and is paired with the request header on state-changing requests.
+
+Failed credentials or a disabled/non-administrator account are rejected and audited. Subsequent requests must present a live session for an enabled administrator. State-changing requests must also pass CSRF validation. The route's administrator authorization runs before its handler.
+
+The first primary administrator is created during initial Setup. Ongoing account creation, role changes, enable/disable, administrator-driven resets and self-service password changes belong in Main Server → Maintenance → Accounts. Password or role changes revoke affected browser sessions. Host-side primary-account recovery is a separate interactive root operation.
 
 ## 5. Setup workstation and server handoff lifecycle
 
@@ -683,16 +743,16 @@ NATS is not currently the Agent command channel.
 
 ~~~mermaid
 flowchart LR
-    Setup["Setup provisions broker identity/config"]
-    Broker["Local NATS Server"]
-    Master["Master Go NATS client"]
-    Probe["Authorized mTLS health-probe subject"]
-    Agent["Euryphos-Agent"]
-    Setup -->|"protected config and explicit activation"| Broker
-    Master -->|"optional mTLS connection"| Broker
-    Master <-->|"narrow health probe only"| Probe
-    Agent -. "No persistent subscription/publish path" .-> Broker
+    Setup["Setup provisions local broker identity and configuration"] --> Broker["NATS broker on Master host"]
+    Master["Master service"] -->|"mTLS health probe only today"| Broker
+    Broker --> ACL["NATS validates identity and health-probe subject ACL"]
+    ACL --> Probe["Authorized probe round trip"]
+    Probe --> Master
+    Master -->|"Agent API over HTTPS"| Agent["Euryphos-Agent"]
+    Remote["Dedicated NATS broker node(s)"] -.->|"Owner-directed placement option; remote support not implemented"| Master
 ~~~
+
+
 
 What is present:
 - Pinned NATS server packaging and dedicated OS account.
@@ -907,7 +967,7 @@ Literal infinite capacity cannot be guaranteed. The architecture must avoid arbi
 
 **Current state:** single-node Debian 13 + local SQLite reference deployment; not qualified for million-device or horizontally scaled production operation.
 
-**Not approved:** replacing SQLite, introducing a distributed database, NATS Agent transport, a particular sharding/partitioning scheme, multi-region deployment, clustering, or a fixed endpoint capacity. Present these as options with trade-offs and obtain owner approval before implementation.
+**Not approved:** a specific external database vendor/backend, shared or distributed database technology, Agent NATS transport, a particular sharding/partitioning scheme, multi-region deployment, broker clustering/failover design, or a fixed endpoint capacity. The owner-directed placement requirement is that the database and NATS roles may be co-located with the Master or deployed on dedicated nodes according to load. The actual remote backend, trust model, orchestration and capacity remain to be designed and qualified.
 
 Required future design/validation:
 - Define endpoint-count and growth scenarios, including >1 million.
@@ -927,6 +987,6 @@ Follow [OWNER_WORKING_AGREEMENT.md](OWNER_WORKING_AGREEMENT.md) in the server re
 
 ## Scaling design questions
 
-The owner-approved objective is to design for horizontal growth beyond one million endpoints. No capacity claim or distributed topology is approved yet.
+The owner-approved objective is to design for horizontal growth beyond one million endpoints. The owner has also confirmed that database and NATS roles must be placeable either with the Master or on dedicated nodes as load requires. This is a topology direction, not a claim that remote SQL, remote NATS, clustering or multi-node operations are already implemented.
 
-Open design work: service boundaries and process placement, partition keys, queueing/backpressure, consistency and failover guarantees, storage technology, and measured capacity. Direct Agent HTTPS remains the approved communication direction; the current delivery model is polling.
+Open design work: service boundaries and process placement, supported remote SQL backend, remote broker trust and routing, partition keys, queueing/backpressure, consistency and failover guarantees, and measured capacity. Direct Agent HTTPS remains the communication direction; the current delivery model is polling.
