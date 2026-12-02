@@ -9,7 +9,7 @@ euryphos_install_base_packages() {
         ca-certificates curl jq sqlite3 util-linux
       ;;
     dnf)
-      dnf install -y \
+      dnf install -y --setopt=gpgcheck=1 \
         ca-certificates curl jq sqlite util-linux shadow-utils coreutils \
         tar gzip policycoreutils policycoreutils-python-utils \
         selinux-policy-targeted gnupg2 rpm
@@ -25,7 +25,7 @@ euryphos_install_go_build_dependency() {
   local manager="${1:-}"
   case "$manager" in
     apt) apt-get install -y --no-install-recommends golang-go ;;
-    dnf) dnf install -y golang ;;
+    dnf) dnf install -y --setopt=gpgcheck=1 golang ;;
     *)
       printf 'Unsupported Euryphos package manager: %s\n' "$manager" >&2
       return 2
@@ -94,7 +94,7 @@ euryphos_install_gh_cli_dnf() {
   # Refresh only the GitHub CLI repository and install only gh. Never run dnf
   # upgrade or change unrelated host packages.
   dnf makecache --refresh --disablerepo='*' --enablerepo=gh-cli
-  dnf install -y --repo=gh-cli gh
+  dnf install -y --setopt=gpgcheck=1 --repo=gh-cli gh
 }
 
 # Numeric dotted version check, shared by APT and DNF hosts.

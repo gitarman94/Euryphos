@@ -30,7 +30,7 @@ jobs:
       - name: Run vet
         run: go vet ./...
 
-      - name: Check Debian and release script shell syntax
+      - name: Check Linux installer, deployment adapters and release script shell syntax
         run: |
           bash -n scripts/install.sh
           bash -n scripts/cluster-update.sh
@@ -61,6 +61,26 @@ jobs:
           grep -Fq 'SELinux is disabled' scripts/selinux-labels.sh
           ! grep -Eq 'setenforce[[:space:]]+(0|Permissive)' scripts/*.sh
           ! grep -Eq 'dnf[[:space:]]+(upgrade|distro-sync)' scripts/*.sh
+
+      - name: Verify RHEL deployment adapter safety contract
+        shell: bash
+        run: |
+          grep -Fq 'euryphos_install_base_packages "$PLATFORM_PACKAGE_MANAGER"' scripts/install.sh
+          grep -Fq 'euryphos_install_gh_cli_dnf' scripts/install.sh
+          grep -Fq 'dnf install -y --setopt=gpgcheck=1' scripts/package-manager.sh
+          grep -Fq 'restorecon -RF' scripts/selinux-labels.sh
+          grep -Fq 'semanage fcontext -a' scripts/selinux-labels.sh
+          grep -Fq 'SELinux is disabled' scripts/install.sh
+          grep -Fq 'SELinux is disabled' scripts/selinux-labels.sh
+          grep -Fq 'classifySetupTarget' cmd/euryphos-setup/ssh.go
+          grep -Fq 'targetPreflightScript' cmd/euryphos-setup/ssh.go
+          grep -Fq '__EURYPHOS_PACKAGE_MANAGER__' cmd/euryphos-setup/ssh.go
+          grep -Fq 'distribution:$platform_distribution' scripts/install.sh
+          ! grep -Eq 'setenforce[[:space:]]+(0|Permissive)' scripts/*.sh
+          ! grep -Eq 'apt-get[[:space:]]+(upgrade|dist-upgrade)|dnf[[:space:]]+(upgrade|distro-sync)' scripts/install.sh scripts/package-manager.sh
+          selinux_gate="$(grep -n 'SELinux is disabled' scripts/install.sh | head -n 1 | cut -d: -f1)"
+          package_install="$(grep -n 'euryphos_install_base_packages' scripts/install.sh | tail -n 1 | cut -d: -f1)"
+          [[ -n "$selinux_gate" && -n "$package_install" && "$selinux_gate" -lt "$package_install" ]]
 
       - name: Verify upgrade pre-flight precedes approval
         shell: bash

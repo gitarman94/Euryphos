@@ -20,20 +20,20 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <body>
 <main>
 <div class="brand">EURYPHOS · DEPLOYMENT SETUP</div>
-<div class="intro"><h1>Install to a remote server</h1><p>Run Setup from your workstation. This browser UI is served only on the workstation loopback interface. The target Debian server does not need a desktop, browser or pre-installed Euryphos services. The initial management connection is SSH.</p></div>
+<div class="intro"><h1>Install to a remote server</h1><p>Run Setup from your workstation. This browser UI is served only on the workstation loopback interface. The target Linux server does not need a desktop, browser or pre-installed Euryphos services. The initial management connection is SSH.</p></div>
 <div class="steps"><div class="step active" id="step-1">1 · Connect</div><div class="step" id="step-2">2 · Layout</div><div class="step" id="step-3">3 · Review</div><div class="step" id="step-4">4 · Install</div></div>
 
 <section id="connect">
 <h2>Connect to the target server</h2><p class="help">Enter the SSH endpoint and credentials for an account with root access. Credentials are held in memory for this Setup session only.</p>
 <div class="grid">
-<div class="field"><label for="host">Hostname or IP address</label><input id="host" placeholder="debian01.example.com" autocomplete="off"></div>
+<div class="field"><label for="host">Hostname or IP address</label><input id="host" placeholder="server01.example.com" autocomplete="off"></div>
 <div class="field"><label for="port">SSH port</label><input id="port" type="number" value="22" min="1" max="65535"></div>
 <div class="field"><label for="username">SSH administrator username</label><input id="username" value="root" autocomplete="username"></div>
 <div class="field"><label for="auth">Authentication method</label><select id="auth"><option value="password">Password</option><option value="private_key">Private key on this workstation</option><option value="agent">SSH agent</option></select></div>
 <div class="field full" id="password-field"><label for="password">SSH password</label><input id="password" type="password" autocomplete="current-password"></div>
 <div class="field full hidden" id="key-field"><label for="keypath">Absolute path to private key on this workstation</label><input id="keypath" placeholder="/home/admin/.ssh/id_ed25519"><label for="keypass">Private key passphrase (if required)</label><input id="keypass" type="password" autocomplete="off"></div>
 </div>
-<div class="notice">Requirements: Debian 13, SSH reachable from this workstation, systemd and root or non-interactive sudo privileges. First-time host keys are shown for verification; changed host keys are rejected.</div>
+<div class="notice">Requirements: Debian 13 or RHEL, Rocky Linux or AlmaLinux 9/10; SSH, systemd, root or non-interactive sudo. Red Hat-family targets require SELinux Enforcing or Permissive. First-time host keys are shown for verification; changed host keys are rejected.</div>
 <div class="actions"><button id="connect-button" onclick="connectTarget()">Connect and inspect server</button><button class="secondary" onclick="clearCredentials()">Clear credentials</button></div>
 <div id="host-key" class="notice warn hidden"></div>
 <div id="connect-result" class="notice hidden"></div>
@@ -79,8 +79,8 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <h3>Target preflight</h3><div class="plan" id="layout-preflight"></div><div class="notice" id="layout-preflight-note"></div>
 <div class="grid">
 <div class="field full"><label for="profile">Deployment profile</label><select id="profile"><option value="basic">Basic · single-node Master + SQLite</option><option value="custom" disabled>Custom · multi-node (not available yet)</option></select></div>
-<div class="notice good field full" id="basic-note">Executable now: Master + local SQLite + optional single-node NATS broker (disabled by default) on the connected Debian server.</div>
-<div class="field"><label>Master / control plane</label><input value="Connected remote Debian server" disabled></div>
+<div class="notice good field full" id="basic-note">Executable now: Master + local SQLite + optional single-node NATS broker (disabled by default) on the connected Linux server.</div>
+<div class="field"><label>Master / control plane</label><input id="connected-target-os" value="Connected remote Linux server" disabled></div>
 <div class="field"><label>Database</label><select disabled><option>Embedded SQLite · available</option></select></div>
 <div class="field"><label>NATS messaging</label><select disabled><option>Single-node local broker · disabled until explicit activation</option></select></div>
 <div class="field"><label>Additional Master nodes</label><input value="Not supported yet" disabled></div>
@@ -331,9 +331,12 @@ function renderPreflight(id){
   ["TCP 80 · Agent/API",port80?"Available":"IN USE"],
   ["TCP 8080 · Web UI",port8080?"Available":"IN USE"],
   ["GitHub source access",github],
-  ["Debian package mirrors",targetState.package_mirrors==="verified"?"Verified":targetState.package_mirrors==="failed"?"FAILED":"Not checked until plan generation"],
+   ["Distribution",targetState.distribution+" "+targetState.version],
+   ["Package manager",targetState.package_manager],
+   ["SELinux",targetState.selinux_mode||"not reported"],
+   [targetState.package_manager.toUpperCase()+" repositories",targetState.package_mirrors==="verified"?"Verified":targetState.package_mirrors==="failed"?"FAILED":"Not checked until plan generation"],
  ];
- if(targetState.package_mirror_detail)rows.push(["APT result",targetState.package_mirror_detail]);
+ if(targetState.package_mirror_detail)rows.push(["Repository result",targetState.package_mirror_detail]);
  for(const [label,value] of rows){
   const key=document.createElement("div"),val=document.createElement("div");
   key.className="muted";key.textContent=label;val.textContent=value;
@@ -350,7 +353,8 @@ function renderPreflight(id){
  if(!port80||!port8080)warnings.push("Both TCP ports 80 and 8080 must be free before installation.");
  if(targetState.github_access==="unreachable")warnings.push("The target cannot reach GitHub on TCP 443; installation is blocked.");
  else if(targetState.github_access==="tcp_only")warnings.push("TCP 443 is reachable, but HTTPS/TLS access could not be verified before package installation.");
- if(targetState.package_mirrors==="failed")warnings.push("The configured Debian APT mirrors could not be refreshed with signature verification; installation is blocked.");
+ if(targetState.package_mirrors==="failed")warnings.push("The configured "+targetState.package_manager.toUpperCase()+" repositories could not be refreshed; installation is blocked.");
+  if(targetState.package_manager==="dnf" && targetState.selinux_mode==="Permissive")warnings.push("SELinux is Permissive. Euryphos will preserve this host setting and apply expected file labels, but SELinux enforcement is not active.");
  const note=document.getElementById(id.replace("preflight","preflight-note"));
  note.className="notice "+((!port80||!port8080||targetState.github_access==="unreachable"||targetState.package_mirrors==="failed")?"bad":warnings.length?"warn":"good");
  note.textContent=warnings.length?warnings.join(" "):(targetState.package_mirrors==="verified"?"Resource, port, GitHub and package-mirror checks passed.":"Resource and network checks passed; package mirrors will be checked when the plan is generated.");
@@ -412,7 +416,7 @@ function connected(){
   existingPanel.classList.remove("hidden");
   clearCredentials();return;
  }
- box.className="notice good";box.textContent="Connected to "+targetState.host+":"+targetState.port+" · "+targetState.os+" "+targetState.version+" · "+targetState.architecture+" · root access verified.";
+ box.className="notice good";box.textContent="Connected to "+targetState.host+":"+targetState.port+" · "+targetState.os+" "+targetState.version+" · "+targetState.architecture+" · "+targetState.package_manager.toUpperCase()+" · "+(targetState.selinux_mode||"SELinux not reported")+" · root access verified.";
  renderPreflight("layout-preflight");
  document.getElementById("layout").classList.remove("hidden");show("layout");step(2);clearCredentials();
 }
@@ -432,7 +436,7 @@ function renderExistingManifest(manifest){
   lines.push("- "+(node.hostname||node.fqdn||node.id)+" ("+node.id+")");
   lines.push("  FQDN: "+(node.fqdn||"not recorded"));
   lines.push("  Addresses: "+((node.addresses||[]).join(", ")||"not recorded"));
-  lines.push("  Platform: "+[node.platform?.family,node.platform?.version,node.platform?.architecture].filter(Boolean).join(" "));
+  lines.push("  Platform: "+[node.platform?.distribution||node.platform?.family,node.platform?.version,node.platform?.architecture].filter(Boolean).join(" "));
   lines.push("  Roles: "+((node.roles||[]).join(", ")||"not recorded"));
   for(const component of (node.components||[])){
    lines.push("  Component: "+component.name+" · "+component.state+(component.version?" · "+component.version:"")+(component.engine?" · "+component.engine:""));
@@ -619,8 +623,8 @@ async function goReview(){
  if(!targetState){showConnectError("Connect to a remote server first.");return}
  const button=document.getElementById("review-plan-button");
  const note=document.getElementById("plan-build-result");
- button.disabled=true;button.textContent="Checking APT mirrors and preparing pinned installer…";
- note.className="notice";note.textContent="The target's configured APT sources are being refreshed into a temporary directory. No system package-index files or packages are being changed by this check.";note.classList.remove("hidden");
+ button.disabled=true;button.textContent="Checking package repositories and preparing pinned installer…";
+ note.className="notice";note.textContent="The target's configured package repositories are being refreshed into temporary cache/state directories. No packages are installed, upgraded or removed by this check.";note.classList.remove("hidden");
  planState=null;
  try{
   const result=await api("/api/plan",{profile:"basic"});
@@ -639,7 +643,7 @@ async function startInstall(){
  if(!planState)return;
  const button=document.getElementById("install-button");button.disabled=true;
  const result=document.getElementById("plan-approval-result");
- result.className="notice";result.textContent="Rechecking ports, GitHub access and Debian package mirrors against the reviewed plan.";result.classList.remove("hidden");
+ result.className="notice";result.textContent="Rechecking ports, GitHub access and the target package repositories against the reviewed plan.";result.classList.remove("hidden");
  try{
   await api("/api/install",{plan_id:planState.id,digest:planState.digest});
   result.className="notice good";result.textContent="Approval accepted for plan "+planState.id+". Executing pinned source commit "+planState.source_commit+".";

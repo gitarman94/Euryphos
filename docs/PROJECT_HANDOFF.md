@@ -68,7 +68,7 @@ These decisions come from the project owner and must not be silently changed:
 - `cmd/euryphos-server/ui.go` — Go-served browser console and UI assets; browser API calls retain the configured same-origin HTTPS port, and Maintenance includes a Certificates view.
 - `cmd/euryphos-server/main_test.go` — SQLite-backed server integration and regression tests.
 - SQLite schema creation and compatibility upgrades are defined in `migrate()` and its helpers in `cmd/euryphos-server/main.go`. This is the single canonical schema source; there is no separate SQL migration file.
-- `scripts/install.sh` — root-run Debian 13 Proxmox CT installer/updater; Debian/APT-specific today. It supports source builds and release assets, preserves configuration, backs up SQLite, verifies both listeners, and rolls back a failed upgrade. Red Hat-family support must be added as a separate DNF/RPM/SELinux adapter, not by assuming this script is interchangeable.
+- `scripts/install.sh` — root-run Linux server installer/updater. On main, Debian 13 is the only supported target. P1.7.2.1's active branch adds DNF prerequisites and baseline SELinux file-context integration for RHEL/Rocky/AlmaLinux 9/10; it is not yet merged or target-qualified. The shared installer preserves configuration, backs up SQLite, verifies listeners, and rolls back failed activation.
 - `deploy/euryphos.service` — native systemd unit for the unprivileged `euryphos` account, with only `CAP_NET_BIND_SERVICE` granted so the API can bind TCP 80 and the optional browser HTTPS listener can bind TCP 443.
 - `.github/workflows/release.yml` — validates tagged source and publishes Linux amd64/arm64 release archives with SHA-256 checksums.
 - There is no Dockerfile, Docker Compose deployment, standalone SQL migration file, or separate database service.
@@ -489,7 +489,7 @@ Test CA hierarchy and issuer constraints, SAN/EKU boundaries, signature/key stre
 
 ## Server distribution portability
 
-The Go server binary and SQLite runtime are Linux-portable, but the current host integration is not distribution-neutral. Debian 13 is the first implemented server target. `scripts/install.sh` and Setup's package-mirror preflight use Debian/APT assumptions. RHEL 9/10 and compatible Rocky Linux/AlmaLinux targets require a separate DNF/RPM/SELinux adapter, including packaging, service confinement, file labels, dependency checks, upgrade/rollback and actual-host qualification. Do not disable SELinux to force an installation, and do not let Euryphos run broad OS updates. The product updater remains limited to Euryphos files.
+The Go server binary and SQLite runtime are Linux-portable, but host integration is distribution-specific. Debian 13 is the only merged/qualified target on main. P1.7.2.1 is active on feature/p1-7-2-dnf-selinux-adapter: APT/DNF dependency adapters, GitHub CLI RPM signing-key verification, Setup DNF repository preflight, early SELinux state checks, persistent file-context mappings and deployment-manifest distribution metadata. This branch is not yet merged or qualified on a live RHEL-family host. RPM release artifacts and a dedicated SELinux confined service domain remain open. Do not disable SELinux or run broad OS updates; the product updater remains limited to Euryphos files.
 
 ## 5. Implemented server capabilities (source baseline)
 
@@ -1986,6 +1986,21 @@ Issue #33 is limited to central audit records for the existing Setup certificate
 - Next: verify the post-merge main workflow, then select the next dependency-driven milestone. Keep disposable Debian 13/systemd qualification separate; do not infer target qualification from CI.
 
 
+### P1.7.2.1 — DNF and baseline SELinux adapter (active branch)
+
+Branch: feature/p1-7-2-dnf-selinux-adapter
+
+Implemented in this branch (pending CI and review):
+- APT/DNF prerequisite adapter and Go build dependency adapter; DNF package GPG checking is explicit. No OS upgrade, distro-sync or reboot operation is added.
+- GitHub CLI RPM repository setup downloads the official ASCII signing key, verifies a pinned SHA-256 and expected fingerprints, validates the repository definition, then installs only GitHub CLI from that repo. Existing Euryphos release SLSA attestation verification remains unchanged.
+- SELinux preflight rejects Disabled or unknown mode before dependency/package changes. It accepts Enforcing or Permissive, without changing mode; persistent file-context mappings are applied with semanage/restorecon before service activation. Label failure triggers release rollback.
+- Setup SSH inspection now records distribution/package manager/SELinux mode, allows only Debian 13 or RHEL/Rocky/AlmaLinux 9/10, and adds isolated APT/DNF repository metadata preflight. DNF preflight uses temporary cache/persist/log directories with package GPG checking, and executes no package transaction.
+- Deployment manifests record platform family, distribution ID, version and architecture; prior schema-1 manifests lacking optional distribution remain readable.
+- Tests cover the explicit distribution allowlist, invalid/unsupported versions, missing tools, SELinux Disabled/unknown modes, DNF/APT operation boundaries, SELinux label idempotence and embedded Setup script Bash syntax.
+
+Limits: no Euryphos application RPM release asset yet; no dedicated SELinux process domain/custom policy yet; standard file contexts are not process confinement. No actual RHEL/Rocky/AlmaLinux target was available for install, upgrade, rollback, reboot recovery, uninstall or SELinux AVC testing. The branch is not production-qualified and main remains Debian 13 only.
+
+
 ## P1.7.1 — Distribution identification and fail-closed support gate (merged PR #38)
 
 **Branch:** `feature/p1-7-1-platform-detection`  
@@ -2011,4 +2026,4 @@ This first P1.7 increment does not claim cross-distribution installation. It est
 
 ### Next within P1.7
 
-After this gate passes CI, implement the DNF dependency adapter and RPM packaging as a separate bounded increment, keeping application payload/provenance and service/data behavior shared with Debian. SELinux policy and actual RHEL 9/10 plus Rocky/AlmaLinux qualification remain explicit later acceptance gates.
+P1.7.2.1 now implements the first DNF dependency and baseline SELinux file-context slice on an active branch. It does not create RPM application release artifacts or a dedicated confined SELinux service domain. Next work is versioned RPM release packaging with the same checksum/SLSA provenance guarantees, then narrowly scoped SELinux process policy and real RHEL/Rocky/AlmaLinux install/upgrade/rollback/recovery/uninstall qualification.

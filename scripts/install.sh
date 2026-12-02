@@ -25,7 +25,7 @@ INSTALLER_REVISION="2026-12-02.1"
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
 
-# Small terminal UI built from Bash and standard Debian utilities; no extra TUI
+# Small terminal UI built from Bash and standard Linux utilities; no extra TUI
 # framework is required, so it works both in a console and when piped to Bash.
 if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
   UI_RESET=$'\033[0m'
@@ -45,7 +45,7 @@ fi
 ui_header() {
   printf '\n%s%s============================================================%s\n' "$UI_BOLD" "$UI_CYAN" "$UI_RESET"
   printf '%s  EURYPHOS SERVER INSTALLER  |  revision %s%s\n' "$UI_BOLD" "$INSTALLER_REVISION" "$UI_RESET"
-  printf '%s  Debian 13 Proxmox CT  |  Go server  |  Embedded SQLite%s\n' "$UI_CYAN" "$UI_RESET"
+  printf '%s  Debian / RHEL-family Linux  |  Go server  |  Embedded SQLite%s\n' "$UI_CYAN" "$UI_RESET"
   printf '%s============================================================%s\n\n' "$UI_BOLD" "$UI_CYAN" "$UI_RESET"
 }
 ui_section() { printf '\n%s== %s ==%s\n' "$UI_BOLD" "$*" "$UI_RESET"; }
@@ -177,15 +177,19 @@ offer_container_reboot() {
   fi
   if [[ -n "$reboot_file" ]]; then
     printf '\n'
-    ui_warn "Debian reports that this container requires a reboot after package maintenance."
+    ui_warn "The Debian package manager reports that a host reboot is pending."
     if [[ -s "$reboot_file" ]]; then
       printf '[euryphos] Reboot marker details:\n'
       sed 's/^/[euryphos]   /' "$reboot_file"
     fi
-    ui_warn "No reboot was performed. A reboot interrupts every service in this Debian container, but does not reboot the Proxmox hypervisor."
+    ui_warn "No reboot was performed. Schedule any operating-system maintenance separately."
     ui_warn "Schedule a separate maintenance window and reboot manually with: systemctl reboot"
   else
-    ui_ok "No Debian container reboot is currently required."
+    if [[ "$PLATFORM_PACKAGE_MANAGER" == "apt" ]]; then
+      ui_ok "No Debian reboot-required marker is present."
+    else
+      ui_ok "Euryphos does not request or perform host operating-system reboots."
+    fi
   fi
 }
 
@@ -303,9 +307,9 @@ confirm_data_purge() {
 }
 
 confirm_upgrade_window() {
-  local answer active_state reboot_note="No Debian reboot is currently flagged."
+  local answer active_state reboot_note="Euryphos does not request host reboots or upgrade the operating system."
   active_state="$(systemctl show "$SERVICE" --property=ActiveState --value 2>/dev/null || true)"
-  if [[ -e /run/reboot-required || -e /var/run/reboot-required ]]; then
+  if [[ "$PLATFORM_PACKAGE_MANAGER" == "apt" && ( -e /run/reboot-required || -e /var/run/reboot-required ) ]]; then
     reboot_note="Debian already has a pending reboot flag; the installer will not reboot automatically."
   fi
   printf '\n[euryphos] MAINTENANCE IMPACT REVIEW\n'
@@ -314,7 +318,7 @@ confirm_upgrade_window() {
   printf '[euryphos] - System and resource pre-flight checks are complete; review the results above before approving.\n'
   printf '[euryphos] - Approval authorizes dependency installation, download, build, release staging, verified database backup, service restart, health checks and automatic rollback if activation fails.\n'
   printf '[euryphos] - The web UI/API will be briefly unavailable during the service restart.\n'
-  printf '[euryphos] - The Debian container and Proxmox host will NOT be rebooted by this installer.\n'
+  printf '[euryphos] - The host operating system and hypervisor will NOT be upgraded or rebooted by this installer.\n'
   printf '[euryphos] - Existing accounts, browser sessions, device records, configuration, and history are to be preserved.\n'
   printf '[euryphos] - %s\n' "$reboot_note"
   if [[ "${EURYPHOS_CONFIRM_UPGRADE:-0}" == "1" ]]; then
@@ -566,6 +570,21 @@ IFS="|" read -r PLATFORM_FAMILY PLATFORM_ID PLATFORM_VERSION PLATFORM_PACKAGE_MA
 [[ "$PLATFORM_STATUS" == "supported" ]] || die "Detected ${PLATFORM_ID:-unknown} ${PLATFORM_VERSION:-unknown} (${PLATFORM_FAMILY}); supported server targets are Debian 13 and RHEL, Rocky Linux or AlmaLinux 9/10."
 [[ -d /run/systemd/system ]] || die "systemd is not running. Start a systemd-based Linux host before installing."
 
+SELINUX_MODE="not-applicable"
+if [[ "$PLATFORM_FAMILY" == "rhel" ]]; then
+  command -v getenforce >/dev/null 2>&1 || die "getenforce is unavailable; install/repair the host SELinux tools before running Euryphos."
+  SELINUX_MODE="$(getenforce 2>/dev/null || true)"
+  case "$SELINUX_MODE" in
+    Enforcing|Permissive) ;;
+    Disabled)
+      die "SELinux is disabled. Euryphos will not change the host SELinux mode; enable SELinux and retry."
+      ;;
+    *)
+      die "Could not determine SELinux mode (getenforce returned: ${SELINUX_MODE:-empty}); refusing host changes."
+      ;;
+  esac
+fi
+
 ui_header
 log "Requested action: ${MODE}"
 
@@ -794,11 +813,19 @@ stage_deployment_manifest() {
     validate_deployment_manifest
     master_node_id="$(jq -er '.master_node_id' "$MANIFEST_FILE")" || die "Could not read the master node identity from the deployment manifest."
     jq -e --arg master "$master_node_id" '.nodes | any(.[]; .id == $master)' "$MANIFEST_FILE" >/dev/null || die "The deployment manifest does not contain its declared master node."
-    jq --arg master "$master_node_id" --arg now "$now" --arg version "$VERSION" '
+    jq --arg master "$master_node_id" --arg now "$now" --arg version "$VERSION" \
+      --arg platform_family "$PLATFORM_FAMILY" --arg platform_distribution "$PLATFORM_ID" \
+      --arg platform_version "$PLATFORM_VERSION" --arg platform_architecture "$architecture" '
       .updated_at = $now
       | .nodes |= map(
           if .id == $master then
             .last_observed_at = $now
+            | .platform = ((.platform // {}) + {
+                family:$platform_family,
+                distribution:$platform_distribution,
+                version:$platform_version,
+                architecture:$platform_architecture
+              })
             | .components = (
                 (.components // [])
                 | if any(.[]; .name == "master") then
@@ -820,6 +847,9 @@ stage_deployment_manifest() {
       --arg hostname "$hostname_value" \
       --arg fqdn "$fqdn_value" \
       --arg architecture "$architecture" \
+      --arg platform_family "$PLATFORM_FAMILY" \
+      --arg platform_distribution "$PLATFORM_ID" \
+      --arg platform_version "$PLATFORM_VERSION" \
       --arg version "$VERSION" \
       --argjson addresses "$addresses_json" '
       {
@@ -834,7 +864,7 @@ stage_deployment_manifest() {
           hostname: $hostname,
           fqdn: $fqdn,
           addresses: $addresses,
-          platform: {family:"debian", version:"13", architecture:$architecture},
+          platform: {family:$platform_family, distribution:$platform_distribution, version:$platform_version, architecture:$architecture},
           roles: ["master", "database"],
           management: {
             transport:"ssh",
@@ -902,7 +932,7 @@ ARCH="$(uname -m)"
 case "$ARCH" in
   x86_64|amd64) ARCH="amd64" ;;
   aarch64|arm64) ARCH="arm64" ;;
-  *) die "Unsupported Proxmox CT architecture: $(uname -m). Supported architectures are amd64 and arm64." ;;
+  *) die "Unsupported Linux server architecture: $(uname -m). Supported architectures are amd64 and arm64." ;;
 esac
 
 TMP_DIR="$(mktemp -d)"
@@ -1212,10 +1242,13 @@ if ! install -o root -g root -m 0644 "${NEW_RELEASE}/euryphos.service" "/etc/sys
 fi
 if [[ "$PLATFORM_FAMILY" == "rhel" ]]; then
   log "Applying persistent SELinux file contexts without changing the host SELinux mode."
-  euryphos_apply_selinux_file_contexts \
+  if ! euryphos_apply_selinux_file_contexts \
     "$INSTALL_ROOT" "$CONFIG_DIR" "$DATA_DIR" "/var/lib/nats" \
-    "/etc/systemd/system/$SERVICE" "/etc/systemd/system/$NATS_SERVICE" ||
-      die "Could not verify/apply SELinux file contexts; refusing to start or restart Euryphos."
+    "/etc/systemd/system/$SERVICE" "/etc/systemd/system/$NATS_SERVICE"; then
+    show_service_diagnostics
+    restore_previous_installation
+    die "Could not verify/apply SELinux file contexts; the previous service release was restored where available."
+  fi
 fi
 log "Reloading systemd and enabling ${SERVICE}."
 if ! systemctl daemon-reload; then
