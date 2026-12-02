@@ -146,8 +146,15 @@ jobs:
       - name: Test Linux release packaging
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends rpm cpio selinux-policy-dev
-          scripts/package-release.sh "v0.0.0-ci${GITHUB_RUN_NUMBER}" "${RUNNER_TEMP}/euryphos-release-package"
+          sudo apt-get install -y --no-install-recommends rpm cpio
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/src:ro" \
+            --volume "$RUNNER_TEMP:/out" \
+            almalinux:9 bash -lc '
+              dnf install -y selinux-policy-devel make
+              bash /src/scripts/build-selinux-policy.sh /out/euryphos-selinux.pp
+            '
+          EURYPHOS_SELINUX_POLICY="$RUNNER_TEMP/euryphos-selinux.pp" scripts/package-release.sh "v0.0.0-ci${GITHUB_RUN_NUMBER}" "${RUNNER_TEMP}/euryphos-release-package"
           (
             cd "${RUNNER_TEMP}/euryphos-release-package"
             sha256sum --check SHA256SUMS
@@ -155,7 +162,6 @@ jobs:
             test -s euryphos-linux-arm64.tar.gz
             test -s euryphos-linux-amd64.rpm
             test -s euryphos-linux-arm64.rpm
-            test -s euryphos-selinux.pp
             rpm -qp --qf '%{NAME} %{ARCH}\n' euryphos-linux-amd64.rpm | grep -Fxq 'euryphos x86_64'
             rpm -qp --qf '%{NAME} %{ARCH}\n' euryphos-linux-arm64.rpm | grep -Fxq 'euryphos aarch64'
             test -z "$(rpm -qp --scripts euryphos-linux-amd64.rpm)"
@@ -164,7 +170,10 @@ jobs:
             tar -tzf euryphos-linux-arm64.tar.gz | grep -Fxq './euryphos-pki'
             tar -tzf euryphos-linux-amd64.tar.gz | grep -Fxq './euryphos-nats.service'
             tar -tzf euryphos-linux-arm64.tar.gz | grep -Fxq './euryphos-nats.service'
-            tar -tzf euryphos-linux-amd64.tar.gz | grep -Fxq './euryphos-selinux.pp'
+            rpm -qlp euryphos-linux-amd64.rpm | grep -Fxq '/usr/share/euryphos/selinux/euryphos.pp'
+            rpm -qlp euryphos-linux-arm64.rpm | grep -Fxq '/usr/share/euryphos/selinux/euryphos.pp'
+            test -s <(tar -xOzf euryphos-linux-amd64.tar.gz ./euryphos-selinux.pp)
+            test -s <(tar -xOzf euryphos-linux-arm64.tar.gz ./euryphos-selinux.pp)
           )
 
       - name: Run real NATS mTLS and subject-authorization integration test
