@@ -89,11 +89,11 @@ type setupPlanDigestPayload struct {
 func remoteMasterHTTPSCommand(curlCommand string) string {
 	prefix := "server_name=$(grep -m1 \"^EURYPHOS_HTTPS_SERVER_NAME=\" /etc/euryphos/euryphos.env | cut -d= -f2-); " +
 		"listen_addr=$(grep -m1 \"^EURYPHOS_HTTPS_LISTEN=\" /etc/euryphos/euryphos.env | cut -d= -f2-); " +
-		"https_port=\${listen_addr##*:}; trust_bundle=/etc/euryphos/pki/trust/trust-roots.pem; " +
+		"https_port=${listen_addr##*:}; trust_bundle=/etc/euryphos/pki/trust/trust-roots.pem; " +
 		"test -s \"$trust_bundle\" || trust_bundle=/etc/euryphos/pki/services/master/tls.crt; " +
 		"test -n \"$server_name\" && test -n \"$https_port\" && test \"$https_port\" != 80 && test -s \"$trust_bundle\" || exit 1; " +
 		"url_host=$server_name; case \"$server_name\" in *:*) url_host=\"[$server_name]\" ;; esac; " +
-		"connect_to=\${url_host}:\${https_port}:127.0.0.1:\${https_port}; "
+		"connect_to=${url_host}:${https_port}:127.0.0.1:${https_port}; "
 	return "sudo -n sh -c '" + prefix + curlCommand + "'"
 }
 
