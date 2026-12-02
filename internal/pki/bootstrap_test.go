@@ -19,51 +19,59 @@ func TestGenerateSelfSignedBrowserCertificate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateSelfSignedBrowserCertificate() error = %v", err)
 	}
-	pair, err := tls.X509KeyPair(material.CertificatePEM, material.PrivateKeyPEM)
+	pair, err := tls.X509KeyPair(material.CertificateChainPEM, material.PrivateKeyPEM)
 	if err != nil {
 		t.Fatalf("generated certificate/key pair is invalid: %v", err)
 	}
-	block, _ := pem.Decode(material.CertificatePEM)
-	if block == nil || block.Type != "CERTIFICATE" {
-		t.Fatal("generated material does not contain a certificate")
+	if len(pair.Certificate) != 2 {
+		t.Fatalf("certificate chain length=%d, want leaf plus bootstrap root", len(pair.Certificate))
 	}
-	certificate, err := x509.ParseCertificate(block.Bytes)
+	leaf := pair.Leaf
+	if leaf == nil {
+		leaf, err = x509.ParseCertificate(pair.Certificate[0])
+		if err != nil {
+			t.Fatalf("parse generated browser leaf: %v", err)
+		}
+	}
+	rootBlock, rest := pem.Decode(material.TrustBundlePEM)
+	if rootBlock == nil || rootBlock.Type != "CERTIFICATE" || len(rest) != 0 {
+		t.Fatal("trust bundle must contain exactly one root certificate")
+	}
+	root, err := x509.ParseCertificate(rootBlock.Bytes)
 	if err != nil {
-		t.Fatalf("parse generated certificate: %v", err)
+		t.Fatalf("parse generated trust root: %v", err)
 	}
-	if pair.Leaf != nil && !pair.Leaf.Equal(certificate) {
-		t.Fatal("TLS key pair leaf differs from the generated certificate")
+	if leaf.IsCA || leaf.KeyUsage&x509.KeyUsageCertSign != 0 {
+		t.Fatal("Master HTTPS leaf must not have certificate-signing authority")
 	}
-	if !certificate.IsCA || !certificate.BasicConstraintsValid ||
-		!certificate.MaxPathLenZero || certificate.MaxPathLen != 0 {
+	if !root.IsCA || !root.BasicConstraintsValid || !root.MaxPathLenZero || root.MaxPathLen != 0 {
 		t.Fatal("bootstrap trust anchor must be a path-length-zero CA")
 	}
-	if certificate.KeyUsage&x509.KeyUsageDigitalSignature == 0 ||
-		certificate.KeyUsage&x509.KeyUsageCertSign == 0 {
-		t.Fatal("bootstrap certificate is missing required key usages")
+	if root.KeyUsage&x509.KeyUsageCertSign == 0 {
+		t.Fatal("bootstrap trust anchor is missing keyCertSign usage")
 	}
-	if len(certificate.ExtKeyUsage) != 1 || certificate.ExtKeyUsage[0] != x509.ExtKeyUsageServerAuth {
-		t.Fatalf("bootstrap EKUs = %#v, want only serverAuth", certificate.ExtKeyUsage)
+	if len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != x509.ExtKeyUsageServerAuth {
+		t.Fatalf("bootstrap leaf EKUs = %#v, want only serverAuth", leaf.ExtKeyUsage)
 	}
-	if err := certificate.VerifyHostname("euryphos.example.test"); err != nil {
+	if err := leaf.VerifyHostname("euryphos.example.test"); err != nil {
 		t.Fatalf("DNS SAN did not verify: %v", err)
 	}
-	if err := certificate.VerifyHostname("192.0.2.10"); err != nil {
+	if err := leaf.VerifyHostname("192.0.2.10"); err != nil {
 		t.Fatalf("IP SAN did not verify: %v", err)
 	}
-	if err := certificate.CheckSignatureFrom(certificate); err != nil {
-		t.Fatalf("certificate is not self-signed: %v", err)
+	if err := root.CheckSignatureFrom(root); err != nil {
+		t.Fatalf("trust anchor is not self-signed: %v", err)
 	}
 	roots := x509.NewCertPool()
-	roots.AddCert(certificate)
-	if _, err := certificate.Verify(x509.VerifyOptions{
+	roots.AddCert(root)
+	if _, err := leaf.Verify(x509.VerifyOptions{
 		Roots: roots, CurrentTime: now, DNSName: "euryphos.example.test",
 		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}); err != nil {
-		t.Fatalf("self-signed browser trust anchor did not verify: %v", err)
+		t.Fatalf("bootstrap browser leaf did not verify: %v", err)
 	}
-	if !certificate.NotAfter.Equal(now.Add(SelfSignedBrowserLifetime)) {
-		t.Fatalf("NotAfter=%s, want %s", certificate.NotAfter, now.Add(SelfSignedBrowserLifetime))
+	if !leaf.NotAfter.Equal(now.Add(SelfSignedBrowserLifetime)) {
+		t.Fatalf("NotAfter=%s, want %s", leaf.NotAfter, now.Add(SelfSignedBrowserLifetime))
 	}
 }
 
