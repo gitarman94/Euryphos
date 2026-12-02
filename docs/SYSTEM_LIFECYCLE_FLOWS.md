@@ -806,3 +806,28 @@ Required future design/validation:
 ## Standing owner working instructions
 
 Follow [OWNER_WORKING_AGREEMENT.md](OWNER_WORKING_AGREEMENT.md) in the server repository. Owner approval labels are mandatory. Do not treat existing code or assistant proposals as approval. Keep routine progress reports concise and include completed, not completed, approval needed, validation and exact documentation links.
+
+
+## Scalability flow — target architecture, not current deployment
+
+The following is a **conceptual scaling flow**, not a claim that these distributed components are implemented or owner-approved. It illustrates the scaling concerns to be resolved before selecting a topology.
+
+```mermaid
+flowchart TD
+    A[Admin Console] -->|HTTPS admin operations| B[Control Plane API]
+    C[Endpoint Agents] -->|Outbound HTTPS machine API| D[Ingress and Identity Validation]
+    D --> E[Device and Policy Services]
+    E --> F[Durable Job and State Store]
+    E --> G[Inventory Ingestion]
+    G --> H[Partitioned Inventory Storage]
+    F --> I[Job Dispatch and Result Reconciliation]
+    I --> D
+    E --> J[Certificate and Identity Lifecycle]
+    E --> K[Audit Pipeline]
+    F --> L[Horizontal partition / shard boundaries]
+    H --> L
+    K --> M[Retention, export and security monitoring]
+```
+
+**Owner decisions still required:** whether this logical separation maps to processes, services or deployment tiers; how data is partitioned; whether/where a broker is used; consistency and failover guarantees; and which database/storage technologies are acceptable. Direct Agent HTTPS is the approved communication direction; the specific dispatch mechanism beyond the current polling implementation remains open.
+
