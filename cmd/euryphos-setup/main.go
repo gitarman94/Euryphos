@@ -40,21 +40,8 @@ func run() error {
 	noBrowser := flag.Bool("no-browser", false, "do not open the local Setup UI in the default browser")
 	flag.Parse()
 
-	host, portText, err := net.SplitHostPort(*listenAddr)
-	if err != nil {
-		return fmt.Errorf("invalid listen address: %w", err)
-	}
-	port, err := strconv.Atoi(portText)
-	if err != nil || port < 0 || port > 65535 {
-		return errors.New("Setup HTTPS listener port must be between 0 and 65535")
-	}
-	if port == 80 {
-		return errors.New("TCP port 80 is prohibited; Setup requires HTTPS on a non-80 loopback port")
-	}
-	ip := net.ParseIP(strings.Trim(host, "[]"))
-	if ip == nil || !ip.IsLoopback() {
-		return errors.New("Euryphos Setup only listens on a loopback address; remote administration is performed through SSH")
-	}
+	if err := validateSetupListenAddress(*listenAddr); err != nil { return err }
+	host, _, _ := net.SplitHostPort(*listenAddr)
 
 	tokenBytes := make([]byte, 32)
 	if _, err := rand.Read(tokenBytes); err != nil {
@@ -193,6 +180,23 @@ mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapA
 	}
 	app.close()
 	fmt.Println("Euryphos Setup closed. Temporary credentials and SSH sessions have been cleared.")
+	return nil
+}
+
+func validateSetupListenAddress(listenAddr string) error {
+	host, portText, err := net.SplitHostPort(listenAddr)
+	if err != nil { return fmt.Errorf("invalid listen address: %w", err) }
+	port, err := strconv.Atoi(portText)
+	if err != nil || port < 0 || port > 65535 {
+		return errors.New("Setup HTTPS listener port must be between 0 and 65535")
+	}
+	if port == 80 {
+		return errors.New("TCP port 80 is prohibited; Setup requires HTTPS on a non-80 loopback port")
+	}
+	ip := net.ParseIP(strings.Trim(host,"[]"))
+	if ip == nil || !ip.IsLoopback() {
+		return errors.New("Euryphos Setup only listens on a loopback address; remote administration is performed through SSH")
+	}
 	return nil
 }
 
