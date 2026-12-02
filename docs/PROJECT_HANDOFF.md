@@ -981,7 +981,7 @@ When continuing this work after chat history loss:
 
 ### Immediate next task
 
-1. Complete P1.6.5.1: replace the remaining Setup remote health-check and first-admin requests to http://127.0.0.1:80 in cmd/euryphos-setup/http.go with CA-verified HTTPS to the mandatory listener. Update the plan text and add tests for health and first-admin bootstrap.
+1. Complete P1.6.5.1: migrate all five Setup paths from port 80 to CA-verified HTTPS — post-install health and first-admin bootstrap (`http.go`), existing-deployment health (`live_inspection.go`), handoff redemption and PKI receipt (`maintenance_handoff.go`). Update plan text and add one regression test per path.
 2. Run final-head CI, then qualify clean install and upgrade on a disposable Debian 13 CT. Verify only approved TLS listeners, certificate trust, Setup bootstrap, browser access, Agent HTTPS, restart and invalid/partial-PKI recovery.
 3. Run the P5.1.3c3 disposable Debian 13 server-Agent mTLS qualification, including valid, bearer-only, missing, wrong-device, pending, merged, expired and revoked identities.
 4. Complete device certificate proof-of-possession activation, overlap, revocation, CRL publication and lost/expired identity recovery.
@@ -1278,7 +1278,7 @@ Ongoing account creation, role/enablement changes and administrator-driven passw
 ### TLS/certificates and limitations
 
 - No HTTPS Master URL is needed to bootstrap a blank target. SSH encrypts the workstation-to-host connection before Euryphos is present.
-- **Main-branch baseline:** browser HTTPS is opt-in and the compatibility API listener is plaintext. PR #52 replaces these paths with mandatory HTTPS, but the Setup health-check and first-admin requests still need conversion from loopback HTTP before the milestone meets DEC-052.
+- **Main-branch baseline:** browser HTTPS is opt-in and the compatibility API listener is plaintext. PR #52 replaces the split listeners; the five Setup health, bootstrap, inspection, handoff and PKI receipt calls listed above still require verified HTTPS before DEC-052 is met.
 - Customer certificate import and Euryphos two-tier CA provisioning for the Master browser identity, plus typed internal-service CSR/import/issuance workflows, are implemented. Certificate inventory/expiry monitoring in Maintenance, leaf replacement/rotation/revocation, endpoint mTLS, internal-service/NATS mTLS and agent secure enrollment remain unimplemented.
 - Custom topology layout, node addition/removal, remote SQL Server, NATS, multi-Master, Windows remoting and coordinated multi-node upgrades remain unimplemented. The private persistent Setup operation journal is implemented (schema v4); distributed operation records and execution remain gated by later P2/P3 prerequisites.
 - Existing-cluster Setup now supports the bounded single-node Debian 13 + embedded SQLite upgrade lifecycle through a separate approved workflow; it still refuses to route an existing deployment through the clean-install path. Unsupported repair, arbitrary reconfiguration, component placement, node/topology changes and multi-node actions remain blocked.
