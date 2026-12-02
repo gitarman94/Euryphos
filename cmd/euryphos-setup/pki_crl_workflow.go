@@ -18,7 +18,7 @@ type setupPKICRLMetadata struct {
 }
 
 func (a *setupApp) inspectPKICRL(w http.ResponseWriter,r *http.Request) {
-	client,useSudo,state,err:=a.setupPKITargetSnapshot()
+	client,useSudo,_,err:=a.setupPKITargetSnapshot()
 	if err!=nil { writeSetupPKIError(w,http.StatusConflict,err); return }
 	inventory,err:=a.fetchRemotePKIInventory(client,useSudo)
 	if err!=nil { writeSetupPKIError(w,http.StatusBadGateway,err); return }
@@ -30,7 +30,7 @@ func (a *setupApp) inspectPKICRL(w http.ResponseWriter,r *http.Request) {
 }
 
 func (a *setupApp) ensurePKICRL(w http.ResponseWriter,r *http.Request) {
-	client,useSudo,_,err:=a.setupPKITargetSnapshot()
+	client,useSudo,state,err:=a.setupPKITargetSnapshot()
 	if err!=nil { writeSetupPKIError(w,http.StatusConflict,err); return }
 	before,err:=a.fetchRemotePKIInventory(client,useSudo)
 	if err!=nil { writeSetupPKIError(w,http.StatusBadGateway,err); return }
