@@ -87,6 +87,9 @@ corenet_tcp_bind_generic_node(euryphos_t)
 corenet_tcp_sendrecv_all_nodes(euryphos_t)
 corenet_tcp_sendrecv_all_if(euryphos_t)
 optional_policy(`
+  gen_require(`
+    type http_port_t, http_cache_port_t;
+  ')
   allow euryphos_t http_port_t:tcp_socket name_bind;
   allow euryphos_t http_cache_port_t:tcp_socket name_bind;
 ')
