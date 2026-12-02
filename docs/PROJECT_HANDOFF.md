@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-02 (P1.7.2.1 merged in PR #39; P1.7.2.2 RPM release/staging merged in PR #40; P1.7.2.3 SELinux process confinement merged in PR #41 at `aec915d8aab0dd7e306759b69f95289aad05645d`; exact-head PR workflows #46868929931 and #46868917718 and post-merge `main` workflow #46869393001 passed. First tagged RPM release and real Red Hat-family live-host/AVC qualification remain outstanding.)
+**Snapshot date:** 2026-12-02 (server P1.7.2.1–2.3 merged; server PR #42 release provenance gate and PR #43 smaller milestone model merged; server post-merge CI #46875156557 passed. Companion Euryphos-Agent PR #1 P5.1.1 HTTPS-by-default/no-redirect hardening merged at `9d57a668bead19e21d12d4258489d2140430d1aa`; PR runs #46876173692/#46876127709 and agent post-merge run #46876430949 passed. Real endpoint/OS qualification and release publication remain outstanding.)
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -9,6 +9,19 @@
 This document deliberately consolidates the product definition, architecture decisions, implementation status, requirements, roadmap, test state, and AI continuation instructions. Keep the documentation set small: this file is the detailed handoff; the repository README is the short public-facing overview. Do not recreate separate roadmap, status, architecture, support, or installer Markdown documents.
 
 ---
+
+## Current cross-repository readiness checkpoint — 2026-12-02
+
+**Assessment:** the architecture and central server foundations are promising, but the product is not production-ready or enterprise-certified. The most important unfinished work is the end-to-end endpoint trust/transport/action loop, not additional server-only administrative features.
+
+- Server main has devices, normalized inventory, dynamic groups, jobs/claims/alerts, user/session management, audit, Setup, SQLite maintenance, PKI/CRL, browser HTTPS and optional NATS mTLS health-probe infrastructure.
+- Agent main supports initial Linux/Windows inventory providers, enrollment using a device bearer token, 30-second heartbeat/job polling, and initial service control. Real executors remain limited to inventory refresh and service control; patch/software/configuration/reboot/shutdown/self-update are not implemented.
+- Euryphos-Agent PR #1 merged P5.1.1 at `9d57a668bead19e21d12d4258489d2140430d1aa`: HTTPS is the default, HTTP requires a persisted local exception, URL shape is validated before requests, and redirects are not followed. PR-head runs #46876173692/#46876127709 passed; post-merge agent main run #46876430949 passed.
+- Server HTTPS is enabled with `EURYPHOS_HTTPS_ENABLED=true`; the browser HTTPS listener serves both the UI and `/api/` routes using the Master browser HTTPS identity. The separate compatibility API listener defaults to `:80` and remains plaintext for legacy agent/Setup traffic. It must remain restricted to trusted networks until a staged migration is complete. The agent still uses bearer authentication, not unique client mTLS certificates.
+- Linux agent service currently runs as root. Windows service installation/lifecycle is missing; macOS is future work. Encrypted agent segment storage, telemetry pipeline, NATS persistent agent transport, patch/software/configuration executors and signed self-update are not complete.
+- Server platform work remains CI-validated but not target-certified. No release tag/public artifact install, real server-agent Linux/Windows vertical slice, RHEL-family runtime qualification, representative scale/HA test or disaster-recovery drill has passed.
+
+The next small cross-repository sequence is: P5.1.2 agent custom CA trust configuration; then a disposable Debian 13 server-agent vertical slice; then unique device certificate/mTLS enrollment and revocation; then migrate the agent off polling to per-device-authorized NATS/WSS; only after those foundations should patch/software/configuration and telemetry work be expanded. Keep each platform and lifecycle qualification as separate milestones.
 
 ## 1. Mission and product direction
 

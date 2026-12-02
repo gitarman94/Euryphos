@@ -16,6 +16,10 @@ Project documents:
 - [Project handoff and architecture decisions](docs/PROJECT_HANDOFF.md)
 - [Implementation backlog — remaining work](docs/IMPLEMENTATION_BACKLOG.md)
 
+## Enterprise readiness
+
+The server and agent are both active development projects, not a production-certified endpoint-management release. The server has a substantial SQLite inventory/group/job/Setup/PKI foundation; the companion agent currently has initial Linux/Windows inventory and service-control capabilities. Agent P5.1.1 HTTPS-by-default hardening is merged, but device mTLS, persistent agent transport, encrypted offline state, patch/software/configuration executors, Windows service lifecycle, end-to-end endpoint qualification, release/rollback and scale/HA validation remain outstanding. See the [cross-repository enterprise-readiness audit and next milestones](docs/IMPLEMENTATION_BACKLOG.md#cross-repository-enterprise-readiness-audit--2026-12-02).
+
 ## Product responsibilities
 
 Euryphos has three deliberately separate operator experiences:
