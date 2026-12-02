@@ -6,7 +6,7 @@ import (
 	"crypto/x509"
 	"net/http"
 	"net/http/httptest"
-	"strings"
+	"math/big"
 	"testing"
 	"time"
 
@@ -177,7 +177,7 @@ func TestDeviceMTLSListenerPerformsRealTLSClientAuthentication(t *testing.T) {
 			RevocationTime: now.Add(-time.Minute),
 			ReasonCode: 1,
 		}},
-		nil, now.Add(-time.Minute), now.Add(24*time.Hour),
+		big.NewInt(2), now.Add(-time.Minute), now.Add(24*time.Hour),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -194,13 +194,7 @@ func TestDeviceMTLSListenerPerformsRealTLSClientAuthentication(t *testing.T) {
 	}
 	crlRevoked.Body.Close()
 	if crlRevoked.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("CRL-revoked certificate status=%d, want 401; body=%s", crlRevoked.StatusCode, strings.TrimSpace(responseBodyForTest(t, crlRevoked)))
+		t.Fatalf("CRL-revoked certificate status=%d, want 401", crlRevoked.StatusCode)
 	}
 }
 
-func responseBodyForTest(t *testing.T, response *http.Response) string {
-	t.Helper()
-	// This helper is only used after a non-200 response whose body is already
-	// consumed by the caller; it intentionally returns an empty string.
-	return ""
-}
