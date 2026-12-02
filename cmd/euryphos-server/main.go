@@ -1153,6 +1153,10 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
 	if err != nil { write(w,http.StatusInternalServerError,response{"error":"database_error"});return }
 	count, _ := result.RowsAffected()
 	if count == 0 { write(w,http.StatusNotFound,response{"error":"device_not_found"});return }
+	revokedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := tx.ExecContext(r.Context(), "UPDATE device_certificate_identities SET revoked_at=COALESCE(revoked_at, ?) WHERE device_id=?", revokedAt, r.PathValue("id")); err != nil {
+		write(w,http.StatusInternalServerError,response{"error":"device_certificate_revocation_update_failed"});return
+	}
 	if err:=auditEvent(r.Context(),tx,r,"user",sessionUserID(r,s.db),"device.revoked","success","device",r.PathValue("id"),nil);err!=nil {
 		write(w,http.StatusInternalServerError,response{"error":"audit_write_failed"});return
 	}
