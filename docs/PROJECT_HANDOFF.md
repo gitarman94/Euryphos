@@ -68,7 +68,7 @@ These decisions come from the project owner and must not be silently changed:
 - `cmd/euryphos-server/ui.go` — Go-served browser console and UI assets; browser API calls retain the configured same-origin HTTPS port, and Maintenance includes a Certificates view.
 - `cmd/euryphos-server/main_test.go` — SQLite-backed server integration and regression tests.
 - SQLite schema creation and compatibility upgrades are defined in `migrate()` and its helpers in `cmd/euryphos-server/main.go`. This is the single canonical schema source; there is no separate SQL migration file.
-- `scripts/install.sh` — root-run Linux server installer/updater. It now has APT dependency handling for Debian 13 and a DNF/baseline SELinux file-context path for RHEL/Rocky/AlmaLinux 9/10 (P1.7.2.1, merged PR #39). Red Hat-family runtime qualification, first tagged RPM release publication and a dedicated SELinux service domain remain open. The shared installer preserves configuration, backs up SQLite, verifies listeners, and rolls back failed activation.
+- `scripts/install.sh` — root-run Linux server installer/updater. It now has APT dependency handling for Debian 13 and a DNF/baseline SELinux file-context path for RHEL/Rocky/AlmaLinux 9/10 (P1.7.2.1, merged PR #39). Red Hat-family runtime qualification and first tagged RPM release publication remain open. Dedicated SELinux process confinement is merged in PR #41; it has not yet been exercised on a live target. The shared installer preserves configuration, backs up SQLite, verifies listeners, and rolls back failed activation.
 - `deploy/euryphos.service` — native systemd unit for the unprivileged `euryphos` account, with only `CAP_NET_BIND_SERVICE` granted so the API can bind TCP 80 and the optional browser HTTPS listener can bind TCP 443.
 - `.github/workflows/release.yml` — validates tagged source and publishes Linux amd64/arm64 release archives with SHA-256 checksums.
 - There is no Dockerfile, Docker Compose deployment, standalone SQL migration file, or separate database service.
@@ -489,7 +489,7 @@ Test CA hierarchy and issuer constraints, SAN/EKU boundaries, signature/key stre
 
 ## Server distribution portability
 
-The Go server binary and SQLite runtime are Linux-portable, but host integration remains distribution-specific. P1.7.2.1 is merged in PR #39 at `09aaa9fb42c2d3abf104f1490a3ca69491f1c7f7`: APT/DNF dependency adapters, GitHub CLI RPM signing-key verification, Setup DNF repository preflight, early SELinux state checks, persistent file-context mappings and deployment-manifest distribution metadata. CI passed on PR head in run #46784143875. No actual RHEL-family target drill has been completed. A first tagged RPM release/installer drill and a dedicated SELinux confined service domain remain open. Do not disable SELinux or run broad OS updates; the product updater remains limited to Euryphos files.
+The Go server binary and SQLite runtime are Linux-portable, but host integration remains distribution-specific. P1.7.2.1 is merged in PR #39 at `09aaa9fb42c2d3abf104f1490a3ca69491f1c7f7`: APT/DNF dependency adapters, GitHub CLI RPM signing-key verification, Setup DNF repository preflight, early SELinux state checks, persistent file-context mappings and deployment-manifest distribution metadata. CI passed on PR head in run #46784143875. No actual RHEL-family target drill has been completed. A first tagged RPM release/installer drill and real SELinux AVC review remain open; the dedicated service domains are implemented in merged PR #41. Do not disable SELinux or run broad OS updates; the product updater remains limited to Euryphos files.
 
 ## 5. Implemented server capabilities (source baseline)
 
@@ -694,7 +694,7 @@ These are separate evidence levels.
 3. The agent currently permits HTTP only through explicit opt-in; HTTP exposes enrollment credentials and device bearer tokens to network interception. Normal deployments require HTTPS and the planned transport trust/mTLS migration.
 4. The agent's one-shot source bootstrap downloads the current public branch without signed release provenance. The product release/update/rollback path for the agent is not complete.
 5. Windows has a cross-build but no installer/service lifecycle. macOS is planned, not implemented.
-6. P1.7.2.1 adds source-level DNF dependency handling, Setup DNF preflight and baseline SELinux file contexts for RHEL/Rocky/AlmaLinux 9/10. Runtime certification remains open until real-target drills pass. A tagged RPM release/installer drill and dedicated SELinux process confinement are the next P1.7.2 steps.
+6. P1.7.2.1 adds source-level DNF dependency handling, Setup DNF preflight and baseline SELinux file contexts for RHEL/Rocky/AlmaLinux 9/10. P1.7.2.2 RPM publication/staging and P1.7.2.3 process confinement are now merged. Runtime certification remains open until tagged-release consumption and real-target install/upgrade/recovery/AVC drills pass.
 7. Populated-data upgrade, restore, failed-upgrade rollback, reboot recovery, and uninstall/purge behavior require repeatable disposable-target drills. Earlier operator-reported CT health checks do not validate the latest authentication and PKI revisions.
 8. Fleet-scale load, failover, independent penetration/security review, and production support certification remain outstanding.
 
@@ -2047,4 +2047,4 @@ This first P1.7 increment does not claim cross-distribution installation. It est
 
 ### Next within P1.7
 
-P1.7.2.1 and P1.7.2.2 are merged. Next is P1.7.2.3: implement a dedicated SELinux service domain and narrowly scoped policy; baseline file contexts alone are not process confinement. Then complete P1.7.2.4 with real RHEL/Rocky/AlmaLinux 9/10 install, upgrade, rollback, recovery, reboot and uninstall qualification. A first tagged release must exercise the merged RPM publication and installer path.
+P1.7.2.1, P1.7.2.2 and P1.7.2.3 are merged (PRs #39, #40 and #41). The next work is deliberately split: P1.7.2.4a tagged RPM release/artifact-consumption smoke; P1.7.2.4b Debian 13 disposable-target regression; P1.7.2.4c first enforcing RHEL 9 target qualification; and P1.7.2.4d expansion to RHEL 10, Rocky 9/10 and AlmaLinux 9/10. The acceptance criteria, external prerequisites and safety boundaries are recorded in docs/IMPLEMENTATION_BACKLOG.md. Do not claim Red Hat-family runtime support until the real-host gates pass.
