@@ -150,7 +150,7 @@ The operator journey is install, secure, connect, manage and maintain. The READM
 
 Euryphos is an enterprise systems-management platform. It is intended to give authorized operators a detailed, searchable, current view of an organization's managed computers and servers, and to let them perform controlled changes across one device, selected devices, groups, or the wider fleet.
 
-It is not just a patch dashboard or a remote shell. Its long-term responsibilities are:
+Its long-term responsibilities are:
 
 - Inventory and visibility: hardware, operating system, software, services, network, configuration, security posture, certificates, sessions, and operational health.
 - Fleet search: find devices using normalized hardware, OS, software/version, service, directory, configuration, patch, and security facts.
@@ -267,7 +267,7 @@ Static groups have explicit membership. Dynamic groups use a bounded allowlist o
 
 ### Communication topology
 
-The Agent uses authenticated HTTPS request/response polling for heartbeat, inventory, job claims and results. The protocol remains an early contract; version negotiation, retry/backoff, token rotation and replay protection remain open. **Historical main-branch ingress:** browser HTTPS is opt-in and the separate compatibility API listener on TCP 80 is plaintext. PR #52 replaces that layout with one mandatory HTTPS listener; Setup's health-check and first-admin calls still require conversion from HTTP loopback to verified HTTPS. Agent NATS transport is not approved.
+The Agent uses authenticated request/response polling for heartbeat, inventory, job claims and results. Version negotiation, retry/backoff, token rotation and replay protection remain open. **Main-branch ingress:** browser HTTPS is opt-in and the default API listener on TCP 80 is plaintext. PR #52 replaces that layout with mandatory HTTPS; Setup's health-check, first-admin, existing-deployment preflight, handoff redemption and PKI receipt calls still require conversion to verified HTTPS. Agent NATS transport is not approved.
 
 ## P1.6.4.4f — explicit NATS service activation and recovery (merged PR #20)
 
@@ -618,7 +618,7 @@ The Go server binary and SQLite runtime are Linux-portable, but host integration
 
 ## 5. Implemented server capabilities (source baseline)
 
-Treat this section as a snapshot, not a substitute for checking current source and tests.
+
 
 ### Enrollment, identity, and API security
 
@@ -1319,14 +1319,14 @@ The UI currently offers an executable Basic profile only: **Master + embedded SQ
 After the operator approves the reviewed plan, the workstation controller:
 1. Transfers the exact installer bytes held by the plan over the authenticated SSH session to a uniquely scoped temporary file.
 2. Runs those bytes on the target with `EURYPHOS_SOURCE_BUILD=1` and the reviewed `EURYPHOS_SOURCE_SHA`, as root or with `sudo -n`.
-3. Collects remote output and checks `http://127.0.0.1:80/api/health` from the target over SSH after install.
+3. Collects remote output. The installer verifies `/api/health` and `/login` over CA-verified HTTPS; Setup's own post-install check still targets port 80 and is a P1.6.5.1 blocker.
 4. Uses the installer's existing local manifest creation path. Master manifest default remains `/var/lib/euryphos/deployment/manifest.json`.
 
 The local controller requires workstation and remote host connectivity to GitHub and Debian package repositories for this source-build workflow. A packaged signed workstation binary and offline artifact bundle are future release work.
 
 ### First primary administrator creation
 
-The Main Server-hosted `GET /setup` page and `/assets/setup.js` route have been removed. After the Master health check succeeds, the workstation Setup UI asks for the first primary administrator and posts the JSON request through SSH to the Master localhost endpoint `http://127.0.0.1:80/api/v1/auth/setup`. The request body is streamed to remote `curl` stdin; the password is not placed in the shell command, persisted in the manifest or stored in remote config.
+The Main Server-hosted `GET /setup` page and `/assets/setup.js` route have been removed. After health verification, workstation Setup creates the first administrator through the Master loopback bootstrap endpoint over SSH. The request body is streamed to remote `curl` stdin; the password is not placed in the command, manifest or remote config. **P1.6.5.1 blocker:** the current Setup client still calls `http://127.0.0.1:80/api/v1/auth/setup`; migrate it to CA-verified HTTPS before PR #52 is complete.
 
 The server-side `POST /api/v1/auth/setup` endpoint now rejects non-loopback source addresses. It still checks that no administrator exists and uses the existing password validation/hash/audit behavior. Login UI for an uninitialized server explains that initial Setup must be run from the workstation.
 
@@ -1512,7 +1512,7 @@ The inspection is bounded to a 60-second remote command and a 16 KiB stdout/stde
 - the active `/opt/euryphos/current` release target, its `VERSION`, executable presence and SHA-256;
 - the running process executable path from `/proc/<MainPID>/exe`, compared with the active release executable;
 - total/free bytes and used percent on the filesystems containing `/var/lib/euryphos` and `/opt/euryphos`;
-- the local Master health endpoint at `http://127.0.0.1:80/api/health`;
+- the local Master health endpoint at `http://127.0.0.1:80/api/health` (historical HTTP path; migrate to verified HTTPS for PR #52);
 - SQLite `quick_check` and `foreign_key_check` using the SQLite CLI in read-only mode, but only when the validated manifest explicitly declares embedded SQLite. The measured database size includes a regular, non-symlink WAL file when present.
 
 External or unsupported database backends are not probed with SQLite commands; the database result is `not_applicable`/unknown and is not described as healthy. Unavailable storage measurements, missing release metadata, health failures and unknown results remain distinct from passed checks. The parser validates release paths, version/checksum formats, database path confinement and numeric storage values. The command uses fixed paths and read-only operations; it does not stop/restart services, edit files, create backups or change the database. SQLite checks have a bounded 40-second timeout; the overall SSH operation is bounded separately.
@@ -1614,9 +1614,10 @@ The Main Server → Maintenance → Deployment view and workstation Setup client
 
 - The server issues a 256-bit random hexadecimal code only through the authenticated, CSRF-protected administrator API. It is valid for five minutes, bound to the Master-held deployment and node identity, and returned with no-store caching.
 - SQLite stores only the SHA-256 code hash, creator, deployment identity, issue/expiry timestamps and redemption state. Issuing another code invalidates that administrator's previous unused code. Expired and old redeemed records are cleaned during issuance.
-- The redemption endpoint refuses non-loopback peers. Workstation Setup uses the already-verified SSH connection's direct-tcpip channel to request the Master API at 127.0.0.1:80; it does not make a public API call or execute a remote shell command for the handoff.
+- The redemption endpoint refuses non-loopback peers. Workstation Setup uses the verified SSH direct-tcpip channel to reach the Master loopback API. **P1.6.5.1 blocker:** the client currently connects to 127.0.0.1:80 without TLS; migrate redemption to the mandatory HTTPS listener with certificate and hostname verification.
+- PKI audit receipt submission uses the same SSH direct-tcpip path and currently targets `127.0.0.1:80`; migrate it to verified HTTPS as part of this change.
 - Redemption is atomic, single-use and audited. Setup first reads the deployment manifest over the same SSH connection, then checks that the redeemed deployment and Master node IDs match. Setup retains only paired deployment metadata and the SSH fingerprint; it never stores the handoff code.
-- The operator starts Setup locally. The Main Server does not remotely launch a workstation process, browser-to-local arbitrary process execution is not exposed, and no SSH password/private key is carried in the handoff.
+- The operator starts Setup locally. The handoff contains no SSH password or private key.
 - Tests cover hash-only persistence, public/LAN rejection, expiry, replay rejection, audit records and local code-format validation.
 
 ### Remaining P1.5 work
