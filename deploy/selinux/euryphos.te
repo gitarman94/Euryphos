@@ -1,0 +1,161 @@
+policy_module(euryphos, 1.0.0)
+
+#
+# Dedicated process domains. The PKI helper is launched only by the root-only
+# systemd ExecStartPre recovery hooks and the verified-SSH Setup workflow.
+#
+type euryphos_t;
+type euryphos_exec_t;
+init_daemon_domain(euryphos_t, euryphos_exec_t)
+
+type euryphos_pki_t;
+type euryphos_pki_exec_t;
+init_daemon_domain(euryphos_pki_t, euryphos_pki_exec_t)
+
+type euryphos_nats_t;
+type euryphos_nats_exec_t;
+init_daemon_domain(euryphos_nats_t, euryphos_nats_exec_t)
+
+#
+# Data, configuration, and role-separated PKI types.
+#
+type euryphos_file_t;
+files_type(euryphos_file_t)
+
+type euryphos_var_lib_t;
+files_type(euryphos_var_lib_t)
+
+type euryphos_nats_var_lib_t;
+files_type(euryphos_nats_var_lib_t)
+
+type euryphos_config_t;
+files_config_file(euryphos_config_t)
+
+type euryphos_nats_config_t;
+files_config_file(euryphos_nats_config_t)
+
+type euryphos_nats_journal_t;
+files_type(euryphos_nats_journal_t)
+
+type euryphos_pki_store_t;
+files_type(euryphos_pki_store_t)
+
+type euryphos_pki_private_t;
+files_type(euryphos_pki_private_t)
+
+type euryphos_pki_public_t;
+files_type(euryphos_pki_public_t)
+
+type euryphos_master_key_t;
+files_type(euryphos_master_key_t)
+
+type euryphos_nats_key_t;
+files_type(euryphos_nats_key_t)
+
+type euryphos_unit_file_t;
+systemd_unit_file(euryphos_unit_file_t)
+
+#
+# Only the broker's local TCP port receives a product-specific port label.
+# HTTP ports retain the host policy's standard labels.
+#
+type euryphos_nats_port_t;
+corenet_port(euryphos_nats_port_t)
+
+#
+# The Master owns its SQLite database, backups, deployment manifest and
+# related files. It reads only public trust material and its own service keys.
+#
+manage_dirs_pattern(euryphos_t, euryphos_var_lib_t, euryphos_var_lib_t)
+manage_files_pattern(euryphos_t, euryphos_var_lib_t, euryphos_var_lib_t)
+
+files_search_etc(euryphos_t)
+allow euryphos_t euryphos_pki_store_t:dir search_dir_perms;
+allow euryphos_t { euryphos_pki_public_t euryphos_master_key_t }:dir search_dir_perms;
+read_files_pattern(euryphos_t, euryphos_pki_public_t, euryphos_pki_public_t)
+read_files_pattern(euryphos_t, euryphos_master_key_t, euryphos_master_key_t)
+
+allow euryphos_t self:tcp_socket create_stream_socket_perms;
+allow euryphos_t self:capability net_bind_service;
+corenet_tcp_bind_generic_node(euryphos_t)
+corenet_tcp_sendrecv_all_nodes(euryphos_t)
+corenet_tcp_sendrecv_all_if(euryphos_t)
+allow euryphos_t { http_port_t http_cache_port_t }:tcp_socket name_bind;
+allow euryphos_t euryphos_nats_port_t:tcp_socket name_connect;
+
+#
+# NATS is a separate process and data owner. It can read its own config,
+# server identity and trust bundle, but not the Master private-key slots.
+#
+allow euryphos_nats_t euryphos_pki_store_t:dir search_dir_perms;
+allow euryphos_nats_t euryphos_pki_public_t:dir search_dir_perms;
+allow euryphos_nats_t euryphos_nats_key_t:dir search_dir_perms;
+read_files_pattern(euryphos_nats_t, euryphos_pki_public_t, euryphos_pki_public_t)
+read_files_pattern(euryphos_nats_t, euryphos_nats_key_t, euryphos_nats_key_t)
+
+allow euryphos_nats_t etc_t:dir search_dir_perms;
+allow euryphos_nats_t euryphos_nats_config_t:dir search_dir_perms;
+read_files_pattern(euryphos_nats_t, euryphos_nats_config_t, euryphos_nats_config_t)
+allow euryphos_nats_t euryphos_nats_journal_t:file { getattr open read };
+allow euryphos_nats_t self:tcp_socket create_stream_socket_perms;
+corenet_tcp_bind_generic_node(euryphos_nats_t)
+corenet_tcp_sendrecv_generic_node(euryphos_nats_t)
+allow euryphos_nats_t lo_netif_t:netif { ingress egress tcp_recv tcp_send };
+allow euryphos_nats_t euryphos_nats_port_t:tcp_socket name_bind;
+manage_dirs_pattern(euryphos_nats_t, euryphos_nats_var_lib_t, euryphos_nats_var_lib_t)
+manage_files_pattern(euryphos_nats_t, euryphos_nats_var_lib_t, euryphos_nats_var_lib_t)
+
+#
+# The root-only PKI helper owns certificate lifecycle and interrupted-operation
+# recovery. It can manage Euryphos configuration/PKI files, but it is not
+# granted access to unrelated service data or arbitrary host files.
+#
+files_search_etc(euryphos_pki_t)
+manage_dirs_pattern(euryphos_pki_t, euryphos_config_t, euryphos_config_t)
+manage_files_pattern(euryphos_pki_t, euryphos_config_t, euryphos_config_t)
+manage_dirs_pattern(euryphos_pki_t, euryphos_nats_config_t, euryphos_nats_config_t)
+manage_files_pattern(euryphos_pki_t, euryphos_nats_config_t, euryphos_nats_config_t)
+manage_dirs_pattern(euryphos_pki_t, euryphos_nats_journal_t, euryphos_nats_journal_t)
+manage_files_pattern(euryphos_pki_t, euryphos_nats_journal_t, euryphos_nats_journal_t)
+manage_dirs_pattern(euryphos_pki_t, euryphos_pki_store_t, euryphos_pki_store_t)
+manage_files_pattern(euryphos_pki_t, euryphos_pki_store_t, euryphos_pki_store_t)
+manage_dirs_pattern(euryphos_pki_t, euryphos_pki_private_t, euryphos_pki_private_t)
+manage_files_pattern(euryphos_pki_t, euryphos_pki_private_t, euryphos_pki_private_t)
+manage_dirs_pattern(euryphos_pki_t, euryphos_pki_public_t, euryphos_pki_public_t)
+manage_files_pattern(euryphos_pki_t, euryphos_pki_public_t, euryphos_pki_public_t)
+manage_dirs_pattern(euryphos_pki_t, euryphos_master_key_t, euryphos_master_key_t)
+manage_files_pattern(euryphos_pki_t, euryphos_master_key_t, euryphos_master_key_t)
+manage_dirs_pattern(euryphos_pki_t, euryphos_nats_key_t, euryphos_nats_key_t)
+manage_files_pattern(euryphos_pki_t, euryphos_nats_key_t, euryphos_nats_key_t)
+
+# Root helper operations change only the Euryphos and NATS service units.
+systemd_exec_systemctl(euryphos_pki_t)
+allow euryphos_pki_t euryphos_unit_file_t:dir search_dir_perms;
+allow euryphos_pki_t euryphos_unit_file_t:file read_file_perms;
+allow euryphos_pki_t euryphos_unit_file_t:lnk_file { getattr read };
+allow euryphos_pki_t euryphos_unit_file_t:service { start stop status reload enable disable };
+manage_lnk_files_pattern(euryphos_pki_t, euryphos_unit_file_t, euryphos_unit_file_t)
+
+# Protected-store operations use explicit ownership changes on their own files.
+allow euryphos_pki_t self:capability { dac_override dac_read_search chown fowner fsetid };
+
+# Activation probes are restricted to the local Master/NATS TCP listeners.
+allow euryphos_pki_t self:tcp_socket create_stream_socket_perms;
+allow euryphos_pki_t node_t:node { tcp_send tcp_recv sendto recvfrom };
+allow euryphos_pki_t lo_netif_t:netif { ingress egress tcp_recv tcp_send };
+allow euryphos_pki_t { http_port_t http_cache_port_t euryphos_nats_port_t }:tcp_socket name_connect;
+
+#
+# Name-based transitions ensure new PKI directories/files created by the
+# root helper keep their role labels without relying on a later manual chcon.
+#
+type_transition euryphos_pki_t euryphos_pki_store_t:dir euryphos_pki_private_t private;
+type_transition euryphos_pki_t euryphos_pki_store_t:dir euryphos_pki_public_t trust;
+type_transition euryphos_pki_t euryphos_pki_store_t:dir euryphos_pki_store_t services;
+type_transition euryphos_pki_t euryphos_pki_store_t:dir euryphos_master_key_t master;
+type_transition euryphos_pki_t euryphos_pki_store_t:dir euryphos_master_key_t master-internal_service_server;
+type_transition euryphos_pki_t euryphos_pki_store_t:dir euryphos_master_key_t master-internal_service_client;
+type_transition euryphos_pki_t euryphos_pki_store_t:dir euryphos_nats_key_t nats-internal_service_server;
+type_transition euryphos_pki_t euryphos_pki_store_t:dir euryphos_nats_key_t nats-internal_service_client;
+type_transition euryphos_pki_t euryphos_config_t:dir euryphos_nats_config_t nats;
+type_transition euryphos_pki_t euryphos_nats_config_t:file euryphos_nats_journal_t activation.pending;
