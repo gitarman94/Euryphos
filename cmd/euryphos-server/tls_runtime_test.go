@@ -171,3 +171,13 @@ func TestBrowserScriptsPreserveCustomHTTPSOrigin(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateNoPort80Listener(t *testing.T) {
+	for _, address := range []string{":80","127.0.0.1:80","0.0.0.0:80"} {
+		if err:=validateNoPort80Listener(address,"443");err==nil { t.Errorf("port 80 listener %q was accepted",address) }
+	}
+	for _, test := range []struct{address,fallback string}{{":443","443"},{"127.0.0.1:8443","443"},{"","443"}} {
+		if err:=validateNoPort80Listener(test.address,test.fallback);err!=nil { t.Errorf("non-80 listener %q rejected: %v",test.address,err) }
+	}
+}
+
