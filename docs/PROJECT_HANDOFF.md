@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-02 (P1.7.2.1 merged in PR #39; P1.7.2.2 RPM release/staging merged in PR #40 at `82cd62cc27980a4aef7124641967380b7363b8ab`; PR-head validation runs #46792450629 and #46792443606 passed; post-merge `main` run #46855928791 is the current CI gate; first tagged RPM release and Red Hat-family live-host qualification remain outstanding)
+**Snapshot date:** 2026-12-02 (P1.7.2.1 merged in PR #39; P1.7.2.2 RPM release/staging merged in PR #40 at `82cd62cc27980a4aef7124641967380b7363b8ab`; PR-head validation runs #46792450629 and #46792443606 passed; post-merge `main` validation run #46855928791 passed; first tagged RPM release and Red Hat-family live-host qualification remain outstanding)
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -489,7 +489,7 @@ Test CA hierarchy and issuer constraints, SAN/EKU boundaries, signature/key stre
 
 ## Server distribution portability
 
-The Go server binary and SQLite runtime are Linux-portable, but host integration remains distribution-specific. P1.7.2.1 is merged in PR #39 at `09aaa9fb42c2d3abf104f1490a3ca69491f1c7f7`: APT/DNF dependency adapters, GitHub CLI RPM signing-key verification, Setup DNF repository preflight, early SELinux state checks, persistent file-context mappings and deployment-manifest distribution metadata. CI passed on PR head in run #46784143875. No actual RHEL-family target drill has been completed. Application RPM release assets and a dedicated SELinux confined service domain remain open. Do not disable SELinux or run broad OS updates; the product updater remains limited to Euryphos files.
+The Go server binary and SQLite runtime are Linux-portable, but host integration remains distribution-specific. P1.7.2.1 is merged in PR #39 at `09aaa9fb42c2d3abf104f1490a3ca69491f1c7f7`: APT/DNF dependency adapters, GitHub CLI RPM signing-key verification, Setup DNF repository preflight, early SELinux state checks, persistent file-context mappings and deployment-manifest distribution metadata. CI passed on PR head in run #46784143875. No actual RHEL-family target drill has been completed. A first tagged RPM release/installer drill and a dedicated SELinux confined service domain remain open. Do not disable SELinux or run broad OS updates; the product updater remains limited to Euryphos files.
 
 ## 5. Implemented server capabilities (source baseline)
 
@@ -694,7 +694,7 @@ These are separate evidence levels.
 3. The agent currently permits HTTP only through explicit opt-in; HTTP exposes enrollment credentials and device bearer tokens to network interception. Normal deployments require HTTPS and the planned transport trust/mTLS migration.
 4. The agent's one-shot source bootstrap downloads the current public branch without signed release provenance. The product release/update/rollback path for the agent is not complete.
 5. Windows has a cross-build but no installer/service lifecycle. macOS is planned, not implemented.
-6. P1.7.2.1 adds source-level DNF dependency handling, Setup DNF preflight and baseline SELinux file contexts for RHEL/Rocky/AlmaLinux 9/10. Runtime certification remains open until real-target drills pass. Application RPM release assets and dedicated SELinux process confinement are the next P1.7.2 steps.
+6. P1.7.2.1 adds source-level DNF dependency handling, Setup DNF preflight and baseline SELinux file contexts for RHEL/Rocky/AlmaLinux 9/10. Runtime certification remains open until real-target drills pass. A tagged RPM release/installer drill and dedicated SELinux process confinement are the next P1.7.2 steps.
 7. Populated-data upgrade, restore, failed-upgrade rollback, reboot recovery, and uninstall/purge behavior require repeatable disposable-target drills. Earlier operator-reported CT health checks do not validate the latest authentication and PKI revisions.
 8. Fleet-scale load, failover, independent penetration/security review, and production support certification remain outstanding.
 
