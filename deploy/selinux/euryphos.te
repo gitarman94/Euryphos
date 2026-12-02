@@ -80,6 +80,7 @@ files_type(euryphos_unit_file_t)
 #
 type euryphos_nats_port_t;
 corenet_port(euryphos_nats_port_t)
+portcon tcp 4222 system_u:object_r:euryphos_nats_port_t:s0;
 
 #
 # The Master owns its SQLite database, backups, deployment manifest and
