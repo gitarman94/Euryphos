@@ -5,7 +5,7 @@ umask 077
 VERSION="$1"; PAYLOAD_DIR="$2"; OUTPUT_RPM="$3"; ARCH="$4"
 case "$ARCH" in amd64) RPM_ARCH=x86_64 ;; arm64) RPM_ARCH=aarch64 ;; *) echo "Unsupported RPM architecture: $ARCH" >&2; exit 2 ;; esac
 if [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
-  RPM_VERSION="${BASH_REMATCH[1]}${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
+  RPM_VERSION="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
 elif [[ "$VERSION" =~ ^main-[[:xdigit:]]{12}$ ]]; then
   RPM_VERSION=0
 else
