@@ -1,0 +1,29 @@
+# Euryphos process entrypoints.
+/opt/euryphos/releases/[^/]+/euryphos-server -- gen_context(system_u:object_r:euryphos_exec_t,s0)
+/opt/euryphos/releases/[^/]+/euryphos-pki -- gen_context(system_u:object_r:euryphos_pki_exec_t,s0)
+/opt/euryphos/components/nats/v2\.15\.3/nats-server -- gen_context(system_u:object_r:euryphos_nats_exec_t,s0)
+/opt/euryphos(/.*)? gen_context(system_u:object_r:euryphos_file_t,s0)
+
+# Application state and NATS state have distinct owners and types.
+/var/lib/euryphos(/.*)? gen_context(system_u:object_r:euryphos_var_lib_t,s0)
+/var/lib/nats(/.*)? gen_context(system_u:object_r:euryphos_nats_var_lib_t,s0)
+
+# Root-owned configuration and activation journals.
+/etc/euryphos/euryphos\.env -- gen_context(system_u:object_r:euryphos_config_t,s0)
+/etc/euryphos/master-.*\.pending -- gen_context(system_u:object_r:euryphos_config_t,s0)
+/etc/euryphos/nats(/.*)? gen_context(system_u:object_r:euryphos_nats_config_t,s0)
+/etc/euryphos/nats/activation\.pending -- gen_context(system_u:object_r:euryphos_nats_journal_t,s0)
+
+# PKI hierarchy: no service can read the offline private CA directory.
+/etc/euryphos/pki(/.*)? gen_context(system_u:object_r:euryphos_pki_store_t,s0)
+/etc/euryphos/pki/private(/.*)? gen_context(system_u:object_r:euryphos_pki_private_t,s0)
+/etc/euryphos/pki/trust(/.*)? gen_context(system_u:object_r:euryphos_pki_public_t,s0)
+/etc/euryphos/pki/services/master(/.*)? gen_context(system_u:object_r:euryphos_master_key_t,s0)
+/etc/euryphos/pki/services/master-internal_service_server(/.*)? gen_context(system_u:object_r:euryphos_master_key_t,s0)
+/etc/euryphos/pki/services/master-internal_service_client(/.*)? gen_context(system_u:object_r:euryphos_master_key_t,s0)
+/etc/euryphos/pki/services/nats-internal_service_server(/.*)? gen_context(system_u:object_r:euryphos_nats_key_t,s0)
+/etc/euryphos/pki/services/nats-internal_service_client(/.*)? gen_context(system_u:object_r:euryphos_nats_key_t,s0)
+
+# Only these two Euryphos systemd unit files are manageable by the PKI helper.
+/etc/systemd/system/euryphos\.service -- gen_context(system_u:object_r:euryphos_unit_file_t,s0)
+/etc/systemd/system/euryphos-nats\.service -- gen_context(system_u:object_r:euryphos_unit_file_t,s0)
