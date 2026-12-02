@@ -80,7 +80,7 @@ chmod 0644 "$POLICY"
 
 euryphos_selinux_install "$POLICY" "$TMP_DIR/opt/euryphos" "$TMP_DIR/etc/euryphos" "$TMP_DIR/var/lib/euryphos"
 grep -Fq 'install ' "$EURYPHOS_SELINUX_TEST_LOG"
-grep -Fq 'add-port port -a -t euryphos_nats_port_t -p tcp 4222' "$EURYPHOS_SELINUX_TEST_LOG"
+! grep -Fq 'add-port' "$EURYPHOS_SELINUX_TEST_LOG"
 grep -Fq 'restorecon -RF --' "$EURYPHOS_SELINUX_TEST_LOG"
 
 : > "$EURYPHOS_SELINUX_TEST_LOG"
