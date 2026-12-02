@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-01 (P1.6.4.6 protected CRL storage/NATS enforcement, Maintenance CRL status and browser HTTPS CRL enforcement merged in PRs #30–#32; P1.6.4.7 operator-reviewed internal certificate revocation and Setup CRL inspection/refresh merged in PRs #34–#35; central Maintenance audit integration remains open as issue #33; disposable Debian 13/systemd execution remains outstanding)
+**Snapshot date:** 2026-12-01 (P1.6.4.8 central Maintenance audit integration for Setup PKI operations merged in PR #37; issue #33 closed; PR-head full CI passed in runs #46776992942 and #46776984264; post-merge main validation pending; disposable Debian 13/systemd execution remains outstanding)
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -1932,7 +1932,7 @@ The revocation workflow is built on the P1.6.4.6 protected CRL store and runtime
 **Issue #33 is the active P1.6.4.8 milestone below.** The workstation journal and server-side Maintenance audit are separate evidence systems; do not represent local history as a central receipt.
 
 
-## P1.6.4.8 — Central Maintenance audit for Setup PKI operations (implementation branch; PR/CI pending)
+## P1.6.4.8 — Central Maintenance audit for Setup PKI operations (merged PR #37)
 
 Issue #33 is limited to central audit records for the existing Setup certificate revocation and CRL initialization/refresh actions. It does not add certificate lifecycle features, change live TLS sessions, restart services, or widen the PKI helper surface.
 
@@ -1954,5 +1954,5 @@ Issue #33 is limited to central audit records for the existing Setup certificate
 
 - Added contract tests for loopback enforcement, scoped capability, expiry/hash-only storage, strict action/phase validation, event identity, exact duplicate retry, conflicting replay, cross-deployment rejection, terminal/start correlation, sensitive-field exclusion, Maintenance audit visibility and rollback when audit logging fails.
 - Setup tests cover stable event IDs, target/certificate/CRL binding and audit-token non-disclosure in Setup status.
-- Current branch: feature/p1-6-4-8-maintenance-pki-audit. PR creation, CI and merge status are pending. This milestone is implementation-in-progress, not CI-validated, production-qualified or merged.
-- Next step after CI: fix any PR-head failures, merge only when all checks pass, then update this handoff and backlog with the actual PR/commit/run IDs. Keep disposable Debian 13/systemd qualification separate; do not infer target qualification from CI.
+- Merged from branch feature/p1-6-4-8-maintenance-pki-audit in PR #37 at merge commit 7a8761891ebca2a4414821d1c4e9289779998478; issue #33 is closed. PR-head GitHub Actions runs #46776992942 and #46776984264 both passed the complete validation workflow, including go test ./..., go vet ./..., shell/static checks, Linux packaging, NATS integration, server/PKI/Setup builds and Windows/macOS Setup cross-compilation. Post-merge main workflow #46777169645 was queued at the time of this update. This is CI validation, not disposable Debian 13/systemd production qualification.
+- Next: verify the post-merge main workflow, then select the next dependency-driven milestone. Keep disposable Debian 13/systemd qualification separate; do not infer target qualification from CI.
