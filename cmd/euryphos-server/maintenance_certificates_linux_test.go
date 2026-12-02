@@ -109,6 +109,11 @@ func newMaintenancePKIFixture(t *testing.T) maintenancePKIFixture {
 		Purpose: pki.PurposeInternalServiceClient, Service: "nats",
 		DeploymentID: "dep-test", NodeID: "nats-test",
 	}, false)
+	install(pki.Identity{
+		Purpose: pki.PurposeInternalServiceServer, Service: "agent",
+		DeploymentID: "dep-test", NodeID: "api",
+		DNSNames: []string{"agent.example.test"},
+	}, false)
 	return fixture
 }
 
@@ -121,11 +126,11 @@ func TestMaintenanceCertificateInventoryMetadataAndActivation(t *testing.T) {
 	items := make([]maintenanceCertificateItem, 0, len(maintenanceCertificateSlots()))
 	for _, slot := range maintenanceCertificateSlots() {
 		items = append(items, inspectMaintenanceCertificate(
-			fixture.store, slot, trust, nil, false, "", fixture.now,
+			fixture.store, slot, trust, nil, false, "", false, "", fixture.now,
 		))
 	}
-	if len(items) != 4 {
-		t.Fatalf("inventory slots = %d, want 4", len(items))
+	if len(items) != 5 {
+		t.Fatalf("inventory slots = %d, want 5", len(items))
 	}
 	for _, item := range items {
 		if item.ValidationStatus != "expires_within_90_days" {
@@ -141,6 +146,13 @@ func TestMaintenanceCertificateInventoryMetadataAndActivation(t *testing.T) {
 			}
 			if len(item.Metadata.DNSNames) != 1 || item.Metadata.DNSNames[0] != "console.example.test" {
 				t.Errorf("browser DNS SANs = %#v", item.Metadata.DNSNames)
+			}
+		} else if item.Slot == "agent-api-server" {
+			if item.ActivationStatus != "configured_inactive" {
+				t.Errorf("Agent API activation = %q, want configured_inactive", item.ActivationStatus)
+			}
+			if len(item.Metadata.DNSNames) != 1 || item.Metadata.DNSNames[0] != "agent.example.test" {
+				t.Errorf("Agent API DNS SANs = %#v", item.Metadata.DNSNames)
 			}
 		} else if item.ActivationStatus != "inactive_runtime_not_implemented" {
 			t.Errorf("%s activation = %q, want inactive runtime not implemented", item.Slot, item.ActivationStatus)
@@ -163,7 +175,7 @@ func TestMaintenanceBrowserCertificateReportsConfiguredNameMismatch(t *testing.T
 	}
 	item := inspectMaintenanceCertificate(
 		fixture.store, maintenanceCertificateSlots()[0], trust, nil,
-		true, "wrong.example.test", fixture.now,
+		true, "wrong.example.test", false, "", fixture.now,
 	)
 	if item.ValidationStatus != "invalid_for_configured_name" {
 		t.Fatalf("validation status = %q, want invalid_for_configured_name (%s)", item.ValidationStatus, item.ValidationError)
@@ -181,13 +193,13 @@ func TestMaintenanceCertificateExpiryWarnings(t *testing.T) {
 	}
 	slot := maintenanceCertificateSlots()[0]
 	soon := inspectMaintenanceCertificate(
-		fixture.store, slot, trust, nil, false, "", fixture.now.Add(70*24*time.Hour),
+		fixture.store, slot, trust, nil, false, "", false, "", fixture.now.Add(70*24*time.Hour),
 	)
 	if soon.ValidationStatus != "expires_within_30_days" {
 		t.Fatalf("near-expiry status = %q, want expires_within_30_days", soon.ValidationStatus)
 	}
 	expired := inspectMaintenanceCertificate(
-		fixture.store, slot, trust, nil, false, "", fixture.now.Add(100*24*time.Hour),
+		fixture.store, slot, trust, nil, false, "", false, "", fixture.now.Add(100*24*time.Hour),
 	)
 	if expired.ValidationStatus != "expired" {
 		t.Fatalf("expired status = %q, want expired", expired.ValidationStatus)
@@ -366,9 +378,10 @@ func TestMaintenanceNATSPrivateKeyIsolationReported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	slot := maintenanceCertificateSlot{ID: "nats-server", Label: "NATS server", Purpose: pki.PurposeInternalServiceServer, Service: "nats"}
 	item := inspectMaintenanceCertificate(
-		fixture.store, maintenanceCertificateSlots()[2], trust, nil,
-		false, "", fixture.now,
+		fixture.store, slot, trust, nil,
+		false, "", false, "", fixture.now,
 	)
 	if item.ValidationStatus != "key_isolated" {
 		t.Fatalf("NATS key status = %q, want key_isolated (%s)", item.ValidationStatus, item.ValidationError)
