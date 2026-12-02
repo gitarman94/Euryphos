@@ -32,7 +32,7 @@ Version: @RPM_VERSION@
 Release: 1
 Summary: Euryphos server application transport payload
 License: See-LICENSE
-BuildArch: @RPM_ARCH@
+# Output architecture is supplied by rpmbuild --target; BuildArch would reject cross-target staging.
 AutoReqProv: no
 
 %description
