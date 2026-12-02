@@ -30,7 +30,7 @@ The following records separate confirmed direction from current implementation a
 
 | ID | Status | Direction |
 |---|---|---|
-| DEC-001 | **OWNER-APPROVED** | The Agent is a headless machine client. It communicates directly with the Euryphos machine API; it does not use a browser, browser UI, browser session, browser cookies, or administrator sign-in flow. Browser features belong to the administrator console only. |
+| DEC-001 | **OWNER-APPROVED** | The Agent communicates directly with the Euryphos machine API over HTTPS. The browser console is for administrator access. |
 | DEC-002 | **OWNER-APPROVED** | Agent-to-server communication uses HTTPS. This applies to enrollment/bootstrap and normal device API traffic. Plaintext HTTP is not an approved production transport. |
 | DEC-003 | **OWNER-APPROVED** | Endpoint leaf certificates use a 365-day default lifetime, and renewal eligibility begins 90 days before expiry by default. Both values must be customer-configurable through server-side settings. A device already inside the configured renewal window should become eligible promptly. |
 | DEC-004 | **OWNER-APPROVED** | "Government/defense-contractor-level security" is a high-assurance product objective. It is not a claim that Euryphos currently satisfies a named certification or compliance framework. The precise required baseline remains an owner decision. |
@@ -142,25 +142,9 @@ Decision order: DEC-005 through DEC-008 first, then administrator identity and A
 Next: complete P5.1.3c3 disposable Debian 13 server-agent qualification. Verify valid mTLS succeeds; bearer-only, missing, wrong-device, pending, merged, expired and CRL-revoked identities fail; browser HTTPS and Setup remain unaffected. Do not enable the listener for a live fleet until this gate passes. Agent P5.1.3d1a is in open PR #11 with CI passed. Then implement P5.1.3d2 proof-of-possession activation and overlapping old/new certificate acceptance, followed by P5.1.3d3 old-certificate revocation/CRL publication and recovery. Also add fleet certificate-expiry visibility, automated CRL renewal/publication and an audited expired-device recovery path. Agent NATS/WSS transport is not an approved follow-on milestone. Do not begin it after these gates unless the owner separately approves it; direct HTTPS machine API communication is the confirmed direction.
 
 
-## Operator experience — the simple path
+## Operator experience
 
-The product should feel like five normal tasks, not a collection of internal services:
-
-1. **Install:** launch Setup, review the host checks and install the server.
-2. **Secure:** provide a trusted HTTPS certificate or have Setup generate a self-signed certificate. Establish trust before clients connect. HTTPS is mandatory; no port 80 or HTTP fallback.
-3. **Connect:** install the Agent with the server's HTTPS address, then approve its pending device registration in the console.
-4. **Manage:** use the Main Console for device inventory, groups and supported endpoint actions.
-5. **Maintain:** use Server Maintenance for accounts, settings, certificate status/replacement, health and backups. Launch Setup only for installation, repair or deployment-level upgrades.
-
-**Product boundary:**
-- **Setup** is an on-demand deployment tool, not a permanent service or a daily management console.
-- **Server Maintenance** is the persistent server-administration area.
-- **Main Console** is for managing endpoints.
-- **Agent** is a headless background service. It talks directly to the server over HTTPS and never needs a browser session.
-
-Do not make the operator choose internal implementation details such as broker subjects, queue mechanics, database tables or certificate-signing internals. Do not present unimplemented topologies, NATS Agent transport, remote database options or clustering as working Setup choices. Show advanced deployment choices only when implemented, qualified and explicitly supported.
-
-The detailed implementation notes below include historical snapshots. Any older instruction that describes HTTP, port 80, or opt-in HTTPS is historical evidence of the code at that time and is superseded by owner-approved DEC-052. It is not a deployment instruction.
+The operator journey is install, secure, connect, manage and maintain. The README gives the public overview; SYSTEM_LIFECYCLE_FLOWS.md documents the separate workflows and runtime boundaries. This handoff records implementation details and open work.
 
 ## 1. Mission and product direction
 
@@ -192,20 +176,9 @@ A command being accepted, queued, dispatched, received, started, completed, and 
 7. Cross-platform consistency: expose common management concepts while using native platform mechanisms.
 8. No unrestricted shell executor by default. Use typed actions with validation, authorization, audit, timeouts, and bounded output.
 
-## 2. Non-negotiable project decisions
+## 2. Project constraints
 
-These decisions come from the project owner and must not be silently changed:
-
-- **Implementation language:** Go. Do not introduce Python or Rust dependencies, helper services, installer runtimes, or build requirements.
-- **Database:** Embedded SQLite is the default all-in-one option, using the pure-Go `modernc.org/sqlite` driver. Large deployments must be able to use a customer-provided network database engine on a separate host. Microsoft SQL Server is the leading external-backend candidate, subject to an explicit implementation decision and customer-provided installation/licensing. Do not treat SQLite as a network database or place its WAL file on a shared network filesystem. Do not reintroduce PostgreSQL or MariaDB without explicit approval.
-- **Repository split:** server and endpoint agent remain separate repositories. The server repository must not contain the agent source or binary; the agent repository must not contain the server, admin UI, migrations, or a SQLite runtime.
-- **Server deployment targets:** Debian 13 Proxmox LXC is the first implemented deployment target. The intended Linux server support matrix also includes RHEL 9/10 and compatible Rocky Linux/AlmaLinux systems through separate native deployment adapters. The current installer and Setup preflight are Debian-specific; do not claim Red Hat compatibility until its DNF/RPM/SELinux path is implemented and qualified.
-- **Endpoint targets:** Linux distributions in the Arch, Debian, and Fedora families, Windows client/server, and a native macOS client in a later phase.
-- **Keep the project compact:** avoid unnecessary files, duplicate documentation, speculative abstractions, and unrelated refactors. Add a new source file only when it creates a useful platform or responsibility boundary.
-- **Performance matters:** bound request sizes, work concurrency, memory, database connections, inventory collection, and UI result sets. Do not load the whole fleet or repository into memory/context.
-- **Preserve data and identity:** database-generated internal device IDs and the agent-facing UUID must remain distinct. Duplicate merges must preserve history and old agent-token continuity.
-- **GPS:** must stay disabled by default and be locally controlled. A server policy must never override a local disabled state. Timezone collection is separate from GPS.
-- **Product cost:** Euryphos is intended to be 100% free. Do not introduce per-device, per-server, per-connection, feature, broker, or database licensing fees for Euryphos itself. Customer-provided infrastructure and optional third-party products may have their own costs and licenses. Preserve all third-party and existing source-license obligations; do not misrepresent the license of code whose provenance has not been audited.
+The authoritative owner-approved requirements and open decisions are recorded in OWNER_WORKING_AGREEMENT.md and the decision register above. Critical implementation constraints are Go, separate Server/Agent repositories, SQLite for the current reference deployment, Debian 13 Proxmox as the server target, HTTPS-only application ingress, client-level GPS opt-out, and preservation of customer data and identity.
 
 ## 3. Repository ownership and source map
 
@@ -1016,118 +989,37 @@ Each OS/release/architecture is independently qualified. Shared package-manager 
 
 ## 11. Server deployment configuration reference
 
-### Debian 13 Proxmox CT layout
+### Debian 13 / Proxmox layout
 
-- Binary releases: `/opt/euryphos/releases/<version>-<checksum>/euryphos-server`.
-- Active binary: `/opt/euryphos/current/euryphos-server` (atomic symlink).
-- systemd unit: `/etc/systemd/system/euryphos.service`; use systemd drop-ins for local overrides rather than editing the release-managed unit.
-- Root-only configuration: `/etc/euryphos/euryphos.env` (mode 0600). Upgrades must never regenerate or overwrite this file.
-- Persistent state: `/var/lib/euryphos/euryphos.db`; SQLite WAL sidecars live beside it.
-- Pre-upgrade backups: `/var/lib/euryphos/backups/`, root-only and integrity-checked.
-- Service identity: unprivileged `euryphos:euryphos`.
-- Logs: systemd journal; inspect with `journalctl -u euryphos`.
-- No Docker, Compose, PostgreSQL, or separate database host.
+| Resource | Path / identity |
+|---|---|
+| Versioned binaries | /opt/euryphos/releases/<version>-<checksum>/ |
+| Active release | /opt/euryphos/current |
+| systemd unit | /etc/systemd/system/euryphos.service |
+| Protected environment | /etc/euryphos/euryphos.env, root-only |
+| SQLite database | /var/lib/euryphos/euryphos.db |
+| Backups | /var/lib/euryphos/backups/ |
+| Service account | euryphos:euryphos |
+| Logs | systemd journal |
 
-### Install, upgrade, uninstall, and recovery
+### Listener and certificate configuration
 
-Both the server and `Euryphos-Agent` repositories are public. No GitHub token is needed to retrieve either public installer or source. The Linux agent installer now authenticates enrollment using a named local account; the administrator or a reusable `enroller` user supplies a username and password interactively. The password is not written to the agent configuration.
+**Main-branch baseline:** EURYPHOS_LISTEN defaults to :8080, EURYPHOS_API_LISTEN defaults to :80, and browser HTTPS is opt-in. This configuration violates DEC-052 and must not be used for a production deployment.
 
-All server installer actions run as root inside the supported Debian 13 systemd CT. The current installer revision is `2026-11-29.13`. Source-build mode downloads the current public server source, builds it locally with Debian's Go toolchain, and keeps the Go toolchain in the CT.
+**P1.6.5.1 branch:** replaces those settings with:
+- EURYPHOS_HTTPS_LISTEN — mandatory TLS listener, default :443.
+- EURYPHOS_HTTPS_SERVER_NAME — DNS name or IP present in the server certificate SANs.
+- EURYPHOS_DB_PATH — local SQLite path.
+- EURYPHOS_AUTO_MIGRATE — in-code schema initialization/upgrade.
+- EURYPHOS_ONLINE_GRACE_SECONDS and EURYPHOS_JOB_STALE_SECONDS — validated runtime limits.
 
-**Initial install:**
+When explicitly enabled, the separate Agent mTLS listener uses EURYPHOS_AGENT_MTLS_LISTEN (default :8443) and its dedicated identity/configuration. It remains disabled pending end-to-end qualification.
 
-```bash
-apt-get update && apt-get install -y ca-certificates curl && curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | EURYPHOS_SOURCE_BUILD=1 bash -s -- install
-```
+The branch removes legacy listener variables during installer migration. Do not copy environment settings from the historical main-branch configuration into a new deployment.
 
-On a clean install, the account database is empty. Navigate to the web UI; `/login` redirects to the dedicated `/setup` page while no account exists. The first trusted operator enters an administrator username and password of at least 12 characters. No setup code is generated, stored, or displayed. The server creates the primary administrator in a transaction; the database prevents a second primary administrator, and subsequent setup API requests are rejected. After successful creation, the browser redirects to `/login`; later requests to `/setup` also redirect to `/login`.
+### Upgrade safety
 
-**Upgrade an existing server** (preserves the database, users, device credentials, inventory, jobs, audit history, and listener/configuration settings; takes an integrity-checked SQLite backup):
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | EURYPHOS_SOURCE_BUILD=1 bash -s -- upgrade
-```
-
-Installer revision 2026-11-29.13 runs the read-only operating-system and resource pre-flight before the first approval, so the operator sees CPU, RAM, disk, and system warnings before deciding whether to proceed. The first maintenance impact review then authorizes dependency installation, source download/build, and release staging; it does not authorize or precede the already-completed pre-flight. After the new release is built and verified, a second approval appears immediately before stopping the active service. Approval authorizes the final SQLite backup, atomic release activation, and restart of only `euryphos.service`. Declining the first prompt cancels before package changes; declining the second leaves the existing service running and the verified release staged. The API and UI are briefly interrupted only during the service restart. Resource findings do not create separate prompts. The installer never reboots the Debian CT or Proxmox host. If Debian sets `/run/reboot-required`, the installer displays the reason and manual `systemctl reboot` command, leaving the reboot to a separately scheduled maintenance window. If backup checks fail, it attempts to restart the previous service. SQLite is embedded; it is not a separate daemon, and schema compatibility changes run as part of Euryphos startup. If the service was inactive before the update, the installer preserves that inactive state.
-
-For approved non-interactive change control, `EURYPHOS_CONFIRM_UPGRADE=1` acknowledges both approval stages. When the service was already inactive, the installer preserves that state and skips the second activation approval because no service interruption is required.
-
-At completion, the installer checks for Debian's `/run/reboot-required` marker. If present, it displays the marker details and a manual `systemctl reboot` command. It does not prompt again or reboot the container automatically. A container reboot interrupts all services in the Debian CT and must be scheduled separately; the Proxmox hypervisor is never rebooted by this installer.
-
-Browser sessions are persisted in SQLite and have an eight-hour lifetime. A normal service restart must not invalidate them. The upgrade path does not clear `admin_sessions`; an unexpected forced sign-in after a routine upgrade should be treated as an authentication/session defect and investigated, not as intended maintenance behavior.
-
-A normal upgrade does not create setup/recovery codes or reset user passwords. The installer also removes retired `EURYPHOS_ADMIN_TOKEN` and `EURYPHOS_ENROLLMENT_TOKEN` entries from `/etc/euryphos/euryphos.env`; account and per-device credentials replace those global secrets.
-
-**Reset the primary administrator password without reinstalling or restarting the service:**
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | bash -s -- reset-password
-```
-
-The installer securely prompts for the new password twice. The Go server updates the Argon2id password verifier in a single SQLite transaction, revokes the primary administrator's existing sessions, and writes an audit event. New/reset passwords require at least 15 characters. It does not stop or restart `euryphos.service`.
-
-**Recover when every administrator account is inaccessible, preserving all data:**
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | EURYPHOS_SOURCE_BUILD=1 bash -s -- reinstall --preserve-data
-```
-
-This is a software reinstall, not a database purge. It preserves the SQLite database and all existing accounts, devices, inventory, job history, and audit history. It does not reset passwords or provide account recovery. To regain access to the primary administrator account, use the installer's `reset-password` action; another administrator can also reset an account's password from **Access**.
-
-**Uninstall while preserving data:**
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | bash -s -- uninstall
-```
-
-This removes the systemd unit and `/opt/euryphos` binaries, but intentionally retains `/etc/euryphos`, `/var/lib/euryphos`, the SQLite database and backups, user accounts, and the `euryphos` service account. A later `install` can reuse this state.
-
-**Full uninstall and data purge:**
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | bash -s -- uninstall --purge
-```
-
-**Clean reinstall, deliberately discarding all prior data and accounts:**
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | EURYPHOS_SOURCE_BUILD=1 bash -s -- reinstall --purge
-```
-
-Both purge actions require an interactive terminal and the exact typed phrase `DELETE EURYPHOS DATA`. Purge removes `/etc/euryphos`, `/var/lib/euryphos` (SQLite, WAL files, backups, users, and recovery state), `/opt/euryphos`, the systemd unit, and the `euryphos` service account. Purging is irreversible; do not use it for an ordinary upgrade or password recovery.
-
-The Bash terminal UI checks effective CPU capacity (including cgroup quota when exposed), container RAM (cgroup v2/v1 limit, falling back to visible `/proc/meminfo` when the LXC ceiling is unavailable), and total/free bytes on the filesystem containing `/var/lib/euryphos`. An unavailable cgroup memory limit is an informational note, not a resource warning; the fallback reading is explicitly not presented as a verified CT limit. Disk thresholds use decimal GB to match Proxmox disk allocation units, while displayed capacities remain GiB. Baseline guidance: 2 vCPU, 2 GiB RAM, 10 GB disk with 5 GB free; recommended starting point: 4 vCPU for larger fleets/concurrent work, 4 GiB RAM, 20 GB disk with 10 GB free. Resource findings are displayed before apt or Go build work and do not create resource-specific prompts; an existing-server upgrade has the two maintenance approvals described above. The installer does not modify Proxmox resource settings. These are small-test starting points, not a production capacity guarantee.
-
-The server uses `EURYPHOS_LISTEN=0.0.0.0:8080` for the IPv4-only web UI and `EURYPHOS_API_LISTEN=0.0.0.0:80` for the IPv4-only agent/API listener. Both sockets are opened explicitly with Go's `tcp4` network. The installer verifies `/api/health` on the API listener and `/login` on the UI listener, then prints IPv4 addresses only. The agent's `ServerURL` must be the API base URL, `http://<server-host>` when the API uses port 80. Browser API requests use credentialed CORS restricted to the same hostname and configured UI port. The default `EURYPHOS_COOKIE_SECURE=true` means authenticated browser sessions require HTTPS. Configure a trusted HTTPS reverse proxy before normal use or external exposure; the installer does not configure DNS, TLS, firewall rules, or the proxy.
-
-### Non-data-destructive upgrade contract
-
-1. Download, checksum-verify, build (when source-build mode is selected), and stage the release while the current service remains online.
-2. Stop only `euryphos.service` to begin the short application maintenance window. The server handles SIGTERM/SIGINT, gracefully shuts down the UI and API listeners, and closes its SQLite handles.
-3. Create the final pre-upgrade SQLite snapshot with `sqlite3 .backup` while the application is stopped; validate it with `PRAGMA integrity_check`. If backup validation fails, restart the previous service and leave the active release unchanged.
-4. Complete release staging and verify the new server binary before asking for final service-activation approval. A failed pre-activation check restarts the previous service.
-5. Never overwrite the live DB, config file, generated tokens, or agent device credentials as part of binary installation.
-6. Install the release into a new immutable version directory, switch `current` using an atomic symlink rename, and reload systemd's unit definitions.
-7. Restart only `euryphos.service` when it was active before the update. If it was inactive, preserve that state. A first install starts the new service.
-8. On an active service, verify `GET http://127.0.0.1:80/api/health` plus `GET http://127.0.0.1:8080/login` locally (or the configured listener ports).
-9. If startup/health fails, stop the new process, restore the prior symlink and service unit, remove stale WAL/SHM sidecars, restore the SQLite backup, and restart the old version.
-10. Keep the pre-upgrade backup for manual recovery even after a successful upgrade.
-11. Do not reboot the Debian container or Proxmox hypervisor for an application-only change. Prompt before rebooting the Debian container only when the OS reports `/run/reboot-required`; never reboot automatically.
-
-A version's Go schema initializer may only make compatible additive changes automatically. Never use an application upgrade to wipe/reseed populated data. Before shipping any schema change, test it against a copy of a populated prior-version DB and prove devices, credentials, history, groups, jobs, audit, and sessions are preserved.
-
-### Environment configuration
-
-- `EURYPHOS_LISTEN` — browser web UI listen address; default `:8080`.
-- `EURYPHOS_API_LISTEN` — agent/API listen address; default `:80`. The installer adds this setting to existing configuration without changing database settings.
-- `EURYPHOS_DB_PATH` — SQLite file; installer default `/var/lib/euryphos/euryphos.db`.
-- Local account records, password hashes, user roles, and browser sessions are stored in SQLite. No setup/recovery code table or global administrator/enrollment bearer token is used.
-- `EURYPHOS_AUTO_MIGRATE` — Go schema initialization/compatibility upgrade toggle; default true.
-- `EURYPHOS_ONLINE_GRACE_SECONDS` — server-derived device online grace, default 90, allowed 15–3600 seconds.
-- `EURYPHOS_JOB_STALE_SECONDS` — running-job heartbeat visibility grace, default 180, allowed 60–86400 seconds. Overdue is observational only and never causes automatic requeue.
-- `EURYPHOS_COOKIE_SECURE` — secure cookie behavior; installed default true.
-
-Never expose unencrypted HTTP directly to untrusted networks. Terminate TLS at a correctly configured trusted proxy. Forwarded client-IP headers must be honored only from explicitly configured trusted proxies.
+A normal upgrade must stage and verify a new release, preserve protected configuration and customer data, create an integrity-checked SQLite backup, stop only the Euryphos service for activation, switch the active release atomically, and restore the previous release/state if health checks fail. The installer does not reboot the container or host. Debian 13 disposable-target testing of upgrade, restore, interruption and reboot behavior remains a release gate.
 
 ## 12. AI continuation and change-control instructions
 
@@ -1146,13 +1038,13 @@ When continuing this work after chat history loss:
 
 ### Immediate next task
 
-1. On a disposable Debian 13 or Ubuntu Linux endpoint, run the public `Euryphos-Agent` installer as root. Supply `http://<server-host>` as the server URL while the API listener uses port 80, then enter a username/password for an active administrator or enrollment-only account when prompted. The credentials are used for the one enrollment request and are not saved in the agent config; only the new endpoint's unique device credential is retained. Approve the pending device in the console and verify heartbeat, all five inventory categories, observation times, normalized server records, and device detail. Then run `inventory.refresh` and one safe service-control action.
-2. Test the Linux agent's restart, reboot persistence, upgrade identity preservation, failed-upgrade rollback, repair, preserving uninstall, and purge only in a disposable VM. The installer is new and none of these runtime paths is yet qualified.
-3. Repeat the end-to-end server-agent workflow on a disposable Windows VM. There is no Windows installer/service integration yet; use a controlled development launch and record exact OS/commit evidence.
-4. Complete the remaining server CT lifecycle qualification: verify user/account and device credential preservation across upgrade, SQLite backup contents and restore, `reset-password` operation against a running service, `reinstall --preserve-data`, data-preserving uninstall/reinstall, failed-upgrade rollback, reboot persistence, and disk-full/backup-failure handling. Test purge only in a disposable CT.
-5. Implement the distinct performance telemetry collection/ingestion/storage path and only then add the Performance UI. Keep this separate from 15-minute inventory snapshots and the 30-second heartbeat.
-6. Finish signed agent releases and runtime qualification. The agent repository is already public; its Linux installer still needs real endpoint testing, and Windows installer/service support remains unimplemented. Publish the first tagged server release only after deployment qualification.
-7. Keep patch discovery and installation deferred until real Linux/Windows collection and job lifecycle behavior is verified.
+1. Complete P1.6.5.1: replace the remaining Setup remote health-check and first-admin requests to http://127.0.0.1:80 in cmd/euryphos-setup/http.go with CA-verified HTTPS to the mandatory listener. Update the plan text and add tests for health and first-admin bootstrap.
+2. Run final-head CI, then qualify clean install and upgrade on a disposable Debian 13 CT. Verify only approved TLS listeners, certificate trust, Setup bootstrap, browser access, Agent HTTPS, restart and invalid/partial-PKI recovery.
+3. Run the P5.1.3c3 disposable Debian 13 server-Agent mTLS qualification, including valid, bearer-only, missing, wrong-device, pending, merged, expired and revoked identities.
+4. Complete device certificate proof-of-possession activation, overlap, revocation, CRL publication and lost/expired identity recovery.
+5. Qualify the Linux Agent lifecycle end to end, then complete Windows service installation/identity and macOS native support.
+6. Continue patch discovery/deployment, software/configuration lifecycle and performance telemetry as separate tested milestones.
+
 ---
 
 ## 13. Product completion definition
@@ -1272,392 +1164,44 @@ The master/control plane is a separate availability problem. NATS can remain con
 
 ---
 
-## 18. Modular deployment roles and scale profiles
+## 18. Deployment topology and database boundary
 
-### Logical components
+**Current deployment:** one Master with local SQLite on a Debian 13 host or Proxmox container. SQLite must remain on local persistent storage; multiple active Masters must not share a SQLite file.
 
-Euryphos must be modular enough to deploy its three workload roles together or independently:
+The Server uses direct HTTPS machine API traffic for Agents. NATS currently has an optional Master mTLS health-probe path; it is not the Agent messaging plane.
 
-1. **Master / control plane:** web console, public API, administrator/device authentication, policy and configuration management, job orchestration, authorization, reporting and administrative workflows.
-2. **Database / persistence:** durable devices, inventory, users, sessions, jobs, audit records, policies, telemetry indexes/metadata, server configuration and maintenance state.
-3. **Connection / messaging plane:** NATS Server maintains persistent agent connections, subscriptions and live message routing. The NATS role can run on the master host initially and later be moved to its own host or cluster.
+External SQL Server, separated NATS deployment, multiple active Masters, clustering and high-availability profiles are not implemented or approved as selectable deployment options. SQL Server support requires a database/repository boundary, dialect-specific schema handling, backend integration tests, connection/credential configuration and backup/restore support. Do not add a remote backend by changing only the driver or DSN.
 
-These are logical roles and service boundaries. They must not require separate physical machines in a small deployment.
+## 19. Installer and deployment profile
 
-### Supported deployment profiles (target architecture)
+The executable Setup profile is **Master + embedded SQLite on the connected Debian 13 host**. Custom role placement, external SQL Server, multi-Master and distributed NATS are not available.
 
-**Profile A — All-in-one (default):**
-- One VM runs Euryphos Master, embedded SQLite and NATS Server.
-- Installer configures all three services locally.
-- SQLite database, WAL and SHM files remain on local persistent storage.
-- No database server installation, license or separate VM is required.
-- Appropriate for smaller deployments whose measured write rate and availability requirements fit a single host.
+The installer changes Euryphos components only. Normal upgrades preserve protected configuration, customer certificates, accounts, device identity, inventory and audit data. Destructive purge requires a separate explicit operation and confirmation.
 
-**Profile B — Split database:**
-- Master runs on its own application VM.
-- NATS may remain alongside Master or run on independent node(s).
-- A customer-provided network database engine runs on a dedicated database VM or managed database service.
-- Master connects over a private network using authenticated TLS and a least-privilege database identity.
-- Microsoft SQL Server is the leading external-backend candidate, but is not implemented yet. It is installed, operated and licensed by the customer; Euryphos does not bundle or pay for it.
-- SQLite remains embedded/local only; it is not the remote database option.
+Setup is launched on the workstation, serves a temporary loopback UI and manages the target over verified SSH. Existing deployments are paired using the single-use handoff code issued from Maintenance. Platform support beyond Debian 13 requires its own adapter and real-host qualification.
 
-**Profile C — Separated enterprise / HA:**
-- Multiple Master application instances behind an application load balancer.
-- NATS cluster across independent hosts/failure zones.
-- External database service with its own availability, backup, recovery, sizing and monitoring plan.
-- All Master instances use the same supported external database and NATS service.
-- Requires stateless/shared session behavior, distributed-safe background scheduling, singleton/lease-based task ownership, idempotent event processing, schema coordination and tested leader/failover behavior.
-- Do not run multiple active Master instances against one SQLite file or a network-shared SQLite database.
+## 20. Setup, Maintenance and Console responsibilities
 
-### Database backend boundary
+- **Setup:** initial installation, supported repair and deployment-level upgrades. It is launched locally for a selected operation and then exits.
+- **Server Maintenance:** ongoing accounts, certificate status, server settings, health, database operations, deployment status and audit.
+- **Main Console:** endpoint inventory, groups, jobs and fleet operations.
 
-Current source has a useful initial `database/sql` dependency but is SQLite-only in reality: `openDatabase`, schema setup, PRAGMA statements, SQLite-specific DDL, and SQL constructs (including `INSERT OR IGNORE`, `AUTOINCREMENT`, `rowid`, `COLLATE NOCASE`, SQLite time functions and conflict behavior) are embedded in the consolidated server source. Switching only the driver or DSN is not enough.
+First-administrator creation is limited to initial Setup while the account store is empty. Ongoing account administration and password recovery use Maintenance or the host-level recovery command. Routine certificate replacement belongs in Maintenance; trust-topology changes belong in a reviewed Setup operation.
 
-Before implementing a remote engine:
-- Introduce a defined database/repository boundary while preserving clear transaction ownership.
-- Separate dialect-specific schema creation/upgrades from application services.
-- Replace SQLite-only SQL with portable operations where practical and isolate necessary dialect differences.
-- Define backend capability/version checks and safe connection-pool defaults.
-- Move bootstrap database driver/DSN/credentials and TLS trust into protected deployment configuration (the service must read these before querying `server_config`).
-- Keep runtime-adjustable operational settings in `server_config`; never store the only database connection credentials in that table.
-- Add backend-specific integration tests for migrations, transactions, constraints, indexes, concurrency, backup/restore and failure handling.
-- The installer must support a local SQLite option without prompting for a remote DB. External mode should validate connectivity/permissions and must never silently create or switch to a local database if the configured external DB is unavailable.
+Current implementations and limitations:
+- Maintenance includes Accounts, SQLite health/backup/restore, validated settings, deployment status, audit and read-only certificate inventories.
+- Setup supports clean Debian 13 installation and the approved single-node existing-deployment update path.
+- Distributed topology changes, remote database placement, component addition/removal and coordinated multi-node updates are not implemented. Keep those choices out of Setup until each component lifecycle is available and qualified.
 
-Euryphos remains a free product. External database software is customer-provided; the applicable database license, subscription and infrastructure costs are borne by the customer. Microsoft SQL Server is the current candidate because the product owner has experience with it. Do not bundle SQL Server binaries, credentials or extensions, and do not represent SQL Server Express as sufficient for the highest scale target without benchmarking and checking its edition limits.
+## 21. Documentation sources and delivery rules
 
-### NATS separation
+- README.md: public product overview and current limitations.
+- SYSTEM_LIFECYCLE_FLOWS.md: separate runtime and operational lifecycles.
+- IMPLEMENTATION_BACKLOG.md: remaining work, dependencies and acceptance criteria.
+- OWNER_WORKING_AGREEMENT.md: decision and delivery rules.
+- This handoff: source map, implementation facts, API behavior, validation history and continuation context.
 
-NATS Server is an independently configurable service role. Initial installation can start it on the Master host. Larger deployments can move it to a dedicated host or cluster without requiring endpoint re-enrollment, provided the customer-facing NATS DNS identity and certificate trust remain stable. Master connects to NATS through an authenticated internal endpoint. Agents know only the logical connection service and their device identity; they must not know where the database or Master instances are physically located.
-
-### Configuration boundary
-
-- `server_config` holds customer-adjustable application settings such as retention, maintenance cadence, agent defaults and job limits.
-- Bootstrap configuration (database driver/DSN/secret, NATS URLs/credentials, service listen addresses, certificate/key paths and storage paths) must remain in protected deployment files/environment or a secret provider. The application needs these before the database-backed configuration table is accessible.
-- The admin UI should eventually expose only safe operational settings. Database credentials, private keys and bootstrap topology are not editable as ordinary settings-table values.
-
-### Current status
-
-- All-in-one Master + SQLite is the only implemented deployment.
-- NATS is documented as the selected live connection tier but has not been integrated into executable code yet.
-- Remote database support is not implemented. Microsoft SQL Server is a candidate only; no external database backend, installer mode or HA master mode should be advertised as available.
-- Multiple active Master instances are not supported with the current SQLite-only code.
-- The project needs load tests to publish supported device counts and server sizing for each deployment profile.
-
-
----
-
-## 19. Server installer: Basic/Custom topology wizard and private trust
-
-### Installer interaction
-
-The installer can start the on-demand browser-based Setup UI locally on an administrator workstation, separate from the persistent Main Server → Maintenance area and Main Console fleet pages. Setup is used for initial installation and supported Euryphos server-component lifecycle work; it is not an always-running service. For an existing Master, an authorized Maintenance administrator generates a short-lived code; the operator starts Setup locally, connects to the Master over verified SSH and redeems the code. The Master does not launch a process on the workstation. The temporary Setup listener runs only for the selected operation and exits afterward. Code-level target support includes Debian 13 and RHEL/Rocky/AlmaLinux 9/10; Red Hat-family runtime certification remains outstanding. The updater changes Euryphos application components only and never updates the host operating system. The installer prints a local setup URL for access through the Proxmox/local console browser or an SSH tunnel. A desktop app or terminal-only installer wizard is not the intended primary experience. Equivalent explicit CLI automation remains available.
-
-**Basic — all-in-one (default):**
-- Master application on the current host.
-- SQLite database file on local persistent storage.
-- NATS Server on the same host.
-- Installer configures local service processes, loopback/private listeners, startup dependencies, service accounts, local certs and health checks.
-- A clean installation should not ask the operator to provision or locate an external database or NATS host.
-
-**Custom — distributed placement:**
-- Master application host is the machine where the Master installer is run.
-- Database placement: local SQLite (supported) or customer-provided external SQL Server (future; reject selection until SQL Server adapter is implemented and qualified).
-- NATS placement: same host as Master or a separately provisioned NATS host/cluster.
-- For each remote component, prompt for a hostname/FQDN or IP, port, TLS identity and trust configuration. Validate hostname/SAN and certificate chain; test connection and authentication before enabling/restarting Master.
-- If the component is installed on a different machine, the installer runs there separately in a role-specific mode. Do not use an implicit SSH remote installer and do not transfer private keys between hosts.
-- Include a review screen showing the exact role placement, endpoint URLs, ports, trust CA identity and unsupported/unavailable features before writing configuration.
-- Support command-line flags/environment variables for non-interactive automation, with secrets read from protected files/stdin or a secret manager, not echoed or placed in process command lines.
-
-Proposed interface (not yet implemented):
-- `install --profile basic`
-- `install --profile custom --role master`
-- `install --role nats` on each NATS host/cluster member
-- Custom Master configuration values: `EURYPHOS_NATS_URLS`, `EURYPHOS_DB_DRIVER`, `EURYPHOS_DB_HOST`, `EURYPHOS_DB_PORT`, `EURYPHOS_DB_NAME`, and protected secret/certificate paths.
-- Database engine selection must be constrained to supported implementations. For the current source, only local SQLite is valid. A Custom choice pointing at SQL Server must fail clearly before making changes until an actual SQL Server backend ships.
-
-The current `scripts/install.sh` accepts install/upgrade/reset-password/uninstall/reinstall actions and installs only the current SQLite-based Master. Preserve existing upgrade, backup, rollback and purge safeguards while evolving the lifecycle workflow. Setup must support first installation, reinstall/repair, cluster expansion, component addition/removal, supported topology/configuration changes, and coordinated Euryphos server-component upgrades. A normal upgrade preserves the saved topology and settings unless the operator explicitly selects a reviewed topology change. Each lifecycle operation requires preflight, impact review, backup where state may change, staged activation, health/compatibility verification and rollback.
-
-### Private Euryphos service trust
-
-The user's intent is to allow only authorized Euryphos servers/services to communicate, preventing an intermediary from impersonating or silently intercepting a service.
-
-Implement a private service PKI with these rules:
-
-1. A customer can either import an existing private enterprise CA chain or initialize a dedicated Euryphos service CA.
-2. The CA public certificate is installed on the services that must trust it. The CA private signing key is retained on the designated protected trust authority (preferably offline/HSM-backed or under a restricted CA service). It is not copied to every server.
-3. Each Master instance and each NATS server/node generates its own private key locally and receives its own signed leaf certificate. A SQL Server host receives a server-authentication certificate configured in SQL Server's certificate store.
-4. Certificates contain role/hostname DNS or IP SANs and narrowly scoped EKUs. NATS cluster route certificates need both serverAuth and clientAuth because each node acts as both TLS server and client on cluster links. Master-to-NATS clients use client identity; NATS presents its server identity. Do not reuse the agent device cert or data-encryption cert.
-5. Master↔NATS client connections require TLS with client certificate validation (mTLS), plus NATS authentication and subject-level authorization. A certificate trusted by the CA must not automatically receive arbitrary publish/subscribe permissions.
-6. NATS↔NATS cluster routes have their own TLS configuration and require mTLS. NATS documentation explicitly distinguishes client TLS, WebSocket TLS, and cluster TLS; enabling one does not secure the others.
-7. Master↔SQL Server uses encrypted TLS with validation of the SQL Server certificate chain and hostname/SAN, plus separate least-privilege DB authentication and network ACLs. Do not claim ordinary SQL Server TDS connections support the same client-certificate mutual authentication model as the NATS service links.
-8. Public/browser HTTPS certificate, internal service CA, agent/device identity CA, and server data-encryption certificate are distinct roles. They may be chained to customer-approved roots only with deliberately defined EKU/SAN/policy and separation-of-purpose; default to distinct signing intermediates.
-9. Enrollment/join flow must never accept arbitrary self-signed peers or disable verification. Preferred remote-node flow: generate private key/CSR on the node, authenticate the join request with a one-time scoped bootstrap authorization or controlled offline CSR transfer, approve the role/hostname on Master, sign the CSR, and return only the leaf certificate + chain. The node private key never leaves that node.
-10. Support certificate expiry monitoring, renewal before expiry, overlap during rotation, revocation/disablement, and audit records for node enrollment and trust changes. CA compromise procedures must permit replacement of the CA and rotation of every dependent leaf.
-
-The private CA certificate is the common trust anchor, not a common shared private key/certificate. Sharing one service private key across Master, NATS and DB would make any one host compromise compromise all identities and make per-node revocation impossible.
-
-### Installer ports and topology checks
-
-The installer must display required inbound/outbound connections per selected role. At minimum:
-- Agent→NATS customer-facing TLS/WSS endpoint: typically TCP 443 if configured there.
-- Master→NATS internal client endpoint: private network, TLS/mTLS.
-- NATS↔NATS cluster routes: private network, TLS/mTLS (default route port must be explicitly documented/configured).
-- Master→database: private network, TLS certificate verification and DB authentication (SQL Server default instance commonly uses TCP 1433, but the customer may configure another port).
-- Administrator→Master web/API: configured HTTPS endpoint or customer-managed trusted reverse proxy.
-
-Do not imply that any protocol becomes HTTP-compatible simply because it listens on TCP 443. NATS native TLS on port 443 may be blocked by HTTP-only proxies. Offer WSS on TCP 443 for environments that permit WebSocket upgrades, and test the customer's proxy/load balancer path. NATS's client, WebSocket and cluster TLS blocks must all be configured independently.
-
-### Current status
-
-- Current installer: all-in-one Master + SQLite only.
-- Workstation-driven local browser Setup UI for clean Debian 13 Basic-profile installation and first-admin bootstrap: implemented. The guarded single-node Euryphos application update is also implemented. Existing-deployment repair/reinstall, expansion, arbitrary reconfiguration, node/topology changes and multi-node lifecycle operations remain unavailable.
-- Remote NATS install/configuration and Master connection: NATS not yet integrated in Go code or installer.
-- External SQL Server backend: not implemented; customer installation remains future option.
-- Private service CA, node CSR enrollment, mTLS enforcement, certificate rotation/revocation: architecture specified, not implemented.
-- Existing agent HTTP polling remains the only working connection protocol; persistent NATS transport is not implemented.
-
----
-
-
-
-## 20. Setup lifecycle workflow and persistent Main Server Maintenance
-
-### Product boundary
-
-There are three distinct areas. Setup is not just a first-install form, and it is not the ongoing maintenance interface.
-
-1. **Setup UI — deployment lifecycle, invoked on demand.** Used for initial installation, reinstall/repair, deployment expansion, topology/configuration changes, and coordinated upgrades of Euryphos server components. It runs only for the selected operation and exits after completion.
-2. **Main Server → Maintenance — persistent operations.** Served continuously by the always-running Main Server. It provides ongoing server administration and issues a secure one-time handoff code when the operator needs to pair a locally started Setup session with this Master.
-3. **Main Console — fleet operations.** Device inventory, groups, policies, jobs, endpoint status/performance and fleet audit remain focused on managing the customer's computers.
-
-Do not build a second always-running Setup/Maintenance daemon. Do not put server administration into endpoint pages. Setup is an on-demand workflow; Maintenance is a persistent area of the Main Server.
-
-### Setup UI — deployment lifecycle
-
-Setup must be available for these lifecycle scenarios:
-
-**Initial installation**
-- Select Basic or Custom deployment.
-- Configure supported role placement for Master, Database and NATS.
-- Configure local or remote hosts, FQDN/IP, ports, data paths, listeners and trust configuration.
-- Import customer certificates or generate an internal Euryphos service CA and initial role certificates.
-- Validate DNS, network reachability, service endpoints, certificate chains, SAN/EKU and version compatibility.
-- Create the first primary server administrator only after the initial server configuration is validated.
-- Install/start the selected Euryphos-managed components and provide the Main Console and Server → Maintenance addresses.
-
-**Reinstall or repair**
-- Reinstall/repair one component or the server stack without automatically erasing its configuration, certificates, database or administrator accounts.
-- Detect existing installations, record the current versions and component roles, and present exactly what will be replaced.
-- Back up configuration, certificate metadata/material (securely), database and any component state affected by the operation.
-- Distinguish application reinstall from clean deployment reset/data purge. Destructive reset requires a separate explicit confirmation and backup warning.
-- Preserve user accounts, sessions where compatible, device identities, inventory, jobs, audit and customer settings unless the operator explicitly chooses a supported reset operation.
-
-**Expansion and cluster changes**
-- Add or remove supported Master instances, NATS nodes or other Euryphos-managed server components.
-- Expand a NATS cluster or change supported node membership and connection routes.
-- Change role placement, endpoints, listeners, network settings and service trust relationships.
-- Validate cluster membership, unique node identity/certificate, connectivity, authorization, version compatibility, capacity prerequisites and health before committing changes.
-- Show which services and agents may experience reconnection or interruption. Do not promise session migration or zero downtime unless the particular topology has been tested to provide it.
-- For an unsupported role/topology (for example, external SQL Server before the adapter ships), fail clearly before changing the deployment.
-
-**Configuration changes**
-- Allow supported changes to current deployment configuration, including role endpoints, cluster topology, service ports, trusted CA roots and component settings.
-- Distinguish application settings that can safely be changed in Main Server → Maintenance from deployment/bootstrap configuration that changes how components connect or trust each other.
-- Require a pre-change snapshot, validation, explicit review and rollback path for topology, network, trust-root or persistent storage changes.
-
-**Coordinated server component upgrades**
-- Setup is the deployment-level workflow for upgrading Euryphos server components, individually or as a coordinated compatible set. This includes the Master application, NATS integration/broker where Euryphos manages its version, server-side APIs/web assets, database adapter/schema and other Euryphos-managed server components as they are implemented.
-- Read the current deployment manifest and component versions; compare them with the selected release's compatibility matrix and upgrade prerequisites.
-- Identify dependency ordering, schema changes, certificate/configuration format changes, required backups, expected downtime, rollback limits and agent reconnection impact.
-- Stage downloads/packages and verify authenticity/integrity before service interruption.
-- Create and verify backups before any irreversible state/schema transition.
-- Upgrade components in a defined order, coordinate schema/application compatibility, start/reload only affected services, then run health checks and cross-component TLS/connectivity tests.
-- Do not allow unsupported mixed-version combinations. Where a rolling upgrade is supported, state that explicitly; otherwise use a controlled maintenance window and coordinated restart.
-- Keep the previous component versions and configuration available for rollback when schema compatibility permits. If a migration is irreversible, disclose the boundary and require a verified recoverable backup before proceeding.
-- A failed health check must stop further rollout and invoke the planned rollback/recovery path; never report success based only on a process starting.
-
-Customer-managed external database engine upgrades are controlled by the customer and the database vendor. Setup may detect/report supported engine and schema compatibility and coordinate Euryphos-owned adapter/schema changes only when implemented, but it must not silently upgrade or patch a customer's SQL Server installation. Similarly, any third-party service not installed/managed by Euryphos remains customer-controlled unless an explicit supported management integration is developed.
-
-### Invocation, lifetime and security
-
-- Initial Setup is launched by the installer or explicitly by a host administrator. For an existing Master, an authorized Maintenance administrator issues a short-lived Setup handoff code under **Deployment**; the operator starts Setup on the workstation and redeems the code after verifying the SSH host key.
-- The handoff is a scoped pairing mechanism, not remote workstation process launch. Maintenance remains the persistent service; Setup is not a permanent daemon.
-- Setup listener should default to loopback-only (proposed 127.0.0.1:8090) and be accessed through the local console or SSH port forwarding. Do not expose an unauthenticated setup listener to the public internet.
-- Require host-level authorization for operations that replace binaries, change service topology, modify trust roots, or alter persistent storage. A Main Server session alone must not grant arbitrary operating-system command execution.
-- The browser-facing Setup process must not run as root. Use a narrowly scoped privileged helper/installer executor with a strict operation allowlist; validate operation schemas, component IDs, file paths, service names, certificate roles and requested target versions. Never provide arbitrary shell execution.
-- Stop and disable the temporary listener after the lifecycle operation succeeds, fails safely or is cancelled. Preserve an auditable operation record in Main Server maintenance history.
-- For interrupted/retried operations, persist a durable lifecycle state/journal so the operator can see which steps completed and safely resume or roll back; do not blindly repeat non-idempotent schema migrations or node enrollment.
-
-### Main Server → Maintenance — always running
-
-Ongoing server-side administration belongs in a persistent **Server → Maintenance** area served by the Main Server. It remains available after installation and does not require Setup for routine tasks.
-
-Include:
-- **Certificates:** inventory and inspect certificate role, issuer, fingerprint, SAN/EKU, expiry and trust status; upload/replace certificates and chains; generate renewal CSRs; initiate renewal/rotation; validate changes; stage files atomically; reload only the affected service; verify connectivity; and roll back if checks fail. Never display or export private keys. Routine leaf renewal/replacement belongs here; changes to deployment trust architecture or CA roots may trigger a Setup lifecycle workflow.
-- **Administrator accounts:** create/disable ongoing administrator and enrollment-only accounts, manage roles and permissions, and reset administrator passwords. First-primary-admin bootstrap creation is handled by Setup only during new installation.
-- **Password recovery:** provide authenticated admin-driven resets when an authorized administrator is available. Retain a host-administrator/root break-glass recovery method if the Main Server UI cannot be authenticated or reached. A forgotten password must not require reinstalling or changing the deployment.
-- **Server services:** view component health and approved start/stop/restart/reload controls for Euryphos-managed services, with confirmations and audit records.
-- **Database operations:** connectivity/health, backups, restore, retention, integrity checks, optimize/checkpoint, maintenance status and safe storage management.
-- **Server configuration:** ordinary application-level settings, operational limits and status. Bootstrap connection secrets and private key material remain in protected host configuration/secret storage, not ordinary application settings.
-- **Deployment operations:** display the current deployment manifest, nodes, component versions and compatibility/health status. Provide explicit launch actions for Setup when reinstall, repair, expansion, topology changes or coordinated upgrades are needed.
-- **Audit:** log administrator account changes, password resets, certificate operations, configuration changes, service operations, backup/restore and lifecycle orchestration.
-
-This is server-management functionality, not device management. It belongs in the persistent Main Server UI under a dedicated Server → Maintenance/Deployment navigation group, separate from Devices, Groups and Jobs.
-
-### Main Console — fleet operations only
-
-The normal fleet area remains responsible for:
-- Device inventory, discovery, identity and lifecycle.
-- Device groups, targeting, policies and configuration assignment.
-- Fleet jobs, approvals, command dispatch, execution results and verification.
-- Endpoint heartbeat, online/offline status and performance telemetry.
-- Fleet and device audit/reporting.
-
-Do not put server service controls, database maintenance or administrator password reset forms on Devices, Groups or Jobs pages. The fleet UI and Server → Maintenance area may share the authenticated Main Server application, but must use explicit authorization checks and distinct routes/pages.
-
-### Certificate and service-trust workflows
-
-During initial installation or a deployment-level trust change in Setup, the operator chooses either customer-provided PKI or a generated Euryphos internal service CA.
-
-**Import customer PKI:**
-- Import the CA/public certificate chain and the role certificate chain.
-- Prefer generating each service private key on its destination host and creating a CSR there. Submit the CSR for signing and import the signed leaf certificate plus issuer chain.
-- Support PEM certificate/chain and private-key handling as the first format. Additional formats can be added only with secure passphrase handling.
-- If an existing private key must be imported, accept it only through a protected upload path, never echo/log/display key bytes, write it with strict ownership/modes, and clear temporary buffers/files. Do not distribute a customer CA private key to service nodes.
-
-**Generate internal Euryphos service CA:**
-- Use an offline root CA plus a distinct online issuing intermediate. Create and retain the root private key on an administrator-controlled offline workstation or HSM-backed trust authority; install only the root public certificate on the Master.
-- Generate the intermediate private key on the Master and protect it root-only for use by a fixed-purpose host signer; the Main Server process cannot read it.
-- Generate each service's private key locally and issue a unique leaf certificate with role-specific EKU, DNS/IP SANs and the deployment/node-bound URI SAN where required.
-- Distribute only the CA public certificate and each service's own leaf certificate.
-- Never share one leaf certificate/private key between Master, NATS or other services.
-- Show root/intermediate and leaf fingerprints, issuers, SANs, EKUs and expiration in the Setup review summary. Warn that every participant must trust the public CA chain; the root private key remains offline.
-- Establish expiry monitoring, renewal, rotation, revocation and audit as persistent Server → Maintenance functions.
-
-Separate certificate purposes:
-- Public/browser HTTPS certificate.
-- Internal service CA and service-role certificates (Master↔NATS, NATS cluster, external database server trust).
-- Agent/device identity CA and per-device certificates.
-- Server public data-encryption certificate used to wrap agent telemetry file keys.
-
-Master↔NATS connections require mTLS plus NATS authentication and subject-level authorization. NATS cluster routes require their own mTLS configuration. Master↔SQL Server uses TLS with server certificate/hostname validation and separate least-privilege DB authentication; do not assume the normal SQL Server TDS client-authentication model is identical to NATS mTLS. Never bypass certificate verification or trust arbitrary self-signed peers. A certificate issued by the internal CA must not imply unrestricted message permissions.
-
-Initial certificate generation/import and trust topology changes belong in Setup. Routine leaf certificate expiry monitoring and renewal/replacement belong in Server → Maintenance. A CA replacement or trust-root topology migration may require launching a reviewed Setup lifecycle operation.
-
-### Admin bootstrap and account lifecycle
-
-- Workstation Setup creates the first primary administrator only during a new installation, after the Master passes its health check and the users table is empty.
-- Bootstrap creation closes permanently after the first successful primary-admin creation. The Main Server has no hosted `/setup` page; its bootstrap API rejects non-loopback callers.
-- Setup is not used for routine administrator creation, role changes, enablement or password resets.
-- Maintenance → Accounts now exposes authenticated account creation, administrator/enroller role changes, enable/disable and administrator-driven password reset. Maintenance also exposes a self-service password-change screen for a signed-in administrator.
-- The primary administrator cannot be disabled or demoted. Active administrator safeguards remain in force. Role/password/disable mutations revoke target sessions, and account creation/role/enable/disable/reset events are audited. Self-service password change requires the current password and a new password of at least 15 characters; it updates the Argon2id verifier, revokes every active session, clears the current browser cookies and writes a success audit event. Incorrect current-password attempts are audited; password-change requests require the signed-in session and CSRF proof.
-- The host-root break-glass password-reset path is the installer `reset-password` action, which invokes the server's `reset-primary-password` CLI. It is the supported browser-independent recovery path; it does not stop/restart the server or remove customer data.
-- Authenticated self-service password change is implemented at `POST /api/v1/auth/password` and in Maintenance → Change my password. There is no email/SMS/identity-provider reset channel; the login page directs a locked-out primary administrator to the host-root installer `reset-password` action. Do not expose an unauthenticated web reset endpoint.
-- Reinstall/upgrade/expansion must preserve existing administrator accounts and credentials unless the operator explicitly selects a separately reviewed destructive reset. Setup must not silently create a second primary administrator.
-
-### Typical Setup lifecycle flow
-
-1. Host administrator invokes Setup from the installer or Server → Maintenance.
-2. Setup reads the current deployment manifest and identifies current versions, roles, nodes, endpoints, certificate trust and health.
-3. Operator selects the task: install, reinstall/repair, expand, remove/replace a node, reconfigure, upgrade one component, or coordinated upgrade.
-4. Setup validates platform support, compatibility, resources, network paths, certificates, database capabilities and prerequisites.
-5. Setup presents exact changes, dependencies, backup plan, outage/reconnect impact, rollback limits and unsupported selections.
-6. Operator approves the operation; Setup snapshots relevant configuration/state and verifies required backups.
-7. Setup stages and applies changes in a controlled order, verifying each stage before proceeding.
-8. Setup performs cross-component health/TLS/connectivity/version checks. On failure it stops rollout and executes the defined rollback/recovery plan.
-9. Setup writes the final deployment manifest and operation audit, then closes its temporary listener.
-10. Main Server → Maintenance displays the updated deployment status and component versions.
-
-### Current implementation status and migration constraints
-
-- The Main Server now has a distinct Maintenance navigation area and landing page. Account administration and the audit-log link are separated from fleet navigation.
-- Maintenance → Accounts supports account listing/creation, administrator/enroller role change, enable/disable and admin-driven password reset. Primary-account and active-admin safeguards, session revocation and audit writes are enforced server-side.
-- The workstation-driven Setup UI remains an on-demand local application. Its existing-deployment single-node Euryphos application-update workflow and durable journal are implemented. Main Server → Maintenance now issues a five-minute single-use handoff code; the operator starts Setup locally, connects to the Master over host-key-verified SSH, then redeems the code through an SSH direct-tcpip connection to the Master API loopback listener. The handoff is audited and binds the deployment/Master identity. The server does not start a workstation process.
-- The root/installer `reset-password` action is the break-glass route for a forgotten primary password or unavailable browser session, and its command is shown on the login page. Self-service password change and administrator-driven resets are implemented for authenticated accounts.
-- The Maintenance area now includes SQLite database status, integrity/foreign-key checks, optimize/passive checkpoint, verified manual backups, host-side restore, validated operational settings, a read-only deployment manifest view, filtered Maintenance audit and read-only leaf-certificate and CA trust-hierarchy inventories (merged PRs #9 and #10). Certificate issuance/renewal/replacement/rotation/revocation, CA root/intermediate lifecycle and privileged systemd controls remain outstanding. The secure Maintenance-to-Setup one-time workstation handoff is implemented; automatic process launch on the workstation is intentionally not provided.
-- Existing first-admin and password recovery mechanisms must not be removed until replacements are tested and an upgrade-safe transition is available. Prevent administrator lockout.
-- Do not leave the workstation Setup process/listener running after a lifecycle operation completes. A subsequent operation requires explicit authorized invocation.
-- NATS connection tier and external database support remain unimplemented; Setup must not offer a role or engine as operational until its corresponding runtime integration is implemented and qualified.
-
-
----
-
-## 21. Documentation authority and consolidated implementation backlog
-
-The repository documentation has three distinct jobs:
-
-- `README.md`: short public-facing overview, product boundaries, architecture direction and current limitations.
-- `docs/PROJECT_HANDOFF.md`: canonical detailed continuation context, source map, architecture decisions, API behavior, current implementation facts and engineering constraints.
-- `docs/IMPLEMENTATION_BACKLOG.md`: consolidated outstanding implementation inventory, dependency-oriented sequencing and acceptance criteria. This is not yet the owner's final phased implementation plan.
-
-### Final product boundary: Setup, Maintenance and Main Console
-
-These responsibilities are intentionally separate and this section supersedes any earlier wording in this handoff that conflates them:
-
-1. **Setup — deployment lifecycle, invoked on demand.** Initial install, reinstall/repair, expansion, component placement, topology and deployment configuration changes, trust topology changes, and coordinated upgrades of Euryphos-managed server components. It performs a selected lifecycle operation and exits. It is not a permanent daemon or day-to-day maintenance UI.
-2. **Main Server → Maintenance — persistent server operations.** Always available as part of the running Main Server. It handles ongoing server administrator account creation/disablement/role changes, password resets and recovery, certificate inventory and routine leaf renewal/replacement, service health and approved controls, database maintenance/backup/restore, operational settings, audit, deployment status and issuance of an explicit local Setup handoff code. The operator starts Setup on the workstation; the Master does not launch it remotely. Retain a host-administrator break-glass recovery path.
-3. **Main Console — fleet operations.** Endpoint inventory, discovery, groups, policies, jobs, device status, performance and fleet reporting. Do not put server administration or server service/database controls in endpoint workflows.
-
-The first primary administrator is created only during initial Setup, after deployment configuration is validated and only while no primary administrator exists. Bootstrap closes after success. Ongoing account administration and password reset/recovery belong in Main Server → Maintenance, not Setup and not fleet pages. Aggregate expiry/trust attention counts from P1.6.4d are implemented in merged PR #11. Proactive email/SMS/webhook notifications and approval-bound renewal/replacement operations remain outstanding. Existing routes and CLI recovery must remain until their replacements have passed fresh-install, upgrade and recovery tests.
-
-### Setup lifecycle scope
-
-Setup is a temporary workflow started by the initial installer or explicitly by an authorized host operator. For an existing Master, Main Server → Maintenance issues a one-time handoff code that pairs a locally started Setup session to that deployment over verified SSH. Setup must support the following as their underlying component integrations become available:
-
-- Basic all-in-one and supported Custom role placement; colocating roles remains valid.
-- Initial install, reinstall, repair and replacement of Euryphos-managed components.
-- Adding/removing nodes and expanding supported Master/NATS deployments.
-- Changing endpoints, role placement, listeners, ports, data paths and deployment trust.
-- Coordinated upgrade of Euryphos-managed Master, NATS integration/broker, API/web assets and Euryphos-owned schema/adapter components.
-- Compatibility and resource checks, pre-change snapshots/backups, review/approval, staged operations, health checks, durable progress and rollback/recovery.
-- Customer PKI import or Euryphos private service CA generation, initial role certificate provisioning and trust topology changes.
-
-A feature/topology must not be selectable until its component runtime, installer, health check, upgrade/rollback contract and tests exist. Remote hosts are separately provisioned through an explicit host-local role installer or approved workflow; Setup must not silently SSH into them or copy private keys. Customer-managed database engine upgrades remain the customer's responsibility.
-
-### Implementation backlog is authoritative for remaining work
-
-See [IMPLEMENTATION_BACKLOG.md](IMPLEMENTATION_BACKLOG.md). It consolidates the outstanding work across:
-- Lifecycle contracts, deployment manifest, privilege boundaries and Setup invocation.
-- Setup UI and initial administrator bootstrap.
-- Persistent Main Server Maintenance and safe transition of existing account/recovery functions.
-- PKI, certificate upload/generation, service identity, TLS/mTLS and renewal.
-- NATS runtime and agent persistent connectivity.
-- SQLite maintenance, retention/archive and backup/restore.
-- External SQL Server backend, distributed Master/HA and cluster operations.
-- Agent durable local state, endpoint identity, least privilege and platform installers.
-- Job safety, patch/software/configuration management and telemetry/performance UI.
-- RBAC/MFA/SSO, security review, scale, failover and disaster-recovery qualification.
-
-The suggested sequence in the backlog is dependency-oriented only. The project owner will later create a concrete phase plan with scope, testable deliverables and acceptance gates. Keep each implementation increment small enough to build, test and review independently.
-
-### Milestone-based development and continuation rules
-
-The default work unit for Euryphos is a complete milestone, not a single small task.
-
-- Read this handoff and `docs/IMPLEMENTATION_BACKLOG.md` before starting a milestone. Select the next dependency-ready scope and record its objective, included work, exclusions, dependencies, acceptance criteria, validation matrix and external prerequisites in the backlog.
-- Batch related code, tests, CI guards, installer/package changes and documentation into one milestone branch and normally one consolidated pull request. Split work only for a real dependency, safety, ownership or reviewability reason.
-- Continue automatically through routine subtasks within that approved scope. Do not ask the owner to approve every file, test or minor implementation decision. Pause for material product-direction choices, credentials/access, live/destructive authorization, unresolved safety ambiguity or an external prerequisite.
-- Run focused checks while implementing and the full required CI once against the final PR head. Avoid repeated full CI cycles for isolated edits unless required by a failed check or repository policy.
-- At milestone completion, update README (short summary), implementation backlog (status and next scope) and this handoff (technical detail, exact commits/CI evidence and continuation instructions) together.
-- Maintain separate evidence states: planned, implemented, unit/integration tests passed, GitHub CI passed, disposable-target qualified, and production-ready. CI is not real-host qualification; do not promote one state into another.
-- Prefer one milestone PR with several coherent commits over a stream of tiny PRs. Preserve traceability and rollback; never combine unrelated features merely to reduce PR count.
-- Continue to the next unambiguous milestone after closing the current one. Do not wait for another prompt between ordinary milestones unless the next scope requires an owner decision or external access.
-- Throughput does not override project constraints: Go-first implementation, SQLite, Debian 13 Proxmox CT as the initial server target, no Docker Compose requirement, no host OS/package upgrades, least privilege, explicit approvals, data preservation and fail-closed recovery.
-
-P1.6.4.5 is implemented and merged in [PR #27](https://github.com/gitarman94/Euryphos/pull/27), commit `9e0b2a93dd34e42efdd9fce3553531427e3900aa`; CI run [#46767560420](https://github.com/gitarman94/Euryphos/actions/runs/46767560420) passed. It adds bounded CRL generation signed by the online issuing intermediate and explicit leaf revocation checks against a supplied current CRL. It does not change existing runtime certificate validation.
-
-P1.6.4.6 implementation in [PR #30](https://github.com/gitarman94/Euryphos/pull/30) adds `internal/pki/protected_crl_linux.go` with a fixed `/etc/euryphos/pki/trust/intermediate.crl.pem` path, strict root ownership/mode validation, bounded no-follow reads, same-directory atomic inode replacement, file and directory fsync, issuer/signature/freshness validation, and monotonic CRL numbers. The root-only `euryphos-pki` operations `ensure-crl`, `inspect-crl`, and `revoke-certificates` create an initial empty CRL, return public metadata, append serials without removing existing revocations, and refresh an expired but signature-valid CRL with a higher number while preserving every revoked entry. Runtime validation remains strict-current; the separate update inspector is only for controlled recovery and never accepts stale identities. `internal/pki/revocation_identity.go` adds `ValidateIdentityCertificateWithCRL`. `configure-nats` and `activate-master-nats` now require a current CRL and reject revoked server or client identities. The Setup SSH helper allowlist includes only these named operations. A missing CRL deliberately blocks NATS configuration/activation; initialize one after CA installation before using those flows. No browser/customer-PKI runtime behavior is changed in PR #30. PR #31 extends `GET /api/v1/maintenance/certificates` with `crl_status` and renders an Internal CA revocation list panel under Main Server → Maintenance → Certificates. Public fields include current/stale/not-initialized/invalid/unavailable status, issuer subject, CRL number, thisUpdate, nextUpdate and revoked count. The API does not return CRL bytes, private keys or sensitive filesystem paths. Tests cover missing CRL, current CRL, corrupt CRL, missing issuer and private-key non-disclosure. Both PRs passed full CI: [#46769305930](https://github.com/gitarman94/Euryphos/actions/runs/46769305930) and [#46769782798](https://github.com/gitarman94/Euryphos/actions/runs/46769782798). P1.6.4.6 browser HTTPS enforcement merged in PR #32 at `505ecb6fab494723ca10d5acee22d3259370526c`; full CI passed in [run #46771105052](https://github.com/gitarman94/Euryphos/actions/runs/46771105052). Issue [#28](https://github.com/gitarman94/Euryphos/issues/28) is closed for code completion; the separate disposable Debian 13/systemd qualification is still open. PR #32 adds and merges browser HTTPS startup enforcement in `cmd/euryphos-server/tls_runtime_linux.go`. After the existing explicit certificate/key/trust/SAN validation succeeds, the loader checks whether the browser leaf issuer is the reserved Euryphos intermediate identity and whether the direct issuer certificate exactly matches the installed intermediate. If it does, a current signature-valid CRL is mandatory and `ValidateIdentityCertificateWithCRL` rejects revoked leaves. Missing issuer chain, missing CRL, stale CRL, invalid signature or revoked leaf fails startup. A customer-PKI chain with a different direct issuer remains on the existing explicit trust/identity path; matching subject text alone is not enough to classify it as Euryphos-issued. Tests cover missing/current/revoked/stale CRLs and customer-PKI compatibility. No arbitrary network CRL fetching or OCSP is added. Disposable Debian 13/systemd qualification remains outstanding. P1.6.4.4g's actual systemd/broker/restart/SSH/reboot failure matrix still requires a disposable Debian 13/systemd target and remains unqualified until run there.
-
-### Documentation and implementation discipline
-
-- Keep this handoff synchronized with actual code, CI and deployment behavior.
-- Do not describe planned Setup, Maintenance, PKI, NATS, SQL Server, retention, telemetry or agent functionality as implemented.
-- Do not remove transitional administrator bootstrap or password-reset routes until their replacement and upgrade path are tested.
-- The Euryphos product is intended to be 100% free. Optional infrastructure/database software may be separately licensed by its vendor/customer; do not introduce Euryphos per-device, per-server, per-connection or feature licensing fees.
-- Use the backlog as the source for future phase planning rather than creating another overlapping roadmap document.
-
-
----
+Keep milestones focused. Update the backlog with open work, this handoff with verified implementation/evidence, and the README when public product status changes.
 
 ## 22. Master-held deployment manifest and remote updater foundation
 
@@ -1736,7 +1280,7 @@ Run from the repository root on the workstation (requires local Go toolchain for
 go run ./cmd/euryphos-setup
 ```
 
-It binds to `127.0.0.1:0`, prints the random local URL, and opens the default browser. Use `--no-browser` to suppress automatic browser launch. The app only accepts loopback peers and requires a random per-run header token for its local API. It does not listen on a network interface and does not require the remote server to host a GUI.
+It binds to `127.0.0.1:0`, prints the random local URL, and opens the default browser. Use `--no-browser` to suppress automatic browser launch. The local Setup UI uses loopback HTTPS with a short-lived in-memory certificate. Its API requires a random per-run header token.
 
 ### Initial remote connection
 
@@ -1746,7 +1290,7 @@ It binds to `127.0.0.1:0`, prints the random local URL, and opens the default br
 - On unknown host key, Setup displays its SHA-256 fingerprint and requires the operator to verify it via the remote console or another trusted channel before trusting it. Accepted key is added to the workstation's `~/.ssh/known_hosts`; changed/mismatched existing keys fail closed.
 - Inspects `/etc/os-release`, architecture, systemd, apt and root privilege. Current supported target is Debian 13, and the account must be root or have non-interactive sudo to root.
 - Measures CPU using the visible cgroup quota where available, memory using the cgroup limit where exposed (otherwise labels it as visible system memory), and total/free capacity on the `/var/lib` filesystem. It surfaces the same CPU, RAM and disk baselines used by the installer; undersized resources warn but do not automatically block a small test deployment.
-- Checks TCP 80 (Agent/API) and TCP 8080 (web UI) from the target's listening sockets. Either occupied port blocks Setup before install mutation.
+- P1.6.5.1 changes clean-install preflight to check TCP 443 for the mandatory HTTPS ingress.
 - Tests outbound access to GitHub and distinguishes verified HTTPS from TCP-only reachability. When target `curl` is available, plan generation and approval request the exact GitHub tarball URL for the pinned source commit. If `curl` is absent, the preflight can only report TCP-only reachability; the actual installer later downloads the archive after installing `curl`. No TCP 443 path blocks installation.
 - APT repository preflight is deferred until plan generation. It runs `apt-get update` against the configured Debian source lists using private temporary `Dir::State::lists` and `Dir::Cache` paths, verifies signed repository indexes, disables APT update hooks, and deletes the temporary state afterward. It does not modify system package lists or install packages. Failure blocks plan generation.
 - Server-side plan generation and approval both repeat the hard checks. Resource shortfalls remain warnings; occupied service ports, unreachable GitHub source and failed APT index/signature checks are blockers.
@@ -1791,7 +1335,7 @@ Ongoing account creation, role/enablement changes and administrator-driven passw
 ### TLS/certificates and limitations
 
 - No HTTPS Master URL is needed to bootstrap a blank target. SSH encrypts the workstation-to-host connection before Euryphos is present.
-- **HISTORICAL IMPLEMENTATION STATUS — SECURITY GAP:** the browser HTTPS listener was opt-in and did not secure the legacy Agent/Setup HTTP API. This is superseded by DEC-052; both HTTPS enablement and removal of plaintext ingress are required before production.
+- **Main-branch baseline:** browser HTTPS is opt-in and the compatibility API listener is plaintext. PR #52 replaces these paths with mandatory HTTPS, but the Setup health-check and first-admin requests still need conversion from loopback HTTP before the milestone meets DEC-052.
 - Customer certificate import and Euryphos two-tier CA provisioning for the Master browser identity, plus typed internal-service CSR/import/issuance workflows, are implemented. Certificate inventory/expiry monitoring in Maintenance, leaf replacement/rotation/revocation, endpoint mTLS, internal-service/NATS mTLS and agent secure enrollment remain unimplemented.
 - Custom topology layout, node addition/removal, remote SQL Server, NATS, multi-Master, Windows remoting and coordinated multi-node upgrades remain unimplemented. The private persistent Setup operation journal is implemented (schema v4); distributed operation records and execution remain gated by later P2/P3 prerequisites.
 - Existing-cluster Setup now supports the bounded single-node Debian 13 + embedded SQLite upgrade lifecycle through a separate approved workflow; it still refuses to route an existing deployment through the clean-install path. Unsupported repair, arbitrary reconfiguration, component placement, node/topology changes and multi-node actions remain blocked.
