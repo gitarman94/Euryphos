@@ -1224,6 +1224,14 @@ stage_deployment_manifest
 
 ui_section "4/5  Preserve data and activate service"
 OLD_TARGET="$(readlink -f "$CURRENT_LINK" 2>/dev/null || true)"
+OLD_TARGET_ENFORCES_HTTPS=0
+if [[ -n "$OLD_TARGET" && -x "${OLD_TARGET}/euryphos-server" ]] &&
+  grep -aFq "mandatory HTTPS application listener" "${OLD_TARGET}/euryphos-server"; then
+  OLD_TARGET_ENFORCES_HTTPS=1
+fi
+if [[ -n "$OLD_TARGET" && "$OLD_TARGET_ENFORCES_HTTPS" -eq 0 ]]; then
+  log "The active release does not enforce HTTPS-only ingress. A failed security migration will leave the previous service stopped rather than restart plaintext listeners."
+fi
 if [[ -e "$CURRENT_LINK" && ! -L "$CURRENT_LINK" ]]; then
   die "$CURRENT_LINK exists but is not a symbolic link; refusing to replace it."
 fi
@@ -1273,7 +1281,11 @@ if [[ -s "$DB_PATH" ]]; then
   log "Creating the final pre-upgrade SQLite backup with the application stopped: $BACKUP_PATH."
   if ! sqlite3 "$DB_PATH" ".backup '$BACKUP_PATH'"; then
     if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
-      systemctl start "$SERVICE" || log "WARNING: the previous Euryphos service could not be restarted after backup failure."
+      if [[ "$OLD_TARGET_ENFORCES_HTTPS" -eq 1 ]]; then
+        systemctl start "$SERVICE" || log "WARNING: the previous HTTPS-only Euryphos service could not be restarted after backup failure."
+      else
+        log "Leaving the previous pre-DEC-052 service stopped; restarting it would restore plaintext HTTP ingress."
+      fi
     fi
     die "SQLite backup failed; the previous release remains active."
   fi
@@ -1281,7 +1293,11 @@ if [[ -s "$DB_PATH" ]]; then
   if [[ "$BACKUP_CHECK" != "ok" ]]; then
     rm -f "$BACKUP_PATH"
     if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
-      systemctl start "$SERVICE" || log "WARNING: the previous Euryphos service could not be restarted after backup validation failure."
+      if [[ "$OLD_TARGET_ENFORCES_HTTPS" -eq 1 ]]; then
+        systemctl start "$SERVICE" || log "WARNING: the previous HTTPS-only Euryphos service could not be restarted after backup failure."
+      else
+        log "Leaving the previous pre-DEC-052 service stopped; restarting it would restore plaintext HTTP ingress."
+      fi
     fi
     die "SQLite backup integrity check failed; the previous release remains active."
   fi
@@ -1319,8 +1335,10 @@ restore_previous_installation() {
   fi
   systemctl daemon-reload
   if [[ -n "$OLD_TARGET" && -x "${OLD_TARGET}/euryphos-server" ]]; then
-    if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
-      systemctl start "$SERVICE" || log "WARNING: the previous service version did not restart automatically."
+    if [[ "$SERVICE_WAS_ACTIVE" -eq 1 && "$OLD_TARGET_ENFORCES_HTTPS" -eq 1 ]]; then
+      systemctl start "$SERVICE" || log "WARNING: the previous HTTPS-only service version did not restart automatically."
+    elif [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+      log "Security rollback preserved the prior files and database, but intentionally left the pre-DEC-052 service stopped to prevent plaintext HTTP from returning."
     else
       log "The previous service was not running before the update; leaving it stopped after rollback."
     fi
