@@ -25,7 +25,7 @@ The intended day-to-day process has five steps:
 4. **Manage:** use the Server Console to view inventory, organize devices and run supported management actions.
 5. **Maintain:** use Server Maintenance for accounts, settings, certificate replacement, health checks and backups. Reopen Setup only for installation, repair or deployment-level upgrades.
 
-The Agent is a background service. It communicates directly with the server over HTTPS and never depends on an administrator's browser session.
+The Agent is a background service. It communicates directly with the server over HTTPS and never depends on an administrator's browser session. The workstation Setup browser UI is also loopback-only HTTPS; verify its temporary certificate fingerprint before establishing browser trust.
 
 ## Current capabilities
 
