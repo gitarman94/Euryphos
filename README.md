@@ -18,7 +18,7 @@ Project documents:
 
 ## Enterprise readiness
 
-The server and agent are both active development projects, not a production-certified endpoint-management release. The server has a substantial SQLite inventory/group/job/Setup/PKI foundation; the companion agent currently has initial Linux/Windows inventory and service-control capabilities. Agent P5.1.1 HTTPS-by-default hardening is merged, but device mTLS, persistent agent transport, encrypted offline state, patch/software/configuration executors, Windows service lifecycle, end-to-end endpoint qualification, release/rollback and scale/HA validation remain outstanding. See the [cross-repository enterprise-readiness audit and next milestones](docs/IMPLEMENTATION_BACKLOG.md#cross-repository-enterprise-readiness-audit--2026-12-02).
+The server and agent are both active development projects, not a production-certified endpoint-management release. The server has a substantial SQLite inventory/group/job/Setup/PKI foundation; the companion agent currently has initial Linux/Windows inventory and service-control capabilities. Agent P5.1.1 HTTPS-by-default, P5.1.2 custom CA trust and P5.1.2a Linux first-enrollment CA bootstrap are merged and CI-validated. Device mTLS (local key/CSR, server issuance, dedicated mTLS listener and rotation/revocation), persistent agent transport, encrypted offline state, patch/software/configuration executors, Windows service lifecycle, end-to-end endpoint qualification, release/rollback and scale/HA validation remain outstanding. See the [cross-repository enterprise-readiness audit and next milestones](docs/IMPLEMENTATION_BACKLOG.md#cross-repository-enterprise-readiness-audit--2026-12-02).
 
 ## Product responsibilities
 
