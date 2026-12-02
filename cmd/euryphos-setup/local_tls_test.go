@@ -7,7 +7,7 @@ import (
 )
 
 func TestNewSetupTLSConfig(t *testing.T) {
-	config, err := newSetupTLSConfig()
+	config, err := newSetupTLSConfig("127.0.0.1:43621")
 	if err != nil {
 		t.Fatalf("newSetupTLSConfig() error = %v", err)
 	}
@@ -33,5 +33,18 @@ func TestNewSetupTLSConfig(t *testing.T) {
 	}
 	if leaf.NotAfter.Sub(leaf.NotBefore) > 24*time.Hour+5*time.Minute {
 		t.Fatal("Setup certificate lifetime exceeds the short-lived local UI window")
+	}
+}
+
+func TestNewSetupTLSConfigMatchesSelectedLoopbackAddress(t *testing.T) {
+	config, err := newSetupTLSConfig("127.0.0.2:43621")
+	if err != nil {
+		t.Fatalf("newSetupTLSConfig() error = %v", err)
+	}
+	if err := config.Certificates[0].Leaf.VerifyHostname("127.0.0.2"); err != nil {
+		t.Fatalf("Setup certificate does not match selected loopback IP: %v", err)
+	}
+	if _, err := newSetupTLSConfig("192.0.2.1:43621"); err == nil {
+		t.Fatal("non-loopback address was accepted for the Setup TLS identity")
 	}
 }
