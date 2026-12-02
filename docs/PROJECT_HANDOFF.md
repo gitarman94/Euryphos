@@ -338,7 +338,7 @@ P1.6.3 PR #7 is merged into `main` at `1d841a039eb7173ea0c090bd804a0f207d32ca6e`
 - Each role has a distinct fixed directory: `master-internal_service_client`, `nats-internal_service_server`, and `nats-internal_service_client`. Target-side helper commands generate private keys/CSRs; Setup receives only the public CSR.
 - Identity validation binds deployment ID, node ID, service, purpose, SAN and EKU. Server identities require DNS/IP SANs; client identities reject endpoint SANs.
 - Setup supports internal-CA issuance or customer-signed public chain/trust import. CSR creation and identical issuance/import retries are safe. Partial key/CSR state and different existing trust/certificate material fail closed.
-- Internal service keys are currently root-owned mode `0640` and readable by the common `euryphos` group. This is per-purpose file separation, not dedicated NATS OS-user/group isolation. Dedicated NATS account/group permissions must be implemented with the NATS runtime and installer.
+- Internal service keys use separate fixed directories and role-specific group access. Master client keys are restricted to `euryphos`; NATS server and cluster-client private keys are restricted to `nats`. P1.6.4.4a implemented the dedicated NATS account/group and protected-key migration; see the runtime status below.
 - Certificate/key replacement, rotation, revocation and rollback are not implemented.
 
 **P1.6.3 qualification remaining**
@@ -347,7 +347,7 @@ P1.6.3 PR #7 is merged into `main` at `1d841a039eb7173ea0c090bd804a0f207d32ca6e`
 - Encrypted backup and tested offline-root/intermediate recovery.
 - Injected low-disk, fsync, rename and partial-write failures.
 - Actual target owner/mode/SELinux qualification.
-- Dedicated NATS OS account/group integration with the future NATS runtime.
+- Dedicated NATS OS account/group integration and protected-key migration were completed in P1.6.4.4a; actual Debian 13/systemd qualification remains open.
 
 **Validation**
 - P1.6.2 branch/docs full CI passed ([run 46644496328](https://github.com/gitarman94/Euryphos/actions/runs/46644496328), [run 46646821058](https://github.com/gitarman94/Euryphos/actions/runs/46646821058)).
@@ -356,7 +356,7 @@ P1.6.3 PR #7 is merged into `main` at `1d841a039eb7173ea0c090bd804a0f207d32ca6e`
 - Post-merge `main` CI for merge commit `1d841a0` passed ([run 46662634102](https://github.com/gitarman94/Euryphos/actions/runs/46662634102)). The documentation/status synchronization commit also passed full CI ([run 46663102427](https://github.com/gitarman94/Euryphos/actions/runs/46663102427)).
 
 **Strict runtime boundary**
-P1.6.4a wires only the Master browser identity into an opt-in HTTPS listener for the console and same-origin browser API. HTTPS is disabled by default; invalid or missing enabled-mode certificate material stops startup. P1.6.4b adds read-only inventory of the Master browser leaf and three typed internal-service leaf slots; private key bytes are never returned to the API/UI. Internal-service certificates remain inactive because their runtimes are not integrated. Neither increment configures NATS, enforces agent/service mTLS, modifies SQLite schema, nor automatically enables/reconfigures a live deployment. No live deployment or customer certificate was modified.
+P1.6.4a wired only the Master browser identity into an opt-in HTTPS listener for the console and same-origin browser API. HTTPS was disabled by default in that increment; later PR #52 makes ingress mandatory. P1.6.4b added read-only inventory of the Master browser leaf and three typed internal-service leaf slots; those PRs did not configure NATS. Later P1.6.4.4b/c increments added the optional local NATS runtime, controlled activation/recovery and Master mTLS health probe. These increments did not enable Agent mTLS, modify SQLite schema, or automatically reconfigure a live deployment.
  
 ## P1.6.4b Maintenance leaf-certificate inventory — merged PR #9
 
@@ -368,11 +368,11 @@ PR #9 is merged into `main` at merge commit `3760a3581850b547c23745d8e8ef72bffde
 - The response includes subject, issuer, DNS/IP/URI SANs, serial number, SHA-256 fingerprint, chain length, not-before/not-after, days remaining, validation status, activation state, configured browser server name and generation time.
 - The Linux handler reads certificates and corresponding private keys only from the protected PKI store. Private keys are used transiently to verify key correspondence and certificate trust, wiped from the temporary byte buffer, and never serialized or returned.
 - Identity is reconstructed from the typed URI/DNS/IP SANs. Internal service role and deployment/node identifiers must match the typed slot; the service EKU, key match, expiry and trust chain are validated.
-- The browser leaf is called active only when the HTTPS runtime flag is enabled. The three internal-service slots are reported inactive because NATS runtime/mTLS is not implemented. This view does not activate any certificate.
+- At the time PR #9 was merged, internal-service slots were reported inactive because NATS runtime/mTLS was not yet integrated. Later P1.6.4.4b/c added the optional local NATS runtime and Master mTLS health probe. The read-only inventory does not activate any certificate.
 - Missing, malformed, expired, not-yet-valid, trust-unavailable, key-unavailable, invalid-role, wrong configured browser name and expiry-band states are explicit. This inventory covers leaf identities only, not CA root/intermediate lifecycle.
 
 **Not included**
-Certificate upload/issuance, renewal/replacement/rotation, revocation, CA root/intermediate inventory/recovery, agent mTLS, NATS runtime/mTLS, secure enrollment and privileged systemd controls remain unimplemented. The inventory does not modify SQLite schema or certificate files and does not change runtime configuration.
+PR #9 did not implement certificate upload/issuance, renewal/replacement/rotation, revocation, CA root/intermediate recovery, Agent mTLS, NATS runtime/mTLS, secure enrollment or privileged systemd controls. Subsequent increments added NATS runtime/mTLS; Agent mTLS production qualification and the other listed certificate operations remain open.
 
 
 ## P1.6.4c CA trust hierarchy metadata inventory — merged PR #10
@@ -388,7 +388,7 @@ PR #10 is merged into `main` at merge commit `11fb03fba2191c505d58b2f2427e63f33c
 - Tests cover the root/intermediate metadata and chain, near-expiry/expired states, missing protected entries, and private-key non-disclosure.
 
 **Not included**
-CA rotation/renewal, offline-root recovery, intermediate key replacement, backup/restore drills, failure injection, agent mTLS, NATS runtime/mTLS and secure enrollment remain outstanding. The additional CA metadata does not change SQLite schema, trust configuration or runtime listeners.
+CA rotation/renewal, offline-root recovery, intermediate key replacement, backup/restore drills, failure injection, Agent mTLS production qualification and secure enrollment remain outstanding. The NATS runtime and Master mTLS health probe are implemented as an optional local service; remote broker placement remains unimplemented.
 
 ## P1.6.4d Maintenance expiry/trust attention summary — merged PR #11
 
@@ -1239,7 +1239,7 @@ The approved plan's metadata and execution-step outcomes are now persisted in th
 
 ### Current executable profile and installation
 
-The only executable Setup profile is **Master + embedded SQLite on the connected Debian 13 host**. External SQL Server, multiple Masters and multi-node deployment are unavailable.
+The only executable Setup profile is **Master + embedded SQLite on the connected Debian 13 host**, with an optional co-located NATS service. External SQL backends, multiple Masters and multi-node/remote-role deployment are unavailable.
 
 After the operator approves the reviewed plan, the workstation controller:
 1. Transfers the exact installer bytes held by the plan over the authenticated SSH session to a uniquely scoped temporary file.
@@ -1261,8 +1261,8 @@ Ongoing account creation, role/enablement changes and administrator-driven passw
 
 - No HTTPS Master URL is needed to bootstrap a blank target. SSH encrypts the workstation-to-host connection before Euryphos is present.
 - **Main-branch baseline:** browser HTTPS is opt-in and the compatibility API listener is plaintext. PR #52 replaces the split listeners; the five Setup health, bootstrap, inspection, handoff and PKI receipt calls listed above still require verified HTTPS before DEC-052 is met.
-- Customer certificate import and Euryphos two-tier CA provisioning for the Master browser identity, plus typed internal-service CSR/import/issuance workflows, are implemented. Certificate inventory/expiry monitoring in Maintenance, leaf replacement/rotation/revocation, endpoint mTLS, internal-service/NATS mTLS and agent secure enrollment remain unimplemented.
-- Custom topology layout, node addition/removal, remote SQL Server, NATS, multi-Master, Windows remoting and coordinated multi-node upgrades remain unimplemented. The private persistent Setup operation journal is implemented (schema v4); distributed operation records and execution remain gated by later P2/P3 prerequisites.
+- Customer certificate import and Euryphos two-tier CA provisioning for the Master browser identity, plus typed internal-service CSR/import/issuance workflows, are implemented. Certificate inventory/expiry monitoring in Maintenance, leaf replacement/rotation/revocation, Agent mTLS production qualification and secure enrollment remain open. Optional local NATS runtime and Master mTLS health probing are implemented; remote broker trust/placement is not.
+- Custom topology layout, node addition/removal, remote SQL backend, dedicated remote NATS placement/clustering, multi-Master, Windows remoting and coordinated multi-node upgrades remain unimplemented.
 - Existing-cluster Setup now supports the bounded single-node Debian 13 + embedded SQLite upgrade lifecycle through a separate approved workflow; it still refuses to route an existing deployment through the clean-install path. Unsupported repair, arbitrary reconfiguration, component placement, node/topology changes and multi-node actions remain blocked.
 - `scripts/cluster-update.sh` is an interim CLI helper for an already-running single Master. It retrieves the manifest using the Master HTTPS API, so it requires a valid, workstation-trusted HTTPS certificate. It is not the clean-install bootstrap path, and it is not a multi-node updater.
 
@@ -1276,7 +1276,7 @@ Remaining gates:
 1. **Real signed release:** no production Euryphos tag or GitHub Release exists. Create one only after explicit owner approval, then verify both architecture assets, `SHA256SUMS` and SLSA attestations.
 2. **Real Debian 13 qualification:** run on disposable amd64 and arm64 systemd/SQLite hosts. Inject stop/start, link switch, unit replacement, daemon-reload, API/UI health, database restore, SSH loss, Setup termination and disk-full failures. Verify exact original service state and data recovery. CI tests do not replace this drill.
 3. **Maintenance-to-Setup pairing:** implemented as a five-minute single-use code, hash-only SQLite storage, loopback-only redemption via the verified SSH channel, deployment identity matching and audit. The operator starts Setup locally; remote arbitrary process execution and reusable credentials remain prohibited.
-4. **P1.5.5 multi-node lifecycle:** keep Custom/multi-node, node addition/removal, distributed upgrades, multi-Master, NATS and external SQL Server disabled until P2/P3 service identity/internal mTLS, messaging, database abstraction, component installers, remote authorization, dependency ordering, health and rollback contracts are implemented and qualified.
+4. **P1.5.5 multi-node lifecycle:** keep Custom/multi-node, node addition/removal, distributed upgrades, multi-Master, dedicated remote NATS placement/clustering and external SQL backend disabled until P2/P3 service identity/internal mTLS, messaging, database abstraction, component installers, remote authorization, dependency ordering, health and rollback contracts are implemented and qualified. This does not disable the implemented optional local NATS broker.
 
 No live deployment was modified and no production release was created during this implementation work.
 
@@ -1302,7 +1302,7 @@ The always-running Main Server now exposes a separate **Maintenance** area in it
 
 The P1.4 Maintenance work is implemented for the existing Master + SQLite deployment profile: account lifecycle and password recovery, authenticated self-service password change, SQLite health/integrity/optimization, operator-triggered verified backup, host-installer restore with rollback and service health verification, the live device-presence/job-staleness settings, read-only deployment manifest/status, and filtered Maintenance audit. The browser does not attempt to restore its own database while the server is running.
 
-Dependency-gated items are still open: certificate issuance/renewal/replacement/rotation/revocation, CA root/intermediate rotation and recovery, agent/service mTLS, NATS runtime and privileged systemd start/stop/restart (requires a constrained host helper and service allowlist), and unsupported repair/reinstall/reconfigure, node and multi-node lifecycle actions. Read-only leaf and CA hierarchy inventories are implemented in merged PRs #9 and #10. The single-node Euryphos application-update transaction and one-time Maintenance-to-Setup handoff are implemented. Scheduled maintenance/retention/archive belongs to P4. The absence of email/SMS reset remains deliberate: the login page explains the host-root installer reset; no unauthenticated reset endpoint is exposed.
+Dependency-gated items are still open: certificate issuance/renewal/replacement/rotation/revocation, CA root/intermediate rotation and recovery, Agent mTLS production qualification, remote NATS placement and Maintenance controls for privileged systemd start/stop/restart (requires a constrained host helper and service allowlist), plus unsupported repair/reinstall/reconfigure, node and multi-node lifecycle actions. The optional local NATS runtime and Master mTLS health probe are implemented.
 
 Tests cover account lifecycle, password-reset/session invalidation, self-service password-change CSRF/current-password/policy/audit behavior, database status/check/optimize/backup/download, offline restore and pre-restore snapshot, scoped audit filtering, and Maintenance UI module/recovery links. Check the latest CI run before treating this implementation as validated.
 
@@ -1552,7 +1552,7 @@ The source implementation is in place for the supported single-node activation a
 - **Product update/recovery drill:** no disposable Debian 13 systemd/SQLite target has completed an end-to-end Euryphos application update with destructive failure injection. Test service stop/start, release link, systemd unit/daemon reload, API/UI health, SQLite integrity/restore, SSH loss, Setup termination, disk-full and restart inspection/reconciliation. Verify exact Euryphos database/binary recovery and original service state. Do not update Debian or host packages in this drill.
 - **Published Euryphos artifact check (later release task, not a coding gate):** the release workflow packages the Euryphos application, `SHA256SUMS` and provenance attestations. No public version has been published yet. Test the installer against a published Euryphos build when the product is ready for a normal release; this is not an operating-system update.
 - **P2 service identity and TLS:** implement certificate lifecycle, HTTPS and verified internal service trust; leave TLS/mTLS-dependent topology unavailable until runtime and rollback checks pass.
-- **P1.5.5 multi-node lifecycle:** node add/remove, distributed upgrades, Custom topology, multi-Master, NATS and external SQL Server remain disabled until P2/P3 service trust/internal mTLS, messaging, external database, component installer, remote authorization, dependency ordering, health and rollback prerequisites are delivered and qualified.
+- **P1.5.5 multi-node lifecycle:** node add/remove, distributed upgrades, Custom topology, multi-Master, dedicated remote NATS placement/clustering and external SQL backend remain disabled until P2/P3 service trust/internal mTLS, messaging, external database, component installer, remote authorization, dependency ordering, health and rollback prerequisites are delivered and qualified. The local NATS runtime and Master health probe are implemented.
 
 No live deployment was modified and no production release tag was created during this increment.
 
