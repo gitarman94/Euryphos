@@ -20,11 +20,15 @@ PATH="$TMP_DIR/bin:$PATH"
 # shellcheck source=package-manager.sh
 . "$SCRIPT_DIR/package-manager.sh"
 
+set -x
+
 euryphos_install_base_packages apt
 euryphos_install_base_packages dnf
 euryphos_install_go_build_dependency apt
 euryphos_install_go_build_dependency dnf
 
+printf "Recorded package-manager commands:\n"
+cat "$EURYPHOS_TEST_LOG"
 grep -Fq 'apt-get update' "$EURYPHOS_TEST_LOG"
 grep -Fq 'apt-get install -y --no-install-recommends ca-certificates curl jq sqlite3 util-linux' "$EURYPHOS_TEST_LOG"
 grep -Fq 'dnf install -y --setopt=gpgcheck=1 ca-certificates curl jq sqlite util-linux shadow-utils coreutils tar gzip policycoreutils policycoreutils-python-utils selinux-policy-targeted gnupg2 rpm' "$EURYPHOS_TEST_LOG"
