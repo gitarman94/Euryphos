@@ -7,6 +7,15 @@
 
 This document describes the repository state recorded on the snapshot date. It distinguishes the current working paths from opt-in paths, partial implementations and work that does not yet exist. A diagram showing a future or partial path is not evidence that the path is production-ready.
 
+## Decision status and owner approval
+
+This lifecycle document separates **OWNER-APPROVED** requirements, **CURRENT IMPLEMENTATION — NOT PRODUCT APPROVAL**, **PROPOSED — NOT APPROVED** designs, and **OPEN OWNER DECISION** items. Implemented code is not evidence that a product default was approved. See the [Implementation Backlog decision register](IMPLEMENTATION_BACKLOG.md#owner-decision-register--2026-12-02) for the owner-approved requirements and outstanding questions.
+
+**OWNER-APPROVED:** Agents are headless machine clients communicating directly with the Euryphos machine API over HTTPS. Agents do not use the browser UI, browser sessions, cookies, or administrator sign-in. Browser features are exclusively for administrators. The approved endpoint certificate policy is a 365-day leaf lifetime and a 90-day-before-expiry renewal window by default, with both values customer-configurable through server-side settings.
+
+**OPEN OWNER DECISION:** mandatory mTLS after enrollment, bootstrap/recovery authentication, dedicated API hostname/listener, removal of the HTTP test exception, formal government/defense assurance baseline, and whether Agent transport should ever use NATS. Do not implement these choices by assumption.
+
+## 1. How to read the diagrams
 ## 1. How to read the diagrams
 
 | Label | Meaning |
@@ -46,8 +55,8 @@ flowchart LR
     end
     Admin -->|"HTTPS when enabled"| UI
     Admin -->|"legacy UI when HTTPS disabled"| UI
-    Agent -->|"HTTPS enrollment / certificate issue / compatibility API"| API
-    Agent -->|"mTLS when explicitly configured"| MTLS
+    Agent -->|"Direct HTTPS machine API (headless)"| API
+    Agent -->|"mTLS option exists; mandatory rollout is undecided"| MTLS
     UI --> Core
     API --> Core
     MTLS --> Core
@@ -63,13 +72,13 @@ flowchart LR
 | Initiator | Destination | Purpose | Current transport and boundary |
 |---|---|---|---|
 | Administrator browser | Main Server | Sign-in, console, maintenance, API calls | Browser HTTPS is opt-in. When enabled, the same HTTPS listener serves the console and same-origin API. |
-| Agent | Main Server API origin | Enroll, request initial certificate, heartbeat, inventory, job polling/results | Agent defaults to HTTPS and validates normal TLS trust and hostname. The compatibility listener defaults to plaintext TCP 80, so it must not be exposed to untrusted networks. |
-| Agent | Dedicated Agent API listener | Heartbeat, inventory, job claim/result and claim reconciliation | Opt-in mTLS listener, default address :8443. Device API requests on this route contain no bearer header and do not fall back to bearer authentication. Live endpoint qualification remains pending. |
+| Agent (headless) | Main Server machine API | HTTPS enrollment/bootstrap, certificate request, heartbeat, inventory, job polling/results | **OWNER-APPROVED target:** direct HTTPS only; no browser UI/session/cookies/admin sign-in. The current plaintext TCP 80 compatibility listener is not an approved production Agent path and must be removed from that path or disabled before production. |
+| Agent | Dedicated Agent API listener | Heartbeat, inventory, job claim/result and claim reconciliation | **CURRENT IMPLEMENTATION:** opt-in mTLS listener, default address :8443; disabled by default. **OPEN DECISION:** whether mTLS becomes mandatory after enrollment. Live endpoint qualification remains pending. |
 | Setup workstation | Server host | Install, inspect, configure PKI and perform controlled deployment work | Outbound SSH from workstation after host-key fingerprint verification. |
 | Master | Local NATS broker | Current authorized mTLS health probe | Optional, loopback-only, narrow ACL. Not yet used for Agent commands or business events. |
 | Main Server | SQLite file on same host | Durable state | Embedded database. Do not use SQLite on a shared network filesystem or with multiple server replicas. |
 
-Browser HTTPS, compatibility HTTP API and Agent mTLS are different ingress paths. Enabling one does not automatically secure the others.
+Administrator browser HTTPS and the headless Agent machine API are distinct application surfaces. Enabling browser HTTPS does not make a plaintext Agent API listener secure. All Agent traffic must use HTTPS under the approved direction; mandatory mTLS and listener separation remain open owner decisions.
 
 ## 3. Server startup and ingress lifecycle
 
@@ -117,12 +126,12 @@ flowchart TD
 |---|---|---|
 | Browser UI | :8080 when browser HTTPS is disabled | Browser console. |
 | Browser HTTPS | :443 by default when enabled | Console and same-origin /api/ routes over TLS. Requires protected Master browser identity and matching configured server name. |
-| Compatibility API | :80 by default | Enrollment, Agent and Setup compatibility routes. Plaintext in the documented runtime; restrict to trusted networks. |
+| Compatibility API | :80 by default (current implementation) | Legacy compatibility routes currently include Agent/Setup paths and are plaintext. This is a known mismatch with the approved HTTPS-only Agent direction; do not use for production Agent traffic. The long-term fate of non-Agent compatibility routes is not yet decided. |
 | Agent mTLS API | :8443 by default when enabled | Device-authenticated routes using verified client certificates; separate from browser HTTPS. |
 
 The server checks for listener collisions. When HTTPS is enabled, invalid or missing certificate material stops startup rather than silently falling back to plaintext browser service.
 
-The Agent supports an HTTPS server URL. Production deployment must make sure that enrollment and all normal Agent requests use a TLS-protected ingress. The existence of browser HTTPS does not make the separate port-80 listener encrypted.
+**OWNER-APPROVED target:** enrollment/bootstrap and all normal Agent requests use direct HTTPS to the machine API. Browser UI routes, cookies and administrator sessions are not Agent authentication. The existence of browser HTTPS does not make the separate port-80 listener encrypted; the current plaintext Agent compatibility route is a production blocker.
 
 ## 4. Administrator sign-in and browser request lifecycle
 
@@ -256,7 +265,7 @@ Windows DPAPI-backed and macOS Keychain-backed private-key lifecycles are not co
 
 ## 7. Device API ingress and authentication decision
 
-The legacy per-device bearer credential is the compatibility/default path. The dedicated device mTLS path is opt-in and fails closed. It does not fall back to bearer authentication when a device request is routed to the mTLS listener.
+**CURRENT IMPLEMENTATION:** the legacy per-device bearer credential remains the default unless the dedicated mTLS URL is configured. The dedicated mTLS path is opt-in and fails closed, with no bearer fallback on that listener. **OPEN OWNER DECISION:** whether mTLS is mandatory for all normal Agent requests after HTTPS enrollment/bootstrap.
 
 ~~~mermaid
 flowchart TD
@@ -527,9 +536,9 @@ flowchart TD
 
 X.509 validation checks the certificate chain, validity period, key pair, SAN identity, role-specific EKU/key usage and strength. A valid certificate for one purpose must not be accepted as a different purpose. CA signing keys and leaf private keys are not exposed to the Maintenance UI.
 
-### Current certificate lifetime and renewal policy issue
+### Owner-approved certificate policy and current implementation mismatch
 
-The recorded code currently has a hard-coded 90-day leaf lifetime. The server-side endpoint renewal staging path currently uses a 30-day-before-expiry eligibility window. This does not match the owner's later stated desired defaults of a 365-day lifetime and 90-day renewal window.
+**OWNER-APPROVED policy:** a 365-day endpoint leaf lifetime default and a 90-day-before-expiry renewal window default, both customer-configurable through server-side settings. **CURRENT IMPLEMENTATION — NOT APPROVED POLICY:** code currently uses a hard-coded 90-day leaf lifetime and a 30-day renewal-staging window. This mismatch must be corrected before the certificate lifecycle is considered complete.
 
 The owner's intended policy is:
 - 365-day leaf lifetime as a default;
@@ -730,7 +739,7 @@ This section is a gap assessment from the 2026-12-02 repository documentation an
 
 ### Priority 10 — Decide whether persistent NATS is actually required
 
-The packaged NATS runtime and Master health probe exist; Agent persistent messaging does not. The current polling API remains functional for basic operations. If low-latency bidirectional messaging is a product requirement, implement the complete per-device NATS lifecycle only after the device identity and mTLS path is qualified. If polling is acceptable for the first release, keep NATS business messaging out of the initial release scope rather than expanding it prematurely.
+The packaged NATS runtime and optional Master health probe exist; Agent persistent messaging does not. **Agent NATS/WSS transport is not owner-approved.** The owner-approved direction is direct HTTPS machine API communication. Do not build Agent NATS transport unless the owner changes that decision. Whether the server-internal NATS service should remain is still open (DEC-012).
 
 ## 16. Documentation and scope discrepancies to reconcile
 
