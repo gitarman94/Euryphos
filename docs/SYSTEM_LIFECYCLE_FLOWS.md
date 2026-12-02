@@ -269,8 +269,9 @@ sequenceDiagram
     actor Operator
     participant Setup as Setup workstation app
     participant SSH as Verified SSH connection
-    participant Host as Target host / Setup API
-    participant Master as Main Server
+    participant Host as Target Linux host
+    participant PKI as Protected server PKI
+    participant HTTPS as Main Server HTTPS API
     participant DB as SQLite
     Operator->>Setup: Launch Setup locally
     Setup->>Operator: Display target and SSH host fingerprint
@@ -281,17 +282,22 @@ sequenceDiagram
       Setup->>Host: Run preflight and present exact plan
       Operator->>Setup: Approve plan
       Setup->>Host: Execute pinned installer bytes
-      Host->>Master: Start service and health-check locally
-      Setup->>Master: Create first administrator using localhost bootstrap
+      Host->>PKI: Import trusted certificate or create self-signed leaf
+      PKI-->>Host: Protected key/certificate and public trust pin
+      Host->>HTTPS: Start service and probe /api/health over verified HTTPS
+      HTTPS->>DB: Create/preserve database state
+      Setup->>HTTPS: Create first administrator over verified HTTPS
+      HTTPS->>DB: Persist administrator credentials
     else Pair Setup to existing deployment
-      Operator->>Master: Request one-time handoff code in Maintenance
-      Master->>DB: Store hash of short-lived single-use code
-      Master-->>Operator: Display code; five-minute validity
+      Operator->>HTTPS: Request one-time handoff code in Maintenance
+      HTTPS->>DB: Store hash of short-lived single-use code
+      HTTPS-->>Operator: Display code; five-minute validity
       Operator->>Setup: Enter code
-      Setup->>SSH: Use verified SSH tunnel to target loopback
-      SSH->>Master: Redeem code
-      Master->>DB: Validate hash, expiry and unused state; consume once
-      Master-->>Setup: Authorized deployment handoff
+      Setup->>SSH: Request HTTPS operation on target
+      SSH->>PKI: Read trust roots or export public server leaf
+      SSH->>HTTPS: Redeem code using HTTPS, exact SAN and pinned trust
+      HTTPS->>DB: Validate hash, expiry and unused state; consume once
+      HTTPS-->>Setup: Authorized deployment handoff
     end
 ~~~
 
@@ -394,6 +400,47 @@ flowchart TD
 - Missing, malformed, expired or untrusted client identity results in failure; the mTLS route does not retry via bearer.
 - Server and Agent code and CI coverage exist, but actual disposable Debian 13 server-Agent qualification remains outstanding.
 - The current Agent key-file implementation is Linux-specific. Native Windows/macOS protected identity storage is not complete.
+
+## 7A. Server-to-Agent job delivery and response lifecycle
+
+**Current implementation:** the Server does not open a connection to an idle Agent, push a job, or hold a permanent Agent session. The Server persists work and waits for the Agent's next outbound HTTPS poll. The HTTP response to that poll is the current dispatch mechanism; this is request/response, not server-initiated push.
+
+~~~mermaid
+sequenceDiagram
+    actor Admin as Administrator
+    participant UI as Server Console
+    participant Server as Server job service
+    participant DB as SQLite
+    participant Agent as Headless Agent
+    participant OS as Endpoint OS
+    Admin->>UI: Create action for selected device/group
+    UI->>Server: Submit authorized job request
+    Server->>DB: Persist job and target records
+    Note over Server,Agent: No connection is pushed to an idle Agent
+    loop Agent check-in / poll interval
+      Agent->>Server: Outbound HTTPS GET next job
+      Server->>DB: Find and claim one eligible target
+      DB-->>Server: Job, claim ID and attempt
+      Server-->>Agent: HTTPS response with job or no work
+    end
+    Agent->>Server: HTTPS report started with same claim
+    Server->>DB: Validate claim and persist running state
+    Server-->>Agent: Acknowledge start
+    Agent->>OS: Execute supported typed action
+    OS-->>Agent: Result / exit state
+    Agent->>Server: HTTPS submit terminal result
+    Server->>DB: Validate active claim, save result and audit
+    Server-->>Agent: Acknowledge result
+    Server-->>UI: Updated job and device status
+~~~
+
+**Failure and recovery**
+- If an Agent is offline, the Server retains the job/target state; no outbound connection is opened to the endpoint.
+- If an Agent polls but has no eligible work, the Server returns an empty/no-work response.
+- Claims and leases prevent stale responses from overwriting newer attempts.
+- If the response is lost, the Agent's local journal and server claim state are reconciled; uncertain execution is not automatically replayed.
+- The current polling interval is approximately 30 seconds. The exact interval is an implementation default, not a universal product guarantee.
+- Immediate push, persistent WebSocket, NATS delivery, and one-to-many streaming are not active features. Agent-to-NATS is separately documented as not implemented and not approved.
 
 ## 8. Heartbeat, inventory and data persistence lifecycle
 
