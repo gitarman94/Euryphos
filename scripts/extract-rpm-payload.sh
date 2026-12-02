@@ -58,7 +58,7 @@ while IFS='|' read -r path size digest mode owner group; do
   elif [[ -n "${expected_dir_mode[$canonical]+x}" ]]; then
     [[ ( "$owner" == root && "$group" == root ) || ( "$owner" == "(none)" && "$group" == "(none)" ) ]] ||
       { echo "Invalid RPM directory ownership metadata: $path (owner=$owner group=$group)" >&2; exit 1; }
-    [[ ( -z "$size" || "$size" == 0 ) && ( "$digest" == "(none)" || -z "$digest" ) && "$mode_octal" == "${expected_dir_mode[$canonical]}" ]] ||
+    [[ ( -z "$size" || "$size" == 0 || "$size" == "(none)" ) && ( "$digest" == "(none)" || -z "$digest" ) && "$mode_octal" == "${expected_dir_mode[$canonical]}" ]] ||
       { echo "Invalid RPM directory size, digest or mode metadata: $path (size=$size digest=$digest mode=$mode_octal)" >&2; exit 1; }
   else echo "Unexpected RPM payload path: $path" >&2; exit 1; fi
 done <<< "$metadata"
