@@ -65,13 +65,6 @@ files_type(euryphos_master_key_t)
 type euryphos_nats_key_t;
 files_type(euryphos_nats_key_t)
 
-type euryphos_unit_file_t;
-gen_require(`
-  attribute systemd_unit_file_type;
-')
-typeattribute euryphos_unit_file_t systemd_unit_file_type;
-files_type(euryphos_unit_file_t)
-
 #
 # Only the broker's local TCP port receives a product-specific port label.
 # HTTP ports retain the host policy's standard labels.
@@ -173,18 +166,16 @@ manage_files_pattern(euryphos_pki_t, euryphos_master_key_t, euryphos_master_key_
 manage_dirs_pattern(euryphos_pki_t, euryphos_nats_key_t, euryphos_nats_key_t)
 manage_files_pattern(euryphos_pki_t, euryphos_nats_key_t, euryphos_nats_key_t)
 
-# Root helper operations change only the Euryphos and NATS service units.
+# The helper controls only the named Euryphos units through systemd.
+# Unit files retain the host policy's systemd_unit_file_t label so the
+# standard systemd interfaces apply consistently on RHEL/Rocky/AlmaLinux.
 systemd_exec_systemctl(euryphos_pki_t)
-allow euryphos_pki_t euryphos_unit_file_t:dir search_dir_perms;
-allow euryphos_pki_t euryphos_unit_file_t:file read_file_perms;
-allow euryphos_pki_t euryphos_unit_file_t:lnk_file { getattr read };
-optional_policy(`
-  gen_require(`
-    class service;
-  ')
-  allow euryphos_pki_t euryphos_unit_file_t:service { start stop status reload enable disable };
-')
-manage_lnk_files_pattern(euryphos_pki_t, euryphos_unit_file_t, euryphos_unit_file_t)
+systemd_read_unit_files(euryphos_pki_t)
+systemd_manage_unit_symlinks(euryphos_pki_t)
+systemd_start_systemd_services(euryphos_pki_t)
+systemd_stop_systemd_services(euryphos_pki_t)
+systemd_status_systemd_services(euryphos_pki_t)
+systemd_reload_systemd_services(euryphos_pki_t)
 
 # Protected-store operations use explicit ownership changes on their own files.
 allow euryphos_pki_t self:capability { dac_override dac_read_search chown fowner fsetid };
