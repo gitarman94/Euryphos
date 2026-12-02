@@ -103,11 +103,7 @@ case "$https_port" in ""|*[!0-9]*) echo "Invalid configured HTTPS listener port"
 }
 trust_bundle="$(mktemp)"
 trap 'rm -f "$trust_bundle"' EXIT HUP INT TERM
-if [ -s /etc/euryphos/pki/trust/trust-roots.pem ]; then
-  cat /etc/euryphos/pki/trust/trust-roots.pem > "$trust_bundle"
-else
-  /opt/euryphos/current/euryphos-pki export-master-certificate > "$trust_bundle"
-fi
+/opt/euryphos/current/euryphos-pki export-master-certificate > "$trust_bundle"
 [ -s "$trust_bundle" ] || { echo "Master HTTPS trust material is unavailable" >&2; exit 44; }
 chmod 0600 "$trust_bundle"
 case "$server_name" in *:*) url_host="[$server_name]" ;; *) url_host="$server_name" ;; esac
