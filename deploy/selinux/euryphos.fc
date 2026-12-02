@@ -26,5 +26,5 @@
 /etc/euryphos/pki/services/nats-internal_service_client(/.*)? gen_context(system_u:object_r:euryphos_nats_key_t,s0)
 
 # Only these two Euryphos systemd unit files are manageable by the PKI helper.
-/etc/systemd/system/euryphos\.service -- gen_context(system_u:object_r:systemd_unit_file_t,s0)
-/etc/systemd/system/euryphos-nats\.service -- gen_context(system_u:object_r:systemd_unit_file_t,s0)
+/etc/systemd/system/euryphos\.service -- gen_context(system_u:object_r:euryphos_unit_file_t,s0)
+/etc/systemd/system/euryphos-nats\.service -- gen_context(system_u:object_r:euryphos_unit_file_t,s0)
