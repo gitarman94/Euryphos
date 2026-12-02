@@ -82,6 +82,8 @@ euryphos_selinux_install "$POLICY" "$TMP_DIR/opt/euryphos" "$TMP_DIR/etc/eurypho
 grep -Fq 'install ' "$EURYPHOS_SELINUX_TEST_LOG"
 grep -Fq 'add-port port -a -t euryphos_nats_port_t -p tcp 4222' "$EURYPHOS_SELINUX_TEST_LOG"
 grep -Fq 'restorecon -RF --' "$EURYPHOS_SELINUX_TEST_LOG"
+grep -Fq '/etc/systemd/system/multi-user.target.wants/euryphos.service' "$EURYPHOS_SELINUX_TEST_LOG"
+grep -Fq '/etc/systemd/system/multi-user.target.wants/euryphos-nats.service' "$EURYPHOS_SELINUX_TEST_LOG"
 
 : > "$EURYPHOS_SELINUX_TEST_LOG"
 euryphos_selinux_install "$POLICY" "$TMP_DIR/opt/euryphos" "$TMP_DIR/etc/euryphos" "$TMP_DIR/var/lib/euryphos"
