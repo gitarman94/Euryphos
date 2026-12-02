@@ -20,7 +20,7 @@ NATS_VERSION="2.15.3"
 NATS_COMPONENTS_DIR="${INSTALL_ROOT}/components/nats"
 NATS_VERSION_DIR="${NATS_COMPONENTS_DIR}/v${NATS_VERSION}"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-12-01.4"
+INSTALLER_REVISION="2026-12-02.1"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -551,13 +551,20 @@ remove_installation() {
 
 
 [[ "${EUID}" -eq 0 ]] || die "Run as root inside a supported Linux server."
-PLATFORM_HELPER="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/platform.sh"
-[[ -r "$PLATFORM_HELPER" ]] || die "The platform detection helper is missing."
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+PLATFORM_HELPER="${SCRIPT_DIR}/platform.sh"
+PACKAGE_MANAGER_HELPER="${SCRIPT_DIR}/package-manager.sh"
+SELINUX_HELPER="${SCRIPT_DIR}/selinux-labels.sh"
+for helper in "$PLATFORM_HELPER" "$PACKAGE_MANAGER_HELPER" "$SELINUX_HELPER"; do
+  [[ -r "$helper" ]] || die "Required host-deployment helper is missing: $helper"
+done
 . "$PLATFORM_HELPER"
+. "$PACKAGE_MANAGER_HELPER"
+. "$SELINUX_HELPER"
 PLATFORM_INFO="$(euryphos_platform_info /etc/os-release)" || die "Cannot identify the operating system."
 IFS="|" read -r PLATFORM_FAMILY PLATFORM_ID PLATFORM_VERSION PLATFORM_PACKAGE_MANAGER PLATFORM_STATUS <<< "$PLATFORM_INFO"
-[[ "$PLATFORM_STATUS" == "supported" ]] || die "Detected ${PLATFORM_ID:-unknown} ${PLATFORM_VERSION:-unknown} (${PLATFORM_FAMILY}); this installer currently supports Debian 13 only. RHEL-family 9/10 is recognized but its deployment adapter is not implemented."
-[[ -d /run/systemd/system ]] || die "systemd is not running. Enable systemd in the Proxmox CT before installing."
+[[ "$PLATFORM_STATUS" == "supported" ]] || die "Detected ${PLATFORM_ID:-unknown} ${PLATFORM_VERSION:-unknown} (${PLATFORM_FAMILY}); supported server targets are Debian 13 and RHEL, Rocky Linux or AlmaLinux 9/10."
+[[ -d /run/systemd/system ]] || die "systemd is not running. Start a systemd-based Linux host before installing."
 
 ui_header
 log "Requested action: ${MODE}"
@@ -605,58 +612,73 @@ fi
 
 install_gh_attestation_verifier() {
   local architecture keyring_tmp gh_version
-  architecture="$(dpkg --print-architecture)"
-  case "$architecture" in
-    amd64|arm64) ;;
-    *) die "GitHub CLI attestation verification is not configured for Debian architecture $architecture." ;;
+  case "$PLATFORM_PACKAGE_MANAGER" in
+    apt)
+      architecture="$(dpkg --print-architecture)"
+      case "$architecture" in
+        amd64|arm64) ;;
+        *) die "GitHub CLI attestation verification is not configured for Debian architecture $architecture." ;;
+      esac
+
+      # Pin the official GitHub CLI repository keyring to its published
+      # checksum; APT then verifies repository metadata and package signatures.
+      keyring_tmp="$(mktemp)"
+      if ! curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o "$keyring_tmp"; then
+        rm -f -- "$keyring_tmp"
+        die "Could not download the official GitHub CLI signing keyring."
+      fi
+      if ! printf '%s  %s\n' \
+        "6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b" \
+        "$keyring_tmp" | sha256sum -c --status -; then
+        rm -f -- "$keyring_tmp"
+        die "The GitHub CLI signing keyring checksum does not match the published value."
+      fi
+
+      install -d -o root -g root -m 0755 /etc/apt/keyrings /etc/apt/sources.list.d
+      install -o root -g root -m 0644 "$keyring_tmp" /etc/apt/keyrings/githubcli-archive-keyring.gpg
+      rm -f -- "$keyring_tmp"
+      printf 'deb [arch=%s signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' \
+        "$architecture" > /etc/apt/sources.list.d/github-cli.list
+      apt-get update
+      apt-get install -y --no-install-recommends gh
+      ;;
+    dnf)
+      euryphos_install_gh_cli_dnf || die "Could not install GitHub CLI from its fingerprint-verified official RPM repository."
+      ;;
+    *)
+      die "Unsupported package manager for GitHub CLI provenance verification: $PLATFORM_PACKAGE_MANAGER"
+      ;;
   esac
 
-  # Pin the official GitHub CLI repository keyring to the SHA-256 published by
-  # GitHub CLI. APT then verifies package metadata and package signatures.
-  keyring_tmp="$(mktemp)"
-  if ! curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o "$keyring_tmp"; then
-    rm -f -- "$keyring_tmp"
-    die "Could not download the official GitHub CLI signing keyring."
-  fi
-  if ! printf '%s  %s\n' \
-    "6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b" \
-    "$keyring_tmp" | sha256sum -c --status -; then
-    rm -f -- "$keyring_tmp"
-    die "The GitHub CLI signing keyring checksum does not match the published value."
-  fi
-
-  install -d -o root -g root -m 0755 /etc/apt/keyrings /etc/apt/sources.list.d
-  install -o root -g root -m 0644 "$keyring_tmp" /etc/apt/keyrings/githubcli-archive-keyring.gpg
-  rm -f -- "$keyring_tmp"
-  printf 'deb [arch=%s signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' \
-    "$architecture" > /etc/apt/sources.list.d/github-cli.list
-
-  log "Refreshing package indexes for the signed GitHub CLI repository."
-  apt-get update
-  log "Installing GitHub CLI for signed release-provenance verification."
-  apt-get install -y --no-install-recommends gh
   command -v gh >/dev/null 2>&1 || die "GitHub CLI installation did not provide gh."
   if ! gh attestation verify --help 2>&1 | grep -Fq -- "--signer-workflow"; then
     die "The installed GitHub CLI does not support strict attestation signer-workflow verification."
   fi
   gh_version="$(gh version | awk 'NR == 1 { print $3 }')"
   [[ "$gh_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Could not determine the installed GitHub CLI version."
-  if ! dpkg --compare-versions "$gh_version" ge "2.63.0"; then
+  if ! euryphos_version_at_least "$gh_version" "2.63.0"; then
     die "GitHub CLI $gh_version is too old for the required SLSA attestation verification."
   fi
   ui_ok "GitHub CLI $gh_version is installed for SLSA provenance verification."
 }
 
 ui_section "1/5  Install operating-system dependencies"
-export DEBIAN_FRONTEND=noninteractive
-log "Refreshing Debian package indexes."
-apt-get update
-log "Installing required runtime and verification tools."
-apt-get install -y --no-install-recommends ca-certificates curl jq sqlite3 util-linux
+log "Installing only Euryphos runtime and verification prerequisites through $PLATFORM_PACKAGE_MANAGER."
+euryphos_install_base_packages "$PLATFORM_PACKAGE_MANAGER" || die "Could not install the required Euryphos host prerequisites."
 
-for command_name in curl jq sqlite3 sha256sum systemctl su runuser dpkg; do
+for command_name in curl jq sqlite3 sha256sum systemctl su runuser getent useradd groupadd; do
   command -v "$command_name" >/dev/null 2>&1 || die "Required command not found after package installation: $command_name"
 done
+case "$PLATFORM_PACKAGE_MANAGER" in
+  apt)
+    command -v dpkg >/dev/null 2>&1 || die "dpkg is required on Debian hosts."
+    ;;
+  dnf)
+    for command_name in dnf rpm getenforce semanage restorecon gpg; do
+      command -v "$command_name" >/dev/null 2>&1 || die "Required RHEL-family command not found after package installation: $command_name"
+    done
+    ;;
+esac
 
 if [[ "${EURYPHOS_SOURCE_BUILD:-0}" != "1" ]]; then
   install_gh_attestation_verifier
@@ -891,7 +913,7 @@ ARCHIVE="euryphos-linux-${ARCH}.tar.gz"
 ui_section "2/5  Obtain server software"
 if [[ "${EURYPHOS_SOURCE_BUILD:-0}" == "1" ]]; then
   log "Source-build mode enabled; resolving the current main commit."
-  apt-get install -y --no-install-recommends golang-go
+  euryphos_install_go_build_dependency "$PLATFORM_PACKAGE_MANAGER" || die "Could not install the Go source-build toolchain."
 
   GO_VERSION="$(go env GOVERSION)"
   if [[ "$GO_VERSION" =~ ^go([0-9]+)\.([0-9]+) ]]; then
@@ -1187,6 +1209,13 @@ if ! install -o root -g root -m 0644 "${NEW_RELEASE}/euryphos.service" "/etc/sys
   show_service_diagnostics
   restore_previous_installation
   die "Could not install the updated systemd unit; the previous installation was restored when available."
+fi
+if [[ "$PLATFORM_FAMILY" == "rhel" ]]; then
+  log "Applying persistent SELinux file contexts without changing the host SELinux mode."
+  euryphos_apply_selinux_file_contexts \
+    "$INSTALL_ROOT" "$CONFIG_DIR" "$DATA_DIR" "/var/lib/nats" \
+    "/etc/systemd/system/$SERVICE" "/etc/systemd/system/$NATS_SERVICE" ||
+      die "Could not verify/apply SELinux file contexts; refusing to start or restart Euryphos."
 fi
 log "Reloading systemd and enabling ${SERVICE}."
 if ! systemctl daemon-reload; then

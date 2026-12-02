@@ -37,9 +37,30 @@ jobs:
           bash -n scripts/package-release.sh
           bash -n scripts/qualify-master-nats-systemd.sh
           bash -n scripts/platform.sh
+          bash -n scripts/package-manager.sh
+          bash -n scripts/selinux-labels.sh
           bash -n scripts/test-platform.sh
+          bash -n scripts/test-package-manager.sh
+          bash -n scripts/test-selinux-labels.sh
       - name: Test distribution detection contract
         run: bash scripts/test-platform.sh
+
+      - name: Test DNF and APT package adapter
+        run: bash scripts/test-package-manager.sh
+
+      - name: Test SELinux file-context adapter
+        run: bash scripts/test-selinux-labels.sh
+
+      - name: Verify RHEL deployment path remains fail-closed
+        shell: bash
+        run: |
+          grep -Fq 'euryphos_install_base_packages "$PLATFORM_PACKAGE_MANAGER"' scripts/install.sh
+          grep -Fq 'euryphos_install_gh_cli_dnf' scripts/install.sh
+          grep -Fq 'dnf install -y --repo=gh-cli gh' scripts/package-manager.sh
+          grep -Fq 'restorecon -RF' scripts/selinux-labels.sh
+          grep -Fq 'SELinux is disabled' scripts/selinux-labels.sh
+          ! grep -Eq 'setenforce[[:space:]]+(0|Permissive)' scripts/*.sh
+          ! grep -Eq 'dnf[[:space:]]+(upgrade|distro-sync)' scripts/*.sh
 
       - name: Verify upgrade pre-flight precedes approval
         shell: bash
