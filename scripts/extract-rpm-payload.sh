@@ -37,7 +37,7 @@ declare -A expected_dir_mode=(
   [usr/share/euryphos]=40755
 )
 declare -A file_digest=() file_size=() metadata_seen=()
-metadata="$(rpm -qp --qf '[%{FILENAMES}|%{FILESIZES}|%{FILEDIGESTS}|%{FILEMODES}|%{FILEUSERNAME}|%{FILEGROUPNAME}\n]' "$RPM_FILE")" || { echo "Could not inspect RPM file metadata." >&2; exit 1; }
+metadata="$(rpm -qp --qf '[%{FILENAMES}|%{LONGFILESIZES}|%{FILEDIGESTS}|%{FILEMODES}|%{FILEUSERNAME}|%{FILEGROUPNAME}\n]' "$RPM_FILE")" || { echo "Could not inspect RPM file metadata." >&2; exit 1; }
 metadata_count=0; total_bytes=0
 while IFS='|' read -r path size digest mode owner group; do
   [[ -n "$path" ]] || continue
