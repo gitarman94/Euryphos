@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"encoding/json"
+	"encoding/pem"
 	"os"
 	"strings"
 	"path/filepath"
@@ -697,8 +698,23 @@ func TestEnsureMasterSelfSignedIsCreateOnceAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read generated browser trust root: %v", err)
 	}
-	if !bytes.Equal(certificate, trust) {
-		t.Fatal("first-run browser certificate must be the sole installed trust anchor")
+	leafBlock, remaining := pem.Decode(certificate)
+	if leafBlock == nil || leafBlock.Type != "CERTIFICATE" {
+		t.Fatal("first-run browser certificate chain has no leaf certificate")
+	}
+	rootBlock, remaining := pem.Decode(remaining)
+	if rootBlock == nil || rootBlock.Type != "CERTIFICATE" || len(remaining) != 0 {
+		t.Fatal("first-run browser certificate chain must contain exactly one root after the leaf")
+	}
+	trustBlock, trustRemaining := pem.Decode(trust)
+	if trustBlock == nil || trustBlock.Type != "CERTIFICATE" || len(trustRemaining) != 0 {
+		t.Fatal("first-run trust bundle must contain exactly one root certificate")
+	}
+	if !bytes.Equal(rootBlock.Bytes, trustBlock.Bytes) {
+		t.Fatal("the only certificate in the trust bundle does not match the chain root")
+	}
+	if bytes.Equal(leafBlock.Bytes, trustBlock.Bytes) {
+		t.Fatal("the Master HTTPS leaf must not itself be the trust anchor")
 	}
 
 	created, err = ensureMasterSelfSigned(store, identity, now.Add(time.Minute))
