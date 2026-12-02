@@ -134,7 +134,20 @@ func loadBrowserTLSConfigFromStore(store *pki.ProtectedStore, serverName string,
 		return nil, fmt.Errorf("read protected Master browser trust roots: %w", err)
 	}
 	config, err := browserTLSConfigFromMaterial(certPEM, keyPEM, rootsPEM, serverName, now)
-	if err != nil { return nil, err }
+	if err != nil {
+		identity := pki.Identity{Purpose:pki.PurposeBrowserHTTPS, Service:"master"}
+		if ip := net.ParseIP(serverName); ip != nil {
+			identity.IPAddresses = []string{ip.String()}
+		} else {
+			identity.DNSNames = []string{serverName}
+		}
+		if _, selfSignedErr := pki.ValidateSelfSignedBrowserCertificate(certPEM, keyPEM, identity, now); selfSignedErr != nil {
+			return nil, err
+		}
+		selfSignedConfig, selfSignedErr := selfSignedBrowserTLSConfigFromMaterial(certPEM, keyPEM, serverName, now)
+		if selfSignedErr != nil { return nil, selfSignedErr }
+		return selfSignedConfig, nil
+	}
 	if err := validateBrowserRevocationIfInternal(store, certPEM, keyPEM, rootsPEM, now); err != nil {
 		return nil, fmt.Errorf("validate Master browser certificate revocation status: %w", err)
 	}
