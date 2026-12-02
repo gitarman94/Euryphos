@@ -46,7 +46,7 @@ func selfSignedBrowserTLSConfigFromMaterial(certPEM, keyPEM []byte, serverName s
 	if !now.Before(leaf.NotAfter) || now.Before(leaf.NotBefore) {
 		return nil, errors.New("self-signed HTTPS certificate is not currently valid")
 	}
-	if !bytes.Equal(leaf.RawSubject, leaf.RawIssuer) || leaf.CheckSignatureFrom(leaf) != nil {
+	if !bytes.Equal(leaf.RawSubject, leaf.RawIssuer) || leaf.CheckSignature(leaf.SignatureAlgorithm, leaf.RawTBSCertificate, leaf.Signature) != nil {
 		return nil, errors.New("HTTPS fallback certificate is not self-signed")
 	}
 	if err := leaf.VerifyHostname(serverName); err != nil {
