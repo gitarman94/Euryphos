@@ -30,17 +30,17 @@ The default delivery unit is a **milestone**, not an individual checklist item o
 
 A milestone closes when its stated acceptance criteria are met or every remaining blocker is explicitly recorded with the external action needed. At that point, select and start the next dependency-ready milestone without waiting for another instruction when the next step is unambiguous.
 
-## Current execution checkpoint — 2026-12-01
+## Current execution checkpoint — 2026-12-02
 
 ### Production-readiness audit checkpoint — 2026-12-02
 
 - Reviewed the server and companion agent repository structure, CI/release/install contracts, key authentication/configuration/deployment paths, service units, platform support claims and current limitations.
 - Corrected `scripts/install.sh` Git executable mode to `100755` on the active P1.7.1 branch. The prior CI failure was caused by this mode mismatch; the signed-provenance checks remain required and were not weakened.
 - Corrected the server README's stale P1.6.4.8 status and clarified that the server's optional NATS infrastructure is not yet the agent's persistent transport.
-- Tightened Go dependency hygiene: CI and release validation now require `go mod tidy -diff`; this exposed stale `go.mod` ordering/unused dependency metadata and stale `go.sum` entries. The module files were normalized. Latest full validation run #46779154956 passed the metadata step and is still running the remaining tests/builds.
+- Tightened Go dependency hygiene: CI and release validation now require `go mod tidy -diff`; this exposed stale `go.mod` ordering/unused dependency metadata and stale `go.sum` entries. The module files were normalized. The final PR-head validation run #46779282583 passed the tidy check, tests, vet, platform fixtures, packaging, NATS integration, provenance checks and all builds.
 - Agent CI #46304564469 passed tests/vet and cross-builds; this remains CI evidence only. Agent production blockers include root service execution, no Windows installer, no signed agent update, HTTP test-only allowance, and no real endpoint E2E qualification.
 - Server production blockers remain real end-to-end server/agent validation, Debian 13-only server installation, missing RHEL-family DNF/RPM/SELinux adapter, update/restore/recovery drills, security review and scale/failover qualification.
-- P1.7.1 branch commit `4e84da46163fc64c6f9953ff1d169ed93a17591b`; validation run #46778503843 is in progress. Merge only after the full workflow passes and verify post-merge main CI.
+- P1.7.1 merged in PR #38 at `44276436f1d4cd06abc1219e007395e434e0eab8`; final PR-head validation run #46779282583 passed. Post-merge `main` CI is the remaining immediate verification.
 
 
 - **Active milestone — P1.7.1 distribution identification and fail-closed support gate:** branch `feature/p1-7-1-platform-detection`. Adds a read-only `/etc/os-release` classifier and tests for Debian 13, RHEL 9/10, Rocky/AlmaLinux 9/10, Debian-like derivatives and unknown distributions. Debian 13 remains the only installable target. RHEL-family 9/10 is recognized as a DNF family but explicitly rejected before any package/service/data mutation until the DNF/RPM/SELinux adapter exists. No RHEL support is claimed by this milestone. Acceptance: `bash -n` on installer/helper/tests, fixture-based classifier tests, `go test ./...`, `go vet ./...`, full CI on PR head; verify all unsupported IDs fail before systemd/package operations. No host OS upgrade, package upgrade or live deployment change.
