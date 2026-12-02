@@ -672,3 +672,74 @@ func TestDecodeCRLMutationRequestRejectsUnknownAndTrailingData(t *testing.T) {
 		t.Fatal("trailing JSON accepted")
 	}
 }
+
+func TestEnsureMasterSelfSignedIsCreateOnceAndIdempotent(t *testing.T) {
+	now := testTime()
+	identity := pki.Identity{
+		Purpose: pki.PurposeBrowserHTTPS, Service: "master",
+		DNSNames: []string{"console.example.test"},
+		IPAddresses: []string{"192.0.2.25"},
+	}
+	store := newTestProtectedStore(t)
+
+	created, err := ensureMasterSelfSigned(store, identity, now)
+	if err != nil {
+		t.Fatalf("ensure first-run self-signed Master identity: %v", err)
+	}
+	if !created {
+		t.Fatal("first invocation did not report creating the identity")
+	}
+	certificate, err := store.ReadMasterCertificate()
+	if err != nil {
+		t.Fatalf("read generated Master certificate: %v", err)
+	}
+	trust, err := store.ReadTrustedRoots()
+	if err != nil {
+		t.Fatalf("read generated browser trust root: %v", err)
+	}
+	if !bytes.Equal(certificate, trust) {
+		t.Fatal("first-run browser certificate must be the sole installed trust anchor")
+	}
+
+	created, err = ensureMasterSelfSigned(store, identity, now.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("repeat first-run provisioning: %v", err)
+	}
+	if created {
+		t.Fatal("idempotent retry reported creating a second identity")
+	}
+	persisted, err := store.ReadMasterCertificate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(certificate, persisted) {
+		t.Fatal("idempotent retry replaced the existing Master certificate")
+	}
+}
+
+func TestEnsureMasterSelfSignedRejectsPartialPKIState(t *testing.T) {
+	now := testTime()
+	identity := pki.Identity{
+		Purpose: pki.PurposeBrowserHTTPS, Service: "master",
+		DNSNames: []string{"console.example.test"},
+	}
+	request, err := pki.GenerateServiceCSR(identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zero(request.PrivateKeyPEM)
+
+	store := newTestProtectedStore(t)
+	if err := store.StoreMasterKey(request.PrivateKeyPEM); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ensureMasterSelfSigned(store, identity, now); err == nil {
+		t.Fatal("partial Master browser PKI state was silently completed")
+	}
+	if _, err := store.ReadMasterCertificate(); !isPKIPathMissing(err) {
+		t.Fatalf("partial-state rejection unexpectedly created a certificate: %v", err)
+	}
+	if _, err := store.ReadTrustedRoots(); !isPKIPathMissing(err) {
+		t.Fatalf("partial-state rejection unexpectedly created a trust bundle: %v", err)
+	}
+}
