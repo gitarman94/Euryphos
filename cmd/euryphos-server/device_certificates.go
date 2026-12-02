@@ -81,7 +81,7 @@ func (s *Server) submitDeviceCertificateCSR(w http.ResponseWriter, r *http.Reque
 			write(w, http.StatusConflict, response{"error": "device_certificate_already_issued", "message": "A different or revoked device certificate exists; certificate rotation is a separate approved operation."})
 			return
 		}
-		storedMetadata, validationErr := inspectIssuedEndpointCertificate(deviceID, []byte(storedChain), now)
+		storedMetadata, validationErr := inspectIssuedEndpointCertificate(deviceID, []byte(storedChain))
 		if validationErr != nil || storedMetadata.FingerprintSHA256 != fingerprint ||
 			storedMetadata.SerialNumber != serial {
 			write(w, http.StatusInternalServerError, response{"error": "stored_device_certificate_invalid"})
@@ -118,8 +118,8 @@ func (s *Server) submitDeviceCertificateCSR(w http.ResponseWriter, r *http.Reque
 		write(w, http.StatusServiceUnavailable, response{"error": "device_certificate_issuance_unavailable"})
 		return
 	}
-	metadata, err := inspectIssuedEndpointCertificate(deviceID, certificateChain, now)
-	if err != nil {
+	metadata, err := inspectIssuedEndpointCertificate(deviceID, certificateChain)
+	if err != nil || now.Before(metadata.IssuedAt) || !now.Before(metadata.ExpiresAt) {
 		log.Printf("issued device certificate failed post-issuance validation for device %s: %v", deviceID, err)
 		write(w, http.StatusInternalServerError, response{"error": "issued_device_certificate_invalid"})
 		return
@@ -234,7 +234,7 @@ func issueEndpointDeviceCertificate(deviceID string, csrPEM []byte, now time.Tim
 	return chain, nil
 }
 
-func inspectIssuedEndpointCertificate(deviceID string, chainPEM []byte, now time.Time) (deviceCertificateMetadata, error) {
+func inspectIssuedEndpointCertificate(deviceID string, chainPEM []byte) (deviceCertificateMetadata, error) {
 	metadata := deviceCertificateMetadata{DeviceID: deviceID, Status: "issued"}
 	if len(chainPEM) == 0 || len(chainPEM) > pki.MaxPEMBytes {
 		return metadata, errors.New("issued certificate chain is empty or exceeds the limit")
@@ -265,8 +265,7 @@ func inspectIssuedEndpointCertificate(deviceID string, chainPEM []byte, now time
 		len(leaf.URIs) != 1 || leaf.URIs[0] == nil || leaf.URIs[0].String() != "urn:euryphos:device:"+deviceID ||
 		len(leaf.DNSNames)+len(leaf.IPAddresses)+len(leaf.EmailAddresses) != 0 ||
 		leaf.Issuer.String() != issuer.Subject.String() || !issuer.IsCA || !issuer.BasicConstraintsValid ||
-		issuer.KeyUsage&x509.KeyUsageCertSign == 0 || leaf.CheckSignatureFrom(issuer) != nil ||
-		now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
+		issuer.KeyUsage&x509.KeyUsageCertSign == 0 || leaf.CheckSignatureFrom(issuer) != nil {
 		return metadata, errors.New("issued certificate does not match the approved endpoint device identity")
 	}
 	digest := sha256.Sum256(leaf.Raw)
