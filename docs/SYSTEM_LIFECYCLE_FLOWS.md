@@ -261,7 +261,7 @@ The first primary administrator is created during initial Setup. Subsequent acco
 
 ## 5. Setup workstation and server handoff lifecycle
 
-Setup is an on-demand Go application launched locally by the operator. Its local browser UI binds only to loopback. Setup reaches the Linux target through SSH; the operator verifies the SSH host-key fingerprint before trusting it.
+Setup is an on-demand Go application launched locally by the operator. Its local browser UI binds only to loopback and uses mandatory HTTPS with an ephemeral self-signed certificate; the operator verifies the displayed SHA-256 fingerprint before establishing local browser trust. Setup reaches the Linux target through SSH; the operator separately verifies the SSH host-key fingerprint before trusting it.
 
 ~~~mermaid
 sequenceDiagram
@@ -300,7 +300,36 @@ sequenceDiagram
     end
 ~~~
 
-The handoff code is not an administrator password or SSH key. The stored value is a hash; redemption is single-use and audited. The Master does not remotely launch Setup on the workstation. Setup maintains a local operation journal and does not blindly replay uncertain operations.
+The handoff code is not an administrator password or SSH key. The stored value is a hash; redemption is single-use and audited. The Master does not remotely launch Setup on the workstation. Setup maintains a local operation journal and does not blindly replay uncertain operations. The local Setup UI and its APIs are also HTTPS-only; the SSH channel does not permit a plaintext HTTP exception.
+
+## 5A. Setup workstation browser lifecycle — Browser ↔ local Setup
+
+**CURRENT IMPLEMENTATION IN PR #51 — CI/merge pending:** the workstation Setup UI itself is served only over HTTPS on a loopback listener. It creates an ephemeral P-256 self-signed server leaf for `localhost` and loopback IPs, keeps the private key in memory, writes only the public certificate to a temporary file, and displays the SHA-256 fingerprint in the terminal. The listener is not exposed to the network.
+
+~~~mermaid
+sequenceDiagram
+    actor Operator
+    participant Setup as Local Setup process
+    participant TLS as Loopback HTTPS listener
+    participant Browser as Operator browser
+    Operator->>Setup: Launch Setup
+    Setup->>Setup: Generate ephemeral self-signed HTTPS leaf
+    Setup->>Setup: Bind loopback-only TCP listener
+    Setup->>Operator: Print HTTPS URL, certificate path and SHA-256 fingerprint
+    Operator->>Browser: Open HTTPS URL
+    Browser->>TLS: TLS handshake and certificate presentation
+    Operator->>Operator: Compare browser certificate fingerprint with terminal value
+    Operator->>Browser: Explicitly establish trust for this temporary certificate
+    Browser->>TLS: HTTPS UI and same-origin API requests
+    TLS->>Setup: Validate loopback peer and HTTPS before handling requests
+    Setup-->>Browser: UI/API responses over HTTPS
+    Operator->>Setup: Exit Setup
+    Setup->>Setup: Stop listener and delete temporary public certificate
+~~~
+
+**Security boundary:** Setup accepts only loopback peers and rejects requests without a TLS connection. The certificate private key is not written to disk. The temporary public certificate is available to the operator for explicit trust establishment; its fingerprint must be verified before trusting it. There is no HTTP fallback or plaintext loopback listener.
+
+**Setup target preflight:** Setup checks whether the configured Euryphos HTTPS listener port (443 by default, or the existing configured port) is available. It does not require unused ports 80 or 8080, because Euryphos does not use those ports for application ingress.
 
 ## 6. Device enrollment, approval and identity lifecycle
 
