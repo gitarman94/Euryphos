@@ -38,8 +38,15 @@ ASSETS=(
 )
 
 WORK_DIR="$(mktemp -d)"
-SELINUX_POLICY="$WORK_DIR/euryphos-selinux.pp"
-bash "$SCRIPT_DIR/build-selinux-policy.sh" "$SELINUX_POLICY"
+SELINUX_POLICY="${EURYPHOS_SELINUX_POLICY:-$WORK_DIR/euryphos-selinux.pp}"
+if [[ -z "${EURYPHOS_SELINUX_POLICY:-}" ]]; then
+  bash "$SCRIPT_DIR/build-selinux-policy.sh" "$SELINUX_POLICY"
+else
+  [[ -f "$SELINUX_POLICY" && ! -L "$SELINUX_POLICY" && -s "$SELINUX_POLICY" ]] || {
+    echo "Precompiled Euryphos SELinux policy is missing or unsafe: $SELINUX_POLICY" >&2
+    exit 1
+  }
+fi
 STAGING_DIR="$(mktemp -d "$OUTPUT_PARENT/.$OUTPUT_BASE.release.XXXXXX")"
 cleanup() {
   rm -rf -- "$WORK_DIR"
