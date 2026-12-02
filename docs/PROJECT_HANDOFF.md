@@ -672,6 +672,33 @@ When writing status, distinguish:
 
 These are separate evidence levels.
 
+### Repository-wide production-readiness audit — 2026-12-02
+
+**Repositories reviewed:** [Euryphos server](https://github.com/gitarman94/Euryphos) and [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent). The server repository contains the Go server, PKI helper, workstation Setup, embedded UI, deployment units, release/install scripts, CI and two authoritative project documents. The agent repository contains the separate Go endpoint binary, Linux/Windows inventory providers, Linux installer and systemd unit, tests, CI, and its own handoff. No agent source is vendored into the server repository.
+
+**Verified source/CI facts:**
+- Server Go tests and `go vet` passed in P1.7.1 run #46777867695, as did shell syntax, distro fixture tests, release packaging and the real NATS mTLS integration test. That run then failed the installer provenance contract because `scripts/install.sh` had Git mode `100644` while CI requires it to be executable. The file mode was corrected to `100755` on the active P1.7.1 branch in commit `4e84da46163fc64c6f9953ff1d169ed93a17591b`; new PR validation run #46778503843 was started and must pass before merge. Do not treat the failed run as a passing full workflow.
+- The agent's latest main-branch CI run #46304564469 passed its Go tests, vet, Linux build, Windows amd64 cross-build and macOS arm64 cross-build. This does not establish real OS runtime qualification.
+- The agent README correctly marks the client as early development and not production-ready. Its current implementation uses HTTP heartbeat/job polling; NATS agent transport, patch/software/configuration deployment, signed self-update, Windows service installation and native macOS support are not implemented.
+- The server README now reflects that P1.6.4.8 is merged in PR #37 and distinguishes the existing NATS service/Master client foundation from the still-missing agent NATS transport.
+
+**Defects corrected in this audit:**
+- Corrected the server installer executable bit rather than weakening or removing the CI check for signed SLSA provenance verification.
+- Corrected stale server README status that described the already-merged P1.6.4.8 central audit work as still in progress.
+- Clarified the server/agent NATS implementation boundary and added a direct production-readiness warning.
+
+**Production blockers that remain explicit (not silently waived):**
+1. No complete, current end-to-end server plus enrolled Linux/Windows agent qualification has been demonstrated. The latest server authentication/runtime code has not been proven on the operator CT.
+2. The agent's initial Linux service runs as root. A least-privilege capability split and hardening are still required.
+3. The agent currently permits HTTP only through explicit opt-in; HTTP exposes enrollment credentials and device bearer tokens to network interception. Normal deployments require HTTPS and the planned transport trust/mTLS migration.
+4. The agent's one-shot source bootstrap downloads the current public branch without signed release provenance. The product release/update/rollback path for the agent is not complete.
+5. Windows has a cross-build but no installer/service lifecycle. macOS is planned, not implemented.
+6. Server installation remains Debian 13 only. P1.7.1 merely detects and rejects unsupported distributions; no DNF/RPM/SELinux deployment support is claimed.
+7. Populated-data upgrade, restore, failed-upgrade rollback, reboot recovery, and uninstall/purge behavior require repeatable disposable-target drills. Earlier operator-reported CT health checks do not validate the latest authentication and PKI revisions.
+8. Fleet-scale load, failover, independent penetration/security review, and production support certification remain outstanding.
+
+**Audit conclusion:** source validation is progressing and one CI defect was corrected, but the product is not production-ready. Keep the above blockers in the active backlog and do not label a platform or workflow production-supported until the corresponding real-target acceptance evidence exists.
+
 ## 8. Target product requirements to preserve
 
 ### Fleet/device record
