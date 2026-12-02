@@ -283,40 +283,42 @@ flowchart LR
 
 ## 3. Server startup and ingress lifecycle
 
-**Implemented:** Go server startup, SQLite initialization/schema upgrade, runtime settings and listener configuration.  
-**Mandatory:** HTTPS for every application listener. **Optional/currently gated:** dedicated Agent mTLS and Master NATS connection.
+**Main branch status (2026-12-02):** browser HTTPS is still opt-in and the legacy plaintext API listener remains.  
+**Implementation branch:** `feature/p1-6-5-1-mandatory-https-ingress` removes the plaintext listener, makes TLS mandatory and is pending CI/review. Main has not been changed.
+
+The browser console, enrollment endpoints and normal Agent machine API share one HTTPS listener. Sharing a TLS listener does not merge their authentication or application lifecycles: browser routes use administrator sessions and CSRF protection; device routes use device enrollment/credentials and device authorization.
 
 ~~~mermaid
 flowchart TD
     Start["systemd starts euryphos.service"]
-    Env["Read environment and paths"]
+    Env["Read environment and protected paths"]
     DB["Open local SQLite database"]
     Migrate["Run in-code schema initialization / upgrades"]
     Config["Load persisted server settings"]
     NATS{"EURYPHOS_NATS_ENABLED true?"}
     Probe["Load Master NATS identity and run authorized mTLS probe"]
-    HTTPS["Require HTTPS server identity"]
-    HCert["Load and validate Master browser identity"]
-    MTLS{"Agent mTLS enabled?"}
-    MCert["Load and validate Agent API server identity, trust and CRL"]
-    Bind["Bind configured listeners"]
-    Serve["Serve requests with bounded HTTP timeouts"]
-    Fail["Abort startup; do not silently downgrade"]
+    HTTPS["Require HTTPS ingress configuration"]
+    HCert["Load Master browser leaf, key and trust bundle"]
+    Validate["Validate key match, chain, SAN, EKU, validity and trust"]
+    MTLS{"Dedicated Agent mTLS enabled?"}
+    MCert["Load dedicated Agent API server identity, trust and CRL"]
+    Bind["Bind TLS listeners only"]
+    Serve["Serve with bounded HTTP timeouts"]
+    Fail["Abort startup; no HTTP fallback"]
 
     Start --> Env --> DB --> Migrate --> Config --> NATS
     NATS -- yes --> Probe
     NATS -- no --> HTTPS
     Probe --> HTTPS
-    HTTPS --> HCert
-    HCert --> MTLS
-    MTLS -- yes --> MCert
+    HTTPS --> HCert --> Validate --> MTLS
+    MTLS -- yes --> MCert --> Bind
     MTLS -- no --> Bind
-    MCert --> Bind
     Bind --> Serve
     DB -. error .-> Fail
     Migrate -. error .-> Fail
     Probe -. invalid / unavailable .-> Fail
-    HCert -. missing / invalid / expired .-> Fail
+    HCert -. missing .-> Fail
+    Validate -. invalid / expired / wrong name .-> Fail
     MCert -. missing / invalid .-> Fail
 ~~~
 
@@ -324,24 +326,60 @@ flowchart TD
 
 | Listener | Default / configured address | Traffic |
 |---|---|---|
-| Browser UI | HTTPS listener only (normally :443) | Browser console and same-origin browser API over TLS. No HTTP listener. |
-| Server HTTPS ingress | HTTPS only (normally :443) | Console and same-origin /api/ routes over TLS. Requires a valid server identity and matching configured server name. |
-| Plaintext HTTP | **Prohibited — no port 80 listener** | No application traffic may be served over plaintext HTTP. Remove the compatibility listener and all HTTP fallback paths. |
-| Agent mTLS API | :8443 by default when enabled | Device-authenticated routes using verified client certificates; separate from browser HTTPS. |
+| Mandatory HTTPS ingress | `:443` by default; configured by `EURYPHOS_HTTPS_LISTEN` | Browser console, same-origin browser API, enrollment and normal bearer-authenticated Agent API routes, all over TLS. |
+| Dedicated Agent mTLS API | `:8443` by default when explicitly enabled | Restricted device routes using verified client certificates; remains separately gated and is not made mandatory by this ingress change. |
+| Plaintext HTTP | **Prohibited** | No application listener, port-80 compatibility route, browser downgrade, or plaintext fallback is permitted. |
 
-The server checks for listener collisions. HTTPS is mandatory. Setup must provision a server certificate before first service start: use a customer-provided trusted certificate when supplied, otherwise generate a self-signed certificate. Missing, invalid, expired or hostname-mismatched certificate material must block startup; never fall back to HTTP. This prohibition also applies to loopback application endpoints: health checks and Setup handoffs must use HTTPS (including when carried inside the verified SSH tunnel), not HTTP on port 80.
+The mandatory listener binds once and serves the browser console plus the server API routes over the same TLS connection. The Agent remains a headless client: browser cookies and administrator sessions are not used for Agent authentication. The separate mTLS listener is not implicitly enabled by making HTTPS mandatory.
 
-**OWNER-APPROVED target:** enrollment/bootstrap and all normal Agent requests use direct HTTPS to the machine API. Browser UI routes, cookies and administrator sessions are not Agent authentication. The existence of browser HTTPS does not make the separate port-80 listener encrypted; the current plaintext Agent compatibility route is a production blocker.
+The installer removes retired `EURYPHOS_LISTEN`, `EURYPHOS_API_LISTEN` and `EURYPHOS_HTTPS_ENABLED` settings, provisions or verifies the Master browser identity, and uses CA-verified HTTPS health checks for both `/api/health` and `/login`. A configured HTTPS port of 80 is rejected. Server startup fails if the server name or certificate is missing/invalid; there is no plaintext compatibility listener.
 
-## 3A. Initial HTTPS certificate provisioning and routine replacement
+### 3A. First-launch HTTPS identity provisioning
 
-**OWNER-APPROVED REQUIREMENTS:** HTTPS is available from the first launch. During initial Setup, the operator may provide a customer-issued certificate and matching private key. If none is provided, Setup generates and installs a self-signed server certificate before starting application services. Setup must provide a later workflow to replace/update certificates on each server as routine maintenance.
+**Owner-approved requirement:** the server must start with HTTPS from first launch. A valid customer certificate and matching key are retained when already provisioned. Otherwise the clean-install path creates a bootstrap identity before starting the service.
 
-A self-signed certificate encrypts traffic but is not automatically trusted by browsers or Agents. Setup must make the certificate fingerprint and trust-establishment instructions available to the operator. Until trust is established, clients must not silently ignore certificate warnings or disable certificate/hostname verification. The exact trust-distribution mechanism remains an open design decision. The same HTTPS-only rule applies to local health checks and Setup handoff APIs; SSH tunneling does not justify exposing a plaintext HTTP application listener on loopback.
+~~~mermaid
+flowchart TD
+    Install["Installer prepares protected PKI layout"]
+    Inspect["Inspect Master key, certificate chain and trust bundle"]
+    State{"PKI slot state"}
+    Existing["All three exist: preserve them; never overwrite"]
+    Empty["All three absent: create first-run bootstrap material"]
+    Partial["Only some exist: stop and require explicit Setup recovery"]
+    CA["Generate temporary P-256 bootstrap CA"]
+    Leaf["Issue non-CA Master HTTPS leaf with exact DNS/IP SANs"]
+    Persist["Store leaf private key, leaf+CA chain, and CA-only trust bundle"]
+    Wipe["Discard temporary CA signing key"]
+    Start["Start service"]
+    Validate["Validate server identity, trust and hostname"]
+    TLS["Bind mandatory HTTPS listener"]
+    Abort["Abort; no HTTP fallback"]
 
-The intended lifecycle is: collect server names/SANs and certificate choice; validate certificate/key match, validity, SAN coverage, key permissions and chain; stage the candidate without disturbing the active identity; present the fingerprint and impact; obtain the required operator approval; atomically activate/reload the affected listener; verify a fresh HTTPS connection and correct identity; retain a recoverable prior configuration and roll back on failure; record the operation in the audit trail. Expiry visibility and replacement must be available through Setup/Maintenance. These are required workflow outcomes, not claims that the complete workflow is already implemented.
+    Install --> Inspect --> State
+    State -- complete --> Existing --> Start
+    State -- empty --> Empty --> CA --> Leaf --> Persist --> Wipe --> Start
+    State -- partial --> Partial --> Abort
+    Start --> Validate
+    Validate -- valid --> TLS
+    Validate -- missing / invalid / expired --> Abort
+~~~
 
-**OPEN OWNER DECISIONS:** whether fallback should be a self-signed leaf or a Setup-generated local CA with a server leaf; how trust is distributed to browsers and Agents; SAN/DNS/IP collection and changes; supported certificate formats; private-key custody; overlap/reload behavior; and whether updates require one or two-person approval.
+The implementation branch uses a separate temporary bootstrap CA and a non-CA HTTPS leaf. The CA signing key is not stored; only the Master leaf key and public certificate chain remain. The trust bundle contains the bootstrap CA only, not the server leaf. The leaf key therefore cannot issue device or service certificates. The default bootstrap lifetime is 365 days; normal customer-issued and Euryphos-issued certificate validation remains on the existing certificate-validation path.
+
+Provisioning is create-once and fail-closed:
+- If Master key, certificate chain and trust bundle are all absent, the installer creates the bootstrap identity.
+- If all are present, the installer preserves them and the server performs normal validation.
+- If the PKI slot is partial, the installer refuses to fill, replace or supplement it automatically. Setup must inspect and repair it through an explicit certificate workflow.
+- A malformed, expired, mismatched or hostname-invalid identity blocks startup. It never enables HTTP as a recovery path.
+
+The separate-CA bootstrap design is an implementation choice for review; the owner-approved requirement specifies a self-signed HTTPS fallback, while the final choice between a self-signed leaf and a local bootstrap CA/server-leaf pair remains subject to owner review. A browser or Agent must explicitly trust the installed CA. The installer exposes the trust-bundle path and the certificate name used for the HTTPS URL.
+
+### 3B. Routine certificate replacement and recovery
+
+Routine certificate replacement remains a separate PKI lifecycle; it is not the first-run create-once operation above. The existing Setup workflow creates CSRs, imports or issues purpose-bound certificates, stages renewal candidates, binds activation to review/approval, validates the replacement, and retains recovery material. Replacement must not overwrite the active identity until the candidate chain, key, SANs, trust and expiry have been validated. A failure must leave the prior identity usable or produce an explicit recoverable failure; it must never trigger plaintext operation.
+
+The current server-side Master activation foundation is implemented, but real target qualification and complete operator-driven replacement/recovery remain release gates. See the dedicated certificate authority and renewal sections below for the separate root, intermediate, leaf, CRL and Agent rotation flows.
+
 
 ## 4. Administrator sign-in and browser request lifecycle
 
@@ -378,7 +416,7 @@ The first primary administrator is created during initial Setup. Subsequent acco
 
 ## 5. Setup workstation and server handoff lifecycle
 
-Setup is an on-demand Go application launched locally by the operator. Its local browser UI binds only to loopback. Setup reaches the Linux target through SSH; the operator verifies the SSH host-key fingerprint before trusting it.
+Setup is an on-demand Go application launched locally by the operator. Its local browser UI binds only to loopback and, on the implementation branch, serves HTTPS using a short-lived in-memory self-signed certificate for localhost and the selected loopback IP. The temporary local key is not persisted or reused as the remote Master identity; the browser may display a self-signed warning for that workstation-only session. Setup reaches the Linux target through SSH; the operator verifies the SSH host-key fingerprint before trusting it.
 
 ~~~mermaid
 sequenceDiagram
@@ -879,13 +917,14 @@ This section is a gap assessment from the 2026-12-02 repository documentation an
 - Verify browser HTTPS and Setup continue working independently.
 - Keep the Agent mTLS listener disabled for live endpoints until this qualification passes.
 
-### Priority 2 — Enforce a production-safe API ingress
+### Priority 2 — Enforce and prove production-safe HTTPS ingress
 
-- Make production Agent enrollment and device API traffic use a TLS-protected ingress.
-- Define how the plaintext compatibility listener is restricted, disabled or placed behind a trusted TLS termination boundary.
-- Do not confuse browser HTTPS with Agent API transport security.
-- Complete the opt-in mTLS cutover and document a safe migration from bearer-based API access.
-- Verify actual listener exposure, firewall behavior, certificate trust and host restart behavior.
+- Merge and qualify the mandatory HTTPS ingress implementation: remove the separate plaintext API listener, port-80/8080 service listeners, browser downgrade logic and all HTTP fallbacks.
+- Verify the browser console, enrollment, normal Agent API, Setup handoff and health endpoints all use the mandatory TLS ingress while retaining their distinct authentication flows.
+- Verify first-run certificate provisioning, customer-certificate preservation, partial-PKI fail-closed behavior, hostname validation and CA-verified installer health checks.
+- Verify the workstation Setup UI is loopback-only and HTTPS; do not reuse its ephemeral local certificate for the remote Master.
+- Run the clean-install and upgrade flows on disposable Debian 13 targets and verify actual listener exposure, firewall behavior, trust and restart recovery.
+- Keep dedicated device mTLS separately gated until its end-to-end endpoint qualification passes; HTTPS transport does not itself make mTLS mandatory.
 
 ### Priority 3 — Complete and correct certificate policy and rotation
 
