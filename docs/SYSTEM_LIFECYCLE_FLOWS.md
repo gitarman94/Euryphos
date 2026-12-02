@@ -490,6 +490,8 @@ flowchart TD
 **Implemented:** heartbeat, five initial inventory categories, current category payloads, change-history snapshots and several normalized child tables.  
 **Not implemented:** high-frequency performance telemetry/time-series collection.
 
+### Heartbeat
+
 ~~~mermaid
 flowchart TD
     Agent["Agent heartbeat timer"] --> HTTPS["Verify Server HTTPS identity"]
@@ -753,7 +755,7 @@ flowchart LR
     Broker --> ACL["NATS validates identity and health-probe subject ACL"]
     ACL --> Probe["Authorized probe round trip"]
     Probe --> Master
-    Master -->|"Agent API over HTTPS"| Agent["Euryphos-Agent"]
+    Agent["Euryphos-Agent"] -->|"Outbound HTTPS API requests"| Master["Master machine API"]
     Remote["Dedicated NATS broker node(s)"] -. "Owner-directed placement option; remote support not implemented" .-> Master
 ~~~
 
