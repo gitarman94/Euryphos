@@ -163,6 +163,11 @@ func runEnsureMasterHTTPSIdentity(args []string) error {
 		switch {
 		case rootsErr == nil:
 			metadata, err = pki.ValidateIdentityCertificate(cert, key, roots, identity, now)
+			if err != nil {
+				// A standalone self-signed leaf is an approved fallback even when
+				// the deployment also has unrelated internal CA trust roots.
+				metadata, err = pki.ValidateSelfSignedBrowserCertificate(cert, key, identity, now)
+			}
 		case isPKIPathMissing(rootsErr):
 			metadata, err = pki.ValidateSelfSignedBrowserCertificate(cert, key, identity, now)
 		default:
