@@ -20,10 +20,58 @@ NATS_VERSION="2.15.3"
 NATS_COMPONENTS_DIR="${INSTALL_ROOT}/components/nats"
 NATS_VERSION_DIR="${NATS_COMPONENTS_DIR}/v${NATS_VERSION}"
 MODE="${1:-install}"
-INSTALLER_REVISION="2026-12-02.1"
+INSTALLER_REVISION="2026-12-02.2"
 
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
+
+
+bootstrap_deployment_helpers() {
+  BOOTSTRAP_SOURCE_SHA="${EURYPHOS_SOURCE_SHA:-}"
+  BOOTSTRAP_SOURCE_ARCHIVE=""
+  BOOTSTRAP_SOURCE_DIR=""
+  BOOTSTRAP_DIR=""
+
+  local helper missing=0 response
+  local required_helpers=(platform.sh package-manager.sh selinux-labels.sh package-rpm-payload.sh extract-rpm-payload.sh)
+  for helper in "${required_helpers[@]}"; do
+    [[ -r "${SCRIPT_DIR}/${helper}" ]] || missing=1
+  done
+  if [[ "$missing" -eq 0 ]]; then
+    return 0
+  fi
+
+  command -v curl >/dev/null 2>&1 || die "curl is required to retrieve the pinned installer helper set."
+  command -v tar >/dev/null 2>&1 || die "tar is required to retrieve the pinned installer helper set."
+  BOOTSTRAP_DIR="$(mktemp -d)"
+  if [[ -z "$BOOTSTRAP_SOURCE_SHA" ]]; then
+    response="$(curl -fsSL -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" "${API}/commits/main")" ||
+      die "Could not resolve the current Euryphos helper source commit."
+    BOOTSTRAP_SOURCE_SHA="$(grep -Eo '"sha"[[:space:]]*:[[:space:]]*"[[:xdigit:]]{40}"' <<< "$response" | head -n 1 | cut -d'"' -f4)"
+  fi
+  [[ "$BOOTSTRAP_SOURCE_SHA" =~ ^[[:xdigit:]]{40}$ ]] || die "The pinned Euryphos helper source SHA is invalid."
+  BOOTSTRAP_SOURCE_SHA="${BOOTSTRAP_SOURCE_SHA,,}"
+  BOOTSTRAP_SOURCE_ARCHIVE="${BOOTSTRAP_DIR}/source.tar.gz"
+  BOOTSTRAP_SOURCE_DIR="${BOOTSTRAP_DIR}/source"
+
+  log "Retrieving deployment helpers from pinned source commit ${BOOTSTRAP_SOURCE_SHA:0:12}."
+  curl -fsSL "${API}/tarball/${BOOTSTRAP_SOURCE_SHA}" -o "$BOOTSTRAP_SOURCE_ARCHIVE" ||
+    die "Could not download the pinned Euryphos helper source archive."
+  tar -tzf "$BOOTSTRAP_SOURCE_ARCHIVE" > "${BOOTSTRAP_DIR}/source.list" ||
+    die "The pinned Euryphos helper source archive is invalid."
+  if grep -Eq '(^/|(^|/)[.][.](/|$))' "${BOOTSTRAP_DIR}/source.list"; then
+    die "The pinned Euryphos helper archive contains an unsafe path."
+  fi
+  mkdir -m 0700 "$BOOTSTRAP_SOURCE_DIR"
+  tar --no-same-owner --no-same-permissions -xzf "$BOOTSTRAP_SOURCE_ARCHIVE" --strip-components=1 -C "$BOOTSTRAP_SOURCE_DIR"
+  SCRIPT_DIR="${BOOTSTRAP_SOURCE_DIR}/scripts"
+  for helper in "${required_helpers[@]}"; do
+    [[ -f "${SCRIPT_DIR}/${helper}" && ! -L "${SCRIPT_DIR}/${helper}" ]] ||
+      die "The pinned Euryphos source archive is missing required helper: ${helper}"
+  done
+  EURYPHOS_SOURCE_SHA="$BOOTSTRAP_SOURCE_SHA"
+}
+
 
 # Small terminal UI built from Bash and standard Linux utilities; no extra TUI
 # framework is required, so it works both in a console and when piped to Bash.
@@ -556,11 +604,15 @@ remove_installation() {
 
 [[ "${EUID}" -eq 0 ]] || die "Run as root inside a supported Linux server."
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+bootstrap_deployment_helpers
+trap '[[ -z "${BOOTSTRAP_DIR:-}" ]] || rm -rf -- "$BOOTSTRAP_DIR"' EXIT
 PLATFORM_HELPER="${SCRIPT_DIR}/platform.sh"
 PACKAGE_MANAGER_HELPER="${SCRIPT_DIR}/package-manager.sh"
 SELINUX_HELPER="${SCRIPT_DIR}/selinux-labels.sh"
-for helper in "$PLATFORM_HELPER" "$PACKAGE_MANAGER_HELPER" "$SELINUX_HELPER"; do
-  [[ -r "$helper" ]] || die "Required host-deployment helper is missing: $helper"
+RPM_PACKAGE_HELPER="${SCRIPT_DIR}/package-rpm-payload.sh"
+RPM_EXTRACTOR_HELPER="${SCRIPT_DIR}/extract-rpm-payload.sh"
+for helper in "$PLATFORM_HELPER" "$PACKAGE_MANAGER_HELPER" "$SELINUX_HELPER" "$RPM_PACKAGE_HELPER" "$RPM_EXTRACTOR_HELPER"; do
+  [[ -r "$helper" && -f "$helper" && ! -L "$helper" ]] || die "Required host-deployment helper is missing or unsafe: $helper"
 done
 . "$PLATFORM_HELPER"
 . "$PACKAGE_MANAGER_HELPER"
@@ -937,8 +989,14 @@ esac
 
 TMP_DIR="$(mktemp -d)"
 STAGED_MANIFEST_FILE=""
-trap '[[ -z "${STAGED_MANIFEST_FILE:-}" ]] || rm -f -- "$STAGED_MANIFEST_FILE"; rm -rf "$TMP_DIR"' EXIT
-ARCHIVE="euryphos-linux-${ARCH}.tar.gz"
+trap '[[ -z "${STAGED_MANIFEST_FILE:-}" ]] || rm -f -- "$STAGED_MANIFEST_FILE"; rm -rf "$TMP_DIR"; [[ -z "${BOOTSTRAP_DIR:-}" ]] || rm -rf -- "$BOOTSTRAP_DIR"' EXIT
+if [[ "$PLATFORM_PACKAGE_MANAGER" == "dnf" ]]; then
+  PACKAGE_FORMAT="rpm"
+  ARCHIVE="euryphos-linux-${ARCH}.rpm"
+else
+  PACKAGE_FORMAT="tar"
+  ARCHIVE="euryphos-linux-${ARCH}.tar.gz"
+fi
 
 ui_section "2/5  Obtain server software"
 if [[ "${EURYPHOS_SOURCE_BUILD:-0}" == "1" ]]; then
@@ -968,13 +1026,19 @@ if [[ "${EURYPHOS_SOURCE_BUILD:-0}" == "1" ]]; then
   fi
   [[ "$SOURCE_SHA" =~ ^[[:xdigit:]]{40}$ ]] || die "GitHub returned an invalid source commit SHA."
 
-  SOURCE_DIR="${TMP_DIR}/source"
   PACKAGE_DIR="${TMP_DIR}/package"
-  mkdir -m 0700 "$SOURCE_DIR" "$PACKAGE_DIR"
-  log "Downloading source commit ${SOURCE_SHA:0:12} and building Linux $ARCH."
-  curl -fsSL "${API}/tarball/${SOURCE_SHA}" -o "${TMP_DIR}/source.tar.gz" || die "Could not download the source archive."
-  tar -tzf "${TMP_DIR}/source.tar.gz" >/dev/null || die "The source archive is invalid."
-  tar --no-same-owner --no-same-permissions -xzf "${TMP_DIR}/source.tar.gz" --strip-components=1 -C "$SOURCE_DIR"
+  mkdir -m 0700 "$PACKAGE_DIR"
+  if [[ -n "${BOOTSTRAP_SOURCE_DIR:-}" && "$SOURCE_SHA" == "$BOOTSTRAP_SOURCE_SHA" ]]; then
+    SOURCE_DIR="$BOOTSTRAP_SOURCE_DIR"
+    log "Reusing the already verified helper source archive for the pinned source build."
+  else
+    SOURCE_DIR="${TMP_DIR}/source"
+    mkdir -m 0700 "$SOURCE_DIR"
+    log "Downloading source commit ${SOURCE_SHA:0:12} and building Linux $ARCH."
+    curl -fsSL "${API}/tarball/${SOURCE_SHA}" -o "${TMP_DIR}/source.tar.gz" || die "Could not download the source archive."
+    tar -tzf "${TMP_DIR}/source.tar.gz" >/dev/null || die "The source archive is invalid."
+    tar --no-same-owner --no-same-permissions -xzf "${TMP_DIR}/source.tar.gz" --strip-components=1 -C "$SOURCE_DIR"
+  fi
   for required_source in go.mod cmd/euryphos-server/main.go cmd/euryphos-pki/main.go deploy/euryphos.service deploy/euryphos-nats.service LICENSE; do
     [[ -f "${SOURCE_DIR}/${required_source}" ]] || die "Source archive is missing ${required_source}."
   done
@@ -998,7 +1062,12 @@ if [[ "${EURYPHOS_SOURCE_BUILD:-0}" == "1" ]]; then
   install -m 0644 "${SOURCE_DIR}/LICENSE" "${PACKAGE_DIR}/LICENSE"
   VERSION="main-${SOURCE_SHA:0:12}"
   printf '%s\n' "$VERSION" > "${PACKAGE_DIR}/VERSION"
-  tar -C "$PACKAGE_DIR" -czf "${TMP_DIR}/${ARCHIVE}" .
+  if [[ "$PACKAGE_FORMAT" == "rpm" ]]; then
+    "$RPM_PACKAGE_HELPER" "$VERSION" "$PACKAGE_DIR" "${TMP_DIR}/${ARCHIVE}" "$ARCH" ||
+      die "Could not create the local scriptless RPM transport package."
+  else
+    tar -C "$PACKAGE_DIR" -czf "${TMP_DIR}/${ARCHIVE}" .
+  fi
   EXPECTED_SHA="$(sha256sum "${TMP_DIR}/${ARCHIVE}" | awk '{ print $1 }')"
   log "Built test package $VERSION from source."
 else
@@ -1069,23 +1138,28 @@ NEW_RELEASE="${RELEASES_DIR}/${VERSION_DIR_NAME}"
 if [[ ! -d "$NEW_RELEASE" ]]; then
   STAGE_DIR="${RELEASES_DIR}/.${VERSION_DIR_NAME}.tmp.$$"
   mkdir -m 0755 "$STAGE_DIR"
-  if ! tar -tzf "${TMP_DIR}/${ARCHIVE}" > "${TMP_DIR}/archive.list"; then
-    rm -rf "$STAGE_DIR"
-    die "Could not read the GitHub release archive."
-  fi
-  if grep -Eq '(^/|(^|/)\.\.(/|$))' "${TMP_DIR}/archive.list"; then
-    rm -rf "$STAGE_DIR"
-    die "Release archive contains an unsafe path."
-  fi
-  for required_file in ./euryphos-server ./euryphos-pki ./euryphos.service ./euryphos-nats.service ./LICENSE ./VERSION; do
-    grep -Fxq "$required_file" "${TMP_DIR}/archive.list" || {
+  if [[ "$PACKAGE_FORMAT" == "rpm" ]]; then
+    "$RPM_EXTRACTOR_HELPER" "${TMP_DIR}/${ARCHIVE}" "$STAGE_DIR" "$VERSION" "$ARCH" ||
+      die "The verified RPM transport package could not be safely extracted."
+  else
+    if ! tar -tzf "${TMP_DIR}/${ARCHIVE}" > "${TMP_DIR}/archive.list"; then
       rm -rf "$STAGE_DIR"
-      die "Release archive is missing $required_file."
-    }
-  done
-  if ! tar --no-same-owner --no-same-permissions -xzf "${TMP_DIR}/${ARCHIVE}" -C "$STAGE_DIR"; then
-    rm -rf "$STAGE_DIR"
-    die "Could not unpack the GitHub release."
+      die "Could not read the GitHub release archive."
+    fi
+    if grep -Eq '(^/|(^|/)\.\.(/|$))' "${TMP_DIR}/archive.list"; then
+      rm -rf "$STAGE_DIR"
+      die "Release archive contains an unsafe path."
+    fi
+    for required_file in ./euryphos-server ./euryphos-pki ./euryphos.service ./euryphos-nats.service ./LICENSE ./VERSION; do
+      grep -Fxq "$required_file" "${TMP_DIR}/archive.list" || {
+        rm -rf "$STAGE_DIR"
+        die "Release archive is missing $required_file."
+      }
+    done
+    if ! tar --no-same-owner --no-same-permissions -xzf "${TMP_DIR}/${ARCHIVE}" -C "$STAGE_DIR"; then
+      rm -rf "$STAGE_DIR"
+      die "Could not unpack the GitHub release."
+    fi
   fi
   [[ -x "${STAGE_DIR}/euryphos-server" ]] || { rm -rf "$STAGE_DIR"; die "Release archive is missing euryphos-server."; }
   [[ -x "${STAGE_DIR}/euryphos-pki" ]] || { rm -rf "$STAGE_DIR"; die "Release archive is missing euryphos-pki."; }

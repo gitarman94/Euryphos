@@ -42,6 +42,8 @@ jobs:
           bash -n scripts/test-platform.sh
           bash -n scripts/test-package-manager.sh
           bash -n scripts/test-selinux-labels.sh
+          bash -n scripts/package-rpm-payload.sh
+          bash -n scripts/extract-rpm-payload.sh
       - name: Test distribution detection contract
         run: bash scripts/test-platform.sh
 
@@ -61,6 +63,25 @@ jobs:
           grep -Fq 'SELinux is disabled' scripts/selinux-labels.sh
           ! grep -Eq 'setenforce[[:space:]]+(0|Permissive)' scripts/*.sh
           ! grep -Eq 'dnf[[:space:]]+(upgrade|distro-sync)' scripts/*.sh
+
+      - name: Verify RPM release transport and pinned helper bootstrap
+        shell: bash
+        run: |
+          grep -Fq 'euryphos-linux-${ARCH}.rpm' scripts/install.sh
+          grep -Fq 'package-rpm-payload.sh' scripts/install.sh
+          grep -Fq 'extract-rpm-payload.sh' scripts/install.sh
+          grep -Fq 'BOOTSTRAP_SOURCE_SHA="${EURYPHOS_SOURCE_SHA:-}"' scripts/install.sh
+          grep -Fq 'BOOTSTRAP_SOURCE_ARCHIVE' scripts/install.sh
+          grep -Fq 'gh attestation verify' scripts/install.sh
+          grep -Fq 'euryphos-linux-amd64.rpm' scripts/package-release.sh
+          grep -Fq 'euryphos-linux-arm64.rpm' scripts/package-release.sh
+          grep -Fq 'euryphos-linux-amd64.rpm' .github/workflows/release.yml
+          grep -Fq 'euryphos-linux-arm64.rpm' .github/workflows/release.yml
+          grep -Fq 'actions/attest@' .github/workflows/release.yml
+          grep -Fq 'rpm -qp --scripts' scripts/extract-rpm-payload.sh
+          grep -Fq 'rpm -qp --triggerscripts' scripts/extract-rpm-payload.sh
+          ! grep -Eq '^[[:space:]]*(rpm[[:space:]]+-i|dnf[[:space:]]+install[[:space:]].*euryphos)' scripts/*.sh
+          ! grep -Eq 'setenforce[[:space:]]+(0|Permissive)' scripts/*.sh
 
       - name: Verify RHEL deployment adapter safety contract
         shell: bash
@@ -108,12 +129,20 @@ jobs:
 
       - name: Test Linux release packaging
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm cpio
           scripts/package-release.sh "v0.0.0-ci${GITHUB_RUN_NUMBER}" "${RUNNER_TEMP}/euryphos-release-package"
           (
             cd "${RUNNER_TEMP}/euryphos-release-package"
             sha256sum --check SHA256SUMS
             test -s euryphos-linux-amd64.tar.gz
             test -s euryphos-linux-arm64.tar.gz
+            test -s euryphos-linux-amd64.rpm
+            test -s euryphos-linux-arm64.rpm
+            rpm -qp --qf '%{NAME} %{ARCH}\n' euryphos-linux-amd64.rpm | grep -Fxq 'euryphos x86_64'
+            rpm -qp --qf '%{NAME} %{ARCH}\n' euryphos-linux-arm64.rpm | grep -Fxq 'euryphos aarch64'
+            test -z "$(rpm -qp --scripts euryphos-linux-amd64.rpm)"
+            test -z "$(rpm -qp --triggerscripts euryphos-linux-amd64.rpm)"
             tar -tzf euryphos-linux-amd64.tar.gz | grep -Fxq './euryphos-pki'
             tar -tzf euryphos-linux-arm64.tar.gz | grep -Fxq './euryphos-pki'
             tar -tzf euryphos-linux-amd64.tar.gz | grep -Fxq './euryphos-nats.service'

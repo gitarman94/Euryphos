@@ -30,9 +30,11 @@ if [[ -e "$OUTPUT_DIR" || -L "$OUTPUT_DIR" ]]; then
   exit 1
 fi
 
-ARCHIVES=(
+ASSETS=(
   "euryphos-linux-amd64.tar.gz"
   "euryphos-linux-arm64.tar.gz"
+  "euryphos-linux-amd64.rpm"
+  "euryphos-linux-arm64.rpm"
 )
 
 WORK_DIR="$(mktemp -d)"
@@ -83,11 +85,26 @@ for architecture in amd64 arm64; do
     exit 1
   }
   echo "Packaged $archive."
+
+  rpm_asset="euryphos-linux-${architecture}.rpm"
+  rpm_output="$STAGING_DIR/$rpm_asset"
+  "$SCRIPT_DIR/package-rpm-payload.sh" "$VERSION_TAG" "$package_dir" "$rpm_output" "$architecture"
+
+  roundtrip_dir="$WORK_DIR/roundtrip-$architecture"
+  mkdir -m 0700 -- "$roundtrip_dir"
+  "$SCRIPT_DIR/extract-rpm-payload.sh" "$rpm_output" "$roundtrip_dir" "$VERSION_TAG" "$architecture"
+  for required in euryphos-server euryphos-pki euryphos.service euryphos-nats.service LICENSE VERSION; do
+    cmp -- "$package_dir/$required" "$roundtrip_dir/$required" || {
+      echo "$rpm_asset did not round-trip the exact $required payload." >&2
+      exit 1
+    }
+  done
+  echo "Packaged and round-trip verified $rpm_asset."
 done
 
 (
   cd "$STAGING_DIR"
-  sha256sum "${ARCHIVES[@]}" > SHA256SUMS
+  sha256sum "${ASSETS[@]}" > SHA256SUMS
   sha256sum --check SHA256SUMS
 )
 

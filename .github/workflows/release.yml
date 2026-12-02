@@ -35,6 +35,11 @@ jobs:
           go test ./...
           go vet ./...
 
+      - name: Install RPM packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm cpio
+
       - name: Build release archives and checksums
         run: |
           scripts/package-release.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/euryphos-release"
@@ -52,6 +57,8 @@ jobs:
             "$GITHUB_REF_NAME"
             "$RUNNER_TEMP/euryphos-release/euryphos-linux-amd64.tar.gz"
             "$RUNNER_TEMP/euryphos-release/euryphos-linux-arm64.tar.gz"
+            "$RUNNER_TEMP/euryphos-release/euryphos-linux-amd64.rpm"
+            "$RUNNER_TEMP/euryphos-release/euryphos-linux-arm64.rpm"
             "$RUNNER_TEMP/euryphos-release/SHA256SUMS"
             --verify-tag
             --title "$GITHUB_REF_NAME"
