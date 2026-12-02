@@ -143,6 +143,22 @@ func TestDeviceCertificateIssuanceIsApprovalGatedAndIdempotent(t *testing.T) {
 		t.Fatal("replacement CSR should not reach the issuer before the rotation milestone")
 	}
 
+	pastExpiry := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano)
+	if _, err := server.db.Exec("UPDATE device_certificate_identities SET expires_at=? WHERE device_id=?", pastExpiry, "device_123"); err != nil {
+		t.Fatal(err)
+	}
+	expiredRetry := sendDeviceCSRRequest(t, handler, "device_123", "device-token", csr)
+	if expiredRetry.Code != http.StatusConflict || !strings.Contains(expiredRetry.Body.String(), "device_certificate_expired_rotation_required") {
+		t.Fatalf("expired exact retry should require rotation: status=%d body=%s", expiredRetry.Code, expiredRetry.Body.String())
+	}
+	statusRequest := httptest.NewRequest(http.MethodGet, "/api/v1/devices/device_123/identity/certificate", nil)
+	statusRequest.Header.Set("Authorization", "Bearer test-admin")
+	statusResult := httptest.NewRecorder()
+	handler.ServeHTTP(statusResult, statusRequest)
+	if statusResult.Code != http.StatusOK || !strings.Contains(statusResult.Body.String(), `"status":"expired"`) {
+		t.Fatalf("certificate status at expired boundary = %d, body=%s", statusResult.Code, statusResult.Body.String())
+	}
+
 	var storedHash, storedFingerprint, storedSerial string
 	if err := server.db.QueryRow("SELECT csr_sha256,fingerprint_sha256,serial_number FROM device_certificate_identities WHERE device_id=?", "device_123").Scan(&storedHash, &storedFingerprint, &storedSerial); err != nil {
 		t.Fatal(err)
