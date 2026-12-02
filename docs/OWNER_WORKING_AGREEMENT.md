@@ -17,7 +17,7 @@ Record each material decision with its scope, affected components, defaults, con
 ## 2. Product and architecture direction
 
 - Design for horizontal growth beyond one million endpoints. This is an architectural objective, not a current capacity claim.
-- The current reference deployment is one Debian 13 server or Proxmox container with SQLite.
+- The current reference deployment is one Debian 13 server or Proxmox container with SQLite; Docker Compose is not required.
 - Keep the Server and Agent in separate Go repositories.
 - Administrator access is through the browser console. Agents call the machine API directly over HTTPS.
 - All application ingress is HTTPS-only from first launch. Port 80 and plaintext fallbacks are prohibited (DEC-052).
