@@ -58,18 +58,4 @@ Provide a detailed issue register only when requested.
 
 Resume from the latest repositories, not from a prior chat summary. Review the README, handoff, backlog, lifecycle reference and owner decisions. Confirm branch, PR, commit and validation status before making changes. If repository state cannot be verified, report that limitation.
 
-## 7. Current owner-approved requirements
 
-- Go for Server and Agent; no Rust or Python project dependencies.
-- SQLite as the current database.
-- Debian 13 Proxmox container as the reference server deployment.
-- No Docker Compose requirement.
-- Separate Server and Agent repositories.
-- HTTPS-only application ingress from first launch; no TCP 80 or plaintext fallback.
-- Trusted customer server certificate when available; otherwise initial self-signed server identity.
-- Routine server certificate replacement through Setup/Maintenance.
-- Endpoint certificate lifetime default of 365 days and renewal window default of 90 days; both configurable.
-- Client-level GPS opt-out.
-- Free personal use and licensed corporate use.
-
-Unspecified implementation details remain subject to the decision-status rules above.
