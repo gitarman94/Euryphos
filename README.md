@@ -45,7 +45,7 @@ The installer has Debian and RHEL-family deployment paths. Debian 13 is the refe
 
 **Owner requirement (DEC-052):** every Euryphos application endpoint must use HTTPS from first launch. Port 80 and plaintext fallbacks are prohibited.
 
-The `main` branch still has opt-in browser HTTPS and a plaintext compatibility API listener. [PR #52](https://github.com/gitarman94/Euryphos/pull/52) replaces the server listeners and adds first-run certificate provisioning plus HTTPS for the local Setup interface. It is not merged or production-qualified; Setup's remote health-check and first-admin calls still need conversion to HTTPS.
+The `main` branch still has opt-in browser HTTPS and a plaintext compatibility API listener. [PR #52](https://github.com/gitarman94/Euryphos/pull/52) replaces the server listeners and adds first-run certificate provisioning plus HTTPS for the local Setup interface. The PR remains unmerged; five Setup API paths still use HTTP port 80 and must be migrated before HTTPS-only operation is complete.
 
 The dedicated Agent mTLS listener remains disabled pending end-to-end qualification. HTTPS transport and device mTLS are separate controls.
 
