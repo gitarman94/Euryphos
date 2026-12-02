@@ -33,6 +33,30 @@ func deviceMTLSRoutes(s *Server) http.Handler {
 // a bearer token. The TLS listener first validates the certificate chain and
 // client-auth EKU; this middleware then binds that verified certificate to the
 // exact approved device row and current revocation state on every request.
+func (s *Server) currentDeviceMTLSRevocationMaterial() ([]byte, []byte, error) {
+	if s.deviceMTLSRevocationMaterial != nil {
+		return s.deviceMTLSRevocationMaterial()
+	}
+	// Re-reading protected files on every API request would create avoidable
+	// filesystem work under fleet load. A two-second cache bounds CRL update
+	// propagation while collapsing concurrent refreshes to one file read.
+	s.deviceMTLSCacheMu.Lock()
+	defer s.deviceMTLSCacheMu.Unlock()
+	now := time.Now()
+	if now.Before(s.deviceMTLSCacheUntil) && len(s.deviceMTLSCachedIssuerPEM) > 0 && len(s.deviceMTLSCachedCRLPEM) > 0 {
+		return append([]byte(nil), s.deviceMTLSCachedIssuerPEM...),
+			append([]byte(nil), s.deviceMTLSCachedCRLPEM...), nil
+	}
+	issuerPEM, crlPEM, err := loadDeviceCertificateRevocationMaterial()
+	if err != nil {
+		return nil, nil, err
+	}
+	s.deviceMTLSCachedIssuerPEM = append(s.deviceMTLSCachedIssuerPEM[:0], issuerPEM...)
+	s.deviceMTLSCachedCRLPEM = append(s.deviceMTLSCachedCRLPEM[:0], crlPEM...)
+	s.deviceMTLSCacheUntil = now.Add(2 * time.Second)
+	return append([]byte(nil), issuerPEM...), append([]byte(nil), crlPEM...), nil
+}
+
 func (s *Server) deviceMTLSAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 || len(r.TLS.VerifiedChains) == 0 ||
@@ -56,11 +80,7 @@ func (s *Server) deviceMTLSAuth(next http.HandlerFunc) http.HandlerFunc {
 			write(w, http.StatusUnauthorized, response{"error": "device_client_certificate_issuer_missing"})
 			return
 		}
-		loadRevocationMaterial := s.deviceMTLSRevocationMaterial
-		if loadRevocationMaterial == nil {
-			loadRevocationMaterial = loadDeviceCertificateRevocationMaterial
-		}
-		issuerPEM, crlPEM, err := loadRevocationMaterial()
+		issuerPEM, crlPEM, err := s.currentDeviceMTLSRevocationMaterial()
 		if err != nil {
 			log.Printf("device mTLS revocation material unavailable: %v", err)
 			write(w, http.StatusServiceUnavailable, response{"error": "device_certificate_revocation_unavailable"})
