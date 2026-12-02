@@ -118,6 +118,47 @@ func postMaintenancePKIAuditOverSSH(client *ssh.Client, token string, event setu
 	return receipt, nil
 }
 
+// remoteMasterHTTPSCommand builds a fail-closed command executed on the
+// already SSH-authenticated Master. It pins TLS to the installed trust bundle;
+// when no CA bundle exists (the self-signed fallback), it pins the exact public
+// server certificate exported by the privileged PKI helper. No HTTP fallback.
+func remoteMasterHTTPSCommand(curlCommand string) string {
+	return `set -eu
+config_file=/etc/euryphos/euryphos.env
+read_setting() {
+  sudo -n awk -F= -v key="$1" '$1 == key {v=substr($0,index($0,"=")+1)} END {print v}' "$config_file"
+}
+https_server_name="$(read_setting EURYPHOS_HTTPS_SERVER_NAME)"
+https_listen_addr="$(read_setting EURYPHOS_HTTPS_LISTEN)"
+https_listen_addr="${https_listen_addr:-0.0.0.0:443}"
+https_port="${https_listen_addr##*:}"
+case "$https_server_name" in
+  ""|*[!A-Za-z0-9.:-]*) echo "Invalid configured HTTPS server name" >&2; exit 41 ;;
+esac
+case "$https_port" in
+  ""|*[!0-9]*) echo "Invalid configured HTTPS listener port" >&2; exit 42 ;;
+esac
+[ "$https_port" -gt 0 ] && [ "$https_port" -le 65535 ] && [ "$https_port" -ne 80 ] || {
+  echo "HTTPS listener must use a valid non-80 TCP port" >&2; exit 43;
+}
+trust_bundle="$(mktemp)"
+trap 'rm -f "$trust_bundle"' EXIT HUP INT TERM
+if sudo -n test -s /etc/euryphos/pki/trust/trust-roots.pem; then
+  sudo -n cat /etc/euryphos/pki/trust/trust-roots.pem > "$trust_bundle"
+else
+  sudo -n /opt/euryphos/current/euryphos-pki export-master-certificate > "$trust_bundle"
+fi
+[ -s "$trust_bundle" ] || { echo "Master HTTPS trust material is unavailable" >&2; exit 44; }
+chmod 0600 "$trust_bundle"
+case "$https_server_name" in
+  *:*) url_host="[$https_server_name]" ;;
+  *) url_host="$https_server_name" ;;
+esac
+connect_to="$url_host:$https_port:127.0.0.1:$https_port"
+export trust_bundle https_port url_host connect_to
+` + curlCommand
+}
+
 func remoteMasterHTTPSRequestOverSSH(client *ssh.Client, command string, payload []byte, maxOutput int) ([]byte, error) {
 	if client == nil { return nil, errors.New("verified SSH client is required") }
 	if maxOutput < 1 || maxOutput > 1<<20 { return nil, errors.New("HTTPS response limit is invalid") }
