@@ -28,7 +28,7 @@ euryphos_install_go_build_dependency dnf
 
 grep -Fq 'apt-get update' "$EURYPHOS_TEST_LOG"
 grep -Fq 'apt-get install -y --no-install-recommends ca-certificates curl jq sqlite3 util-linux' "$EURYPHOS_TEST_LOG"
-grep -Fq 'dnf install -y --setopt=gpgcheck=1 ca-certificates curl jq sqlite util-linux shadow-utils coreutils tar gzip policycoreutils policycoreutils-python-utils selinux-policy-targeted gnupg2 rpm' "$EURYPHOS_TEST_LOG"
+grep -Fq 'dnf install -y --setopt=gpgcheck=1 ca-certificates curl jq sqlite util-linux shadow-utils coreutils tar gzip policycoreutils policycoreutils-python-utils selinux-policy-targeted gnupg2 rpm rpm-build cpio' "$EURYPHOS_TEST_LOG"
 grep -Fq 'apt-get install -y --no-install-recommends golang-go' "$EURYPHOS_TEST_LOG"
 grep -Fq 'dnf install -y --setopt=gpgcheck=1 golang' "$EURYPHOS_TEST_LOG"
 if grep -Eq 'apt-get (upgrade|dist-upgrade)|dnf (upgrade|distro-sync)' "$EURYPHOS_TEST_LOG"; then
