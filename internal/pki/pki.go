@@ -112,6 +112,53 @@ func GenerateRootCA(now time.Time) (CertificateMaterial, error) {
 	}, nil
 }
 
+// GenerateSelfSignedBrowserCertificate creates a standalone, self-signed HTTPS leaf.
+ // It does not create a CA and is used only when Setup has no customer-issued
+ // server certificate available. Trust must be provisioned explicitly by clients.
+func GenerateSelfSignedBrowserCertificate(identity Identity, now time.Time) (CertificateMaterial, error) {
+	if identity.Purpose != PurposeBrowserHTTPS || identity.Service != "master" {
+		return CertificateMaterial{}, errors.New("self-signed server certificate requires the Master browser HTTPS identity")
+	}
+	if err := identity.Validate(); err != nil {
+		return CertificateMaterial{}, err
+	}
+	if now.IsZero() {
+		return CertificateMaterial{}, errors.New("certificate generation time is required")
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return CertificateMaterial{}, fmt.Errorf("generate self-signed HTTPS key: %w", err)
+	}
+	serial, err := randomSerial()
+	if err != nil {
+		return CertificateMaterial{}, err
+	}
+	template := &x509.Certificate{
+		SerialNumber: serial,
+		Subject: pkix.Name{CommonName: identity.commonName()},
+		NotBefore: now.Add(-5 * time.Minute),
+		NotAfter: now.Add(365 * 24 * time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		DNSNames: sorted(identity.DNSNames),
+		IPAddresses: identity.parsedIPs(),
+		BasicConstraintsValid: true,
+		IsCA: false,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		return CertificateMaterial{}, fmt.Errorf("create self-signed HTTPS certificate: %w", err)
+	}
+	keyPEM, err := marshalPrivateKey(key)
+	if err != nil {
+		return CertificateMaterial{}, err
+	}
+	return CertificateMaterial{
+		CertificatePEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		PrivateKeyPEM: keyPEM,
+	}, nil
+}
+
 // GenerateIntermediateCSR creates the online intermediate key on the Master.
 // Only the CSR leaves that host; PrivateKeyPEM is for the root-only host helper.
 func GenerateIntermediateCSR() (KeyRequest, error) {
