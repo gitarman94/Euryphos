@@ -35,14 +35,14 @@ func newDeviceMTLSTestPKI(t *testing.T, deviceID string, now time.Time) deviceMT
 	if err != nil { t.Fatal(err) }
 	intermediatePEM, err := pki.SignIntermediateCSR(root.CertificatePEM, root.PrivateKeyPEM, intermediateRequest.CSRPEM, now)
 	if err != nil { t.Fatal(err) }
-	issuer, err := parseFirstCertificate(intermediatePEM)
+	issuer, err := parseSingleCertificate(intermediatePEM)
 	if err != nil { t.Fatal(err) }
 	identity := pki.Identity{Purpose: pki.PurposeEndpointDevice, Service: "agent", NodeID: deviceID}
 	request, err := pki.GenerateServiceCSR(identity)
 	if err != nil { t.Fatal(err) }
 	leafPEM, err := pki.IssueServiceCertificate(intermediatePEM, intermediateRequest.PrivateKeyPEM, request.CSRPEM, identity, now)
 	if err != nil { t.Fatal(err) }
-	leaf, err := parseFirstCertificate(leafPEM)
+	leaf, err := parseSingleCertificate(leafPEM)
 	if err != nil { t.Fatal(err) }
 	chainPEM := append(append([]byte(nil), leafPEM...), intermediatePEM...)
 	crlPEM, err := pki.CreateCertificateRevocationList(intermediatePEM, intermediateRequest.PrivateKeyPEM, nil,
