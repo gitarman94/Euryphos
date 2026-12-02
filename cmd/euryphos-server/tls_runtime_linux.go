@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"os"
 	"os/user"
 	"strconv"
 	"time"
@@ -120,6 +121,14 @@ func loadBrowserTLSConfigFromStore(store *pki.ProtectedStore, serverName string,
 		return nil, fmt.Errorf("read protected Master browser certificate: %w", err)
 	}
 	rootsPEM, err := store.ReadTrustedRoots()
+	if errors.Is(err, os.ErrNotExist) {
+		// Initial Setup may install a standalone self-signed HTTPS leaf when
+		// the customer has not supplied a CA-issued certificate. Its public
+		// certificate is the trust pin distributed to browsers and Agents.
+		config, selfSignedErr := selfSignedBrowserTLSConfigFromMaterial(certPEM, keyPEM, serverName, now)
+		if selfSignedErr != nil { return nil, fmt.Errorf("no trusted CA bundle is installed and the stored certificate is not a valid self-signed HTTPS identity: %w", selfSignedErr) }
+		return config, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("read protected Master browser trust roots: %w", err)
 	}
