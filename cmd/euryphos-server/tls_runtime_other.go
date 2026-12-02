@@ -8,6 +8,10 @@ import (
 	"time"
 )
 
+func loadAgentAPIMTLSConfig(deploymentID, nodeID, serverName string, now time.Time) (*tls.Config, error) {
+	return nil, errors.New("protected Agent API mTLS listener is currently supported only on Linux server hosts")
+}
+
 func loadMasterBrowserTLSConfig(serverName string, now time.Time) (*tls.Config, error) {
 	return nil, errors.New("protected Master browser certificate loading is currently supported only on Linux server hosts")
 }
