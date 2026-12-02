@@ -125,7 +125,7 @@ mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapA
 	mux.HandleFunc("GET /api/status", app.requireLocalToken(app.status))
 	mux.HandleFunc("POST /api/disconnect", app.requireLocalToken(app.disconnect))
 
-	serverTLS, err := newSetupTLSConfig()
+	serverTLS, err := newSetupTLSConfig(listener.Addr().String())
 	if err != nil {
 		return fmt.Errorf("prepare local Setup HTTPS identity: %w", err)
 	}
