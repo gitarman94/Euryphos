@@ -64,7 +64,7 @@ while IFS='|' read -r path size digest mode owner group; do
       { echo "Invalid RPM directory size, digest or mode metadata: $path (size=$size digest=$digest mode=$mode_octal)" >&2; exit 1; }
   else echo "Unexpected RPM payload path: $path" >&2; exit 1; fi
 done <<< "$metadata"
-[[ "$metadata_count" -eq 11 && ${#file_digest[@]} -eq 7 ]] || { echo "RPM must contain exactly six files and three directory entries." >&2; exit 1; }
+[[ "$metadata_count" -eq 11 && ${#file_digest[@]} -eq 7 ]] || { echo "RPM must contain exactly seven files and four directory entries." >&2; exit 1; }
 (( total_bytes <= 200000000 )) || { echo "RPM payload exceeds the 200 MB extraction bound." >&2; exit 1; }
 
 WORK_DIR="$(mktemp -d)"
