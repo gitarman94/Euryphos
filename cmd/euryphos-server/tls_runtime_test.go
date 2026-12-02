@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/gitarman94/euryphos/internal/pki"
-
 )
 
 func TestParseOptionalBoolean(t *testing.T) {
@@ -165,7 +164,7 @@ func TestBrowserHTTPSRoutesServeUIAndSameOriginAPI(t *testing.T) {
 }
 
 func TestBrowserScriptsPreserveCustomHTTPSOrigin(t *testing.T) {
-	expected := `if(window.location.protocol==="http:")apiURL.port="80";`
+	forbidden := `apiURL.port="80"`
 	for name, script := range map[string]string{"login": loginJS, "console": consoleJS} {
 		if strings.Contains(script, forbidden) {
 			t.Errorf("%s script still rewrites API traffic to plaintext TCP port 80", name)
