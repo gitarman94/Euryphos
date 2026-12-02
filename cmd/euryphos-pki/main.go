@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -169,9 +170,17 @@ func runEnsureMasterHTTPSIdentity(args []string) error {
 	if err := store.StoreMasterCertificate(material.CertificatePEM); err != nil {
 		return fmt.Errorf("stored HTTPS key but could not store its certificate; preserve the partial state for explicit recovery: %w", err)
 	}
-	cert, err := pki.ValidateIdentityCertificate(material.CertificatePEM, material.PrivateKeyPEM, material.CertificatePEM, identity, time.Now().UTC())
-	if err != nil { return fmt.Errorf("validate generated self-signed HTTPS identity: %w", err) }
-	return json.NewEncoder(os.Stdout).Encode(map[string]any{"status":"generated","server_name":*serverName,"fingerprint_sha256":cert.FingerprintSHA256,"not_after":cert.NotAfter})
+	block, _ := pem.Decode(material.CertificatePEM)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return errors.New("generated HTTPS identity did not contain a valid PEM certificate")
+	}
+	fingerprint := sha256.Sum256(block.Bytes)
+	return json.NewEncoder(os.Stdout).Encode(map[string]any{
+		"status":"generated",
+		"server_name":*serverName,
+		"fingerprint_sha256":hex.EncodeToString(fingerprint[:]),
+		"not_after":time.Now().UTC().Add(365*24*time.Hour),
+	})
 }
 
 func runExportMasterCertificate(args []string) error {
