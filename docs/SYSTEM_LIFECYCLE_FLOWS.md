@@ -1,19 +1,104 @@
-# Euryphos — End-to-End System Lifecycle and Flow Diagrams
+# Euryphos — System Lifecycle and Flow Diagrams
 
 **Snapshot:** 2026-12-02  
-**Purpose:** A readable, end-to-end map of how people, services, endpoint Agents, ingress, identity, APIs, data, jobs and operational recovery interact.  
-**Repositories:** [Server](https://github.com/gitarman94/Euryphos) · [Agent](https://github.com/gitarman94/Euryphos-Agent)  
-**Companion references:** [Project Handoff](PROJECT_HANDOFF.md) · [Implementation Backlog](IMPLEMENTATION_BACKLOG.md)
+**Purpose:** Explain how an administrator installs, secures, connects, manages and maintains Euryphos without requiring the administrator to understand its internal services.  
+**Repositories:** [Server](https://github.com/gitarman94/Euryphos) · [Agent](https://github.com/gitarman94/Euryphos-Agent)
 
-This document describes the repository state recorded on the snapshot date. It distinguishes the current working paths from opt-in paths, partial implementations and work that does not yet exist. A diagram showing a future or partial path is not evidence that the path is production-ready.
+> **Start here.** The first sections describe the normal operator experience. The later engineering reference explains internal implementation details and unfinished work. You do not need to understand every internal component to operate the product.
 
-## Decision status and owner approval
+## The simple operating model
 
-This lifecycle document separates **OWNER-APPROVED** requirements, **CURRENT IMPLEMENTATION — NOT PRODUCT APPROVAL**, **PROPOSED — NOT APPROVED** designs, and **OPEN OWNER DECISION** items. Implemented code is not evidence that a product default was approved. See the [Implementation Backlog decision register](IMPLEMENTATION_BACKLOG.md#owner-decision-register--2026-12-02) for the owner-approved requirements and outstanding questions.
+Euryphos has three things the operator interacts with:
 
-**OWNER-APPROVED:** All Euryphos application ingress must be HTTPS-only from the first server launch. TCP port 80 and plaintext HTTP listeners are prohibited; there is no HTTP fallback or legacy-HTTP operating mode. This applies to the administrator console, browser API, Agent machine APIs, enrollment/bootstrap and Setup-related application endpoints. If a customer-trusted certificate is not supplied during initial Setup, Setup must generate and install a self-signed server certificate so HTTPS is still available. Setup must also support later certificate replacement/renewal on each server as routine maintenance. Agents are headless machine clients communicating directly with server machine APIs over HTTPS; browser features are exclusively for administrators. The approved endpoint certificate policy is a 365-day leaf lifetime and a 90-day-before-expiry renewal window by default, with both values customer-configurable through server-side settings.
+- **Setup** — a temporary tool used when installing, repairing or upgrading the server.
+- **Server Console** — the normal web interface for managing computers.
+- **Server Maintenance** — a section of the Server Console for server accounts, certificates, settings, health and backups.
 
-**OPEN OWNER DECISION:** mandatory Agent mTLS after enrollment, bootstrap/recovery authentication, dedicated API hostname/listener, exact self-signed certificate trust/distribution model, certificate replacement activation/rollback details, TLS policy beyond the HTTPS-only requirement, formal government/defense assurance baseline, and whether Agent transport should ever use NATS. Do not implement these choices by assumption.
+The **Agent** is installed on each managed computer. It runs quietly as a background service and communicates directly with the server over HTTPS. It does not open a browser or use an administrator's browser session.
+
+~~~mermaid
+flowchart TD
+    A["1. Install server"] --> B["2. Secure server with HTTPS"]
+    B --> C["3. Install and approve Agents"]
+    C --> D["4. Manage the computer fleet"]
+    D --> E["5. Maintain server and Agents"]
+    E --> D
+    Admin["Administrator"] --> A
+    Admin --> D
+    Admin --> E
+    Agent["Headless Agent on each computer"] <-->|"HTTPS"| Server["Euryphos Server"]
+    D <--> Server
+~~~
+
+## The five normal workflows
+
+### 1. Install the server — Setup
+
+1. Install Euryphos on the server host.
+2. Launch Setup and select the installation task.
+3. Setup checks the host and required settings, then shows what it will change.
+4. Review and approve the installation.
+5. Setup installs and starts the server, then confirms that it is healthy.
+
+The normal reference deployment is a Debian 13 server or Proxmox container. Advanced deployment layouts must not be presented as available choices until they are implemented and qualified.
+
+### 2. Secure the server — HTTPS
+
+HTTPS is mandatory from the first launch. Port 80 and plaintext HTTP are not permitted.
+
+During initial Setup:
+1. Supply a server certificate and matching private key issued by a trusted CA; or
+2. If one is not available, ask Setup to generate and install a self-signed server certificate.
+3. Setup validates the certificate and confirms the server name it covers.
+4. Setup starts the server using HTTPS and displays the certificate identity/fingerprint and trust instructions.
+
+A self-signed certificate encrypts the connection but is not automatically trusted. Administrators and Agents must explicitly trust the certificate or its issuing authority. Certificate and hostname verification must never be disabled to make a connection work.
+
+### 3. Connect computers — install and approve Agents
+
+1. Install the Euryphos-Agent on each supported computer.
+2. Point it at the server's HTTPS address and provide the approved enrollment credential.
+3. The Agent registers and appears as **Pending** in the Server Console.
+4. An administrator reviews and approves the device.
+5. The Agent begins sending inventory and checking for authorized work.
+
+The Agent is headless. It communicates directly with the server over HTTPS; no browser login, cookie or administrator session is involved.
+
+### 4. Manage the fleet — Server Console
+
+The normal daily workflow is:
+
+1. Open the device list or dashboard.
+2. Search, filter or group computers.
+3. Open a device to inspect its inventory, health and connection history.
+4. Select approved devices and create a supported management action.
+5. Review the target set and action, authorize it, then monitor results.
+
+Only implemented actions should be offered as executable. Patch deployment, software deployment and full desired-state policy management remain development work until their complete workflows are implemented and qualified.
+
+### 5. Maintain the server — Server Maintenance and Setup
+
+Use **Server Maintenance** for routine tasks:
+- Review server health and deployment status.
+- Manage administrator/enroller accounts and operational settings.
+- Inspect certificate expiry and trust status.
+- Replace or renew server certificates.
+- Create and verify backups; perform controlled database maintenance.
+- Review audit history.
+
+Use **Setup** only for deployment-level tasks such as initial installation, repair or coordinated server upgrades. Setup should show a clear review of changes, expected impact and recovery plan before applying them.
+
+Server certificate replacement should follow one predictable process: upload/provide or generate the replacement, validate it, stage it, activate it, verify a new HTTPS connection, and retain rollback capability. Routine replacement must not require reinstalling the server.
+
+## What administrators should not have to manage
+
+The administrator should not need to configure or understand internal queues, database tables, broker subjects, certificate-signing internals, API routes or Agent polling mechanics for normal operation. Those are engineering concerns. Expose only the settings and decisions that materially affect the customer's deployment or security.
+
+The current implementation is not yet as simple or complete as this intended operator experience. In particular, HTTPS-only ingress, initial self-signed fallback, routine server certificate replacement and some Agent lifecycle paths still require implementation and qualification. This document distinguishes approved product requirements from what currently works.
+
+## Engineering reference
+
+The sections below explain internal components, current code paths, trust boundaries, incomplete flows and validation gaps. They are for engineering, troubleshooting and implementation planning; they are not a checklist of steps every administrator must perform.
 
 ## 1. How to read the diagrams
 
@@ -36,47 +121,30 @@ Important distinctions:
 
 ## 2. Whole-system architecture
 
-The runtime has three primary actors: the Main Server, the separately installed Euryphos-Agent, and the administrator workstation. SQLite is embedded in the Main Server. NATS has a packaged local runtime and optional Master health-probe connection, but it is not yet the Agent command channel.
+At the operator level, the architecture is intentionally simple:
 
 ~~~mermaid
 flowchart LR
-    Admin["Administrator browser"]
-    Setup["Setup app on administrator workstation"]
-    Agent["Euryphos-Agent on endpoint"]
-    subgraph Host["Euryphos server host"]
-      UI["Main Server UI + browser API"]
-      API["HTTPS machine API"]
-      MTLS["Dedicated Agent mTLS API"]
-      Core["Go server: auth, inventory, groups, jobs, audit"]
-      DB[("Local SQLite database")]
-      PKI["Protected PKI store + privileged helper"]
-      NATS["Optional local NATS broker"]
-    end
-    Admin -->|"HTTPS only"| UI
-    Agent -->|"Direct HTTPS machine API (headless)"| API
-    Agent -->|"mTLS option exists; mandatory rollout is undecided"| MTLS
-    UI --> Core
-    API --> Core
-    MTLS --> Core
-    Core <--> DB
-    Core --> PKI
-    Core -. "optional Master health probe" .-> NATS
-    Setup -->|"verified SSH; HTTPS loopback handoff"| Host
-    Agent -. "persistent Agent NATS transport not implemented" .-> NATS
+    Browser["Administrator browser"] -->|"HTTPS"| Server["Euryphos Server"]
+    Setup["Setup tool"] -->|"Authorized deployment connection"| Server
+    Agent["Euryphos-Agent on each endpoint"] -->|"HTTPS"| Server
+    Server <--> DB[("Local SQLite database")]
 ~~~
+
+The Server provides the administrator console and machine API. The Agent is a headless service on each endpoint. SQLite stores the server's durable data. Setup is used only for deployment lifecycle work. Internal services and security helpers are implementation details and should not become routine customer configuration tasks.
+
+The current reference deployment is one server host with local SQLite. Horizontal scale and additional deployment roles are future architecture work, not options that Setup should imply are already available. NATS is not the Agent communication path and persistent Agent NATS transport is not approved.
 
 ### Communication map
 
-| Initiator | Destination | Purpose | Current transport and boundary |
+| Initiator | Destination | Purpose | Operator-facing rule |
 |---|---|---|---|
-| Administrator browser | Main Server | Sign-in, console, maintenance, API calls | HTTPS is mandatory from first launch; console and same-origin API are served only over TLS. |
-| Agent (headless) | Main Server machine API | HTTPS enrollment/bootstrap, certificate request, heartbeat, inventory, job polling/results | **OWNER-APPROVED target:** direct HTTPS only; no browser UI/session/cookies/admin sign-in. All machine API traffic must use HTTPS. The existing plaintext TCP 80 listener is a current implementation defect and must be removed, not merely hidden or firewalled. |
-| Agent | Dedicated Agent API listener | Heartbeat, inventory, job claim/result and claim reconciliation | **CURRENT IMPLEMENTATION:** opt-in mTLS listener, default address :8443; disabled by default. **OPEN DECISION:** whether mTLS becomes mandatory after enrollment. Live endpoint qualification remains pending. |
-| Setup workstation | Server host | Install, inspect, configure PKI and perform controlled deployment work | Outbound SSH from workstation after host-key fingerprint verification. |
-| Master | Local NATS broker | Current authorized mTLS health probe | Optional, loopback-only, narrow ACL. Not yet used for Agent commands or business events. |
-| Main Server | SQLite file on same host | Durable state | Embedded database. Do not use SQLite on a shared network filesystem or with multiple server replicas. |
+| Administrator browser | Server Console and Maintenance | Sign-in, fleet and server administration | HTTPS only. |
+| Agent | Server machine API | Enrollment, heartbeat, inventory, jobs and results | Headless, direct HTTPS. No browser session or cookies. |
+| Setup | Server host | Install, repair and upgrade | Explicitly launched by an authorized operator; not a permanent service. |
+| Server | Local SQLite | Store devices, inventory, jobs, accounts and audit | Local server-managed storage; administrators use Maintenance for supported backup/restore tasks. |
 
-Administrator console and headless Agent machine APIs remain distinct application surfaces, but both must be served over HTTPS. A single TLS listener or separate TLS listeners may be used; topology is a separate decision. No plaintext listener is permitted. Mandatory Agent mTLS and listener separation remain open owner decisions.
+**Security requirement:** every application endpoint uses HTTPS. No port 80 listener, plaintext fallback or HTTP loopback exception is permitted. The exact TLS listener layout and whether Agent mTLS becomes mandatory remain separate engineering decisions; neither changes the HTTPS-only requirement.
 
 ## 3. Server startup and ingress lifecycle
 
