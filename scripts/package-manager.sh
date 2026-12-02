@@ -33,6 +33,22 @@ euryphos_install_go_build_dependency() {
   esac
 }
 
+
+# SELinux policy compilation is a source-build-only dependency. Normal
+# release installs use the precompiled, attested .pp module in the package.
+euryphos_install_selinux_policy_build_dependency() {
+  local manager="${1:-}"
+  case "$manager" in
+    dnf)
+      dnf install -y --setopt=gpgcheck=1 selinux-policy-devel make
+      ;;
+    *)
+      printf 'SELinux policy compilation is not configured for package manager: %s\\n' "$manager" >&2
+      return 2
+      ;;
+  esac
+}
+
 # Verify GitHub CLI's official RPM repository key against the current official
 # fingerprints and keyring checksum before enabling its package repository.
 euryphos_install_gh_cli_dnf() {
