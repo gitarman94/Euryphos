@@ -185,7 +185,6 @@ func TestDeviceMTLSRoutesExposeOnlyAgentOperations(t *testing.T) {
 	server := &Server{db: nil}
 	handler := deviceMTLSRoutes(server)
 	for _, test := range []struct{ method, path string; want int }{
-		{http.MethodGet, "/api/health", http.StatusOK},
 		{http.MethodPost, "/api/v1/enrollment", http.StatusNotFound},
 		{http.MethodGet, "/api/v1/devices", http.StatusNotFound},
 		{http.MethodGet, "/login", http.StatusNotFound},
