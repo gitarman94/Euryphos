@@ -47,6 +47,8 @@ The primary operator journey is:
 - The lifecycle document starts with a plain-language operator overview and one simple end-to-end diagram. Detailed internal diagrams follow as an engineering reference.
 - The certificate guide clearly separates the server HTTPS certificate from per-device identity certificates.
 - Setup presents a guided path with sensible defaults and validates prerequisites before making changes.
+- The workstation Setup UI itself is loopback-only HTTPS with an ephemeral self-signed certificate, displayed SHA-256 fingerprint and explicit local trust establishment; it has no HTTP listener.
+- Setup preflight checks the configured Euryphos HTTPS listener port (443 by default), not unused HTTP ports 80 or 8080.
 - Do not expose unimplemented or unapproved infrastructure choices as selectable options. In particular, do not imply that clustering, remote database engines or persistent Agent NATS transport are available.
 - Keep internal services, queues, database tables, API routes and certificate-signing internals out of routine operator workflows.
 - Every error shown to an operator should state what failed, whether the system remains safe/available, and the next corrective action.
@@ -60,6 +62,8 @@ The primary operator journey is:
 - [ ] Enforce HTTPS-only from first launch and remove TCP 80 and all HTTP exceptions, including loopback health checks and Setup handoffs.
 - [ ] Implement guided initial certificate import or self-signed generation, explicit trust establishment and clear failure messages.
 - [ ] Implement safe routine server-certificate replacement with validation, staging, activation, verification, audit and rollback.
+- [ ] Convert the local Setup browser UI and all its same-origin APIs to loopback-only HTTPS; show the temporary certificate fingerprint and trust instructions.
+- [ ] Remove the Setup preflight dependency on ports 80/8080 and check only the configured HTTPS listener port.
 - [ ] Align Agent installer prompts and trust provisioning with the same HTTPS-only workflow.
 - [ ] Validate the complete journey on the Debian 13 reference deployment and at least one real endpoint before calling it qualified.
 
