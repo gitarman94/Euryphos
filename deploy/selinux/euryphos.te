@@ -68,8 +68,10 @@ corenet_port(euryphos_nats_port_t)
 #
 manage_dirs_pattern(euryphos_t, euryphos_var_lib_t, euryphos_var_lib_t)
 manage_files_pattern(euryphos_t, euryphos_var_lib_t, euryphos_var_lib_t)
+files_search_var_lib(euryphos_t)
 
 files_search_etc(euryphos_t)
+allow euryphos_t euryphos_config_t:dir search_dir_perms
 allow euryphos_t euryphos_pki_store_t:dir search_dir_perms;
 allow euryphos_t { euryphos_pki_public_t euryphos_master_key_t }:dir search_dir_perms;
 read_files_pattern(euryphos_t, euryphos_pki_public_t, euryphos_pki_public_t)
@@ -104,6 +106,8 @@ allow euryphos_nats_t lo_netif_t:netif { ingress egress tcp_recv tcp_send };
 allow euryphos_nats_t euryphos_nats_port_t:tcp_socket name_bind;
 manage_dirs_pattern(euryphos_nats_t, euryphos_nats_var_lib_t, euryphos_nats_var_lib_t)
 manage_files_pattern(euryphos_nats_t, euryphos_nats_var_lib_t, euryphos_nats_var_lib_t)
+files_search_var_lib(euryphos_nats_t)
+allow euryphos_nats_t euryphos_config_t:dir search_dir_perms;
 
 #
 # The root-only PKI helper owns certificate lifecycle and interrupted-operation
@@ -111,7 +115,9 @@ manage_files_pattern(euryphos_nats_t, euryphos_nats_var_lib_t, euryphos_nats_var
 # granted access to unrelated service data or arbitrary host files.
 #
 files_search_etc(euryphos_pki_t)
+allow euryphos_pki_t euryphos_config_t:dir search_dir_perms;
 manage_dirs_pattern(euryphos_pki_t, euryphos_config_t, euryphos_config_t)
+manage_dirs_pattern(euryphos_pki_t, euryphos_config_t, euryphos_pki_store_t)
 manage_files_pattern(euryphos_pki_t, euryphos_config_t, euryphos_config_t)
 manage_dirs_pattern(euryphos_pki_t, euryphos_nats_config_t, euryphos_nats_config_t)
 manage_files_pattern(euryphos_pki_t, euryphos_nats_config_t, euryphos_nats_config_t)
