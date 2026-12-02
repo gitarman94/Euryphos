@@ -88,13 +88,10 @@ func (s *Server) maintenanceCertificateInventory(w http.ResponseWriter, r *http.
 		write(w, 503, response{"error": "certificate_store_unavailable"})
 		return
 	}
-	httpsEnabled, err := parseHTTPSEnabled(os.Getenv("EURYPHOS_HTTPS_ENABLED"))
-	if err != nil {
-		write(w, 503, response{"error": "https_configuration_invalid"})
-		return
-	}
+	// HTTPS is mandatory for every server launch; there is no enable/disable switch.
+	httpsEnabled := true
 	serverName := strings.TrimSpace(os.Getenv("EURYPHOS_HTTPS_SERVER_NAME"))
-	agentMTLSEnabled, err := parseHTTPSEnabled(os.Getenv("EURYPHOS_AGENT_MTLS_ENABLED"))
+	agentMTLSEnabled, err := parseOptionalBoolean(os.Getenv("EURYPHOS_AGENT_MTLS_ENABLED"))
 	if err != nil {
 		write(w, 503, response{"error": "agent_mtls_configuration_invalid"})
 		return
