@@ -15,6 +15,18 @@ Euryphos is being built to give administrators a reliable view of their endpoint
 
 The browser interface is for administrators. Agents communicate directly with the server's machine API; they do not use browser sessions or the administrator console.
 
+## How an administrator uses Euryphos
+
+The intended day-to-day process has five steps:
+
+1. **Install:** use Setup to install the server on the selected host.
+2. **Secure:** provide a trusted HTTPS certificate during Setup, or have Setup generate a self-signed certificate. Establish trust before connecting clients.
+3. **Connect:** install Agents on computers and approve their pending registrations in the Server Console.
+4. **Manage:** use the Server Console to view inventory, organize devices and run supported management actions.
+5. **Maintain:** use Server Maintenance for accounts, settings, certificate replacement, health checks and backups. Reopen Setup only for installation, repair or deployment-level upgrades.
+
+The Agent is a background service. It communicates directly with the server over HTTPS and never depends on an administrator's browser session.
+
 ## Current capabilities
 
 The following foundations are present in the codebase. Their presence does not imply full production qualification.
@@ -63,9 +75,9 @@ The currently implemented server deployment is a **single-node profile using SQL
 Security is a core design requirement, but Euryphos is not currently certified against a government or industry compliance standard.
 
 - The Agent is headless and connects directly to the server machine API.
-- HTTPS is the intended Agent communication path.
+- **HTTPS is mandatory from first launch for all application traffic**, including browser access, Agent APIs, enrollment and Setup-related endpoints.
 - The dedicated Agent mTLS listener exists but remains disabled by default pending end-to-end host qualification.
-- **Owner requirement: HTTPS-only from first launch. Port 80 and all plaintext HTTP application listeners/fallbacks are prohibited.** The current implementation has not yet fully met this requirement; do not deploy it as production-ready.
+- Port 80 and all plaintext HTTP listeners/fallbacks are prohibited. The current implementation has not yet fully met this requirement; do not deploy it as production-ready.
 - Initial Setup must use a customer-provided trusted certificate or generate a self-signed server certificate. Setup must also support routine server-certificate replacement and safe activation/rollback.
 - Self-signed certificates still require explicit trust establishment. Clients must retain certificate-chain and hostname verification; certificate warnings must never be bypassed.
 - Certificate, identity, recovery and platform-security workflows are still being completed and qualified.
@@ -82,10 +94,10 @@ There is no production release or supported one-command installation flow yet. D
 
 | Document | Contents |
 | --- | --- |
-| [System lifecycle and flow diagrams](docs/SYSTEM_LIFECYCLE_FLOWS.md) | End-to-end server, Agent, ingress, identity, certificate, API, job and data flows. |
+| [System lifecycle and flow diagrams](docs/SYSTEM_LIFECYCLE_FLOWS.md) | Start with the five administrator workflows; engineering diagrams follow for implementation detail. |
 | [Project handoff](docs/PROJECT_HANDOFF.md) | Product context, architecture, implementation facts and continuation notes. |
 | [Implementation backlog](docs/IMPLEMENTATION_BACKLOG.md) | Remaining work, milestone status, dependencies and open decisions. |
-| [Certificate renewal flow](docs/CERTIFICATE_RENEWAL_FLOW.md) | Certificate lifecycle design, current implementation and outstanding gaps. |
+| [Certificate lifecycle](docs/CERTIFICATE_RENEWAL_FLOW.md) | Explains the difference between the server HTTPS certificate and per-device identity certificates. |
 | [Owner working agreement](docs/OWNER_WORKING_AGREEMENT.md) | Approval boundaries, engineering workflow and project decision rules. |
 
 ## Development
