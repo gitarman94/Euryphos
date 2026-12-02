@@ -38,7 +38,7 @@ The following foundations are present in the codebase. Their presence does not i
 - Initial endpoint service-control actions.
 - Administrator and enroller accounts, session management and audit records.
 - Setup and Maintenance workflows for deployment administration, database checks and verified backups.
-- Initial certificate-authority, certificate inspection and certificate renewal-staging workflows.
+- Initial PKI and device-identity certificate foundations, certificate inspection and renewal staging. Routine server HTTPS certificate replacement is not yet complete.
 - Linux server installation and service-management foundations.
 
 ## In development
@@ -50,7 +50,8 @@ Major capabilities still required for the intended product include:
 - Configuration and desired-state management.
 - Broader endpoint actions and safe offline/retry handling.
 - Performance telemetry, fleet reporting and dashboards.
-- Complete certificate rotation, revocation and endpoint recovery workflows.
+- HTTPS-only enforcement, guided initial server certificate provisioning (trusted import or self-signed generation), and routine server certificate replacement.
+- Complete endpoint certificate rotation, revocation and device recovery workflows.
 - Production-grade identity integration, MFA and fine-grained authorization.
 - Signed Agent updates, rollback and complete Windows service lifecycle.
 - macOS Agent support.
