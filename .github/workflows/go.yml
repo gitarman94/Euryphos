@@ -21,8 +21,8 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Normalize module metadata
-        run: go mod tidy
+      - name: Verify module metadata is tidy
+        run: go mod tidy -diff
 
       - name: Run tests
         run: go test ./...
