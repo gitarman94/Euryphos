@@ -67,10 +67,10 @@ func browserTLSConfigFromMaterial(certPEM, keyPEM, rootsPEM []byte, serverName s
 	}, nil
 }
 
-// browserBootstrapTLSConfigFromMaterial validates the first-run self-signed
-// identity created by Setup. The certificate is deliberately both the TLS
-// server identity and the single explicit trust anchor; customer-issued and
-// Euryphos-issued leaf certificates continue through the normal validator.
+// browserBootstrapTLSConfigFromMaterial validates the first-run identity
+// created by Setup. The chain contains a non-CA Master HTTPS leaf followed by
+// its temporary self-signed bootstrap CA; only the CA is in the trust bundle.
+// Customer-issued and Euryphos-issued leaf certificates use the normal validator.
 func browserBootstrapTLSConfigFromMaterial(certPEM, keyPEM, rootsPEM []byte, serverName string, now time.Time) (*tls.Config, error) {
 	if strings.TrimSpace(serverName) == "" || strings.TrimSpace(serverName) != serverName {
 		return nil, errors.New("HTTPS server name must be a non-empty DNS name or IP address without surrounding whitespace")
