@@ -340,6 +340,7 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("GET /api/v1/deployment/manifest", s.admin(s.deploymentManifest))
 	mux.HandleFunc("POST /api/v1/maintenance/setup-handoff", s.admin(s.createMaintenanceSetupHandoff))
 	mux.HandleFunc("POST /api/v1/setup/handoff/redeem", s.redeemMaintenanceSetupHandoff)
+	mux.HandleFunc("POST /api/v1/setup/pki-audit/receipt", s.submitMaintenancePKIAudit)
 	mux.HandleFunc("PUT /api/v1/settings/{key}", s.admin(s.updateServerSetting))
 	mux.HandleFunc("GET /api/v1/users", s.admin(s.listUsers))
 	mux.HandleFunc("POST /api/v1/users", s.admin(s.createUser))
@@ -612,6 +613,42 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			redeemed_from TEXT NOT NULL DEFAULT ''
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_setup_handoffs_expiry ON setup_handoffs(expires_at, redeemed_at)`,
+		`CREATE TABLE IF NOT EXISTS setup_pki_audit_capabilities (
+			id TEXT PRIMARY KEY,
+			token_hash TEXT NOT NULL UNIQUE,
+			handoff_id TEXT NOT NULL UNIQUE REFERENCES setup_handoffs(id) ON DELETE CASCADE,
+			created_by TEXT NOT NULL,
+			deployment_id TEXT NOT NULL,
+			master_node_id TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			expires_at TEXT NOT NULL,
+			revoked_at TEXT
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_setup_pki_audit_capabilities_expiry ON setup_pki_audit_capabilities(expires_at)`,
+		`CREATE TABLE IF NOT EXISTS setup_pki_audit_receipts (
+			event_id TEXT PRIMARY KEY,
+			operation_id TEXT NOT NULL,
+			phase TEXT NOT NULL CHECK(phase IN ('started','result','reconciled')),
+			action TEXT NOT NULL CHECK(action IN ('certificate.revocation','crl.initialization','crl.refresh')),
+			actor_id TEXT NOT NULL,
+			deployment_id TEXT NOT NULL,
+			master_node_id TEXT NOT NULL,
+			target_host TEXT NOT NULL,
+			host_key_fingerprint TEXT NOT NULL,
+			slot TEXT NOT NULL DEFAULT '',
+			serial_number TEXT NOT NULL DEFAULT '',
+			fingerprint_sha256 TEXT NOT NULL DEFAULT '',
+			reason_code INTEGER NOT NULL DEFAULT 0,
+			prior_crl_number TEXT NOT NULL,
+			result_crl_number TEXT NOT NULL DEFAULT '',
+			occurred_at TEXT NOT NULL,
+			recorded_at TEXT NOT NULL,
+			outcome TEXT NOT NULL,
+			payload_json TEXT NOT NULL,
+			UNIQUE(operation_id, phase)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_setup_pki_audit_deployment_time ON setup_pki_audit_receipts(deployment_id, recorded_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_setup_pki_audit_action_time ON setup_pki_audit_receipts(action, recorded_at DESC)`,
 		`CREATE TABLE IF NOT EXISTS machine_groups (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			name TEXT NOT NULL COLLATE NOCASE UNIQUE,
@@ -2188,7 +2225,7 @@ func (s *Server) auditList(w http.ResponseWriter, r *http.Request) {
 	switch scope {
 	case "":
 	case "maintenance":
-		where = append(where, "(event_type LIKE 'auth.%' OR event_type LIKE 'user.%' OR event_type LIKE 'server.%' OR event_type LIKE 'database.%' OR event_type LIKE 'deployment.%')")
+		where = append(where, "(event_type LIKE 'auth.%' OR event_type LIKE 'user.%' OR event_type LIKE 'server.%' OR event_type LIKE 'database.%' OR event_type LIKE 'deployment.%' OR event_type LIKE 'maintenance.%')")
 	case "fleet":
 		where = append(where, "(event_type LIKE 'device.%' OR event_type LIKE 'job.%' OR event_type LIKE 'group.%' OR event_type LIKE 'inventory.%')")
 	default:

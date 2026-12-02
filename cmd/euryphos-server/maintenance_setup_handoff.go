@@ -15,6 +15,7 @@ import (
 )
 
 const maintenanceSetupHandoffTTL = 5 * time.Minute
+const maintenanceSetupAuditTTL = 8 * time.Hour
 
 var maintenanceSetupHandoffCodePattern = regexp.MustCompile("^[a-f0-9]{64}$")
 
@@ -172,6 +173,20 @@ func (s *Server) redeemMaintenanceSetupHandoff(w http.ResponseWriter, r *http.Re
 		write(w, http.StatusUnauthorized, response{"error": "setup_handoff_unavailable"})
 		return
 	}
+	auditToken, err := newMaintenanceSetupHandoffCode()
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "setup_audit_capability_generation_failed"})
+		return
+	}
+	auditExpires := now.Add(maintenanceSetupAuditTTL)
+	if _, err := tx.ExecContext(r.Context(), `INSERT INTO setup_pki_audit_capabilities
+		(id,token_hash,handoff_id,created_by,deployment_id,master_node_id,created_at,expires_at)
+		VALUES(?,?,?,?,?,?,?,?)`,
+		uuid(), hash(auditToken), handoffID, actorID, deploymentID, masterNodeID,
+		nowText, auditExpires.Format(time.RFC3339Nano)); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "setup_audit_capability_create_failed"})
+		return
+	}
 	if err := auditEvent(r.Context(), tx, r, "user", actorID,
 		"maintenance.setup_handoff.redeemed", "success", "deployment", deploymentID,
 		map[string]any{"master_node_id": masterNodeID, "handoff_id": handoffID, "transport": "verified_ssh_loopback"}); err != nil {
@@ -187,5 +202,6 @@ func (s *Server) redeemMaintenanceSetupHandoff(w http.ResponseWriter, r *http.Re
 	write(w, http.StatusOK, response{
 		"status": "redeemed", "deployment_id": deploymentID, "master_node_id": masterNodeID,
 		"issued_by": actorID, "redeemed_at": nowText,
+		"audit_token": auditToken, "audit_expires_at": auditExpires.Format(time.RFC3339Nano),
 	})
 }
