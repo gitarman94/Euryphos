@@ -420,8 +420,7 @@ restore_database() {
     https_addr="$(read_env_value EURYPHOS_HTTPS_LISTEN)"
     https_name="$(read_env_value EURYPHOS_HTTPS_SERVER_NAME)"
     https_port="${https_addr##*:}"
-    trust_bundle="${CONFIG_DIR}/pki/trust/trust-roots.pem"
-    [[ -s "$trust_bundle" ]] || trust_bundle="${CONFIG_DIR}/pki/services/master/tls.crt"
+    trust_bundle="${CONFIG_DIR}/pki/services/master/tls.crt"
     bind_host="${https_addr%:*}"
     case "$bind_host" in ""|0.0.0.0|::) probe_ip="127.0.0.1" ;; *) probe_ip="$(getent ahostsv4 "$bind_host" | awk 'NR==1 {print $1}')" ;; esac
     [[ -s "$trust_bundle" && -n "$https_name" && -n "$probe_ip" && "$https_port" != "80" ]] ||
