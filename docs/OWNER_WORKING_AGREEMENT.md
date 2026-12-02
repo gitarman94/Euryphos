@@ -32,6 +32,10 @@ Current implementation remains a single-node Debian 13 + SQLite reference deploy
 
 mTLS is not yet owner-approved. Agent NATS transport is not owner-approved. The current Agent API polling implementation is a description of existing code, not final approval of its delivery mechanism. Any change to HTTPS ingress, authentication, bootstrap, polling/push, NATS, proxying, ports or certificate topology requires owner review.
 
+## Operator simplicity
+
+The product and its documentation must present a small number of clear workflows: install, secure, connect, manage and maintain. Do not expose internal architecture choices to administrators unless they must make a real customer decision. Do not present proposed or unimplemented features as available configuration choices. Keep the normal path guided, explain failures in actionable language, and retain detailed engineering diagrams as a secondary reference rather than the first thing an operator must understand.
+
 ## 4. Milestone and change discipline
 
 - Work in small, independently verifiable milestones.
