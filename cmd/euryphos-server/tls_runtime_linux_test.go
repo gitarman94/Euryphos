@@ -78,10 +78,10 @@ func TestLoadBrowserTLSConfigAcceptsSetupSelfSignedIdentity(t *testing.T) {
 	if err := store.StoreMasterKey(material.PrivateKeyPEM); err != nil {
 		t.Fatalf("store Setup browser key: %v", err)
 	}
-	if err := store.StoreMasterCertificate(material.CertificatePEM); err != nil {
+	if err := store.StoreMasterCertificate(material.CertificateChainPEM); err != nil {
 		t.Fatalf("store Setup browser certificate: %v", err)
 	}
-	if err := store.StoreTrustedRoots(material.CertificatePEM, now); err != nil {
+	if err := store.StoreTrustedRoots(material.TrustBundlePEM, now); err != nil {
 		t.Fatalf("store Setup browser trust anchor: %v", err)
 	}
 
@@ -92,8 +92,14 @@ func TestLoadBrowserTLSConfigAcceptsSetupSelfSignedIdentity(t *testing.T) {
 	if len(config.Certificates) != 1 || config.Certificates[0].Leaf == nil {
 		t.Fatal("Setup self-signed certificate was not loaded into TLS config")
 	}
-	if !config.Certificates[0].Leaf.IsCA {
-		t.Fatal("Setup bootstrap trust anchor must be recognized as the explicitly trusted self-signed identity")
+	if config.Certificates[0].Leaf.IsCA {
+		t.Fatal("Setup browser TLS leaf must not have certificate-signing authority")
+	}
+	if config.Certificates[0].Leaf.KeyUsage&x509.KeyUsageCertSign != 0 {
+		t.Fatal("Setup browser TLS key must not have certificate-signing usage")
+	}
+	if len(config.Certificates[0].Certificate) != 2 {
+		t.Fatalf("Setup browser TLS chain length=%d, want leaf plus trust anchor", len(config.Certificates[0].Certificate))
 	}
 	if config.MinVersion != tls.VersionTLS12 {
 		t.Fatalf("TLS minimum version=%d, want TLS 1.2", config.MinVersion)
