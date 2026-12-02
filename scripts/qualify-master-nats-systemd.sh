@@ -48,55 +48,13 @@ cleanup() {
 trap cleanup EXIT
 
 log "Preparing a temporary prior-state HTTPS-only fixture"
-prior_env=
+prior_env=$'EURYPHOS_HTTPS_LISTEN=127.0.0.1:18443\nEURYPHOS_HTTPS_SERVER_NAME=localhost\nEURYPHOS_NATS_ENABLED=false\n'
 printf '%s' "$prior_env" > "$backup_dir/prior.env"
 prior_b64=$(base64 -w0 "$backup_dir/prior.env")
 server_fp=$(printf 'a%.0s' {1..64})
 client_fp=$(printf 'b%.0s' {1..64})
 created_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 printf 'EURYPHOS_HTTPS_LISTEN=127.0.0.1:18443\nEURYPHOS_HTTPS_SERVER_NAME=localhost\nEURYPHOS_NATS_ENABLED=true\n' > "$ENV_FILE"
-chown root:root "$ENV_FILE"
-chmod 0600 "$ENV_FILE"
-printf '{"version":1,"deployment_id":"qualification-deployment","node_id":"qualification-master","server_fingerprint":"%s","client_fingerprint":"%s","previous_environment":"%s","previous_unit_file_state":"enabled","previous_active_state":"active","created_at":"%s"}\n' \
-  "$server_fp" "$client_fp" "$prior_b64" "$created_at" > "$JOURNAL_FILE"
-chown root:root "$JOURNAL_FILE"
-chmod 0600 "$JOURNAL_FILE"
-created_journal=1
-
-log "Installing an isolated systemd unit using the production pre-start helper"
-cat > "$UNIT_FILE" <<UNIT
-[Unit]
-Description=Temporary Euryphos Master NATS recovery qualification
-After=local-fs.target
-
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-EnvironmentFile=$ENV_FILE
-ExecStartPre=$HELPER recover-master-nats --pre-start
-ExecStart=/bin/sh -c 'printf "%s\\n" "\${EURYPHOS_NATS_ENABLED:-unset}" > $OUTPUT_FILE'
-UNIT
-chmod 0644 "$UNIT_FILE"
-created_unit=1
-systemctl daemon-reload
-
-log "Starting the isolated unit; its ExecStartPre must restore the journaled environment"
-systemctl start "$UNIT_NAME"
-[[ -s "$OUTPUT_FILE" ]] || die "qualification service did not write its observed environment"
-observed=$(cat "$OUTPUT_FILE")
-[[ $observed == false ]] || die "systemd process received EURYPHOS_NATS_ENABLED=$observed; expected false after pre-start recovery"
-cmp -s "$ENV_FILE" "$backup_dir/prior.env" || die "environment file does not exactly match the journaled prior bytes"
-[[ ! -e "$JOURNAL_FILE" ]] || die "pre-start recovery did not remove the completed journal"
-log "PASS: systemd ExecStart observed the restored disabled setting"
-log "PASS: the exact prior environment fixture was restored and the pending journal was cleared"
-log "PASS: euryphos.service was not restarted or stopped"
-EURYPHOS_HTTPS_LISTEN=127.0.0.1:18443\nEURYPHOS_HTTPS_SERVER_NAME=localhost\nEURYPHOS_NATS_ENABLED=false\n'
-printf '%s' "$prior_env" > "$backup_dir/prior.env"
-prior_b64=$(base64 -w0 "$backup_dir/prior.env")
-server_fp=$(printf 'a%.0s' {1..64})
-client_fp=$(printf 'b%.0s' {1..64})
-created_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-printf 'EURYPHOS_API_LISTEN=127.0.0.1:18080\nEURYPHOS_NATS_ENABLED=true\n' > "$ENV_FILE"
 chown root:root "$ENV_FILE"
 chmod 0600 "$ENV_FILE"
 printf '{"version":1,"deployment_id":"qualification-deployment","node_id":"qualification-master","server_fingerprint":"%s","client_fingerprint":"%s","previous_environment":"%s","previous_unit_file_state":"enabled","previous_active_state":"active","created_at":"%s"}\n' \
