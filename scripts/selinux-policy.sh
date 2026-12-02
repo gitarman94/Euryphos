@@ -8,6 +8,7 @@ log() { printf '[euryphos-selinux] %s\n' "$*"; }
 die() { printf '[euryphos-selinux] ERROR: %s\n' "$*" >&2; return 1; }
 
 euryphos_selinux_require_tools() {
+  [[ "${EUID}" -eq 0 ]] || { die "SELinux policy operations must run as root."; return 1; }
   local command_name
   for command_name in getenforce semodule semanage restorecon matchpathcon; do
     command -v "$command_name" >/dev/null 2>&1 || {
