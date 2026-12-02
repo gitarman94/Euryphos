@@ -90,6 +90,13 @@ func browserTLSConfigFromMaterial(certPEM, keyPEM, rootsPEM []byte, serverName s
 	}, nil
 }
 
+func validateNoPort80Listener(address, defaultPort string) error {
+	if listenPort(address, defaultPort) == "80" {
+		return errors.New("TCP port 80 is prohibited for every Euryphos application listener")
+	}
+	return nil
+}
+
 // browserHTTPSRoutes serves the administrator console, browser API, Agent
 // machine API, enrollment and Setup handoff routes through the single mandatory
 // HTTPS application listener.
