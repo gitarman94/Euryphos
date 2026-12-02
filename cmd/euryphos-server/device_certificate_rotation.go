@@ -102,7 +102,7 @@ func (s *Server) stageDeviceCertificateRenewal(w http.ResponseWriter, r *http.Re
 		if validationErr != nil || parseErr != nil ||
 			metadata.FingerprintSHA256 != storedFingerprint ||
 			metadata.SerialNumber != storedSerial ||
-			!metadata.ExpiresAt.Equal(stagedExpiry) || !now.Before(stagedExpiry) {
+			!metadata.ExpiresAt.Equal(stagedExpiry) || !now.Before(stagedExpiry) || !stagedExpiry.After(expiry) {
 			write(w, http.StatusInternalServerError, response{"error": "staged_device_certificate_invalid"})
 			return
 		}
@@ -141,6 +141,13 @@ func (s *Server) stageDeviceCertificateRenewal(w http.ResponseWriter, r *http.Re
 	metadata, err := inspectIssuedEndpointCertificate(deviceID, certificateChain)
 	if err != nil || now.Before(metadata.IssuedAt) || !now.Before(metadata.ExpiresAt) {
 		write(w, http.StatusInternalServerError, response{"error": "issued_device_certificate_invalid"})
+		return
+	}
+	if !metadata.ExpiresAt.After(expiry) {
+		write(w, http.StatusServiceUnavailable, response{
+			"error": "device_certificate_renewal_lifetime_insufficient",
+			"message": "The issuing CA cannot produce a replacement certificate that outlives the currently active certificate.",
+		})
 		return
 	}
 	rotationID = uuid()
