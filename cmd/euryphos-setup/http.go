@@ -660,7 +660,7 @@ func (a *setupApp) bootstrapAdmin(w http.ResponseWriter, r *http.Request) {
 	var stdout, stderr bytes.Buffer
 	session.Stdout = &stdout
 	session.Stderr = &stderr
-	command := remoteMasterHTTPSCommand(`curl --silent --show-error --fail --noproxy '*' --cacert "$trust_bundle" --connect-to "$connect_to" --connect-timeout 3 --max-time 30 --header 'Content-Type: application/json' --data-binary @- --write-out '\n__EURYPHOS_HTTPS_STATUS__:%{http_code}' "https://$url_host:$https_port/api/v1/auth/setup"`)
+	command := remoteMasterHTTPSCommand(`curl --silent --show-error --fail --noproxy "*" --cacert "$trust_bundle" --connect-to "$connect_to" --connect-timeout 3 --max-time 30 --header "Content-Type: application/json" --data-binary @- --write-out "\\n__EURYPHOS_HTTPS_STATUS__:%{http_code}" "https://$url_host:$https_port/api/v1/auth/setup"`)
 	if err := session.Start(command); err != nil {
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "could not start the remote primary-administrator bootstrap request"})
 		return
@@ -865,7 +865,7 @@ func (a *setupApp) executeInitialInstall(ctx context.Context, plan *setupPlan) e
 		return fmt.Errorf("record Master health-check start: %w", err)
 	}
 
-	health, err := remoteOutput(client, remoteMasterHTTPSCommand(`curl --silent --show-error --fail --noproxy '*' --cacert "$trust_bundle" --connect-to "$connect_to" --connect-timeout 3 --max-time 8 "https://$url_host:$https_port/api/health"`))
+	health, err := remoteOutput(client, remoteMasterHTTPSCommand(`curl --silent --show-error --fail --noproxy "*" --cacert "$trust_bundle" --connect-to "$connect_to" --connect-timeout 3 --max-time 8 "https://$url_host:$https_port/api/health"`))
 	var healthResult struct {
 		Status string `json:"status"`
 	}
