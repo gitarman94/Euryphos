@@ -23,6 +23,7 @@ type deviceMTLSTestPKI struct {
 	issuerPEM []byte
 	intermediateKey []byte
 	leaf *x509.Certificate
+	leafKeyPEM []byte
 	chainPEM []byte
 	crlPEM []byte
 }
@@ -51,7 +52,7 @@ func newDeviceMTLSTestPKI(t *testing.T, deviceID string, now time.Time) deviceMT
 	return deviceMTLSTestPKI{
 		root: mustParseTestCertificate(t, root.CertificatePEM), issuer: issuer,
 		issuerPEM: intermediatePEM, intermediateKey: intermediateRequest.PrivateKeyPEM,
-		leaf: leaf, chainPEM: chainPEM, crlPEM: crlPEM,
+		leaf: leaf, leafKeyPEM: request.PrivateKeyPEM, chainPEM: chainPEM, crlPEM: crlPEM,
 	}
 }
 
