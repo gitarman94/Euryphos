@@ -61,26 +61,24 @@ euryphos_selinux_remove_legacy_fcontexts() {
 LEGACY
 }
 
-euryphos_selinux_ensure_nats_port() {
+euryphos_selinux_check_nats_port() {
   local listing current
   listing="$(semanage port -l -C 2>/dev/null || true)"
   current="$(awk '$2 == "tcp" { n=split($3, ports, ","); for (i=1;i<=n;i++) if (ports[i] == "4222") { print $1; exit } }' <<< "$listing")"
-  if [[ -n "$current" ]]; then
-    [[ "$current" == "euryphos_nats_port_t" ]] || {
-      die "TCP port 4222 has an operator-defined SELinux mapping ($current); refusing to change it."
-      return 1
-    }
-    return 0
+  if [[ -n "$current" && "$current" != "euryphos_nats_port_t" ]]; then
+    die "TCP port 4222 has an operator-defined SELinux mapping ($current); refusing to replace it."
+    return 1
   fi
-  semanage port -a -t euryphos_nats_port_t -p tcp 4222 || { die "Could not create the Euryphos NATS SELinux port mapping."; return 1; }
 }
 
-euryphos_selinux_remove_nats_port() {
+# Remove only a legacy local override from the earlier installer adapter.
+# The current port label is part of the compiled policy module itself.
+euryphos_selinux_remove_legacy_nats_port() {
   local listing current
   listing="$(semanage port -l -C 2>/dev/null || true)"
   current="$(awk '$2 == "tcp" { n=split($3, ports, ","); for (i=1;i<=n;i++) if (ports[i] == "4222") { print $1; exit } }' <<< "$listing")"
   if [[ "$current" == "euryphos_nats_port_t" ]]; then
-    semanage port -d -p tcp 4222 || { die "Could not remove the Euryphos NATS SELinux port mapping."; return 1; }
+    semanage port -d -p tcp 4222 || { die "Could not remove the legacy Euryphos NATS SELinux port override."; return 1; }
   elif [[ -n "$current" ]]; then
     die "TCP port 4222 now has a different operator-defined mapping ($current); refusing to remove it."
     return 1
@@ -121,9 +119,9 @@ euryphos_selinux_install() {
     return 1
   }
   euryphos_selinux_require_tools || return 1
+  euryphos_selinux_check_nats_port || return 1
   euryphos_selinux_remove_legacy_fcontexts || return 1
   semodule -i "$module" || { die "Could not load the Euryphos SELinux policy module."; return 1; }
-  euryphos_selinux_ensure_nats_port || return 1
   euryphos_selinux_restore_contexts "$install_root" "$config_dir" "$data_dir" || return 1
   log "Dedicated Euryphos server, PKI-helper and NATS SELinux domains are installed."
 }
@@ -131,7 +129,7 @@ euryphos_selinux_install() {
 euryphos_selinux_remove() {
   local install_root="${1:-/opt/euryphos}" config_dir="${2:-/etc/euryphos}" data_dir="${3:-/var/lib/euryphos}"
   euryphos_selinux_require_tools || return 1
-  euryphos_selinux_remove_nats_port || return 1
+  euryphos_selinux_remove_legacy_nats_port || return 1
   if euryphos_selinux_module_installed; then
     semodule -r euryphos || { die "Could not unload the Euryphos SELinux policy module."; return 1; }
   fi
