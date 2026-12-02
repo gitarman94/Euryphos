@@ -11,9 +11,9 @@ This document describes the repository state recorded on the snapshot date. It d
 
 This lifecycle document separates **OWNER-APPROVED** requirements, **CURRENT IMPLEMENTATION — NOT PRODUCT APPROVAL**, **PROPOSED — NOT APPROVED** designs, and **OPEN OWNER DECISION** items. Implemented code is not evidence that a product default was approved. See the [Implementation Backlog decision register](IMPLEMENTATION_BACKLOG.md#owner-decision-register--2026-12-02) for the owner-approved requirements and outstanding questions.
 
-**OWNER-APPROVED:** Agents are headless machine clients communicating directly with the Euryphos machine API over HTTPS. Agents do not use the browser UI, browser sessions, cookies, or administrator sign-in. Browser features are exclusively for administrators. The approved endpoint certificate policy is a 365-day leaf lifetime and a 90-day-before-expiry renewal window by default, with both values customer-configurable through server-side settings.
+**OWNER-APPROVED:** All Euryphos application ingress must be HTTPS-only from the first server launch. TCP port 80 and plaintext HTTP listeners are prohibited; there is no HTTP fallback or legacy-HTTP operating mode. This applies to the administrator console, browser API, Agent machine APIs, enrollment/bootstrap and Setup-related application endpoints. If a customer-trusted certificate is not supplied during initial Setup, Setup must generate and install a self-signed server certificate so HTTPS is still available. Setup must also support later certificate replacement/renewal on each server as routine maintenance. Agents are headless machine clients communicating directly with server machine APIs over HTTPS; browser features are exclusively for administrators. The approved endpoint certificate policy is a 365-day leaf lifetime and a 90-day-before-expiry renewal window by default, with both values customer-configurable through server-side settings.
 
-**OPEN OWNER DECISION:** mandatory mTLS after enrollment, bootstrap/recovery authentication, dedicated API hostname/listener, removal of the HTTP test exception, formal government/defense assurance baseline, and whether Agent transport should ever use NATS. Do not implement these choices by assumption.
+**OPEN OWNER DECISION:** mandatory Agent mTLS after enrollment, bootstrap/recovery authentication, dedicated API hostname/listener, exact self-signed certificate trust/distribution model, certificate replacement activation/rollback details, TLS policy beyond the HTTPS-only requirement, formal government/defense assurance baseline, and whether Agent transport should ever use NATS. Do not implement these choices by assumption.
 
 ## 1. How to read the diagrams
 
@@ -45,15 +45,14 @@ flowchart LR
     Agent["Euryphos-Agent on endpoint"]
     subgraph Host["Euryphos server host"]
       UI["Main Server UI + browser API"]
-      API["Compatibility HTTP API"]
+      API["HTTPS machine API"]
       MTLS["Dedicated Agent mTLS API"]
       Core["Go server: auth, inventory, groups, jobs, audit"]
       DB[("Local SQLite database")]
       PKI["Protected PKI store + privileged helper"]
       NATS["Optional local NATS broker"]
     end
-    Admin -->|"HTTPS when enabled"| UI
-    Admin -->|"legacy UI when HTTPS disabled"| UI
+    Admin -->|"HTTPS only"| UI
     Agent -->|"Direct HTTPS machine API (headless)"| API
     Agent -->|"mTLS option exists; mandatory rollout is undecided"| MTLS
     UI --> Core
@@ -70,19 +69,19 @@ flowchart LR
 
 | Initiator | Destination | Purpose | Current transport and boundary |
 |---|---|---|---|
-| Administrator browser | Main Server | Sign-in, console, maintenance, API calls | Browser HTTPS is opt-in. When enabled, the same HTTPS listener serves the console and same-origin API. |
-| Agent (headless) | Main Server machine API | HTTPS enrollment/bootstrap, certificate request, heartbeat, inventory, job polling/results | **OWNER-APPROVED target:** direct HTTPS only; no browser UI/session/cookies/admin sign-in. The current plaintext TCP 80 compatibility listener is not an approved production Agent path and must be removed from that path or disabled before production. |
+| Administrator browser | Main Server | Sign-in, console, maintenance, API calls | HTTPS is mandatory from first launch; console and same-origin API are served only over TLS. |
+| Agent (headless) | Main Server machine API | HTTPS enrollment/bootstrap, certificate request, heartbeat, inventory, job polling/results | **OWNER-APPROVED target:** direct HTTPS only; no browser UI/session/cookies/admin sign-in. All machine API traffic must use HTTPS. The existing plaintext TCP 80 listener is a current implementation defect and must be removed, not merely hidden or firewalled. |
 | Agent | Dedicated Agent API listener | Heartbeat, inventory, job claim/result and claim reconciliation | **CURRENT IMPLEMENTATION:** opt-in mTLS listener, default address :8443; disabled by default. **OPEN DECISION:** whether mTLS becomes mandatory after enrollment. Live endpoint qualification remains pending. |
 | Setup workstation | Server host | Install, inspect, configure PKI and perform controlled deployment work | Outbound SSH from workstation after host-key fingerprint verification. |
 | Master | Local NATS broker | Current authorized mTLS health probe | Optional, loopback-only, narrow ACL. Not yet used for Agent commands or business events. |
 | Main Server | SQLite file on same host | Durable state | Embedded database. Do not use SQLite on a shared network filesystem or with multiple server replicas. |
 
-Administrator browser HTTPS and the headless Agent machine API are distinct application surfaces. Enabling browser HTTPS does not make a plaintext Agent API listener secure. All Agent traffic must use HTTPS under the approved direction; mandatory mTLS and listener separation remain open owner decisions.
+Administrator console and headless Agent machine APIs remain distinct application surfaces, but both must be served over HTTPS. A single TLS listener or separate TLS listeners may be used; topology is a separate decision. No plaintext listener is permitted. Mandatory Agent mTLS and listener separation remain open owner decisions.
 
 ## 3. Server startup and ingress lifecycle
 
 **Implemented:** Go server startup, SQLite initialization/schema upgrade, runtime settings and listener configuration.  
-**Opt-in:** browser HTTPS, dedicated Agent mTLS and Master NATS connection.
+**Mandatory:** HTTPS for every application listener. **Optional/currently gated:** dedicated Agent mTLS and Master NATS connection.
 
 ~~~mermaid
 flowchart TD
@@ -93,7 +92,7 @@ flowchart TD
     Config["Load persisted server settings"]
     NATS{"EURYPHOS_NATS_ENABLED true?"}
     Probe["Load Master NATS identity and run authorized mTLS probe"]
-    HTTPS{"Browser HTTPS enabled?"}
+    HTTPS["Require HTTPS server identity"]
     HCert["Load and validate Master browser identity"]
     MTLS{"Agent mTLS enabled?"}
     MCert["Load and validate Agent API server identity, trust and CRL"]
@@ -105,8 +104,7 @@ flowchart TD
     NATS -- yes --> Probe
     NATS -- no --> HTTPS
     Probe --> HTTPS
-    HTTPS -- yes --> HCert
-    HTTPS -- no --> MTLS
+    HTTPS --> HCert
     HCert --> MTLS
     MTLS -- yes --> MCert
     MTLS -- no --> Bind
@@ -123,14 +121,24 @@ flowchart TD
 
 | Listener | Default / configured address | Traffic |
 |---|---|---|
-| Browser UI | :8080 when browser HTTPS is disabled | Browser console. |
-| Browser HTTPS | :443 by default when enabled | Console and same-origin /api/ routes over TLS. Requires protected Master browser identity and matching configured server name. |
-| Compatibility API | :80 by default (current implementation) | Legacy compatibility routes currently include Agent/Setup paths and are plaintext. This is a known mismatch with the approved HTTPS-only Agent direction; do not use for production Agent traffic. The long-term fate of non-Agent compatibility routes is not yet decided. |
+| Browser UI | HTTPS listener only (normally :443) | Browser console and same-origin browser API over TLS. No HTTP listener. |
+| Server HTTPS ingress | HTTPS only (normally :443) | Console and same-origin /api/ routes over TLS. Requires a valid server identity and matching configured server name. |
+| Plaintext HTTP | **Prohibited — no port 80 listener** | No application traffic may be served over plaintext HTTP. Remove the compatibility listener and all HTTP fallback paths. |
 | Agent mTLS API | :8443 by default when enabled | Device-authenticated routes using verified client certificates; separate from browser HTTPS. |
 
-The server checks for listener collisions. When HTTPS is enabled, invalid or missing certificate material stops startup rather than silently falling back to plaintext browser service.
+The server checks for listener collisions. HTTPS is mandatory. Setup must provision a server certificate before first service start: use a customer-provided trusted certificate when supplied, otherwise generate a self-signed certificate. Missing, invalid, expired or hostname-mismatched certificate material must block startup; never fall back to HTTP.
 
 **OWNER-APPROVED target:** enrollment/bootstrap and all normal Agent requests use direct HTTPS to the machine API. Browser UI routes, cookies and administrator sessions are not Agent authentication. The existence of browser HTTPS does not make the separate port-80 listener encrypted; the current plaintext Agent compatibility route is a production blocker.
+
+## 3A. Initial HTTPS certificate provisioning and routine replacement
+
+**OWNER-APPROVED REQUIREMENTS:** HTTPS is available from the first launch. During initial Setup, the operator may provide a customer-issued certificate and matching private key. If none is provided, Setup generates and installs a self-signed server certificate before starting application services. Setup must provide a later workflow to replace/update certificates on each server as routine maintenance.
+
+A self-signed certificate encrypts traffic but is not automatically trusted by browsers or Agents. Setup must make the certificate fingerprint and trust-establishment instructions available to the operator. Until trust is established, clients must not silently ignore certificate warnings or disable certificate/hostname verification. The exact trust-distribution mechanism remains an open design decision.
+
+The intended lifecycle is: collect server names/SANs and certificate choice; validate certificate/key match, validity, SAN coverage, key permissions and chain; stage the candidate without disturbing the active identity; present the fingerprint and impact; obtain the required operator approval; atomically activate/reload the affected listener; verify a fresh HTTPS connection and correct identity; retain a recoverable prior configuration and roll back on failure; record the operation in the audit trail. Expiry visibility and replacement must be available through Setup/Maintenance. These are required workflow outcomes, not claims that the complete workflow is already implemented.
+
+**OPEN OWNER DECISIONS:** whether fallback should be a self-signed leaf or a Setup-generated local CA with a server leaf; how trust is distributed to browsers and Agents; SAN/DNS/IP collection and changes; supported certificate formats; private-key custody; overlap/reload behavior; and whether updates require one or two-person approval.
 
 ## 4. Administrator sign-in and browser request lifecycle
 
