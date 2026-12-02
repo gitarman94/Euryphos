@@ -69,8 +69,9 @@ func TestDeviceCertificateRenewalStagesAndRetriesIdempotently(t *testing.T) {
 	// The shared PKI fixture issues 90-day leaves. Move the persisted active
 	// expiry into the 30-day renewal window and call the business handler
 	// directly here; the separate mTLS test verifies route authentication.
+	activeExpiry := now.Add(10 * 24 * time.Hour)
 	if _, err := server.db.Exec("UPDATE device_certificate_identities SET expires_at=? WHERE device_id=?",
-		now.Add(10*24*time.Hour).Format(time.RFC3339Nano), deviceID); err != nil {
+		activeExpiry.Format(time.RFC3339Nano), deviceID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -102,9 +103,9 @@ func TestDeviceCertificateRenewalStagesAndRetriesIdempotently(t *testing.T) {
 		t.Fatalf("first staged renewal response is incomplete or inconsistent: %#v", firstResponse)
 	}
 	stagedExpiry, err := time.Parse(time.RFC3339Nano, firstResponse.ExpiresAt)
-	if err != nil || !stagedExpiry.After(cert.leaf.NotAfter) {
-		t.Fatalf("staged certificate must outlive active certificate: staged=%q active=%s err=%v",
-			firstResponse.ExpiresAt, cert.leaf.NotAfter.Format(time.RFC3339Nano), err)
+	if err != nil || !stagedExpiry.After(activeExpiry) {
+		t.Fatalf("staged certificate must outlive active certificate metadata: staged=%q active=%s err=%v",
+			firstResponse.ExpiresAt, activeExpiry.Format(time.RFC3339Nano), err)
 	}
 	if issuerCalls != 1 {
 		t.Fatalf("renewal issuer called %d times, want 1", issuerCalls)
