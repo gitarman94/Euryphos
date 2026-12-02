@@ -158,7 +158,7 @@ type_transition euryphos_pki_t euryphos_pki_store_t:dir euryphos_pki_private_t "
 type_transition euryphos_pki_t euryphos_pki_store_t:dir euryphos_pki_public_t "trust";
 type_transition euryphos_pki_t euryphos_pki_store_t:dir euryphos_pki_store_t "services";
 type_transition euryphos_pki_t euryphos_pki_store_t:dir euryphos_master_key_t "master";
-type_transition euryphos_pki_t euryphos_pki_store_t:dir euryphos_master_key_t master-internal_service_server;
+type_transition euryphos_pki_t euryphos_pki_store_t:dir euryphos_master_key_t "master-internal_service_server";
 type_transition euryphos_pki_t euryphos_pki_store_t:dir euryphos_master_key_t master-internal_service_client;
 type_transition euryphos_pki_t euryphos_pki_store_t:dir euryphos_nats_key_t nats-internal_service_server;
 type_transition euryphos_pki_t euryphos_pki_store_t:dir euryphos_nats_key_t nats-internal_service_client;
