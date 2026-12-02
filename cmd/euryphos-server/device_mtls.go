@@ -57,7 +57,11 @@ func (s *Server) deviceMTLSAuth(next http.HandlerFunc) http.HandlerFunc {
 			write(w, http.StatusUnauthorized, response{"error": "device_client_certificate_issuer_missing"})
 			return
 		}
-		issuerPEM, crlPEM, err := loadDeviceCertificateRevocationMaterial()
+		loadRevocationMaterial := s.deviceMTLSRevocationMaterial
+		if loadRevocationMaterial == nil {
+			loadRevocationMaterial = loadDeviceCertificateRevocationMaterial
+		}
+		issuerPEM, crlPEM, err := loadRevocationMaterial()
 		if err != nil {
 			log.Printf("device mTLS revocation material unavailable: %v", err)
 			write(w, http.StatusServiceUnavailable, response{"error": "device_certificate_revocation_unavailable"})
