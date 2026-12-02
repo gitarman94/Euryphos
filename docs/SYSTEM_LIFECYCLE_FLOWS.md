@@ -341,42 +341,49 @@ The first primary administrator is created during initial Setup. Ongoing account
 
 ## 5. Setup workstation and server handoff lifecycle
 
-Setup is a locally launched Go application. Its UI uses loopback HTTPS; deployment operations run over SSH after host-key verification. The current remote API calls also use a loopback tunnel, but still target HTTP port 80.
+Setup is a workstation-run Go application. It displays the plan locally and uses verified SSH for host operations. The two Setup paths are separate: fresh installation and pairing with an existing deployment.
+
+### Fresh installation
 
 ~~~mermaid
-sequenceDiagram
-    actor Operator
-    participant Setup as Setup workstation app
-    participant SSH as Verified SSH connection
-    participant Host as Target host / Setup API
-    participant Master as Main Server
-    participant DB as SQLite
-    Operator->>Setup: Launch Setup locally
-    Setup->>Operator: Display target and SSH host fingerprint
-    Operator->>Setup: Verify and approve fingerprint
-    Setup->>SSH: Connect using approved host identity
-    SSH->>Host: Run constrained remote Setup/helper operation
-    alt Initial installation
-      Setup->>Host: Run preflight and present exact plan
-      Operator->>Setup: Approve plan
-      Setup->>Host: Execute pinned installer bytes
-      Host->>Master: Start service and health-check locally
-      Setup->>Master: Create first administrator using localhost bootstrap
-    else Pair Setup to existing deployment
-      Operator->>Master: Request one-time handoff code in Maintenance
-      Master->>DB: Store hash of short-lived single-use code
-      Master-->>Operator: Display code; five-minute validity
-      Operator->>Setup: Enter code
-      Setup->>SSH: Open verified SSH direct-tcpip channel
-      SSH->>Master: Redeem code through loopback API
-      Master->>DB: Validate hash, expiry and unused state; consume once
-      Master-->>Setup: Authorized deployment handoff
-    end
+flowchart TD
+    Launch["Operator launches Setup"] --> Target["Select target host"]
+    Target --> Fingerprint["Review SSH host-key fingerprint"]
+    Fingerprint --> Approved{"Operator approves host identity?"}
+    Approved -->|"No"| Stop["Stop; do not connect"]
+    Approved -->|"Yes"| SSH["Connect over verified SSH"]
+    SSH --> Preflight["Inspect host and prepare exact install plan"]
+    Preflight --> Plan{"Operator approves plan?"}
+    Plan -->|"No"| Stop
+    Plan -->|"Yes"| Install["Execute pinned installer on target"]
+    Install --> Service["Start Master service"]
+    Service --> Health["Verify HTTPS health endpoint"]
+    Health --> Admin["Create first administrator"]
+    Admin --> Done["Installation complete"]
 ~~~
 
-The handoff code is hash-stored, single-use and audited. Setup journals operations and requires inspection before recovering interrupted work.
+The P1.6.5.1 branch still has Setup calls for post-install health and first-administrator bootstrap targeting HTTP port 80. These must be migrated to CA-verified HTTPS on port 443 before PR #52 can be accepted. The chart shows the required end state; these two steps remain blocked until that migration is complete.
 
-**HTTPS integration blocker in PR #52:** five Setup paths still use port 80 through SSH: post-install health and first-admin bootstrap in `http.go`, existing-deployment health inspection in `live_inspection.go`, and handoff redemption plus PKI audit receipt in `maintenance_handoff.go`. The new server binds HTTPS on port 443 and no longer opens port 80. Convert all five paths to TLS with server-name and CA verification before accepting the milestone.
+### Pair Setup with an existing deployment
+
+~~~mermaid
+flowchart TD
+    Operator["Operator opens Maintenance on existing Server"] --> Request["Request one-time Setup handoff code"]
+    Request --> Store["Server stores only the code hash and expiry"]
+    Store --> Display["Display short-lived code"]
+    Display --> Enter["Operator enters code in workstation Setup"]
+    Enter --> SSH["Setup connects over verified SSH"]
+    SSH --> Tunnel["Open SSH loopback tunnel"]
+    Tunnel --> Redeem["Redeem code through Server API"]
+    Redeem --> Validate{"Hash matches, unexpired and unused?"}
+    Validate -->|"No"| Deny["Reject handoff"]
+    Validate -->|"Yes"| Consume["Consume code once and audit"]
+    Consume --> Handoff["Return scoped deployment handoff"]
+~~~
+
+Handoff redemption and PKI audit receipts currently still use HTTP port 80 through the SSH tunnel. The HTTPS migration must add CA and hostname verification for those calls. Setup journals operations and requires inspection before recovering interrupted work.
+
+**Remaining PR #52 blockers:** post-install health, first-admin bootstrap, existing-deployment health inspection, handoff redemption and PKI audit receipt. All five must use verified HTTPS and have focused regression tests.
 
 ## 6. Device enrollment, approval and identity lifecycle
 
@@ -482,33 +489,37 @@ flowchart TD
 **Not implemented:** high-frequency performance telemetry/time-series collection.
 
 ~~~mermaid
-sequenceDiagram
-    participant Agent
-    participant API as Server API ingress
-    participant Auth as Device authentication
-    participant Core as Inventory service
-    participant DB as SQLite
-    loop Approximately every 30 seconds
-      Agent->>API: POST /devices/{id}/heartbeat
-      API->>Auth: Authenticate device
-      Auth->>Core: Accept heartbeat for authorized device
-      Core->>DB: Update server receipt / last-seen state
-      Core-->>Agent: Acknowledge
-      Agent->>API: GET /devices/{id}/jobs/next
-      API->>Auth: Authenticate device
-      Auth->>Core: Atomically claim next eligible target
-      Core-->>Agent: One job + claim ID, or no job
-    end
-    loop Scheduled inventory (default approximately 15 minutes)
-      Agent->>Agent: Collect system, network, storage, services, software
-      Agent->>API: POST /devices/{id}/inventory for each category
-      API->>Auth: Authenticate device
-      Auth->>Core: Validate category, envelope and payload
-      Core->>DB: Store latest payload and meaningful-change history
-      Core->>DB: Replace normalized child rows only on valid collection
-      Core-->>Agent: Acknowledge category
-    end
+flowchart TD
+    Agent["Agent heartbeat timer"] --> HTTPS["Verify Server HTTPS identity"]
+    HTTPS --> Post["POST device heartbeat"]
+    Post --> Auth["Authenticate device and resolve canonical identity"]
+    Auth --> Valid{"Device approved and request valid?"}
+    Valid -->|"No"| Deny["Reject heartbeat"]
+    Valid -->|"Yes"| Update["Update last-seen and connection state"]
+    Update --> Commit["Commit device state"]
+    Commit --> Ack["Acknowledge heartbeat"]
 ~~~
+
+### Inventory
+
+~~~mermaid
+flowchart TD
+    Timer["Agent inventory schedule"] --> Collect["Collect system, network, storage, services and software"]
+    Collect --> Category["Submit one category payload over HTTPS"]
+    Category --> Auth["Authenticate device and validate category envelope"]
+    Auth --> Payload{"Payload valid and collection successful?"}
+    Payload -->|"No"| Keep["Retain last-known-good category and return error/status"]
+    Payload -->|"Yes"| Store["Store latest category payload"]
+    Store --> Compare["Compare with previous accepted payload"]
+    Compare --> Changed{"Meaningful change?"}
+    Changed -->|"Yes"| History["Append change-history snapshot"]
+    Changed -->|"No"| Child["Continue without new history row"]
+    History --> Child
+    Child --> Replace["Replace normalized child rows for successful category only"]
+    Replace --> Ack["Acknowledge category"]
+~~~
+
+
 
 ### Current inventory categories
 
@@ -596,37 +607,34 @@ Duplicate matching uses normalized SMBIOS UUID as a strong signal and serial + m
 **Missing:** most management executors, push delivery, robust automatic retry and complete live operational qualification.
 
 ~~~mermaid
-sequenceDiagram
-    actor Operator
-    participant UI as Main Console
-    participant Server as Job API / scheduler
-    participant DB as SQLite
-    participant Agent
-    participant OS as Endpoint OS
-    Operator->>UI: Select device/group and create action
-    UI->>Server: POST /api/v1/jobs
-    Server->>DB: Authorize, resolve targets and persist job/target snapshot
-    Server-->>UI: Job accepted and target states
-    loop Agent poll cycle
-      Agent->>Server: GET /devices/{id}/jobs/next
-      Server->>DB: Atomically claim one queued target
-      DB-->>Server: Claim ID and attempt
-      Server-->>Agent: Job payload, claim ID and attempt
-    end
-    Agent->>Agent: Persist received phase in local journal
-    Agent->>Server: POST job result status=started
-    Server->>DB: Validate current claim and record start
-    Server-->>Agent: Started acknowledgement
-    Agent->>Agent: Validate typed action and execution parameters
-    Agent->>OS: Run implemented executor only
-    OS-->>Agent: Exit/result information
-    Agent->>Agent: Persist reporting phase and final result
-    Agent->>Server: POST result with same claim ID
-    Server->>DB: Validate claim; persist terminal outcome and audit
-    Server-->>Agent: Acknowledge / already_recorded
-    Agent->>Agent: Clear local journal after acknowledgement
-    Server-->>UI: Updated per-device status
+flowchart TD
+    Admin["Administrator selects action and targets"] --> Validate["Server authorizes request and validates action"]
+    Validate --> Snapshot["Resolve eligible devices and save immutable target snapshot"]
+    Snapshot --> Queue["Persist job and per-device queued targets"]
+    Queue --> Poll["Agent polls for one eligible job"]
+    Poll --> Claim{"Eligible target available?"}
+    Claim -->|"No"| Wait["Wait for next polling cycle"]
+    Claim -->|"Yes"| Claimed["Atomically assign claim ID and attempt"]
+    Claimed --> Deliver["Return job payload and claim metadata"]
+    Deliver --> Journal["Agent records received state locally"]
+    Journal --> Started["Agent reports started with claim ID"]
+    Started --> Current{"Claim still current?"}
+    Current -->|"No"| Stale["Reject stale claim; Agent retains journal"]
+    Current -->|"Yes"| Execute["Validate parameters and execute supported action"]
+    Execute --> Outcome{"Execution outcome"}
+    Outcome -->|"Completed or failed"| Result["Persist final result locally"]
+    Outcome -->|"Unsupported"| Unsupported["Prepare executor-not-implemented result"]
+    Outcome -->|"Interrupted / uncertain"| Unknown["Keep journal; outcome remains unknown"]
+    Unsupported --> Result
+    Result --> Submit["POST result using same claim ID"]
+    Submit --> Verify["Server validates current claim and result"]
+    Verify --> Commit["Commit terminal outcome and audit"]
+    Commit --> Ack["Acknowledge result"]
+    Ack --> Clear["Agent clears acknowledged journal"]
+    Clear --> UI["Console shows per-device result"]
 ~~~
+
+
 
 ### Current job request/result rules
 
@@ -672,32 +680,27 @@ The server may validate or queue an action name even when the current Agent cann
 **Partial:** renewal staging and runtime integration/qualification.  
 **Not complete:** Agent rotation, proof-of-possession cutover, full old-certificate revocation workflow and recovery qualification.
 
+### CA bootstrap and leaf issuance
+
 ~~~mermaid
 flowchart TD
-    Root["Offline root CA generated on trusted Setup workstation"]
-    Export["Encrypted offline-root backup kept separately"]
-    IntCSR["Master generates online intermediate key and CSR"]
-    Sign["Offline root signs intermediate CSR"]
-    Install["Install public root/intermediate trust chain on Master"]
-    LeafCSR["Target service or Agent generates key and CSR locally"]
-    Validate["Validate CSR signature, exact SAN, EKU, purpose, key and identity"]
-    Issue["Issuing intermediate signs leaf certificate"]
-    Store["Store private key in role-protected location; store public chain"]
-    Inspect["Maintenance inspects public metadata, trust, expiry and activation"]
-    Use["Runtime presents certificate for its specific purpose"]
-    Stage["Create replacement key/CSR and stage candidate"]
-    Activate["Prove possession and activate replacement"]
-    RevokeOld["Revoke old certificate and publish updated CRL"]
-    Recover["Inspect and explicitly recover interrupted rotation"]
-    Root --> Export
-    Root --> Sign
-    IntCSR --> Sign --> Install
-    Install --> Validate
-    LeafCSR --> Validate --> Issue --> Store --> Inspect --> Use
-    Use --> Stage
-    Stage -. "Agent-side renewal/activation incomplete" .-> Activate
-    Activate --> RevokeOld --> Recover
+    Setup["Trusted Setup workstation generates offline root CA"] --> Backup["Create encrypted offline-root backup"]
+    Setup --> CSR["Master generates online intermediate key and CSR"]
+    CSR --> Sign["Offline root signs intermediate CSR"]
+    Sign --> Install["Install public root/intermediate trust on Master"]
+    Install --> Leaf["Service or Agent generates its key and CSR locally"]
+    Leaf --> Validate["Validate CSR signature, SAN, EKU, purpose, key and device/service identity"]
+    Validate --> Valid{"All checks pass?"}
+    Valid -->|"No"| Reject["Reject CSR; no certificate issued"]
+    Valid -->|"Yes"| Issue["Issuing intermediate signs leaf"]
+    Issue --> Store["Store private key in role-protected location and public chain"]
+    Store --> Inspect["Maintenance inspects certificate metadata and trust"]
+    Inspect --> Activate["Runtime presents certificate for its approved purpose"]
 ~~~
+
+A certificate must be used only for its issued role: browser HTTPS, internal-service client/server or endpoint-device identity. The CA signing key and leaf private keys are not exposed through Maintenance.
+
+Certificate renewal is a separate lifecycle; staging, proof-of-possession activation, overlap, old-certificate revocation and recovery are documented in [CERTIFICATE_RENEWAL_FLOW.md](CERTIFICATE_RENEWAL_FLOW.md).
 
 ### Certificate purpose separation
 
