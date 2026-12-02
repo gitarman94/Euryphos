@@ -142,11 +142,7 @@ sequenceDiagram
 
 **STATUS: NOT IMPLEMENTED**
 
-No Agent-to-NATS transport exists. Enrollment, inventory, jobs and results use the HTTPS machine API (§2A).
-
-**Current behavior:** all Agent enrollment, heartbeat, inventory, job polling and result reporting use direct HTTPS requests to the Server machine API.
-
-**Architecture status:** a persistent Agent-to-NATS transport is **PROPOSED — NOT APPROVED**. Do not build it, expose it in Setup, describe it as available, or make Agent functionality depend on it without explicit owner approval of the transport, identity model, authorization boundaries, delivery semantics, offline behavior and operational topology.
+**Status: not implemented or approved.** Agent enrollment, inventory, jobs and results use the HTTPS machine API (§2A). Do not add an Agent-to-NATS path without explicit owner approval of its transport, identity and delivery contract.
 
 ## 3. Server startup and ingress lifecycle
 
@@ -200,6 +196,8 @@ flowchart TD
 The mandatory listener binds once and serves the browser console plus the server API routes over the same TLS connection. Device authentication remains separate from administrator session authentication. Mandatory HTTPS does not enable the optional mTLS listener.
 
 The installer removes retired `EURYPHOS_LISTEN`, `EURYPHOS_API_LISTEN` and `EURYPHOS_HTTPS_ENABLED` settings, provisions or verifies the Master browser identity, and uses CA-verified HTTPS health checks for both `/api/health` and `/login`. A configured HTTPS port of 80 is rejected. Server startup fails if the server name or certificate is missing/invalid; there is no plaintext compatibility listener.
+
+**Setup integration blocker in PR #52:** `cmd/euryphos-setup/http.go` still sends the post-install health check and first-administrator request to `http://127.0.0.1:80`. The new server does not open that listener. Convert both requests to CA-verified HTTPS on the mandatory listener before accepting the milestone.
 
 ### 3A. First-launch HTTPS identity provisioning
 
@@ -316,7 +314,7 @@ sequenceDiagram
     end
 ~~~
 
-The handoff code is not an administrator password or SSH key. The stored value is a hash; redemption is single-use and audited. The Master does not remotely launch Setup on the workstation. Setup maintains a local operation journal and does not blindly replay uncertain operations.
+The handoff code is stored as a hash, is single-use and is audited. Setup maintains a local operation journal; interrupted operations require inspection before recovery.
 
 ## 6. Device enrollment, approval and identity lifecycle
 
