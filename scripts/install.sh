@@ -1360,6 +1360,15 @@ if ! systemctl enable "$SERVICE"; then
   restore_previous_installation
   die "systemd could not enable the updated service; the previous installation was restored when available."
 fi
+if [[ "$PLATFORM_FAMILY" == "rhel" ]]; then
+  # systemctl enable creates the Wants symlink after the policy's first
+  # restorecon pass. Apply and verify the exact Euryphos unit/symlink labels.
+  if ! euryphos_selinux_restore_contexts "$INSTALL_ROOT" "$CONFIG_DIR" "$DATA_DIR"; then
+    show_service_diagnostics
+    restore_previous_installation
+    die "Could not verify SELinux labels on the enabled Euryphos systemd unit links."
+  fi
+fi
 
 VERIFY_SERVICE=1
 if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
