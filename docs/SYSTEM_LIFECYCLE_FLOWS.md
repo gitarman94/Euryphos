@@ -146,6 +146,141 @@ The current reference deployment is one server host with local SQLite. Horizonta
 
 **Security requirement:** every application endpoint uses HTTPS. No port 80 listener, plaintext fallback or HTTP loopback exception is permitted. The exact TLS listener layout and whether Agent mTLS becomes mandatory remain separate engineering decisions; neither changes the HTTPS-only requirement.
 
+### Lifecycle directory — each connection has its own flow
+
+The sections below are deliberately separate. Do not combine these connections into one generic "communications" arrow: they have different initiators, identities, protocols, data ownership, failure modes and approval status.
+
+| Lifecycle | Initiator → destination | Current status | Detailed section |
+|---|---|---|---|
+| Administrator browser | Browser → Server Console/API | HTTPS-only requirement; browser session authentication | §4 |
+| Setup control | Setup workstation → Server host | Verified SSH for deployment; application handoffs must use verified HTTPS inside that channel | §5 |
+| Endpoint management | Agent ↔ Server machine API | Direct HTTPS request/response; polling, no browser session | §2A and §§6–10 |
+| Durable application data | Server ↔ local SQLite | Implemented single-host database lifecycle | §2B |
+| Internal messaging | Server ↔ NATS | Optional Master mTLS health-probe connection only; not the Agent command channel | §2C |
+| Agent messaging | Agent ↔ NATS | **Not implemented; no Agent connection or subscription; not approved as a transport design** | §2D |
+| Server HTTPS identity | Setup/Maintenance → protected server certificate store → HTTPS listener | Initial fallback provisioning exists in the implementation branch; complete customer certificate import and safe routine replacement still require qualification | §§3 and 3A |
+| Device identity | Agent ↔ Server PKI/API | Device certificate issuance/renewal lifecycle | §§6–7 and §11 |
+
+Every lifecycle section must state: **purpose, trigger, participants, identity/authentication, ordered steps, data exchanged, success condition, failure behavior, recovery, audit record, current implementation status, and open owner decisions.** A flow that is proposed or not implemented must be labelled as such and must not be drawn as an active connection.
+
+## 2A. Endpoint management lifecycle — Agent ↔ Server
+
+**CURRENT IMPLEMENTATION:** the Agent initiates direct HTTPS requests to the Server machine API. The server does not initiate a browser session to the Agent. The current Agent communication model is periodic request/response polling, not a persistent push connection.
+
+~~~mermaid
+sequenceDiagram
+    participant Agent as Headless Agent
+    participant TLS as HTTPS ingress
+    participant Auth as Device authentication
+    participant API as Server machine API
+    participant DB as SQLite
+    loop Agent check-in cycle
+        Agent->>TLS: HTTPS request with device identity
+        TLS->>Auth: Validate server-side TLS and request identity
+        Auth->>API: Authorize device and route
+        API->>DB: Read/write device and job state
+        DB-->>API: Committed result
+        API-->>Agent: HTTPS response
+    end
+    loop Job polling
+        Agent->>TLS: HTTPS GET next job
+        TLS->>Auth: Authenticate device
+        Auth->>API: Authorize claim request
+        API->>DB: Atomically claim one eligible target
+        DB-->>API: Job or no work
+        API-->>Agent: Job/empty response
+        Agent->>Agent: Execute supported action locally
+        Agent->>TLS: HTTPS POST result
+        TLS->>Auth: Authenticate same device identity
+        Auth->>API: Validate claim and result
+        API->>DB: Persist result and audit event
+        DB-->>API: Commit
+        API-->>Agent: Acknowledge result
+    end
+~~~
+
+**Security boundary:** HTTPS server certificate and hostname verification are mandatory. Device authorization is separate from transport encryption. Current bearer authentication is the default on the shared machine API; dedicated mTLS is optional and remains a separate owner decision. Agents do not use browser cookies, browser sessions or administrator credentials.
+
+**Failure/recovery:** a failed request is retried by the Agent's request/polling loop; an interrupted claimed job is recovered by the server's lease/staleness logic. A failed TLS identity check is a hard connection failure, never a reason to retry over HTTP. Exact retry/backoff and offline action policies remain subject to the Agent configuration and policy decisions.
+
+## 2B. Durable data lifecycle — Server ↔ SQLite
+
+**CURRENT IMPLEMENTATION:** SQLite is local to the server host and is the durable system-of-record for server-managed state. Agents do not connect to SQLite directly. NATS does not replace the database.
+
+~~~mermaid
+flowchart TD
+    Request[Authenticated browser or Agent request] --> Handler[Server API / business handler]
+    Handler --> Validate[Validate identity, permissions and payload]
+    Validate --> Tx[Begin SQLite transaction]
+    Tx --> Read[Read current state and constraints]
+    Read --> Mutate[Apply related device, inventory, job or account changes]
+    Mutate --> Audit[Write required audit/event rows in transaction]
+    Audit --> Commit[Commit transaction]
+    Commit --> Reply[Return success response]
+    Tx -->|validation or SQL error| Rollback[Rollback transaction]
+    Rollback --> Error[Return safe error; preserve prior committed state]
+    Start[Server startup] --> Open[Open database file and connection pool]
+    Open --> Check[Ping and schema initialization/upgrade]
+    Check --> Ready[Application may continue startup]
+    Check -->|failure| Stop[Abort startup]
+~~~
+
+**Lifecycle:**
+1. Server startup opens the configured local SQLite database.
+2. Startup checks connectivity and applies the in-code schema initialization/upgrade path when enabled.
+3. Requests are authenticated and authorized before business mutations.
+4. Handlers validate input and execute related writes using SQLite transactions where required.
+5. Audit events are persisted with the associated operation where the handler's transaction boundary supports it.
+6. A successful response follows the successful persistence operation; failed transactions are rolled back and errors are returned.
+7. Maintenance operations perform supported integrity checks, optimization, backup and restore workflows.
+
+**Ownership and boundaries:** only the server process owns normal application writes. Agents send data through the HTTPS API. Setup uses approved maintenance/deployment operations; it must not bypass the supported database safety workflow. SQLite file access is restricted to the server service and authorized maintenance tooling.
+
+**Failure/recovery:** an unavailable database, failed startup check or schema-upgrade error blocks server readiness. A failed transaction must not be reported as successful. Backup/restore must preserve ownership and permissions and must be integrity-checked before activation. Horizontal/distributed database topology is not implemented or owner-approved.
+
+## 2C. Internal messaging lifecycle — Server ↔ NATS
+
+**CURRENT IMPLEMENTATION:** NATS is an optional server-side internal component. The Master can establish an mTLS connection and perform a narrow authorized health-probe round trip. It is **not** currently used to deliver Agent jobs, inventory or policy.
+
+~~~mermaid
+sequenceDiagram
+    participant Systemd
+    participant Master as Euryphos Server
+    participant TLS as Master mTLS identity
+    participant NATS as Local NATS broker
+    Systemd->>NATS: Start broker with protected configuration
+    NATS-->>Systemd: Broker process active
+    Master->>TLS: Load protected Master service identity
+    TLS-->>Master: Validated certificate and private key
+    Master->>NATS: Connect using verified mTLS
+    NATS->>NATS: Enforce account and subject ACL
+    Master->>NATS: Publish/round-trip authorized health probe
+    NATS-->>Master: Health-probe response
+    Master->>Master: Continue startup only if enabled probe succeeds
+~~~
+
+**Data and permissions:** the current business payload scope is limited to the health-probe subject. NATS has protected configuration, a dedicated service account and narrow ACLs. The Master identity is not an Agent identity and must not be reused for endpoint authentication.
+
+**Failure/recovery:** when NATS is explicitly enabled and its mTLS connection or authorized probe fails, server startup fails closed. When NATS is disabled, the server continues using its direct database/API paths. Broker recovery is through the managed service and Setup/Maintenance deployment workflow; do not silently bypass mTLS or widen ACLs.
+
+**Not currently provided:** Agent command delivery, durable business events, fleet-wide subjects, multi-broker clustering or horizontal broker routing.
+
+## 2D. Endpoint messaging lifecycle — Agent ↔ NATS
+
+<badge color="warning">Not implemented</badge>
+
+There is no current Agent-to-NATS lifecycle. The Agent does not connect to the NATS broker, hold a NATS credential, subscribe to a device subject, publish inventory/results to NATS or maintain broker presence.
+
+~~~mermaid
+flowchart LR
+    Agent[Headless Agent] -. "No connection implemented" .-> NATS[Internal NATS broker]
+    Agent -->|"Current approved path: HTTPS polling"| API[Server machine API]
+~~~
+
+**Current behavior:** all Agent enrollment, heartbeat, inventory, job polling and result reporting use direct HTTPS requests to the Server machine API.
+
+**Architecture status:** a persistent Agent-to-NATS transport is **PROPOSED — NOT APPROVED**. Do not build it, expose it in Setup, describe it as available, or make Agent functionality depend on it without explicit owner approval of the transport, identity model, authorization boundaries, delivery semantics, offline behavior and operational topology.
+
 ## 3. Server startup and ingress lifecycle
 
 **Implemented:** Go server startup, SQLite initialization/schema upgrade, runtime settings and listener configuration.  
