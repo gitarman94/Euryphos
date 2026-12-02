@@ -164,14 +164,8 @@ func run() error {
 	}
 	// Browser console, enrollment and Agent machine APIs share one mandatory
 	// HTTPS ingress. Legacy HTTP listener variables are intentionally ignored.
-	if raw := strings.TrimSpace(os.Getenv("EURYPHOS_HTTPS_ENABLED")); raw != "" {
-		enabled, parseErr := parseHTTPSEnabled(raw)
-		if parseErr != nil {
-			return fmt.Errorf("invalid legacy EURYPHOS_HTTPS_ENABLED setting: %w", parseErr)
-		}
-		if !enabled {
-			return errors.New("HTTPS is mandatory; EURYPHOS_HTTPS_ENABLED=false is prohibited")
-		}
+	if err := validateHTTPSRequired(os.Getenv("EURYPHOS_HTTPS_ENABLED")); err != nil {
+		return err
 	}
 	browserAddr := env("EURYPHOS_HTTPS_LISTEN", ":443")
 	serverName := strings.TrimSpace(os.Getenv("EURYPHOS_HTTPS_SERVER_NAME"))
