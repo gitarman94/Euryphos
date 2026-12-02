@@ -47,7 +47,7 @@ bootstrap_deployment_helpers() {
   if [[ -z "$BOOTSTRAP_SOURCE_SHA" ]]; then
     response="$(curl -fsSL -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" "${API}/commits/main")" ||
       die "Could not resolve the current Euryphos helper source commit."
-    BOOTSTRAP_SOURCE_SHA="$(sed -nE 's/.*"sha"[[:space:]]*:[[:space:]]*"([[:xdigit:]]{40})".*/\\1/p' <<< "$response" | head -n 1)"
+    BOOTSTRAP_SOURCE_SHA="$(grep -Eo '"sha"[[:space:]]*:[[:space:]]*"[[:xdigit:]]{40}"' <<< "$response" | head -n 1 | cut -d'"' -f4)
   fi
   [[ "$BOOTSTRAP_SOURCE_SHA" =~ ^[[:xdigit:]]{40}$ ]] || die "The pinned Euryphos helper source SHA is invalid."
   BOOTSTRAP_SOURCE_SHA="${BOOTSTRAP_SOURCE_SHA,,}"
@@ -59,7 +59,7 @@ bootstrap_deployment_helpers() {
     die "Could not download the pinned Euryphos helper source archive."
   tar -tzf "$BOOTSTRAP_SOURCE_ARCHIVE" > "${BOOTSTRAP_DIR}/source.list" ||
     die "The pinned Euryphos helper source archive is invalid."
-  if grep -Eq '(^/|(^|/)\\.\\.(/|$))' "${BOOTSTRAP_DIR}/source.list"; then
+  if grep -Eq '(^/|(^|/)[.][.](/|$))' "${BOOTSTRAP_DIR}/source.list"; then
     die "The pinned Euryphos helper archive contains an unsafe path."
   fi
   mkdir -m 0700 "$BOOTSTRAP_SOURCE_DIR"
