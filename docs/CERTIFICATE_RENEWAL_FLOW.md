@@ -1,9 +1,6 @@
 # Euryphos Certificate Lifecycles — Server HTTPS and Endpoint Identity
 
-**Scope:** endpoint device-identity certificate renewal only (mTLS); this is separate from the server HTTPS certificate described above.
-**Snapshot:** 2026-12-02
-**Purpose:** Describe how an endpoint renews its device mTLS certificate without interrupting its current authenticated connection, and what remains before rotation is complete.
-
+**Scope:** Server HTTPS certificate provisioning/replacement and endpoint device-identity certificate renewal (mTLS), treated as two separate lifecycles.  
 **Snapshot:** 2026-12-02  
 **Repositories:** [Server](https://github.com/gitarman94/Euryphos) · [Agent](https://github.com/gitarman94/Euryphos-Agent)
 
