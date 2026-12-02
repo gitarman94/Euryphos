@@ -12,7 +12,7 @@
 | P5.1.3c2 — Agent mTLS transport | Merged | Euryphos-Agent PR [#9](https://github.com/gitarman94/Euryphos-Agent/pull/9) |
 | P5.1.3c3 — live qualification harness | Harness merged; target run pending | Euryphos-Agent PR [#10](https://github.com/gitarman94/Euryphos-Agent/pull/10); disposable Debian 13 execution remains outstanding |
 | P5.1.3d1 — Server renewal staging | Merged | Euryphos PR [#50](https://github.com/gitarman94/Euryphos/pull/50), merge commit `122f19d3e1a8adc99c41c81f04d727eaa5f1192d); Server push/PR CI #46951053165 and #46951070650 passed |
-| P5.1.3d1a — Agent renewal staging | Under CI review | Euryphos-Agent PR [#11](https://github.com/gitarman94/Euryphos-Agent/pull/11); latest head `d6c72695d9b7b030e5dff4365db6002b441ccbc3`, CI run #46953380527 in progress |
+| P5.1.3d1a — Agent renewal staging | CI passed; PR open | Euryphos-Agent PR [#11](https://github.com/gitarman94/Euryphos-Agent/pull/11); head `d6c72695d9b7b030e5dff4365db6002b441ccbc3`, push #46953380527 and PR runs #46953396745/#46953396824 passed; not merged |
 | P5.1.3d2 — proof-of-possession activation | Planned | Not implemented |
 | P5.1.3d3 — old-certificate revocation and CRL publication | Planned | Not implemented |
 
@@ -151,10 +151,32 @@ Acceptance checks:
 - The replacement certificate remains usable.
 - Recovery is deterministic if CRL publication or revocation verification fails.
 
+## Gaps identified before this flow is production-ready
+
+These are functional and safety gaps visible from the current implementation, ordered by dependency and operational risk.
+
+1. **Server-side activation and overlapping identity acceptance are not implemented.** `device_certificate_identities` currently has one row per device and the mTLS middleware accepts only that active fingerprint. The rotation table stores a second staged certificate but does not make it an accepted identity. Activation therefore requires a versioned credential model or an equivalent explicit overlap state, plus an atomic and recoverable cutover protocol.
+2. **The server must enforce actual key rotation.** The renewal handler validates the CSR identity but does not compare its public key with the currently registered certificate's public key. A renewal CSR reusing the old private key can therefore be staged. The Server should reject a replacement CSR whose public key equals the active key; the Agent should independently assert staged and active public keys differ.
+3. **Revocation is not yet synchronized to the CRL.** The current device revoke handler marks the device and active certificate row revoked, so the mTLS middleware rejects it through the database check. However, it does not rebuild and publish a newer signed CRL. A protected, audited CRL generation/publication path must include retired device certificates, enforce monotonically increasing CRL numbers, and verify the new CRL before it becomes active.
+4. **Expired or lost identities have no complete recovery path.** Renewal deliberately requires the current valid certificate; the Agent fails closed for an expired active certificate. The server's error references administrator recovery, but a one-time, audited recovery/bootstrap workflow is not yet present. It must not turn into a general bearer fallback on the mTLS API.
+5. **Renewal visibility and alerting are missing.** The current admin certificate status endpoint reports the single active certificate. There is no fleet-wide device-certificate expiry view, staged-rotation status, failure queue, alert threshold, or operator action/status view in Maintenance.
+6. **Operator policy for renewal needs to be explicit.** P5.1.3d requirements describe operator-approved renewal, while the current Server endpoint automatically stages a new certificate for any approved canonical device with a valid current mTLS identity inside the renewal window. Decide whether renewal is automatic by policy or requires approval; implement and audit that choice.
+7. **Interrupted-state cleanup and recovery need server and client support.** Staged rows and staged Agent files can survive partial failures. There is no complete status/reconciliation/cancel/expiry cleanup workflow for orphaned staged records, local staged files, device merge, or device revocation.
+8. **Platform support is incomplete.** The mTLS and staged-renewal code is currently Linux-only. Windows DPAPI-backed and macOS Keychain-backed private-key storage, renewal, activation, and service lifecycle are not implemented. Cross-compilation does not establish runtime support.
+9. **End-to-end qualification has not been executed on the target host.** The server real TLS test is CI-passed and the Agent disposable-host harness is CI-passed, but the two-repository flow still needs to run against an actual disposable Debian 13 Proxmox CT. Browser HTTPS and the Setup path must be verified independently.
+
+### Additional code-level hardening
+
+- Re-check the TLS peer fingerprint against the active certificate row inside the renewal transaction, not only in the earlier HTTP middleware, to close a small race with concurrent revocation or certificate replacement.
+- Add explicit concurrency tests for two simultaneous renewals, revoke-vs-renew, merge-vs-renew, and database restart during staging.
+- Validate the new CSR public key is not the active public key, and persist the accepted key algorithm/size policy.
+- Avoid relying on a local rotation ID alone for recovery; expose an authenticated server-side rotation status and idempotent reconciliation contract.
+- Make the Agent test exercise the real mTLS transport on the renewal route, not only a stub RoundTripper that checks the URL and absence of an Authorization header.
+
 ## Qualification and rollout boundary
 
 - The server's real TLS mTLS integration test is included in `go test ./...` and passed in Server CI run #46901226560.
 - The Agent live qualification harness is merged, but it still needs to be run against a disposable Debian 13 CT using the protected test Agent configuration.
 - Verify valid mTLS, bearer-only rejection, missing certificate, wrong-device identity, pending/merged device, expired identity, database revocation, CRL revocation, browser HTTPS and Setup behavior.
 - Keep the dedicated mTLS listener disabled for live fleets until the disposable Debian 13 qualification passes.
-- Do not treat the PR #11 Agent renewal staging implementation as complete until its current CI passes and it is merged.
+- Agent PR #11 CI has passed on its current head, but the PR remains unmerged.
