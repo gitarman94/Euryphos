@@ -180,6 +180,9 @@ func run() error {
 		return fmt.Errorf("invalid EURYPHOS_AGENT_MTLS_ENABLED setting: %w", err)
 	}
 	agentMTLSAddr := env("EURYPHOS_AGENT_MTLS_LISTEN", ":8443")
+	if listenPort(agentMTLSAddr, "8443") == "80" {
+		return errors.New("Euryphos does not permit any application listener on TCP port 80")
+	}
 	var agentMTLSTLSConfig *tls.Config
 	if agentMTLSEnabled {
 		serverName := strings.TrimSpace(os.Getenv("EURYPHOS_AGENT_MTLS_SERVER_NAME"))
