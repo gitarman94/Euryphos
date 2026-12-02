@@ -123,8 +123,14 @@ func loadBrowserTLSConfigFromStore(store *pki.ProtectedStore, serverName string,
 	if err != nil {
 		return nil, fmt.Errorf("read protected Master browser trust roots: %w", err)
 	}
-	config, err := browserTLSConfigFromMaterial(certPEM, keyPEM, rootsPEM, serverName, now)
-	if err != nil { return nil, err }
+	config, validationErr := browserTLSConfigFromMaterial(certPEM, keyPEM, rootsPEM, serverName, now)
+	if validationErr != nil {
+		var bootstrapErr error
+		config, bootstrapErr = browserBootstrapTLSConfigFromMaterial(certPEM, keyPEM, rootsPEM, serverName, now)
+		if bootstrapErr != nil {
+			return nil, fmt.Errorf("validate customer/Euryphos-issued browser identity: %v; validate self-signed Setup bootstrap identity: %w", validationErr, bootstrapErr)
+		}
+	}
 	if err := validateBrowserRevocationIfInternal(store, certPEM, keyPEM, rootsPEM, now); err != nil {
 		return nil, fmt.Errorf("validate Master browser certificate revocation status: %w", err)
 	}
