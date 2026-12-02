@@ -417,7 +417,7 @@ flowchart TD
     TLS["TLS verifies client certificate chain and client-auth purpose"]
     Bind["Bind certificate URI SAN to device and certificate database record"]
     CRL["Check certificate validity, revocation and current CRL state"]
-    MCheck["Check device approved and not revoked/merged-invalid"]
+    MCheck["Check device identity, canonical record and revocation (legacy approved gate remains in code)"]
     Accept["Authorize the exact device route"]
     Deny["Reject request"]
     Req --> Route
@@ -452,7 +452,7 @@ flowchart TD
     Agent["Agent heartbeat timer"] --> HTTPS["Verify Server HTTPS identity"]
     HTTPS --> Post["POST device heartbeat"]
     Post --> Auth["Authenticate device and resolve canonical identity"]
-    Auth --> Valid{"Device approved and request valid?"}
+    Auth --> Valid{"Request valid? (legacy approved gate still exists in code)"}
     Valid -->|"No"| Deny["Reject heartbeat"]
     Valid -->|"Yes"| Update["Update last-seen and connection state"]
     Update --> Commit["Commit device state"]
