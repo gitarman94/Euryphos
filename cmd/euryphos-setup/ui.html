@@ -106,7 +106,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="muted">Initial transport</div><div>SSH from workstation</div>
 <div class="muted">Manifest</div><div>Written to the Master after successful installation</div>
 </div>
-<div class="notice warn">The current server does not yet expose a TLS listener or consume uploaded/self-generated service certificates. This first installation path does not claim HTTPS or internal mTLS is configured. Certificate installation will be enabled after the server TLS and service-trust runtime is implemented.</div>
+<div class="notice warn">Euryphos requires HTTPS from its first launch. Initial installation provisions a self-signed Master HTTPS certificate when a customer-issued certificate has not been supplied. Establish trust in the exact server certificate or trusted CA before browsers and Agents connect. Never bypass hostname or certificate verification.</div>
 <div class="actions"><button id="install-button" onclick="startInstall()" disabled>Approve this plan and install</button><button class="secondary" onclick="backToLayout()">Back</button></div>
 </section>
 
@@ -129,7 +129,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <section id="pki-panel" class="hidden">
 <h2>Master browser HTTPS certificate</h2>
 <p class="help">Create the private key on the connected Master host, export only its certificate signing request, and import the customer-signed certificate chain. Private keys and passphrases never leave the target host.</p>
-<div class="notice warn">This workflow stores certificate material in protected PKI paths only. It does not activate a certificate, change HTTP listeners, or enable HTTPS. Those runtime changes are gated for P1.6.4.</div>
+<div class="notice warn">This workflow validates and stores customer-issued Master HTTPS certificate material in protected PKI paths. The HTTPS listener remains mandatory; importing a replacement does not silently switch a running listener. Use the reviewed certificate activation/renewal workflow to stage, approve, activate, verify and retain rollback capability. No HTTP fallback exists.</div>
 <div class="grid">
 <div class="field full"><label for="pki-dns-names">DNS names in the browser certificate (comma-separated)</label><input id="pki-dns-names" maxlength="2048" placeholder="console.example.com, euryphos.example.com"></div>
 <div class="field full"><label for="pki-ip-addresses">IP addresses in the browser certificate (comma-separated, optional)</label><input id="pki-ip-addresses" maxlength="1024" placeholder="192.0.2.25, 2001:db8::25"></div>
