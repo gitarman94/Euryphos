@@ -42,7 +42,10 @@ euryphos_selinux_module_installed() {
 # baseline-label adapter. Unknown operator mappings are never overwritten.
 euryphos_selinux_remove_legacy_fcontexts() {
   local listing pattern expected actual
-  listing="$(semanage fcontext -l -C 2>/dev/null || true)"
+  listing="$(semanage fcontext -l -C 2>/dev/null)" || {
+    die "Could not inspect administrator-defined SELinux file-context mappings."
+    return 1
+  }
   while IFS='|' read -r pattern expected; do
     [[ -n "$pattern" ]] || continue
     actual="$(EURYPHOS_WANTED_FCONTEXT="$pattern" awk '$1 == ENVIRON["EURYPHOS_WANTED_FCONTEXT"] { print $NF; found=1 } END { if (!found) exit 1 }' <<< "$listing" 2>/dev/null || true)"
@@ -61,12 +64,36 @@ euryphos_selinux_remove_legacy_fcontexts() {
 LEGACY
 }
 
+euryphos_selinux_custom_nats_port_type() {
+  local listing
+  listing="$(semanage port -l -C 2>/dev/null)" || {
+    die "Could not inspect administrator-defined SELinux port mappings."
+    return 1
+  }
+  awk '
+    $2 == "tcp" {
+      count = split($3, entries, ",")
+      for (i = 1; i <= count; i++) {
+        gsub(/[[:space:]]/, "", entries[i])
+        if (entries[i] == "4222") {
+          print $1
+          exit
+        }
+        split(entries[i], bounds, "-")
+        if (bounds[2] != "" && 4222 >= bounds[1] && 4222 <= bounds[2]) {
+          print $1
+          exit
+        }
+      }
+    }
+  ' <<< "$listing"
+}
+
 euryphos_selinux_check_nats_port() {
-  local listing current
-  listing="$(semanage port -l -C 2>/dev/null || true)"
-  current="$(awk '$2 == "tcp" { n=split($3, ports, ","); for (i=1;i<=n;i++) if (ports[i] == "4222") { print $1; exit } }' <<< "$listing")"
+  local current
+  current="$(euryphos_selinux_custom_nats_port_type)" || return 1
   if [[ -n "$current" && "$current" != "euryphos_nats_port_t" ]]; then
-    die "TCP port 4222 has an operator-defined SELinux mapping ($current); refusing to replace it."
+    die "TCP port 4222 is covered by an operator-defined SELinux mapping ($current); refusing to replace it."
     return 1
   fi
 }
@@ -74,13 +101,12 @@ euryphos_selinux_check_nats_port() {
 # Remove only a legacy local override from the earlier installer adapter.
 # The current port label is part of the compiled policy module itself.
 euryphos_selinux_remove_legacy_nats_port() {
-  local listing current
-  listing="$(semanage port -l -C 2>/dev/null || true)"
-  current="$(awk '$2 == "tcp" { n=split($3, ports, ","); for (i=1;i<=n;i++) if (ports[i] == "4222") { print $1; exit } }' <<< "$listing")"
+  local current
+  current="$(euryphos_selinux_custom_nats_port_type)" || return 1
   if [[ "$current" == "euryphos_nats_port_t" ]]; then
     semanage port -d -p tcp 4222 || { die "Could not remove the legacy Euryphos NATS SELinux port override."; return 1; }
   elif [[ -n "$current" ]]; then
-    die "TCP port 4222 now has a different operator-defined mapping ($current); refusing to remove it."
+    die "TCP port 4222 is now covered by a different operator-defined mapping ($current); refusing to remove it."
     return 1
   fi
 }
