@@ -163,7 +163,7 @@ flowchart TD
 
 **Current permissions:** the Master identity can publish and subscribe only to the health-probe subject. NATS uses a separate service identity and protected configuration. The Master identity is not an Agent identity and must not be reused for endpoint authentication.
 
-**Placement:** the current NATS configuration and Master client are restricted to 127.0.0.1:4222. The owner-directed deployment design allows the broker to remain on the Master host or move to dedicated broker node(s) as load requires. Remote address/SAN support, remote trust and ACL policy, network rules, Setup node orchestration, recovery and target qualification are not implemented. The dashed remote link in the whole-system architecture is a placement option, not a currently supported install mode.
+**Placement:** the current NATS configuration and Master client are restricted to 127.0.0.1:4222. The owner-directed deployment design allows the broker to remain on the Master host or move to dedicated broker node(s) as load requires. Remote address/SAN support, remote trust and ACL policy, network rules, Setup node orchestration, recovery and target qualification are not implemented. Dedicated-node placement is an architecture requirement to design and qualify, not a currently supported install mode.
 
 **Failure and scope:** when NATS is enabled, connection, identity, authorization or probe failure blocks Server startup. When disabled, the Server skips the NATS dependency. Agent enrollment, heartbeat, jobs and results continue through the HTTPS machine API. Agent-to-NATS transport, durable business messaging, broker clustering and horizontal broker routing are not implemented or approved.
 
