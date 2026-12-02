@@ -267,7 +267,7 @@ Static groups have explicit membership. Dynamic groups use a bounded allowlist o
 
 ### Communication topology
 
-The current agent checks in over authenticated HTTP requests and polls jobs; it does not yet use a persistent bidirectional message channel or broker. The protocol is an early contract, not a stable public API. The browser console and its same-origin browser API can use the opt-in HTTPS listener backed by the protected Master browser identity. HTTPS remains disabled by default. The separate HTTP API on TCP 80 remains for current agents and workstation Setup compatibility; it is not secured by browser HTTPS and must be restricted to trusted networks. P1.6.1 supplies purpose-bound X.509 validation primitives, and P1.6.4a wires the browser-server purpose into the listener. Endpoint mTLS policy, secure enrollment/bootstrap, enterprise CA/proxy lifecycle, retry/backoff, version negotiation, token rotation and replay protection remain open. Agent NATS transport is a proposal only, not an approved requirement.
+The Agent uses authenticated HTTPS request/response polling for heartbeat, inventory, job claims and results. The protocol remains an early contract; version negotiation, retry/backoff, token rotation and replay protection remain open. **Historical main-branch ingress:** browser HTTPS is opt-in and the separate compatibility API listener on TCP 80 is plaintext. PR #52 replaces that layout with one mandatory HTTPS listener; Setup's health-check and first-admin calls still require conversion from HTTP loopback to verified HTTPS. Agent NATS transport is not approved.
 
 ## P1.6.4.4f — explicit NATS service activation and recovery (merged PR #20)
 
@@ -559,7 +559,7 @@ PR #8 is merged into `main` at `b4ab456a1b9a2b0c6c6f2d17ca06e24af09692e1`. The b
 - **HISTORICAL IMPLEMENTATION NOTE — NOT DEPLOYMENT GUIDANCE:** older builds used opt-in HTTPS settings and retained plaintext listeners for compatibility. This is superseded by DEC-052. The required design is HTTPS-only from first launch with no TCP 80 listener or HTTP fallback.
 - The Linux server reads the Master key, leaf+issuer chain and explicit trust roots from the fixed protected PKI store. It verifies key correspondence, role EKU, certificate validity, chain trust and configured identity at startup. Missing or invalid material stops startup rather than falling back to HTTP.
 - The browser console and browser API share one TLS listener. The old browser UI listener on TCP 8080 is not opened in HTTPS mode. TLS 1.2 is the minimum; HSTS is sent on TLS responses and browser session cookies are forced secure.
-- The existing HTTP API on TCP 80 remains for current agents and workstation Setup compatibility. It is not protected by this browser HTTPS change. Keep it on a trusted endpoint/management network and restrict it with firewall policy. Agent mTLS and secure enrollment are separate future work.
+- **Historical compatibility behavior:** the HTTP API on TCP 80 remained after PR #8; this was the gap later addressed by DEC-052 and PR #52. Do not use the old split-listener configuration for new deployments.
 - The installer reports the configured HTTPS URL and validates both the HTTP API health endpoint and HTTPS browser endpoint using the protected trust bundle during an active-service install/upgrade. It does not enable HTTPS automatically or change existing configuration values.
 
 **Not included**
@@ -1795,11 +1795,12 @@ P1.7.2.1, P1.7.2.2 and P1.7.2.3 are merged (PRs #39, #40 and #41). The next work
 - Regression tests cover the bootstrap chain and EKU/key-usage boundaries, create-once idempotence, partial-state rejection, server TLS loading, no HTTP browser downgrade, Setup TLS and port-443 preflight.
 
 ### Required review and qualification
-1. **Owner design review:** the branch chooses a separate bootstrap CA plus a server leaf. DEC-052 approves a self-signed HTTPS fallback, but the leaf-versus-local-CA topology was previously recorded as an open design choice. Confirm that this separation is acceptable before merge.
-2. **Operator UX review:** the workstation Setup UI uses an ephemeral self-signed local certificate, so a browser warning can appear. Confirm that this is acceptable for a loopback-only, per-process Setup session.
-3. **CI:** final-head `go test ./...`, `go vet ./...`, shell syntax and build/cross-build jobs must pass. Current results must be checked against the final branch SHA; a prior run on an older commit is not sufficient.
-4. **Target test:** run clean install and upgrade on disposable Debian 13, confirm only TLS listeners bind, verify trusted HTTPS access, and test service restart plus invalid/partial PKI failure behavior.
-5. **Customer certificate path:** confirm that pre-provisioned complete customer-issued material is preserved and that the operator can import/activate a customer certificate after the initial service is available without ever opening HTTP.
+1. **Implementation blocker:** cmd/euryphos-setup/http.go still calls the Master health and first-admin endpoints at http://127.0.0.1:80. The server branch no longer opens port 80. Convert both to CA-verified HTTPS and add tests before treating the branch as complete.
+2. **Owner design review:** the branch chooses a separate bootstrap CA plus a server leaf. DEC-052 approves a self-signed HTTPS fallback, but the leaf-versus-local-CA topology was previously recorded as an open design choice. Confirm that this separation is acceptable before merge.
+3. **Operator UX review:** the workstation Setup UI uses an ephemeral self-signed local certificate, so a browser warning can appear. Confirm that this is acceptable for a loopback-only, per-process Setup session.
+4. **CI:** final-head `go test ./...`, `go vet ./...`, shell syntax and build/cross-build jobs must pass. Current results must be checked against the final branch SHA; a prior run on an older commit is not sufficient.
+5. **Target test:** run clean install and upgrade on disposable Debian 13, confirm only TLS listeners bind, verify trusted HTTPS access, and test service restart plus invalid/partial PKI failure behavior.
+6. **Customer certificate path:** confirm that pre-provisioned complete customer-issued material is preserved and that the operator can import/activate a customer certificate after the initial service is available without ever opening HTTP.
 
 Routine certificate replacement remains separate from create-once bootstrap and must satisfy the staged validation, approval, activation and rollback contract already documented in P1.6.4. The separate Agent mTLS listener is still opt-in; this milestone does not change the authentication policy or claim that mTLS is qualified.
 
