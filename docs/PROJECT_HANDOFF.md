@@ -1,12 +1,11 @@
 # Euryphos — Project Context and Continuation Handoff
 
-**Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-02 (server P1.7.2.1–2.3, PR #42 provenance, PR #43 milestone model, PR #44 enterprise audit and PR #45 agent trust roadmap merged. Agent P5.1.1–P5.1.3c3 merged in PRs #1–#10; Agent PR #11 P5.1.3d1a is open with current-head CI passing. Agent post-merge P5.1.3b run #46885041518 passed. Server P5.1.3b PR #46 merged at `12c3cbb9920abe5e03c92166652e0c416560c65a`; final push/PR workflows #46885323497/#46885337755 passed; post-merge run #46885718604 passed. Server P5.1.3c1 merged in PR #49 at `f37a7fb06c1db2c87e4ada01b589ca8d4b870565`; implementation branch push CI #46890065233 passed 31/31. Agent P5.1.3c2 merged in Euryphos-Agent PR #9 at `eef93ede1b3841c04cf8e1486b0012b161ecab8d`; Agent CI #46899659093 and Go validation #46899659223 passed. The mTLS implementation is merged on both sides and CI-validated. Disposable Debian 13 endpoint qualification remains outstanding. Server-side P5.1.3d1 staged renewal is merged in PR #50; Agent-side renewal staging, activation, CRL publication/revocation and persistent agent transport remain outstanding.)
-**Repository:** `gitarman94/Euryphos` — central server only
-**Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
-**Project status:** Early development. Not production-ready.
+**Snapshot:** 2026-12-02  
+**Repository:** `gitarman94/Euryphos` — central server  
+**Companion:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent)  
+**Status:** Early development; not production-ready.
 
-This document deliberately consolidates the product definition, architecture decisions, implementation status, requirements, roadmap, test state, and AI continuation instructions. Keep the documentation set small: this file is the detailed handoff; the repository README is the short public-facing overview. Do not recreate separate roadmap, status, architecture, support, or installer Markdown documents.
+This is the detailed continuation reference for architecture decisions, implementation facts, API contracts, validation evidence and remaining work. The README is the public overview; the backlog is the active work list.
 
 ## Owner approval and decision-status rules
 
@@ -33,7 +32,7 @@ The following records separate confirmed direction from current implementation a
 | DEC-001 | **OWNER-APPROVED** | The Agent communicates directly with the Euryphos machine API over HTTPS. The browser console is for administrator access. |
 | DEC-002 | **OWNER-APPROVED** | Agent-to-server communication uses HTTPS. This applies to enrollment/bootstrap and normal device API traffic. Plaintext HTTP is not an approved production transport. |
 | DEC-003 | **OWNER-APPROVED** | Endpoint leaf certificates use a 365-day default lifetime, and renewal eligibility begins 90 days before expiry by default. Both values must be customer-configurable through server-side settings. A device already inside the configured renewal window should become eligible promptly. |
-| DEC-004 | **OWNER-APPROVED** | "Government/defense-contractor-level security" is a high-assurance product objective. It is not a claim that Euryphos currently satisfies a named certification or compliance framework. The precise required baseline remains an owner decision. |
+| DEC-004 | **OWNER-APPROVED** | High-assurance security is a product objective. The formal assurance baseline and any certification requirements remain open. |
 | DEC-052 | **OWNER-APPROVED** | HTTPS is mandatory for every Euryphos application endpoint from first launch. Port 80 and plaintext HTTP listeners/fallbacks are prohibited. Initial Setup uses a customer-provided trusted certificate when available; otherwise Setup generates and installs a self-signed server certificate. Setup must also support routine certificate replacement/updates on each server. Missing or invalid certificate material must block service startup rather than trigger HTTP fallback. |
 
 ### Current implementation facts — not approval
@@ -70,7 +69,7 @@ The following records separate confirmed direction from current implementation a
 
 ### Additional major decisions requiring owner review
 
-The entries below are **OPEN OWNER DECISION** unless explicitly labelled otherwise. The "current" column describes implementation or documentation only; it is not approval.
+The "current" column records implementation facts, not approval.
 
 | ID | Area | Current implementation / prior assistant proposal | Owner decision required |
 |---|---|---|---|
@@ -120,7 +119,7 @@ Decision order: DEC-005 through DEC-008 first, then administrator identity and A
 
 ## Current cross-repository readiness checkpoint — 2026-12-02
 
-**Assessment:** Euryphos has a substantial central server foundation and a clearer secure-agent transport baseline, but it is not production-ready or enterprise-certified. The limiting work remains the end-to-end endpoint identity, reliable operation and real platform qualification.
+**Assessment:** core server and Agent foundations exist; production readiness is blocked by end-to-end endpoint identity, operational reliability and real-platform qualification.
 
 - Server main has devices, normalized inventory, dynamic groups, jobs/claims/alerts, user/session management, audit, Setup, SQLite maintenance, PKI/CRL, browser HTTPS and optional NATS mTLS health-probe infrastructure.
 - Agent main supports initial Linux/Windows inventory, bearer-token enrollment, 30-second heartbeat/job polling and initial service control. Real executors remain limited to inventory refresh and service control; patch/software/configuration/reboot/shutdown/self-update are not implemented.
@@ -269,73 +268,17 @@ Static groups have explicit membership. Dynamic groups use a bounded allowlist o
 
 The Agent uses authenticated request/response polling for heartbeat, inventory, job claims and results. Version negotiation, retry/backoff, token rotation and replay protection remain open. **Main-branch ingress:** browser HTTPS is opt-in and the default API listener on TCP 80 is plaintext. PR #52 replaces that layout with mandatory HTTPS; Setup's health, first-admin, existing-deployment inspection, handoff and PKI receipt calls still target port 80. Agent NATS transport is not approved.
 
-## P1.6.4.4f — explicit NATS service activation and recovery (merged PR #20)
+## P1.6.4.4 — NATS internal health-probe foundation
 
-Merged into `main` at `efadde74c93d07b6b1de233088b8066d96656155` ([PR #20](https://github.com/gitarman94/Euryphos/pull/20)). Setup exposes distinct protected configuration, fingerprint-confirmed activation and recovery actions. Activation revalidates the Master client and NATS server identities, trust roots, exact rendered configuration, pinned NATS binary and systemd unit. It accepts only the expected disabled/inactive origin state, writes a root:nats 0640 durable journal with fsync/no-replace publication, starts NATS, proves the Master mTLS authorized publish/subscribe health probe, enables only after success, verifies enabled/active state and then removes the journal. Failure stops/disables NATS; an incomplete rollback retains the journal and the systemd pre-start guard blocks unattended startup. Recovery validates the journal and restores disabled/stopped state before removing it.
+Merged runtime, protected configuration and activation work is implemented across PRs [#18](https://github.com/gitarman94/Euryphos/pull/18), [#19](https://github.com/gitarman94/Euryphos/pull/19), [#20](https://github.com/gitarman94/Euryphos/pull/20) and [#23](https://github.com/gitarman94/Euryphos/pull/23).
 
-GitHub Actions validation passed on [run #46762469194](https://github.com/gitarman94/Euryphos/actions/runs/46762469194), including Go tests/vet, pinned NATS integration, release packaging, server/PKI builds and Setup cross-compilation. This is CI evidence only; isolated Debian 13/systemd ownership, activation and interruption qualification remains outstanding.
+- NATS Server v2.15.3 runs as the dedicated `nats:nats` service. Master and NATS private keys are isolated by service identity.
+- `euryphos-pki configure-nats` validates the role-specific certificates, keys, SANs and trust roots, then writes protected configuration at `/etc/euryphos/nats/nats.conf`.
+- The Master client uses mTLS, exact server-name/trust validation and a bounded authorized health probe on `euryphos.v1.health.probe`. That is the only current subject permission.
+- Setup provides separate configuration, broker activation, Master-client activation, inspection and recovery transactions. Fingerprint checks and durable recovery journals guard activation. NATS and the Master client remain disabled until explicitly enabled.
+- CI covers packaging, mTLS/ACL behavior and transaction guards. Debian 13/systemd activation, interruption and reboot qualification remain open.
 
-**Boundary:** PR #20 does not change `/etc/euryphos/euryphos.env`, set `EURYPHOS_NATS_ENABLED`, or restart the Master. The long-running Master NATS client remains separately opt-in and disabled by default. No business messaging, cluster routes, endpoint mTLS or secure enrollment are implemented.
-
-## P1.6.4.4g — Setup-controlled Master NATS client activation and recovery (merged PR #23)
-
-Implement a separate, operator-approved transaction for enabling the already-built Master NATS client after the local NATS broker has been configured and activated. Do not couple this to broker activation or installer execution.
-
-Required behavior:
-- Require explicit confirmation bound to the exact Master client certificate fingerprint, NATS server fingerprint, deployment/node identity and verified SSH target.
-- Revalidate both role-specific certificate/key pairs, EKUs, SANs, trust roots, protected config and broker enabled/active state immediately before mutation.
-- Capture the exact prior `EURYPHOS_NATS_ENABLED` setting and Euryphos service active/enabled state. Persist a root-only, fsynced pending journal before changing the environment file or restarting the service.
-- Change only the Euryphos product environment setting; do not run OS package upgrades, change Debian/RHEL configuration, or restart unrelated services.
-- Restart `euryphos.service` only within the explicit transaction. Verify the service is active, its API health reports `messaging=nats-mtls`, and a fresh authorized probe succeeds against the confirmed broker identity.
-- On failure, restore the exact prior environment and service state, then verify the prior health state. Retain the journal and block unattended startup if rollback is incomplete.
-- Provide read-only inspect and explicit recovery through Setup over the existing verified SSH channel. Recovery must never replay an uncertain activation automatically.
-- Test successful enablement, invalid/mismatched fingerprints, unavailable broker, failed mTLS/ACL probe, service restart failure, SSH interruption, process termination and reboot recovery. Preserve the disabled-by-default behavior.
-
-Merged into `main` in [PR #23](https://github.com/gitarman94/Euryphos/pull/23) at `47b3be9d7ae5a7a5af47f094fc768830b97fcc3a`, implementing [issue #22](https://github.com/gitarman94/Euryphos/issues/22). GitHub Actions run [#46765330861](https://github.com/gitarman94/Euryphos/actions/runs/46765330861) passed the full Go validation workflow. The merged source adds:
-- `cmd/euryphos-pki/master_nats_activation.go`: root-only helper commands `activate-master-nats`, `inspect-master-nats` and `recover-master-nats`. Activation validates the exact NATS server and Master client certificate/key/trust identities, compares both operator-confirmed SHA-256 fingerprints, revalidates the rendered broker configuration and active broker, journals the prior environment and systemd state, changes only `EURYPHOS_NATS_ENABLED`, restarts only `euryphos.service`, checks API health for `messaging=nats-mtls`, and runs a fresh authorized NATS probe. Failure restores the exact prior environment and verifies disabled health; an incomplete rollback retains the journal.
-- `cmd/euryphos-setup/pki_workflow.go` and `main.go`: local-token-protected activation, read-only inspection and explicit recovery routes, using the existing verified SSH channel and strict helper-operation allowlist.
-- `cmd/euryphos-setup/ui.html`: separate Master-client controls and exact server/client fingerprint confirmations. Certificate issue/import flows prefill the Master client fingerprint when the Master client leaf is handled.
-- `deploy/euryphos.service`: root-only `ExecStartPre` recovery guard for a pending Master-client activation journal.
-
-**Current limitations / review gates:** CI passed, but it does not prove systemd transaction behavior on a real host. The unit tests cover environment parsing/preservation, strict journal validation (including malformed prior state), dual-fingerprint request validation, oversized request rejection, health URL validation and Setup helper allowlisting; the complete transaction failure-injection matrix remains to be added. In particular, verify journal recovery across a real reboot and confirm the pre-start guard restores the environment before the server process receives its EnvironmentFile. A disposable Debian 13/systemd qualification target is mandatory. The helper requires the Euryphos service to be active before activation; it preserves whether the unit is enabled or disabled. No live target has been changed.
-
-**Disposable systemd qualification harness:** `scripts/qualify-master-nats-systemd.sh` exercises the actual `recover-master-nats --pre-start` helper through a temporary systemd unit. It creates a controlled pending journal, starts an isolated oneshot unit with the same `EnvironmentFile`/pre-start ordering, asserts that the launched process receives the restored `EURYPHOS_NATS_ENABLED=false` value, compares the complete restored environment bytes, and verifies journal cleanup. It does not stop or restart `euryphos.service`. Run only on a disposable Debian 13/systemd CT with the Euryphos helper installed:
-
-```sh
-sudo bash scripts/qualify-master-nats-systemd.sh
-```
-
-The harness temporarily replaces `/etc/euryphos/euryphos.env` and creates the production pending-journal path; its exit trap restores the original environment file and removes its fixture/unit. Do not run it on a production server. CI checks its Bash syntax and safety assertions, but the actual systemd execution result must be recorded from the disposable target. This harness covers the pre-start/environment-load ordering only; it does not replace full broker activation, failure injection, or reboot qualification.
-
-Out of scope: broadening the current health-probe-only NATS ACL, business producers/consumers, agent persistent connections, cluster routing, certificate rotation, host OS updates, or enabling NATS from the installer. Debian 13/systemd qualification is a separate required gate.
-
-## P1.6.4.4e — Master NATS mTLS client and authorized probe (merged PR #19)
-
-Merged in [PR #19](https://github.com/gitarman94/Euryphos/pull/19), commit `d2ef0f2ca298fd97477e713804056ccfe0e30b0a`. The Master uses pinned `nats.go v1.48.0`, TLS-only loopback endpoint, explicit trust and exact server-name validation, and a bounded random-nonce authorized publish/subscribe probe on `euryphos.v1.health.probe`. Server connection is disabled by default and only enabled with `EURYPHOS_NATS_ENABLED=true`. The pinned NATS Server 2.15.3 integration test validates positive mTLS/ACL behavior, denied unauthorized subjects and rejection without a client certificate. CI passed in [run #46760736986](https://github.com/gitarman94/Euryphos/actions/runs/46760736986).
-
-## P1.6.4.4d — protected NATS configuration provisioning (merged PR #18)
-
-Merged in [PR #18](https://github.com/gitarman94/Euryphos/pull/18), commit `1e580ba4f440cdca8abc7eefb6e947271c45152e`. The root-only `euryphos-pki configure-nats` helper validates both role-specific chains, key pairs, exact EKUs/SANs and trust roots; requires the NATS server leaf to contain exactly the loopback IP SAN `127.0.0.1`; and validates the rendered config with pinned NATS Server v2.15.3 `-t -c` mode. It installs `/etc/euryphos/nats/nats.conf` as root:nats 0640 via same-directory temporary file, fsync and no-replace atomic rename. Setup exposes local-token-protected `POST /api/pki/configure-nats`. This writes configuration only, never enables or starts the broker. CI passed in [run #46759151538](https://github.com/gitarman94/Euryphos/actions/runs/46759151538). Debian 13 target qualification remains outstanding.
-
-## P1.6.4.4c — NATS client identity and authorization contract (branch implementation)
-
-Branch: `feature/p1.6.4.4c-nats-auth-contract`.
-
-The `internal/natsconfig` package renders a single-node NATS configuration bound to `127.0.0.1:4222`. It configures the dedicated NATS server leaf and trusted-root bundle, requires client certificates, and maps the Master client certificate's SPIFFE URI SAN to the configured NATS user. The only current permission is separate publish and subscribe access to `euryphos.v1.health.probe`; no wildcard ACL, password/token, plaintext listener or cluster route is emitted.
-
-This is currently a tested renderer contract only. It is not wired to Setup, the installer or the Master process, does not write `nats.conf`, and does not start NATS. Before operational use, Setup must validate both role-specific leaf identities and the loopback SAN, atomically write the protected config, and validate it with the pinned server binary. The Master must then use an explicit TLS client configuration and prove an authorized health-probe exchange. Do not add broad subject permissions until concrete producers/consumers are implemented.
-
-## P1.6.4.4b — pinned NATS runtime and systemd packaging (branch implementation)
-
-Branch: `feature/p1.6.4.4b-nats-runtime`.
-
-- The Debian installer provisions the dedicated non-login `nats:nats` account, verifies it is not in the `euryphos` group, and verifies the Master account is not in the `nats` group.
-- NATS Server v2.15.3 is pinned to official upstream Linux amd64/arm64 tarballs. The installer checks the upstream SHA-256 digest before extraction, rejects unsafe archive paths, verifies the single expected server binary and Apache-2.0 LICENSE, checks the binary version, and records upstream version/digest/URL.
-- The packaged `euryphos-nats.service` runs as `nats:nats`, is systemd-sandboxed, requires the NATS server key/certificate and trusted-root bundle before startup, and is restricted to `/var/lib/nats` for writes.
-- Both release and source-build package paths include the unit. CI checks archive contents, pinned digests and the fail-closed systemd unit contract.
-- Installer deliberately does not enable or start NATS and does not generate a plaintext or placeholder config. No NATS TLS listener or active service is created by this increment.
-
-Still required: protected configuration generation, server/client TLS and explicit mTLS, NATS authentication and subject-level authorization, Master-to-NATS client integration, real authorized request/response health probes, and independent activation/rollback/recovery. Isolated Debian 13 systemd qualification remains outstanding. See the P1.6.4.4b section in `docs/IMPLEMENTATION_BACKLOG.md` for the next implementation sequence.
+NATS is limited to the optional internal health probe. Agent business messaging, persistent Agent connections and cluster routing are not implemented; Agent-to-NATS transport is not approved.
 
 ## P1.6 certificate identity foundation — current increment
 
@@ -1314,7 +1257,7 @@ The approved plan's metadata and execution-step outcomes are now persisted in th
 
 ### Current executable profile and installation
 
-The UI currently offers an executable Basic profile only: **Master + embedded SQLite on the connected Debian 13 host**. The Custom selector is disabled, not merely blocked at the final install button, because NATS, remote SQL Server, multiple Master and multi-node installer/rollback paths do not exist yet. Do not describe NATS as installed by Basic.
+The only executable Setup profile is **Master + embedded SQLite on the connected Debian 13 host**. External SQL Server, multiple Masters and multi-node deployment are unavailable.
 
 After the operator approves the reviewed plan, the workstation controller:
 1. Transfers the exact installer bytes held by the plan over the authenticated SSH session to a uniquely scoped temporary file.
@@ -1330,7 +1273,7 @@ The Main Server-hosted `GET /setup` page and `/assets/setup.js` route have been 
 
 The server-side `POST /api/v1/auth/setup` endpoint now rejects non-loopback source addresses. It still checks that no administrator exists and uses the existing password validation/hash/audit behavior. Login UI for an uninitialized server explains that initial Setup must be run from the workstation.
 
-Ongoing account creation, role/enablement changes and administrator-driven password resets are provided under Main Server → Maintenance → Accounts. The login page directs a locked-out primary administrator to the root installer `reset-password` path; signed-in administrators can change their own passwords in Maintenance. Database maintenance/backup/restore, validated operational settings, read-only deployment status and Maintenance audit filtering are available for the current SQLite Master. Do not confuse first-admin bootstrap with ongoing account administration.
+Ongoing account creation, role/enablement changes and administrator-driven password resets are provided under Main Server → Maintenance → Accounts. The login page directs a locked-out primary administrator to the root installer `reset-password` path; signed-in administrators can change their own passwords in Maintenance. Database maintenance/backup/restore, validated operational settings, read-only deployment status and Maintenance audit filtering are available for the current SQLite Master.
 
 ### TLS/certificates and limitations
 
@@ -1489,7 +1432,7 @@ The format is version 4, with automatic compatible migration from versions 1, 2 
 
 ### Read-only existing-deployment manifest inspection
 
-When SSH preflight detects an existing Euryphos installation, Setup offers **Inspect existing deployment**. It reads only the fixed path `/var/lib/euryphos/deployment/manifest.json` through the already verified SSH connection; the path and command are constants, not user-controlled shell input. This does not use the Master HTTPS endpoint and does not modify the remote host.
+When SSH preflight detects an existing installation, Setup reads the fixed `/var/lib/euryphos/deployment/manifest.json` path over verified SSH. The path and remote command are constants.
 
 Before returning the file, the remote command verifies the Euryphos deployment directories and manifest are not symlinks, the manifest is a regular file owned by `euryphos`, its mode is exactly `0600`, and its size is between 1 byte and 1 MiB. The read is capped at 1 MiB plus one byte to detect a concurrent size change. The workstation verifies the reported metadata/byte count, parses schema version 1, checks deployment and Master IDs, bounds collection sizes, rejects duplicate node IDs and requires the declared Master node to exist. The UI renders hostname/FQDN, addresses, platform, roles and component state/version using text-only DOM assignment. An invalid/inaccessible manifest fails closed; no upgrade or repair controls are enabled.
 
@@ -1792,7 +1735,7 @@ P1.7.2.1, P1.7.2.2 and P1.7.2.3 are merged (PRs #39, #40 and #41). The next work
 - The installer removes legacy plaintext listener configuration, preserves a complete pre-existing customer/Euryphos PKI identity, provisions first-run fallback material only when the Master key, certificate chain and trust bundle are all absent, and refuses partial PKI state.
 - First-run material contains a non-CA Master HTTPS leaf and a separate bootstrap CA. The temporary CA signing key is discarded; the Master leaf private key is the only persisted key for the server listener; the trust bundle contains the CA only. This prevents the HTTPS server key from becoming a certificate-signing key.
 - Startup blocks missing, invalid, expired or hostname-mismatched certificate material. The installer verifies both API and browser-console health through the configured hostname using the protected CA bundle.
-- Browser JavaScript no longer rewrites API requests to port 80. Setup preflight now checks port 443. The workstation Setup UI is loopback-only HTTPS with a short-lived in-memory certificate for localhost and the selected loopback IP; it is not the remote Master certificate.
+- Browser JavaScript no longer rewrites API requests to port 80. Setup preflight checks port 443. The workstation Setup UI uses loopback HTTPS with a short-lived in-memory certificate.
 - Regression tests cover the bootstrap chain and EKU/key-usage boundaries, create-once idempotence, partial-state rejection, server TLS loading, no HTTP browser downgrade, Setup TLS and port-443 preflight.
 
 ### Required review and qualification
