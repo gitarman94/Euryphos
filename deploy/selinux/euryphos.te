@@ -115,6 +115,23 @@ allow init_t euryphos_file_t:dir search_dir_perms;
 allow init_t euryphos_file_t:lnk_file { getattr read };
 allow init_t { euryphos_exec_t euryphos_pki_exec_t euryphos_nats_exec_t }:file { getattr open read execute map };
 
+# systemd prepares service working directories and reads the Master environment
+# before each service enters its dedicated executable-based process domain.
+files_search_var_lib(init_t)
+allow init_t { euryphos_var_lib_t euryphos_nats_var_lib_t }:dir search_dir_perms;
+allow init_t euryphos_config_t:dir search_dir_perms;
+read_files_pattern(init_t, euryphos_config_t, euryphos_config_t)
+
+# The NATS unit has a protected config condition and ExecStartPre checks for
+# its own key/certificate and the public trust bundle before nats-server runs.
+allow init_t euryphos_nats_config_t:dir search_dir_perms;
+allow init_t euryphos_nats_config_t:file getattr;
+allow init_t euryphos_nats_journal_t:file getattr;
+allow init_t euryphos_pki_store_t:dir search_dir_perms;
+allow init_t { euryphos_nats_key_t euryphos_pki_public_t }:dir search_dir_perms;
+allow init_t euryphos_nats_key_t:file { getattr open read };
+allow init_t euryphos_pki_public_t:file { getattr open read };
+
 #
 # NATS is a separate process and data owner. It can read its own config,
 # server identity and trust bundle, but not the Master private-key slots.
