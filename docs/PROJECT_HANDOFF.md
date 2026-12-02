@@ -8,6 +8,67 @@
 
 This document deliberately consolidates the product definition, architecture decisions, implementation status, requirements, roadmap, test state, and AI continuation instructions. Keep the documentation set small: this file is the detailed handoff; the repository README is the short public-facing overview. Do not recreate separate roadmap, status, architecture, support, or installer Markdown documents.
 
+## Owner approval and decision-status rules
+
+This document set distinguishes project-owner decisions from observed code and assistant proposals. Use these labels consistently:
+
+- **OWNER-APPROVED** — explicitly directed or confirmed by the project owner. Preserve the wording and scope; do not silently widen it.
+- **CURRENT IMPLEMENTATION — NOT PRODUCT APPROVAL** — factual description of code/configuration that exists today. Its existence does not mean the owner approved it as the final design or policy.
+- **PROPOSED — NOT APPROVED** — an assistant recommendation or design option. It must not be implemented as a product decision until the owner approves it.
+- **OPEN OWNER DECISION** — a material choice that requires an answer from the owner before implementation or rollout.
+- **SUPERSEDED** — a previous assumption or implementation choice that no longer represents the agreed direction.
+
+No assistant-created default, security policy, architecture choice, protocol, port, retention period, platform support claim, licensing interpretation, or customer-visible behavior becomes approved merely because it was coded, merged, documented, or passed CI. Existing implementation is evidence of current behavior, not evidence of owner approval. Ask before crossing a material decision boundary. Do not infer approval from silence or from a request to continue with unrelated work.
+
+For every material decision, record: a short ID; status; the owner's answer (or the proposal and why it is proposed); affected server/Agent components; resulting defaults and permitted overrides; security/operational consequences; and the milestone that implements and qualifies it. If the decision is open, keep the implementation or production rollout blocked at that boundary while continuing unrelated dependency-ready work.
+
+## Owner decision register — 2026-12-02
+
+The following records separate confirmed direction from current implementation and unresolved choices. This register is authoritative for scope control; detailed flows remain in the handoff and lifecycle documents.
+
+### Confirmed by the project owner
+
+| ID | Status | Direction |
+|---|---|---|
+| DEC-001 | **OWNER-APPROVED** | The Agent is a headless machine client. It communicates directly with the Euryphos machine API; it does not use a browser, browser UI, browser session, browser cookies, or administrator sign-in flow. Browser features belong to the administrator console only. |
+| DEC-002 | **OWNER-APPROVED** | Agent-to-server communication uses HTTPS. This applies to enrollment/bootstrap and normal device API traffic. Plaintext HTTP is not an approved production transport. |
+| DEC-003 | **OWNER-APPROVED** | Endpoint leaf certificates use a 365-day default lifetime, and renewal eligibility begins 90 days before expiry by default. Both values must be customer-configurable through server-side settings. A device already inside the configured renewal window should become eligible promptly. |
+| DEC-004 | **OWNER-APPROVED** | "Government/defense-contractor-level security" is a high-assurance product objective. It is not a claim that Euryphos currently satisfies a named certification or compliance framework. The precise required baseline remains an owner decision. |
+
+### Current implementation facts — not approval
+
+- The Agent supports HTTPS by default, but a persisted explicit HTTP test exception still exists.
+- The server retains a plaintext compatibility API listener (currently documented on TCP 80). It must not be used for Agent traffic in a production design.
+- Device mTLS support exists in both repositories, but the dedicated server listener is disabled by default and the Agent uses it only when explicitly configured. The current default path still permits bearer-authenticated device requests.
+- The current PKI code has a hard-coded 90-day endpoint leaf lifetime; the server renewal-staging endpoint has a hard-coded 30-day eligibility window. These are implementation values, not the approved customer policy in DEC-003.
+- NATS broker/Master health-probe foundations exist. Persistent NATS Agent transport is not implemented.
+
+### Proposed, not approved
+
+- Make per-device mTLS mandatory for every normal Agent API request after a narrowly scoped HTTPS enrollment/bootstrap and certificate-issuance phase.
+- Remove bearer fallback from normal device operations once mTLS identity is established; define an explicitly controlled, audited recovery/bootstrap process for lost or expired identities.
+- Keep endpoint messaging on direct HTTPS API requests unless the owner explicitly approves another transport. NATS/WSS Agent transport must not be treated as selected or required.
+- Separate Agent API ingress from the administrator browser listener at the listener/hostname level. The requirement for API-only traffic is approved; whether it requires a separate port, hostname, or certificate role is not yet decided.
+
+### Open owner decisions — block dependent implementation
+
+| ID | Decision required | Why it matters | Status |
+|---|---|---|---|
+| DEC-005 | Is mTLS mandatory for all normal Agent traffic after enrollment, with bearer authentication limited to a tightly scoped bootstrap/recovery path? | Determines authentication, ingress, credential lifecycle, enrollment and recovery. | **OPEN OWNER DECISION** |
+| DEC-006 | Should Agent API traffic have its own hostname/listener/certificate, separate from the admin-console HTTPS listener, or may the API share a TLS listener while remaining a separate headless API surface? | Determines ingress topology, TLS identity and firewall configuration. | **OPEN OWNER DECISION** |
+| DEC-007 | Should the explicit HTTP test exception be removed entirely, or retained only as a build/test-lab option that cannot be enabled in production packages? | Determines whether any plaintext Agent mode remains available. | **OPEN OWNER DECISION** |
+| DEC-008 | What formal assurance baseline applies: for example, CMMC 2.0 / NIST SP 800-171, NIST SP 800-53 controls, FIPS 140-3 validated cryptography, a customer-specific overlay, or a hardening target without a certification claim? | Drives crypto modules, evidence, access control, logging, development and release qualification. | **OPEN OWNER DECISION** |
+| DEC-009 | What administrator authentication is required at first release: local accounts with MFA, enterprise SSO/SAML/OIDC, smart-card/PIV/CAC integration, or staged support? | Changes the identity provider, session model and operator workflow. | **OPEN OWNER DECISION** |
+| DEC-010 | What privilege model should the Agent use for system-wide inventory and administrative actions: one elevated service, least-privilege service plus narrowly scoped privileged helper, or a platform-specific hybrid? | Affects service design, installers, threat surface and supported actions. | **OPEN OWNER DECISION** |
+| DEC-011 | Should certificate renewal staging/activation be automatic under server policy, or should an administrator approve each device rotation (or only exceptions)? | The current server stages automatically when eligible, while parts of the roadmap describe operator approval. | **OPEN OWNER DECISION** |
+| DEC-012 | Is NATS intended only for optional server-internal messaging/health checks, or should it remain at all? Agent transport over NATS is not approved. | Determines whether to continue investing in the broker or keep the product's Agent channel as direct HTTPS. | **OPEN OWNER DECISION** |
+| DEC-013 | What customer control is required for inventory/telemetry retention, audit retention, data deletion/export and backup cadence? | Determines database growth, legal hold, reporting and restore behavior. | **OPEN OWNER DECISION** |
+| DEC-014 | What initial fleet size and availability target must be supported (single-host SQLite with tested limits, or a defined HA/remote-database requirement)? | SQLite remains the approved current database direction; scale/HA constraints must be measured before promising capacity. | **OPEN OWNER DECISION** |
+
+Decision order: DEC-005 through DEC-008 first, then administrator identity and Agent privilege, followed by renewal approval, NATS, data governance and scale. Ask and record answers one at a time; do not bundle unanswered choices into an implementation assumption.
+
+
+
 ---
 
 ## Current cross-repository readiness checkpoint — 2026-12-02
