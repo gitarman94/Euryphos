@@ -135,7 +135,7 @@ optional_policy(`
   gen_require(`
     type lo_netif_t;
   ')
-  allow euryphos_nats_t lo_netif_t:netif { ingress egress tcp_recv tcp_send };
+  allow euryphos_nats_t lo_netif_t:netif { ingress egress };
 ')
 allow euryphos_nats_t euryphos_nats_port_t:tcp_socket name_bind;
 manage_dirs_pattern(euryphos_nats_t, euryphos_nats_var_lib_t, euryphos_nats_var_lib_t)
@@ -178,7 +178,12 @@ systemd_exec_systemctl(euryphos_pki_t)
 allow euryphos_pki_t euryphos_unit_file_t:dir search_dir_perms;
 allow euryphos_pki_t euryphos_unit_file_t:file read_file_perms;
 allow euryphos_pki_t euryphos_unit_file_t:lnk_file { getattr read };
-allow euryphos_pki_t euryphos_unit_file_t:service { start stop status reload enable disable };
+optional_policy(`
+  gen_require(`
+    class service;
+  ')
+  allow euryphos_pki_t euryphos_unit_file_t:service { start stop status reload enable disable };
+')
 manage_lnk_files_pattern(euryphos_pki_t, euryphos_unit_file_t, euryphos_unit_file_t)
 
 # Protected-store operations use explicit ownership changes on their own files.
@@ -192,7 +197,7 @@ optional_policy(`
   gen_require(`
     type lo_netif_t;
   ')
-  allow euryphos_pki_t lo_netif_t:netif { ingress egress tcp_recv tcp_send };
+  allow euryphos_pki_t lo_netif_t:netif { ingress egress };
 ')
 allow euryphos_pki_t { euryphos_nats_port_t }:tcp_socket name_connect;
 allow euryphos_pki_t euryphos_nats_exec_t:file { getattr open read execute map execute_no_trans };
