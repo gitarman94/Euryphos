@@ -1,0 +1,88 @@
+# Euryphos Owner Working Agreement
+
+**Status:** Active project-governance instruction  
+**Applies to:** Euryphos Server and Euryphos-Agent repositories  
+**Purpose:** Keep implementation aligned with owner-approved requirements and make progress reviewable without overwhelming the owner.
+
+## 1. Approval is explicit
+
+Every material requirement, architecture choice, security control, default, timeout, retention period, scale target, network topology and operator workflow must be labelled:
+
+- **OWNER-APPROVED** — explicitly confirmed by the owner.
+- **CURRENT IMPLEMENTATION** — exists in code; this does not imply approval.
+- **PROPOSED — NOT APPROVED** — assistant recommendation or design proposal; do not implement as a requirement.
+- **OPEN OWNER DECISION** — implementation is blocked pending owner direction.
+- **SUPERSEDED** — replaced by a later owner-approved decision.
+
+A merged PR, passing test, existing code path or prior assistant statement is not evidence of owner approval.
+
+Do not silently convert proposals into requirements. Do not implement an OPEN OWNER DECISION. Ask the owner before making a material choice. If a safe implementation requires a temporary assumption, state it, isolate it, and obtain approval before it becomes a production behavior.
+
+## 2. Scale objective
+
+**OWNER-APPROVED OBJECTIVE:** Euryphos must be designed for effectively unbounded horizontal growth, with a theoretical target that may exceed one million managed endpoints. The owner does not accept 300,000 as a ceiling or fixed target.
+
+This is an architectural objective, not a claim that any current build can support infinite or million-device scale. No finite system can promise literal infinite capacity. The engineering obligation is to avoid arbitrary architectural ceilings, support horizontal partitioning/sharding and independently scalable services where needed, and validate capacity through progressively larger benchmarks. Any proposed scale architecture, partitioning model, broker, database, consistency model, deployment topology or capacity commitment requires owner review before it is treated as approved.
+
+Current implementation remains a single-node Debian 13 + SQLite reference deployment. It is not qualified for million-device scale. Do not silently replace SQLite or introduce a distributed database, cluster, broker, or multi-tenant topology; present the trade-offs and obtain approval.
+
+## 3. Communications boundary
+
+**OWNER-APPROVED:** Administrator browsers communicate with the administrator console only. Agents are headless services and communicate directly with server machine APIs over HTTPS. Agent operations must not depend on browser sessions, cookies, browser logins or browser-originated workflows.
+
+mTLS is not yet owner-approved. Agent NATS transport is not owner-approved. The current Agent API polling implementation is a description of existing code, not final approval of its delivery mechanism. Any change to HTTPS ingress, authentication, bootstrap, polling/push, NATS, proxying, ports or certificate topology requires owner review.
+
+## 4. Milestone and change discipline
+
+- Work in small, independently verifiable milestones.
+- Keep each milestone narrow; run relevant tests and update documentation with the implementation.
+- Maintain lifecycle and flow diagrams for server, ingress, Agent, identity, certificates, API, jobs, policy, storage, audit and deployment.
+- Keep the implementation backlog synchronized with actual code and test status.
+- Separate implemented, tested, production-qualified, proposed and owner-approved states.
+- Do not expand scope or begin a major architecture branch without approval.
+- Preserve the server and Agent repository boundary.
+
+## 5. Required response format after each work request
+
+Keep routine progress reports short. Do not produce thousands of words unless the owner asks for a detailed review.
+
+Use this compact structure:
+
+### Completed
+- What changed, including repository/file/PR/commit links where available.
+
+### Not completed
+- What could not be completed and why.
+
+### Approval needed
+- Only the specific decisions blocking the next step. Ask direct, numbered questions; do not bundle unrelated decisions.
+
+### Validation
+- Tests/checks run and their result; clearly identify anything not tested.
+
+### Documentation updated
+- Exact files and links. State whether diagrams/backlog/handoff changed.
+
+For a full audit or decision review, provide a separate detailed register. Do not repeat the full register in every milestone response.
+
+## 6. Cross-chat continuity
+
+Treat this document as the standing working instruction for future Euryphos chats. At the beginning of a continuation, retrieve the latest server and Agent handoffs, implementation backlog, lifecycle diagrams and owner decision register. Resume from repository state, not from an assumed prior assistant summary. Carry forward all OWNER-APPROVED decisions and unresolved questions. If repository state cannot be verified, say so rather than claiming work was done.
+
+## 7. Current explicit owner directions
+
+- Go server and Go Agent; no Rust/Python project dependencies.
+- SQLite is the current database direction.
+- Debian 13 Proxmox container is the reference server deployment.
+- No Docker Compose requirement.
+- Separate server and Agent repositories.
+- Browser is for the administrator console only.
+- Agents communicate directly with server APIs over HTTPS.
+- The scale objective is effectively unbounded horizontal scalability and may exceed one million endpoints; 300,000 is not a ceiling.
+- Endpoint certificate lifetime default: 365 days.
+- Endpoint renewal eligibility default: 90 days before expiry.
+- Both certificate timing values must be customer-configurable server settings.
+- Agent must provide a client-level GPS opt-out.
+- Personal use free; corporate use licensed (licensing details still require final review).
+
+This list does not imply approval of implementation details not explicitly stated here.
