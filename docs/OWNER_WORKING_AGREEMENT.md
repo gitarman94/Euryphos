@@ -78,6 +78,9 @@ Treat this document as the standing working instruction for future Euryphos chat
 - Separate server and Agent repositories.
 - Browser is for the administrator console only.
 - Agents communicate directly with server APIs over HTTPS.
+- **All Euryphos application ingress is HTTPS-only from first launch. Port 80 and plaintext HTTP listeners/fallbacks are prohibited.**
+- Initial Setup uses a customer-provided trusted server certificate when available; otherwise Setup generates and installs a self-signed server certificate so HTTPS is available immediately.
+- Setup must support routine certificate replacement/updates on every server. Invalid/missing certificate material must never trigger an HTTP fallback.
 - The scale objective is effectively unbounded horizontal scalability and may exceed one million endpoints; 300,000 is not a ceiling.
 - Endpoint certificate lifetime default: 365 days.
 - Endpoint renewal eligibility default: 90 days before expiry.
