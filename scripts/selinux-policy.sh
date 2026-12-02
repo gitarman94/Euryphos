@@ -98,6 +98,22 @@ euryphos_selinux_check_nats_port() {
   fi
 }
 
+euryphos_selinux_ensure_nats_port() {
+  local current
+  current="$(euryphos_selinux_custom_nats_port_type)" || return 1
+  if [[ "$current" == "euryphos_nats_port_t" ]]; then
+    return 0
+  fi
+  if [[ -n "$current" ]]; then
+    die "TCP port 4222 is covered by an operator-defined SELinux mapping ($current); refusing to replace it."
+    return 1
+  fi
+  semanage port -a -t euryphos_nats_port_t -p tcp 4222 || {
+    die "Could not add the Euryphos NATS SELinux port mapping."
+    return 1
+  }
+}
+
 # Remove only a legacy local override from the earlier installer adapter.
 # The current port label is part of the compiled policy module itself.
 euryphos_selinux_remove_legacy_nats_port() {
@@ -148,6 +164,7 @@ euryphos_selinux_install() {
   euryphos_selinux_check_nats_port || return 1
   euryphos_selinux_remove_legacy_fcontexts || return 1
   semodule -i "$module" || { die "Could not load the Euryphos SELinux policy module."; return 1; }
+  euryphos_selinux_ensure_nats_port || return 1
   euryphos_selinux_restore_contexts "$install_root" "$config_dir" "$data_dir" || return 1
   log "Dedicated Euryphos server, PKI-helper and NATS SELinux domains are installed."
 }
