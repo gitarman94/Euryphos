@@ -71,8 +71,7 @@ func TestParseTargetPreflight(t *testing.T) {
 		"__EURYPHOS_MEMORY_SOURCE__=cgroup memory limit\n" +
 		"__EURYPHOS_DISK_TOTAL_BYTES__=21474836480\n" +
 		"__EURYPHOS_DISK_FREE_BYTES__=10737418240\n" +
-		"__EURYPHOS_PORT_80__=free\n" +
-		"__EURYPHOS_PORT_8080__=free\n" +
+		"__EURYPHOS_PORT_443__=free\n" +
 		"__EURYPHOS_GITHUB_ACCESS__=https_verified\n" +
 		"__EURYPHOS_PACKAGE_MANAGER__=apt\n" +
 		"__EURYPHOS_PACKAGE_MIRRORS__=verified\n" +
@@ -84,7 +83,7 @@ func TestParseTargetPreflight(t *testing.T) {
 	if state.CPUCount != 4 || state.MemoryBytes != 4294967296 || state.DiskTotalBytes != 21474836480 || state.DiskFreeBytes != 10737418240 {
 		t.Fatalf("resource values were not parsed correctly: %+v", state)
 	}
-	if !state.Port80Available || !state.Port8080Available || state.GitHubAccess != "https_verified" || state.PackageMirrors != "verified" {
+	if !state.Port443Available || state.GitHubAccess != "https_verified" || state.PackageMirrors != "verified" {
 		t.Fatalf("connectivity values were not parsed correctly: %+v", state)
 	}
 }
@@ -97,15 +96,14 @@ func TestParseTargetPreflightRejectsMissingOrInvalidValues(t *testing.T) {
 }
 
 func TestValidateBasicInstallTarget(t *testing.T) {
-	base := targetState{Port80Available:true, Port8080Available:true, GitHubAccess:"https_verified", PackageMirrors:"verified"}
+	base := targetState{Port443Available:true, GitHubAccess:"https_verified", PackageMirrors:"verified"}
 	if err := validateBasicInstallTarget(base); err != nil {
 		t.Fatalf("valid target rejected: %v", err)
 	}
 	tests := []struct{name string; state targetState}{
-		{name:"port 80 conflict", state:targetState{Port80Available:false,Port8080Available:true,GitHubAccess:"https_verified"}},
-		{name:"port 8080 conflict", state:targetState{Port80Available:true,Port8080Available:false,GitHubAccess:"https_verified"}},
-		{name:"GitHub unreachable", state:targetState{Port80Available:true,Port8080Available:true,GitHubAccess:"unreachable",PackageMirrors:"verified"}},
-		{name:"APT mirrors failed", state:targetState{Port80Available:true,Port8080Available:true,GitHubAccess:"https_verified",PackageMirrors:"failed",PackageMirrorDetail:"APT signature check failed"}},
+		{name:"port 443 conflict", state:targetState{Port443Available:false,GitHubAccess:"https_verified",PackageMirrors:"verified"}},
+		{name:"GitHub unreachable", state:targetState{Port443Available:true,GitHubAccess:"unreachable",PackageMirrors:"verified"}},
+		{name:"APT mirrors failed", state:targetState{Port443Available:true,GitHubAccess:"https_verified",PackageMirrors:"failed",PackageMirrorDetail:"APT signature check failed"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
