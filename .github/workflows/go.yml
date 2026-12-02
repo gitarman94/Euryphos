@@ -97,6 +97,12 @@ jobs:
           grep -Fq 'euryphos-linux-amd64.rpm' .github/workflows/release.yml
           grep -Fq 'euryphos-linux-arm64.rpm' .github/workflows/release.yml
           grep -Fq 'actions/attest@' .github/workflows/release.yml
+          grep -Fq 'Verify provenance for every release asset before publication' .github/workflows/release.yml
+          grep -Fq 'gh attestation verify "$asset_path"' .github/workflows/release.yml
+          grep -Fq -- '--source-ref "$GITHUB_REF"' .github/workflows/release.yml
+          for asset in euryphos-linux-amd64.tar.gz euryphos-linux-arm64.tar.gz euryphos-linux-amd64.rpm euryphos-linux-arm64.rpm SHA256SUMS; do
+            grep -Fq "$asset" .github/workflows/release.yml
+          done
           grep -Fq 'rpm -qp --scripts' scripts/extract-rpm-payload.sh
           grep -Fq 'rpm -qp --triggerscripts' scripts/extract-rpm-payload.sh
           ! grep -Eq '^[[:space:]]*(rpm[[:space:]]+-i|dnf[[:space:]]+install[[:space:]].*euryphos)' scripts/*.sh
