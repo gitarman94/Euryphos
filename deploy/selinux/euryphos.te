@@ -180,7 +180,7 @@ systemd_exec_systemctl(euryphos_pki_t)
 allow euryphos_pki_t euryphos_unit_file_t:file read_file_perms;
 allow euryphos_pki_t euryphos_unit_file_t:lnk_file { getattr read };
 allow euryphos_pki_t euryphos_unit_file_t:service { start stop status reload enable disable };
-manage_lnk_files_pattern(euryphos_pki_t, systemd_unit_file_t, euryphos_unit_file_t)
+manage_lnk_files_pattern(euryphos_pki_t, systemd_unit_file_type, euryphos_unit_file_t)
 
 # Protected-store operations use explicit ownership changes on their own files.
 allow euryphos_pki_t self:capability { dac_override dac_read_search chown fowner fsetid };
@@ -205,8 +205,8 @@ optional_policy(`
 
 #
 # Enable/disable may create or remove only the two Euryphos service links.
-type_transition euryphos_pki_t systemd_unit_file_t:lnk_file euryphos_unit_file_t "euryphos.service";
-type_transition euryphos_pki_t systemd_unit_file_t:lnk_file euryphos_unit_file_t "euryphos-nats.service";
+type_transition euryphos_pki_t systemd_unit_file_type:lnk_file euryphos_unit_file_t "euryphos.service";
+type_transition euryphos_pki_t systemd_unit_file_type:lnk_file euryphos_unit_file_t "euryphos-nats.service";
 
 # Name-based transitions ensure new PKI directories/files created by the
 # root helper keep their role labels without relying on a later manual chcon.
