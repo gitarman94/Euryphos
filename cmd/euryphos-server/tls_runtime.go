@@ -93,31 +93,38 @@ func browserBootstrapTLSConfigFromMaterial(certPEM, keyPEM, rootsPEM []byte, ser
 	if err != nil {
 		return nil, err
 	}
-	if len(chain) != 1 || len(roots) != 1 || !bytes.Equal(chain[0].Raw, roots[0].Raw) {
-		return nil, errors.New("self-signed bootstrap requires the single server certificate to be the only explicit trust anchor")
+	if len(chain) != 2 || len(roots) != 1 || !bytes.Equal(chain[1].Raw, roots[0].Raw) {
+		return nil, errors.New("self-signed bootstrap requires a browser leaf followed by the single explicit trust anchor")
 	}
-	leaf := chain[0]
-	if !leaf.IsCA || !leaf.BasicConstraintsValid || !leaf.MaxPathLenZero || leaf.MaxPathLen != 0 ||
-		leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 || leaf.KeyUsage&x509.KeyUsageCertSign == 0 {
-		return nil, errors.New("self-signed bootstrap certificate must be a path-length-zero signing identity")
+	leaf, root := chain[0], chain[1]
+	if leaf.IsCA || !leaf.BasicConstraintsValid || leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 ||
+		leaf.KeyUsage&x509.KeyUsageCertSign != 0 {
+		return nil, errors.New("self-signed bootstrap browser leaf must be a non-CA digital-signature identity")
+	}
+	if !root.IsCA || !root.BasicConstraintsValid || !root.MaxPathLenZero || root.MaxPathLen != 0 ||
+		root.KeyUsage&x509.KeyUsageCertSign == 0 {
+		return nil, errors.New("self-signed bootstrap trust anchor must be a path-length-zero CA")
 	}
 	if len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != x509.ExtKeyUsageServerAuth || len(leaf.UnknownExtKeyUsage) != 0 {
-		return nil, errors.New("self-signed bootstrap certificate must contain only the serverAuth extended key usage")
+		return nil, errors.New("self-signed bootstrap browser leaf must contain only the serverAuth extended key usage")
 	}
 	if len(leaf.EmailAddresses) != 0 || len(leaf.URIs) != 0 {
-		return nil, errors.New("self-signed bootstrap certificate contains unsupported SAN types")
+		return nil, errors.New("self-signed bootstrap browser leaf contains unsupported SAN types")
 	}
-	if !now.Before(leaf.NotAfter) || now.Before(leaf.NotBefore) {
-		return nil, errors.New("self-signed bootstrap certificate is not currently valid")
+	if !now.Before(leaf.NotAfter) || now.Before(leaf.NotBefore) || !now.Before(root.NotAfter) || now.Before(root.NotBefore) {
+		return nil, errors.New("self-signed bootstrap certificate chain is not currently valid")
 	}
-	if err := leaf.CheckSignatureFrom(leaf); err != nil {
-		return nil, fmt.Errorf("self-signed bootstrap certificate is not self-signed: %w", err)
+	if err := root.CheckSignatureFrom(root); err != nil {
+		return nil, fmt.Errorf("self-signed bootstrap trust anchor is not self-signed: %w", err)
+	}
+	if err := leaf.CheckSignatureFrom(root); err != nil {
+		return nil, fmt.Errorf("self-signed bootstrap browser leaf is not signed by its trust anchor: %w", err)
 	}
 	if err := leaf.VerifyHostname(serverName); err != nil {
 		return nil, fmt.Errorf("self-signed bootstrap certificate does not match HTTPS server name %q: %w", serverName, err)
 	}
 	rootPool := x509.NewCertPool()
-	rootPool.AddCert(roots[0])
+	rootPool.AddCert(root)
 	if _, err := leaf.Verify(x509.VerifyOptions{
 		Roots: rootPool, CurrentTime: now, DNSName: serverName,
 		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
