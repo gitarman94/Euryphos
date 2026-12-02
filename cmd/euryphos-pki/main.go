@@ -157,9 +157,26 @@ func runEnsureMasterHTTPSIdentity(args []string) error {
 	key, keyErr := store.ReadMasterKey()
 	cert, certErr := store.ReadMasterCertificate()
 	keyMissing, certMissing := isPKIPathMissing(keyErr), isPKIPathMissing(certErr)
-	zero(key)
+	if keyErr == nil { defer zero(key) }
 	if keyErr == nil && certErr == nil {
-		return json.NewEncoder(os.Stdout).Encode(map[string]any{"status":"existing","server_name":*serverName})
+		now := time.Now().UTC()
+		var metadata pki.CertificateMetadata
+		roots, rootsErr := store.ReadTrustedRoots()
+		switch {
+		case rootsErr == nil:
+			metadata, err = pki.ValidateIdentityCertificate(cert, key, roots, identity, now)
+		case isPKIPathMissing(rootsErr):
+			metadata, err = pki.ValidateSelfSignedBrowserCertificate(cert, key, identity, now)
+		default:
+			err = fmt.Errorf("read Master HTTPS trust roots: %w", rootsErr)
+		}
+		if err != nil {
+			return fmt.Errorf("existing Master HTTPS identity is invalid for %s: %w", *serverName, err)
+		}
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{
+			"status":"existing","server_name":*serverName,
+			"fingerprint_sha256":metadata.FingerprintSHA256,"not_after":metadata.NotAfter,
+		})
 	}
 	if !(keyMissing && certMissing) {
 		return errors.New("Master HTTPS identity is incomplete; refusing to overwrite or silently replace existing certificate material. Use the certificate repair workflow.")
@@ -171,16 +188,15 @@ func runEnsureMasterHTTPSIdentity(args []string) error {
 	if err := store.StoreMasterCertificate(material.CertificatePEM); err != nil {
 		return fmt.Errorf("stored HTTPS key but could not store its certificate; preserve the partial state for explicit recovery: %w", err)
 	}
-	block, _ := pem.Decode(material.CertificatePEM)
-	if block == nil || block.Type != "CERTIFICATE" {
-		return errors.New("generated HTTPS identity did not contain a valid PEM certificate")
-	}
-	fingerprint := sha256.Sum256(block.Bytes)
+	metadata, err := pki.ValidateSelfSignedBrowserCertificate(
+		material.CertificatePEM, material.PrivateKeyPEM, identity, time.Now().UTC(),
+	)
+	if err != nil { return fmt.Errorf("validate generated Master HTTPS identity: %w", err) }
 	return json.NewEncoder(os.Stdout).Encode(map[string]any{
 		"status":"generated",
 		"server_name":*serverName,
-		"fingerprint_sha256":hex.EncodeToString(fingerprint[:]),
-		"not_after":time.Now().UTC().Add(365*24*time.Hour),
+		"fingerprint_sha256":metadata.FingerprintSHA256,
+		"not_after":metadata.NotAfter,
 	})
 }
 
