@@ -679,11 +679,12 @@ These are separate evidence levels.
 **Verified source/CI facts:**
 - Server Go tests and `go vet` passed in P1.7.1 run #46777867695, as did shell syntax, distro fixture tests, release packaging and the real NATS mTLS integration test. That run then failed the installer provenance contract because `scripts/install.sh` had Git mode `100644` while CI requires it to be executable. The file mode was corrected to `100755` on the active P1.7.1 branch in commit `4e84da46163fc64c6f9953ff1d169ed93a17591b`; new PR validation run #46778503843 was started and must pass before merge. Do not treat the failed run as a passing full workflow.
 - The agent's latest main-branch CI run #46304564469 passed its Go tests, vet, Linux build, Windows amd64 cross-build and macOS arm64 cross-build. This does not establish real OS runtime qualification.
-- The agent README correctly marks the client as early development and not production-ready. Its current implementation uses HTTP heartbeat/job polling; NATS agent transport, patch/software/configuration deployment, signed self-update, Windows service installation and native macOS support are not implemented.
+- The agent README correctly marks the client as early development and not production-ready. Its current implementation uses HTTP heartbeat/job polling; NATS agent transport, patch/software/configuration deployment, signed self-update, Windows service installation and native macOS support are not implemented. The agent release workflow now emits GitHub artifact attestations for release archives and checksums; CI validates this contract, but the agent installer does not yet verify the attestations.
 - The server README now reflects that P1.6.4.8 is merged in PR #37 and distinguishes the existing NATS service/Master client foundation from the still-missing agent NATS transport.
 
 **Defects corrected in this audit:**
 - Corrected the server installer executable bit rather than weakening or removing the CI check for signed SLSA provenance verification.
+- Normalized stale `go.mod`/`go.sum` metadata exposed by replacing CI's silent `go mod tidy` mutation with `go mod tidy -diff`; removed an unused indirect dependency and stale checksums. The same metadata check is now required by server validation and tagged-release workflows. The current full validation run #46779154956 passed the metadata check and is running tests; do not call it passed until the job completes.
 - Corrected stale server README status that described the already-merged P1.6.4.8 central audit work as still in progress.
 - Clarified the server/agent NATS implementation boundary and added a direct production-readiness warning.
 
