@@ -36,6 +36,10 @@ jobs:
           bash -n scripts/cluster-update.sh
           bash -n scripts/package-release.sh
           bash -n scripts/qualify-master-nats-systemd.sh
+          bash -n scripts/platform.sh
+          bash -n scripts/test-platform.sh
+      - name: Test distribution detection contract
+        run: bash scripts/test-platform.sh
 
       - name: Verify upgrade pre-flight precedes approval
         shell: bash

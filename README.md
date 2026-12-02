@@ -63,7 +63,7 @@ The existing EURYPHOS_API_LISTEN HTTP listener (TCP 80 by default) remains enabl
 - Go implementation; no Python or Rust runtime/dependency.
 - Embedded SQLite by default, with a deliberate database abstraction and future external backend.
 - Server and endpoint agent are separate repositories.
-- The current server installer and Setup preflight support Debian 13. The Go application is Linux-portable, but RHEL 9/10, Rocky Linux and AlmaLinux server installation, DNF/RPM packaging and SELinux integration are planned and not yet implemented.
+- Debian 13 remains the only supported server installation target. P1.7.1 is adding read-only distribution identification and fail-closed gating; RHEL 9/10, Rocky Linux and AlmaLinux are recognized but remain unsupported until DNF/RPM packaging and SELinux integration are implemented and qualified.
 - No Docker Compose requirement.
 - Personal use is free under the repository's custom Euryphos Personal Use License; corporate use requires a separate written commercial license. Third-party components retain their own licenses.
 - Keep the product and documentation compact, preserve customer data across upgrades, and prioritize bounded resource use and truthful operational status.
