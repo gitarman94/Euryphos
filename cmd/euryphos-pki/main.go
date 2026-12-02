@@ -180,7 +180,6 @@ func runExportMasterCertificate(args []string) error {
 	cert, err := store.ReadMasterCertificate()
 	if err != nil { return fmt.Errorf("read Master HTTPS certificate: %w", err) }
 	if len(cert) == 0 || len(cert) > pki.MaxPEMBytes { return errors.New("Master HTTPS certificate is empty or oversized") }
-	if _, err := pki.ParsePublicCertificateChain(cert); err != nil { return err }
 	_, err = os.Stdout.Write(cert)
 	return err
 }
