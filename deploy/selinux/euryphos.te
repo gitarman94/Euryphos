@@ -53,7 +53,11 @@ type euryphos_nats_key_t;
 files_type(euryphos_nats_key_t)
 
 type euryphos_unit_file_t;
-systemd_unit_file(euryphos_unit_file_t)
+gen_require(`
+  attribute systemd_unit_file_type;
+')
+typeattribute euryphos_unit_file_t systemd_unit_file_type;
+files_type(euryphos_unit_file_t)
 
 #
 # Only the broker's local TCP port receives a product-specific port label.
