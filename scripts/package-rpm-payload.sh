@@ -66,7 +66,12 @@ install -m 0644 "%{_payload_dir}/VERSION" "%{buildroot}/usr/share/euryphos/VERSI
 %attr(0644,root,root) /usr/share/euryphos/VERSION
 SPEC
 sed -i "s/@RPM_VERSION@/$RPM_VERSION/g; s/@RPM_ARCH@/$RPM_ARCH/g" "$SPEC"
-rpmbuild -bb --target "$RPM_ARCH-redhat-linux" --define "_topdir $TOPDIR" --define "_payload_dir $PAYLOAD_DIR" "$SPEC"
+# This is a transport RPM, not a compiler package: preserve prebuilt Go binaries byte-for-byte.
+rpmbuild -bb --target "$RPM_ARCH-redhat-linux" \
+  --define "_topdir $TOPDIR" \
+  --define "_payload_dir $PAYLOAD_DIR" \
+  --define "__os_install_post %{nil}" \
+  "$SPEC"
 mapfile -t built_rpms < <(find "$TOPDIR/RPMS" -type f -name '*.rpm' -print)
 [[ ${#built_rpms[@]} -eq 1 ]] || { echo "Expected exactly one generated RPM." >&2; exit 1; }
 built="${built_rpms[0]}"
