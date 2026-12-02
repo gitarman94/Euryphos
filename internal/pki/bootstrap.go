@@ -46,6 +46,7 @@ func GenerateSelfSignedBrowserCertificate(identity Identity, now time.Time) (Boo
 	if err != nil {
 		return BootstrapBrowserMaterial{}, fmt.Errorf("generate temporary browser CA key: %w", err)
 	}
+	defer caKey.D.SetInt64(0)
 	serverKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return BootstrapBrowserMaterial{}, fmt.Errorf("generate Master browser TLS key: %w", err)
