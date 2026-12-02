@@ -173,6 +173,7 @@ Not included: automatic activation, cluster routing, NATS business subjects/prod
 - First-run fallback uses a temporary P-256 bootstrap CA to sign a non-CA Master HTTPS leaf. The CA signing key is discarded; the protected store receives the Master leaf key, leaf-plus-CA certificate chain and CA-only trust bundle. The Master TLS leaf cannot sign endpoint/service certificates. Provisioning is create-once and idempotent.
 - The workstation Setup UI now binds only to loopback and serves HTTPS with an ephemeral in-memory certificate whose SANs cover localhost and the selected loopback address. Its key is not persisted or reused for the remote Master.
 - Setup target preflight checks TCP 443. The distinct Setup, browser-authentication, Agent API, SQLite, NATS and PKI lifecycles remain separate in `SYSTEM_LIFECYCLE_FLOWS.md`.
+- **Blocking integration gap:** `cmd/euryphos-setup/http.go` still uses `http://127.0.0.1:80` for the post-install health check and first-administrator bootstrap. The new server listener does not bind port 80. Convert both calls to HTTPS with certificate/hostname verification and add Setup integration tests.
 
 **Tests added/updated**
 - Bootstrap certificate generation and validation verifies a non-CA server leaf, a separate path-length-zero CA root, exact DNS/IP SANs, key usage, EKU and trust chain.
@@ -182,7 +183,7 @@ Not included: automatic activation, cluster routing, NATS business subjects/prod
 
 **Remaining gates**
 1. CI must pass on the final branch head, including `go test ./...`, `go vet ./...`, shell syntax, release build and cross-platform Setup builds.
-2. Run a clean install and upgrade against disposable Debian 13 targets; verify bound listeners, certificate trust, browser access, Agent HTTPS requests, health checks, systemd restart and recovery from invalid/partial PKI state.
+2. Convert Setup's remote health and first-admin calls to CA-verified HTTPS; test both paths. Then run clean install and upgrade on disposable Debian 13 targets and verify listeners, trust, browser access, Agent HTTPS, service restart and invalid/partial-PKI recovery.
 3. Owner review is required for the separate bootstrap-CA/server-leaf design (the approved requirement says self-signed HTTPS fallback, but the leaf-vs-local-CA topology was previously an open design choice) and the local Setup browser warning experience.
 4. The routine certificate replacement lifecycle remains separately governed by P1.6.4; this milestone does not replace or declare it production-qualified.
 
