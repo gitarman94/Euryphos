@@ -4,6 +4,19 @@
 **Snapshot:** 2026-12-02
 **Purpose:** Describe how an endpoint renews its device mTLS certificate without interrupting its current authenticated connection, and what remains before rotation is complete.
 
+## Owner-approved certificate policy
+
+**OWNER-APPROVED (DEC-003):**
+- Endpoint leaf-certificate lifetime default: **365 days**.
+- Renewal eligibility window default: **90 days before expiry**.
+- Both values must be customer-configurable through server-side settings.
+- If a certificate is already within the configured renewal window, it should become eligible as soon as possible.
+
+**CURRENT IMPLEMENTATION — NOT THE APPROVED FINAL POLICY:** the present PKI code has a hard-coded 90-day leaf lifetime, and the server renewal-staging endpoint has a hard-coded 30-day eligibility window. These values must not be described as the approved policy or silently retained as customer defaults. A follow-up milestone must implement validated server-side settings with the approved defaults and test boundary behavior.
+
+**OPEN OWNER DECISION (DEC-011):** whether normal renewal staging/activation is automatic under server policy or requires administrator approval per device (or only for exceptions). Current automatic staging behavior is implementation, not approval of the final operator workflow.
+
+## Current implementation status
 ## Current implementation status
 
 | Slice | State | Evidence |
@@ -27,7 +40,7 @@ flowchart TD
     B -- Yes --> C[Read and validate active key, CSR and certificate]
     C --> D{Active certificate valid?}
     D -- No / expired --> R[Stop renewal; require administrator recovery]
-    D -- Yes --> E{Expiry within 30 days?}
+    D -- Yes --> E{Expiry within configured renewal window? (current code: hard-coded 30 days; target default: configurable 90 days)}
     E -- No --> F[Keep active identity; check again on a later cycle]
     E -- Yes --> G[Create or reuse protected staged P-256 key and CSR]
     G --> H[Validate staged key and exact device-URI CSR]
@@ -79,7 +92,7 @@ sequenceDiagram
     Note over Agent,TLS: Current active client certificate; no bearer Authorization header
     TLS->>API: Forward only after verified TLS client authentication
     API->>DB: Check approved canonical device and active certificate record
-    API->>API: Check not expired and within 30-day renewal window
+    API->>API: Check not expired and within the configured renewal window (current code hard-codes 30 days)
     API->>PKI: Validate exact device CSR and issue replacement
     PKI-->>API: Leaf plus issuing intermediate
     API->>API: Validate certificate identity, dates and extended lifetime
@@ -103,7 +116,7 @@ The request is accepted only when all of the following hold:
 1. The TLS client certificate has already passed the dedicated listener's certificate-chain, device URI, registered fingerprint and current revocation checks.
 2. The device is approved, canonical and not merged into another device.
 3. The registered active certificate is not database-revoked and has not expired.
-4. The current certificate expires within the 30-day renewal window.
+4. The current certificate expires within the current hard-coded 30-day window. Replace this with the owner-approved configurable 90-day default before production rollout.
 5. The submitted CSR is bounded and cryptographically valid for the exact server-assigned device identity.
 6. The issued replacement is currently valid and expires later than the active certificate's recorded expiry.
 
