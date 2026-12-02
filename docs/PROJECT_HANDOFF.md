@@ -6,6 +6,8 @@
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
 
+> **CURRENT OPERATING RULE — OWNER-APPROVED DEC-052:** Euryphos application access must use verified HTTPS from first launch. Never configure HTTP, TCP 80, HTTP loopback health checks or HTTP Setup handoffs. The old listener and port-80 commands recorded in historical milestone notes below describe earlier default-main snapshots only; they are not valid deployment instructions.
+
 This document deliberately consolidates the product definition, architecture decisions, implementation status, requirements, roadmap, test state, and AI continuation instructions. Keep the documentation set small: this file is the detailed handoff; the repository README is the short public-facing overview. Do not recreate separate roadmap, status, architecture, support, or installer Markdown documents.
 
 ## Owner approval and decision-status rules
@@ -39,7 +41,7 @@ The following records separate confirmed direction from current implementation a
 ### Current implementation facts — not approval
 
 - The Agent requires HTTPS and rejects the retired `allow_insecure_http` configuration field; the installer removes that legacy field during maintenance.
-- **IMPLEMENTATION IN PR #51 — NOT YET MERGED/QUALIFIED:** one mandatory HTTPS application listener serves browser UI/API, enrollment, Agent machine API and Setup handoff routes; the plaintext compatibility listener is removed. Setup activation health checks and Maintenance handoff/PKI audit requests use verified HTTPS. Initial self-signed server certificate provisioning and existing-certificate identity validation are included. PR CI corrections are pending; Debian 13 real-host qualification remains open.
+- **IMPLEMENTATION IN PR #51 — NOT YET MERGED/DEPLOYED:** one mandatory HTTPS application listener serves browser UI/API, enrollment, Agent machine API and Setup handoff routes; the plaintext compatibility listener is removed. Setup health, first-admin bootstrap, Maintenance handoff and PKI audit requests use verified HTTPS. Server Go validation passed run #46965687048. Agent PR #12 removes the persisted HTTP exception; its fresh CI is still running. Debian 13 real-host qualification remains open.
 - Device mTLS support exists in both repositories, but the dedicated server listener is disabled by default and the Agent uses it only when explicitly configured. The current default path still permits bearer-authenticated device requests.
 - The current PKI code has a hard-coded 90-day endpoint leaf lifetime; the server renewal-staging endpoint has a hard-coded 30-day eligibility window. These are implementation values, not the approved customer policy in DEC-003.
 - NATS broker/Master health-probe foundations exist. Persistent NATS Agent transport is not implemented.
@@ -1098,7 +1100,7 @@ Both purge actions require an interactive terminal and the exact typed phrase `D
 
 The Bash terminal UI checks effective CPU capacity (including cgroup quota when exposed), container RAM (cgroup v2/v1 limit, falling back to visible `/proc/meminfo` when the LXC ceiling is unavailable), and total/free bytes on the filesystem containing `/var/lib/euryphos`. An unavailable cgroup memory limit is an informational note, not a resource warning; the fallback reading is explicitly not presented as a verified CT limit. Disk thresholds use decimal GB to match Proxmox disk allocation units, while displayed capacities remain GiB. Baseline guidance: 2 vCPU, 2 GiB RAM, 10 GB disk with 5 GB free; recommended starting point: 4 vCPU for larger fleets/concurrent work, 4 GiB RAM, 20 GB disk with 10 GB free. Resource findings are displayed before apt or Go build work and do not create resource-specific prompts; an existing-server upgrade has the two maintenance approvals described above. The installer does not modify Proxmox resource settings. These are small-test starting points, not a production capacity guarantee.
 
-The server uses `EURYPHOS_LISTEN=0.0.0.0:8080` for the IPv4-only web UI and `EURYPHOS_API_LISTEN=0.0.0.0:80` for the IPv4-only agent/API listener. Both sockets are opened explicitly with Go's `tcp4` network. The installer verifies `/api/health` on the API listener and `/login` on the UI listener, then prints IPv4 addresses only. The agent's `ServerURL` must be the API base URL, `http://<server-host>` when the API uses port 80. Browser API requests use credentialed CORS restricted to the same hostname and configured UI port. The default `EURYPHOS_COOKIE_SECURE=true` means authenticated browser sessions require HTTPS. Configure a trusted HTTPS reverse proxy before normal use or external exposure; the installer does not configure DNS, TLS, firewall rules, or the proxy.
+**Historical deployment snapshot — SUPERSEDED by DEC-052:** earlier builds used separate HTTP UI and port-80 Agent/API listeners. Do not use `EURYPHOS_LISTEN`, `EURYPHOS_API_LISTEN`, or `http://<server-host>`. The HTTPS-only implementation uses one application origin set by `EURYPHOS_HTTPS_LISTEN` and `EURYPHOS_HTTPS_SERVER_NAME`; the console, browser API, Agent API, enrollment, health and Setup handoff share it. The current server security PR migrates the installer and all local health checks to certificate-verified HTTPS. DNS/SAN, client trust distribution and reverse-proxy termination remain explicit deployment design/qualification items.
 
 ### Non-data-destructive upgrade contract
 
@@ -1109,8 +1111,8 @@ The server uses `EURYPHOS_LISTEN=0.0.0.0:8080` for the IPv4-only web UI and `EUR
 5. Never overwrite the live DB, config file, generated tokens, or agent device credentials as part of binary installation.
 6. Install the release into a new immutable version directory, switch `current` using an atomic symlink rename, and reload systemd's unit definitions.
 7. Restart only `euryphos.service` when it was active before the update. If it was inactive, preserve that state. A first install starts the new service.
-8. On an active service, verify `GET http://127.0.0.1:80/api/health` plus `GET http://127.0.0.1:8080/login` locally (or the configured listener ports).
-9. If startup/health fails, stop the new process, restore the prior symlink and service unit, remove stale WAL/SHM sidecars, restore the SQLite backup, and restart the old version.
+8. On an active service, verify `GET https://<configured-server-name>:<configured-port>/api/health` and `/login` using the installed CA trust bundle or the exact explicitly provisioned self-signed server certificate. Preserve normal hostname and chain verification.
+9. If startup/health fails, stop the new process, restore the prior files and database snapshot. **Do not restart a pre-DEC-052 release that would re-open plaintext HTTP; leave it stopped and report the security-blocking rollback state.**
 10. Keep the pre-upgrade backup for manual recovery even after a successful upgrade.
 11. Do not reboot the Debian container or Proxmox hypervisor for an application-only change. Prompt before rebooting the Debian container only when the OS reports `/run/reboot-required`; never reboot automatically.
 
@@ -1118,8 +1120,8 @@ A version's Go schema initializer may only make compatible additive changes auto
 
 ### Environment configuration
 
-- `EURYPHOS_LISTEN` — browser web UI listen address; default `:8080`.
-- `EURYPHOS_API_LISTEN` — agent/API listen address; default `:80`. The installer adds this setting to existing configuration without changing database settings.
+- `EURYPHOS_HTTPS_LISTEN` — mandatory HTTPS application listener; default `0.0.0.0:443`.
+- `EURYPHOS_HTTPS_SERVER_NAME` — mandatory DNS name or IP address that must match the server certificate SAN. No HTTP listener setting exists.
 - `EURYPHOS_DB_PATH` — SQLite file; installer default `/var/lib/euryphos/euryphos.db`.
 - Local account records, password hashes, user roles, and browser sessions are stored in SQLite. No setup/recovery code table or global administrator/enrollment bearer token is used.
 - `EURYPHOS_AUTO_MIGRATE` — Go schema initialization/compatibility upgrade toggle; default true.
@@ -1127,7 +1129,7 @@ A version's Go schema initializer may only make compatible additive changes auto
 - `EURYPHOS_JOB_STALE_SECONDS` — running-job heartbeat visibility grace, default 180, allowed 60–86400 seconds. Overdue is observational only and never causes automatic requeue.
 - `EURYPHOS_COOKIE_SECURE` — secure cookie behavior; installed default true.
 
-Never expose unencrypted HTTP directly to untrusted networks. Terminate TLS at a correctly configured trusted proxy. Forwarded client-IP headers must be honored only from explicitly configured trusted proxies.
+Never expose or configure plaintext HTTP for any Euryphos application path, including loopback. TLS termination at Euryphos is the current implementation branch; customer proxy termination still requires an explicit reviewed design and strict trusted-proxy handling.
 
 ## 12. AI continuation and change-control instructions
 
@@ -1146,7 +1148,7 @@ When continuing this work after chat history loss:
 
 ### Immediate next task
 
-1. On a disposable Debian 13 or Ubuntu Linux endpoint, run the public `Euryphos-Agent` installer as root. Supply `http://<server-host>` as the server URL while the API listener uses port 80, then enter a username/password for an active administrator or enrollment-only account when prompted. The credentials are used for the one enrollment request and are not saved in the agent config; only the new endpoint's unique device credential is retained. Approve the pending device in the console and verify heartbeat, all five inventory categories, observation times, normalized server records, and device detail. Then run `inventory.refresh` and one safe service-control action.
+1. After both HTTPS-only PRs are merged, on a disposable Debian 13 server and Linux endpoint, install the Server with its configured HTTPS DNS name/IP. Export the public server certificate/trust bundle and provision it through the Agent installer's `--server-ca-file` option. Supply `https://<configured-server-name>` as the Agent server URL and then enter an authorized enrollment username/password when prompted. The credentials are used for the one enrollment request and are not saved in the agent config; only the new endpoint's unique device credential is retained. Approve the pending device in the console and verify heartbeat, all five inventory categories, observation times, normalized server records, and device detail. Then run `inventory.refresh` and one safe service-control action.
 2. Test the Linux agent's restart, reboot persistence, upgrade identity preservation, failed-upgrade rollback, repair, preserving uninstall, and purge only in a disposable VM. The installer is new and none of these runtime paths is yet qualified.
 3. Repeat the end-to-end server-agent workflow on a disposable Windows VM. There is no Windows installer/service integration yet; use a controlled development launch and record exact OS/commit evidence.
 4. Complete the remaining server CT lifecycle qualification: verify user/account and device credential preservation across upgrade, SQLite backup contents and restore, `reset-password` operation against a running service, `reinstall --preserve-data`, data-preserving uninstall/reinstall, failed-upgrade rollback, reboot persistence, and disk-full/backup-failure handling. Test purge only in a disposable CT.
