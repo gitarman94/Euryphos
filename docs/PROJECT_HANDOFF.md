@@ -2018,15 +2018,41 @@ Implementation:
 
 This is source/CI implementation, not target certification. No live RHEL/Rocky/AlmaLinux host, AVC review, service relabel/reboot, upgrade or rollback drill has been completed.
 
-### P1.7.2.4a — Tagged-release provenance preflight
+### P1.7.2.4a.1 — Tagged-release provenance gate (merged PR #42)
 
-The release workflow performs an additional prepublication gate after generating GitHub/SLSA attestations. It checks that the runner's GitHub CLI supports strict verification and validates the provenance for each of the four architecture-specific tar/RPM assets plus SHA256SUMS. Verification is pinned to this repository's release workflow, the exact pushed tag ref, the SLSA provenance predicate, GitHub Actions OIDC issuer and GitHub-hosted runners. The Go validation workflow statically guards the presence of this check and its complete five-asset list.
+PR #42 merged at `c56d06572ba34c2d9bdaab84e12067a6ded24a83`. The tagged-release workflow verifies provenance after generating attestations and before publishing. It verifies each of the four Linux tar/RPM assets and `SHA256SUMS`, pinned to this repository's release workflow, exact pushed tag ref, SLSA provenance predicate, GitHub Actions OIDC issuer and GitHub-hosted runners. The Go CI workflow checks that the gate and five asset names remain present. PR validation runs #46873007453 and #46872981409 passed. Post-merge main run #46873868708 was still running at the last status check; verify its final conclusion.
 
-This is workflow hardening only. It does not establish that a release candidate has been published or consumed successfully. P1.7.2.4a remains open until an approved tag runs the release workflow, all published asset digests and attestations are verified, and the RPM is installed on a disposable RHEL-compatible VM through the normal installer path. Verify that SELinux remains in its original mode and that no RPM scriptlets execute. No production host is to be used.
+This is a code/CI milestone only. No release tag was created, and no published assets or disposable VM were qualified.
 
-### P1.7.2.4 — Real target qualification (next)
+### P1.7.2.4a.2 — Publish and verify an approved release candidate (next release gate)
 
-Run disposable clean-install, upgrade, rollback, restore, reboot recovery, uninstall and SELinux denial/AVC drills on RHEL 9/10, Rocky 9/10 and AlmaLinux 9/10, alongside Debian 13 reference testing. Verify service domains, actual executable transitions, SQLite/data access, NATS mTLS, PKI role isolation, systemd recovery hooks and operator port mapping on each supported minor release. Confirm the exact minor-version support matrix before declaring a platform supported. The first tagged RPM release must exercise signed publication and installation from published assets. No RHEL-family runtime support is certified until those drills pass.
+Create one explicitly approved semantic-version tag. Confirm that the public release has both architecture tar archives, both architecture RPMs and `SHA256SUMS`; verify all five SLSA attestations against the exact tag and verify all four payload digests. Do not combine this with a target install. No production release tag is to be created without explicit version approval.
+
+### P1.7.2.4a.3 — Disposable RPM artifact-consumption smoke
+
+On one disposable RHEL-compatible VM with console recovery, run the normal installer path against the published RPM release. Verify correct architecture selection, provenance/checksum validation, strict RPM metadata and scriptlet rejection, safe payload staging and SELinux module handling while preserving the original SELinux mode. This does not complete full RHEL-family qualification.
+
+### P1.7.2.4b — Debian 13 reference qualification (four gates)
+
+- **4b.1 clean install/service smoke:** APT/tar path, service ownership, health checks and SQLite read/write; confirm no RHEL SELinux module is loaded.
+- **4b.2 product upgrade/rollback:** one upgrade plus injected activation failure and rollback; no host OS or unrelated package changes.
+- **4b.3 SQLite backup/restore:** restore a consistent snapshot and verify integrity, foreign keys, administrator invariants, application data and audit records.
+- **4b.4 reboot recovery/uninstall:** interrupted-operation recovery, reboot behavior and removal of Euryphos-owned resources without damaging retained data or unrelated system state.
+
+### P1.7.2.4c — First enforcing RHEL 9 qualification (four gates)
+
+- **4c.1 clean install:** DNF, scriptless RPM staging, policy install, labels, executable transitions and startup under SELinux Enforcing.
+- **4c.2 runtime confinement:** SQLite writes, NATS mTLS, PKI role isolation and expected AVC allow/deny behavior.
+- **4c.3 upgrade/rollback/reboot:** upgrade, injected failure, rollback and reboot recovery.
+- **4c.4 uninstall/policy cleanup:** remove Euryphos-owned services, policy and labels while preserving unrelated administrator resources.
+
+Do not use `setenforce 0`, permissive policy declarations or generated `audit2allow` rules to make a qualification pass.
+
+### P1.7.2.4d — Red Hat-family platform expansion (one clean-install gate per OS)
+
+Qualify clean install separately on RHEL 10, Rocky Linux 9, Rocky Linux 10, AlmaLinux 9 and AlmaLinux 10. Record exact image/minor version, architecture, DNF/RPM/SELinux policy versions and AVC evidence. After a clean-install gate passes, run the applicable upgrade/recovery/uninstall suite for that OS. A result on one distribution never certifies another.
+
+**External qualification prerequisites:** approved release tag/version; disposable VMs for the OS being tested; console/recovery access; test-only credentials and no production data. If a VM is unavailable, mark only that target gate blocked and continue safe independent work. CI is not a substitute for target results.
 
 ## P1.7.1 — Distribution identification and fail-closed support gate (merged PR #38)
 
