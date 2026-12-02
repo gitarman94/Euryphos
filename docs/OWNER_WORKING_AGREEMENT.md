@@ -1,95 +1,75 @@
 # Euryphos Owner Working Agreement
 
-**Status:** Active project-governance instruction  
-**Applies to:** Euryphos Server and Euryphos-Agent repositories  
-**Purpose:** Keep implementation aligned with owner-approved requirements and make progress reviewable without overwhelming the owner.
+**Applies to:** Euryphos Server and Euryphos-Agent
 
-## 1. Approval is explicit
+## 1. Decision status
 
-Every material requirement, architecture choice, security control, default, timeout, retention period, scale target, network topology and operator workflow must be labelled:
+Label material requirements and implementation choices:
 
 - **OWNER-APPROVED** — explicitly confirmed by the owner.
-- **CURRENT IMPLEMENTATION** — exists in code; this does not imply approval.
-- **PROPOSED — NOT APPROVED** — assistant recommendation or design proposal; do not implement as a requirement.
-- **OPEN OWNER DECISION** — implementation is blocked pending owner direction.
-- **SUPERSEDED** — replaced by a later owner-approved decision.
+- **CURRENT IMPLEMENTATION** — verified in source; not automatically approved.
+- **PROPOSED — NOT APPROVED** — requires owner approval before implementation.
+- **OPEN OWNER DECISION** — dependent work remains blocked.
+- **SUPERSEDED** — replaced by a later decision.
 
-A merged PR, passing test, existing code path or prior assistant statement is not evidence of owner approval.
+Record each material decision with its scope, affected components, defaults, consequences and implementing milestone. Do not infer approval from code, a merged PR, CI or silence.
 
-Do not silently convert proposals into requirements. Do not implement an OPEN OWNER DECISION. Ask the owner before making a material choice. If a safe implementation requires a temporary assumption, state it, isolate it, and obtain approval before it becomes a production behavior.
+## 2. Product and architecture direction
 
-## 2. Scale objective
+- Design for horizontal growth beyond one million endpoints. This is an architectural objective, not a current capacity claim.
+- The current reference deployment is one Debian 13 server or Proxmox container with SQLite.
+- Keep the Server and Agent in separate Go repositories.
+- Administrator access is through the browser console. Agents call the machine API directly over HTTPS.
+- All application ingress is HTTPS-only from first launch. Port 80 and plaintext fallbacks are prohibited (DEC-052).
+- Device mTLS, Agent-to-NATS transport, database replacement, clustering, proxy topology and certificate hierarchy details require explicit approval where not already decided.
+- Initial Setup uses a trusted customer certificate when available; otherwise it provisions a self-signed server identity. Missing or invalid identity blocks startup.
+- Setup must support server certificate replacement without reinstalling Euryphos.
+- Endpoint certificate defaults are 365-day lifetime and 90-day renewal eligibility; both are customer-configurable.
+- Agent GPS collection must have a client-level opt-out.
+- Personal use is free; corporate use requires a commercial licence. Final licence terms remain open.
 
-**OWNER-APPROVED OBJECTIVE:** Euryphos must be designed for effectively unbounded horizontal growth, with a theoretical target that may exceed one million managed endpoints. The owner does not accept 300,000 as a ceiling or fixed target.
+## 3. Operator experience
 
-This is an architectural objective, not a claim that any current build can support infinite or million-device scale. No finite system can promise literal infinite capacity. The engineering obligation is to avoid arbitrary architectural ceilings, support horizontal partitioning/sharding and independently scalable services where needed, and validate capacity through progressively larger benchmarks. Any proposed scale architecture, partitioning model, broker, database, consistency model, deployment topology or capacity commitment requires owner review before it is treated as approved.
+Keep the normal workflow to install, secure, connect, manage and maintain. Expose internal architecture only when it creates a real customer decision. Operator-facing errors must identify the failure, system state and corrective action. Destructive or security-sensitive operations require review, authorization, audit and a tested recovery path.
 
-Current implementation remains a single-node Debian 13 + SQLite reference deployment. It is not qualified for million-device scale. Do not silently replace SQLite or introduce a distributed database, cluster, broker, or multi-tenant topology; present the trade-offs and obtain approval.
+## 4. Delivery discipline
 
-## 3. Communications boundary
+- Deliver small, independently verifiable milestones.
+- Keep necessary implementation, tests and documentation together in one focused PR.
+- Maintain separate lifecycles for Server, ingress, Setup, Agent, identity, API, jobs, storage, messaging and deployment.
+- Label implementation, CI validation and real-target qualification separately.
+- Preserve the repository boundary: Server changes stay in Euryphos; Agent changes stay in Euryphos-Agent.
+- Avoid unrelated refactoring, duplicate documentation and unapproved scope expansion.
+- Update the backlog and handoff from verified repository state after each milestone.
 
-**OWNER-APPROVED:** Administrator browsers communicate with the administrator console only. Agents are headless services and communicate directly with server machine APIs over HTTPS. Agent operations must not depend on browser sessions, cookies, browser logins or browser-originated workflows.
+## 5. Progress reporting
 
-mTLS is not yet owner-approved. Agent NATS transport is not owner-approved. The current Agent API polling implementation is a description of existing code, not final approval of its delivery mechanism. Any change to HTTPS ingress, authentication, bootstrap, polling/push, NATS, proxying, ports or certificate topology requires owner review.
+Keep routine reports concise. Use:
 
-## Operator simplicity
+- **Completed** — change and PR/commit link.
+- **Remaining** — unfinished work and blocker.
+- **Approval needed** — only decisions that block the next step.
+- **Validation** — checks passed and checks outstanding.
+- **Documentation** — exact files updated.
 
-The product and its documentation must present a small number of clear workflows: install, secure, connect, manage and maintain. Do not expose internal architecture choices to administrators unless they must make a real customer decision. Do not present proposed or unimplemented features as available configuration choices. Keep the normal path guided, explain failures in actionable language, and retain detailed engineering diagrams as a secondary reference rather than the first thing an operator must understand.
+Provide a detailed issue register only when requested.
 
-## 4. Milestone and change discipline
+## 6. Continuation
 
-- Work in small, independently verifiable milestones.
-- Keep each milestone narrow; run relevant tests and update documentation with the implementation.
-- Maintain lifecycle and flow diagrams for server, ingress, Agent, identity, certificates, API, jobs, policy, storage, audit and deployment.
-- Keep the implementation backlog synchronized with actual code and test status.
-- Separate implemented, tested, production-qualified, proposed and owner-approved states.
-- Do not expand scope or begin a major architecture branch without approval.
-- Preserve the server and Agent repository boundary.
+Resume from the latest repositories, not from a prior chat summary. Review the README, handoff, backlog, lifecycle reference and owner decisions. Confirm branch, PR, commit and validation status before making changes. If repository state cannot be verified, report that limitation.
 
-## 5. Required response format after each work request
+## 7. Current owner-approved requirements
 
-Keep routine progress reports short. Do not produce thousands of words unless the owner asks for a detailed review.
-
-Use this compact structure:
-
-### Completed
-- What changed, including repository/file/PR/commit links where available.
-
-### Not completed
-- What could not be completed and why.
-
-### Approval needed
-- Only the specific decisions blocking the next step. Ask direct, numbered questions; do not bundle unrelated decisions.
-
-### Validation
-- Tests/checks run and their result; clearly identify anything not tested.
-
-### Documentation updated
-- Exact files and links. State whether diagrams/backlog/handoff changed.
-
-For a full audit or decision review, provide a separate detailed register. Do not repeat the full register in every milestone response.
-
-## 6. Cross-chat continuity
-
-Treat this document as the standing working instruction for future Euryphos chats. At the beginning of a continuation, retrieve the latest server and Agent handoffs, implementation backlog, lifecycle diagrams and owner decision register. Resume from repository state, not from an assumed prior assistant summary. Carry forward all OWNER-APPROVED decisions and unresolved questions. If repository state cannot be verified, say so rather than claiming work was done.
-
-## 7. Current explicit owner directions
-
-- Go server and Go Agent; no Rust/Python project dependencies.
-- SQLite is the current database direction.
-- Debian 13 Proxmox container is the reference server deployment.
+- Go for Server and Agent; no Rust or Python project dependencies.
+- SQLite as the current database.
+- Debian 13 Proxmox container as the reference server deployment.
 - No Docker Compose requirement.
-- Separate server and Agent repositories.
-- Browser is for the administrator console only.
-- Agents communicate directly with server APIs over HTTPS.
-- **All Euryphos application ingress is HTTPS-only from first launch. Port 80 and plaintext HTTP listeners/fallbacks are prohibited.**
-- Initial Setup uses a customer-provided trusted server certificate when available; otherwise Setup generates and installs a self-signed server certificate so HTTPS is available immediately.
-- Setup must support routine certificate replacement/updates on every server. Invalid/missing certificate material must never trigger an HTTP fallback.
-- The scale objective is effectively unbounded horizontal scalability and may exceed one million endpoints; 300,000 is not a ceiling.
-- Endpoint certificate lifetime default: 365 days.
-- Endpoint renewal eligibility default: 90 days before expiry.
-- Both certificate timing values must be customer-configurable server settings.
-- Agent must provide a client-level GPS opt-out.
-- Personal use free; corporate use licensed (licensing details still require final review).
+- Separate Server and Agent repositories.
+- HTTPS-only application ingress from first launch; no TCP 80 or plaintext fallback.
+- Trusted customer server certificate when available; otherwise initial self-signed server identity.
+- Routine server certificate replacement through Setup/Maintenance.
+- Endpoint certificate lifetime default of 365 days and renewal window default of 90 days; both configurable.
+- Client-level GPS opt-out.
+- Free personal use and licensed corporate use.
 
-This list does not imply approval of implementation details not explicitly stated here.
+Unspecified implementation details remain subject to the decision-status rules above.
