@@ -139,6 +139,7 @@ func TestExistingLiveInspectionCommandIsReadOnlyAndUsesFixedTargets(t *testing.T
 			"--connect-to",
 			"https://$url_host:$https_port/api/health",
 			"connect_to=\"$url_host:$https_port:127.0.0.1:$https_port\"",
+			"export-master-certificate",
 			"df -Pk",
 			"${db_path}-wal",
 			"wal_valid",
@@ -150,7 +151,7 @@ func TestExistingLiveInspectionCommandIsReadOnlyAndUsesFixedTargets(t *testing.T
 		}
 		for _, forbidden := range []string{
 			"systemctl stop", "systemctl start", "systemctl restart", "daemon-reload",
-			"VACUUM", "UPDATE ", "DELETE ", "INSERT ", "curl -X", "http://", "--insecure", ":80/api/health",
+			"VACUUM", "UPDATE ", "DELETE ", "INSERT ", "curl -X", "http://", "--insecure", ":80/api/health", "trust-roots.pem",
 		} {
 			if strings.Contains(command, forbidden) {
 				t.Fatalf("live inspection command contains mutating or external action %q", forbidden)
