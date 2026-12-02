@@ -16,7 +16,15 @@ import (
 // newSetupTLSConfig creates an ephemeral HTTPS identity for the workstation
 // Setup UI. The listener is separately restricted to loopback in run(); this
 // certificate is never persisted or reused as the remote Master identity.
-func newSetupTLSConfig() (*tls.Config, error) {
+func newSetupTLSConfig(listenAddress string) (*tls.Config, error) {
+	host, _, err := net.SplitHostPort(listenAddress)
+	if err != nil {
+		return nil, fmt.Errorf("parse local Setup listener address: %w", err)
+	}
+	listenerIP := net.ParseIP(host)
+	if listenerIP == nil || !listenerIP.IsLoopback() {
+		return nil, fmt.Errorf("local Setup TLS identity requires a loopback IP address")
+	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, fmt.Errorf("generate local Setup TLS key: %w", err)
@@ -36,7 +44,7 @@ func newSetupTLSConfig() (*tls.Config, error) {
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
 		DNSNames: []string{"localhost"},
-		IPAddresses: []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")},
+		IPAddresses: []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1"), listenerIP},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
 	if err != nil {
