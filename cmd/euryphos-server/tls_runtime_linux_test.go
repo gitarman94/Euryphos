@@ -53,6 +53,22 @@ func TestLoadBrowserTLSConfigFromProtectedStore(t *testing.T) {
 	}
 }
 
+func TestLoadBrowserTLSConfigFromProtectedStoreAcceptsSelfSignedLeafWithoutCA(t *testing.T) {
+	now := time.Now().UTC()
+	identity := pki.Identity{Purpose:pki.PurposeBrowserHTTPS,Service:"master",DNSNames:[]string{"console.example.test"}}
+	material, err := pki.GenerateSelfSignedBrowserCertificate(identity,now)
+	if err != nil { t.Fatal(err) }
+	base := t.TempDir()
+	if err := os.Chmod(base,0700); err != nil { t.Fatal(err) }
+	store, err := pki.NewProtectedStore(filepath.Join(base,"pki"),uint32(os.Getuid()),uint32(os.Getgid()),uint32(os.Getgid()))
+	if err != nil { t.Fatal(err) }
+	if err := store.StoreMasterKey(material.PrivateKeyPEM); err != nil { t.Fatal(err) }
+	if err := store.StoreMasterCertificate(material.CertificatePEM); err != nil { t.Fatal(err) }
+	config, err := loadBrowserTLSConfigFromStore(store,"console.example.test",now)
+	if err != nil { t.Fatalf("standalone self-signed HTTPS leaf was not accepted: %v",err) }
+	if config.ClientAuth != tls.NoClientCert { t.Fatalf("browser HTTPS ClientAuth=%v, want NoClientCert",config.ClientAuth) }
+}
+
 func TestLoadBrowserTLSConfigFromProtectedStoreRejectsMissingCertificate(t *testing.T) {
 	base := t.TempDir()
 	if err := os.Chmod(base, 0700); err != nil {
