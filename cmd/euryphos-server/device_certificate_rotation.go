@@ -1,11 +1,8 @@
 package main
 
 import (
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
-	"fmt"
 	"net/http"
 	"time"
 
@@ -28,17 +25,11 @@ func (s *Server) stageDeviceCertificateRenewal(w http.ResponseWriter, r *http.Re
 		return
 	}
 	csrPEM := []byte(in.CSRPEM)
-	if len(csrPEM) == 0 || len(csrPEM) > maxEndpointDeviceCSRBytes {
+	csrHash, validationErr := validateDeviceCertificateRenewalRequest(deviceID, csrPEM)
+	if validationErr != nil {
 		write(w, http.StatusBadRequest, response{"error": "invalid_device_csr"})
 		return
 	}
-	if err := pki.ValidateEndpointDeviceCSR(csrPEM, deviceID); err != nil {
-		write(w, http.StatusBadRequest, response{"error": "invalid_device_csr"})
-		return
-	}
-
-	digest := sha256.Sum256(csrPEM)
-	csrHash := hex.EncodeToString(digest[:])
 	now := time.Now().UTC()
 
 	tx, err := s.db.BeginTx(r.Context(), nil)
@@ -54,12 +45,16 @@ func (s *Server) stageDeviceCertificateRenewal(w http.ResponseWriter, r *http.Re
 		FROM devices d JOIN device_certificate_identities c ON c.device_id = d.id
 		WHERE d.id = ?`, deviceID,
 	).Scan(&deviceStatus, &mergedInto, &previousFingerprint, &currentExpiry, &currentRevokedAt)
-	if errors.Is(err, sql.ErrNoRows) || deviceStatus != "approved" || mergedInto != "" || currentRevokedAt != "" {
+	if errors.Is(err, sql.ErrNoRows) {
 		write(w, http.StatusUnauthorized, response{"error": "approved_active_device_certificate_required"})
 		return
 	}
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "device_certificate_lookup_failed"})
+		return
+	}
+	if deviceStatus != "approved" || mergedInto != "" || currentRevokedAt != "" {
+		write(w, http.StatusUnauthorized, response{"error": "approved_active_device_certificate_required"})
 		return
 	}
 	expiry, err := time.Parse(time.RFC3339Nano, currentExpiry)
