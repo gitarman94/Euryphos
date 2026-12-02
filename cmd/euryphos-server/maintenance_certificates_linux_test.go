@@ -378,9 +378,10 @@ func TestMaintenanceNATSPrivateKeyIsolationReported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	slot := maintenanceCertificateSlot{ID: "nats-server", Label: "NATS server", Purpose: pki.PurposeInternalServiceServer, Service: "nats"}
 	item := inspectMaintenanceCertificate(
-		fixture.store, maintenanceCertificateSlots()[2], trust, nil,
-		false, "", fixture.now,
+		fixture.store, slot, trust, nil,
+		false, "", false, "", fixture.now,
 	)
 	if item.ValidationStatus != "key_isolated" {
 		t.Fatalf("NATS key status = %q, want key_isolated (%s)", item.ValidationStatus, item.ValidationError)
