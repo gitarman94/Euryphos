@@ -290,7 +290,12 @@ func TestProtectedStoreKeepsInternalServiceIdentitiesInSeparateSlots(t *testing.
 		Purpose: PurposeInternalServiceClient, Service: "nats",
 		DeploymentID: "deployment-01", NodeID: "master-01",
 	}
-	for _, identity := range []Identity{masterClient, natsServer, natsClient} {
+	agentServer := Identity{
+		Purpose: PurposeInternalServiceServer, Service: "agent",
+		DeploymentID: "deployment-01", NodeID: "agent-api",
+		DNSNames: []string{"agent.example.test"},
+	}
+	for _, identity := range []Identity{masterClient, agentServer, natsServer, natsClient} {
 		request, err := GenerateServiceCSR(identity)
 		if err != nil {
 			t.Fatalf("generate %s/%s CSR: %v", identity.Service, identity.Purpose, err)
