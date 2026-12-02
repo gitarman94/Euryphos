@@ -68,14 +68,15 @@ jobs:
         run: |
           set -Eeuo pipefail
           gh_version="$(gh version | awk 'NR == 1 { print $3 }')"
-          [[ "$gh_version" =~ ^[0-9]+\\.[0-9]+\\.[0-9]+$ ]] || {
+          IFS='.' read -r gh_major gh_minor gh_patch <<< "$gh_version"
+          [[ "$gh_major" =~ ^[0-9]+$ && "$gh_minor" =~ ^[0-9]+$ && "$gh_patch" =~ ^[0-9]+$ ]] || {
             echo "Could not determine GitHub CLI version for attestation verification." >&2
             exit 1
           }
-          minimum_gh_version="2.63.0"
-          oldest_version="$(printf '%s\\n%s\\n' "$minimum_gh_version" "$gh_version" | sort -V | head -n 1)"
-          [[ "$oldest_version" == "$minimum_gh_version" ]] || {
-            echo "GitHub CLI $gh_version is too old; $minimum_gh_version is required." >&2
+          gh_major=$((10#$gh_major))
+          gh_minor=$((10#$gh_minor))
+          (( gh_major > 2 || (gh_major == 2 && gh_minor >= 63) )) || {
+            echo "GitHub CLI $gh_version is too old; 2.63.0 or newer is required." >&2
             exit 1
           }
           signer_workflow="github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml"
