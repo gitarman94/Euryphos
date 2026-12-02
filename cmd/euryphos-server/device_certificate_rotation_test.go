@@ -66,6 +66,13 @@ func TestDeviceCertificateRenewalStagesAndRetriesIdempotently(t *testing.T) {
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
 	addDeviceMTLSCertificateRecord(t, server, deviceID, cert, now)
+	// The shared PKI fixture issues 90-day leaves. Move the persisted active
+	// expiry into the 30-day renewal window and call the business handler
+	// directly here; the separate mTLS test verifies route authentication.
+	if _, err := server.db.Exec("UPDATE device_certificate_identities SET expires_at=? WHERE device_id=?",
+		now.Add(10*24*time.Hour).Format(time.RFC3339Nano), deviceID); err != nil {
+		t.Fatal(err)
+	}
 
 	issuerCalls := 0
 	server.deviceCertificateIssuer = func(requestDeviceID string, csrPEM []byte, issuedAt time.Time) ([]byte, error) {
@@ -79,7 +86,7 @@ func TestDeviceCertificateRenewalStagesAndRetriesIdempotently(t *testing.T) {
 	}
 
 	csrPEM := newEndpointRenewalCSR(t, deviceID)
-	handler := deviceMTLSRoutes(server)
+	handler := http.HandlerFunc(server.stageDeviceCertificateRenewal)
 	first := sendDeviceCertificateRenewalRequest(t, handler, deviceID, cert, csrPEM, true)
 	if first.Code != http.StatusCreated {
 		t.Fatalf("first renewal status=%d body=%s", first.Code, first.Body.String())
