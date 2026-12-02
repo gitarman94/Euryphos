@@ -94,7 +94,7 @@ Server certificate replacement should follow one predictable process: upload/pro
 
 The administrator should not need to configure or understand internal queues, database tables, broker subjects, certificate-signing internals, API routes or Agent polling mechanics for normal operation. Those are engineering concerns. Expose only the settings and decisions that materially affect the customer's deployment or security.
 
-The current implementation is not yet as simple or complete as this intended operator experience. In particular, HTTPS-only ingress, initial self-signed fallback, routine server certificate replacement and some Agent lifecycle paths still require implementation and qualification. This document distinguishes approved product requirements from what currently works.
+The current default branch still contains the HTTPS security gaps recorded in DEC-052. A dedicated implementation branch is now removing those paths, adding mandatory HTTPS with fail-closed startup, and migrating Setup and Agent transports. Do not treat that branch as deployed or production-qualified until its tests pass, the changes are merged, and the Debian 13 install/upgrade path is exercised. Routine server-certificate replacement and parts of the Agent lifecycle remain separate work.
 
 ## Engineering reference
 
@@ -134,6 +134,26 @@ flowchart LR
 The Server provides the administrator console and machine API. The Agent is a headless service on each endpoint. SQLite stores the server's durable data. Setup is used only for deployment lifecycle work. Internal services and security helpers are implementation details and should not become routine customer configuration tasks.
 
 The current reference deployment is one server host with local SQLite. Horizontal scale and additional deployment roles are future architecture work, not options that Setup should imply are already available. NATS is not the Agent communication path and persistent Agent NATS transport is not approved.
+
+### Flow directory — each interaction has its own lifecycle
+
+This document is the single reference, but the flows below are intentionally separate. Do not infer that one subsystem's transport or authentication automatically applies to another.
+
+| Flow | Initiator → destination | Lifecycle details |
+|---|---|---|
+| Administrator console | Browser → Server HTTPS ingress | [Sign-in, session, CSRF, role authorization and browser API](#4-administrator-sign-in-and-browser-request-lifecycle) |
+| Deployment and Setup | Setup workstation → Server host | [SSH host verification, installation, bootstrap, maintenance handoff and HTTPS control requests](#5-setup-workstation-and-server-handoff-lifecycle) |
+| Enrollment and identity | Agent → Server enrollment API | [Account authentication, pending device, approval, device identity and revocation](#6-device-enrollment-approval-and-identity-lifecycle) |
+| Device API requests | Agent → Server machine API | [HTTPS transport, bearer authentication or separately configured mTLS](#7-device-api-ingress-and-authentication-decision) |
+| Inventory and presence | Agent → Server → SQLite | [Heartbeat, collection, validation, normalized persistence and history](#8-heartbeat-inventory-and-data-persistence-lifecycle) |
+| Jobs and results | Administrator → Server; Agent polls Server | [Targeting, claims, execution, result reporting and reconciliation](#10-job-lifecycle-create-claim-execute-report-and-reconcile) |
+| Durable server data | Server → local SQLite | [Startup, transactions, persistence, backup, restore and recovery](#8a-server-to-sqlite-lifecycle) |
+| Broker health | Server → NATS | [Optional Master mTLS connection and narrow health probe](#12-nats-and-point-to-point-messaging-state) |
+| Broker endpoint transport | Agent → NATS | [Explicitly not implemented and not owner-approved](#12a-agent-to-nats-lifecycle-not-implemented) |
+| Certificate trust and issuance | Setup/PKI helper ↔ Server; Server ↔ Agent | [Server identity, endpoint identity, issuance, renewal, revocation and trust](#11-certificate-authority-and-certificate-lifecycle) |
+| Server operations | Setup/installer ↔ systemd, SQLite and PKI | [Install, upgrade, backup, restore, validation and rollback](#13-deployment-upgrade-backup-and-restore-lifecycle) |
+
+Every flow section states who initiates the interaction, what is authenticated, what state is changed, how failures are handled and whether the path is implemented, partial, or only proposed. A dotted/proposed arrow is never an active runtime connection.
 
 ### Communication map
 
@@ -189,10 +209,9 @@ flowchart TD
 
 | Listener | Default / configured address | Traffic |
 |---|---|---|
-| Browser UI | HTTPS listener only (normally :443) | Browser console and same-origin browser API over TLS. No HTTP listener. |
-| Server HTTPS ingress | HTTPS only (normally :443) | Console and same-origin /api/ routes over TLS. Requires a valid server identity and matching configured server name. |
-| Plaintext HTTP | **Prohibited — no port 80 listener** | No application traffic may be served over plaintext HTTP. Remove the compatibility listener and all HTTP fallback paths. |
-| Agent mTLS API | :8443 by default when enabled | Device-authenticated routes using verified client certificates; separate from browser HTTPS. |
+| Mandatory application HTTPS | Normally :443; configured by `EURYPHOS_HTTPS_LISTEN` | One listener serves the console, browser API, enrollment, Agent machine API, health and Setup handoff routes. One validated server certificate and SAN identity are required. |
+| Optional Agent mTLS HTTPS | Normally :8443 when explicitly enabled | Separate device API listener requiring verified client certificates. This remains optional and does not replace mandatory HTTPS on the main application origin. |
+| Plaintext HTTP / TCP 80 | **Prohibited** | No app listener, API fallback, loopback exception or HTTP redirect listener is permitted. |
 
 The server checks for listener collisions. HTTPS is mandatory. Setup must provision a server certificate before first service start: use a customer-provided trusted certificate when supplied, otherwise generate a self-signed certificate. Missing, invalid, expired or hostname-mismatched certificate material must block startup; never fall back to HTTP. This prohibition also applies to loopback application endpoints: health checks and Setup handoffs must use HTTPS (including when carried inside the verified SSH tunnel), not HTTP on port 80.
 
