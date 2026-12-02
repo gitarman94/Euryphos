@@ -1787,7 +1787,7 @@ func TestSingleHTTPSListenerAndBrowserCORS(t *testing.T) {
 	} {
 		t.Run(test.name,func(t *testing.T){
 			request:=httptest.NewRequest(http.MethodOptions,"https://node.example:8443/api/v1/auth/session",nil)
-			if test.secure { request.TLS=&tls.ConnectionState{} }
+			if test.secure { request.TLS=&tls.ConnectionState{} } else { request.TLS=nil }
 			request.Header.Set("Origin",test.origin)
 			request.Header.Set("Access-Control-Request-Method","POST")
 			recorder:=httptest.NewRecorder()
