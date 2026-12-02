@@ -1,0 +1,200 @@
+package main
+
+import (
+	"context"
+	"math/big"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/pem"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gitarman94/euryphos/internal/pki"
+)
+
+type deviceMTLSTestPKI struct {
+	root *x509.Certificate
+	issuer *x509.Certificate
+	issuerPEM []byte
+	intermediateKey []byte
+	leaf *x509.Certificate
+	chainPEM []byte
+	crlPEM []byte
+}
+
+func newDeviceMTLSTestPKI(t *testing.T, deviceID string, now time.Time) deviceMTLSTestPKI {
+	t.Helper()
+	root, err := pki.GenerateRootCA(now)
+	if err != nil { t.Fatal(err) }
+	intermediateRequest, err := pki.GenerateIntermediateCSR()
+	if err != nil { t.Fatal(err) }
+	intermediatePEM, err := pki.SignIntermediateCSR(root.CertificatePEM, root.PrivateKeyPEM, intermediateRequest.CSRPEM, now)
+	if err != nil { t.Fatal(err) }
+	issuer, err := parseSingleCertificate(intermediatePEM)
+	if err != nil { t.Fatal(err) }
+	identity := pki.Identity{Purpose: pki.PurposeEndpointDevice, Service: "agent", NodeID: deviceID}
+	request, err := pki.GenerateServiceCSR(identity)
+	if err != nil { t.Fatal(err) }
+	leafPEM, err := pki.IssueServiceCertificate(intermediatePEM, intermediateRequest.PrivateKeyPEM, request.CSRPEM, identity, now)
+	if err != nil { t.Fatal(err) }
+	leaf, err := parseSingleCertificate(leafPEM)
+	if err != nil { t.Fatal(err) }
+	chainPEM := append(append([]byte(nil), leafPEM...), intermediatePEM...)
+	crlPEM, err := pki.CreateCertificateRevocationList(intermediatePEM, intermediateRequest.PrivateKeyPEM, nil,
+		big.NewInt(1), now.Add(-time.Minute), now.Add(24*time.Hour))
+	if err != nil { t.Fatal(err) }
+	return deviceMTLSTestPKI{
+		root: mustParseTestCertificate(t, root.CertificatePEM), issuer: issuer,
+		issuerPEM: intermediatePEM, intermediateKey: intermediateRequest.PrivateKeyPEM,
+		leaf: leaf, chainPEM: chainPEM, crlPEM: crlPEM,
+	}
+}
+
+func mustParseTestCertificate(t *testing.T, data []byte) *x509.Certificate {
+	t.Helper()
+	block, _ := pem.Decode(data)
+	if block == nil { t.Fatal("test certificate PEM is invalid") }
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil { t.Fatal(err) }
+	return cert
+}
+
+func addDeviceMTLSCertificateRecord(t *testing.T, server *Server, deviceID string, cert deviceMTLSTestPKI, now time.Time) {
+	t.Helper()
+	digest := sha256.Sum256(cert.leaf.Raw)
+	fingerprint := strings.ToUpper(hex.EncodeToString(digest[:]))
+	serial := strings.ToUpper(cert.leaf.SerialNumber.Text(16))
+	_, err := server.db.Exec(`INSERT INTO device_certificate_identities(
+		device_id, csr_sha256, certificate_chain_pem, fingerprint_sha256, serial_number, issued_at, expires_at
+	) VALUES(?,?,?,?,?,?,?)`,
+		deviceID, "test-csr", string(cert.chainPEM), fingerprint, serial,
+		cert.leaf.NotBefore.UTC().Format(time.RFC3339Nano), cert.leaf.NotAfter.UTC().Format(time.RFC3339Nano))
+	if err != nil { t.Fatal(err) }
+	server.deviceMTLSRevocationMaterial = func() ([]byte, []byte, error) {
+		return cert.issuerPEM, cert.crlPEM, nil
+	}
+}
+
+func newDeviceMTLSRequest(deviceID string, cert deviceMTLSTestPKI, withCertificate bool) *http.Request {
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/devices/"+deviceID+"/heartbeat", strings.NewReader(`{}`))
+	request.SetPathValue("id", deviceID)
+	if withCertificate {
+		request.TLS = &tls.ConnectionState{
+			PeerCertificates: []*x509.Certificate{cert.leaf, cert.issuer, cert.root},
+			VerifiedChains: [][]*x509.Certificate{{cert.leaf, cert.issuer, cert.root}},
+		}
+	}
+	return request
+}
+
+func TestDeviceMTLSAuthRequiresVerifiedCertificateAndCanonicalRecord(t *testing.T) {
+	now := time.Now().UTC()
+	const deviceID = "device_mtls_123"
+	cert := newDeviceMTLSTestPKI(t, deviceID, now)
+	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
+	defer cleanup()
+	addDeviceMTLSCertificateRecord(t, server, deviceID, cert, now)
+
+	called := 0
+	handler := server.deviceMTLSAuth(func(w http.ResponseWriter, _ *http.Request) {
+		called++
+		w.WriteHeader(http.StatusNoContent)
+	})
+	request := newDeviceMTLSRequest(deviceID, cert, true)
+	result := httptest.NewRecorder()
+	handler.ServeHTTP(result, request)
+	if result.Code != http.StatusNoContent || called != 1 {
+		t.Fatalf("valid device certificate status=%d calls=%d body=%s", result.Code, called, result.Body.String())
+	}
+
+	withoutTLS := httptest.NewRequest(http.MethodPost, "/api/v1/devices/"+deviceID+"/heartbeat", strings.NewReader(`{}`))
+	withoutTLS.SetPathValue("id", deviceID)
+	withoutTLS.Header.Set("Authorization", "Bearer legacy-bearer")
+	noCertResult := httptest.NewRecorder()
+	handler.ServeHTTP(noCertResult, withoutTLS)
+	if noCertResult.Code != http.StatusUnauthorized || called != 1 {
+		t.Fatalf("bearer-only request was accepted: status=%d calls=%d", noCertResult.Code, called)
+	}
+
+	mismatch := newDeviceMTLSRequest("different_device", cert, true)
+	mismatchResult := httptest.NewRecorder()
+	handler.ServeHTTP(mismatchResult, mismatch)
+	if mismatchResult.Code != http.StatusUnauthorized || called != 1 {
+		t.Fatalf("certificate/path identity mismatch was accepted: status=%d calls=%d", mismatchResult.Code, called)
+	}
+}
+
+func TestDeviceMTLSAuthRejectsPendingRevokedAndMergedRecords(t *testing.T) {
+	now := time.Now().UTC()
+	const deviceID = "device_mtls_states"
+	cert := newDeviceMTLSTestPKI(t, deviceID, now)
+	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "pending", "legacy-bearer", nil)
+	defer cleanup()
+	addDeviceMTLSCertificateRecord(t, server, deviceID, cert, now)
+	handler := server.deviceMTLSAuth(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	request := newDeviceMTLSRequest(deviceID, cert, true)
+
+	pending := httptest.NewRecorder()
+	handler.ServeHTTP(pending, request.Clone(context.Background()))
+	if pending.Code != http.StatusUnauthorized { t.Fatalf("pending device status=%d", pending.Code) }
+
+	if _, err := server.db.Exec("UPDATE devices SET status='approved' WHERE id=?", deviceID); err != nil { t.Fatal(err) }
+	if _, err := server.db.Exec("UPDATE device_certificate_identities SET revoked_at=? WHERE device_id=?", now.Format(time.RFC3339Nano), deviceID); err != nil { t.Fatal(err) }
+	revoked := httptest.NewRecorder()
+	handler.ServeHTTP(revoked, request.Clone(context.Background()))
+	if revoked.Code != http.StatusUnauthorized { t.Fatalf("database-revoked certificate status=%d", revoked.Code) }
+
+	if _, err := server.db.Exec("UPDATE device_certificate_identities SET revoked_at=NULL WHERE device_id=?", deviceID); err != nil { t.Fatal(err) }
+	if _, err := server.db.Exec("UPDATE devices SET status='approved', merged_into='canonical-device' WHERE id=?", deviceID); err != nil { t.Fatal(err) }
+	merged := httptest.NewRecorder()
+	handler.ServeHTTP(merged, request.Clone(context.Background()))
+	if merged.Code != http.StatusUnauthorized { t.Fatalf("merged device certificate status=%d", merged.Code) }
+}
+
+func TestDeviceMTLSAuthChecksCurrentCRLAndIssuerBinding(t *testing.T) {
+	now := time.Now().UTC()
+	const deviceID = "device_mtls_crl"
+	cert := newDeviceMTLSTestPKI(t, deviceID, now)
+	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
+	defer cleanup()
+	addDeviceMTLSCertificateRecord(t, server, deviceID, cert, now)
+	handler := server.deviceMTLSAuth(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	request := newDeviceMTLSRequest(deviceID, cert, true)
+
+	revokedCRL, err := pki.CreateCertificateRevocationList(cert.issuerPEM, cert.intermediateKey,
+		[]pki.RevokedCertificate{{SerialNumber: cert.leaf.SerialNumber, RevocationTime: now.Add(-time.Minute), ReasonCode: 1}},
+		big.NewInt(2), now.Add(-time.Minute), now.Add(24*time.Hour))
+	if err != nil { t.Fatal(err) }
+	server.deviceMTLSRevocationMaterial = func() ([]byte, []byte, error) { return cert.issuerPEM, revokedCRL, nil }
+	revoked := httptest.NewRecorder()
+	handler.ServeHTTP(revoked, request)
+	if revoked.Code != http.StatusUnauthorized { t.Fatalf("CRL-revoked certificate status=%d body=%s", revoked.Code, revoked.Body.String()) }
+
+	server.deviceMTLSRevocationMaterial = func() ([]byte, []byte, error) { return []byte("wrong issuer"), cert.crlPEM, nil }
+	wrongIssuer := httptest.NewRecorder()
+	handler.ServeHTTP(wrongIssuer, request)
+	if wrongIssuer.Code != http.StatusUnauthorized { t.Fatalf("wrong issuer material status=%d", wrongIssuer.Code) }
+}
+
+func TestDeviceMTLSRoutesExposeOnlyAgentOperations(t *testing.T) {
+	server := &Server{db: nil}
+	handler := deviceMTLSRoutes(server)
+	for _, test := range []struct{ method, path string; want int }{
+		{http.MethodPost, "/api/v1/enrollment", http.StatusNotFound},
+		{http.MethodGet, "/api/v1/devices", http.StatusNotFound},
+		{http.MethodGet, "/login", http.StatusNotFound},
+		{http.MethodPost, "/api/v1/devices/device-1/revoke", http.StatusNotFound},
+	} {
+		request := httptest.NewRequest(test.method, test.path, nil)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != test.want {
+			t.Errorf("%s %s status=%d want=%d", test.method, test.path, response.Code, test.want)
+		}
+	}
+}
