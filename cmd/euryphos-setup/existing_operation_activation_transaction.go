@@ -240,8 +240,7 @@ https_config() {
   HTTPS_LISTEN_ADDR="$(awk -F= '$1 == "EURYPHOS_HTTPS_LISTEN" {v=substr($0,index($0,"=")+1)} END {print v}' "$config_file")"
   HTTPS_LISTEN_ADDR="${HTTPS_LISTEN_ADDR:-0.0.0.0:443}"
   HTTPS_PORT="${HTTPS_LISTEN_ADDR##*:}"
-  TRUST_BUNDLE="/etc/euryphos/pki/trust/trust-roots.pem"
-  [[ -s "$TRUST_BUNDLE" ]] || TRUST_BUNDLE="/etc/euryphos/pki/services/master/tls.crt"
+  TRUST_BUNDLE="/etc/euryphos/pki/services/master/tls.crt"
   [[ -n "$HTTPS_SERVER_NAME" && "$HTTPS_SERVER_NAME" != *[!A-Za-z0-9.:-]* &&
      "$HTTPS_PORT" =~ ^[0-9]{1,5}$ && "$HTTPS_PORT" -gt 0 && "$HTTPS_PORT" -le 65535 &&
      "$HTTPS_PORT" != "80" && -s "$TRUST_BUNDLE" ]] || return 1
