@@ -21,7 +21,6 @@ const endpointDeviceCertificateCommonName = "Euryphos agent endpoint_device"
 
 func deviceMTLSRoutes(s *Server) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("POST /api/v1/devices/{id}/heartbeat", s.deviceMTLSAuth(s.heartbeat))
 	mux.HandleFunc("POST /api/v1/devices/{id}/inventory", s.deviceMTLSAuth(s.inventory))
 	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", s.deviceMTLSAuth(s.nextJob))
@@ -67,7 +66,7 @@ func (s *Server) deviceMTLSAuth(next http.HandlerFunc) http.HandlerFunc {
 			write(w, http.StatusServiceUnavailable, response{"error": "device_certificate_revocation_unavailable"})
 			return
 		}
-		installedIssuer, err := parseFirstCertificate(issuerPEM)
+		installedIssuer, err := parseSingleCertificate(issuerPEM)
 		if err != nil || !bytes.Equal(installedIssuer.Raw, issuer.Raw) {
 			write(w, http.StatusUnauthorized, response{"error": "device_client_certificate_untrusted_issuer"})
 			return
@@ -145,6 +144,17 @@ func (s *Server) validateDeviceMTLSRecord(r *http.Request, deviceID string, leaf
 		return sql.ErrNoRows
 	}
 	return nil
+}
+
+func parseSingleCertificate(certPEM []byte) (*x509.Certificate, error) {
+	if len(certPEM) == 0 || len(certPEM) > pki.MaxPEMBytes {
+		return nil, errors.New("certificate is empty or oversized")
+	}
+	block, rest := pem.Decode(certPEM)
+	if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) != 0 || len(bytes.TrimSpace(rest)) != 0 {
+		return nil, errors.New("certificate PEM must contain exactly one certificate")
+	}
+	return x509.ParseCertificate(block.Bytes)
 }
 
 func parseFirstCertificate(chainPEM []byte) (*x509.Certificate, error) {
