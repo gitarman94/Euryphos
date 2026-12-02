@@ -10,27 +10,31 @@
 
 - This file records **what remains to be implemented**, not claims that it already exists.
 - The [Project Handoff](PROJECT_HANDOFF.md) is the authority for detailed architecture decisions, current source paths, API contracts, constraints and validation history.
-- Work in coherent milestones that group multiple related backlog items. Each milestone must have a written scope, dependencies, acceptance criteria, test evidence and rollback/safety boundaries before implementation.
+- Work in small, outcome-based milestones. Each milestone should deliver one independently verifiable behavior or one qualification gate, with its own scope, dependencies, acceptance criteria, tests and safety boundaries. Group only changes necessary to deliver that same outcome.
 - Continue through all safe, dependency-ready subtasks in the approved milestone without waiting for approval after each small task. Stop only at a milestone boundary, a material product decision, a missing external prerequisite, or a safety/validation blocker.
 - Mark an item implemented only when code, tests and required documentation are present. Track CI validation and real-target qualification separately; neither substitutes for the other.
 - Keep the README concise. Do not create another roadmap/status document that duplicates this backlog.
 
 ## Milestone operating model
 
-The default delivery unit is a **milestone**, not an individual checklist item or tiny PR.
+The delivery unit is a **small, independently verifiable milestone**. The goal is to increase completed, reviewable outcomes without creating oversized PRs or fragmenting work into trivial edits.
 
-1. **Select one dependency-ready milestone** from this backlog and the canonical handoff. Prefer the next prerequisite in sequence; do not jump to a later feature while a blocking safety contract is unfinished.
-2. **Batch related work**: implementation, focused tests, integration/negative-path tests, CI/static guards, installer or packaging changes where affected, and documentation updates. Parallelize independent work only when changes do not conflict.
-3. **Use one milestone branch and normally one consolidated PR**. Keep commits coherent; avoid a PR for every small edit. Split only when scope, dependencies, risk or reviewability genuinely require it.
-4. **Validate once at meaningful boundaries**: run focused checks during development, then the full required CI suite on the final PR head. Do not repeatedly rerun the entire suite after documentation-only or otherwise isolated edits unless CI requires it.
-5. **Update the README, this backlog and the Project Handoff together** at milestone completion. Keep README short; use the backlog for remaining work and the handoff for detailed implementation/continuation context.
-6. **Continue automatically within the approved scope**. Do not pause for user approval between routine subtasks. Ask only when a decision changes product direction, requires credentials/access, authorizes a live/destructive operation, or resolves a material ambiguity.
-7. **Report evidence honestly** using separate states: planned, implemented, tests passed, CI passed, disposable-target qualified, production-ready. Never infer target qualification from CI.
-8. **Never trade safety for throughput**: preserve Go/SQLite/Debian 13 constraints, data compatibility, security boundaries, explicit approvals, rollback/recovery, and the prohibition on host OS upgrades or unrelated changes.
+1. **One primary outcome per milestone.** Deliver one behavior, one platform-specific gate, or one tightly bounded operational result. Do not combine multiple operating systems, install plus upgrade plus restore, or code implementation plus unrelated live-host qualification.
+2. **Keep necessary work together.** Include production code, focused success/failure tests, required CI/static guards, and documentation needed for the same outcome. Do not create separate PRs for individual test files or documentation edits that belong with the implementation.
+3. **Use one focused branch and PR per milestone.** A PR may touch several files when required, but must remain reviewable as one coherent change. Split when a separate platform, lifecycle phase, external prerequisite, failure boundary or operator approval is involved. Avoid unrelated refactoring.
+4. **Separate implementation from qualification.** CI and reproducible automated tests validate code. Disposable-host qualification validates actual OS/service behavior. Track these separately; do not hold completed CI work open because a separately gated VM is unavailable.
+5. **Keep external prerequisites out of the critical path where possible.** Record missing VM access, release approval, credentials or console access explicitly. Continue dependency-ready code/tests that do not require the missing prerequisite; do not substitute mocks for real-host evidence or claim qualification.
+6. **Validate at the PR boundary.** Run focused checks while developing, then the required complete CI workflow on the final PR head. Fix failures before merging. Do not rerun expensive suites for unrelated documentation-only edits unless the workflow requires it.
+7. **Close with evidence and move on.** Update this backlog and the Project Handoff with the result, merge commit, CI links, remaining gates and next small milestone. Keep README updates concise. Once a milestone passes its acceptance criteria and is merged, select the next dependency-ready milestone without waiting for another instruction.
+8. **Report maturity accurately.** Keep implemented, tests passed, CI passed, disposable-target qualified and production-ready as separate states. Never infer one state from another.
+9. **Preserve project constraints.** Go-first implementation, SQLite direction, Debian 13 reference deployment, separate agent repository, no required Docker Compose, no broad host OS/package upgrades, no unapproved live/destructive changes, and explicit rollback/recovery remain mandatory.
 
-A milestone closes when its stated acceptance criteria are met or every remaining blocker is explicitly recorded with the external action needed. At that point, select and start the next dependency-ready milestone without waiting for another instruction when the next step is unambiguous.
+Split a milestone when its acceptance criteria require a different OS image, lifecycle operation, approval, or external environment. Do not split a coherent implementation merely to reduce its file count. Select the next milestone by dependency and risk, not by the largest unchecked section.
 
 ## Current execution checkpoint — 2026-12-02
+
+- **P1.7.2.4a.1 merged:** PR #42 (`c56d06572ba34c2d9bdaab84e12067a6ded24a83`) adds prepublication SLSA verification for all four Linux release artifacts and `SHA256SUMS`; PR-head validation runs #46873007453 and #46872981409 passed. Main-branch run #46873868708 was still running at the last check. Remaining release work is split into 4a.2 (approved published release verification) and 4a.3 (disposable RPM artifact-consumption smoke).
+
 
 ### Production-readiness audit checkpoint — 2026-12-02
 
@@ -404,18 +408,38 @@ The server application and SQLite runtime remain shared Go components. Distribut
 - **P1.7.2.2 — Euryphos application RPM release artifacts and verified staging:** merged in PR #40 at `82cd62cc27980a4aef7124641967380b7363b8ab`. Adds scriptless x86_64/aarch64 RPM transport payloads to tagged release packaging, checksums and pinned SLSA provenance; the DNF installer verifies provenance, checksum, RPM metadata, file inventory, modes and SHA-256 digests before non-installing extraction into inactive staging. It never installs the RPM into the host database or executes package scriptlets. PR-head runs #46792450629 and #46792443606 passed, including both-architecture byte-for-byte round trips.
 - **P1.7.2.3 — SELinux process confinement:** merged in [PR #41](https://github.com/gitarman94/Euryphos/pull/41), squash commit `aec915d8aab0dd7e306759b69f95289aad05645d`. Adds separate server, root PKI-helper and NATS process domains; dedicated labels for binaries, SQLite/application state, NATS state/configuration, role-separated PKI material, activation journals and Euryphos systemd units/symlinks; constrained systemd control and local health-probe network rules; and a fail-closed policy lifecycle that does not change SELinux mode or overwrite administrator-defined port mappings. The module compiles against AlmaLinux 9 targeted policy and is packaged in the Linux tar/RPM payloads. PR-head workflows #46868929931 and #46868917718 passed; post-merge `main` run #46869393001 passed. Real-host AVC and install/upgrade/recovery qualification remains P1.7.2.4.
  
-### Next bounded increments
+### Next small increments
 
-P1.7.2.3 is merged in PR #41 (squash commit aec915d8aab0dd7e306759b69f95289aad05645d). Exact-head workflows #46868929931 and #46868917718 and post-merge main workflow #46869393001 passed. The module compiles against the AlmaLinux 9 targeted policy and is included in both Linux archive and RPM payloads. This is code/CI validation only; no live host has been qualified.
+P1.7.2.3 is merged in PR #41 (squash commit `aec915d8aab0dd7e306759b69f95289aad05645d`). Its exact-head workflows #46868929931 and #46868917718 and post-merge main workflow #46869393001 passed. The module compiles against the AlmaLinux 9 targeted policy and is included in both Linux archive and RPM payloads. This is code/CI validation only; no live host has been qualified.
 
-Deliver P1.7.2.4 as four small gates. Do not combine them into one large implementation batch:
+P1.7.2.4 is split by one outcome per gate. Do not combine these into one qualification milestone:
 
-- **P1.7.2.4a — Tagged release and artifact-consumption smoke (next; code-side guard added):** the tagged-release workflow now verifies SLSA provenance for all four architecture-specific tar/RPM assets and SHA256SUMS after attestation generation and before publication. Go CI checks that this release gate remains present. Still required: an explicitly approved semantic-version release candidate, verification against the actual published assets, and installation of the published RPM on a disposable RHEL-compatible VM through the normal installer path. Confirm the packaged SELinux module loads without changing SELinux mode or executing RPM scriptlets. Do not use a production host.
-- **P1.7.2.4b — Debian 13 reference regression:** on a disposable Debian 13/systemd target, exercise clean install, upgrade, SQLite backup/restore, failed-activation rollback, reboot recovery and uninstall. Confirm the new policy artifact is ignored on Debian and the APT/tar path remains unchanged.
-- **P1.7.2.4c — First enforcing RHEL-family host:** on one disposable RHEL 9 target, test clean install, service start, SQLite writes, NATS mTLS health, PKI role isolation, service restart/reboot, upgrade, rollback and uninstall with SELinux Enforcing. Capture AVCs and verify expected denials; never use setenforce 0, permissive policy rules or auto-generated audit2allow output to make a test pass.
-- **P1.7.2.4d — Expand the supported matrix:** repeat the acceptance suite for RHEL 10, Rocky Linux 9/10 and AlmaLinux 9/10, recording exact image/minor versions, policy package versions and any distro-specific differences. Declare support only for combinations that pass. Do not infer RHEL certification from AlmaLinux CI.
+**Release and RPM path**
+- **P1.7.2.4a.1 — Tagged-release provenance gate: completed.** PR #42 merged at `c56d06572ba34c2d9bdaab84e12067a6ded24a83`. The release workflow verifies SLSA provenance for both architecture tar archives, both RPM assets and `SHA256SUMS` before publication. PR validation runs #46873007453 and #46872981409 passed. Post-merge `main` validation run #46873868708 was in progress at the time of this update; verify its final result before treating main validation as complete.
+- **P1.7.2.4a.2 — Publish and verify one approved release candidate:** create one explicitly approved semantic-version tag; confirm the release contains the expected amd64/arm64 tar and RPM assets plus `SHA256SUMS`; verify all five attestations against the exact tag and check all four payload digests. Do not perform a target install in this gate.
+- **P1.7.2.4a.3 — Consume the published RPM on one disposable RHEL-compatible VM:** use the normal installer path; verify architecture selection, provenance/checksum validation, rejection of RPM scriptlets, exact payload staging and SELinux module handling without changing SELinux mode. This is an artifact-consumption smoke, not full OS certification.
 
-**External prerequisites:** disposable VM access and console/recovery access for each OS; a release tag/version approved for publication; test-only credentials and no production data. Until those are available, keep work limited to automated tests and documentation.
+**Debian 13 reference path**
+- **P1.7.2.4b.1 — Clean install and service smoke:** on a disposable Debian 13/systemd target, run the supported APT/tar path, verify service ownership, API/UI health and SQLite creation/write/read. Confirm the RHEL policy artifact is not installed or loaded.
+- **P1.7.2.4b.2 — Product upgrade and rollback:** qualify one application upgrade and one deliberately failed activation/rollback. Confirm the host OS and unrelated packages remain unchanged and the previous release remains recoverable.
+- **P1.7.2.4b.3 — SQLite backup and restore:** restore a consistent snapshot and verify integrity, foreign keys, administrator invariants, application records and audit data.
+- **P1.7.2.4b.4 — Reboot recovery and uninstall:** qualify restart/reboot behavior, recovery from an interrupted product operation, and removal of Euryphos-owned files/services while preserving retained data and unrelated host state.
+
+**First enforcing RHEL 9 path**
+- **P1.7.2.4c.1 — Clean install under SELinux Enforcing:** on one disposable RHEL 9 target, verify DNF, scriptless RPM staging, policy installation, labels, executable transitions and service startup. SELinux must remain Enforcing.
+- **P1.7.2.4c.2 — Runtime confinement smoke:** verify SQLite writes, Master/NATS mTLS health, PKI role separation and expected SELinux allow/deny behavior. Review AVCs; do not use permissive rules, `setenforce 0` or generated `audit2allow` rules to make tests pass.
+- **P1.7.2.4c.3 — Upgrade, rollback and reboot recovery:** exercise one product upgrade, an injected activation failure, rollback and reboot with services returning to the correct state.
+- **P1.7.2.4c.4 — Uninstall and policy cleanup:** verify removal of Euryphos-owned services, labels, policy and artifacts without removing unrelated administrator resources.
+
+**Expansion to other Red Hat-family distributions**
+- **P1.7.2.4d.1 — RHEL 10 clean-install smoke.**
+- **P1.7.2.4d.2 — Rocky Linux 9 clean-install smoke.**
+- **P1.7.2.4d.3 — Rocky Linux 10 clean-install smoke.**
+- **P1.7.2.4d.4 — AlmaLinux 9 clean-install smoke.**
+- **P1.7.2.4d.5 — AlmaLinux 10 clean-install smoke.**
+- Run the relevant upgrade/recovery/uninstall suite for each OS only after its clean-install smoke passes. Record exact image/minor version, architecture, DNF/RPM/SELinux policy versions and AVC evidence. Passing on one distribution does not certify another.
+
+**External prerequisites:** an approved release tag/version; disposable VM images for the specific OS gate; console/recovery access; test-only credentials and no production data. Host qualification is incomplete until the actual target result is recorded. A missing VM blocks only the affected target gate; safe independent implementation and CI work may continue.
 
 ### Cross-distribution acceptance rules
 
