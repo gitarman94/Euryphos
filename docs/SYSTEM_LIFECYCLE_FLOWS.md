@@ -13,34 +13,7 @@ The Agent polls the Server machine API for enrollment, heartbeat, inventory, job
 
 **HTTPS status:** DEC-052 requires HTTPS for every application endpoint from first launch. On `main`, browser HTTPS remains opt-in and the compatibility API listener remains plaintext. [PR #52](https://github.com/gitarman94/Euryphos/pull/52) implements mandatory HTTPS ingress and first-run certificate provisioning; it is under review and has not been merged or qualified on Debian 13.
 
-## Whole-system architecture and placement
-
-~~~mermaid
-flowchart TB
-    Browser["Administrator browser"] -->|"HTTPS"| Ingress
-    Agent["Managed endpoint Agent"] -->|"HTTPS API polling and results"| Ingress
-    Setup["Setup workstation"] -->|"Verified SSH"| SSH
-
-    subgraph MasterNode["Master / control-plane node"]
-        SSH["SSH management endpoint"]
-        Ingress["HTTPS ingress"]
-        App["Console, Maintenance, enrollment and machine API"]
-        Core["Authorization and application services"]
-        SQLite["Embedded SQLite database"]
-        NATSLocal["Optional local NATS broker"]
-        SSH --> App
-        Ingress --> App --> Core
-        Core -->|"Local file access"| SQLite
-        Core -->|"mTLS health probe only today"| NATSLocal
-    end
-
-    RemoteSQL["Dedicated SQL database node"]
-    RemoteNATS["Dedicated NATS broker node or nodes"]
-    Core -. "Remote SQL backend not implemented" .-> RemoteSQL
-    Core -. "Remote NATS connection not implemented" .-> RemoteNATS
-~~~
-
-Solid connections show the current single-node implementation. Dashed connections show owner-directed placement options that still require design, implementation and qualification.
+## Deployment placement and boundaries
 
 The current database is embedded SQLite on the Master host. A separate SQL node requires a supported remote database backend, repository/schema handling, credential protection, backup/restore and failure-recovery work. Never place the live SQLite file on a network share or let multiple Masters open the same file.
 
@@ -387,69 +360,51 @@ Handoff redemption and PKI audit receipts currently still use HTTP port 80 throu
 
 **Remaining PR #52 blockers:** post-install health, first-admin bootstrap, existing-deployment health inspection, handoff redemption and PKI audit receipt. All five must use verified HTTPS and have focused regression tests.
 
-## 6. Device enrollment, approval and identity lifecycle
+## 6. Agent enrollment and device identity lifecycle
 
-**Implemented:** enrollment, unique device identity and bearer credential, pending state, administrator approval, device revocation, duplicate candidate review and canonical/alias merge foundations.  
-**Qualification pending:** complete live enrollment-to-mTLS sequence.  
-**Caution:** the documented API contract lists approve and revoke routes; do not assume a separate explicit reject state/API without source-level confirmation.
+**Deployment boundary:** Euryphos does not install the Agent, obtain root/Administrator access to an endpoint, or remotely create its local service. The Agent is deployed independently by the organization's endpoint-management process. Its installer/service runs locally with the privileges assigned on that endpoint.
+
+### Enrollment request and identity receipt
+
+**Intended product contract:** an already-installed Agent starts, verifies the Server's HTTPS identity, and initiates enrollment. The Server authenticates the enrollment request and returns the device identity and credentials. This is an Agent-to-Server component flow, not a Server-driven installation workflow.
 
 ~~~mermaid
 flowchart TD
-    Install["Install and configure Agent"]
-    Trust["Configure server HTTPS trust / optional custom CA"]
-    Enroll["POST /api/v1/enrollment with account credentials and host metadata"]
-    Auth["Server validates active admin/enroller account"]
-    Create["Create device UUID, unique bearer credential and pending record"]
-    Persist["Agent stores server URL, device ID and token"]
-    Queue["Device appears as pending in Console"]
-    Decision{"Administrator review"}
-    Approve["Approve device"]
-    Reject["Reject / cancel: exact behavior needs confirmation"]
-    Denied["Normal device access not granted"]
-    CSR["Linux Agent submits local CSR using bearer over HTTPS"]
-    Issue["Server validates approved device and CSR; signs device certificate"]
-    Store["Agent verifies certificate and stores public chain"]
-    MTLST["Agent uses dedicated mTLS API when configured"]
-    Revoke["Administrator revokes device"]
-    Block["Server denies device; credential and certificate revocation state applied"]
-
-    Install --> Trust --> Enroll --> Auth
-    Auth -->|valid| Create --> Persist --> Queue --> Decision
-    Auth -->|invalid| Denied
-    Decision -->|approve| Approve --> CSR --> Issue --> Store --> MTLST
-    Decision -->|reject / cancel| Reject --> Denied
-    Approve -->|later revoke| Revoke --> Block
+    Installed["Agent already installed by an external deployment method"] --> Start["Local Agent service starts with its configured OS privileges"]
+    Start --> Trust["Verify Server HTTPS certificate and hostname"]
+    Trust --> Request["POST /api/v1/enrollment with authorized enrollment credentials and host metadata"]
+    Request --> Validate{"Server validates enrollment authorization and request?"}
+    Validate -->|"No"| Deny["Reject enrollment; do not create usable identity"]
+    Validate -->|"Yes"| Create["Create device identity and unique device credential"]
+    Create --> Return["Return device identity and credential over HTTPS"]
+    Return --> Store["Agent validates and stores its identity locally"]
+    Store --> Ready["Agent can begin its normal authenticated check-in cycle"]
 ~~~
 
-### Enrollment exchange
+**Current implementation mismatch — manual approval gate:** the current Server code creates a `pending` device record and the Console exposes an administrator `Approve` action. Normal device API authorization currently blocks pending devices. This is not an Agent installation step and is not the intended product lifecycle described above. Per owner direction, the manual pending/approval gate must be removed and replaced with enrollment authorization that establishes the device as usable once the enrollment request is successfully authorized. This document change does not itself change that code.
 
-1. The installer/operator supplies the Agent server URL and an active server account with the admin or enroller role.
-2. The Agent sends a one-shot POST /api/v1/enrollment request containing account credentials and initial host metadata.
-3. The server authenticates the account, allocates the Agent-facing device UUID and per-device bearer credential, creates a pending record and returns identity material.
-4. The Agent stores the server URL, device ID and device credential. The enrolling account password is not retained in Agent configuration.
-5. The endpoint remains pending until an administrator approves it. Enrollment does not itself authorize ordinary inventory or job access.
+### Device revocation and duplicate identity handling
 
-### Approval, rejection and revocation
-
-- **Approve:** changes a pending device to approved, permitting normal authenticated device requests.
-- **Reject/cancel pending:** the published API list does not identify a dedicated rejection endpoint. The exact UI/handler behavior should be source-verified before documenting rejection as a distinct lifecycle state.
-- **Revoke:** administrator action blocks further device use, invalidates the stored bearer-token hash and marks the associated endpoint certificate revoked where one exists. Updates are audited.
-- **Merge duplicate:** the server creates reviewable candidate pairs; it does not merge automatically. An administrator selects the canonical record. History, relevant child rows, memberships and job associations are preserved, and an alias remains for identity continuity.
+- **Revocation (current implementation):** an administrator can revoke a registered device. The Server clears the bearer-token hash, records revocation state and audits the action; associated certificate revocation state is applied where present.
+- **Duplicate candidates (current implementation):** the Server identifies possible duplicate device records for operator review. It does not merge devices automatically.
+- **Canonical merge (current implementation):** an administrator selects the canonical device. The merge preserves supported history and relationships and retains alias identity handling. Review candidates before merging; a merge is not a simple delete.
 
 ### Linux device certificate issuance
 
-1. After approval, the Linux Agent generates its own ECDSA P-256 private key locally. The private key does not leave the endpoint.
-2. The Agent creates a PKCS#10 CSR with a fixed endpoint-device identity and exact URI SAN urn:euryphos:device:<device-id>.
-3. It sends the CSR to POST /api/v1/devices/{id}/identity/certificate using the existing per-device bearer credential over HTTPS.
-4. The server validates the device association, CSR signature, key type, URI identity and permitted certificate purpose.
-5. The server returns the public leaf-plus-intermediate chain.
+1. The Linux Agent generates its private key locally. The private key does not leave the endpoint.
+2. The Agent creates a PKCS#10 CSR with the endpoint device identity and exact URI SAN `urn:euryphos:device:<device-id>`.
+3. It submits the CSR to `POST /api/v1/devices/{id}/identity/certificate` using its existing device credential over HTTPS.
+4. The Server validates the device association, CSR signature, key type, URI identity and permitted certificate purpose.
+5. The Server returns the public leaf-plus-intermediate chain.
 6. The Agent checks identity, EKU, validity, issuer chain and public-key/private-key match, then stores the certificate chain separately from the private key and JSON configuration.
+
+**Current implementation gate:** certificate issuance is currently restricted to an approved device. That gate must be updated with the manual pending/approval behavior above; it must not be mistaken for an endpoint installation mechanism.
 
 Windows DPAPI-backed and macOS Keychain-backed private-key lifecycles are not complete. Do not assume the Linux file-based identity workflow is implemented on those platforms.
 
 ## 7. Device API ingress and authentication decision
 
-**CURRENT IMPLEMENTATION:** the legacy per-device bearer credential remains the default unless the dedicated mTLS URL is configured. The dedicated mTLS path is opt-in and fails closed, with no bearer fallback on that listener. **OPEN OWNER DECISION:** whether mTLS is mandatory for all normal Agent requests after HTTPS enrollment/bootstrap.
+**CURRENT IMPLEMENTATION:** the legacy per-device bearer credential remains the default unless the dedicated mTLS URL is configured. The dedicated mTLS path is opt-in and fails closed, with no bearer fallback on that listener. Current authorization also requires the device status to be `approved`; that manual gate is the implementation mismatch described in §6 and is to be removed. **OPEN OWNER DECISION:** whether mTLS is mandatory for all normal Agent requests after HTTPS enrollment/bootstrap.
 
 ~~~mermaid
 flowchart TD
@@ -844,7 +799,7 @@ The current server includes administrator session/account auditing, fleet audit 
 
 Gap assessment based on the 2026-12-02 source and qualification checkpoints. Conditional architecture changes require owner approval.
 
-### Priority 1 — Complete and prove the secure end-to-end device lifecycle
+### Priority 1 — Complete Agent enrollment and device-identity components
 
 - Execute the full install → enroll → pending → approve → certificate issue → mTLS → heartbeat → inventory → job → result → revoke sequence on a disposable Debian 13 server and endpoint.
 - Verify valid identity succeeds, while bearer-only on the mTLS listener, missing certificate, wrong device, pending device, merged alias where disallowed, expired certificate and CRL-revoked certificate fail.
