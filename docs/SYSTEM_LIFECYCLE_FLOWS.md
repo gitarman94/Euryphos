@@ -94,7 +94,7 @@ Server certificate replacement should follow one predictable process: upload/pro
 
 The administrator should not need to configure or understand internal queues, database tables, broker subjects, certificate-signing internals, API routes or Agent polling mechanics for normal operation. Those are engineering concerns. Expose only the settings and decisions that materially affect the customer's deployment or security.
 
-The current default branch still contains the HTTPS security gaps recorded in DEC-052. A dedicated implementation branch is now removing those paths, adding mandatory HTTPS with fail-closed startup, and migrating Setup and Agent transports. Do not treat that branch as deployed or production-qualified until its tests pass, the changes are merged, and the Debian 13 install/upgrade path is exercised. Routine server-certificate replacement and parts of the Agent lifecycle remain separate work.
+Server PR #51 now contains the HTTPS-only ingress, certificate bootstrap, HTTPS health-check and Setup handoff changes. Initial CI found several compile/test/script defects; fixes are pushed and validation is running again. Do not treat the PR as merged or production-qualified until CI passes, the changes are merged, and Debian 13 installation/upgrade, trust and certificate-replacement paths are exercised. Routine server-certificate replacement and parts of the Agent lifecycle remain separate qualification work.
 
 ## Engineering reference
 
@@ -869,7 +869,7 @@ This section is a gap assessment from the 2026-12-02 repository documentation an
 ### Priority 2 — Enforce a production-safe API ingress
 
 - Make production Agent enrollment and device API traffic use a TLS-protected ingress.
-- Define how the plaintext compatibility listener is restricted, disabled or placed behind a trusted TLS termination boundary.
+- Verify after PR #51 that no plaintext compatibility listener, HTTP health check or HTTP Setup handoff remains; qualify this on Debian 13.
 - Do not confuse browser HTTPS with Agent API transport security.
 - Complete the opt-in mTLS cutover and document a safe migration from bearer-based API access.
 - Verify actual listener exposure, firewall behavior, certificate trust and host restart behavior.
