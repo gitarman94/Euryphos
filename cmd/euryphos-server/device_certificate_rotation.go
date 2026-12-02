@@ -4,8 +4,8 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"fmt"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
