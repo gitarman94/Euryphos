@@ -267,7 +267,7 @@ sequenceDiagram
 
 ## 2D. Endpoint messaging lifecycle — Agent ↔ NATS
 
-<badge color="warning">Not implemented</badge>
+**STATUS: NOT IMPLEMENTED**
 
 There is no current Agent-to-NATS lifecycle. The Agent does not connect to the NATS broker, hold a NATS credential, subscribe to a device subject, publish inventory/results to NATS or maintain broker presence.
 
