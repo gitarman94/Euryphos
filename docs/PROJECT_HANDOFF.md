@@ -684,7 +684,7 @@ These are separate evidence levels.
 
 **Defects corrected in this audit:**
 - Corrected the server installer executable bit rather than weakening or removing the CI check for signed SLSA provenance verification.
-- Normalized stale `go.mod`/`go.sum` metadata exposed by replacing CI's silent `go mod tidy` mutation with `go mod tidy -diff`; removed an unused indirect dependency and stale checksums. The same metadata check is now required by server validation and tagged-release workflows. The current full validation run #46779154956 passed the metadata check and is running tests; do not call it passed until the job completes.
+- Normalized stale `go.mod`/`go.sum` metadata exposed by replacing CI's silent `go mod tidy` mutation with `go mod tidy -diff`; removed an unused indirect dependency and stale checksums. The same metadata check is now required by server validation and tagged-release workflows. The final PR-head validation run #46779282583 passed the metadata check, Go tests/vet, shell syntax, distribution fixtures, Linux release packaging, NATS mTLS/authorization integration, provenance checks, server/PKI/Setup builds and Windows Setup cross-build.
 - Corrected stale server README status that described the already-merged P1.6.4.8 central audit work as still in progress.
 - Clarified the server/agent NATS implementation boundary and added a direct production-readiness warning.
 
