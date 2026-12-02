@@ -65,7 +65,9 @@ Security is a core design requirement, but Euryphos is not currently certified a
 - The Agent is headless and connects directly to the server machine API.
 - HTTPS is the intended Agent communication path.
 - The dedicated Agent mTLS listener exists but remains disabled by default pending end-to-end host qualification.
-- Legacy plaintext HTTP compatibility remains in the current implementation and must be restricted to trusted networks; do not expose it to untrusted networks or the public internet.
+- **Owner requirement: HTTPS-only from first launch. Port 80 and all plaintext HTTP application listeners/fallbacks are prohibited.** The current implementation has not yet fully met this requirement; do not deploy it as production-ready.
+- Initial Setup must use a customer-provided trusted certificate or generate a self-signed server certificate. Setup must also support routine server-certificate replacement and safe activation/rollback.
+- Self-signed certificates still require explicit trust establishment. Clients must retain certificate-chain and hostname verification; certificate warnings must never be bypassed.
 - Certificate, identity, recovery and platform-security workflows are still being completed and qualified.
 
 Do not deploy this development version in a production or sensitive environment.
