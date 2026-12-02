@@ -131,10 +131,10 @@ euryphos_selinux_install() {
 euryphos_selinux_remove() {
   local install_root="${1:-/opt/euryphos}" config_dir="${2:-/etc/euryphos}" data_dir="${3:-/var/lib/euryphos}"
   euryphos_selinux_require_tools
+  euryphos_selinux_remove_nats_port
   if euryphos_selinux_module_installed; then
     semodule -r euryphos
   fi
-  euryphos_selinux_remove_nats_port
   euryphos_selinux_remove_legacy_fcontexts
   euryphos_selinux_restore_contexts "$install_root" "$config_dir" "$data_dir"
   log "Dedicated Euryphos SELinux policy has been removed; preserved files were relabeled using the remaining host policy."
