@@ -35,6 +35,10 @@ func newSetupTLSConfig(listenAddress string) (*tls.Config, error) {
 		return nil, fmt.Errorf("generate local Setup TLS serial: %w", err)
 	}
 	now := time.Now().UTC()
+	loopbackIPs := []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")}
+	if !listenerIP.Equal(loopbackIPs[0]) && !listenerIP.Equal(loopbackIPs[1]) {
+		loopbackIPs = append(loopbackIPs, listenerIP)
+	}
 	template := &x509.Certificate{
 		SerialNumber: serial,
 		Subject: pkix.Name{CommonName: "Euryphos Local Setup"},
@@ -44,7 +48,7 @@ func newSetupTLSConfig(listenAddress string) (*tls.Config, error) {
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
 		DNSNames: []string{"localhost"},
-		IPAddresses: []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1"), listenerIP},
+		IPAddresses: loopbackIPs,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
 	if err != nil {
