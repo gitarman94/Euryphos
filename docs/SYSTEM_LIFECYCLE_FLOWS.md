@@ -241,7 +241,7 @@ The separate-CA bootstrap design is an implementation choice for review; the own
 
 ### 3B. Routine certificate replacement and recovery
 
-Routine certificate replacement remains a separate PKI lifecycle; it is not the first-run create-once operation above. The existing Setup workflow creates CSRs, imports or issues purpose-bound certificates, stages renewal candidates, binds activation to review/approval, validates the replacement, and retains recovery material. Replacement must not overwrite the active identity until the candidate chain, key, SANs, trust and expiry have been validated. A failure must leave the prior identity usable or produce an explicit recoverable failure; it must never trigger plaintext operation.
+Routine replacement is a separate PKI lifecycle. The existing Setup workflow creates CSRs, imports or issues purpose-bound certificates, stages renewal candidates, binds activation to review/approval, validates the replacement, and retains recovery material. Replacement must not overwrite the active identity until the candidate chain, key, SANs, trust and expiry have been validated. A failure must leave the prior identity usable or produce an explicit recoverable failure; it must never trigger plaintext operation.
 
 The current server-side Master activation foundation is implemented, but real target qualification and complete operator-driven replacement/recovery remain release gates. See the dedicated certificate authority and renewal sections below for the separate root, intermediate, leaf, CRL and Agent rotation flows.
 
@@ -281,7 +281,7 @@ The first primary administrator is created during initial Setup. Subsequent acco
 
 ## 5. Setup workstation and server handoff lifecycle
 
-Setup is a locally launched Go application. Its UI binds to loopback and uses a short-lived in-memory HTTPS certificate. Deployment operations run over SSH after host-key verification.
+Setup is a locally launched Go application. Its UI uses loopback HTTPS; deployment operations run over SSH after host-key verification. The current remote API calls also use a loopback tunnel, but still target HTTP port 80.
 
 ~~~mermaid
 sequenceDiagram
@@ -307,14 +307,16 @@ sequenceDiagram
       Master->>DB: Store hash of short-lived single-use code
       Master-->>Operator: Display code; five-minute validity
       Operator->>Setup: Enter code
-      Setup->>SSH: Use verified SSH tunnel to target loopback
-      SSH->>Master: Redeem code
+      Setup->>SSH: Open verified SSH direct-tcpip channel
+      SSH->>Master: Redeem code through loopback API
       Master->>DB: Validate hash, expiry and unused state; consume once
       Master-->>Setup: Authorized deployment handoff
     end
 ~~~
 
-The handoff code is stored as a hash, is single-use and is audited. Setup maintains a local operation journal; interrupted operations require inspection before recovery.
+The handoff code is hash-stored, single-use and audited. Setup journals operations and requires inspection before recovering interrupted work.
+
+**HTTPS integration blocker in PR #52:** clean-install health checks and first-admin bootstrap in `cmd/euryphos-setup/http.go`, plus handoff redemption and PKI audit receipt calls in `cmd/euryphos-setup/maintenance_handoff.go`, still connect to `127.0.0.1:80` through SSH. The new server binds HTTPS on port 443 and no longer opens port 80. Convert all four calls to TLS with server-name and CA verification before accepting the milestone.
 
 ## 6. Device enrollment, approval and identity lifecycle
 
@@ -773,7 +775,7 @@ The current server includes administrator session/account auditing, fleet audit 
 
 ## 15. Missing functionality and recommended correction order
 
-This section is a gap assessment from the 2026-12-02 repository documentation and implementation checkpoints. It is not an instruction to expand scope beyond the product owner's requirements. Items described as conditional should be approved before implementation.
+Gap assessment based on the 2026-12-02 source and qualification checkpoints. Conditional architecture changes require owner approval.
 
 ### Priority 1 — Complete and prove the secure end-to-end device lifecycle
 
