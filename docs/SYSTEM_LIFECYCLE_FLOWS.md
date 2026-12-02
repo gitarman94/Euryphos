@@ -19,14 +19,16 @@ The Agent polls the Server machine API for enrollment, heartbeat, inventory, job
 flowchart TB
     Browser["Administrator browser"] -->|"HTTPS"| Ingress
     Agent["Managed endpoint Agent"] -->|"HTTPS API polling and results"| Ingress
-    Setup["Setup workstation"] -->|"Verified SSH"| MasterNode
+    Setup["Setup workstation"] -->|"Verified SSH"| SSH
 
     subgraph MasterNode["Master / control-plane node"]
+        SSH["SSH management endpoint"]
         Ingress["HTTPS ingress"]
         App["Console, Maintenance, enrollment and machine API"]
         Core["Authorization and application services"]
         SQLite["Embedded SQLite database"]
         NATSLocal["Optional local NATS broker"]
+        SSH --> App
         Ingress --> App --> Core
         Core -->|"Local file access"| SQLite
         Core -->|"mTLS health probe only today"| NATSLocal
@@ -34,8 +36,8 @@ flowchart TB
 
     RemoteSQL["Dedicated SQL database node"]
     RemoteNATS["Dedicated NATS broker node or nodes"]
-    Core -.->|"Remote database backend not implemented"| RemoteSQL
-    Core -.->|"Remote broker connection not implemented"| RemoteNATS
+    Core -. "Remote SQL backend not implemented" .-> RemoteSQL
+    Core -. "Remote NATS connection not implemented" .-> RemoteNATS
 ~~~
 
 Solid connections show the current single-node implementation. Dashed connections show owner-directed placement options that still require design, implementation and qualification.
@@ -752,7 +754,7 @@ flowchart LR
     ACL --> Probe["Authorized probe round trip"]
     Probe --> Master
     Master -->|"Agent API over HTTPS"| Agent["Euryphos-Agent"]
-    Remote["Dedicated NATS broker node(s)"] -.->|"Owner-directed placement option; remote support not implemented"| Master
+    Remote["Dedicated NATS broker node(s)"] -. "Owner-directed placement option; remote support not implemented" .-> Master
 ~~~
 
 
