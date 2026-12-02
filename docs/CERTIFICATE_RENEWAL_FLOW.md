@@ -17,7 +17,7 @@ A self-signed identity requires explicit trust distribution. Certificate-chain a
 
 ### First-launch provisioning
 
-On the main branch, browser HTTPS remains opt-in and the compatibility API listener remains plaintext. [PR #52](https://github.com/gitarman94/Euryphos/pull/52) implements mandatory ingress and first-launch provisioning; it is under review and still requires Debian 13 qualification and owner review of the bootstrap CA design.
+On `main`, browser HTTPS remains opt-in and the compatibility API listener remains plaintext. [PR #52](https://github.com/gitarman94/Euryphos/pull/52) implements mandatory ingress and first-launch provisioning. It remains under review: five Setup paths still call port 80 (health, first-admin, existing-deployment inspection, handoff redemption and PKI audit receipt), and Debian 13 qualification plus owner review of the bootstrap CA design remain open.
 
 The PR's clean-install path creates a temporary P-256 bootstrap CA and a non-CA HTTPS leaf. It stores the leaf key, leaf-plus-CA chain and CA-only trust bundle; the temporary CA signing key is discarded. Existing complete PKI material is preserved. A partial PKI state stops installation rather than being completed or overwritten automatically.
 
