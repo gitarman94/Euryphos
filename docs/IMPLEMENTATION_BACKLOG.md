@@ -430,19 +430,19 @@ P1.7.2.4 is split by one outcome per gate. Do not combine these into one qualifi
 - Do not claim RHEL-family production support until clean install, upgrade, rollback, restore, reboot recovery, uninstall and service-confinement qualification pass on actual targets.
 ## P3 — Modular server deployment and persistent messaging
 
-### P3.1 NATS integration
-- Add NATS Server lifecycle/configuration and a Go NATS client integration for the Master.
-- **PROPOSED — NOT APPROVED:** Agent persistent outbound NATS/TLS or NATS/WSS with per-device subjects and certificate identities. Do not implement unless the owner explicitly approves the transport, delivery semantics, broker topology and scale target. Direct HTTPS machine API communication is the confirmed direction.
-- Keep the database as the durable source of truth for jobs/policies/results. NATS Core is a notification/transport path; reconnect synchronization recovers missed notifications.
-- Add reconnect backoff/jitter, keepalive, connection limits, graceful shutdown, authorization and observability.
-- Do not create per-device durable JetStream consumers without a demonstrated need.
-- Add local NATS for Basic profile and supported remote/clustered NATS for Custom profiles.
-- Acceptance: disconnected agents reconnect and recover durable work; broker restart/failover does not lose database-backed jobs or allow cross-device command delivery.
+### P3.1 Internal NATS messaging and broker placement
+- **Implemented:** NATS Server v2.15.3 packaging/service, protected role-separated configuration, Master mTLS client, authorized health-probe round trip, Setup activation/recovery transactions and narrow subject ACL.
+- Retain NATS as an internal server/service broker. It may be co-located with the Master or placed on dedicated node(s) according to load.
+- **Remaining:** define approved internal message contracts beyond the health probe; add configurable remote broker endpoints/SANs, trust and ACLs, network policy, Setup node provisioning, health monitoring, reconnection, recovery and target qualification.
+- Keep SQLite or the selected supported SQL backend as the durable source of truth for business state. Broker messages must not be treated as proof that an operation was received or completed.
+- **NOT APPROVED:** Agent persistent NATS/TLS or NATS/WSS transport, per-device NATS subjects, or broker-based Agent command delivery. Agent communication remains direct HTTPS unless the owner separately approves a transport change.
+- Do not introduce JetStream or broker-side per-device durable consumers without a demonstrated requirement and an explicit design decision.
+- Acceptance: every approved internal message has an identity/authorization contract, bounded delivery/retry behavior, observable failure state and deterministic restart/recovery. Dedicated broker placement passes install, trust, health, restart, upgrade, rollback and network-failure qualification before Setup advertises it.
 
 ### P3.2 Database abstraction and external backend
 - Keep SQLite as the zero-setup all-in-one default.
 - Introduce a deliberate dialect-aware data-access/schema layer; the current SQLite-specific schema/query implementation cannot be switched to another driver by changing a DSN.
-- SQL Server is the leading external backend candidate. Confirm the supported SQL Server versions, Go driver, licensing/provenance, migration strategy, query semantics, transaction behavior, locking and backup/restore contract before implementation.
+- No external SQL vendor/backend has been selected. Evaluate candidate backends only after an explicit owner decision; define supported versions, Go driver, licensing/provenance, dialect/schema strategy, query semantics, transaction behavior, locking and backup/restore before implementation.
 - Customer installs, secures, operates and licenses its database engine; Euryphos provides connection/configuration and schema operations only.
 - Keep DB endpoint, credentials and TLS trust in protected bootstrap configuration/secret storage.
 - Add integration tests against actual supported SQL Server versions and ensure SQLite remains covered.
