@@ -1200,9 +1200,22 @@ if ! su -s /bin/sh euryphos -c 'test -x "$1" && test -r "$1"' sh "${NEW_RELEASE}
 fi
 log "Verified that the euryphos service account can access the server binary."
 
-# Apply the narrowly defined legacy PKI ownership transition only after the
-# upgrade approval above and before the candidate service is restarted.
-"${NEW_RELEASE}/euryphos-pki" ensure-layout || die "Could not safely prepare role-isolated PKI storage; the previous service release remains active."
+# Prepare role-isolated PKI storage before service activation.
+"${NEW_RELEASE}/euryphos-pki" ensure-layout || die "Could not safely prepare protected PKI storage; the previous service release remains active."
+HTTPS_SERVER_NAME="$(read_env_value EURYPHOS_HTTPS_SERVER_NAME)"
+HTTPS_LISTEN_ADDR="$(read_env_value EURYPHOS_HTTPS_LISTEN)"
+HTTPS_PORT="${HTTPS_LISTEN_ADDR##*:}"
+[[ "$HTTPS_PORT" =~ ^[0-9]{1,5}$ && "$HTTPS_PORT" -gt 0 && "$HTTPS_PORT" -le 65535 && "$HTTPS_PORT" != "80" ]] ||
+  die "The mandatory HTTPS listener must use a valid TCP port other than 80."
+[[ -n "$HTTPS_SERVER_NAME" ]] || die "EURYPHOS_HTTPS_SERVER_NAME is required for HTTPS certificate provisioning."
+HTTPS_IDENTITY_RESULT="$("${NEW_RELEASE}/euryphos-pki" ensure-master-https-identity --server-name "$HTTPS_SERVER_NAME")" ||
+  die "Could not provision or validate the Master HTTPS certificate. Existing certificate/key files were not overwritten."
+HTTPS_CERT_FINGERPRINT="$(jq -r '.fingerprint_sha256 // empty' <<< "$HTTPS_IDENTITY_RESULT")"
+if [[ "$(jq -r '.status // empty' <<< "$HTTPS_IDENTITY_RESULT")" == "generated" ]]; then
+  log "Generated a self-signed HTTPS server certificate for $HTTPS_SERVER_NAME (SHA-256: ${HTTPS_CERT_FINGERPRINT:-available in Maintenance → Certificates})."
+else
+  log "Preserved the existing Master HTTPS identity for $HTTPS_SERVER_NAME; certificate validation will run before service activation."
+fi
 install_nats_runtime
 
 # Stage the authoritative cluster manifest before the maintenance window. The
@@ -1382,44 +1395,50 @@ else
   fi
 fi
 
-API_LISTEN_ADDR="$(read_env_value EURYPHOS_API_LISTEN)"
-API_LISTEN_ADDR="${API_LISTEN_ADDR:-:80}"
-API_PORT="${API_LISTEN_ADDR##*:}"
-HTTPS_ENABLED="$(read_env_value EURYPHOS_HTTPS_ENABLED)"
-HTTPS_ENABLED="${HTTPS_ENABLED,,}"
-HTTPS_MODE=0
-case "$HTTPS_ENABLED" in true|1|t) HTTPS_MODE=1 ;; esac
-UI_LISTEN_ADDR="$(read_env_value EURYPHOS_LISTEN)"
-UI_LISTEN_ADDR="${UI_LISTEN_ADDR:-:8080}"
-UI_PORT="${UI_LISTEN_ADDR##*:}"
 HTTPS_LISTEN_ADDR="$(read_env_value EURYPHOS_HTTPS_LISTEN)"
-HTTPS_LISTEN_ADDR="${HTTPS_LISTEN_ADDR:-:443}"
-HTTPS_PORT="${HTTPS_LISTEN_ADDR##*:}"
 HTTPS_SERVER_NAME="$(read_env_value EURYPHOS_HTTPS_SERVER_NAME)"
-if [[ "$HTTPS_MODE" -eq 1 ]]; then
-  listeners=("$API_PORT" "$HTTPS_PORT")
-else
-  listeners=("$API_PORT" "$UI_PORT")
-fi
-for listener in "${listeners[@]}"; do
-  [[ "$listener" =~ ^[0-9]{1,5}$ && "$listener" -gt 0 && "$listener" -le 65535 ]] || {
+HTTPS_PORT="${HTTPS_LISTEN_ADDR##*:}"
+[[ "$HTTPS_PORT" =~ ^[0-9]{1,5}$ && "$HTTPS_PORT" -gt 0 && "$HTTPS_PORT" -le 65535 && "$HTTPS_PORT" != "80" ]] || {
+  show_service_diagnostics
+  restore_previous_installation
+  die "The mandatory HTTPS listener must use a valid TCP port other than 80."
+}
+[[ -n "$HTTPS_SERVER_NAME" ]] || {
+  show_service_diagnostics
+  restore_previous_installation
+  die "The mandatory HTTPS server name is missing."
+}
+if [[ "$VERIFY_SERVICE" -eq 1 ]]; then
+  TLS_TRUST_BUNDLE="${CONFIG_DIR}/pki/trust/trust-roots.pem"
+  [[ -s "$TLS_TRUST_BUNDLE" ]] || TLS_TRUST_BUNDLE="${CONFIG_DIR}/pki/services/master/tls.crt"
+  [[ -s "$TLS_TRUST_BUNDLE" ]] || {
     show_service_diagnostics
     restore_previous_installation
-    die "Configured Euryphos listener addresses must end in valid TCP port numbers."
+    die "The server HTTPS certificate/trust material is missing."
   }
-done
-if [[ "$VERIFY_SERVICE" -eq 1 ]]; then
-  log "Waiting for API health on 127.0.0.1:${API_PORT} (up to 120 seconds)."
+  HTTPS_BIND_HOST="${HTTPS_LISTEN_ADDR%:*}"
+  case "$HTTPS_BIND_HOST" in ""|0.0.0.0|::) HTTPS_PROBE_IP="127.0.0.1" ;;
+    *) HTTPS_PROBE_IP="$(getent ahostsv4 "$HTTPS_BIND_HOST" | awk 'NR==1 { print $1 }')" ;;
+  esac
+  [[ -n "$HTTPS_PROBE_IP" ]] || {
+    show_service_diagnostics
+    restore_previous_installation
+    die "The HTTPS listener bind address could not be resolved for the local verified health check."
+  }
+  log "Waiting for verified HTTPS API health on TCP ${HTTPS_PORT} (up to 120 seconds)."
   HEALTHY=0
   for attempt in {1..120}; do
-    if curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:${API_PORT}/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null 2>&1; then
+    if curl -fsS --noproxy '*' --cacert "$TLS_TRUST_BUNDLE" \
+      --resolve "${HTTPS_SERVER_NAME}:${HTTPS_PORT}:${HTTPS_PROBE_IP}" \
+      --connect-timeout 2 --max-time 3 \
+      "https://${HTTPS_SERVER_NAME}:${HTTPS_PORT}/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null 2>&1; then
       HEALTHY=1
       break
     fi
     if (( attempt % 10 == 0 )); then
       ACTIVE_STATE="$(systemctl show "$SERVICE" --property=ActiveState --value 2>/dev/null || true)"
       SUB_STATE="$(systemctl show "$SERVICE" --property=SubState --value 2>/dev/null || true)"
-      log "API health check pending (${attempt}/120 seconds; systemd state: ${ACTIVE_STATE:-unknown}/${SUB_STATE:-unknown})."
+      log "HTTPS health check pending (${attempt}/120 seconds; systemd state: ${ACTIVE_STATE:-unknown}/${SUB_STATE:-unknown})."
       if [[ "$ACTIVE_STATE" == "failed" ]]; then break; fi
     fi
     sleep 1
@@ -1427,36 +1446,18 @@ if [[ "$VERIFY_SERVICE" -eq 1 ]]; then
   if [[ "$HEALTHY" -ne 1 ]]; then
     show_service_diagnostics
     restore_previous_installation
-    die "API health check failed for $VERSION. The diagnostics above show why the service did not become healthy."
+    die "Verified HTTPS API health check failed for $VERSION. The service was not accepted as healthy."
   fi
-  if [[ "$HTTPS_MODE" -eq 1 ]]; then
-    TLS_CA_BUNDLE="${CONFIG_DIR}/pki/trust/trust-roots.pem"
-    if [[ -z "$HTTPS_SERVER_NAME" || ! -s "$TLS_CA_BUNDLE" ]]; then
-      show_service_diagnostics
-      restore_previous_installation
-      die "HTTPS is enabled but the configured server name or protected trust bundle is missing."
-    fi
-    HTTPS_BIND_HOST="${HTTPS_LISTEN_ADDR%:*}"
-    case "$HTTPS_BIND_HOST" in ""|0.0.0.0) HTTPS_PROBE_IP="127.0.0.1" ;;
-      *) HTTPS_PROBE_IP="$(getent ahostsv4 "$HTTPS_BIND_HOST" | awk 'NR==1 { print $1 }')" ;;
-    esac
-    if [[ -z "$HTTPS_PROBE_IP" ]] || ! curl -fsS --noproxy '*' --cacert "$TLS_CA_BUNDLE" \
-      --resolve "${HTTPS_SERVER_NAME}:${HTTPS_PORT}:${HTTPS_PROBE_IP}" \
-      --connect-timeout 2 --max-time 3 \
-      "https://${HTTPS_SERVER_NAME}:${HTTPS_PORT}/login" >/dev/null 2>&1; then
-      show_service_diagnostics
-      restore_previous_installation
-      die "Browser HTTPS health check failed on TCP port ${HTTPS_PORT}; certificate trust and the previous release were not changed."
-    fi
-    log "HTTP API and verified browser HTTPS listener checks passed."
-  else
-    if ! curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:${UI_PORT}/login" >/dev/null 2>&1; then
-      show_service_diagnostics
-      restore_previous_installation
-      die "Web UI check failed on TCP port ${UI_PORT}; the previous installation was restored when available."
-    fi
-    log "HTTP API and web UI listener checks passed."
+  if ! curl -fsS --noproxy '*' --cacert "$TLS_TRUST_BUNDLE" \
+    --resolve "${HTTPS_SERVER_NAME}:${HTTPS_PORT}:${HTTPS_PROBE_IP}" \
+    --connect-timeout 2 --max-time 3 \
+    "https://${HTTPS_SERVER_NAME}:${HTTPS_PORT}/login" >/dev/null 2>&1; then
+    show_service_diagnostics
+    restore_previous_installation
+    die "HTTPS console check failed on TCP port ${HTTPS_PORT}; certificate trust and hostname verification were not bypassed."
   fi
+  log "Verified HTTPS health and console checks passed; no plaintext HTTP listener is used."
+
 else
   ui_warn "The service was inactive before this upgrade and remains inactive; listener checks were skipped to preserve operator intent."
 fi
