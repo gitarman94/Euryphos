@@ -1,6 +1,6 @@
 package main
 
-import "testing"
+import ("testing"; "strings")
 
 func TestSetupMaintenanceHandoffCodeValidation(t *testing.T) {
 	valid := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -11,5 +11,15 @@ func TestSetupMaintenanceHandoffCodeValidation(t *testing.T) {
 		if setupMaintenanceHandoffCodePattern.MatchString(invalid) {
 			t.Errorf("invalid handoff code accepted: %q", invalid)
 		}
+	}
+}
+
+func TestRemoteMasterHTTPSCommandPinsTrustAndForbidsHTTP(t *testing.T) {
+	command := remoteMasterHTTPSCommand(`curl --cacert "$trust_bundle" --connect-to "$connect_to" "https://$url_host:$https_port/api/health"`)
+	for _, required := range []string{"EURYPHOS_HTTPS_SERVER_NAME","EURYPHOS_HTTPS_LISTEN","--cacert","export trust_bundle https_port url_host connect_to","https://$url_host:$https_port/api/health"} {
+		if !strings.Contains(command, required) { t.Errorf("remote HTTPS command missing %q", required) }
+	}
+	for _, forbidden := range []string{"http://","--insecure","--ssl-no-revoke","127.0.0.1:80"} {
+		if strings.Contains(command, forbidden) { t.Errorf("remote HTTPS command contains forbidden value %q", forbidden) }
 	}
 }
