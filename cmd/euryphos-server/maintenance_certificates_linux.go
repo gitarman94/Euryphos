@@ -37,6 +37,7 @@ type maintenanceCertificateSlot struct {
 	Purpose   pki.Purpose
 	Service   string
 	Browser   bool
+	AgentAPI  bool
 }
 
 type maintenanceCertificateItem struct {
@@ -75,6 +76,7 @@ func maintenanceCertificateSlots() []maintenanceCertificateSlot {
 	return []maintenanceCertificateSlot{
 		{ID: "master-browser", Label: "Master browser HTTPS", Purpose: pki.PurposeBrowserHTTPS, Service: "master", Browser: true},
 		{ID: "master-nats-client", Label: "Master-to-NATS client", Purpose: pki.PurposeInternalServiceClient, Service: "master"},
+		{ID: "agent-api-server", Label: "Agent API mTLS server", Purpose: pki.PurposeInternalServiceServer, Service: "agent", AgentAPI: true},
 		{ID: "nats-server", Label: "NATS server", Purpose: pki.PurposeInternalServiceServer, Service: "nats"},
 		{ID: "nats-cluster-client", Label: "NATS cluster client", Purpose: pki.PurposeInternalServiceClient, Service: "nats"},
 	}
@@ -92,12 +94,18 @@ func (s *Server) maintenanceCertificateInventory(w http.ResponseWriter, r *http.
 		return
 	}
 	serverName := strings.TrimSpace(os.Getenv("EURYPHOS_HTTPS_SERVER_NAME"))
+	agentMTLSEnabled, err := parseHTTPSEnabled(os.Getenv("EURYPHOS_AGENT_MTLS_ENABLED"))
+	if err != nil {
+		write(w, 503, response{"error": "agent_mtls_configuration_invalid"})
+		return
+	}
+	agentMTLSServerName := strings.TrimSpace(os.Getenv("EURYPHOS_AGENT_MTLS_SERVER_NAME"))
 	now := time.Now().UTC()
 	trustPEM, trustErr := store.ReadTrustedRoots()
 
 	items := make([]maintenanceCertificateItem, 0, len(maintenanceCertificateSlots()))
 	for _, slot := range maintenanceCertificateSlots() {
-		item := inspectMaintenanceCertificate(store, slot, trustPEM, trustErr, httpsEnabled, serverName, now)
+		item := inspectMaintenanceCertificate(store, slot, trustPEM, trustErr, httpsEnabled, serverName, agentMTLSEnabled, agentMTLSServerName, now)
 		items = append(items, item)
 	}
 	caCertificates := inspectMaintenanceCACertificates(store, now)
@@ -108,6 +116,8 @@ func (s *Server) maintenanceCertificateInventory(w http.ResponseWriter, r *http.
 		"generated_at": now.Format(time.RFC3339),
 		"https_enabled": httpsEnabled,
 		"https_server_name": serverName,
+		"agent_mtls_enabled": agentMTLSEnabled,
+		"agent_mtls_server_name": agentMTLSServerName,
 		"items": items,
 		"count": len(items),
 		"ca_certificates": caCertificates,
@@ -118,7 +128,7 @@ func (s *Server) maintenanceCertificateInventory(w http.ResponseWriter, r *http.
 	})
 }
 
-func inspectMaintenanceCertificate(store *pki.ProtectedStore, slot maintenanceCertificateSlot, trustPEM []byte, trustErr error, httpsEnabled bool, serverName string, now time.Time) maintenanceCertificateItem {
+func inspectMaintenanceCertificate(store *pki.ProtectedStore, slot maintenanceCertificateSlot, trustPEM []byte, trustErr error, httpsEnabled bool, serverName string, agentMTLSEnabled bool, agentMTLSServerName string, now time.Time) maintenanceCertificateItem {
 	item := maintenanceCertificateItem{
 		Slot: slot.ID, Label: slot.Label, Purpose: slot.Purpose,
 		ActivationStatus: "inactive",
@@ -131,6 +141,13 @@ func inspectMaintenanceCertificate(store *pki.ProtectedStore, slot maintenanceCe
 			item.ActivationStatus = "configured_inactive"
 		}
 		item.ConfiguredServerName = serverName
+	} else if slot.AgentAPI {
+		if agentMTLSEnabled {
+			item.ActivationStatus = "active"
+		} else {
+			item.ActivationStatus = "configured_inactive"
+		}
+		item.ConfiguredServerName = agentMTLSServerName
 	} else {
 		item.ActivationStatus = "inactive_runtime_not_implemented"
 	}
