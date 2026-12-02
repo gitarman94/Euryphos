@@ -82,6 +82,21 @@ type setupPlanDigestPayload struct {
 	Actions         []string    `json:"actions"`
 }
 
+// remoteMasterHTTPSCommand builds a fixed remote-shell command that reads
+// the configured HTTPS name/port and uses the installed customer CA roots or
+// the standalone self-signed leaf as an explicit trust anchor. SSH remains
+// the authenticated management channel; HTTPS validation is still enforced.
+func remoteMasterHTTPSCommand(curlCommand string) string {
+	prefix := "server_name=$(grep -m1 \"^EURYPHOS_HTTPS_SERVER_NAME=\" /etc/euryphos/euryphos.env | cut -d= -f2-); " +
+		"listen_addr=$(grep -m1 \"^EURYPHOS_HTTPS_LISTEN=\" /etc/euryphos/euryphos.env | cut -d= -f2-); " +
+		"https_port=\${listen_addr##*:}; trust_bundle=/etc/euryphos/pki/trust/trust-roots.pem; " +
+		"test -s \"$trust_bundle\" || trust_bundle=/etc/euryphos/pki/services/master/tls.crt; " +
+		"test -n \"$server_name\" && test -n \"$https_port\" && test \"$https_port\" != 80 && test -s \"$trust_bundle\" || exit 1; " +
+		"url_host=$server_name; case \"$server_name\" in *:*) url_host=\"[$server_name]\" ;; esac; " +
+		"connect_to=\${url_host}:\${https_port}:127.0.0.1:\${https_port}; "
+	return "sudo -n sh -c '" + prefix + curlCommand + "'"
+}
+
 func calculateSetupPlanDigest(plan *setupPlan) (string, error) {
 	payload := setupPlanDigestPayload{
 		ID: plan.ID, CreatedAt: plan.CreatedAt, ExpiresAt: plan.ExpiresAt,
@@ -424,7 +439,7 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 			"Download the Euryphos source archive at commit "+sha+" and build the Linux "+refreshed.Architecture+" Master binary.",
 			"Install the Euryphos systemd service and protected server configuration on this host.",
 			"Initialize or preserve the local SQLite database and create/preserve the Master deployment manifest.",
-			"Start or restart the Master service and verify its local health endpoint at http://127.0.0.1:80/api/health.",
+			"Start or restart the Master service and verify the local API health endpoint over certificate-verified HTTPS on its configured server name and port.",
 			"Return to Setup to create the first primary administrator through the SSH-protected localhost bootstrap endpoint.",
 		},
 		targetRef: target,
@@ -645,7 +660,7 @@ func (a *setupApp) bootstrapAdmin(w http.ResponseWriter, r *http.Request) {
 	var stdout, stderr bytes.Buffer
 	session.Stdout = &stdout
 	session.Stderr = &stderr
-	command := "curl --silent --show-error --max-time 30 --header 'Content-Type: application/json' --data-binary @- --write-out '\n__EURYPHOS_HTTP_STATUS__:%{http_code}' http://127.0.0.1:80/api/v1/auth/setup"
+	command := remoteMasterHTTPSCommand(`curl --silent --show-error --fail --noproxy '*' --cacert "$trust_bundle" --connect-to "$connect_to" --connect-timeout 3 --max-time 30 --header 'Content-Type: application/json' --data-binary @- --write-out '\n__EURYPHOS_HTTPS_STATUS__:%{http_code}' "https://$url_host:$https_port/api/v1/auth/setup"`)
 	if err := session.Start(command); err != nil {
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "could not start the remote primary-administrator bootstrap request"})
 		return
@@ -665,7 +680,7 @@ func (a *setupApp) bootstrapAdmin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	output := stdout.String()
-	marker := "__EURYPHOS_HTTP_STATUS__:"
+	marker := "__EURYPHOS_HTTPS_STATUS__:"
 	index := strings.LastIndex(output, marker)
 	if index < 0 {
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "remote bootstrap returned an invalid response"})
@@ -850,7 +865,7 @@ func (a *setupApp) executeInitialInstall(ctx context.Context, plan *setupPlan) e
 		return fmt.Errorf("record Master health-check start: %w", err)
 	}
 
-	health, err := remoteOutput(client, "curl -fsS --connect-timeout 3 --max-time 8 http://127.0.0.1:80/api/health")
+	health, err := remoteOutput(client, remoteMasterHTTPSCommand(`curl --silent --show-error --fail --noproxy '*' --cacert "$trust_bundle" --connect-to "$connect_to" --connect-timeout 3 --max-time 8 "https://$url_host:$https_port/api/health"`))
 	var healthResult struct {
 		Status string `json:"status"`
 	}
