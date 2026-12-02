@@ -7,6 +7,8 @@ mkdir -p "$TMP_DIR/bin" "$TMP_DIR/opt/euryphos" "$TMP_DIR/etc/euryphos" "$TMP_DI
 export EURYPHOS_SELINUX_TEST_DIR="$TMP_DIR"
 export EURYPHOS_SELINUX_TEST_MODE="Enforcing"
 export EURYPHOS_SELINUX_TEST_MODULE=0
+printf '0\\n' > "$TMP_DIR/module-state"
+export EURYPHOS_SELINUX_TEST_MODULE_STATE="$TMP_DIR/module-state"
 export EURYPHOS_SELINUX_TEST_CONTEXTS=""
 export EURYPHOS_SELINUX_TEST_PORTS=""
 export EURYPHOS_SELINUX_TEST_LOG="$TMP_DIR/calls.log"
@@ -68,7 +70,6 @@ grep -Fq 'add-port port -a -t euryphos_nats_port_t -p tcp 4222' "$EURYPHOS_SELIN
 grep -Fq 'restorecon -RF --' "$EURYPHOS_SELINUX_TEST_LOG"
 
 : > "$EURYPHOS_SELINUX_TEST_LOG"
-export EURYPHOS_SELINUX_TEST_MODULE=1
 export EURYPHOS_SELINUX_TEST_PORTS=$'euryphos_nats_port_t tcp 4222'
 euryphos_selinux_install "$POLICY" "$TMP_DIR/opt/euryphos" "$TMP_DIR/etc/euryphos" "$TMP_DIR/var/lib/euryphos"
 ! grep -Fq 'add-port' "$EURYPHOS_SELINUX_TEST_LOG"
