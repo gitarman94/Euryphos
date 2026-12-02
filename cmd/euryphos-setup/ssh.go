@@ -44,8 +44,7 @@ type targetState struct {
 	MemorySource         string `json:"memory_source"`
 	DiskTotalBytes       uint64 `json:"disk_total_bytes"`
 	DiskFreeBytes        uint64 `json:"disk_free_bytes"`
-	Port80Available      bool   `json:"port_80_available"`
-	Port8080Available    bool   `json:"port_8080_available"`
+	Port443Available     bool   `json:"port_443_available"`
 	GitHubAccess         string `json:"github_access"`
 	PackageMirrors       string `json:"package_mirrors"`
 	PackageMirrorDetail  string `json:"package_mirror_detail,omitempty"`
@@ -482,8 +481,7 @@ memory_bytes="$(printf '%s' "$memory_info" | cut -d'|' -f1)"
 memory_source="$(printf '%s' "$memory_info" | cut -d'|' -f2-)"
 disk_stats="$(df -Pk /var/lib 2>/dev/null | awk 'END { if (NF >= 4) printf "%.0f %.0f", $2 * 1024, $4 * 1024 }')"
 read -r disk_total_bytes disk_free_bytes <<< "$disk_stats"
-port_80_state="$(port_state 80)"
-port_8080_state="$(port_state 8080)"
+port_443_state="$(port_state 443)"
 
 github_access="unreachable"
 source_url="https://codeload.github.com/gitarman94/Euryphos/tar.gz/refs/heads/main"
@@ -506,8 +504,7 @@ printf '__EURYPHOS_MEMORY_BYTES__=%s\n' "$memory_bytes"
 printf '__EURYPHOS_MEMORY_SOURCE__=%s\n' "$memory_source"
 printf '__EURYPHOS_DISK_TOTAL_BYTES__=%s\n' "$disk_total_bytes"
 printf '__EURYPHOS_DISK_FREE_BYTES__=%s\n' "$disk_free_bytes"
-printf '__EURYPHOS_PORT_80__=%s\n' "$port_80_state"
-printf '__EURYPHOS_PORT_8080__=%s\n' "$port_8080_state"
+printf '__EURYPHOS_PORT_443__=%s\n' "$port_443_state"
 printf '__EURYPHOS_GITHUB_ACCESS__=%s\n' "$github_access"
 
 # Package repositories are checked only when a plan is generated or approved.
@@ -612,12 +609,9 @@ func parseTargetPreflight(output string, state *targetState) error {
 	if state.DiskFreeBytes, err = parseUint("__EURYPHOS_DISK_FREE_BYTES__="); err != nil { return err }
 	state.MemorySource = captureValue(output, "__EURYPHOS_MEMORY_SOURCE__=")
 	if state.MemorySource == "" { return errors.New("target preflight did not identify the memory measurement source") }
-	port80 := captureValue(output, "__EURYPHOS_PORT_80__=")
-	port8080 := captureValue(output, "__EURYPHOS_PORT_8080__=")
-	if port80 != "free" && port80 != "busy" { return errors.New("target preflight could not determine whether TCP port 80 is available") }
-	if port8080 != "free" && port8080 != "busy" { return errors.New("target preflight could not determine whether TCP port 8080 is available") }
-	state.Port80Available = port80 == "free"
-	state.Port8080Available = port8080 == "free"
+	port443 := captureValue(output, "__EURYPHOS_PORT_443__=")
+	if port443 != "free" && port443 != "busy" { return errors.New("target preflight could not determine whether TCP port 443 is available") }
+	state.Port443Available = port443 == "free"
 	state.GitHubAccess = captureValue(output, "__EURYPHOS_GITHUB_ACCESS__=")
 	if state.GitHubAccess != "https_verified" && state.GitHubAccess != "tcp_only" && state.GitHubAccess != "unreachable" {
 		return errors.New("target preflight did not return a valid GitHub connectivity result")
@@ -635,11 +629,8 @@ func parseTargetPreflight(output string, state *targetState) error {
 }
 
 func validateBasicInstallTarget(state targetState) error {
-	if !state.Port80Available {
-		return errors.New("TCP port 80 is already in use on the target; stop the conflicting listener before installation")
-	}
-	if !state.Port8080Available {
-		return errors.New("TCP port 8080 is already in use on the target; stop the conflicting listener before installation")
+	if !state.Port443Available {
+		return errors.New("TCP port 443 is already in use on the target; stop the conflicting listener before installation")
 	}
 	if state.GitHubAccess == "unreachable" {
 		return errors.New("the target cannot reach GitHub over TCP 443; allow outbound access to api.github.com and codeload.github.com before installation")
