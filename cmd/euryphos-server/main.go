@@ -168,9 +168,7 @@ func run() error {
 		return errors.New("EURYPHOS_HTTPS_SERVER_NAME is required; configure the DNS name or IP address that clients will use")
 	}
 	httpsPort := listenPort(httpsAddr, "443")
-	if httpsPort == "80" {
-		return errors.New("Euryphos application ingress must use HTTPS; TCP port 80 is prohibited")
-	}
+	if err := validateNoPort80Listener(httpsAddr, "443"); err != nil { return err }
 	browserTLSConfig, err := loadMasterBrowserTLSConfig(httpsServerName, time.Now().UTC())
 	if err != nil {
 		return fmt.Errorf("load and validate the mandatory Master HTTPS identity: %w", err)
@@ -180,9 +178,7 @@ func run() error {
 		return fmt.Errorf("invalid EURYPHOS_AGENT_MTLS_ENABLED setting: %w", err)
 	}
 	agentMTLSAddr := env("EURYPHOS_AGENT_MTLS_LISTEN", ":8443")
-	if listenPort(agentMTLSAddr, "8443") == "80" {
-		return errors.New("Euryphos does not permit any application listener on TCP port 80")
-	}
+	if err := validateNoPort80Listener(agentMTLSAddr, "8443"); err != nil { return err }
 	var agentMTLSTLSConfig *tls.Config
 	if agentMTLSEnabled {
 		serverName := strings.TrimSpace(os.Getenv("EURYPHOS_AGENT_MTLS_SERVER_NAME"))
