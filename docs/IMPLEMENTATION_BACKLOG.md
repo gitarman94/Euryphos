@@ -395,18 +395,27 @@ The multi-role code and regression tests passed the full GitHub Actions validati
 
 ## P1.7 — Cross-distribution Linux server deployment
 
-The server application and database must remain shared Go/SQLite components. Distribution differences belong in narrowly scoped host-deployment adapters, not duplicated server implementations.
+The server application and SQLite runtime remain shared Go components. Distribution differences belong in the host-deployment adapter, not duplicated server implementations.
 
-- Keep Debian 13 as the first implemented and currently supported server target.
-- **P1.7.1 merged:** distribution identification and fail-closed support gating are complete. Next is P1.7.2, the separate DNF/RPM/SELinux deployment adapter; recognizing a RHEL-family ID still does not imply that installation is supported.
-- Add a Red Hat-family adapter for RHEL 9 and 10, with Rocky Linux and AlmaLinux qualification as compatible targets. Confirm exact minor-version policy before advertising support.
-- Detect distribution identity using `/etc/os-release`; reject unknown or unsupported distributions before any host mutation.
-- Separate package-manager operations (APT vs DNF), dependency names, service installation, filesystem ownership/labels, firewall guidance and SELinux policy from the shared application release and Setup transaction.
-- Produce and validate RPM packaging for the supported architectures; preserve the same signed Euryphos application payload and provenance checks across distributions.
-- Support systemd on both families. Define SELinux file contexts and a least-privilege policy for `/opt/euryphos`, `/etc/euryphos`, `/var/lib/euryphos`, runtime sockets and configured data paths. Do not recommend disabling SELinux as a workaround.
-- Do not run `apt upgrade`, `dnf upgrade`, broad OS updates or host reboots from Euryphos. Dependency installation must be explicit, limited to Euryphos prerequisites, reviewed and audited.
-- Acceptance: clean install, upgrade, recovery, uninstall and service confinement pass on actual Debian 13 and RHEL-family test machines; RPM/DEB packages preserve data and use the same application behavior.
+### Completed slices
 
+- **P1.7.1 — Distribution identification and fail-closed support gate:** merged in PR #38 (`44276436f1d4cd06abc1219e007395e434e0eab8`). Added read-only `/etc/os-release` classification, rejected unknown and unsupported distributions before mutation, and established Debian 13 as the first installable target.
+- **P1.7.2.1 — DNF dependency and baseline SELinux adapter:** merged in PR #39 (`09aaa9fb42c2d3abf104f1490a3ca69491f1c7f7`). Added DNF prerequisite operations, GitHub CLI RPM repo key verification, RHEL/Rocky/AlmaLinux 9/10 installer and Setup preflight paths, early SELinux mode checks, persistent baseline file contexts, and distribution-aware manifest metadata. PR-head validation run #46784143875 passed; post-merge main run #46784362253 and documentation run #46784487520 passed.
+
+### Next bounded increments
+
+- **P1.7.2.2 — Euryphos application RPM release artifacts and verified staging (next):** build architecture-specific x86_64/aarch64 RPM payload artifacts from the exact same six-file application payload as the tar archives, publish them alongside tar.gz and `SHA256SUMS`, attest every artifact with the existing pinned SLSA workflow, and update the installer to select RPM for DNF hosts. It must verify exact tag, checksum and provenance before parsing/extracting RPM contents into the existing inactive release staging directory. No RPM scriptlets, host package database installation, service restart, or data/configuration mutation should occur during extraction.
+- **P1.7.2.3 — SELinux process confinement:** define a narrowly scoped service domain and policy for the server, PKI helper, NATS, SQLite, certificates, sockets and data paths. Baseline file contexts are not a confined service policy. Never disable SELinux or make it permissive as a workaround.
+- **P1.7.2.4 — Real target qualification:** disposable clean-install, upgrade, rollback, restore, reboot recovery, uninstall and SELinux denial/AVC drills on RHEL 9/10, Rocky 9/10 and AlmaLinux 9/10, alongside Debian 13 reference testing. Confirm the exact minor-version support matrix before declaring a platform supported.
+
+### Cross-distribution acceptance rules
+
+- Use `/etc/os-release`; reject unknown platforms before any package/service/data change.
+- Keep APT and DNF dependency installation narrowly scoped. No broad `apt upgrade`, `dnf upgrade`, distro-sync, host reboot or operating-system updater.
+- Keep server/SQLite payload behavior and operator approval/recovery contracts shared between distributions.
+- Use SHA-256 checksums and signed SLSA provenance for both archive and RPM artifacts. Never weaken provenance verification to accommodate a new format.
+- Keep SELinux Enforcing where enabled; apply explicit file labels and a least-privilege policy. Do not generate permissive policy automatically from AVC logs.
+- Do not claim RHEL-family production support until clean install, upgrade, rollback, restore, reboot recovery, uninstall and service-confinement qualification pass on actual targets.
 ## P3 — Modular server deployment and persistent messaging
 
 ### P3.1 NATS integration
