@@ -316,3 +316,27 @@ func TestRootCertificatePEMContainsOnlyCertificate(t *testing.T) {
 		t.Fatal("root public certificate contains private-key data")
 	}
 }
+
+func TestSelfSignedBrowserCertificateValidation(t *testing.T) {
+	now := testNow()
+	identity := Identity{Purpose:PurposeBrowserHTTPS, Service:"master", DNSNames:[]string{"console.example.test"}}
+	material, err := GenerateSelfSignedBrowserCertificate(identity, now)
+	if err != nil { t.Fatal(err) }
+	metadata, err := ValidateSelfSignedBrowserCertificate(material.CertificatePEM, material.PrivateKeyPEM, identity, now)
+	if err != nil { t.Fatalf("valid self-signed HTTPS leaf rejected: %v", err) }
+	if metadata.FingerprintSHA256 == "" || !metadata.NotAfter.After(now) {
+		t.Fatalf("certificate metadata is incomplete: %+v", metadata)
+	}
+	wrong := identity
+	wrong.DNSNames = []string{"other.example.test"}
+	if _, err := ValidateSelfSignedBrowserCertificate(material.CertificatePEM, material.PrivateKeyPEM, wrong, now); err == nil {
+		t.Fatal("self-signed HTTPS certificate accepted a mismatched server name")
+	}
+	if _, err := ValidateSelfSignedBrowserCertificate(material.CertificatePEM, material.PrivateKeyPEM, identity, now.Add(400*24*time.Hour)); err == nil {
+		t.Fatal("expired self-signed HTTPS certificate was accepted")
+	}
+	if _, err := ValidateSelfSignedBrowserCertificate(material.CertificatePEM, material.PrivateKeyPEM, Identity{Purpose:PurposeEndpointDevice, Service:"agent", NodeID:"device-a"}, now); err == nil {
+		t.Fatal("self-signed browser certificate was accepted for a non-browser identity")
+	}
+}
+
