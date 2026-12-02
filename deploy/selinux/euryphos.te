@@ -163,4 +163,4 @@ type_transition euryphos_pki_t euryphos_pki_store_t:dir euryphos_master_key_t "m
 type_transition euryphos_pki_t euryphos_pki_store_t:dir euryphos_nats_key_t "nats-internal_service_server";
 type_transition euryphos_pki_t euryphos_pki_store_t:dir euryphos_nats_key_t "nats-internal_service_client";
 type_transition euryphos_pki_t euryphos_config_t:dir euryphos_nats_config_t "nats";
-type_transition euryphos_pki_t euryphos_nats_config_t:file euryphos_nats_journal_t activation.pending;
+type_transition euryphos_pki_t euryphos_nats_config_t:file euryphos_nats_journal_t "activation.pending";
