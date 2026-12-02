@@ -5,12 +5,12 @@ import (
 	"crypto/x509"
 	"net/http"
 	"net/http/httptest"
-	"time"
-
-	"github.com/gitarman94/euryphos/internal/pki"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gitarman94/euryphos/internal/pki"
+
 )
 
 func TestParseOptionalBoolean(t *testing.T) {
