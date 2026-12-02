@@ -49,7 +49,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: euryphos-pki ensure-layout|root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate|create-renewal-csr|issue-renewal-certificate|stage-renewal-certificate|inspect-renewal|approve-renewal|activate-renewal|recover-master-activation|configure-nats|activate-nats|recover-nats-activation|activate-master-nats|inspect-master-nats|recover-master-nats|ensure-crl|inspect-crl|revoke-certificates|inspect-pki-inventory|revoke-identity")
+		return errors.New("usage: euryphos-pki ensure-layout|root-create|sign-intermediate|init-intermediate|install-intermediate|ensure-master-self-signed|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate|create-renewal-csr|issue-renewal-certificate|stage-renewal-certificate|inspect-renewal|approve-renewal|activate-renewal|recover-master-activation|configure-nats|activate-nats|recover-nats-activation|activate-master-nats|inspect-master-nats|recover-master-nats|ensure-crl|inspect-crl|revoke-certificates|inspect-pki-inventory|revoke-identity")
 	}
 	switch args[0] {
 	case "ensure-layout":
@@ -62,6 +62,8 @@ func run(args []string) error {
 		return runInitIntermediate(args[1:])
 	case "install-intermediate":
 		return runInstallIntermediate(args[1:])
+	case "ensure-master-self-signed":
+		return runEnsureMasterSelfSigned(args[1:])
 	case "create-master-csr":
 		return runCreateMasterCSR(args[1:])
 	case "issue-master-certificate":
@@ -386,6 +388,89 @@ func runInstallIntermediate(args []string) error {
 		}
 	}
 	return json.NewEncoder(os.Stdout).Encode(map[string]bool{"installed": true})
+}
+
+func runEnsureMasterSelfSigned(args []string) error {
+	if len(args) != 0 {
+		return errors.New("usage: euryphos-pki ensure-master-self-signed < identity.json")
+	}
+	store, err := systemStore()
+	if err != nil {
+		return err
+	}
+	request, err := decodeRequest(os.Stdin)
+	if err != nil {
+		return err
+	}
+	if err := validateMasterBrowserIdentity(request.Identity); err != nil {
+		return err
+	}
+	created, err := ensureMasterSelfSigned(store, request.Identity, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(map[string]bool{"ready": true, "created": created})
+}
+
+// ensureMasterSelfSigned is create-once. It never overwrites a customer
+// certificate, trust bundle, or partially provisioned identity. An incomplete
+// PKI slot requires explicit Setup recovery rather than an automatic fallback.
+func ensureMasterSelfSigned(store *pki.ProtectedStore, identity pki.Identity, now time.Time) (bool, error) {
+	if store == nil {
+		return false, errors.New("PKI store is not configured")
+	}
+	if err := validateMasterBrowserIdentity(identity); err != nil {
+		return false, err
+	}
+	if now.IsZero() {
+		return false, errors.New("self-signed browser certificate time is required")
+	}
+
+	existingKey, keyErr := store.ReadMasterKey()
+	if keyErr == nil {
+		defer zero(existingKey)
+	}
+	_, certErr := store.ReadMasterCertificate()
+	_, trustErr := store.ReadTrustedRoots()
+	missing := []bool{isPKIPathMissing(keyErr), isPKIPathMissing(certErr), isPKIPathMissing(trustErr)}
+	present := []bool{keyErr == nil, certErr == nil, trustErr == nil}
+	allMissing, allPresent := true, true
+	for index := range missing {
+		allMissing = allMissing && missing[index]
+		allPresent = allPresent && present[index]
+	}
+	if allPresent {
+		return false, nil
+	}
+	if !allMissing {
+		return false, errors.New("Master browser PKI state is incomplete; refusing to replace or supplement existing key, certificate, or trust material automatically")
+	}
+
+	material, err := pki.GenerateSelfSignedBrowserCertificate(identity, now)
+	if err != nil {
+		return false, err
+	}
+	defer zero(material.PrivateKeyPEM)
+	if err := store.StoreMasterKey(material.PrivateKeyPEM); err != nil {
+		return false, fmt.Errorf("store first-run Master browser private key: %w", err)
+	}
+	if err := store.StoreMasterCertificate(material.CertificatePEM); err != nil {
+		return false, fmt.Errorf("store first-run Master browser certificate; inspect the protected PKI state before retrying: %w", err)
+	}
+	if err := store.StoreTrustedRoots(material.CertificatePEM, now); err != nil {
+		return false, fmt.Errorf("store first-run self-signed browser trust anchor; inspect the protected PKI state before retrying: %w", err)
+	}
+	return true, nil
+}
+
+func validateMasterBrowserIdentity(identity pki.Identity) error {
+	if err := identity.Validate(); err != nil {
+		return err
+	}
+	if identity.Purpose != pki.PurposeBrowserHTTPS || identity.Service != "master" {
+		return errors.New("the first-run self-signed identity must be the Master browser HTTPS identity")
+	}
+	return nil
 }
 
 func runCreateMasterCSR(args []string) error {
