@@ -49,11 +49,15 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: euryphos-pki ensure-layout|root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate|create-renewal-csr|issue-renewal-certificate|stage-renewal-certificate|inspect-renewal|approve-renewal|activate-renewal|recover-master-activation|configure-nats|activate-nats|recover-nats-activation|activate-master-nats|inspect-master-nats|recover-master-nats|ensure-crl|inspect-crl|revoke-certificates|inspect-pki-inventory|revoke-identity")
+		return errors.New("usage: euryphos-pki ensure-layout|ensure-master-https-identity|export-master-certificate|root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate|create-renewal-csr|issue-renewal-certificate|stage-renewal-certificate|inspect-renewal|approve-renewal|activate-renewal|recover-master-activation|configure-nats|activate-nats|recover-nats-activation|activate-master-nats|inspect-master-nats|recover-master-nats|ensure-crl|inspect-crl|revoke-certificates|inspect-pki-inventory|revoke-identity")
 	}
 	switch args[0] {
 	case "ensure-layout":
 		return runEnsureLayout(args[1:])
+	case "ensure-master-https-identity":
+		return runEnsureMasterHTTPSIdentity(args[1:])
+	case "export-master-certificate":
+		return runExportMasterCertificate(args[1:])
 	case "root-create":
 		return runRootCreate(args[1:])
 	case "sign-intermediate":
@@ -129,6 +133,56 @@ func runEnsureLayout(args []string) error {
 		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(map[string]bool{"ready": true})
+}
+
+func runEnsureMasterHTTPSIdentity(args []string) error {
+	flags := flag.NewFlagSet("ensure-master-https-identity", flag.ContinueOnError)
+	serverName := flags.String("server-name", "", "exact DNS name or IP address used by the HTTPS listener")
+	if err := flags.Parse(args); err != nil { return err }
+	if flags.NArg() != 0 || strings.TrimSpace(*serverName) == "" || strings.TrimSpace(*serverName) != *serverName {
+		return errors.New("usage: euryphos-pki ensure-master-https-identity --server-name <DNS-name-or-IP>")
+	}
+	identity := pki.Identity{Purpose:pki.PurposeBrowserHTTPS, Service:"master"}
+	if ip := net.ParseIP(*serverName); ip != nil {
+		identity.IPAddresses = []string{ip.String()}
+	} else {
+		identity.DNSNames = []string{*serverName}
+	}
+	if err := identity.Validate(); err != nil { return err }
+	store, err := systemStore()
+	if err != nil { return err }
+	key, keyErr := store.ReadMasterKey()
+	cert, certErr := store.ReadMasterCertificate()
+	keyMissing, certMissing := isPKIPathMissing(keyErr), isPKIPathMissing(certErr)
+	zero(key)
+	if keyErr == nil && certErr == nil {
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{"status":"existing","server_name":*serverName})
+	}
+	if !(keyMissing && certMissing) {
+		return errors.New("Master HTTPS identity is incomplete; refusing to overwrite or silently replace existing certificate material. Use the certificate repair workflow.")
+	}
+	material, err := pki.GenerateSelfSignedBrowserCertificate(identity, time.Now().UTC())
+	if err != nil { return err }
+	defer zero(material.PrivateKeyPEM)
+	if err := store.StoreMasterKey(material.PrivateKeyPEM); err != nil { return err }
+	if err := store.StoreMasterCertificate(material.CertificatePEM); err != nil {
+		return fmt.Errorf("stored HTTPS key but could not store its certificate; preserve the partial state for explicit recovery: %w", err)
+	}
+	cert, err := pki.ValidateIdentityCertificate(material.CertificatePEM, material.PrivateKeyPEM, material.CertificatePEM, identity, time.Now().UTC())
+	if err != nil { return fmt.Errorf("validate generated self-signed HTTPS identity: %w", err) }
+	return json.NewEncoder(os.Stdout).Encode(map[string]any{"status":"generated","server_name":*serverName,"fingerprint_sha256":cert.FingerprintSHA256,"not_after":cert.NotAfter})
+}
+
+func runExportMasterCertificate(args []string) error {
+	if len(args) != 0 { return errors.New("usage: euryphos-pki export-master-certificate") }
+	store, err := systemStore()
+	if err != nil { return err }
+	cert, err := store.ReadMasterCertificate()
+	if err != nil { return fmt.Errorf("read Master HTTPS certificate: %w", err) }
+	if len(cert) == 0 || len(cert) > pki.MaxPEMBytes { return errors.New("Master HTTPS certificate is empty or oversized") }
+	if _, err := pki.ParsePublicCertificateChain(cert); err != nil { return err }
+	_, err = os.Stdout.Write(cert)
+	return err
 }
 
 func runRootCreate(args []string) error {
