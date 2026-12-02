@@ -1758,7 +1758,7 @@ func TestSingleHTTPSListenerAndBrowserCORS(t *testing.T) {
 	server := &Server{uiPort: "8443"}
 	handler := browserHTTPSRoutes(server)
 
-	uiRequest := httptest.NewRequest(http.MethodGet, "https://node.example:8443/login", nil)
+	uiRequest := httptest.NewRequest(http.MethodGet, "https://node.example:8443/assets/login.js", nil)
 	uiRequest.TLS = &tls.ConnectionState{}
 	uiRecorder := httptest.NewRecorder()
 	handler.ServeHTTP(uiRecorder, uiRequest)
