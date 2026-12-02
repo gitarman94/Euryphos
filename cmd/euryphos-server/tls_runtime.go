@@ -12,8 +12,7 @@ import (
 	"time"
 )
 
-// parseHTTPSEnabled keeps HTTPS opt-in for existing installations while
-// rejecting malformed configuration instead of silently disabling TLS.
+// parseHTTPSEnabled parses a boolean used by explicitly optional secondary TLS features.
 func parseHTTPSEnabled(raw string) (bool, error) {
 	if strings.TrimSpace(raw) == "" {
 		return false, nil
@@ -23,6 +22,20 @@ func parseHTTPSEnabled(raw string) (bool, error) {
 		return false, fmt.Errorf("EURYPHOS_HTTPS_ENABLED must be true or false: %w", err)
 	}
 	return enabled, nil
+}
+
+func validateHTTPSRequired(raw string) error {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	enabled, err := parseHTTPSEnabled(raw)
+	if err != nil {
+		return fmt.Errorf("invalid legacy EURYPHOS_HTTPS_ENABLED setting: %w", err)
+	}
+	if !enabled {
+		return errors.New("HTTPS is mandatory; EURYPHOS_HTTPS_ENABLED=false is prohibited")
+	}
+	return nil
 }
 
 // browserTLSConfigFromMaterial validates the stored browser identity before
