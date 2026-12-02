@@ -661,11 +661,12 @@ The following records separate confirmed direction from current implementation a
 | DEC-002 | **OWNER-APPROVED** | Agent-to-server communication uses HTTPS. This applies to enrollment/bootstrap and normal device API traffic. Plaintext HTTP is not an approved production transport. |
 | DEC-003 | **OWNER-APPROVED** | Endpoint leaf certificates use a 365-day default lifetime, and renewal eligibility begins 90 days before expiry by default. Both values must be customer-configurable through server-side settings. A device already inside the configured renewal window should become eligible promptly. |
 | DEC-004 | **OWNER-APPROVED** | "Government/defense-contractor-level security" is a high-assurance product objective. It is not a claim that Euryphos currently satisfies a named certification or compliance framework. The precise required baseline remains an owner decision. |
+| DEC-052 | **OWNER-APPROVED** | HTTPS is mandatory for every Euryphos application endpoint from first launch. Port 80 and plaintext HTTP listeners/fallbacks are prohibited. Initial Setup uses a customer-provided trusted certificate when available; otherwise Setup generates and installs a self-signed server certificate. Setup must also support routine certificate replacement/updates on each server. Missing or invalid certificate material must block service startup rather than trigger HTTP fallback. |
 
 ### Current implementation facts — not approval
 
 - The Agent supports HTTPS by default, but a persisted explicit HTTP test exception still exists.
-- The server retains a plaintext compatibility API listener (currently documented on TCP 80). It must not be used for Agent traffic in a production design.
+- **CURRENT IMPLEMENTATION — SECURITY GAP:** the server still has a plaintext compatibility listener and browser HTTPS remains opt-in in the current code. This conflicts with DEC-052 and must be removed/changed before a compliant release.
 - Device mTLS support exists in both repositories, but the dedicated server listener is disabled by default and the Agent uses it only when explicitly configured. The current default path still permits bearer-authenticated device requests.
 - The current PKI code has a hard-coded 90-day endpoint leaf lifetime; the server renewal-staging endpoint has a hard-coded 30-day eligibility window. These are implementation values, not the approved customer policy in DEC-003.
 - NATS broker/Master health-probe foundations exist. Persistent NATS Agent transport is not implemented.
@@ -678,6 +679,8 @@ The following records separate confirmed direction from current implementation a
 - Separate Agent API ingress from the administrator browser listener at the listener/hostname level. The requirement for API-only traffic is approved; whether it requires a separate port, hostname, or certificate role is not yet decided.
 
 ### Open owner decisions — block dependent implementation
+
+DEC-052 is not open: HTTPS-only ingress, no TCP 80 listener, Setup-generated self-signed fallback, and routine Setup certificate replacement are owner-approved. The implementation details remain design work; do not weaken the HTTPS-only requirement.
 
 | ID | Decision required | Why it matters | Status |
 |---|---|---|---|
