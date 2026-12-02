@@ -87,7 +87,7 @@ grep -Fq 'restorecon -RF --' "$EURYPHOS_SELINUX_TEST_LOG"
 euryphos_selinux_install "$POLICY" "$TMP_DIR/opt/euryphos" "$TMP_DIR/etc/euryphos" "$TMP_DIR/var/lib/euryphos"
 ! grep -Fq 'add-port' "$EURYPHOS_SELINUX_TEST_LOG"
 
-printf 'operator_port_t tcp 4222\n' > "$EURYPHOS_SELINUX_TEST_PORTS_FILE"
+printf 'operator_port_t tcp 4000-4500\n' > "$EURYPHOS_SELINUX_TEST_PORTS_FILE"
 if euryphos_selinux_install "$POLICY" "$TMP_DIR/opt/euryphos" "$TMP_DIR/etc/euryphos" "$TMP_DIR/var/lib/euryphos" 2>/dev/null; then
   echo "A conflicting custom NATS port mapping was accepted." >&2
   exit 1
