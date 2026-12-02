@@ -1,0 +1,199 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gitarman94/euryphos/internal/pki"
+)
+
+type deviceCertificateRenewalResponse struct {
+	Status                    string `json:"status"`
+	DeviceID                  string `json:"device_id"`
+	RotationID                string `json:"rotation_id"`
+	CertificateChainPEM       string `json:"certificate_chain_pem"`
+	FingerprintSHA256         string `json:"fingerprint_sha256"`
+	SerialNumber              string `json:"serial_number"`
+	PreviousFingerprintSHA256 string `json:"previous_fingerprint_sha256"`
+	ExpiresAt                 string `json:"expires_at"`
+	Idempotent                bool   `json:"idempotent"`
+}
+
+func sendDeviceCertificateRenewalRequest(t *testing.T, handler http.Handler, deviceID string, cert deviceMTLSTestPKI, csrPEM []byte, withTLS bool) *httptest.ResponseRecorder {
+	t.Helper()
+	body, err := json.Marshal(map[string]string{"csr_pem": string(csrPEM)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost,
+		"/api/v1/devices/"+deviceID+"/identity/certificate/renewal", strings.NewReader(string(body)))
+	request.Header.Set("Content-Type", "application/json")
+	request.SetPathValue("id", deviceID)
+	if withTLS {
+		request.TLS = &tls.ConnectionState{
+			PeerCertificates: []*x509.Certificate{cert.leaf, cert.issuer, cert.root},
+			VerifiedChains:   [][]*x509.Certificate{{cert.leaf, cert.issuer, cert.root}},
+		}
+	}
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	return recorder
+}
+
+func newEndpointRenewalCSR(t *testing.T, deviceID string) []byte {
+	t.Helper()
+	identity := pki.Identity{Purpose: pki.PurposeEndpointDevice, Service: "agent", NodeID: deviceID}
+	request, err := pki.GenerateServiceCSR(identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return request.CSRPEM
+}
+
+func TestDeviceCertificateRenewalStagesAndRetriesIdempotently(t *testing.T) {
+	now := time.Now().UTC()
+	const deviceID = "device_renewal_123"
+	cert := newDeviceMTLSTestPKI(t, deviceID, now)
+	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
+	defer cleanup()
+	addDeviceMTLSCertificateRecord(t, server, deviceID, cert, now)
+
+	issuerCalls := 0
+	server.deviceCertificateIssuer = func(requestDeviceID string, csrPEM []byte, issuedAt time.Time) ([]byte, error) {
+		issuerCalls++
+		identity := pki.Identity{Purpose: pki.PurposeEndpointDevice, Service: "agent", NodeID: requestDeviceID}
+		leafPEM, err := pki.IssueServiceCertificate(cert.issuerPEM, cert.intermediateKey, csrPEM, identity, issuedAt)
+		if err != nil {
+			return nil, err
+		}
+		return append(append([]byte(nil), leafPEM...), cert.issuerPEM...), nil
+	}
+
+	csrPEM := newEndpointRenewalCSR(t, deviceID)
+	handler := deviceMTLSRoutes(server)
+	first := sendDeviceCertificateRenewalRequest(t, handler, deviceID, cert, csrPEM, true)
+	if first.Code != http.StatusCreated {
+		t.Fatalf("first renewal status=%d body=%s", first.Code, first.Body.String())
+	}
+	var firstResponse deviceCertificateRenewalResponse
+	if err := json.Unmarshal(first.Body.Bytes(), &firstResponse); err != nil {
+		t.Fatal(err)
+	}
+	if firstResponse.Status != "staged" || firstResponse.DeviceID != deviceID ||
+		firstResponse.RotationID == "" || firstResponse.CertificateChainPEM == "" ||
+		firstResponse.FingerprintSHA256 == "" || firstResponse.SerialNumber == "" ||
+		firstResponse.PreviousFingerprintSHA256 != certFingerprint(cert.leaf) || firstResponse.Idempotent {
+		t.Fatalf("first staged renewal response is incomplete or inconsistent: %#v", firstResponse)
+	}
+	if issuerCalls != 1 {
+		t.Fatalf("renewal issuer called %d times, want 1", issuerCalls)
+	}
+
+	second := sendDeviceCertificateRenewalRequest(t, handler, deviceID, cert, csrPEM, true)
+	if second.Code != http.StatusOK {
+		t.Fatalf("idempotent renewal retry status=%d body=%s", second.Code, second.Body.String())
+	}
+	var secondResponse deviceCertificateRenewalResponse
+	if err := json.Unmarshal(second.Body.Bytes(), &secondResponse); err != nil {
+		t.Fatal(err)
+	}
+	if !secondResponse.Idempotent || secondResponse.RotationID != firstResponse.RotationID ||
+		secondResponse.CertificateChainPEM != firstResponse.CertificateChainPEM {
+		t.Fatalf("idempotent retry did not return the existing staged certificate: %#v", secondResponse)
+	}
+	if issuerCalls != 1 {
+		t.Fatalf("idempotent retry called issuer again: calls=%d", issuerCalls)
+	}
+
+	differentCSR := newEndpointRenewalCSR(t, deviceID)
+	conflict := sendDeviceCertificateRenewalRequest(t, handler, deviceID, cert, differentCSR, true)
+	if conflict.Code != http.StatusConflict {
+		t.Fatalf("different CSR with an existing staged rotation status=%d body=%s", conflict.Code, conflict.Body.String())
+	}
+	if issuerCalls != 1 {
+		t.Fatalf("second staged CSR reached issuer: calls=%d", issuerCalls)
+	}
+
+	var stagedCount int
+	if err := server.db.QueryRowContext(context.Background(),
+		"SELECT COUNT(*) FROM device_certificate_rotations WHERE device_id=? AND status='staged'", deviceID).Scan(&stagedCount); err != nil {
+		t.Fatal(err)
+	}
+	if stagedCount != 1 {
+		t.Fatalf("staged rotation count=%d, want 1", stagedCount)
+	}
+}
+
+func TestDeviceCertificateRenewalRequiresThirtyDayWindow(t *testing.T) {
+	now := time.Now().UTC()
+	const deviceID = "device_renewal_window"
+	cert := newDeviceMTLSTestPKI(t, deviceID, now)
+	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
+	defer cleanup()
+	addDeviceMTLSCertificateRecord(t, server, deviceID, cert, now)
+	csrPEM := newEndpointRenewalCSR(t, deviceID)
+
+	// Invoke the handler directly to isolate its renewal-window policy from
+	// the mTLS middleware, which correctly rejects metadata that does not
+	// match the currently presented leaf certificate.
+	requestBody, err := json.Marshal(map[string]string{"csr_pem": string(csrPEM)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	makeRequest := func() *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost,
+			"/api/v1/devices/"+deviceID+"/identity/certificate/renewal", strings.NewReader(string(requestBody)))
+		request.Header.Set("Content-Type", "application/json")
+		request.SetPathValue("id", deviceID)
+		recorder := httptest.NewRecorder()
+		server.stageDeviceCertificateRenewal(recorder, request)
+		return recorder
+	}
+
+	if _, err := server.db.Exec("UPDATE device_certificate_identities SET expires_at=? WHERE device_id=?",
+		now.Add(deviceCertificateRenewalWindow+time.Hour).Format(time.RFC3339Nano), deviceID); err != nil {
+		t.Fatal(err)
+	}
+	notDue := makeRequest()
+	if notDue.Code != http.StatusConflict || !strings.Contains(notDue.Body.String(), "device_certificate_renewal_not_due") {
+		t.Fatalf("renewal outside the 30-day window status=%d body=%s", notDue.Code, notDue.Body.String())
+	}
+
+	if _, err := server.db.Exec("UPDATE device_certificate_identities SET expires_at=? WHERE device_id=?",
+		now.Add(-time.Minute).Format(time.RFC3339Nano), deviceID); err != nil {
+		t.Fatal(err)
+	}
+	expired := makeRequest()
+	if expired.Code != http.StatusConflict || !strings.Contains(expired.Body.String(), "current_device_certificate_expired") {
+		t.Fatalf("expired current certificate renewal status=%d body=%s", expired.Code, expired.Body.String())
+	}
+}
+
+func TestDeviceCertificateRenewalRequiresMTLS(t *testing.T) {
+	now := time.Now().UTC()
+	const deviceID = "device_renewal_mtls_only"
+	cert := newDeviceMTLSTestPKI(t, deviceID, now)
+	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
+	defer cleanup()
+	addDeviceMTLSCertificateRecord(t, server, deviceID, cert, now)
+
+	response := sendDeviceCertificateRenewalRequest(t, deviceMTLSRoutes(server), deviceID,
+		cert, newEndpointRenewalCSR(t, deviceID), false)
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("bearer/unauthenticated renewal request status=%d body=%s", response.Code, response.Body.String())
+	}
+}
+
+func certFingerprint(certificate *x509.Certificate) string {
+	digest := sha256.Sum256(certificate.Raw)
+	return strings.ToUpper(hex.EncodeToString(digest[:]))
+}
