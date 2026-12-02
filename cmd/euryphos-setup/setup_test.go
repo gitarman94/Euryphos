@@ -13,6 +13,19 @@ import (
 	"time"
 )
 
+func TestSetupListenAddressRejectsPort80AndNonLoopback(t *testing.T) {
+	for _, address := range []string{"127.0.0.1:80","[::1]:80","0.0.0.0:443","192.0.2.1:443","localhost:443"} {
+		if err:=validateSetupListenAddress(address);err==nil {
+			t.Errorf("unsafe Setup listen address %q was accepted",address)
+		}
+	}
+	for _, address := range []string{"127.0.0.1:0","127.0.0.1:8443","[::1]:8443"} {
+		if err:=validateSetupListenAddress(address);err!=nil {
+			t.Errorf("valid loopback HTTPS address %q was rejected: %v",address,err)
+		}
+	}
+}
+
 func TestSetupLocalUIRequiresHTTPS(t *testing.T) {
 	handler:=requireHTTPS(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){ w.WriteHeader(http.StatusNoContent) }))
 	clear:=httptest.NewRequest(http.MethodGet,"http://127.0.0.1/",nil)
