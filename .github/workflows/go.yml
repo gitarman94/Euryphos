@@ -77,6 +77,8 @@ jobs:
           grep -Fq 'init_daemon_domain(euryphos_pki_t, euryphos_pki_exec_t)' deploy/selinux/euryphos.te
           grep -Fq 'init_daemon_domain(euryphos_nats_t, euryphos_nats_exec_t)' deploy/selinux/euryphos.te
           grep -Fq 'euryphos_nats_port_t' deploy/selinux/euryphos.te
+          grep -Fq '/etc/systemd/system/[^/]+\\.wants/euryphos\\.service' deploy/selinux/euryphos.fc
+          grep -Fq '/etc/systemd/system/[^/]+\\.wants/euryphos-nats\\.service' deploy/selinux/euryphos.fc
           grep -Fq 'semanage port -a -t euryphos_nats_port_t -p tcp 4222' scripts/selinux-policy.sh
           ! grep -Eq '^[[:space:]]*permissive[[:space:]]' deploy/selinux/euryphos.te
           ! grep -Eq 'audit2allow|setenforce' deploy/selinux/* scripts/selinux-policy.sh
