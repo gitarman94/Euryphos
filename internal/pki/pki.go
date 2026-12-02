@@ -270,6 +270,22 @@ func GenerateServiceCSR(identity Identity) (KeyRequest, error) {
 	}, nil
 }
 
+// ValidateEndpointDeviceCSR checks a submitted endpoint CSR against the
+// server-assigned device ID. It validates possession of the CSR private key
+// through the CSR signature and does not accept identity fields from the CSR
+// as authoritative.
+func ValidateEndpointDeviceCSR(csrPEM []byte, deviceID string) error {
+	identity := Identity{Purpose: PurposeEndpointDevice, Service: "agent", NodeID: deviceID}
+	if err := identity.Validate(); err != nil {
+		return err
+	}
+	csr, err := parseCSR(csrPEM)
+	if err != nil {
+		return err
+	}
+	return validateCSRIdentity(csr, identity)
+}
+
 // ValidateServiceCSR verifies a previously generated service CSR against its typed identity
 // and confirms that it was created by the supplied private key. The private key
 // is never returned or modified.
