@@ -11,6 +11,8 @@ init_daemon_domain(euryphos_t, euryphos_exec_t)
 type euryphos_pki_t;
 type euryphos_pki_exec_t;
 init_daemon_domain(euryphos_pki_t, euryphos_pki_exec_t)
+# Verified-SSH Setup invokes the same root helper from an administrator shell.
+domain_auto_trans(unconfined_t, euryphos_pki_exec_t, euryphos_pki_t)
 
 type euryphos_nats_t;
 type euryphos_nats_exec_t;
@@ -95,6 +97,11 @@ optional_policy(`
 ')
 allow euryphos_t euryphos_nats_port_t:tcp_socket name_connect;
 
+# PID 1 traverses the immutable release tree and executes the three entrypoints.
+allow init_t euryphos_file_t:dir search_dir_perms;
+allow init_t euryphos_file_t:lnk_file { getattr read };
+allow init_t { euryphos_exec_t euryphos_pki_exec_t euryphos_nats_exec_t }:file { getattr open read execute map };
+
 #
 # NATS is a separate process and data owner. It can read its own config,
 # server identity and trust bundle, but not the Master private-key slots.
@@ -112,7 +119,13 @@ allow euryphos_nats_t euryphos_nats_journal_t:file { getattr open read };
 allow euryphos_nats_t self:tcp_socket create_stream_socket_perms;
 corenet_tcp_bind_generic_node(euryphos_nats_t)
 corenet_tcp_sendrecv_generic_node(euryphos_nats_t)
-allow euryphos_nats_t lo_netif_t:netif { ingress egress tcp_recv tcp_send };
+corenet_tcp_sendrecv_generic_if(euryphos_nats_t)
+optional_policy(`
+  gen_require(`
+    type lo_netif_t;
+  ')
+  allow euryphos_nats_t lo_netif_t:netif { ingress egress tcp_recv tcp_send };
+')
 allow euryphos_nats_t euryphos_nats_port_t:tcp_socket name_bind;
 manage_dirs_pattern(euryphos_nats_t, euryphos_nats_var_lib_t, euryphos_nats_var_lib_t)
 manage_files_pattern(euryphos_nats_t, euryphos_nats_var_lib_t, euryphos_nats_var_lib_t)
@@ -163,8 +176,15 @@ allow euryphos_pki_t self:capability { dac_override dac_read_search chown fowner
 # Activation probes are restricted to the local Master/NATS TCP listeners.
 allow euryphos_pki_t self:tcp_socket create_stream_socket_perms;
 allow euryphos_pki_t node_t:node { tcp_send tcp_recv sendto recvfrom };
-allow euryphos_pki_t lo_netif_t:netif { ingress egress tcp_recv tcp_send };
-allow euryphos_pki_t { http_port_t http_cache_port_t euryphos_nats_port_t }:tcp_socket name_connect;
+corenet_tcp_sendrecv_generic_if(euryphos_pki_t)
+optional_policy(`
+  gen_require(`
+    type lo_netif_t;
+  ')
+  allow euryphos_pki_t lo_netif_t:netif { ingress egress tcp_recv tcp_send };
+')
+allow euryphos_pki_t { euryphos_nats_port_t }:tcp_socket name_connect;
+allow euryphos_pki_t euryphos_nats_exec_t:file { getattr open read execute map execute_no_trans };
 
 #
 # Name-based transitions ensure new PKI directories/files created by the
