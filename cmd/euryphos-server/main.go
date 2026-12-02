@@ -635,6 +635,26 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_device_certificates_expiry ON device_certificate_identities(expires_at, revoked_at)`,
+		`CREATE TABLE IF NOT EXISTS device_certificate_rotations (
+			id TEXT PRIMARY KEY,
+			device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+			csr_sha256 TEXT NOT NULL,
+			certificate_chain_pem TEXT NOT NULL,
+			fingerprint_sha256 TEXT NOT NULL UNIQUE,
+			serial_number TEXT NOT NULL UNIQUE,
+			previous_fingerprint_sha256 TEXT NOT NULL,
+			issued_at TEXT NOT NULL,
+			expires_at TEXT NOT NULL,
+			status TEXT NOT NULL DEFAULT 'staged' CHECK(status IN ('staged','activated','cancelled','expired')),
+			staged_at TEXT NOT NULL,
+			activated_at TEXT,
+			cancelled_at TEXT,
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_device_certificate_rotations_one_staged
+			ON device_certificate_rotations(device_id) WHERE status = 'staged'`,
+		`CREATE INDEX IF NOT EXISTS idx_device_certificate_rotations_history
+			ON device_certificate_rotations(device_id, created_at DESC)`,
 		`CREATE TABLE IF NOT EXISTS device_duplicate_candidates (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			device_id TEXT NOT NULL REFERENCES devices(id),
@@ -928,6 +948,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (13)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (14)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (15)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (16)`,
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {

@@ -1,0 +1,206 @@
+package main
+
+import (
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/gitarman94/euryphos/internal/pki"
+)
+
+const deviceCertificateRenewalWindow = 30 * 24 * time.Hour
+
+// stageDeviceCertificateRenewal issues a replacement certificate only for
+// the currently authenticated, approved device and only inside the renewal
+// window. The new certificate is stored as staged; it does not replace or
+// revoke the active certificate until a later proof-of-possession activation
+// step completes.
+func (s *Server) stageDeviceCertificateRenewal(w http.ResponseWriter, r *http.Request) {
+	deviceID := r.PathValue("id")
+	var in struct {
+		CSRPEM string `json:"csr_pem"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	csrPEM := []byte(in.CSRPEM)
+	csrHash, validationErr := validateDeviceCertificateRenewalRequest(deviceID, csrPEM)
+	if validationErr != nil {
+		write(w, http.StatusBadRequest, response{"error": "invalid_device_csr"})
+		return
+	}
+	now := time.Now().UTC()
+
+	tx, err := s.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "database_error"})
+		return
+	}
+	defer tx.Rollback()
+
+	var deviceStatus, mergedInto, previousFingerprint, currentExpiry, currentRevokedAt string
+	err = tx.QueryRowContext(r.Context(), `SELECT d.status, COALESCE(d.merged_into, ''),
+		c.fingerprint_sha256, c.expires_at, COALESCE(c.revoked_at, '')
+		FROM devices d JOIN device_certificate_identities c ON c.device_id = d.id
+		WHERE d.id = ?`, deviceID,
+	).Scan(&deviceStatus, &mergedInto, &previousFingerprint, &currentExpiry, &currentRevokedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		write(w, http.StatusUnauthorized, response{"error": "approved_active_device_certificate_required"})
+		return
+	}
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "device_certificate_lookup_failed"})
+		return
+	}
+	if deviceStatus != "approved" || mergedInto != "" || currentRevokedAt != "" {
+		write(w, http.StatusUnauthorized, response{"error": "approved_active_device_certificate_required"})
+		return
+	}
+	expiry, err := time.Parse(time.RFC3339Nano, currentExpiry)
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "stored_device_certificate_metadata_invalid"})
+		return
+	}
+	if !now.Before(expiry) {
+		write(w, http.StatusConflict, response{
+			"error": "current_device_certificate_expired",
+			"message": "An expired device certificate cannot start an authenticated renewal; use the administrator recovery workflow.",
+		})
+		return
+	}
+	if expiry.Sub(now) > deviceCertificateRenewalWindow {
+		write(w, http.StatusConflict, response{
+			"error": "device_certificate_renewal_not_due",
+			"message": "Renewal is accepted only during the 30-day window before the active certificate expires.",
+			"expires_at": expiry,
+		})
+		return
+	}
+
+	var rotationID, storedCSRHash, storedChain, storedFingerprint, storedSerial string
+	var storedPreviousFingerprint, issuedAt, expiresAt string
+	err = tx.QueryRowContext(r.Context(), `SELECT id, csr_sha256, certificate_chain_pem,
+		fingerprint_sha256, serial_number, previous_fingerprint_sha256, issued_at, expires_at
+		FROM device_certificate_rotations WHERE device_id = ? AND status = 'staged'`,
+		deviceID,
+	).Scan(&rotationID, &storedCSRHash, &storedChain, &storedFingerprint, &storedSerial,
+		&storedPreviousFingerprint, &issuedAt, &expiresAt)
+	if err == nil {
+		if storedCSRHash != csrHash || storedPreviousFingerprint != previousFingerprint {
+			write(w, http.StatusConflict, response{
+				"error": "device_certificate_renewal_already_staged",
+				"message": "A different certificate renewal is already staged for this device.",
+			})
+			return
+		}
+		metadata, validationErr := inspectIssuedEndpointCertificate(deviceID, []byte(storedChain))
+		stagedExpiry, parseErr := time.Parse(time.RFC3339Nano, expiresAt)
+		if validationErr != nil || parseErr != nil ||
+			metadata.FingerprintSHA256 != storedFingerprint ||
+			metadata.SerialNumber != storedSerial ||
+			!metadata.ExpiresAt.Equal(stagedExpiry) || !now.Before(stagedExpiry) || !stagedExpiry.After(expiry) {
+			write(w, http.StatusInternalServerError, response{"error": "staged_device_certificate_invalid"})
+			return
+		}
+		if err := tx.Commit(); err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "database_commit_failed"})
+			return
+		}
+		write(w, http.StatusOK, response{
+			"status": "staged",
+			"device_id": deviceID,
+			"rotation_id": rotationID,
+			"certificate_chain_pem": storedChain,
+			"fingerprint_sha256": storedFingerprint,
+			"serial_number": storedSerial,
+			"previous_fingerprint_sha256": storedPreviousFingerprint,
+			"issued_at": issuedAt,
+			"expires_at": expiresAt,
+			"idempotent": true,
+		})
+		return
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		write(w, http.StatusInternalServerError, response{"error": "device_certificate_rotation_lookup_failed"})
+		return
+	}
+
+	issuer := s.deviceCertificateIssuer
+	if issuer == nil {
+		issuer = issueEndpointDeviceCertificate
+	}
+	certificateChain, err := issuer(deviceID, csrPEM, now)
+	if err != nil {
+		write(w, http.StatusServiceUnavailable, response{"error": "device_certificate_renewal_issuance_unavailable"})
+		return
+	}
+	metadata, err := inspectIssuedEndpointCertificate(deviceID, certificateChain)
+	if err != nil || now.Before(metadata.IssuedAt) || !now.Before(metadata.ExpiresAt) {
+		write(w, http.StatusInternalServerError, response{"error": "issued_device_certificate_invalid"})
+		return
+	}
+	if !metadata.ExpiresAt.After(expiry) {
+		write(w, http.StatusServiceUnavailable, response{
+			"error": "device_certificate_renewal_lifetime_insufficient",
+			"message": "The issuing CA cannot produce a replacement certificate that outlives the currently active certificate.",
+		})
+		return
+	}
+	rotationID = uuid()
+	stagedAt := now.Format(time.RFC3339Nano)
+	issuedAt = metadata.IssuedAt.Format(time.RFC3339Nano)
+	expiresAt = metadata.ExpiresAt.Format(time.RFC3339Nano)
+
+	if _, err := tx.ExecContext(r.Context(), `INSERT INTO device_certificate_rotations(
+		id, device_id, csr_sha256, certificate_chain_pem, fingerprint_sha256, serial_number,
+		previous_fingerprint_sha256, issued_at, expires_at, status, staged_at
+	) VALUES(?,?,?,?,?,?,?,?,?,'staged',?)`,
+		rotationID, deviceID, csrHash, string(certificateChain), metadata.FingerprintSHA256,
+		metadata.SerialNumber, previousFingerprint, issuedAt, expiresAt, stagedAt,
+	); err != nil {
+		write(w, http.StatusConflict, response{"error": "device_certificate_rotation_registration_conflict"})
+		return
+	}
+	if err := auditEvent(r.Context(), tx, r, "device", deviceID,
+		"device.certificate.renewal.staged", "success",
+		"device_certificate_rotation", rotationID, map[string]any{
+			"previous_fingerprint_sha256": previousFingerprint,
+			"fingerprint_sha256": metadata.FingerprintSHA256,
+			"serial_number": metadata.SerialNumber,
+			"expires_at": metadata.ExpiresAt,
+		}); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "audit_write_failed"})
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "device_certificate_renewal_commit_failed"})
+		return
+	}
+	write(w, http.StatusCreated, response{
+		"status": "staged",
+		"device_id": deviceID,
+		"rotation_id": rotationID,
+		"certificate_chain_pem": string(certificateChain),
+		"fingerprint_sha256": metadata.FingerprintSHA256,
+		"serial_number": metadata.SerialNumber,
+		"previous_fingerprint_sha256": previousFingerprint,
+		"issued_at": metadata.IssuedAt,
+		"expires_at": metadata.ExpiresAt,
+		"idempotent": false,
+	})
+}
+
+func validateDeviceCertificateRenewalRequest(deviceID string, csrPEM []byte) (string, error) {
+	if len(deviceID) == 0 || len(csrPEM) == 0 || len(csrPEM) > maxEndpointDeviceCSRBytes {
+		return "", errors.New("device certificate renewal request is invalid")
+	}
+	if err := pki.ValidateEndpointDeviceCSR(csrPEM, deviceID); err != nil {
+		return "", fmt.Errorf("validate renewal CSR: %w", err)
+	}
+	digest := sha256.Sum256(csrPEM)
+	return hex.EncodeToString(digest[:]), nil
+}
