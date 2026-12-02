@@ -1,8 +1,7 @@
 package main
 
 import (
-	"bufio"
-	"bytes"
+		"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -44,46 +43,24 @@ func redeemMaintenanceSetupHandoffOverSSH(client *ssh.Client, code string) (setu
 	if client == nil || !setupMaintenanceHandoffCodePattern.MatchString(code) {
 		return setupHandoffRedemption{}, 0, errors.New("a connected verified SSH session and valid handoff code are required")
 	}
-	conn, err := client.Dial("tcp", "127.0.0.1:80")
+	curl := "curl --silent --show-error --fail --noproxy \"*\" --cacert \"$trust_bundle\" --connect-to \"$connect_to\" --connect-timeout 3 --max-time 15 " +
+		"--header \"Authorization: Bearer " + code + "\" --header \"Accept: application/json\" " +
+		"\"https://$url_host:$https_port/api/v1/setup/handoff/redeem\""
+	body, err := remoteMasterHTTPSRequestOverSSH(client, remoteMasterHTTPSCommand(curl), nil, 64<<10)
 	if err != nil {
-		return setupHandoffRedemption{}, 0, err
-	}
-	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(15 * time.Second)); err != nil {
-		return setupHandoffRedemption{}, 0, err
-	}
-
-	request, err := http.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/setup/handoff/redeem", nil)
-	if err != nil {
-		return setupHandoffRedemption{}, 0, err
-	}
-	request.Header.Set("Authorization", "Bearer "+code)
-	request.Header.Set("Accept", "application/json")
-	request.Header.Set("Connection", "close")
-	if err := request.Write(conn); err != nil {
-		return setupHandoffRedemption{}, 0, err
-	}
-	response, err := http.ReadResponse(bufio.NewReader(conn), request)
-	if err != nil {
-		return setupHandoffRedemption{}, 0, err
-	}
-	defer response.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(response.Body, 64<<10))
-	if err != nil {
-		return setupHandoffRedemption{}, response.StatusCode, err
-	}
-	if response.StatusCode != http.StatusOK {
-		return setupHandoffRedemption{}, response.StatusCode, errors.New("Maintenance handoff code was rejected or expired")
+		return setupHandoffRedemption{}, 0, fmt.Errorf("redeem Maintenance handoff over verified HTTPS: %w", err)
 	}
 	var result setupHandoffRedemption
-	if err := json.Unmarshal(body, &result); err != nil {
-		return setupHandoffRedemption{}, response.StatusCode, errors.New("Master returned an invalid handoff response")
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&result); err != nil || decoder.Decode(new(any)) != io.EOF {
+		return setupHandoffRedemption{}, http.StatusBadGateway, errors.New("Master returned an invalid handoff response")
 	}
 	if result.Status != "redeemed" || strings.TrimSpace(result.DeploymentID) == "" ||
 		strings.TrimSpace(result.MasterNodeID) == "" || strings.TrimSpace(result.RedeemedAt) == "" {
-		return setupHandoffRedemption{}, response.StatusCode, errors.New("Master returned an incomplete handoff response")
+		return setupHandoffRedemption{}, http.StatusBadGateway, errors.New("Master returned an incomplete handoff response")
 	}
-	return result, response.StatusCode, nil
+	return result, http.StatusOK, nil
 }
 
 type setupPKIAuditEvent struct {
@@ -123,24 +100,12 @@ func postMaintenancePKIAuditOverSSH(client *ssh.Client, token string, event setu
 	}
 	payload, err := json.Marshal(event)
 	if err != nil { return setupPKIAuditReceipt{}, err }
-	conn, err := client.Dial("tcp", "127.0.0.1:80")
-	if err != nil { return setupPKIAuditReceipt{}, err }
-	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(15 * time.Second)); err != nil { return setupPKIAuditReceipt{}, err }
-	request, err := http.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/setup/pki-audit/receipt", bytes.NewReader(payload))
-	if err != nil { return setupPKIAuditReceipt{}, err }
-	request.Header.Set("Authorization", "Bearer "+token)
-	request.Header.Set("Accept", "application/json")
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Connection", "close")
-	if err := request.Write(conn); err != nil { return setupPKIAuditReceipt{}, err }
-	response, err := http.ReadResponse(bufio.NewReader(conn), request)
-	if err != nil { return setupPKIAuditReceipt{}, err }
-	defer response.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(response.Body, 64<<10))
-	if err != nil { return setupPKIAuditReceipt{}, err }
-	if response.StatusCode != http.StatusOK {
-		return setupPKIAuditReceipt{}, fmt.Errorf("Main Server did not accept the central PKI audit receipt (HTTP %d)", response.StatusCode)
+	curl := "curl --silent --show-error --fail --noproxy \"*\" --cacert \"$trust_bundle\" --connect-to \"$connect_to\" --connect-timeout 3 --max-time 15 " +
+		"--header \"Authorization: Bearer " + token + "\" --header \"Accept: application/json\" --header \"Content-Type: application/json\" " +
+		"--data-binary @- \"https://$url_host:$https_port/api/v1/setup/pki-audit/receipt\""
+	body, err := remoteMasterHTTPSRequestOverSSH(client, remoteMasterHTTPSCommand(curl), payload, 64<<10)
+	if err != nil {
+		return setupPKIAuditReceipt{}, fmt.Errorf("submit PKI audit receipt over verified HTTPS: %w", err)
 	}
 	var receipt setupPKIAuditReceipt
 	decoder := json.NewDecoder(bytes.NewReader(body))
@@ -151,6 +116,40 @@ func postMaintenancePKIAuditOverSSH(client *ssh.Client, token string, event setu
 		return setupPKIAuditReceipt{}, errors.New("Main Server returned an invalid central PKI audit receipt")
 	}
 	return receipt, nil
+}
+
+func remoteMasterHTTPSRequestOverSSH(client *ssh.Client, command string, payload []byte, maxOutput int) ([]byte, error) {
+	if client == nil { return nil, errors.New("verified SSH client is required") }
+	if maxOutput < 1 || maxOutput > 1<<20 { return nil, errors.New("HTTPS response limit is invalid") }
+	session, err := client.NewSession()
+	if err != nil { return nil, fmt.Errorf("open verified SSH session for HTTPS request: %w", err) }
+	defer session.Close()
+	var stdout, stderr boundedSetupPKIBuffer
+	stdout.limit = maxOutput
+	stderr.limit = 16 << 10
+	session.Stdout = &stdout
+	session.Stderr = &stderr
+	if len(payload) == 0 {
+		err = session.Run(command)
+	} else {
+		var stdin io.WriteCloser
+		stdin, err = session.StdinPipe()
+		if err == nil {
+			if startErr := session.Start(command); startErr != nil {
+				err = startErr
+			} else {
+				if _, writeErr := stdin.Write(payload); writeErr != nil { err = writeErr }
+				if closeErr := stdin.Close(); err == nil { err = closeErr }
+				if waitErr := session.Wait(); err == nil { err = waitErr }
+			}
+		}
+	}
+	if err != nil {
+		detail := strings.TrimSpace(stderr.buffer.String())
+		if detail != "" { return nil, fmt.Errorf("%s: %w", detail, err) }
+		return nil, fmt.Errorf("remote HTTPS request failed: %w", err)
+	}
+	return append([]byte(nil), stdout.buffer.Bytes()...), nil
 }
 
 func (a *setupApp) submitMaintenancePKIAudit(event setupPKIAuditEvent) (setupPKIAuditReceipt, error) {
