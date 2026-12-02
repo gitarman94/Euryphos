@@ -29,7 +29,10 @@ type targetState struct {
 	Port                 int    `json:"port"`
 	Username             string `json:"username"`
 	OS                   string `json:"os"`
+	Distribution         string `json:"distribution"`
 	Version              string `json:"version"`
+	PackageManager       string `json:"package_manager"`
+	SELinuxMode          string `json:"selinux_mode,omitempty"`
 	Architecture         string `json:"architecture"`
 	CanRoot              bool   `json:"can_root"`
 	Connected            bool   `json:"connected"`
@@ -324,12 +327,58 @@ func (a *setupApp) approvePendingHostKey(fingerprint string) error {
 	a.mu.Unlock()
 	return nil
 }
+func classifySetupTarget(id, version string, hasSystemd, hasAPT, hasDNF bool, selinuxMode string) (osName, packageManager string, err error) {
+	id = strings.ToLower(strings.TrimSpace(id))
+	version = strings.TrimSpace(version)
+	switch id {
+	case "debian":
+		if version != "13" {
+			return "", "", fmt.Errorf("unsupported target: found %s %s; Debian 13 is the supported Debian server release", id, version)
+		}
+		if !hasSystemd || !hasAPT {
+			return "", "", errors.New("Debian 13 target must have systemd and apt-get available")
+		}
+		return "Debian", "apt", nil
+	case "rhel", "rocky", "almalinux":
+		validVersion, _ := regexp.MatchString("^(9|10)(\\.[0-9]+)?$", version)
+		if !validVersion {
+			return "", "", fmt.Errorf("unsupported target: found %s %s; RHEL, Rocky Linux and AlmaLinux major versions 9 and 10 are the supported Red Hat-family targets", id, version)
+		}
+		if !hasSystemd || !hasDNF {
+			return "", "", errors.New("RHEL-family target must have systemd and dnf available")
+		}
+		switch selinuxMode {
+		case "Enforcing", "Permissive":
+		case "Disabled":
+			return "", "", errors.New("SELinux is disabled on the target; Euryphos requires SELinux Enforcing or Permissive and will not change the host SELinux mode")
+		default:
+			return "", "", fmt.Errorf("could not establish SELinux mode on RHEL-family target (reported %q)", selinuxMode)
+		}
+		switch id {
+		case "rhel":
+			osName = "Red Hat Enterprise Linux"
+		case "rocky":
+			osName = "Rocky Linux"
+		case "almalinux":
+			osName = "AlmaLinux"
+		}
+		return osName, "dnf", nil
+	default:
+		return "", "", fmt.Errorf("unsupported target: distribution %q version %q is not supported by the Euryphos server installer", id, version)
+	}
+}
+
 func inspectTarget(client *ssh.Client, host string, port int, username string) (targetState, bool, error) {
-	command := "printf '__EURYPHOS_UID__='; id -u; " +
+	command := "set -eu; " +
+		"printf '__EURYPHOS_UID__='; id -u; " +
 		"printf '__EURYPHOS_SUDO_UID__='; sudo -n id -u 2>/dev/null || true; " +
-		"printf '__EURYPHOS_OS_RELEASE__\n'; cat /etc/os-release; " +
+		". /etc/os-release; " +
+		"printf '__EURYPHOS_PLATFORM_ID__=%s\\n' \"${ID:-}\"; " +
+		"printf '__EURYPHOS_PLATFORM_VERSION__=%s\\n' \"${VERSION_ID:-}\"; " +
 		"printf '__EURYPHOS_SYSTEMD__='; command -v systemctl || true; " +
 		"printf '__EURYPHOS_APT__='; command -v apt-get || true; " +
+		"printf '__EURYPHOS_DNF__='; command -v dnf || true; " +
+		"printf '__EURYPHOS_SELINUX_MODE__='; if command -v getenforce >/dev/null 2>&1; then getenforce; else echo unavailable; fi; " +
 		"printf '__EURYPHOS_EXISTING__='; if [ -x /opt/euryphos/current/euryphos-server ] || [ -f /etc/systemd/system/euryphos.service ] || [ -s /var/lib/euryphos/deployment/manifest.json ]; then echo yes; else echo no; fi"
 	output, err := remoteOutput(client, command)
 	if err != nil {
@@ -338,26 +387,33 @@ func inspectTarget(client *ssh.Client, host string, port int, username string) (
 	uid := captureValue(output, "__EURYPHOS_UID__")
 	sudoUID := captureValue(output, "__EURYPHOS_SUDO_UID__")
 	canRoot := uid == "0" || sudoUID == "0"
-	id := captureValue(output, "ID")
-	version := captureValue(output, "VERSION_ID")
+	id := captureValue(output, "__EURYPHOS_PLATFORM_ID__")
+	version := captureValue(output, "__EURYPHOS_PLATFORM_VERSION__")
+	hasSystemd := strings.HasPrefix(captureValue(output, "__EURYPHOS_SYSTEMD__"), "/")
+	hasAPT := strings.HasPrefix(captureValue(output, "__EURYPHOS_APT__"), "/")
+	hasDNF := strings.HasPrefix(captureValue(output, "__EURYPHOS_DNF__"), "/")
+	selinuxMode := captureValue(output, "__EURYPHOS_SELINUX_MODE__")
+	osName, packageManager, platformErr := classifySetupTarget(id, version, hasSystemd, hasAPT, hasDNF, selinuxMode)
+	if platformErr != nil {
+		return targetState{}, false, platformErr
+	}
+	if packageManager == "apt" {
+		selinuxMode = "not-applicable"
+	}
 	archOut, err := remoteOutput(client, "uname -m")
 	if err != nil {
 		return targetState{}, false, fmt.Errorf("could not read remote architecture: %w", err)
 	}
 	arch := strings.TrimSpace(archOut)
-	if id != "debian" || version != "13" {
-		return targetState{}, false, fmt.Errorf("unsupported target: found %s %s; the current server installer targets Debian 13", id, version)
-	}
-	if !strings.Contains(output, "__EURYPHOS_SYSTEMD__=/") || !strings.Contains(output, "__EURYPHOS_APT__=/") {
-		return targetState{}, false, errors.New("target must have systemd and apt-get available")
-	}
 	if !canRoot {
 		return targetState{}, false, errors.New("the SSH account must be root or have non-interactive sudo access to root")
 	}
 	existing := captureValue(output, "__EURYPHOS_EXISTING__") == "yes"
 	state := targetState{
-		Host: host, Port: port, Username: username, OS: "Debian", Version: version,
-		Architecture: arch, CanRoot: true, Connected: true, ExistingInstallation: existing,
+		Host: host, Port: port, Username: username, OS: osName,
+		Distribution: id, Version: version, PackageManager: packageManager,
+		SELinuxMode: selinuxMode, Architecture: arch, CanRoot: true,
+		Connected: true, ExistingInstallation: existing,
 	}
 	if err := inspectTargetPreflight(client, &state, uid != "0", false, ""); err != nil {
 		return targetState{}, false, err
@@ -366,8 +422,9 @@ func inspectTarget(client *ssh.Client, host string, port int, username string) (
 }
 
 const targetPreflightScript = `set -euo pipefail
-verify_apt="${1:-0}"
-source_sha="${2:-}"
+verify_mirrors="${1:-0}"
+package_manager="${2:-}"
+source_sha="${3:-}"
 
 detect_cpu_count() {
   local count quota period limited quota_file period_file
@@ -453,39 +510,64 @@ printf '__EURYPHOS_PORT_80__=%s\n' "$port_80_state"
 printf '__EURYPHOS_PORT_8080__=%s\n' "$port_8080_state"
 printf '__EURYPHOS_GITHUB_ACCESS__=%s\n' "$github_access"
 
-# APT is exercised only when a plan is generated or approved. Use private,
-# temporary package-index and cache directories and disable configured update
-# hooks so this check does not change the system's live APT state.
-apt_mirrors="not_checked"
-apt_detail="Package mirrors are checked when the deployment plan is generated"
-if [[ "$verify_apt" == "1" ]]; then
-  apt_tmp="$(mktemp -d /tmp/euryphos-apt-preflight.XXXXXX)"
-  trap 'rm -rf "$apt_tmp"' EXIT
-  mkdir -p "$apt_tmp/lists/partial" "$apt_tmp/cache/archives/partial"
-  if apt-get \
-    -o "Dir::State::lists=$apt_tmp/lists" \
-    -o "Dir::Cache=$apt_tmp/cache" \
-    -o "Dir::Cache::archives=$apt_tmp/cache/archives" \
-    -o "Dir::State::status=/var/lib/dpkg/status" \
-    -o "Acquire::Retries=0" \
-    -o "Acquire::http::Timeout=12" \
-    -o "Acquire::https::Timeout=12" \
-    -o "APT::Update::Error-Mode=any" \
-    -o "APT::Get::List-Cleanup=0" \
-    -o "APT::Update::Pre-Invoke::=" \
-    -o "APT::Update::Post-Invoke::=" \
-    -o "APT::Update::Post-Invoke-Success::=" \
-    update >"$apt_tmp/update.log" 2>&1; then
-    apt_mirrors="verified"
-    apt_detail="Repository indexes downloaded and APT signature verification passed"
-  else
-    apt_mirrors="failed"
-    apt_detail="APT repository index download or signature verification failed; review the target's APT sources, repository credentials, outbound access and CA trust."
-  fi
+# Package repositories are checked only when a plan is generated or approved.
+# APT state/cache and DNF cache/persist/log state remain in private temporary
+# directories. No package is installed, upgraded or removed by this preflight.
+package_mirrors="not_checked"
+package_detail="Package repositories are checked when the deployment plan is generated"
+if [[ "$verify_mirrors" == "1" ]]; then
+  case "$package_manager" in
+    apt)
+      apt_tmp="$(mktemp -d /tmp/euryphos-apt-preflight.XXXXXX)"
+      trap 'rm -rf "$apt_tmp"' EXIT
+      mkdir -p "$apt_tmp/lists/partial" "$apt_tmp/cache/archives/partial"
+      if apt-get \
+        -o "Dir::State::lists=$apt_tmp/lists" \
+        -o "Dir::Cache=$apt_tmp/cache" \
+        -o "Dir::Cache::archives=$apt_tmp/cache/archives" \
+        -o "Dir::State::status=/var/lib/dpkg/status" \
+        -o "Acquire::Retries=0" \
+        -o "Acquire::http::Timeout=12" \
+        -o "Acquire::https::Timeout=12" \
+        -o "APT::Update::Error-Mode=any" \
+        -o "APT::Get::List-Cleanup=0" \
+        -o "APT::Update::Pre-Invoke::=" \
+        -o "APT::Update::Post-Invoke::=" \
+        -o "APT::Update::Post-Invoke-Success::=" \
+        update >"$apt_tmp/update.log" 2>&1; then
+        package_mirrors="verified"
+        package_detail="Configured APT indexes refreshed in isolated state/cache directories"
+      else
+        package_mirrors="failed"
+        package_detail="APT repository index download or signature verification failed; review the target's APT sources, repository credentials, outbound access and CA trust."
+      fi
+      ;;
+    dnf)
+      dnf_tmp="$(mktemp -d /tmp/euryphos-dnf-preflight.XXXXXX)"
+      trap 'rm -rf "$dnf_tmp"' EXIT
+      mkdir -p "$dnf_tmp/cache" "$dnf_tmp/persist" "$dnf_tmp/log"
+      if dnf \
+        --setopt="cachedir=$dnf_tmp/cache" \
+        --setopt="persistdir=$dnf_tmp/persist" \
+        --setopt="logdir=$dnf_tmp/log" \
+        --setopt="gpgcheck=1" \
+        makecache --refresh >"$dnf_tmp/makecache.log" 2>&1; then
+        package_mirrors="verified"
+        package_detail="Configured DNF repositories refreshed in isolated cache/state directories with package GPG checking enabled; no package transaction was run"
+      else
+        package_mirrors="failed"
+        package_detail="DNF repository metadata refresh failed; review enabled repositories, repository credentials, outbound access and CA trust."
+      fi
+      ;;
+    *)
+      package_mirrors="failed"
+      package_detail="Unsupported package manager reported by the inspected target."
+      ;;
+  esac
 fi
-printf '__EURYPHOS_APT_MIRRORS__=%s\n' "$apt_mirrors"
-printf '__EURYPHOS_APT_DETAIL__=%s\n' "$apt_detail"`;
-
+printf '__EURYPHOS_PACKAGE_MANAGER__=%s\n' "$package_manager"
+printf '__EURYPHOS_PACKAGE_MIRRORS__=%s\n' "$package_mirrors"
+printf '__EURYPHOS_PACKAGE_DETAIL__=%s\n' "$package_detail"`
 func inspectTargetPreflight(client *ssh.Client, state *targetState, useSudo, verifyMirrors bool, sourceSHA string) error {
 	prefix := ""
 	if useSudo {
@@ -498,7 +580,7 @@ func inspectTargetPreflight(client *ssh.Client, state *targetState, useSudo, ver
 	if sourceSHA != "" && !setupCommitPattern.MatchString(sourceSHA) {
 		return errors.New("invalid source commit provided to target preflight")
 	}
-	command := prefix + "bash -s -- " + verifyArg + " " + sourceSHA + " <<'EURYPHOS_SETUP_PREFLIGHT'\n" + targetPreflightScript + "\nEURYPHOS_SETUP_PREFLIGHT"
+	command := prefix + "bash -s -- " + verifyArg + " " + state.PackageManager + " " + sourceSHA + " <<'EURYPHOS_SETUP_PREFLIGHT'\n" + targetPreflightScript + "\nEURYPHOS_SETUP_PREFLIGHT"
 	output, err := remoteOutput(client, command)
 	if err != nil {
 		return fmt.Errorf("could not complete the target resource, package-mirror and network preflight: %w", err)
@@ -540,8 +622,12 @@ func parseTargetPreflight(output string, state *targetState) error {
 	if state.GitHubAccess != "https_verified" && state.GitHubAccess != "tcp_only" && state.GitHubAccess != "unreachable" {
 		return errors.New("target preflight did not return a valid GitHub connectivity result")
 	}
-	state.PackageMirrors = captureValue(output, "__EURYPHOS_APT_MIRRORS__=")
-	state.PackageMirrorDetail = captureValue(output, "__EURYPHOS_APT_DETAIL__=")
+	packageManager := captureValue(output, "__EURYPHOS_PACKAGE_MANAGER__=")
+	if packageManager != state.PackageManager {
+		return errors.New("target preflight package-manager identity changed after initial inspection")
+	}
+	state.PackageMirrors = captureValue(output, "__EURYPHOS_PACKAGE_MIRRORS__=")
+	state.PackageMirrorDetail = captureValue(output, "__EURYPHOS_PACKAGE_DETAIL__=")
 	if state.PackageMirrors != "not_checked" && state.PackageMirrors != "verified" && state.PackageMirrors != "failed" {
 		return errors.New("target preflight did not return a valid package-mirror result")
 	}
@@ -563,7 +649,7 @@ func validateBasicInstallTarget(state targetState) error {
 		if detail == "" {
 			detail = "no package mirror details were returned"
 		}
-		return fmt.Errorf("the target could not download and verify Debian package indexes: %s", detail)
+		return fmt.Errorf("the target could not refresh its configured %s repositories: %s", state.PackageManager, detail)
 	}
 	return nil
 }

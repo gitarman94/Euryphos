@@ -74,9 +74,10 @@ func TestParseTargetPreflight(t *testing.T) {
 		"__EURYPHOS_PORT_80__=free\n" +
 		"__EURYPHOS_PORT_8080__=free\n" +
 		"__EURYPHOS_GITHUB_ACCESS__=https_verified\n" +
-		"__EURYPHOS_APT_MIRRORS__=verified\n" +
-		"__EURYPHOS_APT_DETAIL__=Repository indexes downloaded and APT signature verification passed\n"
-	var state targetState
+		"__EURYPHOS_PACKAGE_MANAGER__=apt\n" +
+		"__EURYPHOS_PACKAGE_MIRRORS__=verified\n" +
+		"__EURYPHOS_PACKAGE_DETAIL__=Configured APT indexes refreshed in isolated state/cache directories\n"
+	state := targetState{PackageManager: "apt"}
 	if err := parseTargetPreflight(output, &state); err != nil {
 		t.Fatalf("parseTargetPreflight returned error: %v", err)
 	}
@@ -161,9 +162,9 @@ func TestInstallRequiresReviewedPlan(t *testing.T) {
 	}
 }
 
-func TestAPTPreflightUsesTemporaryStateAndRunsOnlyOnDemand(t *testing.T) {
-	if !strings.Contains(targetPreflightScript, `verify_apt="${1:-0}"`) {
-		t.Fatal("APT preflight must remain opt-in until plan generation")
+func TestPackageManagerPreflightUsesTemporaryStateAndRunsOnlyOnDemand(t *testing.T) {
+	if !strings.Contains(targetPreflightScript, `verify_mirrors="${1:-0}"`) {
+		t.Fatal("package repository preflight must remain opt-in until plan generation")
 	}
 	for _, required := range []string{
 		"Dir::State::lists=$apt_tmp/lists",
@@ -171,6 +172,11 @@ func TestAPTPreflightUsesTemporaryStateAndRunsOnlyOnDemand(t *testing.T) {
 		"APT::Update::Post-Invoke::=",
 		"APT::Update::Error-Mode=any",
 		"mktemp -d /tmp/euryphos-apt-preflight",
+		"mktemp -d /tmp/euryphos-dnf-preflight",
+		`--setopt="cachedir=$dnf_tmp/cache"`,
+		`--setopt="persistdir=$dnf_tmp/persist"`,
+		`--setopt="gpgcheck=1"`,
+		"makecache --refresh",
 	} {
 		if !strings.Contains(targetPreflightScript, required) {
 			t.Fatalf("APT preflight missing isolated or fail-closed setting %q", required)

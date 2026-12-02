@@ -40,6 +40,7 @@ type setupDeploymentNode struct {
 
 type setupDeploymentPlatform struct {
 	Family       string `json:"family"`
+	Distribution string `json:"distribution,omitempty"`
 	Version      string `json:"version"`
 	Architecture string `json:"architecture"`
 }
@@ -112,7 +113,8 @@ func (m setupDeploymentManifest) validate() error {
 			}
 			seenRoles[role] = struct{}{}
 		}
-		if len(node.Platform.Family) > 64 || len(node.Platform.Version) > 64 || len(node.Platform.Architecture) > 64 {
+		if len(node.Platform.Family) > 64 || len(node.Platform.Distribution) > 64 ||
+			len(node.Platform.Version) > 64 || len(node.Platform.Architecture) > 64 {
 			return errors.New("deployment manifest contains invalid platform metadata")
 		}
 		seenComponents := make(map[string]struct{}, len(node.Components))

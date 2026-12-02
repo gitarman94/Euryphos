@@ -18,7 +18,7 @@ const validSetupManifestJSON = `{
     "hostname": "euryphos01",
     "fqdn": "euryphos01.example.test",
     "addresses": ["192.0.2.10"],
-    "platform": {"family":"debian","version":"13","architecture":"amd64"},
+    "platform": {"family":"debian","distribution":"debian","version":"13","architecture":"amd64"},
     "roles": ["master","database"],
     "management": {
       "transport":"ssh",
@@ -49,8 +49,22 @@ func TestParseSetupManifestOutputValidatesAndReturnsManifest(t *testing.T) {
 	if got.DeploymentID != "deployment-1" || got.MasterNodeID != "node-1" || len(got.Nodes) != 1 {
 		t.Fatalf("parsed manifest = %+v", got)
 	}
+	if got.Nodes[0].Platform.Distribution != "debian" {
+		t.Fatalf("platform distribution = %q, want debian", got.Nodes[0].Platform.Distribution)
+	}
 	if got.Nodes[0].Components[1].Engine != "sqlite" {
 		t.Fatalf("database component was not parsed: %+v", got.Nodes[0].Components[1])
+	}
+}
+
+func TestSetupDeploymentManifestAcceptsLegacyPlatformWithoutDistribution(t *testing.T) {
+	payload := strings.Replace(validSetupManifestJSON, ",\"distribution\":\"debian\"", "", 1)
+	got, err := parseSetupManifestOutput(setupManifestResponse(payload, "euryphos", "600", fmt.Sprint(len(payload))))
+	if err != nil {
+		t.Fatalf("parse legacy manifest without optional distribution: %v", err)
+	}
+	if got.Nodes[0].Platform.Family != "debian" || got.Nodes[0].Platform.Distribution != "" {
+		t.Fatalf("legacy platform = %+v", got.Nodes[0].Platform)
 	}
 }
 

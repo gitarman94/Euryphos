@@ -12,6 +12,7 @@ func TestEmbeddedExistingDeploymentRemoteScriptsPassBashSyntax(t *testing.T) {
 		t.Skip("bash is not installed on this test host")
 	}
 	scripts := map[string]string{
+		"target package preflight": targetPreflightScript,
 		"same-host backup verification": existingOperationBackupVerifyScript,
 		"release stage inspection": existingOperationStageInspectScript,
 		"release stage upload": existingOperationStageUploadScript,

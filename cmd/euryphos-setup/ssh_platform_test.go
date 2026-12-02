@@ -1,0 +1,80 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestClassifySetupTargetAllowsOnlyQualifiedLinuxFamilies(t *testing.T) {
+	tests := []struct {
+		name, id, version string
+		systemd, apt, dnf bool
+		selinux string
+		wantOS, wantManager string
+	}{
+		{name: "Debian 13", id: "debian", version: "13", systemd: true, apt: true, wantOS: "Debian", wantManager: "apt"},
+		{name: "RHEL 9.5", id: "rhel", version: "9.5", systemd: true, dnf: true, selinux: "Enforcing", wantOS: "Red Hat Enterprise Linux", wantManager: "dnf"},
+		{name: "RHEL 10", id: "rhel", version: "10.0", systemd: true, dnf: true, selinux: "Permissive", wantOS: "Red Hat Enterprise Linux", wantManager: "dnf"},
+		{name: "Rocky 9", id: "rocky", version: "9.6", systemd: true, dnf: true, selinux: "Enforcing", wantOS: "Rocky Linux", wantManager: "dnf"},
+		{name: "AlmaLinux 10", id: "almalinux", version: "10.0", systemd: true, dnf: true, selinux: "Enforcing", wantOS: "AlmaLinux", wantManager: "dnf"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			gotOS, gotManager, err := classifySetupTarget(test.id, test.version, test.systemd, test.apt, test.dnf, test.selinux)
+			if err != nil {
+				t.Fatalf("classify supported target: %v", err)
+			}
+			if gotOS != test.wantOS || gotManager != test.wantManager {
+				t.Fatalf("classification = %q/%q, want %q/%q", gotOS, gotManager, test.wantOS, test.wantManager)
+			}
+		})
+	}
+}
+
+func TestClassifySetupTargetRejectsUnsupportedOrUnsafeHosts(t *testing.T) {
+	tests := []struct {
+		name, id, version, selinux string
+		systemd, apt, dnf bool
+	}{
+		{name: "Debian 12", id: "debian", version: "12", systemd: true, apt: true},
+		{name: "Ubuntu", id: "ubuntu", version: "24.04", systemd: true, apt: true},
+		{name: "RHEL 8", id: "rhel", version: "8.10", systemd: true, dnf: true, selinux: "Enforcing"},
+		{name: "malformed RHEL version", id: "rhel", version: "9beta", systemd: true, dnf: true, selinux: "Enforcing"},
+		{name: "Oracle Linux 9", id: "ol", version: "9.5", systemd: true, dnf: true, selinux: "Enforcing"},
+		{name: "CentOS Stream 10", id: "centos", version: "10", systemd: true, dnf: true, selinux: "Enforcing"},
+		{name: "Fedora", id: "fedora", version: "42", systemd: true, dnf: true, selinux: "Enforcing"},
+		{name: "missing systemd", id: "rhel", version: "9.5", dnf: true, selinux: "Enforcing"},
+		{name: "missing DNF", id: "rhel", version: "9.5", systemd: true, selinux: "Enforcing"},
+		{name: "SELinux disabled", id: "rocky", version: "9.6", systemd: true, dnf: true, selinux: "Disabled"},
+		{name: "SELinux status unknown", id: "almalinux", version: "10.0", systemd: true, dnf: true, selinux: "unavailable"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if osName, manager, err := classifySetupTarget(test.id, test.version, test.systemd, test.apt, test.dnf, test.selinux); err == nil {
+				t.Fatalf("unsupported target accepted as %q/%q", osName, manager)
+			}
+		})
+	}
+}
+
+func TestTargetPreflightChecksPackageRepositoriesWithoutPackageTransactions(t *testing.T) {
+	for _, required := range []string{
+		"case \"$package_manager\" in",
+		"apt-get \\",
+		"dnf \\",
+		"--setopt=\"cachedir=$dnf_tmp/cache\"",
+		"--setopt=\"persistdir=$dnf_tmp/persist\"",
+		"--setopt=\"gpgcheck=1\"",
+		"makecache --refresh",
+		"__EURYPHOS_PACKAGE_MANAGER__",
+	} {
+		if !strings.Contains(targetPreflightScript, required) {
+			t.Errorf("target package preflight is missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{"dnf upgrade", "dnf distro-sync", "apt-get install", "apt-get upgrade", "dnf install"} {
+		if strings.Contains(targetPreflightScript, forbidden) {
+			t.Errorf("read-only package preflight contains a package transaction: %q", forbidden)
+		}
+	}
+}

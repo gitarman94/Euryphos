@@ -18,10 +18,16 @@ euryphos_platform_info() {
         manager="apt"
         if [[ "$version" == "13" ]]; then status="supported"; fi
         ;;
-      rhel|rocky|almalinux|ol|centos)
+      rhel|rocky|almalinux)
         family="rhel"
         manager="dnf"
-        # Recognized, but no Red Hat deployment adapter is enabled yet.
+        # The DNF adapter is limited to RHEL, Rocky and AlmaLinux major
+        # versions 9 and 10. Real-host qualification remains a separate gate.
+        if [[ "$version" =~ ^(9|10)(\.[0-9]+)?$ ]]; then status="supported"; fi
+        ;;
+      ol|centos)
+        family="rhel"
+        manager="dnf"
         case "$major_version" in 9|10) status="recognized-unsupported" ;; esac
         ;;
       *)
