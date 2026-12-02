@@ -2002,7 +2002,7 @@ Limits: no Euryphos application RPM release asset yet; no dedicated SELinux proc
 
 ### Next within P1.7.2
 
-P1.7.2.2 builds architecture-specific x86_64/aarch64 RPM payload artifacts from the same six-file application release payload as the tar archives. RPM assets must be included in SHA256SUMS and existing SLSA attestations; the DNF installer will verify exact tag, checksum and provenance before safely extracting into the inactive release staging directory. RPM extraction must not install into the host RPM database, run scriptlets, restart services or mutate configuration/database state.
+P1.7.2.2 is active on `feature/p1-7-2-2-rpm-release-artifacts`. The branch builds architecture-specific x86_64/aarch64 RPM transport payloads from the same six-file release payload as the tar archives; adds both RPMs to SHA256SUMS and the existing SLSA attestation set; and has the DNF installer verify RPM header metadata, file list, member types, per-file digests and exact VERSION before extracting to the inactive release stage. It never installs the RPM into the host package database or runs scriptlets. The installer also retrieves adjacent helper scripts from the exact `EURYPHOS_SOURCE_SHA` when Setup transfers only install.sh, reusing that archive for source builds. Full CI and RPM round-trip qualification are pending; do not describe the branch as merged or production-qualified.
 
 P1.7.2.3 defines dedicated SELinux process confinement. P1.7.2.4 performs disposable real-target install/upgrade/rollback/restore/reboot-recovery/uninstall and AVC qualification for RHEL/Rocky/AlmaLinux 9/10. No RHEL-family runtime support is certified before those gates pass.
 
