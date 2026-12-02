@@ -1,4 +1,4 @@
-# Euryphos — System Lifecycles
+# Euryphos — Component Lifecycle Reference
 
 **Snapshot:** 2026-12-02  
 **Repositories:** [Server](https://github.com/gitarman94/Euryphos) · [Agent](https://github.com/gitarman94/Euryphos-Agent)
@@ -28,7 +28,7 @@ NATS is a separate service role. It may run beside the Master for a small deploy
 | Setup workstation | Server host | Install, inspect, upgrade and recover deployment | Verified SSH; local UI uses loopback HTTPS. Setup API calls through the SSH tunnel still use HTTP port 80 and are a PR #52 blocker | §5 |
 | Server | Local SQLite | Durable devices, inventory, accounts, jobs and audit | Local database file; server-owned writes | §2B |
 | Server | NATS | Optional internal health probe | Current mTLS connection is loopback-only; dedicated broker placement is a future option | §2C |
-| Master | Separate SQL node | Owner-directed scale-out placement option | Requires a remote database backend; not implemented | Whole-system architecture |
+| Master | Separate SQL node | Owner-directed scale-out placement option | Requires a remote database backend; not implemented | Deployment placement boundaries |
 | Agent | NATS | No current data path | Agent uses the HTTPS machine API; NATS transport is not approved | §2D |
 
 ## Reading status
