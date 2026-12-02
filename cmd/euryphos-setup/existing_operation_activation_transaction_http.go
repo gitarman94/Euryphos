@@ -681,6 +681,7 @@ if [[ "$active_state" == active ]]; then
      "$https_port" != "80" && -s "$trust_bundle" ]] || exit 49
   if curl -4 -fsS --noproxy '*' --cacert "$trust_bundle" --resolve "${https_server_name}:${https_port}:127.0.0.1" --connect-timeout 2 --max-time 4 "https://${https_server_name}:${https_port}/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null; then api_health=passed; else api_health=failed; fi
   if curl -4 -fsS --noproxy '*' --cacert "$trust_bundle" --resolve "${https_server_name}:${https_port}:127.0.0.1" --connect-timeout 2 --max-time 4 "https://${https_server_name}:${https_port}/login" >/dev/null 2>&1; then ui_health=passed; else ui_health=failed; fi
+fi
 printf '__EURYPHOS_ACTIVATION_INSPECT_CURRENT__=%s\n' "$current_path"
 printf '__EURYPHOS_ACTIVATION_INSPECT_VERSION__=%s\n' "$current_version"
 printf '__EURYPHOS_ACTIVATION_INSPECT_BINARY_SHA256__=%s\n' "$binary_sha"
