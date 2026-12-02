@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-02 (P1.7.2.1 merged in PR #39; P1.7.2.2 RPM release/staging merged in PR #40; P1.7.2.3 SELinux process-confinement implementation is in draft PR #41 on branch `feature/p1-7-2-3-selinux-process-confinement`; PR-head CI run #46867443611 passed. First tagged RPM release and real Red Hat-family live-host/AVC qualification remain outstanding.)
+**Snapshot date:** 2026-12-02 (P1.7.2.1 merged in PR #39; P1.7.2.2 RPM release/staging merged in PR #40; P1.7.2.3 SELinux process confinement merged in PR #41 at `aec915d8aab0dd7e306759b69f95289aad05645d`; exact-head PR workflows #46868929931 and #46868917718 and post-merge `main` workflow #46869393001 passed. First tagged RPM release and real Red Hat-family live-host/AVC qualification remain outstanding.)
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -1998,15 +1998,15 @@ Implementation included in merged PR #39:
 - Deployment manifests record platform family, distribution ID, version and architecture; prior schema-1 manifests without optional distribution remain readable.
 - Tests cover the explicit distribution allowlist, invalid/unsupported versions, missing tools, SELinux Disabled/unknown modes, DNF/APT operation boundaries, SELinux label idempotence and embedded Setup script Bash syntax.
 
-Limits: P1.7.2.2's RPM build/publication and DNF staging path is merged and passed both-architecture CI round-trip validation, but no tagged release has yet exercised publication and installation from a published RPM asset. P1.7.2.3 now adds dedicated SELinux process domains and a compiled targeted-policy module (draft PR #41; CI run #46867443611 passed). No actual RHEL/Rocky/AlmaLinux target has yet been used for install, upgrade, rollback, reboot recovery, uninstall or SELinux AVC testing. Red Hat-family runtime support is not certified until those target drills pass.
+Limits: P1.7.2.2's RPM build/publication and DNF staging path is merged and passed both-architecture CI round-trip validation, but no tagged release has yet exercised publication and installation from a published RPM asset. P1.7.2.3's dedicated server, root PKI-helper and NATS SELinux process domains and compiled targeted-policy module are merged in PR #41; PR-head and post-merge CI passed. No actual RHEL/Rocky/AlmaLinux target has yet been used for install, upgrade, rollback, reboot recovery, uninstall or SELinux AVC testing. Red Hat-family runtime support is not certified until those target drills pass.
 
 ### P1.7.2.2 — RPM release and verified staging (merged PR #40)
 
 PR #40 at `82cd62cc27980a4aef7124641967380b7363b8ab` builds architecture-specific x86_64/aarch64 scriptless RPM transport payloads from the release payload, adds all Linux assets to `SHA256SUMS` and the pinned SLSA attestation subject set, and uses strict non-installing RPM extraction for DNF hosts. The installer verifies tag, checksum, provenance, RPM metadata, file inventory, modes, SHA-256 digests and CPIO members before extracting only approved files into inactive staging. It does not install the RPM into the host database or execute scriptlets. Setup's one-file transfer bootstraps helpers from the exact pinned source SHA. PR-head validation runs #46792450629 and #46792443606 passed, including both-architecture byte-for-byte round trips. A tagged release remains outstanding.
 
-### P1.7.2.3 — SELinux process confinement (implemented in draft PR #41)
+### P1.7.2.3 — SELinux process confinement (merged PR #41)
 
-Draft PR #41 on branch `feature/p1-7-2-3-selinux-process-confinement`; full PR-head CI run #46867443611 passed.
+Merged in PR #41 at squash commit `aec915d8aab0dd7e306759b69f95289aad05645d`. Exact-head PR workflows #46868929931 and #46868917718 passed; post-merge `main` run #46869393001 passed.
 
 Implementation:
 - Defines distinct SELinux process domains and executable entrypoints for the Go Master, root-only PKI/recovery helper and NATS broker.
