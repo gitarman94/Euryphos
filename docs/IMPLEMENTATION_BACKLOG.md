@@ -2,7 +2,7 @@
 
 **Purpose:** Consolidated inventory of work required to deliver Euryphos. This backlog is both the long-range work inventory and the source of truth for selecting the next dependency-ready milestone. Execution follows the milestone operating model below.
 
-**Status date:** 2026-12-01  
+**Status date:** 2026-12-02  
 **Server repository:** `gitarman94/Euryphos`  
 **Agent repository:** `gitarman94/Euryphos-Agent`
 
@@ -39,9 +39,9 @@ A milestone closes when its stated acceptance criteria are met or every remainin
 - Corrected the server README's stale P1.6.4.8 status and clarified that the server's optional NATS infrastructure is not yet the agent's persistent transport.
 - Tightened Go dependency hygiene: CI and release validation now require `go mod tidy -diff`; this exposed stale `go.mod` ordering/unused dependency metadata and stale `go.sum` entries. The module files were normalized. The final PR-head validation run #46779282583 passed the tidy check, tests, vet, platform fixtures, packaging, NATS integration, provenance checks and all builds.
 - Agent CI #46304564469 passed tests/vet and cross-builds; this remains CI evidence only. Agent production blockers include root service execution, no Windows installer, no signed agent update, HTTP test-only allowance, and no real endpoint E2E qualification.
-- Server production blockers remain real end-to-end server/agent validation, Red Hat-family runtime certification (including a tagged RPM install/upgrade/rollback drill), dedicated SELinux service domain/policy, update/restore/recovery drills, security review and scale/failover qualification.
+- Server production blockers remain real end-to-end server/agent validation, tagged RPM release/installation verification, Red Hat-family runtime certification (including SELinux AVC and install/upgrade/rollback/recovery drills), Debian 13 disposable-target regression, security review and scale/failover qualification. Dedicated SELinux process confinement is implemented and CI-validated in merged PR #41; actual-host qualification is still open.
 - P1.7.1 merged in PR #38 at `44276436f1d4cd06abc1219e007395e434e0eab8`; final PR-head validation run #46779282583 passed. Post-merge `main` validation passed in run #46779713596.
-- P1.7.2.1 merged in PR #39 at `09aaa9fb42c2d3abf104f1490a3ca69491f1c7f7`; PR-head CI run #46784143875 passed. It adds DNF dependency operations, GitHub CLI RPM repository key verification, early SELinux state checks and persistent baseline file contexts, Setup DNF repository preflight, and platform-aware deployment manifest metadata. A tagged RPM release and installer drill, custom SELinux process confinement and real RHEL-family target testing remain outstanding.
+- P1.7.2.1 merged in PR #39 at `09aaa9fb42c2d3abf104f1490a3ca69491f1c7f7`; PR-head CI run #46784143875 passed. It adds DNF dependency operations, GitHub CLI RPM repository key verification, early SELinux state checks and persistent baseline file contexts, Setup DNF repository preflight, and platform-aware deployment manifest metadata. At that milestone, tagged RPM publication, dedicated process confinement and real RHEL-family target testing remained outstanding; process confinement was implemented next in merged P1.7.2.3/PR #41.
 
 
 - **Completed milestone — P1.7.1 distribution identification and fail-closed support gate:** merged in PR #38, commit `44276436f1d4cd06abc1219e007395e434e0eab8`. Adds a read-only `/etc/os-release` classifier and fixture coverage for Debian 13/12, RHEL 9/10 and 8, Rocky, AlmaLinux, Oracle Linux, CentOS Stream, Fedora, Ubuntu, unknown IDs and missing metadata. Debian 13 remains the only installable target. RHEL-family 9/10 is recognized as a DNF family but explicitly rejected before any package/service/data mutation until the DNF/RPM/SELinux adapter exists. Full PR CI passed in run #46779282583. No RHEL support is claimed by this milestone. No host OS upgrade, package upgrade or live deployment change.
@@ -406,7 +406,16 @@ The server application and SQLite runtime remain shared Go components. Distribut
  
 ### Next bounded increments
 
-- **P1.7.2.4 — Real target qualification:** disposable clean-install, upgrade, rollback, restore, reboot recovery, uninstall and SELinux denial/AVC drills on RHEL 9/10, Rocky 9/10 and AlmaLinux 9/10, alongside Debian 13 reference testing. Confirm the exact minor-version support matrix before declaring a platform supported. The first tagged RPM release must also exercise signed release publication and installation from published assets.
+P1.7.2.3 is merged in PR #41 (squash commit aec915d8aab0dd7e306759b69f95289aad05645d). Exact-head workflows #46868929931 and #46868917718 and post-merge main workflow #46869393001 passed. The module compiles against the AlmaLinux 9 targeted policy and is included in both Linux archive and RPM payloads. This is code/CI validation only; no live host has been qualified.
+
+Deliver P1.7.2.4 as four small gates. Do not combine them into one large implementation batch:
+
+- **P1.7.2.4a — Tagged release and artifact-consumption smoke (next):** create an explicitly versioned release candidate; verify that the release contains amd64/arm64 tar and RPM assets, SHA256SUMS, and SLSA provenance; verify each digest/attestation; then install the published RPM on a disposable RHEL-compatible VM using the normal installer path. Confirm the packaged SELinux module loads without changing SELinux mode or executing RPM scriptlets. Do not use a production host.
+- **P1.7.2.4b — Debian 13 reference regression:** on a disposable Debian 13/systemd target, exercise clean install, upgrade, SQLite backup/restore, failed-activation rollback, reboot recovery and uninstall. Confirm the new policy artifact is ignored on Debian and the APT/tar path remains unchanged.
+- **P1.7.2.4c — First enforcing RHEL-family host:** on one disposable RHEL 9 target, test clean install, service start, SQLite writes, NATS mTLS health, PKI role isolation, service restart/reboot, upgrade, rollback and uninstall with SELinux Enforcing. Capture AVCs and verify expected denials; never use setenforce 0, permissive policy rules or auto-generated audit2allow output to make a test pass.
+- **P1.7.2.4d — Expand the supported matrix:** repeat the acceptance suite for RHEL 10, Rocky Linux 9/10 and AlmaLinux 9/10, recording exact image/minor versions, policy package versions and any distro-specific differences. Declare support only for combinations that pass. Do not infer RHEL certification from AlmaLinux CI.
+
+**External prerequisites:** disposable VM access and console/recovery access for each OS; a release tag/version approved for publication; test-only credentials and no production data. Until those are available, keep work limited to automated tests and documentation.
 
 ### Cross-distribution acceptance rules
 
