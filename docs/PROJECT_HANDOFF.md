@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-02 (server P1.7.2.1–2.3, PR #42 provenance gate, PR #43 milestone model and PR #44 enterprise readiness audit merged; server post-merge CI #46877371462 passed. Companion Euryphos-Agent P5.1.1 PR #1, P5.1.2 PR #2 and P5.1.2a PR #3 merged at `68e806165104b099b844cbe93f4087f84772eb7c`; latest agent PR-head checks #46878627957/#46878639629 and post-merge `main` #46878835211 passed. Device mTLS, persistent agent transport, real endpoint qualification, release publication and production-readiness gates remain outstanding.)
+**Snapshot date:** 2026-12-02 (Server P1.7.2.1–2.3 and PRs #42–#47 through the merged P5.1.3b documentation update have passed CI. Agent P5.1.1–P5.1.3b PRs #1–#6 are merged; Agent post-merge P5.1.3b #46885041518 passed. Server P5.1.3b PR #46 post-merge #46885718604 passed. Server P5.1.3c1 dedicated mTLS listener is implemented on branch `feature/p5-1-3c1-agent-mtls-server-listener`, head `7aa4fc47a2f4efcce7e80220e247cdca646743bc`; full push CI #46890065233 passed, but PR/merge and Agent client integration remain outstanding. Production mTLS and real Debian 13 endpoint qualification have not been demonstrated.)
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -12,19 +12,23 @@ This document deliberately consolidates the product definition, architecture dec
 
 ## Current cross-repository readiness checkpoint — 2026-12-02
 
-**Assessment:** Euryphos has a substantial central server foundation and a clearer secure-agent transport baseline, but it is not production-ready or enterprise-certified. The limiting work remains the end-to-end endpoint identity, reliable operation and real platform qualification.
+**Assessment:** Euryphos has a substantial central server foundation and a staged endpoint identity path, but it remains an early-development product. It is not production-ready or enterprise-certified. The main limitation remains end-to-end endpoint operation and qualification, not the management database model.
 
-- Server main has devices, normalized inventory, dynamic groups, jobs/claims/alerts, user/session management, audit, Setup, SQLite maintenance, PKI/CRL, browser HTTPS and optional NATS mTLS health-probe infrastructure.
-- Agent main supports initial Linux/Windows inventory, bearer-token enrollment, 30-second heartbeat/job polling and initial service control. Real executors remain limited to inventory refresh and service control; patch/software/configuration/reboot/shutdown/self-update are not implemented.
-- Euryphos-Agent PR #1 P5.1.1 merged: HTTPS-by-default, persisted HTTP test exception and redirect refusal. PR-head runs #46876173692/#46876127709 and post-merge main #46876430949 passed.
-- Euryphos-Agent PR #2 P5.1.2 merged: bounded customer CA trust bundle, appended to system roots with normal chain/hostname verification. PR validation and post-merge main #46877805329 passed.
-- Euryphos-Agent PR #3 P5.1.2a merged: Linux installer seeds `server_ca_file` before first enrollment via `--server-ca-file` / `EURYPHOS_SERVER_CA_FILE`. Latest PR push/PR runs #46878627957/#46878639629 and post-merge main #46878835211 passed.
-- Server HTTPS is enabled with `EURYPHOS_HTTPS_ENABLED=true`; the browser TLS listener serves both console and `/api/` routes using the Master browser HTTPS identity. The separate compatibility API listener defaults to `:80` and remains plaintext for legacy agent/Setup traffic. Keep it restricted to trusted networks until migration. Agent authentication still uses bearer tokens; CA trust authenticates the server, not the device.
-- The Linux agent service currently runs as root. Windows service installation/lifecycle is missing; macOS is future work. Encrypted agent segment storage, telemetry, NATS persistent agent transport, patch/software/configuration executors and signed self-update remain outstanding.
-- Server platform work remains CI-validated but not target-certified. No published product release, real Linux/Windows server-agent vertical-slice qualification, RHEL-family runtime qualification, representative scale/HA test or disaster-recovery drill has passed.
+- Server main includes SQLite devices/normalized inventory, dynamic groups, durable jobs/claims/alerts, user/session/auth, audit, Setup, PKI/CRL, browser HTTPS and optional NATS mTLS infrastructure.
+- Agent main includes Linux/Windows inventory providers, bearer enrollment, heartbeat/job polling and initial service control. Actual job executors remain limited to inventory refresh and service control; patch/software/configuration/reboot/shutdown/self-update are not implemented.
+- Agent P5.1.1–P5.1.3b are merged: HTTPS-by-default, customer CA trust, Linux first-enrollment CA bootstrap, Linux local P-256 device keys/CSR, approved CSR issuance and protected certificate receipt. Exact merge commits and CI runs are recorded in the implementation backlog.
+- Server P5.1.3c1 has a separate, opt-in mTLS Agent API listener on branch `feature/p5-1-3c1-agent-mtls-server-listener`, head `7aa4fc47a2f4efcce7e80220e247cdca646743bc`; push CI #46890065233 passed 31/31. It uses a dedicated protected `agent` service certificate, port `:8443` by default, mandatory verified client certificates, five endpoint-only routes, exact URI/device/certificate DB checks and current CRL enforcement. It remains disabled by default and is not merged yet.
+- Agent heartbeat/inventory/jobs still use bearer tokens; the Agent client has not switched to the mTLS listener. Issued endpoint certificates are stored but not yet used for API authentication.
+- Server browser HTTPS and the compatibility HTTP API are unchanged. Browser users do not need device client certificates. The legacy API listener still defaults to `:80` plaintext and must remain restricted to trusted networks until the staged migration is complete.
+- Linux agent currently runs as root. Windows service lifecycle/native protected key storage and macOS support remain outstanding. Encrypted local durable state, telemetry, persistent Agent NATS/WSS, patch/software/configuration executors and signed self-update are incomplete.
+- No real server-agent runtime qualification on Debian 13 or Windows, published production release, RHEL-family target certification, representative scale/HA test or DR drill has passed.
 
-The next trust sequence is split into endpoint-local key/CSR generation (P5.1.3a), server-side authenticated CSR approval/issuance (P5.1.3b), a dedicated mTLS Agent API listener (P5.1.3c), and renewal/rotation/revocation (P5.1.3d). Agent mTLS must use a separate listener and identity from browser HTTPS; browsers cannot be required to present endpoint client certificates. The current poll-based HTTPS/bearer path should receive its own disposable Debian 13 end-to-end qualification. Only after device mTLS should NATS/WSS become the primary persistent agent channel.
+### Exact mTLS transition order
 
+1. Complete/merge Server P5.1.3c1 after current-head PR validation.
+2. Implement Agent P5.1.3c2 with a dedicated client-certificate HTTP client and explicit mTLS URL/configuration. No bearer fallback when mTLS is enabled; enrollment/certificate acquisition remain on the existing bearer HTTPS route.
+3. Run P5.1.3c3 on disposable Debian 13 endpoints: prove a valid client works and bearer-only, missing, wrong-device, pending, merged, expired and CRL-revoked certificates fail. Verify the browser console and Setup tunnel are unaffected.
+4. Only after those results should P5.1.3d certificate renewal/rotation/CRL lifecycle be completed and the persistent NATS/WSS Agent transport be built on per-device identities.
 
 ## 1. Mission and product direction
 
