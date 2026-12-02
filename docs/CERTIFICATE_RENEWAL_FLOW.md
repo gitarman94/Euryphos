@@ -68,81 +68,56 @@ The replacement workflow is: import or generate the candidate, validate key/chai
 | P5.1.3d2 — proof-of-possession activation | Planned | Not implemented |
 | P5.1.3d3 — old-certificate revocation and CRL publication | Planned | Not implemented |
 
-## Renewal flow
-
-```mermaid
-flowchart TD
-    A([Agent cycle]) --> B{Dedicated mTLS configured?}
-    B -- No --> X[Keep existing configured transport]
-    B -- Yes --> C[Read and validate active key, CSR and certificate]
-    C --> D{Active certificate valid?}
-    D -- No / expired --> R[Stop renewal; require administrator recovery]
-    D -- Yes --> E{Expiry within configured renewal window? (current code: hard-coded 30 days; target default: configurable 90 days)}
-    E -- No --> F[Keep active identity; check again on a later cycle]
-    E -- Yes --> G[Create or reuse protected staged P-256 key and CSR]
-    G --> H[Validate staged key and exact device-URI CSR]
-    H --> I[POST renewal CSR to dedicated mTLS endpoint]
-    I --> J[Authenticate current client certificate]
-    J --> K{Approved canonical device, active cert and CRL valid?}
-    K -- No --> R
-    K -- Yes --> L{Current cert inside renewal window?}
-    L -- No --> M[Return policy conflict; keep active identity]
-    L -- Yes --> N[Validate CSR for exact device identity]
-    N --> O[Issue replacement certificate]
-    O --> P{Replacement outlives active certificate?}
-    P -- No --> Q[Reject issuance; keep active identity]
-    P -- Yes --> S[Persist one staged rotation record and audit event]
-    S --> T{Same CSR and same active fingerprint already staged?}
-    T -- Yes --> U[Return the existing staged certificate]
-    T -- No --> V[Return newly staged certificate]
-    U --> W[Agent validates response and certificate against staged key]
-    V --> W
-    W --> Y{Identity, fingerprint, serial and validity all match?}
-    Y -- No --> Z[Fail closed; retain active identity and require inspection]
-    Y -- Yes --> AA[Store staged certificate separately and persist rotation ID]
-    AA --> AB([Staged; active certificate remains unchanged])
-
-    AB -. P5.1.3d2 planned .-> AC[Prove possession of staged private key]
-    AC --> AD{Proof and cutover checks pass?}
-    AD -- No --> AE[Keep old identity active; recover or cancel staged rotation]
-    AD -- Yes --> AF[Perform recoverable server and Agent identity cutover]
-    AF --> AG[Verify a new mTLS heartbeat using replacement certificate]
-    AG -. P5.1.3d3 planned .-> AH[Revoke old certificate and publish updated CRL]
-    AH --> AI[Verify old certificate is rejected]
-    AI --> AJ([Rotation complete])
-```
-
-## Request and response sequence
+## Current renewal-staging flow
 
 ~~~mermaid
 flowchart TD
-    Cycle["Agent renewal cycle"] --> Config{"Dedicated mTLS transport configured?"}
-    Config -->|"No"| Keep["Keep current identity; no renewal request"]
-    Config -->|"Yes"| Active["Validate active key and certificate"]
-    Active --> Valid{"Active certificate valid and not expired?"}
-    Valid -->|"No"| Recovery["Stop; administrator recovery required"]
-    Valid -->|"Yes"| Window{"Inside renewal window? Current code uses 30 days"}
-    Window -->|"No"| Later["Keep active identity; check on a later cycle"]
-    Window -->|"Yes"| Stage["Create or reuse protected staged P-256 key and CSR"]
-    Stage --> Submit["POST renewal CSR over dedicated mTLS"]
-    Submit --> Peer["Server verifies the active device certificate"]
-    Peer --> Device{"Approved canonical device and active identity?"}
-    Device -->|"No"| Reject["Reject request; keep active identity"]
-    Device -->|"Yes"| Policy{"Current certificate eligible and CSR valid for this device?"}
-    Policy -->|"No"| Reject
-    Policy -->|"Yes"| Issue["Issue replacement certificate"]
-    Issue --> Record["Persist one staged rotation record and audit event"]
-    Record --> Return["Return staged chain and rotation ID"]
-    Return --> Check["Agent verifies identity, chain, key match and metadata"]
-    Check --> Match{"All certificate checks pass?"}
+    Cycle["Agent renewal cycle"] --> Config{"Dedicated mTLS configured?"}
+    Config -->|"No"| Skip["No renewal request; keep current identity"]
+    Config -->|"Yes"| Active["Validate active private key and certificate"]
+    Active --> Valid{"Certificate valid and not expired?"}
+    Valid -->|"No"| Recovery["Stop; use administrator recovery"]
+    Valid -->|"Yes"| Window{"Inside configured renewal window?"}
+    Window -->|"No"| Later["Keep active identity; check next cycle"]
+    Window -->|"Yes"| Stage["Create or reuse protected staged key and CSR"]
+    Stage --> Request["Submit CSR over dedicated mTLS using active certificate"]
+    Request --> Peer["Server verifies TLS client certificate"]
+    Peer --> Device{"Device approved, canonical and active?"}
+    Device -->|"No"| Reject["Reject; no rotation record"]
+    Device -->|"Yes"| CSR{"CSR matches exact device identity and policy?"}
+    CSR -->|"No"| Reject
+    CSR -->|"Yes"| Issue["Issue replacement certificate"]
+    Issue --> Save["Persist staged certificate metadata and audit event"]
+    Save --> Reply["Return certificate chain and rotation ID"]
+    Reply --> Verify["Agent verifies chain, identity, fingerprint, dates and staged-key match"]
+    Verify --> Match{"All checks pass?"}
     Match -->|"No"| Fail["Fail closed; retain active identity"]
-    Match -->|"Yes"| Save["Store staged certificate and rotation ID separately"]
-    Save --> Staged["Staged only; active certificate remains in use"]
+    Match -->|"Yes"| Store["Store staged certificate and rotation ID separately"]
+    Store --> Done["Staging complete; old identity remains active"]
 ~~~
 
-An exact retry with the same CSR and previous active fingerprint returns the existing staged record. A different CSR conflicts while that device has a staged rotation. The Server does not store the replacement private key. The Agent stores its staged key and public chain separately from the active identity.
+A retry using the same CSR and previous active fingerprint returns the existing staged record. A different CSR conflicts while a staged rotation exists for that device. The Server stores no replacement private key. The Agent stores the staged key and certificate separately from the active identity.
 
-**This flow ends at staging.** Proof-of-possession activation, recoverable cutover, old-certificate revocation and CRL publication are later milestones; none is implied by a successful staging response.
+**Current implementation ends here.** The current renewal window is hard-coded to 30 days; the target default is a customer-configurable 90 days. Staging does not prove possession, activate the replacement, revoke the old certificate or publish a new CRL.
+
+## Future activation and revocation gates
+
+~~~mermaid
+flowchart TD
+    Staged["Validated staged certificate"] --> Proof["Agent proves possession of staged private key"]
+    Proof --> Verify{"Proof and current device state valid?"}
+    Verify -->|"No"| Keep["Keep old identity active; inspect or cancel staged rotation"]
+    Verify -->|"Yes"| Cutover["Run designed, recoverable Server-Agent cutover"]
+    Cutover --> Heartbeat["Verify a new mTLS heartbeat with replacement identity"]
+    Heartbeat --> Good{"Replacement identity confirmed?"}
+    Good -->|"No"| Recover["Recover without discarding the working identity"]
+    Good -->|"Yes"| Revoke["Revoke old certificate"]
+    Revoke --> CRL["Publish and verify updated CRL"]
+    CRL --> RejectOld["Confirm old certificate is rejected"]
+    RejectOld --> Done["Rotation complete"]
+~~~
+
+**PLANNED — NOT IMPLEMENTED:** proof-of-possession activation (P5.1.3d2), coordinated overlap/cutover and recovery, old-certificate revocation and CRL publication (P5.1.3d3). The exact overlap and recovery contract must be designed before implementation.
 
 ## Server-side checks
 
