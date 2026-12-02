@@ -1929,4 +1929,30 @@ The revocation workflow is built on the P1.6.4.6 protected CRL store and runtime
 - Disposable Debian 13/systemd qualification for the preceding P1.6.4.3 and P1.6.4.4a–4g activation/recovery work remains outstanding. Do not mark the system production-qualified until the documented disposable-host failure matrix is run.
 
 
-**Remaining issue #33:** the Setup workstation journal records the operator workflow, but explicit posting of the revocation/refresh action and result into the server's Maintenance audit stream is not yet integrated. Issue #33 is now scoped specifically to this central audit-boundary work. Do not represent workstation journal history as a server-side Maintenance audit record.
+**Issue #33 is the active P1.6.4.8 milestone below.** The workstation journal and server-side Maintenance audit are separate evidence systems; do not represent local history as a central receipt.
+
+
+## P1.6.4.8 — Central Maintenance audit for Setup PKI operations (implementation branch; PR/CI pending)
+
+Issue #33 is limited to central audit records for the existing Setup certificate revocation and CRL initialization/refresh actions. It does not add certificate lifecycle features, change live TLS sessions, restart services, or widen the PKI helper surface.
+
+### Authentication and transport
+
+- Existing Maintenance-to-Setup redemption remains five-minute, single-use and loopback-only over the workstation's already-verified SSH tunnel to the Master.
+- Successful redemption mints a separate random 256-bit audit-only capability with an eight-hour expiry. SQLite stores only its SHA-256 hash, bound to the redeemed handoff, administrator, deployment and Master node. The raw capability is returned only inside the SSH tunnel and held in Setup memory; it is omitted from Setup status JSON.
+- POST /api/v1/setup/pki-audit/receipt is loopback-only and accepts a strict bounded JSON schema. It does not accept arbitrary audit details or an actor ID. The acting administrator and deployment context are loaded from the hashed capability; the on-disk deployment manifest must still match.
+- Only certificate.revocation, crl.initialization and crl.refresh are accepted. Events have deterministic per-operation/per-phase IDs and one immutable receipt per phase: started, result or reconciled. Exact retries return the original receipt; different content, actor/deployment, event identity or an unlinked terminal phase are rejected.
+
+### Mutation and failure behavior
+
+- Setup must receive Main Server acceptance of the started receipt before it invokes the remote root-only revocation or CRL helper. Failure to log the start blocks the mutation.
+- Revocation result metadata is emitted only after the target operation has been validated. If the SSH outcome is uncertain, the local journal remains needs_inspection; target mutation is never replayed automatically. The journal stores the audit phase and stable result timestamp so the same terminal receipt can be retried or later reconciled after an inspection.
+- CRL initialization/refresh sends a result receipt after post-operation inventory verifies issuer, freshness, monotonic CRL number and preserved revoked count. Uncertain/unverifiable outcomes submit unknown when possible; if the final receipt cannot be delivered, the central started event remains as an unresolved operation and Setup reports that state. There is no automatic second mutation.
+- Stored central metadata contains public target/host-key/certificate/CRL identifiers and operation outcomes only. It excludes private key material, PEM/CRL contents, passwords, audit capabilities and SSH command output. The receipt and matching regular audit_log entry commit in one SQLite transaction.
+
+### Validation and status
+
+- Added contract tests for loopback enforcement, scoped capability, expiry/hash-only storage, strict action/phase validation, event identity, exact duplicate retry, conflicting replay, cross-deployment rejection, terminal/start correlation, sensitive-field exclusion, Maintenance audit visibility and rollback when audit logging fails.
+- Setup tests cover stable event IDs, target/certificate/CRL binding and audit-token non-disclosure in Setup status.
+- Current branch: feature/p1-6-4-8-maintenance-pki-audit. PR creation, CI and merge status are pending. This milestone is implementation-in-progress, not CI-validated, production-qualified or merged.
+- Next step after CI: fix any PR-head failures, merge only when all checks pass, then update this handoff and backlog with the actual PR/commit/run IDs. Keep disposable Debian 13/systemd qualification separate; do not infer target qualification from CI.

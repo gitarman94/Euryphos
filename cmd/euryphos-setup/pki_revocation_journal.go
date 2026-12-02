@@ -37,6 +37,8 @@ type setupPKIRevocationRecord struct {
 	StartedAt *time.Time `json:"started_at,omitempty"`
 	CompletedAt *time.Time `json:"completed_at,omitempty"`
 	ResultCRLNumber string `json:"result_crl_number,omitempty"`
+	CentralAuditPhase string `json:"central_audit_phase,omitempty"`
+	CentralAuditResultAt *time.Time `json:"central_audit_result_at,omitempty"`
 	Detail string `json:"detail,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -130,6 +132,13 @@ func validateSetupPKIRevocationRecord(record setupPKIRevocationRecord) error {
 	switch record.State {
 	case "approval_pending","approved","running","completed","cancelled","needs_inspection":
 	default: return errors.New("invalid revocation review state")
+	}
+	switch record.CentralAuditPhase {
+	case "", "started", "result", "reconciled":
+	default: return errors.New("invalid central PKI audit phase")
+	}
+	if record.CentralAuditResultAt != nil && (record.StartedAt == nil || record.CentralAuditPhase == "") {
+		return errors.New("central PKI audit result timestamp requires a started audit operation")
 	}
 	if record.State=="approved" || record.State=="running" || record.State=="completed" || record.State=="needs_inspection" {
 		if record.ApprovedAt==nil || record.ApprovedAt.Before(record.CreatedAt) { return errors.New("approved revocation state requires a valid approval timestamp") }

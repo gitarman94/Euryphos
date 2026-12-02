@@ -273,21 +273,39 @@ func (a *setupApp) executePKIRevocation(w http.ResponseWriter,r *http.Request) {
 	if err!=nil { writeSetupPKIError(w,http.StatusBadGateway,err); return }
 	if err:=validatePKIRevocationReviewAgainstInventory(record,inventory); err!=nil { writeSetupPKIError(w,http.StatusConflict,err); return }
 	started:=now
+	startAudit := setupPKIRevocationAuditEvent(record, "started", "started", started)
+	if _, err := a.submitMaintenancePKIAudit(startAudit); err != nil {
+		writeSetupPKIError(w,http.StatusServiceUnavailable,errors.New("central Maintenance audit did not accept the start receipt; certificate revocation was not started"))
+		return
+	}
 	if err:=a.revocationJournal.update(record.OperationID,func(current *setupPKIRevocationRecord)error{
 		if current.State!="approved" || !current.ExpiresAt.After(now) { return errors.New("revocation approval changed or expired before execution") }
 		current.State="running"; current.StartedAt=&started
-		current.Detail="Remote revocation command is running. If the SSH result is interrupted, inspect the target before any retry."
+		current.CentralAuditPhase="started"
+		current.Detail="Central Maintenance accepted the operation start receipt. Remote revocation is running; an interrupted result requires inspection."
 		return nil
-	}); err!=nil { writeSetupPKIError(w,http.StatusConflict,err); return }
+	}); err!=nil {
+		failedAt:=time.Now().UTC()
+		_,_ = a.submitMaintenancePKIAudit(setupPKIRevocationAuditEvent(record,"result","failed",failedAt))
+		writeSetupPKIError(w,http.StatusConflict,errors.New("could not persist the approved revocation start state; no remote revocation was issued"))
+		return
+	}
 	payload,_:=json.Marshal(map[string]any{"slot":record.Slot,"serial_number":record.SerialNumber,
 		"fingerprint_sha256":record.FingerprintSHA256,"expected_crl_number":record.ExpectedCRLNumber,"reason_code":record.ReasonCode})
 	output,runErr:=runSetupPKIHelper(client,"revoke-identity",useSudo,payload,64<<10)
 	if runErr!=nil {
+		completedAt:=time.Now().UTC()
 		_ = a.revocationJournal.update(record.OperationID,func(current *setupPKIRevocationRecord)error{
-			current.State="needs_inspection"; current.Detail="Remote command outcome is uncertain. Reinspect the target CRL and certificate slot; the operation will not be replayed automatically."
+			current.State="needs_inspection"; current.CentralAuditResultAt=&completedAt; current.CentralAuditPhase="result"
+			current.Detail="Remote command outcome is uncertain. Central Maintenance has the start receipt; inspect the target CRL and certificate slot before any retry."
 			return nil
 		})
-		writeSetupPKIError(w,http.StatusBadGateway,errors.New("revocation command outcome is uncertain; inspect the target before retrying"))
+		auditRecord,_:=a.revocationJournal.get(record.OperationID)
+		resultAudit:=setupPKIRevocationAuditEvent(auditRecord,"result","unknown",completedAt)
+		if _,auditErr:=a.submitMaintenancePKIAudit(resultAudit); auditErr==nil {
+			_ = a.revocationJournal.update(record.OperationID,func(current *setupPKIRevocationRecord)error{current.CentralAuditPhase="result";return nil})
+		}
+		writeSetupPKIError(w,http.StatusBadGateway,errors.New("revocation command outcome is uncertain; inspect the target before retrying; central audit status remains pending if the result receipt was not accepted"))
 		return
 	}
 	var result setupPKIRevocationResult
@@ -297,11 +315,17 @@ func (a *setupApp) executePKIRevocation(w http.ResponseWriter,r *http.Request) {
 		!strings.EqualFold(result.SerialNumber,record.SerialNumber) ||
 		!strings.EqualFold(result.FingerprintSHA256,record.FingerprintSHA256) ||
 		!validPositiveDecimal(result.CRLNumber) {
+		completedAt:=time.Now().UTC()
 		_ = a.revocationJournal.update(record.OperationID,func(current *setupPKIRevocationRecord)error{
-			current.State="needs_inspection"; current.Detail="Remote output did not satisfy the expected public revocation receipt; inspect the target before retrying."
+			current.State="needs_inspection"; current.CentralAuditResultAt=&completedAt
+			current.Detail="Remote output did not satisfy the expected public revocation receipt; inspect the target before retrying."
 			return nil
 		})
-		writeSetupPKIError(w,http.StatusBadGateway,errors.New("revocation result could not be verified; inspect the target"))
+		auditRecord,_:=a.revocationJournal.get(record.OperationID)
+		if _,auditErr:=a.submitMaintenancePKIAudit(setupPKIRevocationAuditEvent(auditRecord,"result","unknown",completedAt)); auditErr==nil {
+			_ = a.revocationJournal.update(record.OperationID,func(current *setupPKIRevocationRecord)error{current.CentralAuditPhase="result";return nil})
+		}
+		writeSetupPKIError(w,http.StatusBadGateway,errors.New("revocation result could not be verified; inspect the target; central audit may remain pending"))
 		return
 	}
 	after,inspectErr:=a.fetchRemotePKIInventory(client,useSudo)
@@ -311,20 +335,32 @@ func (a *setupApp) executePKIRevocation(w http.ResponseWriter,r *http.Request) {
 		!strings.EqualFold(certificate.FingerprintSHA256,record.FingerprintSHA256) ||
 		after.CRLNumber!=result.CRLNumber || !decimalGreaterThan(result.CRLNumber,record.ExpectedCRLNumber) ||
 		after.CRLStatus!="current" {
+		completedAt:=time.Now().UTC()
 		_ = a.revocationJournal.update(record.OperationID,func(current *setupPKIRevocationRecord)error{
-			current.State="needs_inspection"; current.Detail="The remote result was received but the subsequent inventory did not confirm the exact revoked serial and CRL number."
+			current.State="needs_inspection"; current.CentralAuditResultAt=&completedAt
+			current.Detail="The remote result was received but the subsequent inventory did not confirm the exact revoked serial and CRL number."
 			return nil
 		})
-		writeSetupPKIError(w,http.StatusBadGateway,errors.New("revocation was issued but post-operation verification is incomplete; inspect the target"))
+		auditRecord,_:=a.revocationJournal.get(record.OperationID)
+		if _,auditErr:=a.submitMaintenancePKIAudit(setupPKIRevocationAuditEvent(auditRecord,"result","unknown",completedAt)); auditErr==nil {
+			_ = a.revocationJournal.update(record.OperationID,func(current *setupPKIRevocationRecord)error{current.CentralAuditPhase="result";return nil})
+		}
+		writeSetupPKIError(w,http.StatusBadGateway,errors.New("revocation was issued but post-operation verification is incomplete; inspect the target; central audit may remain pending"))
 		return
 	}
 	completed:=time.Now().UTC()
 	if err:=a.revocationJournal.update(record.OperationID,func(current *setupPKIRevocationRecord)error{
-		current.State="completed"; current.CompletedAt=&completed; current.ResultCRLNumber=result.CRLNumber
+		current.State="completed"; current.CompletedAt=&completed; current.CentralAuditResultAt=&completed; current.CentralAuditPhase="result"; current.ResultCRLNumber=result.CRLNumber
 		current.Detail="Revocation was confirmed in the newer signed CRL and the target inventory reports the selected certificate as revoked."
 		return nil
 	}); err!=nil { writeSetupPKIError(w,http.StatusInternalServerError,err); return }
-	writeSetupPKIJSON(w,http.StatusOK,map[string]any{"operation_id":record.OperationID,"state":"completed","result":result})
+	auditRecord,_:=a.revocationJournal.get(record.OperationID)
+	if _,auditErr:=a.submitMaintenancePKIAudit(setupPKIRevocationAuditEvent(auditRecord,"result","success",completed)); auditErr!=nil {
+		writeSetupPKIError(w,http.StatusServiceUnavailable,errors.New("revocation was verified, but the central Maintenance result receipt is pending; do not repeat the revocation"))
+		return
+	}
+	_ = a.revocationJournal.update(record.OperationID,func(current *setupPKIRevocationRecord)error{current.CentralAuditPhase="result";return nil})
+	writeSetupPKIJSON(w,http.StatusOK,map[string]any{"operation_id":record.OperationID,"state":"completed","result":result,"central_audit":"recorded"})
 }
 
 func (a *setupApp) inspectPKIRevocation(w http.ResponseWriter,r *http.Request) {
@@ -332,7 +368,24 @@ func (a *setupApp) inspectPKIRevocation(w http.ResponseWriter,r *http.Request) {
 	if err:=decodeSetupPKIJSON(r.Body,&request); err!=nil { writeSetupPKIError(w,http.StatusBadRequest,err); return }
 	record,ok:=a.revocationJournal.get(request.OperationID)
 	if !ok { writeSetupPKIError(w,http.StatusNotFound,errors.New("revocation operation was not found")); return }
-	if record.State=="completed" || record.State=="cancelled" { writeSetupPKIJSON(w,http.StatusOK,record); return }
+	if record.State=="cancelled" { writeSetupPKIJSON(w,http.StatusOK,record); return }
+	if record.State=="completed" {
+		if record.CentralAuditPhase == "" {
+			writeSetupPKIJSON(w,http.StatusOK,map[string]any{"operation":record,"central_audit":"not_linked"})
+			return
+		}
+		phase:="result"
+		if record.CentralAuditPhase=="reconciled" { phase="reconciled" }
+		when:=record.CentralAuditResultAt
+		if when==nil { when=record.CompletedAt }
+		if when==nil { t:=record.UpdatedAt; when=&t }
+		if _,auditErr:=a.submitMaintenancePKIAudit(setupPKIRevocationAuditEvent(record,phase,"success",*when)); auditErr!=nil {
+			writeSetupPKIError(w,http.StatusServiceUnavailable,errors.New("revocation is verified locally, but central Maintenance audit acceptance is still pending"))
+			return
+		}
+		writeSetupPKIJSON(w,http.StatusOK,map[string]any{"operation":record,"central_audit":"recorded"})
+		return
+	}
 	client,useSudo,state,err:=a.setupPKITargetSnapshot()
 	if err!=nil { writeSetupPKIError(w,http.StatusConflict,err); return }
 	if !setupPKIRenewalTargetMatches(record.Target,state) { writeSetupPKIError(w,http.StatusConflict,errors.New("verified SSH target differs from the reviewed revocation target")); return }
@@ -343,10 +396,17 @@ func (a *setupApp) inspectPKIRevocation(w http.ResponseWriter,r *http.Request) {
 		if record.State=="running" || record.State=="needs_inspection" {
 			completed:=time.Now().UTC()
 			if err:=a.revocationJournal.update(record.OperationID,func(current *setupPKIRevocationRecord)error{
-				current.State="completed"; current.CompletedAt=&completed; current.ResultCRLNumber=inventory.CRLNumber
+				current.State="completed"; current.CompletedAt=&completed; current.CentralAuditResultAt=&completed; current.CentralAuditPhase="reconciled"; current.ResultCRLNumber=inventory.CRLNumber
 				current.Detail="Target inspection confirmed that the reviewed serial is revoked in the current signed CRL."
 				return nil
 			}); err!=nil { writeSetupPKIError(w,http.StatusInternalServerError,err); return }
+			record,_=a.revocationJournal.get(record.OperationID)
+			phase:="reconciled"
+			if _,auditErr:=a.submitMaintenancePKIAudit(setupPKIRevocationAuditEvent(record,phase,"success",completed)); auditErr!=nil {
+				writeSetupPKIError(w,http.StatusServiceUnavailable,errors.New("target inspection verified revocation, but central Maintenance reconciliation is pending"))
+				return
+			}
+			_ = a.revocationJournal.update(record.OperationID,func(current *setupPKIRevocationRecord)error{current.CentralAuditPhase=phase;return nil})
 			record,_=a.revocationJournal.get(record.OperationID)
 		}
 	} else if record.State=="running" {

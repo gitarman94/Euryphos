@@ -2,8 +2,12 @@ package main
 
 import (
 	"bufio"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"regexp"
@@ -21,7 +25,9 @@ type setupHandoffState struct {
 	IssuedBy     string `json:"issued_by"`
 	RedeemedAt   time.Time `json:"redeemed_at"`
 	TargetHost   string `json:"target_host"`
-	HostKey      string `json:"host_key_fingerprint"`
+	HostKey       string    `json:"host_key_fingerprint"`
+	AuditExpiresAt time.Time `json:"audit_expires_at"`
+	AuditToken    string    `json:"-"`
 }
 
 type setupHandoffRedemption struct {
@@ -30,6 +36,8 @@ type setupHandoffRedemption struct {
 	MasterNodeID string `json:"master_node_id"`
 	IssuedBy     string `json:"issued_by"`
 	RedeemedAt   string `json:"redeemed_at"`
+	AuditToken   string `json:"audit_token"`
+	AuditExpiresAt string `json:"audit_expires_at"`
 }
 
 func redeemMaintenanceSetupHandoffOverSSH(client *ssh.Client, code string) (setupHandoffRedemption, int, error) {
@@ -76,6 +84,94 @@ func redeemMaintenanceSetupHandoffOverSSH(client *ssh.Client, code string) (setu
 		return setupHandoffRedemption{}, response.StatusCode, errors.New("Master returned an incomplete handoff response")
 	}
 	return result, response.StatusCode, nil
+}
+
+type setupPKIAuditEvent struct {
+	EventID string `json:"event_id"`
+	OperationID string `json:"operation_id"`
+	Phase string `json:"phase"`
+	Action string `json:"action"`
+	TargetHost string `json:"target_host"`
+	HostKeyFingerprint string `json:"host_key_fingerprint"`
+	Slot string `json:"slot,omitempty"`
+	SerialNumber string `json:"serial_number,omitempty"`
+	FingerprintSHA256 string `json:"fingerprint_sha256,omitempty"`
+	ReasonCode int `json:"reason_code,omitempty"`
+	PriorCRLNumber string `json:"prior_crl_number"`
+	ResultCRLNumber string `json:"result_crl_number,omitempty"`
+	OccurredAt string `json:"occurred_at"`
+	Outcome string `json:"outcome"`
+}
+
+type setupPKIAuditReceipt struct {
+	Status string `json:"status"`
+	EventID string `json:"event_id"`
+	ReceiptID string `json:"receipt_id"`
+	Duplicate bool `json:"duplicate"`
+	RecordedAt string `json:"recorded_at"`
+}
+
+func setupPKIAuditEventID(operationID, phase string) string {
+	sum := sha256.Sum256([]byte(operationID + "\x00" + phase))
+	return hex.EncodeToString(sum[:16])
+}
+
+func postMaintenancePKIAuditOverSSH(client *ssh.Client, token string, event setupPKIAuditEvent) (setupPKIAuditReceipt, error) {
+	if client == nil || !setupMaintenanceHandoffCodePattern.MatchString(token) ||
+		event.EventID != setupPKIAuditEventID(event.OperationID, event.Phase) {
+		return setupPKIAuditReceipt{}, errors.New("a verified SSH session, scoped audit capability and valid event are required")
+	}
+	payload, err := json.Marshal(event)
+	if err != nil { return setupPKIAuditReceipt{}, err }
+	conn, err := client.Dial("tcp", "127.0.0.1:80")
+	if err != nil { return setupPKIAuditReceipt{}, err }
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(15 * time.Second)); err != nil { return setupPKIAuditReceipt{}, err }
+	request, err := http.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/setup/pki-audit/receipt", bytes.NewReader(payload))
+	if err != nil { return setupPKIAuditReceipt{}, err }
+	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("Accept", "application/json")
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Connection", "close")
+	if err := request.Write(conn); err != nil { return setupPKIAuditReceipt{}, err }
+	response, err := http.ReadResponse(bufio.NewReader(conn), request)
+	if err != nil { return setupPKIAuditReceipt{}, err }
+	defer response.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(response.Body, 64<<10))
+	if err != nil { return setupPKIAuditReceipt{}, err }
+	if response.StatusCode != http.StatusOK {
+		return setupPKIAuditReceipt{}, fmt.Errorf("Main Server did not accept the central PKI audit receipt (HTTP %d)", response.StatusCode)
+	}
+	var receipt setupPKIAuditReceipt
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&receipt); err != nil || decoder.Decode(new(any)) != io.EOF ||
+		receipt.Status != "accepted" || receipt.EventID != event.EventID ||
+		strings.TrimSpace(receipt.ReceiptID) == "" || strings.TrimSpace(receipt.RecordedAt) == "" {
+		return setupPKIAuditReceipt{}, errors.New("Main Server returned an invalid central PKI audit receipt")
+	}
+	return receipt, nil
+}
+
+func (a *setupApp) submitMaintenancePKIAudit(event setupPKIAuditEvent) (setupPKIAuditReceipt, error) {
+	a.mu.Lock()
+	target, handoff := a.target, a.handoff
+	if target == nil || target.client == nil || !target.state.Connected || handoff == nil ||
+		!target.state.ExistingInstallation || target.state.Host != handoff.TargetHost ||
+		target.state.Fingerprint != handoff.HostKey || handoff.AuditToken == "" ||
+		!handoff.AuditExpiresAt.After(time.Now().UTC()) {
+		a.mu.Unlock()
+		return setupPKIAuditReceipt{}, errors.New("pair Setup with Maintenance over the verified SSH host key before performing PKI changes")
+	}
+	client := target.client
+	targetHost, hostKey := target.state.Host, target.state.Fingerprint
+	deploymentID, masterNodeID, token := handoff.DeploymentID, handoff.MasterNodeID, handoff.AuditToken
+	a.mu.Unlock()
+	if event.TargetHost != targetHost || event.HostKeyFingerprint != hostKey ||
+		strings.TrimSpace(deploymentID) == "" || strings.TrimSpace(masterNodeID) == "" {
+		return setupPKIAuditReceipt{}, errors.New("PKI audit event does not match the verified paired deployment")
+	}
+	return postMaintenancePKIAuditOverSSH(client, token, event)
 }
 
 func (a *setupApp) redeemMaintenanceSetupHandoff(w http.ResponseWriter, r *http.Request) {
@@ -126,6 +222,11 @@ func (a *setupApp) redeemMaintenanceSetupHandoff(w http.ResponseWriter, r *http.
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "Master returned an invalid handoff timestamp"})
 		return
 	}
+	auditExpiresAt, err := time.Parse(time.RFC3339Nano, redeemed.AuditExpiresAt)
+	if err != nil || !auditExpiresAt.After(time.Now().UTC()) || !setupMaintenanceHandoffCodePattern.MatchString(redeemed.AuditToken) {
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "Master returned an invalid or expired central audit capability"})
+		return
+	}
 	a.mu.Lock()
 	if a.target != target || target.client != client || !target.state.Connected ||
 		target.state.Fingerprint != targetSnapshot.Fingerprint {
@@ -137,6 +238,7 @@ func (a *setupApp) redeemMaintenanceSetupHandoff(w http.ResponseWriter, r *http.
 		DeploymentID: redeemed.DeploymentID, MasterNodeID: redeemed.MasterNodeID,
 		IssuedBy: redeemed.IssuedBy, RedeemedAt: redeemedAt.UTC(),
 		TargetHost: targetSnapshot.Host, HostKey: targetSnapshot.Fingerprint,
+		AuditExpiresAt: auditExpiresAt.UTC(), AuditToken: redeemed.AuditToken,
 	}
 	a.handoff = state
 	a.mu.Unlock()
