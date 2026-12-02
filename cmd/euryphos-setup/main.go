@@ -125,8 +125,13 @@ mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapA
 	mux.HandleFunc("GET /api/status", app.requireLocalToken(app.status))
 	mux.HandleFunc("POST /api/disconnect", app.requireLocalToken(app.disconnect))
 
+	serverTLS, err := newSetupTLSConfig()
+	if err != nil {
+		return fmt.Errorf("prepare local Setup HTTPS identity: %w", err)
+	}
 	server := &http.Server{
 		Handler:           app.localOnly(mux),
+		TLSConfig:         serverTLS,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Minute,
 		WriteTimeout:      30 * time.Minute,
@@ -134,13 +139,14 @@ mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapA
 	}
 
 	fmt.Println("Euryphos Setup is running on this workstation.")
-	fmt.Printf("Open this address in your browser: http://%s/\n", listener.Addr().String())
-	setupURL := "http://" + listener.Addr().String() + "/"
+	fmt.Printf("Open this address in your browser: https://%s/\n", listener.Addr().String())
+	setupURL := "https://" + listener.Addr().String() + "/"
 	if !*noBrowser {
 		if err := openSetupBrowser(setupURL); err != nil {
 			fmt.Printf("Could not open a browser automatically; open this URL manually: %s\n", setupURL)
 		}
 	}
+	fmt.Println("The local Setup TLS certificate is ephemeral and self-signed; your browser may ask you to proceed for this loopback-only session.")
 	fmt.Println("The UI is bound to loopback only. The remote Debian server is managed through SSH; no remote desktop or pre-existing Master URL is required.")
 	fmt.Printf("Local SSH known-hosts file: %s\n", filepath.Clean(knownHostsPath))
 	if runtime.GOOS == "windows" {
@@ -151,7 +157,7 @@ mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapA
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(signals)
 	serverErrors := make(chan error, 1)
-	go func() { serverErrors <- server.Serve(listener) }()
+	go func() { serverErrors <- server.ServeTLS(listener, "", "") }()
 
 	select {
 	case sig := <-signals:
