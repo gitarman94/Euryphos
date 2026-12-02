@@ -135,7 +135,7 @@ Decision order: DEC-005 through DEC-008 first, then administrator identity and A
 - **P5.1.3d1 server-side renewal staging merged:** PR #50 at `122f19d3e1a8adc99c41c81f04d727eaa5f1192d`. Adds schema version 16 rotation records and a dedicated mTLS renewal route. A currently authenticated approved device may stage one replacement certificate within 30 days of expiry. Exact CSR retries are idempotent; a different staged CSR conflicts. New certificates must outlive the active certificate's recorded expiry. The active certificate is not replaced or revoked in this increment. Server push/PR validation runs #46951053165 and #46951070650 passed on PR head `f077df5f725418267abc5edbf965362cba0d72d5`.
 - **Agent P5.1.3d1a staging:** implemented in open Euryphos-Agent PR #11. Current head `d6c72695d9b7b030e5dff4365db6002b441ccbc3`; push run #46953380527 and PR runs #46953396745/#46953396824 passed tests, vet, Linux build, Windows amd64 and macOS arm64 cross-builds. Not merged yet. The staged key, CSR and certificate remain separate from the active identity.
 - **Next renewal slices:** finish review/merge of Agent PR #11; then proof-of-possession activation with overlapping old/new certificate acceptance and recoverable cutover; then old-certificate revocation and CRL publication. Device expiry warnings, administrator recovery, fleet status visibility and actual Debian 13 end-to-end qualification remain required. Do not enable the listener for a live fleet until Debian 13 qualification passes.
-- Server HTTPS is enabled with `EURYPHOS_HTTPS_ENABLED=true`; the browser TLS listener serves both console and `/api/` routes using the Master browser HTTPS identity. The separate compatibility API listener defaults to `:80` and remains plaintext for legacy agent/Setup traffic. Keep it restricted to trusted networks until migration. Agent device certificates are now supported for API authentication when `agent_api_url` is configured; those requests omit bearer credentials and fail closed. The default remains on the legacy bearer path until the dedicated listener is explicitly configured after end-to-end qualification.
+- **Main-branch ingress status:** the current `main` baseline still has opt-in browser HTTPS and a plaintext `:80` compatibility API listener; it remains non-compliant with DEC-052. The remediation is isolated on `feature/p1-6-5-1-mandatory-https-ingress` and is not merged. On that branch, the server uses one mandatory HTTPS listener for browser, enrollment and normal Agent API routes; the Setup workstation UI is loopback-only HTTPS; the installer provisions/validates protected TLS material and runs CA-verified health checks. See the P1.6.5.1 section below and the detailed lifecycle flow document. Agent device mTLS remains separately gated and is not enabled by this change.
 - The Linux agent service currently runs as root. Windows service installation/lifecycle is missing; macOS is future work. Encrypted agent segment storage, telemetry, NATS persistent agent transport, patch/software/configuration executors and signed self-update remain outstanding.
 - Server platform work remains CI-validated but not target-certified. No published product release, real Linux/Windows server-agent vertical-slice qualification, RHEL-family runtime qualification, representative scale/HA test or disaster-recovery drill has passed.
 
@@ -2233,6 +2233,31 @@ This first P1.7 increment does not claim cross-distribution installation. It est
 
 P1.7.2.1, P1.7.2.2 and P1.7.2.3 are merged (PRs #39, #40 and #41). The next work is deliberately split: P1.7.2.4a tagged RPM release/artifact-consumption smoke; P1.7.2.4b Debian 13 disposable-target regression; P1.7.2.4c first enforcing RHEL 9 target qualification; and P1.7.2.4d expansion to RHEL 10, Rocky 9/10 and AlmaLinux 9/10. The acceptance criteria, external prerequisites and safety boundaries are recorded in docs/IMPLEMENTATION_BACKLOG.md. Do not claim Red Hat-family runtime support until the real-host gates pass.
 
+
+
+
+## P1.6.5.1 — Mandatory HTTPS ingress and first-run TLS (implementation branch)
+
+**Branch:** `feature/p1-6-5-1-mandatory-https-ingress`  
+**Repository main:** unchanged.  
+**Status:** Code and tests are committed to the isolated branch; CI and Debian 13 disposable-target qualification are pending. Do not merge until the open design review is complete.
+
+### Implemented on the branch
+- Server startup requires the Master HTTPS name and protected browser identity. The browser console, same-origin API, enrollment and normal Agent API routes share a mandatory TLS listener (default `:443`). No standalone HTTP UI/API listener is started.
+- The installer removes legacy plaintext listener configuration, preserves a complete pre-existing customer/Euryphos PKI identity, provisions first-run fallback material only when the Master key, certificate chain and trust bundle are all absent, and refuses partial PKI state.
+- First-run material contains a non-CA Master HTTPS leaf and a separate bootstrap CA. The temporary CA signing key is discarded; the Master leaf private key is the only persisted key for the server listener; the trust bundle contains the CA only. This prevents the HTTPS server key from becoming a certificate-signing key.
+- Startup blocks missing, invalid, expired or hostname-mismatched certificate material. The installer verifies both API and browser-console health through the configured hostname using the protected CA bundle.
+- Browser JavaScript no longer rewrites API requests to port 80. Setup preflight now checks port 443. The workstation Setup UI is loopback-only HTTPS with a short-lived in-memory certificate for localhost and the selected loopback IP; it is not the remote Master certificate.
+- Regression tests cover the bootstrap chain and EKU/key-usage boundaries, create-once idempotence, partial-state rejection, server TLS loading, no HTTP browser downgrade, Setup TLS and port-443 preflight.
+
+### Required review and qualification
+1. **Owner design review:** the branch chooses a separate bootstrap CA plus a server leaf. DEC-052 approves a self-signed HTTPS fallback, but the leaf-versus-local-CA topology was previously recorded as an open design choice. Confirm that this separation is acceptable before merge.
+2. **Operator UX review:** the workstation Setup UI uses an ephemeral self-signed local certificate, so a browser warning can appear. Confirm that this is acceptable for a loopback-only, per-process Setup session.
+3. **CI:** final-head `go test ./...`, `go vet ./...`, shell syntax and build/cross-build jobs must pass. Current results must be checked against the final branch SHA; a prior run on an older commit is not sufficient.
+4. **Target test:** run clean install and upgrade on disposable Debian 13, confirm only TLS listeners bind, verify trusted HTTPS access, and test service restart plus invalid/partial PKI failure behavior.
+5. **Customer certificate path:** confirm that pre-provisioned complete customer-issued material is preserved and that the operator can import/activate a customer certificate after the initial service is available without ever opening HTTP.
+
+Routine certificate replacement remains separate from create-once bootstrap and must satisfy the staged validation, approval, activation and rollback contract already documented in P1.6.4. The separate Agent mTLS listener is still opt-in; this milestone does not change the authentication policy or claim that mTLS is qualified.
 
 
 ## Owner-approved scalability objective — no fixed endpoint ceiling
