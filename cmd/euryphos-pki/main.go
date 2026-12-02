@@ -454,10 +454,10 @@ func ensureMasterSelfSigned(store *pki.ProtectedStore, identity pki.Identity, no
 	if err := store.StoreMasterKey(material.PrivateKeyPEM); err != nil {
 		return false, fmt.Errorf("store first-run Master browser private key: %w", err)
 	}
-	if err := store.StoreMasterCertificate(material.CertificatePEM); err != nil {
+	if err := store.StoreMasterCertificate(material.CertificateChainPEM); err != nil {
 		return false, fmt.Errorf("store first-run Master browser certificate; inspect the protected PKI state before retrying: %w", err)
 	}
-	if err := store.StoreTrustedRoots(material.CertificatePEM, now); err != nil {
+	if err := store.StoreTrustedRoots(material.TrustBundlePEM, now); err != nil {
 		return false, fmt.Errorf("store first-run self-signed browser trust anchor; inspect the protected PKI state before retrying: %w", err)
 	}
 	return true, nil
