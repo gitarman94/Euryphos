@@ -261,15 +261,15 @@ show_web_access() {
   printf '  Agent API: %s\n' "$url"
   printf '  Setup API: %s\n' "$url"
   printf '  HTTPS:    mandatory; TCP port 80 is not used by Euryphos.\n'
-  if [[ ! -s "${CONFIG_DIR}/pki/trust/trust-roots.pem" ]]; then
+  if [[ "$HTTPS_CERTIFICATE_TYPE" == "self_signed" ]]; then
     printf '\n'
-    ui_warn "A standalone self-signed HTTPS certificate was generated."
+    ui_warn "A standalone self-signed HTTPS server certificate is active."
     ui_warn "Establish trust for this exact certificate on administrator browsers and each Agent; never bypass certificate warnings."
     printf '  Export public certificate: sudo %s/current/euryphos-pki export-master-certificate\n' "$INSTALL_ROOT"
     printf '  Agent install option:      --server-ca-file <copied-server-certificate.pem>\n'
     printf '  Certificate fingerprint:  %s\n' "${HTTPS_CERT_FINGERPRINT:-inspect in Maintenance → Certificates}"
   else
-    ui_ok "A customer/Euryphos trusted CA bundle is installed; clients must retain normal chain and hostname validation."
+    ui_ok "A CA-issued HTTPS server certificate is active; clients must retain normal chain and hostname validation."
   fi
   printf '\n'
   ui_info "Use the exact HTTPS name above when enrolling Agents; it must match the server certificate SAN."
@@ -1210,6 +1210,9 @@ HTTPS_PORT="${HTTPS_LISTEN_ADDR##*:}"
 HTTPS_IDENTITY_RESULT="$("${NEW_RELEASE}/euryphos-pki" ensure-master-https-identity --server-name "$HTTPS_SERVER_NAME")" ||
   die "Could not provision or validate the Master HTTPS certificate. Existing certificate/key files were not overwritten."
 HTTPS_CERT_FINGERPRINT="$(jq -r '.fingerprint_sha256 // empty' <<< "$HTTPS_IDENTITY_RESULT")"
+HTTPS_CERTIFICATE_TYPE="$(jq -r '.certificate_type // empty' <<< "$HTTPS_IDENTITY_RESULT")"
+[[ "$HTTPS_CERTIFICATE_TYPE" == "self_signed" || "$HTTPS_CERTIFICATE_TYPE" == "ca_issued" ]] ||
+  die "The Master HTTPS certificate type could not be validated."
 if [[ "$(jq -r '.status // empty' <<< "$HTTPS_IDENTITY_RESULT")" == "generated" ]]; then
   log "Generated a self-signed HTTPS server certificate for $HTTPS_SERVER_NAME (SHA-256: ${HTTPS_CERT_FINGERPRINT:-available in Maintenance → Certificates})."
 else
@@ -1426,8 +1429,7 @@ HTTPS_PORT="${HTTPS_LISTEN_ADDR##*:}"
   die "The mandatory HTTPS server name is missing."
 }
 if [[ "$VERIFY_SERVICE" -eq 1 ]]; then
-  TLS_TRUST_BUNDLE="${CONFIG_DIR}/pki/trust/trust-roots.pem"
-  [[ -s "$TLS_TRUST_BUNDLE" ]] || TLS_TRUST_BUNDLE="${CONFIG_DIR}/pki/services/master/tls.crt"
+  TLS_TRUST_BUNDLE="${CONFIG_DIR}/pki/services/master/tls.crt"
   [[ -s "$TLS_TRUST_BUNDLE" ]] || {
     show_service_diagnostics
     restore_previous_installation
