@@ -17,7 +17,6 @@
 **OPEN OWNER DECISION (DEC-011):** whether normal renewal staging/activation is automatic under server policy or requires administrator approval per device (or only for exceptions). Current automatic staging behavior is implementation, not approval of the final operator workflow.
 
 ## Current implementation status
-## Current implementation status
 
 | Slice | State | Evidence |
 |---|---|---|
