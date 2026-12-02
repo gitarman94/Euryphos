@@ -180,3 +180,24 @@ func wipeTLSMaterial(value []byte) {
 		value[i] = 0
 	}
 }
+
+func loadDeviceCertificateRevocationMaterial() ([]byte, []byte, error) {
+	store, err := newProtectedServicePKIStore()
+	if err != nil {
+		return nil, nil, err
+	}
+	caChain, err := store.ReadCAChain()
+	if err != nil {
+		return nil, nil, fmt.Errorf("read installed Euryphos issuing CA chain: %w", err)
+	}
+	issuer, err := parseFirstCertificate(caChain)
+	if err != nil {
+		return nil, nil, fmt.Errorf("parse installed Euryphos issuing intermediate: %w", err)
+	}
+	issuerPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: issuer.Raw})
+	crlPEM, err := store.ReadCertificateRevocationList()
+	if err != nil {
+		return nil, nil, fmt.Errorf("read current Euryphos certificate revocation list: %w", err)
+	}
+	return issuerPEM, crlPEM, nil
+}
