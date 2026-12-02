@@ -129,12 +129,20 @@ jobs:
 
       - name: Test Linux release packaging
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm cpio
           scripts/package-release.sh "v0.0.0-ci${GITHUB_RUN_NUMBER}" "${RUNNER_TEMP}/euryphos-release-package"
           (
             cd "${RUNNER_TEMP}/euryphos-release-package"
             sha256sum --check SHA256SUMS
             test -s euryphos-linux-amd64.tar.gz
             test -s euryphos-linux-arm64.tar.gz
+            test -s euryphos-linux-amd64.rpm
+            test -s euryphos-linux-arm64.rpm
+            rpm -qp --qf '%{NAME} %{ARCH}\n' euryphos-linux-amd64.rpm | grep -Fxq 'euryphos x86_64'
+            rpm -qp --qf '%{NAME} %{ARCH}\n' euryphos-linux-arm64.rpm | grep -Fxq 'euryphos aarch64'
+            test -z "$(rpm -qp --scripts euryphos-linux-amd64.rpm)"
+            test -z "$(rpm -qp --triggerscripts euryphos-linux-amd64.rpm)"
             tar -tzf euryphos-linux-amd64.tar.gz | grep -Fxq './euryphos-pki'
             tar -tzf euryphos-linux-arm64.tar.gz | grep -Fxq './euryphos-pki'
             tar -tzf euryphos-linux-amd64.tar.gz | grep -Fxq './euryphos-nats.service'

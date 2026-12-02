@@ -12,7 +12,7 @@ euryphos_install_base_packages() {
       dnf install -y --setopt=gpgcheck=1 \
         ca-certificates curl jq sqlite util-linux shadow-utils coreutils \
         tar gzip policycoreutils policycoreutils-python-utils \
-        selinux-policy-targeted gnupg2 rpm
+        selinux-policy-targeted gnupg2 rpm rpm-build cpio
       ;;
     *)
       printf 'Unsupported Euryphos package manager: %s\n' "$manager" >&2

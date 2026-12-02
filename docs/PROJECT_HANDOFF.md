@@ -1,7 +1,7 @@
 # Euryphos — Project Context and Continuation Handoff
 
 **Canonical continuation document. Read this before changing code whenever chat history is missing.**
-**Snapshot date:** 2026-12-01 (P1.6.4.8 central Maintenance audit integration for Setup PKI operations merged in PR #37; issue #33 closed; PR-head full CI passed in runs #46776992942 and #46776984264; post-merge main workflow #46777169645 passed; disposable Debian 13/systemd execution remains outstanding)
+**Snapshot date:** 2026-12-02 (P1.7.2.1 DNF/baseline SELinux adapter merged in PR #39; P1.7.2.2 RPM release/staging implementation active in PR #40; complete CI and release round-trip are the current gate; Red Hat-family live-host qualification remains outstanding)
 **Repository:** `gitarman94/Euryphos` — central server only
 **Companion repository:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent) — separately installed endpoint client
 **Project status:** Early development. Not production-ready.
@@ -2002,7 +2002,7 @@ Limits: no Euryphos application RPM release asset yet; no dedicated SELinux proc
 
 ### Next within P1.7.2
 
-P1.7.2.2 is active on `feature/p1-7-2-2-rpm-release-artifacts`. The branch builds architecture-specific x86_64/aarch64 RPM transport payloads from the same six-file release payload as the tar archives; adds both RPMs to SHA256SUMS and the existing SLSA attestation set; and has the DNF installer verify RPM header metadata, file list, member types, per-file digests and exact VERSION before extracting to the inactive release stage. It never installs the RPM into the host package database or runs scriptlets. The installer also retrieves adjacent helper scripts from the exact `EURYPHOS_SOURCE_SHA` when Setup transfers only install.sh, reusing that archive for source builds. Full CI and RPM round-trip qualification are pending; do not describe the branch as merged or production-qualified.
+P1.7.2.2 is implemented on `feature/p1-7-2-2-rpm-release-artifacts` and under review in PR #40. It builds architecture-specific x86_64/aarch64 scriptless RPM transport payloads from the same six-file release payload as the tar archives; adds both RPMs to `SHA256SUMS` and the pinned SLSA attestation set; and uses a DNF-specific installer path that verifies the exact release tag, checksum and provenance before validating RPM header metadata, file inventory, modes, SHA-256 digests and CPIO member types. It extracts only the six approved files into inactive release staging and never invokes the host RPM installation transaction or RPM scripts. Setup's single-file installer transfer retrieves helpers from the exact source SHA and reuses that archive for source builds. Complete CI and both-architecture RPM round-trip validation must pass before merge. P1.7.2.3 SELinux process confinement and P1.7.2.4 real-target qualification remain separate follow-on gates.
 
 P1.7.2.3 defines dedicated SELinux process confinement. P1.7.2.4 performs disposable real-target install/upgrade/rollback/restore/reboot-recovery/uninstall and AVC qualification for RHEL/Rocky/AlmaLinux 9/10. No RHEL-family runtime support is certified before those gates pass.
 
