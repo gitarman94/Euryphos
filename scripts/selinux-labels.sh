@@ -4,7 +4,7 @@
 euryphos_ensure_fcontext() {
   local pattern="$1" type="$2" custom context
   custom="$(semanage fcontext -l -C 2>/dev/null || true)"
-  context="$(awk -v wanted="$pattern" '$1 == wanted { print $NF; found=1 } END { if (!found) exit 1 }' <<<"$custom" 2>/dev/null || true)"
+  context="$(EURYPHOS_WANTED_FCONTEXT="$pattern" awk '$1 == ENVIRON["EURYPHOS_WANTED_FCONTEXT"] { print $NF; found=1 } END { if (!found) exit 1 }' <<<"$custom" 2>/dev/null || true)"
   if [[ -n "$context" ]]; then
     if [[ "$context" == *":$type:"* ]]; then
       return 0

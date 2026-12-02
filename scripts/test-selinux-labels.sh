@@ -41,23 +41,17 @@ PATH="$TMP_DIR/bin:$PATH"
 # shellcheck source=selinux-labels.sh
 . "$SCRIPT_DIR/selinux-labels.sh"
 
-set -x
-
 euryphos_apply_selinux_file_contexts \
   "$TMP_DIR/opt/euryphos" "$TMP_DIR/etc/euryphos" \
   "$TMP_DIR/var/lib/euryphos" "$TMP_DIR/var/lib/nats"
 first_count="$(wc -l < "$TMP_DIR/semanage.log")"
-echo "First semanage count=$first_count"
 [[ "$first_count" -eq 5 ]]
 euryphos_apply_selinux_file_contexts \
   "$TMP_DIR/opt/euryphos" "$TMP_DIR/etc/euryphos" \
   "$TMP_DIR/var/lib/euryphos" "$TMP_DIR/var/lib/nats"
 second_count="$(wc -l < "$TMP_DIR/semanage.log")"
-echo "Second semanage count=$second_count"
 [[ "$second_count" -eq "$first_count" ]]
-restorecon_count="$(wc -l < "$TMP_DIR/restorecon.log")"
-echo "restorecon count=$restorecon_count"
-[[ "$restorecon_count" -eq 2 ]]
+[[ "$(wc -l < "$TMP_DIR/restorecon.log")" -eq 2 ]]
 
 EURYPHOS_SELINUX_TEST_MODE="Permissive"
 euryphos_apply_selinux_file_contexts "$TMP_DIR/opt/euryphos" 2>"$TMP_DIR/permissive.err"
