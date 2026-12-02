@@ -468,6 +468,43 @@ The server records its own receive timestamp. It does not trust an Agent-supplie
 - Complete, uniform provider coverage for all supported Linux/Windows derivatives.
 - A guarantee that every original requested device field is populated on every platform.
 
+## 8A. Server-to-SQLite lifecycle
+
+**Current architecture:** SQLite is embedded in the Euryphos Server process. There is no Agent-to-database path, no browser-to-database path and no network database listener. The database file and its WAL/SHM sidecars remain on the server host.
+
+~~~mermaid
+flowchart TD
+    Start["systemd starts Euryphos Server"] --> Open["Open configured local SQLite file"]
+    Open --> Ping["Ping database and verify read/write access"]
+    Ping --> Schema["Initialize or upgrade schema in Go"]
+    Schema --> Settings["Load database-backed runtime settings"]
+    Settings --> Ready["Start HTTPS application listener"]
+    Ready --> Request["Authenticated application request"]
+    Request --> Validate["Validate session/device identity and authorization"]
+    Validate --> Read["Read or query required records"]
+    Validate --> Tx["Begin bounded SQLite transaction"]
+    Tx --> Mutate["Write device, inventory, group, job, setting or audit state"]
+    Mutate --> Commit["Commit transaction"]
+    Read --> Response["Return bounded API response"]
+    Commit --> Response
+    Maint["Authorized Maintenance operation"] --> Backup["Create consistent SQLite backup"]
+    Backup --> Check["Integrity and application invariant checks"]
+    Check --> Store["Retain verified backup"]
+    Restore["Approved restore operation"] --> Stop["Stop application and preserve pre-restore snapshot"]
+    Stop --> Replace["Restore selected database snapshot"]
+    Replace --> Verify["Run integrity and application checks"]
+    Verify --> Restart["Restart and verify HTTPS health"]
+    Verify --> Rollback["Restore pre-restore snapshot if verification fails"]
+~~~
+
+**Normal request path:** the Server authenticates and authorizes the request before database reads or mutations. Writes are performed by server-owned code inside transactions; the Agent never receives database credentials or direct file access. Audit records are written by the Server alongside the applicable operation where the implementation supports it.
+
+**Startup failure:** database open, ping, schema initialization or configuration loading errors prevent the application from serving requests. The Server must not open an alternate database or silently create a second data location to recover.
+
+**Backup/restore:** backups are a separate Maintenance/Setup lifecycle. A backup must be consistent with SQLite WAL state and validated before being reported as usable. Restore requires an explicit operator-selected snapshot, a preserved pre-restore copy, application shutdown, validation after restore and a compensating rollback when verification fails.
+
+**Boundary:** the current deployment is a single Server process with local SQLite. A shared SQLite file across multiple Server replicas, a remote SQL backend, or a distributed database is not part of this active flow and must not be presented as an available Setup selection.
+
 ## 9. Groups, targeting and device presence
 
 **Implemented:** static and dynamic groups, bounded rule fields/operators, parameterized query compilation, device presence grace period and job staleness thresholds.
@@ -656,39 +693,59 @@ This policy is not yet implemented as a complete configurable lifecycle. Do not 
 
 The Agent-side staging, proof-of-possession activation and complete end-to-end revocation/recovery lifecycle remain incomplete. CA root/intermediate backup interoperability and disaster recovery require real qualification.
 
-## 12. NATS and point-to-point messaging state
+## 12. Server-to-NATS lifecycle — optional internal health channel only
 
-NATS is not currently the Agent command channel.
+**Current scope:** the Master Go process can create an optional outbound mTLS client connection to the local NATS service. Its current business purpose is a narrow, authorized health probe. NATS is not the Agent command channel and does not replace the direct HTTPS machine API.
+
+~~~mermaid
+sequenceDiagram
+    participant Setup as Setup / installer
+    participant Files as Protected PKI and NATS configuration
+    participant NATS as Local NATS service
+    participant Master as Euryphos Server
+    Setup->>Files: Provision NATS service identity, config and subject ACL
+    Setup->>NATS: Validate config and perform approved service activation
+    NATS-->>Setup: Service readiness
+    Note over Master: EURYPHOS_NATS_ENABLED is false by default
+    alt Master NATS explicitly enabled
+      Master->>Files: Load Master client key, certificate and trust
+      Master->>NATS: Open TLS connection with client certificate
+      NATS->>NATS: Validate client identity and authorization ACL
+      Master->>NATS: Publish/request only the health-probe subject
+      NATS-->>Master: Authorized health-probe response
+      Master->>Master: Continue application startup
+    else Disabled
+      Master->>Master: Skip NATS connection entirely
+    end
+    Note over Master,NATS: Broker unavailable or invalid identity while enabled: startup fails closed
+~~~
+
+**Flow details**
+1. Setup/installer prepares the pinned NATS binary, dedicated OS account, root-protected configuration and role-specific certificate files.
+2. The NATS server presents its own TLS server identity. The Master uses a distinct internal-service client identity and validates the broker trust chain and hostname.
+3. NATS validates the Master client identity and applies the configured subject ACL. Trust in the CA does not grant arbitrary publish/subscribe permission.
+4. The current Master integration performs a narrow authorized health-probe round trip. It does not produce jobs, consume endpoint results or maintain Agent subscriptions.
+5. If NATS is disabled, the Master does not connect. If explicitly enabled but the connection, certificate or health probe fails, the Master startup path fails rather than silently claiming broker health.
+
+**Current status:** NATS packaging, protected identity/configuration and Master mTLS health-probe foundations exist. The application-level connection remains optional and disabled by default. The exact use of NATS beyond this narrow check is not established.
+
+## 12A. Agent-to-NATS lifecycle — not implemented and not approved
+
+<badge>NOT IMPLEMENTED</badge>
+
+There is no working Agent-to-NATS transport in either repository. The Agent has no NATS client configuration, broker credential, persistent subscription, publish/subscribe subject or NATS reconnection lifecycle. No Agent message should be routed through NATS in diagrams as though it were operational.
 
 ~~~mermaid
 flowchart LR
-    Setup["Setup provisions broker identity/config"]
-    Broker["Local NATS Server"]
-    Master["Master Go NATS client"]
-    Probe["Authorized mTLS health-probe subject"]
-    Agent["Euryphos-Agent"]
-    Setup -->|"protected config and explicit activation"| Broker
-    Master -->|"optional mTLS connection"| Broker
-    Master <-->|"narrow health probe only"| Probe
-    Agent -. "No persistent subscription/publish path" .-> Broker
+    Agent["Headless Euryphos-Agent"] -->|"Current active path: outbound HTTPS polling"| API["Euryphos Server machine API"]
+    Agent -.->|"No NATS session, publish or subscription exists"| NATS["NATS broker"]
+    NATS -.->|"No broker dispatch to Agent"| Agent
 ~~~
 
-What is present:
-- Pinned NATS server packaging and dedicated OS account.
-- Protected configuration path and loopback-only mTLS contract.
-- Master client mTLS setup and an authorized health probe.
-- Operator-confirmed activation and recovery transactions.
-- Narrow subject ACL for the health probe.
+**Current operational path:** the Agent initiates HTTPS requests to the Server for enrollment, heartbeat, inventory, job polling and result reporting. The Server returns a job only when the Agent polls and a target is eligible. There is no server-push or broker-based dispatch to an idle Agent.
 
-What is not present:
-- Agent connections to NATS.
-- Per-device persistent subscriptions or delivery subjects.
-- Business command/event producers and consumers.
-- Agent online/offline connection state through a persistent broker session.
-- Durable command delivery, acknowledgement and reconnection through NATS.
-- Cluster routes or multi-node broker operation.
+**Owner decision required before any Agent-to-NATS implementation:** whether a persistent channel is required at all; what latency and offline/durable-delivery behavior is needed; how per-device identity and subject authorization work; how endpoint certificates are provisioned/revoked; and how reconnect, acknowledgement, replay protection, backpressure and broker failure behave. Do not add Agent NATS transport, shared fleet credentials or per-device subjects until explicitly approved.
 
-The existing HTTP heartbeat/job-poll path is the active Agent communication model. Persistent NATS Agent messaging is a future transport milestone, not a currently available feature. It should be implemented only after per-device identity and live mTLS qualification are stable, and only with explicit per-device authorization rather than a shared fleet credential.
 
 ## 13. Deployment, upgrade, backup and restore lifecycle
 
