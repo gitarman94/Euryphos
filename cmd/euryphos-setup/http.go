@@ -82,19 +82,40 @@ type setupPlanDigestPayload struct {
 	Actions         []string    `json:"actions"`
 }
 
-// remoteMasterHTTPSCommand builds a fixed remote-shell command that reads
-// the configured HTTPS name/port and uses the installed customer CA roots or
-// the standalone self-signed leaf as an explicit trust anchor. SSH remains
-// the authenticated management channel; HTTPS validation is still enforced.
+// remoteMasterHTTPSCommand builds a root-executed command on the already
+// SSH-authenticated Master. It uses the installed CA roots or, for the
+// standalone self-signed fallback, pins the exact public Master certificate.
+// It never disables certificate or hostname verification and has no HTTP path.
 func remoteMasterHTTPSCommand(curlCommand string) string {
-	prefix := "server_name=$(grep -m1 \"^EURYPHOS_HTTPS_SERVER_NAME=\" /etc/euryphos/euryphos.env | cut -d= -f2-); " +
-		"listen_addr=$(grep -m1 \"^EURYPHOS_HTTPS_LISTEN=\" /etc/euryphos/euryphos.env | cut -d= -f2-); " +
-		"https_port=${listen_addr##*:}; trust_bundle=/etc/euryphos/pki/trust/trust-roots.pem; " +
-		"test -s \"$trust_bundle\" || trust_bundle=/etc/euryphos/pki/services/master/tls.crt; " +
-		"test -n \"$server_name\" && test -n \"$https_port\" && test \"$https_port\" != 80 && test -s \"$trust_bundle\" || exit 1; " +
-		"url_host=$server_name; case \"$server_name\" in *:*) url_host=\"[$server_name]\" ;; esac; " +
-		"connect_to=${url_host}:${https_port}:127.0.0.1:${https_port}; "
-	return "sudo -n sh -c '" + prefix + curlCommand + "'"
+	script := `set -eu
+config_file=/etc/euryphos/euryphos.env
+read_setting() {
+  awk -F= -v key="$1" '$1 == key {v=substr($0,index($0,"=")+1)} END {print v}' "$config_file"
+}
+server_name="$(read_setting EURYPHOS_HTTPS_SERVER_NAME)"
+listen_addr="$(read_setting EURYPHOS_HTTPS_LISTEN)"
+listen_addr="${listen_addr:-0.0.0.0:443}"
+https_port="${listen_addr##*:}"
+case "$server_name" in ""|*[!A-Za-z0-9.:-]*) echo "Invalid configured HTTPS server name" >&2; exit 41 ;; esac
+case "$https_port" in ""|*[!0-9]*) echo "Invalid configured HTTPS listener port" >&2; exit 42 ;; esac
+[ "$https_port" -gt 0 ] && [ "$https_port" -le 65535 ] && [ "$https_port" -ne 80 ] || {
+  echo "HTTPS listener must use a valid non-80 TCP port" >&2; exit 43;
+}
+trust_bundle="$(mktemp)"
+trap 'rm -f "$trust_bundle"' EXIT HUP INT TERM
+if [ -s /etc/euryphos/pki/trust/trust-roots.pem ]; then
+  cat /etc/euryphos/pki/trust/trust-roots.pem > "$trust_bundle"
+else
+  /opt/euryphos/current/euryphos-pki export-master-certificate > "$trust_bundle"
+fi
+[ -s "$trust_bundle" ] || { echo "Master HTTPS trust material is unavailable" >&2; exit 44; }
+chmod 0600 "$trust_bundle"
+case "$server_name" in *:*) url_host="[$server_name]" ;; *) url_host="$server_name" ;; esac
+connect_to="$url_host:$https_port:127.0.0.1:$https_port"
+export trust_bundle https_port url_host connect_to
+` + curlCommand
+	quoted := strings.ReplaceAll(script, "'", "'\\''")
+	return "sudo -n sh -c '" + quoted + "'"
 }
 
 func calculateSetupPlanDigest(plan *setupPlan) (string, error) {
