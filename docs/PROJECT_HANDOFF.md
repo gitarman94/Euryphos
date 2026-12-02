@@ -1120,8 +1120,10 @@ Current implementations and limitations:
 
 ## 21. Documentation sources and delivery rules
 
-- README.md: public product overview and current limitations.
-- SYSTEM_LIFECYCLE_FLOWS.md: separate runtime and operational lifecycles.
+- README.md: public product overview and the short Server installation entry point.
+- PRODUCT_MANUAL.md: operator-facing guide to the Console, Maintenance, Setup, Agent deployment boundaries and current feature limitations.
+- SYSTEM_LIFECYCLE_FLOWS.md: component-by-component runtime and operational flow diagrams; it is not an end-to-end operator journey.
+- CERTIFICATE_RENEWAL_FLOW.md: separate certificate issuance, renewal, activation and recovery flows.
 - IMPLEMENTATION_BACKLOG.md: remaining work, dependencies and acceptance criteria.
 - OWNER_WORKING_AGREEMENT.md: decision and delivery rules.
 - This handoff: source map, implementation facts, API behavior, validation history and continuation context.
