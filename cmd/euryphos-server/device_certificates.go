@@ -255,7 +255,7 @@ func inspectIssuedEndpointCertificate(deviceID string, chainPEM []byte, now time
 		len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != x509.ExtKeyUsageClientAuth ||
 		len(leaf.URIs) != 1 || leaf.URIs[0] == nil || leaf.URIs[0].String() != "urn:euryphos:device:"+deviceID ||
 		len(leaf.DNSNames)+len(leaf.IPAddresses)+len(leaf.EmailAddresses) != 0 ||
-		!leaf.Issuer.Equal(issuer.Subject) || !issuer.IsCA || !issuer.BasicConstraintsValid ||
+		leaf.Issuer.String() != issuer.Subject.String() || !issuer.IsCA || !issuer.BasicConstraintsValid ||
 		issuer.KeyUsage&x509.KeyUsageCertSign == 0 || leaf.CheckSignatureFrom(issuer) != nil ||
 		now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
 		return metadata, errors.New("issued certificate does not match the approved endpoint device identity")
