@@ -61,6 +61,44 @@ jobs:
         with:
           subject-path: ${{ runner.temp }}/euryphos-release/*
 
+      - name: Verify provenance for every release asset before publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          gh_version="$(gh version | awk 'NR == 1 { print $3 }')"
+          [[ "$gh_version" =~ ^[0-9]+\\.[0-9]+\\.[0-9]+$ ]] || {
+            echo "Could not determine GitHub CLI version for attestation verification." >&2
+            exit 1
+          }
+          minimum_gh_version="2.63.0"
+          oldest_version="$(printf '%s\\n%s\\n' "$minimum_gh_version" "$gh_version" | sort -V | head -n 1)"
+          [[ "$oldest_version" == "$minimum_gh_version" ]] || {
+            echo "GitHub CLI $gh_version is too old; $minimum_gh_version is required." >&2
+            exit 1
+          }
+          signer_workflow="github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml"
+          for asset in \
+            euryphos-linux-amd64.tar.gz \
+            euryphos-linux-arm64.tar.gz \
+            euryphos-linux-amd64.rpm \
+            euryphos-linux-arm64.rpm \
+            SHA256SUMS; do
+            asset_path="$RUNNER_TEMP/euryphos-release/$asset"
+            [[ -s "$asset_path" ]] || {
+              echo "Expected release asset is missing or empty: $asset" >&2
+              exit 1
+            }
+            gh attestation verify "$asset_path" \
+              --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$signer_workflow" \
+              --source-ref "$GITHUB_REF" \
+              --predicate-type "https://slsa.dev/provenance/v1" \
+              --cert-oidc-issuer "https://token.actions.githubusercontent.com" \
+              --deny-self-hosted-runners
+          done
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
