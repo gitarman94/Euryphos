@@ -290,7 +290,12 @@ func TestProtectedStoreKeepsInternalServiceIdentitiesInSeparateSlots(t *testing.
 		Purpose: PurposeInternalServiceClient, Service: "nats",
 		DeploymentID: "deployment-01", NodeID: "master-01",
 	}
-	for _, identity := range []Identity{masterClient, natsServer, natsClient} {
+	agentServer := Identity{
+		Purpose: PurposeInternalServiceServer, Service: "agent",
+		DeploymentID: "deployment-01", NodeID: "agent-api",
+		DNSNames: []string{"agent.example.test"},
+	}
+	for _, identity := range []Identity{masterClient, agentServer, natsServer, natsClient} {
 		request, err := GenerateServiceCSR(identity)
 		if err != nil {
 			t.Fatalf("generate %s/%s CSR: %v", identity.Service, identity.Purpose, err)
@@ -366,6 +371,7 @@ func TestProtectedStoreSelectsDedicatedIdentityGroups(t *testing.T) {
 		t.Fatal(err)
 	}
 	master := Identity{Purpose: PurposeInternalServiceClient, Service: "master", DeploymentID: "d1", NodeID: "m1"}
+	agentServer := Identity{Purpose: PurposeInternalServiceServer, Service: "agent", DeploymentID: "d1", NodeID: "api", DNSNames: []string{"agent.example.test"}}
 	natsServer := Identity{Purpose: PurposeInternalServiceServer, Service: "nats", DeploymentID: "d1", NodeID: "m1", DNSNames: []string{"nats.example.test"}}
 	natsClient := Identity{Purpose: PurposeInternalServiceClient, Service: "nats", DeploymentID: "d1", NodeID: "m1"}
 	for _, test := range []struct {
@@ -373,6 +379,7 @@ func TestProtectedStoreSelectsDedicatedIdentityGroups(t *testing.T) {
 		want     uint32
 	}{
 		{master, masterGID},
+		{agentServer, masterGID},
 		{natsServer, natsGID},
 		{natsClient, natsGID},
 	} {
@@ -400,6 +407,8 @@ func TestProtectedStoreMigratesOnlyKnownLegacyDirectoryModes(t *testing.T) {
 		filepath.Join(root, servicesDirectory, masterDirectory),
 		filepath.Join(root, servicesDirectory, "master-internal_service_server"),
 		filepath.Join(root, servicesDirectory, "master-internal_service_client"),
+		filepath.Join(root, servicesDirectory, "agent-internal_service_server"),
+		filepath.Join(root, servicesDirectory, "agent-internal_service_client"),
 		filepath.Join(root, servicesDirectory, "nats-internal_service_server"),
 		filepath.Join(root, servicesDirectory, "nats-internal_service_client"),
 	}
