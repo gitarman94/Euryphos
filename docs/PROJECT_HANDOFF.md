@@ -148,7 +148,7 @@ Next: complete P5.1.3c3 disposable Debian 13 server-agent qualification. Verify 
 
 The product should feel like five normal tasks, not a collection of internal services:
 
-1. **Install:** launch Setup, review the host checks and install the server.
+1. **Install:** launch Setup over its local loopback HTTPS UI, verify the temporary certificate fingerprint, review host checks and install the server.
 2. **Secure:** provide a trusted HTTPS certificate or have Setup generate a self-signed certificate. Establish trust before clients connect. HTTPS is mandatory; no port 80 or HTTP fallback.
 3. **Connect:** install the Agent with the server's HTTPS address, then approve its pending device registration in the console.
 4. **Manage:** use the Main Console for device inventory, groups and supported endpoint actions.
