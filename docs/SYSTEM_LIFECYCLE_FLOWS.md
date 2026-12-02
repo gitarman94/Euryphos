@@ -316,7 +316,7 @@ sequenceDiagram
 
 The handoff code is hash-stored, single-use and audited. Setup journals operations and requires inspection before recovering interrupted work.
 
-**HTTPS integration blocker in PR #52:** clean-install health checks and first-admin bootstrap in `cmd/euryphos-setup/http.go`, plus handoff redemption and PKI audit receipt calls in `cmd/euryphos-setup/maintenance_handoff.go`, still connect to `127.0.0.1:80` through SSH. The new server binds HTTPS on port 443 and no longer opens port 80. Convert all four calls to TLS with server-name and CA verification before accepting the milestone.
+**HTTPS integration blocker in PR #52:** five Setup paths still use port 80 through SSH: post-install health and first-admin bootstrap in `http.go`, existing-deployment health inspection in `live_inspection.go`, and handoff redemption plus PKI audit receipt in `maintenance_handoff.go`. The new server binds HTTPS on port 443 and no longer opens port 80. Convert all five paths to TLS with server-name and CA verification before accepting the milestone.
 
 ## 6. Device enrollment, approval and identity lifecycle
 
