@@ -2,12 +2,20 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"flag"
-	"os/exec"
 	"fmt"
+	"math/big"
+	"os/exec"
 	"log"
 	"net"
 	"net/http"
@@ -57,6 +65,11 @@ func run() error {
 		return fmt.Errorf("listen for local Setup UI: %w", err)
 	}
 	defer listener.Close()
+	setupTLSConfig, setupCertificatePEM, setupFingerprint, err := generateSetupHTTPSIdentity(host, time.Now().UTC())
+	if err != nil { return fmt.Errorf("create local Setup HTTPS identity: %w", err) }
+	certificateFile, err := writeTemporarySetupCertificate(setupCertificatePEM)
+	if err != nil { return fmt.Errorf("prepare local Setup trust certificate: %w", err) }
+	defer os.Remove(certificateFile)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", app.page)
@@ -126,7 +139,7 @@ mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapA
 	mux.HandleFunc("POST /api/disconnect", app.requireLocalToken(app.disconnect))
 
 	server := &http.Server{
-		Handler:           app.localOnly(mux),
+		Handler:           app.localOnly(requireHTTPS(mux)),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Minute,
 		WriteTimeout:      30 * time.Minute,
@@ -134,8 +147,11 @@ mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapA
 	}
 
 	fmt.Println("Euryphos Setup is running on this workstation.")
-	fmt.Printf("Open this address in your browser: http://%s/\n", listener.Addr().String())
-	setupURL := "http://" + listener.Addr().String() + "/"
+	fmt.Printf("Open this HTTPS address in your browser: https://%s/\n", listener.Addr().String())
+	fmt.Printf("Temporary Setup certificate SHA-256 fingerprint: %s\n", setupFingerprint)
+	fmt.Printf("Temporary public certificate file: %s\n", certificateFile)
+	fmt.Println("Verify the browser certificate fingerprint against this value before explicitly trusting the temporary local Setup certificate. Do not proceed if it differs.")
+	setupURL := "https://" + listener.Addr().String() + "/"
 	if !*noBrowser {
 		if err := openSetupBrowser(setupURL); err != nil {
 			fmt.Printf("Could not open a browser automatically; open this URL manually: %s\n", setupURL)
@@ -151,7 +167,7 @@ mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapA
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(signals)
 	serverErrors := make(chan error, 1)
-	go func() { serverErrors <- server.Serve(listener) }()
+	go func() { serverErrors <- server.Serve(tls.NewListener(listener, setupTLSConfig)) }()
 
 	select {
 	case sig := <-signals:
@@ -170,6 +186,67 @@ mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapA
 	app.close()
 	fmt.Println("Euryphos Setup closed. Temporary credentials and SSH sessions have been cleared.")
 	return nil
+}
+
+func requireHTTPS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS == nil {
+			http.Error(w, "HTTPS is required for Euryphos Setup", http.StatusUpgradeRequired)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func generateSetupHTTPSIdentity(loopbackHost string, now time.Time) (*tls.Config, []byte, string, error) {
+	if now.IsZero() { return nil, nil, "", errors.New("certificate generation time is required") }
+	host := strings.Trim(strings.TrimSpace(loopbackHost), "[]")
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() { return nil, nil, "", errors.New("Setup HTTPS identity must be bound to a loopback IP address") }
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil { return nil, nil, "", fmt.Errorf("generate local Setup key: %w", err) }
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	if err != nil { return nil, nil, "", fmt.Errorf("generate local Setup certificate serial: %w", err) }
+	if serial.Sign() == 0 { serial.SetInt64(1) }
+	template := &x509.Certificate{
+		SerialNumber: serial,
+		Subject: pkix.Name{CommonName:"localhost"},
+		NotBefore: now.Add(-5*time.Minute),
+		NotAfter: now.Add(24*time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		DNSNames: []string{"localhost"},
+		IPAddresses: []net.IP{net.ParseIP("127.0.0.1"),net.ParseIP("::1"),ip},
+		BasicConstraintsValid:true,
+		IsCA:false,
+	}
+	der, err := x509.CreateCertificate(rand.Reader,template,template,&key.PublicKey,key)
+	if err != nil { return nil,nil,"",fmt.Errorf("create local Setup certificate: %w",err) }
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil { return nil,nil,"",fmt.Errorf("encode local Setup private key: %w",err) }
+	certificatePEM := pem.EncodeToMemory(&pem.Block{Type:"CERTIFICATE",Bytes:der})
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type:"PRIVATE KEY",Bytes:keyDER})
+	pair, err := tls.X509KeyPair(certificatePEM,keyPEM)
+	for i := range keyDER { keyDER[i]=0 }
+	for i := range keyPEM { keyPEM[i]=0 }
+	if err != nil { return nil,nil,"",fmt.Errorf("validate local Setup certificate pair: %w",err) }
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil { return nil,nil,"",fmt.Errorf("parse local Setup certificate: %w",err) }
+	pair.Leaf=leaf
+	fingerprint:=sha256.Sum256(der)
+	config:=&tls.Config{MinVersion:tls.VersionTLS12,Certificates:[]tls.Certificate{pair},NextProtos:[]string{"h2","http/1.1"}}
+	return config,certificatePEM,hex.EncodeToString(fingerprint[:]),nil
+}
+
+func writeTemporarySetupCertificate(certificatePEM []byte) (string,error) {
+	if len(certificatePEM)==0 { return "",errors.New("local Setup public certificate is empty") }
+	file,err:=os.CreateTemp("", "euryphos-setup-https-*.pem")
+	if err!=nil { return "",err }
+	path:=file.Name()
+	if err:=file.Chmod(0600);err!=nil { _=file.Close();_ = os.Remove(path);return "",err }
+	if _,err:=file.Write(certificatePEM);err!=nil { _=file.Close();_ = os.Remove(path);return "",err }
+	if err:=file.Close();err!=nil { _=os.Remove(path);return "",err }
+	return path,nil
 }
 
 func openSetupBrowser(url string) error {
