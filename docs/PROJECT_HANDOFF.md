@@ -1923,9 +1923,9 @@ Do not replace NATS or implement an alternative/hybrid transport before owner ap
 
 **OWNER-APPROVED:** NATS is the selected messaging platform for the current Euryphos architecture. It is no longer merely the leading candidate. Do not replace it with EMQX, Kafka, Pulsar or a gRPC-only alternative without new owner approval.
 
-The selection does not settle the protocol used by Agents to connect to NATS. The owner requires HTTPS for all communications; native NATS/TLS is encrypted but is not HTTPS. NATS over WSS is a candidate, but the owner must explicitly confirm whether WSS satisfies the requirement. Keep that question open.
+DEC-052/DEC-053 settle the transport boundary: browser, administrator API and Setup HTTP surfaces use HTTPS; Agents use persistent outbound native NATS over TLS. WSS is not the selected Agent transport. Core NATS handles transient live presence/events; JetStream carries durable instructions, acknowledgements and results; JetStream Object Store is the selected direction for chunked package content. SQLite remains authoritative for Euryphos application state.
 
-Next engineering work should focus on NATS subject design, Agent authorization, Core NATS versus JetStream semantics, durable delivery, JetStream Object Store evaluation for chunked policy content, immutable policy revision references, flow control, reconnect behavior and realistic capacity tests. Alternatives remain reference material and should not distract from implementing the selected platform unless evidence demonstrates a concrete limitation.
+Implementation work remains: NATS subject design, per-device authorization, JetStream stream/consumer topology, durable delivery, Object Store integration, TTL expiry and cancellation reconciliation, immutable policy revision references, flow control, reconnect behavior and realistic capacity tests. Alternatives remain reference material and should not distract from implementing the selected platform unless evidence demonstrates a concrete limitation.
 
 
 ---
