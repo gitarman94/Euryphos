@@ -126,3 +126,10 @@ Treat this document as the standing working instruction for future Euryphos chat
 - Personal use free; corporate use licensed (licensing details still require final review).
 
 This list does not imply approval of implementation details not explicitly stated here.
+
+
+## 8. Policy authoring and deployment decision record
+
+The numbered owner answers and remaining policy/instruction architecture questions are maintained in [OWNER_DECISIONS_AND_OPEN_QUESTIONS.md](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md). That document is the detailed decision record for policy authoring, packaging, binary transfer, versioning, TTL, group targeting, reporting, signing, RBAC, audit and deployment controls.
+
+Treat its OWNER-APPROVED items as requirements, FUTURE items as deferred, and OPEN items as design gates. Do not begin policy package/editor/delivery implementation until the immediate implementation gate in that document is reviewed. The owner-approved Agent-to-NATS/TLS communications architecture remains in force; a proposed HTTPS package download must not be interpreted as approval to create a direct inbound Agent connection or bypass that architecture.
