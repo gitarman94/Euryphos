@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+
+	"github.com/gitarman94/euryphos/internal/natsclient"
 )
 
 const defaultDeploymentManifestPath = "/var/lib/euryphos/deployment/manifest.json"
@@ -20,7 +22,14 @@ type deploymentManifest struct {
 	CreatedAt     string           `json:"created_at"`
 	UpdatedAt     string           `json:"updated_at"`
 	MasterNodeID  string           `json:"master_node_id"`
+	NATS          deploymentNATSConfig `json:"nats,omitempty"`
 	Nodes         []deploymentNode `json:"nodes"`
+}
+
+type deploymentNATSConfig struct {
+	Endpoint         string   `json:"endpoint,omitempty"`
+	ServerName       string   `json:"server_name,omitempty"`
+	BrokerIdentities []string `json:"broker_identities,omitempty"`
 }
 
 type deploymentNode struct {
@@ -83,6 +92,15 @@ func (m deploymentManifest) validate() error {
 	}
 	if !foundMaster {
 		return errors.New("deployment manifest master node does not exist in the node list")
+	}
+	if m.NATS.Endpoint == "" {
+		if m.NATS.ServerName != "" || len(m.NATS.BrokerIdentities) != 0 {
+			return errors.New("NATS server name and broker identities require an explicit NATS endpoint")
+		}
+	} else if err := natsclient.ValidateConnectionSettings(
+		m.NATS.Endpoint, m.NATS.ServerName, m.DeploymentID, m.NATS.BrokerIdentities,
+	); err != nil {
+		return errors.New("deployment manifest NATS connection settings are invalid: " + err.Error())
 	}
 	return nil
 }
