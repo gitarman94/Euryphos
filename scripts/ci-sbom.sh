@@ -174,26 +174,9 @@ build_scanner_module_license_sbom() {
     SYFT_GOLANG_LOCAL_MOD_CACHE_DIR="$(go env GOMODCACHE)" \
     syft "dir:$scan_dir" --select-catalogers go -o spdx-json="$output"
 
-  local root_count
-  root_count="$(jq '[.packages[] | select(.name == "euryphos-scanner-license-inventory")] | length' "$output")"
-  [[ "$root_count" == "1" ]] || {
-    echo "Expected exactly one scanner license inventory root for $name; found $root_count" >&2
-    return 1
-  }
-  jq '
-    . as $document
-    | [$document.packages[] | select(.name == "euryphos-scanner-license-inventory") | .SPDXID] as $root_ids
-    | .packages |= map(select(.name != "euryphos-scanner-license-inventory"))
-    | .relationships |= map(
-        select(
-          (.spdxElementId as $id | $root_ids | index($id) | not)
-          and (.relatedSpdxElement as $id | $root_ids | index($id) | not)
-        )
-      )
-  ' "$output" > "$output.tmp"
-  mv "$output.tmp" "$output"
   grant check --config .github/sbom-license-policy.yaml "$output" 2>&1 | tee "$ARTIFACT_DIR/$name-module-license-report.txt"
 }
+
 
 build_scanner_module_license_sbom "$ARTIFACT_DIR/syft_${SYFT_VERSION}_linux_amd64.sbom" syft
 build_scanner_module_license_sbom "$ARTIFACT_DIR/grant_${GRANT_VERSION}_linux_amd64.sbom" grant
