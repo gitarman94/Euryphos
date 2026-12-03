@@ -1214,6 +1214,10 @@ func TestDynamicGroupUpdateAndGroupTargetedJobs(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	handler := securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token",onlineGrace:time.Minute}))
 
+	performRequest(t, handler, http.MethodPost, "/api/v1/groups", "admin-test-token",
+		`{"name":"Invalid Blank Rule","group_type":"dynamic","match_operator":"all","rules":[{"field":"os_family","operator":"eq","value":"   "}]}`,
+		http.StatusBadRequest)
+
 	raw := performRequest(t, handler, http.MethodPost, "/api/v1/groups", "admin-test-token",
 		`{"name":"Linux Servers","group_type":"dynamic","match_operator":"all","rules":[{"field":"os_family","operator":"eq","value":"linux"}]}`,
 		http.StatusCreated)
@@ -1250,6 +1254,19 @@ func TestDynamicGroupUpdateAndGroupTargetedJobs(t *testing.T) {
 	var targetID string
 	if err := db.QueryRow("SELECT device_id FROM job_targets WHERE job_id=?", job.ID).Scan(&targetID); err != nil || targetID != "windows-1" {
 		t.Fatalf("group job selected wrong target: %q (%v)", targetID, err)
+	}
+
+	// A merged device is not an active group member and must not inflate member_count.
+	if _, err := db.Exec("UPDATE devices SET status='merged',merged_into='linux-1' WHERE id='windows-1'"); err != nil {
+		t.Fatal(err)
+	}
+	groupList := performRequest(t, handler, http.MethodGet, "/api/v1/groups", "admin-test-token", "", http.StatusOK)
+	if !strings.Contains(string(groupList), `"member_count":0`) {
+		t.Fatalf("group count included a merged device: %s", groupList)
+	}
+	members = performRequest(t, handler, http.MethodGet, groupPath+"/members", "admin-test-token", "", http.StatusOK)
+	if !strings.Contains(string(members), `"count":0`) {
+		t.Fatalf("group member list included a merged device: %s", members)
 	}
 	if _, err := db.Exec("UPDATE machine_groups SET name='Renamed Group' WHERE id=?", created.ID); err != nil { t.Fatal(err) }
 	performRequest(t, handler, http.MethodDelete, groupPath, "admin-test-token", "", http.StatusOK)
