@@ -92,7 +92,7 @@ func NewTLSConfig(config Config) (*tls.Config, error) {
 	}
 	return &tls.Config{
 		MinVersion: tls.VersionTLS12,
-		RootCAs: roots,
+		RootCAs: roots.Clone(),
 		Certificates: []tls.Certificate{certificate},
 		ServerName: serverName,
 		// Go otherwise requires DNS/IP SAN matching against ServerName.
@@ -191,7 +191,7 @@ func validateEndpoint(rawURL, serverName string) (string, string, error) {
 	parsed, err := url.Parse(rawURL)
 	if err != nil || parsed.Scheme != "tls" || parsed.User != nil ||
 		parsed.Hostname() == "" || parsed.Path != "" || parsed.RawQuery != "" ||
-		parsed.Fragment != "" || parsed.Opaque != "" {
+		parsed.ForceQuery || parsed.Fragment != "" || parsed.Opaque != "" {
 		return "", "", errors.New("NATS endpoint must be a tls://host:port URL without credentials, path or query")
 	}
 	port, err := strconv.Atoi(parsed.Port())
