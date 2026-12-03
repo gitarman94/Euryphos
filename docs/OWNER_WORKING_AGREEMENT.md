@@ -30,7 +30,7 @@ Current implementation remains a single-node Debian 13 + SQLite reference deploy
 
 **OWNER-APPROVED — DEC-053:** Agents are headless services. Each Agent initiates and maintains an outbound TLS connection to its assigned NATS broker cluster. Normal Agent management traffic—enrollment after bootstrap, heartbeat/presence, inventory, telemetry, jobs, commands, policy delivery, acknowledgements and results—uses NATS. The Agent does not poll the Master machine API and accepts no inbound connection from the Server. The Master publishes to and consumes from NATS; NATS routes messages and does not own the authoritative device/job state.
 
-The Administrator Console and Setup remain separate web/administrative surfaces and use HTTPS. Agent-to-NATS uses the NATS protocol over TLS, not HTTPS. Agent verification is against a dedicated NATS server trust root; chain, validity and server-authentication purpose are checked, but DNS hostname matching is not performed. The trust root must be restricted to NATS broker server certificates and must not be reused as a general-purpose web/server CA.
+The Administrator Console and Setup remain separate web/administrative surfaces and use HTTPS. Agent-to-NATS uses the NATS protocol over TLS, not HTTPS. Agent verification is against a dedicated NATS server trust root; chain, validity and server-authentication purpose are checked, but DNS hostname matching is not performed. Do not disable chain validation or use Go's `InsecureSkipVerify`; implement explicit chain/EKU verification without a DNS-name check. The trust root must be restricted to NATS broker server certificates and must not be reused as a general-purpose web/server CA.
 
 Each Agent has a unique, revocable identity and narrowly scoped subject permissions. No shared fleet-wide Agent credential is permitted. The exact first-enrollment bootstrap credential and recovery mechanism remain an open design item; a valid, authorized enrollment must not require a second manual device-approval step.
 
@@ -90,7 +90,7 @@ Treat this document as the standing working instruction for future Euryphos chat
 - Agents connect outbound to NATS over TLS; they do not use the Master HTTPS listener for normal management traffic.
 - **All HTTP-based Euryphos application ingress is HTTPS-only from first launch.** Port 80 and plaintext HTTP listeners/fallbacks are prohibited. Agent NATS transport is TLS, not HTTPS.
 - **DEC-053:** persistent Agent-to-NATS messaging is the approved target; current HTTP polling is transitional implementation only.
-- NATS server trust on the Agent is rooted in a dedicated broker CA. Validate certificate chain, validity and server-authentication purpose without hostname matching.
+- NATS server trust on the Agent is rooted in a dedicated broker CA. Validate certificate chain, validity and server-authentication purpose without hostname matching. Do not use `InsecureSkipVerify` or disable chain validation.
 - The three logical roles are Master, database and NATS. They may be co-located for small deployments and separated as scale requires. NATS must scale independently of Master.
 - Design beyond one million Agents using multiple NATS clusters connected by gateways; avoid a single giant flat cluster and validate all capacity claims by load testing.
 - Initial Setup uses a customer-provided trusted server certificate when available; otherwise Setup generates and installs a self-signed server certificate so HTTPS is available immediately.
