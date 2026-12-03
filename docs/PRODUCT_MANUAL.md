@@ -297,3 +297,41 @@ Management work is tracked per device. Operators can review whether work was que
 - [Certificate renewal flows](CERTIFICATE_RENEWAL_FLOW.md) — server and endpoint certificate staging/activation/recovery boundaries.
 - [Project handoff](PROJECT_HANDOFF.md) — architecture decisions, source facts and continuation state.
 - [Implementation backlog](IMPLEMENTATION_BACKLOG.md) — implementation work, milestone sequencing and acceptance criteria.
+
+
+## Policy authoring and management direction
+
+**Product direction; implementation status must be checked against the backlog.**
+
+Euryphos separates persistent **Policies**, temporary **Instructions**, **Deployments** and **Results**.
+
+- **Policies** are long-lived definitions. Once installed, an Agent keeps evaluating, reporting or enforcing the policy until the Server directs its removal.
+- **Instructions** comprise Questions, Actions and Tasks. They are temporary work items with configurable delivery TTLs.
+- **Deployments** record the act of targeting and distributing a particular immutable revision to devices or groups.
+- **Results** record per-device execution/check/remediation outcomes and feed device-level and aggregate views.
+
+The owner-approved initial policy workflow is: author; save to Euryphos Server; choose a deployment group; deploy; Server distributes; Agent verifies and applies; Agent reports results. Devices can belong to multiple groups. Groups may be manually maintained, rule-based, or sourced from LDAP, Active Directory and SCCM collections.
+
+### Authoring experience
+
+The intended product direction is an integrated authoring environment inside the administrative UI, with code editing, saving and deployment in the same product. Native platform components must support PowerShell, Windows CMD, Linux commands/scripts and macOS commands/scripts. The exact Euryphos package format and whether it includes a higher-level orchestration language remain open. A VS Code extension is a later enhancement, not a prerequisite.
+
+### Package transfer and trust
+
+The technical recommendation is JSON metadata/manifests with package contents streamed as binary over HTTPS where the approved transport design calls for HTTPS transfer. Base64 is not required for binary HTTP bodies. The Agent must obtain the complete package, validate its digest and digital signature, and only then execute it. Failed or incomplete downloads are retried automatically by the Agent. Unsigned instructions are not trusted.
+
+**Important architecture constraint:** the owner-approved normal Agent communications target is outbound NATS/TLS. The exact relationship between NATS delivery and any HTTPS package-byte transfer remains an engineering design gate. Do not infer a direct inbound HTTPS connection to an Agent.
+
+### Expiration and retention
+
+Questions, Actions and Tasks have configurable delivery TTL and result-retention TTL, each from 5 minutes through 10 days, configurable in minutes, hours or days. Undelivered temporary work expires when its delivery TTL elapses. Persistent Policies do not expire on that schedule; they remain installed until explicitly withdrawn.
+
+### Operator views
+
+The intended UI keeps Policies, Deployments, Results and Instructions distinct. Device details show deployed policy health and instructions targeting that device. The Policies view aggregates policy health across devices. The Instructions view aggregates instruction runs and opens a per-device execution breakdown. Exact status names and transitions are not yet finalized.
+
+### Scope boundary
+
+Euryphos is not a general software distribution platform. Application deployment and bulk software distribution remain the responsibility of dedicated tools such as SCCM. Policy scheduling and staged rollout are future possibilities, not initial implementation requirements.
+
+For the complete numbered owner answers and open design questions, see [Owner Decisions and Open Questions](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md).
