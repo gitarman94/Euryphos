@@ -62,7 +62,12 @@ This is a codebase correction milestone, not permission for an indiscriminate re
 - Agent execution state currently occupies one PendingJob field in JSON configuration. Move durable Agent work/execution/cancellation state to the required encrypted local SQLite store, with crash-safe migration/recovery.
 - Current Server schema initialization includes in-code schema version records (through version 16). Respect the owner preference to avoid a separate migration SQL file, but assess safe compatibility/data preservation before simplifying or removing existing schema upgrade logic.
 
-### P0.5 — Correct enrollment, authorization, grouping and transport security
+### P0.5 — Correct PKI and certificate lifecycle defaults
+- Align endpoint certificate lifetime and renewal eligibility with DEC-003: 365-day default leaf lifetime and renewal beginning 90 days before expiry, both customer-configurable.
+- Current source uses a 90-day generic leaf lifetime and a 30-day device renewal window. Do not change shared PKI constants without separating browser, internal service and endpoint certificate profiles.
+- Preserve and regression-test staged certificate replacement, proof-of-possession, activation/rollback, revocation/CRL enforcement and audit history.
+
+### P0.6 — Correct enrollment, authorization, grouping and transport security
 - Replace legacy username/password enrollment, reusable bearer device credentials and pending/manual device approval with the approved restricted shared-bootstrap flow, Server-issued permanent device UUID and unique revocable device certificate; no second manual approval after valid authorized bootstrap.
 - Replace the admin/enroller-only role model with granular per-capability RBAC and permission assignment to users/groups.
 - Preserve static and dynamic local groups, then add the approved external-source integration/synchronization for LDAP, Active Directory and SCCM collections plus scheduled/manual refresh and idempotent membership reconciliation.
@@ -70,7 +75,7 @@ This is a codebase correction milestone, not permission for an indiscriminate re
 - Complete DEC-052 HTTPS-only browser/API/Setup ingress. Remove plaintext HTTP listener/fallback and embedded UI behavior that redirects API traffic to port 80.
 - Remove general software install/uninstall from the Euryphos product action surface; retain inventory of installed software. Keep OS patch management separate from general application distribution.
 
-### P0.6 — Consolidate documentation and rework implementation sequencing
+### P0.7 — Consolidate documentation and rework implementation sequencing
 - Refactor the oversized/duplicated backlog, handoff and decision text into concise, navigable documents while preserving every current owner-approved requirement and material decision.
 - Keep the README installation path simple; keep the Product Manual focused on operator-facing behavior; keep one authoritative decision register and one concise continuation handoff.
 - Retain individual flow diagrams and security lifecycle references where they add operational value; remove obsolete overview/lifecycle material only after verifying no unique requirements or recovery steps are lost.
