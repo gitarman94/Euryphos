@@ -12,7 +12,7 @@
 |---|---|
 | **Product** | Early development; not production-ready |
 | **Core foundations** | Fleet inventory, groups, typed jobs, audit, local SQLite and PKI foundations |
-| **HTTPS** | Mandatory HTTPS-only ingress and first-run TLS implementation are now committed to `main`; Go tests, vet and installer/deployment checks passed in CI run 47198769868. Packaging, integration and build checks are still running; Debian 13 qualification remains |
+| **HTTPS** | Mandatory HTTPS-only ingress and first-run TLS are committed to `main`; all Server CI checks passed in run [47198769868](https://github.com/gitarman94/Euryphos/actions/runs/47198769868). Debian 13 clean-install/upgrade and recovery qualification remain |
 | **Agent messaging** | NATS over WSS/TLS on TCP 443 is selected; current Agent still uses legacy HTTP polling. Agent WSS and JetStream business messaging are not implemented. Heartbeat and full-inventory cadence remain open owner decisions |
 | **Device identity** | Reusable shared package bootstrap is owner-approved for enrollment; Server-issued per-device certificates and configurable automatic renewal are required. Credential scope, rotation and abuse controls remain open |
 | **Agent synchronization** | XML-configured logical check-in reconciles requests, policy revisions, certificate status, device facts and queued results. New policies, information requests and urgent commands are pushed immediately; staggering and rollout pacing are part of the design |
@@ -143,7 +143,7 @@ Current workflow requirements:
 - The Console manages fleet inventory, groups and implemented actions.
 - Maintenance manages accounts, certificates, server settings, health, audit and database operations.
 
-**P1.6.5.1:** HTTPS-only administrator/Setup ingress and first-launch TLS are implemented in draft [PR #51](https://github.com/gitarman94/Euryphos/pull/51). All five Setup HTTPS conversions are present. The branch has been reconciled with `main` and GitHub reports it mergeable. Final-head CI is running; complete Debian 13 qualification before accepting the milestone. Routine certificate replacement and end-to-end device mTLS remain separate work.
+**P1.6.5.1:** Mandatory HTTPS-only administrator/API/Setup ingress and first-launch TLS are implemented on `main`. All five Setup HTTPS conversions are present. All Server CI checks passed in [run 47198769868](https://github.com/gitarman94/Euryphos/actions/runs/47198769868). The former PR #51 was closed as superseded because its branch had diverged 239 commits; its source changes were transplanted into main without its stale docs. Debian 13 qualification, routine certificate replacement and end-to-end device mTLS remain separate work.
 
 ## Milestone operating model
 
@@ -163,7 +163,7 @@ Split a milestone when its acceptance criteria require a different OS image, lif
 
 ## Current execution checkpoint — 2026-12-03
 
-- **P1.6.5.1:** [PR #51](https://github.com/gitarman94/Euryphos/pull/51) implements mandatory administrator/Setup HTTPS ingress, self-signed identity provisioning and all five Setup HTTPS conversions. The branch is reconciled with `main` and reported mergeable; final-head CI is running. Owner review and disposable Debian 13 qualification remain.
+- **P1.6.5.1:** mandatory administrator/API/Setup HTTPS ingress, self-signed identity provisioning and all five Setup HTTPS conversions are committed to `main`; all Server CI checks passed in [run 47198769868](https://github.com/gitarman94/Euryphos/actions/runs/47198769868). PR #51 was closed as superseded; Debian 13 qualification remains.
 - **Agent mTLS:** server and Agent transports are merged; dedicated ingress remains disabled. The full server-Agent qualification harness still needs to run on a disposable Debian 13 target.
 - **Device certificate renewal:** server-side staging is merged. Agent staging is in Agent PR #11; proof-of-possession activation, overlap, old-certificate revocation, CRL publication and lost/expired-device recovery remain open.
 - **Server deployment:** Debian 13 is the reference target. DNF/RPM/SELinux paths are implemented but require real RHEL-family qualification. A signed tagged release and actual artifact-consumption test are outstanding.
@@ -322,7 +322,7 @@ Setup handles deployment operations; Maintenance handles ongoing server administ
 - **Setup:** workstation UI, verified SSH, clean Debian 13 install and single-node update/rollback workflow. Custom topology and multi-node mutation are disabled.
 - **PKI:** protected CA/leaf storage, certificate inventory, device certificate issuance and server-side renewal staging. Agent renewal staging is in open PR #11; activation, revocation and interrupted-rotation recovery remain open.
 - **NATS:** local broker, protected configuration and optional Master mTLS health probe are implemented. Agent connections, business subjects, remote brokers, cluster/gateway routing and durable delivery are not implemented; DEC-053 approves these as the target.
-- **Main-branch security gap:** browser HTTPS remains opt-in and the default API listener is plaintext on port 80. DEC-052 requires HTTPS for HTTP-based administrator/Setup surfaces. PR #51 removes split listeners and includes verified HTTPS migrations for all five Setup paths. The branch is reconciled and reported mergeable, but remains a draft; final-head CI and Debian 13 qualification are still pending.
+- **DEC-052 HTTPS source correction:** mandatory HTTPS-only browser/API/Setup ingress, no plaintext listener, first-run Master HTTPS identity provisioning and all five Setup HTTPS paths are committed to `main`. All Server CI checks passed in run 47198769868. Debian 13 clean-install/upgrade, certificate trust, restart and recovery qualification remain.
 - **Deployment qualification:** Debian 13 clean install/upgrade/recovery, real server-Agent mTLS, RHEL-family host tests, signed release consumption, Windows service lifecycle, macOS support and measured fleet capacity remain incomplete.
 
 Use the Project Handoff for source paths, detailed contracts and CI evidence.
@@ -743,7 +743,7 @@ P1.7.2.4 is split by one outcome per gate. Do not combine these into one qualifi
 
 ## Owner decisions
 
-The authoritative decision register is in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md). Do not duplicate it here. P1.6.5.1 requires owner review of the bootstrap CA/server-leaf design and the ephemeral local Setup certificate experience; see [PR #51](https://github.com/gitarman94/Euryphos/pull/51).
+The authoritative decision register is in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md). Do not duplicate it here. P1.6.5.1 still requires owner review of the bootstrap CA/server-leaf trust experience and the ephemeral local Setup certificate UX; implementation is on `main` and the superseded PR #51 is closed.
 
 ## Suggested implementation sequencing
 
