@@ -335,3 +335,127 @@ The next decisions to resolve before policy/Agent implementation are:
 7. Signing-key custody, rotation and offline revocation behavior.
 
 The initial object model, policy code-controlled validation/remediation, elevated Agent default, conditional approval gates, continue/stop execution behavior, minimal-by-default logging and automated policy reconciliation for new group members are now owner-approved directions.
+
+
+---
+
+# H. Messaging platform evaluation — NATS, EMQX, Pulsar, Kafka and gRPC (2026-12-03)
+
+**Status:** Architecture assessment and recommendation; no new broker/transport choice is owner-approved by this section.  
+**Question:** Is NATS the correct platform now that Euryphos requirements are clearer, or is another tool better for very high traffic and content routing?
+
+## H1. Euryphos workload
+
+The messaging layer must support:
+- A very large number of persistent outbound Agent connections, with an architectural objective beyond one million endpoints.
+- Per-device routing and targeted group distribution.
+- Server-to-Agent commands, Questions, Actions, Tasks and persistent Policies.
+- Agent acknowledgements, execution results, inventory/system information and status events.
+- Durable delivery for work that must survive temporary disconnection, subject to its TTL.
+- High-volume fan-out, reconnection recovery, backpressure and bounded queues.
+- Policy and instruction package content flowing through the messaging tier, as requested by the owner.
+- Encrypted transport. The owner says all communications must be HTTPS; whether secure WebSocket transport satisfies that requirement remains undecided.
+
+The benchmark workload must include both concurrent connections and message/data rates. A high connection count alone does not establish capacity.
+
+## H2. Candidate assessment
+
+### NATS
+
+NATS is the current leading candidate for Euryphos command-and-control messaging because it provides subject-based routing, pub/sub, request/reply, Core messaging, JetStream persistence and replay, clustering, gateways and leaf nodes. It has official Go clients and its server is written in Go.
+
+NATS documentation describes a default maximum of 65,536 client connections per server process, configurable through server settings. It also describes building multi-node topologies capable of many millions of connections. These are architecture/vendor documentation claims, not measured capacity for Euryphos. TLS handshake cost during mass reconnects, OS resource limits, reconnect jitter and realistic message rates must be tested.
+
+Official references:
+- https://nats.io/about/
+- https://docs.nats.io/concepts/what-is-nats
+- https://docs.nats.io/concepts/jetstream
+- https://docs.nats.io/learn/websocket/
+- https://docs.nats.io/learn/object-store/
+- https://github.com/nats-io/nats.docs/blob/master/reference/faq.md
+
+### EMQX
+
+EMQX is the strongest alternative to benchmark if Euryphos prioritizes MQTT as its Agent-facing device protocol. Its documentation describes clustered sharing of client sessions, subscriptions and routing state, and it supports MQTT over secure WebSocket (WSS), persistent sessions and QoS. EMQX Enterprise advertises up to 100 million concurrent MQTT connections per cluster; that is a vendor claim, not a capacity guarantee for Euryphos. Enterprise clustering and licensing terms must be assessed before selecting it.
+
+MQTT over WSS is still MQTT carried in WebSocket frames after an HTTP(S) WebSocket handshake. It does not turn each MQTT message into an ordinary HTTPS request/response exchange.
+
+Official references:
+- https://docs.emqx.com/en/emqx/latest/develop/cluster/introduction.html
+- https://docs.emqx.com/en/emqx/latest/develop/connect-emqx/mqtt-over-websocket.html
+- https://docs.emqx.com/en/emqx/latest/
+
+### Apache Pulsar
+
+Pulsar is a capable distributed messaging and event-streaming platform with durable subscriptions, storage separation, multi-tenancy and geo-replication. Its architecture introduces additional broker, storage and metadata components. It is a candidate for large event-streaming backends, but is not currently the preferred primary persistent Agent connection layer for Euryphos.
+
+Official reference:
+- https://pulsar.apache.org/docs/
+
+### Apache Kafka
+
+Kafka is particularly strong for durable, partitioned event streams, high-throughput data pipelines, replay and downstream analytics. Its producer/consumer and partition model is well suited to processing large telemetry and audit streams. It is less direct as the primary interactive per-Agent command-and-control connection and would require application-level routing and command-delivery machinery.
+
+Official references:
+- https://kafka.apache.org/documentation/
+- https://kafka.apache.org/design/
+
+### gRPC over HTTP/2 with TLS
+
+gRPC supports bidirectional streaming over HTTP/2, compact Protocol Buffer messages, flow control and TLS. It is the candidate to evaluate if the owner requires literal HTTP-based application transport rather than NATS or MQTT over WebSocket.
+
+gRPC is not itself a message broker. A gRPC-only design would require Euryphos to implement and operate connection/session registries, per-device routing, durable offline queues, acknowledgements, retry/deduplication, group fan-out and delivery recovery. A hybrid gRPC Agent gateway with an internal broker is possible, but adds another major subsystem.
+
+Official references:
+- https://grpc.io/about/
+- https://grpc.io/docs/what-is-grpc/core-concepts/
+
+## H3. Conditional recommendation
+
+**PROPOSED — NOT OWNER-APPROVED:** Keep NATS as the leading candidate for the Euryphos Agent control plane. Do not replace it with Kafka or Pulsar merely to pursue higher headline throughput. Benchmark EMQX as the serious device-messaging alternative.
+
+If WSS satisfies the owner's HTTPS/security requirement, evaluate:
+- Persistent Agent connections using NATS over WSS.
+- Core NATS for transient live presence and non-durable real-time events.
+- JetStream for durable instructions, delivery state, acknowledgements and results.
+- JetStream Object Store for chunked policy/instruction package content.
+- Application-level signature verification by the Agent before execution.
+- SQLite as the authoritative Euryphos application-state database.
+
+Do not send large packages as one Core NATS message. Object Store chunks files into messages and verifies the reconstructed content with SHA-256. SHA-256 integrity checking does not establish signer identity; the separately required digital signature remains mandatory. Because Object Store stores the latest metadata for an object key rather than serving as the revision-history system, use immutable object identifiers/keys for each policy revision and preserve authoritative revision history in Euryphos.
+
+If WSS is not acceptable and literal HTTP/2 HTTPS is required for the Agent connection, evaluate a gRPC streaming gateway with an internal broker rather than pretending NATS-over-WSS is ordinary HTTPS.
+
+## H4. Required capacity validation
+
+No candidate should be selected on published connection-count claims alone. Benchmark NATS and EMQX against the same Go Agent simulator and the same representative workload, including:
+
+1. Progressive concurrent-connection targets, including 100,000, 500,000 and 1,000,000 simulated Agents where test infrastructure permits.
+2. Normal heartbeats, status updates and representative inventory/result payloads.
+3. Group policy fan-out to increasing proportions of the fleet.
+4. Simultaneous reconnects after broker/network outage, with jitter and backoff.
+5. Durable delivery, offline retention, acknowledgement, duplicate handling and TTL expiration.
+6. Large chunked policy transfers while ordinary control messages remain responsive.
+7. Broker node loss, cluster recovery, rolling upgrades and storage failure.
+8. Authentication/authorization overhead and TLS/WSS handshake cost.
+
+Measure sustained messages/second and bytes/second, per-connection memory, CPU, network utilization, p50/p95/p99 delivery latency, queue growth, redelivery/duplicate rate, recovery time and cost per connected Agent. Publish measured topology and results; do not infer production scale from a vendor benchmark.
+
+## H5. Transport decision remains open
+
+The owner requires HTTPS for all communications and wants policy/package payloads to pass through NATS. NATS WebSocket transport uses WSS and carries the NATS protocol over WebSocket; it is not plain HTTPS request/response traffic. EMQX MQTT over WSS has the same general distinction. The owner must explicitly decide whether WSS over TLS meets the intent or whether a literal HTTP/2 HTTPS design such as gRPC is required.
+
+No transport change is approved by this evaluation. Do not implement WSS, MQTT, gRPC or a hybrid gateway as the selected architecture until this decision is recorded.
+
+## H6. Related owner decisions still open
+
+- Approval mechanism for sensitive Actions/Tasks: second approver, MFA step-up, or both.
+- Whether policy withdrawal also reverses operating-system changes made by the policy.
+- Whether leaving a target group withdraws a persistent Policy from the device.
+- Whether group assignments pin a policy revision or follow a newly published revision.
+- Whether one-time Questions/Actions/Tasks use a fixed target snapshot.
+- User-context selection when multiple or no users are logged in.
+- Default stop/continue behavior and exact override scope.
+- Signing-key custody, rotation, revocation and offline trust updates.
+- Group synchronization interval; one hour remains a suggestion, not an approved default.
+- Preconditions' structured result and fail-safe behavior.
