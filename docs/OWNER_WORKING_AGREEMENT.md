@@ -62,7 +62,7 @@ The product and its documentation must present a small number of clear workflows
 - Link to deeper references instead of repeating the same explanation across documents.
 - Keep status visible: **implemented**, **partial**, **planned**, **not implemented**, **CI passed** and **qualified** must not be conflated.
 - Public-facing documentation should explain customer value and approved product behavior first. Keep capability boundaries and development maturity accurate without turning the manual into a catalogue of absent features. Do not use sales language to imply unfinished features are available.
-- Describe devices as connected fleet records and groups as optional targeting collections. Do not introduce default, unassigned, or onboarding groups as part of device connection.
+- Describe devices as connected fleet records and groups as optional targeting collections for policies, information queries/questions and tasks/actions.
 
 ## 4. Milestone and change discipline
 
