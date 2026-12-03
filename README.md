@@ -78,7 +78,7 @@ Euryphos is aimed at environments that need **centralized endpoint visibility, c
 |---|---|
 | [Product Manual](docs/PRODUCT_MANUAL.md) | What the Console, Maintenance and Setup screens do |
 | [Component Lifecycle Reference](docs/SYSTEM_LIFECYCLE_FLOWS.md) | Separate diagrams for Agent messaging, database, broker, HTTPS, PKI, jobs and deployment |
-| [Implementation Backlog](docs/IMPLEMENTATION_BACKLOG.md) | Prioritized work to deliver the approved product requirements |
+| [Implementation Backlog](docs/IMPLEMENTATION_BACKLOG.md) | P0 codebase rework, then prioritized implementation work |
 | [Project Handoff](docs/PROJECT_HANDOFF.md) | Engineering context, decisions, source map and continuation notes |
 | [Certificate Lifecycles](docs/CERTIFICATE_RENEWAL_FLOW.md) | Server and endpoint certificate flows |
 | [Owner Working Agreement](docs/OWNER_WORKING_AGREEMENT.md) | Approved decisions and development boundaries |
@@ -93,4 +93,4 @@ Both projects are written in Go. See each repository's workflow and build instru
 **Intended licensing:** free for personal use; corporate use requires a commercial licence. Final terms are pending. See [LICENSE](LICENSE).
 
 
-The messaging-platform evaluation and the unresolved HTTPS/WSS decision are recorded in the [Owner Decision Register](docs/OWNER_DECISIONS_AND_OPEN_QUESTIONS.md). NATS is the owner-selected messaging platform for now; the exact Agent transport protocol remains open because the HTTPS-only requirement must be reconciled with NATS over WSS.
+The messaging architecture is owner-approved: Agents use persistent outbound native NATS/TLS under DEC-053; Core NATS handles transient events, JetStream durable instructions/acknowledgements/results, and JetStream Object Store is the selected direction for chunked packages. Browser, administrator API and Setup HTTP surfaces use HTTPS under DEC-052. The current Agent still uses transitional HTTP polling; the NATS Agent transport and JetStream business messaging are not yet implemented.
