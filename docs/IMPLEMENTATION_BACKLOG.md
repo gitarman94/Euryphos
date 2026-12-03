@@ -561,28 +561,32 @@ P1.7.2.4 is split by one outcome per gate. Do not combine these into one qualifi
 - **P5.1.4 — Legacy HTTP compatibility containment:** after secure agent and Setup transport migration, make the plaintext compatibility listener loopback-only or explicitly operator-controlled, retaining the verified-SSH Setup tunnel. Do not break current Setup/agent installations without a staged migration and rollback.
 
 
-### P5.2 Protected local durable state
-- Implement bounded encrypted segment files rather than a client-side SQLite database.
-- Encrypt offline jobs/results, policy state, boot events and telemetry with authenticated encryption and unique segment keys.
-- Wrap segment keys for local recovery and server-side recovery using the distinct telemetry data-encryption certificate.
-- Move the pending-job journal from the JSON config into the protected durable store with verified migration.
-- Document limits: encryption at rest does not prevent privileged root/Administrator from inspecting a running process or process-accessible keys.
-- Acceptance: crash/reboot recovery, corruption handling, key rotation and bounded disk usage are tested on Linux and Windows.
+### P5.2 Encrypted local SQLite state
+- Implement the owner-required local encrypted SQLite database file(s) for Agent policy tables/state and persisted data collected from or exchanged with the Server.
+- Persist received policy revisions, policy evaluation state, information requests, command/task output, inventory changes, acknowledgements, pending transmissions and results that must survive disconnects/restarts.
+- Provide queryable local tables for eventual policy code to read. Do not select or implement the policy language/runtime in this milestone; the owner explicitly deferred that decision.
+- Keep the install-provisioned XML configuration file separate from the encrypted operational data database. The exact XML schema and migration from current JSON settings remain open.
+- Choose and validate encryption, integrity, OS key protection, atomic/crash-safe writes, database migration, key rotation/recovery, backup/restore and local access controls. Do not assume flat-file segments or server-public-key wrapping; those were prior proposals, not approved requirements.
+- Document the trust boundary: encryption at rest does not prevent a privileged root/SYSTEM administrator from inspecting a running service or process-accessible keys.
+- Acceptance: crash/reboot recovery, corruption handling, upgrade migration, key rotation and bounded disk use are tested on required Linux and Windows platforms.
 
-### P5.3 Least privilege and platform services
-- Reduce Linux root execution through narrowly scoped helpers/capabilities where possible.
-- Implement and qualify Windows native service lifecycle and installer/updater.
-- Add Linux installer qualification across target Arch, Debian and Fedora families, including CachyOS, Bazzite, Nobara, Ubuntu and Mint where compatible.
-- Plan native macOS launchd client as a later platform phase.
-- Sign releases and validate installer/update artifacts.
-- Acceptance: supported platform matrix is backed by automated and real-machine installation, upgrade, restart and uninstall tests.
+### P5.3 Privileged Agent services and platform lifecycle
+- Preserve the owner-required Linux root and Windows SYSTEM service identities; do not reduce the Agent to an unprivileged service as the product model.
+- Harden the privileged service, IPC, installers, configuration, encrypted database/key access, release validation and update/rollback paths without removing required endpoint access.
+- Implement and qualify the Windows 10+ and Windows Server 2016+ native service lifecycle and installer/updater.
+- Qualify Linux service/install/update behavior across Debian, Arch and Fedora families and their derivatives, including relevant Ubuntu/Mint, CachyOS, Nobara and Bazzite/Atomic variants.
+- Keep macOS deferred until the owner reopens that platform scope.
+- Acceptance: platform support matrix is backed by automated and real-machine install, silent deployment, boot, restart, update, repair, rollback, uninstall and recovery tests.
 
-### P5.4 Agent inventory and typed operations
-- Expand and normalize inventory coverage while preserving collection-quality states and last-known-good data.
-- Implement typed, validated executors for patching, software lifecycle, configuration enforcement, service/process controls and approved system operations.
-- Each action requires explicit authorization, bounded output, timeout, cancellation semantics, idempotency classification, audit and post-action verification.
-- Never present an action as supported until the corresponding agent executor exists on that platform.
-- Acceptance: per-action/platform contract tests plus end-to-end execution and verification evidence.
+### P5.4 Broad inventory, check-in and policy enforcement
+- Expand collection beyond the current five inventory categories to broad OS-specific facts, including the required core device detail fields; keep installed software and performance information outside the core `devices` row.
+- Implement the default device-information payload on logical check-in and send relevant field changes without waiting for the next scheduled check-in.
+- Implement the NATS check-in contract for Server information requests, policy updates, certificate status, device facts, queued results and acknowledgements.
+- Implement Agent system-event monitoring and policy trigger handling: service start, selected system events, or both; honor explicit skip-on-service-start configuration.
+- Implement Server-authored, group-targeted code-based policies and their local state/enforcement lifecycle. Policy language/runtime is explicitly deferred pending owner decision; this milestone defines the message, storage, trigger and execution contracts only.
+- Support eventual execution as the privileged Agent service identity or logged-in user; context selection and multi-session behavior remain open.
+- Each operation needs authorization, bounded input/output, timeout, cancellation, idempotency/retry classification, audit and truthful result reporting.
+- Acceptance: cross-repository tests prove check-in synchronization, event/policy trigger execution, desired-state re-enforcement, durable local result storage and reconnect delivery without duplicate application.
 
 ## P6 — Performance telemetry and fleet experience
 
