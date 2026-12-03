@@ -84,33 +84,34 @@ for tool in syft grant; do
   jq -r '.artifacts[]? | select(.type == "go-module" and .version != "" and .version != "UNKNOWN" and (.name | contains("."))) | "\(.name)@\(.version)"' "$ARTIFACT_DIR/$asset" >> "$ARTIFACT_DIR/tool-modules.txt"
 done
 
-# Include exact module sources for the project and for every dependency listed
-# by the pinned Syft/Grant release SBOMs. This lets Grant inspect real LICENSE
-# files instead of treating missing license metadata in a binary SBOM as clear.
+# Download exact source trees for every project and scanner module. The
+# module cache also contains Go toolchains and download archives, so do not
+# scan it directly: stage only the selected module source directories.
 go mod download all
-sort -u "$ARTIFACT_DIR/tool-modules.txt" -o "$ARTIFACT_DIR/tool-modules.txt"
+go list -m -json all | jq -r 'select(.Version != null and .Version != "") | "\(.Path)@\(.Version)"' > "$ARTIFACT_DIR/project-modules.txt"
+cat "$ARTIFACT_DIR/tool-modules.txt" "$ARTIFACT_DIR/project-modules.txt" | sort -u > "$ARTIFACT_DIR/all-modules.txt"
+LICENSE_SCAN_DIR="$TOOLS_DIR/license-scan"
+mkdir -p "$LICENSE_SCAN_DIR"
 while IFS= read -r module_version; do
   [[ -n "$module_version" ]] || continue
-  module_path="${module_version%@*}"
-  module_version_only="${module_version#*@}"
-  first_path_segment="${module_path%%/*}"
-  if [[ "$module_path" == "$module_version" || -z "$module_version_only" || "$first_path_segment" != *.* ]]; then
-    printf 'Skipping non-module Go SBOM component: %s\n' "$module_version" >&2
-    continue
-  fi
-  go mod download "$module_version"
-done < "$ARTIFACT_DIR/tool-modules.txt"
+  module_json="$(go mod download -json "$module_version")"
+  module_dir="$(printf '%s' "$module_json" | jq -r '.Dir // empty')"
+  [[ -n "$module_dir" && -d "$module_dir" ]] || {
+    echo "Go module source directory unavailable for $module_version" >&2
+    exit 1
+  }
+  target_name="$(printf '%s' "$module_version" | sha256sum | cut -c1-20)"
+  mkdir -p "$LICENSE_SCAN_DIR/$target_name"
+  cp -a "$module_dir/." "$LICENSE_SCAN_DIR/$target_name/"
+done < "$ARTIFACT_DIR/all-modules.txt"
 
 # Generate machine-readable SBOMs for the complete repository/module graph.
 syft dir:. -o spdx-json="$ARTIFACT_DIR/euryphos-server.spdx.json"
 syft dir:. -o cyclonedx-json="$ARTIFACT_DIR/euryphos-server.cyclonedx.json"
 # The Go binary scanner itself is also included in the toolchain inventory.
-syft "$TOOLS_DIR/bin/govulncheck" -o spdx-json="$ARTIFACT_DIR/govulncheck.spdx.json"
-
-# Grant fails closed for unlicensed, unknown or non-allowlisted packages.
-MODULE_CACHE="$(go env GOMODCACHE)"
-syft "dir:$MODULE_CACHE" --select-catalogers go -o spdx-json="$ARTIFACT_DIR/go-module-cache.spdx.json"
-grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/go-module-cache.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/module-license-report.txt"
+# Grant fails closed for unlicensed, unknown or non-allowlisted Go modules.
+syft "dir:$LICENSE_SCAN_DIR" -o spdx-json="$ARTIFACT_DIR/go-module-sources.spdx.json"
+grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/go-module-sources.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/module-license-report.txt"
 
 # JSON mode preserves findings without making an untriaged vulnerability
 # baseline block every source change. The report is retained as a CI artifact.
