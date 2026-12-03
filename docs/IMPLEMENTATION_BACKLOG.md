@@ -14,6 +14,8 @@
 | **Core foundations** | Fleet inventory, groups, typed jobs, audit, local SQLite and PKI foundations |
 | **HTTPS** | Draft PR #51 covers administrator/Setup HTTPS. CI passed on the checked head; branch is currently non-mergeable against `main`; Debian 13 qualification remains |
 | **Agent messaging** | NATS/TLS is owner-approved target. Current Agent still uses legacy HTTP polling; NATS Agent transport is not implemented |
+| **Device identity** | Individual Server-issued device certificates and configurable lifetime/renewal checks are required; initial bootstrap mechanism remains open |
+| **Agent synchronization** | XML-configured logical check-in over NATS for requests, policy updates, certificate status, device facts and queued results; push-vs-check-in timing remains open |
 | **Policy engine** | Owner-approved requirement: server-authored, group-targeted code policies with continuous desired-state enforcement and periodic/event-triggered evaluation; runtime and signing are open |
 | **Administrator access** | Fine-grained per-capability RBAC for individuals and groups is required; Active Directory compatibility is required; exact integration is open |
 | **Setup** | Must manage certificates, services, settings, upgrades and reboots across the Server stack; topology/orchestration is open |
@@ -37,6 +39,11 @@ These requirements define the intended product; they do not describe capabilitie
 - **Endpoint platforms:** Windows 10 and later, Windows Server 2016 and later, and Debian-, Arch- and Fedora-family Linux distributions and derivatives. macOS is deferred. Exact release and architecture qualification is still required.
 - **Scale:** support a small home-lab deployment of roughly a dozen endpoints with Master, database and NATS co-located, while designing for organizations with more than one million endpoints. “Unlimited instantly” is an ambition for responsiveness and avoiding arbitrary fixed caps, not an infinite-capacity or zero-latency guarantee.
 - **Data handling:** Agent-collected and Agent-exchanged data must be stored locally in encrypted database file(s). Server retention, encryption/key management, backup, export and deletion policy remain open.
+- **Device certificates:** installation provisions public trust material; after authorized bootstrap, Server issues a unique device certificate associated with the endpoint serial number. Subsequent Agent communications use that identity. Certificate lifetime and renewal window are configurable on the Server; Agent checks daily and on a new Server connection. Initial bootstrap proof and serial/VM collision handling remain open.
+- **Agent configuration and check-in:** installation supplies an XML configuration file (format/schema confirmation remains open) containing the Server URL, check-in interval and other runtime variables. Logical check-in uses NATS, not HTTP polling.
+- **Check-in synchronization:** handle Server information requests, policy deltas, certificate-renewal eligibility, default device facts and queued results. Send core device facts on check-in and relevant changes. Persist data locally and deliver it when connected.
+- **Policy triggers and context:** policies have service-start and/or system-event triggers, may skip service-start execution, and can run as the Agent service identity or logged-in user. Exact context selection and event catalogue remain open.
+- **Local storage:** encrypted local SQLite database file(s) hold policy tables/state and persisted collected/exchanged data. The database encryption/key-management mechanism remains open.
 
 **Important:** the backlog still contains implementation and qualification work for much of this scope. Owner approval of a requirement must never be reported as implementation, test completion or production qualification.
 
