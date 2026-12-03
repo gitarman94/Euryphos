@@ -2836,7 +2836,7 @@ func (s *Server) createJob(w http.ResponseWriter, r *http.Request) {
 	}
 	allowed := map[string]bool{
 		"inventory.refresh": true, "patch.scan": true, "patch.install": true,
-		"software.install": true, "software.uninstall": true, "configuration.apply": true,
+		"configuration.apply": true,
 		"service.control": true, "device.reboot": true, "device.shutdown": true, "agent.update": true,
 	}
 	if !allowed[in.Action] || len(in.DeviceIDs) > 10000 || len(in.GroupIDs) > 500 ||
