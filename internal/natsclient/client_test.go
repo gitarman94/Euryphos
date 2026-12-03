@@ -55,6 +55,26 @@ func TestVerifyBrokerCertificateRequiresExactProvisionedSPIFFEIdentity(t *testin
 	if err := verifyBrokerCertificate(chain, roots, map[string]struct{}{"spiffe://euryphos/deployment-01/nats-02/nats":{}}, time.Now().UTC()); err == nil {
 		t.Fatal("broker outside explicit identity allowlist was accepted")
 	}
+	// The issued certificate's DNS SAN deliberately differs from the routing
+	// SNI used in TestNewTLSConfig; URI identity, not DNS SAN, authenticates it.
+	if err := verifyBrokerCertificate(chain, roots, allowed, time.Now().UTC().Add(366*24*time.Hour)); err == nil {
+		t.Fatal("expired broker certificate was accepted")
+	}
+	wrongEKU := append([]*x509.Certificate(nil), chain...)
+	leafCopy := *wrongEKU[0]
+	leafCopy.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
+	wrongEKU[0] = &leafCopy
+	if err := verifyBrokerCertificate(wrongEKU, roots, allowed, time.Now().UTC()); err == nil {
+		t.Fatal("broker certificate with client-only EKU was accepted")
+	}
+	extraURI := append([]*x509.Certificate(nil), chain...)
+	uriCopy := *extraURI[0]
+	extra, _ := url.Parse("spiffe://euryphos/deployment-01/nats-02/nats")
+	uriCopy.URIs = append(append([]*url.URL(nil), uriCopy.URIs...), extra)
+	extraURI[0] = &uriCopy
+	if err := verifyBrokerCertificate(extraURI, roots, allowed, time.Now().UTC()); err == nil {
+		t.Fatal("broker certificate with multiple URI SANs was accepted")
+	}
 }
 
 func TestValidateBrokerIdentitiesRejectsWildcardDuplicateAndCrossDeployment(t *testing.T) {
