@@ -2130,3 +2130,12 @@ Validation:
 ## DEC-086 FOSS SBOM and vulnerability tooling — CI implementation (2026-12-03)
 
 Both Server and Agent now have a pinned supply-chain CI script. Syft v1.57.2 and Grant v0.7.0 are downloaded from official Anchore releases; checksum-manifest digests are pinned and both archives and official release SBOM assets are verified. govulncheck v1.10.0 is installed from an exact Go module version. CI generates SPDX JSON and CycloneDX JSON source SBOMs, checks project and scanner release SBOMs with Grant against an explicit fail-closed permissive-license policy, and retains reports for 90 days. govulncheck produces a machine-readable JSON report; findings are report-only until baseline and waiver policy review. Tool code licenses are Syft/Grant Apache-2.0 and govulncheck BSD-3-Clause. The Go vulnerability database is CC-BY-4.0; attribution is required if its records are redistributed. CI has been triggered but is not yet validated until both workflows complete and license reports are reviewed.
+
+
+## PR #57 integration-test correction — 2026-12-03
+
+The current-head CI run exposed a real integration-test fixture defect after the Master NATS client began requiring an explicit broker SPIFFE allowlist: `TestConnectAndProbeAgainstPinnedNATSServer` constructed its test client without `BrokerIdentities`. Unit tests, `go test ./...`, `go vet ./...` and packaging had passed, but the real pinned-NATS mTLS integration gate correctly rejected the incomplete test configuration.
+
+Corrected `internal/natsclient/client_integration_test.go` to supply the exact broker identity already used to issue the test server certificate: `spiffe://euryphos/integration-deployment/master-01/nats`. This changes only the integration fixture; it does not weaken production validation or relax the broker allowlist requirement.
+
+Correction commit: `2e696e0c98ff35cdaef1c74a1d21892ce24cb1f2`. CI for this corrected head must complete before PR #57 can be considered validated. The branch remains 20 commits ahead of main and 0 behind; no upstream merge conflict is present.
