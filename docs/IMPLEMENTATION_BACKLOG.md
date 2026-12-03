@@ -28,10 +28,10 @@
 
 ## Current execution checkpoint — 2026-12-03
 
-- Documentation reconciliation is in progress across both repositories. Confirmed NATS/WSS transport and FOSS SBOM requirements are recorded as design direction, not implementation claims.
+- The canonical documentation set has been refreshed across Server and Agent: README, owner decisions, working agreement, Product Manual, backlog, handoffs, lifecycle flows and certificate lifecycle. The oversized historical handoffs still need a later consolidation pass; no unique recovery detail should be deleted without review.
 - Corrected an unauthorized documentation drift: Agent broker trust uses the provisioned NATS root CA with chain, validity and server-authentication-purpose validation, and **does not perform DNS hostname/SAN matching**. Browser/API HTTPS hostname validation remains normal.
 - Normal Agent heartbeat/check-in cadence and full inventory refresh cadence are still open. The existing 30-second heartbeat/job-poll and 15-minute inventory values are legacy implementation facts, not approved defaults. Keep lightweight presence separate from full inventory.
-- **Step 1 started:** draft PR [#55](https://github.com/gitarman94/Euryphos/pull/55) extracts the existing inventory normalization/persistence functions from `cmd/euryphos-server/main.go` into `cmd/euryphos-server/inventory.go`. It is a structural-only change; no schema, API, transport or runtime behavior is intentionally changed. GitHub Actions Go validation is running; do not merge until it passes and the diff is reviewed.
+- **Step 1 started:** draft PR [#55](https://github.com/gitarman94/Euryphos/pull/55) extracts the existing inventory normalization/persistence functions from `cmd/euryphos-server/main.go` into `cmd/euryphos-server/inventory.go`. It is a structural-only change; no schema, API, transport or runtime behavior is intentionally changed. GitHub Actions Go validation completed successfully (run 47195964333; all 31 job steps passed). The PR branch is now seven documentation-only commits behind `main`; rebase/update the branch and rerun CI before merge.
 
 ## P0 — Existing codebase rework against current requirements (highest priority)
 
