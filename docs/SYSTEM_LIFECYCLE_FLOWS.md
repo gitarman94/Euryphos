@@ -413,6 +413,8 @@ Initial enrollment uses the reusable shared package bootstrap credential on the 
 
 ### Heartbeat
 
+**Cadence remains OPEN:** the owner has not selected the normal lightweight heartbeat/check-in interval or the full inventory refresh interval. The existing Agent's 30-second heartbeat/job-poll and 15-minute full-inventory settings are legacy implementation values, not approved defaults. Keep liveness/heartbeat traffic lightweight and separate from scheduled full inventory. New work is pushed immediately over NATS; scheduled check-in is reconciliation, not job polling.
+
 ~~~mermaid
 flowchart TD
     Agent["Agent liveness timer / NATS WebSocket PING-PONG"] --> Broker["Maintain outbound NATS WSS/TLS session"]
