@@ -9,8 +9,7 @@ This is the detailed continuation reference for architecture decisions, implemen
 
 ## Read this first — current project position
 
-**Latest work:** canonical Server and Agent documentation has been reconciled with the confirmed NATS/WSS design, FOSS SBOM requirement and the owner's NATS broker trust constraint (provisioned root CA; chain/validity/server-purpose validation; no DNS hostname/SAN matching). Normal HTTPS hostname validation is unchanged. The normal heartbeat/check-in and full inventory intervals remain open owner decisions. Server refactoring step 1 is draft PR #55; it moves existing inventory persistence functions into a focused file without intentionally changing behavior. GitHub Actions Go validation passed (run 47195964333, all 31 job steps). The branch is seven documentation-only commits behind `main` and must be updated/retested before merge.
-
+**Latest work:** the deployment architecture is now recorded as three independently deployable components—Master, SQL and NATS—with arbitrary supported co-location/separation; an external SNI-aware L4 load balancer is optional and must pass NATS TLS through unchanged. Agent DEC-085 draft PR [#13](https://github.com/gitarman94/Euryphos-Agent/pull/13) adds mandatory PKIX + exact SPIFFE broker verification, routing-only SNI configuration and an explicit allowlist of permitted NATS node identities. Its FOSS SBOM pipeline failure was traced to attempting to download the Go standard-library pseudo-module `stdlib@go1.27.3`; the filter has been corrected and CI is queued/running. The persistent Agent NATS/WSS runtime and Server remote/clustered NATS listener remain unimplemented. Normal heartbeat/check-in and full inventory intervals remain open owner decisions. Server refactoring PR [#55](https://github.com/gitarman94/Euryphos/pull/55) is 104 commits behind `main` and must not be merged as-is.
 
 | Topic | Snapshot |
 |---|---|
