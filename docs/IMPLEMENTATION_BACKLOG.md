@@ -47,7 +47,7 @@ This is a codebase correction milestone, not permission for an indiscriminate re
 
 ### P0.3 — Correct instruction lifecycle before expanding execution
 - Implement explicit per-target states and durable execution identity/journaling.
-- Delivery TTL expires only work not yet received/accepted by the Agent. An instruction already accepted and running may finish after delivery TTL expiry and must return its output.
+- Delivery TTL expires only work not yet received/accepted by the Agent. An instruction received/accepted by the Agent before delivery TTL expiry remains valid even if it has not started; it may execute and finish after the deadline and must return its output.
 - Server owns authoritative expiration and pending JetStream message cleanup/invalidation. Agent independently checks the signed absolute expiry before accepting work.
 - Implement fleet-wide Force cancel for an instruction, with durable Server cancellation state and NATS cancellation controls.
 - Agents check outstanding force cancellations as a top-priority reconnect operation before ordinary queued work. Offline Agents may continue running until reconnection; report that limitation honestly.
