@@ -22,7 +22,7 @@
 | **Agent privilege and data** | Linux root / Windows SYSTEM service without user prompts; collected/exchanged Agent data stored in encrypted local database file(s) |
 | **Endpoint platforms** | Windows 10+, Windows Server 2016+, Debian/Arch/Fedora families and derivatives; macOS deferred |
 | **Scale** | Small co-located deployments through more than one million endpoints; measurable capacity and latency targets still require testing |
-| **Next major engineering outcome** | Re-audit and rework existing Server and Agent code against the current approved product/architecture specifications before continuing feature milestones. Then resume dependency-ordered bootstrap, device identity and persistent Agent-to-NATS implementation. |
+| **Next major engineering outcome** | Complete the behavior-preserving source-boundary refactor and full Server/Agent audit before implementing new feature milestones. Then proceed in dependency order through enrollment, device identity, Agent WSS/NATS messaging and durable delivery. |
 
 **How to use this backlog:** the short checkpoint below shows the current state. The P-sections hold the detailed work, acceptance criteria and dependencies. Use the [Project Handoff](PROJECT_HANDOFF.md) for source-level facts and history; use the [Lifecycle Reference](SYSTEM_LIFECYCLE_FLOWS.md) for diagrams.
 
@@ -31,7 +31,7 @@
 - Documentation reconciliation is in progress across both repositories. Confirmed NATS/WSS transport and FOSS SBOM requirements are recorded as design direction, not implementation claims.
 - Corrected an unauthorized documentation drift: Agent broker trust uses the provisioned NATS root CA with chain, validity and server-authentication-purpose validation, and **does not perform DNS hostname/SAN matching**. Browser/API HTTPS hostname validation remains normal.
 - Normal Agent heartbeat/check-in cadence and full inventory refresh cadence are still open. The existing 30-second heartbeat/job-poll and 15-minute inventory values are legacy implementation facts, not approved defaults. Keep lightweight presence separate from full inventory.
-- First refactoring increment is a behavior-preserving extraction of the Server's inventory normalization/persistence code from `cmd/euryphos-server/main.go` into a focused source file. This is a structural change only; inventory behavior and database contracts must remain unchanged.
+- **Step 1 started:** draft PR [#55](https://github.com/gitarman94/Euryphos/pull/55) extracts the existing inventory normalization/persistence functions from `cmd/euryphos-server/main.go` into `cmd/euryphos-server/inventory.go`. It is a structural-only change; no schema, API, transport or runtime behavior is intentionally changed. GitHub Actions Go validation is running; do not merge until it passes and the diff is reviewed.
 
 ## P0 — Existing codebase rework against current requirements (highest priority)
 
