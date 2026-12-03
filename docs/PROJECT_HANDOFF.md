@@ -9,6 +9,9 @@ This is the detailed continuation reference for architecture decisions, implemen
 
 ## Read this first — current project position
 
+**Latest work:** canonical Server and Agent documentation has been reconciled with the confirmed NATS/WSS design, FOSS SBOM requirement and the owner's NATS broker trust constraint (provisioned root CA; chain/validity/server-purpose validation; no DNS hostname/SAN matching). Normal HTTPS hostname validation is unchanged. The normal heartbeat/check-in and full inventory intervals remain open owner decisions. Server refactoring step 1 is draft PR #55; it moves existing inventory persistence functions into a focused file without intentionally changing behavior. CI is pending.
+
+
 | Topic | Snapshot |
 |---|---|
 | **Product maturity** | Early development. No production release or full real-host qualification |
@@ -18,7 +21,7 @@ This is the detailed continuation reference for architecture decisions, implemen
 | **Current Agent code** | Legacy HTTP enrollment/heartbeat/job polling. Agent-to-NATS messaging is not implemented |
 | **Enrollment correction** | No manual device approval after valid authorized enrollment; current pending/Approve code is a known mismatch |
 | **HTTPS work** | PR #51 contains administrator/Setup HTTPS work but remains open and draft, not merged. Its latest reported GitHub Actions checks passed; its base must be reconciled with the current `main` before merge. Debian 13 qualification remains |
-| **Immediate engineering focus** | Implement NATS bootstrap and per-device identity/permissions, then message contracts, durable delivery and recovery |
+| **Immediate engineering focus** | P0 source audit/refactoring is active. Draft PR [#55](https://github.com/gitarman94/Euryphos/pull/55) begins with a behavior-preserving extraction of inventory persistence from `main.go`; Go validation is running. |
 
 **Choose the right reference:**
 
