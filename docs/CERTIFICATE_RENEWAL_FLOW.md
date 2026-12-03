@@ -62,7 +62,7 @@ The replacement workflow is to import or generate a candidate, validate its key/
 - Both values must be customer-configurable through server-side settings.
 - If a certificate is already within the configured renewal window, it should become eligible as soon as possible.
 
-**CURRENT IMPLEMENTATION — NOT THE APPROVED FINAL POLICY:** the present PKI code has a hard-coded 90-day leaf lifetime, and the server renewal-staging endpoint has a hard-coded 30-day eligibility window. These values must not be described as the approved policy or silently retained as customer defaults. A follow-up milestone must implement validated server-side settings with the approved defaults and test boundary behavior.
+**IMPLEMENTED ON MAIN:** endpoint issuance now uses a separate 365-day default lifetime, while internal-service leaf issuance retains its 90-day default. The renewal-staging endpoint reads the customer-configurable 90-day default window from Server settings. The settings are `pki.endpoint_certificate_lifetime_days` and `pki.endpoint_certificate_renewal_window_days`. Boundary and customer-override tests passed in Server CI [run 47199533937](https://github.com/gitarman94/Euryphos/actions/runs/47199533937). This completes the default/settings correction only; proof-of-possession activation, overlap, NATS reconnection, cutover, revocation and recovery remain incomplete.
 
 **DEC-011 RESOLVED — OWNER-APPROVED AUTOMATIC RENEWAL:** the Agent automatically renews when eligible under Server-configured certificate lifetime and renewal-window settings. Routine renewal does not require a per-device administrator approval action. The owner-approved defaults remain 365-day lifetime and 90-day renewal window, both configurable. Implementation must retain fail-safe staging, proof-of-possession, new NATS connection verification, overlap/rollback and audit.
 
@@ -73,7 +73,7 @@ The replacement workflow is to import or generate a candidate, validate its key/
 | P5.1.3c1 — dedicated Server mTLS listener | Merged | Euryphos PR [#49](https://github.com/gitarman94/Euryphos/pull/49); listener remains disabled by default |
 | P5.1.3c2 — Agent mTLS transport | Merged | Euryphos-Agent PR [#9](https://github.com/gitarman94/Euryphos-Agent/pull/9) |
 | P5.1.3c3 — live qualification harness | Harness merged; target run pending | Euryphos-Agent PR [#10](https://github.com/gitarman94/Euryphos-Agent/pull/10); disposable Debian 13 execution remains outstanding |
-| P5.1.3d1 — Server renewal staging | Merged | Euryphos PR [#50](https://github.com/gitarman94/Euryphos/pull/50), merge commit `122f19d3e1a8adc99c41c81f04d727eaa5f1192d`; Server push/PR CI #46951053165 and #46951070650 passed |
+| P5.1.3d1 — Server renewal staging | Merged; endpoint defaults corrected on main | Euryphos PR [#50](https://github.com/gitarman94/Euryphos/pull/50), merge commit `122f19d3e1a8adc99c41c81f04d727eaa5f1192d`; endpoint lifetime/renewal settings and profile-specific issuance committed at `53acb1ca0978e06ace87fcd779bf29318363532d`; Server CI [47199533937](https://github.com/gitarman94/Euryphos/actions/runs/47199533937) passed |
 | P5.1.3d1a — Agent renewal staging | CI passed; PR open | Euryphos-Agent PR [#11](https://github.com/gitarman94/Euryphos-Agent/pull/11); head `d6c72695d9b7b030e5dff4365db6002b441ccbc3`, push #46953380527 and PR runs #46953396745/#46953396824 passed; not merged |
 | P5.1.3d2 — proof-of-possession activation | Planned | Not implemented |
 | P5.1.3d3 — old-certificate revocation and CRL publication | Planned | Not implemented |
