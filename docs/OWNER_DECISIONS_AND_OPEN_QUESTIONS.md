@@ -42,9 +42,9 @@ A confirmed product requirement does not mean the feature exists in the current 
 - The web UI must have distinct sections for the different Euryphos object types.
 - The longer-term authoring environment is an integrated editor in the admin UI, supporting authoring, saving and deployment without leaving the product.
 
-**Technical recommendation — PROPOSED, not a separate owner decision**
+**Earlier proposal — SUPERSEDED by the owner-approved JetStream Object Store direction**
 
-Use JSON for API metadata and manifests, and stream package contents as binary HTTP request/response bodies over HTTPS. HTTP(S) bodies are not restricted to JSON. Do not Base64-encode ordinary package files: Base64 adds roughly one-third transfer overhead and is unnecessary for binary HTTP bodies. Agents should stream downloads to temporary storage rather than requiring the whole package in memory. Use a cryptographic digest for integrity and a digital signature for authenticity. The exact manifest schema, archive/container format, compression, resumable transfer protocol and validation rules remain OPEN.
+The earlier suggestion to stream package bytes over a separate HTTPS request/response path is not the selected architecture. The approved direction is to transfer chunked policy/instruction package content through JetStream Object Store over the Agent's native outbound NATS/TLS connection. JSON metadata/manifests and immutable object identifiers identify the exact package revision. The package manifest schema, archive/container format, compression, size limits, resumability, retention and validation rules remain engineering details. Do not create a direct inbound Server-to-Agent HTTPS connection.
 
 ### 2. Versioning and rollback
 
