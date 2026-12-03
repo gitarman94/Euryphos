@@ -917,3 +917,8 @@ Open design work: remote database backend and partition keys; NATS broker node/c
 ## Dynamic-group membership cleanup correction — 2026-12-03
 
 When a device's inventory attributes change, dynamic-group reconciliation now evaluates rule expressions against the correlated `devices` row while deleting stale membership records. This avoids resolving inventory columns in the membership table's scope and prevents unrelated devices from being considered. Rule fields are explicitly qualified with the `devices` table; SQL NULL and empty-string attributes are non-matches. The SQLite regression test for clearing `os_family` remains the acceptance check. PR #56 CI run [47218992387](https://github.com/gitarman94/Euryphos/actions/runs/47218992387) exposed the original SQL error; fix commit `7c69b839250c945a953fd38bdbf8fb9a234c99e5` requires fresh CI validation.
+
+
+## PR #56 validation follow-up — 2026-12-03
+
+The FOSS SBOM workflow distinguishes Euryphos product dependencies from scanner-tool dependencies. Scanner release SBOM license evidence is version-pinned and separate from the product dependency allow-list; do not add scanner package exceptions to product policy or relax unknown-license handling. The qualified scanner workflow/evidence from PR #57 was ported to PR #56 after its earlier supply-chain job failed while parsing broad scanner release SBOM inventories. Fresh CI is required before treating the PR #56 supply-chain gate as passing.
