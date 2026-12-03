@@ -648,6 +648,8 @@ P1.7.2.4 is split by one outcome per gate. Do not combine these into one qualifi
 
 ### P7.4 Common group targeting for policies, information questions and tasks/actions
 
+**Tracked implementation:** [Euryphos issue #54 — common optional group targeting](https://github.com/gitarman94/Euryphos/issues/54).
+
 - Treat each successfully enrolled device as a connected fleet record, whether or not it belongs to a group.
 - Keep groups optional. A group is a named collection of devices used to make target selection easier; it is not an enrollment state, device status or permission boundary.
 - Allow an operator to target an individual device or a group when creating a policy assignment, an information query/question or a task/action.
