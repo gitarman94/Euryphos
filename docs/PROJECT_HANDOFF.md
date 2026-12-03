@@ -21,7 +21,7 @@ This is the detailed continuation reference for architecture decisions, implemen
 | **Current Agent code** | Legacy HTTP enrollment/heartbeat/job polling. Agent-to-NATS messaging is not implemented |
 | **Enrollment correction** | No manual device approval after valid authorized enrollment; current pending/Approve code is a known mismatch |
 | **HTTPS work** | Mandatory HTTPS-only browser/API/Setup ingress and first-run TLS are committed to `main`; all Server CI checks passed in run [47198769868](https://github.com/gitarman94/Euryphos/actions/runs/47198769868). Debian 13 qualification remains |
-| **Immediate engineering focus** | P0 source audit/refactoring is active. Draft PR [#55](https://github.com/gitarman94/Euryphos/pull/55) begins with a behavior-preserving extraction of inventory persistence from `main.go`; Go validation is running. |
+| **Immediate engineering focus** | Resolve DEC-085's Go TLS verifier constraint without changing the approved NATS WSS/TLS architecture. Agent draft PR [#13](https://github.com/gitarman94/Euryphos-Agent/pull/13) adds mandatory PKIX + exact SPIFFE broker verification; CI is pending. Next is integrating that verified TLS configuration into the persistent Agent NATS/WSS client and completing the corresponding Server broker listener/authentication work. Server draft PR [#55](https://github.com/gitarman94/Euryphos/pull/55) is 104 commits behind `main` and must not be merged as-is; re-evaluate its extraction against current source before reusing it. |
 
 **Choose the right reference:**
 
