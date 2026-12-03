@@ -1074,12 +1074,13 @@ When continuing this work after chat history loss:
 
 ### Immediate next task
 
-1. Complete Debian 13 clean-install/upgrade, certificate replacement and recovery qualification for the HTTPS-only implementation now on main; CI already passes.
-2. Qualify clean install and upgrade on a disposable Debian 13 CT. Verify only approved TLS listeners, certificate trust, Setup bootstrap, browser access, Agent HTTPS, restart and invalid/partial-PKI recovery.
-3. Start the approved NATS enrollment implementation in [issue #53](https://github.com/gitarman94/Euryphos/issues/53): restricted bootstrap, response isolation, Server-assigned device UUID and local key/CSR issuance. Then proceed through per-device NATS identity/ACLs and durable Agent messaging.
-4. Complete device certificate proof-of-possession activation, overlap, revocation, CRL publication and lost/expired identity recovery.
-5. Qualify the Linux Agent lifecycle end to end, then complete Windows service installation/identity and macOS native support.
-6. Continue patch discovery/deployment, software/configuration lifecycle and performance telemetry as separate tested milestones.
+1. Continue P0.1: finish the file-level Server/Agent source and dependency/test audit. The inventory/group source-boundary extraction is merged; audit remaining API, database, UI, worker, NATS, installer and Agent boundaries against owner decisions before expanding scope.
+2. Continue safe Server-side topology work: design and implement configurable private native NATS listener/certificate provisioning and Setup lifecycle for supported placements. Preserve loopback-only defaults and keep native NATS ports private; do not expose remote placement until install, health, credentials, upgrade, rollback and recovery paths are complete.
+3. Keep Agent WSS implementation blocked at DEC-053/DEC-085 until the TLS trust conflict is resolved by an owner-approved design. Do not merge the `InsecureSkipVerify=true` prototype or substitute DNS hostname verification for the approved SPIFFE-only broker identity rule.
+4. Complete Debian 13 clean-install/upgrade, certificate replacement and recovery qualification for the HTTPS-only implementation now on main. Verify approved TLS listeners, certificate trust, Setup bootstrap, browser access, restart and invalid/partial-PKI recovery.
+5. After the trust boundary is resolved, proceed through restricted enrollment bootstrap, Server-assigned device UUID, local key/CSR issuance, per-device NATS identity/ACLs and durable Agent messaging.
+6. Complete device certificate proof-of-possession activation, overlap, revocation, CRL publication and lost/expired identity recovery; then qualify Linux and Windows Agent lifecycle. macOS remains later.
+7. Continue patch discovery/deployment, software/configuration lifecycle and fleet-scale performance telemetry as separate tested milestones.
 
 ---
 
@@ -2199,7 +2200,6 @@ The initial PR #58 run failed from malformed Go string concatenation in the corr
 ## Administrator-disable transaction guard — 2026-12-03
 
 **Classification: FIX.** `disableUser` previously counted active administrators before opening its write transaction. Two concurrent disable requests could both observe multiple active administrators and then invalidate the last-admin invariant. The first write is now a single conditional SQLite `UPDATE` whose predicate includes the active-admin count. SQLite serializes that write before the count is evaluated, preventing two concurrent requests from both acting on the same stale count. Rejected requests are classified afterward without writing a success audit event. Added `TestDisableUserProtectsLastActiveAdministratorInsideTransaction` and `TestConcurrentAdministratorDisableLeavesOneActiveAdministrator`. Fresh CI is required before merge.
-
 
 ## Atomic administrator-demotion guard — 2026-12-03
 
