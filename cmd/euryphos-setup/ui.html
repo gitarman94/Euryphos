@@ -106,7 +106,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="muted">Initial transport</div><div>SSH from workstation</div>
 <div class="muted">Manifest</div><div>Written to the Master after successful installation</div>
 </div>
-<div class="notice warn">The current server does not yet expose a TLS listener or consume uploaded/self-generated service certificates. This first installation path does not claim HTTPS or internal mTLS is configured. Certificate installation will be enabled after the server TLS and service-trust runtime is implemented.</div>
+<div class="notice warn">Euryphos requires HTTPS from its first launch. Initial installation provisions a self-signed Master HTTPS certificate when a customer-issued certificate has not been supplied. Establish trust in the exact server certificate or trusted CA before browsers and Agents connect. Never bypass hostname or certificate verification.</div>
 <div class="actions"><button id="install-button" onclick="startInstall()" disabled>Approve this plan and install</button><button class="secondary" onclick="backToLayout()">Back</button></div>
 </section>
 
@@ -129,7 +129,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <section id="pki-panel" class="hidden">
 <h2>Master browser HTTPS certificate</h2>
 <p class="help">Create the private key on the connected Master host, export only its certificate signing request, and import the customer-signed certificate chain. Private keys and passphrases never leave the target host.</p>
-<div class="notice warn">This workflow stores certificate material in protected PKI paths only. It does not activate a certificate, change HTTP listeners, or enable HTTPS. Those runtime changes are gated for P1.6.4.</div>
+<div class="notice warn">This workflow validates and stores customer-issued Master HTTPS certificate material in protected PKI paths. The HTTPS listener remains mandatory; importing a replacement does not silently switch a running listener. Use the reviewed certificate activation/renewal workflow to stage, approve, activate, verify and retain rollback capability. No HTTP fallback exists.</div>
 <div class="grid">
 <div class="field full"><label for="pki-dns-names">DNS names in the browser certificate (comma-separated)</label><input id="pki-dns-names" maxlength="2048" placeholder="console.example.com, euryphos.example.com"></div>
 <div class="field full"><label for="pki-ip-addresses">IP addresses in the browser certificate (comma-separated, optional)</label><input id="pki-ip-addresses" maxlength="1024" placeholder="192.0.2.25, 2001:db8::25"></div>
@@ -322,14 +322,13 @@ async function trustHost(fingerprint){
 function formatGiB(bytes){return (Number(bytes)/1073741824).toFixed(1)+" GiB"}
 function renderPreflight(id){
  const root=document.getElementById(id);root.replaceChildren();
- const port80=targetState.port_80_available,port8080=targetState.port_8080_available;
+ const httpsPort=targetState.https_port,httpsPortAvailable=targetState.https_port_available;
  const github=targetState.github_access==="https_verified"?"HTTPS verified":targetState.github_access==="tcp_only"?"TCP 443 reachable; HTTPS not verified":"unreachable";
  const rows=[
   ["CPU",targetState.cpu_count+" vCPU"],
   ["Memory",formatGiB(targetState.memory_bytes)+" ("+targetState.memory_source+")"],
   ["Disk on /var/lib",formatGiB(targetState.disk_total_bytes)+" total / "+formatGiB(targetState.disk_free_bytes)+" free"],
-  ["TCP 80 · Agent/API",port80?"Available":"IN USE"],
-  ["TCP 8080 · Web UI",port8080?"Available":"IN USE"],
+  ["TCP "+httpsPort+" · HTTPS ingress",httpsPortAvailable?"Available":"IN USE"],
   ["GitHub source access",github],
    ["Distribution",targetState.distribution+" "+targetState.version],
    ["Package manager",targetState.package_manager],
@@ -350,7 +349,7 @@ function renderPreflight(id){
  else if(memory<4294967296)warnings.push("2 GiB memory baseline met; 4 GiB is recommended.");
  if(total<10000000000||free<5000000000)warnings.push("Disk is below the installer baseline of 10 GB total and 5 GB free.");
  else if(total<20000000000||free<10000000000)warnings.push("Disk baseline met; 20 GB total and 10 GB free are recommended.");
- if(!port80||!port8080)warnings.push("Both TCP ports 80 and 8080 must be free before installation.");
+ if(!httpsPortAvailable)warnings.push("The configured HTTPS listener port "+httpsPort+" is already in use. Stop the conflicting service or configure a different HTTPS port.");
  if(targetState.github_access==="unreachable")warnings.push("The target cannot reach GitHub on TCP 443; installation is blocked.");
  else if(targetState.github_access==="tcp_only")warnings.push("TCP 443 is reachable, but HTTPS/TLS access could not be verified before package installation.");
  if(targetState.package_mirrors==="failed")warnings.push("The configured "+targetState.package_manager.toUpperCase()+" repositories could not be refreshed; installation is blocked.");
