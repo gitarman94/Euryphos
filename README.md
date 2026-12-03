@@ -82,6 +82,7 @@ Euryphos is aimed at environments that need **centralized endpoint visibility, c
 | [Project Handoff](docs/PROJECT_HANDOFF.md) | Engineering context, decisions, source map and continuation notes |
 | [Certificate Lifecycles](docs/CERTIFICATE_RENEWAL_FLOW.md) | Server and endpoint certificate flows |
 | [Owner Working Agreement](docs/OWNER_WORKING_AGREEMENT.md) | Approved decisions and development boundaries |
+| [Owner Decisions and Open Questions](docs/OWNER_DECISIONS_AND_OPEN_QUESTIONS.md) | Numbered answers, confirmed requirements and remaining design questions |
 
 **Separate repositories:** [Euryphos Server](https://github.com/gitarman94/Euryphos) · [Euryphos Agent](https://github.com/gitarman94/Euryphos-Agent)
 
