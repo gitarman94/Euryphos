@@ -108,7 +108,7 @@ Groups are optional collections of connected devices. A device is part of the fl
 
 Dynamic group membership can change when device attributes change. Jobs created against a group retain their target snapshot/history, so later membership changes do not rewrite an earlier job's targets.
 
-### 2.4 Jobs
+### 2.4 Jobs and instructions
 
 Jobs represent typed operations requested by an operator and targeted at one or more devices or groups.
 
@@ -375,3 +375,22 @@ The owner requires HTTPS for all communications and expects package contents to 
 **NATS is the owner-selected messaging platform for the current architecture.** It is the broker for the persistent Agent messaging design. EMQX, Pulsar and Kafka are not selected alternatives at this stage.
 
 The exact Agent connection protocol remains undecided. Native NATS/TLS is encrypted but is not HTTPS. NATS over WSS must be explicitly reconciled with the owner's HTTPS requirement before implementation. This is an architecture decision, not a claim that all messaging features are already implemented. See [Owner Decisions and Open Questions](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md), section H.
+
+
+## Instruction delivery TTL and force cancellation
+
+Questions, Actions and Tasks are temporary instructions with a delivery TTL and a separate result-retention TTL.
+
+**Delivery TTL**
+- If an instruction has not reached an Agent before its delivery TTL expires, the Server expires that pending target delivery and removes or invalidates its pending JetStream message. The Agent also validates the signed expiry before accepting work.
+- If the Agent has already received/accepted and started the instruction, delivery TTL expiry does not terminate it. The instruction is allowed to finish and its output is returned to the Server. Result retention follows the separate result TTL.
+- Delivery expiration must never be represented as cancellation of an instruction already running.
+
+**Force cancel**
+- The active instruction detail provides an authorized **Force cancel** control applying to the instruction across all target devices.
+- The Server persists the cancellation request and sends cancellation control through NATS. Connected Agents attempt to terminate the matching process and child-process tree and report the actual result.
+- An offline Agent cannot receive the request and may continue running. This cannot be prevented remotely while it is disconnected.
+- On reconnection, the Agent checks outstanding force cancellations before accepting or starting ordinary queued work. It stops still-running matching work, does not start matching work still pending, and reports work that already completed while offline without rerunning it.
+- The UI shows the per-device outcome. A cancellation request is not proof of termination; only an Agent confirmation establishes that the process stopped.
+
+The Server's SQLite state is authoritative. JetStream is a delivery mechanism and does not automatically expire Euryphos instructions or cancel processes. Pending message cleanup, durable cancellation records, Agent-side deadline checks and durable local execution journals are all required. Cancellation records remain available until affected Agents reconcile them; exact tombstone retention and OS-specific process-tree behavior are engineering details still to be specified.
