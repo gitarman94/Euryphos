@@ -1076,3 +1076,10 @@ Agent CI [47202240587](https://github.com/gitarman94/Euryphos-Agent/actions/runs
 - Added MPL-2.0, GPL-2.0-only/or-later and BSD-2-Clause-Views to the explicit FOSS allow-list. Existing Unicode-DFS-2016 and Unlicense allowances cover the reviewed Unicode data and public-domain source.
 - Distinguish software-code licenses from bundled documentation and notice files. The source SBOM continues to enumerate dependencies individually; reviewed overrides only correct the license expression attributed to the exact Go module package.
 - Fresh CI is required for Syft, Grant and govulncheck after these changes. Any further unknown or non-FOSS license remains a blocker pending upstream review.
+
+
+## Inventory/group extraction — PR #58 checkpoint (2026-12-03)
+
+Inventory persistence/history and machine-group rule evaluation/API handlers have been extracted from `cmd/euryphos-server/main.go` into `inventory.go` and `groups.go`. Dynamic-group cleanup now evaluates rules against a correlated `devices` row and deletes stale membership only for the affected device/group. Empty and SQL NULL values are non-matches. Regression coverage is in `TestDynamicGroupMembershipRemovesWhenAttributeIsCleared`.
+
+This branch is based on current `main` after PR #57 merged (`7d3836453ccd863d2ab890db4e0cb585b6369a12`), so it retains the approved topology-aware Master NATS client and the qualified FOSS SBOM workflow. Fresh PR #58 CI is the acceptance gate; do not merge until all checks pass.
