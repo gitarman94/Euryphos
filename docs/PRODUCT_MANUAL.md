@@ -156,6 +156,33 @@ The Server has certificate issuance and certificate inspection foundations. On L
 
 The current release still uses the legacy HTTPS Agent API, and its dedicated Agent mTLS API listener remains disabled pending qualification. This is transitional implementation, not the DEC-053 target. NATS transport, broker-side device identity mapping, per-device subject permissions and reconnect delivery are not yet implemented. Windows and macOS protected-key lifecycles are not complete.
 
+### 3.4 Agent identity and certificate lifecycle — target behavior
+
+The endpoint installer provisions the Agent configuration and public Euryphos trust material. The Agent uses that trust material to verify the Euryphos broker. The Server must separately authorize the Agent's initial enrollment before issuing its unique device certificate. The public trust certificate installed on the endpoint is not, by itself, proof of that endpoint's identity.
+
+After authorized enrollment, the Server issues an individual certificate for the endpoint, associates it with the device record and signs it using the Euryphos issuing CA. Subsequent Agent-to-NATS communication uses that individual certificate. Certificate lifetime and renewal eligibility window are configured centrally. The Agent checks renewal at least daily and when a new Server connection is established.
+
+The bootstrap credential, exact certificate-to-device binding (including serial numbers and volatile VMs), and recovery of lost/expired identity are still design decisions. The issuing CA private key must remain on the Server or its protected key service; it is never installed on endpoints.
+
+**Current status:** individual certificate foundations exist, but the complete NATS bootstrap and certificate-authenticated Agent message plane are not implemented.
+
+### 3.5 Agent check-in and policy lifecycle — target behavior
+
+The Agent keeps its outbound NATS/TLS connection established. At the configured logical check-in interval, it synchronizes:
+- Server information requests awaiting execution and their results
+- newly assigned or revised policies
+- certificate renewal eligibility/status
+- the default core device-information payload
+- queued acknowledgements, task output and other locally persisted results
+
+The Agent also reports relevant changes to core device facts without waiting for the next scheduled check-in. Policy updates and Server requests may be delivered over NATS; whether they must be applied immediately on push or at the next scheduled check-in is still an open timing decision.
+
+The Agent persists policy state and information it collects or exchanges in encrypted local SQLite database file(s). Policies are maintained on the Server, assigned to groups and delivered to their target Agents. Each policy may run at Agent service start, on specified system events, or both. A policy may explicitly skip execution at service start. Its purpose can be continuous desired-state enforcement, not just one-time execution.
+
+The policy language/runtime is deliberately deferred. The Agent must eventually support execution as its privileged service identity and as the logged-in user where appropriate, but the exact per-policy execution-context setting and multi-session behavior remain open.
+
+**Current status:** check-in orchestration, encrypted local SQLite, system-event monitoring and the general policy engine are not yet implemented.
+
 ## 4. Server Maintenance
 
 Maintenance contains administrative and operational tasks for the Server itself. It is not the fleet device-management area.
