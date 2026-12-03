@@ -793,3 +793,34 @@ This section records the latest owner answers. It supplements the existing imple
 8. Build UI sections and integrated editor against the agreed contracts.
 
 Do not start editor implementation or a new package-delivery protocol before the object model, package contract, trust model and Agent transport design are reviewed.
+
+
+---
+
+# Supplemental owner-approved requirements — execution, trust and group reconciliation (2026-12-03)
+
+These are requirements, not implementation claims. Detailed decisions and open issues: [OWNER_DECISIONS_AND_OPEN_QUESTIONS.md](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md), section F.
+
+## Confirmed requirements to implement
+
+- [ ] Adopt the object model: Question = collect/evaluate; Action = operation; Task = workflow combining Questions and Actions; Policy = persistent validation/remediation definition.
+- [ ] Add per-Action/script approval metadata. Some actions require no approval; sensitive actions can require approval. The approval workflow and override permissions remain open.
+- [ ] Policy code controls validate-only versus validate-and-fix behavior and can define preconditions before remediation.
+- [ ] Manage signing certificate material in Server Settings > Certificates; persist trusted public verification material on each Agent for offline policy verification.
+- [ ] Agent service defaults to root on Linux/macOS and SYSTEM on Windows; user-context execution must be explicitly requested.
+- [ ] Support stop-on-error and continue-on-failure instruction execution. Preserve step-level failure results in either mode.
+- [ ] Default Agent logging records lifecycle and error metadata without dumping all command output. Add an Agent-configurable verbose mode for expanded output capture.
+- [ ] Policy withdrawal removes policy-owned local artifacts/state and records the removal action.
+- [ ] Group synchronization is scheduled/configurable and has a manual Sync now action.
+- [ ] Maintain persistent policy-to-group assignments and run background reconciliation so newly matching devices automatically receive the active assigned policy revision without a manual redeployment.
+
+## Open gates; do not guess
+
+- [ ] Decide if NATS over WSS satisfies the owner HTTPS-only requirement. Native NATS/TLS is not HTTPS. The desired NATS path must support persistent Agent messaging and carry policy/package bytes through NATS or its JetStream Object Store.
+- [ ] Define approval requirements, second-person approval, MFA step-up, notification, waiver authority and per-action/task propagation.
+- [ ] Define behavior when devices leave a policy-target group.
+- [ ] Define whether policy withdrawal reverses system changes or only removes policy-owned files/state.
+- [ ] Define the exact user-context execution selection and behavior when no user is logged on.
+- [ ] Define continue/stop error behavior scope/default and verbose output retention/upload.
+- [ ] Define signing private-key custody, rotation, revocation and offline Agent trust updates.
+- [ ] Confirm group sync default interval; one hour is a suggestion, not approved.
