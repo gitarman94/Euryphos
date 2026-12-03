@@ -1083,3 +1083,8 @@ Agent CI [47202240587](https://github.com/gitarman94/Euryphos-Agent/actions/runs
 Inventory persistence/history and machine-group rule evaluation/API handlers have been extracted from `cmd/euryphos-server/main.go` into `inventory.go` and `groups.go`. Dynamic-group cleanup now evaluates rules against a correlated `devices` row and deletes stale membership only for the affected device/group. Empty and SQL NULL values are non-matches. Regression coverage is in `TestDynamicGroupMembershipRemovesWhenAttributeIsCleared`.
 
 This branch is based on current `main` after PR #57 merged (`7d3836453ccd863d2ab890db4e0cb585b6369a12`), so it retains the approved topology-aware Master NATS client and the qualified FOSS SBOM workflow. Fresh PR #58 CI is the acceptance gate; do not merge until all checks pass.
+
+
+## Dynamic-group correction follow-up — 2026-12-03
+
+PR #58 run [47225897969](https://github.com/gitarman94/Euryphos/actions/runs/47225897969) failed because the first correlated-cleanup SQL edit contained literal escape characters in Go source. The compiler errors in the remaining handlers and the downstream govulncheck job were parser/build cascades, not independent defects. Corrected the SQL string construction in `groups.go`. Also tightened rule compilation so every operator, including `ne`, rejects empty/whitespace and SQL NULL inventory attributes using `NULLIF(trim(devices.<field>),'') IS NOT NULL`. Extended the SQLite regression to prove a cleared attribute does not match a `ne` rule. Await fresh CI for the corrected head.
