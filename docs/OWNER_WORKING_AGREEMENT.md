@@ -28,9 +28,15 @@ Current implementation remains a single-node Debian 13 + SQLite reference deploy
 
 ## 3. Communications boundary
 
-**OWNER-APPROVED:** Administrator browsers communicate with the administrator console only. Agents are headless services and communicate directly with server machine APIs over HTTPS. Agent operations must not depend on browser sessions, cookies, browser logins or browser-originated workflows.
+**OWNER-APPROVED — DEC-053:** Agents are headless services. Each Agent initiates and maintains an outbound TLS connection to its assigned NATS broker cluster. Normal Agent management traffic—enrollment after bootstrap, heartbeat/presence, inventory, telemetry, jobs, commands, policy delivery, acknowledgements and results—uses NATS. The Agent does not poll the Master machine API and accepts no inbound connection from the Server. The Master publishes to and consumes from NATS; NATS routes messages and does not own the authoritative device/job state.
 
-mTLS is not yet owner-approved. Agent NATS transport is not owner-approved. The current Agent API polling implementation is a description of existing code, not final approval of its delivery mechanism. Any change to HTTPS ingress, authentication, bootstrap, polling/push, NATS, proxying, ports or certificate topology requires owner review.
+The Administrator Console and Setup remain separate web/administrative surfaces and use HTTPS. Agent-to-NATS uses the NATS protocol over TLS, not HTTPS. Agent verification is against a dedicated NATS server trust root; chain, validity and server-authentication purpose are checked, but DNS hostname matching is not performed. The trust root must be restricted to NATS broker server certificates and must not be reused as a general-purpose web/server CA.
+
+Each Agent has a unique, revocable identity and narrowly scoped subject permissions. No shared fleet-wide Agent credential is permitted. The exact first-enrollment bootstrap credential and recovery mechanism remain an open design item; a valid, authorized enrollment must not require a second manual device-approval step.
+
+The NATS tier is independently horizontally scalable. Small deployments may co-locate Master, database and NATS on one host. Larger deployments separate these logical roles; NATS uses multiple broker nodes/clusters and inter-cluster gateways or edge leaf nodes as justified by measured load and network topology. Core NATS is the live routing layer. The database remains authoritative for durable application state; reconnect/replay, acknowledgement, deduplication and Agent-side durable journaling provide job reliability. JetStream is an optional persistence mechanism to introduce only where its topology and measured resource cost justify it.
+
+**CURRENT IMPLEMENTATION — NOT THE APPROVED TARGET:** Agents currently use HTTP(S) request/response polling. The NATS package is currently loopback-only and the Master has only an internal mTLS health probe. Agent-to-NATS transport, external broker access, clustered brokers and the NATS message contracts are not implemented. Preserve this distinction in every status report and do not claim DEC-053 is implemented.
 
 ## Operator simplicity
 
@@ -80,12 +86,16 @@ Treat this document as the standing working instruction for future Euryphos chat
 - Debian 13 Proxmox container is the reference server deployment.
 - No Docker Compose requirement.
 - Separate server and Agent repositories.
-- Browser is for the administrator console only.
-- Agents communicate directly with server APIs over HTTPS.
-- **All Euryphos application ingress is HTTPS-only from first launch. Port 80 and plaintext HTTP listeners/fallbacks are prohibited.**
+- Browser and Setup web surfaces are for administrator operations and use HTTPS.
+- Agents connect outbound to NATS over TLS; they do not use the Master HTTPS listener for normal management traffic.
+- **All HTTP-based Euryphos application ingress is HTTPS-only from first launch.** Port 80 and plaintext HTTP listeners/fallbacks are prohibited. Agent NATS transport is TLS, not HTTPS.
+- **DEC-053:** persistent Agent-to-NATS messaging is the approved target; current HTTP polling is transitional implementation only.
+- NATS server trust on the Agent is rooted in a dedicated broker CA. Validate certificate chain, validity and server-authentication purpose without hostname matching.
+- The three logical roles are Master, database and NATS. They may be co-located for small deployments and separated as scale requires. NATS must scale independently of Master.
+- Design beyond one million Agents using multiple NATS clusters connected by gateways; avoid a single giant flat cluster and validate all capacity claims by load testing.
 - Initial Setup uses a customer-provided trusted server certificate when available; otherwise Setup generates and installs a self-signed server certificate so HTTPS is available immediately.
 - Setup must support routine certificate replacement/updates on every server. Invalid/missing certificate material must never trigger an HTTP fallback.
-- The scale objective is effectively unbounded horizontal scalability and may exceed one million endpoints; 300,000 is not a ceiling.
+- The scale objective is effectively unbounded horizontal scalability and may exceed one million endpoints; 300,000 is not a ceiling. NATS' documented default connection cap is 65,536 per server process and is configurable; it is not a product capacity target or universal hard limit.
 - Endpoint certificate lifetime default: 365 days.
 - Endpoint renewal eligibility default: 90 days before expiry.
 - Both certificate timing values must be customer-configurable server settings.
