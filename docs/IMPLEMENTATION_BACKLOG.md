@@ -1048,3 +1048,12 @@ Agent CI [47202240587](https://github.com/gitarman94/Euryphos-Agent/actions/runs
 - **FIX committed:** the pinned real-NATS integration fixture omitted the now-required exact broker SPIFFE identity allowlist. The integration test failed closed before connecting. Added the exact identity matching the issued test broker certificate in `internal/natsclient/client_integration_test.go`.
 - **Commit:** `2e696e0c98ff35cdaef1c74a1d21892ce24cb1f2`.
 - **Validation:** awaiting a fresh CI run for the corrected head. Earlier current-head run passed unit tests, vet, package/deployment checks, and release packaging but failed the real NATS mTLS integration test due to this fixture omission. Do not merge until the corrected integration test and FOSS supply-chain gate pass.
+
+
+## DEC-086 CI correction — PR #57
+
+- **FIX committed:** the previous Grant input combined product Go modules with transitive modules from the Syft, Grant and govulncheck toolchains into one 3,450-package synthetic source inventory. The resulting missing-license findings were not attributable to the product or to one scanner release.
+- The pipeline now runs separate strict Grant checks for (1) Server go.mod dependencies, (2) checksum-verified Syft official release SBOM, (3) checksum-verified Grant official release SBOM and (4) the exact pinned govulncheck binary SBOM.
+- No package is ignored and the permissive allow-list is unchanged. Unknown/unlicensed or non-allowlisted entries still fail each relevant gate.
+- Correction commits: `bdaeec15705b7206f2a1dd5112af6a1524675788`, `21cbec37d2b69918ae0c30dab37a53789e7460f6`, `ee90879c8cb7ae0b4ea78281933b2ee8efed0c30`.
+- **Validation pending:** shell syntax, all Go validation and every separate license inventory must pass before merge.
