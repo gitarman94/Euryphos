@@ -50,6 +50,32 @@ func TestConfigManagerDefaultsAndCustomerOverrideSurviveMigrate(t *testing.T) {
 	if value != 45 { t.Fatalf("retention after schema re-run = %d, want preserved value 45", value) }
 }
 
+func TestEndpointCertificatePolicyReadsCustomerOverrides(t *testing.T) {
+	db, ctx := newConfigTestDB(t)
+	manager, err := NewConfigManager(ctx, db)
+	if err != nil { t.Fatal(err) }
+	server := &Server{config: manager}
+
+	lifetime, err := server.endpointDeviceCertificateLifetime(ctx)
+	if err != nil || lifetime != 365*24*time.Hour {
+		t.Fatalf("default endpoint certificate lifetime = %s, err=%v", lifetime, err)
+	}
+	window, err := server.endpointDeviceCertificateRenewalWindow(ctx)
+	if err != nil || window != 90*24*time.Hour {
+		t.Fatalf("default endpoint renewal window = %s, err=%v", window, err)
+	}
+	if _, err := manager.Set(ctx, "pki.endpoint_certificate_lifetime_days", json.Number("730"), "test-admin"); err != nil { t.Fatal(err) }
+	if _, err := manager.Set(ctx, "pki.endpoint_certificate_renewal_window_days", json.Number("45"), "test-admin"); err != nil { t.Fatal(err) }
+	lifetime, err = server.endpointDeviceCertificateLifetime(ctx)
+	if err != nil || lifetime != 730*24*time.Hour {
+		t.Fatalf("configured endpoint certificate lifetime = %s, err=%v", lifetime, err)
+	}
+	window, err = server.endpointDeviceCertificateRenewalWindow(ctx)
+	if err != nil || window != 45*24*time.Hour {
+		t.Fatalf("configured endpoint renewal window = %s, err=%v", window, err)
+	}
+}
+
 func TestConfigManagerValidatesTypesAndRanges(t *testing.T) {
 	db, ctx := newConfigTestDB(t)
 	manager, err := NewConfigManager(ctx, db)
