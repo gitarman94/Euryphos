@@ -7,18 +7,18 @@
 | Material | What it authenticates | Current boundary |
 |---|---|---|
 | **Master HTTPS certificate** | Browser, administrator and Setup HTTP clients | HTTPS is required by DEC-052; current `main` still needs PR #51 |
-| **Agent device certificate** | Normal Agent identity on NATS/TLS | Unique Server-issued X.509 certificate bound to permanent Euryphos UUID; per-device broker subjects and permissions. Normal NATS transport is not implemented yet |
-| **NATS broker certificate** | Agent verifies the broker during NATS/TLS connection | Dedicated NATS trust root; chain/validity/server-purpose checks, no DNS hostname matching |
+| **Agent device certificate** | Normal Agent identity on NATS WSS/TLS | Unique Server-issued X.509 certificate bound to permanent Euryphos UUID; per-device broker subjects and permissions. Normal NATS transport is not implemented yet |
+| **NATS broker certificate** | Agent verifies the broker during NATS WSS/TLS connection | Dedicated NATS trust root; chain/validity/server-purpose and DNS SAN/hostname checks; per-device mTLS |
 
 ~~~mermaid
 flowchart LR
     Browser["Browser / Setup"] -->|"HTTPS server identity"| Master["Euryphos Master"]
-    Agent["Endpoint Agent"] -.->|"Target: NATS/TLS"| Broker["NATS broker"]
+    Agent["Endpoint Agent"] -.->|"Target: NATS/WSS/TLS · TCP 443"| Broker["NATS broker"]
     Broker -.-> Master
     Agent -.->|"Legacy implementation only"| Legacy["Dedicated Agent HTTPS/mTLS API"]
 ~~~
 
-**Owner-approved target:** the unique Server-issued endpoint X.509 certificate is the Agent's normal NATS/TLS identity (DEC-065/072). Routine renewal is automatic under Server-configured lifetime/window policy; individual per-device approval is not required. The legacy direct HTTP/mTLS listener is transitional groundwork, not the target Agent transport. Full NATS-based issuance/rotation, proof-of-possession, new-connection verification, atomic cutover, old-certificate revocation/CRL publication and real-host qualification remain incomplete.
+**Owner-approved target:** the unique Server-issued endpoint X.509 certificate is the Agent's normal NATS WSS/TLS mutual-TLS identity (DEC-065/072/085). Routine renewal is automatic under Server-configured lifetime/window policy; individual per-device approval is not required. The legacy direct HTTP/mTLS listener is transitional groundwork, not the target Agent transport. Normal Agent communications use NATS over WSS/TLS on TCP 443; private Server-to-broker links use native NATS/TLS. The Agent validates the broker DNS SAN/hostname and presents its individual device certificate for mutual TLS. Full NATS-based issuance/rotation, proof-of-possession, new-connection verification, atomic cutover, old-certificate revocation/CRL publication and real-host qualification remain incomplete.
 
 ## Server HTTPS identity
 
@@ -87,7 +87,7 @@ flowchart TD
     Cycle["Daily and new NATS connection renewal check"] --> Eligible{"Inside Server-configured renewal window?"}
     Eligible -->|"No"| Keep["Continue with active certificate"]
     Eligible -->|"Yes"| Stage["Generate and stage replacement key + CSR locally"]
-    Stage --> Submit["Send renewal request over current authenticated NATS session"]
+    Stage --> Submit["Send renewal request over current authenticated NATS WSS/TLS session"]
     Submit --> Server["Server validates device state and CSR; issues staged certificate"]
     Server --> VerifyCert["Agent verifies chain, UUID, purpose, dates and private-key match"]
     VerifyCert --> Valid{"Replacement valid?"}
@@ -95,7 +95,7 @@ flowchart TD
     Valid -->|"Yes"| Proof["Prove possession of staged private key"]
     Proof --> ProofOK{"Proof valid?"}
     ProofOK -->|"No"| Retain
-    ProofOK -->|"Yes"| Connect["Open a new NATS/TLS connection using replacement certificate"]
+    ProofOK -->|"Yes"| Connect["Open a new NATS WSS/TLS connection using replacement certificate"]
     Connect --> NewOK{"Broker authenticates new certificate and device ACL?"}
     NewOK -->|"No"| Rollback["Keep old identity active; retain recoverable staged state"]
     NewOK -->|"Yes"| Cutover["Confirm new identity is active and usable"]
@@ -103,13 +103,13 @@ flowchart TD
     Retire --> Done["Publish revocation state/CRL and audit completion"]
 ~~~
 
-The required order is strict: detect eligibility; stage the replacement identity; prove possession of the new private key; establish and verify a new NATS/TLS connection with the replacement certificate; confirm successful cutover; then retire/revoke the old certificate. The old credential must remain usable throughout staging and failed verification. There must be an overlap/recovery window so a Server restart, Agent restart or transient broker failure cannot strand the endpoint.
+The required order is strict: detect eligibility; stage the replacement identity; prove possession of the new private key; establish and verify a new NATS WSS/TLS connection with the replacement certificate; confirm successful cutover; then retire/revoke the old certificate. The old credential must remain usable throughout staging and failed verification. There must be an overlap/recovery window so a Server restart, Agent restart or transient broker failure cannot strand the endpoint.
 
-**CURRENT IMPLEMENTATION — NOT THE TARGET FLOW:** the merged Server renewal staging and Agent PR #11 staging were built around the transitional dedicated Agent HTTPS/mTLS API route. They prove useful key/CSR/rotation-storage foundations only. They do not implement NATS-carried renewal messages, proof-of-possession activation, a verified replacement NATS session, atomic cutover, or old-certificate revocation/CRL publication.
+**CURRENT IMPLEMENTATION — NOT THE TARGET FLOW:** the merged Server renewal staging and Agent PR #11 staging were built around the transitional dedicated Agent HTTPS/mTLS API route. They prove useful key/CSR/rotation-storage foundations only. They do not implement NATS-carried renewal messages, proof-of-possession activation, a verified replacement NATS WSS/TLS session, atomic cutover, or old-certificate revocation/CRL publication.
 
 ## Server-side checks
 
-**Legacy implementation route only:** the current staging code is registered on the dedicated device HTTPS/mTLS API at `POST /api/v1/devices/{id}/identity/certificate/renewal`. This is not the approved future renewal transport. The target carries renewal requests, staged responses, proof-of-possession and cutover messages over the persistent authenticated NATS/TLS session.
+**Legacy implementation route only:** the current staging code is registered on the dedicated device HTTPS/mTLS API at `POST /api/v1/devices/{id}/identity/certificate/renewal`. This is not the approved future renewal transport. The target carries renewal requests, staged responses, proof-of-possession and cutover messages over the persistent authenticated NATS WSS/TLS session.
 
 The target Server-side validation contract must require: (1) current active device certificate maps to the permanent Server-assigned UUID and is not revoked; (2) device record is canonical and not merged; (3) device is in the configured renewal window; (4) bounded CSR signature/key/profile validation for the same UUID; (5) replacement public key differs from the active key; (6) replacement validity and lifetime meet configured policy; and (7) every transition is idempotent, correlated to the device and audited. Routine automatic renewal has no per-device approval gate. These are target acceptance requirements, not a claim that the current HTTPS staging route already satisfies them.
 
@@ -124,13 +124,13 @@ The Agent P5.1.3d1a implementation under review is designed to:
 - Generate a second P-256 key and CSR without touching the active key, CSR or certificate.
 - Store staged material in separate owner-only files, created without replacement.
 - Reuse the same staged CSR on retries so the Server's idempotency contract is preserved.
-- The current PR #11 staging code calls the renewal route using dedicated mTLS. This is legacy transport scaffolding only; the target implementation must carry renewal messages over the normal certificate-authenticated NATS session and must never fall back to a bearer/API path.
+- The current PR #11 staging code calls the renewal route using dedicated mTLS. This is legacy transport scaffolding only; the target implementation must carry renewal messages over the normal certificate-authenticated NATS WSS/TLS session and must never fall back to a bearer/API path.
 - Verify the returned device ID, rotation ID, previous active fingerprint, new leaf/key match, URI identity, client-auth EKU, fingerprint, serial, issue time and expiry time.
 - Require the new certificate to outlive the active certificate.
 - Persist the staged public chain separately and record the rotation ID in protected Agent configuration.
 - Refuse partial, mismatched or unexpected staged state rather than silently replacing it.
 
-**No activation occurs in P5.1.3d1a.** The current active identity remains in use until the target NATS-based cutover is implemented. The final verification must be a successful new NATS/TLS session with the replacement certificate, not an HTTPS heartbeat.
+**No activation occurs in P5.1.3d1a.** The current active identity remains in use until the target NATS-based cutover is implemented. The final verification must be a successful new NATS WSS/TLS session with the replacement certificate, not an HTTPS heartbeat.
 
 ## Future cutover and revocation gates
 
@@ -143,12 +143,12 @@ Acceptance checks:
 - A staged certificate cannot activate without proof of possession of its matching private key.
 - The Server only marks the new fingerprint active after the activation proof passes.
 - The Agent only changes its active identity after receiving an authenticated activation result.
-- The replacement certificate successfully establishes a new NATS/TLS session and receives only the same device-scoped permissions for its permanent UUID.
+- The replacement certificate successfully establishes a new NATS WSS/TLS session and receives only the same device-scoped permissions for its permanent UUID.
 - Interrupted activation is recoverable and does not strand the endpoint.
 
 ### P5.1.3d3 — old-certificate revocation and CRL publication
 
-After the new identity is active and a replacement-certificate NATS/TLS session has been verified, revoke the previous certificate through the protected PKI workflow and publish the updated CRL. Confirm that the old certificate can no longer authenticate. Recovery and operator audit events must cover partial failure.
+After the new identity is active and a replacement-certificate NATS WSS/TLS session has been verified, revoke the previous certificate through the protected PKI workflow and publish the updated CRL. Confirm that the old certificate can no longer authenticate. Recovery and operator audit events must cover partial failure.
 
 Acceptance checks:
 
