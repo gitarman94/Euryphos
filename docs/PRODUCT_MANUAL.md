@@ -226,7 +226,9 @@ The current audit feature is not a claim of immutable or externally retained aud
 
 Setup is a separate workstation-run administrative tool. It is not a background service on every managed endpoint and it is not the Agent.
 
-Its responsibilities include the supported Server install, inspection, upgrade, maintenance/recovery and deployment operations. It connects to the target host using verified SSH and applies changes through host-side operations. It journals work so interrupted operations can be inspected before recovery.
+Its current responsibilities include the implemented Server install, inspection, upgrade, maintenance/recovery and deployment operations. It connects to target hosts using verified SSH and applies changes through host-side operations. It journals work so interrupted operations can be inspected before recovery.
+
+**OWNER-APPROVED TARGET SCOPE (not yet fully implemented):** Setup must manage the complete Euryphos Server stack across its servers. That includes server-to-server certificate issuance/replacement, service start/stop/restart, stack-wide settings, coordinated Euryphos version updates and server reboots. The exact supported cluster topology, node discovery, rolling-operation order, availability behavior and recovery after a partial multi-server change remain open design decisions. Do not mistake the current single-host Setup foundation for completed cluster management.
 
 For an existing deployment, the operator generates a one-time handoff code in Maintenance and redeems it from Setup. SSH host-key verification remains mandatory. Setup must not bypass host identity checks or copy administrator private keys between machines.
 
@@ -249,11 +251,12 @@ The following are not complete product capabilities and must not be represented 
 
 - Patch assessment, approval workflow, deployment, reboot handling and compliance reporting.
 - General software installation, update and removal.
-- Desired-state configuration, drift detection and remediation.
+- Server-authored, group-targeted code policies with periodic and system-event-triggered evaluation and continuous desired-state enforcement; the policy authoring/runtime, trust model and event monitor are not implemented.
+- Broad OS-specific on-demand information queries beyond the current inventory providers.
 - High-frequency performance telemetry and historical performance dashboards.
 - Broad privileged endpoint operations beyond the currently implemented executors.
 - Full endpoint certificate rotation, activation, revocation publication and recovery.
-- Fine-grained RBAC, MFA, SSO and enterprise directory integration.
+- Fine-grained per-capability RBAC for individual administrators and groups, including Active Directory integration; the final directory/authentication protocols, MFA and federation remain open.
 - Signed Agent updates and complete Windows Agent service installation/upgrade/uninstall.
 - Native macOS Agent service support.
 - Remote SQL/NATS node orchestration, distributed Master, HA and large-fleet qualification.
