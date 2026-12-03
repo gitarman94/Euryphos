@@ -41,7 +41,7 @@ func TestNewTLSConfigUsesRoutingSNIAndMandatoryIdentityVerifier(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	if config.MinVersion != tls.VersionTLS12 { t.Fatalf("TLS minimum = %d, want TLS 1.2", config.MinVersion) }
 	if config.ServerName != "nats.example.test" { t.Fatalf("TLS SNI = %q", config.ServerName) }
-	if !config.InsecureSkipVerify { t.Fatal("custom SPIFFE verifier must suppress built-in DNS-name matching") }
+	if config.InsecureSkipVerify { t.Fatal("private Master-to-NATS TLS must retain standard certificate verification") }
 	if config.VerifyConnection == nil { t.Fatal("mandatory broker identity verifier is missing") }
 	if config.RootCAs == nil || len(config.Certificates) != 1 { t.Fatal("TLS config is missing trusted roots or Master client certificate") }
 }
@@ -55,8 +55,8 @@ func TestVerifyBrokerCertificateRequiresExactProvisionedSPIFFEIdentity(t *testin
 	if err := verifyBrokerCertificate(chain, roots, map[string]struct{}{"spiffe://euryphos/deployment-01/nats-02/nats":{}}, time.Now().UTC()); err == nil {
 		t.Fatal("broker outside explicit identity allowlist was accepted")
 	}
-	// The issued certificate's DNS SAN deliberately differs from the routing
-	// SNI used in TestNewTLSConfig; URI identity, not DNS SAN, authenticates it.
+	// The callback additionally enforces SPIFFE identity after standard TLS
+	// verification has validated the chain, EKU and configured DNS/IP name.
 	if err := verifyBrokerCertificate(chain, roots, allowed, time.Now().UTC().Add(366*24*time.Hour)); err == nil {
 		t.Fatal("expired broker certificate was accepted")
 	}
