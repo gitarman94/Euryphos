@@ -2172,3 +2172,10 @@ This is not resolved by ignoring packages or relaxing the gate globally. The pip
 The reviewed set includes Apache-2.0, MIT, BSD variants, MPL-2.0, GPL-2.0-only/or-later, Unicode-DFS-2016, Unlicense/public-domain material and the documented SQLite/modernc third-party notices. CC-BY documentation matches are not treated as software-code licenses. The allow-list now includes the identified FOSS license families; unknown or non-FOSS licenses still fail closed. No package is ignored.
 
 Still pending: fresh CI must prove both Syft and Grant dependency inventories pass the policy independently, then complete govulncheck. If additional scanner dependencies fail, review exact upstream evidence before adding any further override.
+
+
+## Inventory/group refactor continuation — 2026-12-03
+
+PR #57 has merged to main as `7d3836453ccd863d2ab890db4e0cb585b6369a12`. The inventory/group source-boundary refactor is being reapplied on top of that current main in PR #58 to avoid a divergent branch after the merge. The dynamic-group cleanup SQL now uses a correlated `devices` lookup; the empty-value regression test remains. PR #58 must pass fresh Go tests, vet, integration/build checks and the FOSS supply-chain gate before merge.
+
+The Agent TLS DEC-053/DEC-085 conflict remains unresolved. Do not implement an Agent custom verifier with `InsecureSkipVerify=true` without explicit owner approval.
