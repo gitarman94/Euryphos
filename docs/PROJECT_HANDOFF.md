@@ -1899,3 +1899,21 @@ Confirmed:
 - The owner expects policy/package payloads to travel through NATS and requires HTTPS for all communications. Native NATS/TLS is not HTTPS. WSS plus JetStream Object Store is a candidate, not yet approved against the literal requirement.
 
 Do not implement package distribution until the WSS-versus-HTTPS decision is settled. Do not implement group-target policy reconciliation until group-removal behavior is clarified. Do not assume the exact approver workflow or policy withdrawal rollback behavior.
+
+
+---
+
+# Messaging platform evaluation — 2026-12-03
+
+The owner asked whether NATS remains appropriate after the latest requirements were established. The full comparison and capacity gate are in [OWNER_DECISIONS_AND_OPEN_QUESTIONS.md](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md), section H.
+
+Current assessment (not an owner-approved final selection):
+- NATS remains the leading candidate for persistent Agent command-and-control because of subject routing, request/reply, Go support, JetStream durability, clustering and Object Store.
+- EMQX is the serious alternative to benchmark if adopting MQTT as the Agent-facing protocol. Its Enterprise concurrent-connection claims are vendor figures and must not be treated as Euryphos capacity.
+- Kafka is more naturally suited to durable partitioned telemetry/event streams and analytics.
+- Pulsar is a capable durable messaging/streaming platform but introduces a larger operating footprint.
+- gRPC bidirectional streaming over HTTP/2/TLS is worth evaluating if the owner means literal HTTP-based application transport. It does not provide a broker's durable routing/queue behavior by itself.
+
+WSS carries NATS or MQTT protocol frames after a WebSocket upgrade; it is not ordinary HTTPS request/response traffic. The owner must resolve whether WSS meets the HTTPS requirement before transport implementation. If WSS is accepted, evaluate NATS Core for transient messages, JetStream for durable instructions/results, and JetStream Object Store for chunked policy content. Agent-side digital signatures remain mandatory. Preserve immutable policy revision history independently of Object Store's per-object metadata behavior.
+
+Do not replace NATS or implement an alternative/hybrid transport before owner approval and equivalent workload benchmarking.
