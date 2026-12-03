@@ -2183,7 +2183,7 @@ The Agent TLS DEC-053/DEC-085 conflict remains unresolved. Do not implement an A
 
 ## PR #58 validation correction — 2026-12-03
 
-The initial PR #58 run failed from malformed Go string concatenation in the correlated dynamic-membership cleanup query; numerous later compile errors and govulncheck failure were cascades from that syntax error. The string construction is corrected. Dynamic rule predicates now explicitly reject blank/whitespace and SQL NULL attributes for all operators, including `ne`; regression coverage verifies clearing a value does not leave stale membership and does not match a not-equal rule. New CI is required before considering the PR mergeable.
+The initial PR #58 run failed from malformed Go string concatenation in the correlated dynamic-membership cleanup query; numerous later compile errors and govulncheck failure were cascades from that syntax error. The string construction is corrected. Dynamic rule predicates now explicitly reject blank/whitespace and SQL NULL attributes for all operators, including `ne`; regression coverage verifies clearing a value does not leave stale membership and does not match a not-equal rule. The corrected PR #58 head passed Go validation, Linux packaging, real NATS integration, Setup builds/cross-builds and the FOSS supply-chain gate in [run 47226328604](https://github.com/gitarman94/Euryphos/actions/runs/47226328604); PR #58 merged as `b60ed421b4f88140fa69d4a410d476b0bda4f91f`.
 
 
 ## Current verified implementation state — 2026-12-03
