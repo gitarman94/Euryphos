@@ -88,9 +88,9 @@ Policies are different: a successfully installed policy remains on the endpoint 
 
 **OWNER-APPROVED — delivery TTL and already-running execution**
 
-- The delivery TTL controls whether an instruction that has not yet reached its target Agent may still be delivered. Once the Agent has received/accepted the instruction for execution, expiration of that delivery TTL does not interrupt the running instruction.
+- The delivery TTL controls whether an instruction that has not yet reached its target Agent may still be delivered. Once the Agent has received/accepted the instruction, expiration of its delivery TTL no longer invalidates it. This applies even if the Agent has not started execution yet and the instruction is still in its local pending queue.
 - If delivery TTL expires before Agent receipt, the Server marks that target delivery expired and ensures the pending JetStream delivery cannot execute later. The Agent independently checks the signed instruction's absolute expiry/deadline before accepting it, so stale delivery cannot execute even if a broker message survives cleanup or is replayed.
-- If the Agent has already accepted and started the instruction when delivery TTL expires, it is allowed to finish. It must return its final output/result to the Server; result retention follows the separate result TTL.
+- If the Agent received/accepted the instruction before the delivery deadline, it remains eligible to execute and finish even if it has not started by the time the TTL expires. It must return its final output/result to the Server; result retention follows the separate result TTL.
 - Delivery expiry is not force cancellation. The UI and state model must distinguish expired-before-delivery from running-after-delivery and completed-after-delivery-TTL.
 
 **OWNER-APPROVED — force cancellation**
