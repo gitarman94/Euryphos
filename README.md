@@ -2,9 +2,9 @@
 
 **See the fleet. Understand the state. Make controlled changes.**
 
-Euryphos is a self-hosted systems-management platform for **Linux and Windows endpoint fleets**. It brings device inventory, grouping, operational visibility and controlled management jobs into one place.
+Euryphos is a self-hosted **enterprise endpoint-management platform** for Windows and Linux fleets. It is being built to combine deep system visibility with fleet-wide control: query endpoint facts, investigate issues, deploy changes and continuously enforce group-targeted policies.
 
-**For IT teams that need more than a dashboard:** Euryphos is being built to show what is deployed, help target the right machines, and make endpoint changes traceable.
+**For IT teams that need control, not just reporting:** Euryphos is intended to manage an entire estate from one place, from a small lab to very large corporate environments. The full policy engine and real-time fleet messaging are still under development.
 
 <sub>Early development · Not production-ready · Real-host qualification is still in progress</sub>
 
@@ -12,8 +12,9 @@ Euryphos is a self-hosted systems-management platform for **Linux and Windows en
 
 - **One fleet view** — device status, operating-system details, hardware, network, storage, services and installed software.
 - **Useful grouping** — organize machines manually or by rules, then target a known device set.
-- **Controlled operations** — run supported, typed actions and track each device's result. Not an unrestricted remote shell.
-- **A record of change** — device history, job outcomes and administrative audit events.
+- **Policy enforcement** — the target product lets administrators publish code-based policies to groups and continually enforce the required system state.
+- **Fleet control** — query system facts, diagnose issues and push authorized changes through persistent Agent connections.
+- **A record of change** — device history, policy/job outcomes and administrative audit events.
 - **Self-hosted control** — run the Server on your own Debian 13 host or Proxmox container; no Docker Compose requirement.
 
 ## Manage the whole fleet
@@ -45,7 +46,7 @@ and activity history"]
 - SQLite backup/restore and maintenance foundations.
 - Protected PKI and certificate issuance/renewal foundations.
 
-**Still being built:** reliable Agent push messaging, complete certificate rotation and recovery, patch and software deployment, desired-state configuration, performance telemetry, expanded Windows lifecycle, macOS support and production qualification.
+**Still being built:** persistent NATS Agent messaging, the code-based policy authoring/runtime and event-monitoring engine, continuous enforcement, patch/software lifecycle, complete certificate rotation and recovery, performance data paths, Windows service lifecycle, macOS support and production qualification.
 
 ## Deployment at a glance
 
@@ -53,10 +54,10 @@ and activity history"]
 |---|---|
 | **Server** | Go application on Debian 13; reference deployment is a Proxmox container or host |
 | **Database** | Local SQLite today; never share the database file over a network or between Masters |
-| **Agent** | Separate Go service, installed through your endpoint deployment tooling |
+| **Agent** | Separate Go service, installed through your endpoint deployment tooling; target service runs as Linux root / Windows SYSTEM without user prompts |
 | **Message broker** | NATS is the approved Agent message tier; remote and clustered operation is future work |
 
-Small deployments are intended to co-locate Master, SQLite and NATS. Larger deployments can separate the broker tier so it can scale independently. That larger topology has not yet been implemented or load-qualified.
+Small deployments are intended to co-locate Master, SQLite and NATS. Larger deployments can separate the broker tier so it can scale independently. The design target spans home labs through fleets exceeding one million endpoints; this is not a measured capacity claim, and larger topologies have not yet been implemented or load-qualified.
 
 ## Install the Server
 
@@ -74,7 +75,7 @@ The Server does not install endpoint Agents. Deploy the [Euryphos Agent](https:/
 
 ## Is Euryphos a fit?
 
-Euryphos is aimed at environments that want **centralized fleet visibility and controlled endpoint operations**, while keeping the management platform self-hosted. It is not yet a production replacement for a mature enterprise endpoint-management suite; the missing capabilities and qualification work are listed above and in the backlog.
+Euryphos is aimed at environments that need **centralized endpoint visibility, code-based policy enforcement and fleet-wide management**, while keeping the platform self-hosted. The product is intended for environments ranging from home labs to government and defense-contractor estates, but it is not yet production-ready or qualified for those environments. The missing capabilities and qualification work are listed above and in the backlog.
 
 ## Explore the project
 
