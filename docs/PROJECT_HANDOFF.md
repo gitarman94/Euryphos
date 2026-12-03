@@ -1917,3 +1917,12 @@ Current assessment (not an owner-approved final selection):
 WSS carries NATS or MQTT protocol frames after a WebSocket upgrade; it is not ordinary HTTPS request/response traffic. The owner must resolve whether WSS meets the HTTPS requirement before transport implementation. If WSS is accepted, evaluate NATS Core for transient messages, JetStream for durable instructions/results, and JetStream Object Store for chunked policy content. Agent-side digital signatures remain mandatory. Preserve immutable policy revision history independently of Object Store's per-object metadata behavior.
 
 Do not replace NATS or implement an alternative/hybrid transport before owner approval and equivalent workload benchmarking.
+
+
+## Owner decision update — NATS selected for current architecture (2026-12-03)
+
+**OWNER-APPROVED:** NATS is the selected messaging platform for the current Euryphos architecture. It is no longer merely the leading candidate. Do not replace it with EMQX, Kafka, Pulsar or a gRPC-only alternative without new owner approval.
+
+The selection does not settle the protocol used by Agents to connect to NATS. The owner requires HTTPS for all communications; native NATS/TLS is encrypted but is not HTTPS. NATS over WSS is a candidate, but the owner must explicitly confirm whether WSS satisfies the requirement. Keep that question open.
+
+Next engineering work should focus on NATS subject design, Agent authorization, Core NATS versus JetStream semantics, durable delivery, JetStream Object Store evaluation for chunked policy content, immutable policy revision references, flow control, reconnect behavior and realistic capacity tests. Alternatives remain reference material and should not distract from implementing the selected platform unless evidence demonstrates a concrete limitation.
