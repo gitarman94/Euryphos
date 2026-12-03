@@ -128,3 +128,60 @@ func TestConcurrentAdministratorDisableLeavesOneActiveAdministrator(t *testing.T
 		t.Fatalf("last-admin invariant violated: active=%d disabled=%d", activeAdmins, disabledAdmins)
 	}
 }
+
+
+func TestPasswordResetRejectsDisabledAccountWithoutChangingCredential(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "disabled-password-reset.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+
+	server := &Server{db: db, testAdminToken: "disabled-reset-test-token"}
+	handler := securityHeaders(routes(server))
+	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
+		`{"username":"primary-admin","password":"primary-admin-password"}`, http.StatusOK)
+	created := performRequest(t, handler, http.MethodPost, "/api/v1/users", "disabled-reset-test-token",
+		`{"username":"disabled-user","display_name":"Disabled User","role":"enroller","password":"initial-user-password"}`,
+		http.StatusCreated)
+	var createdUser struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(created, &createdUser); err != nil || createdUser.ID == "" {
+		t.Fatalf("could not decode created user ID: %s (%v)", created, err)
+	}
+
+	performRequest(t, handler, http.MethodPost, "/api/v1/users/"+createdUser.ID+"/disable",
+		"disabled-reset-test-token", "{}", http.StatusOK)
+	var originalHash string
+	if err := db.QueryRowContext(ctx, "SELECT password_hash FROM users WHERE id=?", createdUser.ID).Scan(&originalHash); err != nil {
+		t.Fatal(err)
+	}
+
+	performRequest(t, handler, http.MethodPost, "/api/v1/users/"+createdUser.ID+"/password",
+		"disabled-reset-test-token", `{"password":"replacement-password-123"}`, http.StatusConflict)
+
+	var currentHash string
+	if err := db.QueryRowContext(ctx, "SELECT password_hash FROM users WHERE id=?", createdUser.ID).Scan(&currentHash); err != nil {
+		t.Fatal(err)
+	}
+	if currentHash != originalHash {
+		t.Fatal("password reset changed credentials for a disabled account")
+	}
+
+	var successfulResetAudits int
+	if err := db.QueryRowContext(ctx,
+		"SELECT count(*) FROM audit_log WHERE event_type='user.password_reset' AND target_id=? AND outcome='success'",
+		createdUser.ID).Scan(&successfulResetAudits); err != nil {
+		t.Fatal(err)
+	}
+	if successfulResetAudits != 0 {
+		t.Fatalf("rejected password reset wrote a success audit event: %d", successfulResetAudits)
+	}
+}
