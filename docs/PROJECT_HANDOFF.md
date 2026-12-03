@@ -1939,7 +1939,7 @@ This section records the latest owner-approved instruction lifecycle behavior. I
 - Questions, Actions and Tasks retain their configured delivery TTL and separate result-retention TTL.
 - Delivery TTL applies while work is pending delivery. If it expires before Agent receipt/acceptance, the Server expires that target delivery and removes or invalidates the pending JetStream delivery so it cannot be delivered later.
 - The Agent independently validates the signed absolute expiry before accepting an instruction. This protects against stale broker messages, replay and cleanup races.
-- Once an Agent has received/accepted and started the instruction, delivery TTL expiry does not terminate it. The Agent may finish and must return its output/result to the Server. The result is retained according to its separate result TTL.
+- Once an Agent has received/accepted the instruction before the deadline, delivery TTL expiry does not invalidate it, even if it has not started and remains locally queued. The Agent may execute/finish it and must return its output/result to the Server. The result is retained according to its separate result TTL.
 - The precise receipt/acceptance boundary is an implementation contract to define and test.
 
 ## Force cancellation is a separate operator action
