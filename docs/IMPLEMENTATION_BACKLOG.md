@@ -1012,9 +1012,9 @@ This is the initial prioritized correction queue derived from the source-review 
 
 ## Focused implementation update — Agent scheduling (2026-12-03)
 
-**Implemented and CI-validated:** Agent config now exposes random_stagger_seconds with the approved 600-second default. Each process draws an independent cryptographic startup offset before one-shot enrollment or its first check-in; failed cycles use bounded exponential retry with equal jitter, capped by the configured stagger window. A zero setting disables added staggering/jitter. Existing seconds-based cycle and inventory interval settings remain separate and backward-compatible.
+**Implemented and CI-validated:** Agent config now exposes random_stagger_seconds with the approved 600-second default. Each process draws one independent cryptographic startup/enrollment offset, establishing a distributed phase for routine check-ins without extending the configured interval. Failed cycles use bounded exponential retry with equal jitter, capped by the configured stagger window. A zero setting disables added startup staggering and retry jitter. Existing seconds-based cycle and inventory interval settings remain separate and backward-compatible.
 
 Agent CI [47202240587](https://github.com/gitarman94/Euryphos-Agent/actions/runs/47202240587) passed module tidy, tests, vet, Linux build and Windows/macOS cross-builds.
 
-**Still open:** periodic routine check-in phase/jitter, restart-safe inventory staggering, independent liveness/inventory/policy schedules, NATS reconnect jitter, and fleet-scale simulation/load validation. This increment does not close the overall fleet-load-spreading requirement.
+**Still open:** restart-safe inventory staggering, independent liveness/inventory/policy schedules, NATS reconnect jitter, and fleet-scale simulation/load validation. This increment does not close the overall fleet-load-spreading requirement.
 
