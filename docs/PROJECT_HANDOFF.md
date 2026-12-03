@@ -38,7 +38,7 @@ This handoff is intentionally detailed. Use the summary and section headings to 
 | Product purpose and constraints | [Mission and project constraints](#1-mission-and-product-direction) |
 | Source layout and architecture | [Repository map](#3-repository-ownership-and-source-map) · [Architecture baseline](#4-architecture-baseline) |
 | What the Server currently implements | [Implemented server capabilities](#5-implemented-server-capabilities-source-baseline) |
-| What has actually passed validation | [Validation status](#7-validation-status--do-not-overstate-it) |
+| What has actually passed validation | [Validation status](#7-validation-status-do-not-overstate-it) |
 | Remaining work and sequencing | [Prioritized remaining work](#9-prioritized-remaining-work) · [Immediate next task](#immediate-next-task) |
 | Deployment and local-state reference | [Server deployment](#11-server-deployment-configuration-reference) · [Data and Agent state](#15-server-configuration-retention-and-database-operations) |
 
