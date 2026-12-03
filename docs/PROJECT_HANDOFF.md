@@ -2080,3 +2080,20 @@ The PKI source has strong foundations worth preserving, but the current certific
 - The current device mTLS HTTP path is Linux-only; it is a transitional foundation, not the cross-platform NATS identity implementation.
 
 Treat the PKI subsystem as security-critical. The correction must preserve staged replacement, proof-of-possession, revocation/CRL validation, safe activation/rollback and audit behavior while making the owner-approved lifetime/window configurable. Do not globally change the generic PKI leaf lifetime without checking its use for browser, internal service and endpoint certificate purposes.
+
+# Compliance-first refactoring directive — 2026-12-03
+
+The immediate task is a source-backed compliance audit and correction of existing implementation, not expansion into new feature development.
+
+Classify every finding as **FIX** (existing behavior contradicts an approved requirement), **COMPLETE** (partial implementation), **VALIDATE** (implementation exists but is not qualified), **DEVELOP** (capability is absent), or **DECISION** (owner input required). Keep the FIX list separate and ahead of the new-development backlog. Correct and test existing foundations before starting DEVELOPs. Preserve useful code and data until dependencies, security properties, migration/data-preservation needs and tests have been traced. Do not claim the audit is complete based on first-pass observations.
+
+The current first-pass source findings in this handoff are starting evidence, not a finished compliance audit. Continue through all Server and Agent packages, runtime paths, config, database/schema, routes/UI, installers, platform-specific providers, PKI/Setup workflows and CI. Each finding must identify source evidence, requirement/decision, impact, dependencies, correction, and regression/acceptance test. Prioritize security and architecture contradictions before product/UI cleanup, then validate with CI and targeted integration/platform tests. New feature development begins only after existing implementation corrections are complete and qualified.
+
+## Owner-approved Agent scheduling behavior
+
+- Heartbeat and check-in intervals are configured in the Agent configuration file in seconds.
+- The configurable random-stagger window defaults to **600 seconds (10 minutes)**. Recommend **900 seconds (15 minutes) or more** for larger deployments.
+- Each Agent independently randomizes startup/initial connection, routine check-in timing and reconnect attempts. Shared outages/restarts must not synchronize a fleet into a reconnect storm.
+- Use bounded randomized retry backoff/jitter. Apply load spreading to inventory and policy synchronization as well as liveness/check-in and reconnection.
+- Keep heartbeat, full inventory refresh and policy synchronization as separate schedules. Urgent server-originated messages use persistent NATS/WSS/TLS, not periodic polling.
+- Exact config key names and heartbeat/inventory interval defaults remain to be specified and tested; do not invent defaults beyond the approved 600-second stagger window.
