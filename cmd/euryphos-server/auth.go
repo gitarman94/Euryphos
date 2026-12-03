@@ -837,12 +837,14 @@ func (s *Server) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusInternalServerError, response{"error": "user_lookup_failed"})
 		return
 	}
+	// Capture the actor before revoking sessions; an administrator may reset
+	// their own password, but the audit must retain the acting user ID.
+	actorID := sessionUserID(r, s.db)
 	// Force the target account to authenticate again everywhere, including other browsers.
 	if _, err := tx.ExecContext(r.Context(), "DELETE FROM admin_sessions WHERE user_id=?", targetID); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "session_revoke_failed"})
 		return
 	}
-	actorID := sessionUserID(r, s.db)
 	if err := auditEvent(r.Context(), tx, r, "user", actorID, "user.password_reset", "success",
 		"user", targetID, map[string]any{"username": targetUsername, "role": role}); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "audit_write_failed"})
