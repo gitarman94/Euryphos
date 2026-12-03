@@ -16,7 +16,7 @@
 | **Agent messaging** | NATS/TLS is owner-approved target. Current Agent still uses legacy HTTP polling; NATS Agent transport is not implemented |
 | **Device identity** | Individual Server-issued device certificates and configurable lifetime/renewal checks are required; initial bootstrap mechanism remains open |
 | **Agent synchronization** | XML-configured logical check-in over NATS for requests, policy updates, certificate status, device facts and queued results; push-vs-check-in timing remains open |
-| **Policy engine** | Owner-approved requirement: server-authored, group-targeted code policies with continuous desired-state enforcement and periodic/event-triggered evaluation; runtime and signing are open |
+| **Policy engine** | Owner-approved requirement: server-authored code policies can target individual devices or optional groups and enforce desired state through periodic/event-triggered evaluation; runtime and signing are open |
 | **Administrator access** | Fine-grained per-capability RBAC for individuals and groups is required; Active Directory compatibility is required; exact integration is open |
 | **Setup** | Must manage certificates, services, settings, upgrades and reboots across the Server stack; topology/orchestration is open |
 | **Agent privilege and data** | Linux root / Windows SYSTEM service without user prompts; collected/exchanged Agent data stored in encrypted local database file(s) |
