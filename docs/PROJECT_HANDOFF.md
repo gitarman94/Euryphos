@@ -2058,3 +2058,16 @@ Large-file observations:
 - NATS installation/configuration, mTLS health-probe, systemd hardening and SELinux confinement foundations are present. They establish a broker service foundation only; they do not implement the Agent messaging architecture or JetStream business behavior.
 
 The next audit pass should map Setup/PKI workflows and test coverage, then review each Server route/schema/UI subsystem and Agent platform provider against the owner-approved matrix. The repository inventory is evidence for scope and refactoring priorities, not a complete audit result.
+
+
+## PKI and certificate lifecycle mismatch — source-confirmed
+
+The PKI source has strong foundations worth preserving, but the current certificate defaults do not match the approved owner policy:
+
+- internal/pki/pki.go currently defines a 90-day leaf lifetime.
+- cmd/euryphos-server/device_certificate_rotation.go currently defines a 30-day device certificate renewal window.
+- Owner-approved DEC-003 requires endpoint leaf lifetime to default to 365 days and renewal eligibility to begin 90 days before expiry, with both values configurable through Server settings.
+- The Agent's current renewal attempt path is tied to its legacy HTTP cycle and is not yet the approved persistent NATS/TLS connection lifecycle.
+- The current device mTLS HTTP path is Linux-only; it is a transitional foundation, not the cross-platform NATS identity implementation.
+
+Treat the PKI subsystem as security-critical. The correction must preserve staged replacement, proof-of-possession, revocation/CRL validation, safe activation/rollback and audit behavior while making the owner-approved lifetime/window configurable. Do not globally change the generic PKI leaf lifetime without checking its use for browser, internal service and endpoint certificate purposes.
