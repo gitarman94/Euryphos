@@ -108,7 +108,7 @@ syft "$TOOLS_DIR/bin/govulncheck" -o spdx-json="$ARTIFACT_DIR/govulncheck.spdx.j
 # Grant fails closed for unlicensed, unknown or non-allowlisted packages.
 MODULE_CACHE="$(go env GOMODCACHE)"
 syft "dir:$MODULE_CACHE" --select-catalogers go -o spdx-json="$ARTIFACT_DIR/go-module-cache.spdx.json"
-grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/go-module-cache.spdx.json" > "$ARTIFACT_DIR/module-license-report.txt"
+grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/go-module-cache.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/module-license-report.txt"
 
 # JSON mode preserves findings without making an untriaged vulnerability
 # baseline block every source change. The report is retained as a CI artifact.
