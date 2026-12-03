@@ -824,3 +824,20 @@ These are requirements, not implementation claims. Detailed decisions and open i
 - [ ] Define continue/stop error behavior scope/default and verbose output retention/upload.
 - [ ] Define signing private-key custody, rotation, revocation and offline Agent trust updates.
 - [ ] Confirm group sync default interval; one hour is a suggestion, not approved.
+
+
+---
+
+# Messaging architecture evaluation and capacity gate (2026-12-03)
+
+**Not an implementation selection.** See [Owner Decisions and Open Questions](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md), section H.
+
+- [ ] Resolve whether NATS over WSS satisfies the owner's HTTPS requirement or whether literal HTTP/2 HTTPS/gRPC is required.
+- [ ] Benchmark NATS against EMQX using the same Go Agent workload before final broker approval.
+- [ ] Benchmark persistent connections, steady-state heartbeat/inventory traffic, policy fan-out, chunked object transfer, reconnect storms, acknowledgements, offline delivery and recovery.
+- [ ] Measure CPU, RAM per connection, throughput, p95/p99 latency, queue growth, reconnect recovery, duplicate/redelivery behavior and operational cost.
+- [ ] Define Core NATS versus JetStream usage. Use durable semantics for work/results that must survive disconnection; do not assume Core NATS alone provides offline delivery.
+- [ ] Evaluate JetStream Object Store for chunked policy payloads. Keep package revisions immutable by object key and preserve authoritative revision history in Euryphos. Always verify application signatures on the Agent.
+- [ ] Do not introduce Kafka/Pulsar as primary Agent connection infrastructure absent measured need; consider them later for separate telemetry/event-stream analytics if justified.
+
+No vendor connection-count claim is a substitute for Euryphos-specific capacity qualification.
