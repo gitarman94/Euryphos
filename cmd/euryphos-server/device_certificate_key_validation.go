@@ -2,11 +2,26 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"strings"
 )
+
+func validateActiveDeviceCertificateChain(chainPEM []byte, expectedFingerprint string) error {
+	leaf, err := parseDeviceCertificateChainLeaf(chainPEM)
+	if err != nil {
+		return err
+	}
+	digest := sha256.Sum256(leaf.Raw)
+	if !strings.EqualFold(hex.EncodeToString(digest[:]), expectedFingerprint) {
+		return errors.New("stored active device certificate chain does not match its registered fingerprint")
+	}
+	return nil
+}
 
 func validateDeviceCertificateRenewalUsesNewKey(csrPEM, activeChainPEM []byte) error {
 	csr, err := parseDeviceRenewalCSR(csrPEM)
