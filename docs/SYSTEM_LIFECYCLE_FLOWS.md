@@ -51,52 +51,33 @@ For asynchronous work, distinguish queueing, claim, execution and verified resul
 
 ## 2. Runtime lifecycles
 
-### 2A. Endpoint management — Agent ↔ Server
+### 2A. Endpoint management — Agent ↔ NATS ↔ Master
 
-**CURRENT IMPLEMENTATION:** the Agent uses HTTPS request/response for heartbeat, inventory, job polling and results. The shared machine API uses a per-device bearer credential by default; the dedicated mTLS API is optional. Persistent push delivery is not implemented.
+**OWNER-APPROVED TARGET:** the Agent maintains an outbound NATS/TLS connection to its assigned broker cluster. The Master also connects to NATS. The broker routes messages between them. There is no Agent job-poll request to the Master, and the Master never opens an inbound connection to an endpoint.
 
-#### Check-in and inventory
+#### Agent connection and authentication
 
-~~~mermaid
-flowchart TD
-    Agent["Agent check-in cycle"] --> Trust["Verify Server certificate and hostname"]
-    Trust --> Send["POST heartbeat or inventory"]
-    Send --> Ingress["Master HTTPS ingress"]
-    Ingress --> Identity{"Device identity valid?"}
-    Identity -->|"No"| Reject["Reject request; no state change"]
-    Reject --> Retry["Agent retries on a later request cycle"]
-    Identity -->|"Yes"| Validate["Validate payload and device state"]
-    Validate -->|"Invalid"| Invalid["Return validation error"]
-    Validate -->|"Valid"| Persist["Persist device and inventory state"]
-    Persist --> Ack["Return acknowledgement"]
-~~~
+1. The endpoint deployment system installs and configures the Agent locally.
+2. The Agent loads its dedicated NATS trust root and bootstrap/device credentials from protected local storage.
+3. The Agent opens an outbound TLS connection to one of its configured NATS broker addresses.
+4. It validates the broker certificate chain, validity and server-authentication purpose against the dedicated trust root. It deliberately does not perform hostname matching.
+5. NATS authenticates the Agent's unique device identity and enforces permissions scoped to that device's subjects. A shared fleet credential is prohibited.
+6. The Agent subscribes to its device-scoped command/policy subjects and publishes its connect/resume event.
+7. The Master receives the event through NATS, validates the device state and reconciles any durable work from the database.
 
-#### Job delivery and result
+The exact first-enrollment credential and recovery process remain an open implementation design item. Enrollment must be authenticated and restricted; successful authorized enrollment must not require manual device approval.
 
-~~~mermaid
-flowchart TD
-    Poll["Agent polls for next job"] --> Ingress["HTTPS ingress and device authentication"]
-    Ingress --> Auth{"Device authorized?"}
-    Auth -->|"No"| Deny["Reject claim request"]
-    Auth -->|"Yes"| Claim["Atomically claim one eligible target"]
-    Claim --> Available{"Job returned?"}
-    Available -->|"No"| Wait["Wait for next polling cycle"]
-    Available -->|"Yes"| Check["Validate action and parameters"]
-    Check -->|"Unsupported"| Unsupported["Prepare unsupported-executor result"]
-    Check -->|"Supported"| Execute["Execute action locally"]
-    Execute -->|"Completed"| Result["Prepare result with claim ID"]
-    Execute -->|"Uncertain or interrupted"| Journal["Keep local journal; do not replay automatically"]
-    Unsupported --> Result
-    Result --> Submit["POST result to Server"]
-    Submit --> Verify["Validate current claim and result"]
-    Verify --> Store["Persist outcome and required audit event"]
-    Store --> Ack["Acknowledge result"]
-    Ack --> Clear["Agent clears acknowledged journal"]
-~~~
+#### Live message flow
 
-The Agent verifies the Server certificate and hostname before sending requests. The Server authenticates the device credential and applies route-specific authorization. On the shared API this is normally bearer authentication; the dedicated mTLS listener requires a verified device certificate and does not accept bearer fallback.
+The Master writes job/policy intent and target state to the database before dispatch. It publishes a delivery event to the Agent's NATS subject. The Agent receives the event on its already-open connection, validates the message and local action contract, journals it, and publishes receipt/start/progress/result events back through NATS. The Master validates the correlation IDs and current device/job state, commits updates and publishes acknowledgements or further commands.
 
-**Failure and recovery:** a TLS or identity failure is a hard failure, never a reason to retry over HTTP. Network failures leave the last committed Server state unchanged. An interrupted job remains subject to server claim-lease reconciliation; the Agent retains uncertain local state and does not automatically replay an action whose outcome is unknown. A stale claim cannot overwrite a newer attempt.
+**Message classes:** enrollment request/response; Agent connect/disconnect and liveness; heartbeat/presence; inventory batches; telemetry batches; job/policy delivery; received/started/progress/terminal acknowledgements; result/error; certificate renewal and revocation notices; server-directed control notices.
+
+**Delivery contract:** NATS Core is the live switch and does not retain messages for disconnected subscribers. The database is authoritative for pending jobs and policy versions. The Master must keep a durable dispatch/outbox state and replay outstanding messages when an Agent reconnects. The Agent must keep a protected durable journal for accepted work and unsent results. Stable message IDs, target/attempt IDs, explicit acknowledgements and deduplication prevent duplicate delivery from causing duplicate side effects. Uncertain non-idempotent actions are reconciled, not blindly replayed. JetStream may be used for specific bounded streams where measured needs justify it; do not assume a durable JetStream consumer per Agent or store all application state in the broker.
+
+#### Current implementation — not the target
+
+The current Agent still uses HTTPS request/response for enrollment, heartbeat, inventory, job polling and results. The server's NATS runtime is loopback-only and has only a Master mTLS health-probe subject. The persistent Agent connection, NATS message contracts, per-device broker authorization, durable reconnect/replay and external/clustered NATS topology are **not implemented**. Existing HTTP polling must be replaced, not treated as the final architecture.
 
 ### 2B. Durable data — Server ↔ SQLite
 
@@ -148,45 +129,30 @@ Handlers use explicit transactions where related state changes must commit or ro
 
 **Placement boundary:** SQLite is a single-host database, not a network database server. Multiple Master processes must not share the same SQLite file. The owner-directed option to place the SQL role on a dedicated node requires a separate supported SQL backend, dialect-aware schema and query behavior, protected remote credentials, connection handling, backups and end-to-end failure testing. That backend is not implemented today.
 
-### 2C. Internal messaging — Server ↔ NATS
+### 2C. Broker routing — Master ↔ NATS
 
-**CURRENT IMPLEMENTATION:** NATS is an optional server-internal service. When enabled, the Master connects using its protected mTLS client identity and completes an authorized health-probe round trip. The current broker binds to loopback; it carries no Agent jobs, inventory or policy.
+**OWNER-APPROVED TARGET:** NATS is the Agent message switch and the Master communicates with endpoint Agents through NATS. Master workers publish to device-scoped subjects and subscribe to authorized Agent event/result subjects. The Master remains responsible for authorization, state transitions, policy/job evaluation and database commits.
 
-~~~mermaid
-flowchart TD
-    Enabled{"NATS explicitly enabled?"}
-    Enabled -->|"No"| Skip["Skip the NATS dependency"]
-    Enabled -->|"Yes"| Broker["NATS service available on loopback"]
-    Master["Master loads protected client identity and trust roots"]
-    Broker --> Connect["Establish TLS connection with mutual authentication"]
-    Master --> Connect
-    Connect --> Auth{"Server and client identities verified?"}
-    Auth -->|"No"| Fail["Fail startup; do not bypass TLS"]
-    Auth -->|"Yes"| ACL["NATS maps Master identity and enforces subject permissions"]
-    ACL --> Probe["Run nonce-based publish and subscribe health probe"]
-    Probe --> Result{"Expected probe response received?"}
-    Result -->|"No"| Fail
-    Result -->|"Yes"| Ready["NATS dependency verified; startup continues"]
-~~~
+**CURRENT IMPLEMENTATION:** the Master connects to a loopback NATS service using its protected mTLS identity and performs an authorized health-probe round trip. Its permission is currently limited to the health-probe subject. Business publishers/subscribers, external broker addresses, clustered operation and remote broker trust are not implemented.
 
-**Current permissions:** the Master identity can publish and subscribe only to the health-probe subject. NATS uses a separate service identity and protected configuration. The Master identity is not an Agent identity and must not be reused for endpoint authentication.
+Master NATS identity and permissions are distinct from Agent device identity. The Master must not reuse an Agent identity or a generic shared credential. Subject permissions must constrain Master services to required publish/subscribe patterns; the broker must not replace application-level authorization or database validation.
 
-**Placement:** the current NATS configuration and Master client are restricted to 127.0.0.1:4222. The owner-directed deployment design allows the broker to remain on the Master host or move to dedicated broker node(s) as load requires. Remote address/SAN support, remote trust and ACL policy, network rules, Setup node orchestration, recovery and target qualification are not implemented. Dedicated-node placement is an architecture requirement to design and qualify, not a currently supported install mode.
+For larger deployment, the Master connects to one or more NATS clusters using configured seed addresses and a service identity. NATS gateways route traffic between independent clusters. Broker failure, reconnect, duplicate delivery, slow consumers and backpressure must be handled explicitly. A Master restart must reconstruct outstanding work from the database, not assume an in-memory publish succeeded.
 
-**Failure and scope:** when NATS is enabled, connection, identity, authorization or probe failure blocks Server startup. When disabled, the Server skips the NATS dependency. Agent enrollment, heartbeat, jobs and results continue through the HTTPS machine API. Agent-to-NATS transport, durable business messaging, broker clustering and horizontal broker routing are not implemented or approved.
+### 2D. Agent connection — Agent ↔ NATS
 
-### 2D. Agent messaging — Agent ↔ NATS
+**OWNER-APPROVED TARGET; NOT IMPLEMENTED:** each Agent opens and maintains an outbound NATS/TLS connection to its assigned broker cluster. It subscribes only to device-specific subjects and publishes only to its authorized event/result subjects. NATS authenticates the unique device identity and enforces per-device permissions. The Agent does not open a connection to the Master HTTPS listener for normal device operations and does not poll for jobs.
 
-**STATUS: NOT IMPLEMENTED**
+The Agent validates the broker certificate chain, validity and server-authentication purpose using its dedicated NATS trust root. Hostname matching is intentionally not performed. The trust root must be limited to NATS server certificates. Device identity and broker authorization must be revocable and auditable.
 
-**Status: not implemented or approved.** Agent enrollment, inventory, jobs and results use the HTTPS machine API (§2A). Do not add an Agent-to-NATS path without explicit owner approval of its transport, identity and delivery contract.
+Reconnect behavior uses multiple broker seed addresses, exponential backoff and jitter. On reconnect, the Agent publishes a resume event, the Master reconciles durable work, and the Agent reports any locally journaled uncertain or unsent outcomes. No message may be assumed delivered solely because a publish call returned.
 
 ## 3. Server startup and ingress lifecycle
 
 **Main branch status (2026-12-02):** browser HTTPS is still opt-in and the legacy plaintext API listener remains.  
 **Implementation branch:** `feature/p1-6-5-1-mandatory-https-ingress` removes the plaintext listener, makes TLS mandatory and is pending CI/review. Main has not been changed.
 
-The browser console, enrollment endpoints and normal Agent machine API share one HTTPS listener. Sharing a TLS listener does not merge their authentication or application lifecycles: browser routes use administrator sessions and CSRF protection; device routes use device enrollment/credentials and device authorization.
+The browser console and administrator-facing APIs use the mandatory HTTPS ingress. Agent management traffic is intended to use NATS/TLS directly and does not traverse the Master HTTPS listener. Legacy Agent machine API routes remain only as transitional current implementation and must be retired as NATS message contracts become complete.
 
 ~~~mermaid
 flowchart TD
@@ -226,7 +192,7 @@ flowchart TD
 
 | Listener | Default / configured address | Traffic |
 |---|---|---|
-| Mandatory HTTPS ingress | `:443` by default; configured by `EURYPHOS_HTTPS_LISTEN` | Browser console, same-origin browser API, enrollment and normal bearer-authenticated Agent API routes, all over TLS. |
+| Mandatory HTTPS ingress | `:443` by default; configured by `EURYPHOS_HTTPS_LISTEN` | Administrator browser console, same-origin browser APIs and server administration routes over TLS. Legacy Agent API routes are transitional, not the target device transport. |
 | Dedicated Agent mTLS API | `:8443` by default when explicitly enabled | Restricted device routes using verified client certificates; remains separately gated and is not made mandatory by this ingress change. |
 | Plaintext HTTP | **Prohibited** | No application listener, port-80 compatibility route, browser downgrade, or plaintext fallback is permitted. |
 
@@ -274,7 +240,7 @@ Provisioning is create-once and fail-closed:
 - If the PKI slot is partial, the installer refuses to fill, replace or supplement it automatically. Setup must inspect and repair it through an explicit certificate workflow.
 - A malformed, expired, mismatched or hostname-invalid identity blocks startup. It never enables HTTP as a recovery path.
 
-The separate-CA bootstrap design is an implementation choice for review; the owner-approved requirement specifies a self-signed HTTPS fallback, while the final choice between a self-signed leaf and a local bootstrap CA/server-leaf pair remains subject to owner review. A browser or Agent must explicitly trust the installed CA. The installer exposes the trust-bundle path and the certificate name used for the HTTPS URL.
+The separate-CA bootstrap design is an implementation choice for review; the owner-approved requirement specifies a self-signed HTTPS fallback, while the final choice between a self-signed leaf and a local bootstrap CA/server-leaf pair remains subject to owner review. Browsers and administrator clients use normal HTTPS server-name verification. Agents do not use this Master HTTPS certificate for their normal message channel; they validate the NATS broker certificate against the dedicated NATS trust root without hostname matching.
 
 ### 3B. Routine certificate replacement and recovery
 
