@@ -22,7 +22,7 @@ type deploymentManifest struct {
 	CreatedAt     string           `json:"created_at"`
 	UpdatedAt     string           `json:"updated_at"`
 	MasterNodeID  string           `json:"master_node_id"`
-	NATS          deploymentNATSConfig `json:"nats,omitempty"`
+	NATS          *deploymentNATSConfig `json:"nats,omitempty"`
 	Nodes         []deploymentNode `json:"nodes"`
 }
 
@@ -93,14 +93,15 @@ func (m deploymentManifest) validate() error {
 	if !foundMaster {
 		return errors.New("deployment manifest master node does not exist in the node list")
 	}
-	if m.NATS.Endpoint == "" {
-		if m.NATS.ServerName != "" || len(m.NATS.BrokerIdentities) != 0 {
+	if m.NATS != nil {
+		if m.NATS.Endpoint == "" {
 			return errors.New("NATS server name and broker identities require an explicit NATS endpoint")
 		}
-	} else if err := natsclient.ValidateConnectionSettings(
-		m.NATS.Endpoint, m.NATS.ServerName, m.DeploymentID, m.NATS.BrokerIdentities,
-	); err != nil {
-		return errors.New("deployment manifest NATS connection settings are invalid: " + err.Error())
+		if err := natsclient.ValidateConnectionSettings(
+			m.NATS.Endpoint, m.NATS.ServerName, m.DeploymentID, m.NATS.BrokerIdentities,
+		); err != nil {
+			return errors.New("deployment manifest NATS connection settings are invalid: " + err.Error())
+		}
 	}
 	return nil
 }
