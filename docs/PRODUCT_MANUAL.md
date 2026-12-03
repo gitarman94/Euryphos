@@ -335,3 +335,36 @@ The intended UI keeps Policies, Deployments, Results and Instructions distinct. 
 Euryphos is not a general software distribution platform. Application deployment and bulk software distribution remain the responsibility of dedicated tools such as SCCM. Policy scheduling and staged rollout are future possibilities, not initial implementation requirements.
 
 For the complete numbered owner answers and open design questions, see [Owner Decisions and Open Questions](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md).
+
+
+## Latest owner decisions: action approval, execution and live group policy assignment
+
+**Product requirements; implementation status must be checked separately.**
+
+### Actions and Tasks
+
+The accepted object model is Question (collect/evaluate), Action (perform an operation), Task (combine Questions and Actions), and Policy (persistent validation/remediation definition).
+
+Each Action/script definition can specify whether approval is required. Harmless actions may run without approval; sensitive operations such as broad fleet reboots can require a gate. The actual approver workflow (second-person approval, step-up MFA, or both) is not yet selected. Email can notify an approver; the approval itself must be authenticated and auditable.
+
+### Policy behavior
+
+Policy code determines whether it validates only or validates and fixes. It can include preconditions that must pass before remediation is allowed. There is no universal product-level Report/Enforce/Manual mode selector.
+
+### Execution and logs
+
+The Agent runs as root on Linux/macOS or SYSTEM on Windows by default. User-context execution must be requested explicitly by an instruction. Task execution supports stop-on-error or continue-on-failure; exact scope/default remains open. Default logs capture lifecycle and relevant errors but do not dump every command's output. Verbose output capture is an optional Agent setting.
+
+### Signing and offline operation
+
+Signing certificates are administered through Server Settings > Certificates. Agents retain trusted public verification material locally so an installed/cached signed policy can be verified and run while offline, subject to the policy's validity and local state.
+
+### Group synchronization and policy reconciliation
+
+Groups synchronize on a configurable schedule and offer a manual Sync now action. One hour is a suggested default only. A persistent Policy assigned to a group remains assigned to that group; the Server periodically reconciles membership changes and automatically delivers the active Policy revision to newly matching devices without requiring another manual deployment.
+
+What happens when a device leaves a policy-target group remains an open product decision.
+
+### Transport status
+
+The owner requires HTTPS for all communications and expects package contents to flow through NATS. Native NATS/TLS is not HTTPS. NATS over WSS may support persistent NATS messaging through an HTTP-friendly WebSocket/TLS path, and JetStream Object Store can carry chunked files, but acceptance of WSS under the HTTPS-only requirement must be resolved before implementation. See [Owner Decisions and Open Questions](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md), section F.
