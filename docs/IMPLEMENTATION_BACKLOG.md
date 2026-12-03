@@ -1039,3 +1039,10 @@ Agent CI [47202240587](https://github.com/gitarman94/Euryphos-Agent/actions/runs
 - Tool code licenses: Syft/Grant Apache-2.0; govulncheck BSD-3-Clause. The Go vulnerability database is CC-BY-4.0; attribution is required if database records are redistributed. Euryphos retains scan output, not the database.
 
 **Validation remaining:** both workflows must pass; review every reported dependency license; verify SBOM coverage for release artifacts as well as source trees; define severity/waiver policy before making vulnerability findings a hard release blocker.
+
+
+## Server PR #56 — dynamic-group reconciliation correction (2026-12-03)
+
+The first corrected regression run found a production SQL defect in `refreshOneDynamicMembership`: the cleanup predicate referenced inventory columns from the membership-table DELETE scope, producing `no such column: os_family`. The fix qualifies rule columns against the `devices` table and deletes a membership only when a correlated, non-merged device row no longer matches. Empty values and SQL NULL values therefore both remain non-matches; the cleanup is scoped to the exact device/group pair. The regression test remains a real SQLite integration test and must pass unchanged.
+
+Latest PR #56 head before this fix: `5928ce2fa1fedaa9d71d5eb2e8e805619f9e10e6`; run [47218992387](https://github.com/gitarman94/Euryphos/actions/runs/47218992387) failed in Go tests on this SQL defect. The same run's supply-chain job also failed; its exact failing policy output is under investigation and must not be treated as a license approval. PR #57 run [47219089481](https://github.com/gitarman94/Euryphos/actions/runs/47219089481) passed both validation and supply-chain jobs. PR #56 fix commit: `7c69b839250c945a953fd38bdbf8fb9a234c99e5`; rerun CI before merge.
