@@ -57,6 +57,29 @@ func TestClassifySetupTargetRejectsUnsupportedOrUnsafeHosts(t *testing.T) {
 	}
 }
 
+func TestTargetPreflightChecksOnlyHTTPSListenerPort(t *testing.T) {
+	for _, required := range []string{
+		"EURYPHOS_HTTPS_LISTEN",
+		"__EURYPHOS_HTTPS_PORT__",
+		"__EURYPHOS_HTTPS_PORT_STATE__",
+		"port_state \"$https_port\"",
+	} {
+		if !strings.Contains(targetPreflightScript, required) {
+			t.Errorf("target preflight is missing HTTPS listener check %q", required)
+		}
+	}
+	for _, forbidden := range []string{
+		"__EURYPHOS_PORT_80__",
+		"__EURYPHOS_PORT_8080__",
+		"port_state 80",
+		"port_state 8080",
+	} {
+		if strings.Contains(targetPreflightScript, forbidden) {
+			t.Errorf("target preflight still depends on unused plaintext/UI port %q", forbidden)
+		}
+	}
+}
+
 func TestTargetPreflightChecksPackageRepositoriesWithoutPackageTransactions(t *testing.T) {
 	for _, required := range []string{
 		"case \"$package_manager\" in",
