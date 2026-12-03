@@ -100,7 +100,7 @@ The following records separate confirmed direction from current implementation a
 
 ### Proposed, not approved
 - The exact scope of the reusable shared bootstrap credential (per Euryphos Server deployment versus another scope), package/config generation, rotation and abuse-control settings remain open under DEC-071. The bootstrap-only model itself is owner-approved.
-- The server-side default enrollment group/profile and exact baseline policy assignment remain open under DEC-084.
+- Group targeting is owner-defined under DEC-084: connected devices exist independently, and groups are optional collections for selecting targets. Define membership management and rule/directory synchronization without making group membership an enrollment prerequisite.
 - The remote database backend and partitioning model remain unselected. Do not infer that SQLite can be shared between hosts.
 - Exact NATS cluster sizes, gateways, leaf-node placement and broker capacity remain subject to measured workload tests.
 - NATS bootstrap account mechanics, exact subject names, inbox/reply isolation, message schema and rate-limit thresholds require engineering design and testing; they must preserve bootstrap-only permissions and per-device identity isolation.
