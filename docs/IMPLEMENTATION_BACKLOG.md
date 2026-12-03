@@ -441,7 +441,7 @@ P1.7.2.4 is split by one outcome per gate. Do not combine these into one qualifi
 
 ### P3.1.1 — Agent message plane and broker scale (DEC-053)
 - Replace the current Agent HTTP polling transport with a persistent outbound NATS/TLS connection. Agent must never accept inbound Server connections or poll the Master machine API for work.
-- Provision a dedicated NATS broker trust root on each Agent. Validate certificate chain, validity and server-authentication purpose; do not perform hostname matching. Do not reuse the browser HTTPS CA as the broker trust root.
+- Provision a dedicated NATS broker trust root on each Agent. Validate certificate chain, validity and server-authentication purpose; do not perform hostname matching. Do not use `InsecureSkipVerify` or disable chain validation. Do not reuse the browser HTTPS CA as the broker trust root.
 - Implement authenticated bootstrap and recovery without anonymous enrollment or a shared fleet credential. The exact bootstrap credential remains open; successful authorized enrollment must not require manual approval.
 - Issue a unique revocable device identity and map it to strictly scoped NATS subjects. Agents may receive only their own jobs/policies and publish only their own heartbeat, inventory, telemetry, acknowledgement and result events.
 - Implement Master NATS publishers/subscribers. The database remains the authoritative job/device/policy store; persist dispatch intent before publish.
