@@ -215,7 +215,7 @@ The integrated editor belongs in the authoring experience. It is not a separate 
 - SQLite remains the Server's local database direction.
 - The reference Server deployment remains Debian 13 on a Proxmox container or host; Docker Compose is not required.
 - Agents initiate outbound connections to the approved messaging tier; normal management traffic must follow the currently owner-approved Server/Agent transport architecture. Do not silently replace the approved transport with a different protocol.
-- HTTPS is required for browser/API ingress. Package binary streaming over HTTPS is a transfer-format choice, not permission to bypass the approved Agent messaging architecture. The actual package-delivery path must be reconciled with the approved NATS/TLS design before implementation.
+- Browser/API/Setup HTTP ingress uses HTTPS under DEC-052. Agent management traffic uses native NATS/TLS under DEC-053. JetStream Object Store is the selected direction for chunked policy/instruction package bytes; package manifest, immutable object-key convention, size limits, resumability and signature contract remain engineering details.
 - Euryphos is not a general software distribution platform.
 - A policy package must be completely downloaded and verified before execution.
 - The integrated authoring/editor experience is a product direction; a VS Code extension is later work.
@@ -235,7 +235,7 @@ The following are the next owner questions/design gates. These are not answered 
 8. **External group synchronization:** Which direction is authoritative for LDAP/AD/SCCM-sourced membership? How often does synchronization run, and what happens when the source becomes unavailable or a group is deleted externally?
 9. **Trust/key management:** Who can create/approve signing keys, where are private keys held, how are signatures verified offline, and how are revocation and key rotation handled?
 10. **Package contract:** Choose the package container/archive, manifest schema, content-addressing, compression, maximum package size, resumable-download behavior and platform applicability metadata.
-11. **Delivery transport:** Reconcile package transfer with the approved outbound Agent-to-NATS/TLS architecture. Determine whether NATS carries package bytes, carries authorization/metadata while the Agent downloads package bytes over HTTPS, or uses another explicitly approved design. Do not assume a direct Server-to-Agent HTTPS connection.
+11. **Delivery implementation:** Implement the approved JetStream Object Store path for chunked policy/instruction package bytes over the Agent's native NATS/TLS connection. Define package manifest, immutable object keys, size limits, resumability, authorization, digest/signature verification and retention. Do not add a direct inbound Server-to-Agent HTTPS connection.
 12. **Editor safety:** Define how untrusted/incomplete code is edited, tested and signed; separate draft/test credentials from production signing authority. Decide whether testing uses an isolated Agent/VM or a safe validation mode.
 13. **Conflict policy:** Define conflict severity, detection limits, warning/blocking behavior and how administrators resolve a conflict.
 14. **Status model:** Define exact state names and allowed transitions for delivery, execution, policy health, remediation and removal.
