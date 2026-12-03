@@ -2012,3 +2012,22 @@ The companion Agent repository was also inspected at source level. The Server an
 6. The current Server embeds schema migration logic and migration version records. The earlier owner preference against a separate migration SQL file should be respected, but compatibility and preservation of existing local data must be assessed before deciding whether the in-code schema upgrade path is retained, simplified or replaced. Do not delete schema history or reset databases as part of an unreviewed refactor.
 
 This is a source-level first pass, not a complete line-by-line audit or a test/CI qualification. Continue inspecting remaining packages, route handlers, platform-specific Agent providers, installer workflows, PKI/Setup, tests and CI before assigning final preserve/modify/replace/remove status.
+
+
+## Additional first-pass cross-checks — Console, groups, enrollment and authorization
+
+Further inspection of the Server routes, SQLite schema, embedded Console source and Agent platform providers confirms these additional gaps and foundations:
+
+- The current Console navigation and route handling expose Overview, Devices, Groups, Jobs and Maintenance. The approved distinct Policies, Deployments, Results and Instructions sections, plus separate Questions/Actions/Tasks authoring, are not present as product areas.
+- The current Console's Overview is fleet/device/audit focused. Device details expose normalized network, storage and service data, duplicate candidates and inventory history; these are useful foundations to preserve.
+- Static and dynamic rule-based groups exist. Dynamic memberships are refreshed during group create/update flows. The inspected code does not provide LDAP/Active Directory/SCCM import, external-source synchronization or a scheduled group-sync worker.
+- Job creation expands selected groups into job_targets at creation time. This is a one-time target snapshot; persistent policy-to-group assignment and background reconciliation for newly qualifying devices are not implemented.
+- The current account model and database constraint support only admin and enroller roles. The authorization wrapper primarily requires an administrator session; granular per-capability permissions and user/group permission assignment are not implemented.
+- Current enrollment accepts an administrator/enroller username and password, creates a device bearer token and marks the device pending approval. The Console exposes Approve/Revoke. This conflicts with the approved restricted shared-bootstrap flow, Server-issued device identity and no second manual approval after valid authorized enrollment.
+- The main branch Server runtime still has opt-in HTTPS and a default plaintext compatibility API listener; the embedded Console JavaScript also contains HTTP-to-port-80 API behavior. This conflicts with DEC-052 first-launch HTTPS-only HTTP ingress and must be corrected before production.
+- The Server schema includes a substantial device inventory model, duplicate-candidate tracking, merge operations, normalized network/storage/service/software inventory, inventory history and audit. Preserve these foundations while checking field completeness and collection freshness against the owner requirements.
+- The Agent has Linux and Windows inventory-provider files. The Linux provider and Windows provider need separate field-by-field review against the complete hardware, OS, network, BIOS, battery and privacy matrix; the existence of both files is not proof of full platform coverage.
+- General software install/uninstall actions are exposed in the legacy Server job allow-list, while the Agent reports those executors as not implemented. General application distribution is explicitly outside Euryphos scope; remove or redesign those legacy action surfaces during the product-model rework. Patch management remains a separate management capability and must not be conflated with general software distribution.
+- The current Server/Agent generic job protocol has useful per-device claims, receive-lease recovery, execution heartbeats, terminal result handling and stale-job alert review. Preserve and adapt these reliability mechanisms where they fit the new instruction model; do not mistake them for TTL or force-cancel support.
+
+These findings remain preliminary until all route handlers, group rule evaluators, auth/session paths, platform-specific inventory providers, installers and tests are reviewed.
