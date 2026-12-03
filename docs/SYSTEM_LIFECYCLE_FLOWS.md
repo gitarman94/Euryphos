@@ -494,55 +494,31 @@ Device presence and job staleness are separate concepts:
 
 Duplicate matching uses normalized SMBIOS UUID as a strong signal and serial + manufacturer + model as a fallback. Placeholder identifiers must not be treated as reliable matches. An administrator reviews candidates and selects a canonical device.
 
-## 10. Job lifecycle: create, claim, execute, report and reconcile
+## 10. Job lifecycle: durable state and push delivery over NATS
 
-**Server implemented:** job creation/targeting, claims, attempts, stale alerts, claim resolution and audit.  
-**Agent implemented:** inventory refresh and constrained service control executors, local in-flight job journal and result reporting.  
-**Missing:** most management executors, push delivery, robust automatic retry and complete live operational qualification.
+**OWNER-APPROVED TARGET:** the Master stores the job and per-device target state first, then publishes a command to the target Agent's subject over NATS. The Agent receives it on its existing outbound connection; there is no polling and no inbound connection from Master. The Agent validates and journals the command, acknowledges receipt, reports start/progress, executes the typed action and publishes the result. The Master validates correlation/attempt identity, commits the result and sends the final acknowledgement.
 
-~~~mermaid
-flowchart TD
-    Admin["Administrator selects action and targets"] --> Validate["Server authorizes request and validates action"]
-    Validate --> Snapshot["Resolve eligible devices and save immutable target snapshot"]
-    Snapshot --> Queue["Persist job and per-device queued targets"]
-    Queue --> Poll["Agent polls for one eligible job"]
-    Poll --> Claim{"Eligible target available?"}
-    Claim -->|"No"| Wait["Wait for next polling cycle"]
-    Claim -->|"Yes"| Claimed["Atomically assign claim ID and attempt"]
-    Claimed --> Deliver["Return job payload and claim metadata"]
-    Deliver --> Journal["Agent records received state locally"]
-    Journal --> Started["Agent reports started with claim ID"]
-    Started --> Current{"Claim still current?"}
-    Current -->|"No"| Stale["Reject stale claim; Agent retains journal"]
-    Current -->|"Yes"| Execute["Validate parameters and execute supported action"]
-    Execute --> Outcome{"Execution outcome"}
-    Outcome -->|"Completed or failed"| Result["Persist final result locally"]
-    Outcome -->|"Unsupported"| Unsupported["Prepare executor-not-implemented result"]
-    Outcome -->|"Interrupted / uncertain"| Unknown["Keep journal; outcome remains unknown"]
-    Unsupported --> Result
-    Result --> Submit["POST result using same claim ID"]
-    Submit --> Verify["Server validates current claim and result"]
-    Verify --> Commit["Commit terminal outcome and audit"]
-    Commit --> Ack["Acknowledge result"]
-    Ack --> Clear["Agent clears acknowledged journal"]
-    Clear --> UI["Console shows per-device result"]
-~~~
+Reliability rules:
+- The database is authoritative for jobs, policy versions, attempts and outcomes.
+- NATS Core provides live routing, not offline retention. Master outbox state and Agent durable journals retain work across disconnects.
+- Stable message, job, target and attempt identifiers support deduplication and stale-message rejection.
+- Master republishes outstanding work after an Agent reconnect/resume event. Agent resends journaled acknowledgements/results after reconnect.
+- A received acknowledgement is not an execution result. Start, progress, completion and verification remain distinct states.
+- Unknown outcomes for non-idempotent actions are reconciled; they are never blindly replayed.
+- JetStream may be adopted for specific retained/replicated workloads after capacity and topology are tested. Do not create one durable consumer per Agent by default.
 
+### Intended command/result sequence
 
+1. Administrator submits an authorized operation; Master validates it and writes the immutable target set and job rows to the database.
+2. Master dispatcher reads eligible durable targets and publishes a device-scoped command over NATS.
+3. Agent receives, authenticates and validates the command, persists its local journal and publishes `received`.
+4. Master commits the receipt and publishes the `start` authorization/acknowledgement.
+5. Agent executes a supported typed action and publishes progress and a terminal result with stable IDs.
+6. Master verifies the current attempt and device identity, commits the result and audit event, then acknowledges it.
+7. Agent clears only the locally journaled entry that the Master has acknowledged.
+8. If disconnected, the Agent reconnects to NATS, publishes a resume event, and the Master replays eligible outstanding work from durable state. Duplicate messages are safe because IDs and action-specific idempotency rules are enforced.
 
-### Current job request/result rules
-
-The documented Agent API includes:
-- POST /api/v1/enrollment
-- POST /api/v1/devices/{id}/heartbeat
-- POST /api/v1/devices/{id}/inventory
-- GET /api/v1/devices/{id}/jobs/next
-- POST /api/v1/devices/{id}/jobs/{job}/result
-- GET /api/v1/devices/{id}/jobs/{job}/claims/{claim}
-
-The Agent polls approximately every 30 seconds and claims at most one job per poll. The server assigns a claim ID and attempt number. Old claim results are rejected; duplicate terminal results for the same claim and same outcome can be acknowledged as already recorded. This does not guarantee exactly-once execution.
-
-The Agent persists job phases in its protected configuration. After an interrupted action, it retains the journal until server-side claim reconciliation authorizes retirement; uncertain actions are not replayed automatically.
+**CURRENT IMPLEMENTATION:** the Agent currently polls the HTTPS/HTTP job API approximately every 30 seconds and claims one target per poll. The Server provides durable target/claim state and the Agent has a local job journal, but persistent NATS delivery, publish acknowledgements, reconnect replay and message deduplication are not implemented. Current source behavior must not be mistaken for the target contract.
 
 ### Current executor coverage
 
@@ -565,7 +541,7 @@ The server may validate or queue an action name even when the current Agent cann
 - The Agent persists received/starting/executing/reporting phases.
 - An uncertain in-progress action is reported as unknown rather than automatically replayed.
 - Current retry after an operator resolution is manual and limited to selected safe operations.
-- No immediate push channel delivers operator decisions to a running Agent.
+- The current HTTP implementation has no immediate push channel. DEC-053's target NATS connection is persistent and delivers server-originated messages while connected.
 - General automatic retry/backoff/jitter, job expiry, cancellation/pause, per-action idempotency and full network partition recovery are incomplete.
 
 ## 11. Certificate Authority and certificate lifecycle
@@ -634,39 +610,43 @@ This policy is not yet implemented as a complete configurable lifecycle. Do not 
 
 The Agent-side staging, proof-of-possession activation and complete end-to-end revocation/recovery lifecycle remain incomplete. CA root/intermediate backup interoperability and disaster recovery require real qualification.
 
-## 12. NATS and point-to-point messaging state
+## 12. NATS message switching and horizontal scale
 
-NATS is not currently the Agent command channel.
+NATS is the Agent connection and message-routing tier. It should not be treated as a small optional utility hidden inside the Master process.
 
-~~~mermaid
-flowchart LR
-    Setup["Setup provisions local broker identity and configuration"] --> Broker["NATS broker on Master host"]
-    Master["Master service"] -->|"mTLS health probe only today"| Broker
-    Broker --> ACL["NATS validates identity and health-probe subject ACL"]
-    ACL --> Probe["Authorized probe round trip"]
-    Probe --> Master
-    Agent["Euryphos-Agent"] -->|"Outbound HTTPS API requests"| Master["Master machine API"]
-    Remote["Dedicated NATS broker node(s)"] -. "Owner-directed placement option; remote support not implemented" .-> Master
-~~~
+### Deployment shapes
 
+- **Small:** one host runs Master, local SQLite and one NATS server. This keeps installation simple while retaining separate processes and identities.
+- **Growing fleet:** Master, database and NATS are placed on separate hosts or service pools. NATS capacity is expanded independently by adding broker nodes/clusters; Master application workers do not terminate all Agent sockets.
+- **Large / multi-region:** each region or workload partition has one or more NATS clusters. NATS gateways connect independent clusters into a supercluster. Do not stretch one full-mesh cluster across every site or region.
+- **Restricted edge networks:** an optional NATS leaf node at a site can create one outbound broker link to a regional cluster. This is a site-level network adapter, not one leaf server per endpoint.
 
+Agents connect to multiple advertised seed URLs for their assigned broker cluster. NATS client reconnect and server discovery are used where the network permits. A layer-4 TCP load balancer may provide an initial entry point, but clients must still have reachable broker URLs for reconnection. Do not put an HTTP reverse proxy in the raw NATS TCP path.
 
-What is present:
-- Pinned NATS server packaging and dedicated OS account.
-- Protected configuration path and loopback-only mTLS contract.
-- Master client mTLS setup and an authorized health probe.
-- Operator-confirmed activation and recovery transactions.
-- Narrow subject ACL for the health probe.
+### Capacity and network limits
 
-What is not present:
-- Agent connections to NATS.
-- Per-device persistent subscriptions or delivery subjects.
-- Business command/event producers and consumers.
-- Agent online/offline connection state through a persistent broker session.
-- Durable command delivery, acknowledgement and reconnection through NATS.
-- Cluster routes or multi-node broker operation.
+The NATS server default `max_connections` is 65,536 per server process; it can be raised. This is a configurable safety limit, not a universal physical maximum. NATS documentation describes multi-cluster/supercluster topologies capable of supporting many millions of connections, but Euryphos has no measured capacity yet.
 
-The existing HTTP heartbeat/job-poll path is the active Agent communication model. Persistent NATS Agent messaging is a future transport milestone, not a currently available feature. It should be implemented only after per-device identity and live mTLS qualification are stable, and only with explicit per-device authorization rather than a shared fleet credential.
+One NIC and one TCP listening port can carry many thousands of persistent connections. A TCP port is not a one-connection slot: the operating system distinguishes sessions by their connection tuples. NIC count is driven by network throughput, packet rate, redundancy and hardware capacity, not a fixed endpoint count. On endpoint egress networks, NAT/firewall connection tracking and source-port allocation can become separate limits when many Agents share a small number of public egress addresses.
+
+Capacity per broker node is determined by:
+- open file-descriptor limits and kernel socket limits;
+- per-connection process and kernel memory, TCP buffers and subscription state;
+- TLS handshake CPU and reconnect storms after outages;
+- packet rate, heartbeat/keepalive frequency, payload size and total messages/second;
+- slow subscribers, pending bytes, backpressure and queue growth;
+- network bandwidth and NIC/CPU/NUMA performance;
+- broker cluster routing, gateway traffic and failure/rebalance behavior.
+
+Do not size from connection count alone. Benchmark idle connected Agents, normal heartbeat load, inventory bursts, command fan-out, result bursts, reconnect storms and broker-node loss. Report the tested number of persistent Agents per node/cluster and the resulting topology; do not claim "millions" until that workload is measured.
+
+### Durable delivery boundary
+
+Core NATS is an at-most-once live switch and does not store messages for disconnected subscribers. The first Euryphos delivery design should keep durable job/policy state and a dispatch outbox in the database, keep an Agent-side durable journal, and implement receipt/start/result acknowledgements, replay on reconnect and deduplication. JetStream is available for bounded retained streams and replicated storage; it must be introduced only for defined workloads and tested within each cluster. JetStream replication is intra-cluster; gateways join independent clusters but do not turn them into one shared JetStream replication group.
+
+### Current implementation status
+
+The repository currently packages NATS locally and performs a Master mTLS health probe. NATS binds to loopback and has no Agent client traffic, no business subjects, no external/clustered broker deployment and no measured scale results. The approved next work is to implement the Agent connection and Master broker integration, then multi-node cluster/gateway topology and load qualification. Do not report this target as implemented.
 
 ## 13. Deployment, upgrade, backup and restore lifecycle
 
