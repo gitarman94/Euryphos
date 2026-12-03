@@ -81,8 +81,9 @@ for tool in syft grant; do
     echo "Official SBOM checksum mismatch for $asset" >&2
     exit 1
   }
-  jq -r '.artifacts[]? | select(.type == "go-module" and .version != "" and .version != "UNKNOWN" and (.name | contains("."))) | "\(.name)@\(.version)"' "$ARTIFACT_DIR/$asset" >> "$ARTIFACT_DIR/tool-modules.txt"
+  jq -r '.artifacts[]? | select(.type == "go-module" and .version != "" and .version != "UNKNOWN" and (.name | split("/")[0] | contains("."))) | "\(.name)@\(.version)"' "$ARTIFACT_DIR/$asset" >> "$ARTIFACT_DIR/tool-modules.txt"
 done
+printf 'golang.org/x/vuln@%s\n' "$GOVULNCHECK_VERSION" >> "$ARTIFACT_DIR/tool-modules.txt"
 
 # Download exact source trees for every project and scanner module. The
 # module cache also contains Go toolchains and download archives, so do not
@@ -105,10 +106,11 @@ while IFS= read -r module_version; do
   cp -a "$module_dir/." "$LICENSE_SCAN_DIR/$target_name/"
 done < "$ARTIFACT_DIR/all-modules.txt"
 
-# Generate machine-readable SBOMs for the complete repository/module graph.
+# Generate machine-readable SBOMs for the complete repository/module graph and
+# the exact govulncheck binary used by this pipeline.
 syft dir:. -o spdx-json="$ARTIFACT_DIR/euryphos-server.spdx.json"
 syft dir:. -o cyclonedx-json="$ARTIFACT_DIR/euryphos-server.cyclonedx.json"
-# The Go binary scanner itself is also included in the toolchain inventory.
+syft "$TOOLS_DIR/bin/govulncheck" -o spdx-json="$ARTIFACT_DIR/govulncheck.spdx.json"
 # Grant fails closed for unlicensed, unknown or non-allowlisted Go modules.
 syft "dir:$LICENSE_SCAN_DIR" -o spdx-json="$ARTIFACT_DIR/go-module-sources.spdx.json"
 grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/go-module-sources.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/module-license-report.txt"
