@@ -66,8 +66,8 @@ func TestDeviceCertificateRenewalStagesAndRetriesIdempotently(t *testing.T) {
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
 	addDeviceMTLSCertificateRecord(t, server, deviceID, cert, now)
-	// The shared PKI fixture issues 90-day leaves. Move the persisted active
-	// expiry into the 30-day renewal window and call the business handler
+	// The shared PKI fixture issues 90-day service leaves. Move the persisted active
+	// expiry inside the default 90-day endpoint renewal window and call the handler
 	// directly here; the separate mTLS test verifies route authentication.
 	activeExpiry := now.Add(10 * 24 * time.Hour)
 	if _, err := server.db.Exec("UPDATE device_certificate_identities SET expires_at=? WHERE device_id=?",
@@ -146,7 +146,7 @@ func TestDeviceCertificateRenewalStagesAndRetriesIdempotently(t *testing.T) {
 	}
 }
 
-func TestDeviceCertificateRenewalRequiresThirtyDayWindow(t *testing.T) {
+func TestDeviceCertificateRenewalRequiresDefaultNinetyDayWindow(t *testing.T) {
 	now := time.Now().UTC()
 	const deviceID = "device_renewal_window"
 	cert := newDeviceMTLSTestPKI(t, deviceID, now)
@@ -178,7 +178,7 @@ func TestDeviceCertificateRenewalRequiresThirtyDayWindow(t *testing.T) {
 	}
 	notDue := makeRequest()
 	if notDue.Code != http.StatusConflict || !strings.Contains(notDue.Body.String(), "device_certificate_renewal_not_due") {
-		t.Fatalf("renewal outside the 30-day window status=%d body=%s", notDue.Code, notDue.Body.String())
+		t.Fatalf("renewal outside the 90-day window status=%d body=%s", notDue.Code, notDue.Body.String())
 	}
 
 	if _, err := server.db.Exec("UPDATE device_certificate_identities SET expires_at=? WHERE device_id=?",
@@ -188,6 +188,43 @@ func TestDeviceCertificateRenewalRequiresThirtyDayWindow(t *testing.T) {
 	expired := makeRequest()
 	if expired.Code != http.StatusConflict || !strings.Contains(expired.Body.String(), "current_device_certificate_expired") {
 		t.Fatalf("expired current certificate renewal status=%d body=%s", expired.Code, expired.Body.String())
+	}
+}
+
+func TestDeviceCertificateRenewalWindowUsesCustomerSetting(t *testing.T) {
+	now := time.Now().UTC()
+	const deviceID = "device_renewal_configured_window"
+	cert := newDeviceMTLSTestPKI(t, deviceID, now)
+	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
+	defer cleanup()
+	addDeviceMTLSCertificateRecord(t, server, deviceID, cert, now)
+	ctx := context.Background()
+	config, err := NewConfigManager(ctx, server.db)
+	if err != nil { t.Fatal(err) }
+	server.config = config
+	if _, err := server.db.Exec("UPDATE device_certificate_identities SET expires_at=? WHERE device_id=?",
+		now.Add(60*24*time.Hour).Format(time.RFC3339Nano), deviceID); err != nil { t.Fatal(err) }
+	server.deviceCertificateIssuer = func(requestDeviceID string, csrPEM []byte, issuedAt time.Time) ([]byte, error) {
+		identity := pki.Identity{Purpose: pki.PurposeEndpointDevice, Service: "agent", NodeID: requestDeviceID}
+		leafPEM, err := pki.IssueServiceCertificateWithLifetime(
+			cert.issuerPEM, cert.intermediateKey, csrPEM, identity, issuedAt, 365*24*time.Hour,
+		)
+		if err != nil { return nil, err }
+		return append(append([]byte(nil), leafPEM...), cert.issuerPEM...), nil
+	}
+	csrPEM := newEndpointRenewalCSR(t, deviceID)
+	handler := http.HandlerFunc(server.stageDeviceCertificateRenewal)
+
+	if _, err := config.Set(ctx, "pki.endpoint_certificate_renewal_window_days", 30, "test-admin"); err != nil { t.Fatal(err) }
+	notDue := sendDeviceCertificateRenewalRequest(t, handler, deviceID, cert, csrPEM, true)
+	if notDue.Code != http.StatusConflict || !strings.Contains(notDue.Body.String(), "device_certificate_renewal_not_due") {
+		t.Fatalf("60-day expiry must be outside configured 30-day window: status=%d body=%s", notDue.Code, notDue.Body.String())
+	}
+
+	if _, err := config.Set(ctx, "pki.endpoint_certificate_renewal_window_days", 90, "test-admin"); err != nil { t.Fatal(err) }
+	due := sendDeviceCertificateRenewalRequest(t, handler, deviceID, cert, csrPEM, true)
+	if due.Code != http.StatusCreated {
+		t.Fatalf("60-day expiry must be inside configured 90-day window: status=%d body=%s", due.Code, due.Body.String())
 	}
 }
 
