@@ -43,6 +43,8 @@ var serverSettingDefaults = []settingDefinition{
 	{Key: "agents.default_checkin_interval_seconds", Default: "30", ValueType: "integer", Category: "agents", Description: "Suggested default agent check-in interval; local agent policy and configuration remain authoritative.", MinInt: 5, MaxInt: 3600},
 	{Key: "jobs.default_timeout_seconds", Default: "14400", ValueType: "integer", Category: "jobs", Description: "Default endpoint job execution timeout.", MinInt: 60, MaxInt: 86400},
 	{Key: "jobs.default_retry_limit", Default: "3", ValueType: "integer", Category: "jobs", Description: "Default retry limit for actions explicitly marked safe to retry.", MinInt: 0, MaxInt: 20},
+	{Key: "pki.endpoint_certificate_lifetime_days", Default: "365", ValueType: "integer", Category: "certificates", Description: "Lifetime in days for newly issued endpoint device certificates.", MinInt: 1, MaxInt: 3650, RuntimeBound: true},
+	{Key: "pki.endpoint_certificate_renewal_window_days", Default: "90", ValueType: "integer", Category: "certificates", Description: "Days before endpoint certificate expiry when automatic renewal becomes eligible.", MinInt: 1, MaxInt: 3650, RuntimeBound: true},
 }
 
 type ServerSetting struct {
