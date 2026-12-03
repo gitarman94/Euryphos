@@ -2200,3 +2200,8 @@ The initial PR #58 run failed from malformed Go string concatenation in the corr
 ## Administrator-disable transaction guard — 2026-12-03
 
 **Classification: FIX.** `disableUser` previously counted active administrators before opening its write transaction. Two concurrent disable requests could both observe multiple active administrators and then invalidate the last-admin invariant. The first write is now a single conditional SQLite `UPDATE` whose predicate includes the active-admin count. SQLite serializes that write before the count is evaluated, preventing two concurrent requests from both acting on the same stale count. Rejected requests are classified afterward without writing a success audit event. Added `TestDisableUserProtectsLastActiveAdministratorInsideTransaction` and `TestConcurrentAdministratorDisableLeavesOneActiveAdministrator`. Fresh CI is required before merge.
+
+
+## Self-disable audit actor attribution — 2026-12-03
+
+**Classification: FIX.** `disableUser` revoked the target's browser sessions before calling `sessionUserID`, so a non-primary administrator disabling their own account lost the actor ID in the success audit row. The handler now captures the actor before revocation. Added `TestSelfDisableAuditRetainsActorIdentityAfterSessionRevocation`, which exercises a real cookie/CSRF-authenticated self-disable and verifies the audit row retains the acting user's ID. Fresh CI is required before merge.
