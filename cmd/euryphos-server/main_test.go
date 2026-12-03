@@ -1180,6 +1180,25 @@ func TestDynamicGroupMembershipRemovesWhenAttributeIsCleared(t *testing.T) {
 	if after != 0 {
 		t.Fatalf("stale dynamic membership remained after its attribute was cleared; membership count=%d", after)
 	}
+
+	// A blank attribute must not satisfy "not equal" either.
+	negativeRaw := performRequest(t, handler, http.MethodPost, "/api/v1/groups", "admin-test-token",
+		`{"name":"Non-Windows Devices","group_type":"dynamic","match_operator":"all","rules":[{"field":"os_family","operator":"ne","value":"windows"}]}`,
+		http.StatusCreated)
+	var negativeGroup struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(negativeRaw, &negativeGroup); err != nil || negativeGroup.ID < 1 {
+		t.Fatalf("invalid negative group creation response: %s (%v)", negativeRaw, err)
+	}
+	var negativeMemberships int
+	if err := db.QueryRow("SELECT count(*) FROM device_group_memberships WHERE group_id=? AND device_id=?",
+		negativeGroup.ID, "nullable-device").Scan(&negativeMemberships); err != nil {
+		t.Fatal(err)
+	}
+	if negativeMemberships != 0 {
+		t.Fatalf("blank inventory attribute incorrectly matched a not-equal rule; membership count=%d", negativeMemberships)
+	}
 }
 
 func TestDynamicGroupUpdateAndGroupTargetedJobs(t *testing.T) {
