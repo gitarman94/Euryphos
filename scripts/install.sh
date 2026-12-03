@@ -242,85 +242,38 @@ offer_container_reboot() {
 }
 
 show_web_access() {
-  local listen_addr port api_addr api_port addresses ip found=0 cookie_secure api_host api_base
-  local https_enabled https_addr https_port https_name
-  listen_addr="$(read_env_value EURYPHOS_LISTEN)"
-  listen_addr="${listen_addr:-:8080}"
-  port="${listen_addr##*:}"
-  api_addr="$(read_env_value EURYPHOS_API_LISTEN)"
-  api_addr="${api_addr:-:80}"
-  api_port="${api_addr##*:}"
-  cookie_secure="$(read_env_value EURYPHOS_COOKIE_SECURE)"
-  https_enabled="$(read_env_value EURYPHOS_HTTPS_ENABLED)"
-  https_enabled="${https_enabled,,}"
+  local https_addr https_port https_name url
   https_addr="$(read_env_value EURYPHOS_HTTPS_LISTEN)"
-  https_addr="${https_addr:-:443}"
   https_port="${https_addr##*:}"
   https_name="$(read_env_value EURYPHOS_HTTPS_SERVER_NAME)"
+  url="https://${https_name}"
+  [[ "$https_port" == "443" ]] || url="https://${https_name}:${https_port}"
   ui_section "5/5  Installation complete"
   if systemctl is-active --quiet "$SERVICE" 2>/dev/null; then
-    ui_ok "Euryphos service is active; listener health checks passed."
+    ui_ok "Euryphos service is active; the HTTPS application health checks passed."
   else
-    ui_warn "The update is staged; the service was inactive before upgrade and remains stopped."
+    ui_warn "The updated service remains stopped because it was inactive before maintenance."
     ui_warn "Start it when ready with: systemctl start $SERVICE"
   fi
   printf '  Service:  systemctl status %s\n' "$SERVICE"
   printf '  Logs:     journalctl -u %s -f\n' "$SERVICE"
-  printf '  Accounts: local user accounts; manage them in Access.\n'
-  printf '  %sWeb and API access%s\n' "$UI_BOLD" "$UI_RESET"
-  addresses="$(hostname -I 2>/dev/null || true)"
-  for ip in $addresses; do
-    case "$ip" in *:*|127.*|169.254.*) continue ;; esac
-    api_host="$ip"
-    if [[ "$https_enabled" == "true" || "$https_enabled" == "1" || "$https_enabled" == "t" ]]; then
-      if [[ "$https_port" == "443" ]]; then
-        printf '  Browser:  https://%s/login\n' "${https_name:-<certificate-name>}"
-      else
-        printf '  Browser:  https://%s:%s/login\n' "${https_name:-<certificate-name>}" "$https_port"
-      fi
-    else
-      printf '  Web UI:   http://%s:%s/login\n' "$ip" "$port"
-    fi
-    if [[ "$api_port" == "80" ]]; then
-      api_base="http://${api_host}"
-    else
-      api_base="http://${api_host}:${api_port}"
-    fi
-    printf '  Agent/Setup API: %s\n' "$api_base"
-    found=1
-  done
-  if (( found == 0 )); then
-    if [[ "$https_enabled" == "true" || "$https_enabled" == "1" || "$https_enabled" == "t" ]]; then
-      if [[ "$https_port" == "443" ]]; then
-        printf '  Browser:  https://%s/login\n' "${https_name:-<certificate-name>}"
-      else
-        printf '  Browser:  https://%s:%s/login\n' "${https_name:-<certificate-name>}" "$https_port"
-      fi
-    else
-      printf '  Web UI:   http://<CT-IPv4>:%s/login\n' "$port"
-    fi
-    if [[ "$api_port" == "80" ]]; then
-      printf '  Agent/Setup API: http://<CT-IPv4>\n'
-    else
-      printf '  Agent/Setup API: http://<CT-IPv4>:%s\n' "$api_port"
-    fi
-    printf '  Find the CT IPv4 address in Proxmox or run: ip -4 -brief address\n'
-  fi
-  if [[ "$https_enabled" == "true" || "$https_enabled" == "1" || "$https_enabled" == "t" ]]; then
-    ui_ok "Browser HTTPS is enabled; secure session cookies are enforced."
-    ui_warn "The agent/Setup API remains plaintext HTTP on TCP ${api_port}; restrict it to trusted networks."
-    ui_warn "IPv4-only listeners: browser HTTPS TCP ${https_port}; agent/Setup API TCP ${api_port}."
-  elif [[ "$cookie_secure" == "true" ]]; then
+  printf '  Console:  %s/login\n' "$url"
+  printf '  Agent API: %s\n' "$url"
+  printf '  Setup API: %s\n' "$url"
+  printf '  HTTPS:    mandatory; TCP port 80 is not used by Euryphos.\n'
+  if [[ "$HTTPS_CERTIFICATE_TYPE" == "self_signed" ]]; then
     printf '\n'
-    ui_warn "Secure cookies are enabled. Authenticated browser sessions require HTTPS."
-    ui_warn "Use a trusted HTTPS reverse proxy before normal browser login or external exposure."
-    ui_warn "Both listeners are IPv4-only: web UI TCP ${port}; agent/API TCP ${api_port}."
+    ui_warn "A standalone self-signed HTTPS server certificate is active."
+    ui_warn "Establish trust for this exact certificate on administrator browsers and each Agent; never bypass certificate warnings."
+    printf '  Export public certificate: sudo %s/current/euryphos-pki export-master-certificate\n' "$INSTALL_ROOT"
+    printf '  Agent install option:      --server-ca-file <copied-server-certificate.pem>\n'
+    printf '  Certificate fingerprint:  %s\n' "${HTTPS_CERT_FINGERPRINT:-inspect in Maintenance → Certificates}"
   else
-    printf '\n'
-    ui_warn "Secure cookies are disabled. Use the HTTP UI/API only on an isolated trusted network; enable HTTPS before exposure."
-    ui_warn "Both listeners are IPv4-only: web UI TCP ${port}; agent/API TCP ${api_port}."
+    ui_ok "A CA-issued HTTPS server certificate is active; clients must retain normal chain and hostname validation."
   fi
-  ui_warn "Do not expose raw HTTP listeners directly to the public internet."
+  printf '\n'
+  ui_info "Use the exact HTTPS name above when enrolling Agents; it must match the server certificate SAN."
+  printf '  CT address: ip -4 -brief address\n'
 }
 
 case "$MODE" in
@@ -464,11 +417,17 @@ restore_database() {
 
   if [[ "$service_was_active" -eq 1 ]]; then
     systemctl start "$SERVICE" || true
-    api_addr="$(awk -F= '$1 == "EURYPHOS_API_LISTEN" { value=substr($0,index($0,"=")+1) } END { print value }' "$ENV_FILE")"
-    api_port="${api_addr##*:}"
-    [[ "$api_port" =~ ^[0-9]+$ ]] || api_port=80
+    https_addr="$(read_env_value EURYPHOS_HTTPS_LISTEN)"
+    https_name="$(read_env_value EURYPHOS_HTTPS_SERVER_NAME)"
+    https_port="${https_addr##*:}"
+    trust_bundle="${CONFIG_DIR}/pki/services/master/tls.crt"
+    bind_host="${https_addr%:*}"
+    case "$bind_host" in ""|0.0.0.0|::) probe_ip="127.0.0.1" ;; *) probe_ip="$(getent ahostsv4 "$bind_host" | awk 'NR==1 {print $1}')" ;; esac
+    [[ -s "$trust_bundle" && -n "$https_name" && -n "$probe_ip" && "$https_port" != "80" ]] ||
+      die "Cannot safely verify the restored database because the mandatory HTTPS trust configuration is incomplete."
+    healthy=0
     for attempt in $(seq 1 45); do
-      if curl -4 -fsS --max-time 2 "http://127.0.0.1:$api_port/api/health" >/dev/null 2>&1; then healthy=1; break; fi
+      if curl -4 -fsS --noproxy '*' --cacert "$trust_bundle" --resolve "${https_name}:${https_port}:${probe_ip}" --max-time 2 "https://${https_name}:${https_port}/api/health" | jq -e '.status == "ok"' >/dev/null 2>&1; then healthy=1; break; fi
       sleep 1
     done
     if [[ "$healthy" -ne 1 ]]; then
@@ -480,7 +439,7 @@ restore_database() {
       systemctl start "$SERVICE" || true
       die "The restored database failed its health check. The pre-restore database was restored instead."
     fi
-    ui_ok "Database restored, service restarted, and the local API health check passed."
+    ui_ok "Database restored, service restarted, and the verified HTTPS API health check passed."
   else
     ui_ok "Database restored. The service was inactive before restore and remains stopped."
     ui_info "Start and verify the service when ready: systemctl start $SERVICE"
@@ -803,8 +762,6 @@ else
   tmp_config="$(mktemp "${CONFIG_DIR}/euryphos.env.XXXXXX")"
   cat > "$tmp_config" <<EOF
 EURYPHOS_DB_PATH=${DATA_DIR}/euryphos.db
-EURYPHOS_LISTEN=0.0.0.0:8080
-EURYPHOS_API_LISTEN=0.0.0.0:80
 EURYPHOS_AUTO_MIGRATE=true
 EURYPHOS_COOKIE_SECURE=true
 EURYPHOS_NATS_ENABLED=false
@@ -818,6 +775,45 @@ fi
 read_env_value() {
   local key="$1"
   awk -F= -v key="$key" '$1 == key { value=substr($0,index($0,"=")+1) } END { print value }' "$ENV_FILE"
+}
+
+detect_default_https_name() {
+  local fqdn address
+  fqdn="$(hostname -f 2>/dev/null || true)"
+  case "$fqdn" in ""|localhost|localhost.*) fqdn="" ;; esac
+  if [[ -n "$fqdn" && "$fqdn" == *.* ]]; then
+    printf '%s' "$fqdn"
+    return 0
+  fi
+  address="$(hostname -I 2>/dev/null | tr ' ' '\n' | awk '$0 ~ /^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$/ && $0 !~ /^127[.]/ && $0 !~ /^169[.]254[.]/ {print; exit}')"
+  [[ -n "$address" ]] || die "Could not determine a usable HTTPS DNS name or IP. Set EURYPHOS_HTTPS_SERVER_NAME in $ENV_FILE and rerun."
+  printf '%s' "$address"
+}
+
+configure_https_only_environment() {
+  local https_addr https_name port temporary
+  https_addr="${EURYPHOS_HTTPS_LISTEN:-$(read_env_value EURYPHOS_HTTPS_LISTEN)}"
+  https_addr="${https_addr:-0.0.0.0:443}"
+  port="${https_addr##*:}"
+  [[ "$port" =~ ^[0-9]{1,5}$ && "$port" -ge 1 && "$port" -le 65535 ]] ||
+    die "EURYPHOS_HTTPS_LISTEN must end with a valid TCP port number."
+  [[ "$port" != "80" ]] || die "TCP port 80 is prohibited for every Euryphos application listener."
+  https_name="${EURYPHOS_HTTPS_SERVER_NAME:-$(read_env_value EURYPHOS_HTTPS_SERVER_NAME)}"
+  https_name="${https_name:-$(detect_default_https_name)}"
+  [[ "$https_name" != *[[:space:]/?#@]* && -n "$https_name" ]] ||
+    die "EURYPHOS_HTTPS_SERVER_NAME must be one DNS name or IP address without whitespace, path, query or credentials."
+  temporary="$(mktemp "${CONFIG_DIR}/euryphos.env.XXXXXX")"
+  awk -F= '$1 !~ /^EURYPHOS_(LISTEN|API_LISTEN|HTTPS_ENABLED|HTTPS_LISTEN|HTTPS_SERVER_NAME|COOKIE_SECURE)$/' "$ENV_FILE" > "$temporary" ||
+    { rm -f "$temporary"; die "Could not stage HTTPS-only server configuration."; }
+  {
+    printf '\nEURYPHOS_HTTPS_LISTEN=%s\n' "$https_addr"
+    printf 'EURYPHOS_HTTPS_SERVER_NAME=%s\n' "$https_name"
+    printf 'EURYPHOS_COOKIE_SECURE=true\n'
+  } >> "$temporary"
+  chown root:root "$temporary"
+  chmod 0600 "$temporary"
+  mv -f "$temporary" "$ENV_FILE"
+  log "Configured one HTTPS-only application origin at https://$https_name (port $port); retired HTTP listener settings."
 }
 
 # The online-presence and stale-job values now live in the database-backed
@@ -969,19 +965,14 @@ if grep -qE '^EURYPHOS_(ADMIN|ENROLLMENT)_TOKEN=' "$ENV_FILE"; then
   log "Removed retired global administrator and enrollment tokens."
 fi
 
-if ! grep -q '^EURYPHOS_API_LISTEN=' "$ENV_FILE"; then
-  printf '\nEURYPHOS_API_LISTEN=0.0.0.0:80\n' >> "$ENV_FILE"
-  chown root:root "$ENV_FILE"
-  chmod 0600 "$ENV_FILE"
-  log "Added the API listener on TCP port 80; existing secrets and database settings were preserved."
-fi
-
 if ! grep -q '^EURYPHOS_NATS_ENABLED=' "$ENV_FILE"; then
   printf '\nEURYPHOS_NATS_ENABLED=false\n' >> "$ENV_FILE"
   chown root:root "$ENV_FILE"
   chmod 0600 "$ENV_FILE"
   log "Added the disabled-by-default NATS client setting; no broker will be started or contacted."
 fi
+
+configure_https_only_environment
 
 DB_PATH="$(read_env_value EURYPHOS_DB_PATH)"
 DB_PATH="${DB_PATH:-${DATA_DIR}/euryphos.db}"
@@ -1208,9 +1199,25 @@ if ! su -s /bin/sh euryphos -c 'test -x "$1" && test -r "$1"' sh "${NEW_RELEASE}
 fi
 log "Verified that the euryphos service account can access the server binary."
 
-# Apply the narrowly defined legacy PKI ownership transition only after the
-# upgrade approval above and before the candidate service is restarted.
-"${NEW_RELEASE}/euryphos-pki" ensure-layout || die "Could not safely prepare role-isolated PKI storage; the previous service release remains active."
+# Prepare role-isolated PKI storage before service activation.
+"${NEW_RELEASE}/euryphos-pki" ensure-layout || die "Could not safely prepare protected PKI storage; the previous service release remains active."
+HTTPS_SERVER_NAME="$(read_env_value EURYPHOS_HTTPS_SERVER_NAME)"
+HTTPS_LISTEN_ADDR="$(read_env_value EURYPHOS_HTTPS_LISTEN)"
+HTTPS_PORT="${HTTPS_LISTEN_ADDR##*:}"
+[[ "$HTTPS_PORT" =~ ^[0-9]{1,5}$ && "$HTTPS_PORT" -gt 0 && "$HTTPS_PORT" -le 65535 && "$HTTPS_PORT" != "80" ]] ||
+  die "The mandatory HTTPS listener must use a valid TCP port other than 80."
+[[ -n "$HTTPS_SERVER_NAME" ]] || die "EURYPHOS_HTTPS_SERVER_NAME is required for HTTPS certificate provisioning."
+HTTPS_IDENTITY_RESULT="$("${NEW_RELEASE}/euryphos-pki" ensure-master-https-identity --server-name "$HTTPS_SERVER_NAME")" ||
+  die "Could not provision or validate the Master HTTPS certificate. Existing certificate/key files were not overwritten."
+HTTPS_CERT_FINGERPRINT="$(jq -r '.fingerprint_sha256 // empty' <<< "$HTTPS_IDENTITY_RESULT")"
+HTTPS_CERTIFICATE_TYPE="$(jq -r '.certificate_type // empty' <<< "$HTTPS_IDENTITY_RESULT")"
+[[ "$HTTPS_CERTIFICATE_TYPE" == "self_signed" || "$HTTPS_CERTIFICATE_TYPE" == "ca_issued" ]] ||
+  die "The Master HTTPS certificate type could not be validated."
+if [[ "$(jq -r '.status // empty' <<< "$HTTPS_IDENTITY_RESULT")" == "generated" ]]; then
+  log "Generated a self-signed HTTPS server certificate for $HTTPS_SERVER_NAME (SHA-256: ${HTTPS_CERT_FINGERPRINT:-available in Maintenance → Certificates})."
+else
+  log "Preserved the existing Master HTTPS identity for $HTTPS_SERVER_NAME; certificate validation will run before service activation."
+fi
 install_nats_runtime
 
 # Stage the authoritative cluster manifest before the maintenance window. The
@@ -1219,6 +1226,14 @@ stage_deployment_manifest
 
 ui_section "4/5  Preserve data and activate service"
 OLD_TARGET="$(readlink -f "$CURRENT_LINK" 2>/dev/null || true)"
+OLD_TARGET_ENFORCES_HTTPS=0
+if [[ -n "$OLD_TARGET" && -x "${OLD_TARGET}/euryphos-server" ]] &&
+  grep -aFq "mandatory HTTPS application listener" "${OLD_TARGET}/euryphos-server"; then
+  OLD_TARGET_ENFORCES_HTTPS=1
+fi
+if [[ -n "$OLD_TARGET" && "$OLD_TARGET_ENFORCES_HTTPS" -eq 0 ]]; then
+  log "The active release does not enforce HTTPS-only ingress. A failed security migration will leave the previous service stopped rather than restart plaintext listeners."
+fi
 if [[ -e "$CURRENT_LINK" && ! -L "$CURRENT_LINK" ]]; then
   die "$CURRENT_LINK exists but is not a symbolic link; refusing to replace it."
 fi
@@ -1268,7 +1283,11 @@ if [[ -s "$DB_PATH" ]]; then
   log "Creating the final pre-upgrade SQLite backup with the application stopped: $BACKUP_PATH."
   if ! sqlite3 "$DB_PATH" ".backup '$BACKUP_PATH'"; then
     if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
-      systemctl start "$SERVICE" || log "WARNING: the previous Euryphos service could not be restarted after backup failure."
+      if [[ "$OLD_TARGET_ENFORCES_HTTPS" -eq 1 ]]; then
+        systemctl start "$SERVICE" || log "WARNING: the previous HTTPS-only Euryphos service could not be restarted after backup failure."
+      else
+        log "Leaving the previous pre-DEC-052 service stopped; restarting it would restore plaintext HTTP ingress."
+      fi
     fi
     die "SQLite backup failed; the previous release remains active."
   fi
@@ -1276,7 +1295,11 @@ if [[ -s "$DB_PATH" ]]; then
   if [[ "$BACKUP_CHECK" != "ok" ]]; then
     rm -f "$BACKUP_PATH"
     if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
-      systemctl start "$SERVICE" || log "WARNING: the previous Euryphos service could not be restarted after backup validation failure."
+      if [[ "$OLD_TARGET_ENFORCES_HTTPS" -eq 1 ]]; then
+        systemctl start "$SERVICE" || log "WARNING: the previous HTTPS-only Euryphos service could not be restarted after backup failure."
+      else
+        log "Leaving the previous pre-DEC-052 service stopped; restarting it would restore plaintext HTTP ingress."
+      fi
     fi
     die "SQLite backup integrity check failed; the previous release remains active."
   fi
@@ -1314,8 +1337,10 @@ restore_previous_installation() {
   fi
   systemctl daemon-reload
   if [[ -n "$OLD_TARGET" && -x "${OLD_TARGET}/euryphos-server" ]]; then
-    if [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
-      systemctl start "$SERVICE" || log "WARNING: the previous service version did not restart automatically."
+    if [[ "$SERVICE_WAS_ACTIVE" -eq 1 && "$OLD_TARGET_ENFORCES_HTTPS" -eq 1 ]]; then
+      systemctl start "$SERVICE" || log "WARNING: the previous HTTPS-only service version did not restart automatically."
+    elif [[ "$SERVICE_WAS_ACTIVE" -eq 1 ]]; then
+      log "Security rollback preserved the prior files and database, but intentionally left the pre-DEC-052 service stopped to prevent plaintext HTTP from returning."
     else
       log "The previous service was not running before the update; leaving it stopped after rollback."
     fi
@@ -1390,44 +1415,49 @@ else
   fi
 fi
 
-API_LISTEN_ADDR="$(read_env_value EURYPHOS_API_LISTEN)"
-API_LISTEN_ADDR="${API_LISTEN_ADDR:-:80}"
-API_PORT="${API_LISTEN_ADDR##*:}"
-HTTPS_ENABLED="$(read_env_value EURYPHOS_HTTPS_ENABLED)"
-HTTPS_ENABLED="${HTTPS_ENABLED,,}"
-HTTPS_MODE=0
-case "$HTTPS_ENABLED" in true|1|t) HTTPS_MODE=1 ;; esac
-UI_LISTEN_ADDR="$(read_env_value EURYPHOS_LISTEN)"
-UI_LISTEN_ADDR="${UI_LISTEN_ADDR:-:8080}"
-UI_PORT="${UI_LISTEN_ADDR##*:}"
 HTTPS_LISTEN_ADDR="$(read_env_value EURYPHOS_HTTPS_LISTEN)"
-HTTPS_LISTEN_ADDR="${HTTPS_LISTEN_ADDR:-:443}"
-HTTPS_PORT="${HTTPS_LISTEN_ADDR##*:}"
 HTTPS_SERVER_NAME="$(read_env_value EURYPHOS_HTTPS_SERVER_NAME)"
-if [[ "$HTTPS_MODE" -eq 1 ]]; then
-  listeners=("$API_PORT" "$HTTPS_PORT")
-else
-  listeners=("$API_PORT" "$UI_PORT")
-fi
-for listener in "${listeners[@]}"; do
-  [[ "$listener" =~ ^[0-9]{1,5}$ && "$listener" -gt 0 && "$listener" -le 65535 ]] || {
+HTTPS_PORT="${HTTPS_LISTEN_ADDR##*:}"
+[[ "$HTTPS_PORT" =~ ^[0-9]{1,5}$ && "$HTTPS_PORT" -gt 0 && "$HTTPS_PORT" -le 65535 && "$HTTPS_PORT" != "80" ]] || {
+  show_service_diagnostics
+  restore_previous_installation
+  die "The mandatory HTTPS listener must use a valid TCP port other than 80."
+}
+[[ -n "$HTTPS_SERVER_NAME" ]] || {
+  show_service_diagnostics
+  restore_previous_installation
+  die "The mandatory HTTPS server name is missing."
+}
+if [[ "$VERIFY_SERVICE" -eq 1 ]]; then
+  TLS_TRUST_BUNDLE="${CONFIG_DIR}/pki/services/master/tls.crt"
+  [[ -s "$TLS_TRUST_BUNDLE" ]] || {
     show_service_diagnostics
     restore_previous_installation
-    die "Configured Euryphos listener addresses must end in valid TCP port numbers."
+    die "The server HTTPS certificate/trust material is missing."
   }
-done
-if [[ "$VERIFY_SERVICE" -eq 1 ]]; then
-  log "Waiting for API health on 127.0.0.1:${API_PORT} (up to 120 seconds)."
+  HTTPS_BIND_HOST="${HTTPS_LISTEN_ADDR%:*}"
+  case "$HTTPS_BIND_HOST" in ""|0.0.0.0|::) HTTPS_PROBE_IP="127.0.0.1" ;;
+    *) HTTPS_PROBE_IP="$(getent ahostsv4 "$HTTPS_BIND_HOST" | awk 'NR==1 { print $1 }')" ;;
+  esac
+  [[ -n "$HTTPS_PROBE_IP" ]] || {
+    show_service_diagnostics
+    restore_previous_installation
+    die "The HTTPS listener bind address could not be resolved for the local verified health check."
+  }
+  log "Waiting for verified HTTPS API health on TCP ${HTTPS_PORT} (up to 120 seconds)."
   HEALTHY=0
   for attempt in {1..120}; do
-    if curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:${API_PORT}/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null 2>&1; then
+    if curl -fsS --noproxy '*' --cacert "$TLS_TRUST_BUNDLE" \
+      --resolve "${HTTPS_SERVER_NAME}:${HTTPS_PORT}:${HTTPS_PROBE_IP}" \
+      --connect-timeout 2 --max-time 3 \
+      "https://${HTTPS_SERVER_NAME}:${HTTPS_PORT}/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null 2>&1; then
       HEALTHY=1
       break
     fi
     if (( attempt % 10 == 0 )); then
       ACTIVE_STATE="$(systemctl show "$SERVICE" --property=ActiveState --value 2>/dev/null || true)"
       SUB_STATE="$(systemctl show "$SERVICE" --property=SubState --value 2>/dev/null || true)"
-      log "API health check pending (${attempt}/120 seconds; systemd state: ${ACTIVE_STATE:-unknown}/${SUB_STATE:-unknown})."
+      log "HTTPS health check pending (${attempt}/120 seconds; systemd state: ${ACTIVE_STATE:-unknown}/${SUB_STATE:-unknown})."
       if [[ "$ACTIVE_STATE" == "failed" ]]; then break; fi
     fi
     sleep 1
@@ -1435,36 +1465,18 @@ if [[ "$VERIFY_SERVICE" -eq 1 ]]; then
   if [[ "$HEALTHY" -ne 1 ]]; then
     show_service_diagnostics
     restore_previous_installation
-    die "API health check failed for $VERSION. The diagnostics above show why the service did not become healthy."
+    die "Verified HTTPS API health check failed for $VERSION. The service was not accepted as healthy."
   fi
-  if [[ "$HTTPS_MODE" -eq 1 ]]; then
-    TLS_CA_BUNDLE="${CONFIG_DIR}/pki/trust/trust-roots.pem"
-    if [[ -z "$HTTPS_SERVER_NAME" || ! -s "$TLS_CA_BUNDLE" ]]; then
-      show_service_diagnostics
-      restore_previous_installation
-      die "HTTPS is enabled but the configured server name or protected trust bundle is missing."
-    fi
-    HTTPS_BIND_HOST="${HTTPS_LISTEN_ADDR%:*}"
-    case "$HTTPS_BIND_HOST" in ""|0.0.0.0) HTTPS_PROBE_IP="127.0.0.1" ;;
-      *) HTTPS_PROBE_IP="$(getent ahostsv4 "$HTTPS_BIND_HOST" | awk 'NR==1 { print $1 }')" ;;
-    esac
-    if [[ -z "$HTTPS_PROBE_IP" ]] || ! curl -fsS --noproxy '*' --cacert "$TLS_CA_BUNDLE" \
-      --resolve "${HTTPS_SERVER_NAME}:${HTTPS_PORT}:${HTTPS_PROBE_IP}" \
-      --connect-timeout 2 --max-time 3 \
-      "https://${HTTPS_SERVER_NAME}:${HTTPS_PORT}/login" >/dev/null 2>&1; then
-      show_service_diagnostics
-      restore_previous_installation
-      die "Browser HTTPS health check failed on TCP port ${HTTPS_PORT}; certificate trust and the previous release were not changed."
-    fi
-    log "HTTP API and verified browser HTTPS listener checks passed."
-  else
-    if ! curl -fsS --connect-timeout 2 --max-time 3 "http://127.0.0.1:${UI_PORT}/login" >/dev/null 2>&1; then
-      show_service_diagnostics
-      restore_previous_installation
-      die "Web UI check failed on TCP port ${UI_PORT}; the previous installation was restored when available."
-    fi
-    log "HTTP API and web UI listener checks passed."
+  if ! curl -fsS --noproxy '*' --cacert "$TLS_TRUST_BUNDLE" \
+    --resolve "${HTTPS_SERVER_NAME}:${HTTPS_PORT}:${HTTPS_PROBE_IP}" \
+    --connect-timeout 2 --max-time 3 \
+    "https://${HTTPS_SERVER_NAME}:${HTTPS_PORT}/login" >/dev/null 2>&1; then
+    show_service_diagnostics
+    restore_previous_installation
+    die "HTTPS console check failed on TCP port ${HTTPS_PORT}; certificate trust and hostname verification were not bypassed."
   fi
+  log "Verified HTTPS health and console checks passed; no plaintext HTTP listener is used."
+
 else
   ui_warn "The service was inactive before this upgrade and remains inactive; listener checks were skipped to preserve operator intent."
 fi
