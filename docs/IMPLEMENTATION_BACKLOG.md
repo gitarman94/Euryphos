@@ -2,7 +2,7 @@
 
 **Purpose:** Consolidated inventory of work required to deliver Euryphos. This backlog is both the long-range work inventory and the source of truth for selecting the next dependency-ready milestone. Execution follows the milestone operating model below.
 
-**Status date:** 2026-12-02  
+**Status date:** 2026-12-03
 **Server repository:** `gitarman94/Euryphos`  
 **Agent repository:** `gitarman94/Euryphos-Agent`
 
@@ -15,7 +15,7 @@ The operator workflow is install, secure, connect, manage and maintain. Keep int
 Current workflow requirements:
 - Setup installs, repairs and upgrades the supported server deployment.
 - HTTPS is mandatory from first launch; DEC-052 prohibits TCP 80 and plaintext fallback.
-- Agents enroll through the HTTPS machine API and remain pending until approved.
+- **Approved target (DEC-053):** Agents initiate persistent outbound NATS/TLS connections and enroll through an authenticated, restricted NATS bootstrap flow. No second manual approval after valid authorized enrollment. Current HTTP enrollment/polling is transitional implementation.
 - The Console manages fleet inventory, groups and implemented actions.
 - Maintenance manages accounts, certificates, server settings, health, audit and database operations.
 
@@ -166,7 +166,7 @@ Not included: automatic activation, cluster routing, NATS business subjects/prod
 **Status:** Implementation in progress; CI and disposable-target qualification pending; not merged to `main`.
 
 **Scope implemented on the branch**
-- The Go server requires the Master HTTPS server name and protected browser identity before startup. Browser console, same-origin browser API, enrollment and normal Agent API routes share one TLS listener (default `:443`). The separate Agent mTLS listener remains explicitly gated; mandatory HTTPS does not implicitly enable mTLS.
+- The Go server requires the Master HTTPS identity for administrator browser/Setup ingress (default `:443`). Agent management traffic is intended to use NATS/TLS rather than the Master HTTP listener. Current Agent HTTP APIs remain transitional until NATS transport is implemented.
 - The plaintext compatibility API listener and standalone HTTP UI listener are removed from server startup. Legacy `EURYPHOS_LISTEN`, `EURYPHOS_API_LISTEN` and `EURYPHOS_HTTPS_ENABLED` settings are removed by installer migration. An explicit legacy `EURYPHOS_HTTPS_ENABLED=false` blocks startup rather than disabling TLS.
 - The browser scripts use the current HTTPS origin and no longer rewrite API requests to port 80.
 - The installer provisions the Master browser identity before the service starts, removes legacy listener configuration, rejects port 80 as a TLS bind port, and verifies API and browser health with CA-verified HTTPS requests. Existing complete customer-issued PKI material is preserved. A partial PKI state fails closed and requires explicit Setup repair.
@@ -203,10 +203,10 @@ Setup handles deployment operations; Maintenance handles ongoing server administ
 ## Current implementation baseline
 
 - **Server:** Go, SQLite, Debian 13 systemd installer; enrollment/approval, inventory, groups, typed jobs, audit, local accounts, Maintenance and deployment manifest.
-- **Agent:** separate Go repository; HTTPS transport, enrollment/device credentials, heartbeat and job polling, local job journal, Linux/Windows inventory foundations and initial service control.
+- **Agent:** separate Go repository; current main uses HTTPS enrollment/heartbeat/inventory/job polling, local job journal, Linux/Windows inventory foundations and initial service control. **Approved target:** persistent outbound NATS/TLS, per-device identity/subjects, server-pushed commands/policies and NATS event/result traffic.
 - **Setup:** workstation UI, verified SSH, clean Debian 13 install and single-node update/rollback workflow. Custom topology and multi-node mutation are disabled.
 - **PKI:** protected CA/leaf storage, certificate inventory, device certificate issuance and server-side renewal staging. Agent renewal staging is in open PR #11; activation, revocation and interrupted-rotation recovery remain open.
-- **NATS:** local broker, protected configuration and optional Master mTLS health probe are implemented. Agent-to-NATS transport is not implemented or approved.
+- **NATS:** local broker, protected configuration and optional Master mTLS health probe are implemented. Agent connections, business subjects, remote brokers, cluster/gateway routing and durable delivery are not implemented; DEC-053 approves these as the target.
 - **Main-branch security gap:** browser HTTPS remains opt-in and the default API listener is plaintext on port 80. DEC-052 requires HTTPS-only from first launch. PR #52 removes the split listeners, but Setup still calls port 80 for health checks, first-admin creation, existing-deployment inspection, handoff redemption and PKI audit receipts. All five paths must move to verified HTTPS before merge.
 - **Deployment qualification:** Debian 13 clean install/upgrade/recovery, real server-Agent mTLS, RHEL-family host tests, signed release consumption, Windows service lifecycle, macOS support and measured fleet capacity remain incomplete.
 
@@ -432,12 +432,25 @@ P1.7.2.4 is split by one outcome per gate. Do not combine these into one qualifi
 
 ### P3.1 Internal NATS messaging and broker placement
 - **Implemented:** NATS Server v2.15.3 packaging/service, protected role-separated configuration, Master mTLS client, authorized health-probe round trip, Setup activation/recovery transactions and narrow subject ACL.
-- Retain NATS as an internal server/service broker. It may be co-located with the Master or placed on dedicated node(s) according to load.
-- **Remaining:** define approved internal message contracts beyond the health probe; add configurable remote broker endpoints/SANs, trust and ACLs, network policy, Setup node provisioning, health monitoring, reconnection, recovery and target qualification.
+- NATS is the persistent Agent message switch and an independently scalable broker tier. Small deployment may co-locate Master, local SQLite and NATS; larger deployments separate broker nodes/clusters from the Master.
+- **Remaining:** implement dedicated NATS server trust on Agents (chain, validity and server-auth purpose; no hostname match), unique device authentication/revocation, restricted bootstrap, per-device subjects, Master publishers/subscribers, external broker addresses, NATS gateways/optional leaf nodes, health monitoring, reconnect/replay and qualification.
 - Keep SQLite or the selected supported SQL backend as the durable source of truth for business state. Broker messages must not be treated as proof that an operation was received or completed.
-- **NOT APPROVED:** Agent persistent NATS/TLS or NATS/WSS transport, per-device NATS subjects, or broker-based Agent command delivery. Agent communication remains direct HTTPS unless the owner separately approves a transport change.
+- **OWNER-APPROVED TARGET (DEC-053):** Agents connect outbound to NATS over TLS using unique revocable device identities and strict per-device subject permissions. The Master publishes commands/jobs/policies and consumes Agent events/results through NATS. No polling or inbound endpoint connections.
 - Do not introduce JetStream or broker-side per-device durable consumers without a demonstrated requirement and an explicit design decision.
 - Acceptance: every approved internal message has an identity/authorization contract, bounded delivery/retry behavior, observable failure state and deterministic restart/recovery. Dedicated broker placement passes install, trust, health, restart, upgrade, rollback and network-failure qualification before Setup advertises it.
+
+### P3.1.1 — Agent message plane and broker scale (DEC-053)
+- Replace the current Agent HTTP polling transport with a persistent outbound NATS/TLS connection. Agent must never accept inbound Server connections or poll the Master machine API for work.
+- Provision a dedicated NATS broker trust root on each Agent. Validate certificate chain, validity and server-authentication purpose; do not perform hostname matching. Do not reuse the browser HTTPS CA as the broker trust root.
+- Implement authenticated bootstrap and recovery without anonymous enrollment or a shared fleet credential. The exact bootstrap credential remains open; successful authorized enrollment must not require manual approval.
+- Issue a unique revocable device identity and map it to strictly scoped NATS subjects. Agents may receive only their own jobs/policies and publish only their own heartbeat, inventory, telemetry, acknowledgement and result events.
+- Implement Master NATS publishers/subscribers. The database remains the authoritative job/device/policy store; persist dispatch intent before publish.
+- Implement Agent durable journal and Master dispatch/outbox state, stable message IDs, receipt/start/progress/result acknowledgements, deduplication, reconnect/resume and replay. Core NATS live routing alone does not preserve messages while an Agent is disconnected.
+- Handle slow subscribers, bounded pending bytes, backpressure, publish failure, reconnect storms, broker node loss and Master restarts. Evaluate JetStream only for defined retained streams; do not create one durable consumer per Agent without measured justification.
+- Support small all-in-one deployment (Master + local SQLite + one NATS) and future separate broker deployments. Add multiple independent NATS clusters joined by gateways; optional leaf nodes are site-level bridges, not one per endpoint. Do not build one giant flat cluster.
+- Benchmark incrementally (10k, 100k, then beyond one million): connected idle clients, heartbeat, inventory bursts, job fan-out/results, TLS reconnect storms, node failure, memory/connection, file descriptors, packet/message throughput and p95/p99 dispatch latency. NATS default `max_connections` is 65,536 per server process and configurable; it is not a capacity target or hard physical ceiling. One NIC/TCP port can serve many clients; dimension NICs by throughput/redundancy, not client count.
+- Acceptance: per-node/per-cluster capacity and failure limits are measured and published; no million-agent capacity claim before end-to-end scale qualification.
+
 
 ### P3.2 Database abstraction and external backend
 - Keep SQLite as the zero-setup all-in-one default.
@@ -631,7 +644,7 @@ Literal infinite capacity cannot be guaranteed. The architecture must avoid arbi
 
 **Current state:** single-node Debian 13 + local SQLite reference deployment; not qualified for million-device or horizontally scaled production operation.
 
-**Not approved:** replacing SQLite, introducing a distributed database, NATS Agent transport, a particular sharding/partitioning scheme, multi-region deployment, clustering, or a fixed endpoint capacity. Present these as options with trade-offs and obtain owner approval before implementation.
+**Approved:** NATS Agent transport and an independently scalable broker tier under DEC-053. **Not selected:** replacing SQLite, remote database vendor, database partitioning, exact broker cluster sizes/gateway layout, multi-region/HA topology, or a fixed endpoint capacity. These require engineering design and qualification; SQLite remains single-host only.
 
 Required future design/validation:
 - Define endpoint-count and growth scenarios, including >1 million.
