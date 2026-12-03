@@ -7,6 +7,28 @@
 
 This is the detailed continuation reference for architecture decisions, implementation facts, API contracts, validation evidence and remaining work. The README is the public overview; the backlog is the active work list.
 
+## Read this first — current project position
+
+| Topic | Snapshot |
+|---|---|
+| **Product maturity** | Early development. No production release or full real-host qualification |
+| **Core direction** | Self-hosted endpoint management: fleet inventory, groups, controlled jobs and audit |
+| **Runtime roles** | Master, local database and independently scalable NATS broker tier |
+| **Approved Agent transport** | Persistent outbound NATS/TLS (DEC-053); no polling or inbound Agent connections in the target |
+| **Current Agent code** | Legacy HTTP enrollment/heartbeat/job polling. Agent-to-NATS messaging is not implemented |
+| **Enrollment correction** | No manual device approval after valid authorized enrollment; current pending/Approve code is a known mismatch |
+| **HTTPS work** | PR #51 contains administrator/Setup HTTPS work. Checked CI passed on head `1dcafb8`, but GitHub currently reports it non-mergeable; Debian 13 qualification remains |
+| **Immediate engineering focus** | Implement NATS bootstrap and per-device identity/permissions, then message contracts, durable delivery and recovery |
+
+**Choose the right reference:**
+
+- **Want the product explained?** Read the [Product Manual](PRODUCT_MANUAL.md).
+- **Want to understand a system flow?** Read the [Component Lifecycle Reference](SYSTEM_LIFECYCLE_FLOWS.md).
+- **Want the next work and acceptance criteria?** Read the [Implementation Backlog](IMPLEMENTATION_BACKLOG.md).
+- **Need full implementation facts, source paths and historical evidence?** Continue in this handoff.
+
+This handoff is intentionally detailed. Use the summary and section headings to find the relevant part; do not read it cover to cover for a routine status check.
+
 ## Owner approval and decision-status rules
 
 This document set distinguishes project-owner decisions from observed code and assistant proposals. Use these labels consistently:
@@ -21,7 +43,7 @@ No assistant-created default, security policy, architecture choice, protocol, po
 
 For every material decision, record: a short ID; status; the owner's answer (or the proposal and why it is proposed); affected server/Agent components; resulting defaults and permitted overrides; security/operational consequences; and the milestone that implements and qualifies it. If the decision is open, keep the implementation or production rollout blocked at that boundary while continuing unrelated dependency-ready work.
 
-## Owner decision register — 2026-12-02
+## Owner decision register — 2026-12-03
 
 The following records separate confirmed direction from current implementation and unresolved choices. This register is authoritative for scope control; detailed flows remain in the handoff and lifecycle documents.
 
@@ -116,7 +138,7 @@ Decision order: DEC-005 through DEC-008 first, then administrator identity and A
 
 ---
 
-## Current cross-repository readiness checkpoint — 2026-12-02
+## Current cross-repository readiness checkpoint — 2026-12-03
 
 **Assessment:** core server and Agent foundations exist; production readiness is blocked by end-to-end endpoint identity, operational reliability and real-platform qualification.
 
