@@ -169,7 +169,7 @@ The endpoint installer provisions the Agent configuration and public Euryphos tr
 
 After authorized enrollment, the Server issues an individual certificate for the endpoint, associates it with the device record and signs it using the Euryphos issuing CA. Subsequent Agent-to-NATS communication uses that individual certificate. Certificate lifetime and renewal eligibility window are configured centrally. The Agent checks renewal at least daily and when a new Server connection is established.
 
-The bootstrap credential, exact certificate-to-device binding (including serial numbers and volatile VMs), and recovery of lost/expired identity are still design decisions. The issuing CA private key must remain on the Server or its protected key service; it is never installed on endpoints.
+The unique single-use enrollment token and certificate identity structure are owner-approved. The certificate contains the permanent Euryphos device UUID as its cryptographic identity, the hardware serial as a signed device attribute, and its separate CA-assigned certificate serial. For VMs or devices without a usable serial, the best available stable hardware/platform identifier is recorded as a signed attribute; the exact fallback hierarchy and clone/restore behavior remain open. The token's secure per-device provisioning through SCCM and home-lab issuance, and lost/expired identity recovery, remain open. The issuing CA private key must remain on the Server or its protected key service; it is never installed on endpoints.
 
 **Current status:** individual certificate foundations exist, but the complete NATS bootstrap and certificate-authenticated Agent message plane are not implemented.
 
@@ -182,11 +182,11 @@ The Agent keeps its outbound NATS/TLS connection established. At the configured 
 - the default core device-information payload
 - queued acknowledgements, task output and other locally persisted results
 
-The Agent also reports relevant changes to core device facts without waiting for the next scheduled check-in. Policy updates and Server requests may be delivered over NATS; whether they must be applied immediately on push or at the next scheduled check-in is still an open timing decision.
+The Agent also reports relevant changes to core device facts without waiting for the next scheduled check-in. Newly assigned policies, administrator information requests and urgent commands are pushed over NATS immediately; the scheduled check-in is reconciliation, not the gate for new work.
 
-The Agent persists policy state and information it collects or exchanges in encrypted local SQLite database file(s). Policies are maintained on the Server, assigned to groups and delivered to their target Agents. Each policy may run at Agent service start, on specified system events, or both. A policy may explicitly skip execution at service start. Its purpose can be continuous desired-state enforcement, not just one-time execution.
+The Agent persists policy state and information it collects or exchanges in encrypted local SQLite database file(s). Policies are maintained on the Server and assigned to groups. During check-in or after an immediate NATS policy-change notification, the Agent compares assigned revisions with local SQLite. A new or changed policy is downloaded, validated, stored/activated and then executed immediately. If there is no change, the Agent loops through its existing local policy set for evaluation. Each policy may run at Agent service start, on specified system events, or both, and may explicitly skip service-start execution. Its purpose can be continuous desired-state enforcement, not just one-time execution.
 
-The policy language/runtime is deliberately deferred. The Agent must eventually support execution as its privileged service identity and as the logged-in user where appropriate, but the exact per-policy execution-context setting and multi-session behavior remain open.
+The exact unchanged-policy loop semantics remain open: it is not yet decided whether every policy runs on every check-in or only policies whose triggers are due. The policy language/runtime is deliberately deferred. The Agent must eventually support execution as its privileged service identity and as the logged-in user where appropriate, but the exact per-policy execution-context setting and multi-session behavior remain open.
 
 **Current status:** check-in orchestration, encrypted local SQLite, system-event monitoring and the general policy engine are not yet implemented.
 
