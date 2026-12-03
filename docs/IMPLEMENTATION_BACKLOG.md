@@ -14,12 +14,12 @@ The operator workflow is install, secure, connect, manage and maintain. Keep int
 
 Current workflow requirements:
 - Setup installs, repairs and upgrades the supported server deployment.
-- HTTPS is mandatory from first launch; DEC-052 prohibits TCP 80 and plaintext fallback.
+- HTTP-based browser, administrator API and Setup endpoints must use HTTPS from first launch; DEC-052 prohibits port 80 and plaintext HTTP fallback. Agent management traffic uses NATS over TLS under DEC-053.
 - **Approved target (DEC-053):** Agents initiate persistent outbound NATS/TLS connections and enroll through an authenticated, restricted NATS bootstrap flow. No second manual approval after valid authorized enrollment. Current HTTP enrollment/polling is transitional implementation.
 - The Console manages fleet inventory, groups and implemented actions.
 - Maintenance manages accounts, certificates, server settings, health, audit and database operations.
 
-**P1.6.5.1:** HTTPS-only ingress and first-launch TLS are implemented on [PR #51](https://github.com/gitarman94/Euryphos/pull/51), pending final CI, owner review and Debian 13 qualification. Routine certificate replacement and end-to-end device mTLS remain separate work.
+**P1.6.5.1:** HTTPS-only administrator/Setup ingress and first-launch TLS are implemented on draft [PR #51](https://github.com/gitarman94/Euryphos/pull/51). The PR includes all five Setup HTTPS conversions but is currently non-mergeable against main; reconciliation, final CI and Debian 13 qualification remain. Routine certificate replacement and end-to-end device mTLS remain separate work.
 
 ## Milestone operating model
 
@@ -37,7 +37,7 @@ The delivery unit is a **small, independently verifiable milestone**. The goal i
 
 Split a milestone when its acceptance criteria require a different OS image, lifecycle operation, approval, or external environment. Do not split a coherent implementation merely to reduce its file count. Select the next milestone by dependency and risk, not by the largest unchecked section.
 
-## Current execution checkpoint — 2026-12-02
+## Current execution checkpoint — 2026-12-03
 
 - **P1.6.5.1:** [PR #51](https://github.com/gitarman94/Euryphos/pull/51) implements mandatory HTTPS ingress, first-run certificate provisioning, HTTPS workstation Setup and installer migration. It remains a draft; final-head CI, owner review and disposable Debian 13 qualification are release gates.
 - **Agent mTLS:** server and Agent transports are merged; dedicated ingress remains disabled. The full server-Agent qualification harness still needs to run on a disposable Debian 13 target.
@@ -170,7 +170,7 @@ Not included: automatic activation, cluster routing, NATS business subjects/prod
 - The plaintext compatibility API listener and standalone HTTP UI listener are removed from server startup. Legacy `EURYPHOS_LISTEN`, `EURYPHOS_API_LISTEN` and `EURYPHOS_HTTPS_ENABLED` settings are removed by installer migration. An explicit legacy `EURYPHOS_HTTPS_ENABLED=false` blocks startup rather than disabling TLS.
 - The browser scripts use the current HTTPS origin and no longer rewrite API requests to port 80.
 - The installer provisions the Master browser identity before the service starts, removes legacy listener configuration, rejects port 80 as a TLS bind port, and verifies API and browser health with CA-verified HTTPS requests. Existing complete customer-issued PKI material is preserved. A partial PKI state fails closed and requires explicit Setup repair.
-- First-run fallback uses a temporary P-256 bootstrap CA to sign a non-CA Master HTTPS leaf. The CA signing key is discarded; the protected store receives the Master leaf key, leaf-plus-CA certificate chain and CA-only trust bundle. The Master TLS leaf cannot sign endpoint/service certificates. Provisioning is create-once and idempotent.
+- First-run fallback provisions a self-signed Master HTTPS identity as an explicit trust pin. The browser HTTPS key is purpose-bound and cannot issue endpoint/service certificates. Provisioning is create-once and idempotent; existing complete customer-issued PKI material is preserved.
 - The workstation Setup UI now binds only to loopback and serves HTTPS with an ephemeral in-memory certificate whose SANs cover localhost and the selected loopback address. Its key is not persisted or reused for the remote Master.
 - Setup target preflight checks TCP 443. The distinct Setup, browser-authentication, Agent API, SQLite, NATS and PKI lifecycles remain separate in `SYSTEM_LIFECYCLE_FLOWS.md`.
 - **Setup HTTPS paths:** PR #51 converts post-install health, first-admin bootstrap, existing-deployment health inspection, maintenance handoff redemption and PKI audit receipt submission to verified HTTPS over the SSH channel. Review those implementations and tests against current main after branch reconciliation; do not assume the PR is merge-ready solely because the conversions are present.
@@ -184,7 +184,7 @@ Not included: automatic activation, cluster routing, NATS business subjects/prod
 **Remaining gates**
 1. CI must pass on the final branch head, including `go test ./...`, `go vet ./...`, shell syntax, release build and cross-platform Setup builds.
 2. Reconcile the branch with current main. Re-run tests for all five Setup HTTPS paths (health, first-admin bootstrap, existing-deployment inspection, handoff and PKI receipt), then qualify clean install and upgrade on a disposable Debian 13 target.
-3. Owner review is required for the separate bootstrap-CA/server-leaf design (the approved requirement says self-signed HTTPS fallback, but the leaf-vs-local-CA topology was previously an open design choice) and the local Setup browser warning experience.
+3. Review the self-signed Master leaf trust/pinning workflow and the local Setup browser warning experience. The NATS broker CA is a separate trust root and is not used for browser HTTPS.
 4. The routine certificate replacement lifecycle remains separately governed by P1.6.4; this milestone does not replace or declare it production-qualified.
 
 **Acceptance:** no Euryphos application endpoint or Setup local listener serves plaintext HTTP; missing/invalid TLS material blocks service startup; no certificate or key is overwritten automatically; the verified HTTPS install/upgrade flows pass on the supported target. Do not merge or claim production readiness until CI, owner review and target qualification pass.
