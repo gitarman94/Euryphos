@@ -165,10 +165,10 @@ build_scanner_module_license_sbom() {
     printf ')\n'
   } > "$scan_dir/go.mod"
 
-  while IFS="$(printf '\t')" read -r module version; do
-    [[ -n "$module" && -n "$version" ]] || continue
-    go mod download "$module@$version" >/dev/null
-  done < <(jq -r '.artifacts[]? | select(.type == "go-module" and .version != "" and .version != "UNKNOWN" and .name != "golang.org/toolchain" and .name != "stdlib" and (.name | startswith("golang.org/x/telemetry") | not)) | [.name, .version] | @tsv' "$source_sbom")
+  # Resolve the complete scanner dependency module graph in one Go command.
+  # This avoids re-resolving and re-downloading overlapping transitive graphs
+  # once per module in large official scanner SBOMs.
+  (cd "$scan_dir" && GOWORK=off go mod download all)
 
   SYFT_GOLANG_SEARCH_LOCAL_MOD_CACHE_LICENSES=true \
     SYFT_GOLANG_LOCAL_MOD_CACHE_DIR="$(go env GOMODCACHE)" \
