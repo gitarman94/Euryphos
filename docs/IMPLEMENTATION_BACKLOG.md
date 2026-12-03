@@ -13,7 +13,7 @@
 | **Product** | Early development; not production-ready |
 | **Core foundations** | Fleet inventory, groups, typed jobs, audit, local SQLite and PKI foundations |
 | **HTTPS** | Draft PR #51 covers administrator/Setup HTTPS and has been reconciled with `main`; GitHub reports it mergeable. Final-head CI is running; Debian 13 qualification remains |
-| **Agent messaging** | NATS/TLS is owner-approved target. Current Agent still uses legacy HTTP polling; NATS Agent transport is not implemented |
+| **Agent messaging** | NATS over WSS/TLS on TCP 443 is the selected Agent-facing transport; NATS remains the connection hub. Current Agent still uses legacy HTTP polling; WSS Agent transport is not implemented |
 | **Device identity** | Reusable shared package bootstrap is owner-approved for enrollment; Server-issued per-device certificates and configurable automatic renewal are required. Credential scope, rotation and abuse controls remain open |
 | **Agent synchronization** | XML-configured logical check-in reconciles requests, policy revisions, certificate status, device facts and queued results. New policies, information requests and urgent commands are pushed immediately; staggering and rollout pacing are part of the design |
 | **Policy engine** | Owner-approved requirement: server-authored code policies can target individual devices or optional groups and enforce desired state through periodic/event-triggered evaluation; runtime and signing are open |
@@ -39,8 +39,12 @@ This is a codebase correction milestone, not permission for an indiscriminate re
 - Record dependencies and migration/compatibility risks before changing persistent data or public contracts.
 
 ### P0.2 — Correct existing architecture and boundaries
-- Reconcile the current Server/Agent communication path with the approved persistent outbound Agent-to-NATS/TLS architecture. Existing HTTP polling is transitional and must not be mistaken for the target.
-- Inspect NATS service, Master client, PKI identities, broker configuration and ACLs. Current health-probe support is not business messaging, Agent connectivity, JetStream delivery or production broker support.
+- Reconcile the current Server/Agent communication path with persistent outbound NATS over WSS/TLS on TCP 443 (DEC-085). NATS remains the fleet connection switch; existing HTTP polling is transitional and must not be mistaken for the target.
+- Inspect NATS service, Master client, PKI identities, broker configuration, WSS listener, external ingress and ACLs. Current health-probe support is not business messaging, Agent connectivity, JetStream delivery or production broker support.
+- Keep native NATS/TLS for private Server-to-broker and broker-cluster links. Expose WSS/TLS on TCP 443 for Agent connections; do not expose the native client listener to endpoint networks.
+- Use standard broker certificate chain, validity, server-authentication purpose and DNS SAN/hostname verification. Each Agent presents its individual device certificate for mTLS and receives only device-scoped NATS permissions.
+- Resolve browser HTTPS / broker WSS port-443 cohabitation with separate IPs or TLS-passthrough SNI-aware L4 routing. Do not put a TLS-terminating HTTP reverse proxy in front of Agent mTLS without a separately reviewed identity-preservation mechanism.
+- Test WebSocket Upgrade headers, NATS ping/idle timeouts, explicit HTTP CONNECT proxy behavior (without TLS interception), WSS address discovery/advertisement, reconnect backoff/jitter and node-failure recovery.
 - Preserve SQLite as authoritative Server state and ensure the broker is not treated as the authoritative device/instruction database.
 - Separate policies, deployments, Questions, Actions, Tasks, instruction executions, results and device inventory according to approved product concepts.
 - Refactor oversized files and mixed responsibilities where the audit shows this is needed; avoid gratuitous fragmentation.
@@ -72,7 +76,7 @@ This is a codebase correction milestone, not permission for an indiscriminate re
 - Replace the admin/enroller-only role model with granular per-capability RBAC and permission assignment to users/groups.
 - Preserve static and dynamic local groups, then add the approved external-source integration/synchronization for LDAP, Active Directory and SCCM collections plus scheduled/manual refresh and idempotent membership reconciliation.
 - Add persistent policy-to-group assignments and background delivery to newly qualifying members; do not confuse one-time job target snapshots with persistent policy targeting.
-- Complete DEC-052 HTTPS-only browser/API/Setup ingress. Remove plaintext HTTP listener/fallback and embedded UI behavior that redirects API traffic to port 80.
+- Complete DEC-052 HTTPS-only browser/API/Setup ingress. Remove plaintext HTTP listener/fallback and embedded UI behavior that redirects API traffic to port 80. Coordinate the HTTPS and WSS listeners so both can use external TCP 443 without terminating Agent mTLS.
 - Remove general software install/uninstall from the Euryphos product action surface; retain inventory of installed software. Keep OS patch management separate from general application distribution.
 
 ### P0.7 — Consolidate documentation and rework implementation sequencing
@@ -82,6 +86,13 @@ This is a codebase correction milestone, not permission for an indiscriminate re
 - Replace obsolete milestones and duplicate/stale task descriptions with a dependency-ordered work plan based on the audit.
 - Keep approved requirements, proposals, open decisions and implemented facts explicitly separated.
 - Promote source correction and test gaps above new feature development. Move feature work behind the architectural prerequisites it depends on.
+
+### P0.8 — Add FOSS SBOM and software supply-chain gates
+- Use the externally maintained FOSS toolchain selected in DEC-086: Syft (Apache-2.0) for SBOM generation, Grype (Apache-2.0) for vulnerability scanning, Grant (Apache-2.0) for license policy, and govulncheck (BSD-3-Clause) for Go vulnerability reachability.
+- Generate SPDX JSON and CycloneDX JSON SBOMs for Server and Agent release artifacts; preserve SBOMs and machine-readable scan results with each tagged release.
+- Pin tool versions and verify downloaded tool releases/checksums/signatures. Audit the complete transitive dependency/license inventory of tools and product dependencies; treat unknown/missing license data as a review gate.
+- Keep SBOM tools out of the Euryphos Server/Agent runtime initially. No mandatory proprietary scanner, closed SaaS analysis dependency or upload of private source/customer endpoint inventory to a vendor service.
+- Endpoint SBOM collection is a separate design/test item. Qualify Windows installed-application coverage, Linux package coverage, performance, payload size and offline data before bundling or fleet-wide invocation. Do not assume a filesystem SBOM replaces native Windows application inventory.
 
 **Exit criteria:** both repositories have been audited; every current requirement has a source-level status and evidence; incompatible behavior is identified and sequenced; the revised backlog is internally consistent; no destructive code change is made without a dependency and recovery plan.
 
@@ -115,8 +126,8 @@ The operator workflow is install, secure, connect, manage and maintain. Keep int
 
 Current workflow requirements:
 - Setup installs, repairs and upgrades the supported server deployment.
-- HTTP-based browser, administrator API and Setup endpoints must use HTTPS from first launch; DEC-052 prohibits port 80 and plaintext HTTP fallback. Agent management traffic uses NATS over TLS under DEC-053.
-- **Approved target (DEC-053):** Agents initiate persistent outbound NATS/TLS connections and enroll through an authenticated, restricted NATS bootstrap flow. No second manual approval after valid authorized enrollment. Current HTTP enrollment/polling is transitional implementation.
+- HTTP-based browser, administrator API and Setup endpoints must use HTTPS from first launch; DEC-052 prohibits port 80 and plaintext HTTP fallback. Agent management traffic uses NATS over WSS/TLS on TCP 443 under DEC-085; private Server-to-broker and broker-cluster links use native NATS/TLS.
+- **Approved target (DEC-053, transport refined by DEC-085):** Agents initiate persistent outbound NATS over WSS/TLS on TCP 443 and enroll through an authenticated, restricted NATS bootstrap flow. No second manual approval after valid authorized enrollment. Current HTTP enrollment/polling is transitional implementation.
 - The Console manages fleet inventory, groups and implemented actions.
 - Maintenance manages accounts, certificates, server settings, health, audit and database operations.
 
@@ -267,7 +278,7 @@ Not included: automatic activation, cluster routing, NATS business subjects/prod
 **Status:** Draft PR #51; branch has been reconciled with `main` and is reported mergeable. The Setup HTTPS conversions are included; final-head CI and disposable Debian 13 qualification remain.
 
 **Scope implemented on the branch**
-- The Go server requires the Master HTTPS identity for administrator browser/Setup ingress (default `:443`). Agent management traffic is intended to use NATS/TLS rather than the Master HTTP listener. Current Agent HTTP APIs remain transitional until NATS transport is implemented.
+- The Go server requires the Master HTTPS identity for administrator browser/Setup ingress. Agent management traffic uses NATS over WSS/TLS on TCP 443 rather than the Master HTTP listener; deployment must resolve the shared IP:443 binding. Current Agent HTTP APIs remain transitional until NATS transport is implemented.
 - The plaintext compatibility API listener and standalone HTTP UI listener are removed from server startup. Legacy `EURYPHOS_LISTEN`, `EURYPHOS_API_LISTEN` and `EURYPHOS_HTTPS_ENABLED` settings are removed by installer migration. An explicit legacy `EURYPHOS_HTTPS_ENABLED=false` blocks startup rather than disabling TLS.
 - The browser scripts use the current HTTPS origin and no longer rewrite API requests to port 80.
 - The installer provisions the Master browser identity before the service starts, removes legacy listener configuration, rejects port 80 as a TLS bind port, and verifies API and browser health with CA-verified HTTPS requests. Existing complete customer-issued PKI material is preserved. A partial PKI state fails closed and requires explicit Setup repair.
@@ -304,7 +315,7 @@ Setup handles deployment operations; Maintenance handles ongoing server administ
 ## Current implementation baseline
 
 - **Server:** Go, SQLite, Debian 13 systemd installer; enrollment/approval, inventory, groups, typed jobs, audit, local accounts, Maintenance and deployment manifest.
-- **Agent:** separate Go repository; current main uses HTTPS enrollment/heartbeat/inventory/job polling, local job journal, Linux/Windows inventory foundations and initial service control. **Approved target:** persistent outbound NATS/TLS, per-device identity/subjects, server-pushed commands/policies and NATS event/result traffic.
+- **Agent:** separate Go repository; current main uses HTTPS enrollment/heartbeat/inventory/job polling, local job journal, Linux/Windows inventory foundations and initial service control. **Approved target:** persistent outbound NATS over WSS/TLS on TCP 443, per-device mTLS identity/subjects, server-pushed commands/policies and NATS event/result traffic.
 - **Setup:** workstation UI, verified SSH, clean Debian 13 install and single-node update/rollback workflow. Custom topology and multi-node mutation are disabled.
 - **PKI:** protected CA/leaf storage, certificate inventory, device certificate issuance and server-side renewal staging. Agent renewal staging is in open PR #11; activation, revocation and interrupted-rotation recovery remain open.
 - **NATS:** local broker, protected configuration and optional Master mTLS health probe are implemented. Agent connections, business subjects, remote brokers, cluster/gateway routing and durable delivery are not implemented; DEC-053 approves these as the target.
@@ -534,15 +545,15 @@ P1.7.2.4 is split by one outcome per gate. Do not combine these into one qualifi
 ### P3.1 Internal NATS messaging and broker placement
 - **Implemented:** NATS Server v2.15.3 packaging/service, protected role-separated configuration, Master mTLS client, authorized health-probe round trip, Setup activation/recovery transactions and narrow subject ACL.
 - NATS is the persistent Agent message switch and an independently scalable broker tier. Small deployment may co-locate Master, local SQLite and NATS; larger deployments separate broker nodes/clusters from the Master.
-- **Remaining:** implement dedicated NATS server trust on Agents (chain, validity and server-auth purpose; no hostname match), unique device authentication/revocation, restricted bootstrap, per-device subjects, Master publishers/subscribers, external broker addresses, NATS gateways/optional leaf nodes, health monitoring, reconnect/replay and qualification.
+- **Remaining:** implement Agent-facing WSS/TLS listener on TCP 443, dedicated broker trust and normal DNS SAN/hostname validation, per-device mTLS authentication/revocation, restricted bootstrap, per-device subjects, Master publishers/subscribers, external broker address/advertisement, NATS gateways/optional leaf nodes, health monitoring, reconnect/replay and qualification.
 - Keep SQLite or the selected supported SQL backend as the durable source of truth for business state. Broker messages must not be treated as proof that an operation was received or completed.
-- **OWNER-APPROVED TARGET (DEC-053):** Agents connect outbound to NATS over TLS using unique revocable device identities and strict per-device subject permissions. The Master publishes commands/jobs/policies and consumes Agent events/results through NATS. No polling or inbound endpoint connections.
-- Do not introduce JetStream or broker-side per-device durable consumers without a demonstrated requirement and an explicit design decision.
+- **OWNER-APPROVED TARGET (DEC-053, Agent edge transport refined by DEC-085):** Agents connect outbound to NATS over WSS/TLS on TCP 443 using unique revocable device identities and strict per-device subject permissions. The Master publishes commands/jobs/policies and consumes Agent events/results through NATS. Private Server-to-broker and broker-cluster links use native NATS/TLS. No polling or inbound endpoint connections.
+- JetStream is the selected durable messaging layer for instructions, acknowledgements and results, with Object Store for chunked packages. Do not assume that one durable consumer per Agent is the correct topology; shard and benchmark stream/consumer design before implementation.
 - Acceptance: every approved internal message has an identity/authorization contract, bounded delivery/retry behavior, observable failure state and deterministic restart/recovery. Dedicated broker placement passes install, trust, health, restart, upgrade, rollback and network-failure qualification before Setup advertises it.
 
 ### P3.1.1 — Agent bootstrap, device certificates, NATS push and check-in (DEC-053, DEC-065–084)
-- Replace current Agent HTTP polling with a persistent outbound NATS/TLS connection. Agent must never accept inbound Server connections or poll the Master machine API.
-- Installation supplies the owner-required XML Agent configuration plus public Euryphos trust-root/intermediate certificate material. The XML schema and migration from current JSON remain explicit work.
+- Replace current Agent HTTP polling with a persistent outbound NATS over WSS/TLS connection on TCP 443. Agent must never accept inbound Server connections or poll the Master machine API.
+- Installation supplies the owner-required XML Agent configuration plus the dedicated broker trust-root/intermediate certificate material and WSS broker FQDN. The XML schema and migration from current JSON remain explicit work.
 - Initial enrollment uses a reusable shared bootstrap credential carried in the Agent installer/package or XML install-time configuration. It supports CM deployment, manual installation and non-domain-joined endpoints without CM-to-Euryphos API integration or per-machine secret delivery. Treat it as extractable. Its only authority is the restricted NATS bootstrap exchange: submit a new enrollment request and receive only the response bound to that request. It must not authorize ordinary Agent subjects, arbitrary Server API/data requests, fleet-wide reads, commands to other devices, Agent-to-Agent traffic or relay/proxy access. The Server creates a new UUID and device record; the Agent creates the private key locally and submits a CSR bound to the Server-assigned UUID; the Server issues the per-device certificate. Package holders can create bogus new enrollments/resource load, but must not impersonate or gain access to existing devices. Exact credential scope, rotation, revocation, request/reply isolation and quotas remain open.
 - After authorized bootstrap, issue a unique per-device X.509 client certificate. The certificate contains the permanent Euryphos device UUID as its cryptographic identity, the endpoint hardware serial or best available signed hardware/VM identifier as an attribute, and its distinct CA-assigned certificate serial. MAC address is only a supporting fallback signal, not primary identity.
 - Certificate lifetime and renewal window are configurable in Server UI/database. Agent checks at least daily and when a new Server connection is established. Implement staged renewal, proof of possession, overlap, new-connection verification, atomic cutover, revocation/CRL enforcement and expired/lost-identity recovery.
@@ -721,9 +732,9 @@ P1.7.2.4 is split by one outcome per gate. Do not combine these into one qualifi
 
 - Implement fine-grained RBAC and authorization tests; add MFA and SSO only with a defined identity architecture.
 - Review session management, CSRF, API authentication, enrollment, secrets, certificate handling, uploads, privilege boundaries and audit integrity.
-- Add dependency and release provenance checks, signed artifacts and supported upgrade paths.
+- Add dependency and release provenance checks, FOSS-only SBOM generation/scanning/license gates (Syft, Grype, Grant, govulncheck), SPDX/CycloneDX artifacts, signed artifacts and supported upgrade paths.
 - Conduct threat modeling and independent security review before production claims.
-- Load test incrementally (for example 10k, 50k, 100k, then 300k connected agents) and measure memory/client, file descriptors, TLS CPU, throughput, reconnect storms, p95/p99 dispatch latency, database contention and failover.
+- Load test incrementally (for example 10k, 50k, 100k, 300k, 500k and 1M+ simulated connected Agents where test infrastructure permits) and measure memory/client, file descriptors, TLS/WSS CPU and overhead, throughput, reconnect storms, p95/p99 dispatch latency, SQLite and Server write/worker contention, JetStream storage/consumer load and failover.
 - Validate backups, restores, certificate rotation, CA loss, broker loss, Master loss, DB loss and disaster recovery.
 - Acceptance: documented security, reliability, scale and recovery gates pass on the exact supported release topology.
 
