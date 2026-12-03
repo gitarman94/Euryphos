@@ -1016,3 +1016,10 @@ This is the initial prioritized correction queue derived from the source-review 
 - Split any row into smaller independently verifiable tasks where the code paths differ by platform or subsystem.
 - Keep truly absent capabilities in the later DEVELOP backlog. The correction queue takes precedence; do not start new feature work while Priority 0/1 corrections remain unqualified.
 - Do not close an item because documentation was updated. Close only after code correction and required tests/qualification pass.
+
+## Focused source audit update — Agent scheduling (2026-12-03)
+
+**Source-confirmed FIX required; not implemented or qualified yet.** Agent `cmd/euryphos-agent/main.go` currently defaults the fixed cycle to 30 seconds and inventory refresh to 900 seconds, runs a fixed `time.NewTicker`, and uses a separate fixed 30-second execution heartbeat. There is no configured random-stagger window, randomized startup offset, periodic jitter or bounded randomized reconnect backoff. Inventory becomes immediately due after Agent restart because its last-run timestamp is in memory only. See the detailed evidence and acceptance tests in [Agent Project Handoff](https://github.com/gitarman94/Euryphos-Agent/blob/main/docs/PROJECT_HANDOFF.md).
+
+- [ ] **FIX — Agent scheduling and fleet load spreading:** implement configurable seconds-based intervals, the approved 600-second default random-stagger window, independent startup/periodic/reconnect randomization, bounded randomized retry backoff and separate liveness/inventory/policy schedules. Recommend 900 seconds or more for large deployments. Include restart/inventory scheduling and NATS reconnect integration tests.
+- [ ] Do not close this item on documentation alone. Close only after implementation, unit tests, fleet simulation and NATS/WSS/TLS integration/load validation.
