@@ -927,3 +927,8 @@ Every dynamic-group rule predicate now requires a non-empty, non-NULL inventory 
 ## Verified changes merged — 2026-12-03
 
 PR #57 (`7d3836453ccd863d2ab890db4e0cb585b6369a12`) adds topology-aware Master-to-NATS native TLS client configuration with SNI and exact broker SPIFFE identity checks while preserving standard Go certificate verification. PR #58 (`b60ed421b4f88140fa69d4a410d476b0bda4f91f`) extracts inventory and group handlers and corrects dynamic membership reconciliation: only the correlated device is evaluated, and blank/whitespace/NULL attributes do not match any operator. Both merged heads passed their required Go, deployment, integration and FOSS supply-chain checks. Agent WSS TLS policy remains unresolved; no insecure custom-verifier workaround is approved.
+
+
+## Group membership read consistency — 2026-12-03
+
+Merged devices are not active group members. Both the group list aggregate and group member detail now count/return only non-merged device rows. Dynamic rule creation rejects whitespace-only target values. SQLite integration tests cover merged-device exclusion and invalid blank rule input.
