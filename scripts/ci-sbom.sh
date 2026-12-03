@@ -16,7 +16,6 @@ TOOLS_DIR="${RUNNER_TEMP}/euryphos-sbom-tools"
 ARTIFACT_DIR="${ROOT}/artifacts/supply-chain"
 rm -rf "$TOOLS_DIR" "$ARTIFACT_DIR"
 mkdir -p "$TOOLS_DIR/bin" "$ARTIFACT_DIR"
-: > "$ARTIFACT_DIR/tool-modules.txt"
 
 download_verified_release_tool() {
   local name="$1" version="$2" checksum_hash="$3" asset="$4" binary="$5"
@@ -61,6 +60,28 @@ GOBIN="$TOOLS_DIR/bin" go install "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHEC
 printf '%s\n' 'Go Vulnerability Database records are CC-BY-4.0; source: https://vuln.go.dev/' > "$ARTIFACT_DIR/govulncheck-data-attribution.txt"
 govulncheck -version | tee "$ARTIFACT_DIR/govulncheck-version.txt"
 grep -F "$GOVULNCHECK_VERSION" "$ARTIFACT_DIR/govulncheck-version.txt"
+
+# Preserve and verify the official SBOMs distributed with the exact scanner
+# releases. These are the primary component inventories for Syft and Grant.
+for tool in syft grant; do
+  case "$tool" in
+    syft) version="$SYFT_VERSION" ;;
+    grant) version="$GRANT_VERSION" ;;
+  esac
+  asset="${tool}_${version}_linux_amd64.sbom"
+  base="https://github.com/anchore/$tool/releases/download/v$version"
+  checksums="$TOOLS_DIR/${tool}_${version}_checksums.txt"
+  curl --fail --location --retry 3 --silent --show-error "$base/$asset" -o "$ARTIFACT_DIR/$asset"
+  expected="$(awk -v asset="$asset" '$2 == asset { print $1 }' "$checksums")"
+  [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || {
+    echo "Pinned release checksum manifest does not contain $asset" >&2
+    exit 1
+  }
+  printf '%s  %s\\n' "$expected" "$ARTIFACT_DIR/$asset" | sha256sum --check --status || {
+    echo "Official SBOM checksum mismatch for $asset" >&2
+    exit 1
+  }
+done
 
 # Download the exact project dependency source trees for license scanning.
 # Scanner tools are evaluated separately from their verified release SBOMs and
