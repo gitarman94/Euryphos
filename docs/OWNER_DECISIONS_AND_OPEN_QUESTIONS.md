@@ -523,3 +523,19 @@ Relevant upstream references:
 - [Grant](https://github.com/anchore/grant)
 - [govulncheck / Go vulnerability tooling](https://go.dev/doc/security/)
 - [Dependency-Track deployment requirements](https://www.dependencytrack.org/download/)
+
+# J. Agent heartbeat, check-in cadence and fleet staggering (2026-12-03)
+
+**OWNER-APPROVED REQUIREMENTS**
+
+1. Heartbeat and check-in intervals are specified in seconds in the Agent configuration file so each customer can choose the cadence appropriate to its environment.
+2. The Agent configuration includes a randomized stagger window, defaulting to **600 seconds (10 minutes)**.
+3. For larger deployments, recommend **900 seconds (15 minutes) or more**. This is deployment guidance, not a mandatory fixed value.
+4. Agents independently randomize initial connection/startup, periodic check-in scheduling and reconnection attempts. The objective is to distribute connection and message load rather than have a fleet reconnect at the same fixed delay after a shared outage.
+5. Reconnection retry behavior uses bounded randomized backoff/jitter. Do not synchronize retries across Agents.
+6. Apply fleet-load spreading to heartbeat/check-in, inventory and policy synchronization, startup/enrollment and recovery events. Keep lightweight liveness, full inventory refresh and policy synchronization as distinct configurable schedules.
+7. Urgent server-originated instructions/notifications use the persistent NATS/WSS/TLS channel and do not wait for periodic check-in.
+
+**Implementation details to validate:** exact Agent configuration key names, interval defaults other than the approved 600-second stagger default, randomization algorithm/distribution, retry bounds, and whether a customer chooses one shared stagger window or per-activity overrides. Do not invent additional defaults; document and test the final schema before release.
+
+This decision supersedes the earlier open item in section H6 stating that normal heartbeat/check-in cadence had not been approved. The precise heartbeat and full-inventory interval values remain customer-configurable; no universal cadence is mandated.
