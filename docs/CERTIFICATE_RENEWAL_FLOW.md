@@ -184,5 +184,5 @@ These are functional and safety gaps visible from the current implementation, or
 - The server's real TLS mTLS integration test is included in `go test ./...` and passed in Server CI run #46901226560.
 - The Agent live qualification harness is merged, but it still needs to be run against a disposable Debian 13 CT using the protected test Agent configuration.
 - For the transitional HTTP/mTLS code, retain regression tests only as historical compatibility/security tests. The target qualification must verify bootstrap-only shared credential permissions, new device UUID/certificate issuance, normal NATS device authentication, cross-device subject denial, revocation, automatic renewal, replacement NATS connection verification, reconnect recovery, browser HTTPS and Setup behavior.
-- Do not enable the legacy dedicated Agent HTTP/mTLS listener as the product Agent channel. Production rollout remains blocked until the NATS/TLS identity and message plane are implemented and qualified on actual target endpoints.
+- Do not enable the legacy dedicated Agent HTTP/mTLS listener as the product Agent channel. Production rollout remains blocked until the NATS WSS/TLS identity and message plane are implemented and qualified on actual target endpoints.
 - Agent PR #11 CI has passed on its current head, but the PR remains unmerged.
