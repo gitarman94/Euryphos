@@ -742,3 +742,54 @@ Required future design/validation:
 ## Standing owner working instructions
 
 Follow [OWNER_WORKING_AGREEMENT.md](OWNER_WORKING_AGREEMENT.md) in the server repository. Owner approval labels are mandatory. Do not treat existing code or assistant proposals as approval. Keep routine progress reports concise and include completed, not completed, approval needed, validation and exact documentation links.
+
+
+---
+
+# Owner-approved policy, instruction and authoring requirements (2026-12-03)
+
+This section records the latest owner answers. It supplements the existing implementation history; it does not claim these capabilities are implemented. The full numbered decision record and open questions are in [OWNER_DECISIONS_AND_OPEN_QUESTIONS.md](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md).
+
+## Confirmed requirements
+
+- [ ] Define distinct product objects for Questions, Actions, Tasks and persistent Policies; keep Deployments and Results as separate concepts.
+- [ ] Define a common versioned revision model for Questions, Actions, Tasks and Policies; preserve revisions and support restoration/rollback. Each deployment must pin the exact revision.
+- [ ] Define a common package/manifest contract that can represent native PowerShell, CMD, Linux and macOS components. Whether a higher-level Euryphos language is needed remains open.
+- [ ] Design the integrated administrative-UI authoring/editor experience. A VS Code extension is later work.
+- [ ] Use JSON for metadata/manifests and evaluate binary streaming for package content; do not Base64-encode ordinary binary packages. This is a technical recommendation, not a finalized transfer protocol.
+- [ ] Reconcile package delivery with the owner-approved outbound Agent-to-NATS/TLS architecture before implementation. Decide whether NATS transports package bytes or only delivery authorization/metadata with a separate secure content-transfer path.
+- [ ] Require complete Agent-side package download, digest validation and digital-signature verification before execution. Agent automatically retries failed/incomplete downloads. Unsigned instructions are rejected.
+- [ ] Design certificate/key issuance, custody, signing, revocation and rotation.
+- [ ] Implement temporary instruction delivery TTL and separate result-retention TTL for Questions, Actions and Tasks: configurable 5 minutes to 10 days, units minutes/hours/days.
+- [ ] Keep persistent Policies installed and evaluating/enforcing/reporting until explicitly withdrawn; do not apply temporary instruction TTL to installed policies.
+- [ ] Support static/manual and dynamic/rule-based groups, plus external group sources LDAP, Active Directory and SCCM collections. A device can belong to multiple groups.
+- [ ] Keep one-time commands/instructions separate from persistent policies.
+- [ ] Provide device-level policy health and targeted-instruction views; aggregate policy health and instruction executions in separate Console sections.
+- [ ] Define clear pass/fail outcomes for checks and fixes; finalize status names and transitions.
+- [ ] Detect and warn about potential policy conflicts; define severity and any deployment-blocking classes.
+- [ ] Keep Euryphos out of general software distribution; do not build an SCCM replacement.
+- [ ] Implement granular RBAC for distinct administrative operations; administrators retain full access.
+- [ ] Upload policy results and state changes; maintain central Server audit logging and comprehensive rolling Agent logs.
+- [ ] Provide deployment pause, resume, cancel, rollback and policy withdrawal controls, with granular RBAC.
+
+## Deferred or not yet approved
+
+- [ ] Scheduled deployment and staged rollout (future expansion; immediate deployment is the initial workflow).
+- [ ] Final policy language/orchestration model.
+- [ ] Final package/archive format, manifest schema, compression, size limits and resumable transfer.
+- [ ] Final policy conflict-resolution/blocking behavior.
+- [ ] Exact status vocabulary and state transitions.
+- [ ] Final editor testing/sandbox architecture and production signing approval workflow.
+
+## Dependency order before implementation
+
+1. Define Question/Action/Task/Policy/Deployment/Result object relationships.
+2. Define the package and manifest contract.
+3. Define signing, trust, key custody and revocation.
+4. Define the Agent delivery path consistent with NATS/TLS.
+5. Define execution, privilege, retries, idempotency and result contracts.
+6. Define group targeting snapshots and external synchronization.
+7. Define policy lifecycle, checks, remediation, removal and scheduling.
+8. Build UI sections and integrated editor against the agreed contracts.
+
+Do not start editor implementation or a new package-delivery protocol before the object model, package contract, trust model and Agent transport design are reviewed.
