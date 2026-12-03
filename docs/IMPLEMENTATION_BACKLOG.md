@@ -31,7 +31,8 @@
 These requirements define the intended product; they do not describe capabilities already implemented. The detailed decision register and unresolved questions remain in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md).
 
 - **Fleet-wide management:** Euryphos is an overarching corporate endpoint-management platform for low-latency querying, insight, issue remediation and controlled fleet-wide changes. It must be able to retrieve broad OS-specific facts, not only a fixed short inventory list.
-- **Continuous policy enforcement:** administrators author and maintain code-based policies on the Server, target device groups, and deliver them to Agents. Policies persist in encrypted Agent database file(s), evaluate periodically and on relevant system events, and continually enforce desired state. Runtime/language, signing, publishing rights, resource limits, offline rules and conflict handling remain open.
+- **Device records and optional groups:** every successfully enrolled device is a connected fleet record in its own right. Groups are optional collections—static or rule-based—that make it easier to target policies, information queries/questions and tasks/actions. A device can also be targeted directly. Group membership does not determine connection state or grant permissions; RBAC and per-device authorization remain separate.
+- **Continuous policy enforcement:** administrators author and maintain code-based policies on the Server, target individual devices or optional device groups, and deliver them to Agents. Policies persist in encrypted Agent database file(s), evaluate periodically and on relevant system events, and continually enforce desired state. Runtime/language, signing, publishing rights, resource limits, offline rules and conflict handling remain open.
 - **Privileged Agent:** Linux service runs as root and Windows service as SYSTEM, without interactive user prompts. It must perform the authorized management work with very low system and user-visible impact.
 - **Administrator authorization:** every management capability/sub-capability has its own RBAC permission, assignable to individuals and groups. Active Directory compatibility is required; exact directory/federation integration remains open.
 - **Setup stack operations:** Setup manages server-to-server certificates, service lifecycle, shared settings, coordinated version updates and server reboots across the Euryphos Server stack. Topology, HA, rolling order and partial-failure recovery remain open.
@@ -636,7 +637,7 @@ P1.7.2.4 is split by one outcome per gate. Do not combine these into one qualifi
 
 ### P7.3 Software and configuration lifecycle
 - Implement software install/update/remove from approved sources and package manifests.
-- Implement Server-authored code-based policies assigned to device groups; deliver policy revisions to the Agent's encrypted local SQLite store over NATS.
+- Implement Server-authored code-based policies targeted directly to devices or to optional device groups; deliver policy revisions to the Agent's encrypted local SQLite store over NATS.
 - Each policy must support service-start trigger, system-event trigger, or both; support an explicit skip-on-service-start setting; continuously evaluate/enforce desired state.
 - Add a Windows/Linux system-event monitoring and policy scheduling contract. Event catalogue, throttling, debouncing and resource ceilings require design.
 - Support policy/action execution as the privileged Agent service identity or logged-in user where selected. The per-policy selector and multiple/no-session behavior remain open.
@@ -644,6 +645,16 @@ P1.7.2.4 is split by one outcome per gate. Do not combine these into one qualifi
 - Include policy signing/trust, author/publisher RBAC, versioning, activation/rollback, conflicts, offline authorization, audit, execution limits and verification.
 - Include preflight, package signature validation, source allowlists, rollback limits and audit.
 - Acceptance: repeat application is safe/idempotent where possible and reports partial/failed state accurately.
+
+### P7.4 Common group targeting for policies, information questions and tasks/actions
+
+- Treat each successfully enrolled device as a connected fleet record, whether or not it belongs to a group.
+- Keep groups optional. A group is a named collection of devices used to make target selection easier; it is not an enrollment state, device status or permission boundary.
+- Allow an operator to target an individual device or a group when creating a policy assignment, an information query/question or a task/action.
+- Reuse one target-resolution model across these operation types. Support the existing static membership and rule-based membership concepts, with device attributes that can be sourced from Windows directory/AD data and Linux-compatible equivalents.
+- Resolve group membership to a distinct device target set for each operation and retain the selection context needed to explain which devices were targeted and why. Preserve the existing immutable job target snapshot behavior.
+- Enforce RBAC and per-device authorization independently of group membership. Membership selects devices; it does not grant an administrator permission or expand an Agent's device identity.
+- Acceptance: an enrolled device is visible and directly manageable without group membership; group membership changes do not change connection/presence state; policies, information requests and tasks/actions resolve the expected unique device set; cross-device authorization remains denied.
 
 ## P8 — Enterprise security and release qualification
 
@@ -696,7 +707,7 @@ Every implementation phase must include:
 - Docker Compose as a required deployment method.
 - PostgreSQL or MariaDB as a database direction.
 - SQLite on NFS/shared network storage.
-- Agent-side SQLite.
+- Reusing or sharing the Server's SQLite database from the Agent. The Agent has its own encrypted local SQLite database.
 - A permanent separate Setup daemon.
 - Arbitrary remote shell execution through either UI.
 - Unattended remote access that bypasses operator-configured identities and host-key verification, or copying private keys between nodes/workstations.
