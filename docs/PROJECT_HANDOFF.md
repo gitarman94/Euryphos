@@ -1037,18 +1037,19 @@ Each OS/release/architecture is independently qualified. Shared package-manager 
 
 ### Listener and certificate configuration
 
-**Main-branch baseline:** EURYPHOS_LISTEN defaults to :8080, EURYPHOS_API_LISTEN defaults to :80, and browser HTTPS is opt-in. This configuration violates DEC-052 and must not be used for a production deployment.
+**Current main implementation:** DEC-052 mandatory HTTPS-only ingress is now implemented in source. The Server requires the Master HTTPS identity and serves browser UI plus HTTP API routes from one TLS listener (default TCP 443). There is no standalone plaintext UI or compatibility API listener.
 
-**P1.6.5.1 branch:** replaces those settings with:
-- EURYPHOS_HTTPS_LISTEN — mandatory TLS listener, default :443.
-- EURYPHOS_HTTPS_SERVER_NAME — DNS name or IP present in the server certificate SANs.
-- EURYPHOS_DB_PATH — local SQLite path.
-- EURYPHOS_AUTO_MIGRATE — in-code schema initialization/upgrade.
-- EURYPHOS_ONLINE_GRACE_SECONDS and EURYPHOS_JOB_STALE_SECONDS — validated runtime limits.
+- `EURYPHOS_HTTPS_LISTEN` — mandatory TLS listener, default `:443`.
+- `EURYPHOS_HTTPS_SERVER_NAME` — DNS name or IP present in the Master HTTPS certificate SANs.
+- `EURYPHOS_DB_PATH` — local SQLite path.
+- `EURYPHOS_AUTO_MIGRATE` — in-code schema initialization/upgrade.
+- `EURYPHOS_ONLINE_GRACE_SECONDS` and `EURYPHOS_JOB_STALE_SECONDS` — validated runtime limits.
+- Legacy `EURYPHOS_LISTEN`, `EURYPHOS_API_LISTEN` and `EURYPHOS_HTTPS_ENABLED` settings are removed by installer migration; explicit legacy HTTPS disablement fails closed.
+- The optional Agent mTLS API listener remains separate and disabled unless explicitly provisioned. It is not the approved long-term Agent transport.
 
-When explicitly enabled, the separate Agent mTLS listener uses EURYPHOS_AGENT_MTLS_LISTEN (default :8443) and its dedicated identity/configuration. It remains disabled pending end-to-end qualification.
+The installer provisions or preserves the Master HTTPS identity, rejects port 80, and performs CA-verified HTTPS health checks. First-run fallback creates a purpose-bound self-signed Master HTTPS leaf; partial or conflicting PKI state fails closed. Workstation Setup uses loopback HTTPS with an ephemeral in-memory certificate.
 
-The branch removes legacy listener variables during installer migration. Do not copy environment settings from the historical main-branch configuration into a new deployment.
+**Validation:** main CI run [47198769868](https://github.com/gitarman94/Euryphos/actions/runs/47198769868) has passed Go tests, vet and installer/deployment checks; packaging, NATS integration and build steps were still running at the time of this update. Disposable Debian 13 clean-install, upgrade, first-admin, certificate trust, restart and rollback qualification remains outstanding.
 
 ### Upgrade safety
 
@@ -1071,8 +1072,8 @@ When continuing this work after chat history loss:
 
 ### Immediate next task
 
-1. Reconcile the PR #51 branch with the current main branch, then review it. It converts all five Setup paths from port 80 to CA-verified HTTPS—post-install health and first-admin bootstrap (`http.go`), existing-deployment health (`live_inspection.go`), handoff redemption and PKI audit receipt (`maintenance_handoff.go`). Confirm the focused regression tests cover each path.
-2. Run final-head CI, then qualify clean install and upgrade on a disposable Debian 13 CT. Verify only approved TLS listeners, certificate trust, Setup bootstrap, browser access, Agent HTTPS, restart and invalid/partial-PKI recovery.
+1. Complete final-head CI for the HTTPS-only implementation now on main; resolve any failures before proceeding.
+2. Qualify clean install and upgrade on a disposable Debian 13 CT. Verify only approved TLS listeners, certificate trust, Setup bootstrap, browser access, Agent HTTPS, restart and invalid/partial-PKI recovery.
 3. Start the approved NATS enrollment implementation in [issue #53](https://github.com/gitarman94/Euryphos/issues/53): restricted bootstrap, response isolation, Server-assigned device UUID and local key/CSR issuance. Then proceed through per-device NATS identity/ACLs and durable Agent messaging.
 4. Complete device certificate proof-of-possession activation, overlap, revocation, CRL publication and lost/expired identity recovery.
 5. Qualify the Linux Agent lifecycle end to end, then complete Windows service installation/identity and macOS native support.
@@ -1339,14 +1340,14 @@ The only executable Setup profile is **Master + embedded SQLite on the connected
 After the operator approves the reviewed plan, the workstation controller:
 1. Transfers the exact installer bytes held by the plan over the authenticated SSH session to a uniquely scoped temporary file.
 2. Runs those bytes on the target with `EURYPHOS_SOURCE_BUILD=1` and the reviewed `EURYPHOS_SOURCE_SHA`, as root or with `sudo -n`.
-3. Collects remote output. The installer verifies `/api/health` and `/login` over CA-verified HTTPS; Setup's own post-install check still targets port 80 and is a P1.6.5.1 blocker.
+3. Collects remote output. The installer and workstation Setup verify `/api/health` and `/login` over CA-verified HTTPS.
 4. Uses the installer's existing local manifest creation path. Master manifest default remains `/var/lib/euryphos/deployment/manifest.json`.
 
 The local controller requires workstation and remote host connectivity to GitHub and Debian package repositories for this source-build workflow. A packaged signed workstation binary and offline artifact bundle are future release work.
 
 ### First primary administrator creation
 
-The Main Server-hosted `GET /setup` page and `/assets/setup.js` route have been removed. After health verification, workstation Setup creates the first administrator through the Master loopback bootstrap endpoint over SSH. The request body is streamed to remote `curl` stdin; the password is not placed in the command, manifest or remote config. **Main-branch P1.6.5.1 gap:** current main still calls `http://127.0.0.1:80/api/v1/auth/setup`; PR #51 migrates this call to CA-verified HTTPS. The reconciled branch must pass final CI and Debian 13 qualification before merge.
+The Main Server-hosted `GET /setup` page and `/assets/setup.js` route have been removed. After health verification, workstation Setup creates the first administrator through the Master loopback bootstrap endpoint over SSH. The request body is streamed to remote `curl` stdin; the password is not placed in the command, manifest or remote config. **DEC-052 correction on main:** first-administrator bootstrap now uses CA-verified HTTPS over the authenticated SSH channel. Final CI and Debian 13 qualification remain gates.
 
 The server-side `POST /api/v1/auth/setup` endpoint now rejects non-loopback source addresses. It still checks that no administrator exists and uses the existing password validation/hash/audit behavior. Login UI for an uninitialized server explains that initial Setup must be run from the workstation.
 
@@ -1355,7 +1356,7 @@ Ongoing account creation, role/enablement changes and administrator-driven passw
 ### TLS/certificates and limitations
 
 - No HTTPS Master URL is needed to bootstrap a blank target. SSH encrypts the workstation-to-host connection before Euryphos is present.
-- **Main-branch baseline:** browser HTTPS is opt-in and the compatibility API listener is plaintext. PR #51 replaces the split listeners and includes verified HTTPS for the five Setup health, bootstrap, inspection, handoff and PKI receipt calls. PR #51 remains open and draft, not merged. Its latest reported head checks passed, but its base must be reconciled with the current `main`; Debian 13 qualification remains.
+- **Current main:** mandatory HTTPS-only browser/API ingress and all five Setup HTTPS paths are implemented. The former PR #51 source changes were transplanted into main because the PR branch had diverged; its stale branch is no longer the source of truth. Main CI and Debian 13 target qualification remain required.
 - Customer certificate import and Euryphos two-tier CA provisioning for the Master browser identity, plus typed internal-service CSR/import/issuance workflows, are implemented. Certificate inventory/expiry monitoring in Maintenance, leaf replacement/rotation/revocation, Agent mTLS production qualification and secure enrollment remain open. Optional local NATS runtime and Master mTLS health probing are implemented; remote broker trust/placement is not.
 - Custom topology layout, node addition/removal, remote SQL backend, dedicated remote NATS placement/clustering, multi-Master, Windows remoting and coordinated multi-node upgrades remain unimplemented.
 - Existing-cluster Setup now supports the bounded single-node Debian 13 + embedded SQLite upgrade lifecycle through a separate approved workflow; it still refuses to route an existing deployment through the clean-install path. Unsupported repair, arbitrary reconfiguration, component placement, node/topology changes and multi-node actions remain blocked.
