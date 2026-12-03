@@ -202,7 +202,7 @@ Its responsibilities include the supported Server install, inspection, upgrade, 
 
 For an existing deployment, the operator generates a one-time handoff code in Maintenance and redeems it from Setup. SSH host-key verification remains mandatory. Setup must not bypass host identity checks or copy administrator private keys between machines.
 
-The complete Setup HTTP/TLS integration is still being finished in PR #52. In particular, several Setup API paths still need migration from the old HTTP loopback target to CA-verified HTTPS before the HTTPS-only installation flow is complete.
+The retained HTTPS ingress workstream is [PR #51](https://github.com/gitarman94/Euryphos/pull/51). It includes the old Setup loopback health, bootstrap, inspection, handoff and PKI receipt migrations to CA-verified HTTPS. It remains a draft pending reconciliation with current main, final CI and Debian 13 target qualification.
 
 ## 6. Security and trust boundaries
 
@@ -213,7 +213,7 @@ The complete Setup HTTP/TLS integration is still being finished in PR #52. In pa
 - **NATS:** intended Agent message switch and independently scalable broker tier. The current release only has a local Master health probe; Agent connections and business messaging are not implemented.
 - **PKI:** separate certificate purposes and protected private-key storage. Public certificate metadata may be displayed; private keys must not be exposed.
 
-Owner requirement DEC-052 mandates HTTPS for all Euryphos application endpoints from first launch. On the current `main` branch, browser HTTPS remains opt-in and a plaintext compatibility API listener remains. PR #52 implements mandatory HTTPS ingress but is still a draft, has five Setup HTTPS blockers, and has not completed Debian 13 target qualification. Do not treat the draft branch as production-ready.
+Owner requirement DEC-052 mandates HTTPS for all Euryphos application endpoints from first launch. On the current `main` branch, browser HTTPS remains opt-in and a plaintext compatibility API listener remains. PR #51 implements mandatory HTTPS ingress and includes the Setup HTTPS migrations, but remains a draft pending branch reconciliation, final CI and Debian 13 target qualification. PR #52 was closed as an incomplete duplicate. Do not treat the draft branch as production-ready.
 
 ## 7. Features not yet complete
 
