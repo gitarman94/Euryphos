@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/x509"
 	"database/sql"
@@ -17,7 +18,12 @@ import (
 	"github.com/gitarman94/euryphos/internal/pki"
 )
 
-const maxEndpointDeviceCSRBytes = pki.MaxCSRBytes
+const (
+	maxEndpointDeviceCSRBytes = pki.MaxCSRBytes
+	defaultEndpointDeviceCertificateLifetime = 365 * 24 * time.Hour
+	defaultDeviceCertificateRenewalWindow = 90 * 24 * time.Hour
+	deviceCertificateRenewalWindow = defaultDeviceCertificateRenewalWindow
+)
 
 type deviceCertificateIssuer func(deviceID string, csrPEM []byte, now time.Time) ([]byte, error)
 
@@ -108,9 +114,11 @@ func (s *Server) submitDeviceCertificateCSR(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	issuer := s.deviceCertificateIssuer
-	if issuer == nil {
-		issuer = issueEndpointDeviceCertificate
+	issuer, err := s.endpointDeviceCertificateIssuer(r.Context())
+	if err != nil {
+		log.Printf("device certificate policy unavailable for device %s: %v", deviceID, err)
+		write(w, http.StatusServiceUnavailable, response{"error": "device_certificate_policy_unavailable"})
+		return
 	}
 	certificateChain, err := issuer(deviceID, csrPEM, now)
 	if err != nil {
@@ -196,6 +204,10 @@ func (s *Server) deviceCertificateStatus(w http.ResponseWriter, r *http.Request)
 }
 
 func issueEndpointDeviceCertificate(deviceID string, csrPEM []byte, now time.Time) ([]byte, error) {
+	return issueEndpointDeviceCertificateWithLifetime(deviceID, csrPEM, now, defaultEndpointDeviceCertificateLifetime)
+}
+
+func issueEndpointDeviceCertificateWithLifetime(deviceID string, csrPEM []byte, now time.Time, lifetime time.Duration) ([]byte, error) {
 	identity := pki.Identity{Purpose: pki.PurposeEndpointDevice, Service: "agent", NodeID: deviceID}
 	if err := identity.Validate(); err != nil {
 		return nil, fmt.Errorf("validate endpoint device identity: %w", err)
@@ -224,7 +236,7 @@ func issueEndpointDeviceCertificate(deviceID string, csrPEM []byte, now time.Tim
 	if _, err := pki.InspectCertificateRevocationList(intermediatePEM, crlPEM, now); err != nil {
 		return nil, fmt.Errorf("issuing CA revocation list is unavailable or invalid: %w", err)
 	}
-	leafPEM, err := pki.IssueServiceCertificate(intermediatePEM, intermediateKey, csrPEM, identity, now)
+	leafPEM, err := pki.IssueServiceCertificateWithLifetime(intermediatePEM, intermediateKey, csrPEM, identity, now, lifetime)
 	if err != nil {
 		return nil, fmt.Errorf("validate and issue endpoint device CSR: %w", err)
 	}
@@ -275,4 +287,33 @@ func inspectIssuedEndpointCertificate(deviceID string, chainPEM []byte) (deviceC
 	metadata.IssuedAt = leaf.NotBefore.UTC()
 	metadata.ExpiresAt = leaf.NotAfter.UTC()
 	return metadata, nil
+}
+
+
+// endpointDeviceCertificateIssuer resolves the current customer-configured
+// lifetime for each issuance. Tests may inject an issuer; production always
+// uses the protected PKI store and the endpoint-specific certificate profile.
+func (s *Server) endpointDeviceCertificateIssuer(ctx context.Context) (deviceCertificateIssuer, error) {
+	if s.deviceCertificateIssuer != nil {
+		return s.deviceCertificateIssuer, nil
+	}
+	lifetime := defaultEndpointDeviceCertificateLifetime
+	if s.config != nil {
+		days, err := s.config.Int(ctx, "pki.endpoint_certificate_lifetime_days")
+		if err != nil { return nil, err }
+		lifetime = time.Duration(days) * 24 * time.Hour
+	}
+	return func(deviceID string, csrPEM []byte, now time.Time) ([]byte, error) {
+		return issueEndpointDeviceCertificateWithLifetime(deviceID, csrPEM, now, lifetime)
+	}, nil
+}
+
+func (s *Server) endpointDeviceCertificateRenewalWindow(ctx context.Context) (time.Duration, error) {
+	window := defaultDeviceCertificateRenewalWindow
+	if s.config != nil {
+		days, err := s.config.Int(ctx, "pki.endpoint_certificate_renewal_window_days")
+		if err != nil { return 0, err }
+		window = time.Duration(days) * 24 * time.Hour
+	}
+	return window, nil
 }
