@@ -2031,3 +2031,30 @@ Further inspection of the Server routes, SQLite schema, embedded Console source 
 - The current Server/Agent generic job protocol has useful per-device claims, receive-lease recovery, execution heartbeats, terminal result handling and stale-job alert review. Preserve and adapt these reliability mechanisms where they fit the new instruction model; do not mistake them for TTL or force-cancel support.
 
 These findings remain preliminary until all route handlers, group rule evaluators, auth/session paths, platform-specific inventory providers, installers and tests are reviewed.
+
+
+## Repository inventory and validation architecture — first-pass review (2026-12-03)
+
+GitHub main-branch tree inventory:
+
+| Repository | Files | Go files | Other notable content |
+|---|---:|---:|---|
+| Euryphos Server | 177 | 142 | 8 Markdown files, 15 shell scripts, one embedded Setup HTML file, systemd and SELinux assets |
+| Euryphos Agent | 27 | 17 | 2 Markdown files, one Linux installer, systemd service, Go CI/release workflows |
+
+Large-file observations:
+- Server: cmd/euryphos-server/main.go ~172 KB; main_test.go ~151 KB; cmd/euryphos-server/ui.go ~88 KB; cmd/euryphos-setup/ui.html ~185 KB; cmd/euryphos-pki/main.go ~47 KB; internal/pki/pki.go ~32 KB.
+- Agent: cmd/euryphos-agent/main.go ~35 KB; inventory_linux.go ~19 KB; device_identity.go ~14 KB.
+- Documentation is also oversized: Server Project Handoff ~315 KB, Implementation Backlog ~144 KB and System Lifecycle Flows ~78 KB. Agent Project Handoff ~142 KB. This creates a readability/continuity maintenance cost and should be considered in the documentation consolidation work, without deleting useful technical records before their content is mapped.
+
+### Foundations to preserve pending deeper review
+
+- The Server is Go 1.23 and uses modernc SQLite plus the NATS Go client. No Python runtime/dependency is present in the inspected module metadata.
+- The Agent is Go 1.23 and currently has no third-party module dependencies. Its current source does not import a NATS client or SQLite driver.
+- The Server CI workflow runs module metadata checks, Go tests, vet, shell/static safety checks, distribution/package fixtures, release packaging/provenance checks, a real NATS mTLS/subject-authorization health-probe integration test, and Server/PKI/Setup builds. It does not yet test JetStream business messaging, Agent-to-NATS transport, delivery TTL or force cancellation.
+- The Agent CI workflow runs module metadata checks, installer syntax, Go tests/vet and Linux/Windows/macOS cross-builds. These cross-builds do not qualify macOS as a supported product platform; macOS remains deferred.
+- The Setup application is deliberately workstation-driven and loopback-only, with remote administration over verified SSH. Its source is spread across focused workflow files for backup, upgrade, PKI, renewal, revocation and recovery. Do not collapse or replace these security-sensitive workflows without tracing their journals, approvals, recovery behavior and tests.
+- The PKI helper and internal/pki package contain substantial role-specific identity, protected storage, certificate validation, revocation and activation logic. Treat this as a high-risk preserve-and-audit area, not an early cleanup target.
+- NATS installation/configuration, mTLS health-probe, systemd hardening and SELinux confinement foundations are present. They establish a broker service foundation only; they do not implement the Agent messaging architecture or JetStream business behavior.
+
+The next audit pass should map Setup/PKI workflows and test coverage, then review each Server route/schema/UI subsystem and Agent platform provider against the owner-approved matrix. The repository inventory is evidence for scope and refactoring priorities, not a complete audit result.
