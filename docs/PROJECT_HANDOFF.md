@@ -1872,7 +1872,7 @@ The owner has answered the numbered policy/instruction questions. The complete a
 
 ## Important transport constraint
 
-A technical recommendation is JSON metadata/manifests with binary package streaming rather than Base64-encoded binary. This is not yet an approved delivery protocol. The existing owner-approved outbound Agent-to-NATS/TLS architecture must be preserved. Decide explicitly whether NATS carries package bytes or delivery metadata/authorization while the Agent obtains package bytes through a separate authenticated HTTPS path. Do not implement a direct inbound Server-to-Agent HTTPS connection by assumption.
+The approved direction is JSON metadata/manifests with chunked policy/instruction package bytes carried through JetStream Object Store over the Agent's outbound native NATS/TLS connection. Use immutable object identifiers for exact policy revisions; preserve revision history in Euryphos. Package container/manifest details, size limits, resumability and retention remain engineering work. Do not implement a direct inbound Server-to-Agent HTTPS connection.
 
 ## Immediate design gate
 
