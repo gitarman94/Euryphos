@@ -1067,3 +1067,12 @@ Agent CI [47202240587](https://github.com/gitarman94/Euryphos-Agent/actions/runs
 - Added exact evidence for `c2sp.org/CCTV/age@v0.0.0-20240306222714-3ec4d716e805`: upstream C2SP policy states code/data are BSD 1-Clause; exact version override is recorded in `.github/sbom-license-overrides.json`, and BSD-1-Clause is explicitly allow-listed.
 - The override must match exactly one package. No wildcard or package-wide ignore is used.
 - Fresh CI pending for the Go dependency gate and each scanner's official/binary SBOM.
+
+
+### DEC-086 scanner dependency license evidence
+
+- First scanner-source SBOM check failed closed on unknown LicenseRef values, documentation/license-notice matches, and FOSS copyleft licenses missing from the initial permissive-only allow-list.
+- Added exact scanner/tool/module/version-scoped evidence mappings in .github/scanner-license-overrides.json. Every mapping must match exactly one package in the corresponding Syft or Grant SBOM; no package ignore or broad wildcard is permitted.
+- Added MPL-2.0, GPL-2.0-only/or-later and BSD-2-Clause-Views to the explicit FOSS allow-list. Existing Unicode-DFS-2016 and Unlicense allowances cover the reviewed Unicode data and public-domain source.
+- Distinguish software-code licenses from bundled documentation and notice files. The source SBOM continues to enumerate dependencies individually; reviewed overrides only correct the license expression attributed to the exact Go module package.
+- Fresh CI is required for Syft, Grant and govulncheck after these changes. Any further unknown or non-FOSS license remains a blocker pending upstream review.
