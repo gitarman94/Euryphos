@@ -36,7 +36,7 @@ The Administrator Console and Setup remain separate web/administrative surfaces 
 
 Each Agent has a unique, revocable identity and narrowly scoped subject permissions for normal operation. First enrollment uses the owner-approved reusable shared bootstrap credential shipped with the installer/package or XML configuration. That credential is deliberately extractable and is restricted to creating a new Server-assigned device identity and receiving only its own correlated enrollment response; it is never a normal Agent identity. Exact credential scope, rotation, quotas and abuse controls remain open. A valid authorized enrollment proceeds without a second manual device-approval step.
 
-The NATS tier is independently horizontally scalable. Small deployments may co-locate Master, database and NATS on one host. Larger deployments separate these logical roles; NATS uses multiple broker nodes/clusters and inter-cluster gateways or edge leaf nodes as justified by measured load and network topology. Core NATS is the live routing layer. The database remains authoritative for durable application state; reconnect/replay, acknowledgement, deduplication and Agent-side durable journaling provide job reliability. JetStream is an optional persistence mechanism to introduce only where its topology and measured resource cost justify it.
+The NATS tier is independently horizontally scalable. Small deployments may co-locate Master, database and NATS on one host. Larger deployments separate these logical roles; NATS uses multiple broker nodes/clusters and inter-cluster gateways or edge leaf nodes as justified by measured load and network topology. Core NATS is the live routing layer for transient presence and real-time events. JetStream is the durable messaging layer for Questions, Actions, Tasks, policy delivery notices, acknowledgements and results; JetStream Object Store is the selected direction for chunked policy/instruction package content. SQLite remains authoritative for Server application state. JetStream delivery is at-least-once, so unique execution IDs, Agent-side durable journaling, deduplication and idempotency controls are required. Topology, retention, replication and resource sizing must be measured.
 
 **CURRENT IMPLEMENTATION — NOT THE APPROVED TARGET:** Agents currently use HTTP(S) request/response polling. The NATS package is currently loopback-only and the Master has only an internal mTLS health probe. Agent-to-NATS transport, external broker access, clustered brokers and the NATS message contracts are not implemented. Preserve this distinction in every status report and do not claim DEC-053 is implemented.
 
@@ -148,7 +148,7 @@ The authoritative detail is in [OWNER_DECISIONS_AND_OPEN_QUESTIONS.md](OWNER_DEC
 - Policy withdrawal removes policy-owned local artifacts/state and logs the removal. Whether it also reverses machine configuration changes remains open.
 - Group synchronization is scheduled and supports manual Sync now. One hour is a suggested, not approved, default.
 - A persistent Policy assigned to a group remains associated with that group. Reconciliation automatically delivers it to newly matching devices without an administrator redeploying it.
-- Owner requires all communications to be HTTPS and expects package/policy content to flow through NATS. Native NATS/TLS is not HTTPS; NATS over WSS is a possible technical path but must be explicitly reviewed against the literal HTTPS requirement before implementation.
+- DEC-052 requires HTTPS for browser, administrator API and Setup HTTP surfaces. DEC-053 approves native NATS protocol over TLS for Agent-to-broker communications; it is not an HTTP endpoint and WSS is not the selected transport. Core NATS handles transient traffic; JetStream handles durable work/results; JetStream Object Store is the selected direction for chunked packages.
 - Signing certificates are managed in Server Settings > Certificates. Agents retain trusted public verification material locally so cached policies can be verified offline.
 
 Do not silently select the open approval, transport, group-departure, key-custody or rollback semantics.
@@ -158,7 +158,7 @@ Do not silently select the open approval, transport, group-departure, key-custod
 
 **OWNER-APPROVED:** Use NATS as the Euryphos messaging platform for the current architecture. Do not replace it with EMQX, Kafka, Pulsar or a gRPC-only messaging layer without a new owner-approved decision.
 
-This does not settle whether Agents connect using native NATS/TLS or NATS over WSS. The owner requirement that all communications be HTTPS remains an OPEN transport decision. Keep NATS as the broker while designing and resolving that protocol question. See [OWNER_DECISIONS_AND_OPEN_QUESTIONS.md](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md), section H.
+This confirms native NATS/TLS as the Agent transport under DEC-053; WSS is not the selected transport. Core NATS is for transient events, JetStream for durable instructions/acks/results, and JetStream Object Store for chunked policy/instruction packages. SQLite remains authoritative. See [OWNER_DECISIONS_AND_OPEN_QUESTIONS.md](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md), section H.
 
 
 ## 12. Instruction delivery expiry and force cancellation
