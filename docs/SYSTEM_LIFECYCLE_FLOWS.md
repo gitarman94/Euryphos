@@ -1,322 +1,216 @@
-# Euryphos — System Lifecycle and Flow Diagrams
+# Euryphos — Component Lifecycle Reference
 
 **Snapshot:** 2026-12-02  
-**Purpose:** Explain how an administrator installs, secures, connects, manages and maintains Euryphos without requiring the administrator to understand its internal services.  
 **Repositories:** [Server](https://github.com/gitarman94/Euryphos) · [Agent](https://github.com/gitarman94/Euryphos-Agent)
 
-> **Start here.** The first sections describe the normal operator experience. The later engineering reference explains internal implementation details and unfinished work. You do not need to understand every internal component to operate the product.
+This reference documents the system's separate runtime and operational flows. Each section identifies the participants, transport, identity, state changes, failure behavior and implementation status.
 
-## The simple operating model
+## Deployment baseline
 
-Euryphos has three things the operator interacts with:
+The current supported deployment profile is one Debian 13 host or Proxmox container: one Master process, local SQLite, and an optional NATS service on the same host. The owner-directed architecture must allow the database and NATS roles to be co-located with the Master or placed on dedicated nodes according to load. Separate-node placement is not implemented or qualified yet. SQLite remains local to one host; a separate SQL node requires a real remote-database backend and must never be implemented by sharing a SQLite file over the network. RHEL-family deployment adapters still require host qualification.
 
-- **Setup** — a temporary tool used when installing, repairing or upgrading the server.
-- **Server Console** — the normal web interface for managing computers.
-- **Server Maintenance** — a section of the Server Console for server accounts, certificates, settings, health and backups.
+The Agent polls the Server machine API for enrollment, heartbeat, inventory, jobs and results. It supports verified HTTPS, but `main` still defaults the API listener to plaintext port 80; PR #52 moves application ingress to HTTPS on port 443. The Server uses SQLite for durable state. Optional NATS integration is limited to a Master mTLS health probe; Agent-to-NATS messaging is not approved.
 
-The **Agent** is installed on each managed computer. It runs quietly as a background service and communicates directly with the server over HTTPS. It does not open a browser or use an administrator's browser session.
+**HTTPS status:** DEC-052 requires HTTPS for every application endpoint from first launch. On `main`, browser HTTPS remains opt-in and the compatibility API listener remains plaintext. [PR #52](https://github.com/gitarman94/Euryphos/pull/52) implements mandatory HTTPS ingress and first-run certificate provisioning; it is under review and has not been merged or qualified on Debian 13.
 
-~~~mermaid
-flowchart TD
-    A["1. Install server"] --> B["2. Secure server with HTTPS"]
-    B --> C["3. Install and approve Agents"]
-    C --> D["4. Manage the computer fleet"]
-    D --> E["5. Maintain server and Agents"]
-    E --> D
-    Admin["Administrator"] --> A
-    Admin --> D
-    Admin --> E
-    Agent["Headless Agent on each computer"] <-->|"HTTPS"| Server["Euryphos Server"]
-    D <--> Server
-~~~
+## Deployment placement and boundaries
 
-## The five normal workflows
+The current database is embedded SQLite on the Master host. A separate SQL node requires a supported remote database backend, repository/schema handling, credential protection, backup/restore and failure-recovery work. Never place the live SQLite file on a network share or let multiple Masters open the same file.
 
-### 1. Install the server — Setup
+NATS is a separate service role. It may run beside the Master for a small deployment or on dedicated broker node(s) when load justifies the separation. The current broker and Master client are loopback-only; remote NATS addressing, remote service identity, network policy, Setup orchestration and recovery are not implemented. Agent traffic remains direct HTTPS to the Master API; this topology does not add an Agent-to-NATS connection.
 
-1. Install Euryphos on the server host.
-2. Launch Setup and select the installation task.
-3. Setup checks the host and required settings, then shows what it will change.
-4. Review and approve the installation.
-5. Setup installs and starts the server, then confirms that it is healthy.
+## System connection map
 
-The normal reference deployment is a Debian 13 server or Proxmox container. Advanced deployment layouts must not be presented as available choices until they are implemented and qualified.
+| Initiator | Destination | Purpose | Transport and identity | Flow |
+|---|---|---|---|---|
+| Administrator browser | Server Console and Maintenance | Authentication, fleet and server administration | HTTPS; administrator account, session and CSRF validation | §4 |
+| Agent | Server machine API | Enrollment, heartbeat, inventory, job polling and results | HTTPS required; main default listener is still plaintext. Device bearer credential by default; dedicated mTLS is optional | §§2A, 6–10 |
+| Setup workstation | Server host | Install, inspect, upgrade and recover deployment | Verified SSH; local UI uses loopback HTTPS. Setup API calls through the SSH tunnel still use HTTP port 80 and are a PR #52 blocker | §5 |
+| Server | Local SQLite | Durable devices, inventory, accounts, jobs and audit | Local database file; server-owned writes | §2B |
+| Server | NATS | Optional internal health probe | Current mTLS connection is loopback-only; dedicated broker placement is a future option | §2C |
+| Master | Separate SQL node | Owner-directed scale-out placement option | Requires a remote database backend; not implemented | Deployment placement boundaries |
+| Agent | NATS | No current data path | Agent uses the HTTPS machine API; NATS transport is not approved | §2D |
 
-### 2. Secure the server — HTTPS
+## Reading status
 
-HTTPS is mandatory from the first launch. Port 80 and plaintext HTTP are not permitted.
+- **Implemented:** runtime behavior and tests exist.
+- **Partial:** some steps exist; the complete lifecycle is unfinished.
+- **Proposed / not approved:** no implementation should proceed without an owner decision.
+- **CI passed:** automated checks passed for the named commit; target qualification is separate.
+- **Qualification pending:** real target or end-to-end validation remains outstanding.
 
-During initial Setup:
-1. Supply a server certificate and matching private key issued by a trusted CA; or
-2. If one is not available, ask Setup to generate and install a self-signed server certificate.
-3. Setup validates the certificate and confirms the server name it covers.
-4. Setup starts the server using HTTPS and displays the certificate identity/fingerprint and trust instructions.
+For asynchronous work, distinguish queueing, claim, execution and verified result. For certificates, distinguish stored material from the identity currently loaded by the service.
 
-A self-signed certificate encrypts the connection but is not automatically trusted. Administrators and Agents must explicitly trust the certificate or its issuing authority. Certificate and hostname verification must never be disabled to make a connection work.
+## 2. Runtime lifecycles
 
-### 3. Connect computers — install and approve Agents
+### 2A. Endpoint management — Agent ↔ Server
 
-1. Install the Euryphos-Agent on each supported computer.
-2. Point it at the server's HTTPS address and provide the approved enrollment credential.
-3. The Agent registers and appears as **Pending** in the Server Console.
-4. An administrator reviews and approves the device.
-5. The Agent begins sending inventory and checking for authorized work.
+**CURRENT IMPLEMENTATION:** the Agent uses HTTPS request/response for heartbeat, inventory, job polling and results. The shared machine API uses a per-device bearer credential by default; the dedicated mTLS API is optional. Persistent push delivery is not implemented.
 
-The Agent is headless. It communicates directly with the server over HTTPS; no browser login, cookie or administrator session is involved.
-
-### 4. Manage the fleet — Server Console
-
-The normal daily workflow is:
-
-1. Open the device list or dashboard.
-2. Search, filter or group computers.
-3. Open a device to inspect its inventory, health and connection history.
-4. Select approved devices and create a supported management action.
-5. Review the target set and action, authorize it, then monitor results.
-
-Only implemented actions should be offered as executable. Patch deployment, software deployment and full desired-state policy management remain development work until their complete workflows are implemented and qualified.
-
-### 5. Maintain the server — Server Maintenance and Setup
-
-Use **Server Maintenance** for routine tasks:
-- Review server health and deployment status.
-- Manage administrator/enroller accounts and operational settings.
-- Inspect certificate expiry and trust status.
-- Replace or renew server certificates.
-- Create and verify backups; perform controlled database maintenance.
-- Review audit history.
-
-Use **Setup** only for deployment-level tasks such as initial installation, repair or coordinated server upgrades. Setup should show a clear review of changes, expected impact and recovery plan before applying them.
-
-Server certificate replacement should follow one predictable process: upload/provide or generate the replacement, validate it, stage it, activate it, verify a new HTTPS connection, and retain rollback capability. Routine replacement must not require reinstalling the server.
-
-## What administrators should not have to manage
-
-The administrator should not need to configure or understand internal queues, database tables, broker subjects, certificate-signing internals, API routes or Agent polling mechanics for normal operation. Those are engineering concerns. Expose only the settings and decisions that materially affect the customer's deployment or security.
-
-The current implementation is not yet as simple or complete as this intended operator experience. In particular, HTTPS-only ingress, initial self-signed fallback, routine server certificate replacement and some Agent lifecycle paths still require implementation and qualification. This document distinguishes approved product requirements from what currently works.
-
-## Engineering reference
-
-The sections below explain internal components, current code paths, trust boundaries, incomplete flows and validation gaps. They are for engineering, troubleshooting and implementation planning; they are not a checklist of steps every administrator must perform.
-
-## 1. How to read the diagrams
-
-| Label | Meaning |
-|---|---|
-| **Implemented** | Code and a documented local contract exist. |
-| **Opt-in** | Code exists, but the runtime path is disabled unless explicitly configured and enabled. |
-| **Partial** | Some stages exist, but the complete lifecycle is not implemented. |
-| **Not implemented** | No working runtime path is available. |
-| **CI verified** | Automated tests/builds passed for the identified source. This is not live-host qualification. |
-| **Qualification pending** | The actual disposable target or complete server-Agent exercise remains outstanding. |
-
-Important distinctions:
-- A queued job is not a dispatched job.
-- A delivered job is not an executed job.
-- A process exit code is not proof that the desired state was achieved.
-- A certificate present on disk is not necessarily active or trusted by a running service.
-- A compiled Windows or macOS binary is not proof of platform support.
-- CI success is not production qualification.
-
-## 2. Whole-system architecture
-
-At the operator level, the architecture is intentionally simple:
-
-~~~mermaid
-flowchart LR
-    Browser["Administrator browser"] -->|"HTTPS"| Server["Euryphos Server"]
-    Setup["Setup tool"] -->|"Authorized deployment connection"| Server
-    Agent["Euryphos-Agent on each endpoint"] -->|"HTTPS"| Server
-    Server <--> DB[("Local SQLite database")]
-~~~
-
-The Server provides the administrator console and machine API. The Agent is a headless service on each endpoint. SQLite stores the server's durable data. Setup is used only for deployment lifecycle work. Internal services and security helpers are implementation details and should not become routine customer configuration tasks.
-
-The current reference deployment is one server host with local SQLite. Horizontal scale and additional deployment roles are future architecture work, not options that Setup should imply are already available. NATS is not the Agent communication path and persistent Agent NATS transport is not approved.
-
-### Communication map
-
-| Initiator | Destination | Purpose | Operator-facing rule |
-|---|---|---|---|
-| Administrator browser | Server Console and Maintenance | Sign-in, fleet and server administration | HTTPS only. |
-| Agent | Server machine API | Enrollment, heartbeat, inventory, jobs and results | Headless, direct HTTPS. No browser session or cookies. |
-| Setup | Server host | Install, repair and upgrade | Explicitly launched by an authorized operator; not a permanent service. |
-| Server | Local SQLite | Store devices, inventory, jobs, accounts and audit | Local server-managed storage; administrators use Maintenance for supported backup/restore tasks. |
-
-**Security requirement:** every application endpoint uses HTTPS. No port 80 listener, plaintext fallback or HTTP loopback exception is permitted. The exact TLS listener layout and whether Agent mTLS becomes mandatory remain separate engineering decisions; neither changes the HTTPS-only requirement.
-
-### Lifecycle directory — each connection has its own flow
-
-The sections below are deliberately separate. Do not combine these connections into one generic "communications" arrow: they have different initiators, identities, protocols, data ownership, failure modes and approval status.
-
-| Lifecycle | Initiator → destination | Current status | Detailed section |
-|---|---|---|---|
-| Administrator browser | Browser → Server Console/API | HTTPS-only requirement; browser session authentication | §4 |
-| Setup control | Setup workstation → Server host | Verified SSH for deployment; application handoffs must use verified HTTPS inside that channel | §5 |
-| Endpoint management | Agent ↔ Server machine API | Direct HTTPS request/response; polling, no browser session | §2A and §§6–10 |
-| Durable application data | Server ↔ local SQLite | Implemented single-host database lifecycle | §2B |
-| Internal messaging | Server ↔ NATS | Optional Master mTLS health-probe connection only; not the Agent command channel | §2C |
-| Agent messaging | Agent ↔ NATS | **Not implemented; no Agent connection or subscription; not approved as a transport design** | §2D |
-| Server HTTPS identity | Setup/Maintenance → protected server certificate store → HTTPS listener | Initial fallback provisioning exists in the implementation branch; complete customer certificate import and safe routine replacement still require qualification | §§3 and 3A |
-| Device identity | Agent ↔ Server PKI/API | Device certificate issuance/renewal lifecycle | §§6–7 and §11 |
-
-Every lifecycle section must state: **purpose, trigger, participants, identity/authentication, ordered steps, data exchanged, success condition, failure behavior, recovery, audit record, current implementation status, and open owner decisions.** A flow that is proposed or not implemented must be labelled as such and must not be drawn as an active connection.
-
-## 2A. Endpoint management lifecycle — Agent ↔ Server
-
-**CURRENT IMPLEMENTATION:** the Agent initiates direct HTTPS requests to the Server machine API. The server does not initiate a browser session to the Agent. The current Agent communication model is periodic request/response polling, not a persistent push connection.
-
-~~~mermaid
-sequenceDiagram
-    participant Agent as Headless Agent
-    participant TLS as HTTPS ingress
-    participant Auth as Device authentication
-    participant API as Server machine API
-    participant DB as SQLite
-    loop Agent check-in cycle
-        Agent->>TLS: HTTPS request with device identity
-        TLS->>Auth: Validate server-side TLS and request identity
-        Auth->>API: Authorize device and route
-        API->>DB: Read/write device and job state
-        DB-->>API: Committed result
-        API-->>Agent: HTTPS response
-    end
-    loop Job polling
-        Agent->>TLS: HTTPS GET next job
-        TLS->>Auth: Authenticate device
-        Auth->>API: Authorize claim request
-        API->>DB: Atomically claim one eligible target
-        DB-->>API: Job or no work
-        API-->>Agent: Job/empty response
-        Agent->>Agent: Execute supported action locally
-        Agent->>TLS: HTTPS POST result
-        TLS->>Auth: Authenticate same device identity
-        Auth->>API: Validate claim and result
-        API->>DB: Persist result and audit event
-        DB-->>API: Commit
-        API-->>Agent: Acknowledge result
-    end
-~~~
-
-**Security boundary:** HTTPS server certificate and hostname verification are mandatory. Device authorization is separate from transport encryption. Current bearer authentication is the default on the shared machine API; dedicated mTLS is optional and remains a separate owner decision. Agents do not use browser cookies, browser sessions or administrator credentials.
-
-**Failure/recovery:** a failed request is retried by the Agent's request/polling loop; an interrupted claimed job is recovered by the server's lease/staleness logic. A failed TLS identity check is a hard connection failure, never a reason to retry over HTTP. Exact retry/backoff and offline action policies remain subject to the Agent configuration and policy decisions.
-
-## 2B. Durable data lifecycle — Server ↔ SQLite
-
-**CURRENT IMPLEMENTATION:** SQLite is local to the server host and is the durable system-of-record for server-managed state. Agents do not connect to SQLite directly. NATS does not replace the database.
+#### Check-in and inventory
 
 ~~~mermaid
 flowchart TD
-    Request[Authenticated browser or Agent request] --> Handler[Server API / business handler]
-    Handler --> Validate[Validate identity, permissions and payload]
-    Validate --> Tx[Begin SQLite transaction]
-    Tx --> Read[Read current state and constraints]
-    Read --> Mutate[Apply related device, inventory, job or account changes]
-    Mutate --> Audit[Write required audit/event rows in transaction]
-    Audit --> Commit[Commit transaction]
-    Commit --> Reply[Return success response]
-    Tx -->|validation or SQL error| Rollback[Rollback transaction]
-    Rollback --> Error[Return safe error; preserve prior committed state]
-    Start[Server startup] --> Open[Open database file and connection pool]
-    Open --> Check[Ping and schema initialization/upgrade]
-    Check --> Ready[Application may continue startup]
-    Check -->|failure| Stop[Abort startup]
+    Agent["Agent check-in cycle"] --> Trust["Verify Server certificate and hostname"]
+    Trust --> Send["POST heartbeat or inventory"]
+    Send --> Ingress["Master HTTPS ingress"]
+    Ingress --> Identity{"Device identity valid?"}
+    Identity -->|"No"| Reject["Reject request; no state change"]
+    Reject --> Retry["Agent retries on a later request cycle"]
+    Identity -->|"Yes"| Validate["Validate payload and device state"]
+    Validate -->|"Invalid"| Invalid["Return validation error"]
+    Validate -->|"Valid"| Persist["Persist device and inventory state"]
+    Persist --> Ack["Return acknowledgement"]
 ~~~
 
-**Lifecycle:**
-1. Server startup opens the configured local SQLite database.
-2. Startup checks connectivity and applies the in-code schema initialization/upgrade path when enabled.
-3. Requests are authenticated and authorized before business mutations.
-4. Handlers validate input and execute related writes using SQLite transactions where required.
-5. Audit events are persisted with the associated operation where the handler's transaction boundary supports it.
-6. A successful response follows the successful persistence operation; failed transactions are rolled back and errors are returned.
-7. Maintenance operations perform supported integrity checks, optimization, backup and restore workflows.
-
-**Ownership and boundaries:** only the server process owns normal application writes. Agents send data through the HTTPS API. Setup uses approved maintenance/deployment operations; it must not bypass the supported database safety workflow. SQLite file access is restricted to the server service and authorized maintenance tooling.
-
-**Failure/recovery:** an unavailable database, failed startup check or schema-upgrade error blocks server readiness. A failed transaction must not be reported as successful. Backup/restore must preserve ownership and permissions and must be integrity-checked before activation. Horizontal/distributed database topology is not implemented or owner-approved.
-
-## 2C. Internal messaging lifecycle — Server ↔ NATS
-
-**CURRENT IMPLEMENTATION:** NATS is an optional server-side internal component. The Master can establish an mTLS connection and perform a narrow authorized health-probe round trip. It is **not** currently used to deliver Agent jobs, inventory or policy.
+#### Job delivery and result
 
 ~~~mermaid
-sequenceDiagram
-    participant Systemd
-    participant Master as Euryphos Server
-    participant TLS as Master mTLS identity
-    participant NATS as Local NATS broker
-    Systemd->>NATS: Start broker with protected configuration
-    NATS-->>Systemd: Broker process active
-    Master->>TLS: Load protected Master service identity
-    TLS-->>Master: Validated certificate and private key
-    Master->>NATS: Connect using verified mTLS
-    NATS->>NATS: Enforce account and subject ACL
-    Master->>NATS: Publish/round-trip authorized health probe
-    NATS-->>Master: Health-probe response
-    Master->>Master: Continue startup only if enabled probe succeeds
+flowchart TD
+    Poll["Agent polls for next job"] --> Ingress["HTTPS ingress and device authentication"]
+    Ingress --> Auth{"Device authorized?"}
+    Auth -->|"No"| Deny["Reject claim request"]
+    Auth -->|"Yes"| Claim["Atomically claim one eligible target"]
+    Claim --> Available{"Job returned?"}
+    Available -->|"No"| Wait["Wait for next polling cycle"]
+    Available -->|"Yes"| Check["Validate action and parameters"]
+    Check -->|"Unsupported"| Unsupported["Prepare unsupported-executor result"]
+    Check -->|"Supported"| Execute["Execute action locally"]
+    Execute -->|"Completed"| Result["Prepare result with claim ID"]
+    Execute -->|"Uncertain or interrupted"| Journal["Keep local journal; do not replay automatically"]
+    Unsupported --> Result
+    Result --> Submit["POST result to Server"]
+    Submit --> Verify["Validate current claim and result"]
+    Verify --> Store["Persist outcome and required audit event"]
+    Store --> Ack["Acknowledge result"]
+    Ack --> Clear["Agent clears acknowledged journal"]
 ~~~
 
-**Data and permissions:** the current business payload scope is limited to the health-probe subject. NATS has protected configuration, a dedicated service account and narrow ACLs. The Master identity is not an Agent identity and must not be reused for endpoint authentication.
+The Agent verifies the Server certificate and hostname before sending requests. The Server authenticates the device credential and applies route-specific authorization. On the shared API this is normally bearer authentication; the dedicated mTLS listener requires a verified device certificate and does not accept bearer fallback.
 
-**Failure/recovery:** when NATS is explicitly enabled and its mTLS connection or authorized probe fails, server startup fails closed. When NATS is disabled, the server continues using its direct database/API paths. Broker recovery is through the managed service and Setup/Maintenance deployment workflow; do not silently bypass mTLS or widen ACLs.
+**Failure and recovery:** a TLS or identity failure is a hard failure, never a reason to retry over HTTP. Network failures leave the last committed Server state unchanged. An interrupted job remains subject to server claim-lease reconciliation; the Agent retains uncertain local state and does not automatically replay an action whose outcome is unknown. A stale claim cannot overwrite a newer attempt.
 
-**Not currently provided:** Agent command delivery, durable business events, fleet-wide subjects, multi-broker clustering or horizontal broker routing.
+### 2B. Durable data — Server ↔ SQLite
 
-## 2D. Endpoint messaging lifecycle — Agent ↔ NATS
+**CURRENT IMPLEMENTATION:** SQLite is the durable system of record on the Master host. The Server owns normal application writes; Agents send data through the HTTPS API and never connect directly to the database.
+
+#### Startup and readiness
+
+~~~mermaid
+flowchart TD
+    Start["Master process starts"] --> Open["Open protected local SQLite file"]
+    Open --> Configure["Enable WAL, foreign keys and bounded connection pool"]
+    Configure --> Ping["Verify database connection"]
+    Ping --> Schema["Run in-code schema initialization and upgrades"]
+    Schema --> Ready["Database ready; application startup continues"]
+    Open -->|"Failure"| Stop["Abort startup"]
+    Ping -->|"Failure"| Stop
+    Schema -->|"Failure"| Stop
+~~~
+
+#### Request write transaction
+
+~~~mermaid
+flowchart TD
+    Request["Authorized request reaches business handler"] --> Validate["Validate input"]
+    Validate -->|"Invalid"| Reject["Return validation error; no commit"]
+    Validate -->|"Valid"| Begin["Begin SQLite transaction"]
+    Begin -->|"SQL error"| Error["Return error; no success response"]
+    Begin --> Read["Read current records and constraints"]
+    Read --> State{"Current state permits change?"}
+    State -->|"No"| Rollback["Rollback transaction"]
+    State -->|"Yes"| Write["Apply related state changes"]
+    Write --> Audit{"Coupled audit record required?"}
+    Audit -->|"Yes"| AuditWrite["Write audit event in the same transaction"]
+    Audit -->|"No"| Commit["Commit transaction"]
+    AuditWrite --> Commit
+    Commit -->|"Success"| Success["Return success after commit"]
+    Commit -->|"Failure"| Error
+    Read -->|"SQL error"| Rollback
+    Write -->|"SQL error"| Rollback
+    AuditWrite -->|"SQL error"| Rollback
+    Rollback --> Error
+~~~
+
+**Database behavior:** the current SQLite configuration uses WAL, foreign keys, a 10-second busy timeout, synchronous NORMAL and a bounded eight-connection pool. WAL permits concurrent readers; SQLite still serializes writers. The schema is defined and initialized in Go; there is no separate SQL migration file.
+
+Handlers use explicit transactions where related state changes must commit or roll back together. Audit records are included in that transaction when the operation requires coupled business and audit persistence. Read-only requests do not need a write transaction.
+
+**Backup and recovery:** use SQLite's online backup API or a tested quiesced procedure. Verify integrity, foreign keys and required application invariants before restore activation. Preserve file ownership and permissions. A database failure, failed startup check or schema initialization error blocks readiness; an uncommitted operation must never be reported as successful.
+
+**Placement boundary:** SQLite is a single-host database, not a network database server. Multiple Master processes must not share the same SQLite file. The owner-directed option to place the SQL role on a dedicated node requires a separate supported SQL backend, dialect-aware schema and query behavior, protected remote credentials, connection handling, backups and end-to-end failure testing. That backend is not implemented today.
+
+### 2C. Internal messaging — Server ↔ NATS
+
+**CURRENT IMPLEMENTATION:** NATS is an optional server-internal service. When enabled, the Master connects using its protected mTLS client identity and completes an authorized health-probe round trip. The current broker binds to loopback; it carries no Agent jobs, inventory or policy.
+
+~~~mermaid
+flowchart TD
+    Enabled{"NATS explicitly enabled?"}
+    Enabled -->|"No"| Skip["Skip the NATS dependency"]
+    Enabled -->|"Yes"| Broker["NATS service available on loopback"]
+    Master["Master loads protected client identity and trust roots"]
+    Broker --> Connect["Establish TLS connection with mutual authentication"]
+    Master --> Connect
+    Connect --> Auth{"Server and client identities verified?"}
+    Auth -->|"No"| Fail["Fail startup; do not bypass TLS"]
+    Auth -->|"Yes"| ACL["NATS maps Master identity and enforces subject permissions"]
+    ACL --> Probe["Run nonce-based publish and subscribe health probe"]
+    Probe --> Result{"Expected probe response received?"}
+    Result -->|"No"| Fail
+    Result -->|"Yes"| Ready["NATS dependency verified; startup continues"]
+~~~
+
+**Current permissions:** the Master identity can publish and subscribe only to the health-probe subject. NATS uses a separate service identity and protected configuration. The Master identity is not an Agent identity and must not be reused for endpoint authentication.
+
+**Placement:** the current NATS configuration and Master client are restricted to 127.0.0.1:4222. The owner-directed deployment design allows the broker to remain on the Master host or move to dedicated broker node(s) as load requires. Remote address/SAN support, remote trust and ACL policy, network rules, Setup node orchestration, recovery and target qualification are not implemented. Dedicated-node placement is an architecture requirement to design and qualify, not a currently supported install mode.
+
+**Failure and scope:** when NATS is enabled, connection, identity, authorization or probe failure blocks Server startup. When disabled, the Server skips the NATS dependency. Agent enrollment, heartbeat, jobs and results continue through the HTTPS machine API. Agent-to-NATS transport, durable business messaging, broker clustering and horizontal broker routing are not implemented or approved.
+
+### 2D. Agent messaging — Agent ↔ NATS
 
 **STATUS: NOT IMPLEMENTED**
 
-There is no current Agent-to-NATS lifecycle. The Agent does not connect to the NATS broker, hold a NATS credential, subscribe to a device subject, publish inventory/results to NATS or maintain broker presence.
-
-~~~mermaid
-flowchart LR
-    Agent[Headless Agent] -. "No connection implemented" .-> NATS[Internal NATS broker]
-    Agent -->|"Current approved path: HTTPS polling"| API[Server machine API]
-~~~
-
-**Current behavior:** all Agent enrollment, heartbeat, inventory, job polling and result reporting use direct HTTPS requests to the Server machine API.
-
-**Architecture status:** a persistent Agent-to-NATS transport is **PROPOSED — NOT APPROVED**. Do not build it, expose it in Setup, describe it as available, or make Agent functionality depend on it without explicit owner approval of the transport, identity model, authorization boundaries, delivery semantics, offline behavior and operational topology.
+**Status: not implemented or approved.** Agent enrollment, inventory, jobs and results use the HTTPS machine API (§2A). Do not add an Agent-to-NATS path without explicit owner approval of its transport, identity and delivery contract.
 
 ## 3. Server startup and ingress lifecycle
 
-**Implemented:** Go server startup, SQLite initialization/schema upgrade, runtime settings and listener configuration.  
-**Mandatory:** HTTPS for every application listener. **Optional/currently gated:** dedicated Agent mTLS and Master NATS connection.
+**Main branch status (2026-12-02):** browser HTTPS is still opt-in and the legacy plaintext API listener remains.  
+**Implementation branch:** `feature/p1-6-5-1-mandatory-https-ingress` removes the plaintext listener, makes TLS mandatory and is pending CI/review. Main has not been changed.
+
+The browser console, enrollment endpoints and normal Agent machine API share one HTTPS listener. Sharing a TLS listener does not merge their authentication or application lifecycles: browser routes use administrator sessions and CSRF protection; device routes use device enrollment/credentials and device authorization.
 
 ~~~mermaid
 flowchart TD
     Start["systemd starts euryphos.service"]
-    Env["Read environment and paths"]
+    Env["Read environment and protected paths"]
     DB["Open local SQLite database"]
     Migrate["Run in-code schema initialization / upgrades"]
     Config["Load persisted server settings"]
     NATS{"EURYPHOS_NATS_ENABLED true?"}
     Probe["Load Master NATS identity and run authorized mTLS probe"]
-    HTTPS["Require HTTPS server identity"]
-    HCert["Load and validate Master browser identity"]
-    MTLS{"Agent mTLS enabled?"}
-    MCert["Load and validate Agent API server identity, trust and CRL"]
-    Bind["Bind configured listeners"]
-    Serve["Serve requests with bounded HTTP timeouts"]
-    Fail["Abort startup; do not silently downgrade"]
+    HTTPS["Require HTTPS ingress configuration"]
+    HCert["Load Master browser leaf, key and trust bundle"]
+    Validate["Validate key match, chain, SAN, EKU, validity and trust"]
+    MTLS{"Dedicated Agent mTLS enabled?"}
+    MCert["Load dedicated Agent API server identity, trust and CRL"]
+    Bind["Bind TLS listeners only"]
+    Serve["Serve with bounded HTTP timeouts"]
+    Fail["Abort startup; no HTTP fallback"]
 
     Start --> Env --> DB --> Migrate --> Config --> NATS
     NATS -- yes --> Probe
     NATS -- no --> HTTPS
     Probe --> HTTPS
-    HTTPS --> HCert
-    HCert --> MTLS
-    MTLS -- yes --> MCert
+    HTTPS --> HCert --> Validate --> MTLS
+    MTLS -- yes --> MCert --> Bind
     MTLS -- no --> Bind
-    MCert --> Bind
     Bind --> Serve
     DB -. error .-> Fail
     Migrate -. error .-> Fail
     Probe -. invalid / unavailable .-> Fail
-    HCert -. missing / invalid / expired .-> Fail
+    HCert -. missing .-> Fail
+    Validate -. invalid / expired / wrong name .-> Fail
     MCert -. missing / invalid .-> Fail
 ~~~
 
@@ -324,158 +218,193 @@ flowchart TD
 
 | Listener | Default / configured address | Traffic |
 |---|---|---|
-| Browser UI | HTTPS listener only (normally :443) | Browser console and same-origin browser API over TLS. No HTTP listener. |
-| Server HTTPS ingress | HTTPS only (normally :443) | Console and same-origin /api/ routes over TLS. Requires a valid server identity and matching configured server name. |
-| Plaintext HTTP | **Prohibited — no port 80 listener** | No application traffic may be served over plaintext HTTP. Remove the compatibility listener and all HTTP fallback paths. |
-| Agent mTLS API | :8443 by default when enabled | Device-authenticated routes using verified client certificates; separate from browser HTTPS. |
+| Mandatory HTTPS ingress | `:443` by default; configured by `EURYPHOS_HTTPS_LISTEN` | Browser console, same-origin browser API, enrollment and normal bearer-authenticated Agent API routes, all over TLS. |
+| Dedicated Agent mTLS API | `:8443` by default when explicitly enabled | Restricted device routes using verified client certificates; remains separately gated and is not made mandatory by this ingress change. |
+| Plaintext HTTP | **Prohibited** | No application listener, port-80 compatibility route, browser downgrade, or plaintext fallback is permitted. |
 
-The server checks for listener collisions. HTTPS is mandatory. Setup must provision a server certificate before first service start: use a customer-provided trusted certificate when supplied, otherwise generate a self-signed certificate. Missing, invalid, expired or hostname-mismatched certificate material must block startup; never fall back to HTTP. This prohibition also applies to loopback application endpoints: health checks and Setup handoffs must use HTTPS (including when carried inside the verified SSH tunnel), not HTTP on port 80.
+The mandatory listener binds once and serves the browser console plus the server API routes over the same TLS connection. Device authentication remains separate from administrator session authentication. Mandatory HTTPS does not enable the optional mTLS listener.
 
-**OWNER-APPROVED target:** enrollment/bootstrap and all normal Agent requests use direct HTTPS to the machine API. Browser UI routes, cookies and administrator sessions are not Agent authentication. The existence of browser HTTPS does not make the separate port-80 listener encrypted; the current plaintext Agent compatibility route is a production blocker.
+The installer removes retired `EURYPHOS_LISTEN`, `EURYPHOS_API_LISTEN` and `EURYPHOS_HTTPS_ENABLED` settings, provisions or verifies the Master browser identity, and uses CA-verified HTTPS health checks for both `/api/health` and `/login`. A configured HTTPS port of 80 is rejected. Server startup fails if the server name or certificate is missing/invalid; there is no plaintext compatibility listener.
 
-## 3A. Initial HTTPS certificate provisioning and routine replacement
+**Setup integration blocker in PR #52:** five Setup paths still use port 80 through SSH: post-install health and first-admin bootstrap in `http.go`, existing-deployment health inspection in `live_inspection.go`, and handoff redemption plus PKI audit receipt in `maintenance_handoff.go`. The new server no longer opens port 80. Convert all five to TLS with server-name and CA verification before accepting the milestone.
 
-**OWNER-APPROVED REQUIREMENTS:** HTTPS is available from the first launch. During initial Setup, the operator may provide a customer-issued certificate and matching private key. If none is provided, Setup generates and installs a self-signed server certificate before starting application services. Setup must provide a later workflow to replace/update certificates on each server as routine maintenance.
+### 3A. First-launch HTTPS identity provisioning
 
-A self-signed certificate encrypts traffic but is not automatically trusted by browsers or Agents. Setup must make the certificate fingerprint and trust-establishment instructions available to the operator. Until trust is established, clients must not silently ignore certificate warnings or disable certificate/hostname verification. The exact trust-distribution mechanism remains an open design decision. The same HTTPS-only rule applies to local health checks and Setup handoff APIs; SSH tunneling does not justify exposing a plaintext HTTP application listener on loopback.
-
-The intended lifecycle is: collect server names/SANs and certificate choice; validate certificate/key match, validity, SAN coverage, key permissions and chain; stage the candidate without disturbing the active identity; present the fingerprint and impact; obtain the required operator approval; atomically activate/reload the affected listener; verify a fresh HTTPS connection and correct identity; retain a recoverable prior configuration and roll back on failure; record the operation in the audit trail. Expiry visibility and replacement must be available through Setup/Maintenance. These are required workflow outcomes, not claims that the complete workflow is already implemented.
-
-**OPEN OWNER DECISIONS:** whether fallback should be a self-signed leaf or a Setup-generated local CA with a server leaf; how trust is distributed to browsers and Agents; SAN/DNS/IP collection and changes; supported certificate formats; private-key custody; overlap/reload behavior; and whether updates require one or two-person approval.
-
-## 4. Administrator sign-in and browser request lifecycle
-
-**Implemented:** local accounts, hashed server-side sessions, CSRF material, role checks, account enable/disable and session revocation after sensitive account changes.
-
-~~~mermaid
-sequenceDiagram
-    actor Operator
-    participant Browser
-    participant Ingress as Browser UI / HTTPS ingress
-    participant Auth as Main Server authentication
-    participant DB as SQLite
-    Operator->>Browser: Open Euryphos
-    Browser->>Ingress: Request console
-    Ingress-->>Browser: UI assets
-    Operator->>Browser: Submit credentials
-    Browser->>Ingress: Sign-in request
-    Ingress->>Auth: Authenticate account
-    Auth->>DB: Load account and password verifier
-    DB-->>Auth: Account, role and enabled state
-    alt Valid, enabled account
-      Auth->>DB: Store hashed session and CSRF material
-      Auth-->>Browser: Session cookie and response
-      Browser->>Ingress: Authenticated API request
-      Ingress->>Auth: Validate session, CSRF and role
-      Auth->>DB: Read or update authorized records
-      Auth-->>Browser: JSON response
-    else Invalid, disabled or unauthorized
-      Auth-->>Browser: Reject request
-    end
-~~~
-
-The first primary administrator is created during initial Setup. Subsequent account creation, role changes, enable/disable, administrator-driven resets and self-service password changes belong in Main Server → Maintenance → Accounts. Password or role changes revoke affected browser sessions. Host-side primary-account recovery is a separate interactive root operation.
-
-## 5. Setup workstation and server handoff lifecycle
-
-Setup is an on-demand Go application launched locally by the operator. Its local browser UI binds only to loopback. Setup reaches the Linux target through SSH; the operator verifies the SSH host-key fingerprint before trusting it.
-
-~~~mermaid
-sequenceDiagram
-    actor Operator
-    participant Setup as Setup workstation app
-    participant SSH as Verified SSH connection
-    participant Host as Target host / Setup API
-    participant Master as Main Server
-    participant DB as SQLite
-    Operator->>Setup: Launch Setup locally
-    Setup->>Operator: Display target and SSH host fingerprint
-    Operator->>Setup: Verify and approve fingerprint
-    Setup->>SSH: Connect using approved host identity
-    SSH->>Host: Run constrained remote Setup/helper operation
-    alt Initial installation
-      Setup->>Host: Run preflight and present exact plan
-      Operator->>Setup: Approve plan
-      Setup->>Host: Execute pinned installer bytes
-      Host->>Master: Start service and health-check locally
-      Setup->>Master: Create first administrator using localhost bootstrap
-    else Pair Setup to existing deployment
-      Operator->>Master: Request one-time handoff code in Maintenance
-      Master->>DB: Store hash of short-lived single-use code
-      Master-->>Operator: Display code; five-minute validity
-      Operator->>Setup: Enter code
-      Setup->>SSH: Use verified SSH tunnel to target loopback
-      SSH->>Master: Redeem code
-      Master->>DB: Validate hash, expiry and unused state; consume once
-      Master-->>Setup: Authorized deployment handoff
-    end
-~~~
-
-The handoff code is not an administrator password or SSH key. The stored value is a hash; redemption is single-use and audited. The Master does not remotely launch Setup on the workstation. Setup maintains a local operation journal and does not blindly replay uncertain operations.
-
-## 6. Device enrollment, approval and identity lifecycle
-
-**Implemented:** enrollment, unique device identity and bearer credential, pending state, administrator approval, device revocation, duplicate candidate review and canonical/alias merge foundations.  
-**Qualification pending:** complete live enrollment-to-mTLS sequence.  
-**Caution:** the documented API contract lists approve and revoke routes; do not assume a separate explicit reject state/API without source-level confirmation.
+**Owner-approved requirement:** the server must start with HTTPS from first launch. A valid customer certificate and matching key are retained when already provisioned. Otherwise the clean-install path creates a bootstrap identity before starting the service.
 
 ~~~mermaid
 flowchart TD
-    Install["Install and configure Agent"]
-    Trust["Configure server HTTPS trust / optional custom CA"]
-    Enroll["POST /api/v1/enrollment with account credentials and host metadata"]
-    Auth["Server validates active admin/enroller account"]
-    Create["Create device UUID, unique bearer credential and pending record"]
-    Persist["Agent stores server URL, device ID and token"]
-    Queue["Device appears as pending in Console"]
-    Decision{"Administrator review"}
-    Approve["Approve device"]
-    Reject["Reject / cancel: exact behavior needs confirmation"]
-    Denied["Normal device access not granted"]
-    CSR["Linux Agent submits local CSR using bearer over HTTPS"]
-    Issue["Server validates approved device and CSR; signs device certificate"]
-    Store["Agent verifies certificate and stores public chain"]
-    MTLST["Agent uses dedicated mTLS API when configured"]
-    Revoke["Administrator revokes device"]
-    Block["Server denies device; credential and certificate revocation state applied"]
+    Install["Installer prepares protected PKI layout"]
+    Inspect["Inspect Master key, certificate chain and trust bundle"]
+    State{"PKI slot state"}
+    Existing["All three exist: preserve them; never overwrite"]
+    Empty["All three absent: create first-run bootstrap material"]
+    Partial["Only some exist: stop and require explicit Setup recovery"]
+    CA["Generate temporary P-256 bootstrap CA"]
+    Leaf["Issue non-CA Master HTTPS leaf with exact DNS/IP SANs"]
+    Persist["Store leaf private key, leaf+CA chain, and CA-only trust bundle"]
+    Wipe["Discard temporary CA signing key"]
+    Start["Start service"]
+    Validate["Validate server identity, trust and hostname"]
+    TLS["Bind mandatory HTTPS listener"]
+    Abort["Abort; no HTTP fallback"]
 
-    Install --> Trust --> Enroll --> Auth
-    Auth -->|valid| Create --> Persist --> Queue --> Decision
-    Auth -->|invalid| Denied
-    Decision -->|approve| Approve --> CSR --> Issue --> Store --> MTLST
-    Decision -->|reject / cancel| Reject --> Denied
-    Approve -->|later revoke| Revoke --> Block
+    Install --> Inspect --> State
+    State -- complete --> Existing --> Start
+    State -- empty --> Empty --> CA --> Leaf --> Persist --> Wipe --> Start
+    State -- partial --> Partial --> Abort
+    Start --> Validate
+    Validate -- valid --> TLS
+    Validate -- missing / invalid / expired --> Abort
 ~~~
 
-### Enrollment exchange
+The implementation branch uses a separate temporary bootstrap CA and a non-CA HTTPS leaf. The CA signing key is not stored; only the Master leaf key and public certificate chain remain. The trust bundle contains the bootstrap CA only, not the server leaf. The leaf key therefore cannot issue device or service certificates. The default bootstrap lifetime is 365 days; normal customer-issued and Euryphos-issued certificate validation remains on the existing certificate-validation path.
 
-1. The installer/operator supplies the Agent server URL and an active server account with the admin or enroller role.
-2. The Agent sends a one-shot POST /api/v1/enrollment request containing account credentials and initial host metadata.
-3. The server authenticates the account, allocates the Agent-facing device UUID and per-device bearer credential, creates a pending record and returns identity material.
-4. The Agent stores the server URL, device ID and device credential. The enrolling account password is not retained in Agent configuration.
-5. The endpoint remains pending until an administrator approves it. Enrollment does not itself authorize ordinary inventory or job access.
+Provisioning is create-once and fail-closed:
+- If Master key, certificate chain and trust bundle are all absent, the installer creates the bootstrap identity.
+- If all are present, the installer preserves them and the server performs normal validation.
+- If the PKI slot is partial, the installer refuses to fill, replace or supplement it automatically. Setup must inspect and repair it through an explicit certificate workflow.
+- A malformed, expired, mismatched or hostname-invalid identity blocks startup. It never enables HTTP as a recovery path.
 
-### Approval, rejection and revocation
+The separate-CA bootstrap design is an implementation choice for review; the owner-approved requirement specifies a self-signed HTTPS fallback, while the final choice between a self-signed leaf and a local bootstrap CA/server-leaf pair remains subject to owner review. A browser or Agent must explicitly trust the installed CA. The installer exposes the trust-bundle path and the certificate name used for the HTTPS URL.
 
-- **Approve:** changes a pending device to approved, permitting normal authenticated device requests.
-- **Reject/cancel pending:** the published API list does not identify a dedicated rejection endpoint. The exact UI/handler behavior should be source-verified before documenting rejection as a distinct lifecycle state.
-- **Revoke:** administrator action blocks further device use, invalidates the stored bearer-token hash and marks the associated endpoint certificate revoked where one exists. Updates are audited.
-- **Merge duplicate:** the server creates reviewable candidate pairs; it does not merge automatically. An administrator selects the canonical record. History, relevant child rows, memberships and job associations are preserved, and an alias remains for identity continuity.
+### 3B. Routine certificate replacement and recovery
+
+Routine replacement is a separate PKI lifecycle. The existing Setup workflow creates CSRs, imports or issues purpose-bound certificates, stages renewal candidates, binds activation to review/approval, validates the replacement, and retains recovery material. Replacement must not overwrite the active identity until the candidate chain, key, SANs, trust and expiry have been validated. A failure must leave the prior identity usable or produce an explicit recoverable failure; it must never trigger plaintext operation.
+
+The current server-side Master activation foundation is implemented, but real target qualification and complete operator-driven replacement/recovery remain release gates. See the dedicated certificate authority and renewal sections below for the separate root, intermediate, leaf, CRL and Agent rotation flows.
+
+
+## 4. Administrator sign-in and browser request lifecycle
+
+**IMPLEMENTED:** local administrator accounts, password verification, hashed server-side sessions, CSRF validation, login auditing, role checks and session revocation after sensitive account changes.
+
+~~~mermaid
+flowchart TD
+    Operator["Administrator"] --> Browser["Open Console over HTTPS"]
+    Browser --> Login["Submit username and password"]
+    Login --> Rate{"Login rate limit allows attempt?"}
+    Rate -->|"No"| Limited["Return rate-limit response"]
+    Rate -->|"Yes"| Verify["Load account and verify password"]
+    Verify --> Valid{"Enabled administrator account?"}
+    Valid -->|"No"| AuditFail["Record login failure"]
+    AuditFail --> Deny["Return unauthorized response"]
+    Valid -->|"Yes"| Begin["Begin SQLite transaction"]
+    Begin --> Store["Store hashes of session and CSRF tokens"]
+    Store --> Update["Update last-login time and write success audit"]
+    Update --> Commit["Commit session transaction"]
+    Commit --> Cookie["Return session and CSRF cookies"]
+    Cookie --> Browser
+
+    Browser --> Request["Send later API request with session cookie"]
+    Request --> Ingress["HTTPS ingress"]
+    Ingress --> Session{"Session hash, expiry and account status valid?"}
+    Session -->|"No"| Unauthorized["Return unauthorized response"]
+    Session -->|"Yes"| Mutation{"State-changing request?"}
+    Mutation -->|"No"| Handler["Run authorized handler"]
+    Mutation -->|"Yes"| CSRF{"CSRF cookie and header match stored hash?"}
+    CSRF -->|"No"| Forbidden["Return forbidden response"]
+    CSRF -->|"Yes"| Handler
+    Handler --> Response["Return API response"]
+~~~
+
+A successful login creates a random session token and CSRF token. Only their hashes are stored in SQLite; the session, last-login update and success audit are committed together before the cookies are returned. The session cookie is HttpOnly, Secure and SameSite Strict. The CSRF cookie is readable by the browser code and is paired with the request header on state-changing requests.
+
+Failed credentials or a disabled/non-administrator account are rejected and audited. Subsequent requests must present a live session for an enabled administrator. State-changing requests must also pass CSRF validation. The route's administrator authorization runs before its handler.
+
+The first primary administrator is created during initial Setup. Ongoing account creation, role changes, enable/disable, administrator-driven resets and self-service password changes belong in Main Server → Maintenance → Accounts. Password or role changes revoke affected browser sessions. Host-side primary-account recovery is a separate interactive root operation.
+
+## 5. Setup workstation and server handoff lifecycle
+
+Setup is a workstation-run Go application. It displays the plan locally and uses verified SSH for host operations. The two Setup paths are separate: fresh installation and pairing with an existing deployment.
+
+### Fresh installation
+
+~~~mermaid
+flowchart TD
+    Launch["Operator launches Setup"] --> Target["Select target host"]
+    Target --> Fingerprint["Review SSH host-key fingerprint"]
+    Fingerprint --> Approved{"Operator approves host identity?"}
+    Approved -->|"No"| Stop["Stop; do not connect"]
+    Approved -->|"Yes"| SSH["Connect over verified SSH"]
+    SSH --> Preflight["Inspect host and prepare exact install plan"]
+    Preflight --> Plan{"Operator approves plan?"}
+    Plan -->|"No"| Stop
+    Plan -->|"Yes"| Install["Execute pinned installer on target"]
+    Install --> Service["Start Master service"]
+    Service --> Health["Verify HTTPS health endpoint"]
+    Health --> Admin["Create first administrator"]
+    Admin --> Done["Installation complete"]
+~~~
+
+The P1.6.5.1 branch still has Setup calls for post-install health and first-administrator bootstrap targeting HTTP port 80. These must be migrated to CA-verified HTTPS on port 443 before PR #52 can be accepted. The chart shows the required end state; these two steps remain blocked until that migration is complete.
+
+### Pair Setup with an existing deployment
+
+~~~mermaid
+flowchart TD
+    Operator["Operator opens Maintenance on existing Server"] --> Request["Request one-time Setup handoff code"]
+    Request --> Store["Server stores only the code hash and expiry"]
+    Store --> Display["Display short-lived code"]
+    Display --> Enter["Operator enters code in workstation Setup"]
+    Enter --> SSH["Setup connects over verified SSH"]
+    SSH --> Tunnel["Open SSH loopback tunnel"]
+    Tunnel --> Redeem["Redeem code through Server API"]
+    Redeem --> Validate{"Hash matches, unexpired and unused?"}
+    Validate -->|"No"| Deny["Reject handoff"]
+    Validate -->|"Yes"| Consume["Consume code once and audit"]
+    Consume --> Handoff["Return scoped deployment handoff"]
+~~~
+
+Handoff redemption and PKI audit receipts currently still use HTTP port 80 through the SSH tunnel. The HTTPS migration must add CA and hostname verification for those calls. Setup journals operations and requires inspection before recovering interrupted work.
+
+**Remaining PR #52 blockers:** post-install health, first-admin bootstrap, existing-deployment health inspection, handoff redemption and PKI audit receipt. All five must use verified HTTPS and have focused regression tests.
+
+## 6. Agent enrollment and device identity lifecycle
+
+**Deployment boundary:** Euryphos does not install the Agent, obtain root/Administrator access to an endpoint, or remotely create its local service. The Agent is deployed independently by the organization's endpoint-management process. Its installer/service runs locally with the privileges assigned on that endpoint.
+
+### Enrollment request and identity receipt
+
+**Intended product contract:** an already-installed Agent starts, verifies the Server's HTTPS identity, and initiates enrollment. The Server authenticates the enrollment request and returns the device identity and credentials. This is an Agent-to-Server component flow, not a Server-driven installation workflow.
+
+~~~mermaid
+flowchart TD
+    Installed["Agent already installed by an external deployment method"] --> Start["Local Agent service starts with its configured OS privileges"]
+    Start --> Trust["Verify Server HTTPS certificate and hostname"]
+    Trust --> Request["POST /api/v1/enrollment with authorized enrollment credentials and host metadata"]
+    Request --> Validate{"Server validates enrollment authorization and request?"}
+    Validate -->|"No"| Deny["Reject enrollment; do not create usable identity"]
+    Validate -->|"Yes"| Create["Create device identity and unique device credential"]
+    Create --> Return["Return device identity and credential over HTTPS"]
+    Return --> Store["Agent validates and stores its identity locally"]
+    Store --> Ready["Agent can begin its normal authenticated check-in cycle"]
+~~~
+
+**Current implementation mismatch — manual approval gate:** the current Server code creates a `pending` device record and the Console exposes an administrator `Approve` action. Normal device API authorization currently blocks pending devices. This is not an Agent installation step and is not the intended product lifecycle described above. Per owner direction, the manual pending/approval gate must be removed and replaced with enrollment authorization that establishes the device as usable once the enrollment request is successfully authorized. This document change does not itself change that code.
+
+### Device revocation and duplicate identity handling
+
+- **Revocation (current implementation):** an administrator can revoke a registered device. The Server clears the bearer-token hash, records revocation state and audits the action; associated certificate revocation state is applied where present.
+- **Duplicate candidates (current implementation):** the Server identifies possible duplicate device records for operator review. It does not merge devices automatically.
+- **Canonical merge (current implementation):** an administrator selects the canonical device. The merge preserves supported history and relationships and retains alias identity handling. Review candidates before merging; a merge is not a simple delete.
 
 ### Linux device certificate issuance
 
-1. After approval, the Linux Agent generates its own ECDSA P-256 private key locally. The private key does not leave the endpoint.
-2. The Agent creates a PKCS#10 CSR with a fixed endpoint-device identity and exact URI SAN urn:euryphos:device:<device-id>.
-3. It sends the CSR to POST /api/v1/devices/{id}/identity/certificate using the existing per-device bearer credential over HTTPS.
-4. The server validates the device association, CSR signature, key type, URI identity and permitted certificate purpose.
-5. The server returns the public leaf-plus-intermediate chain.
+1. The Linux Agent generates its private key locally. The private key does not leave the endpoint.
+2. The Agent creates a PKCS#10 CSR with the endpoint device identity and exact URI SAN `urn:euryphos:device:<device-id>`.
+3. It submits the CSR to `POST /api/v1/devices/{id}/identity/certificate` using its existing device credential over HTTPS.
+4. The Server validates the device association, CSR signature, key type, URI identity and permitted certificate purpose.
+5. The Server returns the public leaf-plus-intermediate chain.
 6. The Agent checks identity, EKU, validity, issuer chain and public-key/private-key match, then stores the certificate chain separately from the private key and JSON configuration.
+
+**Current implementation gate:** certificate issuance is currently restricted to an approved device. That gate must be updated with the manual pending/approval behavior above; it must not be mistaken for an endpoint installation mechanism.
 
 Windows DPAPI-backed and macOS Keychain-backed private-key lifecycles are not complete. Do not assume the Linux file-based identity workflow is implemented on those platforms.
 
 ## 7. Device API ingress and authentication decision
 
-**CURRENT IMPLEMENTATION:** the legacy per-device bearer credential remains the default unless the dedicated mTLS URL is configured. The dedicated mTLS path is opt-in and fails closed, with no bearer fallback on that listener. **OPEN OWNER DECISION:** whether mTLS is mandatory for all normal Agent requests after HTTPS enrollment/bootstrap.
+**CURRENT IMPLEMENTATION:** the legacy per-device bearer credential remains the default unless the dedicated mTLS URL is configured. The dedicated mTLS path is opt-in and fails closed, with no bearer fallback on that listener. Current authorization also requires the device status to be `approved`; that manual gate is the implementation mismatch described in §6 and is to be removed. **OPEN OWNER DECISION:** whether mTLS is mandatory for all normal Agent requests after HTTPS enrollment/bootstrap.
 
 ~~~mermaid
 flowchart TD
@@ -488,7 +417,7 @@ flowchart TD
     TLS["TLS verifies client certificate chain and client-auth purpose"]
     Bind["Bind certificate URI SAN to device and certificate database record"]
     CRL["Check certificate validity, revocation and current CRL state"]
-    MCheck["Check device approved and not revoked/merged-invalid"]
+    MCheck["Check device identity, canonical record and revocation (legacy approved gate remains in code)"]
     Accept["Authorize the exact device route"]
     Deny["Reject request"]
     Req --> Route
@@ -516,34 +445,40 @@ flowchart TD
 **Implemented:** heartbeat, five initial inventory categories, current category payloads, change-history snapshots and several normalized child tables.  
 **Not implemented:** high-frequency performance telemetry/time-series collection.
 
+### Heartbeat
+
 ~~~mermaid
-sequenceDiagram
-    participant Agent
-    participant API as Server API ingress
-    participant Auth as Device authentication
-    participant Core as Inventory service
-    participant DB as SQLite
-    loop Approximately every 30 seconds
-      Agent->>API: POST /devices/{id}/heartbeat
-      API->>Auth: Authenticate device
-      Auth->>Core: Accept heartbeat for authorized device
-      Core->>DB: Update server receipt / last-seen state
-      Core-->>Agent: Acknowledge
-      Agent->>API: GET /devices/{id}/jobs/next
-      API->>Auth: Authenticate device
-      Auth->>Core: Atomically claim next eligible target
-      Core-->>Agent: One job + claim ID, or no job
-    end
-    loop Scheduled inventory (default approximately 15 minutes)
-      Agent->>Agent: Collect system, network, storage, services, software
-      Agent->>API: POST /devices/{id}/inventory for each category
-      API->>Auth: Authenticate device
-      Auth->>Core: Validate category, envelope and payload
-      Core->>DB: Store latest payload and meaningful-change history
-      Core->>DB: Replace normalized child rows only on valid collection
-      Core-->>Agent: Acknowledge category
-    end
+flowchart TD
+    Agent["Agent heartbeat timer"] --> HTTPS["Verify Server HTTPS identity"]
+    HTTPS --> Post["POST device heartbeat"]
+    Post --> Auth["Authenticate device and resolve canonical identity"]
+    Auth --> Valid{"Request valid? (legacy approved gate still exists in code)"}
+    Valid -->|"No"| Deny["Reject heartbeat"]
+    Valid -->|"Yes"| Update["Update last-seen and connection state"]
+    Update --> Commit["Commit device state"]
+    Commit --> Ack["Acknowledge heartbeat"]
 ~~~
+
+### Inventory
+
+~~~mermaid
+flowchart TD
+    Timer["Agent inventory schedule"] --> Collect["Collect system, network, storage, services and software"]
+    Collect --> Category["Submit one category payload over HTTPS"]
+    Category --> Auth["Authenticate device and validate category envelope"]
+    Auth --> Payload{"Payload valid and collection successful?"}
+    Payload -->|"No"| Keep["Retain last-known-good category and return error/status"]
+    Payload -->|"Yes"| Store["Store latest category payload"]
+    Store --> Compare["Compare with previous accepted payload"]
+    Compare --> Changed{"Meaningful change?"}
+    Changed -->|"Yes"| History["Append change-history snapshot"]
+    Changed -->|"No"| Child["Continue without new history row"]
+    History --> Child
+    Child --> Replace["Replace normalized child rows for successful category only"]
+    Replace --> Ack["Acknowledge category"]
+~~~
+
+
 
 ### Current inventory categories
 
@@ -631,37 +566,34 @@ Duplicate matching uses normalized SMBIOS UUID as a strong signal and serial + m
 **Missing:** most management executors, push delivery, robust automatic retry and complete live operational qualification.
 
 ~~~mermaid
-sequenceDiagram
-    actor Operator
-    participant UI as Main Console
-    participant Server as Job API / scheduler
-    participant DB as SQLite
-    participant Agent
-    participant OS as Endpoint OS
-    Operator->>UI: Select device/group and create action
-    UI->>Server: POST /api/v1/jobs
-    Server->>DB: Authorize, resolve targets and persist job/target snapshot
-    Server-->>UI: Job accepted and target states
-    loop Agent poll cycle
-      Agent->>Server: GET /devices/{id}/jobs/next
-      Server->>DB: Atomically claim one queued target
-      DB-->>Server: Claim ID and attempt
-      Server-->>Agent: Job payload, claim ID and attempt
-    end
-    Agent->>Agent: Persist received phase in local journal
-    Agent->>Server: POST job result status=started
-    Server->>DB: Validate current claim and record start
-    Server-->>Agent: Started acknowledgement
-    Agent->>Agent: Validate typed action and execution parameters
-    Agent->>OS: Run implemented executor only
-    OS-->>Agent: Exit/result information
-    Agent->>Agent: Persist reporting phase and final result
-    Agent->>Server: POST result with same claim ID
-    Server->>DB: Validate claim; persist terminal outcome and audit
-    Server-->>Agent: Acknowledge / already_recorded
-    Agent->>Agent: Clear local journal after acknowledgement
-    Server-->>UI: Updated per-device status
+flowchart TD
+    Admin["Administrator selects action and targets"] --> Validate["Server authorizes request and validates action"]
+    Validate --> Snapshot["Resolve eligible devices and save immutable target snapshot"]
+    Snapshot --> Queue["Persist job and per-device queued targets"]
+    Queue --> Poll["Agent polls for one eligible job"]
+    Poll --> Claim{"Eligible target available?"}
+    Claim -->|"No"| Wait["Wait for next polling cycle"]
+    Claim -->|"Yes"| Claimed["Atomically assign claim ID and attempt"]
+    Claimed --> Deliver["Return job payload and claim metadata"]
+    Deliver --> Journal["Agent records received state locally"]
+    Journal --> Started["Agent reports started with claim ID"]
+    Started --> Current{"Claim still current?"}
+    Current -->|"No"| Stale["Reject stale claim; Agent retains journal"]
+    Current -->|"Yes"| Execute["Validate parameters and execute supported action"]
+    Execute --> Outcome{"Execution outcome"}
+    Outcome -->|"Completed or failed"| Result["Persist final result locally"]
+    Outcome -->|"Unsupported"| Unsupported["Prepare executor-not-implemented result"]
+    Outcome -->|"Interrupted / uncertain"| Unknown["Keep journal; outcome remains unknown"]
+    Unsupported --> Result
+    Result --> Submit["POST result using same claim ID"]
+    Submit --> Verify["Server validates current claim and result"]
+    Verify --> Commit["Commit terminal outcome and audit"]
+    Commit --> Ack["Acknowledge result"]
+    Ack --> Clear["Agent clears acknowledged journal"]
+    Clear --> UI["Console shows per-device result"]
 ~~~
+
+
 
 ### Current job request/result rules
 
@@ -675,7 +607,7 @@ The documented Agent API includes:
 
 The Agent polls approximately every 30 seconds and claims at most one job per poll. The server assigns a claim ID and attempt number. Old claim results are rejected; duplicate terminal results for the same claim and same outcome can be acknowledged as already recorded. This does not guarantee exactly-once execution.
 
-The Agent persists job phases in its existing protected configuration file. It does not blindly repeat an uncertain action after restart. If a claim is stale, server-authorized reconciliation determines whether the exact local journal entry can be retired. An administrator's alert acknowledgement is not the same as deciding that a job executed successfully.
+The Agent persists job phases in its protected configuration. After an interrupted action, it retains the journal until server-side claim reconciliation authorizes retirement; uncertain actions are not replayed automatically.
 
 ### Current executor coverage
 
@@ -707,32 +639,27 @@ The server may validate or queue an action name even when the current Agent cann
 **Partial:** renewal staging and runtime integration/qualification.  
 **Not complete:** Agent rotation, proof-of-possession cutover, full old-certificate revocation workflow and recovery qualification.
 
+### CA bootstrap and leaf issuance
+
 ~~~mermaid
 flowchart TD
-    Root["Offline root CA generated on trusted Setup workstation"]
-    Export["Encrypted offline-root backup kept separately"]
-    IntCSR["Master generates online intermediate key and CSR"]
-    Sign["Offline root signs intermediate CSR"]
-    Install["Install public root/intermediate trust chain on Master"]
-    LeafCSR["Target service or Agent generates key and CSR locally"]
-    Validate["Validate CSR signature, exact SAN, EKU, purpose, key and identity"]
-    Issue["Issuing intermediate signs leaf certificate"]
-    Store["Store private key in role-protected location; store public chain"]
-    Inspect["Maintenance inspects public metadata, trust, expiry and activation"]
-    Use["Runtime presents certificate for its specific purpose"]
-    Stage["Create replacement key/CSR and stage candidate"]
-    Activate["Prove possession and activate replacement"]
-    RevokeOld["Revoke old certificate and publish updated CRL"]
-    Recover["Inspect and explicitly recover interrupted rotation"]
-    Root --> Export
-    Root --> Sign
-    IntCSR --> Sign --> Install
-    Install --> Validate
-    LeafCSR --> Validate --> Issue --> Store --> Inspect --> Use
-    Use --> Stage
-    Stage -. "Agent-side renewal/activation incomplete" .-> Activate
-    Activate --> RevokeOld --> Recover
+    Setup["Trusted Setup workstation generates offline root CA"] --> Backup["Create encrypted offline-root backup"]
+    Setup --> CSR["Master generates online intermediate key and CSR"]
+    CSR --> Sign["Offline root signs intermediate CSR"]
+    Sign --> Install["Install public root/intermediate trust on Master"]
+    Install --> Leaf["Service or Agent generates its key and CSR locally"]
+    Leaf --> Validate["Validate CSR signature, SAN, EKU, purpose, key and device/service identity"]
+    Validate --> Valid{"All checks pass?"}
+    Valid -->|"No"| Reject["Reject CSR; no certificate issued"]
+    Valid -->|"Yes"| Issue["Issuing intermediate signs leaf"]
+    Issue --> Store["Store private key in role-protected location and public chain"]
+    Store --> Inspect["Maintenance inspects certificate metadata and trust"]
+    Inspect --> Activate["Runtime presents certificate for its approved purpose"]
 ~~~
+
+A certificate must be used only for its issued role: browser HTTPS, internal-service client/server or endpoint-device identity. The CA signing key and leaf private keys are not exposed through Maintenance.
+
+Certificate renewal is a separate lifecycle; staging, proof-of-possession activation, overlap, old-certificate revocation and recovery are documented in [CERTIFICATE_RENEWAL_FLOW.md](CERTIFICATE_RENEWAL_FLOW.md).
 
 ### Certificate purpose separation
 
@@ -778,16 +705,16 @@ NATS is not currently the Agent command channel.
 
 ~~~mermaid
 flowchart LR
-    Setup["Setup provisions broker identity/config"]
-    Broker["Local NATS Server"]
-    Master["Master Go NATS client"]
-    Probe["Authorized mTLS health-probe subject"]
-    Agent["Euryphos-Agent"]
-    Setup -->|"protected config and explicit activation"| Broker
-    Master -->|"optional mTLS connection"| Broker
-    Master <-->|"narrow health probe only"| Probe
-    Agent -. "No persistent subscription/publish path" .-> Broker
+    Setup["Setup provisions local broker identity and configuration"] --> Broker["NATS broker on Master host"]
+    Master["Master service"] -->|"mTLS health probe only today"| Broker
+    Broker --> ACL["NATS validates identity and health-probe subject ACL"]
+    ACL --> Probe["Authorized probe round trip"]
+    Probe --> Master
+    Agent["Euryphos-Agent"] -->|"Outbound HTTPS API requests"| Master["Master machine API"]
+    Remote["Dedicated NATS broker node(s)"] -. "Owner-directed placement option; remote support not implemented" .-> Master
 ~~~
+
+
 
 What is present:
 - Pinned NATS server packaging and dedicated OS account.
@@ -870,22 +797,23 @@ The current server includes administrator session/account auditing, fleet audit 
 
 ## 15. Missing functionality and recommended correction order
 
-This section is a gap assessment from the 2026-12-02 repository documentation and implementation checkpoints. It is not an instruction to expand scope beyond the product owner's requirements. Items described as conditional should be approved before implementation.
+Gap assessment based on the 2026-12-02 source and qualification checkpoints. Conditional architecture changes require owner approval.
 
-### Priority 1 — Complete and prove the secure end-to-end device lifecycle
+### Priority 1 — Complete Agent enrollment and device-identity components
 
 - Execute the full install → enroll → pending → approve → certificate issue → mTLS → heartbeat → inventory → job → result → revoke sequence on a disposable Debian 13 server and endpoint.
 - Verify valid identity succeeds, while bearer-only on the mTLS listener, missing certificate, wrong device, pending device, merged alias where disallowed, expired certificate and CRL-revoked certificate fail.
 - Verify browser HTTPS and Setup continue working independently.
 - Keep the Agent mTLS listener disabled for live endpoints until this qualification passes.
 
-### Priority 2 — Enforce a production-safe API ingress
+### Priority 2 — Enforce and prove production-safe HTTPS ingress
 
-- Make production Agent enrollment and device API traffic use a TLS-protected ingress.
-- Define how the plaintext compatibility listener is restricted, disabled or placed behind a trusted TLS termination boundary.
-- Do not confuse browser HTTPS with Agent API transport security.
-- Complete the opt-in mTLS cutover and document a safe migration from bearer-based API access.
-- Verify actual listener exposure, firewall behavior, certificate trust and host restart behavior.
+- Merge and qualify the mandatory HTTPS ingress implementation: remove the separate plaintext API listener, port-80/8080 service listeners, browser downgrade logic and all HTTP fallbacks.
+- Verify the browser console, enrollment, normal Agent API, Setup handoff and health endpoints all use the mandatory TLS ingress while retaining their distinct authentication flows.
+- Verify first-run certificate provisioning, customer-certificate preservation, partial-PKI fail-closed behavior, hostname validation and CA-verified installer health checks.
+- Verify the workstation Setup UI is loopback-only and HTTPS; do not reuse its ephemeral local certificate for the remote Master.
+- Run the clean-install and upgrade flows on disposable Debian 13 targets and verify actual listener exposure, firewall behavior, trust and restart recovery.
+- Keep dedicated device mTLS separately gated until its end-to-end endpoint qualification passes; HTTPS transport does not itself make mTLS mandatory.
 
 ### Priority 3 — Complete and correct certificate policy and rotation
 
@@ -1001,7 +929,7 @@ Literal infinite capacity cannot be guaranteed. The architecture must avoid arbi
 
 **Current state:** single-node Debian 13 + local SQLite reference deployment; not qualified for million-device or horizontally scaled production operation.
 
-**Not approved:** replacing SQLite, introducing a distributed database, NATS Agent transport, a particular sharding/partitioning scheme, multi-region deployment, clustering, or a fixed endpoint capacity. Present these as options with trade-offs and obtain owner approval before implementation.
+**Not approved:** a specific external database vendor/backend, shared or distributed database technology, Agent NATS transport, a particular sharding/partitioning scheme, multi-region deployment, broker clustering/failover design, or a fixed endpoint capacity. The owner-directed placement requirement is that the database and NATS roles may be co-located with the Master or deployed on dedicated nodes according to load. The actual remote backend, trust model, orchestration and capacity remain to be designed and qualified.
 
 Required future design/validation:
 - Define endpoint-count and growth scenarios, including >1 million.
@@ -1019,26 +947,8 @@ Required future design/validation:
 Follow [OWNER_WORKING_AGREEMENT.md](OWNER_WORKING_AGREEMENT.md) in the server repository. Owner approval labels are mandatory. Do not treat existing code or assistant proposals as approval. Keep routine progress reports concise and include completed, not completed, approval needed, validation and exact documentation links.
 
 
-## Scalability flow — target architecture, not current deployment
+## Scaling design questions
 
-The following is a **conceptual scaling flow**, not a claim that these distributed components are implemented or owner-approved. It illustrates the scaling concerns to be resolved before selecting a topology.
+The owner-approved objective is to design for horizontal growth beyond one million endpoints. The owner has also confirmed that database and NATS roles must be placeable either with the Master or on dedicated nodes as load requires. This is a topology direction, not a claim that remote SQL, remote NATS, clustering or multi-node operations are already implemented.
 
-```mermaid
-flowchart TD
-    A[Admin Console] -->|HTTPS admin operations| B[Control Plane API]
-    C[Endpoint Agents] -->|Outbound HTTPS machine API| D[Ingress and Identity Validation]
-    D --> E[Device and Policy Services]
-    E --> F[Durable Job and State Store]
-    E --> G[Inventory Ingestion]
-    G --> H[Partitioned Inventory Storage]
-    F --> I[Job Dispatch and Result Reconciliation]
-    I --> D
-    E --> J[Certificate and Identity Lifecycle]
-    E --> K[Audit Pipeline]
-    F --> L[Horizontal partition / shard boundaries]
-    H --> L
-    K --> M[Retention, export and security monitoring]
-```
-
-**Owner decisions still required:** whether this logical separation maps to processes, services or deployment tiers; how data is partitioned; whether/where a broker is used; consistency and failover guarantees; and which database/storage technologies are acceptable. Direct Agent HTTPS is the approved communication direction; the specific dispatch mechanism beyond the current polling implementation remains open.
-
+Open design work: service boundaries and process placement, supported remote SQL backend, remote broker trust and routing, partition keys, queueing/backpressure, consistency and failover guarantees, and measured capacity. Direct Agent HTTPS remains the communication direction; the current delivery model is polling.
