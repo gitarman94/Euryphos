@@ -47,7 +47,6 @@ The Server provides the Console, Maintenance and Setup experiences. The separate
 
 | Role | Current direction |
 |---|---|
-| **Server** | Go application on Debian 13; reference deployment is a Proxmox container or host |
 | **Master** | Go application, Console, API, Setup/Maintenance and management services |
 | **SQL database** | Authoritative application state. Current implementation is embedded SQLite on local persistent storage; remote SQL placement requires a supported client/server SQL backend and is not yet implemented |
 | **Message broker** | NATS connects endpoint Agents with Master services; it can run locally or on separate nodes and can scale into a cluster |
