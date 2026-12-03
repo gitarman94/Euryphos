@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func newConfigTestDB(t *testing.T) (*sql.DB, context.Context) {
