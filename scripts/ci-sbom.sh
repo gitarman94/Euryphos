@@ -116,7 +116,16 @@ syft "dir:$LICENSE_SCAN_DIR" -o spdx-json="$ARTIFACT_DIR/go-module-sources.spdx.
 grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/go-module-sources.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/module-license-report.txt"
 
 # JSON mode preserves findings without making an untriaged vulnerability
-# baseline block every source change. The report is retained as a CI artifact.
+# baseline block every source change. govulncheck uses exit code 3 when it finds
+# vulnerabilities; treat that as a report, but fail on actual scanner errors.
+set +e
 govulncheck -json ./... > "$ARTIFACT_DIR/govulncheck.json"
+govulncheck_status=$?
+set -e
+printf '%s\n' "$govulncheck_status" > "$ARTIFACT_DIR/govulncheck-exit-status.txt"
+if [[ "$govulncheck_status" -ne 0 && "$govulncheck_status" -ne 3 ]]; then
+  echo "govulncheck failed with status $govulncheck_status" >&2
+  exit "$govulncheck_status"
+fi
 
 printf 'Supply-chain artifacts written to %s\n' "$ARTIFACT_DIR"
