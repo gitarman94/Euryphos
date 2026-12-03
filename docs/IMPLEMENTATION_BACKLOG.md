@@ -12,7 +12,7 @@
 |---|---|
 | **Product** | Early development; not production-ready |
 | **Core foundations** | Fleet inventory, groups, typed jobs, audit, local SQLite and PKI foundations |
-| **HTTPS** | Draft PR #51 covers administrator/Setup HTTPS and has been reconciled with `main`; GitHub reports it mergeable. Final-head CI is running; Debian 13 qualification remains |
+| **HTTPS** | Mandatory HTTPS-only ingress and first-run TLS implementation are now committed to `main`; Go tests, vet and installer/deployment checks passed in CI run 47198769868. Packaging, integration and build checks are still running; Debian 13 qualification remains |
 | **Agent messaging** | NATS over WSS/TLS on TCP 443 is selected; current Agent still uses legacy HTTP polling. Agent WSS and JetStream business messaging are not implemented. Heartbeat and full-inventory cadence remain open owner decisions |
 | **Device identity** | Reusable shared package bootstrap is owner-approved for enrollment; Server-issued per-device certificates and configurable automatic renewal are required. Credential scope, rotation and abuse controls remain open |
 | **Agent synchronization** | XML-configured logical check-in reconciles requests, policy revisions, certificate status, device facts and queued results. New policies, information requests and urgent commands are pushed immediately; staggering and rollout pacing are part of the design |
@@ -87,7 +87,7 @@ This is a codebase correction milestone, not permission for an indiscriminate re
 - Replace the admin/enroller-only role model with granular per-capability RBAC and permission assignment to users/groups.
 - Preserve static and dynamic local groups, then add the approved external-source integration/synchronization for LDAP, Active Directory and SCCM collections plus scheduled/manual refresh and idempotent membership reconciliation.
 - Add persistent policy-to-group assignments and background delivery to newly qualifying members; do not confuse one-time job target snapshots with persistent policy targeting.
-- Complete DEC-052 HTTPS-only browser/API/Setup ingress. Remove plaintext HTTP listener/fallback and embedded UI behavior that redirects API traffic to port 80. Coordinate the HTTPS and WSS listeners so both can use external TCP 443 without terminating Agent mTLS.
+- **DEC-052 source correction committed to `main`:** removed the plaintext API listener and standalone HTTP UI listener; browser, administrator API and Setup HTTP calls now use verified HTTPS. Installer provisions/preserves the Master HTTPS identity, removes legacy listener configuration, rejects port 80 and performs CA-verified HTTPS health checks. First-run self-signed Master leaf is purpose-bound and create-once. Setup health, bootstrap, inspection, Maintenance handoff and PKI receipt paths were migrated. Final CI and Debian 13 clean-install/upgrade qualification remain required before closing this correction.
 - Remove general software install/uninstall from the Euryphos product action surface; retain inventory of installed software. Keep OS patch management separate from general application distribution.
 
 ### P0.7 — Consolidate documentation and rework implementation sequencing
@@ -284,35 +284,26 @@ Go tests/vet, build and cross-compile checks, packaging checks and the pinned NA
 Not included: automatic activation, cluster routing, NATS business subjects/producers/consumers, certificate/config rotation and rollback, agent/device mTLS, secure enrollment, or production qualification. Next: finish review and merge this transaction, then perform isolated Debian 13/systemd qualification before considering broader runtime use.
 
 
-### P1.6.5.1 — Mandatory HTTPS-only ingress and first-run TLS (implementation branch)
+### P1.6.5.1 — Mandatory HTTPS-only ingress and first-run TLS (implemented on main; qualification open)
 
-**Branch:** `security/https-only-ingress`  
-**Status:** Draft PR #51; branch has been reconciled with `main` and is reported mergeable. The Setup HTTPS conversions are included; final-head CI and disposable Debian 13 qualification remain.
+**Implementation:** source changes from the former draft PR #51 have been transplanted into the current `main` branch. PR #51 was 239 commits behind and was not suitable for merging; its implementation is now carried by main, while current documentation was retained and updated separately.
 
-**Scope implemented on the branch**
-- The Go server requires the Master HTTPS identity for administrator browser/Setup ingress. Agent management traffic uses NATS over WSS/TLS on TCP 443 rather than the Master HTTP listener; deployment must resolve the shared IP:443 binding. Current Agent HTTP APIs remain transitional until NATS transport is implemented.
-- The plaintext compatibility API listener and standalone HTTP UI listener are removed from server startup. Legacy `EURYPHOS_LISTEN`, `EURYPHOS_API_LISTEN` and `EURYPHOS_HTTPS_ENABLED` settings are removed by installer migration. An explicit legacy `EURYPHOS_HTTPS_ENABLED=false` blocks startup rather than disabling TLS.
-- The browser scripts use the current HTTPS origin and no longer rewrite API requests to port 80.
-- The installer provisions the Master browser identity before the service starts, removes legacy listener configuration, rejects port 80 as a TLS bind port, and verifies API and browser health with CA-verified HTTPS requests. Existing complete customer-issued PKI material is preserved. A partial PKI state fails closed and requires explicit Setup repair.
-- First-run fallback provisions a self-signed Master HTTPS identity as an explicit trust pin. The browser HTTPS key is purpose-bound and cannot issue endpoint/service certificates. Provisioning is create-once and idempotent; existing complete customer-issued PKI material is preserved.
-- The workstation Setup UI now binds only to loopback and serves HTTPS with an ephemeral in-memory certificate whose SANs cover localhost and the selected loopback address. Its key is not persisted or reused for the remote Master.
-- Setup target preflight checks TCP 443. The distinct Setup, browser-authentication, Agent API, SQLite, NATS and PKI lifecycles remain separate in `SYSTEM_LIFECYCLE_FLOWS.md`.
-- **Setup HTTPS paths:** PR #51 converts post-install health, first-admin bootstrap, existing-deployment health inspection, maintenance handoff redemption and PKI audit receipt submission to verified HTTPS over the SSH channel. Review those implementations and tests against current main after branch reconciliation; do not assume the PR is merge-ready solely because the conversions are present.
+**Committed behavior**
+- One mandatory HTTPS application listener serves browser UI and administrator/device API routes. The plaintext compatibility API listener and standalone HTTP UI listener are removed from startup.
+- Legacy `EURYPHOS_LISTEN`, `EURYPHOS_API_LISTEN` and `EURYPHOS_HTTPS_ENABLED` settings are removed during installer migration; an explicit legacy HTTPS-disabled value fails closed.
+- The browser API uses the current HTTPS origin and no longer rewrites requests to port 80.
+- The installer provisions the Master HTTPS identity before service startup, preserves complete customer-issued PKI material, fails closed on partial PKI state, rejects TCP port 80, and verifies API/browser health using CA-verified HTTPS.
+- First-run fallback provisions a purpose-bound, create-once self-signed Master HTTPS leaf as an explicit trust pin; it cannot issue endpoint or internal-service certificates.
+- Workstation Setup binds only to loopback and uses an ephemeral in-memory HTTPS certificate. Its private key is not persisted or reused for the remote Master.
+- Setup health, first-admin bootstrap, existing-deployment inspection, Maintenance handoff redemption and PKI audit receipt calls use verified HTTPS over the authenticated SSH channel.
+- Agent HTTP polling remains transitional and is separate from this browser/Setup ingress correction. Agent-to-NATS WSS/TLS messaging remains unimplemented.
 
-**Tests added/updated**
-- Bootstrap certificate generation and validation verifies a non-CA server leaf, a separate path-length-zero CA root, exact DNS/IP SANs, key usage, EKU and trust chain.
-- PKI helper tests verify create-once/idempotent provisioning and refusal to mutate partial state.
-- Server tests verify required HTTPS configuration, browser API no-downgrade behavior and protected-store TLS loading.
-- Setup tests verify the ephemeral loopback certificate and TCP 443 preflight.
+**Validation**
+- Latest main CI run: [47198769868](https://github.com/gitarman94/Euryphos/actions/runs/47198769868). Go tests, vet, shell syntax, distribution/package adapters, SELinux checks and upgrade approval-order checks passed. Linux release packaging, NATS integration, build and cross-build steps were still running at the time of this update.
+- A prior intermediate commit failed because the PKI helper was committed after dependent files; the complete implementation is now present on main and the final-head run is the authoritative validation.
+- Disposable Debian 13 clean-install, upgrade, first-admin bootstrap, certificate trust, restart, rollback and invalid/partial-PKI recovery qualification remains outstanding.
 
-**Remaining gates**
-1. CI must pass on the final branch head, including `go test ./...`, `go vet ./...`, shell syntax, release build and cross-platform Setup builds.
-2. Reconcile the branch with current main. Re-run tests for all five Setup HTTPS paths (health, first-admin bootstrap, existing-deployment inspection, handoff and PKI receipt), then qualify clean install and upgrade on a disposable Debian 13 target.
-3. Review the self-signed Master leaf trust/pinning workflow and the local Setup browser warning experience. The NATS broker CA is a separate trust root and is not used for browser HTTPS.
-4. The routine certificate replacement lifecycle remains separately governed by P1.6.4; this milestone does not replace or declare it production-qualified.
-
-**Acceptance:** no Euryphos application endpoint or Setup local listener serves plaintext HTTP; missing/invalid TLS material blocks service startup; no certificate or key is overwritten automatically; the verified HTTPS install/upgrade flows pass on the supported target. Do not merge or claim production readiness until CI, owner review and target qualification pass.
-
+**Acceptance:** CI must complete successfully and the exact installer/runtime must pass the disposable Debian 13 qualification. Do not claim production readiness or close the broader transport milestone before those gates pass.
 
 ## Product boundaries
 
