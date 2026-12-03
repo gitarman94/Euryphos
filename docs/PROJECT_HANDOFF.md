@@ -2184,3 +2184,11 @@ The Agent TLS DEC-053/DEC-085 conflict remains unresolved. Do not implement an A
 ## PR #58 validation correction — 2026-12-03
 
 The initial PR #58 run failed from malformed Go string concatenation in the correlated dynamic-membership cleanup query; numerous later compile errors and govulncheck failure were cascades from that syntax error. The string construction is corrected. Dynamic rule predicates now explicitly reject blank/whitespace and SQL NULL attributes for all operators, including `ne`; regression coverage verifies clearing a value does not leave stale membership and does not match a not-equal rule. New CI is required before considering the PR mergeable.
+
+
+## Current verified implementation state — 2026-12-03
+
+- PR #57 merged: `7d3836453ccd863d2ab890db4e0cb585b6369a12`. Master-to-NATS native TLS client supports the protected remote/private endpoint, SNI server name and exact broker SPIFFE identity allowlist; standard Go hostname verification remains enabled. Full Go validation, real NATS mTLS/subject authorization integration and FOSS supply-chain gate passed.
+- PR #58 merged: `b60ed421b4f88140fa69d4a410d476b0bda4f91f`. Inventory and machine-group code extracted into focused files. Dynamic membership SQL is correlated to the `devices` row; blank/whitespace/NULL inventory values never match, including `ne`. Regression tests, Go validation, Linux packaging, NATS integration, Setup builds/cross-builds and FOSS supply-chain gate passed.
+- These merges do not implement remote NATS listener provisioning, Agent WSS runtime, NATS clustering, JetStream durable workflows, remote SQL or arbitrary Setup topology placement.
+- Agent TLS DEC-053/DEC-085 remains blocked pending an explicit owner decision; `InsecureSkipVerify=true` is not approved.
