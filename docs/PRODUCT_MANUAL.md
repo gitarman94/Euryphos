@@ -91,7 +91,7 @@ The page can request an inventory refresh through a Server job. The job must sti
 
 **Duplicate review and merge**
 
-The Server can show possible duplicate records for an endpoint. The operator reviews the candidate and chooses the canonical device before merging. Merging is deliberate; the Server does not automatically combine devices merely because two records look similar.
+**Owner-approved target:** Server/database maintenance jobs identify duplicate or stale device records using hostname and/or serial number, including records created by volatile VMs. Matching precedence, treatment of missing/duplicated serials and VM identities, and automatic-merge versus review behavior remain open. **Current implementation:** possible duplicates are presented for operator review; the current merge workflow is not yet the final approved reconciliation design.
 
 **Device access controls — current implementation mismatch**
 
