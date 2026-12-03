@@ -341,7 +341,7 @@ The initial object model, policy code-controlled validation/remediation, elevate
 
 # H. Messaging platform evaluation — NATS, EMQX, Pulsar, Kafka and gRPC (2026-12-03)
 
-**Status:** Architecture assessment and recommendation; no new broker/transport choice is owner-approved by this section.  
+**Status:** NATS selected by the owner for the current messaging architecture; exact Agent transport remains an open decision.  
 **Question:** Is NATS the correct platform now that Euryphos requirements are clearer, or is another tool better for very high traffic and content routing?
 
 ## H1. Euryphos workload
@@ -410,9 +410,11 @@ Official references:
 - https://grpc.io/about/
 - https://grpc.io/docs/what-is-grpc/core-concepts/
 
-## H3. Conditional recommendation
+## H3. Owner decision: use NATS for now
 
-**PROPOSED — NOT OWNER-APPROVED:** Keep NATS as the leading candidate for the Euryphos Agent control plane. Do not replace it with Kafka or Pulsar merely to pursue higher headline throughput. Benchmark EMQX as the serious device-messaging alternative.
+**OWNER-APPROVED:** Use NATS as the Euryphos messaging platform for the current architecture. Do not replace it with EMQX, Pulsar, Kafka or another broker at this stage. NATS is the selected messaging platform, not merely a candidate.
+
+This decision does not finalize the Agent transport protocol, NATS topology, Core NATS versus JetStream boundaries, package storage layout, or production capacity. Those implementation details remain subject to the design gates below. EMQX, Pulsar and Kafka remain comparison references only; reconsider alternatives only if measured requirements or operational evidence show NATS is unsuitable, and obtain owner approval before changing platforms.
 
 If WSS satisfies the owner's HTTPS/security requirement, evaluate:
 - Persistent Agent connections using NATS over WSS.
@@ -443,12 +445,13 @@ Measure sustained messages/second and bytes/second, per-connection memory, CPU, 
 
 ## H5. Transport decision remains open
 
-The owner requires HTTPS for all communications and wants policy/package payloads to pass through NATS. NATS WebSocket transport uses WSS and carries the NATS protocol over WebSocket; it is not plain HTTPS request/response traffic. EMQX MQTT over WSS has the same general distinction. The owner must explicitly decide whether WSS over TLS meets the intent or whether a literal HTTP/2 HTTPS design such as gRPC is required.
+**NATS is selected; transport semantics are not yet finalized.** The owner requires HTTPS for all communications and wants policy/package payloads to pass through NATS. NATS WebSocket transport uses WSS and carries the NATS protocol over WebSocket; it is not plain HTTPS request/response traffic. EMQX MQTT over WSS has the same general distinction. The owner must explicitly decide whether WSS over TLS meets the intent or whether a literal HTTP/2 HTTPS design such as gRPC is required.
 
-No transport change is approved by this evaluation. Do not implement WSS, MQTT, gRPC or a hybrid gateway as the selected architecture until this decision is recorded.
+Do not interpret the NATS selection as approval of WSS or native NATS/TLS. The owner must explicitly resolve whether WSS satisfies the HTTPS requirement. Do not replace NATS with MQTT, gRPC or a hybrid gateway without a new owner-approved decision.
 
 ## H6. Related owner decisions still open
 
+- **Transport:** Does NATS over WSS satisfy the HTTPS requirement, or is literal HTTPS application transport mandatory?
 - Approval mechanism for sensitive Actions/Tasks: second approver, MFA step-up, or both.
 - Whether policy withdrawal also reverses operating-system changes made by the policy.
 - Whether leaving a target group withdraws a persistent Policy from the device.
