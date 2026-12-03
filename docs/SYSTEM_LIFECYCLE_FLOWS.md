@@ -922,3 +922,8 @@ Inventory persistence/history and dynamic/static machine-group handlers are sepa
 ## Dynamic-group empty-value semantics — 2026-12-03
 
 Every dynamic-group rule predicate now requires a non-empty, non-NULL inventory attribute before evaluating its operator. This prevents a blank field from being treated as a match by `ne`. Reconciliation inserts membership only for a matching device and removes the exact device/group membership when that same device no longer matches. Regression coverage includes clearing `os_family` and checking the cleared field against a not-equal rule. The first PR #58 CI run exposed malformed Go string concatenation in the cleanup SQL; corrected code awaits a fresh full validation run.
+
+
+## Verified changes merged — 2026-12-03
+
+PR #57 (`7d3836453ccd863d2ab890db4e0cb585b6369a12`) adds topology-aware Master-to-NATS native TLS client configuration with SNI and exact broker SPIFFE identity checks while preserving standard Go certificate verification. PR #58 (`b60ed421b4f88140fa69d4a410d476b0bda4f91f`) extracts inventory and group handlers and corrects dynamic membership reconciliation: only the correlated device is evaluated, and blank/whitespace/NULL attributes do not match any operator. Both merged heads passed their required Go, deployment, integration and FOSS supply-chain checks. Agent WSS TLS policy remains unresolved; no insecure custom-verifier workaround is approved.
