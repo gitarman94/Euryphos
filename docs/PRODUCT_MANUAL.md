@@ -213,7 +213,7 @@ The retained HTTPS ingress workstream is [PR #51](https://github.com/gitarman94/
 - **NATS:** intended Agent message switch and independently scalable broker tier. The current release only has a local Master health probe; Agent connections and business messaging are not implemented.
 - **PKI:** separate certificate purposes and protected private-key storage. Public certificate metadata may be displayed; private keys must not be exposed.
 
-Owner requirement DEC-052 mandates HTTPS for all Euryphos application endpoints from first launch. On the current `main` branch, browser HTTPS remains opt-in and a plaintext compatibility API listener remains. PR #51 implements mandatory HTTPS ingress and includes the Setup HTTPS migrations, but remains a draft pending branch reconciliation, final CI and Debian 13 target qualification. PR #52 was closed as an incomplete duplicate. Do not treat the draft branch as production-ready.
+Owner requirement DEC-052 mandates HTTPS for all HTTP-based administrator and Setup surfaces from first launch. Agent management traffic uses NATS over TLS under DEC-053. On the current `main` branch, browser HTTPS remains opt-in and a plaintext compatibility API listener remains. PR #51 implements mandatory HTTPS ingress and includes the Setup HTTPS migrations, but remains a draft pending branch reconciliation, final CI and Debian 13 target qualification. PR #52 was closed as an incomplete duplicate. Do not treat the draft branch as production-ready.
 
 ## 7. Features not yet complete
 
