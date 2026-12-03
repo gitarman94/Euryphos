@@ -12,7 +12,7 @@
 |---|---|
 | **Product** | Early development; not production-ready |
 | **Core foundations** | Fleet inventory, groups, typed jobs, audit, local SQLite and PKI foundations |
-| **HTTPS** | Draft PR #51 covers administrator/Setup HTTPS. CI passed on the checked head; branch is currently non-mergeable against `main`; Debian 13 qualification remains |
+| **HTTPS** | Draft PR #51 covers administrator/Setup HTTPS and has been reconciled with `main`; GitHub reports it mergeable. Final-head CI is running; Debian 13 qualification remains |
 | **Agent messaging** | NATS/TLS is owner-approved target. Current Agent still uses legacy HTTP polling; NATS Agent transport is not implemented |
 | **Device identity** | Reusable shared package bootstrap is owner-approved for enrollment; Server-issued per-device certificates and configurable automatic renewal are required. Credential scope, rotation and abuse controls remain open |
 | **Agent synchronization** | XML-configured logical check-in reconciles requests, policy revisions, certificate status, device facts and queued results. New policies, information requests and urgent commands are pushed immediately; staggering and rollout pacing are part of the design |
@@ -61,7 +61,7 @@ Current workflow requirements:
 - The Console manages fleet inventory, groups and implemented actions.
 - Maintenance manages accounts, certificates, server settings, health, audit and database operations.
 
-**P1.6.5.1:** HTTPS-only administrator/Setup ingress and first-launch TLS are implemented in draft [PR #51](https://github.com/gitarman94/Euryphos/pull/51). All five Setup HTTPS conversions are present. The checked PR head passed both CI validation jobs, but GitHub currently reports the branch non-mergeable against `main`; reconcile it and complete Debian 13 qualification. Routine certificate replacement and end-to-end device mTLS remain separate work.
+**P1.6.5.1:** HTTPS-only administrator/Setup ingress and first-launch TLS are implemented in draft [PR #51](https://github.com/gitarman94/Euryphos/pull/51). All five Setup HTTPS conversions are present. The branch has been reconciled with `main` and GitHub reports it mergeable. Final-head CI is running; complete Debian 13 qualification before accepting the milestone. Routine certificate replacement and end-to-end device mTLS remain separate work.
 
 ## Milestone operating model
 
@@ -81,7 +81,7 @@ Split a milestone when its acceptance criteria require a different OS image, lif
 
 ## Current execution checkpoint — 2026-12-03
 
-- **P1.6.5.1:** [PR #51](https://github.com/gitarman94/Euryphos/pull/51) implements mandatory administrator/Setup HTTPS ingress, self-signed identity provisioning and all five Setup HTTPS conversions. Both checked CI jobs passed on head `1dcafb8`; GitHub reports the branch non-mergeable against main. Reconciliation, owner review and disposable Debian 13 qualification remain.
+- **P1.6.5.1:** [PR #51](https://github.com/gitarman94/Euryphos/pull/51) implements mandatory administrator/Setup HTTPS ingress, self-signed identity provisioning and all five Setup HTTPS conversions. The branch is reconciled with `main` and reported mergeable; final-head CI is running. Owner review and disposable Debian 13 qualification remain.
 - **Agent mTLS:** server and Agent transports are merged; dedicated ingress remains disabled. The full server-Agent qualification harness still needs to run on a disposable Debian 13 target.
 - **Device certificate renewal:** server-side staging is merged. Agent staging is in Agent PR #11; proof-of-possession activation, overlap, old-certificate revocation, CRL publication and lost/expired-device recovery remain open.
 - **Server deployment:** Debian 13 is the reference target. DNF/RPM/SELinux paths are implemented but require real RHEL-family qualification. A signed tagged release and actual artifact-consumption test are outstanding.
@@ -205,7 +205,7 @@ Not included: automatic activation, cluster routing, NATS business subjects/prod
 ### P1.6.5.1 — Mandatory HTTPS-only ingress and first-run TLS (implementation branch)
 
 **Branch:** `security/https-only-ingress`  
-**Status:** Draft PR #51; branch currently diverges from main and is reported non-mergeable. The Setup HTTPS conversions are included; rebase/reconciliation, final CI and disposable Debian 13 qualification remain.
+**Status:** Draft PR #51; branch has been reconciled with `main` and is reported mergeable. The Setup HTTPS conversions are included; final-head CI and disposable Debian 13 qualification remain.
 
 **Scope implemented on the branch**
 - The Go server requires the Master HTTPS identity for administrator browser/Setup ingress (default `:443`). Agent management traffic is intended to use NATS/TLS rather than the Master HTTP listener. Current Agent HTTP APIs remain transitional until NATS transport is implemented.
@@ -249,7 +249,7 @@ Setup handles deployment operations; Maintenance handles ongoing server administ
 - **Setup:** workstation UI, verified SSH, clean Debian 13 install and single-node update/rollback workflow. Custom topology and multi-node mutation are disabled.
 - **PKI:** protected CA/leaf storage, certificate inventory, device certificate issuance and server-side renewal staging. Agent renewal staging is in open PR #11; activation, revocation and interrupted-rotation recovery remain open.
 - **NATS:** local broker, protected configuration and optional Master mTLS health probe are implemented. Agent connections, business subjects, remote brokers, cluster/gateway routing and durable delivery are not implemented; DEC-053 approves these as the target.
-- **Main-branch security gap:** browser HTTPS remains opt-in and the default API listener is plaintext on port 80. DEC-052 requires HTTPS for HTTP-based administrator/Setup surfaces. PR #51 removes split listeners and includes verified HTTPS migrations for all five Setup paths; it is still a non-mergeable draft and has not qualified on Debian 13.
+- **Main-branch security gap:** browser HTTPS remains opt-in and the default API listener is plaintext on port 80. DEC-052 requires HTTPS for HTTP-based administrator/Setup surfaces. PR #51 removes split listeners and includes verified HTTPS migrations for all five Setup paths. The branch is reconciled and reported mergeable, but remains a draft; final-head CI and Debian 13 qualification are still pending.
 - **Deployment qualification:** Debian 13 clean install/upgrade/recovery, real server-Agent mTLS, RHEL-family host tests, signed release consumption, Windows service lifecycle, macOS support and measured fleet capacity remain incomplete.
 
 Use the Project Handoff for source paths, detailed contracts and CI evidence.
