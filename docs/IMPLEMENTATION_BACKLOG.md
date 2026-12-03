@@ -1088,3 +1088,8 @@ This branch is based on current `main` after PR #57 merged (`7d3836453ccd863d2ab
 ## Dynamic-group correction follow-up — 2026-12-03
 
 PR #58 run [47225897969](https://github.com/gitarman94/Euryphos/actions/runs/47225897969) failed because the first correlated-cleanup SQL edit contained literal escape characters in Go source. The compiler errors in the remaining handlers and the downstream govulncheck job were parser/build cascades, not independent defects. Corrected the SQL string construction in `groups.go`. Also tightened rule compilation so every operator, including `ne`, rejects empty/whitespace and SQL NULL inventory attributes using `NULLIF(trim(devices.<field>),'') IS NOT NULL`. Extended the SQLite regression to prove a cleared attribute does not match a `ne` rule. Await fresh CI for the corrected head.
+
+
+## PR #58 merge-ref validation follow-up — 2026-12-03
+
+The first PR merge-ref CI run exposed a GitHub-generated merge-tree defect: a literal escaped newline was introduced into the dynamic-membership DELETE query even though the source branch file itself contained a valid multiline Go string. Reworked that query to build its SQL with `strings.Join`, avoiding the fragile adjacent-string merge boundary. This is a source change, not a test relaxation. The fresh PR merge-ref CI run must pass before merge.
