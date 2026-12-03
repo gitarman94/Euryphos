@@ -140,21 +140,28 @@ Install the Agent on each endpoint independently using the organization's approv
 
 The installation process must run locally with the operating-system privileges required to create and start the Agent service. The Server cannot install the Agent on an endpoint that has no running Agent and cannot independently obtain local OS privileges.
 
-The target Agent transport is a persistent outbound NATS connection over TLS (DEC-053). The Agent connects to its assigned broker cluster and subscribes to its device-scoped subjects. The Master publishes jobs, commands and policy updates through NATS and receives Agent heartbeat, inventory, telemetry, acknowledgements and results through the same broker. Agents do not poll the Master API or accept inbound connections.
+The target Agent transport is a persistent outbound NATS connection over TLS (DEC-053). The Agent connects to its assigned broker cluster and subscribes to its device-scoped subjects. The Master publishes jobs, commands and policy updates through NATS and receives Agent heartbeat, inventory, telemetry, acknowledgements and results through the same broker. Agents do not poll the Master API or accept inbound connections. Newly assigned policies, administrator information requests and urgent commands are pushed to connected Agents immediately; scheduled check-in is reconciliation, not the gate for new work. The Agent compares policy revisions with encrypted local SQLite, downloads and validates changes, stores/activates a revision and runs it immediately. If there is no change, it loops through the policies already stored locally and evaluates them.
 
 The Agent verifies the NATS server certificate against a dedicated broker trust root, checking the chain, validity and server-authentication purpose. It does not perform hostname matching. The broker trust root must be dedicated to NATS server certificates; it is not the browser HTTPS CA.
 
 ### 3.2 Enrollment and identity
 
-The target enrollment flow also uses NATS: an installed Agent establishes an authenticated, restricted bootstrap connection, submits its enrollment request and receives its issued device identity through NATS. The exact bootstrap credential and recovery mechanism remain an open design item. Valid authorized enrollment must not require a second manual device-approval step.
+The target enrollment flow uses NATS/TLS. Installation provisions the public Euryphos trust chain, XML Agent configuration and a unique, single-use enrollment token for that endpoint. The public trust chain lets the Agent verify the Server; it does not authenticate the Agent to the Server. The one-time token authorizes initial issuance of the permanent device certificate.
 
-**Known mismatch in current code:** the Server currently creates a pending record and requires a Console administrator to approve it before normal device API requests are accepted. The owner-directed product behavior does not include this manual approval step. Removing that gate and making successful authorized enrollment establish a usable device identity is a required code correction; this manual does not claim that correction is already implemented.
+The current recommendation is for the Server to generate a high-entropy token per device and for SCCM or another deployment tool to deliver that token only to its assigned endpoint. A random value generated locally by an installer is not trusted unless an authorized system has issued or signed it. Do not embed a common fleet secret in the Agent package or derive every endpoint's token from that common secret. The exact SCCM token provisioning/export contract and home-lab manual issuance flow remain open.
 
+After valid restricted bootstrap, the Server creates the Euryphos device UUID and issues the unique device certificate. There is no second manual device approval step. The certificate is used for subsequent Agent-to-NATS authentication.
 ### 3.3 Device certificate status
 
 The Server has certificate issuance and certificate inspection foundations. On Linux, the Agent generates its private key locally and submits a CSR; the private key is not sent to the Server. The Server returns the public certificate chain, which the Agent validates and stores.
 
 The current release still uses the legacy HTTPS Agent API, and its dedicated Agent mTLS API listener remains disabled pending qualification. This is transitional implementation, not the DEC-053 target. NATS transport, broker-side device identity mapping, per-device subject permissions and reconnect delivery are not yet implemented. Windows and macOS protected-key lifecycles are not complete.
+
+### 3.3a Check-in staggering and fleet load
+
+The Agent XML configuration includes a client-side check-in stagger window and startup/reconnect jitter. This spreads routine synchronization and reconnect activity across time. The same schedule should be stable per Agent where practical, rather than making the whole fleet choose the same random delay after every restart.
+
+A stagger window smooths peak traffic; it does not reduce the average work required by a given check-in interval. NATS and the Server also need bounded queueing, backpressure and controlled bulk policy download/application. New-work notifications remain immediate, while large non-urgent rollouts may be paced. Exact ranges and defaults must be set from measured fleet load, not guessed.
 
 ### 3.4 Agent identity and certificate lifecycle — target behavior
 
