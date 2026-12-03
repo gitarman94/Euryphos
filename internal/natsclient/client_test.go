@@ -28,39 +28,6 @@ func makeClientMaterial(t *testing.T, deploymentID, nodeID string) ([]byte, []by
 	return chain, request.PrivateKeyPEM, root.CertificatePEM
 }
 
-func makeBrokerMaterial(t *testing.T, deploymentID, nodeID string, notAfter time.Time, eku []x509.ExtKeyUsage) ([]*x509.Certificate, []byte) {
-	t.Helper()
-	now := time.Now().UTC().Truncate(time.Second)
-	root, err := pki.GenerateRootCA(now.Add(-time.Hour))
-	if err != nil { t.Fatal(err) }
-	intermediateRequest, err := pki.GenerateIntermediateCSR()
-	if err != nil { t.Fatal(err) }
-	intermediateCertificate, err := pki.SignIntermediateCSR(root.CertificatePEM, root.PrivateKeyPEM, intermediateRequest.CSRPEM, now)
-	if err != nil { t.Fatal(err) }
-	identity := pki.Identity{Purpose:pki.PurposeInternalServiceServer, Service:"nats", DeploymentID:deploymentID, NodeID:nodeID, DNSNames:[]string{"broker-node.internal.test"}}
-	request, err := pki.GenerateServiceCSR(identity)
-	if err != nil { t.Fatal(err) }
-	leafPEM, err := pki.IssueServiceCertificate(intermediateCertificate, intermediateRequest.PrivateKeyPEM, request.CSRPEM, identity, now)
-	if err != nil { t.Fatal(err) }
-	leafBlock, _ := pemDecodeCertificate(leafPEM)
-	leaf, err := x509.ParseCertificate(leafBlock)
-	if err != nil { t.Fatal(err) }
-	leaf.NotAfter = notAfter
-	if eku != nil { leaf.ExtKeyUsage = eku }
-	// Re-signing the edited leaf is unnecessary for rejection tests; valid
-	// certificate tests use the untouched, normally issued certificate.
-	chain, err := pki.ParseCertificateChainForTest(append(append([]byte(nil), leafPEM...), intermediateCertificate...))
-	_ = chain
-	_ = err
-	return []*x509.Certificate{leaf}, root.CertificatePEM
-}
-
-func pemDecodeCertificate(data []byte) ([]byte, error) {
-	block, _ := pem.Decode(data)
-	if block == nil { return nil, errors.New("missing certificate PEM") }
-	return block.Bytes, nil
-}
-
 func TestNewTLSConfigUsesRoutingSNIAndMandatoryIdentityVerifier(t *testing.T) {
 	certificate, key, roots := makeClientMaterial(t, "deployment-01", "master-01")
 	brokerURI := "spiffe://euryphos/deployment-01/nats-01/nats"
