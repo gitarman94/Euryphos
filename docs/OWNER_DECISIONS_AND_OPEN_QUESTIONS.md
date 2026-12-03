@@ -345,7 +345,7 @@ Relevant protocol references:
 ## Updated design gates
 
 The next decisions to resolve before policy/Agent implementation are:
-1. Whether NATS over WSS satisfies the owner's HTTPS-only requirement, or whether strict HTTPS requires a different Agent messaging design.
+1. Define JetStream stream/consumer topology, retention, per-device delivery subjects, message schemas and durable cancellation/expiry reconciliation.
 2. Approval workflow: second-person approval, step-up MFA, or both; who may configure/waive a gate.
 3. Policy withdrawal semantics: remove policy artifacts only, or also reverse policy-made system changes.
 4. Group departure semantics: what happens to a persistent Policy when a device leaves its target group.
@@ -360,7 +360,7 @@ The initial object model, policy code-controlled validation/remediation, elevate
 
 # H. Messaging platform evaluation — NATS, EMQX, Pulsar, Kafka and gRPC (2026-12-03)
 
-**Status:** NATS selected by the owner for the current messaging architecture; exact Agent transport remains an open decision.  
+**Status:** NATS with native Agent-to-broker TLS is owner-approved under DEC-053. Core NATS and JetStream responsibilities are also owner-approved; implementation topology and measured capacity remain engineering work.  
 **Question:** Is NATS the correct platform now that Euryphos requirements are clearer, or is another tool better for very high traffic and content routing?
 
 ## H1. Euryphos workload
@@ -373,7 +373,7 @@ The messaging layer must support:
 - Durable delivery for work that must survive temporary disconnection, subject to its TTL.
 - High-volume fan-out, reconnection recovery, backpressure and bounded queues.
 - Policy and instruction package content flowing through the messaging tier, as requested by the owner.
-- Encrypted transport. The owner says all communications must be HTTPS; whether secure WebSocket transport satisfies that requirement remains undecided.
+- Encrypted transport. Browser, administrator API and Setup HTTP surfaces require HTTPS under DEC-052. Agent-to-NATS uses the owner-approved native NATS protocol over TLS under DEC-053; it is not an HTTP endpoint.
 
 The benchmark workload must include both concurrent connections and message/data rates. A high connection count alone does not establish capacity.
 
@@ -431,19 +431,18 @@ Official references:
 
 ## H3. Owner decision: use NATS for now
 
-**OWNER-APPROVED:** Use NATS as the Euryphos messaging platform for the current architecture. Do not replace it with EMQX, Pulsar, Kafka or another broker at this stage. NATS is the selected messaging platform, not merely a candidate.
+**OWNER-APPROVED:** Use NATS as the Euryphos messaging platform and native NATS protocol over TLS for persistent outbound Agent connections under DEC-053. Do not replace NATS or silently switch the Agent to WSS, HTTP polling or a gRPC-only transport without new owner approval. Browser, administrator API and Setup HTTP surfaces remain HTTPS under DEC-052.
 
-This decision does not finalize the Agent transport protocol, NATS topology, Core NATS versus JetStream boundaries, package storage layout, or production capacity. Those implementation details remain subject to the design gates below. EMQX, Pulsar and Kafka remain comparison references only; reconsider alternatives only if measured requirements or operational evidence show NATS is unsuitable, and obtain owner approval before changing platforms.
+**OWNER-APPROVED messaging responsibilities:**
+- Core NATS carries transient, real-time traffic such as live presence, heartbeat/status notifications and dashboard events.
+- JetStream carries durable work and records that must survive temporary disconnection: Questions, Actions, Tasks, policy delivery notices, acknowledgements and results. The Server/SQLite remains the authoritative application-state store.
+- JetStream Object Store is the selected direction for chunked policy/instruction package content rather than publishing large packages as single Core NATS messages.
+- Agents verify package integrity and the required digital signature before execution. SHA-256 integrity checking does not establish signer identity.
+- Use immutable object identifiers/keys for each policy revision; Euryphos retains authoritative version/revision history independently of Object Store metadata.
 
-If WSS satisfies the owner's HTTPS/security requirement, evaluate:
-- Persistent Agent connections using NATS over WSS.
-- Core NATS for transient live presence and non-durable real-time events.
-- JetStream for durable instructions, delivery state, acknowledgements and results.
-- JetStream Object Store for chunked policy/instruction package content.
-- Application-level signature verification by the Agent before execution.
-- SQLite as the authoritative Euryphos application-state database.
+**Engineering details still open:** stream and consumer topology, per-device subjects/ACLs, durable consumer behavior, message schemas, retention and storage limits, cancellation tombstones, TTL cleanup/reconciliation, replication, reconnect/replay, flow control and production capacity. JetStream redelivery must be treated as at-least-once; Agent execution IDs, durable local execution state, deduplication and idempotency safeguards are required. Do not promise exactly-once execution.
 
-Do not send large packages as one Core NATS message. Object Store chunks files into messages and verifies the reconstructed content with SHA-256. SHA-256 integrity checking does not establish signer identity; the separately required digital signature remains mandatory. Because Object Store stores the latest metadata for an object key rather than serving as the revision-history system, use immutable object identifiers/keys for each policy revision and preserve authoritative revision history in Euryphos.
+NATS capacity must be measured with representative Go Agent workloads and failure/reconnect tests. EMQX, Pulsar and Kafka remain comparison references only; reconsider alternatives only if measured requirements or operational evidence show NATS is unsuitable, and obtain owner approval before changing platforms.
 
 If WSS is not acceptable and literal HTTP/2 HTTPS is required for the Agent connection, evaluate a gRPC streaming gateway with an internal broker rather than pretending NATS-over-WSS is ordinary HTTPS.
 
@@ -462,7 +461,7 @@ No candidate should be selected on published connection-count claims alone. Benc
 
 Measure sustained messages/second and bytes/second, per-connection memory, CPU, network utilization, p50/p95/p99 delivery latency, queue growth, redelivery/duplicate rate, recovery time and cost per connected Agent. Publish measured topology and results; do not infer production scale from a vendor benchmark.
 
-## H5. Transport decision remains open
+## H5. Implementation and capacity decisions remain open
 
 **NATS is selected; transport semantics are not yet finalized.** The owner requires HTTPS for all communications and wants policy/package payloads to pass through NATS. NATS WebSocket transport uses WSS and carries the NATS protocol over WebSocket; it is not plain HTTPS request/response traffic. EMQX MQTT over WSS has the same general distinction. The owner must explicitly decide whether WSS over TLS meets the intent or whether a literal HTTP/2 HTTPS design such as gRPC is required.
 
@@ -470,7 +469,7 @@ Do not interpret the NATS selection as approval of WSS or native NATS/TLS. The o
 
 ## H6. Related owner decisions still open
 
-- **Transport:** Does NATS over WSS satisfy the HTTPS requirement, or is literal HTTPS application transport mandatory?
+- **NATS/JetStream implementation:** Define stream/consumer topology, per-device subjects and ACLs, durable cancellation/expiry records, retention, replication, flow control and measured capacity.
 - Approval mechanism for sensitive Actions/Tasks: second approver, MFA step-up, or both.
 - Whether policy withdrawal also reverses operating-system changes made by the policy.
 - Whether leaving a target group withdraws a persistent Policy from the device.
