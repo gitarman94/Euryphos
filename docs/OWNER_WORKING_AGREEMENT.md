@@ -34,11 +34,17 @@ Current implementation remains a single-node Debian 13 + SQLite reference deploy
 
 The Administrator Console and Setup remain separate web/administrative surfaces and use HTTPS. Agent-to-NATS uses the NATS protocol over TLS, not HTTPS. Agent verification is against a dedicated NATS server trust root; chain, validity and server-authentication purpose are checked, but DNS hostname matching is not performed. Do not disable chain validation or use Go's `InsecureSkipVerify`; implement explicit chain/EKU verification without a DNS-name check. The trust root must be restricted to NATS broker server certificates and must not be reused as a general-purpose web/server CA.
 
-Each Agent has a unique, revocable identity and narrowly scoped subject permissions. No shared fleet-wide Agent credential is permitted. The exact first-enrollment bootstrap credential and recovery mechanism remain an open design item; a valid, authorized enrollment must not require a second manual device-approval step.
+Each Agent has a unique, revocable identity and narrowly scoped subject permissions for normal operation. First enrollment uses the owner-approved reusable shared bootstrap credential shipped with the installer/package or XML configuration. That credential is deliberately extractable and is restricted to creating a new Server-assigned device identity and receiving only its own correlated enrollment response; it is never a normal Agent identity. Exact credential scope, rotation, quotas and abuse controls remain open. A valid authorized enrollment proceeds without a second manual device-approval step.
 
 The NATS tier is independently horizontally scalable. Small deployments may co-locate Master, database and NATS on one host. Larger deployments separate these logical roles; NATS uses multiple broker nodes/clusters and inter-cluster gateways or edge leaf nodes as justified by measured load and network topology. Core NATS is the live routing layer. The database remains authoritative for durable application state; reconnect/replay, acknowledgement, deduplication and Agent-side durable journaling provide job reliability. JetStream is an optional persistence mechanism to introduce only where its topology and measured resource cost justify it.
 
 **CURRENT IMPLEMENTATION — NOT THE APPROVED TARGET:** Agents currently use HTTP(S) request/response polling. The NATS package is currently loopback-only and the Master has only an internal mTLS health probe. Agent-to-NATS transport, external broker access, clustered brokers and the NATS message contracts are not implemented. Preserve this distinction in every status report and do not claim DEC-053 is implemented.
+
+## Device records and optional groups
+
+A successfully enrolled device is a connected fleet device in its own right. Group membership is optional and does not determine whether a device is connected, visible or eligible for authorized management.
+
+Groups are named collections of devices used to make targeting easier. Administrators may use a group to select targets for policies, information queries/questions, and tasks or actions. Group membership organizes target selection; it does not itself grant permissions. RBAC, device identity, and action authorization remain separate controls.
 
 ## Operator simplicity
 
@@ -55,7 +61,8 @@ The product and its documentation must present a small number of clear workflows
 - Use diagrams when relationships or sequences are clearer visually. Keep each distinct lifecycle separate; do not combine unrelated flows into one mega-diagram.
 - Link to deeper references instead of repeating the same explanation across documents.
 - Keep status visible: **implemented**, **partial**, **planned**, **not implemented**, **CI passed** and **qualified** must not be conflated.
-- Public-facing documentation should explain customer value first, then capability boundaries and maturity. Do not use sales language to imply unfinished features are available.
+- Public-facing documentation should explain customer value and approved product behavior first. Keep capability boundaries and development maturity accurate without turning the manual into a catalogue of absent features. Do not use sales language to imply unfinished features are available.
+- Describe devices as connected fleet records and groups as optional targeting collections. Do not introduce default, unassigned, or onboarding groups as part of device connection.
 
 ## 4. Milestone and change discipline
 
@@ -105,6 +112,7 @@ Treat this document as the standing working instruction for future Euryphos chat
 - Agents connect outbound to NATS over TLS; they do not use the Master HTTPS listener for normal management traffic.
 - **All HTTP-based Euryphos application ingress is HTTPS-only from first launch.** Port 80 and plaintext HTTP listeners/fallbacks are prohibited. Agent NATS transport is TLS, not HTTPS.
 - **DEC-053:** persistent Agent-to-NATS messaging is the approved target; current HTTP polling is transitional implementation only.
+- **Device grouping:** devices connect as fleet records; optional static or rule-based groups are collections for targeting policies, information queries/questions and tasks/actions. Group membership is not an enrollment state or a permission grant.
 - NATS server trust on the Agent is rooted in a dedicated broker CA. Validate certificate chain, validity and server-authentication purpose without hostname matching. Do not use `InsecureSkipVerify` or disable chain validation.
 - The three logical roles are Master, database and NATS. They may be co-located for small deployments and separated as scale requires. NATS must scale independently of Master.
 - Design beyond one million Agents using multiple NATS clusters connected by gateways; avoid a single giant flat cluster and validate all capacity claims by load testing.
