@@ -59,8 +59,8 @@ GOBIN="$TOOLS_DIR/bin" go install "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHEC
 govulncheck -version | tee "$ARTIFACT_DIR/govulncheck-version.txt"
 grep -F "$GOVULNCHECK_VERSION" "$ARTIFACT_DIR/govulncheck-version.txt"
 
-# Preserve the official tool release SBOMs and run the same license gate over
-# their complete published dependency inventories.
+# Preserve and verify official release SBOMs. Their Go module entries are
+# expanded to source in the module cache so Grant can inspect actual license files.
 for tool in syft grant; do
   case "$tool" in
     syft) version="$SYFT_VERSION" ;;
@@ -79,8 +79,18 @@ for tool in syft grant; do
     echo "Official SBOM checksum mismatch for $asset" >&2
     exit 1
   }
-  grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/$asset" > "$ARTIFACT_DIR/$tool-license-report.txt"
+  jq -r '.artifacts[]? | select(.type == "go-module" and .version != "" and .version != "UNKNOWN") | "\(.name)@\(.version)"' "$ARTIFACT_DIR/$asset" >> "$ARTIFACT_DIR/tool-modules.txt"
 done
+
+# Include exact module sources for the project and for every dependency listed
+# by the pinned Syft/Grant release SBOMs. This lets Grant inspect real LICENSE
+# files instead of treating missing license metadata in a binary SBOM as clear.
+go mod download all
+sort -u "$ARTIFACT_DIR/tool-modules.txt" -o "$ARTIFACT_DIR/tool-modules.txt"
+while IFS= read -r module_version; do
+  [[ -n "$module_version" ]] || continue
+  go mod download "$module_version"
+done < "$ARTIFACT_DIR/tool-modules.txt"
 
 # Generate machine-readable SBOMs for the complete repository/module graph.
 syft dir:. -o spdx-json="$ARTIFACT_DIR/euryphos-server.spdx.json"
@@ -89,8 +99,9 @@ syft dir:. -o cyclonedx-json="$ARTIFACT_DIR/euryphos-server.cyclonedx.json"
 syft "$TOOLS_DIR/bin/govulncheck" -o spdx-json="$ARTIFACT_DIR/govulncheck.spdx.json"
 
 # Grant fails closed for unlicensed, unknown or non-allowlisted packages.
-grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/euryphos-server.spdx.json" > "$ARTIFACT_DIR/project-license-report.txt"
-grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/govulncheck.spdx.json" > "$ARTIFACT_DIR/govulncheck-license-report.txt"
+MODULE_CACHE="$(go env GOMODCACHE)"
+syft "dir:$MODULE_CACHE" --select-catalogers go -o spdx-json="$ARTIFACT_DIR/go-module-cache.spdx.json"
+grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/go-module-cache.spdx.json" > "$ARTIFACT_DIR/module-license-report.txt"
 
 # JSON mode preserves findings without making an untriaged vulnerability
 # baseline block every source change. The report is retained as a CI artifact.
