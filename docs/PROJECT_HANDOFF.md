@@ -2161,3 +2161,14 @@ The Go dependency SBOM includes the Euryphos root module, which is not a third-p
 One transitive module, `c2sp.org/CCTV/age@v0.0.0-20240306222714-3ec4d716e805`, has no license file in its Go module subdirectory. The official C2SP manual states that code and data in the C2SP repository are BSD 1-Clause licensed. This exact package/version is recorded in `.github/sbom-license-overrides.json`; BSD-1-Clause was added to the explicit allow-list. The script requires the override to match exactly one package and writes both the declared and concluded SPDX license fields. Evidence: https://c2sp.org/-/manual
 
 **Still pending:** fresh CI must prove the product dependency gate passes and separately evaluate Syft, Grant and govulncheck SBOMs. No scanner is accepted until its own SBOM passes the unchanged strict policy.
+
+
+### DEC-086 follow-up — scanner dependency FOSS evidence (2026-12-03)
+
+The first independent scanner-license scan correctly failed closed: Syft's Go module cataloger associated documentation, embedded license notices and generated data with several Go code packages, producing unknown LicenseRef values or unrelated documentation-license matches. It also surfaced FOSS copyleft licenses that the initial allow-list did not yet include.
+
+This is not resolved by ignoring packages or relaxing the gate globally. The pipeline now records exact scanner, module and version overrides in .github/scanner-license-overrides.json. Each override includes its upstream evidence URL and rationale; the script requires exactly one matching package in the corresponding scanner SBOM before applying the code-license expression. Dependencies remain separately represented in the same scanner SBOM.
+
+The reviewed set includes Apache-2.0, MIT, BSD variants, MPL-2.0, GPL-2.0-only/or-later, Unicode-DFS-2016, Unlicense/public-domain material and the documented SQLite/modernc third-party notices. CC-BY documentation matches are not treated as software-code licenses. The allow-list now includes the identified FOSS license families; unknown or non-FOSS licenses still fail closed. No package is ignored.
+
+Still pending: fresh CI must prove both Syft and Grant dependency inventories pass the policy independently, then complete govulncheck. If additional scanner dependencies fail, review exact upstream evidence before adding any further override.
