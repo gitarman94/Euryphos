@@ -927,3 +927,52 @@ These are requirements, not implementation claims. Detailed decisions and open i
 - [ ] Do not introduce Kafka/Pulsar as primary Agent connection infrastructure absent measured need; consider them later for separate telemetry/event-stream analytics if justified.
 
 No vendor connection-count claim is a substitute for Euryphos-specific capacity qualification.
+
+---
+
+# Compliance-first refactoring and Agent scheduling requirements (2026-12-03)
+
+## Required work order
+
+The immediate development objective is to bring existing code into compliance with owner-approved requirements before adding capabilities that do not yet exist. Do not mix correction work with feature expansion in the same backlog classification.
+
+Use these task classes throughout the backlog:
+- **FIX** — existing behavior or architecture contradicts an approved requirement.
+- **COMPLETE** — an existing implementation is partial and must be finished.
+- **VALIDATE** — implementation exists, but correctness or requirement coverage has not been demonstrated.
+- **DEVELOP** — capability is not implemented and belongs to later feature development.
+- **DECISION** — owner input is required; do not guess or implement a proposal as approved.
+
+First audit and classify all existing Server and Agent behavior. Prioritize FIX items, then COMPLETE and VALIDATE items needed to establish a compliant foundation. Only after the existing implementation has been corrected and qualified should the team begin DEVELOPs. Preserve useful foundations unless source review proves they conflict with requirements; do not perform broad deletion or rewrites without tracing dependencies, data preservation, security behavior and tests.
+
+## Agent heartbeat, check-in and randomized fleet staggering — owner-approved
+
+- Heartbeat and other Agent check-in intervals are configured in the Agent configuration file and expressed in **seconds**. Do not hard-code a fleet-wide cadence as an unchangeable product default.
+- The Agent configuration also exposes a random-stagger window. Its default is **600 seconds (10 minutes)**.
+- For larger deployments, recommend a stagger window of **900 seconds (15 minutes) or greater**. This is guidance, not a hard upper or lower deployment limit.
+- Agents independently randomize their initial connection/startup offset, routine scheduled check-in timing, and reconnection attempts within the configured scheduling/stagger rules. A common outage, service restart or broker restart must not cause all Agents to reconnect at the same fixed delay.
+- Reconnection retries must use bounded randomized backoff/jitter. Repeated retries must not synchronize into a retry storm.
+- Apply the same fleet-load-spreading principle to enrollment/initial connection, heartbeat, routine check-ins, inventory synchronization, policy synchronization and recovery after connectivity loss, while keeping lightweight liveness distinct from full inventory refresh.
+- Randomness is generated independently per Agent and per retry/scheduling event; do not derive a deterministic fleet-wide schedule from a shared timestamp or fixed interval.
+- Expose the relevant timing controls in the Agent configuration with documented units, defaults and validation. The Server must not assume all Agents use identical intervals or stagger windows.
+- Urgent server-originated notifications and instructions use the persistent NATS/WSS/TLS connection and must not wait for the next periodic check-in.
+
+### Acceptance criteria
+
+- Configuration values are parsed and validated as seconds, with safe handling of zero, negative, malformed and excessively large values.
+- Tests demonstrate that independent Agents produce distributed startup, periodic and reconnect schedules rather than a single synchronized burst.
+- Tests cover simultaneous loss and restoration of connectivity across a simulated fleet, including repeated failures and backoff bounds.
+- Load tests measure connection-attempt distribution and broker/server recovery under large reconnect events; do not claim fleet capacity without measured results.
+- Documentation distinguishes heartbeat/liveness cadence, inventory refresh cadence, policy synchronization cadence and random-stagger window. Do not silently treat them as one timer.
+
+## Immediate audit sequencing
+
+1. Build a source-backed inventory of Server and Agent packages, runtime paths, configuration, database state, installers, UI routes and tests.
+2. Compare each existing behavior against the owner decisions and product requirements; record evidence and classification.
+3. Create a prioritized FIX list with impact, dependencies, security/data risk, affected files and required regression tests.
+4. Correct the highest-risk architectural and security contradictions first (including the selected NATS WSS/TLS transport, HTTPS-only HTTP ingress, enrollment/identity, durable Agent state, authorization and PKI policy).
+5. Correct product-model and UI contradictions, legacy job/action surfaces, group/policy reconciliation and inventory mismatches.
+6. Complete and validate the corrected foundations with CI and targeted integration/platform tests.
+7. Move genuinely absent capabilities into a separate DEVELOPs phase and order them by dependency.
+
+Do not treat this list as proof that the audit is complete. Findings must be source-verified and marked with their evidence and validation status.
