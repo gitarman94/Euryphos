@@ -4,6 +4,34 @@
 
 This manual explains the operator-facing application: what each area is for, what its controls do, how endpoint data reaches the Server, and which capabilities are still incomplete. It is separate from the engineering handoff and the component lifecycle reference.
 
+## Read this first
+
+**Euryphos has three operator areas and one endpoint service:**
+
+| Area | Use it for |
+|---|---|
+| **Console** | See devices, inventory, groups, jobs and results |
+| **Maintenance** | Manage Server accounts, database, certificates, settings and audit |
+| **Setup** | Install, inspect, upgrade or recover the Server from an administrator workstation |
+| **Agent** | Collect endpoint information and perform supported local actions |
+
+~~~mermaid
+flowchart LR
+    Admin["Administrator"] --> Console["Server Console"]
+    Admin --> Maintenance["Server Maintenance"]
+    Admin --> Setup["Setup workstation"]
+    Console --> Master["Euryphos Master"]
+    Maintenance --> Master
+    Setup -->|"Verified SSH"| Master
+    Master <-->|"Durable records"| DB[("Local SQLite")]
+    Agent["Agent on each endpoint"] -.->|"Target: NATS/TLS"| NATS["NATS broker"]
+    NATS -.->|"Commands and results"| Master
+~~~
+
+**Status at a glance:** the Console, Maintenance, Setup and Agent have implementation foundations, but the product is early development and not production-ready. Normal Agent messaging is designed for outbound NATS/TLS; current Agent code still uses HTTP polling. Remote/clustered broker operation is not implemented.
+
+**Find a task quickly:** use the Console for fleet work, Maintenance for Server administration, and Setup for host-level deployment or recovery. Use the lifecycle reference only when you need to understand internal system behavior.
+
 ## 1. Product layout
 
 Euryphos has three distinct operator surfaces:
