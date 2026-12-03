@@ -1095,3 +1095,8 @@ PR #58 run [47225897969](https://github.com/gitarman94/Euryphos/actions/runs/472
 - PR #57 merged as `7d3836453ccd863d2ab890db4e0cb585b6369a12`: topology-aware Master-to-NATS native TLS client; Go, real NATS mTLS/subject authorization and FOSS supply-chain gates passed.
 - PR #58 merged as `b60ed421b4f88140fa69d4a410d476b0bda4f91f`: inventory/group source extraction; correlated dynamic-group cleanup; empty/whitespace/NULL values are non-matches for every rule operator; SQLite regression test covers cleared values and `ne`; full Go/deployment/integration/cross-build and FOSS supply-chain gates passed.
 - Agent WSS remains blocked by the unresolved DEC-053/DEC-085 Go TLS verification conflict. Do not weaken the approved trust policy.
+
+
+## Group membership consistency follow-up — 2026-12-03
+
+A follow-up audit found that the group list's `member_count` counted membership rows for devices already marked merged, while the group member endpoint excluded those same devices. The aggregate now counts only memberships joined to non-merged device rows. Dynamic-group rule validation also rejects whitespace-only comparison values, avoiding meaningless rule definitions. Regression coverage verifies the list and member endpoint agree after a device merge and that blank rule values are rejected. PR is under CI qualification; no schema/API contract changes.
