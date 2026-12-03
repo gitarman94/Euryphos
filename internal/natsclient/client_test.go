@@ -2,6 +2,7 @@ package natsclient
 
 import (
 	"crypto/tls"
+	"encoding/pem"
 	"crypto/x509"
 	"net/url"
 	"testing"
