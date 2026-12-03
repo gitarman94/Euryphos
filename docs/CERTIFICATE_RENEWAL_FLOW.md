@@ -8,7 +8,7 @@
 |---|---|---|
 | **Master HTTPS certificate** | Browser, administrator and Setup HTTP clients | HTTPS is required by DEC-052; current `main` still needs PR #51 |
 | **Agent device certificate** | Normal Agent identity on NATS WSS/TLS | Unique Server-issued X.509 certificate bound to permanent Euryphos UUID; per-device broker subjects and permissions. Normal NATS transport is not implemented yet |
-| **NATS broker certificate** | Agent verifies the broker during NATS WSS/TLS connection | Dedicated NATS trust root; chain/validity/server-purpose and DNS SAN/hostname checks; per-device mTLS |
+| **NATS broker certificate** | Agent verifies the broker during NATS WSS/TLS connection | Dedicated NATS trust root; chain/validity/server-purpose and chain, validity and server-authentication-purpose checks against the provisioned NATS trust root, without DNS hostname/SAN matching; per-device mTLS |
 
 ~~~mermaid
 flowchart LR
@@ -18,7 +18,7 @@ flowchart LR
     Agent -.->|"Legacy implementation only"| Legacy["Dedicated Agent HTTPS/mTLS API"]
 ~~~
 
-**Owner-approved target:** the unique Server-issued endpoint X.509 certificate is the Agent's normal NATS WSS/TLS mutual-TLS identity (DEC-065/072/085). Routine renewal is automatic under Server-configured lifetime/window policy; individual per-device approval is not required. The legacy direct HTTP/mTLS listener is transitional groundwork, not the target Agent transport. Normal Agent communications use NATS over WSS/TLS on TCP 443; private Server-to-broker links use native NATS/TLS. The Agent validates the broker DNS SAN/hostname and presents its individual device certificate for mutual TLS. Full NATS-based issuance/rotation, proof-of-possession, new-connection verification, atomic cutover, old-certificate revocation/CRL publication and real-host qualification remain incomplete.
+**Owner-approved target:** the unique Server-issued endpoint X.509 certificate is the Agent's normal NATS WSS/TLS mutual-TLS identity (DEC-065/072/085). Routine renewal is automatic under Server-configured lifetime/window policy; individual per-device approval is not required. The legacy direct HTTP/mTLS listener is transitional groundwork, not the target Agent transport. Normal Agent communications use NATS over WSS/TLS on TCP 443; private Server-to-broker links use native NATS/TLS. The Agent validates the broker certificate chain, validity and server-authentication purpose against the provisioned NATS trust root without DNS hostname/SAN matching and presents its individual device certificate for mutual TLS. Full NATS-based issuance/rotation, proof-of-possession, new-connection verification, atomic cutover, old-certificate revocation/CRL publication and real-host qualification remain incomplete.
 
 ## Server HTTPS identity
 
