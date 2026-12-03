@@ -79,7 +79,7 @@ for tool in syft grant; do
     echo "Official SBOM checksum mismatch for $asset" >&2
     exit 1
   }
-  jq -r '.artifacts[]? | select(.type == "go-module" and .version != "" and .version != "UNKNOWN") | "\(.name)@\(.version)"' "$ARTIFACT_DIR/$asset" >> "$ARTIFACT_DIR/tool-modules.txt"
+  jq -r '.artifacts[]? | select(.type == "go-module" and .version != "" and .version != "UNKNOWN" and (.name | contains("."))) | "\(.name)@\(.version)"' "$ARTIFACT_DIR/$asset" >> "$ARTIFACT_DIR/tool-modules.txt"
 done
 
 # Include exact module sources for the project and for every dependency listed
