@@ -836,9 +836,21 @@ func (s *Server) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) disableUser(w http.ResponseWriter, r *http.Request) {
 	targetID := r.PathValue("id")
+	tx, err := s.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "user_disable_failed"})
+		return
+	}
+	defer tx.Rollback()
+
+	// Read and enforce account invariants in the same SQLite transaction as
+	// the update. A pre-transaction administrator count can become stale when
+	// two administrators are disabled concurrently.
 	var role string
 	var disabled, isPrimary int
-	if err := s.db.QueryRowContext(r.Context(), "SELECT role,disabled,is_primary FROM users WHERE id=?", targetID).Scan(&role, &disabled, &isPrimary); err != nil {
+	if err := tx.QueryRowContext(r.Context(),
+		"SELECT role,disabled,is_primary FROM users WHERE id=?", targetID).
+		Scan(&role, &disabled, &isPrimary); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			write(w, http.StatusNotFound, response{"error": "user_not_found"})
 		} else {
@@ -856,7 +868,8 @@ func (s *Server) disableUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if role == "admin" {
 		var activeAdmins int
-		if err := s.db.QueryRowContext(r.Context(), "SELECT count(*) FROM users WHERE role='admin' AND disabled=0").Scan(&activeAdmins); err != nil {
+		if err := tx.QueryRowContext(r.Context(),
+			"SELECT count(*) FROM users WHERE role='admin' AND disabled=0").Scan(&activeAdmins); err != nil {
 			write(w, http.StatusInternalServerError, response{"error": "admin_count_failed"})
 			return
 		}
@@ -865,13 +878,8 @@ func (s *Server) disableUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	tx, err := s.db.BeginTx(r.Context(), nil)
-	if err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "user_disable_failed"})
-		return
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(r.Context(), "UPDATE users SET disabled=1,updated_at=? WHERE id=?",
+	if _, err := tx.ExecContext(r.Context(),
+		"UPDATE users SET disabled=1,updated_at=? WHERE id=? AND disabled=0",
 		time.Now().UTC().Format(time.RFC3339Nano), targetID); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "user_disable_failed"})
 		return
