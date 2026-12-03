@@ -103,7 +103,60 @@ syft "$TOOLS_DIR/bin/govulncheck" -o spdx-json="$ARTIFACT_DIR/govulncheck.spdx.j
 SYFT_GOLANG_SEARCH_LOCAL_MOD_CACHE_LICENSES=true \
   SYFT_GOLANG_LOCAL_MOD_CACHE_DIR="$(go env GOMODCACHE)" \
   syft dir:. --select-catalogers go -o spdx-json="$ARTIFACT_DIR/project-go-modules.spdx.json"
-grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/project-go-modules.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/project-module-license-report.txt"
+
+# Apply only reviewed, exact-version upstream license evidence. Every override
+# must match exactly one package; no missing or ambiguous mapping is accepted.
+while IFS=
+for sbom in "$ARTIFACT_DIR/syft_${SYFT_VERSION}_linux_amd64.sbom" "$ARTIFACT_DIR/grant_${GRANT_VERSION}_linux_amd64.sbom" "$ARTIFACT_DIR/govulncheck.spdx.json"; do
+  report_name="$(basename "$sbom").license-report.txt"
+  grant check --config .github/sbom-license-policy.yaml "$sbom" 2>&1 | tee "$ARTIFACT_DIR/$report_name"
+done
+
+# JSON mode preserves findings without making an untriaged vulnerability
+# baseline block every source change. govulncheck uses exit code 3 when it finds
+# vulnerabilities; treat that as a report, but fail on actual scanner errors.
+set +e
+govulncheck -json ./... > "$ARTIFACT_DIR/govulncheck.json"
+govulncheck_status=$?
+set -e
+printf '%s\n' "$govulncheck_status" > "$ARTIFACT_DIR/govulncheck-exit-status.txt"
+if [[ "$govulncheck_status" -ne 0 && "$govulncheck_status" -ne 3 ]]; then
+  echo "govulncheck failed with status $govulncheck_status" >&2
+  exit "$govulncheck_status"
+fi
+
+printf 'Supply-chain artifacts written to %s\n' "$ARTIFACT_DIR"
+\\t' read -r package version license; do
+  [[ -n "$package" ]] || continue
+  matches="$(jq --arg name "$package" --arg version "$version" '[.packages[] | select(.name == $name and .versionInfo == $version)] | length' "$ARTIFACT_DIR/project-go-modules.spdx.json")"
+  [[ "$matches" == "1" ]] || {
+    echo "Expected exactly one SBOM package for reviewed license override $package@$version; found $matches" >&2
+    exit 1
+  }
+done < <(jq -r '.[] | [.name, .version, .license] | @tsv' .github/sbom-license-overrides.json)
+
+# The product itself is not a third-party dependency and may use its separate
+# commercial license. Retain it in the full SBOM, but exclude only that root
+# package from the third-party dependency license decision.
+jq --slurpfile overrides .github/sbom-license-overrides.json '
+  . as $document
+  | [$document.packages[] | select(.name == "github.com/gitarman94/euryphos") | .SPDXID] as $project_ids
+  | .packages |= map(
+      . as $package
+      | ([$overrides[0][] | select(.name == $package.name and .version == $package.versionInfo)] | first) as $override
+      | if $override == null then .
+        else .licenseDeclared = $override.license | .licenseConcluded = $override.license
+        end
+    )
+  | .packages |= map(select(.name != "github.com/gitarman94/euryphos"))
+  | .relationships |= map(
+      select(
+        (.spdxElementId as $id | $project_ids | index($id) | not)
+        and (.relatedSpdxElement as $id | $project_ids | index($id) | not)
+      )
+    )
+' "$ARTIFACT_DIR/project-go-modules.spdx.json" > "$ARTIFACT_DIR/project-dependencies.spdx.json"
+grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/project-dependencies.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/project-module-license-report.txt"
 for sbom in "$ARTIFACT_DIR/syft_${SYFT_VERSION}_linux_amd64.sbom" "$ARTIFACT_DIR/grant_${GRANT_VERSION}_linux_amd64.sbom" "$ARTIFACT_DIR/govulncheck.spdx.json"; do
   report_name="$(basename "$sbom").license-report.txt"
   grant check --config .github/sbom-license-policy.yaml "$sbom" 2>&1 | tee "$ARTIFACT_DIR/$report_name"
