@@ -8,33 +8,53 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gitarman94/euryphos/internal/pki"
 )
 
-func TestParseHTTPSEnabled(t *testing.T) {
-	tests := []struct {
-		name string
-		raw string
-		want bool
-		wantErr bool
-	}{
-		{name: "unset disables HTTPS", raw: "", want: false},
-		{name: "false disables HTTPS", raw: "false", want: false},
-		{name: "true enables HTTPS", raw: "true", want: true},
-		{name: "case insensitive", raw: " TRUE ", want: true},
-		{name: "invalid value fails", raw: "enabled", wantErr: true},
+func TestParseOptionalBoolean(t *testing.T) {
+	tests := []struct { raw string; want bool; wantErr bool }{
+		{raw:"",want:false},{raw:"false",want:false},{raw:"true",want:true},
+		{raw:" TRUE ",want:true},{raw:"enabled",wantErr:true},
 	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			got, err := parseHTTPSEnabled(test.raw)
-			if (err != nil) != test.wantErr {
-				t.Fatalf("parseHTTPSEnabled(%q) error=%v, wantErr=%v", test.raw, err, test.wantErr)
-			}
-			if err == nil && got != test.want {
-				t.Fatalf("parseHTTPSEnabled(%q)=%v, want %v", test.raw, got, test.want)
-			}
-		})
+	for _, tt := range tests {
+		got, err := parseOptionalBoolean(tt.raw)
+		if (err != nil) != tt.wantErr { t.Fatalf("parseOptionalBoolean(%q) err=%v wantErr=%v",tt.raw,err,tt.wantErr) }
+		if err == nil && got != tt.want { t.Fatalf("parseOptionalBoolean(%q)=%v want %v",tt.raw,got,tt.want) }
 	}
 }
+
+func TestSelfSignedBrowserTLSConfigAcceptsProvisionedLeafAndPinsName(t *testing.T) {
+	now := time.Now().UTC()
+	identity := pki.Identity{Purpose:pki.PurposeBrowserHTTPS,Service:"master",DNSNames:[]string{"console.example.test"}}
+	material, err := pki.GenerateSelfSignedBrowserCertificate(identity,now)
+	if err != nil { t.Fatal(err) }
+	config, err := selfSignedBrowserTLSConfigFromMaterial(material.CertificatePEM,material.PrivateKeyPEM,"console.example.test",now)
+	if err != nil { t.Fatalf("valid self-signed HTTPS leaf rejected: %v",err) }
+	if config.MinVersion != tls.VersionTLS12 { t.Fatalf("TLS minimum=%d, want TLS 1.2",config.MinVersion) }
+	if config.Certificates[0].Leaf == nil { t.Fatal("self-signed leaf was not parsed into TLS configuration") }
+	if err := config.Certificates[0].Leaf.VerifyHostname("wrong.example.test"); err == nil {
+		t.Fatal("self-signed server certificate unexpectedly verified for another hostname")
+	}
+	if _, err := selfSignedBrowserTLSConfigFromMaterial(material.CertificatePEM,material.PrivateKeyPEM,"wrong.example.test",now); err == nil {
+		t.Fatal("wrong hostname was accepted for the server certificate")
+	}
+}
+
+func TestSelfSignedBrowserTLSConfigRejectsExpiredOrCAIdentity(t *testing.T) {
+	now := time.Now().UTC()
+	identity := pki.Identity{Purpose:pki.PurposeBrowserHTTPS,Service:"master",DNSNames:[]string{"console.example.test"}}
+	material, err := pki.GenerateSelfSignedBrowserCertificate(identity,now.Add(-400*24*time.Hour))
+	if err != nil { t.Fatal(err) }
+	if _, err := selfSignedBrowserTLSConfigFromMaterial(material.CertificatePEM,material.PrivateKeyPEM,"console.example.test",now); err == nil {
+		t.Fatal("expired self-signed HTTPS certificate was accepted")
+	}
+	fixture := newCertificateFixture(t,[]x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},[]string{"console.example.test"},nil,fixtureDefaultNotBefore(),fixtureDefaultNotAfter())
+	if _, err := selfSignedBrowserTLSConfigFromMaterial(fixture.certPEM,fixture.keyPEM,"console.example.test",fixture.now); err == nil {
+		t.Fatal("CA-signed leaf was accepted as a self-signed server trust anchor")
+	}
+}
+
 
 func TestBrowserTLSConfigFromMaterial(t *testing.T) {
 	fixture := newCertificateFixture(t,
@@ -144,10 +164,20 @@ func TestBrowserHTTPSRoutesServeUIAndSameOriginAPI(t *testing.T) {
 }
 
 func TestBrowserScriptsPreserveCustomHTTPSOrigin(t *testing.T) {
-	expected := `if(window.location.protocol==="http:")apiURL.port="80";`
+	forbidden := `apiURL.port="80"`
 	for name, script := range map[string]string{"login": loginJS, "console": consoleJS} {
-		if !strings.Contains(script, expected) {
-			t.Errorf("%s script does not retain the HTTPS origin port", name)
+		if strings.Contains(script, forbidden) {
+			t.Errorf("%s script still rewrites API traffic to plaintext TCP port 80", name)
 		}
 	}
 }
+
+func TestValidateNoPort80Listener(t *testing.T) {
+	for _, address := range []string{":80","127.0.0.1:80","0.0.0.0:80"} {
+		if err:=validateNoPort80Listener(address,"443");err==nil { t.Errorf("port 80 listener %q was accepted",address) }
+	}
+	for _, test := range []struct{address,fallback string}{{":443","443"},{"127.0.0.1:8443","443"},{"","443"}} {
+		if err:=validateNoPort80Listener(test.address,test.fallback);err!=nil { t.Errorf("non-80 listener %q rejected: %v",test.address,err) }
+	}
+}
+
