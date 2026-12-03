@@ -57,7 +57,7 @@ func TestDeploymentManifestValidation(t *testing.T) {
 	}
 
 	manifest = validTestDeploymentManifest()
-	manifest.NATS = deploymentNATSConfig{
+	manifest.NATS = &deploymentNATSConfig{
 		Endpoint: "tls://10.20.30.40:4222",
 		ServerName: "nats.internal.example",
 		BrokerIdentities: []string{
@@ -75,7 +75,7 @@ func TestDeploymentManifestValidation(t *testing.T) {
 	}
 
 	manifest = validTestDeploymentManifest()
-	manifest.NATS.ServerName = "nats.internal.example"
+	manifest.NATS = &deploymentNATSConfig{ServerName: "nats.internal.example"}
 	if err := manifest.validate(); err == nil {
 		t.Fatal("partial NATS configuration without endpoint was accepted")
 	}
