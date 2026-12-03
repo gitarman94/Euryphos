@@ -670,16 +670,16 @@ ui_health=not_run
 if [[ "$active_state" == active ]]; then
   command -v curl >/dev/null 2>&1 || exit 47
   command -v jq >/dev/null 2>&1 || exit 48
-  api_addr="$(awk -F= '$1 == "EURYPHOS_API_LISTEN" {v=substr($0,index($0,"=")+1)} END {print v}' "$config_file")"
-  api_addr="${api_addr:-:80}"
-  api_port="${api_addr##*:}"
-  ui_addr="$(awk -F= '$1 == "EURYPHOS_LISTEN" {v=substr($0,index($0,"=")+1)} END {print v}' "$config_file")"
-  ui_addr="${ui_addr:-:8080}"
-  ui_port="${ui_addr##*:}"
-  if [[ "$api_port" =~ ^[0-9]{1,5}$ && "$api_port" -gt 0 && "$api_port" -le 65535 ]] &&
-     curl -4 -fsS --connect-timeout 2 --max-time 4 "http://127.0.0.1:$api_port/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null; then api_health=passed; else api_health=failed; fi
-  if [[ "$ui_port" =~ ^[0-9]{1,5}$ && "$ui_port" -gt 0 && "$ui_port" -le 65535 ]] &&
-     curl -4 -fsS --connect-timeout 2 --max-time 4 "http://127.0.0.1:$ui_port/login" >/dev/null 2>&1; then ui_health=passed; else ui_health=failed; fi
+  https_server_name="$(awk -F= '$1 == "EURYPHOS_HTTPS_SERVER_NAME" {v=substr($0,index($0,"=")+1)} END {print v}' "$config_file")"
+  https_listen_addr="$(awk -F= '$1 == "EURYPHOS_HTTPS_LISTEN" {v=substr($0,index($0,"=")+1)} END {print v}' "$config_file")"
+  https_listen_addr="${https_listen_addr:-0.0.0.0:443}"
+  https_port="${https_listen_addr##*:}"
+  trust_bundle="/etc/euryphos/pki/services/master/tls.crt"
+  [[ -n "$https_server_name" && "$https_server_name" != *[!A-Za-z0-9.:-]* &&
+     "$https_port" =~ ^[0-9]{1,5}$ && "$https_port" -gt 0 && "$https_port" -le 65535 &&
+     "$https_port" != "80" && -s "$trust_bundle" ]] || exit 49
+  if curl -4 -fsS --noproxy '*' --cacert "$trust_bundle" --resolve "${https_server_name}:${https_port}:127.0.0.1" --connect-timeout 2 --max-time 4 "https://${https_server_name}:${https_port}/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null; then api_health=passed; else api_health=failed; fi
+  if curl -4 -fsS --noproxy '*' --cacert "$trust_bundle" --resolve "${https_server_name}:${https_port}:127.0.0.1" --connect-timeout 2 --max-time 4 "https://${https_server_name}:${https_port}/login" >/dev/null 2>&1; then ui_health=passed; else ui_health=failed; fi
 fi
 printf '__EURYPHOS_ACTIVATION_INSPECT_CURRENT__=%s\n' "$current_path"
 printf '__EURYPHOS_ACTIVATION_INSPECT_VERSION__=%s\n' "$current_version"
