@@ -20,7 +20,7 @@ This is the detailed continuation reference for architecture decisions, implemen
 | **Approved Agent transport** | Persistent outbound NATS over WSS/TLS on TCP 443 (DEC-085); NATS remains the message switch; no polling or inbound Agent connections in the target |
 | **Current Agent code** | Legacy HTTP enrollment/heartbeat/job polling. Agent-to-NATS messaging is not implemented |
 | **Enrollment correction** | No manual device approval after valid authorized enrollment; current pending/Approve code is a known mismatch |
-| **HTTPS work** | PR #51 contains administrator/Setup HTTPS work but remains open and draft, not merged. Its latest reported GitHub Actions checks passed; its base must be reconciled with the current `main` before merge. Debian 13 qualification remains |
+| **HTTPS work** | Mandatory HTTPS-only browser/API/Setup ingress and first-run TLS are committed to `main`; all Server CI checks passed in run [47198769868](https://github.com/gitarman94/Euryphos/actions/runs/47198769868). Debian 13 qualification remains |
 | **Immediate engineering focus** | P0 source audit/refactoring is active. Draft PR [#55](https://github.com/gitarman94/Euryphos/pull/55) begins with a behavior-preserving extraction of inventory persistence from `main.go`; Go validation is running. |
 
 **Choose the right reference:**
@@ -209,7 +209,7 @@ Current open design priorities: implement restricted shared-credential NATS enro
 - **P5.1.3d1 server-side renewal staging merged:** PR #50 at `122f19d3e1a8adc99c41c81f04d727eaa5f1192d`. Adds schema version 16 rotation records and a dedicated mTLS renewal route. A currently authenticated approved device may stage one replacement certificate within 30 days of expiry. Exact CSR retries are idempotent; a different staged CSR conflicts. New certificates must outlive the active certificate's recorded expiry. The active certificate is not replaced or revoked in this increment. Server push/PR validation runs #46951053165 and #46951070650 passed on PR head `f077df5f725418267abc5edbf965362cba0d72d5`.
 - **Agent P5.1.3d1a staging:** implemented in open Euryphos-Agent PR #11. Current head `d6c72695d9b7b030e5dff4365db6002b441ccbc3`; push run #46953380527 and PR runs #46953396745/#46953396824 passed tests, vet, Linux build, Windows amd64 and macOS arm64 cross-builds. Not merged yet. The staged key, CSR and certificate remain separate from the active identity.
 - **Next renewal slices:** finish review/merge of Agent PR #11; then proof-of-possession activation with overlapping old/new certificate acceptance and recoverable cutover; then old-certificate revocation and CRL publication. Device expiry warnings, administrator recovery, fleet status visibility and actual Debian 13 end-to-end qualification remain required. Do not enable the listener for a live fleet until Debian 13 qualification passes.
-- **Main-branch ingress status:** the current `main` baseline still has opt-in browser HTTPS and a plaintext `:80` compatibility API listener; it remains non-compliant with DEC-052. The remediation is in [PR #51](https://github.com/gitarman94/Euryphos/pull/51) on `security/https-only-ingress`. The branch uses mandatory HTTPS for administrator/browser ingress and Setup, and keeps legacy machine API routes on HTTPS temporarily while DEC-053 NATS transport is implemented. PR #51 remains open and draft, not merged. Its latest reported GitHub Actions checks passed, but its base must be reconciled with the current `main` before merge. Debian 13 clean-install/upgrade qualification remains before merge. Agent normal management traffic moves to NATS/TLS; the legacy HTTP/mTLS routes remain transitional. See the P1.6.5.1 section and lifecycle reference.
+- **DEC-052 ingress status:** mandatory HTTPS-only browser/API/Setup ingress, removal of the plaintext API and standalone UI listeners, first-run Master HTTPS identity provisioning and all five Setup HTTPS migrations are committed to `main`. All Server CI checks passed in [run 47198769868](https://github.com/gitarman94/Euryphos/actions/runs/47198769868). PR #51 was closed as superseded because its branch had diverged 239 commits; the source changes were transplanted without overwriting current documentation. Debian 13 clean-install/upgrade, certificate trust and recovery qualification remain open. Agent normal management traffic moves to NATS/WSS/TLS; legacy Agent HTTP/mTLS routes remain transitional.
 - The Linux agent service currently runs as root. Windows service installation/lifecycle is missing; macOS is future work. Encrypted agent segment storage, telemetry, NATS persistent agent transport, patch/software/configuration executors and signed self-update remain outstanding.
 - Server platform work remains CI-validated but not target-certified. No published product release, real Linux/Windows server-agent vertical-slice qualification, RHEL-family runtime qualification, representative scale/HA test or disaster-recovery drill has passed.
 
@@ -1347,7 +1347,7 @@ The local controller requires workstation and remote host connectivity to GitHub
 
 ### First primary administrator creation
 
-The Main Server-hosted `GET /setup` page and `/assets/setup.js` route have been removed. After health verification, workstation Setup creates the first administrator through the Master loopback bootstrap endpoint over SSH. The request body is streamed to remote `curl` stdin; the password is not placed in the command, manifest or remote config. **DEC-052 correction on main:** first-administrator bootstrap now uses CA-verified HTTPS over the authenticated SSH channel. Final CI and Debian 13 qualification remain gates.
+The Main Server-hosted `GET /setup` page and `/assets/setup.js` route have been removed. After health verification, workstation Setup creates the first administrator through the Master loopback bootstrap endpoint over SSH. The request body is streamed to remote `curl` stdin; the password is not placed in the command, manifest or remote config. **DEC-052 correction on main:** first-administrator bootstrap now uses CA-verified HTTPS over the authenticated SSH channel. All Server CI checks passed in [run 47198769868](https://github.com/gitarman94/Euryphos/actions/runs/47198769868); Debian 13 qualification remains.
 
 The server-side `POST /api/v1/auth/setup` endpoint now rejects non-loopback source addresses. It still checks that no administrator exists and uses the existing password validation/hash/audit behavior. Login UI for an uninitialized server explains that initial Setup must be run from the workstation.
 
@@ -1356,7 +1356,7 @@ Ongoing account creation, role/enablement changes and administrator-driven passw
 ### TLS/certificates and limitations
 
 - No HTTPS Master URL is needed to bootstrap a blank target. SSH encrypts the workstation-to-host connection before Euryphos is present.
-- **Current main:** mandatory HTTPS-only browser/API ingress and all five Setup HTTPS paths are implemented. The former PR #51 source changes were transplanted into main because the PR branch had diverged; its stale branch is no longer the source of truth. Main CI and Debian 13 target qualification remain required.
+- **Current main:** mandatory HTTPS-only browser/API ingress and all five Setup HTTPS paths are implemented. All Server CI checks passed in [run 47198769868](https://github.com/gitarman94/Euryphos/actions/runs/47198769868). PR #51 was closed as superseded after its source changes were transplanted into main; Debian 13 target qualification remains required.
 - Customer certificate import and Euryphos two-tier CA provisioning for the Master browser identity, plus typed internal-service CSR/import/issuance workflows, are implemented. Certificate inventory/expiry monitoring in Maintenance, leaf replacement/rotation/revocation, Agent mTLS production qualification and secure enrollment remain open. Optional local NATS runtime and Master mTLS health probing are implemented; remote broker trust/placement is not.
 - Custom topology layout, node addition/removal, remote SQL backend, dedicated remote NATS placement/clustering, multi-Master, Windows remoting and coordinated multi-node upgrades remain unimplemented.
 - Existing-cluster Setup now supports the bounded single-node Debian 13 + embedded SQLite upgrade lifecycle through a separate approved workflow; it still refuses to route an existing deployment through the clean-install path. Unsupported repair, arbitrary reconfiguration, component placement, node/topology changes and multi-node actions remain blocked.
@@ -1802,13 +1802,12 @@ P1.7.2.1, P1.7.2.2 and P1.7.2.3 are merged (PRs #39, #40 and #41). The next work
 
 
 
-## P1.6.5.1 — Mandatory HTTPS ingress and first-run TLS (implementation branch)
+## P1.6.5.1 — Mandatory HTTPS ingress and first-run TLS (implemented on main; target qualification open)
 
-**Branch:** `security/https-only-ingress` ([PR #51](https://github.com/gitarman94/Euryphos/pull/51))  
-**Repository main:** unchanged by this code branch.  
-**Status:** Draft; the branch has been reconciled with `main` and GitHub reports it mergeable. The five Setup HTTPS conversions are present. Final-head CI and Debian 13 qualification remain before merge. PR #52 was closed as the incomplete duplicate.
+**Implementation location:** `main`. Source changes formerly held in PR #51 were transplanted into the current main branch. PR #51 was closed as superseded because it had diverged 239 commits behind; its documentation was not copied over current project docs. PR #52 remains closed as the incomplete duplicate.
+**Status:** All Server CI checks passed in [run 47198769868](https://github.com/gitarman94/Euryphos/actions/runs/47198769868). Disposable Debian 13 clean-install/upgrade, certificate trust, restart and recovery qualification remain open.
 
-### Implemented on the branch
+### Implemented on main
 - Server startup requires the Master HTTPS name and protected browser identity. The browser console and administrator API use a mandatory TLS listener (default `:443`). Legacy enrollment and Agent machine API routes also remain HTTPS during transition, but DEC-085 makes NATS over WSS/TLS the intended normal Agent message channel. No standalone HTTP UI/API listener is started.
 - The installer removes legacy plaintext listener configuration, preserves a complete pre-existing customer/Euryphos PKI identity, provisions first-run fallback material only when the Master key, certificate chain and trust bundle are all absent, and refuses partial PKI state.
 - First-run material is a standalone, purpose-bound self-signed Master HTTPS leaf. The protected store retains the Master private key and public certificate; Setup exposes the public certificate/fingerprint for explicit administrator trust. The leaf cannot issue Agent or internal-service certificates.
@@ -1817,10 +1816,10 @@ P1.7.2.1, P1.7.2.2 and P1.7.2.3 are merged (PRs #39, #40 and #41). The next work
 - Regression tests cover the bootstrap chain and EKU/key-usage boundaries, create-once idempotence, partial-state rejection, server TLS loading, no HTTP browser downgrade, Setup TLS and port-443 preflight.
 
 ### Required review and qualification
-1. **Branch review:** PR #51 migrates post-install health, first-admin bootstrap, existing-deployment health inspection, handoff redemption and PKI audit receipts to verified HTTPS. Reconcile the branch with current main, then review the code and focused regression tests, confirm current-head CI and complete Debian 13 qualification.
+1. **Source/CI:** the five Setup paths (post-install health, first-admin bootstrap, existing-deployment health inspection, handoff redemption and PKI audit receipt) are now on main. Server CI passed on the complete implementation. Complete disposable Debian 13 qualification.
 2. **Certificate review:** the branch provisions a self-signed Master HTTPS leaf when no customer-issued certificate exists. Confirm its explicit trust/pinning and renewal/replacement workflow remains consistent with DEC-052. Agent NATS trust is separate and must not use browser hostname matching.
 3. **Operator UX review:** the workstation Setup UI uses an ephemeral self-signed local certificate, so a browser warning can appear. Confirm that this is acceptable for a loopback-only, per-process Setup session.
-4. **CI:** final-head `go test ./...`, `go vet ./...`, shell syntax and build/cross-build jobs must pass. Current results must be checked against the final branch SHA; a prior run on an older commit is not sufficient.
+4. **CI:** final-main `go test ./...`, `go vet ./...`, shell syntax, packaging, NATS integration, build and Setup cross-build jobs passed in run 47198769868.
 5. **Target test:** run clean install and upgrade on disposable Debian 13, confirm only TLS listeners bind, verify trusted HTTPS access, and test service restart plus invalid/partial PKI failure behavior.
 6. **Customer certificate path:** confirm that pre-provisioned complete customer-issued material is preserved and that the operator can import/activate a customer certificate after the initial service is available without ever opening HTTP.
 
