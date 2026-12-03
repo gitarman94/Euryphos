@@ -174,6 +174,28 @@ build_scanner_module_license_sbom() {
     SYFT_GOLANG_LOCAL_MOD_CACHE_DIR="$(go env GOMODCACHE)" \
     syft "dir:$scan_dir" --select-catalogers go -o spdx-json="$output"
 
+  # Apply exact, reviewed upstream software-license evidence where Syft
+  # associates documentation or bundled notice files with the Go module's
+  # code package. Each override is scoped to one scanner and exact version.
+  while IFS="$(printf '\t')" read -r package version license; do
+    [[ -n "$package" ]] || continue
+    matches="$(jq --arg name "$package" --arg version "$version" '[.packages[] | select(.name == $name and .versionInfo == $version)] | length' "$output")"
+    [[ "$matches" == "1" ]] || {
+      echo "Expected exactly one $name SBOM package for reviewed license override $package@$version; found $matches" >&2
+      return 1
+    }
+  done < <(jq -r --arg tool "$name" '.[] | select(.tools | index($tool)) | [.name, .version, .license] | @tsv' .github/scanner-license-overrides.json)
+
+  jq --arg tool "$name" --slurpfile overrides .github/scanner-license-overrides.json '
+    .packages |= map(
+      . as $package
+      | ([$overrides[0][] | select((.tools | index($tool)) and .name == $package.name and .version == $package.versionInfo)] | first) as $override
+      | if $override == null then .
+        else .licenseDeclared = $override.license | .licenseConcluded = $override.license
+        end
+    )
+  ' "$output" > "$output.tmp"
+  mv "$output.tmp" "$output"
   grant check --config .github/sbom-license-policy.yaml "$output" 2>&1 | tee "$ARTIFACT_DIR/$name-module-license-report.txt"
 }
 
