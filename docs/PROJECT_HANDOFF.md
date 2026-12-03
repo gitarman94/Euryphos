@@ -2095,3 +2095,12 @@ The current first-pass source findings in this handoff are starting evidence, no
 - Use bounded randomized retry backoff/jitter. Apply load spreading to inventory and policy synchronization as well as liveness/check-in and reconnection.
 - Keep heartbeat, full inventory refresh and policy synchronization as separate schedules. Urgent server-originated messages use persistent NATS/WSS/TLS, not periodic polling.
 - Exact config key names and heartbeat/inventory interval defaults remain to be specified and tested; do not invent defaults beyond the approved 600-second stagger window.
+
+
+## General software distribution boundary — source correction committed (2026-12-03)
+
+The Server `createJob` allow-list no longer accepts `software.install` or `software.uninstall`. The Agent no longer treats those names as recognized protocol actions and returns `unsupported_action` if an older or external Server sends them. The installed-software inventory domain is unchanged. OS patch scan/install remain separate approved actions, but their Agent executors are not implemented.
+
+Validation:
+- Server CI [47200220923](https://github.com/gitarman94/Euryphos/actions/runs/47200220923) passed Go tests, vet, packaging, NATS integration and all builds/cross-builds.
+- Agent CI [47200227800](https://github.com/gitarman94/Euryphos-Agent/actions/runs/47200227800) passed tests, vet, Linux build and Windows/macOS cross-builds.
