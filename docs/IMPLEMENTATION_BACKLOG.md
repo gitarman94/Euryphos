@@ -13,7 +13,7 @@
 | **Product** | Early development; not production-ready |
 | **Core foundations** | Fleet inventory, groups, typed jobs, audit, local SQLite and PKI foundations |
 | **HTTPS** | Draft PR #51 covers administrator/Setup HTTPS and has been reconciled with `main`; GitHub reports it mergeable. Final-head CI is running; Debian 13 qualification remains |
-| **Agent messaging** | NATS over WSS/TLS on TCP 443 is the selected Agent-facing transport; NATS remains the connection hub. Current Agent still uses legacy HTTP polling; WSS Agent transport is not implemented |
+| **Agent messaging** | NATS over WSS/TLS on TCP 443 is selected; current Agent still uses legacy HTTP polling. Agent WSS and JetStream business messaging are not implemented. Heartbeat and full-inventory cadence remain open owner decisions |
 | **Device identity** | Reusable shared package bootstrap is owner-approved for enrollment; Server-issued per-device certificates and configurable automatic renewal are required. Credential scope, rotation and abuse controls remain open |
 | **Agent synchronization** | XML-configured logical check-in reconciles requests, policy revisions, certificate status, device facts and queued results. New policies, information requests and urgent commands are pushed immediately; staggering and rollout pacing are part of the design |
 | **Policy engine** | Owner-approved requirement: server-authored code policies can target individual devices or optional groups and enforce desired state through periodic/event-triggered evaluation; runtime and signing are open |
@@ -26,6 +26,13 @@
 
 **How to use this backlog:** the short checkpoint below shows the current state. The P-sections hold the detailed work, acceptance criteria and dependencies. Use the [Project Handoff](PROJECT_HANDOFF.md) for source-level facts and history; use the [Lifecycle Reference](SYSTEM_LIFECYCLE_FLOWS.md) for diagrams.
 
+## Current execution checkpoint — 2026-12-03
+
+- Documentation reconciliation is in progress across both repositories. Confirmed NATS/WSS transport and FOSS SBOM requirements are recorded as design direction, not implementation claims.
+- Corrected an unauthorized documentation drift: Agent broker trust uses the provisioned NATS root CA with chain, validity and server-authentication-purpose validation, and **does not perform DNS hostname/SAN matching**. Browser/API HTTPS hostname validation remains normal.
+- Normal Agent heartbeat/check-in cadence and full inventory refresh cadence are still open. The existing 30-second heartbeat/job-poll and 15-minute inventory values are legacy implementation facts, not approved defaults. Keep lightweight presence separate from full inventory.
+- First refactoring increment is a behavior-preserving extraction of the Server's inventory normalization/persistence code from `cmd/euryphos-server/main.go` into a focused source file. This is a structural change only; inventory behavior and database contracts must remain unchanged.
+
 ## P0 — Existing codebase rework against current requirements (highest priority)
 
 **Purpose:** The current repositories contain implementation accumulated under earlier product and architecture assumptions. Before adding more features, inspect both the Server and Agent repositories and reconcile existing code, data models, APIs, UI, transport, tests, installers and documentation with the current owner-approved requirements.
@@ -33,6 +40,7 @@
 This is a codebase correction milestone, not permission for an indiscriminate rewrite. Preserve sound, tested foundations; modify, replace or remove only after tracing dependencies and recording the reason. Do not claim a requirement is implemented because it appears in documentation or because a partial foundation exists.
 
 ### P0.1 — Full source and specification audit
+**Status: IN PROGRESS.** Initial repository/source map and major requirement mismatches are identified; the file-level audit and dependency/test matrix are not yet complete.
 - Inventory every source package, executable, API route, database table/index, background worker, NATS integration, UI view, installer, test, build workflow and documentation file in both repositories.
 - Cross-check each against the Owner Decision Register, Owner Working Agreement, Product Manual, this backlog and the latest owner discussions.
 - Produce a file-level matrix: aligned/preserve, modify, replace, remove, missing, security concern, test gap, documentation mismatch.
@@ -42,7 +50,7 @@ This is a codebase correction milestone, not permission for an indiscriminate re
 - Reconcile the current Server/Agent communication path with persistent outbound NATS over WSS/TLS on TCP 443 (DEC-085). NATS remains the fleet connection switch; existing HTTP polling is transitional and must not be mistaken for the target.
 - Inspect NATS service, Master client, PKI identities, broker configuration, WSS listener, external ingress and ACLs. Current health-probe support is not business messaging, Agent connectivity, JetStream delivery or production broker support.
 - Keep native NATS/TLS for private Server-to-broker and broker-cluster links. Expose WSS/TLS on TCP 443 for Agent connections; do not expose the native client listener to endpoint networks.
-- Use standard broker certificate chain, validity, server-authentication purpose and DNS SAN/hostname verification. Each Agent presents its individual device certificate for mTLS and receives only device-scoped NATS permissions.
+- Use standard broker certificate chain, validity, server-authentication purpose and chain, validity and server-authentication-purpose validation against the provisioned NATS trust root, without DNS hostname/SAN matching. Each Agent presents its individual device certificate for mTLS and receives only device-scoped NATS permissions.
 - Resolve browser HTTPS / broker WSS port-443 cohabitation with separate IPs or TLS-passthrough SNI-aware L4 routing. Do not put a TLS-terminating HTTP reverse proxy in front of Agent mTLS without a separately reviewed identity-preservation mechanism.
 - Test WebSocket Upgrade headers, NATS ping/idle timeouts, explicit HTTP CONNECT proxy behavior (without TLS interception), WSS address discovery/advertisement, reconnect backoff/jitter and node-failure recovery.
 - Preserve SQLite as authoritative Server state and ensure the broker is not treated as the authoritative device/instruction database.
@@ -545,7 +553,7 @@ P1.7.2.4 is split by one outcome per gate. Do not combine these into one qualifi
 ### P3.1 Internal NATS messaging and broker placement
 - **Implemented:** NATS Server v2.15.3 packaging/service, protected role-separated configuration, Master mTLS client, authorized health-probe round trip, Setup activation/recovery transactions and narrow subject ACL.
 - NATS is the persistent Agent message switch and an independently scalable broker tier. Small deployment may co-locate Master, local SQLite and NATS; larger deployments separate broker nodes/clusters from the Master.
-- **Remaining:** implement Agent-facing WSS/TLS listener on TCP 443, dedicated broker trust and normal DNS SAN/hostname validation, per-device mTLS authentication/revocation, restricted bootstrap, per-device subjects, Master publishers/subscribers, external broker address/advertisement, NATS gateways/optional leaf nodes, health monitoring, reconnect/replay and qualification.
+- **Remaining:** implement Agent-facing WSS/TLS listener on TCP 443, dedicated broker trust and normal chain, validity and server-authentication-purpose validation against the provisioned NATS trust root, without DNS hostname/SAN matching, per-device mTLS authentication/revocation, restricted bootstrap, per-device subjects, Master publishers/subscribers, external broker address/advertisement, NATS gateways/optional leaf nodes, health monitoring, reconnect/replay and qualification.
 - Keep SQLite or the selected supported SQL backend as the durable source of truth for business state. Broker messages must not be treated as proof that an operation was received or completed.
 - **OWNER-APPROVED TARGET (DEC-053, Agent edge transport refined by DEC-085):** Agents connect outbound to NATS over WSS/TLS on TCP 443 using unique revocable device identities and strict per-device subject permissions. The Master publishes commands/jobs/policies and consumes Agent events/results through NATS. Private Server-to-broker and broker-cluster links use native NATS/TLS. No polling or inbound endpoint connections.
 - JetStream is the selected durable messaging layer for instructions, acknowledgements and results, with Object Store for chunked packages. Do not assume that one durable consumer per Agent is the correct topology; shard and benchmark stream/consumer design before implementation.
