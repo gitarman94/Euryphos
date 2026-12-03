@@ -1,35 +1,43 @@
 # Euryphos — Component Lifecycle Reference
 
-**Snapshot:** 2026-12-02  
+**Snapshot:** 2026-12-03  
 **Repositories:** [Server](https://github.com/gitarman94/Euryphos) · [Agent](https://github.com/gitarman94/Euryphos-Agent)
 
 This reference documents the system's separate runtime and operational flows. Each section identifies the participants, transport, identity, state changes, failure behavior and implementation status.
 
 ## Deployment baseline
 
-The current supported deployment profile is one Debian 13 host or Proxmox container: one Master process, local SQLite, and an optional NATS service on the same host. The owner-directed architecture must allow the database and NATS roles to be co-located with the Master or placed on dedicated nodes according to load. Separate-node placement is not implemented or qualified yet. SQLite remains local to one host; a separate SQL node requires a real remote-database backend and must never be implemented by sharing a SQLite file over the network. RHEL-family deployment adapters still require host qualification.
+Euryphos has three logical runtime roles: **Master**, **database**, and **NATS broker**. A small deployment may co-locate all three on one host (Master + local SQLite + one NATS server). Larger deployments separate the roles so the NATS tier can scale independently and the database does not share the Master process's resource budget. The current supported code remains single-host Master + local SQLite + loopback NATS; remote database and broker placement are not implemented or qualified.
 
-The Agent polls the Server machine API for enrollment, heartbeat, inventory, jobs and results. It supports verified HTTPS, but `main` still defaults the API listener to plaintext port 80; PR #52 moves application ingress to HTTPS on port 443. The Server uses SQLite for durable state. Optional NATS integration is limited to a Master mTLS health probe; Agent-to-NATS messaging is not approved.
+**OWNER-APPROVED TARGET (DEC-053):** Agents initiate and maintain outbound TLS connections to NATS. They do not poll the Master HTTPS API and do not accept inbound connections. NATS is the message switch between Agents and Master services. Master publishes jobs, commands and policies; Agents publish heartbeat/presence, inventory, telemetry, acknowledgements, progress and results. The broker routes messages; it is not the authoritative store for device or job state.
 
-**HTTPS status:** DEC-052 requires HTTPS for every application endpoint from first launch. On `main`, browser HTTPS remains opt-in and the compatibility API listener remains plaintext. [PR #52](https://github.com/gitarman94/Euryphos/pull/52) implements mandatory HTTPS ingress and first-run certificate provisioning; it is under review and has not been merged or qualified on Debian 13.
+For scale, use multiple independent NATS clusters rather than one enormous flat cluster. Each cluster accepts Agent connections. NATS gateways connect clusters into a supercluster; leaf nodes are available for remote/edge networks that can only establish outbound broker links. Agents receive a set of reachable broker seed addresses for their assigned cluster and reconnect with jitter after disruption. Cluster size, gateway count and Agent distribution are selected by load tests, not fixed assumptions.
+
+NATS' default `max_connections` is 65,536 active client connections **per server process**. It is configurable and is not a universal hard limit or a million-client-per-node promise. Practical capacity depends on file descriptors, memory, TCP buffers, TLS handshake/reconnect rate, CPU, packet rate and message throughput. One NIC and one listening TCP port can serve many simultaneous connections; NIC count is driven by throughput, redundancy and network design, not one NIC per Agent.
+
+The Agent validates the NATS server certificate against a dedicated NATS trust root provisioned locally. It verifies the chain, validity and server-authentication purpose but does **not** perform hostname matching. The NATS trust root must be scoped to NATS broker certificates; it must not be a general-purpose CA. Agent authentication is per-device and revocable, with per-device subject authorization. The exact bootstrap credential/recovery mechanism remains open and must not permit anonymous enrollment or shared fleet credentials.
+
+**CURRENT IMPLEMENTATION:** the Agent still uses HTTP(S) request/response and polls for jobs. The server's NATS runtime is loopback-only and the Master has an internal mTLS health probe only. Agent connections, business subjects, durable reconnection/replay, remote brokers, cluster/gateway topology and scale qualification do not exist yet. This reference distinguishes the owner-approved target from those current facts.
 
 ## Deployment placement and boundaries
 
-The current database is embedded SQLite on the Master host. A separate SQL node requires a supported remote database backend, repository/schema handling, credential protection, backup/restore and failure-recovery work. Never place the live SQLite file on a network share or let multiple Masters open the same file.
-
-NATS is a separate service role. It may run beside the Master for a small deployment or on dedicated broker node(s) when load justifies the separation. The current broker and Master client are loopback-only; remote NATS addressing, remote service identity, network policy, Setup orchestration and recovery are not implemented. Agent traffic remains direct HTTPS to the Master API; this topology does not add an Agent-to-NATS connection.
+- **Master:** application logic, authorization, job orchestration, device state transitions, admin/web endpoints and audit orchestration. The Master is an NATS client; it does not maintain the fleet's TCP sessions itself.
+- **Database:** authoritative device, inventory, job, claim, audit and policy state. Current implementation is local SQLite on the single Master host. SQLite must never be placed on a network share or opened by multiple Masters. A large deployment requires a separately selected and qualified database backend; that choice is not made by DEC-053.
+- **NATS:** persistent Agent connection termination and message routing. A small deployment may run one broker beside Master/SQLite; larger deployments use independent broker nodes and multiple NATS clusters/gateways according to measured demand.
+- **Agent:** establishes only outbound connections to its assigned broker endpoints. It never connects directly to SQLite or requires a Server-initiated TCP connection.
+- **Administrator browser / Setup:** uses HTTPS to the Master or the loopback-only Setup interface. This is separate from Agent NATS transport.
 
 ## System connection map
 
-| Initiator | Destination | Purpose | Transport and identity | Flow |
-|---|---|---|---|---|
-| Administrator browser | Server Console and Maintenance | Authentication, fleet and server administration | HTTPS; administrator account, session and CSRF validation | §4 |
-| Agent | Server machine API | Enrollment, heartbeat, inventory, job polling and results | HTTPS required; main default listener is still plaintext. Device bearer credential by default; dedicated mTLS is optional | §§2A, 6–10 |
-| Setup workstation | Server host | Install, inspect, upgrade and recover deployment | Verified SSH; local UI uses loopback HTTPS. Setup API calls through the SSH tunnel still use HTTP port 80 and are a PR #52 blocker | §5 |
-| Server | Local SQLite | Durable devices, inventory, accounts, jobs and audit | Local database file; server-owned writes | §2B |
-| Server | NATS | Optional internal health probe | Current mTLS connection is loopback-only; dedicated broker placement is a future option | §2C |
-| Master | Separate SQL node | Owner-directed scale-out placement option | Requires a remote database backend; not implemented | Deployment placement boundaries |
-| Agent | NATS | No current data path | Agent uses the HTTPS machine API; NATS transport is not approved | §2D |
+| Initiator | Destination | Purpose | Transport and identity |
+|---|---|---|---|
+| Administrator browser | Master Console / Maintenance | Fleet and server administration | HTTPS; administrator session and CSRF validation |
+| Setup workstation | Server host | Install, inspect, upgrade and recover deployment | Verified SSH; Setup's local UI uses loopback HTTPS; remote Setup API operations use CA-verified HTTPS |
+| Agent | Assigned NATS cluster | Enrollment after bootstrap, liveness, inventory, telemetry, jobs, policy, acknowledgements and results | Persistent outbound NATS over TLS; dedicated broker trust root; unique revocable device identity and scoped subjects |
+| Master services | NATS cluster(s) | Publish commands/jobs/policies; consume Agent events/results | Master service identity over TLS/mTLS; server-side subject permissions |
+| Master | Database | Durable system-of-record reads/writes | Local SQLite today; separate backend required for remote deployment |
+| NATS cluster | Other NATS clusters | Inter-cluster message routing | NATS gateways; topology and trust policy to be implemented |
+| Edge NATS node (optional) | Regional NATS cluster | Outbound broker bridge for constrained/remote sites | NATS leaf-node connection; optional, not one per Agent |
 
 ## Reading status
 
