@@ -47,14 +47,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
-log "Preparing a temporary prior-state fixture"
-prior_env=$'EURYPHOS_API_LISTEN=127.0.0.1:18080\nEURYPHOS_NATS_ENABLED=false\n'
+log "Preparing a temporary prior-state HTTPS-only fixture"
+prior_env=$'EURYPHOS_HTTPS_LISTEN=127.0.0.1:18443\nEURYPHOS_HTTPS_SERVER_NAME=localhost\nEURYPHOS_NATS_ENABLED=false\n'
 printf '%s' "$prior_env" > "$backup_dir/prior.env"
 prior_b64=$(base64 -w0 "$backup_dir/prior.env")
 server_fp=$(printf 'a%.0s' {1..64})
 client_fp=$(printf 'b%.0s' {1..64})
 created_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-printf 'EURYPHOS_API_LISTEN=127.0.0.1:18080\nEURYPHOS_NATS_ENABLED=true\n' > "$ENV_FILE"
+printf 'EURYPHOS_HTTPS_LISTEN=127.0.0.1:18443\nEURYPHOS_HTTPS_SERVER_NAME=localhost\nEURYPHOS_NATS_ENABLED=true\n' > "$ENV_FILE"
 chown root:root "$ENV_FILE"
 chmod 0600 "$ENV_FILE"
 printf '{"version":1,"deployment_id":"qualification-deployment","node_id":"qualification-master","server_fingerprint":"%s","client_fingerprint":"%s","previous_environment":"%s","previous_unit_file_state":"enabled","previous_active_state":"active","created_at":"%s"}\n' \
