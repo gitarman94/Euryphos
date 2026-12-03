@@ -1932,7 +1932,7 @@ Implementation work remains: NATS subject design, per-device authorization, JetS
 
 # Owner decision update — instruction TTL and fleet-wide force cancellation (2026-12-03)
 
-This section records the latest owner-approved instruction lifecycle behavior. It supersedes any earlier wording that left already-running instruction behavior at delivery-TTL expiry undecided.
+This section records the latest owner-approved instruction lifecycle behavior. It supersedes any earlier wording that left behavior after Agent receipt at delivery-TTL expiry undecided.
 
 ## Delivery TTL is not execution timeout
 
@@ -2007,7 +2007,7 @@ The companion Agent repository was also inspected at source level. The Server an
 1. Preserve the existing device inventory, PKI, authentication, audit, group and job reliability foundations where tests and requirements support them.
 2. Rework the generic jobs model into distinct reusable definitions and execution instances for Questions, Actions, Tasks and Policies. Keep a common execution/delivery substrate only where semantics truly match.
 3. Add explicit per-target delivery/execution/result state, immutable instruction/revision identity, delivery expiry, force-cancellation state, Agent acknowledgements and cancellation reconciliation.
-4. Ensure an instruction already accepted and running is not stopped by delivery TTL expiry. Force cancel is a separate durable operator action.
+4. Ensure an instruction received/accepted by the Agent before expiry remains valid, including while locally queued, and is not stopped or discarded by delivery TTL expiry. Force cancel is a separate durable operator action.
 5. The Agent must move pending execution state from JSON configuration into encrypted local SQLite before implementing reliable offline execution and cancellation.
 6. The current Server embeds schema migration logic and migration version records. The earlier owner preference against a separate migration SQL file should be respected, but compatibility and preservation of existing local data must be assessed before deciding whether the in-code schema upgrade path is retained, simplified or replaced. Do not delete schema history or reset databases as part of an unreviewed refactor.
 
