@@ -86,7 +86,26 @@ Results for these objects have a separate configurable retention TTL with the sa
 
 Policies are different: a successfully installed policy remains on the endpoint and continues its configured enforcement, evaluation or reporting behavior until the Server instructs the Agent to remove it. A policy is long-lived and is not removed merely because the original delivery window elapsed.
 
-**OPEN implementation detail:** Define whether TTL clocks begin at creation, publication or dispatch; define behavior for already-running work at expiry; and define cleanup/archival semantics for expired result records.
+**OWNER-APPROVED — delivery TTL and already-running execution**
+
+- The delivery TTL controls whether an instruction that has not yet reached its target Agent may still be delivered. Once the Agent has received/accepted the instruction for execution, expiration of that delivery TTL does not interrupt the running instruction.
+- If delivery TTL expires before Agent receipt, the Server marks that target delivery expired and ensures the pending JetStream delivery cannot execute later. The Agent independently checks the signed instruction's absolute expiry/deadline before accepting it, so stale delivery cannot execute even if a broker message survives cleanup or is replayed.
+- If the Agent has already accepted and started the instruction when delivery TTL expires, it is allowed to finish. It must return its final output/result to the Server; result retention follows the separate result TTL.
+- Delivery expiry is not force cancellation. The UI and state model must distinguish expired-before-delivery from running-after-delivery and completed-after-delivery-TTL.
+
+**OWNER-APPROVED — force cancellation**
+
+- An authorized administrator can force-cancel an active instruction from its active instruction detail in the Console.
+- Force cancellation applies to the instruction ID across all target devices, including every device currently running that instruction. The Server records the cancellation request durably and publishes cancellation control through NATS.
+- A connected Agent receives the cancellation request and attempts to terminate the instruction process and its managed child-process tree. It records and reports the actual outcome. The Server/UI must not claim a process stopped until the Agent confirms it.
+- An Agent that is offline or disconnected cannot receive a remote cancellation and may continue running the instruction. This limitation is unavoidable; the Server retains the cancellation request.
+- **Reconnect priority:** on reconnect, before accepting or starting ordinary queued work, the Agent checks for outstanding force-cancellation requests and reconciles them against its locally journaled instruction executions. It stops any still-running matching instruction, reports the outcome, and does not start a canceled instruction that was pending locally.
+- If an instruction completed while the Agent was disconnected, the Agent must preserve and report its original completion/output rather than rerunning it. If the process cannot be stopped or has already completed, the Agent reports that precise outcome.
+- Force cancellation is best-effort across a distributed fleet, not an instantaneous guarantee for unreachable endpoints. The UI reports per-device states such as cancellation requested, stopped, already completed, offline/pending reconnect, and cancellation failed.
+
+**JetStream design requirement:** the Server's authoritative SQLite instruction/target state owns expiry and cancellation decisions. The Server is responsible for expiring/canceling pending delivery records and cleaning or invalidating corresponding JetStream messages. JetStream is not expected to infer Euryphos instruction TTL or force-cancel semantics automatically. A durable cancellation control record/event must remain available until affected Agents have reconciled it; do not delete cancellation evidence merely because the original delivery message was removed. Deleting a message from a stream is not a substitute for revoking an instruction already delivered to an Agent.
+
+**OPEN implementation details:** Define the precise receipt/acceptance boundary, cancellation process-tree semantics per OS, cancellation acknowledgment/retry policy, and how long cancellation tombstones are retained after all target devices reconcile.
 
 ### 6. Policy conflicts
 
@@ -186,7 +205,7 @@ The UI must keep these concepts distinct:
 - **Policies:** authoring, revisions, persistent policy definitions and policy inventory.
 - **Deployments:** distribution operations, targets and deployment state.
 - **Results:** execution, check, remediation and compliance results.
-- **Instructions:** questions, actions and tasks, including execution history.
+- **Instructions:** questions, actions and tasks, including execution history, delivery expiry and fleet-wide force cancellation.
 
 The integrated editor belongs in the authoring experience. It is not a separate product.
 
@@ -220,7 +239,7 @@ The following are the next owner questions/design gates. These are not answered 
 12. **Editor safety:** Define how untrusted/incomplete code is edited, tested and signed; separate draft/test credentials from production signing authority. Decide whether testing uses an isolated Agent/VM or a safe validation mode.
 13. **Conflict policy:** Define conflict severity, detection limits, warning/blocking behavior and how administrators resolve a conflict.
 14. **Status model:** Define exact state names and allowed transitions for delivery, execution, policy health, remediation and removal.
-15. **Retention and privacy:** Define TTL start points, cleanup behavior, aggregate retention, log redaction, and whether endpoint output can contain secrets or personal data.
+15. **Retention and privacy:** Define TTL start points, cleanup behavior, cancellation-tombstone retention, aggregate retention, log redaction, and whether endpoint output can contain secrets or personal data.
 16. **Approval workflow:** Is author permission enough to deploy, or can organizations require a separate approver for production targets? This must integrate with RBAC.
 17. **Policy timing:** How are policy checks scheduled or triggered (interval, event-driven, on Agent start, manual request), and how are jitter, backoff and fleet load controlled?
 
