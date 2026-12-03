@@ -9,7 +9,7 @@ This is the detailed continuation reference for architecture decisions, implemen
 
 ## Read this first — current project position
 
-**Latest work:** canonical Server and Agent documentation has been reconciled with the confirmed NATS/WSS design, FOSS SBOM requirement and the owner's NATS broker trust constraint (provisioned root CA; chain/validity/server-purpose validation; no DNS hostname/SAN matching). Normal HTTPS hostname validation is unchanged. The normal heartbeat/check-in and full inventory intervals remain open owner decisions. Server refactoring step 1 is draft PR #55; it moves existing inventory persistence functions into a focused file without intentionally changing behavior. CI is pending.
+**Latest work:** canonical Server and Agent documentation has been reconciled with the confirmed NATS/WSS design, FOSS SBOM requirement and the owner's NATS broker trust constraint (provisioned root CA; chain/validity/server-purpose validation; no DNS hostname/SAN matching). Normal HTTPS hostname validation is unchanged. The normal heartbeat/check-in and full inventory intervals remain open owner decisions. Server refactoring step 1 is draft PR #55; it moves existing inventory persistence functions into a focused file without intentionally changing behavior. GitHub Actions Go validation passed (run 47195964333, all 31 job steps). The branch is seven documentation-only commits behind `main` and must be updated/retested before merge.
 
 
 | Topic | Snapshot |
