@@ -318,9 +318,9 @@ The intended product direction is an integrated authoring environment inside the
 
 ### Package transfer and trust
 
-The technical recommendation is JSON metadata/manifests with package contents streamed as binary over HTTPS where the approved transport design calls for HTTPS transfer. Base64 is not required for binary HTTP bodies. The Agent must obtain the complete package, validate its digest and digital signature, and only then execute it. Failed or incomplete downloads are retried automatically by the Agent. Unsigned instructions are not trusted.
+The approved direction is to carry chunked policy/instruction package content through JetStream Object Store over the Agent's native outbound NATS/TLS connection. Use JSON metadata/manifests and immutable object identifiers for exact revisions. The Agent must obtain the complete package, validate its digest and digital signature, and only then execute it. Failed or incomplete downloads are retried automatically by the Agent. Unsigned instructions are not trusted. Package manifest, archive format, size limits, resumability and retention remain engineering details.
 
-**Important architecture constraint:** the owner-approved normal Agent communications target is outbound NATS/TLS. The exact relationship between NATS delivery and any HTTPS package-byte transfer remains an engineering design gate. Do not infer a direct inbound HTTPS connection to an Agent.
+**Important architecture constraint:** Agents initiate outbound NATS/TLS connections. Do not create a direct inbound Server-to-Agent HTTPS connection or bypass the approved broker path.
 
 ### Expiration and retention
 
