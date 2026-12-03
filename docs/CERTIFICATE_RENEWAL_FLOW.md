@@ -7,7 +7,7 @@
 | Material | What it authenticates | Current boundary |
 |---|---|---|
 | **Master HTTPS certificate** | Browser, administrator and Setup HTTP clients | HTTPS is required by DEC-052; current `main` still needs PR #51 |
-| **Agent device certificate** | Agent identity on the legacy dedicated mTLS API | Listener is disabled by default; this is not yet the selected NATS identity format |
+| **Agent device certificate** | Normal Agent identity on NATS/TLS | Unique Server-issued X.509 certificate bound to permanent Euryphos UUID; per-device broker subjects and permissions. Normal NATS transport is not implemented yet |
 | **NATS broker certificate** | Agent verifies the broker during NATS/TLS connection | Dedicated NATS trust root; chain/validity/server-purpose checks, no DNS hostname matching |
 
 ~~~mermaid
@@ -15,10 +15,10 @@ flowchart LR
     Browser["Browser / Setup"] -->|"HTTPS server identity"| Master["Euryphos Master"]
     Agent["Endpoint Agent"] -.->|"Target: NATS/TLS"| Broker["NATS broker"]
     Broker -.-> Master
-    Agent -.->|"Legacy device mTLS certificate"| Legacy["Dedicated Agent API<br/>(disabled by default)"]
+    Agent -.->|"Legacy implementation only"| Legacy["Dedicated Agent HTTPS/mTLS API"]
 ~~~
 
-**Status:** certificate storage, issuance and staged-renewal foundations exist. Full rotation, proof-of-possession activation, revocation/CRL publication and real Debian 13 end-to-end qualification remain incomplete. The NATS device identity mechanism is still an open implementation decision.
+**Owner-approved target:** the unique Server-issued endpoint X.509 certificate is the Agent's normal NATS/TLS identity (DEC-065/072). Routine renewal is automatic under Server-configured lifetime/window policy; individual per-device approval is not required. The legacy direct HTTP/mTLS listener is transitional groundwork, not the target Agent transport. Full NATS-based issuance/rotation, proof-of-possession, new-connection verification, atomic cutover, old-certificate revocation/CRL publication and real-host qualification remain incomplete.
 
 ## Server HTTPS identity
 
@@ -64,7 +64,7 @@ The replacement workflow is to import or generate a candidate, validate its key/
 
 **CURRENT IMPLEMENTATION — NOT THE APPROVED FINAL POLICY:** the present PKI code has a hard-coded 90-day leaf lifetime, and the server renewal-staging endpoint has a hard-coded 30-day eligibility window. These values must not be described as the approved policy or silently retained as customer defaults. A follow-up milestone must implement validated server-side settings with the approved defaults and test boundary behavior.
 
-**OPEN OWNER DECISION (DEC-011):** whether normal renewal staging/activation is automatic under server policy or requires administrator approval per device (or only for exceptions). Current automatic staging behavior is implementation, not approval of the final operator workflow.
+**DEC-011 RESOLVED — OWNER-APPROVED AUTOMATIC RENEWAL:** the Agent automatically renews when eligible under Server-configured certificate lifetime and renewal-window settings. Routine renewal does not require a per-device administrator approval action. The owner-approved defaults remain 365-day lifetime and 90-day renewal window, both configurable. Implementation must retain fail-safe staging, proof-of-possession, new NATS connection verification, overlap/rollback and audit.
 
 ## Current implementation status
 
@@ -78,75 +78,44 @@ The replacement workflow is to import or generate a candidate, validate its key/
 | P5.1.3d2 — proof-of-possession activation | Planned | Not implemented |
 | P5.1.3d3 — old-certificate revocation and CRL publication | Planned | Not implemented |
 
-## Current renewal-staging flow
+## Owner-approved renewal lifecycle
+
+The Agent performs the following lifecycle automatically when the current certificate enters the Server-configured renewal window. Routine renewal does not require an administrator to approve each endpoint.
 
 ~~~mermaid
 flowchart TD
-    Cycle["Agent renewal cycle"] --> Config{"Dedicated mTLS configured?"}
-    Config -->|"No"| Skip["No renewal request; keep current identity"]
-    Config -->|"Yes"| Active["Validate active private key and certificate"]
-    Active --> Valid{"Certificate valid and not expired?"}
-    Valid -->|"No"| Recovery["Stop; use administrator recovery"]
-    Valid -->|"Yes"| Window{"Inside configured renewal window?"}
-    Window -->|"No"| Later["Keep active identity; check next cycle"]
-    Window -->|"Yes"| Stage["Create or reuse protected staged key and CSR"]
-    Stage --> Request["Submit CSR over dedicated mTLS using active certificate"]
-    Request --> Peer["Server verifies TLS client certificate"]
-    Peer --> Device{"Device approved, canonical and active?"}
-    Device -->|"No"| Reject["Reject; no rotation record"]
-    Device -->|"Yes"| CSR{"CSR matches exact device identity and policy?"}
-    CSR -->|"No"| Reject
-    CSR -->|"Yes"| Issue["Issue replacement certificate"]
-    Issue --> Save["Persist staged certificate metadata and audit event"]
-    Save --> Reply["Return certificate chain and rotation ID"]
-    Reply --> Verify["Agent verifies chain, identity, fingerprint, dates and staged-key match"]
-    Verify --> Match{"All checks pass?"}
-    Match -->|"No"| Fail["Fail closed; retain active identity"]
-    Match -->|"Yes"| Store["Store staged certificate and rotation ID separately"]
-    Store --> Done["Staging complete; old identity remains active"]
+    Cycle["Daily and new NATS connection renewal check"] --> Eligible{"Inside Server-configured renewal window?"}
+    Eligible -->|"No"| Keep["Continue with active certificate"]
+    Eligible -->|"Yes"| Stage["Generate and stage replacement key + CSR locally"]
+    Stage --> Submit["Send renewal request over current authenticated NATS session"]
+    Submit --> Server["Server validates device state and CSR; issues staged certificate"]
+    Server --> VerifyCert["Agent verifies chain, UUID, purpose, dates and private-key match"]
+    VerifyCert --> Valid{"Replacement valid?"}
+    Valid -->|"No"| Retain["Keep old identity active; report failure and retry safely"]
+    Valid -->|"Yes"| Proof["Prove possession of staged private key"]
+    Proof --> ProofOK{"Proof valid?"}
+    ProofOK -->|"No"| Retain
+    ProofOK -->|"Yes"| Connect["Open a new NATS/TLS connection using replacement certificate"]
+    Connect --> NewOK{"Broker authenticates new certificate and device ACL?"}
+    NewOK -->|"No"| Rollback["Keep old identity active; retain recoverable staged state"]
+    NewOK -->|"Yes"| Cutover["Confirm new identity is active and usable"]
+    Cutover --> Retire["Retire/revoke old certificate after successful cutover"]
+    Retire --> Done["Publish revocation state/CRL and audit completion"]
 ~~~
 
-A retry using the same CSR and previous active fingerprint returns the existing staged record. A different CSR conflicts while a staged rotation exists for that device. The Server stores no replacement private key. The Agent stores the staged key and certificate separately from the active identity.
+The required order is strict: detect eligibility; stage the replacement identity; prove possession of the new private key; establish and verify a new NATS/TLS connection with the replacement certificate; confirm successful cutover; then retire/revoke the old certificate. The old credential must remain usable throughout staging and failed verification. There must be an overlap/recovery window so a Server restart, Agent restart or transient broker failure cannot strand the endpoint.
 
-**Current implementation ends here.** The current renewal window is hard-coded to 30 days; the target default is a customer-configurable 90 days. Staging does not prove possession, activate the replacement, revoke the old certificate or publish a new CRL.
-
-## Future activation and revocation gates
-
-~~~mermaid
-flowchart TD
-    Staged["Validated staged certificate"] --> Proof["Agent proves possession of staged private key"]
-    Proof --> Verify{"Proof and current device state valid?"}
-    Verify -->|"No"| Keep["Keep old identity active; inspect or cancel staged rotation"]
-    Verify -->|"Yes"| Cutover["Run designed, recoverable Server-Agent cutover"]
-    Cutover --> Heartbeat["Verify a new mTLS heartbeat with replacement identity"]
-    Heartbeat --> Good{"Replacement identity confirmed?"}
-    Good -->|"No"| Recover["Recover without discarding the working identity"]
-    Good -->|"Yes"| Revoke["Revoke old certificate"]
-    Revoke --> CRL["Publish and verify updated CRL"]
-    CRL --> RejectOld["Confirm old certificate is rejected"]
-    RejectOld --> Done["Rotation complete"]
-~~~
-
-**PLANNED — NOT IMPLEMENTED:** proof-of-possession activation (P5.1.3d2), coordinated overlap/cutover and recovery, old-certificate revocation and CRL publication (P5.1.3d3). The exact overlap and recovery contract must be designed before implementation.
+**CURRENT IMPLEMENTATION — NOT THE TARGET FLOW:** the merged Server renewal staging and Agent PR #11 staging were built around the transitional dedicated Agent HTTPS/mTLS API route. They prove useful key/CSR/rotation-storage foundations only. They do not implement NATS-carried renewal messages, proof-of-possession activation, a verified replacement NATS session, atomic cutover, or old-certificate revocation/CRL publication.
 
 ## Server-side checks
 
-The renewal endpoint is registered on the dedicated device mTLS routes:
+**Legacy implementation route only:** the current staging code is registered on the dedicated device HTTPS/mTLS API at `POST /api/v1/devices/{id}/identity/certificate/renewal`. This is not the approved future renewal transport. The target carries renewal requests, staged responses, proof-of-possession and cutover messages over the persistent authenticated NATS/TLS session.
 
-`POST /api/v1/devices/{id}/identity/certificate/renewal`
-
-The request is accepted only when all of the following hold:
-
-1. The TLS client certificate has already passed the dedicated listener's certificate-chain, device URI, registered fingerprint and current revocation checks.
-2. The device is approved, canonical and not merged into another device.
-3. The registered active certificate is not database-revoked and has not expired.
-4. The current certificate expires within the current hard-coded 30-day window. Replace this with the owner-approved configurable 90-day default before production rollout.
-5. The submitted CSR is bounded and cryptographically valid for the exact server-assigned device identity.
-6. The issued replacement is currently valid and expires later than the active certificate's recorded expiry.
+The target Server-side validation contract must require: (1) current active device certificate maps to the permanent Server-assigned UUID and is not revoked; (2) device record is canonical and not merged; (3) device is in the configured renewal window; (4) bounded CSR signature/key/profile validation for the same UUID; (5) replacement public key differs from the active key; (6) replacement validity and lifetime meet configured policy; and (7) every transition is idempotent, correlated to the device and audited. Routine automatic renewal has no per-device approval gate. These are target acceptance requirements, not a claim that the current HTTPS staging route already satisfies them.
 
 The Server stores the replacement in `device_certificate_rotations` with status `staged` (schema version 16). A partial unique index permits at most one staged rotation per device. It records the CSR hash, new public certificate chain, fingerprint, serial, previous fingerprint and validity interval. It does not store the new private key.
 
-Exact retries with the same CSR hash and same previous active fingerprint return the same staged response. A different CSR while a staged rotation exists returns a conflict. An expired active certificate cannot start an authenticated renewal; it requires the administrator recovery workflow.
+Current staging implementation behavior: exact retries with the same CSR hash and previous active fingerprint return the same staged response; a different CSR while a staged rotation exists returns a conflict. An expired active certificate cannot use routine renewal and must enter the separately designed, audited identity-recovery process (not a general bearer-token or HTTP fallback).
 
 ## Agent-side protections
 
@@ -155,13 +124,13 @@ The Agent P5.1.3d1a implementation under review is designed to:
 - Generate a second P-256 key and CSR without touching the active key, CSR or certificate.
 - Store staged material in separate owner-only files, created without replacement.
 - Reuse the same staged CSR on retries so the Server's idempotency contract is preserved.
-- Call the renewal route using the dedicated mTLS transport. The renewal call must not carry a bearer Authorization header or fall back to the legacy API listener.
+- The current PR #11 staging code calls the renewal route using dedicated mTLS. This is legacy transport scaffolding only; the target implementation must carry renewal messages over the normal certificate-authenticated NATS session and must never fall back to a bearer/API path.
 - Verify the returned device ID, rotation ID, previous active fingerprint, new leaf/key match, URI identity, client-auth EKU, fingerprint, serial, issue time and expiry time.
 - Require the new certificate to outlive the active certificate.
 - Persist the staged public chain separately and record the rotation ID in protected Agent configuration.
 - Refuse partial, mismatched or unexpected staged state rather than silently replacing it.
 
-**No activation occurs in P5.1.3d1a.** The current active identity remains the one used for subsequent mTLS traffic until a later cutover milestone is implemented and explicitly completed.
+**No activation occurs in P5.1.3d1a.** The current active identity remains in use until the target NATS-based cutover is implemented. The final verification must be a successful new NATS/TLS session with the replacement certificate, not an HTTPS heartbeat.
 
 ## Future cutover and revocation gates
 
@@ -174,7 +143,7 @@ Acceptance checks:
 - A staged certificate cannot activate without proof of possession of its matching private key.
 - The Server only marks the new fingerprint active after the activation proof passes.
 - The Agent only changes its active identity after receiving an authenticated activation result.
-- The replacement certificate successfully authenticates a new heartbeat.
+- The replacement certificate successfully establishes a new NATS/TLS session and receives only the same device-scoped permissions for its permanent UUID.
 - Interrupted activation is recoverable and does not strand the endpoint.
 
 ### P5.1.3d3 — old-certificate revocation and CRL publication
@@ -197,7 +166,7 @@ These are functional and safety gaps visible from the current implementation, or
 3. **Revocation is not yet synchronized to the CRL.** The current device revoke handler marks the device and active certificate row revoked, so the mTLS middleware rejects it through the database check. However, it does not rebuild and publish a newer signed CRL. A protected, audited CRL generation/publication path must include retired device certificates, enforce monotonically increasing CRL numbers, and verify the new CRL before it becomes active.
 4. **Expired or lost identities have no complete recovery path.** Renewal deliberately requires the current valid certificate; the Agent fails closed for an expired active certificate. The server's error references administrator recovery, but a one-time, audited recovery/bootstrap workflow is not yet present. It must not turn into a general bearer fallback on the mTLS API.
 5. **Renewal visibility and alerting are missing.** The current admin certificate status endpoint reports the single active certificate. There is no fleet-wide device-certificate expiry view, staged-rotation status, failure queue, alert threshold, or operator action/status view in Maintenance.
-6. **Operator policy for renewal needs to be explicit.** P5.1.3d requirements describe operator-approved renewal, while the current Server endpoint automatically stages a new certificate for any approved canonical device with a valid current mTLS identity inside the renewal window. Decide whether renewal is automatic by policy or requires approval; implement and audit that choice.
+6. **Automatic renewal is approved; implementation remains incomplete.** Do not add a per-device operator approval gate for routine renewal. Implement Server-configured eligibility, automated proof-of-possession, overlapping identity acceptance, replacement NATS connection verification, safe rollback, old-cert revocation and audit.
 7. **Interrupted-state cleanup and recovery need server and client support.** Staged rows and staged Agent files can survive partial failures. There is no complete status/reconciliation/cancel/expiry cleanup workflow for orphaned staged records, local staged files, device merge, or device revocation.
 8. **Platform support is incomplete.** The mTLS and staged-renewal code is currently Linux-only. Windows DPAPI-backed and macOS Keychain-backed private-key storage, renewal, activation, and service lifecycle are not implemented. Cross-compilation does not establish runtime support.
 9. **End-to-end qualification has not been executed on the target host.** The server real TLS test is CI-passed and the Agent disposable-host harness is CI-passed, but the two-repository flow still needs to run against an actual disposable Debian 13 Proxmox CT. Browser HTTPS and the Setup path must be verified independently.
@@ -214,6 +183,6 @@ These are functional and safety gaps visible from the current implementation, or
 
 - The server's real TLS mTLS integration test is included in `go test ./...` and passed in Server CI run #46901226560.
 - The Agent live qualification harness is merged, but it still needs to be run against a disposable Debian 13 CT using the protected test Agent configuration.
-- Verify valid mTLS, bearer-only rejection, missing certificate, wrong-device identity, pending/merged device, expired identity, database revocation, CRL revocation, browser HTTPS and Setup behavior.
-- Keep the dedicated mTLS listener disabled for live fleets until the disposable Debian 13 qualification passes.
+- For the transitional HTTP/mTLS code, retain regression tests only as historical compatibility/security tests. The target qualification must verify bootstrap-only shared credential permissions, new device UUID/certificate issuance, normal NATS device authentication, cross-device subject denial, revocation, automatic renewal, replacement NATS connection verification, reconnect recovery, browser HTTPS and Setup behavior.
+- Do not enable the legacy dedicated Agent HTTP/mTLS listener as the product Agent channel. Production rollout remains blocked until the NATS/TLS identity and message plane are implemented and qualified on actual target endpoints.
 - Agent PR #11 CI has passed on its current head, but the PR remains unmerged.
