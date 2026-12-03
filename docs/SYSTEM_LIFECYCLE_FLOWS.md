@@ -26,7 +26,7 @@ This reference documents the system's separate runtime and operational flows. Ea
 flowchart LR
     Admin["Administrator"] -->|"HTTPS"| Master["Master"]
     Master <-->|"Durable state"| DB[("SQLite")]
-    Agent["Endpoint Agent"] -.->|"Approved target: NATS/TLS"| NATS["NATS broker tier"]
+    Agent["Endpoint Agent"] -.->|"Approved target: NATS/WSS/TLS · TCP 443"| NATS["NATS broker tier"]
     NATS -.->|"Events / commands"| Master
     Setup["Setup workstation"] -->|"Verified SSH + HTTPS handoff"| Master
 ~~~
@@ -37,13 +37,13 @@ flowchart LR
 
 Euryphos has three logical runtime roles: **Master**, **database**, and **NATS broker**. A small deployment may co-locate all three on one host (Master + local SQLite + one NATS server). Larger deployments separate the roles so the NATS tier can scale independently and the database does not share the Master process's resource budget. The current supported code remains single-host Master + local SQLite + loopback NATS; remote database and broker placement are not implemented or qualified.
 
-**OWNER-APPROVED TARGET (DEC-053):** Agents initiate and maintain outbound TLS connections to NATS. They do not poll the Master HTTPS API and do not accept inbound connections. NATS is the message switch between Agents and Master services. Master publishes jobs, commands and policies; Agents publish heartbeat/presence, inventory, telemetry, acknowledgements, progress and results. The broker routes messages; it is not the authoritative store for device or job state.
+**OWNER-APPROVED TARGET (DEC-053; Agent edge transport refined by DEC-085):** Agents initiate and maintain persistent outbound NATS over WSS/TLS connections to the NATS tier on TCP 443. WSS starts with an HTTPS-style HTTP Upgrade handshake, then carries the NATS protocol over a persistent encrypted full-duplex WebSocket; it is not ordinary HTTPS request/response traffic. NATS remains the message switch between Agents and Master services. Master publishes jobs, commands and policies; Agents publish heartbeat/presence, inventory, telemetry, acknowledgements, progress and results. Private Server-to-broker and broker-cluster links use native NATS/TLS. The broker routes messages; SQLite remains authoritative for Server device and application state.
 
 For scale, use multiple independent NATS clusters rather than one enormous flat cluster. Each cluster accepts Agent connections. NATS gateways connect clusters into a supercluster; leaf nodes are available for remote/edge networks that can only establish outbound broker links. Agents receive a set of reachable broker seed addresses for their assigned cluster and reconnect with jitter after disruption. Cluster size, gateway count and Agent distribution are selected by load tests, not fixed assumptions.
 
 NATS' default `max_connections` is 65,536 active client connections **per server process**. It is configurable and is not a universal hard limit or a million-client-per-node promise. Practical capacity depends on file descriptors, memory, TCP buffers, TLS handshake/reconnect rate, CPU, packet rate and message throughput. One NIC and one listening TCP port can serve many simultaneous connections; NIC count is driven by throughput, redundancy and network design, not one NIC per Agent.
 
-The Agent validates the NATS server certificate against a dedicated NATS trust root provisioned locally. It verifies the chain, validity and server-authentication purpose but does **not** perform hostname matching. Do not disable certificate validation or use `InsecureSkipVerify`; implement explicit chain/EKU verification without a DNS-name check. The NATS trust root must be scoped to NATS broker certificates; it must not be a general-purpose CA. Normal Agent authentication is a unique Server-issued per-device X.509 certificate, with strict per-device subject authorization. **Initial bootstrap uses the owner-approved reusable shared credential shipped in the installer/package or XML configuration.** It is deliberately extractable and authorizes only restricted enrollment; it is never a normal Agent identity and does not grant fleet, other-device, arbitrary Server API, command, Agent-to-Agent or relay/proxy access. Credential scope, rotation and abuse controls remain open; lost-device identity recovery is a separate open decision.
+The Agent validates the NATS broker certificate against a dedicated NATS trust root provisioned locally. It verifies the chain, validity, server-authentication purpose and DNS SAN/hostname for the configured broker FQDN. Do not disable certificate validation or use `InsecureSkipVerify`. The NATS trust root must be scoped to NATS broker certificates; it must not be a general-purpose CA. The Agent also presents its unique device certificate for mutual TLS; broker permissions remain scoped to that device. Normal Agent authentication is a unique Server-issued per-device X.509 certificate, with strict per-device subject authorization. **Initial bootstrap uses the owner-approved reusable shared credential shipped in the installer/package or XML configuration.** It is deliberately extractable and authorizes only restricted enrollment; it is never a normal Agent identity and does not grant fleet, other-device, arbitrary Server API, command, Agent-to-Agent or relay/proxy access. Credential scope, rotation and abuse controls remain open; lost-device identity recovery is a separate open decision.
 
 **CURRENT IMPLEMENTATION:** the Agent still uses HTTP(S) request/response and polls for jobs. The server's NATS runtime is loopback-only and the Master has an internal mTLS health probe only. Agent connections, business subjects, durable reconnection/replay, remote brokers, cluster/gateway topology and scale qualification do not exist yet. This reference distinguishes the owner-approved target from those current facts.
 
@@ -51,7 +51,7 @@ The Agent validates the NATS server certificate against a dedicated NATS trust r
 
 - **Master:** application logic, authorization, job orchestration, device state transitions, admin/web endpoints and audit orchestration. The Master is an NATS client; it does not maintain the fleet's TCP sessions itself.
 - **Database:** authoritative device, inventory, job, claim, audit and policy state. Current implementation is local SQLite on the single Master host. SQLite must never be placed on a network share or opened by multiple Masters. A large deployment requires a separately selected and qualified database backend; that choice is not made by DEC-053.
-- **NATS:** persistent Agent connection termination and message routing. A small deployment may run one broker beside Master/SQLite; larger deployments use independent broker nodes and multiple NATS clusters/gateways according to measured demand.
+- **NATS:** persistent Agent connection termination and message routing. The Agent-facing listener accepts WSS/TLS on TCP 443; private Master-to-broker and broker-cluster links use native NATS/TLS. A small deployment may run one broker beside Master/SQLite; larger deployments use independent broker nodes and multiple NATS clusters/gateways according to measured demand.
 - **Agent:** establishes only outbound connections to its assigned broker endpoints. It never connects directly to SQLite or requires a Server-initiated TCP connection.
 - **Administrator browser / Setup:** uses HTTPS to the Master or the loopback-only Setup interface. This is separate from Agent NATS transport.
 
@@ -61,7 +61,7 @@ The Agent validates the NATS server certificate against a dedicated NATS trust r
 |---|---|---|---|
 | Administrator browser | Master Console / Maintenance | Fleet and server administration | HTTPS; administrator session and CSRF validation |
 | Setup workstation | Server host | Install, inspect, upgrade and recover deployment | Verified SSH; Setup's local UI uses loopback HTTPS; remote Setup API operations use CA-verified HTTPS |
-| Agent | Assigned NATS cluster | Enrollment after bootstrap, liveness, inventory, telemetry, jobs, policy, acknowledgements and results | Persistent outbound NATS over TLS; dedicated broker trust root; unique revocable device identity and scoped subjects |
+| Agent | Assigned NATS cluster | Enrollment after bootstrap, liveness, inventory, telemetry, jobs, policy, acknowledgements and results | Persistent outbound NATS over WSS/TLS on TCP 443; broker DNS/SAN validation; per-device mTLS and scoped subjects |
 | Master services | NATS cluster(s) | Publish commands/jobs/policies; consume Agent events/results | Master service identity over TLS/mTLS; server-side subject permissions |
 | Master | Database | Durable system-of-record reads/writes | Local SQLite today; separate backend required for remote deployment |
 | NATS cluster | Other NATS clusters | Inter-cluster message routing | NATS gateways; topology and trust policy to be implemented |
@@ -81,14 +81,14 @@ For asynchronous work, distinguish queueing, claim, execution and verified resul
 
 ### 2A. Endpoint management — Agent ↔ NATS ↔ Master
 
-**OWNER-APPROVED TARGET:** the Agent maintains an outbound NATS/TLS connection to its assigned broker cluster. The Master also connects to NATS. The broker routes messages between them. There is no Agent job-poll request to the Master, and the Master never opens an inbound connection to an endpoint.
+**OWNER-APPROVED TARGET (DEC-053/DEC-085):** the Agent maintains an outbound NATS over WSS/TLS connection to its assigned broker cluster on TCP 443. NATS, not the Master HTTP process, terminates and maintains the fleet's persistent sessions. The Master also connects to NATS over its private native NATS/TLS service path. The broker routes messages between them. There is no Agent job-poll request to the Master, and the Master never opens an inbound connection to an endpoint.
 
 #### Agent connection and authentication
 
 1. The endpoint deployment system installs and configures the Agent locally.
 2. The Agent loads its dedicated public NATS trust root and XML configuration. For a not-yet-enrolled endpoint, the configuration/package also carries the reusable shared bootstrap credential; treat it as extractable by anyone who obtains the package, even though installed files should be protected from ordinary local users. After enrollment, the Agent uses its protected individual device private key and issued certificate instead.
-3. The Agent opens an outbound TLS connection to one of its configured NATS broker addresses.
-4. It validates the broker certificate chain, validity and server-authentication purpose against the dedicated trust root. It deliberately does not perform hostname matching.
+3. The Agent opens an outbound WSS/TLS connection to one of its configured NATS broker WSS URLs on TCP 443. It performs an HTTPS-style WebSocket Upgrade; after the upgrade, the persistent connection carries the NATS protocol.
+4. It validates the broker certificate chain, validity, server-authentication purpose and DNS SAN/hostname against the configured broker FQDN using the dedicated trust root. Normal certificate verification remains enabled.
 5. NATS authenticates a unique Server-issued device certificate for normal Agent operation and enforces permissions scoped to that device's subjects. During first enrollment only, the package-shared bootstrap credential is accepted on a separate restricted bootstrap path; it cannot authenticate as a normal device or subscribe to ordinary device subjects.
 6. The Agent subscribes to its device-scoped command/policy subjects and publishes its connect/resume event.
 7. The Master receives the event through NATS, validates the device state and reconciles any durable work from the database.
@@ -101,7 +101,7 @@ The Master writes job/policy intent and target state to the database before disp
 
 **Message classes:** enrollment request/response; Agent connect/disconnect and liveness; heartbeat/presence; inventory batches; telemetry batches; job/policy delivery; received/started/progress/terminal acknowledgements; result/error; certificate renewal and revocation notices; server-directed control notices.
 
-**Delivery contract:** NATS Core is the live switch and does not retain messages for disconnected subscribers. The database is authoritative for pending jobs and policy versions. The Master must keep a durable dispatch/outbox state and replay outstanding messages when an Agent reconnects. The Agent must keep a protected durable journal for accepted work and unsent results. Stable message IDs, target/attempt IDs, explicit acknowledgements and deduplication prevent duplicate delivery from causing duplicate side effects. Uncertain non-idempotent actions are reconciled, not blindly replayed. JetStream may be used for specific bounded streams where measured needs justify it; do not assume a durable JetStream consumer per Agent or store all application state in the broker.
+**Delivery contract:** Core NATS is the live switch for transient presence and real-time events. JetStream carries durable Questions, Actions, Tasks, policy delivery notices, acknowledgements and results; JetStream Object Store carries chunked policy/instruction package content. JetStream delivery is at-least-once, not exactly-once. SQLite remains authoritative for application state and instruction deadlines/cancellation. The Master must keep a durable dispatch/outbox state and reconcile it against JetStream after restart. The Agent must keep a protected durable journal for accepted work, cancellation state and unsent results. Stable message IDs, target/attempt IDs, explicit acknowledgements, deduplication and idempotency controls prevent redelivery from causing duplicate side effects. Use bounded/sharded streams and consumers based on workload tests; do not create one durable consumer per Agent by default or store all application state in the broker.
 
 #### Current implementation — not the target
 
@@ -169,18 +169,20 @@ For larger deployment, the Master connects to one or more NATS clusters using co
 
 ### 2D. Agent connection — Agent ↔ NATS
 
-**OWNER-APPROVED TARGET; NOT IMPLEMENTED:** each Agent opens and maintains an outbound NATS/TLS connection to its assigned broker cluster. It subscribes only to device-specific subjects and publishes only to its authorized event/result subjects. NATS authenticates the unique device identity and enforces per-device permissions. The Agent does not open a connection to the Master HTTPS listener for normal device operations and does not poll for jobs.
+**OWNER-APPROVED TARGET; NOT IMPLEMENTED:** each Agent opens and maintains an outbound NATS over WSS/TLS connection to its assigned broker cluster on TCP 443. The WSS listener accepts the WebSocket Upgrade and carries NATS protocol frames on the persistent connection. It subscribes only to device-specific subjects and publishes only to its authorized event/result subjects. NATS authenticates the unique device identity using mutual TLS and enforces per-device permissions. The Agent does not open a connection to the Master HTTPS listener for normal device operations and does not poll for jobs.
 
-The Agent validates the broker certificate chain, validity and server-authentication purpose using its dedicated NATS trust root. Hostname matching is intentionally not performed. The trust root must be limited to NATS server certificates. Device identity and broker authorization must be revocable and auditable.
+The Agent validates the broker certificate chain, validity, server-authentication purpose and DNS SAN/hostname using its dedicated NATS trust root. Each Agent presents its own Server-issued device certificate. The trust root must be limited to NATS server certificates. Device identity and broker authorization must be revocable and auditable.
 
-Reconnect behavior uses multiple broker seed addresses, exponential backoff and jitter. On reconnect, the Agent publishes a resume event, the Master reconciles durable work, and the Agent reports any locally journaled uncertain or unsent outcomes. No message may be assumed delivered solely because a publish call returned.
+**Ingress requirements:** externally expose WSS on TCP 443; do not expose the native NATS client listener to endpoint networks. The browser HTTPS listener and WSS listener cannot both bind the same IP:443. Use separate IP addresses or an SNI-aware Layer-4 TLS-passthrough router so the NATS broker performs the Agent TLS handshake and sees the client certificate. Do not place a TLS-terminating HTTP reverse proxy in front of Agent mTLS unless an independently reviewed design securely preserves the per-device client identity. A WebSocket proxy must pass Upgrade/Connection headers and use idle timeouts longer than NATS WebSocket pings. Test explicit HTTP CONNECT proxy behavior without TLS interception; WSS does not automatically guarantee compatibility with all enterprise proxies.
+
+Reconnect behavior uses configured WSS broker URLs, exponential backoff and jitter. An established session cannot be moved transparently to another broker process if its node fails; the Agent reconnects to another configured/advertised WSS endpoint. On reconnect, the Agent publishes a resume event, the Master reconciles durable work, and the Agent reports locally journaled uncertain or unsent outcomes. No message may be assumed delivered solely because a publish call returned.
 
 ## 3. Server startup and ingress lifecycle
 
 **Main branch status (2026-12-02):** browser HTTPS is still opt-in and the legacy plaintext API listener remains.  
 **Implementation branch:** `security/https-only-ingress` (PR #51) removes the plaintext listener and makes administrator HTTPS mandatory. It also migrates the five Setup operations from port 80 to verified HTTPS. The branch has been reconciled with `main` and GitHub reports it mergeable. Final-head CI and Debian 13 qualification remain; `main` is unchanged until merge.
 
-The browser console and administrator-facing APIs use the mandatory HTTPS ingress. Agent management traffic is intended to use NATS/TLS directly and does not traverse the Master HTTPS listener. Legacy Agent machine API routes remain only as transitional current implementation and must be retired as NATS message contracts become complete.
+The browser console and administrator-facing APIs use the mandatory HTTPS ingress. Agent management traffic uses the separate NATS WSS/TLS ingress on TCP 443 and does not traverse the Master HTTPS listener. Legacy Agent machine API routes remain only as transitional current implementation and must be retired as NATS message contracts become complete.
 
 ~~~mermaid
 flowchart TD
@@ -367,9 +369,9 @@ Handoff redemption and PKI audit receipts currently still use HTTP port 80 throu
 
 ### Enrollment request and identity receipt
 
-**OWNER-APPROVED TARGET (DEC-053/071/072):** an already-installed Agent initiates enrollment over its outbound NATS/TLS connection. The same installer/package works for Configuration Manager distribution, manual installation and non-domain-joined endpoints; no CM-to-Euryphos API integration or per-machine token delivery is required. The Agent presents the reusable shared bootstrap credential only on the restricted enrollment path. Treat it as extractable: package holders may simulate enrollment and create bogus new device records or consume enrollment resources. This does not grant access to existing devices, fleet data, other Server APIs, command authority, Agent-to-Agent traffic or network relay/proxy capability. The exact credential scope and lifecycle remain open under DEC-071; existing-device recovery is separate under DEC-015/044.
+**OWNER-APPROVED TARGET (DEC-053/071/072):** an already-installed Agent initiates enrollment over its outbound NATS WSS/TLS connection. The same installer/package works for Configuration Manager distribution, manual installation and non-domain-joined endpoints; no CM-to-Euryphos API integration or per-machine token delivery is required. The Agent presents the reusable shared bootstrap credential only on the restricted enrollment path. Treat it as extractable: package holders may simulate enrollment and create bogus new device records or consume enrollment resources. This does not grant access to existing devices, fleet data, other Server APIs, command authority, Agent-to-Agent traffic or network relay/proxy capability. The exact credential scope and lifecycle remain open under DEC-071; existing-device recovery is separate under DEC-015/044.
 
-After a valid bootstrap request, the Server—not the Agent—allocates a new permanent Euryphos device UUID. The Agent generates its private key locally and submits a CSR bound to that UUID. The Server validates and signs the CSR and issues a unique device certificate. The UUID is the certificate's cryptographic identity; a hardware serial or best available platform/VM identifier is a signed attribute, and the CA-assigned certificate serial is a separate identifier. No hardware identifier or client-supplied UUID may be used to claim an existing device identity. The Agent switches to normal NATS/TLS using its individual certificate. The bootstrap exchange must return only a response bound to that enrollment request; shared bootstrap clients must not be able to subscribe to or decrypt another Agent's enrollment response.
+After a valid bootstrap request, the Server—not the Agent—allocates a new permanent Euryphos device UUID. The Agent generates its private key locally and submits a CSR bound to that UUID. The Server validates and signs the CSR and issues a unique device certificate. The UUID is the certificate's cryptographic identity; a hardware serial or best available platform/VM identifier is a signed attribute, and the CA-assigned certificate serial is a separate identifier. No hardware identifier or client-supplied UUID may be used to claim an existing device identity. The Agent switches to normal NATS WSS/TLS using its individual certificate. The bootstrap exchange must return only a response bound to that enrollment request; shared bootstrap clients must not be able to subscribe to or decrypt another Agent's enrollment response.
 
 After successful authorized enrollment, the Agent authenticates with its unique, revocable device identity. The broker maps that identity to the device's permitted subjects. The Master creates/updates durable device state in the database and records an audit event. There is no second human approval gate after valid authorized enrollment.
 
@@ -413,7 +415,7 @@ Initial enrollment uses the reusable shared package bootstrap credential on the 
 
 ~~~mermaid
 flowchart TD
-    Agent["Agent liveness timer / NATS PING-PONG"] --> Broker["Maintain outbound NATS/TLS session"]
+    Agent["Agent liveness timer / NATS WebSocket PING-PONG"] --> Broker["Maintain outbound NATS WSS/TLS session"]
     Broker --> Publish["Publish heartbeat / presence event"]
     Publish --> Auth["Authenticate device identity and resolve canonical identity"]
     Auth --> Valid{"Request valid? (legacy approved gate still exists in code)"}
@@ -621,7 +623,7 @@ Certificate renewal is a separate lifecycle; staging, proof-of-possession activa
 | Master internal-service client | Master to local NATS mTLS client identity. |
 | NATS internal-service server | NATS TLS server identity. |
 | NATS internal-service client | Prepared internal service / cluster-client role; not general Agent identity. |
-| Endpoint device | Unique per-device X.509 client-auth identity for normal Agent NATS/TLS authentication, with UUID-bound device subjects. The existing dedicated Agent HTTP mTLS API is transitional implementation groundwork only. |
+| Endpoint device | Unique per-device X.509 client-auth identity for normal Agent NATS WSS/TLS authentication, with UUID-bound device subjects. The existing dedicated Agent HTTP mTLS API is transitional implementation groundwork only. |
 
 X.509 validation checks the certificate chain, validity period, key pair, SAN identity, role-specific EKU/key usage and strength. A valid certificate for one purpose must not be accepted as a different purpose. CA signing keys and leaf private keys are not exposed to the Maintenance UI.
 
@@ -643,10 +645,10 @@ This policy is not yet implemented as a complete configurable lifecycle. Do not 
 2. Agent generates and stages a replacement private key and CSR locally; the active identity remains untouched.
 3. Agent proves possession of the staged private key.
 4. Server validates the request and issues/stages the replacement certificate; Agent validates it against the staged key, permanent device UUID and certificate profile.
-5. Agent establishes a new NATS/TLS connection using the replacement certificate. The broker and Server must verify the certificate and the same device-scoped permissions while the previous certificate remains temporarily valid.
+5. Agent establishes a new NATS WSS/TLS connection using the replacement certificate. The broker and Server must verify the certificate and the same device-scoped permissions while the previous certificate remains temporarily valid.
 6. Only after the replacement connection is confirmed usable does the Server/Agent complete cutover, retire/revoke the old certificate and publish updated revocation state/CRL. An interrupted or failed attempt retains a recoverable working identity.
 
-Routine renewal is owner-approved automatic; it does not require per-device administrator approval. The old certificate must not be retired until a new NATS/TLS connection with the replacement certificate is verified. Agent-side proof-of-possession, overlap/cutover, revocation/CRL publication and complete recovery remain incomplete. CA root/intermediate backup interoperability and disaster recovery require real qualification.
+Routine renewal is owner-approved automatic; it does not require per-device administrator approval. The old certificate must not be retired until a new NATS WSS/TLS connection with the replacement certificate is verified. Agent-side proof-of-possession, overlap/cutover, revocation/CRL publication and complete recovery remain incomplete. CA root/intermediate backup interoperability and disaster recovery require real qualification.
 
 ## 12. NATS message switching and horizontal scale
 
@@ -659,7 +661,7 @@ NATS is the Agent connection and message-routing tier. It should not be treated 
 - **Large / multi-region:** each region or workload partition has one or more NATS clusters. NATS gateways connect independent clusters into a supercluster. Do not stretch one full-mesh cluster across every site or region.
 - **Restricted edge networks:** an optional NATS leaf node at a site can create one outbound broker link to a regional cluster. This is a site-level network adapter, not one leaf server per endpoint.
 
-Agents connect to multiple advertised seed URLs for their assigned broker cluster. NATS client reconnect and server discovery are used where the network permits. A layer-4 TCP load balancer may provide an initial entry point, but clients must still have reachable broker URLs for reconnection. Do not put an HTTP reverse proxy in the raw NATS TCP path.
+Agents connect to configured or broker-advertised WSS URLs for their assigned cluster. Agent-side reconnection with backoff/jitter selects another reachable endpoint after failure; a load balancer cannot migrate an established WebSocket/TCP session to another process. A TLS-passthrough SNI-aware L4 router may route the initial WSS TLS session to the correct HTTPS or NATS destination without terminating Agent mTLS. Do not place a TLS-terminating generic HTTP reverse proxy in front of Agent mTLS unless it securely preserves the per-device client identity.
 
 ### Capacity and network limits
 
@@ -667,20 +669,20 @@ The NATS server default `max_connections` is 65,536 per server process; it can b
 
 One NIC and one TCP listening port can carry many thousands of persistent connections. A TCP port is not a one-connection slot: the operating system distinguishes sessions by their connection tuples. NIC count is driven by network throughput, packet rate, redundancy and hardware capacity, not a fixed endpoint count. On endpoint egress networks, NAT/firewall connection tracking and source-port allocation can become separate limits when many Agents share a small number of public egress addresses.
 
-Capacity per broker node is determined by:
+For Agent-facing sessions, include WebSocket framing and HTTP Upgrade costs in addition to TLS/TCP costs. Private Server-to-broker and broker-cluster links remain native NATS/TLS. Capacity per broker node is determined by:
 - open file-descriptor limits and kernel socket limits;
 - per-connection process and kernel memory, TCP buffers and subscription state;
-- TLS handshake CPU and reconnect storms after outages;
+- TLS/WSS handshake CPU and reconnect storms after outages;
 - packet rate, heartbeat/keepalive frequency, payload size and total messages/second;
 - slow subscribers, pending bytes, backpressure and queue growth;
 - network bandwidth and NIC/CPU/NUMA performance;
 - broker cluster routing, gateway traffic and failure/rebalance behavior.
 
-Do not size from connection count alone. Benchmark idle connected Agents, normal heartbeat load, inventory bursts, command fan-out, result bursts, reconnect storms and broker-node loss. Report the tested number of persistent Agents per node/cluster and the resulting topology; do not claim "millions" until that workload is measured.
+Do not size from connection count alone. Benchmark idle connected Agents, normal NATS keepalive and business heartbeat loads, inventory bursts, command fan-out, result bursts, chunked JetStream Object Store transfer, reconnect storms, regional failover and broker-node loss. Report the tested number of persistent Agents per node/cluster and the resulting topology; do not claim "millions" until that workload is measured.
 
 ### Durable delivery boundary
 
-Core NATS is an at-most-once live switch and does not store messages for disconnected subscribers. The first Euryphos delivery design should keep durable job/policy state and a dispatch outbox in the database, keep an Agent-side durable journal, and implement receipt/start/result acknowledgements, replay on reconnect and deduplication. JetStream is available for bounded retained streams and replicated storage; it must be introduced only for defined workloads and tested within each cluster. JetStream replication is intra-cluster; gateways join independent clusters but do not turn them into one shared JetStream replication group.
+Core NATS is an at-most-once live switch and does not store messages for disconnected subscribers. The first Euryphos delivery design should keep durable job/policy state and a dispatch outbox in the database, keep an Agent-side durable journal, and implement receipt/start/result acknowledgements, replay on reconnect and deduplication. JetStream is the selected durable messaging layer for instructions, acknowledgements and results, with Object Store for chunked package content. Design bounded/sharded streams and consumers for these workloads and test them within each cluster. JetStream replication remains intra-cluster; gateways join independent clusters but do not create one shared JetStream replication group. JetStream replication is intra-cluster; gateways join independent clusters but do not turn them into one shared JetStream replication group.
 
 ### Current implementation status
 
@@ -885,7 +887,7 @@ Literal infinite capacity cannot be guaranteed. The architecture must avoid arbi
 
 **Current state:** single-node Debian 13 + local SQLite reference deployment; not qualified for million-device or horizontally scaled production operation.
 
-**Not approved:** a specific external database vendor/backend, shared or distributed database technology, Agent NATS transport, a particular sharding/partitioning scheme, multi-region deployment, broker clustering/failover design, or a fixed endpoint capacity. The owner-directed placement requirement is that the database and NATS roles may be co-located with the Master or deployed on dedicated nodes according to load. The actual remote backend, trust model, orchestration and capacity remain to be designed and qualified.
+**Not approved:** a specific external database vendor/backend, shared or distributed database technology, a particular sharding/partitioning scheme, detailed multi-region deployment, or a fixed endpoint capacity. The Agent-facing protocol has been selected as NATS over WSS/TLS under DEC-085; exact broker clustering/failover topology remains subject to implementation and measurement. The owner-directed placement requirement is that the database and NATS roles may be co-located with the Master or deployed on dedicated nodes according to load. The actual remote backend, trust model, orchestration and capacity remain to be designed and qualified.
 
 Required future design/validation:
 - Define endpoint-count and growth scenarios, including >1 million.
@@ -907,4 +909,4 @@ Follow [OWNER_WORKING_AGREEMENT.md](OWNER_WORKING_AGREEMENT.md) in the server re
 
 The owner-approved objective is to design for horizontal growth beyond one million endpoints. The owner has also confirmed that database and NATS roles must be placeable either with the Master or on dedicated nodes as load requires. This is a topology direction, not a claim that remote SQL, remote NATS, clustering or multi-node operations are already implemented.
 
-Open design work: remote database backend and partition keys; NATS broker node/cluster sizing; gateway and optional leaf-node placement; dedicated NATS CA distribution; device identity-to-subject authorization; bootstrap/recovery; durable outbox and Agent journal; queueing/backpressure; failover; and measured per-node/per-cluster capacity. Agent NATS/TLS is the approved target; current delivery remains legacy HTTP polling until the new transport is implemented.
+Open design work: remote database backend and partition keys; NATS broker node/cluster sizing; gateway and optional leaf-node placement; dedicated NATS CA distribution; device identity-to-subject authorization; bootstrap/recovery; durable outbox and Agent journal; queueing/backpressure; failover; and measured per-node/per-cluster capacity. Agent NATS over WSS/TLS is the selected target; current delivery remains legacy HTTP polling until the new transport is implemented.
