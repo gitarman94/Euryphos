@@ -89,6 +89,13 @@ go mod download all
 sort -u "$ARTIFACT_DIR/tool-modules.txt" -o "$ARTIFACT_DIR/tool-modules.txt"
 while IFS= read -r module_version; do
   [[ -n "$module_version" ]] || continue
+  module_path="${module_version%@*}"
+  module_version_only="${module_version#*@}"
+  first_path_segment="${module_path%%/*}"
+  if [[ "$module_path" == "$module_version" || -z "$module_version_only" || "$first_path_segment" != *.* ]]; then
+    printf 'Skipping non-module Go SBOM component: %s\n' "$module_version" >&2
+    continue
+  fi
   go mod download "$module_version"
 done < "$ARTIFACT_DIR/tool-modules.txt"
 
