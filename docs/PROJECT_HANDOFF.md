@@ -33,8 +33,8 @@ This handoff is intentionally detailed. Use the summary and section headings to 
 
 | Need | Section |
 |---|---|
-| Owner-approved decisions and open choices | [Decision register](#owner-decision-register--2026-12-03) |
-| Current cross-repository readiness | [Readiness checkpoint](#current-cross-repository-readiness-checkpoint--2026-12-03) |
+| Owner-approved decisions and open choices | [Decision register](#owner-decision-register) |
+| Current cross-repository readiness | [Readiness checkpoint](#current-cross-repository-readiness-checkpoint) |
 | Product purpose and constraints | [Mission and project constraints](#1-mission-and-product-direction) |
 | Source layout and architecture | [Repository map](#3-repository-ownership-and-source-map) · [Architecture baseline](#4-architecture-baseline) |
 | What the Server currently implements | [Implemented server capabilities](#5-implemented-server-capabilities-source-baseline) |
@@ -56,7 +56,9 @@ No assistant-created default, security policy, architecture choice, protocol, po
 
 For every material decision, record: a short ID; status; the owner's answer (or the proposal and why it is proposed); affected server/Agent components; resulting defaults and permitted overrides; security/operational consequences; and the milestone that implements and qualifies it. If the decision is open, keep the implementation or production rollout blocked at that boundary while continuing unrelated dependency-ready work.
 
-## Owner decision register — 2026-12-03
+## Owner decision register
+
+**Updated:** 2026-12-03
 
 The following records separate confirmed direction from current implementation and unresolved choices. This register is authoritative for scope control; detailed flows remain in the handoff and lifecycle documents.
 
@@ -151,7 +153,9 @@ Decision order: DEC-005 through DEC-008 first, then administrator identity and A
 
 ---
 
-## Current cross-repository readiness checkpoint — 2026-12-03
+## Current cross-repository readiness checkpoint
+
+**Snapshot:** 2026-12-03
 
 **Assessment:** core server and Agent foundations exist; production readiness is blocked by end-to-end endpoint identity, operational reliability and real-platform qualification.
 
