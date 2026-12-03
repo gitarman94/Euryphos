@@ -585,6 +585,33 @@ func TestJobAlertRetryRejectsNonIdempotentActions(t *testing.T) {
 	}
 }
 
+func TestCreateJobRejectsOutOfScopeSoftwareDistribution(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "software-actions.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	ctx := context.Background()
+	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
+	if _, err := db.ExecContext(ctx,
+		"INSERT INTO devices(id,hostname,os_family,os_version,status) VALUES(?,?,?,?,?)",
+		"device-software-scope", "test-endpoint", "linux", "test", "approved"); err != nil {
+		t.Fatal(err)
+	}
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+	for _, action := range []string{"software.install", "software.uninstall"} {
+		body := fmt.Sprintf(`{"action":%q,"device_ids":["device-software-scope"],"payload":{}}`, action)
+		raw := performRequest(t, handler, http.MethodPost, "/api/v1/jobs", "admin-test-token", body, http.StatusBadRequest)
+		if !strings.Contains(string(raw), "invalid_action_or_targets") {
+			t.Fatalf("out-of-scope action %q was not rejected by the action allow-list: %s", action, raw)
+		}
+	}
+	// OS patch management remains a separate, approved action surface.
+	patchBody := `{"action":"patch.install","device_ids":["device-software-scope"],"payload":{}}`
+	patchResult := performRequest(t, handler, http.MethodPost, "/api/v1/jobs", "admin-test-token", patchBody, http.StatusAccepted)
+	if !strings.Contains(string(patchResult), `"status":"queued"`) {
+		t.Fatalf("patch.install was incorrectly removed with general software distribution: %s", patchResult)
+	}
+}
+
 func TestSafeJobRetryClassification(t *testing.T) {
 	cases := []struct {
 		action, payload string
