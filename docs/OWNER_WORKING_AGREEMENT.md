@@ -166,7 +166,7 @@ This confirms native NATS/TLS as the Agent transport under DEC-053; WSS is not t
 **OWNER-APPROVED:** Delivery TTL and force cancellation are separate controls.
 
 - Delivery TTL prevents work that has not yet reached an Agent from being delivered after its deadline. The Server owns expiration decisions and removes or invalidates pending JetStream delivery. Agents independently reject an instruction whose signed expiry has passed.
-- Once an Agent has received/accepted and started an instruction, expiration of its delivery TTL does not stop it. It may finish and must return its output/result. Result retention uses its separate TTL.
+- Once an Agent has received/accepted an instruction before the deadline, expiration of its delivery TTL does not invalidate it, even if it has not started and remains locally queued. It may finish and must return its output/result. Result retention uses its separate TTL.
 - The active instruction detail in the Console must provide an authorized **Force cancel** action. It applies to the instruction across all target devices currently executing it.
 - The Server durably records the cancellation request and publishes cancellation control through NATS. Connected Agents attempt to terminate the matching process and managed child-process tree, then report the actual result.
 - An offline Agent cannot receive the cancellation and may continue executing. This is unavoidable. The Server retains the cancellation request; on reconnect, the Agent checks outstanding cancellations as a top-priority operation before accepting or starting ordinary queued work.
