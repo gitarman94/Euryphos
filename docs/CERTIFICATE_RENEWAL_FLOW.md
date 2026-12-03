@@ -148,7 +148,7 @@ Acceptance checks:
 
 ### P5.1.3d3 — old-certificate revocation and CRL publication
 
-After the new identity is active and a heartbeat has been verified, revoke the previous certificate through the protected PKI workflow and publish the updated CRL. Confirm that the old certificate can no longer authenticate. Recovery and operator audit events must cover partial failure.
+After the new identity is active and a replacement-certificate NATS/TLS session has been verified, revoke the previous certificate through the protected PKI workflow and publish the updated CRL. Confirm that the old certificate can no longer authenticate. Recovery and operator audit events must cover partial failure.
 
 Acceptance checks:
 
