@@ -24,11 +24,11 @@ flowchart LR
     Maintenance --> Master
     Setup -->|"Verified SSH"| Master
     Master <-->|"Durable records"| DB[("Local SQLite")]
-    Agent["Agent on each endpoint"] -.->|"Target: NATS/TLS"| NATS["NATS broker"]
+    Agent["Agent on each endpoint"] -.->|"Target: NATS/WSS/TLS · TCP 443"| NATS["NATS broker tier"]
     NATS -.->|"Commands and results"| Master
 ~~~
 
-**Maturity:** Euryphos is in early development and is intended for development and controlled testing. The approved architecture uses persistent outbound NATS/TLS connections between Agents and Euryphos Master services.
+**Maturity:** Euryphos is in early development and is intended for development and controlled testing. The approved architecture uses persistent outbound NATS over WSS/TLS connections from Agents to the NATS broker tier. NATS remains the connection switch; Agents do not hold their fleet connection in the Master HTTP process.
 
 **Find a task quickly:** use the Console for fleet work, Maintenance for Server administration, and Setup for host-level deployment or recovery. Use the lifecycle reference only when you need to understand internal system behavior.
 
@@ -140,7 +140,9 @@ Run the installation with the local operating-system privileges required to crea
 
 The Agent maintains a persistent outbound NATS connection over TLS (DEC-053) to its assigned broker cluster and subscribes to its device-scoped subjects. The Master publishes jobs, commands and policy updates through NATS and receives Agent heartbeat, inventory, telemetry, acknowledgements and results through the same broker. Newly assigned policies, administrator information requests and urgent commands are pushed to connected Agents immediately. Scheduled check-in reconciles requests, policy revisions, certificate status, device facts and queued results. When a policy revision changes, the Agent downloads and validates it, stores/activates it in encrypted local SQLite, and runs it immediately. If no revision changed, the Agent evaluates its locally stored policy set according to each policy's triggers.
 
-The Agent verifies the NATS server certificate against a dedicated broker trust root, checking the chain, validity and server-authentication purpose. It does not perform hostname matching. The broker trust root must be dedicated to NATS server certificates; it is not the browser HTTPS CA.
+The Agent verifies the NATS broker certificate against a dedicated broker trust root, checking the chain, validity, server-authentication purpose and DNS SAN/hostname for the configured broker FQDN. The broker trust root is dedicated to NATS server certificates and is not the browser HTTPS CA. Each Agent presents its individual device certificate for mutual TLS.
+
+**Agent transport:** WSS (WebSocket Secure) begins with an HTTPS-style HTTP Upgrade, then maintains a persistent, encrypted, full-duplex connection carrying the NATS protocol. It is not an ordinary HTTPS API request. This is selected because Euryphos needs an Agent-facing persistent connection while keeping NATS as the fleet connection switch. Private Server-to-NATS and broker-to-broker links remain native NATS/TLS. Externally, the Agent-facing WSS listener uses TCP 443; deployment must resolve any same-IP conflict with the browser HTTPS listener using separate IPs or TLS-passthrough SNI routing. A TLS-terminating reverse proxy must not break per-device mTLS identity.
 
 ### 3.2 Enrollment and identity
 
@@ -154,7 +156,7 @@ After the Server validates the bootstrap request, it assigns the permanent Euryp
 
 Each endpoint has a permanent Server-assigned Euryphos UUID. Its individual X.509 certificate uses that UUID as the cryptographic identity. The hardware serial number, or best available stable hardware/platform identifier, is included as a signed device attribute. The certificate also has its own separate CA-assigned serial number.
 
-The Agent uses its individual certificate for normal NATS/TLS authentication. The Server and broker authorize the Agent only for that device's identity and assigned work. Private keys are generated and retained on the endpoint; CA private keys remain under Server control.
+The Agent uses its individual certificate for normal NATS WSS/TLS mutual-TLS authentication. The Server and broker authorize the Agent only for that device's identity and assigned work. Private keys are generated and retained on the endpoint; CA private keys remain under Server control.
 
 ### 3.3a Check-in staggering and fleet load
 
@@ -166,11 +168,11 @@ A stagger window smooths peak traffic; it does not reduce the average work requi
 
 The Server configures the endpoint certificate lifetime and renewal eligibility window. The owner-approved defaults are a 365-day certificate lifetime and a 90-day renewal window; both are customer-configurable. The Agent checks renewal eligibility at least daily and when it establishes a new Server connection.
 
-Renewal is automatic. The Agent stages a replacement key and certificate, proves possession of the new private key, and establishes a new NATS/TLS connection using the replacement certificate. The previous certificate remains usable until the new connection has been verified. Only then is the previous certificate retired and its revocation published.
+Renewal is automatic. The Agent stages a replacement key and certificate, proves possession of the new private key, and establishes a new NATS WSS/TLS connection using the replacement certificate. The previous certificate remains usable until the new connection has been verified. Only then is the previous certificate retired and its revocation published.
 
 ### 3.5 Agent check-in and policy lifecycle — target behavior
 
-The Agent keeps its outbound NATS/TLS connection established. At the configured logical check-in interval, it synchronizes:
+The Agent keeps its outbound NATS WSS/TLS connection established. At the configured logical check-in interval, it synchronizes:
 - Server information requests awaiting execution and their results
 - newly assigned or revised policies
 - certificate renewal eligibility/status
@@ -262,12 +264,12 @@ The HTTPS ingress workstream is [PR #51](https://github.com/gitarman94/Euryphos/
 ## 6. Security and trust boundaries
 
 - **Administrator:** authenticated browser session and role-based permissions control Console and Maintenance actions.
-- **Agent identity:** every endpoint uses its own Server-issued device certificate for normal NATS/TLS communication.
+- **Agent identity:** every endpoint uses its own Server-issued device certificate for normal NATS WSS/TLS communication.
 - **Bootstrap:** the package-shared credential is restricted to initial enrollment and is not a normal Agent identity.
 - **Device scope:** an Agent reports its own data and executes only work assigned to its device identity. Group membership selects targets; it does not grant permissions.
 - **Setup:** verified SSH host identity and a short-lived one-time handoff protect existing-deployment operations.
 - **Database:** Server-owned SQLite stores authoritative fleet and application state. Each Agent uses its own encrypted local SQLite database for locally persisted data and policies.
-- **Transport:** administrator and Setup HTTP surfaces use HTTPS. Agent communication uses persistent outbound NATS over TLS.
+- **Transport:** administrator and Setup HTTP surfaces use HTTPS. Agent communication uses persistent outbound NATS over WSS/TLS on TCP 443.
 - **PKI:** certificates have role-specific purposes and protected private keys. Public certificate metadata may be displayed; private keys must not be exposed.
 
 ## 7. Fleet management model
@@ -318,9 +320,9 @@ The intended product direction is an integrated authoring environment inside the
 
 ### Package transfer and trust
 
-The approved direction is to carry chunked policy/instruction package content through JetStream Object Store over the Agent's native outbound NATS/TLS connection. Use JSON metadata/manifests and immutable object identifiers for exact revisions. The Agent must obtain the complete package, validate its digest and digital signature, and only then execute it. Failed or incomplete downloads are retried automatically by the Agent. Unsigned instructions are not trusted. Package manifest, archive format, size limits, resumability and retention remain engineering details.
+The approved direction is to carry chunked policy/instruction package content through JetStream Object Store over the Agent's outbound NATS WSS/TLS connection. Use JSON metadata/manifests and immutable object identifiers for exact revisions. The Agent must obtain the complete package, validate its digest and digital signature, and only then execute it. Failed or incomplete downloads are retried automatically by the Agent. Unsigned instructions are not trusted. Package manifest, archive format, size limits, resumability and retention remain engineering details.
 
-**Important architecture constraint:** Agents initiate outbound NATS/TLS connections. Do not create a direct inbound Server-to-Agent HTTPS connection or bypass the approved broker path.
+**Important architecture constraint:** Agents initiate outbound NATS WSS/TLS connections on TCP 443. Do not create a direct inbound Server-to-Agent HTTPS connection or bypass the approved broker path.
 
 ### Expiration and retention
 
@@ -367,14 +369,14 @@ What happens when a device leaves a policy-target group remains an open product 
 
 ### Transport status
 
-DEC-052 requires HTTPS for browser, administrator API and Setup HTTP surfaces. DEC-053 approves persistent outbound native NATS/TLS for Agent management traffic; it is not an HTTP endpoint and WSS is not the selected transport. Core NATS handles transient presence/events; JetStream carries durable instructions, acknowledgements and results; JetStream Object Store is the selected direction for chunked package content. SQLite remains authoritative. See [Owner Decisions and Open Questions](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md), section H.
+DEC-052 requires HTTPS for browser, administrator API and Setup HTTP surfaces. DEC-085 selects persistent outbound NATS over WSS/TLS for Agent management traffic on TCP 443; private Server-to-broker and broker-cluster links use native NATS/TLS. Core NATS handles transient presence/events; JetStream carries durable instructions, acknowledgements and results; JetStream Object Store is the selected direction for chunked package content. SQLite remains authoritative. See [Owner Decisions and Open Questions](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md), section H.
 
 
 ## Messaging architecture — NATS selected
 
 **NATS is the owner-selected messaging platform for the current architecture.** It is the broker for the persistent Agent messaging design. EMQX, Pulsar and Kafka are not selected alternatives at this stage.
 
-Agent transport is approved as native NATS over TLS under DEC-053; WSS is not the selected transport. Core NATS handles transient presence/events, JetStream handles durable instructions/acknowledgements/results, and JetStream Object Store is the selected direction for chunked packages. SQLite remains authoritative. These are approved architecture responsibilities, not a claim that the Agent transport or JetStream business messaging is already implemented. See [Owner Decisions and Open Questions](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md), section H.
+Agent transport is NATS over WSS/TLS under DEC-085; native NATS/TLS remains for private server-to-server and broker-cluster links. Core NATS handles transient presence/events, JetStream handles durable instructions/acknowledgements/results, and JetStream Object Store is the selected direction for chunked packages. SQLite remains authoritative. These are approved architecture responsibilities, not a claim that the Agent transport or JetStream business messaging is already implemented. See [Owner Decisions and Open Questions](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md), section H.
 
 
 ## Instruction delivery TTL and force cancellation
