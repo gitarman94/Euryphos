@@ -370,8 +370,8 @@ What happens when a device leaves a policy-target group remains an open product 
 The owner requires HTTPS for all communications and expects package contents to flow through NATS. Native NATS/TLS is not HTTPS. NATS over WSS may support persistent NATS messaging through an HTTP-friendly WebSocket/TLS path, and JetStream Object Store can carry chunked files, but acceptance of WSS under the HTTPS-only requirement must be resolved before implementation. See [Owner Decisions and Open Questions](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md), section F.
 
 
-## Messaging architecture — candidate evaluation
+## Messaging architecture — NATS selected
 
-NATS remains the leading candidate for persistent Agent command-and-control, with EMQX as the principal MQTT-oriented alternative. The product still requires a decision on whether NATS over WSS satisfies the HTTPS requirement. If literal HTTP/2 HTTPS application transport is mandatory, gRPC bidirectional streaming is an alternative, but Euryphos would need to implement its own durable device-routing and offline-delivery layer or use an internal broker.
+**NATS is the owner-selected messaging platform for the current architecture.** It is the broker for the persistent Agent messaging design. EMQX, Pulsar and Kafka are not selected alternatives at this stage.
 
-This is an architecture evaluation, not a selected implementation. See [Owner Decisions and Open Questions](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md), section H, for the comparison and proposed benchmark.
+The exact Agent connection protocol remains undecided. Native NATS/TLS is encrypted but is not HTTPS. NATS over WSS must be explicitly reconciled with the owner's HTTPS requirement before implementation. This is an architecture decision, not a claim that all messaging features are already implemented. See [Owner Decisions and Open Questions](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md), section H.
