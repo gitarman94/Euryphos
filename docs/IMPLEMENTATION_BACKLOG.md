@@ -70,7 +70,10 @@ This is a codebase correction milestone, not permission for an indiscriminate re
 - Complete DEC-052 HTTPS-only browser/API/Setup ingress. Remove plaintext HTTP listener/fallback and embedded UI behavior that redirects API traffic to port 80.
 - Remove general software install/uninstall from the Euryphos product action surface; retain inventory of installed software. Keep OS patch management separate from general application distribution.
 
-### P0.6 — Rework backlog and implementation sequencing
+### P0.6 — Consolidate documentation and rework implementation sequencing
+- Refactor the oversized/duplicated backlog, handoff and decision text into concise, navigable documents while preserving every current owner-approved requirement and material decision.
+- Keep the README installation path simple; keep the Product Manual focused on operator-facing behavior; keep one authoritative decision register and one concise continuation handoff.
+- Retain individual flow diagrams and security lifecycle references where they add operational value; remove obsolete overview/lifecycle material only after verifying no unique requirements or recovery steps are lost.
 - Replace obsolete milestones and duplicate/stale task descriptions with a dependency-ordered work plan based on the audit.
 - Keep approved requirements, proposals, open decisions and implemented facts explicitly separated.
 - Promote source correction and test gaps above new feature development. Move feature work behind the architectural prerequisites it depends on.
