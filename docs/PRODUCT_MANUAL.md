@@ -257,7 +257,7 @@ Its current responsibilities include the implemented Server install, inspection,
 
 For an existing deployment, the operator generates a one-time handoff code in Maintenance and redeems it from Setup. SSH host-key verification remains mandatory. Setup must not bypass host identity checks or copy administrator private keys between machines.
 
-The retained HTTPS ingress workstream is [PR #51](https://github.com/gitarman94/Euryphos/pull/51). It includes the old Setup loopback health, bootstrap, inspection, handoff and PKI receipt migrations to CA-verified HTTPS. Both checked CI jobs passed on its checked head, but GitHub currently reports the branch non-mergeable against main. Reconciliation and Debian 13 target qualification remain.
+The HTTPS ingress workstream is [PR #51](https://github.com/gitarman94/Euryphos/pull/51). It includes the Setup health, bootstrap, inspection, handoff and PKI receipt migrations to CA-verified HTTPS. The branch has been reconciled with `main` and GitHub reports it mergeable. Final-head CI is running; Debian 13 clean-install and upgrade qualification remain.
 
 ## 6. Security and trust boundaries
 
