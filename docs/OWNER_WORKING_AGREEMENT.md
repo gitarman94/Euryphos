@@ -154,8 +154,8 @@ The authoritative detail is in [OWNER_DECISIONS_AND_OPEN_QUESTIONS.md](OWNER_DEC
 Do not silently select the open approval, transport, group-departure, key-custody or rollback semantics.
 
 
-## 11. Messaging platform selection is not final
+## 11. Messaging platform selection — NATS selected
 
-See [OWNER_DECISIONS_AND_OPEN_QUESTIONS.md](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md), section H. NATS remains the leading candidate for Agent command-and-control; EMQX is the primary alternative to benchmark for MQTT device messaging. Pulsar/Kafka are better treated as event-streaming/analytics candidates, while gRPC over HTTP/2 is worth evaluating only if literal HTTPS application transport is mandatory.
+**OWNER-APPROVED:** Use NATS as the Euryphos messaging platform for the current architecture. Do not replace it with EMQX, Kafka, Pulsar or a gRPC-only messaging layer without a new owner-approved decision.
 
-No new broker or transport is approved by the evaluation. The WSS-versus-HTTPS interpretation remains an explicit owner decision. Do not implement a replacement or hybrid messaging architecture without approval.
+This does not settle whether Agents connect using native NATS/TLS or NATS over WSS. The owner requirement that all communications be HTTPS remains an OPEN transport decision. Keep NATS as the broker while designing and resolving that protocol question. See [OWNER_DECISIONS_AND_OPEN_QUESTIONS.md](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md), section H.
