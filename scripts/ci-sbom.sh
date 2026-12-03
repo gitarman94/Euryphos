@@ -83,26 +83,10 @@ for tool in syft grant; do
   }
 done
 
-# Download the exact project dependency source trees for license scanning.
-# Scanner tools are evaluated separately from their verified release SBOMs and
-# the exact govulncheck binary SBOM; do not mix their large transitive graphs
-# into the product dependency inventory.
+# Populate the Go module cache so Syft can resolve license files for the
+# exact modules declared by the Server's go.mod without copying entire source
+# repositories (which contain unrelated workflows, examples and nested builds).
 go mod download all
-go list -m -json all | jq -r 'select(.Version != null and .Version != "" and .Path != "golang.org/toolchain" and (.Path | startswith("golang.org/x/telemetry") | not)) | "\(.Path)@\(.Version)"' > "$ARTIFACT_DIR/project-modules.txt"
-PROJECT_LICENSE_SCAN_DIR="$TOOLS_DIR/project-license-scan"
-mkdir -p "$PROJECT_LICENSE_SCAN_DIR"
-while IFS= read -r module_version; do
-  [[ -n "$module_version" ]] || continue
-  module_json="$(go mod download -json "$module_version")"
-  module_dir="$(printf '%s' "$module_json" | jq -r '.Dir // empty')"
-  [[ -n "$module_dir" && -d "$module_dir" ]] || {
-    echo "Go module source directory unavailable for $module_version" >&2
-    exit 1
-  }
-  target_name="$(printf '%s' "$module_version" | sha256sum | cut -c1-20)"
-  mkdir -p "$PROJECT_LICENSE_SCAN_DIR/$target_name"
-  cp -a "$module_dir/." "$PROJECT_LICENSE_SCAN_DIR/$target_name/"
-done < "$ARTIFACT_DIR/project-modules.txt"
 
 # Generate machine-readable SBOMs for the complete repository/module graph and
 # the exact govulncheck binary used by this pipeline.
@@ -116,8 +100,10 @@ syft "$TOOLS_DIR/bin/govulncheck" -o spdx-json="$ARTIFACT_DIR/govulncheck.spdx.j
 # binary SBOM (govulncheck). This avoids conflating three distinct inventories
 # into one synthetic source tree while preserving fail-closed license checks
 # for every adopted scanner and the product dependency graph.
-syft "dir:$PROJECT_LICENSE_SCAN_DIR" -o spdx-json="$ARTIFACT_DIR/project-module-sources.spdx.json"
-grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/project-module-sources.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/project-module-license-report.txt"
+SYFT_GOLANG_SEARCH_LOCAL_MOD_CACHE_LICENSES=true \
+  SYFT_GOLANG_LOCAL_MOD_CACHE_DIR="$(go env GOMODCACHE)" \
+  syft dir:. --select-catalogers go -o spdx-json="$ARTIFACT_DIR/project-go-modules.spdx.json"
+grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/project-go-modules.spdx.json" 2>&1 | tee "$ARTIFACT_DIR/project-module-license-report.txt"
 for sbom in "$ARTIFACT_DIR/syft_${SYFT_VERSION}_linux_amd64.sbom" "$ARTIFACT_DIR/grant_${GRANT_VERSION}_linux_amd64.sbom" "$ARTIFACT_DIR/govulncheck.spdx.json"; do
   report_name="$(basename "$sbom").license-report.txt"
   grant check --config .github/sbom-license-policy.yaml "$sbom" 2>&1 | tee "$ARTIFACT_DIR/$report_name"
