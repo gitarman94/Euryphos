@@ -44,7 +44,7 @@ A confirmed product requirement does not mean the feature exists in the current 
 
 **Earlier proposal — SUPERSEDED by the owner-approved JetStream Object Store direction**
 
-The earlier suggestion to stream package bytes over a separate HTTPS request/response path is not the selected architecture. The approved direction is to transfer chunked policy/instruction package content through JetStream Object Store over the Agent's native outbound NATS/TLS connection. JSON metadata/manifests and immutable object identifiers identify the exact package revision. The package manifest schema, archive/container format, compression, size limits, resumability, retention and validation rules remain engineering details. Do not create a direct inbound Server-to-Agent HTTPS connection.
+The earlier suggestion to stream package bytes over a separate HTTPS request/response path is not the selected architecture. The approved direction is to transfer chunked policy/instruction package content through JetStream Object Store over the Agent's outbound NATS-over-WSS/TLS connection. JSON metadata/manifests and immutable object identifiers identify the exact package revision. The package manifest schema, archive/container format, compression, size limits, resumability, retention and validation rules remain engineering details. Do not create a direct inbound Server-to-Agent HTTPS connection.
 
 ### 2. Versioning and rollback
 
@@ -215,7 +215,7 @@ The integrated editor belongs in the authoring experience. It is not a separate 
 - SQLite remains the Server's local database direction.
 - The reference Server deployment remains Debian 13 on a Proxmox container or host; Docker Compose is not required.
 - Agents initiate outbound connections to the approved messaging tier; normal management traffic must follow the currently owner-approved Server/Agent transport architecture. Do not silently replace the approved transport with a different protocol.
-- Browser/API/Setup HTTP ingress uses HTTPS under DEC-052. Agent management traffic uses native NATS/TLS under DEC-053. JetStream Object Store is the selected direction for chunked policy/instruction package bytes; package manifest, immutable object-key convention, size limits, resumability and signature contract remain engineering details.
+- Browser/API/Setup HTTP ingress uses HTTPS under DEC-052. Agent management traffic uses NATS over WSS/TLS on outbound TCP 443 under DEC-085; private Server-to-broker and broker-cluster links continue to use native NATS/TLS. JetStream Object Store is the selected direction for chunked policy/instruction package bytes; package manifest, immutable object-key convention, size limits, resumability and signature contract remain engineering details.
 - Euryphos is not a general software distribution platform.
 - A policy package must be completely downloaded and verified before execution.
 - The integrated authoring/editor experience is a product direction; a VS Code extension is later work.
@@ -235,7 +235,7 @@ The following are the next owner questions/design gates. These are not answered 
 8. **External group synchronization:** Which direction is authoritative for LDAP/AD/SCCM-sourced membership? How often does synchronization run, and what happens when the source becomes unavailable or a group is deleted externally?
 9. **Trust/key management:** Who can create/approve signing keys, where are private keys held, how are signatures verified offline, and how are revocation and key rotation handled?
 10. **Package contract:** Choose the package container/archive, manifest schema, content-addressing, compression, maximum package size, resumable-download behavior and platform applicability metadata.
-11. **Delivery implementation:** Implement the approved JetStream Object Store path for chunked policy/instruction package bytes over the Agent's native NATS/TLS connection. Define package manifest, immutable object keys, size limits, resumability, authorization, digest/signature verification and retention. Do not add a direct inbound Server-to-Agent HTTPS connection.
+11. **Delivery implementation:** Implement the approved JetStream Object Store path for chunked policy/instruction package bytes over the Agent's outbound NATS-over-WSS/TLS connection. Define package manifest, immutable object keys, size limits, resumability, authorization, digest/signature verification and retention. Do not add a direct inbound Server-to-Agent HTTPS connection.
 12. **Editor safety:** Define how untrusted/incomplete code is edited, tested and signed; separate draft/test credentials from production signing authority. Decide whether testing uses an isolated Agent/VM or a safe validation mode.
 13. **Conflict policy:** Define conflict severity, detection limits, warning/blocking behavior and how administrators resolve a conflict.
 14. **Status model:** Define exact state names and allowed transitions for delivery, execution, policy health, remediation and removal.
@@ -279,19 +279,28 @@ Policies may also define precondition checks that must pass before remediation/a
 
 ## 3. NATS, package transfer and the HTTPS requirement
 
-**OWNER-APPROVED DECISIONS — DEC-052 and DEC-053:**
-- Browser Console, administrator API and Setup HTTP surfaces use HTTPS. Plaintext HTTP fallback is prohibited.
-- Agents maintain persistent outbound connections using the native NATS protocol over TLS. Agent management traffic is not sent through the Master HTTP API, and Agents accept no inbound Server connection.
-- NATS is the message-routing tier. Core NATS carries transient presence and real-time events; JetStream carries durable Questions, Actions, Tasks, policy delivery notices, acknowledgements and results; JetStream Object Store is the selected direction for chunked policy/instruction package content.
+**OWNER-DELEGATED ENGINEERING SELECTION — DEC-085 refines the Agent transport under DEC-053:**
+
+- Browser Console, administrator API and Setup HTTP surfaces use ordinary HTTPS. Plaintext HTTP fallback is prohibited.
+- Agents initiate and maintain persistent outbound **NATS over WSS/TLS** connections to the NATS messaging tier on TCP 443. WSS begins with an HTTPS-style HTTP Upgrade handshake and then carries the NATS protocol over a persistent, encrypted, full-duplex WebSocket. It is not ordinary HTTPS request/response traffic.
+- This keeps NATS as the fleet connection switch. It does not replace NATS with gRPC or move persistent Agent sockets into the Master HTTP process. Agents do not use the Master API for normal management traffic and accept no inbound Server connection.
+- Every normal Agent connection uses its individual device certificate for mutual TLS and broker authorization. The Agent verifies the broker certificate chain, validity, server-authentication purpose, and DNS SAN/hostname against the configured broker FQDN. Do not disable verification or use `InsecureSkipVerify`.
+- NATS remains the message-routing tier. Core NATS carries transient presence and real-time events; JetStream carries durable Questions, Actions, Tasks, policy delivery notices, acknowledgements and results; JetStream Object Store carries chunked policy/instruction package content.
+- Private Server-to-NATS service connections and NATS cluster, gateway and leaf-node links use native NATS/TLS on private network paths, with independent credentials and authorization.
 - SQLite remains authoritative for Euryphos application state. JetStream is transport/durable messaging storage, not the device/policy/instruction system of record.
 
-**Implementation status:** these are approved architecture decisions, not claims that Agent-to-NATS messaging or JetStream business messaging already exists. NATS over WSS is not the selected Agent transport. Use immutable object identifiers for policy revisions and retain authoritative revision history in Euryphos. Agent-side package digest and digital-signature verification remain mandatory before execution. Large packages must use chunked Object Store transfer rather than one oversized Core NATS message.
+**Implementation status:** this transport selection is a design decision, not a claim that Agent WSS connectivity or JetStream business messaging already exists. Use immutable object identifiers for policy revisions and retain authoritative revision history in Euryphos. Agent-side package digest and digital-signature verification remain mandatory before execution. Large packages must use chunked Object Store transfer rather than one oversized Core NATS message.
+
+**Deployment constraints:** do not expose the native NATS client listener to endpoint networks. The external Agent entry is WSS on TCP 443. The browser/API HTTPS listener and WSS listener cannot both bind the same IP:443; use separate public IPs or a TLS-passthrough SNI-aware L4 router. A TLS-terminating HTTP reverse proxy must not sit in front of the Agent listener unless a separately reviewed design preserves and authenticates per-device client-certificate identity. WSS proxies must pass WebSocket Upgrade headers and keep idle timeouts longer than NATS WebSocket pings. Explicit HTTP CONNECT proxy support, without TLS interception, must be tested; WSS does not automatically guarantee compatibility with every enterprise proxy.
+
+**Capacity qualification:** the above supports the stated persistent-connection design but does not establish million-Agent capacity. Measure connection memory/file descriptors, TLS handshakes, WebSocket overhead, message rates, JetStream consumers/storage, Server worker throughput, SQLite write load, rollout bursts, and regional reconnect storms before making capacity claims.
 
 Relevant protocol references:
 - [NATS WebSocket transport](https://docs.nats.io/learn/websocket/)
+- [NATS WebSocket TLS and proxy requirements](https://docs.nats.io/learn/websocket/tls-and-proxies)
+- [NATS TLS and client-certificate authentication](https://docs.nats.io/learn/security/encryption)
 - [NATS Object Store and chunked files](https://docs.nats.io/learn/object-store/)
-- [Core NATS payload behavior](https://docs.nats.io/learn/core-nats/publish-subscribe)
-- [NATS TLS configuration](https://docs.nats.io/learn/security/encryption)
+- [NATS super-clusters](https://docs.nats.io/learn/topologies/super-clusters)
 
 ## 4. Signing certificates and offline trust
 
@@ -358,7 +367,7 @@ The initial object model, policy code-controlled validation/remediation, elevate
 
 # H. Messaging platform evaluation — NATS, EMQX, Pulsar, Kafka and gRPC (2026-12-03)
 
-**Status:** NATS with native Agent-to-broker TLS is owner-approved under DEC-053. Core NATS and JetStream responsibilities are also owner-approved; implementation topology and measured capacity remain engineering work.  
+**Status:** NATS remains the approved messaging platform. DEC-085 selects NATS over WSS/TLS for Agent-facing persistent connections while retaining native NATS/TLS for private Server-to-broker and broker-cluster links. Core NATS and JetStream responsibilities remain approved; implementation topology and measured capacity remain engineering work.  
 **Question:** Is NATS the correct platform now that Euryphos requirements are clearer, or is another tool better for very high traffic and content routing?
 
 ## H1. Euryphos workload
@@ -371,7 +380,7 @@ The messaging layer must support:
 - Durable delivery for work that must survive temporary disconnection, subject to its TTL.
 - High-volume fan-out, reconnection recovery, backpressure and bounded queues.
 - Policy and instruction package content flowing through the messaging tier, as requested by the owner.
-- Encrypted transport. Browser, administrator API and Setup HTTP surfaces require HTTPS under DEC-052. Agent-to-NATS uses the owner-approved native NATS protocol over TLS under DEC-053; it is not an HTTP endpoint.
+- Encrypted transport. Browser, administrator API and Setup HTTP surfaces use HTTPS under DEC-052. Agent-to-NATS uses NATS over WSS/TLS on outbound TCP 443 under DEC-085. Private service and cluster links use native NATS/TLS.
 
 The benchmark workload must include both concurrent connections and message/data rates. A high connection count alone does not establish capacity.
 
@@ -427,26 +436,30 @@ Official references:
 - https://grpc.io/about/
 - https://grpc.io/docs/what-is-grpc/core-concepts/
 
-## H3. Owner decision: use NATS for now
+## H3. Engineering selection: retain NATS and use WSS at the Agent edge
 
-**OWNER-APPROVED:** Use NATS as the Euryphos messaging platform and native NATS protocol over TLS for persistent outbound Agent connections under DEC-053. Do not replace NATS or silently switch the Agent to WSS, HTTP polling or a gRPC-only transport without new owner approval. Browser, administrator API and Setup HTTP surfaces remain HTTPS under DEC-052.
+**OWNER-DELEGATED ENGINEERING SELECTION — DEC-085:** retain NATS as Euryphos' messaging platform and use NATS over WSS/TLS for persistent outbound Agent connections. This selection implements the stated intent: keep NATS as the fleet connection switch, preserve persistent full-duplex delivery, and provide an encrypted Agent entry that can traverse HTTP/WebSocket-oriented outbound network paths on TCP 443.
 
-**OWNER-APPROVED messaging responsibilities:**
-- Core NATS carries transient, real-time traffic such as live presence, heartbeat/status notifications and dashboard events.
-- JetStream carries durable work and records that must survive temporary disconnection: Questions, Actions, Tasks, policy delivery notices, acknowledgements and results. The Server/SQLite remains the authoritative application-state store.
-- JetStream Object Store is the selected direction for chunked policy/instruction package content rather than publishing large packages as single Core NATS messages.
+Native NATS/TLS remains appropriate for private Server-to-NATS service connections and broker-to-broker cluster, gateway and leaf-node links. It remains the lower-overhead transport on trusted private paths; WSS is selected specifically for the endpoint-facing network boundary.
+
+**OWNER-APPROVED messaging responsibilities remain unchanged:**
+- Core NATS carries transient real-time traffic such as live presence, heartbeat/status notifications and dashboard events.
+- JetStream carries durable work and records that must survive temporary disconnection: Questions, Actions, Tasks, policy delivery notices, acknowledgements and results. Server/SQLite remains authoritative.
+- JetStream Object Store carries chunked policy/instruction package content rather than large packages as single Core NATS messages.
 - Agents verify package integrity and the required digital signature before execution. SHA-256 integrity checking does not establish signer identity.
 - Use immutable object identifiers/keys for each policy revision; Euryphos retains authoritative version/revision history independently of Object Store metadata.
 
-**Engineering details still open:** stream and consumer topology, per-device subjects/ACLs, durable consumer behavior, message schemas, retention and storage limits, cancellation tombstones, TTL cleanup/reconciliation, replication, reconnect/replay, flow control and production capacity. JetStream redelivery must be treated as at-least-once; Agent execution IDs, durable local execution state, deduplication and idempotency safeguards are required. Do not promise exactly-once execution.
+**Why not gRPC as the Agent connection:** gRPC bidirectional streaming can use HTTP/2, but it would terminate the persistent endpoint connections in the Master/API tier rather than NATS. A gRPC-only approach would require Euryphos to implement a second connection registry, device routing, durable offline queues, acknowledgements, group fan-out and delivery recovery. It would therefore duplicate or replace the very connection-switch role NATS was selected to provide. It is not the selected architecture.
 
-NATS capacity must be measured with representative Go Agent workloads and failure/reconnect tests. EMQX, Pulsar and Kafka remain comparison references only; reconsider alternatives only if measured requirements or operational evidence show NATS is unsuitable, and obtain owner approval before changing platforms.
+**Engineering details still open:** stream and consumer topology, per-device subjects/ACLs, durable consumer behavior, message schemas, retention and storage limits, cancellation tombstones, TTL cleanup/reconciliation, replication, reconnect/replay, flow control, WSS ingress and production capacity. JetStream redelivery is at-least-once; Agent execution IDs, durable local execution state, deduplication and idempotency safeguards are required. Do not promise exactly-once execution.
 
-If WSS is not acceptable and literal HTTP/2 HTTPS is required for the Agent connection, evaluate a gRPC streaming gateway with an internal broker rather than pretending NATS-over-WSS is ordinary HTTPS.
+NATS capacity must be measured with representative Go Agent workloads and failure/reconnect tests. Reconsider an alternative broker only if measured requirements or operational evidence show NATS is unsuitable, and obtain owner approval before changing the messaging platform.
+
+**WSS deployment/security rules:** use a DNS name for the broker and normal CA/SAN hostname verification; require per-device mTLS and device-scoped NATS permissions. Do not expose the native NATS client listener publicly. Resolve the shared TCP 443 binding conflict using separate IPs or TLS passthrough/SNI routing. Do not use a generic TLS-terminating reverse proxy in front of the NATS Agent listener without a separately reviewed device-identity preservation design. Configure proxy idle timeouts above NATS WebSocket ping intervals. Test explicit HTTP CONNECT proxy support and reject TLS interception for the broker identity path.
 
 ## H4. Required capacity validation
 
-No candidate should be selected on published connection-count claims alone. Benchmark NATS and EMQX against the same Go Agent simulator and the same representative workload, including:
+No published connection-count claim is a capacity guarantee for Euryphos. Benchmark NATS over WSS/TLS using the same Go Agent simulator and representative workloads. Compare an alternate broker only if NATS fails an acceptance target. Include:
 
 1. Progressive concurrent-connection targets, including 100,000, 500,000 and 1,000,000 simulated Agents where test infrastructure permits.
 2. Normal heartbeats, status updates and representative inventory/result payloads.
@@ -461,9 +474,9 @@ Measure sustained messages/second and bytes/second, per-connection memory, CPU, 
 
 ## H5. Implementation and capacity decisions remain open
 
-**RESOLVED under DEC-052/DEC-053:** browser, administrator API and Setup HTTP surfaces use HTTPS; Agent management traffic uses persistent native NATS over TLS. WSS is not the selected Agent transport. Do not reopen this distinction or replace the approved transport without new owner approval.
+**RESOLVED under DEC-052/DEC-053/DEC-085:** browser, administrator API and Setup HTTP surfaces use HTTPS; Agents use persistent outbound NATS over WSS/TLS; private Server-to-broker and broker-cluster links use native NATS/TLS. NATS remains the connection switch. These are selected architecture responsibilities, not claims that Agent transport or JetStream business messaging is implemented.
 
-The remaining implementation work is NATS/JetStream topology, per-device authorization, durable delivery and cancellation/expiry semantics, package storage, reconnect recovery, flow control and measured capacity.
+The remaining implementation work is WSS ingress and port-443 cohabitation, mTLS identity mapping, device-scoped authorization, explicit proxy support, NATS/JetStream topology, durable delivery and cancellation/expiry semantics, package storage, reconnect recovery, flow control and measured capacity.
 
 ## H6. Related owner decisions still open
 
@@ -478,3 +491,28 @@ The remaining implementation work is NATS/JetStream topology, per-device authori
 - Signing-key custody, rotation, revocation and offline trust updates.
 - Group synchronization interval; one hour remains a suggestion, not an approved default.
 - Preconditions' structured result and fail-safe behavior.
+
+
+# I. FOSS SBOM and software supply-chain tooling (2026-12-03)
+
+**OWNER-APPROVED REQUIREMENT — DEC-086:** Any externally developed SBOM, vulnerability-analysis or software-license-analysis tool adopted by Euryphos must be fully Free and Open Source Software. Do not make Euryphos depend on a proprietary scanner, a closed-source Agent, or a mandatory vendor-hosted analysis service. Prefer permissive FOSS licenses suitable for independent commercial use, and verify each exact release and its complete dependency/license inventory before adoption.
+
+**Selected FOSS toolchain for Server and Agent build/release pipelines:**
+- **Syft — Apache-2.0:** generate SBOMs from source trees, filesystems, archives and built release artifacts.
+- **Grype — Apache-2.0:** scan generated SBOMs and release artifacts for known vulnerabilities using its vulnerability database.
+- **Grant — Apache-2.0:** inspect SBOM component licenses and enforce a documented allow/deny policy.
+- **govulncheck — BSD-3-Clause:** scan Go modules/source for known Go vulnerabilities and prioritize findings based on whether vulnerable functions are reachable.
+
+Generate both SPDX JSON and CycloneDX JSON SBOM artifacts for the Server and Agent release outputs. Pin tool versions, verify downloaded tool binaries against upstream checksums/signatures/attestations, retain scan results, and make missing or ambiguous license data a review/fail-closed condition rather than silently allowing it. Keep tools as separate build/CI utilities; do not add them as Euryphos runtime dependencies or install them on every endpoint by default.
+
+The initial toolchain does not require a new database or a continuously running service. Do not add Dependency-Track to the core deployment: although it is Apache-2.0, its current v5 release requires PostgreSQL and an OCI container runtime, conflicting with the initial SQLite/Debian 13/lean deployment constraints. It may be considered later as an optional external customer integration, not a core dependency.
+
+Endpoint-side SBOM collection is a separate design gate. Before shipping a scanner in the Agent or invoking it fleet-wide, verify Windows installed-program coverage, Linux package coverage, macOS (deferred) behavior, scan CPU/memory/I/O, payload size, update strategy and offline operation. Syft's build-artifact/file-system SBOM capability must not be assumed to equal complete Windows Add/Remove Programs inventory. Do not build a replacement SBOM engine when a suitable FOSS tool exists; use native OS inventory providers only where needed to supply data missing from an established tool.
+
+Relevant upstream references:
+- [Anchore Syft, Grype and Grant projects and licenses](https://oss.anchore.com/docs/projects/)
+- [Syft](https://github.com/anchore/syft)
+- [Grype](https://github.com/anchore/grype)
+- [Grant](https://github.com/anchore/grant)
+- [govulncheck / Go vulnerability tooling](https://go.dev/doc/security/)
+- [Dependency-Track deployment requirements](https://www.dependencytrack.org/download/)
