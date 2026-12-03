@@ -1,84 +1,88 @@
 # Euryphos
 
-**Fleet visibility. Controlled endpoint management.**
+**See the fleet. Understand the state. Make controlled changes.**
 
-Euryphos is a systems-management platform for discovering, inventorying and managing Linux and Windows endpoints from a central server.
+Euryphos is a self-hosted systems-management platform for **Linux and Windows endpoint fleets**. It brings device inventory, grouping, operational visibility and controlled management jobs into one place.
 
-**Project status:** early development; not production-ready. Platform and deployment support remains subject to real-target qualification.
+**For IT teams that need more than a dashboard:** Euryphos is being built to show what is deployed, help target the right machines, and make endpoint changes traceable.
 
-## Repositories
+<sub>Early development · Not production-ready · Real-host qualification is still in progress</sub>
 
-- [Euryphos Server](https://github.com/gitarman94/Euryphos) — server, SQLite database, APIs and administrator console.
-- [Euryphos Agent](https://github.com/gitarman94/Euryphos-Agent) — endpoint inventory and execution of supported management actions.
+## Why Euryphos?
+
+- **One fleet view** — device status, operating-system details, hardware, network, storage, services and installed software.
+- **Useful grouping** — organize machines manually or by rules, then target a known device set.
+- **Controlled operations** — run supported, typed actions and track each device's result. Not an unrestricted remote shell.
+- **A record of change** — device history, job outcomes and administrative audit events.
+- **Self-hosted control** — run the Server on your own Debian 13 host or Proxmox container; no Docker Compose requirement.
+
+## How it fits together
+
+~~~mermaid
+flowchart LR
+    People["IT administrators"] -->|"HTTPS"| Console["Euryphos Server<br/>Console and API"]
+    Console <-->|"Durable state"| DB[("SQLite<br/>local database")]
+    Agent["Euryphos Agent<br/>on each endpoint"] -.->|"Target: outbound NATS/TLS"| Broker["NATS broker tier"]
+    Broker -.->|"Commands, policies,<br/>events and results"| Console
+~~~
+
+**The intended connection model:** administrators use HTTPS; endpoint Agents connect outbound to the NATS broker tier. The database remains the system of record. The Agent-to-NATS message transport is an approved design, **not implemented yet**; current Agent builds still use the legacy HTTP polling path.
+
+## What is available today?
+
+- Device enrollment and identity foundations, inventory and history.
+- Static and rule-based groups.
+- Typed jobs, service-control actions, execution results and reconciliation.
+- Administrator accounts, browser sessions and audit records.
+- SQLite backup/restore and maintenance foundations.
+- Protected PKI and certificate issuance/renewal foundations.
+
+**Still being built:** reliable Agent push messaging, complete certificate rotation and recovery, patch and software deployment, desired-state configuration, performance telemetry, expanded Windows lifecycle, macOS support and production qualification.
+
+## Deployment at a glance
+
+| Role | Current direction |
+|---|---|
+| **Server** | Go application on Debian 13; reference deployment is a Proxmox container or host |
+| **Database** | Local SQLite today; never share the database file over a network or between Masters |
+| **Agent** | Separate Go service, installed through your endpoint deployment tooling |
+| **Message broker** | NATS is the approved Agent message tier; remote and clustered operation is future work |
+
+Small deployments are intended to co-locate Master, SQLite and NATS. Larger deployments can separate the broker tier so it can scale independently. That larger topology has not yet been implemented or load-qualified.
 
 ## Install the Server
 
-**Reference target:** Debian 13, including a Debian 13 Proxmox container with systemd. The installer runs as root and handles host prerequisites, the Euryphos service and local data directories.
+**Reference target:** Debian 13 with systemd. Minimum starting point: 2 vCPU and 2 GiB RAM; 4 vCPU and 4 GiB RAM recommended.
 
-**Minimum starting point:** 2 vCPU and 2 GiB RAM. 4 vCPU and 4 GiB RAM are recommended. Provide HTTPS access on TCP 443 for administrator workstations. The Agent broker uses NATS over TLS (default client port TCP 4222); expose it only on the broker hosts and only after the NATS Agent transport milestone is implemented and qualified.
+The current source installer is for **development and disposable testing only**:
 
-The installer supports a one-command source build for development and disposable testing:
-
-```bash
+~~~bash
 curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | sudo env EURYPHOS_SOURCE_BUILD=1 bash -s -- install
-```
+~~~
 
-This source-build path is **not a production release path**. It builds the current `main` source and does not verify a signed release package. The `main` branch still has the HTTPS gaps described below, and PR #51 is not yet merged; it requires branch reconciliation, final CI and Debian 13 qualification. Do not use this command for a production fleet.
+**Do not use this build in production.** The main branch still has HTTPS-ingress work outstanding. [PR #51](https://github.com/gitarman94/Euryphos/pull/51) contains the administrator/Setup HTTPS changes and is awaiting final CI and Debian 13 qualification. A signed production release is not yet available.
 
-For a production-ready one-command install, the remaining HTTPS Setup paths must be completed, PR #51 must pass final CI and Debian 13 clean-install and upgrade qualification, and a signed release package must be published. The normal release installer will then use the same command without `EURYPHOS_SOURCE_BUILD=1`.
+The Server does not install endpoint Agents. Deploy the [Euryphos Agent](https://github.com/gitarman94/Euryphos-Agent) separately through Group Policy, Intune, software distribution, Ansible or your existing endpoint-management process.
 
-After installation, use the HTTPS address and trust-bundle location printed by the installer, then complete first-administrator setup in the browser.
+## Is Euryphos a fit?
 
-### Install the Agent
+Euryphos is aimed at environments that want **centralized fleet visibility and controlled endpoint operations**, while keeping the management platform self-hosted. It is not yet a production replacement for a mature enterprise endpoint-management suite; the missing capabilities and qualification work are listed above and in the backlog.
 
-The Server does **not** install Agents on endpoints. Deploy the separate [Euryphos Agent](https://github.com/gitarman94/Euryphos-Agent) repository through your endpoint deployment system (Group Policy, Intune, software distribution or Ansible). The Agent runs locally with its required service privileges. **Target architecture (DEC-053):** it initiates and maintains one outbound TLS connection to the NATS broker tier; the Master sends jobs, commands and policies through NATS and receives Agent events/results the same way. Agents do not poll or accept inbound Server connections. The current Agent release has not implemented this NATS transport yet and still uses the legacy HTTP polling path.
+## Explore the project
 
+| Start here | What you'll find |
+|---|---|
+| [Product Manual](docs/PRODUCT_MANUAL.md) | What the Console, Maintenance and Setup screens do |
+| [Component Lifecycle Reference](docs/SYSTEM_LIFECYCLE_FLOWS.md) | Separate diagrams for Agent messaging, database, broker, HTTPS, PKI, jobs and deployment |
+| [Implementation Backlog](docs/IMPLEMENTATION_BACKLOG.md) | What's done, what's missing and the next milestones |
+| [Project Handoff](docs/PROJECT_HANDOFF.md) | Engineering context, decisions, source map and continuation notes |
+| [Certificate Lifecycles](docs/CERTIFICATE_RENEWAL_FLOW.md) | Server and endpoint certificate flows |
+| [Owner Working Agreement](docs/OWNER_WORKING_AGREEMENT.md) | Approved decisions and development boundaries |
 
-## Implemented foundations
+**Separate repositories:** [Euryphos Server](https://github.com/gitarman94/Euryphos) · [Euryphos Agent](https://github.com/gitarman94/Euryphos-Agent)
 
-- Agent enrollment and device identity, device revocation, and duplicate candidate review/merge. (The current pending/approval gate is an implementation mismatch documented in the product manual.)
-- System, network, storage, service and software inventory.
-- Static and rule-based device groups.
-- Typed jobs, claims, execution results and reconciliation.
-- Initial Linux and Windows endpoint providers and service-control executors.
-- Local administrator/enroller accounts, browser sessions and audit records.
-- SQLite maintenance, verified backup and restore workflows.
-- Protected PKI, certificate inspection and endpoint renewal staging.
-- Linux server installation and service-management paths.
+## Development and licence
 
-## Remaining product work
+Both projects are written in Go. See each repository's workflow and build instructions before contributing.
 
-Patch assessment/deployment, software lifecycle, desired-state configuration, performance telemetry, broader endpoint actions, complete certificate rotation/recovery, enterprise identity integration, MFA/RBAC, signed Agent updates, native Windows service lifecycle and macOS support remain incomplete.
-
-## Architecture and deployment
-
-The small-deployment profile co-locates the three logical roles—Master, database and NATS—on one Debian 13 host or Proxmox container. Larger deployments separate those roles so the NATS broker tier can scale independently of Master. NATS clusters are connected through gateways as needed; one giant flat cluster is not the target design. The current release still has only local SQLite and a loopback-only NATS health probe. Persistent Agent connections, remote/clustered NATS and multi-node operation are not implemented or qualified. SQLite remains local to one host until a supported remote database backend is implemented.
-
-The installer has Debian and RHEL-family deployment paths. Debian 13 is the reference target; other distributions require real-host qualification. Docker Compose is not required.
-
-## Security status
-
-**Owner requirement (DEC-052):** every HTTP-based application endpoint uses HTTPS from first launch. Port 80 and plaintext fallbacks are prohibited. NATS is a separate TLS protocol endpoint, not an HTTPS endpoint.
-
-The `main` branch still has opt-in browser HTTPS and a plaintext compatibility API listener. [PR #51](https://github.com/gitarman94/Euryphos/pull/51) is the retained HTTPS-ingress workstream for browser/administrative web access and Setup. It includes the health, first-admin, existing-deployment inspection, handoff and PKI receipt migrations to verified HTTPS. It remains a draft and must be reconciled with current main, pass CI and complete Debian 13 qualification. Legacy Agent HTTP API routes are transitional and are not the intended Agent transport. PR #52 was closed as the incomplete duplicate.
-
-**DEC-053 target:** Agents connect to NATS over TLS using a dedicated broker trust root, with chain/validity/server-purpose verification and no hostname matching. Unique per-device identity and subject-level authorization are required. Current code has not implemented Agent-to-NATS messaging, external broker binding or clustered broker operation.
-
-Do not deploy the current development branch in production or sensitive environments.
-
-## Documentation
-
-- [Component lifecycle reference](docs/SYSTEM_LIFECYCLE_FLOWS.md) — separate runtime flows for Agent ↔ Server, Server ↔ SQLite, Server ↔ NATS, ingress, authentication, Setup, jobs, PKI and deployment.
-- [Product manual](docs/PRODUCT_MANUAL.md) — Console, Maintenance, Setup, endpoint enrollment, operator tasks and current feature limitations.
-- [Project handoff](docs/PROJECT_HANDOFF.md) — architecture, source facts and continuation notes.
-- [Implementation backlog](docs/IMPLEMENTATION_BACKLOG.md) — remaining work, milestones and dependencies.
-- [Certificate lifecycles](docs/CERTIFICATE_RENEWAL_FLOW.md) — server HTTPS and endpoint identity certificates.
-- [Owner working agreement](docs/OWNER_WORKING_AGREEMENT.md) — decision and delivery rules.
-
-## Development
-
-Server and Agent are Go projects. Use the workflows in each repository for tests and builds.
-
-## Licensing
-
-Intended model: free personal use; corporate use requires a commercial licence. Final terms are pending.
+**Intended licensing:** free for personal use; corporate use requires a commercial licence. Final terms are pending. See [LICENSE](LICENSE).
