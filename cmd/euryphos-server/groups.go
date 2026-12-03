@@ -71,6 +71,7 @@ func compileGroupRules(operator string, rules []groupRule) (string, []any, error
 	return "("+strings.Join(parts,joiner)+")",args,nil
 }
 
+// refreshOneDynamicMembership reconciles one device against a dynamic group. SQL NULL values are non-matches and must remove stale memberships.
 func (s *Server) refreshOneDynamicMembership(ctx context.Context, tx *sql.Tx, groupID int64, operator string, rules []groupRule, deviceID string) error {
 	where,args,err:=compileGroupRules(operator,rules)
 	if err!=nil { return err }
