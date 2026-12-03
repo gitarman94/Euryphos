@@ -29,6 +29,17 @@ func TestConfigManagerDefaultsAndCustomerOverrideSurviveMigrate(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	if value != 90 { t.Fatalf("default retention = %d, want 90", value) }
 
+	lifetime, err := manager.Int(ctx, "pki.endpoint_certificate_lifetime_days")
+	if err != nil || lifetime != 365 { t.Fatalf("endpoint certificate lifetime default = %d, err=%v; want 365", lifetime, err) }
+	window, err := manager.Int(ctx, "pki.endpoint_certificate_renewal_window_days")
+	if err != nil || window != 90 { t.Fatalf("endpoint certificate renewal window default = %d, err=%v; want 90", window, err) }
+	if _, err := manager.Set(ctx, "pki.endpoint_certificate_lifetime_days", json.Number("730"), "test-admin"); err != nil { t.Fatal(err) }
+	if _, err := manager.Set(ctx, "pki.endpoint_certificate_renewal_window_days", json.Number("120"), "test-admin"); err != nil { t.Fatal(err) }
+	lifetime, err = manager.Int(ctx, "pki.endpoint_certificate_lifetime_days")
+	if err != nil || lifetime != 730 { t.Fatalf("endpoint certificate lifetime override = %d, err=%v; want 730", lifetime, err) }
+	window, err = manager.Int(ctx, "pki.endpoint_certificate_renewal_window_days")
+	if err != nil || window != 120 { t.Fatalf("endpoint certificate renewal window override = %d, err=%v; want 120", window, err) }
+
 	if _, err := manager.Set(ctx, "retention.default_days", json.Number("45"), "test-admin"); err != nil {
 		t.Fatal(err)
 	}
@@ -52,6 +63,8 @@ func TestConfigManagerValidatesTypesAndRanges(t *testing.T) {
 		{"retention.default_days", json.Number("3651")},
 		{"retention.default_days", "not-an-integer"},
 		{"database.maintenance.enabled", "true"},
+		{"pki.endpoint_certificate_lifetime_days", json.Number("0")},
+		{"pki.endpoint_certificate_renewal_window_days", json.Number("3651")},
 		{"unknown.setting", json.Number("1")},
 	}
 	for _, tc := range cases {
