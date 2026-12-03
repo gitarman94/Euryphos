@@ -2,117 +2,83 @@
 
 **Fleet visibility. Controlled endpoint management.**
 
-Euryphos is an enterprise-focused systems-management platform for discovering, monitoring and managing Linux and Windows endpoints from a central server.
+Euryphos is a systems-management platform for discovering, inventorying and managing Linux and Windows endpoints from a central server.
 
-> **Project status: Early development — not production-ready.** Features are being delivered in small, tested milestones. CI passing does not mean a feature or platform has been qualified for production use.
+**Project status:** early development; not production-ready. Platform and deployment support remains subject to real-target qualification.
 
-## What it is
+## Repositories
 
-Euryphos is being built to give administrators a reliable view of their endpoint fleet and a controlled way to perform operations across it. The project is split into two repositories:
+- [Euryphos Server](https://github.com/gitarman94/Euryphos) — server, SQLite database, APIs and administrator console.
+- [Euryphos Agent](https://github.com/gitarman94/Euryphos-Agent) — endpoint inventory and execution of supported management actions.
 
-- **[Euryphos Server](https://github.com/gitarman94/Euryphos)** — central services, database, APIs and administrator interfaces.
-- **[Euryphos Agent](https://github.com/gitarman94/Euryphos-Agent)** — headless endpoint software that inventories devices and receives work from the server.
+## Install the Server
 
-The browser interface is for administrators. Agents communicate directly with the server's machine API; they do not use browser sessions or the administrator console.
+**Reference target:** Debian 13, including a Debian 13 Proxmox container with systemd. The installer runs as root and handles host prerequisites, the Euryphos service and local data directories.
 
-## How an administrator uses Euryphos
+**Minimum starting point:** 2 vCPU and 2 GiB RAM. 4 vCPU and 4 GiB RAM are recommended. Provide a stable DNS name for the Server and allow inbound TCP 443 from managed endpoints and administrator workstations.
 
-The intended day-to-day process has five steps:
+The installer supports a one-command source build for development and disposable testing:
 
-1. **Install:** use Setup to install the server on the selected host.
-2. **Secure:** provide a trusted HTTPS certificate during Setup, or have Setup generate a self-signed certificate. Establish trust before connecting clients.
-3. **Connect:** install Agents on computers and approve their pending registrations in the Server Console.
-4. **Manage:** use the Server Console to view inventory, organize devices and run supported management actions.
-5. **Maintain:** use Server Maintenance for accounts, settings, certificate replacement, health checks and backups. Reopen Setup only for installation, repair or deployment-level upgrades.
+```bash
+curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | sudo env EURYPHOS_SOURCE_BUILD=1 bash -s -- install
+```
 
-The Agent is a background service. It communicates directly with the server over HTTPS and never depends on an administrator's browser session.
+This source-build path is **not a production release path**. It builds the current `main` source and does not verify a signed release package. The `main` branch still has the HTTPS gaps described below, and PR #52 is not yet merged or complete. Do not use this command for a production fleet.
 
-## Current capabilities
+For a production-ready one-command install, the remaining HTTPS Setup paths must be completed, PR #52 must pass Debian 13 clean-install and upgrade qualification, and a signed release package must be published. The normal release installer will then use the same command without `EURYPHOS_SOURCE_BUILD=1`.
 
-The following foundations are present in the codebase. Their presence does not imply full production qualification.
+After installation, use the HTTPS address and trust-bundle location printed by the installer, then complete first-administrator setup in the browser.
 
-- Endpoint enrollment, approval, revocation and duplicate-device review.
-- Device inventory collection and storage, including system, network, storage, services and installed software.
-- Device groups, including static and rule-based grouping.
-- A typed job queue with assignment, claim tracking and result reporting.
-- Initial endpoint service-control actions.
-- Administrator and enroller accounts, session management and audit records.
-- Setup and Maintenance workflows for deployment administration, database checks and verified backups.
-- Initial PKI and device-identity certificate foundations, certificate inspection and renewal staging. Routine server HTTPS certificate replacement is not yet complete.
-- Linux server installation and service-management foundations.
+### Install the Agent
 
-## In development
+The Server does **not** install Agents on endpoints. Deploy the separate [Euryphos Agent](https://github.com/gitarman94/Euryphos-Agent) repository through the endpoint deployment system already used in your environment (for example, Group Policy, Intune, software distribution or Ansible). The Agent must be installed locally with the Windows Administrator or Linux root privileges required by its service and supported operations. Once running, it initiates its own outbound HTTPS communication with the Server.
 
-Major capabilities still required for the intended product include:
 
-- Patch assessment and deployment.
-- Software installation and removal.
-- Configuration and desired-state management.
-- Broader endpoint actions and safe offline/retry handling.
-- Performance telemetry, fleet reporting and dashboards.
-- HTTPS-only enforcement, guided initial server certificate provisioning (trusted import or self-signed generation), and routine server certificate replacement.
-- Complete endpoint certificate rotation, revocation and device recovery workflows.
-- Production-grade identity integration, MFA and fine-grained authorization.
-- Signed Agent updates, rollback and complete Windows service lifecycle.
-- macOS Agent support.
-- High-availability and large-fleet performance qualification.
+## Implemented foundations
 
-See the [implementation backlog](docs/IMPLEMENTATION_BACKLOG.md) for the current status and dependencies.
+- Agent enrollment and device identity, device revocation, and duplicate candidate review/merge. (The current pending/approval gate is an implementation mismatch documented in the product manual.)
+- System, network, storage, service and software inventory.
+- Static and rule-based device groups.
+- Typed jobs, claims, execution results and reconciliation.
+- Initial Linux and Windows endpoint providers and service-control executors.
+- Local administrator/enroller accounts, browser sessions and audit records.
+- SQLite maintenance, verified backup and restore workflows.
+- Protected PKI, certificate inspection and endpoint renewal staging.
+- Linux server installation and service-management paths.
 
-## Architecture at a glance
+## Remaining product work
 
-| Component | Responsibility |
-| --- | --- |
-| **Master server** | Administrator console, machine API, authentication, enrollment, inventory and job orchestration. |
-| **SQLite** | Current embedded database for device state, inventory, jobs, accounts and audit records. |
-| **Agent** | Headless endpoint inventory and execution of supported typed jobs. |
-| **Setup** | On-demand workstation workflow for installation, repair and controlled deployment changes. |
-| **Maintenance** | Server administration, account management, database health and backup operations. |
+Patch assessment/deployment, software lifecycle, desired-state configuration, performance telemetry, broader endpoint actions, complete certificate rotation/recovery, enterprise identity integration, MFA/RBAC, signed Agent updates, native Windows service lifecycle and macOS support remain incomplete.
 
-The currently implemented server deployment is a **single-node profile using SQLite**. SQLite is a local database file, not a shared network database. Multi-node, high-availability and million-endpoint operation are not currently qualified. NATS has server-side runtime foundations, but persistent NATS transport is **not** the current Agent communication path.
+## Architecture and deployment
 
-## Security and transport
+The current reference deployment is a single Debian 13 server or Proxmox container with local SQLite. Multi-node operation, high availability and large-fleet capacity have not been qualified. Server-side NATS health-probe foundations exist; Agent management traffic uses the HTTPS machine API.
 
-Security is a core design requirement, but Euryphos is not currently certified against a government or industry compliance standard.
+The installer has Debian and RHEL-family deployment paths. Debian 13 is the reference target; other distributions require real-host qualification. Docker Compose is not required.
 
-- The Agent is headless and connects directly to the server machine API.
-- **HTTPS is mandatory from first launch for all application traffic**, including browser access, Agent APIs, enrollment and Setup-related endpoints.
-- The dedicated Agent mTLS listener exists but remains disabled by default pending end-to-end host qualification.
-- Port 80 and all plaintext HTTP listeners/fallbacks are prohibited. The current implementation has not yet fully met this requirement; do not deploy it as production-ready.
-- Initial Setup must use a customer-provided trusted certificate or generate a self-signed server certificate. Setup must also support routine server-certificate replacement and safe activation/rollback.
-- Self-signed certificates still require explicit trust establishment. Clients must retain certificate-chain and hostname verification; certificate warnings must never be bypassed.
-- Certificate, identity, recovery and platform-security workflows are still being completed and qualified.
+## Security status
 
-Do not deploy this development version in a production or sensitive environment.
+**Owner requirement (DEC-052):** every Euryphos application endpoint must use HTTPS from first launch. Port 80 and plaintext fallbacks are prohibited.
 
-## Deployment
+The `main` branch still has opt-in browser HTTPS and a plaintext compatibility API listener. [PR #52](https://github.com/gitarman94/Euryphos/pull/52) replaces the server listeners and adds first-run certificate provisioning plus HTTPS for the local Setup interface. The PR remains unmerged; five Setup API paths still use HTTP port 80 and must be migrated before HTTPS-only operation is complete.
 
-The server installer currently targets Debian 13 and has separate package/deployment paths for RHEL 9/10, Rocky Linux 9/10 and AlmaLinux 9/10. These paths still require real-host installation, upgrade, restore and reboot qualification. The reference deployment environment is a Debian 13 system container or host; Docker Compose is not required.
+The dedicated Agent mTLS listener remains disabled pending end-to-end qualification. HTTPS transport and device mTLS are separate controls.
 
-There is no production release or supported one-command installation flow yet. Do not treat a successful CI build as a published, verified release.
+Do not deploy the current development branch in production or sensitive environments.
 
 ## Documentation
 
-| Document | Contents |
-| --- | --- |
-| [System lifecycle and flow diagrams](docs/SYSTEM_LIFECYCLE_FLOWS.md) | Start with the five administrator workflows; engineering diagrams follow for implementation detail. |
-| [Project handoff](docs/PROJECT_HANDOFF.md) | Product context, architecture, implementation facts and continuation notes. |
-| [Implementation backlog](docs/IMPLEMENTATION_BACKLOG.md) | Remaining work, milestone status, dependencies and open decisions. |
-| [Certificate lifecycle](docs/CERTIFICATE_RENEWAL_FLOW.md) | Explains the difference between the server HTTPS certificate and per-device identity certificates. |
-| [Owner working agreement](docs/OWNER_WORKING_AGREEMENT.md) | Approval boundaries, engineering workflow and project decision rules. |
+- [Component lifecycle reference](docs/SYSTEM_LIFECYCLE_FLOWS.md) — separate runtime flows for Agent ↔ Server, Server ↔ SQLite, Server ↔ NATS, ingress, authentication, Setup, jobs, PKI and deployment.
+- [Product manual](docs/PRODUCT_MANUAL.md) — Console, Maintenance, Setup, endpoint enrollment, operator tasks and current feature limitations.
+- [Project handoff](docs/PROJECT_HANDOFF.md) — architecture, source facts and continuation notes.
+- [Implementation backlog](docs/IMPLEMENTATION_BACKLOG.md) — remaining work, milestones and dependencies.
+- [Certificate lifecycles](docs/CERTIFICATE_RENEWAL_FLOW.md) — server HTTPS and endpoint identity certificates.
+- [Owner working agreement](docs/OWNER_WORKING_AGREEMENT.md) — decision and delivery rules.
 
 ## Development
 
-The server and Agent are Go projects. Consult each repository's current workflow files and documentation for build and test commands; the project is under active development and its developer workflow may change between milestones.
-
-- [Server repository](https://github.com/gitarman94/Euryphos)
-- [Agent repository](https://github.com/gitarman94/Euryphos-Agent)
-- [Open an issue](https://github.com/gitarman94/Euryphos/issues)
+Server and Agent are Go projects. Use the workflows in each repository for tests and builds.
 
 ## Licensing
 
-The intended licensing model is free personal use with a commercial licence required for corporate use. Final licence terms are still being established; this statement is not a substitute for the repository's actual licence file.
-
----
-
-**Euryphos is a work in progress.** Capabilities, supported platforms and deployment procedures should be treated as provisional until their implementation, security review and target-environment qualification are complete.
+Intended model: free personal use; corporate use requires a commercial licence. Final terms are pending.
