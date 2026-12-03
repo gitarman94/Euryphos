@@ -1095,3 +1095,8 @@ PR #58 run [47225897969](https://github.com/gitarman94/Euryphos/actions/runs/472
 - PR #57 merged as `7d3836453ccd863d2ab890db4e0cb585b6369a12`: topology-aware Master-to-NATS native TLS client; Go, real NATS mTLS/subject authorization and FOSS supply-chain gates passed.
 - PR #58 merged as `b60ed421b4f88140fa69d4a410d476b0bda4f91f`: inventory/group source extraction; correlated dynamic-group cleanup; empty/whitespace/NULL values are non-matches for every rule operator; SQLite regression test covers cleared values and `ne`; full Go/deployment/integration/cross-build and FOSS supply-chain gates passed.
 - Agent WSS remains blocked by the unresolved DEC-053/DEC-085 Go TLS verification conflict. Do not weaken the approved trust policy.
+
+
+## Administrator-disable transaction guard — 2026-12-03
+
+**Classification: FIX.** `disableUser` previously counted active administrators before opening its write transaction. Two concurrent disable requests could both observe multiple active administrators and then invalidate the last-admin invariant. The account lookup, disabled/primary checks and active-admin count now execute inside the same SQLite transaction as the disable, session revocation and audit write. Added `TestDisableUserProtectsLastActiveAdministratorInsideTransaction`, which verifies a rejected last-admin disable leaves the account enabled and emits no success audit event. Fresh CI is required before merge.
