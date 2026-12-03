@@ -14,7 +14,9 @@ readonly GOVULNCHECK_VERSION="v1.10.0"
 : "${GITHUB_SHA:=local}"
 TOOLS_DIR="${RUNNER_TEMP}/euryphos-sbom-tools"
 ARTIFACT_DIR="${ROOT}/artifacts/supply-chain"
+rm -rf "$TOOLS_DIR" "$ARTIFACT_DIR"
 mkdir -p "$TOOLS_DIR/bin" "$ARTIFACT_DIR"
+: > "$ARTIFACT_DIR/tool-modules.txt"
 
 download_verified_release_tool() {
   local name="$1" version="$2" checksum_hash="$3" asset="$4" binary="$5"
