@@ -2139,3 +2139,14 @@ The current-head CI run exposed a real integration-test fixture defect after the
 Corrected `internal/natsclient/client_integration_test.go` to supply the exact broker identity already used to issue the test server certificate: `spiffe://euryphos/integration-deployment/master-01/nats`. This changes only the integration fixture; it does not weaken production validation or relax the broker allowlist requirement.
 
 Correction commit: `2e696e0c98ff35cdaef1c74a1d21892ce24cb1f2`. CI for this corrected head must complete before PR #57 can be considered validated. The branch remains 20 commits ahead of main and 0 behind; no upstream merge conflict is present.
+
+
+## DEC-086 supply-chain gate correction — 2026-12-03
+
+The first corrected PR #57 CI run passed the complete Go validation job, including the real pinned-NATS mTLS integration test, but failed the supply-chain job. The failure was in the license inventory construction: the script merged the Server's own Go modules with the transitive module graphs extracted from Syft, Grant and govulncheck into one synthetic source tree. Grant then reported 3,450 packages, including large numbers of packages with no discovered license metadata. This did not establish that the tools were non-FOSS; it made the product dependency gate conflate unrelated inventories and did not give a useful, attributable result.
+
+**Correction committed:** `scripts/ci-sbom.sh` now stages only the exact modules selected by the Server's `go.mod` for the product dependency gate. Syft and Grant are checked independently against their checksum-verified official release SBOMs; govulncheck is checked against the SBOM generated from the exact pinned installed binary. Each inventory has a separate Grant report and remains subject to the same strict allow-list, with no unlicensed/unknown packages silently exempted.
+
+The original official release SBOM downloads and checksum verification are retained. The product SPDX/CycloneDX reports and machine-readable govulncheck report are also retained. This is a correction to scan scope, not an approval of any license: if an individual scanner SBOM still contains unlicensed or unapproved packages, the gate must fail and those packages must be reviewed.
+
+**Correction commits:** `bdaeec15705b7206f2a1dd5112af6a1524675788`, `21cbec37d2b69918ae0c30dab37a53789e7460f6`, `ee90879c8cb7ae0b4ea78281933b2ee8efed0c30`. Fresh CI is required; do not merge PR #57 until all separate inventory checks pass.
