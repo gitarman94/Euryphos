@@ -279,15 +279,13 @@ Policies may also define precondition checks that must pass before remediation/a
 
 ## 3. NATS, package transfer and the HTTPS requirement
 
-**OWNER-APPROVED intent:**
-- Agents maintain their persistent connection through NATS.
-- NATS acts as the message-routing/switching tier.
-- Policy content, package bytes and other required payload data are intended to flow through that messaging tier, not through an assumed direct inbound Agent connection.
-- The owner requires all communications to be HTTPS.
+**OWNER-APPROVED DECISIONS — DEC-052 and DEC-053:**
+- Browser Console, administrator API and Setup HTTP surfaces use HTTPS. Plaintext HTTP fallback is prohibited.
+- Agents maintain persistent outbound connections using the native NATS protocol over TLS. Agent management traffic is not sent through the Master HTTP API, and Agents accept no inbound Server connection.
+- NATS is the message-routing tier. Core NATS carries transient presence and real-time events; JetStream carries durable Questions, Actions, Tasks, policy delivery notices, acknowledgements and results; JetStream Object Store is the selected direction for chunked policy/instruction package content.
+- SQLite remains authoritative for Euryphos application state. JetStream is transport/durable messaging storage, not the device/policy/instruction system of record.
 
-**ARCHITECTURE CONFLICT — OPEN, DO NOT IMPLEMENT BY ASSUMPTION:** Native NATS over TLS is encrypted, but it is not HTTPS. NATS also supports its protocol over secure WebSocket (wss://); this retains NATS subjects and JetStream APIs, but the application data is still NATS protocol carried over WebSocket, not ordinary HTTPS request/response traffic. The owner must decide whether secure WebSocket over TLS satisfies the stated HTTPS requirement or whether literal HTTPS-only application transport is mandatory.
-
-**TECHNICAL OPTION — PROPOSED, NOT APPROVED:** Use NATS over WSS for the persistent Agent connection and JetStream Object Store for policy/package bytes. NATS Object Store chunks file contents into messages and verifies the assembled content with SHA-256. Avoid publishing an entire package as one Core NATS message: Core NATS defaults to a 1 MiB maximum message payload; the server setting can be raised (up to 64 MiB), but official guidance recommends keeping message payloads at or below 8 MiB. Package-size transfer should use chunked Object Store/JetStream rather than a single large publish. Application-level signature verification remains mandatory before execution.
+**Implementation status:** these are approved architecture decisions, not claims that Agent-to-NATS messaging or JetStream business messaging already exists. NATS over WSS is not the selected Agent transport. Use immutable object identifiers for policy revisions and retain authoritative revision history in Euryphos. Agent-side package digest and digital-signature verification remain mandatory before execution. Large packages must use chunked Object Store transfer rather than one oversized Core NATS message.
 
 Relevant protocol references:
 - [NATS WebSocket transport](https://docs.nats.io/learn/websocket/)
@@ -463,9 +461,9 @@ Measure sustained messages/second and bytes/second, per-connection memory, CPU, 
 
 ## H5. Implementation and capacity decisions remain open
 
-**NATS is selected; transport semantics are not yet finalized.** The owner requires HTTPS for all communications and wants policy/package payloads to pass through NATS. NATS WebSocket transport uses WSS and carries the NATS protocol over WebSocket; it is not plain HTTPS request/response traffic. EMQX MQTT over WSS has the same general distinction. The owner must explicitly decide whether WSS over TLS meets the intent or whether a literal HTTP/2 HTTPS design such as gRPC is required.
+**RESOLVED under DEC-052/DEC-053:** browser, administrator API and Setup HTTP surfaces use HTTPS; Agent management traffic uses persistent native NATS over TLS. WSS is not the selected Agent transport. Do not reopen this distinction or replace the approved transport without new owner approval.
 
-Do not interpret the NATS selection as approval of WSS or native NATS/TLS. The owner must explicitly resolve whether WSS satisfies the HTTPS requirement. Do not replace NATS with MQTT, gRPC or a hybrid gateway without a new owner-approved decision.
+The remaining implementation work is NATS/JetStream topology, per-device authorization, durable delivery and cancellation/expiry semantics, package storage, reconnect recovery, flow control and measured capacity.
 
 ## H6. Related owner decisions still open
 
