@@ -5,6 +5,34 @@
 
 This reference documents the system's separate runtime and operational flows. Each section identifies the participants, transport, identity, state changes, failure behavior and implementation status.
 
+## One-minute orientation
+
+**This is a technical reference, not an operator walkthrough.** Each flow below stands on its own; read only the component involved in the question.
+
+| Need to understand | Go to |
+|---|---|
+| Agent connection, enrollment and message delivery | **2A, 2D, 6–8, 10, 12** |
+| Server storage and durable state | **2B, 8, 13** |
+| NATS routing, broker scale and recovery | **2C, 2D, 12** |
+| HTTPS ingress and administrator sessions | **3–4** |
+| Setup install, upgrade and recovery | **5, 13** |
+| Device identity, certificates and revocation | **6–7, 11** |
+| Jobs, results and reconciliation | **10** |
+| Audit, missing functionality and implementation order | **14–18** |
+
+**Read every status label literally:** approved target, current implementation, CI-passed and production-qualified are different states.
+
+~~~mermaid
+flowchart LR
+    Admin["Administrator"] -->|"HTTPS"| Master["Master"]
+    Master <-->|"Durable state"| DB[("SQLite")]
+    Agent["Endpoint Agent"] -.->|"Approved target: NATS/TLS"| NATS["NATS broker tier"]
+    NATS -.->|"Events / commands"| Master
+    Setup["Setup workstation"] -->|"Verified SSH + HTTPS handoff"| Master
+~~~
+
+**Current gap:** the Agent-to-NATS path is approved but not implemented. Main still uses legacy HTTP polling; NATS is currently only a local Master health-probe foundation.
+
 ## Deployment baseline
 
 Euryphos has three logical runtime roles: **Master**, **database**, and **NATS broker**. A small deployment may co-locate all three on one host (Master + local SQLite + one NATS server). Larger deployments separate the roles so the NATS tier can scale independently and the database does not share the Master process's resource budget. The current supported code remains single-host Master + local SQLite + loopback NATS; remote database and broker placement are not implemented or qualified.
