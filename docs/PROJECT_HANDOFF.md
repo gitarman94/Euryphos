@@ -1841,3 +1841,41 @@ Required future design/validation:
 ## Standing owner working instructions
 
 Follow [OWNER_WORKING_AGREEMENT.md](OWNER_WORKING_AGREEMENT.md) in the server repository. Owner approval labels are mandatory. Do not treat existing code or assistant proposals as approval. Keep routine progress reports concise and include completed, not completed, approval needed, validation and exact documentation links.
+
+
+---
+
+# Owner decision update — policies, instructions and integrated authoring (2026-12-03)
+
+The owner has answered the numbered policy/instruction questions. The complete answer-by-answer record and remaining open questions are maintained in [OWNER_DECISIONS_AND_OPEN_QUESTIONS.md](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md). Read that file before changing the package, policy, deployment, Agent delivery or authoring architecture.
+
+## Confirmed direction
+
+- The initial seven-step workflow is accepted: author, save/upload to Server, choose deployment group, deploy, Server distributes, Agent applies, Agent reports.
+- The authoring direction has changed: build an integrated editor/authoring experience into the administrative UI. A VS Code extension is later work.
+- Questions, Actions, Tasks and Policies are versioned; revisions are retained and rollback/restoration is required.
+- Scheduled and staged rollout are future placeholders, not initial requirements.
+- Offline devices receive pending work only while its TTL remains valid.
+- Questions, Actions and Tasks have configurable delivery TTL and separate result-retention TTL, each 5 minutes to 10 days in minute/hour/day units.
+- Installed Policies are persistent until explicitly withdrawn.
+- Potential policy conflicts should be detected and warned about; exact behavior remains open.
+- Groups support manual and automatic/rule-based membership plus LDAP, AD and SCCM sources. Devices may belong to multiple groups.
+- Commands/instructions and persistent Policies are separate concepts.
+- Device pages show deployed policy state and targeted instructions; dedicated Policies and Instructions views aggregate fleet results.
+- Euryphos is not a general software distribution platform.
+- Agents must download the complete policy package, verify its digest and signature before execution, and automatically retry failed/incomplete downloads.
+- Unsigned instructions are not trusted. Certificate-based signing and trust are required.
+- Granular RBAC is required; administrators have full access.
+- Policy results/state changes are sent to the Server; Server changes are centrally audited; Agents maintain rolling detailed logs.
+- Server administrators can deploy, pause, resume, cancel, roll back and withdraw policies, with granular RBAC for other users.
+- Policies, Deployments, Results and Instructions are distinct UI/product concepts.
+
+## Important transport constraint
+
+A technical recommendation is JSON metadata/manifests with binary package streaming rather than Base64-encoded binary. This is not yet an approved delivery protocol. The existing owner-approved outbound Agent-to-NATS/TLS architecture must be preserved. Decide explicitly whether NATS carries package bytes or delivery metadata/authorization while the Agent obtains package bytes through a separate authenticated HTTPS path. Do not implement a direct inbound Server-to-Agent HTTPS connection by assumption.
+
+## Immediate design gate
+
+Before policy implementation, settle the common object model, package/manifest format, signature/trust and key lifecycle, and Agent delivery path. Then define execution identity/privilege, failure/retry/idempotency, results, group target snapshot semantics, policy enforcement/removal, status transitions and retention details.
+
+The implementation backlog and product manual were updated to reflect this direction. These are requirements and planning notes, not claims of completed implementation.
