@@ -42,6 +42,19 @@ The NATS tier is independently horizontally scalable. Small deployments may co-l
 
 The product and its documentation must present a small number of clear workflows: install, secure, connect, manage and maintain. Do not expose internal architecture choices to administrators unless they must make a real customer decision. Do not present proposed or unimplemented features as available configuration choices. Keep the normal path guided, explain failures in actionable language, and retain detailed engineering diagrams as a secondary reference rather than the first thing an operator must understand.
 
+## Documentation style
+
+**Default to scan-first, detail-second.** Every primary document should make its purpose and important status understandable within a few seconds.
+
+- Start with a one-paragraph purpose and a compact **At a glance / Quick read** section.
+- Use descriptive, bold section headings that communicate the point without requiring every paragraph to be read.
+- Prefer short bullets, small tables and simple diagrams over long blocks of prose.
+- Put the most important decision, warning or current state near the top; keep technical explanation and edge cases below.
+- Use diagrams when relationships or sequences are clearer visually. Keep each distinct lifecycle separate; do not combine unrelated flows into one mega-diagram.
+- Link to deeper references instead of repeating the same explanation across documents.
+- Keep status visible: **implemented**, **partial**, **planned**, **not implemented**, **CI passed** and **qualified** must not be conflated.
+- Public-facing documentation should explain customer value first, then capability boundaries and maturity. Do not use sales language to imply unfinished features are available.
+
 ## 4. Milestone and change discipline
 
 - Work in small, independently verifiable milestones.
