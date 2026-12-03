@@ -215,7 +215,7 @@ Next: implement the DEC-053 Agent-to-NATS transport before further investing in 
 
 ## Operator experience
 
-The application has separate operator surfaces, not one mandatory end-to-end journey. **Setup** runs on the administrator workstation for Server installation and host operations. **Server Console** is the browser interface for fleet visibility and management. **Maintenance** handles Server accounts, certificates, database operations, settings, deployment status and audit. **Agents** are installed independently on endpoints through the organization's deployment tooling and initiate their own outbound NATS/TLS connections. The component lifecycle reference documents the distinct internal flows; the Product Manual explains each application area.
+The application has separate operator surfaces, not one mandatory end-to-end journey. **Setup** runs on the administrator workstation for Server installation and host operations. **Server Console** is the browser interface for fleet visibility and management. **Maintenance** handles Server accounts, certificates, database operations, settings, deployment status and audit. **Agents** are installed independently on endpoints through the organization's deployment tooling and initiate their own outbound NATS WSS/TLS connections on TCP 443. The component lifecycle reference documents the distinct internal flows; the Product Manual explains each application area.
 
 ## 1. Mission and product direction
 
@@ -2073,7 +2073,7 @@ The PKI source has strong foundations worth preserving, but the current certific
 - internal/pki/pki.go currently defines a 90-day leaf lifetime.
 - cmd/euryphos-server/device_certificate_rotation.go currently defines a 30-day device certificate renewal window.
 - Owner-approved DEC-003 requires endpoint leaf lifetime to default to 365 days and renewal eligibility to begin 90 days before expiry, with both values configurable through Server settings.
-- The Agent's current renewal attempt path is tied to its legacy HTTP cycle and is not yet the approved persistent NATS/TLS connection lifecycle.
+- The Agent's current renewal attempt path is tied to its legacy HTTP cycle and is not yet the approved persistent NATS WSS/TLS connection lifecycle.
 - The current device mTLS HTTP path is Linux-only; it is a transitional foundation, not the cross-platform NATS identity implementation.
 
 Treat the PKI subsystem as security-critical. The correction must preserve staged replacement, proof-of-possession, revocation/CRL validation, safe activation/rollback and audit behavior while making the owner-approved lifetime/window configurable. Do not globally change the generic PKI leaf lifetime without checking its use for browser, internal service and endpoint certificate purposes.
