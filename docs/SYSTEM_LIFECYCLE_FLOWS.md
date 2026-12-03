@@ -625,19 +625,16 @@ The owner's intended policy is:
 
 This policy is not yet implemented as a complete configurable lifecycle. Do not silently treat the present 90-day/30-day code values as the approved final customer policy.
 
-### Renewal/rotation steps still required
+### Owner-approved renewal/rotation sequence — implementation required
 
-1. Agent generates and securely stores a second private key and CSR.
-2. Agent submits the CSR over the currently valid device identity.
-3. Server validates and stages a replacement certificate.
-4. Agent verifies the candidate against its staged private key and persists operation/rotation identity.
-5. Agent proves possession of the new private key.
-6. Server atomically activates the replacement identity with defined overlap/recovery semantics.
-7. Old certificate is revoked only after the new identity works.
-8. Updated CRL is published and all relevant validators reject the old identity.
-9. Interrupted stages can be inspected and explicitly recovered without discarding the only working identity.
+1. Agent detects that its current certificate is inside the Server-configured renewal window.
+2. Agent generates and stages a replacement private key and CSR locally; the active identity remains untouched.
+3. Agent proves possession of the staged private key.
+4. Server validates the request and issues/stages the replacement certificate; Agent validates it against the staged key, permanent device UUID and certificate profile.
+5. Agent establishes a new NATS/TLS connection using the replacement certificate. The broker and Server must verify the certificate and the same device-scoped permissions while the previous certificate remains temporarily valid.
+6. Only after the replacement connection is confirmed usable does the Server/Agent complete cutover, retire/revoke the old certificate and publish updated revocation state/CRL. An interrupted or failed attempt retains a recoverable working identity.
 
-The Agent-side staging, proof-of-possession activation and complete end-to-end revocation/recovery lifecycle remain incomplete. CA root/intermediate backup interoperability and disaster recovery require real qualification.
+Routine renewal is owner-approved automatic; it does not require per-device administrator approval. The old certificate must not be retired until a new NATS/TLS connection with the replacement certificate is verified. Agent-side proof-of-possession, overlap/cutover, revocation/CRL publication and complete recovery remain incomplete. CA root/intermediate backup interoperability and disaster recovery require real qualification.
 
 ## 12. NATS message switching and horizontal scale
 
@@ -744,6 +741,8 @@ The current server includes administrator session/account auditing, fleet audit 
 Gap assessment based on the 2026-12-02 source and qualification checkpoints. Conditional architecture changes require owner approval.
 
 ### Priority 1 — Implement authenticated NATS Agent connection and enrollment
+
+**Tracked first slice:** [Euryphos issue #53 — P3.1.1a restricted shared-credential NATS enrollment](https://github.com/gitarman94/Euryphos/issues/53).
 
 - Implement the owner-approved restricted NATS enrollment using the reusable shared package bootstrap credential. Treat the credential as extractable and bootstrap-only; no CM API or per-machine token delivery. Define scope, rotation, revocation, quotas, rate limits, abuse monitoring and request/reply isolation. Existing-device identity recovery remains separate. No anonymous enrollment or second manual device-approval step.
 - Bind each Agent's unique Server-assigned UUID and individually issued X.509 certificate to one device record. Enforce per-device NATS subjects and Server-side authorization: own-device inventory/results and explicitly assigned work only; no fleet queries, cross-device access/commands, Agent-to-Agent communication or relay/proxy.
