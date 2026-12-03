@@ -357,15 +357,25 @@ func ValidateServiceCSR(csrPEM, privateKeyPEM []byte, identity Identity) error {
 	return nil
 }
 
-// IssueServiceCertificate signs a leaf CSR with a path-length-zero online
-// intermediate. Requested names are checked against the approved identity;
-// the CSR cannot choose additional names, usages, or extensions.
+// IssueServiceCertificate preserves the 90-day default for internal service
+// leaves. Endpoint device certificates use IssueServiceCertificateWithLifetime
+// with their separately configured policy.
 func IssueServiceCertificate(intermediateCertPEM, intermediateKeyPEM, csrPEM []byte, identity Identity, now time.Time) ([]byte, error) {
+	return IssueServiceCertificateWithLifetime(intermediateCertPEM, intermediateKeyPEM, csrPEM, identity, now, leafLifetime)
+}
+
+// IssueServiceCertificateWithLifetime signs a purpose-bound leaf using the
+// requested lifetime, capped by the online intermediate's expiry. The caller
+// selects a profile-specific lifetime; the CSR cannot change it.
+func IssueServiceCertificateWithLifetime(intermediateCertPEM, intermediateKeyPEM, csrPEM []byte, identity Identity, now time.Time, lifetime time.Duration) ([]byte, error) {
 	if err := identity.Validate(); err != nil {
 		return nil, err
 	}
 	if now.IsZero() {
 		return nil, errors.New("signing time is required")
+	}
+	if lifetime <= 0 {
+		return nil, errors.New("certificate lifetime must be positive")
 	}
 	issuer, err := parseSingleCertificate(intermediateCertPEM, "online intermediate certificate")
 	if err != nil {
@@ -396,7 +406,7 @@ func IssueServiceCertificate(intermediateCertPEM, intermediateKeyPEM, csrPEM []b
 	if notBefore.Before(issuer.NotBefore) {
 		notBefore = issuer.NotBefore
 	}
-	notAfter := now.Add(leafLifetime)
+	notAfter := now.Add(lifetime)
 	if notAfter.After(issuer.NotAfter) {
 		notAfter = issuer.NotAfter
 	}
