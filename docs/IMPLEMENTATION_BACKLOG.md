@@ -1041,3 +1041,10 @@ Agent CI [47202240587](https://github.com/gitarman94/Euryphos-Agent/actions/runs
 - Tool code licenses: Syft/Grant Apache-2.0; govulncheck BSD-3-Clause. The Go vulnerability database is CC-BY-4.0; attribution is required if database records are redistributed. Euryphos retains scan output, not the database.
 
 **Validation remaining:** both workflows must pass; review every reported dependency license; verify SBOM coverage for release artifacts as well as source trees; define severity/waiver policy before making vulnerability findings a hard release blocker.
+
+
+## PR #57 — regression found and corrected (2026-12-03)
+
+- **FIX committed:** the pinned real-NATS integration fixture omitted the now-required exact broker SPIFFE identity allowlist. The integration test failed closed before connecting. Added the exact identity matching the issued test broker certificate in `internal/natsclient/client_integration_test.go`.
+- **Commit:** `2e696e0c98ff35cdaef1c74a1d21892ce24cb1f2`.
+- **Validation:** awaiting a fresh CI run for the corrected head. Earlier current-head run passed unit tests, vet, package/deployment checks, and release packaging but failed the real NATS mTLS integration test due to this fixture omission. Do not merge until the corrected integration test and FOSS supply-chain gate pass.
