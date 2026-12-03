@@ -284,7 +284,7 @@ Policies may also define precondition checks that must pass before remediation/a
 - Browser Console, administrator API and Setup HTTP surfaces use ordinary HTTPS. Plaintext HTTP fallback is prohibited.
 - Agents initiate and maintain persistent outbound **NATS over WSS/TLS** connections to the NATS messaging tier on TCP 443. WSS begins with an HTTPS-style HTTP Upgrade handshake and then carries the NATS protocol over a persistent, encrypted, full-duplex WebSocket. It is not ordinary HTTPS request/response traffic.
 - This keeps NATS as the fleet connection switch. It does not replace NATS with gRPC or move persistent Agent sockets into the Master HTTP process. Agents do not use the Master API for normal management traffic and accept no inbound Server connection.
-- Every normal Agent connection uses its individual device certificate for mutual TLS and broker authorization. The Agent verifies the broker certificate chain, validity, server-authentication purpose, and DNS SAN/hostname against the configured broker FQDN. Do not disable verification or use `InsecureSkipVerify`.
+- Every normal Agent connection uses its individual device certificate for mutual TLS and broker authorization. The Agent verifies the broker certificate chain, validity, server-authentication purpose, and the provisioned NATS trust root, validating the certificate chain, validity and server-authentication purpose without DNS hostname/SAN matching. Do not disable verification or use `InsecureSkipVerify`.
 - NATS remains the message-routing tier. Core NATS carries transient presence and real-time events; JetStream carries durable Questions, Actions, Tasks, policy delivery notices, acknowledgements and results; JetStream Object Store carries chunked policy/instruction package content.
 - Private Server-to-NATS service connections and NATS cluster, gateway and leaf-node links use native NATS/TLS on private network paths, with independent credentials and authorization.
 - SQLite remains authoritative for Euryphos application state. JetStream is transport/durable messaging storage, not the device/policy/instruction system of record.
@@ -438,6 +438,8 @@ Official references:
 
 ## H3. Engineering selection: retain NATS and use WSS at the Agent edge
 
+**Certificate-trust correction:** the Agent's NATS broker trust requirement is to trust the provisioned NATS root CA and validate the broker certificate chain, validity and server-authentication purpose. The owner previously specified **no DNS hostname/SAN matching** for this broker connection. A later documentation edit incorrectly introduced hostname matching; that change is superseded and must not be implemented. This does not disable certificate-chain validation and does not permit `InsecureSkipVerify`. Normal HTTPS browser/administrator hostname validation remains unchanged.
+
 **OWNER-DELEGATED ENGINEERING SELECTION — DEC-085:** retain NATS as Euryphos' messaging platform and use NATS over WSS/TLS for persistent outbound Agent connections. This selection implements the stated intent: keep NATS as the fleet connection switch, preserve persistent full-duplex delivery, and provide an encrypted Agent entry that can traverse HTTP/WebSocket-oriented outbound network paths on TCP 443.
 
 Native NATS/TLS remains appropriate for private Server-to-NATS service connections and broker-to-broker cluster, gateway and leaf-node links. It remains the lower-overhead transport on trusted private paths; WSS is selected specifically for the endpoint-facing network boundary.
@@ -455,7 +457,7 @@ Native NATS/TLS remains appropriate for private Server-to-NATS service connectio
 
 NATS capacity must be measured with representative Go Agent workloads and failure/reconnect tests. Reconsider an alternative broker only if measured requirements or operational evidence show NATS is unsuitable, and obtain owner approval before changing the messaging platform.
 
-**WSS deployment/security rules:** use a DNS name for the broker and normal CA/SAN hostname verification; require per-device mTLS and device-scoped NATS permissions. Do not expose the native NATS client listener publicly. Resolve the shared TCP 443 binding conflict using separate IPs or TLS passthrough/SNI routing. Do not use a generic TLS-terminating reverse proxy in front of the NATS Agent listener without a separately reviewed device-identity preservation design. Configure proxy idle timeouts above NATS WebSocket ping intervals. Test explicit HTTP CONNECT proxy support and reject TLS interception for the broker identity path.
+**WSS deployment/security rules:** use a DNS name for the broker and validation against the provisioned NATS trust root without DNS hostname/SAN matching; require per-device mTLS and device-scoped NATS permissions. Do not expose the native NATS client listener publicly. Resolve the shared TCP 443 binding conflict using separate IPs or TLS passthrough/SNI routing. Do not use a generic TLS-terminating reverse proxy in front of the NATS Agent listener without a separately reviewed device-identity preservation design. Configure proxy idle timeouts above NATS WebSocket ping intervals. Test explicit HTTP CONNECT proxy support and reject TLS interception for the broker identity path.
 
 ## H4. Required capacity validation
 
@@ -489,6 +491,7 @@ The remaining implementation work is WSS ingress and port-443 cohabitation, mTLS
 - User-context selection when multiple or no users are logged in.
 - Default stop/continue behavior and exact override scope.
 - Signing-key custody, rotation, revocation and offline trust updates.
+- Normal Agent heartbeat/check-in interval and full inventory refresh interval. Existing code values are implementation facts only; no cadence is owner-approved. Keep lightweight liveness separate from scheduled full inventory.
 - Group synchronization interval; one hour remains a suggestion, not an approved default.
 - Preconditions' structured result and fail-safe behavior.
 
