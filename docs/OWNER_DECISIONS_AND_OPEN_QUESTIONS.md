@@ -209,7 +209,19 @@ The UI must keep these concepts distinct:
 
 The integrated editor belongs in the authoring experience. It is not a separate product.
 
-## C. Cross-cutting architecture constraints
+## C. Owner-approved deployment topology
+
+**DEC-087 — OWNER-APPROVED:** Euryphos has three independently deployable server-side components: **Master**, **SQL database** and **NATS**. All three may run on one server, each may run on a separate server, or any supported combination may co-locate two components and separate the third. Physical placement is determined by the deployment environment. These are not separate small-department and enterprise architectures; the same product and Agent protocol apply to every topology.
+
+- Master connects to configured SQL and NATS endpoints; it must not assume that either service is local.
+- SQL is the authoritative application data store. Current implementation uses embedded SQLite on local persistent storage. SQLite files must not be shared over a network. A separate SQL server requires a supported client/server SQL engine; no replacement engine has been selected or implemented. Do not silently substitute PostgreSQL.
+- NATS may be one local node or a separately deployed multi-node cluster. NATS remains the messaging layer, not the system of record.
+- An external SNI-aware L4 load balancer is optional. It can provide one stable public NATS URL and distribute new Agent connections across healthy NATS nodes. For NATS, it must use TLS passthrough so Agent-to-broker TLS and SPIFFE identity verification remain end-to-end. SNI is a routing name, not a certificate identity.
+- The Agent must be provisioned with the permitted exact broker SPIFFE identities for the selected NATS deployment. No wildcard identity matching.
+
+**Current implementation boundary:** Setup currently installs Master + local SQLite and optionally one local NATS node. Arbitrary role placement, remote SQL, remote NATS, clustered NATS and external load-balancer provisioning are not yet implemented or production-qualified.
+
+## D. Cross-cutting architecture constraints
 
 - The Server and Agent remain separate Go projects/repositories.
 - SQLite remains the Server's local database direction.
@@ -221,7 +233,7 @@ The integrated editor belongs in the authoring experience. It is not a separate 
 - The integrated authoring/editor experience is a product direction; a VS Code extension is later work.
 - No claim in this document implies that the corresponding feature is already implemented or production-qualified.
 
-## D. Remaining decisions before implementation
+## E. Remaining decisions before implementation
 
 The following are the next owner questions/design gates. These are not answered by the confirmations above.
 
