@@ -68,6 +68,10 @@ curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/in
 
 The Server does not install endpoint Agents. Deploy the [Euryphos Agent](https://github.com/gitarman94/Euryphos-Agent) separately through Group Policy, Intune, software distribution, Ansible or your existing endpoint-management process.
 
+## Supply-chain validation
+
+CI generates SPDX JSON and CycloneDX JSON SBOMs with pinned FOSS Syft, checks Go module licenses with pinned FOSS Grant, and runs govulncheck at an exact version. Scanner releases and their published SBOM assets are checksum-verified. License checks fail closed on missing, unknown or unapproved licenses. Vulnerability findings are retained as reports pending baseline triage; a successful build is not a claim that the dependency graph is vulnerability-free. SBOM, license and vulnerability reports are retained as workflow artifacts.
+
 ## Is Euryphos a fit?
 
 Euryphos is aimed at environments that need **centralized endpoint visibility, code-based policy enforcement and fleet-wide management**, while keeping the platform self-hosted. Its design spans home labs, corporate IT environments and high-assurance government and defense-contractor estates. The current development status and safe-use boundaries are stated in the installation guidance.
