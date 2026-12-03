@@ -204,7 +204,7 @@ The installer removes retired `EURYPHOS_LISTEN`, `EURYPHOS_API_LISTEN` and `EURY
 
 ### 3A. First-launch HTTPS identity provisioning
 
-**Owner-approved requirement:** the server must start with HTTPS from first launch. A valid customer certificate and matching key are retained when already provisioned. Otherwise the clean-install path creates a bootstrap identity before starting the service.
+**Owner-approved requirement:** administrator/browser and Setup HTTP surfaces must use HTTPS from first launch. Preserve an existing valid customer certificate and matching key. Otherwise, the clean-install path creates a purpose-bound self-signed Master HTTPS identity before starting the service.
 
 ~~~mermaid
 flowchart TD
@@ -216,7 +216,7 @@ flowchart TD
     Partial["Only key or certificate exists: stop for explicit recovery"]
     Generate["Generate purpose-bound self-signed Master HTTPS leaf"]
     Store["Store protected private key and public certificate"]
-    Export["Expose public certificate/fingerprint for administrator trust provisioning"]
+    Export["Expose public certificate and fingerprint for administrator trust provisioning"]
     Start["Start service"]
     Validate["Validate key, certificate, SAN, purpose, dates and trust/pin"]
     TLS["Bind mandatory HTTPS listener"]
@@ -229,6 +229,29 @@ flowchart TD
     Start --> Validate
     Validate -- valid --> TLS
     Validate -- invalid / expired --> Abort
+~~~
+
+The retained HTTPS branch provisions a standalone self-signed Master HTTPS leaf when no customer-issued certificate exists. It stores the protected Master leaf key and public certificate; the public certificate/fingerprint is exported for explicit administrator trust. The leaf is purpose-bound to browser HTTPS and cannot issue device or service certificates. Existing customer-issued certificates are preserved. Certificate renewal and replacement are separate PKI lifecycles.
+
+Provisioning is create-once and fail-closed:
+- If the Master key and certificate are both absent, Setup creates the standalone self-signed browser identity.
+- If both are present, Setup preserves them and the server validates the identity against installed customer trust roots or the self-signed identity rules.
+- If the key/certificate pair is partial, Setup refuses to overwrite or supplement it automatically. Explicit certificate recovery is required.
+- A malformed, expired, key-mismatched, wrong-purpose or hostname-invalid browser identity blocks startup. It never enables HTTP as a recovery path.
+
+Browsers and administrator clients use normal HTTPS server-name and chain verification or explicitly provision the self-signed public certificate as a trust pin. Agents do not use the Master HTTPS certificate for their normal message channel; they validate the NATS broker certificate against the separate dedicated NATS trust root without hostname matching.
+
+### 3B. Routine certificate replacement and recovery
+
+Routine replacement is a separate PKI lifecycle. The existing Setup workflow creates CSRs, imports or issues purpose-bound certificates, stages renewal candidates, binds activation to review/approval, validates the replacement, and retains recovery material. Replacement must not overwrite the active identity until the candidate chain, key, SANs, trust and expiry have been validated. A failure must leave the prior identity usable or produce an explicit recoverable failure; it must never trigger plaintext operation.
+
+The current server-side Master activation foundation is implemented, but real target qualification and complete operator-driven replacement/recovery remain release gates. See the dedicated certificate authority and renewal sections below for the separate root, intermediate, leaf, CRL and Agent rotation flows.
+
+
+## 4. Administrator sign-in and browser request lifecycle
+
+**IMPLEMENTED:** local administrator accounts, password verification, hashed server-side sessions, CSRF validation, login auditing, role checks and session revocation after sensitive account changes.
+
 ~~~mermaid
 flowchart TD
     Operator["Administrator"] --> Browser["Open Console over HTTPS"]
