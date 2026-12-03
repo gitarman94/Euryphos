@@ -120,8 +120,9 @@ func loopbackRequest(r *http.Request) bool {
 }
 
 func (s *Server) redeemMaintenanceSetupHandoff(w http.ResponseWriter, r *http.Request) {
-	// Setup reaches this endpoint through an SSH direct-tcpip channel to
-	// 127.0.0.1:80. The API intentionally refuses public/LAN redemption.
+	// Setup reaches this endpoint through an authenticated HTTPS request over
+	// the verified SSH channel, connected to the local 127.0.0.1 HTTPS listener.
+	// The API intentionally refuses public/LAN redemption.
 	if !loopbackRequest(r) {
 		write(w, http.StatusForbidden, response{"error": "setup_handoff_requires_verified_ssh_loopback"})
 		return
