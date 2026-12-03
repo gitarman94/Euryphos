@@ -912,3 +912,8 @@ Follow [OWNER_WORKING_AGREEMENT.md](OWNER_WORKING_AGREEMENT.md) in the server re
 The owner-approved objective is to design for horizontal growth beyond one million endpoints. The owner has also confirmed that database and NATS roles must be placeable either with the Master or on dedicated nodes as load requires. This is a topology direction, not a claim that remote SQL, remote NATS, clustering or multi-node operations are already implemented.
 
 Open design work: remote database backend and partition keys; NATS broker node/cluster sizing; gateway and optional leaf-node placement; dedicated NATS CA distribution; device identity-to-subject authorization; bootstrap/recovery; durable outbox and Agent journal; queueing/backpressure; failover; and measured per-node/per-cluster capacity. Agent NATS over WSS/TLS is the selected target; current delivery remains legacy HTTP polling until the new transport is implemented.
+
+
+## Inventory and dynamic-group reconciliation correction — 2026-12-03
+
+Inventory persistence/history and dynamic/static machine-group handlers are separated into focused Server source files. For dynamic membership, reconciliation inserts a membership when the correlated device matches and removes that exact membership when the device no longer matches. Rule fields are qualified to the `devices` table; empty or SQL NULL values do not match. The regression test covers clearing `os_family`. This refactor is proposed in PR #58 on top of current main; automated checks and target qualification remain distinct.
