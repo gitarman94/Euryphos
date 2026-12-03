@@ -93,4 +93,4 @@ Both projects are written in Go. See each repository's workflow and build instru
 **Intended licensing:** free for personal use; corporate use requires a commercial licence. Final terms are pending. See [LICENSE](LICENSE).
 
 
-The messaging-platform evaluation and the unresolved HTTPS/WSS decision are recorded in the [Owner Decision Register](docs/OWNER_DECISIONS_AND_OPEN_QUESTIONS.md). NATS remains the leading candidate, not a finalized broker/transport selection.
+The messaging-platform evaluation and the unresolved HTTPS/WSS decision are recorded in the [Owner Decision Register](docs/OWNER_DECISIONS_AND_OPEN_QUESTIONS.md). NATS is the owner-selected messaging platform for now; the exact Agent transport protocol remains open because the HTTPS-only requirement must be reconciled with NATS over WSS.
