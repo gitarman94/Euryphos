@@ -112,11 +112,13 @@ Install the Agent on each endpoint independently using the organization's approv
 
 The installation process must run locally with the operating-system privileges required to create and start the Agent service. The Server cannot install the Agent on an endpoint that has no running Agent and cannot independently obtain local OS privileges.
 
-The Agent then initiates outbound HTTPS communication with the Server. It verifies the Server certificate and hostname before sending enrollment, heartbeat, inventory, job-poll or result requests. Agent traffic does not use NATS.
+The target Agent transport is a persistent outbound NATS connection over TLS (DEC-053). The Agent connects to its assigned broker cluster and subscribes to its device-scoped subjects. The Master publishes jobs, commands and policy updates through NATS and receives Agent heartbeat, inventory, telemetry, acknowledgements and results through the same broker. Agents do not poll the Master API or accept inbound connections.
+
+The Agent verifies the NATS server certificate against a dedicated broker trust root, checking the chain, validity and server-authentication purpose. It does not perform hostname matching. The broker trust root must be dedicated to NATS server certificates; it is not the browser HTTPS CA.
 
 ### 3.2 Enrollment and identity
 
-The Agent sends an HTTPS enrollment request with the authorized enrollment credentials and initial host metadata. The Server validates the request and issues the Agent's device identity material. The Agent stores its Server URL, device ID and credential locally.
+The target enrollment flow also uses NATS: an installed Agent establishes an authenticated, restricted bootstrap connection, submits its enrollment request and receives its issued device identity through NATS. The exact bootstrap credential and recovery mechanism remain an open design item. Valid authorized enrollment must not require a second manual device-approval step.
 
 **Known mismatch in current code:** the Server currently creates a pending record and requires a Console administrator to approve it before normal device API requests are accepted. The owner-directed product behavior does not include this manual approval step. Removing that gate and making successful authorized enrollment establish a usable device identity is a required code correction; this manual does not claim that correction is already implemented.
 
@@ -124,7 +126,7 @@ The Agent sends an HTTPS enrollment request with the authorized enrollment crede
 
 The Server has certificate issuance and certificate inspection foundations. On Linux, the Agent generates its private key locally and submits a CSR; the private key is not sent to the Server. The Server returns the public certificate chain, which the Agent validates and stores.
 
-The dedicated Agent mTLS API listener is separate from ordinary HTTPS server ingress and remains disabled pending end-to-end qualification. HTTPS transport does not itself mean device mTLS is enabled. Windows and macOS protected-key lifecycles are not complete.
+The current release still uses the legacy HTTPS Agent API, and its dedicated Agent mTLS API listener remains disabled pending qualification. This is transitional implementation, not the DEC-053 target. NATS transport, broker-side device identity mapping, per-device subject permissions and reconnect delivery are not yet implemented. Windows and macOS protected-key lifecycles are not complete.
 
 ## 4. Server Maintenance
 
@@ -208,7 +210,7 @@ The complete Setup HTTP/TLS integration is still being finished in PR #52. In pa
 - **Agent:** endpoint-specific device identity and route-level authorization.
 - **Setup:** verified SSH host identity plus a short-lived one-time handoff for an existing deployment.
 - **SQLite:** Server-owned durable state on the local Master host; Agents never connect to it directly.
-- **NATS:** optional internal Server service. Current Agent traffic does not use NATS.
+- **NATS:** intended Agent message switch and independently scalable broker tier. The current release only has a local Master health probe; Agent connections and business messaging are not implemented.
 - **PKI:** separate certificate purposes and protected private-key storage. Public certificate metadata may be displayed; private keys must not be exposed.
 
 Owner requirement DEC-052 mandates HTTPS for all Euryphos application endpoints from first launch. On the current `main` branch, browser HTTPS remains opt-in and a plaintext compatibility API listener remains. PR #52 implements mandatory HTTPS ingress but is still a draft, has five Setup HTTPS blockers, and has not completed Debian 13 target qualification. Do not treat the draft branch as production-ready.
