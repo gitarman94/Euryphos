@@ -58,6 +58,7 @@ grant version | grep -F "$GRANT_VERSION"
 # govulncheck is installed from its exact Go module version. Go verifies the
 # module through its checksum database; no unpinned @latest installation.
 GOBIN="$TOOLS_DIR/bin" go install "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION"
+printf '%s\n' 'Go Vulnerability Database records are CC-BY-4.0; source: https://vuln.go.dev/' > "$ARTIFACT_DIR/govulncheck-data-attribution.txt"
 govulncheck -version | tee "$ARTIFACT_DIR/govulncheck-version.txt"
 grep -F "$GOVULNCHECK_VERSION" "$ARTIFACT_DIR/govulncheck-version.txt"
 
