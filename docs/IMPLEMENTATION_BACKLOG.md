@@ -581,14 +581,17 @@ P1.7.2.4 is split by one outcome per gate. Do not combine these into one qualifi
 - Acceptance: platform support matrix is backed by automated and real-machine install, silent deployment, boot, restart, update, repair, rollback, uninstall and recovery tests.
 
 ### P5.4 Broad inventory, check-in and policy enforcement
-- Expand collection beyond the current five inventory categories to broad OS-specific facts, including the required core device detail fields; keep installed software and performance information outside the core `devices` row.
-- Implement the default device-information payload on logical check-in and send relevant field changes without waiting for the next scheduled check-in.
-- Implement the NATS check-in contract for Server information requests, policy updates, certificate status, device facts, queued results and acknowledgements.
-- Implement Agent system-event monitoring and policy trigger handling: service start, selected system events, or both; honor explicit skip-on-service-start configuration.
-- Implement Server-authored, group-targeted code-based policies and their local state/enforcement lifecycle. Policy language/runtime is explicitly deferred pending owner decision; this milestone defines the message, storage, trigger and execution contracts only.
-- Support eventual execution as the privileged Agent service identity or logged-in user; context selection and multi-session behavior remain open.
-- Each operation needs authorization, bounded input/output, timeout, cancellation, idempotency/retry classification, audit and truthful result reporting.
-- Acceptance: cross-repository tests prove check-in synchronization, event/policy trigger execution, desired-state re-enforcement, durable local result storage and reconnect delivery without duplicate application.
+- Expand collection beyond the current inventory categories to broad OS-specific facts, including the required core device detail fields; keep installed software and performance information outside the core devices row.
+- Implement the owner-defined default device-information payload on logical check-in and report relevant core-field changes without waiting for the next scheduled check-in.
+- Implement logical NATS check-in for outstanding Server information requests, policy revision synchronization, certificate-renewal status, default device facts, acknowledgements and queued results.
+- Implement immediate NATS notifications for newly assigned/changed policies, administrator information requests and urgent commands; scheduled check-in remains reconciliation, not the gate for new work.
+- Implement version comparison against local encrypted SQLite. When a policy is new/changed, download and validate it, store/activate the revision transactionally, and execute the newly accepted policy immediately. When no revision changed, loop the existing local policy set for evaluation.
+- Preserve the owner-defined triggers: each policy has service-start, system-event or both; allow the explicit skip-on-service-start behavior. The remaining decision is whether the unchanged-policy loop executes every policy on every check-in or only policies whose trigger conditions are due.
+- Implement system-level event monitoring and efficient policy scheduling. Define initial Windows/Linux event sources, filtering, debouncing, deduplication and bounded resource use.
+- Support execution under the privileged Agent service identity or logged-in user as appropriate; exact per-policy selector, no-user/multiple-session behavior and security boundary remain open.
+- Keep policy language/runtime deferred. Define message/storage/trigger/execution contracts without selecting a coding language or runtime until the owner approves it.
+- Persist policies, local evaluation state, collected/requested information, action output and pending results in encrypted local SQLite. Deliver results through NATS when connected; preserve and retry them after disconnect/restart without duplicate application.
+- Acceptance: cross-repository tests prove immediate policy notification, changed-policy download and activation, first execution, unchanged-policy evaluation, event/service-start triggers, desired-state re-enforcement, durable local results and reconnect delivery without duplicate application.
 
 ## P6 — Performance telemetry and fleet experience
 
