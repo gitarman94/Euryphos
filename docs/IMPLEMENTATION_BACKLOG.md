@@ -1082,7 +1082,7 @@ Agent CI [47202240587](https://github.com/gitarman94/Euryphos-Agent/actions/runs
 
 Inventory persistence/history and machine-group rule evaluation/API handlers have been extracted from `cmd/euryphos-server/main.go` into `inventory.go` and `groups.go`. Dynamic-group cleanup now evaluates rules against a correlated `devices` row and deletes stale membership only for the affected device/group. Empty and SQL NULL values are non-matches. Regression coverage is in `TestDynamicGroupMembershipRemovesWhenAttributeIsCleared`.
 
-This branch is based on current `main` after PR #57 merged (`7d3836453ccd863d2ab890db4e0cb585b6369a12`), so it retains the approved topology-aware Master NATS client and the qualified FOSS SBOM workflow. Fresh PR #58 CI is the acceptance gate; do not merge until all checks pass.
+This branch is based on current `main` after PR #57 merged (`7d3836453ccd863d2ab890db4e0cb585b6369a12`), so it retains the approved topology-aware Master NATS client and the qualified FOSS SBOM workflow. PR #58 merged as `b60ed421b4f88140fa69d4a410d476b0bda4f91f` after full Go validation, deployment checks, real NATS integration, cross-builds and FOSS supply-chain validation passed in run [47226328604](https://github.com/gitarman94/Euryphos/actions/runs/47226328604).
 
 
 ## Dynamic-group correction follow-up — 2026-12-03
