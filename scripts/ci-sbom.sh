@@ -91,25 +91,15 @@ for tool in syft grant; do
 done
 printf 'golang.org/x/vuln@%s\n' "$GOVULNCHECK_VERSION" >> "$ARTIFACT_DIR/tool-modules.txt"
 
-# Download exact source trees for every project and scanner module. The
-# module cache also contains Go toolchains and download archives, so do not
-# scan it directly: stage only the selected module source directories.
+# Download exact source modules for the project and every pinned scanner.
+# Keep the module cache itself as the source of license files, but exclude
+# downloaded zip/sumdb archives and the Go toolchain distribution.
 go mod download all
 go list -m -json all | jq -r 'select(.Version != null and .Version != "" and .Path != "golang.org/toolchain") | "\(.Path)@\(.Version)"' > "$ARTIFACT_DIR/project-modules.txt"
 cat "$ARTIFACT_DIR/tool-modules.txt" "$ARTIFACT_DIR/project-modules.txt" | sort -u > "$ARTIFACT_DIR/all-modules.txt"
-LICENSE_SCAN_DIR="$TOOLS_DIR/license-scan"
-mkdir -p "$LICENSE_SCAN_DIR"
 while IFS= read -r module_version; do
   [[ -n "$module_version" ]] || continue
-  module_json="$(go mod download -json "$module_version")"
-  module_dir="$(printf '%s' "$module_json" | jq -r '.Dir // empty')"
-  [[ -n "$module_dir" && -d "$module_dir" ]] || {
-    echo "Go module source directory unavailable for $module_version" >&2
-    exit 1
-  }
-  target_name="$(printf '%s' "$module_version" | sha256sum | cut -c1-20)"
-  mkdir -p "$LICENSE_SCAN_DIR/$target_name"
-  cp -a "$module_dir/." "$LICENSE_SCAN_DIR/$target_name/"
+  go mod download "$module_version"
 done < "$ARTIFACT_DIR/all-modules.txt"
 
 # Generate machine-readable SBOMs for the complete repository/module graph and
