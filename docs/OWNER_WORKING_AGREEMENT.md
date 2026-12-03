@@ -133,3 +133,22 @@ This list does not imply approval of implementation details not explicitly state
 The numbered owner answers and remaining policy/instruction architecture questions are maintained in [OWNER_DECISIONS_AND_OPEN_QUESTIONS.md](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md). That document is the detailed decision record for policy authoring, packaging, binary transfer, versioning, TTL, group targeting, reporting, signing, RBAC, audit and deployment controls.
 
 Treat its OWNER-APPROVED items as requirements, FUTURE items as deferred, and OPEN items as design gates. Do not begin policy package/editor/delivery implementation until the immediate implementation gate in that document is reviewed. The owner-approved Agent-to-NATS/TLS communications architecture remains in force; a proposed HTTPS package download must not be interpreted as approval to create a direct inbound Agent connection or bypass that architecture.
+
+
+## 9. Supplemental owner-approved execution and distribution requirements (2026-12-03)
+
+The authoritative detail is in [OWNER_DECISIONS_AND_OPEN_QUESTIONS.md](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md), section F. Important additions:
+
+- Object model: Question collects/evaluates; Action performs an operation; Task combines Questions and Actions; Policy persists and defines validation/remediation.
+- Individual Action/script definitions indicate whether approval is required. Some actions require no approval. Approval mechanism and override permissions remain open.
+- Policy code determines validate-only versus validate-and-fix and may define preconditions; do not impose a universal policy mode selector.
+- Agent service runs as root (Linux/macOS) or SYSTEM (Windows) by default. User-context execution must be explicitly declared.
+- Tasks/instructions support continue-on-failure or stop-on-error. Default choice and exact scope remain open.
+- Default Agent logs capture lifecycle/metadata/errors, not all command output. Verbose output capture is an optional Agent configuration.
+- Policy withdrawal removes policy-owned local artifacts/state and logs the removal. Whether it also reverses machine configuration changes remains open.
+- Group synchronization is scheduled and supports manual Sync now. One hour is a suggested, not approved, default.
+- A persistent Policy assigned to a group remains associated with that group. Reconciliation automatically delivers it to newly matching devices without an administrator redeploying it.
+- Owner requires all communications to be HTTPS and expects package/policy content to flow through NATS. Native NATS/TLS is not HTTPS; NATS over WSS is a possible technical path but must be explicitly reviewed against the literal HTTPS requirement before implementation.
+- Signing certificates are managed in Server Settings > Certificates. Agents retain trusted public verification material locally so cached policies can be verified offline.
+
+Do not silently select the open approval, transport, group-departure, key-custody or rollback semantics.
