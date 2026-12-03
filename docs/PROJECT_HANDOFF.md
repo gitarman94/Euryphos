@@ -2130,3 +2130,11 @@ Validation:
 ## DEC-086 FOSS SBOM and vulnerability tooling — CI implementation (2026-12-03)
 
 Both Server and Agent now have a pinned supply-chain CI script. Syft v1.57.2 and Grant v0.7.0 are downloaded from official Anchore releases; checksum-manifest digests are pinned and both archives and official release SBOM assets are verified. govulncheck v1.10.0 is installed from an exact Go module version. CI generates SPDX JSON and CycloneDX JSON source SBOMs, checks project and scanner release SBOMs with Grant against an explicit fail-closed permissive-license policy, and retains reports for 90 days. govulncheck produces a machine-readable JSON report; findings are report-only until baseline and waiver policy review. Tool code licenses are Syft/Grant Apache-2.0 and govulncheck BSD-3-Clause. The Go vulnerability database is CC-BY-4.0; attribution is required if its records are redistributed. CI has been triggered but is not yet validated until both workflows complete and license reports are reviewed.
+
+
+## Server implementation checkpoint — 2026-12-03 (PR #56 / #57)
+
+- PR #57 topology-aware Master-to-NATS native TLS client passed both GitHub Actions jobs in run [47219089481](https://github.com/gitarman94/Euryphos/actions/runs/47219089481), including Go tests/vet, real NATS mTLS/subject authorization integration, builds/cross-builds and the FOSS supply-chain gate. Scope remains Master client configuration only; it does not implement remote broker listener provisioning, Agent WSS, clustering, JetStream runtime, remote SQL or arbitrary Setup placement.
+- PR #56's latest run [47218992387](https://github.com/gitarman94/Euryphos/actions/runs/47218992387) exposed a real dynamic-group cleanup SQL defect (`no such column: os_family`) and a separate supply-chain gate failure. The cleanup SQL has been corrected in commit `7c69b839250c945a953fd38bdbf8fb9a234c99e5` by qualifying rule fields against a correlated `devices` row. The regression test is retained; fresh CI is required.
+- Do not merge either draft PR until its latest head has complete passing required checks. PR #56 remains blocked pending its rerun and supply-chain failure analysis. PR #57 is technically green but remains draft pending review/readiness checks.
+- Agent TLS DEC-053/DEC-085 remains unresolved; no Agent verifier using `InsecureSkipVerify=true` is approved.
