@@ -340,22 +340,11 @@ Handoff redemption and PKI audit receipts currently still use HTTP port 80 throu
 
 ### Enrollment request and identity receipt
 
-**Intended product contract:** an already-installed Agent starts, verifies the Server's HTTPS identity, and initiates enrollment. The Server authenticates the enrollment request and returns the device identity and credentials. This is an Agent-to-Server component flow, not a Server-driven installation workflow.
+**OWNER-APPROVED TARGET (DEC-053):** an already-installed Agent initiates enrollment over its outbound NATS/TLS connection. It uses a restricted, authenticated bootstrap identity; publishes device metadata and enrollment proof; and receives the resulting device UUID, device identity and scoped permissions through a NATS response. The exact bootstrap credential and lost-credential recovery mechanism remain an open design item. The enrollment request must not be anonymous, and the Agent must not share one fleet credential with other devices.
 
-~~~mermaid
-flowchart TD
-    Installed["Agent already installed by an external deployment method"] --> Start["Local Agent service starts with its configured OS privileges"]
-    Start --> Trust["Verify Server HTTPS certificate and hostname"]
-    Trust --> Request["POST /api/v1/enrollment with authorized enrollment credentials and host metadata"]
-    Request --> Validate{"Server validates enrollment authorization and request?"}
-    Validate -->|"No"| Deny["Reject enrollment; do not create usable identity"]
-    Validate -->|"Yes"| Create["Create device identity and unique device credential"]
-    Create --> Return["Return device identity and credential over HTTPS"]
-    Return --> Store["Agent validates and stores its identity locally"]
-    Store --> Ready["Agent can begin its normal authenticated check-in cycle"]
-~~~
+After successful authorized enrollment, the Agent authenticates with its unique, revocable device identity. The broker maps that identity to the device's permitted subjects. The Master creates/updates durable device state in the database and records an audit event. There is no second human approval gate after valid authorized enrollment.
 
-**Current implementation mismatch — manual approval gate:** the current Server code creates a `pending` device record and the Console exposes an administrator `Approve` action. Normal device API authorization currently blocks pending devices. This is not an Agent installation step and is not the intended product lifecycle described above. Per owner direction, the manual pending/approval gate must be removed and replaced with enrollment authorization that establishes the device as usable once the enrollment request is successfully authorized. This document change does not itself change that code.
+**CURRENT IMPLEMENTATION:** enrollment still uses the HTTPS machine API and creates a pending device that requires Console approval. This implementation is inconsistent with DEC-016 and DEC-053. The NATS bootstrap/enrollment flow and removal of the manual gate are not yet implemented.
 
 ### Device revocation and duplicate identity handling
 
@@ -376,43 +365,15 @@ flowchart TD
 
 Windows DPAPI-backed and macOS Keychain-backed private-key lifecycles are not complete. Do not assume the Linux file-based identity workflow is implemented on those platforms.
 
-## 7. Device API ingress and authentication decision
+## 7. Agent authentication and NATS authorization
 
-**CURRENT IMPLEMENTATION:** the legacy per-device bearer credential remains the default unless the dedicated mTLS URL is configured. The dedicated mTLS path is opt-in and fails closed, with no bearer fallback on that listener. Current authorization also requires the device status to be `approved`; that manual gate is the implementation mismatch described in §6 and is to be removed. **OPEN OWNER DECISION:** whether mTLS is mandatory for all normal Agent requests after HTTPS enrollment/bootstrap.
+**OWNER-APPROVED TARGET:** device traffic is authenticated at the NATS broker using a unique per-device identity. Broker authentication must map the presented device identity to the canonical Euryphos device record and check active/revoked status. Subject permissions are restricted to that device's command/policy subscriptions and its heartbeat, inventory, telemetry, acknowledgement and result publish paths. A device cannot subscribe to another device's subjects or impersonate another Agent.
 
-~~~mermaid
-flowchart TD
-    Req["Agent request"]
-    Route{"Configured destination"}
-    Compat["HTTPS enrollment / compatibility API origin"]
-    Bearer["Read Authorization: Bearer device token"]
-    BCheck["Resolve device UUID or alias; verify token and device state"]
-    Dedicated["Dedicated Agent mTLS listener"]
-    TLS["TLS verifies client certificate chain and client-auth purpose"]
-    Bind["Bind certificate URI SAN to device and certificate database record"]
-    CRL["Check certificate validity, revocation and current CRL state"]
-    MCheck["Check device identity, canonical record and revocation (legacy approved gate remains in code)"]
-    Accept["Authorize the exact device route"]
-    Deny["Reject request"]
-    Req --> Route
-    Route -->|legacy| Compat --> Bearer --> BCheck --> Accept
-    Route -->|mTLS| Dedicated --> TLS --> Bind --> CRL --> MCheck --> Accept
-    BCheck -->|failure| Deny
-    TLS -->|failure| Deny
-    Bind -->|mismatch| Deny
-    CRL -->|revoked / invalid| Deny
-    MCheck -->|not permitted| Deny
-~~~
+The broker verifies the Agent identity; the Agent separately verifies the broker certificate using its dedicated NATS CA root (chain, validity and server-authentication purpose, without hostname matching). These are separate trust directions and must use purpose-specific material. A valid broker certificate does not authenticate the Agent, and a valid Agent certificate does not replace server-certificate verification.
 
-### Important mTLS boundaries
+Initial enrollment uses a restricted bootstrap credential. After identity issuance, the Agent uses a unique revocable device identity. DEC-015 retains the exact bootstrap credential/recovery method as an open design detail. Successful authorized enrollment must not lead to a pending/Approve workflow.
 
-- The server mTLS listener is separate from browser HTTPS and is disabled by default.
-- The listener requires a valid client certificate and verifies the exact endpoint URI identity against the device/certificate records.
-- Current CRL revocation state is checked on the device path.
-- The Agent presents its protected certificate/key on the dedicated route and sends no bearer Authorization header.
-- Missing, malformed, expired or untrusted client identity results in failure; the mTLS route does not retry via bearer.
-- Server and Agent code and CI coverage exist, but actual disposable Debian 13 server-Agent qualification remains outstanding.
-- The current Agent key-file implementation is Linux-specific. Native Windows/macOS protected identity storage is not complete.
+**CURRENT IMPLEMENTATION:** the Agent still sends bearer-authenticated HTTP(S) requests to the machine API. The optional dedicated Agent mTLS API listener validates a client certificate but remains disabled pending qualification. NATS currently accepts only the Master internal-service identity for a loopback health probe. Neither current path implements the target Agent-to-NATS authorization contract.
 
 ## 8. Heartbeat, inventory and data persistence lifecycle
 
@@ -423,14 +384,14 @@ flowchart TD
 
 ~~~mermaid
 flowchart TD
-    Agent["Agent heartbeat timer"] --> HTTPS["Verify Server HTTPS identity"]
-    HTTPS --> Post["POST device heartbeat"]
-    Post --> Auth["Authenticate device and resolve canonical identity"]
+    Agent["Agent liveness timer / NATS PING-PONG"] --> Broker["Maintain outbound NATS/TLS session"]
+    Broker --> Publish["Publish heartbeat / presence event"]
+    Publish --> Auth["Authenticate device identity and resolve canonical identity"]
     Auth --> Valid{"Request valid? (legacy approved gate still exists in code)"}
     Valid -->|"No"| Deny["Reject heartbeat"]
     Valid -->|"Yes"| Update["Update last-seen and connection state"]
     Update --> Commit["Commit device state"]
-    Commit --> Ack["Acknowledge heartbeat"]
+    Commit --> Ack["Publish heartbeat acknowledgement over NATS"]
 ~~~
 
 ### Inventory
@@ -438,7 +399,7 @@ flowchart TD
 ~~~mermaid
 flowchart TD
     Timer["Agent inventory schedule"] --> Collect["Collect system, network, storage, services and software"]
-    Collect --> Category["Submit one category payload over HTTPS"]
+    Collect --> Category["Publish one category payload over NATS"]
     Category --> Auth["Authenticate device and validate category envelope"]
     Auth --> Payload{"Payload valid and collection successful?"}
     Payload -->|"No"| Keep["Retain last-known-good category and return error/status"]
@@ -449,7 +410,7 @@ flowchart TD
     Changed -->|"No"| Child["Continue without new history row"]
     History --> Child
     Child --> Replace["Replace normalized child rows for successful category only"]
-    Replace --> Ack["Acknowledge category"]
+    Replace --> Ack["Publish category acknowledgement over NATS"]
 ~~~
 
 
