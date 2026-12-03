@@ -105,8 +105,8 @@ The following records separate confirmed direction from current implementation a
 | DEC-006 | **SUPERSEDED by DEC-053** | A separate Agent HTTP API hostname/listener/certificate is no longer the target. Agents use assigned NATS broker endpoints; administrator/Setup HTTPS is covered separately by DEC-018. | **RESOLVED — SUPERSEDED** |
 | DEC-007 | **SUPERSEDED by DEC-053** | The legacy Agent HTTP test exception is not an intended product transport. Normal Agent management uses NATS/TLS; retire legacy Agent HTTP routes. Browser, administrator and Setup HTTP surfaces remain HTTPS under DEC-052. | **RESOLVED — SUPERSEDED** |
 | DEC-008 | What formal assurance baseline applies: for example, CMMC 2.0 / NIST SP 800-171, NIST SP 800-53 controls, FIPS 140-3 validated cryptography, a customer-specific overlay, or a hardening target without a certification claim? | Drives crypto modules, evidence, access control, logging, development and release qualification. | **OPEN OWNER DECISION** |
-| DEC-009 | What administrator authentication is required at first release: local accounts with MFA, enterprise SSO/SAML/OIDC, smart-card/PIV/CAC integration, or staged support? | Changes the identity provider, session model and operator workflow. | **OPEN OWNER DECISION** |
-| DEC-010 | What privilege model should the Agent use for system-wide inventory and administrative actions: one elevated service, least-privilege service plus narrowly scoped privileged helper, or a platform-specific hybrid? | Affects service design, installers, threat surface and supported actions. | **OPEN OWNER DECISION** |
+| DEC-009 | Administrator authentication and directory integration | Active Directory compatibility is owner-required; fine-grained capability-level RBAC for individuals/groups is owner-approved under DEC-057. | Select AD DS integration method, Entra/hybrid support, OIDC/SAML, MFA, smart-card/PIV/CAC, session lifetime and break-glass recovery. |
+| DEC-010 | **RESOLVED — OWNER-APPROVED BY DEC-056** | Agent service runs as Linux root / Windows SYSTEM without interactive prompts so it can perform full endpoint and hardware management. | Platform-specific service configuration and safeguards remain engineering work; do not re-open the product privilege requirement. |
 | DEC-011 | Should certificate renewal staging/activation be automatic under server policy, or should an administrator approve each device rotation (or only exceptions)? | The current server stages automatically when eligible, while parts of the roadmap describe operator approval. | **OPEN OWNER DECISION** |
 | DEC-012 | **SUPERSEDED by DEC-053** | NATS is the approved Agent message switch, not merely an optional health probe. The current runtime still implements only the local Master health probe. | Implement the message contracts, subject permissions, broker topology, remote placement and recovery. |
 | DEC-013 | What customer control is required for inventory/telemetry retention, audit retention, data deletion/export and backup cadence? | Determines database growth, legal hold, reporting and restore behavior. | **OPEN OWNER DECISION** |
@@ -218,7 +218,7 @@ Its long-term responsibilities are:
 
 The governing product loop is:
 
-**Discover → Normalize → Search → Target → Approve → Dispatch → Execute → Verify → Audit → Report**
+**Discover → Normalize → Search → Target → Authorize → Dispatch → Execute → Verify → Audit → Report**
 
 A command being accepted, queued, dispatched, received, started, completed, and verified are different states. The UI must not claim success merely because a request was queued or a process returned exit code zero. Remote execution cannot be guaranteed to finish in milliseconds; the goal is immediate server acknowledgement, low-latency dispatch to connected clients, durable delivery to offline clients, and truthful per-device results.
 
@@ -231,7 +231,7 @@ A command being accepted, queued, dispatched, received, started, completed, and 
 5. Honest status: never invent, fabricate, or silently treat missing/stale/unsupported data as current.
 6. Resilience: endpoints disconnect, machines sleep, server processes restart, and partial failures are expected.
 7. Cross-platform consistency: expose common management concepts while using native platform mechanisms.
-8. No unrestricted shell executor by default. Use typed actions with validation, authorization, audit, timeouts, and bounded output.
+8. **Code-based policy execution is an owner requirement.** Policies must be capable of the system changes their logic defines and must continuously enforce desired state. The runtime/language, signing/trust, author permissions, resource limits and audit contract remain open. Do not silently restrict the product to the current typed-action catalog or conflate policy execution with an unrestricted interactive remote shell.
 
 ## 2. Project constraints
 
@@ -314,9 +314,9 @@ JSON is retained for extensible provider payloads, not as a substitute for typed
 
 ### Device identity and duplicates
 
-Duplicate detection creates candidates; it never merges automatically. Strong match: normalized SMBIOS UUID. Fallback: serial number + manufacturer + model. Reject placeholder values such as unknown/OEM defaults. An administrator reviews candidates and explicitly chooses the canonical record.
+**OWNER-APPROVED REQUIREMENT (DEC-017):** Server/database maintenance jobs must identify and reconcile duplicate device records using hostname and/or serial number. Volatile VM creation and destruction can produce stale or repeated records, so reconciliation must account for that behavior.
 
-A merge transfers relevant history, normalized child rows, memberships, and job associations; fills missing canonical scalar facts where appropriate; leaves a merged alias; and preserves old agent-token continuity by routing authenticated alias requests to the canonical device identity. Current code still requires the canonical device to be `approved`; that legacy gate is to be removed under DEC-016. Any change to merge semantics requires regression tests.
+**CURRENT IMPLEMENTATION — NOT FINAL APPROVAL:** the code uses candidate matching based primarily on normalized SMBIOS UUID, with serial + manufacturer + model fallback, and expects an administrator to review candidates. That matching hierarchy and manual-review behavior are not yet approved as the final policy. Before implementing automatic merges, define hostname reuse/rename, missing or duplicated serials, VM/hypervisor identifiers, device expiry, identity conflicts and how historical inventory/jobs/audit/Agent identity are preserved. Duplicate detection must not destroy legitimate data or merge unrelated machines.
 
 ### Groups
 
@@ -1111,7 +1111,7 @@ Use authenticated encryption (AES-256-GCM) with unique per-segment data-encrypti
 
 TLS trust is separate: clients validate the server TLS certificate/CA, and each endpoint receives a unique revocable device identity/certificate for mutual TLS. The data-encryption certificate must not be confused with the HTTPS listener certificate. Policies and commands also require server authenticity protection through signed, versioned payloads; transport encryption alone does not protect stored commands against local tampering.
 
-This protects against ordinary local users and offline media theft. It cannot make data absolutely inaccessible to a fully privileged local root/Administrator while the service is running: such an administrator can inspect process memory or keys available to the agent. TPM/OS-backed key storage and least-privilege service execution reduce exposure but do not provide an absolute secrecy guarantee against the host owner.
+This protects against ordinary local users and offline media theft. It cannot make data absolutely inaccessible to a fully privileged local root/Administrator while the service is running: such an administrator can inspect process memory or keys available to the Agent. TPM/OS-backed key protection and service hardening may reduce exposure, but the owner requires the Agent to run as root/SYSTEM and the local administrator/root remains a trust boundary.
 
 ### Agent communication and internal broker boundary
 
