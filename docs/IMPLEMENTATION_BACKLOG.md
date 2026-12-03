@@ -53,7 +53,7 @@ This is a codebase correction milestone, not permission for an indiscriminate re
 - Agents check outstanding force cancellations as a top-priority reconnect operation before ordinary queued work. Offline Agents may continue running until reconnection; report that limitation honestly.
 - Agents stop matching running work where possible, prevent matching pending work from starting, and report completed-before-reconnect work without rerunning it.
 - Track per-device cancellation outcomes; do not equate request publication or message acknowledgment with process termination.
-- Add tests for TTL boundary races, delivery/reconnect, cancellation while connected/offline, process completion before reconnect, duplicate messages, lost acknowledgments, and cancellation retry.
+- Add tests for TTL boundary races, delivery/reconnect, receipt-before-expiry followed by local execution after expiry, rejection when receipt occurs after expiry, cancellation while connected/offline, process completion before reconnect, duplicate messages, lost acknowledgments, and cancellation retry.
 
 ### P0.4 — Rework existing data model and operator interface
 - Current Server schema centers on generic jobs/job_targets/job_alerts and lacks the complete first-class Questions, Actions, Tasks, Policies, revision, delivery-expiry and cancellation model.
