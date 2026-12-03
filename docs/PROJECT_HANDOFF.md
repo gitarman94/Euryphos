@@ -2192,3 +2192,8 @@ The initial PR #58 run failed from malformed Go string concatenation in the corr
 - PR #58 merged: `b60ed421b4f88140fa69d4a410d476b0bda4f91f`. Inventory and machine-group code extracted into focused files. Dynamic membership SQL is correlated to the `devices` row; blank/whitespace/NULL inventory values never match, including `ne`. Regression tests, Go validation, Linux packaging, NATS integration, Setup builds/cross-builds and FOSS supply-chain gate passed.
 - These merges do not implement remote NATS listener provisioning, Agent WSS runtime, NATS clustering, JetStream durable workflows, remote SQL or arbitrary Setup topology placement.
 - Agent TLS DEC-053/DEC-085 remains blocked pending an explicit owner decision; `InsecureSkipVerify=true` is not approved.
+
+
+## Group membership consistency follow-up — 2026-12-03
+
+A small follow-up branch corrects two edge cases: group-list `member_count` now excludes merged devices (matching the member-list endpoint), and dynamic rule definitions reject whitespace-only values. SQLite integration coverage checks both behaviors. No schema changes or API shape changes are intended; wait for CI before merging.
