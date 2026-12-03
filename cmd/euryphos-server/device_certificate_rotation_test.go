@@ -236,6 +236,14 @@ func TestDeviceCertificateRenewalRequiresMTLS(t *testing.T) {
 	defer cleanup()
 	addDeviceMTLSCertificateRecord(t, server, deviceID, cert, now)
 
+	server.deviceCertificateIssuer = func(requestDeviceID string, csrPEM []byte, issuedAt time.Time) ([]byte, error) {
+		identity := pki.Identity{Purpose: pki.PurposeEndpointDevice, Service: "agent", NodeID: requestDeviceID}
+		leafPEM, err := pki.IssueServiceCertificateWithLifetime(
+			cert.issuerPEM, cert.intermediateKey, csrPEM, identity, issuedAt, 365*24*time.Hour,
+		)
+		if err != nil { return nil, err }
+		return append(append([]byte(nil), leafPEM...), cert.issuerPEM...), nil
+	}
 	handler := deviceMTLSRoutes(server)
 	csrPEM := newEndpointRenewalCSR(t, deviceID)
 	response := sendDeviceCertificateRenewalRequest(t, handler, deviceID, cert, csrPEM, false)
@@ -244,8 +252,8 @@ func TestDeviceCertificateRenewalRequiresMTLS(t *testing.T) {
 	}
 
 	valid := sendDeviceCertificateRenewalRequest(t, handler, deviceID, cert, csrPEM, true)
-	if valid.Code != http.StatusConflict || !strings.Contains(valid.Body.String(), "device_certificate_renewal_not_due") {
-		t.Fatalf("valid device certificate did not reach renewal policy: status=%d body=%s", valid.Code, valid.Body.String())
+	if valid.Code != http.StatusCreated {
+		t.Fatalf("valid device certificate did not reach the renewal handler: status=%d body=%s", valid.Code, valid.Body.String())
 	}
 }
 
