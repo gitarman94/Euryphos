@@ -82,6 +82,38 @@ type setupPlanDigestPayload struct {
 	Actions         []string    `json:"actions"`
 }
 
+// remoteMasterHTTPSCommand builds a root-executed command on the already
+// SSH-authenticated Master. It always pins the exact public Master server
+// certificate, independent of unrelated internal CA roots in the PKI store.
+// It never disables certificate or hostname verification and has no HTTP path.
+func remoteMasterHTTPSCommand(curlCommand string) string {
+	script := `set -eu
+config_file=/etc/euryphos/euryphos.env
+read_setting() {
+  awk -F= -v key="$1" '$1 == key {v=substr($0,index($0,"=")+1)} END {print v}' "$config_file"
+}
+server_name="$(read_setting EURYPHOS_HTTPS_SERVER_NAME)"
+listen_addr="$(read_setting EURYPHOS_HTTPS_LISTEN)"
+listen_addr="${listen_addr:-0.0.0.0:443}"
+https_port="${listen_addr##*:}"
+case "$server_name" in ""|*[!A-Za-z0-9.:-]*) echo "Invalid configured HTTPS server name" >&2; exit 41 ;; esac
+case "$https_port" in ""|*[!0-9]*) echo "Invalid configured HTTPS listener port" >&2; exit 42 ;; esac
+[ "$https_port" -gt 0 ] && [ "$https_port" -le 65535 ] && [ "$https_port" -ne 80 ] || {
+  echo "HTTPS listener must use a valid non-80 TCP port" >&2; exit 43;
+}
+trust_bundle="$(mktemp)"
+trap 'rm -f "$trust_bundle"' EXIT HUP INT TERM
+/opt/euryphos/current/euryphos-pki export-master-certificate > "$trust_bundle"
+[ -s "$trust_bundle" ] || { echo "Master HTTPS trust material is unavailable" >&2; exit 44; }
+chmod 0600 "$trust_bundle"
+case "$server_name" in *:*) url_host="[$server_name]" ;; *) url_host="$server_name" ;; esac
+connect_to="$url_host:$https_port:127.0.0.1:$https_port"
+export trust_bundle https_port url_host connect_to
+` + curlCommand
+	quoted := strings.ReplaceAll(script, "'", "'\\''")
+	return "sudo -n sh -c '" + quoted + "'"
+}
+
 func calculateSetupPlanDigest(plan *setupPlan) (string, error) {
 	payload := setupPlanDigestPayload{
 		ID: plan.ID, CreatedAt: plan.CreatedAt, ExpiresAt: plan.ExpiresAt,
@@ -424,7 +456,7 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 			"Download the Euryphos source archive at commit "+sha+" and build the Linux "+refreshed.Architecture+" Master binary.",
 			"Install the Euryphos systemd service and protected server configuration on this host.",
 			"Initialize or preserve the local SQLite database and create/preserve the Master deployment manifest.",
-			"Start or restart the Master service and verify its local health endpoint at http://127.0.0.1:80/api/health.",
+			"Start or restart the Master service and verify the local API health endpoint over certificate-verified HTTPS on its configured server name and port.",
 			"Return to Setup to create the first primary administrator through the SSH-protected localhost bootstrap endpoint.",
 		},
 		targetRef: target,
@@ -645,7 +677,7 @@ func (a *setupApp) bootstrapAdmin(w http.ResponseWriter, r *http.Request) {
 	var stdout, stderr bytes.Buffer
 	session.Stdout = &stdout
 	session.Stderr = &stderr
-	command := "curl --silent --show-error --max-time 30 --header 'Content-Type: application/json' --data-binary @- --write-out '\n__EURYPHOS_HTTP_STATUS__:%{http_code}' http://127.0.0.1:80/api/v1/auth/setup"
+	command := remoteMasterHTTPSCommand(`curl --silent --show-error --fail --noproxy "*" --cacert "$trust_bundle" --connect-to "$connect_to" --connect-timeout 3 --max-time 30 --header "Content-Type: application/json" --data-binary @- --write-out "\\n__EURYPHOS_HTTPS_STATUS__:%{http_code}" "https://$url_host:$https_port/api/v1/auth/setup"`)
 	if err := session.Start(command); err != nil {
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "could not start the remote primary-administrator bootstrap request"})
 		return
@@ -665,7 +697,7 @@ func (a *setupApp) bootstrapAdmin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	output := stdout.String()
-	marker := "__EURYPHOS_HTTP_STATUS__:"
+	marker := "__EURYPHOS_HTTPS_STATUS__:"
 	index := strings.LastIndex(output, marker)
 	if index < 0 {
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "remote bootstrap returned an invalid response"})
@@ -850,7 +882,7 @@ func (a *setupApp) executeInitialInstall(ctx context.Context, plan *setupPlan) e
 		return fmt.Errorf("record Master health-check start: %w", err)
 	}
 
-	health, err := remoteOutput(client, "curl -fsS --connect-timeout 3 --max-time 8 http://127.0.0.1:80/api/health")
+	health, err := remoteOutput(client, remoteMasterHTTPSCommand(`curl --silent --show-error --fail --noproxy "*" --cacert "$trust_bundle" --connect-to "$connect_to" --connect-timeout 3 --max-time 8 "https://$url_host:$https_port/api/health"`))
 	var healthResult struct {
 		Status string `json:"status"`
 	}
