@@ -22,7 +22,7 @@
 | **Agent privilege and data** | Linux root / Windows SYSTEM service without user prompts; collected/exchanged Agent data stored in encrypted local database file(s) |
 | **Endpoint platforms** | Windows 10+, Windows Server 2016+, Debian/Arch/Fedora families and derivatives; macOS deferred |
 | **Scale** | Small co-located deployments through more than one million endpoints; measurable capacity and latency targets still require testing |
-| **Next major engineering outcome** | Authenticated Agent-to-NATS bootstrap, per-device identity/subjects, Master message handlers and reliable reconnect/replay |
+| **Next major engineering outcome** | Resolve the initial bootstrap proof, then implement unique device-certificate issuance, persistent Agent-to-NATS messaging, logical check-in contracts and encrypted local SQLite state. Keep policy-language/runtime selection explicitly deferred. |
 
 **How to use this backlog:** the short checkpoint below shows the current state. The P-sections hold the detailed work, acceptance criteria and dependencies. Use the [Project Handoff](PROJECT_HANDOFF.md) for source-level facts and history; use the [Lifecycle Reference](SYSTEM_LIFECYCLE_FLOWS.md) for diagrams.
 
@@ -480,17 +480,21 @@ P1.7.2.4 is split by one outcome per gate. Do not combine these into one qualifi
 - Do not introduce JetStream or broker-side per-device durable consumers without a demonstrated requirement and an explicit design decision.
 - Acceptance: every approved internal message has an identity/authorization contract, bounded delivery/retry behavior, observable failure state and deterministic restart/recovery. Dedicated broker placement passes install, trust, health, restart, upgrade, rollback and network-failure qualification before Setup advertises it.
 
-### P3.1.1 — Agent message plane and broker scale (DEC-053)
-- Replace the current Agent HTTP polling transport with a persistent outbound NATS/TLS connection. Agent must never accept inbound Server connections or poll the Master machine API for work.
-- Provision a dedicated NATS broker trust root on each Agent. Validate certificate chain, validity and server-authentication purpose; do not perform hostname matching. Do not use `InsecureSkipVerify` or disable chain validation. Do not reuse the browser HTTPS CA as the broker trust root.
-- Implement authenticated bootstrap and recovery without anonymous enrollment or a shared fleet credential. The exact bootstrap credential remains open; successful authorized enrollment must not require manual approval.
-- Issue a unique revocable device identity and map it to strictly scoped NATS subjects. Agents may receive only their own jobs/policies and publish only their own heartbeat, inventory, telemetry, acknowledgement and result events.
-- Implement Master NATS publishers/subscribers. The database remains the authoritative job/device/policy store; persist dispatch intent before publish.
-- Implement Agent durable journal and Master dispatch/outbox state, stable message IDs, receipt/start/progress/result acknowledgements, deduplication, reconnect/resume and replay. Core NATS live routing alone does not preserve messages while an Agent is disconnected.
-- Handle slow subscribers, bounded pending bytes, backpressure, publish failure, reconnect storms, broker node loss and Master restarts. Evaluate JetStream only for defined retained streams; do not create one durable consumer per Agent without measured justification.
-- Support small all-in-one deployment (Master + local SQLite + one NATS) and future separate broker deployments. Add multiple independent NATS clusters joined by gateways; optional leaf nodes are site-level bridges, not one per endpoint. Do not build one giant flat cluster.
-- Benchmark incrementally (10k, 100k, then beyond one million): connected idle clients, heartbeat, inventory bursts, job fan-out/results, TLS reconnect storms, node failure, memory/connection, file descriptors, packet/message throughput and p95/p99 dispatch latency. NATS default `max_connections` is 65,536 per server process and configurable; it is not a capacity target or hard physical ceiling. One NIC/TCP port can serve many clients; dimension NICs by throughput/redundancy, not client count.
-- Acceptance: per-node/per-cluster capacity and failure limits are measured and published; no million-agent capacity claim before end-to-end scale qualification.
+### P3.1.1 — Agent identity, check-in and NATS message plane (DEC-053, DEC-065–068)
+- Replace current Agent HTTP polling with a persistent outbound NATS/TLS connection. Agent must never accept inbound Server connections or poll the Master machine API.
+- Installation supplies the Agent configuration (owner-described as XML, format/schema confirmation pending) and the public trust-root/intermediate certificate material needed to validate Euryphos.
+- Design a restricted initial bootstrap proof. A public CA certificate lets an Agent validate the Server; it does not, by itself, authenticate the Agent to the Server. Do not issue an individual device certificate until the Server validates the restricted bootstrap. Valid authorized enrollment must not require manual device approval.
+- After authorized bootstrap, issue a unique per-device X.509 client identity signed by the Euryphos issuing CA, associate it with the endpoint serial number, and use it for subsequent NATS client authentication. Bind the certificate to a stable server device identity as well as relevant hardware attributes; exact serial/VM collision policy remains open.
+- Certificate lifetime and renewal eligibility window are server-configurable. Agent checks at least daily and on a new Server connection. Implement staged renewal, proof of possession, overlap, atomic cutover, revocation/CRL enforcement and expired/lost-identity recovery without prematurely destroying the working identity.
+- Implement the logical check-in protocol over NATS. Check-in synchronizes outstanding information requests, policy revisions, certificate status, default device facts and pending work/results. New Server requests or policy revisions must have explicit push-versus-next-check-in semantics.
+- Send the default core device-information payload on check-in and when relevant fields change. Keep the core device record separate from installed-software inventory and performance telemetry.
+- Implement Master NATS publishers/subscribers and strict per-device subjects. Agents may receive only their authorized jobs/policies/requests and publish only their own heartbeat, inventory, events, acknowledgements and results.
+- Persist Agent-side policies, collected/requested data and pending results in encrypted local SQLite database file(s). The Server database remains authoritative for fleet state; NATS is message routing, not a substitute for durable storage.
+- Implement stable message IDs, durable Agent result journaling, Server dispatch/outbox state, receipt/result acknowledgements, deduplication, reconnect/resume and replay. Core NATS live routing alone does not preserve messages while an Agent is disconnected.
+- Handle slow subscribers, bounded pending bytes, backpressure, reconnect storms, broker/node loss and Master restarts. Evaluate JetStream only for defined retained streams; do not create one durable consumer per Agent without a measured requirement.
+- Support small all-in-one deployment (Master + local SQLite + one NATS) and future separate broker deployments. Add independent NATS clusters joined by gateways; optional leaf nodes are site-level bridges, not one per endpoint. Do not build one giant flat cluster.
+- Benchmark incrementally from small test fleets toward and beyond one million: connected idle clients, check-in synchronization, information queries, inventory bursts, policy fan-out/evaluation, result reporting, reconnect storms, node failure, memory/file descriptors, throughput and p95/p99 dispatch latency.
+- Acceptance: identity/bootstrap, check-in, policy/request delivery, durable result recovery and per-device authorization pass cross-repository integration tests; per-node/per-cluster capacity and failure limits are measured. Do not claim million-agent capacity before qualification.
 
 
 ### P3.2 Database abstraction and external backend
@@ -613,7 +617,12 @@ P1.7.2.4 is split by one outcome per gate. Do not combine these into one qualifi
 
 ### P7.3 Software and configuration lifecycle
 - Implement software install/update/remove from approved sources and package manifests.
-- Implement versioned desired-state policies, assignment, drift detection, remediation and verification.
+- Implement Server-authored code-based policies assigned to device groups; deliver policy revisions to the Agent's encrypted local SQLite store over NATS.
+- Each policy must support service-start trigger, system-event trigger, or both; support an explicit skip-on-service-start setting; continuously evaluate/enforce desired state.
+- Add a Windows/Linux system-event monitoring and policy scheduling contract. Event catalogue, throttling, debouncing and resource ceilings require design.
+- Support policy/action execution as the privileged Agent service identity or logged-in user where selected. The per-policy selector and multiple/no-session behavior remain open.
+- **Deferred by owner:** do not select or implement a policy language/runtime yet. Keep the language and code execution model as an explicit design decision for a later phase.
+- Include policy signing/trust, author/publisher RBAC, versioning, activation/rollback, conflicts, offline authorization, audit, execution limits and verification.
 - Include preflight, package signature validation, source allowlists, rollback limits and audit.
 - Acceptance: repeat application is safe/idempotent where possible and reports partial/failed state accurately.
 
