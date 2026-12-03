@@ -55,6 +55,30 @@ func TestDeploymentManifestValidation(t *testing.T) {
 	if err := manifest.validate(); err == nil {
 		t.Fatal("manifest with duplicate node identities was accepted")
 	}
+
+	manifest = validTestDeploymentManifest()
+	manifest.NATS = &deploymentNATSConfig{
+		Endpoint: "tls://10.20.30.40:4222",
+		ServerName: "nats.internal.example",
+		BrokerIdentities: []string{
+			"spiffe://euryphos/deployment-test/nats-01/nats",
+			"spiffe://euryphos/deployment-test/nats-02/nats",
+		},
+	}
+	if err := manifest.validate(); err != nil {
+		t.Fatalf("valid remote NATS configuration rejected: %v", err)
+	}
+
+	manifest.NATS.BrokerIdentities = []string{"spiffe://euryphos/another-deployment/nats-01/nats"}
+	if err := manifest.validate(); err == nil {
+		t.Fatal("broker identity from another deployment was accepted")
+	}
+
+	manifest = validTestDeploymentManifest()
+	manifest.NATS = &deploymentNATSConfig{ServerName: "nats.internal.example"}
+	if err := manifest.validate(); err == nil {
+		t.Fatal("partial NATS configuration without endpoint was accepted")
+	}
 }
 
 func TestDeploymentManifestEndpointRequiresAdmin(t *testing.T) {

@@ -1,0 +1,9 @@
+[
+  {
+    "name": "c2sp.org/CCTV/age",
+    "version": "v0.0.0-20240306222714-3ec4d716e805",
+    "license": "BSD-1-Clause",
+    "source": "https://c2sp.org/-/manual",
+    "basis": "The C2SP manual states that all code and data in the C2SP repository are licensed under the BSD 1-Clause License. The Go module is the age test-vector subdirectory of C2SP/CCTV."
+  }
+]

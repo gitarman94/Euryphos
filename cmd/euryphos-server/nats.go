@@ -86,9 +86,20 @@ func loadMasterNATSConnection(manifestPath string) (*nats.Conn, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read trusted roots for Master-to-NATS TLS: %w", err)
 	}
+	serverURL := natsclient.DefaultServerURL
+	serverName := ""
+	brokerIdentities := []string{"spiffe://euryphos/" + manifest.DeploymentID + "/" + manifest.MasterNodeID + "/nats"}
+	if manifest.NATS != nil {
+		serverURL = manifest.NATS.Endpoint
+		serverName = manifest.NATS.ServerName
+		brokerIdentities = append([]string(nil), manifest.NATS.BrokerIdentities...)
+	}
 	connection, err := natsclient.ConnectAndProbe(natsclient.Config{
 		DeploymentID: manifest.DeploymentID,
 		NodeID: manifest.MasterNodeID,
+		ServerURL: serverURL,
+		ServerName: serverName,
+		BrokerIdentities: brokerIdentities,
 		ClientCertificatePEM: certificate,
 		ClientPrivateKeyPEM: privateKey,
 		TrustedRootsPEM: trustRoots,

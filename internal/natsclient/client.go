@@ -1,6 +1,6 @@
-// Package natsclient provides the Master service's authenticated connection
-// to the local NATS broker. It intentionally supports only the loopback
-// single-node endpoint until cluster routing is implemented.
+// Package natsclient provides the Master's authenticated connection to NATS.
+// The local loopback broker remains the default; configured remote endpoints
+// use the same end-to-end mTLS and SPIFFE identity verification.
 package natsclient
 
 import (
@@ -9,10 +9,13 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gitarman94/euryphos/internal/natsconfig"
@@ -21,32 +24,48 @@ import (
 )
 
 const (
-	DefaultServerURL  = "tls://127.0.0.1:4222"
+	DefaultServerURL = "tls://127.0.0.1:4222"
 	DefaultServerName = "127.0.0.1"
 	defaultConnectTimeout = 3 * time.Second
 	defaultFlushTimeout = 2 * time.Second
 	defaultProbeTimeout = 2 * time.Second
+	maxBrokerIdentities = 4096
+	maxTrustBundleBytes = 1 << 20
 )
 
-// Config contains the Master client identity material read from the protected
-// PKI store. PEM byte slices are caller-owned and should be zeroed by callers
-// after ConnectAndProbe returns.
+// Config contains the Master client identity and the broker identities
+// provisioned for this deployment. PEM byte slices are caller-owned.
 type Config struct {
-	DeploymentID        string
-	NodeID              string
-	ServerURL           string
-	ServerName          string
+	DeploymentID string
+	NodeID string
+	ServerURL string
+	ServerName string
+	BrokerIdentities []string
 	ClientCertificatePEM []byte
 	ClientPrivateKeyPEM []byte
-	TrustedRootsPEM     []byte
+	TrustedRootsPEM []byte
 }
 
-// NewTLSConfig validates the Master client certificate against the installed
-// trust bundle and returns a TLS configuration with mandatory server
-// certificate verification and an explicit loopback server name.
+// ValidateConnectionSettings validates endpoint and exact broker-identity
+// configuration without requiring private key material.
+func ValidateConnectionSettings(serverURL, serverName, deploymentID string, brokerIdentities []string) error {
+	if _, _, err := validateEndpoint(serverURL, serverName); err != nil {
+		return err
+	}
+	return validateBrokerIdentities(deploymentID, brokerIdentities)
+}
+
+// NewTLSConfig validates the Master's client identity and returns a TLS
+// configuration which uses the configured DNS name for standard TLS
+// hostname verification and SNI, then additionally checks the exact broker
+// SPIFFE URI against the provisioned allowlist. This is the private
+// Master-to-NATS client; Agent-edge no-DNS-match policy is separate.
 func NewTLSConfig(config Config) (*tls.Config, error) {
 	_, serverName, err := validateEndpoint(config.ServerURL, config.ServerName)
 	if err != nil {
+		return nil, err
+	}
+	if err := validateBrokerIdentities(config.DeploymentID, config.BrokerIdentities); err != nil {
 		return nil, err
 	}
 	identity := pki.Identity{
@@ -61,25 +80,35 @@ func NewTLSConfig(config Config) (*tls.Config, error) {
 	); err != nil {
 		return nil, fmt.Errorf("validate Master-to-NATS client identity: %w", err)
 	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(config.TrustedRootsPEM) {
-		return nil, errors.New("NATS trusted-root bundle contains no usable CA certificates")
+	roots, err := parseTrustBundle(config.TrustedRootsPEM)
+	if err != nil {
+		return nil, err
 	}
 	certificate, err := tls.X509KeyPair(config.ClientCertificatePEM, config.ClientPrivateKeyPEM)
 	if err != nil {
 		return nil, fmt.Errorf("load Master-to-NATS client certificate and key: %w", err)
 	}
+	allowed := make(map[string]struct{}, len(config.BrokerIdentities))
+	for _, uri := range config.BrokerIdentities {
+		allowed[uri] = struct{}{}
+	}
 	return &tls.Config{
-		MinVersion:   tls.VersionTLS12,
-		RootCAs:      roots,
+		MinVersion: tls.VersionTLS12,
+		RootCAs: roots.Clone(),
 		Certificates: []tls.Certificate{certificate},
-		ServerName:   serverName,
+		ServerName: serverName,
+		// Keep Go's standard chain, validity, EKU and DNS/IP verification
+		// enabled for this private Master-to-NATS connection. The callback
+		// adds the exact broker SPIFFE identity check; it does not replace TLS verification.
+		InsecureSkipVerify: false,
+		VerifyConnection: func(state tls.ConnectionState) error {
+			return verifyBrokerCertificate(state.PeerCertificates, roots, allowed, time.Now().UTC())
+		},
 	}, nil
 }
 
 // ConnectAndProbe establishes a TLS-only NATS connection and proves that the
-// mapped Master identity can publish and subscribe on the one permitted
-// health-probe subject. The returned connection has bounded reconnects.
+// mapped Master identity can publish and subscribe on its health-probe subject.
 func ConnectAndProbe(config Config) (*nats.Conn, error) {
 	tlsConfig, err := NewTLSConfig(config)
 	if err != nil {
@@ -100,7 +129,7 @@ func ConnectAndProbe(config Config) (*nats.Conn, error) {
 		nats.Name("Euryphos Master"),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("connect to local NATS broker using mandatory mTLS: %w", err)
+		return nil, fmt.Errorf("connect to configured NATS broker using mandatory mTLS: %w", err)
 	}
 	if err := Probe(connection); err != nil {
 		connection.Close()
@@ -161,21 +190,152 @@ func validateEndpoint(rawURL, serverName string) (string, string, error) {
 	if rawURL == "" {
 		rawURL = DefaultServerURL
 	}
-	if serverName == "" {
-		serverName = DefaultServerName
-	}
 	parsed, err := url.Parse(rawURL)
 	if err != nil || parsed.Scheme != "tls" || parsed.User != nil ||
-		parsed.Hostname() != "127.0.0.1" || parsed.Path != "" ||
-		parsed.RawQuery != "" || parsed.Fragment != "" {
-		return "", "", errors.New("NATS endpoint must be a tls://127.0.0.1:<port> URL without credentials, path or query")
+		parsed.Hostname() == "" || parsed.Path != "" || parsed.RawQuery != "" ||
+		parsed.ForceQuery || parsed.Fragment != "" || parsed.Opaque != "" {
+		return "", "", errors.New("NATS endpoint must be a tls://host:port URL without credentials, path or query")
 	}
 	port, err := strconv.Atoi(parsed.Port())
 	if err != nil || port < 1 || port > 65535 {
 		return "", "", errors.New("NATS endpoint must specify a valid TCP port")
 	}
-	if serverName != DefaultServerName {
-		return "", "", errors.New("NATS TLS server name must be exactly 127.0.0.1")
+	host := parsed.Hostname()
+	if net.ParseIP(host) == nil && !validDNSName(host) {
+		return "", "", errors.New("NATS endpoint host must be a valid IP address or lowercase DNS name")
+	}
+	if serverName == "" {
+		serverName = host
+	}
+	if net.ParseIP(serverName) == nil && !validDNSName(serverName) {
+		return "", "", errors.New("NATS TLS SNI name must be a valid IP address or lowercase DNS name")
 	}
 	return parsed.String(), serverName, nil
+}
+
+func validDNSName(value string) bool {
+	if len(value) == 0 || len(value) > 253 || strings.ToLower(value) != value ||
+		strings.HasSuffix(value, ".") || net.ParseIP(value) != nil {
+		return false
+	}
+	for _, label := range strings.Split(value, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, r := range label {
+			if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func validateBrokerIdentities(deploymentID string, values []string) error {
+	if len(values) == 0 || len(values) > maxBrokerIdentities {
+		return errors.New("broker SPIFFE identity allowlist must contain between 1 and 4096 identities")
+	}
+	seen := make(map[string]struct{}, len(values))
+	totalBytes := 0
+	for _, value := range values {
+		totalBytes += len(value)
+		if totalBytes > maxTrustBundleBytes {
+			return errors.New("broker SPIFFE identity allowlist exceeds 1 MiB")
+		}
+		parsed, err := url.Parse(value)
+		if err != nil || parsed.Scheme != "spiffe" || parsed.Host != "euryphos" ||
+			parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" ||
+			parsed.RawPath != "" || parsed.Opaque != "" {
+			return fmt.Errorf("invalid broker SPIFFE identity %q", value)
+		}
+		parts := strings.Split(parsed.Path, "/")
+		if len(parts) != 4 || parts[0] != "" || parts[3] != "nats" {
+			return fmt.Errorf("invalid broker SPIFFE identity %q", value)
+		}
+		identity := pki.Identity{
+			Purpose: pki.PurposeInternalServiceClient,
+			Service: "nats",
+			DeploymentID: parts[1],
+			NodeID: parts[2],
+		}
+		if err := identity.Validate(); err != nil || identity.DeploymentID != deploymentID ||
+			("spiffe://euryphos/" + identity.DeploymentID + "/" + identity.NodeID + "/nats") != value {
+			return fmt.Errorf("broker SPIFFE identity is invalid or belongs to another deployment: %q", value)
+		}
+		if _, exists := seen[value]; exists {
+			return fmt.Errorf("duplicate broker SPIFFE identity %q", value)
+		}
+		seen[value] = struct{}{}
+	}
+	return nil
+}
+
+func parseTrustBundle(bundle []byte) (*x509.CertPool, error) {
+	if len(bundle) == 0 || len(bundle) > maxTrustBundleBytes {
+		return nil, errors.New("NATS trust bundle is empty or exceeds 1 MiB")
+	}
+	remaining := bundle
+	roots := x509.NewCertPool()
+	count := 0
+	for len(bytes.TrimSpace(remaining)) > 0 {
+		remaining = bytes.TrimSpace(remaining)
+		block, rest := pem.Decode(remaining)
+		if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) != 0 {
+			return nil, errors.New("NATS trust bundle contains malformed or non-certificate PEM data")
+		}
+		certificate, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("parse NATS trust certificate: %w", err)
+		}
+		if !certificate.IsCA || !certificate.BasicConstraintsValid ||
+			certificate.KeyUsage&x509.KeyUsageCertSign == 0 {
+			return nil, errors.New("NATS trust bundle contains a non-signing CA certificate")
+		}
+		roots.AddCert(certificate)
+		count++
+		if count > 16 {
+			return nil, errors.New("NATS trust bundle contains too many CA certificates")
+		}
+		remaining = rest
+	}
+	if count == 0 {
+		return nil, errors.New("NATS trust bundle contains no CA certificates")
+	}
+	return roots, nil
+}
+
+func verifyBrokerCertificate(peerCertificates []*x509.Certificate, roots *x509.CertPool, allowed map[string]struct{}, now time.Time) error {
+	if len(peerCertificates) == 0 || roots == nil || len(allowed) == 0 {
+		return errors.New("NATS broker certificate verification inputs are incomplete")
+	}
+	leaf := peerCertificates[0]
+	if leaf.IsCA || !leaf.BasicConstraintsValid || leaf.KeyUsage&x509.KeyUsageCertSign != 0 ||
+		leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 {
+		return errors.New("NATS broker leaf is not a valid digital-signature end-entity certificate")
+	}
+	if len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != x509.ExtKeyUsageServerAuth ||
+		len(leaf.UnknownExtKeyUsage) != 0 {
+		return errors.New("NATS broker certificate must have ServerAuth-only EKU")
+	}
+	if len(leaf.URIs) != 1 || leaf.URIs[0] == nil {
+		return errors.New("NATS broker certificate must contain exactly one SPIFFE URI SAN")
+	}
+	if _, ok := allowed[leaf.URIs[0].String()]; !ok {
+		return errors.New("NATS broker SPIFFE identity is not in the provisioned allowlist")
+	}
+	intermediates := x509.NewCertPool()
+	for _, intermediate := range peerCertificates[1:] {
+		if !intermediate.IsCA || !intermediate.BasicConstraintsValid ||
+			intermediate.KeyUsage&x509.KeyUsageCertSign == 0 {
+			return errors.New("NATS broker certificate chain contains a non-signing intermediate")
+		}
+		intermediates.AddCert(intermediate)
+	}
+	if _, err := leaf.Verify(x509.VerifyOptions{
+		Roots: roots, Intermediates: intermediates, CurrentTime: now,
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}); err != nil {
+		return fmt.Errorf("NATS broker PKIX chain or validity verification failed: %w", err)
+	}
+	return nil
 }

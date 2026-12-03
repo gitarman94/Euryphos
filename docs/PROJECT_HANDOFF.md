@@ -9,7 +9,7 @@ This is the detailed continuation reference for architecture decisions, implemen
 
 ## Read this first — current project position
 
-**Latest work:** the deployment architecture is now recorded as three independently deployable components—Master, SQL and NATS—with arbitrary supported co-location/separation; an external SNI-aware L4 load balancer is optional and must pass NATS TLS through unchanged. Agent DEC-085 draft PR [#13](https://github.com/gitarman94/Euryphos-Agent/pull/13) contains a PKIX + exact SPIFFE broker-verifier prototype, routing-only SNI configuration and an explicit broker-node allowlist. It uses `InsecureSkipVerify=true` with a mandatory custom verifier, which conflicts with the current owner-approved DEC-053 prohibition; the prototype is PROPOSED, NOT APPROVED, and must not be merged or shipped until the owner clarifies that policy. Its tests are not a real NATS WSS protocol integration. The persistent Agent NATS/WSS runtime and Server remote/clustered NATS listener remain unimplemented. The SBOM pipeline now excludes Go toolchain/telemetry pseudo-modules and is being requalified. Normal heartbeat/check-in and full inventory intervals remain open owner decisions. Server refactoring PR [#55](https://github.com/gitarman94/Euryphos/pull/55) is 104 commits behind `main` and must not be merged as-is.
+**Latest work (2026-12-03):** Server PR [#56](https://github.com/gitarman94/Euryphos/pull/56) carries the inventory/group source-boundary extraction on current `main`, with a regression test for dynamic membership removal when a rule attribute is cleared. Its first fresh CI run exposed an invalid test assumption: `devices.os_family` is `NOT NULL`; the test has been corrected to clear the value to an empty string, and the rerun is pending. Server PR [#57](https://github.com/gitarman94/Euryphos/pull/57) adds optional topology-aware Master-to-NATS native TLS endpoint/SNI/exact broker SPIFFE configuration. Both Go validation and the FOSS supply-chain job passed on its latest observed head; documentation updates after that run still require revalidation. Both PRs remain draft and unmerged pending complete CI on their final heads. Agent DEC-085 draft PR [#13](https://github.com/gitarman94/Euryphos-Agent/pull/13) contains a custom broker verifier using `InsecureSkipVerify=true`; this conflicts with the owner-approved DEC-053 prohibition and is PROPOSED, NOT APPROVED. Do not merge or ship it. The persistent Agent NATS/WSS runtime, remote/clustered NATS listener, arbitrary Setup topology, remote SQL and load-balancer provisioning remain unimplemented. Normal heartbeat/check-in and full inventory intervals remain open owner decisions.
 
 | Topic | Snapshot |
 |---|---|
@@ -20,7 +20,7 @@ This is the detailed continuation reference for architecture decisions, implemen
 | **Current Agent code** | Legacy HTTP enrollment/heartbeat/job polling. Agent-to-NATS messaging is not implemented |
 | **Enrollment correction** | No manual device approval after valid authorized enrollment; current pending/Approve code is a known mismatch |
 | **HTTPS work** | Mandatory HTTPS-only browser/API/Setup ingress and first-run TLS are committed to `main`; all Server CI checks passed in run [47198769868](https://github.com/gitarman94/Euryphos/actions/runs/47198769868). Debian 13 qualification remains |
-| **Immediate engineering focus** | Resolve the DEC-053 prohibition versus the proposed `InsecureSkipVerify` custom verifier before adopting any broker TLS implementation; then implement persistent NATS WSS and real NATS protocol integration, configurable Master/SQL/NATS endpoints and topology-aware NATS deployment. Agent draft PR [#13](https://github.com/gitarman94/Euryphos-Agent/pull/13) remains a proposal, not an approved implementation. Server draft PR [#55](https://github.com/gitarman94/Euryphos/pull/55) is 104 commits behind `main` and must not be merged as-is; re-evaluate its extraction against current source before reusing it. |
+| **Immediate engineering focus** | Validate Server branch `feat/topology-aware-nats-client` and complete topology-aware broker listener/Setup support without changing Agent DEC-053 trust rules. Master-to-NATS uses standard TLS hostname verification plus exact broker SPIFFE verification; Agent no-DNS-match WSS remains blocked pending a compliant Go TLS solution. Agent draft PR [#13](https://github.com/gitarman94/Euryphos-Agent/pull/13) remains a proposal, not an approved implementation. Server draft PR [#55](https://github.com/gitarman94/Euryphos/pull/55) is 104 commits behind `main` and must not be merged as-is; re-evaluate its extraction against current source before reusing it. |
 
 **Choose the right reference:**
 
@@ -2130,3 +2130,45 @@ Validation:
 ## DEC-086 FOSS SBOM and vulnerability tooling — CI implementation (2026-12-03)
 
 Both Server and Agent now have a pinned supply-chain CI script. Syft v1.57.2 and Grant v0.7.0 are downloaded from official Anchore releases; checksum-manifest digests are pinned and both archives and official release SBOM assets are verified. govulncheck v1.10.0 is installed from an exact Go module version. CI generates SPDX JSON and CycloneDX JSON source SBOMs, checks project and scanner release SBOMs with Grant against an explicit fail-closed permissive-license policy, and retains reports for 90 days. govulncheck produces a machine-readable JSON report; findings are report-only until baseline and waiver policy review. Tool code licenses are Syft/Grant Apache-2.0 and govulncheck BSD-3-Clause. The Go vulnerability database is CC-BY-4.0; attribution is required if its records are redistributed. CI has been triggered but is not yet validated until both workflows complete and license reports are reviewed.
+
+
+## PR #57 integration-test correction — 2026-12-03
+
+The current-head CI run exposed a real integration-test fixture defect after the Master NATS client began requiring an explicit broker SPIFFE allowlist: `TestConnectAndProbeAgainstPinnedNATSServer` constructed its test client without `BrokerIdentities`. Unit tests, `go test ./...`, `go vet ./...` and packaging had passed, but the real pinned-NATS mTLS integration gate correctly rejected the incomplete test configuration.
+
+Corrected `internal/natsclient/client_integration_test.go` to supply the exact broker identity already used to issue the test server certificate: `spiffe://euryphos/integration-deployment/master-01/nats`. This changes only the integration fixture; it does not weaken production validation or relax the broker allowlist requirement.
+
+Correction commit: `2e696e0c98ff35cdaef1c74a1d21892ce24cb1f2`. CI for this corrected head must complete before PR #57 can be considered validated. The branch remains 20 commits ahead of main and 0 behind; no upstream merge conflict is present.
+
+
+## DEC-086 supply-chain gate correction — 2026-12-03
+
+The first corrected PR #57 CI run passed the complete Go validation job, including the real pinned-NATS mTLS integration test, but failed the supply-chain job. The failure was in the license inventory construction: the script merged the Server's own Go modules with the transitive module graphs extracted from Syft, Grant and govulncheck into one synthetic source tree. Grant then reported 3,450 packages, including large numbers of packages with no discovered license metadata. This did not establish that the tools were non-FOSS; it made the product dependency gate conflate unrelated inventories and did not give a useful, attributable result.
+
+**Correction committed:** `scripts/ci-sbom.sh` now stages only the exact modules selected by the Server's `go.mod` for the product dependency gate. Syft and Grant are checked independently against their checksum-verified official release SBOMs; govulncheck is checked against the SBOM generated from the exact pinned installed binary. Each inventory has a separate Grant report and remains subject to the same strict allow-list, with no unlicensed/unknown packages silently exempted.
+
+The original official release SBOM downloads and checksum verification are retained. The product SPDX/CycloneDX reports and machine-readable govulncheck report are also retained. This is a correction to scan scope, not an approval of any license: if an individual scanner SBOM still contains unlicensed or unapproved packages, the gate must fail and those packages must be reviewed.
+
+**Correction commits:** `bdaeec15705b7206f2a1dd5112af6a1524675788`, `21cbec37d2b69918ae0c30dab37a53789e7460f6`, `ee90879c8cb7ae0b4ea78281933b2ee8efed0c30`. Fresh CI is required; do not merge PR #57 until all separate inventory checks pass.
+
+
+### DEC-086 follow-up — exact Go dependency inventory (2026-12-03)
+
+The next CI run showed that copying dependency source repositories into a synthetic scan directory still pulled in their nested GitHub workflows, examples and unrelated manifests. The license gate now uses Syft's Go cataloger against the actual repository `go.mod`, with local Go module-cache license lookup enabled. The full repository SPDX/CycloneDX SBOMs remain unchanged and are retained separately.
+
+The Go dependency SBOM includes the Euryphos root module, which is not a third-party dependency and has its own commercial-use license model. The Grant input is derived from that SBOM by removing only the single Euryphos root package and its relationships; the root package remains in the full SBOM. The script fails unless exactly one root package is present.
+
+One transitive module, `c2sp.org/CCTV/age@v0.0.0-20240306222714-3ec4d716e805`, has no license file in its Go module subdirectory. The official C2SP manual states that code and data in the C2SP repository are BSD 1-Clause licensed. This exact package/version is recorded in `.github/sbom-license-overrides.json`; BSD-1-Clause was added to the explicit allow-list. The script requires the override to match exactly one package and writes both the declared and concluded SPDX license fields. Evidence: https://c2sp.org/-/manual
+
+**Still pending:** fresh CI must prove the product dependency gate passes and separately evaluate Syft, Grant and govulncheck SBOMs. No scanner is accepted until its own SBOM passes the unchanged strict policy.
+
+
+### DEC-086 follow-up — scanner dependency FOSS evidence (2026-12-03)
+
+The first independent scanner-license scan correctly failed closed: Syft's Go module cataloger associated documentation, embedded license notices and generated data with several Go code packages, producing unknown LicenseRef values or unrelated documentation-license matches. It also surfaced FOSS copyleft licenses that the initial allow-list did not yet include.
+
+This is not resolved by ignoring packages or relaxing the gate globally. The pipeline now records exact scanner, module and version overrides in .github/scanner-license-overrides.json. Each override includes its upstream evidence URL and rationale; the script requires exactly one matching package in the corresponding scanner SBOM before applying the code-license expression. Dependencies remain separately represented in the same scanner SBOM.
+
+The reviewed set includes Apache-2.0, MIT, BSD variants, MPL-2.0, GPL-2.0-only/or-later, Unicode-DFS-2016, Unlicense/public-domain material and the documented SQLite/modernc third-party notices. CC-BY documentation matches are not treated as software-code licenses. The allow-list now includes the identified FOSS license families; unknown or non-FOSS licenses still fail closed. No package is ignored.
+
+Still pending: fresh CI must prove both Syft and Grant dependency inventories pass the policy independently, then complete govulncheck. If additional scanner dependencies fail, review exact upstream evidence before adding any further override.
