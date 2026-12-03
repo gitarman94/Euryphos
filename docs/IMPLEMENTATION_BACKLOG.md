@@ -859,7 +859,7 @@ These are requirements, not implementation claims. Detailed decisions and open i
 
 ## Open gates; do not guess
 
-- [ ] Decide if NATS over WSS satisfies the owner HTTPS-only requirement. Native NATS/TLS is not HTTPS. The desired NATS path must support persistent Agent messaging and carry policy/package bytes through NATS or its JetStream Object Store.
+- [x] Agent transport decision: native NATS/TLS is approved under DEC-053; WSS is not selected. HTTP-based browser/admin/Setup surfaces use HTTPS under DEC-052.
 - [ ] Define approval requirements, second-person approval, MFA step-up, notification, waiver authority and per-action/task propagation.
 - [ ] Define behavior when devices leave a policy-target group.
 - [ ] Define whether policy withdrawal reverses system changes or only removes policy-owned files/state.
@@ -875,17 +875,18 @@ These are requirements, not implementation claims. Detailed decisions and open i
 
 **OWNER-APPROVED:** NATS is the selected messaging platform for the current Euryphos architecture. Broker selection is not an open task. See [Owner Decisions and Open Questions](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md), section H.
 
-- [ ] Resolve whether NATS over WSS satisfies the owner's HTTPS requirement or whether literal HTTP/2 HTTPS/gRPC transport is required. Keep NATS as the selected broker while resolving this protocol question.
-- [ ] Define Core NATS versus JetStream usage for transient and durable traffic.
-- [ ] Evaluate JetStream Object Store for chunked policy/package content.
+- [x] Agent transport: native NATS/TLS approved under DEC-053; no WSS/gRPC transport decision remains open.
+- [x] Core NATS for transient live events; JetStream for durable instructions, acknowledgements and results.
+- [x] JetStream Object Store selected for chunked policy/instruction package content.
+- [ ] Implement the approved Core NATS, JetStream and Object Store architecture; topology, retention, replication, subject ACLs and capacity remain engineering work.
 - [ ] Define immutable object keys and preserve policy revision history in Euryphos authoritative state.
 - [ ] Design message subjects, per-Agent authorization, group fan-out, acknowledgements, TTL, deduplication, backpressure and reconnect recovery.
 - [ ] Benchmark the selected NATS architecture with realistic Agent traffic and failure scenarios before making capacity claims.
 - [ ] Do not spend implementation effort benchmarking broker alternatives unless measured requirements expose a concrete NATS limitation and the owner reopens the decision.
 - [ ] Benchmark persistent connections, steady-state heartbeat/inventory traffic, policy fan-out, chunked object transfer, reconnect storms, acknowledgements, offline delivery and recovery.
 - [ ] Measure CPU, RAM per connection, throughput, p95/p99 latency, queue growth, reconnect recovery, duplicate/redelivery behavior and operational cost.
-- [ ] Define Core NATS versus JetStream usage. Use durable semantics for work/results that must survive disconnection; do not assume Core NATS alone provides offline delivery.
-- [ ] Evaluate JetStream Object Store for chunked policy payloads. Keep package revisions immutable by object key and preserve authoritative revision history in Euryphos. Always verify application signatures on the Agent.
+- [ ] Implement and test the approved Core NATS/JetStream boundary. Use durable semantics for work/results that must survive disconnection; Core NATS alone does not provide offline delivery.
+- [ ] Implement JetStream Object Store chunked policy payload transfer. Keep package revisions immutable by object key and preserve authoritative revision history in Euryphos. Always verify application signatures on the Agent.
 - [ ] Do not introduce Kafka/Pulsar as primary Agent connection infrastructure absent measured need; consider them later for separate telemetry/event-stream analytics if justified.
 
 No vendor connection-count claim is a substitute for Euryphos-specific capacity qualification.
