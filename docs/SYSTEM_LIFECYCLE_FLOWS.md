@@ -43,7 +43,7 @@ For scale, use multiple independent NATS clusters rather than one enormous flat 
 
 NATS' default `max_connections` is 65,536 active client connections **per server process**. It is configurable and is not a universal hard limit or a million-client-per-node promise. Practical capacity depends on file descriptors, memory, TCP buffers, TLS handshake/reconnect rate, CPU, packet rate and message throughput. One NIC and one listening TCP port can serve many simultaneous connections; NIC count is driven by throughput, redundancy and network design, not one NIC per Agent.
 
-The Agent validates the NATS server certificate against a dedicated NATS trust root provisioned locally. It verifies the chain, validity and server-authentication purpose but does **not** perform hostname matching. Do not disable certificate validation or use `InsecureSkipVerify`; implement explicit chain/EKU verification without a DNS-name check. The NATS trust root must be scoped to NATS broker certificates; it must not be a general-purpose CA. Agent authentication is per-device and revocable, with per-device subject authorization. The exact bootstrap credential/recovery mechanism remains open and must not permit anonymous enrollment or shared fleet credentials.
+The Agent validates the NATS server certificate against a dedicated NATS trust root provisioned locally. It verifies the chain, validity and server-authentication purpose but does **not** perform hostname matching. Do not disable certificate validation or use `InsecureSkipVerify`; implement explicit chain/EKU verification without a DNS-name check. The NATS trust root must be scoped to NATS broker certificates; it must not be a general-purpose CA. Normal Agent authentication is a unique Server-issued per-device X.509 certificate, with strict per-device subject authorization. **Initial bootstrap uses the owner-approved reusable shared credential shipped in the installer/package or XML configuration.** It is deliberately extractable and authorizes only restricted enrollment; it is never a normal Agent identity and does not grant fleet, other-device, arbitrary Server API, command, Agent-to-Agent or relay/proxy access. Credential scope, rotation and abuse controls remain open; lost-device identity recovery is a separate open decision.
 
 **CURRENT IMPLEMENTATION:** the Agent still uses HTTP(S) request/response and polls for jobs. The server's NATS runtime is loopback-only and the Master has an internal mTLS health probe only. Agent connections, business subjects, durable reconnection/replay, remote brokers, cluster/gateway topology and scale qualification do not exist yet. This reference distinguishes the owner-approved target from those current facts.
 
@@ -89,11 +89,11 @@ For asynchronous work, distinguish queueing, claim, execution and verified resul
 2. The Agent loads its dedicated NATS trust root and bootstrap/device credentials from protected local storage.
 3. The Agent opens an outbound TLS connection to one of its configured NATS broker addresses.
 4. It validates the broker certificate chain, validity and server-authentication purpose against the dedicated trust root. It deliberately does not perform hostname matching.
-5. NATS authenticates the Agent's unique device identity and enforces permissions scoped to that device's subjects. A shared fleet credential is prohibited.
+5. NATS authenticates a unique Server-issued device certificate for normal Agent operation and enforces permissions scoped to that device's subjects. During first enrollment only, the package-shared bootstrap credential is accepted on a separate restricted bootstrap path; it cannot authenticate as a normal device or subscribe to ordinary device subjects.
 6. The Agent subscribes to its device-scoped command/policy subjects and publishes its connect/resume event.
 7. The Master receives the event through NATS, validates the device state and reconciles any durable work from the database.
 
-The exact first-enrollment credential and recovery process remain an open implementation design item. Enrollment must be authenticated and restricted; successful authorized enrollment must not require manual device approval.
+**First enrollment is owner-decided:** the reusable package-shared credential authorizes restricted enrollment only; its exact scope, rotation, quota and abuse controls remain open. **Existing-device identity recovery is still open** and must use a separately designed, audited recovery proof. Enrollment is authenticated and restricted; successful authorized new enrollment does not require manual device approval.
 
 #### Live message flow
 
@@ -367,11 +367,13 @@ Handoff redemption and PKI audit receipts currently still use HTTP port 80 throu
 
 ### Enrollment request and identity receipt
 
-**OWNER-APPROVED TARGET (DEC-053):** an already-installed Agent initiates enrollment over its outbound NATS/TLS connection. It uses a restricted, authenticated bootstrap identity; publishes device metadata and enrollment proof; and receives the resulting device UUID, device identity and scoped permissions through a NATS response. The exact bootstrap credential and lost-credential recovery mechanism remain an open design item. The enrollment request must not be anonymous, and the Agent must not share one fleet credential with other devices.
+**OWNER-APPROVED TARGET (DEC-053/071/072):** an already-installed Agent initiates enrollment over its outbound NATS/TLS connection. The same installer/package works for Configuration Manager distribution, manual installation and non-domain-joined endpoints; no CM-to-Euryphos API integration or per-machine token delivery is required. The Agent presents the reusable shared bootstrap credential only on the restricted enrollment path. Treat it as extractable: package holders may simulate enrollment and create bogus new device records or consume enrollment resources. This does not grant access to existing devices, fleet data, other Server APIs, command authority, Agent-to-Agent traffic or network relay/proxy capability. The exact credential scope and lifecycle remain open under DEC-071; existing-device recovery is separate under DEC-015/044.
+
+After a valid bootstrap request, the Server—not the Agent—allocates a new permanent Euryphos device UUID. The Agent generates its private key locally and submits a CSR bound to that UUID. The Server validates and signs the CSR and issues a unique device certificate. The UUID is the certificate's cryptographic identity; a hardware serial or best available platform/VM identifier is a signed attribute, and the CA-assigned certificate serial is a separate identifier. No hardware identifier or client-supplied UUID may be used to claim an existing device identity. The Agent switches to normal NATS/TLS using its individual certificate. The bootstrap exchange must return only a response bound to that enrollment request; shared bootstrap clients must not be able to subscribe to or decrypt another Agent's enrollment response.
 
 After successful authorized enrollment, the Agent authenticates with its unique, revocable device identity. The broker maps that identity to the device's permitted subjects. The Master creates/updates durable device state in the database and records an audit event. There is no second human approval gate after valid authorized enrollment.
 
-**CURRENT IMPLEMENTATION:** enrollment still uses the HTTPS machine API and creates a pending device that requires Console approval. This implementation is inconsistent with DEC-016 and DEC-053. The NATS bootstrap/enrollment flow and removal of the manual gate are not yet implemented.
+**CURRENT IMPLEMENTATION — TRANSITIONAL MISMATCH:** enrollment still uses the HTTPS machine API, per-device bearer credentials and pending records that require Console approval. Replace this with the approved NATS bootstrap exchange, Server-assigned UUID, local key/CSR generation and immediate individual certificate issuance. Remove the manual gate. Do not expand the legacy HTTP enrollment flow.
 
 ### Device revocation and duplicate identity handling
 
@@ -388,7 +390,7 @@ After successful authorized enrollment, the Agent authenticates with its unique,
 5. The Server returns the public leaf-plus-intermediate chain.
 6. The Agent checks identity, EKU, validity, issuer chain and public-key/private-key match, then stores the certificate chain separately from the private key and JSON configuration.
 
-**Current implementation gate:** certificate issuance is currently restricted to an approved device. That gate must be updated with the manual pending/approval behavior above; it must not be mistaken for an endpoint installation mechanism.
+**Current implementation gate — transitional:** certificate issuance currently depends on a legacy approved-device state and HTTPS bearer credential. The NATS target issues after valid restricted bootstrap without a second approval. Preserve CSR/key/certificate validation and audit, but remove the legacy approval dependency when migrating.
 
 Windows DPAPI-backed and macOS Keychain-backed private-key lifecycles are not complete. Do not assume the Linux file-based identity workflow is implemented on those platforms.
 
@@ -398,7 +400,7 @@ Windows DPAPI-backed and macOS Keychain-backed private-key lifecycles are not co
 
 The broker verifies the Agent identity; the Agent separately verifies the broker certificate using its dedicated NATS CA root (chain, validity and server-authentication purpose, without hostname matching). These are separate trust directions and must use purpose-specific material. A valid broker certificate does not authenticate the Agent, and a valid Agent certificate does not replace server-certificate verification.
 
-Initial enrollment uses a restricted bootstrap credential. After identity issuance, the Agent uses a unique revocable device identity. DEC-015 retains the exact bootstrap credential/recovery method as an open design detail. Successful authorized enrollment must not lead to a pending/Approve workflow.
+Initial enrollment uses the reusable shared package bootstrap credential on the restricted NATS enrollment path (DEC-071). It is extractable and bootstrap-only. After identity issuance, the Agent uses its unique revocable Server-issued X.509 certificate. The exact shared credential scope/rotation and abuse thresholds remain open; recovery of an existing identity is handled separately. Successful authorized enrollment must not lead to a pending/Approve workflow.
 
 **CURRENT IMPLEMENTATION:** the Agent still sends bearer-authenticated HTTP(S) requests to the machine API. The optional dedicated Agent mTLS API listener validates a client certificate but remains disabled pending qualification. NATS currently accepts only the Master internal-service identity for a loopback health probe. Neither current path implements the target Agent-to-NATS authorization contract.
 
@@ -607,7 +609,7 @@ Certificate renewal is a separate lifecycle; staging, proof-of-possession activa
 | Master internal-service client | Master to local NATS mTLS client identity. |
 | NATS internal-service server | NATS TLS server identity. |
 | NATS internal-service client | Prepared internal service / cluster-client role; not general Agent identity. |
-| Endpoint device | Per-device client-auth identity for the dedicated Agent mTLS API. |
+| Endpoint device | Unique per-device X.509 client-auth identity for normal Agent NATS/TLS authentication, with UUID-bound device subjects. The existing dedicated Agent HTTP mTLS API is transitional implementation groundwork only. |
 
 X.509 validation checks the certificate chain, validity period, key pair, SAN identity, role-specific EKU/key usage and strength. A valid certificate for one purpose must not be accepted as a different purpose. CA signing keys and leaf private keys are not exposed to the Maintenance UI.
 
@@ -743,8 +745,8 @@ Gap assessment based on the 2026-12-02 source and qualification checkpoints. Con
 
 ### Priority 1 — Implement authenticated NATS Agent connection and enrollment
 
-- Design and implement restricted first-enrollment authentication and recovery. No anonymous enrollment, shared fleet credential or second manual device-approval step.
-- Bind each Agent's unique revocable identity to one device record and NATS permissions scoped to that device's subjects.
+- Implement the owner-approved restricted NATS enrollment using the reusable shared package bootstrap credential. Treat the credential as extractable and bootstrap-only; no CM API or per-machine token delivery. Define scope, rotation, revocation, quotas, rate limits, abuse monitoring and request/reply isolation. Existing-device identity recovery remains separate. No anonymous enrollment or second manual device-approval step.
+- Bind each Agent's unique Server-assigned UUID and individually issued X.509 certificate to one device record. Enforce per-device NATS subjects and Server-side authorization: own-device inventory/results and explicitly assigned work only; no fleet queries, cross-device access/commands, Agent-to-Agent communication or relay/proxy.
 - Provision a dedicated NATS server trust root on the Agent; validate chain, validity and server-authentication purpose without hostname matching.
 - Verify that a device cannot publish as or subscribe to another device, and that revoked/expired identities lose broker access.
 - Preserve the existing endpoint key/CSR/certificate work as identity groundwork, but do not treat the direct HTTP mTLS listener as the final Agent transport.
