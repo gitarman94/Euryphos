@@ -916,12 +916,12 @@ Open design work: remote database backend and partition keys; NATS broker node/c
 
 ## Inventory and dynamic-group reconciliation correction — 2026-12-03
 
-Inventory persistence/history and dynamic/static machine-group handlers are separated into focused Server source files. For dynamic membership, reconciliation inserts a membership when the correlated device matches and removes that exact membership when the device no longer matches. Rule fields are qualified to the `devices` table; empty or SQL NULL values do not match. The regression test covers clearing `os_family`. This refactor is proposed in PR #58 on top of current main; automated checks and target qualification remain distinct.
+Inventory persistence/history and dynamic/static machine-group handlers are separated into focused Server source files. For dynamic membership, reconciliation inserts a membership when the correlated device matches and removes that exact membership when the device no longer matches. Rule fields are qualified to the `devices` table; empty or SQL NULL values do not match. The regression test covers clearing `os_family`. This refactor merged in PR #58 as `b60ed421b4f88140fa69d4a410d476b0bda4f91f`; automated checks passed, while live deployment qualification remains distinct.
 
 
 ## Dynamic-group empty-value semantics — 2026-12-03
 
-Every dynamic-group rule predicate now requires a non-empty, non-NULL inventory attribute before evaluating its operator. This prevents a blank field from being treated as a match by `ne`. Reconciliation inserts membership only for a matching device and removes the exact device/group membership when that same device no longer matches. Regression coverage includes clearing `os_family` and checking the cleared field against a not-equal rule. The first PR #58 CI run exposed malformed Go string concatenation in the cleanup SQL; corrected code awaits a fresh full validation run.
+Every dynamic-group rule predicate now requires a non-empty, non-NULL inventory attribute before evaluating its operator. This prevents a blank field from being treated as a match by `ne`. Reconciliation inserts membership only for a matching device and removes the exact device/group membership when that same device no longer matches. Regression coverage includes clearing `os_family` and checking the cleared field against a not-equal rule. The first PR #58 CI run exposed malformed Go string concatenation in the cleanup SQL. The correction passed full validation and supply-chain checks in [run 47226328604](https://github.com/gitarman94/Euryphos/actions/runs/47226328604); PR #58 merged as `b60ed421b4f88140fa69d4a410d476b0bda4f91f`.
 
 
 ## Verified changes merged — 2026-12-03
