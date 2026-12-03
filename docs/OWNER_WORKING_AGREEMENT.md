@@ -184,6 +184,7 @@ The Server's SQLite state is authoritative for instruction state, expiry and can
 
 ## Supply-chain and SBOM tooling
 - Any SBOM, vulnerability-scanning or license-analysis tool adopted by Euryphos must be fully FOSS; prefer Apache-2.0, BSD-3-Clause or MIT and review each tool's full dependency license inventory.
-- Initial build/release toolchain: Syft (Apache-2.0) to generate SPDX/CycloneDX SBOMs, Grype (Apache-2.0) for vulnerability scanning, Grant (Apache-2.0) for component-license policy, and govulncheck (BSD-3-Clause) for Go vulnerability reachability.
+- Baseline build/release tools: Syft (Apache-2.0) for SPDX/CycloneDX SBOM generation, Grant (Apache-2.0) for component-license policy, and govulncheck (BSD-3-Clause) for Go vulnerability reachability. The Go vulnerability database records are CC-BY 4.0 and require attribution.
+- Grype (Apache-2.0) remains a conditional scanner: use only after auditing the license of every enabled vulnerability feed and excluding non-commercial/no-derivatives/commercial-scanner-restricted feeds unless separately licensed. Do not assume the aggregated Grype database inherits the scanner's Apache license.
 - Keep scanners as external CI/release tools, not Server/Agent runtime dependencies. Pin and verify tool releases. Do not require source or customer endpoint data to be uploaded to a vendor-hosted scanner.
 - Endpoint-side SBOM collection is a separate qualification gate; do not assume a build-artifact scanner gives complete Windows installed-program inventory.
