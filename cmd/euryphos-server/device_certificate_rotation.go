@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gitarman94/euryphos/internal/pki"
@@ -40,12 +41,12 @@ func (s *Server) stageDeviceCertificateRenewal(w http.ResponseWriter, r *http.Re
 	}
 	defer tx.Rollback()
 
-	var deviceStatus, mergedInto, previousFingerprint, currentExpiry, currentRevokedAt string
+	var deviceStatus, mergedInto, previousFingerprint, currentExpiry, currentRevokedAt, currentChain string
 	err = tx.QueryRowContext(r.Context(), `SELECT d.status, COALESCE(d.merged_into, ''),
-		c.fingerprint_sha256, c.expires_at, COALESCE(c.revoked_at, '')
+		c.fingerprint_sha256, c.expires_at, COALESCE(c.revoked_at, ''), c.certificate_chain_pem
 		FROM devices d JOIN device_certificate_identities c ON c.device_id = d.id
 		WHERE d.id = ?`, deviceID,
-	).Scan(&deviceStatus, &mergedInto, &previousFingerprint, &currentExpiry, &currentRevokedAt)
+	).Scan(&deviceStatus, &mergedInto, &previousFingerprint, &currentExpiry, &currentRevokedAt, &currentChain)
 	if errors.Is(err, sql.ErrNoRows) {
 		write(w, http.StatusUnauthorized, response{"error": "approved_active_device_certificate_required"})
 		return
@@ -56,6 +57,19 @@ func (s *Server) stageDeviceCertificateRenewal(w http.ResponseWriter, r *http.Re
 	}
 	if deviceStatus != "approved" || mergedInto != "" || currentRevokedAt != "" {
 		write(w, http.StatusUnauthorized, response{"error": "approved_active_device_certificate_required"})
+		return
+	}
+	if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 || len(r.TLS.VerifiedChains) == 0 {
+		write(w, http.StatusUnauthorized, response{"error": "current_device_certificate_required"})
+		return
+	}
+	presentedDigest := sha256.Sum256(r.TLS.PeerCertificates[0].Raw)
+	if !strings.EqualFold(hex.EncodeToString(presentedDigest[:]), previousFingerprint) {
+		write(w, http.StatusUnauthorized, response{"error": "current_device_certificate_changed"})
+		return
+	}
+	if err := validateDeviceCertificateRenewalUsesNewKey(csrPEM, []byte(currentChain)); err != nil {
+		write(w, http.StatusBadRequest, response{"error": "device_certificate_renewal_key_not_rotated"})
 		return
 	}
 	expiry, err := time.Parse(time.RFC3339Nano, currentExpiry)
@@ -102,8 +116,9 @@ func (s *Server) stageDeviceCertificateRenewal(w http.ResponseWriter, r *http.Re
 			return
 		}
 		metadata, validationErr := inspectIssuedEndpointCertificate(deviceID, []byte(storedChain))
+		keyValidationErr := validateIssuedDeviceCertificateMatchesCSR(csrPEM, []byte(storedChain))
 		stagedExpiry, parseErr := time.Parse(time.RFC3339Nano, expiresAt)
-		if validationErr != nil || parseErr != nil ||
+		if validationErr != nil || keyValidationErr != nil || parseErr != nil ||
 			metadata.FingerprintSHA256 != storedFingerprint ||
 			metadata.SerialNumber != storedSerial ||
 			!metadata.ExpiresAt.Equal(stagedExpiry) || !now.Before(stagedExpiry) || !stagedExpiry.After(expiry) {
@@ -141,6 +156,10 @@ func (s *Server) stageDeviceCertificateRenewal(w http.ResponseWriter, r *http.Re
 	certificateChain, err := issuer(deviceID, csrPEM, now)
 	if err != nil {
 		write(w, http.StatusServiceUnavailable, response{"error": "device_certificate_renewal_issuance_unavailable"})
+		return
+	}
+	if err := validateIssuedDeviceCertificateMatchesCSR(csrPEM, certificateChain); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "issued_device_certificate_key_mismatch"})
 		return
 	}
 	metadata, err := inspectIssuedEndpointCertificate(deviceID, certificateChain)
