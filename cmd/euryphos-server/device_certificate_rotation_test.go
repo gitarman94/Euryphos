@@ -76,7 +76,7 @@ func newEndpointRenewalCSRWithKey(t *testing.T, deviceID string, privateKeyPEM [
 	uri, err := url.Parse("urn:euryphos:device:" + deviceID)
 	if err != nil { t.Fatal(err) }
 	template := &x509.CertificateRequest{
-		Subject: pkix.Name{CommonName: "Euryphos agent endpoint-device"},
+		Subject: pkix.Name{CommonName: "Euryphos agent " + string(pki.PurposeEndpointDevice)},
 		URIs: []*url.URL{uri},
 	}
 	der, err := x509.CreateCertificateRequest(rand.Reader, template, privateKey)
