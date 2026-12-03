@@ -16,53 +16,25 @@ Euryphos is a self-hosted systems-management platform for **Linux and Windows en
 - **A record of change** — device history, job outcomes and administrative audit events.
 - **Self-hosted control** — run the Server on your own Debian 13 host or Proxmox container; no Docker Compose requirement.
 
-## How communication works
-
-### Current code
-
-This is the communication path that exists in the repositories today:
+## Manage the whole fleet
 
 ~~~mermaid
 flowchart LR
-    Admin["IT administrator browser"] -->|"Web requests"| Web["Server Console and API"]
-    Web <-->|"Read and write device, job,
-and audit records"| DB[("Local SQLite")]
-    Agent["Agent on each endpoint"] -->|"HTTPS: enrollment, heartbeat,
-inventory and job polling/results"| API["Server Agent API"]
-    API <-->|"Read and write device,
-job and result records"| DB
-    NATS["Local NATS service"] ---|"Currently: Master health probe only"| Master["Server NATS health client"]
+    Admin["IT team"] --> Fleet["One fleet view"]
+    Fleet --> Inventory["See devices, hardware,
+OS, software and status"]
+    Inventory --> Groups["Group and target
+the right computers"]
+    Groups --> Actions["Run controlled
+management tasks"]
+    Actions --> Results["Review results
+and activity history"]
 ~~~
 
-**Important:** Agents still use the legacy HTTPS API and job polling. NATS is present as an internal service, but endpoint commands and inventory are **not** being carried over NATS yet.
-
-### Approved target: Agent messaging over NATS/TLS
-
-This is the intended replacement for Agent polling. The arrows show the actual message direction and what each side sends:
-
-~~~mermaid
-flowchart TB
-    Admin["IT administrator browser"] -->|"HTTPS requests"| API["Server Console and API"]
-    API -->|"Authenticate, authorize,
-create command or policy"| Service["Server device and job services"]
-    Service -->|"One transaction: save job,
-audit entry and outbound record"| DB[("Local SQLite")]
-    DB -->|"Unsent outbound records"| Publisher["Server NATS publisher"]
-    Publisher -->|"Publish command to that device's
-permitted NATS subject"| Broker["NATS broker"]
-    Agent["Agent on endpoint"] <-->|"One persistent outbound TLS connection;
-receive only its authorized commands"| Broker
-    Agent -->|"Heartbeat, inventory, telemetry,
-acknowledgement, progress and result"| Broker
-    Broker -->|"Route device events"| Consumer["Server NATS event consumer"]
-    Consumer -->|"Verify device identity and subject;
-reject duplicates; record outcome"| DB
-    DB -->|"Current fleet state and job history"| API
-~~~
-
-The Server database is authoritative. A committed job must be recorded before it is published; the Agent must journal received work and its outcome locally. Acknowledgements, duplicate detection and replay after reconnect prevent transient broker or network failures from silently losing work or applying the same command twice.
-
-**This target is not implemented yet.** The Agent-to-NATS connection, per-device credentials and subject permissions, Server message handlers, durable delivery/replay and reconnect recovery remain engineering work. The diagram describes the approved design, not current product capability.
+- **Know what you have** — see endpoint inventory and current status in one place.
+- **Find the right devices** — organize systems into groups and target the machines that need attention.
+- **Take controlled action** — run supported management tasks and see which devices succeeded or failed.
+- **Keep a record** — review device history, job outcomes and administrative activity.
 
 ## What is available today?
 
