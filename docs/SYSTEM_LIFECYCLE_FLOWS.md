@@ -208,51 +208,27 @@ The installer removes retired `EURYPHOS_LISTEN`, `EURYPHOS_API_LISTEN` and `EURY
 
 ~~~mermaid
 flowchart TD
-    Install["Installer prepares protected PKI layout"]
-    Inspect["Inspect Master key, certificate chain and trust bundle"]
-    State{"PKI slot state"}
-    Existing["All three exist: preserve them; never overwrite"]
-    Empty["All three absent: create first-run bootstrap material"]
-    Partial["Only some exist: stop and require explicit Setup recovery"]
-    CA["Generate temporary P-256 bootstrap CA"]
-    Leaf["Issue non-CA Master HTTPS leaf with exact DNS/IP SANs"]
-    Persist["Store leaf private key, leaf+CA chain, and CA-only trust bundle"]
-    Wipe["Discard temporary CA signing key"]
+    Install["Setup prepares protected PKI layout"]
+    Inspect["Inspect Master private key, certificate and trusted CA roots"]
+    State{"Existing identity state"}
+    Preserve["Key and certificate exist: validate and preserve"]
+    Empty["Key and certificate absent: create self-signed HTTPS identity"]
+    Partial["Only key or certificate exists: stop for explicit recovery"]
+    Generate["Generate purpose-bound self-signed Master HTTPS leaf"]
+    Store["Store protected private key and public certificate"]
+    Export["Expose public certificate/fingerprint for administrator trust provisioning"]
     Start["Start service"]
-    Validate["Validate server identity, trust and hostname"]
+    Validate["Validate key, certificate, SAN, purpose, dates and trust/pin"]
     TLS["Bind mandatory HTTPS listener"]
     Abort["Abort; no HTTP fallback"]
 
     Install --> Inspect --> State
-    State -- complete --> Existing --> Start
-    State -- empty --> Empty --> CA --> Leaf --> Persist --> Wipe --> Start
+    State -- complete --> Preserve --> Start
+    State -- empty --> Empty --> Generate --> Store --> Export --> Start
     State -- partial --> Partial --> Abort
     Start --> Validate
     Validate -- valid --> TLS
-    Validate -- missing / invalid / expired --> Abort
-~~~
-
-The implementation branch uses a separate temporary bootstrap CA and a non-CA HTTPS leaf. The CA signing key is not stored; only the Master leaf key and public certificate chain remain. The trust bundle contains the bootstrap CA only, not the server leaf. The leaf key therefore cannot issue device or service certificates. The default bootstrap lifetime is 365 days; normal customer-issued and Euryphos-issued certificate validation remains on the existing certificate-validation path.
-
-Provisioning is create-once and fail-closed:
-- If Master key, certificate chain and trust bundle are all absent, the installer creates the bootstrap identity.
-- If all are present, the installer preserves them and the server performs normal validation.
-- If the PKI slot is partial, the installer refuses to fill, replace or supplement it automatically. Setup must inspect and repair it through an explicit certificate workflow.
-- A malformed, expired, mismatched or hostname-invalid identity blocks startup. It never enables HTTP as a recovery path.
-
-The separate-CA bootstrap design is an implementation choice for review; the owner-approved requirement specifies a self-signed HTTPS fallback, while the final choice between a self-signed leaf and a local bootstrap CA/server-leaf pair remains subject to owner review. Browsers and administrator clients use normal HTTPS server-name verification. Agents do not use this Master HTTPS certificate for their normal message channel; they validate the NATS broker certificate against the dedicated NATS trust root without hostname matching.
-
-### 3B. Routine certificate replacement and recovery
-
-Routine replacement is a separate PKI lifecycle. The existing Setup workflow creates CSRs, imports or issues purpose-bound certificates, stages renewal candidates, binds activation to review/approval, validates the replacement, and retains recovery material. Replacement must not overwrite the active identity until the candidate chain, key, SANs, trust and expiry have been validated. A failure must leave the prior identity usable or produce an explicit recoverable failure; it must never trigger plaintext operation.
-
-The current server-side Master activation foundation is implemented, but real target qualification and complete operator-driven replacement/recovery remain release gates. See the dedicated certificate authority and renewal sections below for the separate root, intermediate, leaf, CRL and Agent rotation flows.
-
-
-## 4. Administrator sign-in and browser request lifecycle
-
-**IMPLEMENTED:** local administrator accounts, password verification, hashed server-side sessions, CSRF validation, login auditing, role checks and session revocation after sensitive account changes.
-
+    Validate -- invalid / expired --> Abort
 ~~~mermaid
 flowchart TD
     Operator["Administrator"] --> Browser["Open Console over HTTPS"]
