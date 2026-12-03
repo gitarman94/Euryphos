@@ -44,8 +44,8 @@ type targetState struct {
 	MemorySource         string `json:"memory_source"`
 	DiskTotalBytes       uint64 `json:"disk_total_bytes"`
 	DiskFreeBytes        uint64 `json:"disk_free_bytes"`
-	Port80Available      bool   `json:"port_80_available"`
-	Port8080Available    bool   `json:"port_8080_available"`
+	HTTPSPort            int    `json:"https_port"`
+	HTTPSPortAvailable   bool   `json:"https_port_available"`
 	GitHubAccess         string `json:"github_access"`
 	PackageMirrors       string `json:"package_mirrors"`
 	PackageMirrorDetail  string `json:"package_mirror_detail,omitempty"`
@@ -482,8 +482,17 @@ memory_bytes="$(printf '%s' "$memory_info" | cut -d'|' -f1)"
 memory_source="$(printf '%s' "$memory_info" | cut -d'|' -f2-)"
 disk_stats="$(df -Pk /var/lib 2>/dev/null | awk 'END { if (NF >= 4) printf "%.0f %.0f", $2 * 1024, $4 * 1024 }')"
 read -r disk_total_bytes disk_free_bytes <<< "$disk_stats"
-port_80_state="$(port_state 80)"
-port_8080_state="$(port_state 8080)"
+https_listen_addr=''
+if [[ -r /etc/euryphos/euryphos.env ]]; then
+  https_listen_addr="$(awk -F= '$1 == "EURYPHOS_HTTPS_LISTEN" {v=substr($0,index($0,"=")+1)} END {print v}' /etc/euryphos/euryphos.env)"
+fi
+https_port="${https_listen_addr##*:}"
+[[ -n "$https_listen_addr" ]] || https_port=443
+[[ "$https_port" =~ ^[0-9]{1,5}$ && "$https_port" -gt 0 && "$https_port" -le 65535 && "$https_port" != "80" ]] || {
+  echo "Configured Euryphos HTTPS listener port is invalid or prohibited" >&2
+  exit 51
+}
+https_port_state="$(port_state "$https_port")"
 
 github_access="unreachable"
 source_url="https://codeload.github.com/gitarman94/Euryphos/tar.gz/refs/heads/main"
@@ -506,8 +515,8 @@ printf '__EURYPHOS_MEMORY_BYTES__=%s\n' "$memory_bytes"
 printf '__EURYPHOS_MEMORY_SOURCE__=%s\n' "$memory_source"
 printf '__EURYPHOS_DISK_TOTAL_BYTES__=%s\n' "$disk_total_bytes"
 printf '__EURYPHOS_DISK_FREE_BYTES__=%s\n' "$disk_free_bytes"
-printf '__EURYPHOS_PORT_80__=%s\n' "$port_80_state"
-printf '__EURYPHOS_PORT_8080__=%s\n' "$port_8080_state"
+printf '__EURYPHOS_HTTPS_PORT__=%s\n' "$https_port"
+printf '__EURYPHOS_HTTPS_PORT_STATE__=%s\n' "$https_port_state"
 printf '__EURYPHOS_GITHUB_ACCESS__=%s\n' "$github_access"
 
 # Package repositories are checked only when a plan is generated or approved.
@@ -612,12 +621,16 @@ func parseTargetPreflight(output string, state *targetState) error {
 	if state.DiskFreeBytes, err = parseUint("__EURYPHOS_DISK_FREE_BYTES__="); err != nil { return err }
 	state.MemorySource = captureValue(output, "__EURYPHOS_MEMORY_SOURCE__=")
 	if state.MemorySource == "" { return errors.New("target preflight did not identify the memory measurement source") }
-	port80 := captureValue(output, "__EURYPHOS_PORT_80__=")
-	port8080 := captureValue(output, "__EURYPHOS_PORT_8080__=")
-	if port80 != "free" && port80 != "busy" { return errors.New("target preflight could not determine whether TCP port 80 is available") }
-	if port8080 != "free" && port8080 != "busy" { return errors.New("target preflight could not determine whether TCP port 8080 is available") }
-	state.Port80Available = port80 == "free"
-	state.Port8080Available = port8080 == "free"
+	httpsPort, err := strconv.Atoi(captureValue(output, "__EURYPHOS_HTTPS_PORT__="))
+	if err != nil || httpsPort < 1 || httpsPort > 65535 || httpsPort == 80 {
+		return errors.New("target preflight returned an invalid or prohibited HTTPS listener port")
+	}
+	httpsPortState := captureValue(output, "__EURYPHOS_HTTPS_PORT_STATE__=")
+	if httpsPortState != "free" && httpsPortState != "busy" {
+		return errors.New("target preflight could not determine whether the configured HTTPS listener port is available")
+	}
+	state.HTTPSPort = httpsPort
+	state.HTTPSPortAvailable = httpsPortState == "free"
 	state.GitHubAccess = captureValue(output, "__EURYPHOS_GITHUB_ACCESS__=")
 	if state.GitHubAccess != "https_verified" && state.GitHubAccess != "tcp_only" && state.GitHubAccess != "unreachable" {
 		return errors.New("target preflight did not return a valid GitHub connectivity result")
@@ -635,11 +648,8 @@ func parseTargetPreflight(output string, state *targetState) error {
 }
 
 func validateBasicInstallTarget(state targetState) error {
-	if !state.Port80Available {
-		return errors.New("TCP port 80 is already in use on the target; stop the conflicting listener before installation")
-	}
-	if !state.Port8080Available {
-		return errors.New("TCP port 8080 is already in use on the target; stop the conflicting listener before installation")
+	if !state.HTTPSPortAvailable {
+		return fmt.Errorf("configured Euryphos HTTPS port %d is already in use on the target; stop the conflicting listener or configure a different HTTPS port", state.HTTPSPort)
 	}
 	if state.GitHubAccess == "unreachable" {
 		return errors.New("the target cannot reach GitHub over TCP 443; allow outbound access to api.github.com and codeload.github.com before installation")
