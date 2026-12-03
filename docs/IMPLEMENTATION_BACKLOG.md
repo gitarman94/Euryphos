@@ -1057,3 +1057,13 @@ Agent CI [47202240587](https://github.com/gitarman94/Euryphos-Agent/actions/runs
 - No package is ignored and the permissive allow-list is unchanged. Unknown/unlicensed or non-allowlisted entries still fail each relevant gate.
 - Correction commits: `bdaeec15705b7206f2a1dd5112af6a1524675788`, `21cbec37d2b69918ae0c30dab37a53789e7460f6`, `ee90879c8cb7ae0b4ea78281933b2ee8efed0c30`.
 - **Validation pending:** shell syntax, all Go validation and every separate license inventory must pass before merge.
+
+
+### DEC-086 Go module scan correction
+
+- The intermediate source-tree scan still discovered nested GitHub workflows/examples and failed to provide a clean dependency-only inventory.
+- The pipeline now uses Syft's Go cataloger on the repository's actual Go module graph and searches the local module cache for license files.
+- Only the Euryphos root package is excluded from the third-party Grant decision; it remains in the complete SBOM. The script fails if the root package is missing or duplicated.
+- Added exact evidence for `c2sp.org/CCTV/age@v0.0.0-20240306222714-3ec4d716e805`: upstream C2SP policy states code/data are BSD 1-Clause; exact version override is recorded in `.github/sbom-license-overrides.json`, and BSD-1-Clause is explicitly allow-listed.
+- The override must match exactly one package. No wildcard or package-wide ignore is used.
+- Fresh CI pending for the Go dependency gate and each scanner's official/binary SBOM.
