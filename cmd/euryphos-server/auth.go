@@ -836,46 +836,60 @@ func (s *Server) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) disableUser(w http.ResponseWriter, r *http.Request) {
 	targetID := r.PathValue("id")
-	var role string
-	var disabled, isPrimary int
-	if err := s.db.QueryRowContext(r.Context(), "SELECT role,disabled,is_primary FROM users WHERE id=?", targetID).Scan(&role, &disabled, &isPrimary); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			write(w, http.StatusNotFound, response{"error": "user_not_found"})
-		} else {
-			write(w, http.StatusInternalServerError, response{"error": "user_lookup_failed"})
-		}
-		return
-	}
-	if disabled != 0 {
-		write(w, http.StatusOK, response{"status": "already_disabled"})
-		return
-	}
-	if isPrimary != 0 {
-		write(w, http.StatusConflict, response{"error": "cannot_disable_primary_administrator"})
-		return
-	}
-	if role == "admin" {
-		var activeAdmins int
-		if err := s.db.QueryRowContext(r.Context(), "SELECT count(*) FROM users WHERE role='admin' AND disabled=0").Scan(&activeAdmins); err != nil {
-			write(w, http.StatusInternalServerError, response{"error": "admin_count_failed"})
-			return
-		}
-		if activeAdmins <= 1 {
-			write(w, http.StatusConflict, response{"error": "cannot_disable_last_administrator"})
-			return
-		}
-	}
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "user_disable_failed"})
 		return
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(r.Context(), "UPDATE users SET disabled=1,updated_at=? WHERE id=?",
-		time.Now().UTC().Format(time.RFC3339Nano), targetID); err != nil {
+
+	// Make the last-admin test part of the first write statement. SQLite
+	// serializes writers, so concurrent requests cannot both act on a stale
+	// administrator count.
+	result, err := tx.ExecContext(r.Context(), `UPDATE users
+		SET disabled=1,updated_at=?
+		WHERE id=? AND disabled=0 AND is_primary=0
+		  AND (role<>'admin' OR
+		       (SELECT count(*) FROM users WHERE role='admin' AND disabled=0)>1)`,
+		time.Now().UTC().Format(time.RFC3339Nano), targetID)
+	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "user_disable_failed"})
 		return
 	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "user_disable_failed"})
+		return
+	}
+	if changed == 0 {
+		var role string
+		var disabled, isPrimary int
+		if err := tx.QueryRowContext(r.Context(),
+			"SELECT role,disabled,is_primary FROM users WHERE id=?", targetID).
+			Scan(&role, &disabled, &isPrimary); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				write(w, http.StatusNotFound, response{"error": "user_not_found"})
+			} else {
+				write(w, http.StatusInternalServerError, response{"error": "user_lookup_failed"})
+			}
+			return
+		}
+		if disabled != 0 {
+			write(w, http.StatusOK, response{"status": "already_disabled"})
+			return
+		}
+		if isPrimary != 0 {
+			write(w, http.StatusConflict, response{"error": "cannot_disable_primary_administrator"})
+			return
+		}
+		if role == "admin" {
+			write(w, http.StatusConflict, response{"error": "cannot_disable_last_administrator"})
+			return
+		}
+		write(w, http.StatusConflict, response{"error": "account_state_changed"})
+		return
+	}
+
 	if _, err := tx.ExecContext(r.Context(), "DELETE FROM admin_sessions WHERE user_id=?", targetID); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "user_session_revoke_failed"})
 		return
