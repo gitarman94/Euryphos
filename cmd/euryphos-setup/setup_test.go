@@ -1,6 +1,9 @@
 package main
 
 import (
+	"crypto/tls"
+	"crypto/x509"
+	"net" 
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,6 +12,52 @@ import (
 	"testing"
 	"time"
 )
+
+func TestSetupListenAddressRejectsPort80AndNonLoopback(t *testing.T) {
+	for _, address := range []string{"127.0.0.1:80","[::1]:80","0.0.0.0:443","192.0.2.1:443","localhost:443"} {
+		if err:=validateSetupListenAddress(address);err==nil {
+			t.Errorf("unsafe Setup listen address %q was accepted",address)
+		}
+	}
+	for _, address := range []string{"127.0.0.1:0","127.0.0.1:8443","[::1]:8443"} {
+		if err:=validateSetupListenAddress(address);err!=nil {
+			t.Errorf("valid loopback HTTPS address %q was rejected: %v",address,err)
+		}
+	}
+}
+
+func TestSetupLocalUIRequiresHTTPS(t *testing.T) {
+	handler:=requireHTTPS(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){ w.WriteHeader(http.StatusNoContent) }))
+	clear:=httptest.NewRequest(http.MethodGet,"http://127.0.0.1/",nil)
+	clearRecorder:=httptest.NewRecorder()
+	handler.ServeHTTP(clearRecorder,clear)
+	if clearRecorder.Code!=http.StatusUpgradeRequired { t.Fatalf("cleartext Setup request status=%d want=%d",clearRecorder.Code,http.StatusUpgradeRequired) }
+	secure:=httptest.NewRequest(http.MethodGet,"https://127.0.0.1/",nil)
+	if secure.TLS==nil { secure.TLS=&tls.ConnectionState{} }
+	secureRecorder:=httptest.NewRecorder()
+	handler.ServeHTTP(secureRecorder,secure)
+	if secureRecorder.Code!=http.StatusNoContent { t.Fatalf("HTTPS Setup request status=%d want=%d",secureRecorder.Code,http.StatusNoContent) }
+}
+
+func TestGenerateSetupHTTPSIdentityIsLoopbackBoundAndSelfSigned(t *testing.T) {
+	now:=time.Date(2026,12,2,12,0,0,0,time.UTC)
+	config,certificatePEM,fingerprint,err:=generateSetupHTTPSIdentity("127.0.0.1",now)
+	if err!=nil { t.Fatal(err) }
+	if config.MinVersion!=tls.VersionTLS12 || len(config.Certificates)!=1 || config.Certificates[0].Leaf==nil {
+		t.Fatalf("unexpected local Setup TLS configuration: %+v",config)
+	}
+	leaf:=config.Certificates[0].Leaf
+	if leaf.IsCA || !leaf.BasicConstraintsValid || len(leaf.ExtKeyUsage)!=1 || leaf.ExtKeyUsage[0]!=x509.ExtKeyUsageServerAuth {
+		t.Fatalf("local Setup certificate has invalid constraints or EKU: %+v",leaf)
+	}
+	if err:=leaf.VerifyHostname("127.0.0.1");err!=nil { t.Fatalf("certificate does not cover IPv4 loopback: %v",err) }
+	if err:=leaf.VerifyHostname("localhost");err!=nil { t.Fatalf("certificate does not cover localhost: %v",err) }
+	if err:=leaf.CheckSignature(leaf.SignatureAlgorithm,leaf.RawTBSCertificate,leaf.Signature);err!=nil {
+		t.Fatalf("local Setup certificate is not self-signed: %v",err)
+	}
+	if net.ParseIP("::1")==nil { t.Fatal("IPv6 loopback parser unavailable") }
+	if len(fingerprint)!=64 || len(certificatePEM)==0 { t.Fatal("certificate fingerprint or PEM output is missing") }
+}
 
 func TestLocalSetupTokenRequired(t *testing.T) {
 	app := newSetupApp("local-token")
@@ -71,8 +120,8 @@ func TestParseTargetPreflight(t *testing.T) {
 		"__EURYPHOS_MEMORY_SOURCE__=cgroup memory limit\n" +
 		"__EURYPHOS_DISK_TOTAL_BYTES__=21474836480\n" +
 		"__EURYPHOS_DISK_FREE_BYTES__=10737418240\n" +
-		"__EURYPHOS_PORT_80__=free\n" +
-		"__EURYPHOS_PORT_8080__=free\n" +
+		"__EURYPHOS_HTTPS_PORT__=443\n" +
+		"__EURYPHOS_HTTPS_PORT_STATE__=free\n" +
 		"__EURYPHOS_GITHUB_ACCESS__=https_verified\n" +
 		"__EURYPHOS_PACKAGE_MANAGER__=apt\n" +
 		"__EURYPHOS_PACKAGE_MIRRORS__=verified\n" +
@@ -84,7 +133,7 @@ func TestParseTargetPreflight(t *testing.T) {
 	if state.CPUCount != 4 || state.MemoryBytes != 4294967296 || state.DiskTotalBytes != 21474836480 || state.DiskFreeBytes != 10737418240 {
 		t.Fatalf("resource values were not parsed correctly: %+v", state)
 	}
-	if !state.Port80Available || !state.Port8080Available || state.GitHubAccess != "https_verified" || state.PackageMirrors != "verified" {
+	if state.HTTPSPort != 443 || !state.HTTPSPortAvailable || state.GitHubAccess != "https_verified" || state.PackageMirrors != "verified" {
 		t.Fatalf("connectivity values were not parsed correctly: %+v", state)
 	}
 }
@@ -97,15 +146,14 @@ func TestParseTargetPreflightRejectsMissingOrInvalidValues(t *testing.T) {
 }
 
 func TestValidateBasicInstallTarget(t *testing.T) {
-	base := targetState{Port80Available:true, Port8080Available:true, GitHubAccess:"https_verified", PackageMirrors:"verified"}
+	base := targetState{HTTPSPort:443, HTTPSPortAvailable:true, GitHubAccess:"https_verified", PackageMirrors:"verified"}
 	if err := validateBasicInstallTarget(base); err != nil {
 		t.Fatalf("valid target rejected: %v", err)
 	}
 	tests := []struct{name string; state targetState}{
-		{name:"port 80 conflict", state:targetState{Port80Available:false,Port8080Available:true,GitHubAccess:"https_verified"}},
-		{name:"port 8080 conflict", state:targetState{Port80Available:true,Port8080Available:false,GitHubAccess:"https_verified"}},
-		{name:"GitHub unreachable", state:targetState{Port80Available:true,Port8080Available:true,GitHubAccess:"unreachable",PackageMirrors:"verified"}},
-		{name:"APT mirrors failed", state:targetState{Port80Available:true,Port8080Available:true,GitHubAccess:"https_verified",PackageMirrors:"failed",PackageMirrorDetail:"APT signature check failed"}},
+		{name:"HTTPS port conflict", state:targetState{HTTPSPort:443,HTTPSPortAvailable:false,GitHubAccess:"https_verified",PackageMirrors:"verified"}},
+		{name:"GitHub unreachable", state:targetState{HTTPSPort:443,HTTPSPortAvailable:true,GitHubAccess:"unreachable",PackageMirrors:"verified"}},
+		{name:"APT mirrors failed", state:targetState{HTTPSPort:443,HTTPSPortAvailable:true,GitHubAccess:"https_verified",PackageMirrors:"failed",PackageMirrorDetail:"APT signature check failed"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
