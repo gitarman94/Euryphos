@@ -912,3 +912,8 @@ Follow [OWNER_WORKING_AGREEMENT.md](OWNER_WORKING_AGREEMENT.md) in the server re
 The owner-approved objective is to design for horizontal growth beyond one million endpoints. The owner has also confirmed that database and NATS roles must be placeable either with the Master or on dedicated nodes as load requires. This is a topology direction, not a claim that remote SQL, remote NATS, clustering or multi-node operations are already implemented.
 
 Open design work: remote database backend and partition keys; NATS broker node/cluster sizing; gateway and optional leaf-node placement; dedicated NATS CA distribution; device identity-to-subject authorization; bootstrap/recovery; durable outbox and Agent journal; queueing/backpressure; failover; and measured per-node/per-cluster capacity. Agent NATS over WSS/TLS is the selected target; current delivery remains legacy HTTP polling until the new transport is implemented.
+
+
+## Dynamic-group membership cleanup correction — 2026-12-03
+
+When a device's inventory attributes change, dynamic-group reconciliation now evaluates rule expressions against the correlated `devices` row while deleting stale membership records. This avoids resolving inventory columns in the membership table's scope and prevents unrelated devices from being considered. Rule fields are explicitly qualified with the `devices` table; SQL NULL and empty-string attributes are non-matches. The SQLite regression test for clearing `os_family` remains the acceptance check. PR #56 CI run [47218992387](https://github.com/gitarman94/Euryphos/actions/runs/47218992387) exposed the original SQL error; fix commit `7c69b839250c945a953fd38bdbf8fb9a234c99e5` requires fresh CI validation.
