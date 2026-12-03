@@ -22,9 +22,45 @@
 | **Agent privilege and data** | Linux root / Windows SYSTEM service without user prompts; collected/exchanged Agent data stored in encrypted local database file(s) |
 | **Endpoint platforms** | Windows 10+, Windows Server 2016+, Debian/Arch/Fedora families and derivatives; macOS deferred |
 | **Scale** | Small co-located deployments through more than one million endpoints; measurable capacity and latency targets still require testing |
-| **Next major engineering outcome** | Implement the approved restricted bootstrap proof and isolation, then complete unique device-certificate issuance, persistent Agent-to-NATS messaging, logical check-in contracts and encrypted local SQLite state. Keep policy-language/runtime selection explicitly deferred. |
+| **Next major engineering outcome** | Re-audit and rework existing Server and Agent code against the current approved product/architecture specifications before continuing feature milestones. Then resume dependency-ordered bootstrap, device identity and persistent Agent-to-NATS implementation. |
 
 **How to use this backlog:** the short checkpoint below shows the current state. The P-sections hold the detailed work, acceptance criteria and dependencies. Use the [Project Handoff](PROJECT_HANDOFF.md) for source-level facts and history; use the [Lifecycle Reference](SYSTEM_LIFECYCLE_FLOWS.md) for diagrams.
+
+## P0 — Existing codebase rework against current requirements (highest priority)
+
+**Purpose:** The current repositories contain implementation accumulated under earlier product and architecture assumptions. Before adding more features, inspect both the Server and Agent repositories and reconcile existing code, data models, APIs, UI, transport, tests, installers and documentation with the current owner-approved requirements.
+
+This is a codebase correction milestone, not permission for an indiscriminate rewrite. Preserve sound, tested foundations; modify, replace or remove only after tracing dependencies and recording the reason. Do not claim a requirement is implemented because it appears in documentation or because a partial foundation exists.
+
+### P0.1 — Full source and specification audit
+- Inventory every source package, executable, API route, database table/index, background worker, NATS integration, UI view, installer, test, build workflow and documentation file in both repositories.
+- Cross-check each against the Owner Decision Register, Owner Working Agreement, Product Manual, this backlog and the latest owner discussions.
+- Produce a file-level matrix: aligned/preserve, modify, replace, remove, missing, security concern, test gap, documentation mismatch.
+- Record dependencies and migration/compatibility risks before changing persistent data or public contracts.
+
+### P0.2 — Correct existing architecture and boundaries
+- Reconcile the current Server/Agent communication path with the approved persistent outbound Agent-to-NATS/TLS architecture. Existing HTTP polling is transitional and must not be mistaken for the target.
+- Inspect NATS service, Master client, PKI identities, broker configuration and ACLs. Current health-probe support is not business messaging, Agent connectivity, JetStream delivery or production broker support.
+- Preserve SQLite as authoritative Server state and ensure the broker is not treated as the authoritative device/instruction database.
+- Separate policies, deployments, Questions, Actions, Tasks, instruction executions, results and device inventory according to approved product concepts.
+- Refactor oversized files and mixed responsibilities where the audit shows this is needed; avoid gratuitous fragmentation.
+
+### P0.3 — Correct instruction lifecycle before expanding execution
+- Implement explicit per-target states and durable execution identity/journaling.
+- Delivery TTL expires only work not yet received/accepted by the Agent. An instruction already accepted and running may finish after delivery TTL expiry and must return its output.
+- Server owns authoritative expiration and pending JetStream message cleanup/invalidation. Agent independently checks the signed absolute expiry before accepting work.
+- Implement fleet-wide Force cancel for an instruction, with durable Server cancellation state and NATS cancellation controls.
+- Agents check outstanding force cancellations as a top-priority reconnect operation before ordinary queued work. Offline Agents may continue running until reconnection; report that limitation honestly.
+- Agents stop matching running work where possible, prevent matching pending work from starting, and report completed-before-reconnect work without rerunning it.
+- Track per-device cancellation outcomes; do not equate request publication or message acknowledgment with process termination.
+- Add tests for TTL boundary races, delivery/reconnect, cancellation while connected/offline, process completion before reconnect, duplicate messages, lost acknowledgments, and cancellation retry.
+
+### P0.4 — Rework backlog and implementation sequencing
+- Replace obsolete milestones and duplicate/stale task descriptions with a dependency-ordered work plan based on the audit.
+- Keep approved requirements, proposals, open decisions and implemented facts explicitly separated.
+- Promote source correction and test gaps above new feature development. Move feature work behind the architectural prerequisites it depends on.
+
+**Exit criteria:** both repositories have been audited; every current requirement has a source-level status and evidence; incompatible behavior is identified and sequenced; the revised backlog is internally consistent; no destructive code change is made without a dependency and recovery plan.
 
 ## Owner-confirmed product requirements — 2026-12-03
 
