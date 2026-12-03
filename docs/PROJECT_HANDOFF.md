@@ -29,6 +29,19 @@ This is the detailed continuation reference for architecture decisions, implemen
 
 This handoff is intentionally detailed. Use the summary and section headings to find the relevant part; do not read it cover to cover for a routine status check.
 
+### Navigate this handoff
+
+| Need | Section |
+|---|---|
+| Owner-approved decisions and open choices | [Decision register](#owner-decision-register--2026-12-03) |
+| Current cross-repository readiness | [Readiness checkpoint](#current-cross-repository-readiness-checkpoint--2026-12-03) |
+| Product purpose and constraints | [Mission and project constraints](#1-mission-and-product-direction) |
+| Source layout and architecture | [Repository map](#3-repository-ownership-and-source-map) · [Architecture baseline](#4-architecture-baseline) |
+| What the Server currently implements | [Implemented server capabilities](#5-implemented-server-capabilities-source-baseline) |
+| What has actually passed validation | [Validation status](#7-validation-status--do-not-overstate-it) |
+| Remaining work and sequencing | [Prioritized remaining work](#9-prioritized-remaining-work) · [Immediate next task](#immediate-next-task) |
+| Deployment and local-state reference | [Server deployment](#11-server-deployment-configuration-reference) · [Data and Agent state](#15-server-configuration-retention-and-database-operations) |
+
 ## Owner approval and decision-status rules
 
 This document set distinguishes project-owner decisions from observed code and assistant proposals. Use these labels consistently:
