@@ -18,6 +18,8 @@ A merged PR, passing test, existing code path or prior assistant statement is no
 
 Do not silently convert proposals into requirements. Do not implement an OPEN OWNER DECISION. Ask the owner before making a material choice. If a safe implementation requires a temporary assumption, state it, isolate it, and obtain approval before it becomes a production behavior.
 
+**Proactive owner questions are required.** Do not wait for the owner to notice missing product decisions. As each major capability or lifecycle becomes actionable, identify the unanswered choices, explain why they matter in plain language, and ask focused questions before committing to an implementation. Keep a living open-question register in the handoff. Ask questions in small, coherent groups; never silently decide a behavior because the owner has not yet specified it. Record every answer in the authoritative decision register and update affected Server, Agent and backlog documents.
+
 ## 2. Scale objective
 
 **OWNER-APPROVED OBJECTIVE:** Euryphos must be designed for effectively unbounded horizontal growth, with a theoretical target that may exceed one million managed endpoints. The owner does not accept 300,000 as a ceiling or fixed target.
