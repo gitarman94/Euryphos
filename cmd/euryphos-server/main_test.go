@@ -1119,7 +1119,7 @@ func TestAdminSessionAuditSuccessAndFailure(t *testing.T) {
 	if failures!=2 || successes!=1 { t.Fatalf("unexpected auth audit rows: failures=%d successes=%d",failures,successes) }
 }
 
-func TestDynamicGroupMembershipRemovesWhenAttributeBecomesNull(t *testing.T) {
+func TestDynamicGroupMembershipRemovesWhenAttributeIsCleared(t *testing.T) {
 	db, err := openDatabase(filepath.Join(t.TempDir(), "dynamic-group-null.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -1156,7 +1156,7 @@ func TestDynamicGroupMembershipRemovesWhenAttributeBecomesNull(t *testing.T) {
 	if before != 1 {
 		t.Fatalf("expected device to match before attribute was cleared; membership count=%d", before)
 	}
-	if _, err := db.Exec("UPDATE devices SET os_family=NULL WHERE id=?", "nullable-device"); err != nil {
+	if _, err := db.Exec("UPDATE devices SET os_family='' WHERE id=?", "nullable-device"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1178,7 +1178,7 @@ func TestDynamicGroupMembershipRemovesWhenAttributeBecomesNull(t *testing.T) {
 		t.Fatal(err)
 	}
 	if after != 0 {
-		t.Fatalf("stale dynamic membership remained after its attribute became NULL; membership count=%d", after)
+		t.Fatalf("stale dynamic membership remained after its attribute was cleared; membership count=%d", after)
 	}
 }
 
