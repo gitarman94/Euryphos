@@ -1,0 +1,238 @@
+# Euryphos Product Manual
+
+**Status:** early development; this manual describes the current Server Console and Maintenance implementation. It is not a production-readiness claim.
+
+This manual explains the operator-facing application: what each area is for, what its controls do, how endpoint data reaches the Server, and which capabilities are still incomplete. It is separate from the engineering handoff and the component lifecycle reference.
+
+## 1. Product layout
+
+Euryphos has three distinct operator surfaces:
+
+| Surface | Where it runs | Purpose |
+|---|---|---|
+| **Server Console** | Browser, connected to the Euryphos Master over HTTPS | Fleet visibility, device records, groups, jobs and results |
+| **Server Maintenance** | Browser, within the authenticated Console | Accounts, database operations, certificates, settings, deployment status and audit |
+| **Euryphos Setup** | Administrator workstation | Install, inspect, upgrade and recover Euryphos server components through verified SSH |
+
+The Agent is a separate program installed on managed endpoints. The Master does not install the Agent on Windows or Linux endpoints and does not grant local root/Administrator privileges. Deploy the Agent through the endpoint software deployment method already used by the organization.
+
+## 2. Server Console
+
+### 2.1 Overview
+
+The Overview page gives a fleet-level snapshot:
+
+- **Managed devices:** registered device records.
+- **Online:** devices seen within the configured Server heartbeat grace period.
+- **Offline:** previously connected devices outside that grace period.
+- **Machine groups:** available static and dynamic groups.
+- **Recent audit activity:** recent recorded actions and authentication/administration events.
+- **Quick actions:** shortcuts to Devices, Groups and Jobs.
+
+Online means recently observed by the Server. It does not mean that every inventory field is fresh or that every management action is supported on that endpoint.
+
+### 2.2 Devices
+
+The Devices page is the central endpoint inventory.
+
+**Device list**
+
+The list is paginated and supports searching and filtering by device attributes, registration status and connection state. Select a hostname to open its device record.
+
+**Device details**
+
+The detail page displays stored device attributes and the latest available inventory. Secret values such as the device token hash are not shown. Available inventory is grouped by category, with observation timestamps.
+
+Current inventory categories are:
+
+- **System:** operating system, host and machine attributes collected by the Agent.
+- **Network:** available network interface and address information.
+- **Storage:** detected storage devices and capacity information.
+- **Services:** discovered operating-system services.
+- **Installed software:** software inventory reported by the Agent.
+
+The exact fields depend on the Agent platform/provider, endpoint permissions and the data available from the operating system. A missing field is not proof that the device lacks that component.
+
+**Inventory history**
+
+The device page lists recent inventory snapshots by time and category. This is a record of collected snapshots, not a continuous performance time series.
+
+**Refresh inventory**
+
+The page can request an inventory refresh through a Server job. The job must still be delivered to the Agent and executed successfully. A queued refresh is not proof that the endpoint has refreshed.
+
+**Duplicate review and merge**
+
+The Server can show possible duplicate records for an endpoint. The operator reviews the candidate and chooses the canonical device before merging. Merging is deliberate; the Server does not automatically combine devices merely because two records look similar.
+
+**Device access controls — current implementation mismatch**
+
+The current code exposes device approval and revocation controls. Revocation is a supported security action: it disables the device credential and prevents subsequent authenticated use. The current pending/Approve gate is not part of the intended Agent deployment model. The owner-directed model is that Agents are installed externally and a successfully authorized enrollment establishes the endpoint identity without a separate manual approval step. The current gate is recorded as a correction item; do not mistake it for Agent installation.
+
+### 2.3 Groups
+
+Groups provide reusable device targeting.
+
+- **Static groups:** an operator maintains membership by adding or removing device IDs.
+- **Dynamic groups:** membership is calculated from stored device attributes using configured rules.
+- **Group editing:** update the name, description, type-specific membership or dynamic rules.
+- **Group inventory refresh:** request an inventory refresh for the current group membership.
+
+A dynamic group's membership can change when device attributes change. Jobs created against a group retain their target snapshot/history so later membership changes do not silently rewrite an earlier job's target.
+
+Dynamic rules are currently edited as a JSON array. Validate rule structure and confirm the resulting membership before using a group for high-impact fleet work.
+
+### 2.4 Jobs
+
+Jobs represent typed operations requested by an operator and targeted at one or more devices or groups.
+
+A job record and its per-device execution records expose the operation's status and result. The system distinguishes queued, claimed, running, completed, failed and uncertain/indeterminate states where applicable.
+
+**Important:** creating a job does not execute it. The Agent must be online, authorized, capable of the requested action and able to report its result. An accepted or queued job must never be presented as a successful endpoint change.
+
+**Job alerts**
+
+The Jobs page includes alerts for executions requiring operator attention:
+
+- **Acknowledge review:** record that an operator has reviewed an open alert.
+- **Mark indeterminate:** close the alert as indeterminate when the outcome cannot be established.
+- **Retry safely:** shown only when the Server's retry rules allow a retry. A retry is not offered for every uncertain or side-effecting operation.
+
+Use the per-device execution details to distinguish a Server-side dispatch problem from an Agent executor failure.
+
+**Current executor boundary**
+
+Inventory refresh and limited service-control operations have initial implementation. Patch installation, general software deployment, desired-state configuration, arbitrary command execution, reboot/shutdown and many privileged system operations are not complete. The UI must not imply that a queued operation is supported merely because it can be represented as a job.
+
+## 3. Agent installation, enrollment and communication
+
+### 3.1 Installation responsibility
+
+Install the Agent on each endpoint independently using the organization's approved deployment tooling. Examples include Group Policy, Intune, software distribution platforms, configuration-management tools or a local administrator/root-driven installation.
+
+The installation process must run locally with the operating-system privileges required to create and start the Agent service. The Server cannot install the Agent on an endpoint that has no running Agent and cannot independently obtain local OS privileges.
+
+The Agent then initiates outbound HTTPS communication with the Server. It verifies the Server certificate and hostname before sending enrollment, heartbeat, inventory, job-poll or result requests. Agent traffic does not use NATS.
+
+### 3.2 Enrollment and identity
+
+The Agent sends an HTTPS enrollment request with the authorized enrollment credentials and initial host metadata. The Server validates the request and issues the Agent's device identity material. The Agent stores its Server URL, device ID and credential locally.
+
+**Known mismatch in current code:** the Server currently creates a pending record and requires a Console administrator to approve it before normal device API requests are accepted. The owner-directed product behavior does not include this manual approval step. Removing that gate and making successful authorized enrollment establish a usable device identity is a required code correction; this manual does not claim that correction is already implemented.
+
+### 3.3 Device certificate status
+
+The Server has certificate issuance and certificate inspection foundations. On Linux, the Agent generates its private key locally and submits a CSR; the private key is not sent to the Server. The Server returns the public certificate chain, which the Agent validates and stores.
+
+The dedicated Agent mTLS API listener is separate from ordinary HTTPS server ingress and remains disabled pending end-to-end qualification. HTTPS transport does not itself mean device mTLS is enabled. Windows and macOS protected-key lifecycles are not complete.
+
+## 4. Server Maintenance
+
+Maintenance contains administrative and operational tasks for the Server itself. It is not the fleet device-management area.
+
+### 4.1 Accounts & access
+
+The current local account model has two coarse roles:
+
+- **Administrator:** server and fleet administration.
+- **Enroller:** restricted enrollment role; it is not a second full administrator role.
+
+An administrator can create accounts, change non-primary account roles, reset passwords, disable or re-enable accounts, and review status and last sign-in information. The primary administrator has additional protection and cannot be disabled or demoted through the ordinary account controls.
+
+Disabling an account revokes its active sessions. Re-enabling it permits authentication again according to the assigned role.
+
+Fine-grained RBAC, delegated device/group scopes, MFA, SSO and enterprise directory integration are not complete.
+
+### 4.2 Change password
+
+An authenticated user can change their own password by providing the current password and a new password. The current UI enforces a minimum new-password length of 15 characters. A successful change signs out active sessions, requiring a fresh login.
+
+### 4.3 Database maintenance
+
+The Database Maintenance page exposes operational inspection and controlled maintenance for the local SQLite database.
+
+- **Database status:** inspect database file and WAL usage and the reported database health.
+- **Integrity checks:** run read-only database integrity and foreign-key checks.
+- **Optimize:** run SQLite optimization and a passive WAL checkpoint. This is not a full VACUUM operation.
+- **Create verified backup:** create a server-managed backup and verify it before cataloguing it as a verified backup.
+- **Backup list:** inspect available verified backups and their metadata.
+- **Delete backup:** deletion requires the explicit safeguards shown by the UI, including confirmation that an off-host copy exists. Keep an independent copy outside the Server host.
+
+The live SQLite database is local to one host. Do not put it on NFS, SMB or another shared network filesystem and do not let multiple Masters open the same file.
+
+Restore is a host-level operation with pre-restore validation and recovery safeguards. Use the supported Setup/host workflow; do not replace the live database file manually while the service is running.
+
+### 4.4 Certificates and trust
+
+The certificate inventory shows public certificate metadata and validation state, including identity, issuer, validity period, fingerprint and applicable CA/CRL information.
+
+Private keys are not displayed. A certificate shown as valid is not necessarily the certificate currently active in a service. Expired, not-yet-valid, stale, missing or invalid trust material must be investigated.
+
+The current Console view is for inspection. It does not itself issue, replace, renew, rotate, revoke or delete certificates. Those operations use separate protected PKI and Setup lifecycles; several renewal, activation and recovery steps remain incomplete.
+
+### 4.5 Server settings
+
+Settings are grouped by category and show the current value, default, description and last update.
+
+Only settings explicitly connected to runtime behavior are editable. Values marked **Planned** are read-only and are not active runtime controls. Environment overrides are shown as such and must be changed on the host using the named environment variable. The UI does not expose bootstrap secrets or private keys.
+
+Do not assume a persisted setting changes behavior unless the UI identifies it as editable and connected to an active runtime consumer.
+
+### 4.6 Deployment status and Setup handoff
+
+Deployment Status displays the Master-held deployment manifest, including deployment identity, profile, recorded nodes, roles, component state and version observations.
+
+For an existing deployment, Maintenance can generate a short-lived, single-use handoff code for the separate workstation Setup application. The Setup workstation connects to the target host using verified SSH host identity and redeems the code through the Server. The code is scoped to the handoff and does not contain SSH credentials or private keys.
+
+Setup manages Euryphos components; it does not upgrade Debian or another host operating system. Current supported operation is the single-Master/local-SQLite deployment profile. Remote SQL/NATS placement and multi-node orchestration are not yet supported.
+
+### 4.7 Maintenance audit
+
+The Maintenance audit view lists recorded account, authentication, Server configuration, PKI/Setup and database-administration events. Use it to investigate who performed a recorded administrative action and its outcome.
+
+The current audit feature is not a claim of immutable or externally retained audit storage. Tamper-evident audit, SIEM export, long-term retention and alerting need further implementation.
+
+## 5. Euryphos Setup
+
+Setup is a separate workstation-run administrative tool. It is not a background service on every managed endpoint and it is not the Agent.
+
+Its responsibilities include the supported Server install, inspection, upgrade, maintenance/recovery and deployment operations. It connects to the target host using verified SSH and applies changes through host-side operations. It journals work so interrupted operations can be inspected before recovery.
+
+For an existing deployment, the operator generates a one-time handoff code in Maintenance and redeems it from Setup. SSH host-key verification remains mandatory. Setup must not bypass host identity checks or copy administrator private keys between machines.
+
+The complete Setup HTTP/TLS integration is still being finished in PR #52. In particular, several Setup API paths still need migration from the old HTTP loopback target to CA-verified HTTPS before the HTTPS-only installation flow is complete.
+
+## 6. Security and trust boundaries
+
+- **Browser:** administrator account, secure session and CSRF protections.
+- **Agent:** endpoint-specific device identity and route-level authorization.
+- **Setup:** verified SSH host identity plus a short-lived one-time handoff for an existing deployment.
+- **SQLite:** Server-owned durable state on the local Master host; Agents never connect to it directly.
+- **NATS:** optional internal Server service. Current Agent traffic does not use NATS.
+- **PKI:** separate certificate purposes and protected private-key storage. Public certificate metadata may be displayed; private keys must not be exposed.
+
+Owner requirement DEC-052 mandates HTTPS for all Euryphos application endpoints from first launch. On the current `main` branch, browser HTTPS remains opt-in and a plaintext compatibility API listener remains. PR #52 implements mandatory HTTPS ingress but is still a draft, has five Setup HTTPS blockers, and has not completed Debian 13 target qualification. Do not treat the draft branch as production-ready.
+
+## 7. Features not yet complete
+
+The following are not complete product capabilities and must not be represented as available merely because a related page, setting or job structure exists:
+
+- Patch assessment, approval workflow, deployment, reboot handling and compliance reporting.
+- General software installation, update and removal.
+- Desired-state configuration, drift detection and remediation.
+- High-frequency performance telemetry and historical performance dashboards.
+- Broad privileged endpoint operations beyond the currently implemented executors.
+- Full endpoint certificate rotation, activation, revocation publication and recovery.
+- Fine-grained RBAC, MFA, SSO and enterprise directory integration.
+- Signed Agent updates and complete Windows Agent service installation/upgrade/uninstall.
+- Native macOS Agent service support.
+- Remote SQL/NATS node orchestration, distributed Master, HA and large-fleet qualification.
+
+The current inventory includes system, network, storage, services and installed software snapshots. GPS collection is not implemented. Client-level GPS opt-out remains a required privacy boundary before any future GPS capability is introduced.
+
+## 8. Where to find the technical detail
+
+- [Component lifecycle reference](SYSTEM_LIFECYCLE_FLOWS.md) — separate runtime/operational diagrams for the Server, Agent, database, NATS, ingress, Setup, jobs, PKI and deployment.
+- [Certificate renewal flows](CERTIFICATE_RENEWAL_FLOW.md) — server and endpoint certificate staging/activation/recovery boundaries.
+- [Project handoff](PROJECT_HANDOFF.md) — architecture decisions, source facts and continuation state.
+- [Implementation backlog](IMPLEMENTATION_BACKLOG.md) — implementation work, milestone sequencing and acceptance criteria.
