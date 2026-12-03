@@ -14,15 +14,15 @@
 | **Core foundations** | Fleet inventory, groups, typed jobs, audit, local SQLite and PKI foundations |
 | **HTTPS** | Draft PR #51 covers administrator/Setup HTTPS. CI passed on the checked head; branch is currently non-mergeable against `main`; Debian 13 qualification remains |
 | **Agent messaging** | NATS/TLS is owner-approved target. Current Agent still uses legacy HTTP polling; NATS Agent transport is not implemented |
-| **Device identity** | Individual Server-issued device certificates and configurable lifetime/renewal checks are required; initial bootstrap mechanism remains open |
-| **Agent synchronization** | XML-configured logical check-in over NATS for requests, policy updates, certificate status, device facts and queued results; push-vs-check-in timing remains open |
+| **Device identity** | Reusable shared package bootstrap is owner-approved for enrollment; Server-issued per-device certificates and configurable automatic renewal are required. Credential scope, rotation and abuse controls remain open |
+| **Agent synchronization** | XML-configured logical check-in reconciles requests, policy revisions, certificate status, device facts and queued results. New policies, information requests and urgent commands are pushed immediately; staggering and rollout pacing are part of the design |
 | **Policy engine** | Owner-approved requirement: server-authored code policies can target individual devices or optional groups and enforce desired state through periodic/event-triggered evaluation; runtime and signing are open |
 | **Administrator access** | Fine-grained per-capability RBAC for individuals and groups is required; Active Directory compatibility is required; exact integration is open |
 | **Setup** | Must manage certificates, services, settings, upgrades and reboots across the Server stack; topology/orchestration is open |
 | **Agent privilege and data** | Linux root / Windows SYSTEM service without user prompts; collected/exchanged Agent data stored in encrypted local database file(s) |
 | **Endpoint platforms** | Windows 10+, Windows Server 2016+, Debian/Arch/Fedora families and derivatives; macOS deferred |
 | **Scale** | Small co-located deployments through more than one million endpoints; measurable capacity and latency targets still require testing |
-| **Next major engineering outcome** | Resolve the initial bootstrap proof, then implement unique device-certificate issuance, persistent Agent-to-NATS messaging, logical check-in contracts and encrypted local SQLite state. Keep policy-language/runtime selection explicitly deferred. |
+| **Next major engineering outcome** | Implement the approved restricted bootstrap proof and isolation, then complete unique device-certificate issuance, persistent Agent-to-NATS messaging, logical check-in contracts and encrypted local SQLite state. Keep policy-language/runtime selection explicitly deferred. |
 
 **How to use this backlog:** the short checkpoint below shows the current state. The P-sections hold the detailed work, acceptance criteria and dependencies. Use the [Project Handoff](PROJECT_HANDOFF.md) for source-level facts and history; use the [Lifecycle Reference](SYSTEM_LIFECYCLE_FLOWS.md) for diagrams.
 
