@@ -890,11 +890,14 @@ func (s *Server) disableUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Capture the actor before revoking the target's sessions. Self-disable
+	// is permitted for non-primary administrators, and its audit must retain
+	// the acting administrator identity after all of that user's sessions go.
+	actorID := sessionUserID(r, s.db)
 	if _, err := tx.ExecContext(r.Context(), "DELETE FROM admin_sessions WHERE user_id=?", targetID); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "user_session_revoke_failed"})
 		return
 	}
-	actorID := sessionUserID(r, s.db)
 	if err := auditEvent(r.Context(), tx, r, "user", actorID, "user.disabled", "success", "user", targetID, nil); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "audit_write_failed"})
 		return
