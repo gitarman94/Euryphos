@@ -60,7 +60,7 @@ The current source installer is for **development and disposable testing only**:
 curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | sudo env EURYPHOS_SOURCE_BUILD=1 bash -s -- install
 ~~~
 
-**Do not use this build in production.** The main branch still has HTTPS-ingress work outstanding. [PR #51](https://github.com/gitarman94/Euryphos/pull/51) contains the administrator/Setup HTTPS changes and is awaiting final CI and Debian 13 qualification. A signed production release is not yet available.
+**Do not use this build in production.** The main branch still has HTTPS-ingress work outstanding. [PR #51](https://github.com/gitarman94/Euryphos/pull/51) contains the administrator/Setup HTTPS changes; both checked CI jobs passed on its current checked head, but GitHub reports the branch non-mergeable against `main`. Debian 13 clean-install/upgrade qualification and a signed production release are still outstanding.
 
 The Server does not install endpoint Agents. Deploy the [Euryphos Agent](https://github.com/gitarman94/Euryphos-Agent) separately through Group Policy, Intune, software distribution, Ansible or your existing endpoint-management process.
 
