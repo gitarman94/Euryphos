@@ -383,7 +383,7 @@ Questions, Actions and Tasks are temporary instructions with a delivery TTL and 
 
 **Delivery TTL**
 - If an instruction has not reached an Agent before its delivery TTL expires, the Server expires that pending target delivery and removes or invalidates its pending JetStream message. The Agent also validates the signed expiry before accepting work.
-- If the Agent has already received/accepted and started the instruction, delivery TTL expiry does not terminate it. The instruction is allowed to finish and its output is returned to the Server. Result retention follows the separate result TTL.
+- If the Agent received/accepted the instruction before the deadline, delivery TTL expiry does not invalidate it, even if it has not started and remains locally queued. It remains eligible to execute and finish, and its output is returned to the Server. Result retention follows the separate result TTL.
 - Delivery expiration must never be represented as cancellation of an instruction already running.
 
 **Force cancel**
