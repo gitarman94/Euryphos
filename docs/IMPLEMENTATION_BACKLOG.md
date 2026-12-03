@@ -1012,7 +1012,7 @@ This is the initial prioritized correction queue derived from the source-review 
 
 ## Focused implementation update — Agent scheduling (2026-12-03)
 
-**Implemented and CI-validated:** Agent config now exposes random_stagger_seconds with the approved 600-second default. Each process draws an independent cryptographic startup offset; failed cycles use bounded exponential retry with equal jitter, capped by the configured stagger window. A zero setting disables added staggering/jitter. Existing seconds-based cycle and inventory interval settings remain separate and backward-compatible.
+**Implemented and CI-validated:** Agent config now exposes random_stagger_seconds with the approved 600-second default. Each process draws an independent cryptographic startup offset before one-shot enrollment or its first check-in; failed cycles use bounded exponential retry with equal jitter, capped by the configured stagger window. A zero setting disables added staggering/jitter. Existing seconds-based cycle and inventory interval settings remain separate and backward-compatible.
 
 Agent CI [47202240587](https://github.com/gitarman94/Euryphos-Agent/actions/runs/47202240587) passed module tidy, tests, vet, Linux build and Windows/macOS cross-builds.
 
