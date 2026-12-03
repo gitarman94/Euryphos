@@ -156,16 +156,16 @@ build_scanner_module_license_sbom() {
 
   mkdir -p "$scan_dir"
   {
-    printf 'module euryphos-scanner-license-inventory\\n\\ngo 1.23.0\\n\\nrequire (\\n'
+    printf 'module euryphos-scanner-license-inventory\n\ngo 1.23.0\n\nrequire (\n'
     jq -r '.packages[] | select(.versionInfo != null and .versionInfo != "" and .versionInfo != "UNKNOWN") | [.name, .versionInfo] | @tsv' "$source_sbom" |
-      while IFS="$(printf '\\t')" read -r module version; do
+      while IFS="$(printf '\t')" read -r module version; do
         [[ -n "$module" && -n "$version" ]] || continue
-        printf '  %s %s\\n' "$module" "$version"
+        printf '  %s %s\n' "$module" "$version"
       done
-    printf ')\\n'
+    printf ')\n'
   } > "$scan_dir/go.mod"
 
-  while IFS="$(printf '\\t')" read -r module version; do
+  while IFS="$(printf '\t')" read -r module version; do
     [[ -n "$module" && -n "$version" ]] || continue
     go mod download "$module@$version" >/dev/null
   done < <(jq -r '.packages[] | select(.versionInfo != null and .versionInfo != "" and .versionInfo != "UNKNOWN") | [.name, .versionInfo] | @tsv' "$source_sbom")
