@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+readonly SYFT_VERSION="1.57.2"
+readonly SYFT_CHECKSUMS_SHA256="73e421a829285be9a2af92d56ff93d8287c34f0515eaac7c2081f06031cab4bd"
+readonly GRANT_VERSION="0.7.0"
+readonly GRANT_CHECKSUMS_SHA256="cfdf48ce316ab118e838c1ea532f1b34fc63b2eebdc482469a93fdc5dba6b1a7"
+readonly GOVULNCHECK_VERSION="v1.10.0"
+
+: "${RUNNER_TEMP:=${TMPDIR:-/tmp}}"
+: "${GITHUB_SHA:=local}"
+TOOLS_DIR="${RUNNER_TEMP}/euryphos-sbom-tools"
+ARTIFACT_DIR="${ROOT}/artifacts/supply-chain"
+mkdir -p "$TOOLS_DIR/bin" "$ARTIFACT_DIR"
+
+download_verified_release_tool() {
+  local name="$1" version="$2" checksum_hash="$3" asset="$4" binary="$5"
+  local base="https://github.com/anchore/$name/releases/download/v$version"
+  local checksums="$TOOLS_DIR/${name}_${version}_checksums.txt"
+  local archive="$TOOLS_DIR/$asset"
+  local expected
+
+  curl --fail --location --retry 3 --silent --show-error "$base/${name}_${version}_checksums.txt" -o "$checksums"
+  printf '%s  %s\n' "$checksum_hash" "$checksums" | sha256sum --check --status || {
+    echo "Pinned checksum-manifest digest mismatch for $name $version" >&2
+    return 1
+  }
+
+  curl --fail --location --retry 3 --silent --show-error "$base/$asset" -o "$archive"
+  expected="$(awk -v asset="$asset" '$2 == asset { print $1 }' "$checksums")"
+  [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || {
+    echo "Pinned release checksum manifest does not contain $asset" >&2
+    return 1
+  }
+  printf '%s  %s\n' "$expected" "$archive" | sha256sum --check --status || {
+    echo "Release archive checksum mismatch for $asset" >&2
+    return 1
+  }
+
+  local extract="$TOOLS_DIR/${name}-${version}"
+  mkdir -p "$extract"
+  tar -xzf "$archive" -C "$extract" "$binary"
+  install -m 0755 "$extract/$binary" "$TOOLS_DIR/bin/$name"
+}
+
+download_verified_release_tool syft "$SYFT_VERSION" "$SYFT_CHECKSUMS_SHA256" "syft_${SYFT_VERSION}_linux_amd64.tar.gz" syft
+download_verified_release_tool grant "$GRANT_VERSION" "$GRANT_CHECKSUMS_SHA256" "grant_${GRANT_VERSION}_linux_amd64.tar.gz" grant
+
+export PATH="$TOOLS_DIR/bin:$PATH"
+syft version | grep -F "$SYFT_VERSION"
+grant version | grep -F "$GRANT_VERSION"
+
+# govulncheck is installed from its exact Go module version. Go verifies the
+# module through its checksum database; no unpinned @latest installation.
+GOBIN="$TOOLS_DIR/bin" go install "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION"
+govulncheck -version | tee "$ARTIFACT_DIR/govulncheck-version.txt"
+grep -F "$GOVULNCHECK_VERSION" "$ARTIFACT_DIR/govulncheck-version.txt"
+
+# Preserve the official tool release SBOMs and run the same license gate over
+# their complete published dependency inventories.
+for tool in syft grant; do
+  case "$tool" in
+    syft) version="$SYFT_VERSION" ;;
+    grant) version="$GRANT_VERSION" ;;
+  esac
+  asset="${tool}_${version}_linux_amd64.sbom"
+  base="https://github.com/anchore/$tool/releases/download/v$version"
+  curl --fail --location --retry 3 --silent --show-error "$base/$asset" -o "$ARTIFACT_DIR/$asset"
+  syft "$ARTIFACT_DIR/$asset" -o spdx-json="$ARTIFACT_DIR/$asset.spdx.json"
+  grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/$asset.spdx.json" > "$ARTIFACT_DIR/$tool-license-report.txt"
+done
+
+# Generate machine-readable SBOMs for the complete repository/module graph.
+syft dir:. -o spdx-json="$ARTIFACT_DIR/euryphos-server.spdx.json"
+syft dir:. -o cyclonedx-json="$ARTIFACT_DIR/euryphos-server.cyclonedx.json"
+# The Go binary scanner itself is also included in the toolchain inventory.
+syft "$TOOLS_DIR/bin/govulncheck" -o spdx-json="$ARTIFACT_DIR/govulncheck.spdx.json"
+
+# Grant fails closed for unlicensed, unknown or non-allowlisted packages.
+grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/euryphos-server.spdx.json" > "$ARTIFACT_DIR/project-license-report.txt"
+grant check --config .github/sbom-license-policy.yaml "$ARTIFACT_DIR/govulncheck.spdx.json" > "$ARTIFACT_DIR/govulncheck-license-report.txt"
+
+# JSON mode preserves findings without making an untriaged vulnerability
+# baseline block every source change. The report is retained as a CI artifact.
+govulncheck -json ./... > "$ARTIFACT_DIR/govulncheck.json"
+
+printf 'Supply-chain artifacts written to %s\n' "$ARTIFACT_DIR"
