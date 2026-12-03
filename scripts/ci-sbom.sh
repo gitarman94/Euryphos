@@ -157,7 +157,7 @@ build_scanner_module_license_sbom() {
   mkdir -p "$scan_dir"
   {
     printf 'module euryphos-scanner-license-inventory\n\ngo 1.23.0\n\nrequire (\n'
-    jq -r '.artifacts[]? | select(.type == "go-module" and .version != "" and .version != "UNKNOWN" and .name != "golang.org/toolchain" and (.name | startswith("golang.org/x/telemetry") | not)) | [.name, .version] | @tsv' "$source_sbom" |
+    jq -r '.artifacts[]? | select(.type == "go-module" and .version != "" and .version != "UNKNOWN" and .name != "golang.org/toolchain" and .name != "stdlib" and (.name | startswith("golang.org/x/telemetry") | not)) | [.name, .version] | @tsv' "$source_sbom" |
       while IFS="$(printf '\t')" read -r module version; do
         [[ -n "$module" && -n "$version" ]] || continue
         printf '  %s %s\n' "$module" "$version"
@@ -168,7 +168,7 @@ build_scanner_module_license_sbom() {
   while IFS="$(printf '\t')" read -r module version; do
     [[ -n "$module" && -n "$version" ]] || continue
     go mod download "$module@$version" >/dev/null
-  done < <(jq -r '.artifacts[]? | select(.type == "go-module" and .version != "" and .version != "UNKNOWN" and .name != "golang.org/toolchain" and (.name | startswith("golang.org/x/telemetry") | not)) | [.name, .version] | @tsv' "$source_sbom")
+  done < <(jq -r '.artifacts[]? | select(.type == "go-module" and .version != "" and .version != "UNKNOWN" and .name != "golang.org/toolchain" and .name != "stdlib" and (.name | startswith("golang.org/x/telemetry") | not)) | [.name, .version] | @tsv' "$source_sbom")
 
   SYFT_GOLANG_SEARCH_LOCAL_MOD_CACHE_LICENSES=true \
     SYFT_GOLANG_LOCAL_MOD_CACHE_DIR="$(go env GOMODCACHE)" \
