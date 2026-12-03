@@ -257,7 +257,7 @@ func validateBrokerIdentities(deploymentID string, values []string) error {
 			NodeID: parts[2],
 		}
 		if err := identity.Validate(); err != nil || identity.DeploymentID != deploymentID ||
-			identity.uriSAN() != value {
+			("spiffe://euryphos/" + identity.DeploymentID + "/" + identity.NodeID + "/nats") != value {
 			return fmt.Errorf("broker SPIFFE identity is invalid or belongs to another deployment: %q", value)
 		}
 		if _, exists := seen[value]; exists {
