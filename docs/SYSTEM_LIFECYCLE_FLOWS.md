@@ -485,41 +485,53 @@ The server records its own receive timestamp. It does not trust an Agent-supplie
 
 ## 9. Groups, targeting and device presence
 
-**Implemented:** static and dynamic groups, bounded rule fields/operators, parameterized query compilation, device presence grace period and job staleness thresholds.
+**Implemented:** static and dynamic groups, bounded rule fields/operators, parameterized query compilation, device presence grace period and job staleness thresholds. Groups are optional target collections; every accepted device identity is a fleet device independently of group membership.
 
 ~~~mermaid
 flowchart TD
-    Inventory["Accepted device identity and inventory"]
-    Static["Static group: explicit administrator membership"]
-    Dynamic["Dynamic group: typed allowlisted rules"]
-    Resolve["Resolve current matching device IDs"]
-    Preview["Show eligible targets / selection snapshot"]
-    Job["Create job target set"]
-    Presence["Heartbeat updates server last-seen"]
-    Grace{"Last seen within online grace?"}
-    Online["Report online"]
-    Offline["Report offline"]
-    Stale{"Job target not progressing beyond stale threshold?"}
-    Alert["Create claim-specific overdue alert"]
-    ResolveAlert["Recover / acknowledge / resolve through operator workflow"]
-    Inventory --> Static
-    Inventory --> Dynamic
+    Device["Connected device record"]
+    Direct["Select device directly"]
+    Static["Optional static group"]
+    Dynamic["Optional dynamic group"]
+    Resolve["Resolve unique target device IDs"]
+    Preview["Review selected targets"]
+    Policy["Assign policy"]
+    Question["Send information query/question"]
+    Task["Create task/action"]
+    Presence["Heartbeat updates last-seen"]
+    Grace{"Within online grace?"}
+    Online["Device is online"]
+    Offline["Device is offline"]
+    Stale{"Target stops progressing?"}
+    Alert["Create claim-specific alert"]
+    ResolveAlert["Review and resolve alert"]
+    Device --> Direct
+    Device --> Static
+    Device --> Dynamic
+    Direct --> Resolve
     Static --> Resolve
     Dynamic --> Resolve
-    Resolve --> Preview --> Job
+    Resolve --> Preview
+    Preview --> Policy
+    Preview --> Question
+    Preview --> Task
     Presence --> Grace
     Grace -->|yes| Online
     Grace -->|no| Offline
-    Job --> Stale
+    Task --> Stale
     Stale -->|yes| Alert --> ResolveAlert
-    Stale -->|no| Job
+    Stale -->|no| Task
 ~~~
+
+Device records and groups serve different purposes. A connected device appears in the fleet and can be selected directly. Groups are optional collections that simplify targeting for policies, information queries/questions and tasks/actions. Group membership does not determine connection state and does not grant permissions; RBAC and per-device authorization are evaluated separately.
 
 Device presence and job staleness are separate concepts:
 - Device presence asks whether a device checked in recently enough to be considered online.
 - Job staleness asks whether a particular job target has stopped progressing.
 - Current settings include online grace and job stale-after thresholds. Environment-variable overrides can supersede stored values.
 - The current defaults and allowed ranges are documented in Project Handoff and runtime settings. They are not an Agent performance-monitoring interval.
+
+Static groups contain explicitly selected devices. Dynamic groups calculate membership from device attributes and configured rules. Target resolution returns a distinct device set for the selected operation; job history retains the resolved target snapshot so later group changes do not rewrite an earlier job.
 
 Duplicate matching uses normalized SMBIOS UUID as a strong signal and serial + manufacturer + model as a fallback. Placeholder identifiers must not be treated as reliable matches. An administrator reviews candidates and selects a canonical device.
 
