@@ -1018,3 +1018,17 @@ Agent CI [47202240587](https://github.com/gitarman94/Euryphos-Agent/actions/runs
 
 **Still open:** restart-safe inventory staggering, independent liveness/inventory/policy schedules, NATS reconnect jitter, and fleet-scale simulation/load validation. This increment does not close the overall fleet-load-spreading requirement.
 
+
+
+## DEC-086 — FOSS SBOM and software supply-chain gates
+
+**Implemented in both repositories; CI qualification pending.**
+
+- Syft v1.57.2 and Grant v0.7.0 are downloaded from official Anchore releases. Their checksum-manifest digests are pinned, and downloaded archives plus official release SBOM assets are verified against those manifests.
+- govulncheck v1.10.0 is installed from an exact Go module version, not @latest.
+- Server and Agent CI generate SPDX JSON and CycloneDX JSON SBOMs, run Grant against the project SBOM and official Syft/Grant release SBOMs, and retain reports as 90-day artifacts.
+- The initial Grant policy fails closed on missing licenses, unknown/non-SPDX license identifiers and licenses outside an explicit permissive allow-list. New or ambiguous licenses require review; do not silently widen the allow-list.
+- govulncheck emits a machine-readable JSON report retained as an artifact. Findings are initially report-only pending baseline triage; a successful workflow does not prove there are no vulnerabilities.
+- Tool code licenses: Syft/Grant Apache-2.0; govulncheck BSD-3-Clause. The Go vulnerability database is CC-BY-4.0; attribution is required if database records are redistributed. Euryphos retains scan output, not the database.
+
+**Validation remaining:** both workflows must pass; review every reported dependency license; verify SBOM coverage for release artifacts as well as source trees; define severity/waiver policy before making vulnerability findings a hard release blocker.
