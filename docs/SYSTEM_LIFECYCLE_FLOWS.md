@@ -86,7 +86,7 @@ For asynchronous work, distinguish queueing, claim, execution and verified resul
 #### Agent connection and authentication
 
 1. The endpoint deployment system installs and configures the Agent locally.
-2. The Agent loads its dedicated NATS trust root and bootstrap/device credentials from protected local storage.
+2. The Agent loads its dedicated public NATS trust root and XML configuration. For a not-yet-enrolled endpoint, the configuration/package also carries the reusable shared bootstrap credential; treat it as extractable by anyone who obtains the package, even though installed files should be protected from ordinary local users. After enrollment, the Agent uses its protected individual device private key and issued certificate instead.
 3. The Agent opens an outbound TLS connection to one of its configured NATS broker addresses.
 4. It validates the broker certificate chain, validity and server-authentication purpose against the dedicated trust root. It deliberately does not perform hostname matching.
 5. NATS authenticates a unique Server-issued device certificate for normal Agent operation and enforces permissions scoped to that device's subjects. During first enrollment only, the package-shared bootstrap credential is accepted on a separate restricted bootstrap path; it cannot authenticate as a normal device or subscribe to ordinary device subjects.
