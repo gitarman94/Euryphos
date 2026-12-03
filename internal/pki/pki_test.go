@@ -178,6 +178,41 @@ func TestIssueAndValidatePurposeBoundServiceCertificate(t *testing.T) {
 	}
 }
 
+func TestIssueServiceCertificateWithLifetimeUsesRequestedProfile(t *testing.T) {
+	now := testNow()
+	root, intermediateRequest, intermediateCertificate := makeTestHierarchy(t)
+	identity := Identity{
+		Purpose: PurposeEndpointDevice, Service: "agent", NodeID: "device-365",
+	}
+	request, err := GenerateServiceCSR(identity)
+	if err != nil { t.Fatal(err) }
+	leaf, err := IssueServiceCertificateWithLifetime(
+		intermediateCertificate, intermediateRequest.PrivateKeyPEM, request.CSRPEM,
+		identity, now, 365*24*time.Hour,
+	)
+	if err != nil { t.Fatal(err) }
+	chain := append(append([]byte(nil), leaf...), intermediateCertificate...)
+	metadata, err := ValidateIdentityCertificate(chain, request.PrivateKeyPEM, root.CertificatePEM, identity, now)
+	if err != nil { t.Fatal(err) }
+	if got := metadata.NotAfter.Sub(now); got < 365*24*time.Hour-time.Minute || got > 365*24*time.Hour {
+		t.Fatalf("endpoint certificate lifetime = %s, want approximately 365 days", got)
+	}
+}
+
+func TestIssueServiceCertificateWithLifetimeRejectsNonPositiveValue(t *testing.T) {
+	now := testNow()
+	_, intermediateRequest, intermediateCertificate := makeTestHierarchy(t)
+	identity := Identity{Purpose: PurposeEndpointDevice, Service: "agent", NodeID: "device-invalid-lifetime"}
+	request, err := GenerateServiceCSR(identity)
+	if err != nil { t.Fatal(err) }
+	if _, err := IssueServiceCertificateWithLifetime(
+		intermediateCertificate, intermediateRequest.PrivateKeyPEM, request.CSRPEM,
+		identity, now, 0,
+	); err == nil {
+		t.Fatal("zero certificate lifetime was accepted")
+	}
+}
+
 func TestIssueRejectsCSRIdentitySubstitution(t *testing.T) {
 	now := testNow()
 	_, intermediateRequest, intermediateCertificate := makeTestHierarchy(t)
