@@ -2150,3 +2150,14 @@ The first corrected PR #57 CI run passed the complete Go validation job, includi
 The original official release SBOM downloads and checksum verification are retained. The product SPDX/CycloneDX reports and machine-readable govulncheck report are also retained. This is a correction to scan scope, not an approval of any license: if an individual scanner SBOM still contains unlicensed or unapproved packages, the gate must fail and those packages must be reviewed.
 
 **Correction commits:** `bdaeec15705b7206f2a1dd5112af6a1524675788`, `21cbec37d2b69918ae0c30dab37a53789e7460f6`, `ee90879c8cb7ae0b4ea78281933b2ee8efed0c30`. Fresh CI is required; do not merge PR #57 until all separate inventory checks pass.
+
+
+### DEC-086 follow-up — exact Go dependency inventory (2026-12-03)
+
+The next CI run showed that copying dependency source repositories into a synthetic scan directory still pulled in their nested GitHub workflows, examples and unrelated manifests. The license gate now uses Syft's Go cataloger against the actual repository `go.mod`, with local Go module-cache license lookup enabled. The full repository SPDX/CycloneDX SBOMs remain unchanged and are retained separately.
+
+The Go dependency SBOM includes the Euryphos root module, which is not a third-party dependency and has its own commercial-use license model. The Grant input is derived from that SBOM by removing only the single Euryphos root package and its relationships; the root package remains in the full SBOM. The script fails unless exactly one root package is present.
+
+One transitive module, `c2sp.org/CCTV/age@v0.0.0-20240306222714-3ec4d716e805`, has no license file in its Go module subdirectory. The official C2SP manual states that code and data in the C2SP repository are BSD 1-Clause licensed. This exact package/version is recorded in `.github/sbom-license-overrides.json`; BSD-1-Clause was added to the explicit allow-list. The script requires the override to match exactly one package and writes both the declared and concluded SPDX license fields. Evidence: https://c2sp.org/-/manual
+
+**Still pending:** fresh CI must prove the product dependency gate passes and separately evaluate Syft, Grant and govulncheck SBOMs. No scanner is accepted until its own SBOM passes the unchanged strict policy.
