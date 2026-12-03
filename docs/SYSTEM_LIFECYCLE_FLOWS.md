@@ -269,7 +269,7 @@ Provisioning is create-once and fail-closed:
 - If the key/certificate pair is partial, Setup refuses to overwrite or supplement it automatically. Explicit certificate recovery is required.
 - A malformed, expired, key-mismatched, wrong-purpose or hostname-invalid browser identity blocks startup. It never enables HTTP as a recovery path.
 
-Browsers and administrator clients use normal HTTPS server-name and chain verification or explicitly provision the self-signed public certificate as a trust pin. Agents do not use the Master HTTPS certificate for their normal message channel; they validate the NATS broker certificate against the separate dedicated NATS trust root without hostname matching.
+Browsers and administrator clients use normal HTTPS server-name and chain verification or explicitly provision the self-signed public certificate as a trust pin. Agents do not use the Master HTTPS certificate for their normal message channel; they validate the NATS broker certificate against the separate dedicated NATS trust root, including chain, validity, server-auth purpose and DNS SAN/hostname for the configured broker FQDN.
 
 ### 3B. Routine certificate replacement and recovery
 
@@ -400,7 +400,7 @@ Windows DPAPI-backed and macOS Keychain-backed private-key lifecycles are not co
 
 **OWNER-APPROVED TARGET:** device traffic is authenticated at the NATS broker using a unique per-device identity. Broker authentication must map the presented device identity to the canonical Euryphos device record and check active/revoked status. Subject permissions are restricted to that device's command/policy subscriptions and its heartbeat, inventory, telemetry, acknowledgement and result publish paths. A device cannot subscribe to another device's subjects or impersonate another Agent.
 
-The broker verifies the Agent identity; the Agent separately verifies the broker certificate using its dedicated NATS CA root (chain, validity and server-authentication purpose, without hostname matching). These are separate trust directions and must use purpose-specific material. A valid broker certificate does not authenticate the Agent, and a valid Agent certificate does not replace server-certificate verification.
+The broker verifies the Agent identity; the Agent separately verifies the broker certificate using its dedicated NATS CA root (chain, validity, server-authentication purpose and DNS SAN/hostname for the configured broker FQDN). These are separate trust directions and must use purpose-specific material. A valid broker certificate does not authenticate the Agent, and a valid Agent certificate does not replace server-certificate verification.
 
 Initial enrollment uses the reusable shared package bootstrap credential on the restricted NATS enrollment path (DEC-071). It is extractable and bootstrap-only. After identity issuance, the Agent uses its unique revocable Server-issued X.509 certificate. The exact shared credential scope/rotation and abuse thresholds remain open; recovery of an existing identity is handled separately. Successful authorized enrollment must not lead to a pending/Approve workflow.
 
@@ -760,7 +760,7 @@ Gap assessment based on the 2026-12-02 source and qualification checkpoints. Con
 
 - Implement the owner-approved restricted NATS enrollment using the reusable shared package bootstrap credential. Treat the credential as extractable and bootstrap-only; no CM API or per-machine token delivery. Define scope, rotation, revocation, quotas, rate limits, abuse monitoring and request/reply isolation. Existing-device identity recovery remains separate. No anonymous enrollment or second manual device-approval step.
 - Bind each Agent's unique Server-assigned UUID and individually issued X.509 certificate to one device record. Enforce per-device NATS subjects and Server-side authorization: own-device inventory/results and explicitly assigned work only; no fleet queries, cross-device access/commands, Agent-to-Agent communication or relay/proxy.
-- Provision a dedicated NATS server trust root on the Agent; validate chain, validity and server-authentication purpose without hostname matching.
+- Provision a dedicated NATS broker trust root on the Agent; validate chain, validity, server-authentication purpose and DNS SAN/hostname for the configured broker FQDN.
 - Verify that a device cannot publish as or subscribe to another device, and that revoked/expired identities lose broker access.
 - Preserve the existing endpoint key/CSR/certificate work as identity groundwork, but do not treat the direct HTTP mTLS listener as the final Agent transport.
 
