@@ -235,21 +235,23 @@ atomic_link() {
   [[ "$(readlink -f -- "$current_link" 2>/dev/null || true)" == "$target" ]]
 }
 
+https_config() {
+  HTTPS_SERVER_NAME="$(awk -F= '$1 == "EURYPHOS_HTTPS_SERVER_NAME" {v=substr($0,index($0,"=")+1)} END {print v}' "$config_file")"
+  HTTPS_LISTEN_ADDR="$(awk -F= '$1 == "EURYPHOS_HTTPS_LISTEN" {v=substr($0,index($0,"=")+1)} END {print v}' "$config_file")"
+  HTTPS_LISTEN_ADDR="${HTTPS_LISTEN_ADDR:-0.0.0.0:443}"
+  HTTPS_PORT="${HTTPS_LISTEN_ADDR##*:}"
+  TRUST_BUNDLE="/etc/euryphos/pki/services/master/tls.crt"
+  [[ -n "$HTTPS_SERVER_NAME" && "$HTTPS_SERVER_NAME" != *[!A-Za-z0-9.:-]* &&
+     "$HTTPS_PORT" =~ ^[0-9]{1,5}$ && "$HTTPS_PORT" -gt 0 && "$HTTPS_PORT" -le 65535 &&
+     "$HTTPS_PORT" != "80" && -s "$TRUST_BUNDLE" ]] || return 1
+}
 api_health() {
-  local api_addr api_port
-  api_addr="$(awk -F= '$1 == "EURYPHOS_API_LISTEN" {v=substr($0,index($0,"=")+1)} END {print v}' "$config_file")"
-  api_addr="${api_addr:-:80}"
-  api_port="${api_addr##*:}"
-  [[ "$api_port" =~ ^[0-9]{1,5}$ && "$api_port" -gt 0 && "$api_port" -le 65535 ]] || return 1
-  curl -4 -fsS --connect-timeout 2 --max-time 4 "http://127.0.0.1:$api_port/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null
+  https_config || return 1
+  curl -4 -fsS --noproxy '*' --cacert "$TRUST_BUNDLE" --resolve "${HTTPS_SERVER_NAME}:${HTTPS_PORT}:127.0.0.1" --connect-timeout 2 --max-time 4 "https://${HTTPS_SERVER_NAME}:${HTTPS_PORT}/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null
 }
 ui_health() {
-  local ui_addr ui_port
-  ui_addr="$(awk -F= '$1 == "EURYPHOS_LISTEN" {v=substr($0,index($0,"=")+1)} END {print v}' "$config_file")"
-  ui_addr="${ui_addr:-:8080}"
-  ui_port="${ui_addr##*:}"
-  [[ "$ui_port" =~ ^[0-9]{1,5}$ && "$ui_port" -gt 0 && "$ui_port" -le 65535 ]] || return 1
-  curl -4 -fsS --connect-timeout 2 --max-time 4 "http://127.0.0.1:$ui_port/login" >/dev/null 2>&1
+  https_config || return 1
+  curl -4 -fsS --noproxy '*' --cacert "$TRUST_BUNDLE" --resolve "${HTTPS_SERVER_NAME}:${HTTPS_PORT}:127.0.0.1" --connect-timeout 2 --max-time 4 "https://${HTTPS_SERVER_NAME}:${HTTPS_PORT}/login" >/dev/null 2>&1
 }
 wait_health() {
   local attempt
