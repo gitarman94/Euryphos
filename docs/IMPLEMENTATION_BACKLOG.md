@@ -19,7 +19,7 @@ Current workflow requirements:
 - The Console manages fleet inventory, groups and implemented actions.
 - Maintenance manages accounts, certificates, server settings, health, audit and database operations.
 
-**P1.6.5.1:** HTTPS-only ingress and first-launch TLS are implemented on [PR #52](https://github.com/gitarman94/Euryphos/pull/52), pending final CI, owner review and Debian 13 qualification. Routine certificate replacement and end-to-end device mTLS remain separate work.
+**P1.6.5.1:** HTTPS-only ingress and first-launch TLS are implemented on [PR #51](https://github.com/gitarman94/Euryphos/pull/51), pending final CI, owner review and Debian 13 qualification. Routine certificate replacement and end-to-end device mTLS remain separate work.
 
 ## Milestone operating model
 
@@ -39,7 +39,7 @@ Split a milestone when its acceptance criteria require a different OS image, lif
 
 ## Current execution checkpoint — 2026-12-02
 
-- **P1.6.5.1:** [PR #52](https://github.com/gitarman94/Euryphos/pull/52) implements mandatory HTTPS ingress, first-run certificate provisioning, HTTPS workstation Setup and installer migration. It remains a draft; final-head CI, owner review and disposable Debian 13 qualification are release gates.
+- **P1.6.5.1:** [PR #51](https://github.com/gitarman94/Euryphos/pull/51) implements mandatory HTTPS ingress, first-run certificate provisioning, HTTPS workstation Setup and installer migration. It remains a draft; final-head CI, owner review and disposable Debian 13 qualification are release gates.
 - **Agent mTLS:** server and Agent transports are merged; dedicated ingress remains disabled. The full server-Agent qualification harness still needs to run on a disposable Debian 13 target.
 - **Device certificate renewal:** server-side staging is merged. Agent staging is in Agent PR #11; proof-of-possession activation, overlap, old-certificate revocation, CRL publication and lost/expired-device recovery remain open.
 - **Server deployment:** Debian 13 is the reference target. DNF/RPM/SELinux paths are implemented but require real RHEL-family qualification. A signed tagged release and actual artifact-consumption test are outstanding.
@@ -162,8 +162,8 @@ Not included: automatic activation, cluster routing, NATS business subjects/prod
 
 ### P1.6.5.1 — Mandatory HTTPS-only ingress and first-run TLS (implementation branch)
 
-**Branch:** `feature/p1-6-5-1-mandatory-https-ingress`  
-**Status:** Implementation in progress; CI and disposable-target qualification pending; not merged to `main`.
+**Branch:** `security/https-only-ingress`  
+**Status:** Draft PR #51; branch currently diverges from main and is reported non-mergeable. The Setup HTTPS conversions are included; rebase/reconciliation, final CI and disposable Debian 13 qualification remain.
 
 **Scope implemented on the branch**
 - The Go server requires the Master HTTPS identity for administrator browser/Setup ingress (default `:443`). Agent management traffic is intended to use NATS/TLS rather than the Master HTTP listener. Current Agent HTTP APIs remain transitional until NATS transport is implemented.
@@ -173,7 +173,7 @@ Not included: automatic activation, cluster routing, NATS business subjects/prod
 - First-run fallback uses a temporary P-256 bootstrap CA to sign a non-CA Master HTTPS leaf. The CA signing key is discarded; the protected store receives the Master leaf key, leaf-plus-CA certificate chain and CA-only trust bundle. The Master TLS leaf cannot sign endpoint/service certificates. Provisioning is create-once and idempotent.
 - The workstation Setup UI now binds only to loopback and serves HTTPS with an ephemeral in-memory certificate whose SANs cover localhost and the selected loopback address. Its key is not persisted or reused for the remote Master.
 - Setup target preflight checks TCP 443. The distinct Setup, browser-authentication, Agent API, SQLite, NATS and PKI lifecycles remain separate in `SYSTEM_LIFECYCLE_FLOWS.md`.
-- **Blocking integration gap:** `cmd/euryphos-setup/http.go` uses HTTP port 80 for post-install health and first-admin bootstrap; `live_inspection.go` uses it for existing-deployment health; `maintenance_handoff.go` uses it for handoff redemption and PKI audit receipts. PR #52's server no longer binds port 80. Migrate all five paths to HTTPS with CA/hostname verification and test each flow.
+- **Setup HTTPS paths:** PR #51 converts post-install health, first-admin bootstrap, existing-deployment health inspection, maintenance handoff redemption and PKI audit receipt submission to verified HTTPS over the SSH channel. Review those implementations and tests against current main after branch reconciliation; do not assume the PR is merge-ready solely because the conversions are present.
 
 **Tests added/updated**
 - Bootstrap certificate generation and validation verifies a non-CA server leaf, a separate path-length-zero CA root, exact DNS/IP SANs, key usage, EKU and trust chain.
@@ -183,7 +183,7 @@ Not included: automatic activation, cluster routing, NATS business subjects/prod
 
 **Remaining gates**
 1. CI must pass on the final branch head, including `go test ./...`, `go vet ./...`, shell syntax, release build and cross-platform Setup builds.
-2. Convert all five Setup paths listed above to CA-verified HTTPS; test clean install, first-admin bootstrap, existing-deployment inspection, handoff and PKI audit receipt. Then qualify clean install and upgrade on a disposable Debian 13 target.
+2. Reconcile the branch with current main. Re-run tests for all five Setup HTTPS paths (health, first-admin bootstrap, existing-deployment inspection, handoff and PKI receipt), then qualify clean install and upgrade on a disposable Debian 13 target.
 3. Owner review is required for the separate bootstrap-CA/server-leaf design (the approved requirement says self-signed HTTPS fallback, but the leaf-vs-local-CA topology was previously an open design choice) and the local Setup browser warning experience.
 4. The routine certificate replacement lifecycle remains separately governed by P1.6.4; this milestone does not replace or declare it production-qualified.
 
@@ -207,7 +207,7 @@ Setup handles deployment operations; Maintenance handles ongoing server administ
 - **Setup:** workstation UI, verified SSH, clean Debian 13 install and single-node update/rollback workflow. Custom topology and multi-node mutation are disabled.
 - **PKI:** protected CA/leaf storage, certificate inventory, device certificate issuance and server-side renewal staging. Agent renewal staging is in open PR #11; activation, revocation and interrupted-rotation recovery remain open.
 - **NATS:** local broker, protected configuration and optional Master mTLS health probe are implemented. Agent connections, business subjects, remote brokers, cluster/gateway routing and durable delivery are not implemented; DEC-053 approves these as the target.
-- **Main-branch security gap:** browser HTTPS remains opt-in and the default API listener is plaintext on port 80. DEC-052 requires HTTPS-only from first launch. PR #52 removes the split listeners, but Setup still calls port 80 for health checks, first-admin creation, existing-deployment inspection, handoff redemption and PKI audit receipts. All five paths must move to verified HTTPS before merge.
+- **Main-branch security gap:** browser HTTPS remains opt-in and the default API listener is plaintext on port 80. DEC-052 requires HTTPS for HTTP-based administrator/Setup surfaces. PR #51 removes split listeners and includes verified HTTPS migrations for all five Setup paths; it is still a non-mergeable draft and has not qualified on Debian 13.
 - **Deployment qualification:** Debian 13 clean install/upgrade/recovery, real server-Agent mTLS, RHEL-family host tests, signed release consumption, Windows service lifecycle, macOS support and measured fleet capacity remain incomplete.
 
 Use the Project Handoff for source paths, detailed contracts and CI evidence.
@@ -370,11 +370,11 @@ The multi-role code and regression tests passed the full GitHub Actions validati
  
 ### P1.6.4 Runtime trust enforcement — merged baseline
 
-PR #8 added an opt-in browser HTTPS listener with protected certificate/key/trust validation and same-origin browser API routing. The main branch retained a separate plaintext compatibility API listener; this is the DEC-052 gap addressed by P1.6.5.1 / PR #52.
+PR #8 added an opt-in browser HTTPS listener with protected certificate/key/trust validation and same-origin browser API routing. The main branch retained a separate plaintext compatibility API listener; this is the DEC-052 gap addressed by P1.6.5.1 / PR #51.
 
 The dedicated Agent mTLS listener is also merged but remains disabled by default. Server HTTPS, device mTLS and routine certificate rotation have separate activation and qualification requirements.
 
-**Historical main-branch configuration:** `EURYPHOS_HTTPS_ENABLED`, `EURYPHOS_HTTPS_SERVER_NAME` and `EURYPHOS_HTTPS_LISTEN`. Do not use the opt-in design for new deployments; PR #52 removes the opt-in and plaintext listener.
+**Historical main-branch configuration:** `EURYPHOS_HTTPS_ENABLED`, `EURYPHOS_HTTPS_SERVER_NAME` and `EURYPHOS_HTTPS_LISTEN`. Do not use the opt-in design for new deployments; PR #51 removes the opt-in and plaintext listener.
 
 ## P1.7 — Cross-distribution Linux server deployment
 
@@ -588,7 +588,7 @@ P1.7.2.4 is split by one outcome per gate. Do not combine these into one qualifi
 
 ## Owner decisions
 
-The authoritative decision register is in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md). Do not duplicate it here. P1.6.5.1 requires owner review of the bootstrap CA/server-leaf design and the ephemeral local Setup certificate experience; see [PR #52](https://github.com/gitarman94/Euryphos/pull/52).
+The authoritative decision register is in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md). Do not duplicate it here. P1.6.5.1 requires owner review of the bootstrap CA/server-leaf design and the ephemeral local Setup certificate experience; see [PR #51](https://github.com/gitarman94/Euryphos/pull/51).
 
 ## Suggested implementation sequencing
 
