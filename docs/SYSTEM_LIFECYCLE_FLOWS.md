@@ -714,18 +714,19 @@ The current server includes administrator session/account auditing, fleet audit 
 
 Gap assessment based on the 2026-12-02 source and qualification checkpoints. Conditional architecture changes require owner approval.
 
-### Priority 1 — Complete Agent enrollment and device-identity components
+### Priority 1 — Implement authenticated NATS Agent connection and enrollment
 
-- Execute the full install → enroll → pending → approve → certificate issue → mTLS → heartbeat → inventory → job → result → revoke sequence on a disposable Debian 13 server and endpoint.
-- Verify valid identity succeeds, while bearer-only on the mTLS listener, missing certificate, wrong device, pending device, merged alias where disallowed, expired certificate and CRL-revoked certificate fail.
-- Verify browser HTTPS and Setup continue working independently.
-- Keep the Agent mTLS listener disabled for live endpoints until this qualification passes.
+- Design and implement restricted first-enrollment authentication and recovery. No anonymous enrollment, shared fleet credential or second manual device-approval step.
+- Bind each Agent's unique revocable identity to one device record and NATS permissions scoped to that device's subjects.
+- Provision a dedicated NATS server trust root on the Agent; validate chain, validity and server-authentication purpose without hostname matching.
+- Verify that a device cannot publish as or subscribe to another device, and that revoked/expired identities lose broker access.
+- Preserve the existing endpoint key/CSR/certificate work as identity groundwork, but do not treat the direct HTTP mTLS listener as the final Agent transport.
 
-### Priority 2 — Enforce and prove production-safe HTTPS ingress
+### Priority 2 — Enforce and prove production-safe administrator HTTPS ingress
 
-- Merge and qualify the mandatory HTTPS ingress implementation: remove the separate plaintext API listener, port-80/8080 service listeners, browser downgrade logic and all HTTP fallbacks.
-- Verify the browser console, enrollment, normal Agent API, Setup handoff and health endpoints all use the mandatory TLS ingress while retaining their distinct authentication flows.
-- Verify first-run certificate provisioning, customer-certificate preservation, partial-PKI fail-closed behavior, hostname validation and CA-verified installer health checks.
+- Merge and qualify mandatory HTTPS for the browser console, same-origin administrator APIs, Maintenance and Setup. Remove plaintext port-80 listeners and all browser/admin HTTP fallbacks.
+- Do not use Master HTTPS ingress as the intended Agent message channel. The legacy Agent HTTP API is transitional and is retired as NATS messaging is implemented.
+- Verify first-run certificate provisioning, customer-certificate preservation, partial-PKI fail-closed behavior, hostname validation for HTTPS browser/Setup clients and CA-verified Setup health checks.
 - Verify the workstation Setup UI is loopback-only and HTTPS; do not reuse its ephemeral local certificate for the remote Master.
 - Run the clean-install and upgrade flows on disposable Debian 13 targets and verify actual listener exposure, firewall behavior, trust and restart recovery.
 - Keep dedicated device mTLS separately gated until its end-to-end endpoint qualification passes; HTTPS transport does not itself make mTLS mandatory.
@@ -790,9 +791,9 @@ Gap assessment based on the 2026-12-02 source and qualification checkpoints. Con
 - Validate data access/export permissions and audit coverage for sensitive endpoint information.
 - Benchmark SQLite under realistic inventory/job/reporting workloads before asserting a supported fleet size.
 
-### Priority 10 — Decide whether persistent NATS is actually required
+### Priority 10 — Implement and scale the approved NATS message plane
 
-The packaged NATS runtime and optional Master health probe exist; Agent persistent messaging does not. **Agent NATS/WSS transport is not owner-approved.** The owner-approved direction is direct HTTPS machine API communication. Do not build Agent NATS transport unless the owner changes that decision. Whether the server-internal NATS service should remain is still open (DEC-012).
+DEC-053 approves NATS as the persistent Agent transport and independently scalable message switch. The packaged broker and Master health probe are only foundations; Agent connections and business messaging do not yet exist. Implement the connection, identity, subject authorization and delivery/recovery contract before horizontal broker deployment.
 
 ## 16. Documentation and scope discrepancies to reconcile
 
@@ -866,4 +867,4 @@ Follow [OWNER_WORKING_AGREEMENT.md](OWNER_WORKING_AGREEMENT.md) in the server re
 
 The owner-approved objective is to design for horizontal growth beyond one million endpoints. The owner has also confirmed that database and NATS roles must be placeable either with the Master or on dedicated nodes as load requires. This is a topology direction, not a claim that remote SQL, remote NATS, clustering or multi-node operations are already implemented.
 
-Open design work: service boundaries and process placement, supported remote SQL backend, remote broker trust and routing, partition keys, queueing/backpressure, consistency and failover guarantees, and measured capacity. Direct Agent HTTPS remains the communication direction; the current delivery model is polling.
+Open design work: remote database backend and partition keys; NATS broker node/cluster sizing; gateway and optional leaf-node placement; dedicated NATS CA distribution; device identity-to-subject authorization; bootstrap/recovery; durable outbox and Agent journal; queueing/backpressure; failover; and measured per-node/per-cluster capacity. Agent NATS/TLS is the approved target; current delivery remains legacy HTTP polling until the new transport is implemented.
