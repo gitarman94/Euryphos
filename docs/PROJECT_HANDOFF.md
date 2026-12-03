@@ -2192,3 +2192,8 @@ The initial PR #58 run failed from malformed Go string concatenation in the corr
 - PR #58 merged: `b60ed421b4f88140fa69d4a410d476b0bda4f91f`. Inventory and machine-group code extracted into focused files. Dynamic membership SQL is correlated to the `devices` row; blank/whitespace/NULL inventory values never match, including `ne`. Regression tests, Go validation, Linux packaging, NATS integration, Setup builds/cross-builds and FOSS supply-chain gate passed.
 - These merges do not implement remote NATS listener provisioning, Agent WSS runtime, NATS clustering, JetStream durable workflows, remote SQL or arbitrary Setup topology placement.
 - Agent TLS DEC-053/DEC-085 remains blocked pending an explicit owner decision; `InsecureSkipVerify=true` is not approved.
+
+
+## Administrator-disable transaction guard — 2026-12-03
+
+**Classification: FIX.** `disableUser` previously counted active administrators before opening its write transaction. Two concurrent disable requests could both observe multiple active administrators and then invalidate the last-admin invariant. The account lookup, disabled/primary checks and active-admin count now execute inside the same SQLite transaction as the disable, session revocation and audit write. Added `TestDisableUserProtectsLastActiveAdministratorInsideTransaction`, which verifies a rejected last-admin disable leaves the account enabled and emits no success audit event. Fresh CI is required before merge.
