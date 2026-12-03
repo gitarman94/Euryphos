@@ -49,12 +49,6 @@ func inventoryHistoryFingerprint(category string, payload []byte) []byte {
 	return canonical
 }
 
-type groupRule struct {
-	Field    string `json:"field"`
-	Operator string `json:"operator"`
-	Value    string `json:"value"`
-}
-
 func mapValue(value any) map[string]any {
 	result, _ := value.(map[string]any)
 	if result == nil { return map[string]any{} }
