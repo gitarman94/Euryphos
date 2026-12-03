@@ -73,7 +73,7 @@ The "current" column records implementation facts, not approval.
 | ID | Area | Current implementation / prior assistant proposal | Owner decision required |
 |---|---|---|---|
 | DEC-015 | Enrollment bootstrap | One-shot Agent enrollment sends an active server account's username/password to `POST /api/v1/enrollment` over the configured origin. The server creates a pending device and returns a unique device UUID plus bearer credential. After administrator approval, the Agent submits its Linux CSR using that bearer credential. | Should bootstrap use an admin/enroller account, a short-lived one-time enrollment token/code, pre-provisioned device identity, administrator-issued invitation, or a combination? What is the credential lifetime and who may issue/revoke it? |
-| DEC-016 | **OWNER-DIRECTED — NO MANUAL DEVICE APPROVAL** | Agents are installed on endpoints through external deployment tooling with local root/Administrator privileges. The Agent initiates outbound HTTPS enrollment. The Server must not install the Agent or require a second human approval after a valid, authorized enrollment request. Current code still creates pending devices and exposes an Approve action; that is an implementation mismatch to remove. | No manual device-approval policy is needed. Enrollment authorization and credential issuance remain governed by DEC-015; this decision does not select the bootstrap credential mechanism. |
+| DEC-016 | **OWNER-DIRECTED — NO MANUAL DEVICE APPROVAL** | Agents are installed on endpoints through external deployment tooling with local root/Administrator privileges. The Agent initiates authenticated outbound enrollment through NATS/TLS under DEC-053. The Server must not install the Agent or require a second human approval after a valid, authorized enrollment request. Current code still creates pending devices and exposes an Approve action; that is an implementation mismatch to remove. | No manual device-approval policy is needed. Enrollment authorization and bootstrap/recovery remain governed by DEC-015. |
 | DEC-017 | Device identity and duplicate handling | Server issues its own device UUID. Duplicate candidates are based on normalized SMBIOS UUID, with serial + manufacturer + model fallback. Admin chooses canonical record; merges/aliases preserve continuity. | Are these identity signals sufficient? Should TPM identity, motherboard replacement, VM cloning, reimaging, domain identity, or administrator-assigned identity participate? What should happen when signals conflict? |
 | DEC-018 | API ingress and TLS topology | Current code has an opt-in browser HTTPS listener, a plaintext compatibility API listener and an optional dedicated Agent mTLS listener. These are implementation facts and include a security gap against DEC-052. | Which HTTPS hostname/listener arrangement should be used, and is TLS terminated directly by Euryphos or by a customer reverse proxy/load balancer? No option may expose plaintext HTTP. | **OPEN OWNER DECISION** |
 | DEC-019 | Device authentication after bootstrap | Bearer-authenticated device API remains the default when `agent_api_url` is not configured. When configured, the dedicated mTLS listener requires the client certificate and does not fall back to bearer. | Resolve DEC-005: mandatory per-device mTLS for all normal traffic, bearer-only device auth, or a hybrid? Define exact bootstrap and lost/expired-credential recovery boundaries. |
@@ -137,12 +137,12 @@ Decision order: DEC-005 through DEC-008 first, then administrator identity and A
 - The Linux agent service currently runs as root. Windows service installation/lifecycle is missing; macOS is future work. Encrypted agent segment storage, telemetry, NATS persistent agent transport, patch/software/configuration executors and signed self-update remain outstanding.
 - Server platform work remains CI-validated but not target-certified. No published product release, real Linux/Windows server-agent vertical-slice qualification, RHEL-family runtime qualification, representative scale/HA test or disaster-recovery drill has passed.
 
-Next: complete P5.1.3c3 disposable Debian 13 server-agent qualification. Verify valid mTLS succeeds; bearer-only, missing, wrong-device, pending, merged, expired and CRL-revoked identities fail; browser HTTPS and Setup remain unaffected. Do not enable the listener for a live fleet until this gate passes. Agent P5.1.3d1a is in open PR #11 with CI passed. Then implement P5.1.3d2 proof-of-possession activation and overlapping old/new certificate acceptance, followed by P5.1.3d3 old-certificate revocation/CRL publication and recovery. Also add fleet certificate-expiry visibility, automated CRL renewal/publication and an audited expired-device recovery path. Agent NATS/WSS transport is not an approved follow-on milestone. Do not begin it after these gates unless the owner separately approves it; direct HTTPS machine API communication is the confirmed direction.
+Next: implement the DEC-053 Agent-to-NATS transport before further investing in the direct Agent HTTPS API as a product path. Build authenticated bootstrap, per-device broker identity/subject permissions, Master publishers/subscribers, durable outbox and Agent journal, acknowledgement/replay and reconnect recovery. Preserve the existing Agent certificate/renewal work as identity groundwork, then migrate certificate renewal/revocation messaging to NATS. The old direct-HTTPS mTLS listener and polling cycle are transitional implementation and must not define the final architecture.
 
 
 ## Operator experience
 
-The application has separate operator surfaces, not one mandatory end-to-end journey. **Setup** runs on the administrator workstation for Server installation and host operations. **Server Console** is the browser interface for fleet visibility and management. **Maintenance** handles Server accounts, certificates, database operations, settings, deployment status and audit. **Agents** are installed independently on endpoints through the organization's deployment tooling and initiate their own outbound HTTPS connections. The component lifecycle reference documents the distinct internal flows; the Product Manual explains each application area.
+The application has separate operator surfaces, not one mandatory end-to-end journey. **Setup** runs on the administrator workstation for Server installation and host operations. **Server Console** is the browser interface for fleet visibility and management. **Maintenance** handles Server accounts, certificates, database operations, settings, deployment status and audit. **Agents** are installed independently on endpoints through the organization's deployment tooling and initiate their own outbound NATS/TLS connections. The component lifecycle reference documents the distinct internal flows; the Product Manual explains each application area.
 
 ## 1. Mission and product direction
 
@@ -265,7 +265,7 @@ Static groups have explicit membership. Dynamic groups use a bounded allowlist o
 
 ### Communication topology
 
-The Agent uses authenticated request/response polling for heartbeat, inventory, job claims and results. Version negotiation, retry/backoff, token rotation and replay protection remain open. **Main-branch ingress:** browser HTTPS is opt-in and the default API listener on TCP 80 is plaintext. PR #52 replaces that layout with mandatory HTTPS; Setup's health, first-admin, existing-deployment inspection, handoff and PKI receipt calls still target port 80. Agent NATS transport is not approved. The internal NATS broker may be co-located with the Master or placed on dedicated node(s) under the owner-directed topology; only the local loopback health probe is currently implemented.
+CURRENT IMPLEMENTATION (transitional): the Agent uses authenticated request/response polling for heartbeat, inventory, job claims and results. The DEC-053 target replaces that path with persistent outbound NATS/TLS messaging. Version negotiation, retry/backoff, token rotation and replay protection remain open implementation work.
 
 ## P1.6.4.4 — NATS internal health-probe foundation
 
@@ -277,7 +277,7 @@ Merged runtime, protected configuration and activation work is implemented acros
 - Setup provides separate configuration, broker activation, Master-client activation, inspection and recovery transactions. Fingerprint checks and durable recovery journals guard activation. NATS and the Master client remain disabled until explicitly enabled.
 - CI covers packaging, mTLS/ACL behavior and transaction guards. Debian 13/systemd activation, interruption and reboot qualification remain open.
 
-Current NATS runtime behavior is limited to the optional internal health probe. The owner has confirmed NATS as an internal broker role that may be co-located with the Master or deployed on dedicated node(s) according to load. Remote broker connection, general internal message contracts, multi-node orchestration and cluster routing are not implemented. Agent business messaging and persistent Agent connections are not approved; Agent traffic remains direct HTTPS.
+Current NATS runtime behavior is limited to the optional Master mTLS health probe. DEC-053 now approves NATS as the persistent Agent message switch and an independently scalable broker tier. Agent connections, business subjects, remote broker connections, cluster/gateway topology and delivery/reconnect contracts are not implemented. The code remains at the health-probe stage; the target architecture is no longer open for approval.
 
 ## P1.6 certificate identity foundation — current increment
 
@@ -610,7 +610,7 @@ The allowlist is not proof that an agent executor exists. Server-side validation
 
 ### Current job delivery behavior and known limitation
 
-The server atomically marks a queued device target as `received` when the agent polls. The response includes a random per-delivery `claim_id` and a per-target `attempt` counter. A new claim ID is generated every time a queued target is claimed; the attempt counter increments. A **10-minute receive lease** returns an unacknowledged `received` target to `queued`, clears its previous claim ID, records `job.target.requeued`, and permits a new claim. Recovery is indexed by device/status/time. A job already in `running` may still dispatch its other queued device targets.
+CURRENT IMPLEMENTATION (legacy HTTP polling): the server atomically marks a queued device target
 
 The agent includes the returned `claim_id` in every result update. The server rejects results from stale claims with HTTP 409, so a delayed result from an expired/reclaimed delivery cannot overwrite a newer attempt. Result processing accepts only an active `received`/`running` target. The agent persists its job locally and sends an idempotent `started` acknowledgement for the active claim **before** running the action; this moves the target from `received` to `running` and removes it from the 10-minute receive-lease reclamation path. Repeating `started` with the same active claim renews `job_targets.updated_at` and returns `heartbeat_recorded` without creating another audit event. A repeated terminal result with the same claim and same terminal status is acknowledged as `already_recorded`; a conflicting terminal status is rejected. A delayed result from a superseded claim remains rejected with HTTP 409.
 
@@ -1056,7 +1056,7 @@ This protects against ordinary local users and offline media theft. It cannot ma
 
 ### Agent communication and internal broker boundary
 
-**Current Agent transport:** direct HTTPS to the Master machine API. The Agent polls for heartbeat acknowledgement, inventory, jobs and results. The database remains the durable job/result record.
+**Current Agent transport (legacy implementation):** direct HTTPS to the Master machine API. **Approved target (DEC-053):** persistent outbound NATS/TLS to the broker tier; Master communication is routed through NATS. The database remains the durable job/result record.
 
 **NATS role:** NATS is retained as an internal server/service broker. The current implementation is an optional loopback-only broker with a Master mTLS health-probe client. The owner-directed topology allows this broker to run beside the Master or on dedicated node(s) according to load. Remote broker connectivity, broader internal message contracts, multi-node Setup, cluster routing and failover still require implementation and qualification.
 
@@ -1074,7 +1074,7 @@ The internal broker's placement is independent of the SQL/database placement. Ei
 - Client encrypted segment format/key wrapping: architecture documented; no implementation committed yet.
 - Client metric collection, hierarchical rollups, local retention cleanup and upload: not implemented.
 - Device certificate issuance/rotation and dedicated server data-encryption certificate delivery: not implemented.
-- NATS local service and optional Master mTLS health probe: implemented. Dedicated remote broker placement and broader internal messaging are not implemented. Agent-to-NATS transport is not approved; Agents use direct HTTPS.
+- NATS local service and optional Master mTLS health probe: implemented. Agent-to-NATS transport, business messaging, external broker placement, clustered brokers and scale qualification remain not implemented; these are now approved implementation work under DEC-053.
 - Linux systemd service: initial implementation exists. Windows service and macOS launchd: not implemented.
 
 
@@ -1090,7 +1090,7 @@ The internal broker's placement is independent of the SQL/database placement. Ei
 - **Database on a separate node:** requires a supported external SQL backend, dialect-aware schema and query handling, protected credentials, connection policy, backup/restore and failure recovery. No vendor/backend is selected or implemented. Do not place SQLite on a network share.
 - **NATS on Master:** current optional NATS service and health probe use loopback mTLS.
 - **NATS on dedicated node(s):** requires configurable remote endpoints and SANs, service-specific trust and ACLs, firewall/network policy, Setup provisioning, node health, reconnection and recovery. This remote mode is not implemented or qualified.
-- **Agent communication:** remains direct HTTPS to the Master API. NATS placement does not imply Agent-to-NATS transport.
+- **Agent communication:** target is outbound NATS/TLS per DEC-053. Current main still uses direct HTTPS polling; this is transitional implementation, not the approved architecture.
 
 Multiple Masters, active-active database access, broker clustering/failover, multi-region operation and high availability are separate design and qualification work. No endpoint capacity or availability claim is made.
 
