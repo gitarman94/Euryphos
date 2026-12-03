@@ -1974,3 +1974,41 @@ These observations do not establish the complete status of all Server files or t
 ## Audit priority
 
 The Implementation Backlog now begins with **P0 — Existing codebase rework against current requirements**. Audit both repositories first, create a file-level preserve/modify/replace/remove/missing matrix, then revise implementation sequencing based on verified dependencies and test evidence.
+
+
+## Cross-repository source review — first-pass findings (2026-12-03)
+
+The companion Agent repository was also inspected at source level. The Server and Agent currently share a transitional HTTP job protocol; the approved target is persistent outbound Agent-to-NATS/TLS with Core NATS and JetStream responsibilities recorded in the owner decision register.
+
+### Server findings confirmed from source
+
+- The Server's main executable source file is approximately 172 KB / 3,900 lines. It contains startup, routing, schema initialization, device inventory, groups, jobs, audit and other application behavior. It should be decomposed by bounded responsibility after a dependency map and regression baseline are established.
+- The console source is approximately 88 KB in one large embedded source constant in cmd/euryphos-server/ui.go. The intended Policies, Deployments, Results and Instructions areas are not yet represented as the approved product object model.
+- The Server test file is approximately 150 KB / 2,800 lines and concentrates a large amount of test coverage in one file. Preserve coverage while reorganizing tests alongside implementation.
+- SQLite schema initialization and upgrade logic are embedded in main.go. The current schema includes schema_migrations versions 1 through 16 and tables for devices, inventory, groups, users/sessions, jobs, job_targets and job_alerts. There is no evidence in the inspected schema excerpt of separate first-class Questions, Actions, Tasks, Policies, policy revisions, instruction cancellation records or JetStream delivery records.
+- The current job API includes create/list/detail, per-device polling/claim, claim resolution and result reporting. The inspected routes do not include a force-cancel endpoint. Job creation snapshots the current device membership of selected groups into job_targets.
+- Current job target state and claim/lease recovery are useful reliability foundations, but they do not implement delivery TTL, cancellation controls or the approved NATS/JetStream business-message contract.
+- The current NATS client is a loopback-only mTLS health-probe client. The broker configuration grants the Master identity access only to the health-probe subject. No JetStream stream/consumer/object-store integration or Agent business subjects were found in the reviewed NATS source.
+- NATS is optional at Server startup today. The current implementation must not be represented as the approved Agent messaging architecture.
+
+### Agent findings confirmed from source
+
+- cmd/euryphos-agent/main.go contains the Agent's runtime cycle, HTTP transport, job polling, execution and result reporting in one approximately 35 KB source file.
+- The Agent uses direct HTTP(S) for enrollment, heartbeat, inventory, job polling and result reporting. It does not yet connect to NATS.
+- The current cycle sends heartbeat, reconciles a single PendingJob if one exists, otherwise polls the Server for the next job. There is no reconnect-priority force-cancel reconciliation.
+- A single PendingJob record is stored in the JSON configuration. It is not yet stored in the required encrypted local SQLite database.
+- The Agent has no durable cancellation record/tombstone, no force-cancel message handler and no process-tree termination implementation.
+- The current job timeout is a separate execution deadline. It must not be reused as or confused with delivery TTL.
+- Current executable actions include inventory refresh and typed service control. Patch scan/install, software install/uninstall, configuration apply, reboot, shutdown and Agent update are recognized but not implemented.
+- Agent certificate/CSR and dedicated HTTP mTLS foundations exist, but do not satisfy the approved NATS/TLS Agent transport.
+
+### Architecture and data-model implications
+
+1. Preserve the existing device inventory, PKI, authentication, audit, group and job reliability foundations where tests and requirements support them.
+2. Rework the generic jobs model into distinct reusable definitions and execution instances for Questions, Actions, Tasks and Policies. Keep a common execution/delivery substrate only where semantics truly match.
+3. Add explicit per-target delivery/execution/result state, immutable instruction/revision identity, delivery expiry, force-cancellation state, Agent acknowledgements and cancellation reconciliation.
+4. Ensure an instruction already accepted and running is not stopped by delivery TTL expiry. Force cancel is a separate durable operator action.
+5. The Agent must move pending execution state from JSON configuration into encrypted local SQLite before implementing reliable offline execution and cancellation.
+6. The current Server embeds schema migration logic and migration version records. The earlier owner preference against a separate migration SQL file should be respected, but compatibility and preservation of existing local data must be assessed before deciding whether the in-code schema upgrade path is retained, simplified or replaced. Do not delete schema history or reset databases as part of an unreviewed refactor.
+
+This is a source-level first pass, not a complete line-by-line audit or a test/CI qualification. Continue inspecting remaining packages, route handlers, platform-specific Agent providers, installer workflows, PKI/Setup, tests and CI before assigning final preserve/modify/replace/remove status.
