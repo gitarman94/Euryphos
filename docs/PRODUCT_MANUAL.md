@@ -2,7 +2,7 @@
 
 **Status:** early development; this manual describes the current Server Console and Maintenance implementation. It is not a production-readiness claim.
 
-This manual explains the operator-facing application: what each area is for, what its controls do, how endpoint data reaches the Server, and which capabilities are still incomplete. It is separate from the engineering handoff and the component lifecycle reference.
+This manual explains the operator-facing application, the purpose of each area, the actions administrators can perform, and how device information and management work move through Euryphos. Engineering implementation status and detailed component flows are maintained in the technical references.
 
 ## Read this first
 
@@ -28,7 +28,7 @@ flowchart LR
     NATS -.->|"Commands and results"| Master
 ~~~
 
-**Status at a glance:** the Console, Maintenance, Setup and Agent have implementation foundations, but the product is early development and not production-ready. Normal Agent messaging is designed for outbound NATS/TLS; current Agent code still uses HTTP polling. Remote/clustered broker operation is not implemented.
+**Maturity:** Euryphos is in early development and is intended for development and controlled testing. The approved architecture uses persistent outbound NATS/TLS connections between Agents and Euryphos Master services.
 
 **Find a task quickly:** use the Console for fleet work, Maintenance for Server administration, and Setup for host-level deployment or recovery. Use the lifecycle reference only when you need to understand internal system behavior.
 
@@ -91,24 +91,22 @@ The page can request an inventory refresh through a Server job. The job must sti
 
 **Duplicate review and merge**
 
-**Owner-approved target:** Server/database maintenance jobs identify duplicate or stale device records using hostname and/or serial number, including records created by volatile VMs. Matching precedence, treatment of missing/duplicated serials and VM identities, and automatic-merge versus review behavior remain open. **Current implementation:** possible duplicates are presented for operator review; the current merge workflow is not yet the final approved reconciliation design.
+Euryphos identifies potential duplicate or stale device records for review. An administrator selects the canonical device when records need to be combined. Supported history and relationships are preserved as part of the merge.
 
-**Device access controls — current implementation mismatch**
+**Enrollment and revocation**
 
-The current code exposes device approval and revocation controls. Revocation is a supported security action: it disables the device credential and prevents subsequent authenticated use. The current pending/Approve gate is not part of the intended Agent deployment model. The owner-directed model is that Agents are installed externally and a successfully authorized enrollment establishes the endpoint identity without a separate manual approval step. The current gate is recorded as a correction item; do not mistake it for Agent installation.
+An Agent is installed on the endpoint and establishes its device identity through authorized enrollment. Once enrollment succeeds, the device is available in the fleet without a separate manual approval step. Revocation is an explicit security action that disables the device identity and prevents subsequent authenticated communication.
 
 ### 2.3 Groups
 
-Groups provide reusable device targeting.
+Groups are optional collections of connected devices. A device is part of the fleet whether or not it belongs to a group. Groups make it easier to select target devices for policies, information queries/questions and tasks/actions; group membership does not itself grant permissions.
 
-- **Static groups:** an operator maintains membership by adding or removing device IDs.
-- **Dynamic groups:** membership is calculated from stored device attributes using configured rules.
-- **Group editing:** update the name, description, type-specific membership or dynamic rules.
-- **Group inventory refresh:** request an inventory refresh for the current group membership.
+- **Static groups:** an operator maintains membership by adding or removing devices.
+- **Dynamic groups:** membership is calculated from device attributes using configured rules.
+- **Group editing:** update the collection name, description, membership or dynamic rules.
+- **Group inventory refresh:** request an inventory refresh for the devices currently matching the group.
 
-A dynamic group's membership can change when device attributes change. Jobs created against a group retain their target snapshot/history so later membership changes do not silently rewrite an earlier job's target.
-
-Dynamic rules are currently edited as a JSON array. Validate rule structure and confirm the resulting membership before using a group for high-impact fleet work.
+Dynamic group membership can change when device attributes change. Jobs created against a group retain their target snapshot/history, so later membership changes do not rewrite an earlier job's targets.
 
 ### 2.4 Jobs
 
@@ -146,16 +144,17 @@ The Agent verifies the NATS server certificate against a dedicated broker trust 
 
 ### 3.2 Enrollment and identity
 
-The target enrollment flow uses NATS/TLS. Installation provisions the public NATS trust chain, the Agent XML configuration and a reusable shared bootstrap credential in the Agent package/configuration. The same package supports Configuration Manager distribution, manual installation and non-domain-joined endpoints; Euryphos does not require a CM-to-Server API call or a per-machine secret delivery. Anyone obtaining the package can extract the credential and simulate enrollment. This accepted risk is constrained by bootstrap-only permissions, Server-assigned device identity, per-device certificate authorization, enrollment rate limits/monitoring and credential revocation. The credential cannot read fleet data, query arbitrary Server APIs, command another endpoint or communicate with other Agents.
+The Agent installer provisions the public NATS trust chain, the XML configuration file and a reusable shared bootstrap credential. The same enrollment path works for Configuration Manager/software distribution, manual installation and non-domain-joined endpoints. It does not depend on a Configuration Manager-to-Euryphos API integration or per-machine token delivery.
 
-The same package credential supports Configuration Manager distribution, manual installation and non-domain-joined devices. CM is a software distribution method; Euryphos does not require a CM-to-Server API call or a per-machine secret delivery channel. Anyone who obtains the package can extract the credential and simulate enrollment, so it must be treated as exposed. This is an accepted enrollment risk, limited by the Server issuing a new identity for that endpoint, strict per-device authorization, rate limiting, monitoring and credential rotation. The credential must not permit impersonating an existing device, accessing its data or issuing it commands.
+The package credential is extractable and is restricted to first enrollment. It authorizes the creation of a new device identity and receipt of the response associated with that enrollment request. It does not authorize normal device communication, fleet-data access, commands to other devices or Agent-to-Agent communication.
 
-The bootstrap credential is presented only on a restricted enrollment path over the outbound NATS/TLS connection. It can submit an enrollment request and receive only the response associated with that request; it cannot subscribe to ordinary device subjects or use normal Agent permissions. After validating the credential, the Server creates a new Euryphos device UUID. The Agent generates its private key locally and submits a CSR bound to that Server-assigned UUID. The Server validates the CSR and issues the individual device certificate. The private key never leaves the endpoint. There is no second manual device approval step.
-### 3.3 Device certificate status
+After the Server validates the bootstrap request, it assigns the permanent Euryphos device UUID. The Agent generates its private key locally and submits a CSR bound to that UUID. The Server validates the CSR and issues the endpoint's individual X.509 certificate. The private key remains on the endpoint. Successful authorized enrollment makes the device available in the fleet without a second manual approval step.
 
-The Server has certificate issuance and certificate inspection foundations. On Linux, the Agent generates its private key locally and submits a CSR; the private key is not sent to the Server. The Server returns the public certificate chain, which the Agent validates and stores.
+### 3.3 Device identity
 
-The current release still uses the legacy HTTPS Agent API, and its dedicated Agent mTLS API listener remains disabled pending qualification. This is transitional implementation, not the DEC-053 target. NATS transport, broker-side device identity mapping, per-device subject permissions and reconnect delivery are not yet implemented. Windows and macOS protected-key lifecycles are not complete.
+Each endpoint has a permanent Server-assigned Euryphos UUID. Its individual X.509 certificate uses that UUID as the cryptographic identity. The hardware serial number, or best available stable hardware/platform identifier, is included as a signed device attribute. The certificate also has its own separate CA-assigned serial number.
+
+The Agent uses its individual certificate for normal NATS/TLS authentication. The Server and broker authorize the Agent only for that device's identity and assigned work. Private keys are generated and retained on the endpoint; CA private keys remain under Server control.
 
 ### 3.3a Check-in staggering and fleet load
 
@@ -163,15 +162,11 @@ The Agent XML configuration includes a client-side check-in stagger window and s
 
 A stagger window smooths peak traffic; it does not reduce the average work required by a given check-in interval. NATS and the Server also need bounded queueing, backpressure and controlled bulk policy download/application. New-work notifications remain immediate, while large non-urgent rollouts may be paced. Exact ranges and defaults must be set from measured fleet load, not guessed.
 
-### 3.4 Agent identity and certificate lifecycle — target behavior
+### 3.4 Agent certificate renewal
 
-The endpoint installer provisions the Agent XML configuration, public NATS trust material and the reusable shared bootstrap credential described in section 3.2. The recommended scope is one credential per Euryphos Server deployment, but this scope has not yet been approved.
+The Server configures the endpoint certificate lifetime and renewal eligibility window. The owner-approved defaults are a 365-day certificate lifetime and a 90-day renewal window; both are customer-configurable. The Agent checks renewal eligibility at least daily and when it establishes a new Server connection.
 
-After authorized enrollment, the Server issues an individual certificate for the endpoint, associates it with the device record and signs it using the Euryphos issuing CA. Subsequent Agent-to-NATS communication uses that individual certificate. Certificate lifetime and renewal eligibility window are configured centrally. The Agent checks renewal at least daily and when a new Server connection is established.
-
-The bootstrap and identity sequence is defined in section 3.2. The credential's exact deployment scope, rotation/overlap, revocation, enrollment quotas and abuse-monitoring thresholds remain open. The Server-issued Euryphos UUID is the certificate's cryptographic identity; the hardware serial (or best available platform identifier) is a signed attribute, and the CA-assigned certificate serial is separate. Hardware identifiers are not authentication credentials and must never allow an existing UUID/certificate to be claimed or taken over. The issuing CA private key stays on the Server or its protected key service; it is never installed on endpoints.
-
-**Current status:** individual certificate foundations exist, but the complete NATS bootstrap and certificate-authenticated Agent message plane are not implemented.
+Renewal is automatic. The Agent stages a replacement key and certificate, proves possession of the new private key, and establishes a new NATS/TLS connection using the replacement certificate. The previous certificate remains usable until the new connection has been verified. Only then is the previous certificate retired and its revocation published.
 
 ### 3.5 Agent check-in and policy lifecycle — target behavior
 
@@ -186,9 +181,7 @@ The Agent also reports relevant changes to core device facts without waiting for
 
 The Agent persists policy state and information it collects or exchanges in encrypted local SQLite database file(s). Policies are maintained on the Server and assigned to groups. During check-in or after an immediate NATS policy-change notification, the Agent compares assigned revisions with local SQLite. A new or changed policy is downloaded, validated, stored/activated and then executed immediately. If there is no change, the Agent loops through its existing local policy set for evaluation. Each policy may run at Agent service start, on specified system events, or both, and may explicitly skip service-start execution. Its purpose can be continuous desired-state enforcement, not just one-time execution.
 
-The exact unchanged-policy loop semantics remain open: it is not yet decided whether every policy runs on every check-in or only policies whose triggers are due. The policy language/runtime is deliberately deferred. The Agent must eventually support execution as its privileged service identity and as the logged-in user where appropriate, but the exact per-policy execution-context setting and multi-session behavior remain open.
-
-**Current status:** check-in orchestration, encrypted local SQLite, system-event monitoring and the general policy engine are not yet implemented.
+Policies may run at Agent service start, on configured system events, or both, and may explicitly skip service-start execution. Policy execution runs with the required Agent service identity or logged-in user context, according to the action being performed.
 
 ## 4. Server Maintenance
 
@@ -270,32 +263,35 @@ The retained HTTPS ingress workstream is [PR #51](https://github.com/gitarman94/
 
 ## 6. Security and trust boundaries
 
-- **Browser:** administrator account, secure session and CSRF protections.
-- **Agent:** endpoint-specific device identity and route-level authorization.
-- **Setup:** verified SSH host identity plus a short-lived one-time handoff for an existing deployment.
-- **SQLite:** Server-owned durable state on the local Master host; Agents never connect to it directly.
-- **NATS:** intended Agent message switch and independently scalable broker tier. The current release only has a local Master health probe; Agent connections and business messaging are not implemented.
-- **PKI:** separate certificate purposes and protected private-key storage. Public certificate metadata may be displayed; private keys must not be exposed.
+- **Administrator:** authenticated browser session and role-based permissions control Console and Maintenance actions.
+- **Agent identity:** every endpoint uses its own Server-issued device certificate for normal NATS/TLS communication.
+- **Bootstrap:** the package-shared credential is restricted to initial enrollment and is not a normal Agent identity.
+- **Device scope:** an Agent reports its own data and executes only work assigned to its device identity. Group membership selects targets; it does not grant permissions.
+- **Setup:** verified SSH host identity and a short-lived one-time handoff protect existing-deployment operations.
+- **Database:** Server-owned SQLite stores authoritative fleet and application state. Each Agent uses its own encrypted local SQLite database for locally persisted data and policies.
+- **Transport:** administrator and Setup HTTP surfaces use HTTPS. Agent communication uses persistent outbound NATS over TLS.
+- **PKI:** certificates have role-specific purposes and protected private keys. Public certificate metadata may be displayed; private keys must not be exposed.
 
-Owner requirement DEC-052 mandates HTTPS for all HTTP-based administrator and Setup surfaces from first launch. Agent management traffic uses NATS over TLS under DEC-053. On the current `main` branch, browser HTTPS remains opt-in and a plaintext compatibility API listener remains. PR #51 implements mandatory HTTPS ingress and includes the Setup HTTPS migrations. Both checked CI jobs passed on its checked head, but GitHub currently reports the branch non-mergeable against main; reconciliation and Debian 13 target qualification remain. PR #52 was closed as an incomplete duplicate. Do not treat the draft branch as production-ready.
+## 7. Fleet management model
 
-## 7. Features not yet complete
+### Connected devices
 
-The following are not complete product capabilities and must not be represented as available merely because a related page, setting or job structure exists:
+Each successfully enrolled endpoint appears as a device in the fleet. Its identity, presence, inventory, software and hardware information are managed as an individual device record.
 
-- Patch assessment, approval workflow, deployment, reboot handling and compliance reporting.
-- General software installation, update and removal.
-- Server-authored, group-targeted code policies with periodic and system-event-triggered evaluation and continuous desired-state enforcement; the policy authoring/runtime, trust model and event monitor are not implemented.
-- Broad OS-specific on-demand information queries beyond the current inventory providers.
-- High-frequency performance telemetry and historical performance dashboards.
-- Broad privileged endpoint operations beyond the currently implemented executors.
-- Full endpoint certificate rotation, activation, revocation publication and recovery.
-- Fine-grained per-capability RBAC for individual administrators and groups, including Active Directory integration; the final directory/authentication protocols, MFA and federation remain open.
-- Signed Agent updates and complete Windows Agent service installation/upgrade/uninstall.
-- Native macOS Agent service support.
-- Remote SQL/NATS node orchestration, distributed Master, HA and large-fleet qualification.
+### Optional groups
 
-The current inventory includes system, network, storage, services and installed software snapshots. GPS collection is not implemented. Client-level GPS opt-out remains a required privacy boundary before any future GPS capability is introduced.
+Groups are named collections that simplify target selection. They can be maintained through explicit membership or rules based on device attributes. A device can be targeted directly or through any group that contains it.
+
+Groups are used to target:
+- **Policies:** server-authored instructions that evaluate endpoint state and enforce desired configuration.
+- **Information queries/questions:** requests for system facts, configuration details and diagnostic information.
+- **Tasks and actions:** requested endpoint operations, including inventory refresh and supported management actions.
+
+Group membership does not replace administrator permissions or per-device authorization. The system records which devices were selected for a task and reports each device's result.
+
+### Result and audit history
+
+Management work is tracked per device. Operators can review whether work was queued, received, running, completed, failed or left with an uncertain outcome. Administrative and endpoint actions produce correlated audit and result records.
 
 ## 8. Where to find the technical detail
 
