@@ -105,7 +105,7 @@ Policies are different: a successfully installed policy remains on the endpoint 
 
 **JetStream design requirement:** the Server's authoritative SQLite instruction/target state owns expiry and cancellation decisions. The Server is responsible for expiring/canceling pending delivery records and cleaning or invalidating corresponding JetStream messages. JetStream is not expected to infer Euryphos instruction TTL or force-cancel semantics automatically. A durable cancellation control record/event must remain available until affected Agents have reconciled it; do not delete cancellation evidence merely because the original delivery message was removed. Deleting a message from a stream is not a substitute for revoking an instruction already delivered to an Agent.
 
-**OPEN implementation details:** Define the precise receipt/acceptance boundary, cancellation process-tree semantics per OS, cancellation acknowledgment/retry policy, and how long cancellation tombstones are retained after all target devices reconcile.
+**OPEN implementation details:** Define the exact Server issuance/commit timestamp used to calculate the delivery deadline, the precise Agent receipt/acceptance acknowledgment boundary, cancellation process-tree semantics per OS, cancellation acknowledgment/retry policy, and how long cancellation tombstones are retained after all target devices reconcile. The deadline must not be silently extended by broker redelivery or reconnect retry.
 
 ### 6. Policy conflicts
 
