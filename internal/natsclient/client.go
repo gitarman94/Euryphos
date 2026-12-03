@@ -56,8 +56,10 @@ func ValidateConnectionSettings(serverURL, serverName, deploymentID string, brok
 }
 
 // NewTLSConfig validates the Master's client identity and returns a TLS
-// configuration which uses DNS SNI for routing only. Broker authentication
-// is exclusively the provisioned CA chain plus exact SPIFFE URI allowlist.
+// configuration which uses the configured DNS name for standard TLS
+// hostname verification and SNI, then additionally checks the exact broker
+// SPIFFE URI against the provisioned allowlist. This is the private
+// Master-to-NATS client; Agent-edge no-DNS-match policy is separate.
 func NewTLSConfig(config Config) (*tls.Config, error) {
 	_, serverName, err := validateEndpoint(config.ServerURL, config.ServerName)
 	if err != nil {
@@ -95,10 +97,10 @@ func NewTLSConfig(config Config) (*tls.Config, error) {
 		RootCAs: roots.Clone(),
 		Certificates: []tls.Certificate{certificate},
 		ServerName: serverName,
-		// Go otherwise requires DNS/IP SAN matching against ServerName.
-		// VerifyConnection below replaces only that name check; it performs
-		// full PKIX, validity, EKU and exact SPIFFE identity verification.
-		InsecureSkipVerify: true, //nolint:gosec // Mandatory VerifyConnection performs complete verification.
+		// Keep Go's standard chain, validity, EKU and DNS/IP verification
+		// enabled for this private Master-to-NATS connection. The callback
+		// adds the exact broker SPIFFE identity check; it does not replace TLS verification.
+		InsecureSkipVerify: false,
 		VerifyConnection: func(state tls.ConnectionState) error {
 			return verifyBrokerCertificate(state.PeerCertificates, roots, allowed, time.Now().UTC())
 		},
