@@ -1119,6 +1119,69 @@ func TestAdminSessionAuditSuccessAndFailure(t *testing.T) {
 	if failures!=2 || successes!=1 { t.Fatalf("unexpected auth audit rows: failures=%d successes=%d",failures,successes) }
 }
 
+func TestDynamicGroupMembershipRemovesWhenAttributeIsCleared(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "dynamic-group-null.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO devices(id,hostname,os_family,status) VALUES(?,?,?,?)",
+		"nullable-device", "nullable-host", "linux", "approved"); err != nil {
+		t.Fatal(err)
+	}
+
+	server := &Server{db: db, testAdminToken: "admin-test-token"}
+	handler := securityHeaders(routes(server))
+	raw := performRequest(t, handler, http.MethodPost, "/api/v1/groups", "admin-test-token",
+		`{"name":"Linux Devices","group_type":"dynamic","match_operator":"all","rules":[{"field":"os_family","operator":"eq","value":"linux"}]}`,
+		http.StatusCreated)
+	var created struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(raw, &created); err != nil || created.ID < 1 {
+		t.Fatalf("invalid group creation response: %s (%v)", raw, err)
+	}
+
+	var before int
+	if err := db.QueryRow("SELECT count(*) FROM device_group_memberships WHERE group_id=? AND device_id=?",
+		created.ID, "nullable-device").Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	if before != 1 {
+		t.Fatalf("expected device to match before attribute was cleared; membership count=%d", before)
+	}
+	if _, err := db.Exec("UPDATE devices SET os_family='' WHERE id=?", "nullable-device"); err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.refreshDynamicMemberships(ctx, tx, "nullable-device"); err != nil {
+		_ = tx.Rollback()
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	var after int
+	if err := db.QueryRow("SELECT count(*) FROM device_group_memberships WHERE group_id=? AND device_id=?",
+		created.ID, "nullable-device").Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if after != 0 {
+		t.Fatalf("stale dynamic membership remained after its attribute was cleared; membership count=%d", after)
+	}
+}
+
 func TestDynamicGroupUpdateAndGroupTargetedJobs(t *testing.T) {
 	db, err := openDatabase(filepath.Join(t.TempDir(), "group-jobs.db"))
 	if err != nil { t.Fatal(err) }
