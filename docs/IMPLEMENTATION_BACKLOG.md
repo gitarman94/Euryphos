@@ -1102,3 +1102,8 @@ PR #58 run [47225897969](https://github.com/gitarman94/Euryphos/actions/runs/472
 ## Administrator-disable transaction guard — 2026-12-03
 
 **Classification: FIX.** `disableUser` previously counted active administrators before opening its write transaction. Two concurrent disable requests could both observe multiple active administrators and then invalidate the last-admin invariant. The first write is now a single conditional SQLite `UPDATE` whose predicate includes the active-admin count. SQLite serializes that write before the count is evaluated, preventing two concurrent requests from both acting on the same stale count. Rejected requests are classified afterward without writing a success audit event. Added `TestDisableUserProtectsLastActiveAdministratorInsideTransaction` and `TestConcurrentAdministratorDisableLeavesOneActiveAdministrator`. Fresh CI is required before merge.
+
+
+## Disabled-account password-reset guard — 2026-12-03
+
+**Classification: FIX.** Password reset previously checked whether the target account was disabled before beginning its write transaction, then updated the password without repeating that condition. A concurrent disable could therefore race the preflight. The password update is now the first conditional write (`WHERE id=? AND disabled=0`); session revocation and success auditing occur only after that update succeeds. Added `TestPasswordResetRejectsDisabledAccountWithoutChangingCredential`, which verifies a disabled account's password hash is unchanged and no successful reset audit is written. Fresh CI is required before merge.
