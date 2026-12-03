@@ -227,3 +227,111 @@ The following are the next owner questions/design gates. These are not answered 
 ## E. Immediate implementation gate
 
 Before implementation of policy authoring or delivery, define and review the common object model, package/manifest contract, signing/trust model and Agent delivery path. The UI editor should follow those contracts, not invent them independently. Features marked FUTURE above remain deferred.
+
+
+---
+
+# F. Supplemental owner answers — execution controls, trust, transport and live group targeting (2026-12-03)
+
+This section records the owner's next answers. It supersedes any earlier OPEN entry below that asked for the same decision. It does not imply implementation is complete.
+
+## 1. Object model and approval gates
+
+**OWNER-APPROVED:** The proposed object model is accepted:
+
+- **Question:** collects information or evaluates a condition.
+- **Action:** performs an operation.
+- **Task:** combines one or more Questions and Actions into an executable workflow.
+- **Policy:** a persistent definition containing validation and, where configured in its code, remediation behavior.
+
+**OWNER-APPROVED approval requirement:** Actions and Tasks need configurable approval gates to prevent accidental high-impact operations (for example, rebooting every endpoint). The individual script/action definition must indicate whether approval is required. Some harmless actions do not require approval; sensitive/destructive actions can require it.
+
+**OPEN:** The approval mechanism is not selected. Options include an authenticated second approver notified by email and step-up MFA. MFA proves the approving user's identity; it does not by itself provide separation of duties. A separate approver is the appropriate control when a second-person approval is required. Email may notify the approver, but the approval decision must be authenticated and recorded in Euryphos. Define who may set or waive an approval requirement and whether an Action's requirement automatically gates a containing Task.
+
+## 2. Policy checks, remediation and preconditions
+
+**OWNER-APPROVED:** Do not impose a universal product-level Report/Enforce/Manual mode selector. The policy's own code determines whether it:
+- Validates only; or
+- Validates and fixes/remediates.
+
+Policies may also define precondition checks that must pass before remediation/application is allowed, preventing changes in inappropriate circumstances.
+
+**OPEN:** Define how preconditions are represented, evaluated, reported and enforced consistently across native execution environments. The policy must fail safely when required preconditions cannot be evaluated.
+
+## 3. NATS, package transfer and the HTTPS requirement
+
+**OWNER-APPROVED intent:**
+- Agents maintain their persistent connection through NATS.
+- NATS acts as the message-routing/switching tier.
+- Policy content, package bytes and other required payload data are intended to flow through that messaging tier, not through an assumed direct inbound Agent connection.
+- The owner requires all communications to be HTTPS.
+
+**ARCHITECTURE CONFLICT — OPEN, DO NOT IMPLEMENT BY ASSUMPTION:** Native NATS over TLS is encrypted, but it is not HTTPS. NATS also supports its protocol over secure WebSocket (wss://); this retains NATS subjects and JetStream APIs, but the application data is still NATS protocol carried over WebSocket, not ordinary HTTPS request/response traffic. The owner must decide whether secure WebSocket over TLS satisfies the stated HTTPS requirement or whether literal HTTPS-only application transport is mandatory.
+
+**TECHNICAL OPTION — PROPOSED, NOT APPROVED:** Use NATS over WSS for the persistent Agent connection and JetStream Object Store for policy/package bytes. NATS Object Store chunks file contents into messages and verifies the assembled content with SHA-256. Avoid publishing an entire package as one Core NATS message: Core NATS defaults to a 1 MiB maximum message payload; the server setting can be raised (up to 64 MiB), but official guidance recommends keeping message payloads at or below 8 MiB. Package-size transfer should use chunked Object Store/JetStream rather than a single large publish. Application-level signature verification remains mandatory before execution.
+
+Relevant protocol references:
+- [NATS WebSocket transport](https://docs.nats.io/learn/websocket/)
+- [NATS Object Store and chunked files](https://docs.nats.io/learn/object-store/)
+- [Core NATS payload behavior](https://docs.nats.io/learn/core-nats/publish-subscribe)
+- [NATS TLS configuration](https://docs.nats.io/learn/security/encryption)
+
+## 4. Signing certificates and offline trust
+
+**OWNER-APPROVED:**
+- Administrators add/manage policy-signing certificate material through the Server UI's Certificates area in Settings.
+- Agents persist the trusted public verification certificate/key in an Agent-local database/trust store.
+- A device must be able to verify and run an already-installed/cached signed policy while disconnected from the Server, subject to its local policy state and validity rules.
+
+**OPEN:** Define private-key custody on the Server, whether signing material is imported or generated, key rotation and revocation, trust-store update/recovery, and how offline Agents learn that a key has been revoked or superseded. Keep signing trust distinct from transport/server identity unless a reviewed PKI design explicitly establishes a safe relationship.
+
+## 5. Execution identity
+
+**OWNER-APPROVED:**
+- The Agent service runs with elevated service privileges by default: root on Linux/macOS and Local System (SYSTEM) on Windows.
+- An instruction that needs to execute in a user context must explicitly specify that separately.
+
+**OPEN:** Define how a user context is selected when multiple users are logged on, what happens when no user is logged on, and how user credentials/tokens are handled without storing reusable passwords.
+
+## 6. Failure handling and logging
+
+**OWNER-APPROVED:**
+- Instruction/task execution must support a continue-on-failure behavior and an exit/stop-on-error behavior.
+- In stop mode, the instruction exits on error and reports the failure.
+- In continue mode, later eligible steps continue and the instruction returns its final output/result, while failures remain recorded.
+- The Agent's normal rolling log records execution lifecycle and relevant errors/metadata, but does not automatically dump every command's full output.
+- A verbose mode may capture substantially more detail, including instruction outputs. Verbose logging is a client/Agent setting that can be changed through configuration.
+
+**OPEN:** Define whether continue/stop behavior is set per Task, per Action, or both; the default mode; dependency handling; output redaction; verbose log retention; and whether verbose output is uploaded to the Server. Default logging must avoid unnecessary secret exposure and unbounded log growth.
+
+## 7. Policy withdrawal
+
+**OWNER-APPROVED:** When a Policy is removed from a device, the Policy and its policy-owned local artifacts/state are removed from that device. The removal action is logged. Removal is an explicit Server-directed operation.
+
+**OPEN:** Clarify whether withdrawal must also reverse system configuration changes previously made by the policy (for example, restore a registry value or service configuration), or whether it removes only the policy definition, cached package and Euryphos-owned policy state. Reversing arbitrary remediation safely may require policy-authored undo logic.
+
+## 8. Group synchronization and persistent policy reconciliation
+
+**OWNER-APPROVED:**
+- Groups synchronize on a configurable Server schedule.
+- A manual **Sync now** operation must also be available.
+- A one-hour default sync interval is a suggestion, not yet a finalized default.
+- Group membership at the time of deployment determines the initial target set.
+- Persistent Policies assigned to a group remain associated with that group. When membership later changes, a background reconciliation process must detect newly matching devices and automatically deliver the already-assigned Policy to them. Administrators must not need to redeploy the Policy just because new devices joined the group.
+
+**Design implications:** Group membership is a continuing input to persistent-policy assignment, not a one-time deployment snapshot. The Server must retain the group-to-policy assignment and reconcile membership deltas idempotently. A new device receives the exact active policy revision associated with that assignment, with normal Agent-side signature and integrity verification.
+
+**OPEN:** Decide what happens when a device leaves a group that has an assigned Policy: automatically withdraw that Policy, retain it until explicit removal, or support a per-assignment setting. Also define whether one-time Questions/Actions/Tasks always use a fixed target snapshot and how external-source synchronization conflicts/errors are handled.
+
+## Updated design gates
+
+The next decisions to resolve before policy/Agent implementation are:
+1. Whether NATS over WSS satisfies the owner's HTTPS-only requirement, or whether strict HTTPS requires a different Agent messaging design.
+2. Approval workflow: second-person approval, step-up MFA, or both; who may configure/waive a gate.
+3. Policy withdrawal semantics: remove policy artifacts only, or also reverse policy-made system changes.
+4. Group departure semantics: what happens to a persistent Policy when a device leaves its target group.
+5. User-context execution selection and no-logged-on-user behavior.
+6. Continue-on-error scope/default and verbose output retention/upload.
+7. Signing-key custody, rotation and offline revocation behavior.
+
+The initial object model, policy code-controlled validation/remediation, elevated Agent default, conditional approval gates, continue/stop execution behavior, minimal-by-default logging and automated policy reconciliation for new group members are now owner-approved directions.
