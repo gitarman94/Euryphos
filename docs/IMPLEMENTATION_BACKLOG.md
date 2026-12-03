@@ -55,7 +55,14 @@ This is a codebase correction milestone, not permission for an indiscriminate re
 - Track per-device cancellation outcomes; do not equate request publication or message acknowledgment with process termination.
 - Add tests for TTL boundary races, delivery/reconnect, cancellation while connected/offline, process completion before reconnect, duplicate messages, lost acknowledgments, and cancellation retry.
 
-### P0.4 — Rework backlog and implementation sequencing
+### P0.4 — Rework existing data model and operator interface
+- Current Server schema centers on generic jobs/job_targets/job_alerts and lacks the complete first-class Questions, Actions, Tasks, Policies, revision, delivery-expiry and cancellation model.
+- Preserve device inventory, group membership, authentication, audit, PKI and job-claim foundations where they satisfy requirements; identify gaps and conflicting legacy semantics.
+- Current Console source embeds a large UI in one source constant and the current operator workflow is Jobs-centric. Restructure the product areas around Policies, Deployments, Results and Instructions, with device-level policy/instruction history.
+- Agent execution state currently occupies one PendingJob field in JSON configuration. Move durable Agent work/execution/cancellation state to the required encrypted local SQLite store, with crash-safe migration/recovery.
+- Current Server schema initialization includes in-code schema version records (through version 16). Respect the owner preference to avoid a separate migration SQL file, but assess safe compatibility/data preservation before simplifying or removing existing schema upgrade logic.
+
+### P0.5 — Rework backlog and implementation sequencing
 - Replace obsolete milestones and duplicate/stale task descriptions with a dependency-ordered work plan based on the audit.
 - Keep approved requirements, proposals, open decisions and implemented facts explicitly separated.
 - Promote source correction and test gaps above new feature development. Move feature work behind the architectural prerequisites it depends on.
