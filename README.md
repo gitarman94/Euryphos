@@ -48,11 +48,12 @@ The Server provides the Console, Maintenance and Setup experiences. The separate
 | Role | Current direction |
 |---|---|
 | **Server** | Go application on Debian 13; reference deployment is a Proxmox container or host |
-| **Database** | Local SQLite today; never share the database file over a network or between Masters |
-| **Agent** | Separate Go service, installed through your endpoint deployment tooling; target service runs as Linux root / Windows SYSTEM without user prompts |
-| **Message broker** | NATS connects endpoint Agents with Euryphos Master services |
+| **Master** | Go application, Console, API, Setup/Maintenance and management services |
+| **SQL database** | Authoritative application state. Current implementation is embedded SQLite on local persistent storage; remote SQL placement requires a supported client/server SQL backend and is not yet implemented |
+| **Message broker** | NATS connects endpoint Agents with Master services; it can run locally or on separate nodes and can scale into a cluster |
+| **External load balancer** | Optional. An SNI-aware L4 load balancer can route shared-IP TLS traffic and distribute new Agent connections across healthy NATS nodes |
 
-Small deployments can co-locate Master, SQLite and NATS. Larger deployments can separate and scale the broker tier independently. The architecture is designed to grow from home labs to fleets exceeding one million endpoints, with capacity established through measured load and failure testing.
+Master, SQL and NATS are independent deployment components. They may all run on one server, each run on its own server, or use any supported combination of co-location and separation. This is determined by the deployment environment; Euryphos does not have separate fixed small-department and enterprise architectures. The current Setup implementation still installs Master + local SQLite and optionally one local NATS node; arbitrary role placement and clustered NATS are target capabilities, not completed installer features.
 
 ## Install the Server
 
