@@ -84,6 +84,62 @@ func newEndpointRenewalCSRWithKey(t *testing.T, deviceID string, privateKeyPEM [
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der})
 }
 
+
+func TestDeviceCertificateRenewalRejectsMismatchedStoredActiveChain(t *testing.T) {
+	now := time.Now().UTC()
+	const deviceID = "device_renewal_bad_active_chain"
+	cert := newDeviceMTLSTestPKI(t, deviceID, now)
+	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
+	defer cleanup()
+	addDeviceMTLSCertificateRecord(t, server, deviceID, cert, now)
+	if _, err := server.db.Exec("UPDATE device_certificate_identities SET expires_at=? WHERE device_id=?",
+		now.Add(10*24*time.Hour).Format(time.RFC3339Nano), deviceID); err != nil { t.Fatal(err) }
+
+	otherCSR := newEndpointRenewalCSR(t, deviceID)
+	identity := pki.Identity{Purpose: pki.PurposeEndpointDevice, Service: "agent", NodeID: deviceID}
+	otherLeaf, err := pki.IssueServiceCertificate(cert.issuerPEM, cert.intermediateKey, otherCSR, identity, now)
+	if err != nil { t.Fatal(err) }
+	otherChain := append(append([]byte(nil), otherLeaf...), cert.issuerPEM...)
+	if _, err := server.db.Exec("UPDATE device_certificate_identities SET certificate_chain_pem=? WHERE device_id=?",
+		string(otherChain), deviceID); err != nil { t.Fatal(err) }
+
+	response := sendDeviceCertificateRenewalRequest(t, http.HandlerFunc(server.stageDeviceCertificateRenewal),
+		deviceID, cert, newEndpointRenewalCSR(t, deviceID), true)
+	if response.Code != http.StatusInternalServerError || !strings.Contains(response.Body.String(), "stored_device_certificate_invalid") {
+		t.Fatalf("mismatched stored chain status=%d body=%s", response.Code, response.Body.String())
+	}
+}
+
+func TestDeviceCertificateRenewalRejectsIssuerCertificateWithWrongPublicKey(t *testing.T) {
+	now := time.Now().UTC()
+	const deviceID = "device_renewal_issuer_key_mismatch"
+	cert := newDeviceMTLSTestPKI(t, deviceID, now)
+	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
+	defer cleanup()
+	addDeviceMTLSCertificateRecord(t, server, deviceID, cert, now)
+	if _, err := server.db.Exec("UPDATE device_certificate_identities SET expires_at=? WHERE device_id=?",
+		now.Add(10*24*time.Hour).Format(time.RFC3339Nano), deviceID); err != nil { t.Fatal(err) }
+
+	wrongCSR := newEndpointRenewalCSR(t, deviceID)
+	issuerCalls := 0
+	server.deviceCertificateIssuer = func(requestDeviceID string, _ []byte, issuedAt time.Time) ([]byte, error) {
+		issuerCalls++
+		identity := pki.Identity{Purpose: pki.PurposeEndpointDevice, Service: "agent", NodeID: requestDeviceID}
+		leaf, err := pki.IssueServiceCertificate(cert.issuerPEM, cert.intermediateKey, wrongCSR, identity, issuedAt)
+		if err != nil { return nil, err }
+		return append(append([]byte(nil), leaf...), cert.issuerPEM...), nil
+	}
+	response := sendDeviceCertificateRenewalRequest(t, http.HandlerFunc(server.stageDeviceCertificateRenewal),
+		deviceID, cert, newEndpointRenewalCSR(t, deviceID), true)
+	if response.Code != http.StatusInternalServerError || !strings.Contains(response.Body.String(), "issued_device_certificate_key_mismatch") {
+		t.Fatalf("issuer key mismatch status=%d body=%s", response.Code, response.Body.String())
+	}
+	if issuerCalls != 1 { t.Fatalf("issuer calls=%d, want 1", issuerCalls) }
+	var staged int
+	if err := server.db.QueryRow("SELECT COUNT(*) FROM device_certificate_rotations WHERE device_id=?", deviceID).Scan(&staged); err != nil { t.Fatal(err) }
+	if staged != 0 { t.Fatalf("mismatched issuer key created %d staged rotations", staged) }
+}
+
 func TestDeviceCertificateRenewalRejectsReusedActiveKey(t *testing.T) {
 	now := time.Now().UTC()
 	const deviceID = "device_renewal_reused_key"
