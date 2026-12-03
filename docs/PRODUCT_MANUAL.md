@@ -367,14 +367,14 @@ What happens when a device leaves a policy-target group remains an open product 
 
 ### Transport status
 
-The owner requires HTTPS for all communications and expects package contents to flow through NATS. Native NATS/TLS is not HTTPS. NATS over WSS may support persistent NATS messaging through an HTTP-friendly WebSocket/TLS path, and JetStream Object Store can carry chunked files, but acceptance of WSS under the HTTPS-only requirement must be resolved before implementation. See [Owner Decisions and Open Questions](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md), section F.
+DEC-052 requires HTTPS for browser, administrator API and Setup HTTP surfaces. DEC-053 approves persistent outbound native NATS/TLS for Agent management traffic; it is not an HTTP endpoint and WSS is not the selected transport. Core NATS handles transient presence/events; JetStream carries durable instructions, acknowledgements and results; JetStream Object Store is the selected direction for chunked package content. SQLite remains authoritative. See [Owner Decisions and Open Questions](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md), section H.
 
 
 ## Messaging architecture — NATS selected
 
 **NATS is the owner-selected messaging platform for the current architecture.** It is the broker for the persistent Agent messaging design. EMQX, Pulsar and Kafka are not selected alternatives at this stage.
 
-The exact Agent connection protocol remains undecided. Native NATS/TLS is encrypted but is not HTTPS. NATS over WSS must be explicitly reconciled with the owner's HTTPS requirement before implementation. This is an architecture decision, not a claim that all messaging features are already implemented. See [Owner Decisions and Open Questions](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md), section H.
+Agent transport is approved as native NATS over TLS under DEC-053; WSS is not the selected transport. Core NATS handles transient presence/events, JetStream handles durable instructions/acknowledgements/results, and JetStream Object Store is the selected direction for chunked packages. SQLite remains authoritative. These are approved architecture responsibilities, not a claim that the Agent transport or JetStream business messaging is already implemented. See [Owner Decisions and Open Questions](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md), section H.
 
 
 ## Instruction delivery TTL and force cancellation
