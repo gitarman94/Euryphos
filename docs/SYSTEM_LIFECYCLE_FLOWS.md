@@ -178,7 +178,7 @@ Reconnect behavior uses multiple broker seed addresses, exponential backoff and 
 ## 3. Server startup and ingress lifecycle
 
 **Main branch status (2026-12-02):** browser HTTPS is still opt-in and the legacy plaintext API listener remains.  
-**Implementation branch:** `security/https-only-ingress` (PR #51) removes the plaintext listener and makes administrator HTTPS mandatory. It also migrates the five Setup operations from port 80 to verified HTTPS. The draft is not mergeable against current main yet; reconcile, rerun CI and qualify Debian 13. Main has not been changed.
+**Implementation branch:** `security/https-only-ingress` (PR #51) removes the plaintext listener and makes administrator HTTPS mandatory. It also migrates the five Setup operations from port 80 to verified HTTPS. The branch has been reconciled with `main` and GitHub reports it mergeable. Final-head CI and Debian 13 qualification remain; `main` is unchanged until merge.
 
 The browser console and administrator-facing APIs use the mandatory HTTPS ingress. Agent management traffic is intended to use NATS/TLS directly and does not traverse the Master HTTPS listener. Legacy Agent machine API routes remain only as transitional current implementation and must be retired as NATS message contracts become complete.
 
@@ -228,7 +228,7 @@ The mandatory listener binds once and serves the browser console plus the server
 
 The installer removes retired `EURYPHOS_LISTEN`, `EURYPHOS_API_LISTEN` and `EURYPHOS_HTTPS_ENABLED` settings, provisions or verifies the Master browser identity, and uses CA-verified HTTPS health checks for both `/api/health` and `/login`. A configured HTTPS port of 80 is rejected. Server startup fails if the server name or certificate is missing/invalid; there is no plaintext compatibility listener.
 
-**Setup integration state in PR #51:** the branch converts the five Setup paths—post-install health, first-admin bootstrap, existing-deployment inspection, handoff redemption and PKI audit receipt—from port 80 to verified HTTPS through the SSH tunnel. These changes need review after reconciling the non-mergeable branch with current main, fresh CI and Debian 13 qualification.
+**Setup integration state in PR #51:** the branch converts the five Setup paths—post-install health, first-admin bootstrap, existing-deployment inspection, handoff redemption and PKI audit receipt—from port 80 to verified HTTPS through the SSH tunnel. The branch is reconciled with `main` and reported mergeable. Review and final CI are underway; Debian 13 qualification is the remaining host-validation gate.
 
 ### 3A. First-launch HTTPS identity provisioning
 
@@ -338,7 +338,7 @@ flowchart TD
     Admin --> Done["Installation complete"]
 ~~~
 
-PR #51 contains the post-install health and first-administrator bootstrap migration to CA-verified HTTPS, as well as the existing-deployment inspection, handoff and PKI receipt migrations. These paths must be revalidated after branch reconciliation and Debian 13 qualification before the HTTPS milestone can be accepted.
+PR #51 contains the post-install health and first-administrator bootstrap migration to CA-verified HTTPS, as well as the existing-deployment inspection, handoff and PKI receipt migrations. The branch has been reconciled with `main` and is reported mergeable. Final CI and Debian 13 qualification must pass before the HTTPS milestone can be accepted.
 
 ### Pair Setup with an existing deployment
 
@@ -359,7 +359,7 @@ flowchart TD
 
 Handoff redemption and PKI audit receipts currently still use HTTP port 80 through the SSH tunnel. The HTTPS migration must add CA and hostname verification for those calls. Setup journals operations and requires inspection before recovering interrupted work.
 
-**Remaining PR #51 gates:** reconcile the branch with current main, verify regression tests for post-install health, first-admin bootstrap, existing-deployment inspection, handoff redemption and PKI audit receipt, run final CI, then qualify on Debian 13.
+**Remaining PR #51 gates:** review the reconciled branch, verify regression tests for post-install health, first-admin bootstrap, existing-deployment inspection, handoff redemption and PKI audit receipt, complete final-head CI, then qualify on Debian 13.
 
 ## 6. Agent enrollment and device identity lifecycle
 
