@@ -23,9 +23,9 @@ The installer supports a one-command source build for development and disposable
 curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | sudo env EURYPHOS_SOURCE_BUILD=1 bash -s -- install
 ```
 
-This source-build path is **not a production release path**. It builds the current `main` source and does not verify a signed release package. The `main` branch still has the HTTPS gaps described below, and PR #52 is not yet merged or complete. Do not use this command for a production fleet.
+This source-build path is **not a production release path**. It builds the current `main` source and does not verify a signed release package. The `main` branch still has the HTTPS gaps described below, and PR #51 is not yet merged; it requires branch reconciliation, final CI and Debian 13 qualification. Do not use this command for a production fleet.
 
-For a production-ready one-command install, the remaining HTTPS Setup paths must be completed, PR #52 must pass Debian 13 clean-install and upgrade qualification, and a signed release package must be published. The normal release installer will then use the same command without `EURYPHOS_SOURCE_BUILD=1`.
+For a production-ready one-command install, the remaining HTTPS Setup paths must be completed, PR #51 must pass final CI and Debian 13 clean-install and upgrade qualification, and a signed release package must be published. The normal release installer will then use the same command without `EURYPHOS_SOURCE_BUILD=1`.
 
 After installation, use the HTTPS address and trust-bundle location printed by the installer, then complete first-administrator setup in the browser.
 
@@ -60,7 +60,7 @@ The installer has Debian and RHEL-family deployment paths. Debian 13 is the refe
 
 **Owner requirement (DEC-052):** every HTTP-based application endpoint uses HTTPS from first launch. Port 80 and plaintext fallbacks are prohibited. NATS is a separate TLS protocol endpoint, not an HTTPS endpoint.
 
-The `main` branch still has opt-in browser HTTPS and a plaintext compatibility API listener. [PR #52](https://github.com/gitarman94/Euryphos/pull/52) is the current HTTPS-ingress workstream for browser/administrative web access and Setup. It remains unmerged; five Setup API paths still require migration from port 80 to CA-verified HTTPS. Legacy Agent HTTP API routes are transitional and are not the intended Agent transport.
+The `main` branch still has opt-in browser HTTPS and a plaintext compatibility API listener. [PR #51](https://github.com/gitarman94/Euryphos/pull/51) is the retained HTTPS-ingress workstream for browser/administrative web access and Setup. It includes the health, first-admin, existing-deployment inspection, handoff and PKI receipt migrations to verified HTTPS. It remains a draft and must be reconciled with current main, pass CI and complete Debian 13 qualification. Legacy Agent HTTP API routes are transitional and are not the intended Agent transport. PR #52 was closed as the incomplete duplicate.
 
 **DEC-053 target:** Agents connect to NATS over TLS using a dedicated broker trust root, with chain/validity/server-purpose verification and no hostname matching. Unique per-device identity and subject-level authorization are required. Current code has not implemented Agent-to-NATS messaging, external broker binding or clustered broker operation.
 
