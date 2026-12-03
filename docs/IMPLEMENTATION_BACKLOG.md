@@ -976,3 +976,42 @@ First audit and classify all existing Server and Agent behavior. Prioritize FIX 
 7. Move genuinely absent capabilities into a separate DEVELOPs phase and order them by dependency.
 
 Do not treat this list as proof that the audit is complete. Findings must be source-verified and marked with their evidence and validation status.
+
+# First correction queue — source-confirmed conflicts and gaps (2026-12-03)
+
+This is the initial prioritized correction queue derived from the source-review findings already recorded in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md). It is intentionally not marked complete; remaining packages and paths still require audit. Items below are not a claim that the full codebase has been reviewed.
+
+## Priority 0 — architecture and security contradictions
+
+| Class | Existing condition | Required correction / acceptance |
+|---|---|---|
+| FIX | Server main branch still permits opt-in HTTPS with a plaintext compatibility API listener; Console code contains HTTP/port-80 API behavior. | Make all browser/admin/API/Setup HTTP ingress HTTPS-only under DEC-052; remove insecure fallback paths; test first launch, redirects/links, cookies, API clients and Setup flows. |
+| FIX / COMPLETE | Agent runtime still uses direct HTTP(S) request/response for heartbeat, inventory, job polling and results; approved edge transport is persistent outbound NATS over WSS/TLS TCP 443. | Replace the legacy polling runtime path with persistent NATS/WSS/TLS, per-device mTLS identity and device-scoped permissions; prove reconnect/recovery and real broker integration. Preserve HTTPS only for approved bootstrap/management surfaces. |
+| FIX / COMPLETE | Enrollment source accepts administrator/enroller username/password and issues a device bearer token with pending manual approval. This conflicts with the approved restricted shared-bootstrap, single-use enrollment and server-issued device identity flow. | Align enrollment with the approved token and certificate identity decisions; remove conflicting legacy trust/approval behavior; test replay, expiry, unauthorized enrollment, duplicate device identity and recovery. |
+| FIX / COMPLETE | Agent pending execution state is journaled in JSON configuration, not encrypted local SQLite; no durable cancellation tombstones/reconnect-priority reconciliation exist. | Move durable execution/cancellation state into encrypted local SQLite; implement force-cancel reconciliation before ordinary queued work; test crash/restart/offline/reconnect and exactly-once/no-rerun behavior. |
+| FIX | Endpoint certificate defaults are 90-day leaf lifetime and 30-day renewal window, conflicting with DEC-003's 365-day default and renewal eligibility 90 days before expiry. | Correct endpoint-specific configurable defaults while preserving distinct browser/internal certificate profiles, staged replacement, proof-of-possession, revocation and rollback tests. |
+
+## Priority 1 — existing product surfaces that contradict approved scope
+
+| Class | Existing condition | Required correction / acceptance |
+|---|---|---|
+| FIX / COMPLETE | Console exposes Overview, Devices, Groups, Jobs and Maintenance, not the approved distinct Policies, Deployments, Results and Instructions areas or Questions/Actions/Tasks authoring. | Rework existing navigation/routes and legacy job UI around the approved object model; avoid retaining Jobs as a competing product model. |
+| FIX / COMPLETE | Legacy Server job allow-list exposes general software install/uninstall while Agent executors are stubs; general application distribution is outside approved Euryphos scope. | Remove or redesign unsupported general software distribution surfaces. Keep OS patch management separate and do not remove approved patch-management scope. |
+| FIX / COMPLETE | Existing job targeting expands groups once at job creation; no persistent policy-to-group assignment reconciliation for newly qualifying devices. | Separate one-time instruction target snapshots from persistent policy assignments; implement scheduled/manual group sync and background reconciliation for assigned policies. |
+| FIX / COMPLETE | Account model supports only admin/enroller and authorization primarily checks administrator session; approved granular capability permissions and user/group assignment are absent. | Replace legacy coarse authorization with the approved RBAC model after the permission matrix is finalized; keep unresolved approval/MFA gates as DECISION, not assumptions. |
+
+## Priority 2 — correctness/compliance validation of existing foundations
+
+| Class | Existing condition | Required correction / acceptance |
+|---|---|---|
+| VALIDATE | Server and Agent have Linux/Windows inventory provider foundations, but full device field coverage, freshness, privacy controls and platform parity have not been proven. | Audit each required field against Windows/Linux source collectors and tests; verify GPS opt-out is enforced locally; record unsupported fields honestly. macOS remains deferred. |
+| VALIDATE | Existing job lease/claim, execution heartbeat, stale-job handling and result paths provide useful reliability foundations but are from the legacy job model. | Trace and test each mechanism before adapting it to durable Instructions/Tasks; do not discard proven behavior or assume it already satisfies delivery TTL and force cancellation. |
+| VALIDATE | PKI, Setup backup/upgrade/recovery and certificate workflows are substantial and security-sensitive. | Perform dedicated source-to-test review before refactoring; preserve journals, approvals, recovery/rollback and revocation enforcement. |
+
+## Audit controls
+
+- Every item must be traced to exact source files/functions and mapped to one or more approved decisions/requirements before implementation begins.
+- Add exact file/function references, regression tests, and a validation result as each item is audited. A test passing does not by itself establish product requirement compliance.
+- Split any row into smaller independently verifiable tasks where the code paths differ by platform or subsystem.
+- Keep truly absent capabilities in the later DEVELOP backlog. The correction queue takes precedence; do not start new feature work while Priority 0/1 corrections remain unqualified.
+- Do not close an item because documentation was updated. Close only after code correction and required tests/qualification pass.
