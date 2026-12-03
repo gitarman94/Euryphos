@@ -115,7 +115,7 @@ Treat this document as the standing working instruction for future Euryphos chat
 - **All HTTP-based Euryphos application ingress is HTTPS-only from first launch.** Port 80 and plaintext HTTP listeners/fallbacks are prohibited. Agent NATS transport is WSS/TLS; private NATS service/cluster transport is native NATS/TLS.
 - **DEC-053:** persistent Agent-to-NATS messaging is the approved target; current HTTP polling is transitional implementation only.
 - **Device grouping:** devices connect as fleet records; optional static or rule-based groups are collections for targeting policies, information queries/questions and tasks/actions. Group membership is not an enrollment state or a permission grant.
-- NATS server trust on the Agent is rooted in a dedicated broker CA. Validate certificate chain, validity and server-authentication purpose without hostname matching. Do not use `InsecureSkipVerify` or disable chain validation.
+- NATS broker trust on the Agent is rooted in a dedicated broker CA. Validate certificate chain, validity, server-authentication purpose and DNS SAN/hostname for the configured broker FQDN. Do not use `InsecureSkipVerify` or disable chain validation.
 - The three logical roles are Master, database and NATS. They may be co-located for small deployments and separated as scale requires. NATS must scale independently of Master.
 - Design beyond one million Agents using multiple NATS clusters connected by gateways; avoid a single giant flat cluster and validate all capacity claims by load testing.
 - Initial Setup uses a customer-provided trusted server certificate when available; otherwise Setup generates and installs a self-signed server certificate so HTTPS is available immediately.
