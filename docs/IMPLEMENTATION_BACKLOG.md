@@ -626,7 +626,7 @@ P1.7.2.4 is split by one outcome per gate. Do not combine these into one qualifi
 - **OWNER-APPROVED BOOTSTRAP (DEC-071):** the Agent package/XML configuration carries a reusable shared bootstrap credential. Treat it as extractable. It can perform only the restricted NATS enrollment exchange: submit a new enrollment request and receive only its correlated response. It cannot access fleet data, arbitrary Server APIs, ordinary Agent subjects, other devices, commands or network relay/proxy functions. Exact credential scope, rotation/revocation, overlap, enrollment quotas and abuse monitoring remain open.
 - **OWNER-APPROVED NO-APPROVAL ENROLLMENT:** a valid bootstrap request automatically creates a new Server-assigned Euryphos UUID and proceeds to individual certificate issuance. No second human approval or pending/Approve gate is required.
 - The Agent generates its private key locally, creates a CSR bound to the Server-assigned UUID and receives an individual Server-issued X.509 certificate. The UUID is the cryptographic identity; hardware serial/platform identifiers are signed attributes only. The CA-assigned certificate serial is distinct.
-- **Current implementation mismatch to remove:** legacy HTTP/account-password enrollment, per-device bearer tokens, pending-device approval, direct Agent HTTP/mTLS management routes and HTTP polling are transitional. Preserve useful certificate/key groundwork, but move normal Agent management and certificate lifecycle messages to NATS/TLS.
+- **Current implementation mismatch to remove:** legacy HTTP/account-password enrollment, per-device bearer tokens, pending-device approval, direct Agent HTTP/mTLS management routes and HTTP polling are transitional. Preserve useful certificate/key groundwork, but move normal Agent management and certificate lifecycle messages to NATS over WSS/TLS on TCP 443.
 - Implement strict per-device NATS permissions. An Agent may publish its own inventory/results and receive only work explicitly authorized for its own device identity. It cannot read another device's data, subscribe/publish to another device's subjects, command another endpoint, communicate Agent-to-Agent or act as a relay/proxy.
 - **Acceptance:** package credential permits bootstrap only; successful enrollment creates a unique UUID/certificate without approval; private keys never leave endpoints; spoofed requests cannot claim an existing identity; cross-device and arbitrary Server access tests fail; revocation blocks subsequent NATS authentication; lost-identity recovery is explicit and audited.
 
@@ -827,7 +827,7 @@ This section records the latest owner answers. It supplements the existing imple
 - [ ] Define a common package/manifest contract that can represent native PowerShell, CMD, Linux and macOS components. Whether a higher-level Euryphos language is needed remains open.
 - [ ] Design the integrated administrative-UI authoring/editor experience. A VS Code extension is later work.
 - [ ] Use JSON for metadata/manifests and evaluate binary streaming for package content; do not Base64-encode ordinary binary packages. This is a technical recommendation, not a finalized transfer protocol.
-- [ ] Reconcile package delivery with the owner-approved outbound Agent-to-NATS/TLS architecture before implementation. Decide whether NATS transports package bytes or only delivery authorization/metadata with a separate secure content-transfer path.
+- [ ] Reconcile package delivery with the owner-approved outbound Agent-to-NATS/WSS/TLS architecture before implementation. JetStream Object Store is the selected package-content path; validate chunking, resumability, integrity/signature checks, bounded download concurrency and backpressure.
 - [ ] Require complete Agent-side package download, digest validation and digital-signature verification before execution. Agent automatically retries failed/incomplete downloads. Unsigned instructions are rejected.
 - [ ] Design certificate/key issuance, custody, signing, revocation and rotation.
 - [ ] Implement temporary instruction delivery TTL and separate result-retention TTL for Questions, Actions and Tasks: configurable 5 minutes to 10 days, units minutes/hours/days.
@@ -856,7 +856,7 @@ This section records the latest owner answers. It supplements the existing imple
 1. Define Question/Action/Task/Policy/Deployment/Result object relationships.
 2. Define the package and manifest contract.
 3. Define signing, trust, key custody and revocation.
-4. Define the Agent delivery path consistent with NATS/TLS.
+4. Implement the selected Agent delivery path using NATS over WSS/TLS on TCP 443, with JetStream durable work and Object Store chunked packages.
 5. Define execution, privilege, retries, idempotency and result contracts.
 6. Define group targeting snapshots and external synchronization.
 7. Define policy lifecycle, checks, remediation, removal and scheduling.
@@ -886,7 +886,7 @@ These are requirements, not implementation claims. Detailed decisions and open i
 
 ## Open gates; do not guess
 
-- [x] Agent transport decision: native NATS/TLS is approved under DEC-053; WSS is not selected. HTTP-based browser/admin/Setup surfaces use HTTPS under DEC-052.
+- [x] Agent transport: NATS over WSS/TLS on TCP 443 selected under DEC-085; NATS remains the broker/message switch. Private server-to-broker and broker-cluster links use native NATS/TLS. HTTP-based browser/admin/Setup surfaces use HTTPS under DEC-052.
 - [ ] Define approval requirements, second-person approval, MFA step-up, notification, waiver authority and per-action/task propagation.
 - [ ] Define behavior when devices leave a policy-target group.
 - [ ] Define whether policy withdrawal reverses system changes or only removes policy-owned files/state.
@@ -902,7 +902,7 @@ These are requirements, not implementation claims. Detailed decisions and open i
 
 **OWNER-APPROVED:** NATS is the selected messaging platform for the current Euryphos architecture. Broker selection is not an open task. See [Owner Decisions and Open Questions](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md), section H.
 
-- [x] Agent transport: native NATS/TLS approved under DEC-053; no WSS/gRPC transport decision remains open.
+- [x] Agent edge transport: NATS over WSS/TLS on TCP 443 selected under DEC-085. No gRPC-only Agent transport is selected; native NATS/TLS remains for private service and cluster links.
 - [x] Core NATS for transient live events; JetStream for durable instructions, acknowledgements and results.
 - [x] JetStream Object Store selected for chunked policy/instruction package content.
 - [ ] Implement the approved Core NATS, JetStream and Object Store architecture; topology, retention, replication, subject ACLs and capacity remain engineering work.
