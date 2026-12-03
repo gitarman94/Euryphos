@@ -2184,3 +2184,8 @@ The Agent TLS DEC-053/DEC-085 conflict remains unresolved. Do not implement an A
 ## PR #58 validation correction — 2026-12-03
 
 The initial PR #58 run failed from malformed Go string concatenation in the correlated dynamic-membership cleanup query; numerous later compile errors and govulncheck failure were cascades from that syntax error. The string construction is corrected. Dynamic rule predicates now explicitly reject blank/whitespace and SQL NULL attributes for all operators, including `ne`; regression coverage verifies clearing a value does not leave stale membership and does not match a not-equal rule. New CI is required before considering the PR mergeable.
+
+
+## PR #58 merge-ref validation follow-up — 2026-12-03
+
+The first PR merge-ref CI run exposed a GitHub-generated merge-tree defect: a literal escaped newline was introduced into the dynamic-membership DELETE query even though the source branch file itself contained a valid multiline Go string. Reworked that query to build its SQL with `strings.Join`, avoiding the fragile adjacent-string merge boundary. This is a source change, not a test relaxation. The fresh PR merge-ref CI run must pass before merge.
