@@ -74,7 +74,7 @@ This is a codebase correction milestone, not permission for an indiscriminate re
 - Current Server schema centers on generic jobs/job_targets/job_alerts and lacks the complete first-class Questions, Actions, Tasks, Policies, revision, delivery-expiry and cancellation model.
 - Preserve device inventory, group membership, authentication, audit, PKI and job-claim foundations where they satisfy requirements; identify gaps and conflicting legacy semantics.
 - Current Console source embeds a large UI in one source constant and the current operator workflow is Jobs-centric. Restructure the product areas around Policies, Deployments, Results and Instructions, with device-level policy/instruction history.
-- Agent PendingJob execution state has been moved from JSON configuration into an encrypted local SQLite journal with crash-safe legacy migration/recovery. Remaining P0.4 work is cancellation tombstones, reconnect-priority reconciliation before ordinary queued work, and extension to policy/result/data persistence.
+- Agent PendingJob execution state has been moved from JSON configuration into an AES-256-GCM encrypted local SQLite journal with crash-safe migration/recovery. Separate claim-retirement tombstones are persisted and reconciled before ordinary work; these are not Force-cancel tombstones. Remaining P0.4 work is durable Force-cancel controls/tombstones, process cancellation and expansion to policy/result/data persistence.
 - Current Server schema initialization includes in-code schema version records (through version 16). Respect the owner preference to avoid a separate migration SQL file, but assess safe compatibility/data preservation before simplifying or removing existing schema upgrade logic.
 
 ### P0.5 — Correct PKI and certificate lifecycle defaults
@@ -127,7 +127,7 @@ These requirements define the intended product; they do not describe capabilitie
 - **Agent configuration and check-in:** installation supplies an XML configuration file containing the Server/broker address, check-in interval and other runtime variables. The XML schema and migration from current JSON implementation remain open. Logical check-in uses NATS, not HTTP polling. The client XML also needs a configurable stagger window and startup/reconnect jitter so a large fleet does not synchronize its traffic.
 - **Check-in synchronization:** handle Server information requests, policy deltas, certificate-renewal eligibility, default device facts and queued results. Send core device facts on check-in and relevant changes. Persist data locally and deliver it when connected. New policies, admin requests and urgent commands are pushed immediately over NATS; check-in is reconciliation. New/changed policy revisions are downloaded, validated, stored/activated in local encrypted SQLite and executed immediately. When nothing changed, Agent loops its existing local policy set and evaluates it. Whether that loop executes every policy or only trigger-eligible policies remains open.
 - **Policy triggers and context:** policies have service-start and/or system-event triggers, may skip service-start execution, and can run as the Agent service identity or logged-in user. Exact context selection and event catalogue remain open.
-- **Local storage:** encrypted local SQLite database file(s) hold policy tables/state and persisted collected/exchanged data. The database encryption/key-management mechanism remains open.
+- **Local storage:** encrypted local SQLite holds Agent execution state. The current PendingJob journal uses AES-256-GCM; Unix key files are owner-only and Windows key material uses DPAPI. Extending this protection and schema to policy, result and collected/exchanged data remains open.
 
 **Important:** the backlog still contains implementation and qualification work for much of this scope. Owner approval of a requirement must never be reported as implementation, test completion or production qualification.
 
@@ -1010,9 +1010,11 @@ This is the initial prioritized correction queue derived from the source-review 
 - Keep truly absent capabilities in the later DEVELOP backlog. The correction queue takes precedence; do not start new feature work while Priority 0/1 corrections remain unqualified.
 - Do not close an item because documentation was updated. Close only after code correction and required tests/qualification pass.
 
-## Focused source audit update — Agent scheduling (2026-12-03)
+## Focused implementation update — Agent scheduling (2026-12-03)
 
-**Source-confirmed FIX required; not implemented or qualified yet.** Agent `cmd/euryphos-agent/main.go` currently defaults the fixed cycle to 30 seconds and inventory refresh to 900 seconds, runs a fixed `time.NewTicker`, and uses a separate fixed 30-second execution heartbeat. There is no configured random-stagger window, randomized startup offset, periodic jitter or bounded randomized reconnect backoff. Inventory becomes immediately due after Agent restart because its last-run timestamp is in memory only. See the detailed evidence and acceptance tests in [Agent Project Handoff](https://github.com/gitarman94/Euryphos-Agent/blob/main/docs/PROJECT_HANDOFF.md).
+**Implemented and CI-validated:** Agent config now exposes random_stagger_seconds with the approved 600-second default. Each process draws an independent cryptographic startup offset; failed cycles use bounded exponential retry with equal jitter, capped by the configured stagger window. A zero setting disables added staggering/jitter. Existing seconds-based cycle and inventory interval settings remain separate and backward-compatible.
 
-- [ ] **FIX — Agent scheduling and fleet load spreading:** implement configurable seconds-based intervals, the approved 600-second default random-stagger window, independent startup/periodic/reconnect randomization, bounded randomized retry backoff and separate liveness/inventory/policy schedules. Recommend 900 seconds or more for large deployments. Include restart/inventory scheduling and NATS reconnect integration tests.
-- [ ] Do not close this item on documentation alone. Close only after implementation, unit tests, fleet simulation and NATS/WSS/TLS integration/load validation.
+Agent CI [47202240587](https://github.com/gitarman94/Euryphos-Agent/actions/runs/47202240587) passed module tidy, tests, vet, Linux build and Windows/macOS cross-builds.
+
+**Still open:** periodic routine check-in phase/jitter, restart-safe inventory staggering, independent liveness/inventory/policy schedules, NATS reconnect jitter, and fleet-scale simulation/load validation. This increment does not close the overall fleet-load-spreading requirement.
+
