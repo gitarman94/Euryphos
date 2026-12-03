@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"database/sql"
 	"encoding/base64"
@@ -1753,48 +1754,46 @@ func TestResetPrimaryAdminPasswordRevokesSessions(t *testing.T) {
 	}
 }
 
-func TestSplitListenersAndBrowserCORS(t *testing.T) {
-	server := &Server{uiPort: "8080"}
-	uiHandler := uiRoutes(server)
-	apiHandler := apiHandler(server)
+func TestSingleHTTPSListenerAndBrowserCORS(t *testing.T) {
+	server := &Server{uiPort: "8443"}
+	handler := browserHTTPSRoutes(server)
 
+	uiRequest := httptest.NewRequest(http.MethodGet, "https://node.example:8443/assets/login.js", nil)
+	uiRequest.TLS = &tls.ConnectionState{}
 	uiRecorder := httptest.NewRecorder()
-	uiRequest := httptest.NewRequest(http.MethodGet, "http://node.example/api/health", nil)
-	uiHandler.ServeHTTP(uiRecorder, uiRequest)
-	if uiRecorder.Code != http.StatusNotFound {
-		t.Fatalf("web UI listener exposed API route: status=%d", uiRecorder.Code)
+	handler.ServeHTTP(uiRecorder, uiRequest)
+	if uiRecorder.Code != http.StatusOK {
+		t.Fatalf("HTTPS UI route status=%d want=%d", uiRecorder.Code, http.StatusOK)
 	}
 
+	apiRequest := httptest.NewRequest(http.MethodOptions, "https://node.example:8443/api/v1/auth/session", nil)
+	apiRequest.TLS = &tls.ConnectionState{}
+	apiRequest.Header.Set("Origin", "https://node.example:8443")
+	apiRequest.Header.Set("Access-Control-Request-Method", "POST")
+	apiRequest.Header.Set("Access-Control-Request-Headers", "content-type")
 	apiRecorder := httptest.NewRecorder()
-	apiRequest := httptest.NewRequest(http.MethodGet, "http://node.example/login", nil)
-	apiHandler.ServeHTTP(apiRecorder, apiRequest)
-	if apiRecorder.Code != http.StatusNotFound {
-		t.Fatalf("API listener exposed web UI route: status=%d", apiRecorder.Code)
+	handler.ServeHTTP(apiRecorder, apiRequest)
+	if apiRecorder.Code != http.StatusNoContent {
+		t.Fatalf("same-origin HTTPS API preflight status=%d body=%s", apiRecorder.Code, apiRecorder.Body.String())
+	}
+	if got := apiRecorder.Header().Get("Access-Control-Allow-Origin"); got != "https://node.example:8443" {
+		t.Fatalf("allowed origin=%q", got)
 	}
 
-	preflightRecorder := httptest.NewRecorder()
-	preflightRequest := httptest.NewRequest(http.MethodOptions, "http://node.example/api/v1/auth/session", nil)
-	preflightRequest.Header.Set("Origin", "http://node.example:8080")
-	preflightRequest.Header.Set("Access-Control-Request-Method", "POST")
-	preflightRequest.Header.Set("Access-Control-Request-Headers", "authorization,content-type")
-	apiHandler.ServeHTTP(preflightRecorder, preflightRequest)
-	if preflightRecorder.Code != http.StatusNoContent {
-		t.Fatalf("valid UI preflight rejected: status=%d body=%s", preflightRecorder.Code, preflightRecorder.Body.String())
-	}
-	if got := preflightRecorder.Header().Get("Access-Control-Allow-Origin"); got != "http://node.example:8080" {
-		t.Fatalf("unexpected allowed origin: %q", got)
-	}
-	if got := preflightRecorder.Header().Get("Access-Control-Allow-Credentials"); got != "true" {
-		t.Fatalf("credentialed browser requests not enabled: %q", got)
-	}
-
-	badRecorder := httptest.NewRecorder()
-	badRequest := httptest.NewRequest(http.MethodOptions, "http://node.example/api/v1/auth/session", nil)
-	badRequest.Header.Set("Origin", "http://untrusted.example:8080")
-	badRequest.Header.Set("Access-Control-Request-Method", "POST")
-	apiHandler.ServeHTTP(badRecorder, badRequest)
-	if badRecorder.Code != http.StatusForbidden {
-		t.Fatalf("untrusted origin was not rejected: status=%d", badRecorder.Code)
+	for _, test := range []struct{name, origin string; secure bool}{
+		{name:"plaintext origin", origin:"http://node.example:8443", secure:true},
+		{name:"cleartext request", origin:"https://node.example:8443", secure:false},
+		{name:"untrusted HTTPS origin", origin:"https://untrusted.example:8443", secure:true},
+	} {
+		t.Run(test.name,func(t *testing.T){
+			request:=httptest.NewRequest(http.MethodOptions,"https://node.example:8443/api/v1/auth/session",nil)
+			if test.secure { request.TLS=&tls.ConnectionState{} } else { request.TLS=nil }
+			request.Header.Set("Origin",test.origin)
+			request.Header.Set("Access-Control-Request-Method","POST")
+			recorder:=httptest.NewRecorder()
+			handler.ServeHTTP(recorder,request)
+			if recorder.Code!=http.StatusForbidden { t.Fatalf("status=%d want=%d",recorder.Code,http.StatusForbidden) }
+		})
 	}
 }
 
