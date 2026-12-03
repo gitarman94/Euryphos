@@ -2122,3 +2122,8 @@ Validation:
 - Console/login JavaScript uses the current origin; regression tests reject port-80 URL rewriting. `tls_runtime_test.go` covers port-80 listener rejection and secure-origin behavior.
 - Server CI passed in [run 47198769868](https://github.com/gitarman94/Euryphos/actions/runs/47198769868). The closed draft PR #51 was superseded; its needed source changes are already on main. Do not reopen or reapply that divergent branch.
 - **Classification:** COMPLETE for the source-level HTTPS-only correction. VALIDATE remains open for Debian 13 clean install/upgrade, certificate replacement/recovery, reverse-proxy behavior and actual deployment firewall/service-account qualification.
+
+
+## DEC-086 FOSS SBOM and vulnerability tooling — CI implementation (2026-12-03)
+
+Both Server and Agent now have a pinned supply-chain CI script. Syft v1.57.2 and Grant v0.7.0 are downloaded from official Anchore releases; checksum-manifest digests are pinned and both archives and official release SBOM assets are verified. govulncheck v1.10.0 is installed from an exact Go module version. CI generates SPDX JSON and CycloneDX JSON source SBOMs, checks project and scanner release SBOMs with Grant against an explicit fail-closed permissive-license policy, and retains reports for 90 days. govulncheck produces a machine-readable JSON report; findings are report-only until baseline and waiver policy review. Tool code licenses are Syft/Grant Apache-2.0 and govulncheck BSD-3-Clause. The Go vulnerability database is CC-BY-4.0; attribution is required if its records are redistributed. CI has been triggered but is not yet validated until both workflows complete and license reports are reviewed.
