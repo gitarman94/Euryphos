@@ -9,6 +9,8 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net"
+	"os"
 	"os/user"
 	"strconv"
 	"time"
@@ -120,11 +122,32 @@ func loadBrowserTLSConfigFromStore(store *pki.ProtectedStore, serverName string,
 		return nil, fmt.Errorf("read protected Master browser certificate: %w", err)
 	}
 	rootsPEM, err := store.ReadTrustedRoots()
+	if errors.Is(err, os.ErrNotExist) {
+		// Initial Setup may install a standalone self-signed HTTPS leaf when
+		// the customer has not supplied a CA-issued certificate. Its public
+		// certificate is the trust pin distributed to browsers and Agents.
+		config, selfSignedErr := selfSignedBrowserTLSConfigFromMaterial(certPEM, keyPEM, serverName, now)
+		if selfSignedErr != nil { return nil, fmt.Errorf("no trusted CA bundle is installed and the stored certificate is not a valid self-signed HTTPS identity: %w", selfSignedErr) }
+		return config, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("read protected Master browser trust roots: %w", err)
 	}
 	config, err := browserTLSConfigFromMaterial(certPEM, keyPEM, rootsPEM, serverName, now)
-	if err != nil { return nil, err }
+	if err != nil {
+		identity := pki.Identity{Purpose:pki.PurposeBrowserHTTPS, Service:"master"}
+		if ip := net.ParseIP(serverName); ip != nil {
+			identity.IPAddresses = []string{ip.String()}
+		} else {
+			identity.DNSNames = []string{serverName}
+		}
+		if _, selfSignedErr := pki.ValidateSelfSignedBrowserCertificate(certPEM, keyPEM, identity, now); selfSignedErr != nil {
+			return nil, err
+		}
+		selfSignedConfig, selfSignedErr := selfSignedBrowserTLSConfigFromMaterial(certPEM, keyPEM, serverName, now)
+		if selfSignedErr != nil { return nil, selfSignedErr }
+		return selfSignedConfig, nil
+	}
 	if err := validateBrowserRevocationIfInternal(store, certPEM, keyPEM, rootsPEM, now); err != nil {
 		return nil, fmt.Errorf("validate Master browser certificate revocation status: %w", err)
 	}
