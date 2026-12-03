@@ -297,15 +297,21 @@ func (s *Server) endpointDeviceCertificateIssuer(ctx context.Context) (deviceCer
 	if s.deviceCertificateIssuer != nil {
 		return s.deviceCertificateIssuer, nil
 	}
-	lifetime := defaultEndpointDeviceCertificateLifetime
-	if s.config != nil {
-		days, err := s.config.Int(ctx, "pki.endpoint_certificate_lifetime_days")
-		if err != nil { return nil, err }
-		lifetime = time.Duration(days) * 24 * time.Hour
-	}
+	lifetime, err := s.endpointDeviceCertificateLifetime(ctx)
+	if err != nil { return nil, err }
 	return func(deviceID string, csrPEM []byte, now time.Time) ([]byte, error) {
 		return issueEndpointDeviceCertificateWithLifetime(deviceID, csrPEM, now, lifetime)
 	}, nil
+}
+
+func (s *Server) endpointDeviceCertificateLifetime(ctx context.Context) (time.Duration, error) {
+	lifetime := defaultEndpointDeviceCertificateLifetime
+	if s.config != nil {
+		days, err := s.config.Int(ctx, "pki.endpoint_certificate_lifetime_days")
+		if err != nil { return 0, err }
+		lifetime = time.Duration(days) * 24 * time.Hour
+	}
+	return lifetime, nil
 }
 
 func (s *Server) endpointDeviceCertificateRenewalWindow(ctx context.Context) (time.Duration, error) {
