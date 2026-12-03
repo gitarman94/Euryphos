@@ -88,7 +88,7 @@ For asynchronous work, distinguish queueing, claim, execution and verified resul
 1. The endpoint deployment system installs and configures the Agent locally.
 2. The Agent loads its dedicated public NATS trust root and XML configuration. For a not-yet-enrolled endpoint, the configuration/package also carries the reusable shared bootstrap credential; treat it as extractable by anyone who obtains the package, even though installed files should be protected from ordinary local users. After enrollment, the Agent uses its protected individual device private key and issued certificate instead.
 3. The Agent opens an outbound WSS/TLS connection to one of its configured NATS broker WSS URLs on TCP 443. It performs an HTTPS-style WebSocket Upgrade; after the upgrade, the persistent connection carries the NATS protocol.
-4. It validates the broker certificate chain, validity, server-authentication purpose and the provisioned NATS trust root, validating the certificate chain, validity and server-authentication purpose without DNS hostname/SAN matching using the dedicated trust root. Normal certificate verification remains enabled.
+4. It validates the broker certificate chain, validity and server-authentication purpose using the dedicated provisioned NATS trust root, without DNS hostname/SAN matching. Normal certificate verification remains enabled.
 5. NATS authenticates a unique Server-issued device certificate for normal Agent operation and enforces permissions scoped to that device's subjects. During first enrollment only, the package-shared bootstrap credential is accepted on a separate restricted bootstrap path; it cannot authenticate as a normal device or subscribe to ordinary device subjects.
 6. The Agent subscribes to its device-scoped command/policy subjects and publishes its connect/resume event.
 7. The Master receives the event through NATS, validates the device state and reconciles any durable work from the database.
@@ -760,7 +760,7 @@ Gap assessment based on the 2026-12-02 source and qualification checkpoints. Con
 
 - Implement the owner-approved restricted NATS enrollment using the reusable shared package bootstrap credential. Treat the credential as extractable and bootstrap-only; no CM API or per-machine token delivery. Define scope, rotation, revocation, quotas, rate limits, abuse monitoring and request/reply isolation. Existing-device identity recovery remains separate. No anonymous enrollment or second manual device-approval step.
 - Bind each Agent's unique Server-assigned UUID and individually issued X.509 certificate to one device record. Enforce per-device NATS subjects and Server-side authorization: own-device inventory/results and explicitly assigned work only; no fleet queries, cross-device access/commands, Agent-to-Agent communication or relay/proxy.
-- Provision a dedicated NATS broker trust root on the Agent; validate chain, validity, server-authentication purpose and the provisioned NATS trust root without DNS hostname/SAN matching.
+- Provision a dedicated NATS broker trust root on the Agent; validate chain, validity and server-authentication purpose without DNS hostname/SAN matching.
 - Verify that a device cannot publish as or subscribe to another device, and that revoked/expired identities lose broker access.
 - Preserve the existing endpoint key/CSR/certificate work as identity groundwork, but do not treat the direct HTTP mTLS listener as the final Agent transport.
 
