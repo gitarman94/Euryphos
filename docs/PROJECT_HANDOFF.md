@@ -1896,9 +1896,9 @@ Confirmed:
 - Policy withdrawal removes policy-owned local artifacts/state and is logged. Whether withdrawal reverses OS configuration changes remains unresolved.
 - Group sync is scheduled and has a manual trigger. A one-hour default is only a suggestion.
 - Persistent policy assignments remain bound to their target groups. A background reconciler delivers an assigned policy revision to newly added group members automatically; no manual redeployment is required.
-- The owner expects policy/package payloads to travel through NATS and requires HTTPS for all communications. Native NATS/TLS is not HTTPS. WSS plus JetStream Object Store is a candidate, not yet approved against the literal requirement.
+- DEC-052 requires HTTPS for browser, administrator API and Setup HTTP surfaces. DEC-053 approves native Agent-to-NATS/TLS. JetStream Object Store is the selected direction for chunked policy/instruction package content over that broker connection.
 
-Do not implement package distribution until the WSS-versus-HTTPS decision is settled. Do not implement group-target policy reconciliation until group-removal behavior is clarified. Do not assume the exact approver workflow or policy withdrawal rollback behavior.
+Implement package transfer through the approved JetStream Object Store path; package format, manifest, size limits and resumability remain engineering details. Do not implement group-target policy reconciliation until group-removal behavior is clarified. Do not assume the exact approver workflow or policy withdrawal rollback behavior.
 
 
 ---
@@ -1914,7 +1914,7 @@ Current assessment (not an owner-approved final selection):
 - Pulsar is a capable durable messaging/streaming platform but introduces a larger operating footprint.
 - gRPC bidirectional streaming over HTTP/2/TLS is worth evaluating if the owner means literal HTTP-based application transport. It does not provide a broker's durable routing/queue behavior by itself.
 
-WSS carries NATS or MQTT protocol frames after a WebSocket upgrade; it is not ordinary HTTPS request/response traffic. The owner must resolve whether WSS meets the HTTPS requirement before transport implementation. If WSS is accepted, evaluate NATS Core for transient messages, JetStream for durable instructions/results, and JetStream Object Store for chunked policy content. Agent-side digital signatures remain mandatory. Preserve immutable policy revision history independently of Object Store's per-object metadata behavior.
+DEC-052/DEC-053 settle the transport boundary: HTTPS for browser/admin/Setup HTTP surfaces and native NATS/TLS for Agent communications. WSS is not selected. The owner-approved NATS responsibilities are Core NATS for transient events, JetStream for durable instructions/acknowledgements/results, and JetStream Object Store for chunked policy/instruction packages. Agent-side digital signatures remain mandatory. Preserve immutable policy revision history independently of Object Store metadata.
 
 Do not replace NATS or implement an alternative/hybrid transport before owner approval and equivalent workload benchmarking.
 
