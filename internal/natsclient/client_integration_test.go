@@ -181,6 +181,9 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 		DeploymentID: deploymentID,
 		NodeID: nodeID,
 		ServerURL: serverURL,
+		BrokerIdentities: []string{
+			"spiffe://euryphos/" + deploymentID + "/" + nodeID + "/nats",
+		},
 		ClientCertificatePEM: clientChain,
 		ClientPrivateKeyPEM: clientRequest.PrivateKeyPEM,
 		TrustedRootsPEM: root.CertificatePEM,
