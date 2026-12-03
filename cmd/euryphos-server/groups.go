@@ -50,25 +50,41 @@ func validGroupRules(rules []groupRule) bool {
 }
 
 func compileGroupRules(operator string, rules []groupRule) (string, []any, error) {
-	if (operator!="all" && operator!="any") || !validGroupRules(rules) {
-		return "",nil,errors.New("invalid dynamic group rules")
+	if (operator != "all" && operator != "any") || !validGroupRules(rules) {
+		return "", nil, errors.New("invalid dynamic group rules")
 	}
-	joiner:=" AND "
-	if operator=="any" { joiner=" OR " }
-	parts:=make([]string,0,len(rules))
-	args:=[]any{}
-	for _,rule:=range rules {
-		column:="devices."+rule.Field
+	joiner := " AND "
+	if operator == "any" {
+		joiner = " OR "
+	}
+	parts := make([]string, 0, len(rules))
+	args := make([]any, 0, len(rules))
+	for _, rule := range rules {
+		column := "devices." + rule.Field
+		predicate := ""
 		switch rule.Operator {
-		case "eq": parts=append(parts,"lower("+column+")=lower(?)");args=append(args,rule.Value)
-		case "ne": parts=append(parts,"lower("+column+")<>lower(?)");args=append(args,rule.Value)
-		case "contains": parts=append(parts,"instr(lower("+column+"),lower(?))>0");args=append(args,rule.Value)
-		case "starts_with": parts=append(parts,"substr(lower("+column+"),1,length(?))=lower(?)");args=append(args,rule.Value,rule.Value)
-		case "ends_with": parts=append(parts,"substr(lower("+column+"),-length(?))=lower(?)");args=append(args,rule.Value,rule.Value)
-		default: return "",nil,errors.New("unsupported group rule operator")
+		case "eq":
+			predicate = "lower(" + column + ")=lower(?)"
+			args = append(args, rule.Value)
+		case "ne":
+			predicate = "lower(" + column + ")<>lower(?)"
+			args = append(args, rule.Value)
+		case "contains":
+			predicate = "instr(lower(" + column + "),lower(?))>0"
+			args = append(args, rule.Value)
+		case "starts_with":
+			predicate = "substr(lower(" + column + "),1,length(?))=lower(?)"
+			args = append(args, rule.Value, rule.Value)
+		case "ends_with":
+			predicate = "substr(lower(" + column + "),-length(?))=lower(?)"
+			args = append(args, rule.Value, rule.Value)
+		default:
+			return "", nil, errors.New("unsupported group rule operator")
 		}
+		// Empty and NULL inventory attributes never match, including "not equal".
+		parts = append(parts, "(NULLIF(trim("+column+"),'') IS NOT NULL AND ("+predicate+"))")
 	}
-	return "("+strings.Join(parts,joiner)+")",args,nil
+	return "(" + strings.Join(parts, joiner) + ")", args, nil
 }
 
 // refreshOneDynamicMembership reconciles one device against a dynamic group. Empty and SQL NULL attributes are non-matches and must remove stale memberships.
