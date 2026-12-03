@@ -91,3 +91,6 @@ Euryphos is aimed at environments that need **centralized endpoint visibility, c
 Both projects are written in Go. See each repository's workflow and build instructions before contributing.
 
 **Intended licensing:** free for personal use; corporate use requires a commercial licence. Final terms are pending. See [LICENSE](LICENSE).
+
+
+The messaging-platform evaluation and the unresolved HTTPS/WSS decision are recorded in the [Owner Decision Register](docs/OWNER_DECISIONS_AND_OPEN_QUESTIONS.md). NATS remains the leading candidate, not a finalized broker/transport selection.
