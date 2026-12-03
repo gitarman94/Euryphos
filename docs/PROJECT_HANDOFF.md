@@ -1879,3 +1879,23 @@ A technical recommendation is JSON metadata/manifests with binary package stream
 Before policy implementation, settle the common object model, package/manifest format, signature/trust and key lifecycle, and Agent delivery path. Then define execution identity/privilege, failure/retry/idempotency, results, group target snapshot semantics, policy enforcement/removal, status transitions and retention details.
 
 The implementation backlog and product manual were updated to reflect this direction. These are requirements and planning notes, not claims of completed implementation.
+
+
+---
+
+# Supplemental owner decisions — execution gates, Agent trust and live policy targeting (2026-12-03)
+
+Read [OWNER_DECISIONS_AND_OPEN_QUESTIONS.md](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md), section F, for the complete answer record.
+
+Confirmed:
+- Question collects/evaluates; Action performs an operation; Task combines Questions and Actions; Policy is persistent and defines validation/remediation.
+- Approval is configurable per Action/script; only actions marked as requiring approval are gated. The approver mechanism remains open.
+- Policy code defines validate-only or validate-and-fix and may include preconditions.
+- Agent runs root/SYSTEM by default; user-context work is explicitly declared.
+- Instructions support continue-on-failure and stop-on-error. Default logs are intentionally low-volume and omit full command output; verbose logging is a configurable Agent setting.
+- Policy withdrawal removes policy-owned local artifacts/state and is logged. Whether withdrawal reverses OS configuration changes remains unresolved.
+- Group sync is scheduled and has a manual trigger. A one-hour default is only a suggestion.
+- Persistent policy assignments remain bound to their target groups. A background reconciler delivers an assigned policy revision to newly added group members automatically; no manual redeployment is required.
+- The owner expects policy/package payloads to travel through NATS and requires HTTPS for all communications. Native NATS/TLS is not HTTPS. WSS plus JetStream Object Store is a candidate, not yet approved against the literal requirement.
+
+Do not implement package distribution until the WSS-versus-HTTPS decision is settled. Do not implement group-target policy reconciliation until group-removal behavior is clarified. Do not assume the exact approver workflow or policy withdrawal rollback behavior.
