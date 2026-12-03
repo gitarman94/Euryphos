@@ -122,6 +122,7 @@ func runActivateNATS(args []string) error {
 	if _, err := natsclient.NewTLSConfig(natsclient.Config{
 		DeploymentID: identity.DeploymentID,
 		NodeID: identity.NodeID,
+		BrokerIdentities: []string{"spiffe://euryphos/" + identity.DeploymentID + "/" + identity.NodeID + "/nats"},
 		ClientCertificatePEM: clientCertificate,
 		ClientPrivateKeyPEM: clientKey,
 		TrustedRootsPEM: trustBundle,
@@ -371,6 +372,7 @@ func probeNATSUntilReady(identity pki.Identity, clientCertificate, clientKey, tr
 		connection, err := natsclient.ConnectAndProbe(natsclient.Config{
 			DeploymentID: identity.DeploymentID,
 			NodeID: identity.NodeID,
+			BrokerIdentities: []string{"spiffe://euryphos/" + identity.DeploymentID + "/" + identity.NodeID + "/nats"},
 			ClientCertificatePEM: clientCertificate,
 			ClientPrivateKeyPEM: clientKey,
 			TrustedRootsPEM: trustBundle,
