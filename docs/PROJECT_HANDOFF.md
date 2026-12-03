@@ -2138,3 +2138,8 @@ Both Server and Agent now have a pinned supply-chain CI script. Syft v1.57.2 and
 - PR #56's latest run [47218992387](https://github.com/gitarman94/Euryphos/actions/runs/47218992387) exposed a real dynamic-group cleanup SQL defect (`no such column: os_family`) and a separate supply-chain gate failure. The cleanup SQL has been corrected in commit `7c69b839250c945a953fd38bdbf8fb9a234c99e5` by qualifying rule fields against a correlated `devices` row. The regression test is retained; fresh CI is required.
 - Do not merge either draft PR until its latest head has complete passing required checks. PR #56 remains blocked pending its rerun and supply-chain failure analysis. PR #57 is technically green but remains draft pending review/readiness checks.
 - Agent TLS DEC-053/DEC-085 remains unresolved; no Agent verifier using `InsecureSkipVerify=true` is approved.
+
+
+## PR #56 validation follow-up — 2026-12-03
+
+The PR #56 supply-chain failure was not a reason to widen the FOSS policy. It came from the older scanner workflow/evidence set on that branch. The scanner workflow and the separate scanner/product exact-version license evidence already validated by PR #57 were ported into PR #56 (`scripts/ci-sbom.sh`, `.github/scanner-license-overrides.json`, `.github/sbom-license-overrides.json`). Latest PR #56 head requires fresh complete CI; do not merge until the SQL regression and supply-chain jobs both pass.
