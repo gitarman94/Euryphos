@@ -15,7 +15,7 @@ Euryphos is a systems-management platform for discovering, inventorying and mana
 
 **Reference target:** Debian 13, including a Debian 13 Proxmox container with systemd. The installer runs as root and handles host prerequisites, the Euryphos service and local data directories.
 
-**Minimum starting point:** 2 vCPU and 2 GiB RAM. 4 vCPU and 4 GiB RAM are recommended. Provide a stable DNS name for the Server and allow inbound TCP 443 from managed endpoints and administrator workstations.
+**Minimum starting point:** 2 vCPU and 2 GiB RAM. 4 vCPU and 4 GiB RAM are recommended. Provide HTTPS access on TCP 443 for administrator workstations. The Agent broker uses NATS over TLS (default client port TCP 4222); expose it only on the broker hosts and only after the NATS Agent transport milestone is implemented and qualified.
 
 The installer supports a one-command source build for development and disposable testing:
 
@@ -31,7 +31,7 @@ After installation, use the HTTPS address and trust-bundle location printed by t
 
 ### Install the Agent
 
-The Server does **not** install Agents on endpoints. Deploy the separate [Euryphos Agent](https://github.com/gitarman94/Euryphos-Agent) repository through the endpoint deployment system already used in your environment (for example, Group Policy, Intune, software distribution or Ansible). The Agent must be installed locally with the Windows Administrator or Linux root privileges required by its service and supported operations. Once running, it initiates its own outbound HTTPS communication with the Server.
+The Server does **not** install Agents on endpoints. Deploy the separate [Euryphos Agent](https://github.com/gitarman94/Euryphos-Agent) repository through your endpoint deployment system (Group Policy, Intune, software distribution or Ansible). The Agent runs locally with its required service privileges. **Target architecture (DEC-053):** it initiates and maintains one outbound TLS connection to the NATS broker tier; the Master sends jobs, commands and policies through NATS and receives Agent events/results the same way. Agents do not poll or accept inbound Server connections. The current Agent release has not implemented this NATS transport yet and still uses the legacy HTTP polling path.
 
 
 ## Implemented foundations
@@ -52,17 +52,17 @@ Patch assessment/deployment, software lifecycle, desired-state configuration, pe
 
 ## Architecture and deployment
 
-The current reference deployment is a single Debian 13 server or Proxmox container with local SQLite. Multi-node operation, high availability and large-fleet capacity have not been qualified. Server-side NATS health-probe foundations exist; Agent management traffic uses the HTTPS machine API.
+The small-deployment profile co-locates the three logical roles—Master, database and NATS—on one Debian 13 host or Proxmox container. Larger deployments separate those roles so the NATS broker tier can scale independently of Master. NATS clusters are connected through gateways as needed; one giant flat cluster is not the target design. The current release still has only local SQLite and a loopback-only NATS health probe. Persistent Agent connections, remote/clustered NATS and multi-node operation are not implemented or qualified. SQLite remains local to one host until a supported remote database backend is implemented.
 
 The installer has Debian and RHEL-family deployment paths. Debian 13 is the reference target; other distributions require real-host qualification. Docker Compose is not required.
 
 ## Security status
 
-**Owner requirement (DEC-052):** every Euryphos application endpoint must use HTTPS from first launch. Port 80 and plaintext fallbacks are prohibited.
+**Owner requirement (DEC-052):** every HTTP-based application endpoint uses HTTPS from first launch. Port 80 and plaintext fallbacks are prohibited. NATS is a separate TLS protocol endpoint, not an HTTPS endpoint.
 
-The `main` branch still has opt-in browser HTTPS and a plaintext compatibility API listener. [PR #52](https://github.com/gitarman94/Euryphos/pull/52) replaces the server listeners and adds first-run certificate provisioning plus HTTPS for the local Setup interface. The PR remains unmerged; five Setup API paths still use HTTP port 80 and must be migrated before HTTPS-only operation is complete.
+The `main` branch still has opt-in browser HTTPS and a plaintext compatibility API listener. [PR #52](https://github.com/gitarman94/Euryphos/pull/52) is the current HTTPS-ingress workstream for browser/administrative web access and Setup. It remains unmerged; five Setup API paths still require migration from port 80 to CA-verified HTTPS. Legacy Agent HTTP API routes are transitional and are not the intended Agent transport.
 
-The dedicated Agent mTLS listener remains disabled pending end-to-end qualification. HTTPS transport and device mTLS are separate controls.
+**DEC-053 target:** Agents connect to NATS over TLS using a dedicated broker trust root, with chain/validity/server-purpose verification and no hostname matching. Unique per-device identity and subject-level authorization are required. Current code has not implemented Agent-to-NATS messaging, external broker binding or clustered broker operation.
 
 Do not deploy the current development branch in production or sensitive environments.
 
