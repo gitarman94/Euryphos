@@ -98,7 +98,8 @@ This is a codebase correction milestone, not permission for an indiscriminate re
 - Promote source correction and test gaps above new feature development. Move feature work behind the architectural prerequisites it depends on.
 
 ### P0.8 — Add FOSS SBOM and software supply-chain gates
-- Use the externally maintained FOSS toolchain selected in DEC-086: Syft (Apache-2.0) for SBOM generation, Grype (Apache-2.0) for vulnerability scanning, Grant (Apache-2.0) for license policy, and govulncheck (BSD-3-Clause) for Go vulnerability reachability.
+- Baseline FOSS tools: Syft (Apache-2.0) for SPDX/CycloneDX SBOM generation, Grant (Apache-2.0) for license policy and govulncheck (BSD-3-Clause) for Go vulnerability reachability. Preserve CC-BY 4.0 attribution for Go vulnerability database records.
+- Grype (Apache-2.0) is conditional until every enabled vulnerability feed is license-audited. Use only an approved feed set; exclude non-commercial, no-derivatives or commercial-scanner-restricted sources unless separately licensed. The upstream grype-db tool supports provider selection; do not build a replacement database engine.
 - Generate SPDX JSON and CycloneDX JSON SBOMs for Server and Agent release artifacts; preserve SBOMs and machine-readable scan results with each tagged release.
 - Pin tool versions and verify downloaded tool releases/checksums/signatures. Audit the complete transitive dependency/license inventory of tools and product dependencies; treat unknown/missing license data as a review gate.
 - Keep SBOM tools out of the Euryphos Server/Agent runtime initially. No mandatory proprietary scanner, closed SaaS analysis dependency or upload of private source/customer endpoint inventory to a vendor service.
