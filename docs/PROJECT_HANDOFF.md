@@ -2005,10 +2005,10 @@ The companion Agent repository was also inspected at source level. The Server an
 - cmd/euryphos-agent/main.go contains the Agent's runtime cycle, HTTP transport, job polling, execution and result reporting in one approximately 35 KB source file.
 - The Agent uses direct HTTP(S) for enrollment, heartbeat, inventory, job polling and result reporting. It does not yet connect to NATS.
 - The current cycle sends heartbeat, reconciles a single PendingJob if one exists, otherwise polls the Server for the next job. There is no reconnect-priority force-cancel reconciliation.
-- A single PendingJob record is stored in the JSON configuration. It is not yet stored in the required encrypted local SQLite database.
-- The Agent has no durable cancellation record/tombstone, no force-cancel message handler and no process-tree termination implementation. Its current action runner uses context-bound command execution for service control, but there is no instruction-ID cancellation registry or managed process-tree contract.
+- PendingJob execution state is now stored in an AES-256-GCM encrypted local SQLite journal, migrated from legacy JSON with conflict and missing-key fail-closed behavior. Separate claim-retirement tombstones are durable and reconciled before ordinary jobs. Force-cancel tombstones and cancellation handling remain unimplemented.
+- The Agent now persists claim-retirement tombstones and reconciles them before ordinary queued work. These are not Force-cancel records. There is still no Force-cancel message handler, instruction-ID cancellation registry or process-tree termination implementation. Its current action runner uses context-bound command execution for service control.
 - The current job timeout is a separate execution deadline. It must not be reused as or confused with delivery TTL.
-- Current executable actions include inventory refresh and typed service control. Patch scan/install, software install/uninstall, configuration apply, reboot, shutdown and Agent update are recognized but not implemented.
+- Current executable actions include inventory refresh and typed service control. Linux patch scan/install is implemented through apt-get, DNF and pacman; Windows/macOS patch execution remains open. General software install/uninstall is unsupported. Configuration apply, reboot, shutdown and Agent update remain unimplemented.
 - Agent certificate/CSR and dedicated HTTP mTLS foundations exist, but do not satisfy the approved NATS/TLS Agent transport.
 
 ### Architecture and data-model implications
@@ -2017,7 +2017,7 @@ The companion Agent repository was also inspected at source level. The Server an
 2. Rework the generic jobs model into distinct reusable definitions and execution instances for Questions, Actions, Tasks and Policies. Keep a common execution/delivery substrate only where semantics truly match.
 3. Add explicit per-target delivery/execution/result state, immutable instruction/revision identity, delivery expiry, force-cancellation state, Agent acknowledgements and cancellation reconciliation.
 4. Ensure an instruction received/accepted by the Agent before expiry remains valid, including while locally queued, and is not stopped or discarded by delivery TTL expiry. Force cancel is a separate durable operator action.
-5. The Agent must move pending execution state from JSON configuration into encrypted local SQLite before implementing reliable offline execution and cancellation.
+5. **COMPLETE (bounded):** PendingJob execution state has moved from JSON configuration into encrypted local SQLite with crash-safe legacy migration and fail-closed recovery. **REMAINING:** extend the journal to instruction results, delivery TTL, Force-cancel tombstones, policy state and collected/exchanged data before claiming full offline execution/cancellation support.
 6. The current Server embeds schema migration logic and migration version records. The earlier owner preference against a separate migration SQL file should be respected, but compatibility and preservation of existing local data must be assessed before deciding whether the in-code schema upgrade path is retained, simplified or replaced. Do not delete schema history or reset databases as part of an unreviewed refactor.
 
 This is a source-level first pass, not a complete line-by-line audit or a test/CI qualification. Continue inspecting remaining packages, route handlers, platform-specific Agent providers, installer workflows, PKI/Setup, tests and CI before assigning final preserve/modify/replace/remove status.
@@ -2090,11 +2090,11 @@ The current first-pass source findings in this handoff are starting evidence, no
 ## Owner-approved Agent scheduling behavior
 
 - Heartbeat and check-in intervals are configured in the Agent configuration file in seconds.
-- The configurable random-stagger window defaults to **600 seconds (10 minutes)**. Recommend **900 seconds (15 minutes) or more** for larger deployments.
+- The Agent setting random_stagger_seconds defaults to **600 seconds (10 minutes)**. Recommend **900 seconds (15 minutes) or more** for larger deployments. The Agent draws an independent cryptographic startup offset within this window.
 - Each Agent independently randomizes startup/initial connection, routine check-in timing and reconnect attempts. Shared outages/restarts must not synchronize a fleet into a reconnect storm.
-- Use bounded randomized retry backoff/jitter. Apply load spreading to inventory and policy synchronization as well as liveness/check-in and reconnection.
+- Failed legacy cycles now use bounded exponential retry backoff with equal jitter. Apply the same independent load spreading to NATS reconnects, inventory and policy synchronization as those paths are implemented.
 - Keep heartbeat, full inventory refresh and policy synchronization as separate schedules. Urgent server-originated messages use persistent NATS/WSS/TLS, not periodic polling.
-- Exact config key names and heartbeat/inventory interval defaults remain to be specified and tested; do not invent defaults beyond the approved 600-second stagger window.
+- Existing cycle/inventory intervals remain seconds-based and retain their current compatibility defaults. Startup/retry scheduling tests passed in Agent CI [47202240587](https://github.com/gitarman94/Euryphos-Agent/actions/runs/47202240587). Periodic liveness/inventory/policy separation and fleet simulation remain unqualified.
 
 
 ## General software distribution boundary — source correction committed (2026-12-03)
@@ -2104,3 +2104,12 @@ The Server `createJob` allow-list no longer accepts `software.install` or `softw
 Validation:
 - Server CI [47200220923](https://github.com/gitarman94/Euryphos/actions/runs/47200220923) passed Go tests, vet, packaging, NATS integration and all builds/cross-builds.
 - Agent CI [47200227800](https://github.com/gitarman94/Euryphos-Agent/actions/runs/47200227800) passed tests, vet, Linux build and Windows/macOS cross-builds.
+
+
+## Agent implementation status update — 2026-12-03
+
+- **Encrypted execution journal:** PendingJob is persisted in AES-256-GCM encrypted SQLite. Unix key file permissions are owner-only; Windows uses DPAPI. Legacy JSON migration, restart recovery, conflict detection and fail-closed key handling passed Agent CI [47201581587](https://github.com/gitarman94/Euryphos-Agent/actions/runs/47201581587).
+- **Linux patch actions:** apt-get, DNF and pacman scan/install executors passed the same Agent CI run. Windows/macOS patch execution and Atomic Linux qualification remain open.
+- **Agent scheduling:** random_stagger_seconds defaults to 600; startup offsets and bounded equal-jitter exponential retries are implemented and passed Agent CI [47202240587](https://github.com/gitarman94/Euryphos-Agent/actions/runs/47202240587).
+- **Do not conflate claim retirement with Force cancel:** durable claim-retirement tombstones now block ordinary work until Server confirmation. Fleet-wide Force-cancel message handling, process-tree termination and cancellation outcome reporting are still missing.
+- **Primary architecture blocker:** Agent still uses the legacy HTTP polling path; persistent NATS WSS/TLS business messaging and JetStream delivery are not implemented.
