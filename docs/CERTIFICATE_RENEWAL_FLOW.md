@@ -8,7 +8,7 @@
 |---|---|---|
 | **Master HTTPS certificate** | Browser, administrator and Setup HTTP clients | HTTPS is required by DEC-052; current `main` still needs PR #51 |
 | **Agent device certificate** | Normal Agent identity on NATS WSS/TLS | Unique Server-issued X.509 certificate bound to permanent Euryphos UUID; per-device broker subjects and permissions. Normal NATS transport is not implemented yet |
-| **NATS broker certificate** | Agent verifies the broker during NATS WSS/TLS connection | Dedicated NATS trust root; chain/validity/server-purpose and chain, validity and server-authentication-purpose checks against the provisioned NATS trust root, without DNS hostname/SAN matching; per-device mTLS |
+| **NATS broker certificate** | Agent verifies the broker during NATS WSS/TLS connection | Dedicated NATS trust root; chain, validity and server-authentication-purpose checks without DNS hostname/SAN matching; per-device mTLS |
 
 ~~~mermaid
 flowchart LR
