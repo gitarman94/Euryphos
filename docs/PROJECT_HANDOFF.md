@@ -1926,3 +1926,51 @@ Do not replace NATS or implement an alternative/hybrid transport before owner ap
 The selection does not settle the protocol used by Agents to connect to NATS. The owner requires HTTPS for all communications; native NATS/TLS is encrypted but is not HTTPS. NATS over WSS is a candidate, but the owner must explicitly confirm whether WSS satisfies the requirement. Keep that question open.
 
 Next engineering work should focus on NATS subject design, Agent authorization, Core NATS versus JetStream semantics, durable delivery, JetStream Object Store evaluation for chunked policy content, immutable policy revision references, flow control, reconnect behavior and realistic capacity tests. Alternatives remain reference material and should not distract from implementing the selected platform unless evidence demonstrates a concrete limitation.
+
+
+---
+
+# Owner decision update — instruction TTL and fleet-wide force cancellation (2026-12-03)
+
+This section records the latest owner-approved instruction lifecycle behavior. It supersedes any earlier wording that left already-running instruction behavior at delivery-TTL expiry undecided.
+
+## Delivery TTL is not execution timeout
+
+- Questions, Actions and Tasks retain their configured delivery TTL and separate result-retention TTL.
+- Delivery TTL applies while work is pending delivery. If it expires before Agent receipt/acceptance, the Server expires that target delivery and removes or invalidates the pending JetStream delivery so it cannot be delivered later.
+- The Agent independently validates the signed absolute expiry before accepting an instruction. This protects against stale broker messages, replay and cleanup races.
+- Once an Agent has received/accepted and started the instruction, delivery TTL expiry does not terminate it. The Agent may finish and must return its output/result to the Server. The result is retained according to its separate result TTL.
+- The precise receipt/acceptance boundary is an implementation contract to define and test.
+
+## Force cancellation is a separate operator action
+
+- The active instruction detail in the Console provides an authorized **Force cancel** control.
+- A force cancellation applies to the instruction ID across all target devices currently executing it.
+- The Server persists the cancellation request and publishes cancellation control through NATS. Connected Agents attempt to terminate the matching process and its managed child-process tree, then report the actual outcome.
+- An Agent that is offline cannot receive the cancellation and may continue running the instruction. This is unavoidable while the endpoint is unreachable.
+- The Server retains the cancellation request. On reconnect, the Agent checks outstanding force cancellations as one of its highest-priority operations, before accepting or starting ordinary queued work.
+- The Agent uses its durable local execution journal to stop matching work still running, prevent matching work still pending from starting, and report work that completed while disconnected without rerunning it.
+- The UI shows per-device outcomes such as cancellation requested, stopped, already completed, offline/pending reconnect and cancellation failed. A request is not proof of termination; only Agent confirmation establishes that the process stopped.
+- Cancellation records remain available until affected Agents reconcile them. Exact tombstone retention, process-tree behavior per OS and retry/acknowledgment details remain engineering design work.
+
+## NATS / JetStream responsibility
+
+The Server's SQLite state is authoritative for instruction state, expiration and cancellation. JetStream does not automatically infer Euryphos TTLs or terminate work already delivered to an Agent. The Server owns pending-message expiry/cleanup and durable cancellation records. Agent-side expiry checks and reconnect-priority cancellation reconciliation are required safeguards. Removing a delivery message is not equivalent to canceling an instruction already running.
+
+## Initial source review observations — not a completed audit
+
+The main branch source has been inspected at a first-pass level. The following are confirmed from the files reviewed:
+
+- cmd/euryphos-server/main.go is approximately 172 KB / 3,900 lines and contains the Server runtime, routes, schema initialization and substantial application logic. This is a strong refactoring candidate, subject to dependency mapping.
+- cmd/euryphos-server/ui.go is approximately 88 KB and embeds the console UI in a large source constant. The UI structure and feature boundaries need a dedicated review.
+- cmd/euryphos-server/main_test.go is approximately 150 KB / 2,800 lines and holds a large concentration of server tests. Test organization and coverage need review before moving implementation.
+- internal/natsclient/client.go currently establishes a restricted loopback TLS connection and performs an authorized health-probe round trip. It is not yet a business-message client and does not use JetStream.
+- internal/natsconfig/config.go renders a loopback-only broker configuration whose Master identity is authorized only for the health-probe subject. This is not the future Agent messaging/JetStream subject and ACL design.
+- Server startup currently treats NATS as optional and opens the Master health-probe connection when enabled. Existing source comments and code constrain it to tls://127.0.0.1; remote broker connectivity and Agent-to-NATS messaging are not present in the reviewed code.
+- Existing HTTP device enrollment, heartbeat, inventory and job APIs are present. The approved persistent Agent-to-NATS contract is therefore not yet implemented in the reviewed Server source.
+
+These observations do not establish the complete status of all Server files or the companion Agent repository. Continue the audit before declaring any subsystem aligned or obsolete.
+
+## Audit priority
+
+The Implementation Backlog now begins with **P0 — Existing codebase rework against current requirements**. Audit both repositories first, create a file-level preserve/modify/replace/remove/missing matrix, then revise implementation sequencing based on verified dependencies and test evidence.
