@@ -59,6 +59,10 @@ func (s *Server) stageDeviceCertificateRenewal(w http.ResponseWriter, r *http.Re
 		write(w, http.StatusUnauthorized, response{"error": "approved_active_device_certificate_required"})
 		return
 	}
+	if err := validateActiveDeviceCertificateChain([]byte(currentChain), previousFingerprint); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "stored_device_certificate_invalid"})
+		return
+	}
 	if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 || len(r.TLS.VerifiedChains) == 0 {
 		write(w, http.StatusUnauthorized, response{"error": "current_device_certificate_required"})
 		return
