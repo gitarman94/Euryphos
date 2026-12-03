@@ -2091,7 +2091,7 @@ The current first-pass source findings in this handoff are starting evidence, no
 
 - Heartbeat and check-in intervals are configured in the Agent configuration file in seconds.
 - The Agent setting random_stagger_seconds defaults to **600 seconds (10 minutes)**. Recommend **900 seconds (15 minutes) or more** for larger deployments. The Agent draws an independent cryptographic startup offset within this window.
-- Each Agent independently randomizes startup/initial connection, routine check-in timing and reconnect attempts. Shared outages/restarts must not synchronize a fleet into a reconnect storm.
+- Each Agent draws one independent cryptographic startup/enrollment offset, establishing a distributed phase for subsequent routine check-ins without changing the configured interval. Failed cycles use bounded randomized backoff. Shared outages/restarts must not synchronize a fleet into a reconnect storm.
 - Failed legacy cycles now use bounded exponential retry backoff with equal jitter. Apply the same independent load spreading to NATS reconnects, inventory and policy synchronization as those paths are implemented.
 - Keep heartbeat, full inventory refresh and policy synchronization as separate schedules. Urgent server-originated messages use persistent NATS/WSS/TLS, not periodic polling.
 - Existing cycle/inventory intervals remain seconds-based and retain their current compatibility defaults. Startup/retry scheduling tests passed in Agent CI [47202240587](https://github.com/gitarman94/Euryphos-Agent/actions/runs/47202240587). Periodic liveness/inventory/policy separation and fleet simulation remain unqualified.
