@@ -12,8 +12,6 @@ import (
 	"github.com/gitarman94/euryphos/internal/pki"
 )
 
-const deviceCertificateRenewalWindow = 30 * 24 * time.Hour
-
 // stageDeviceCertificateRenewal issues a replacement certificate only for
 // the currently authenticated, approved device and only inside the renewal
 // window. The new certificate is stored as staged; it does not replace or
@@ -72,10 +70,16 @@ func (s *Server) stageDeviceCertificateRenewal(w http.ResponseWriter, r *http.Re
 		})
 		return
 	}
-	if expiry.Sub(now) > deviceCertificateRenewalWindow {
+	renewalWindow, err := s.endpointDeviceCertificateRenewalWindow(r.Context())
+	if err != nil {
+		write(w, http.StatusServiceUnavailable, response{"error": "device_certificate_policy_unavailable"})
+		return
+	}
+	if expiry.Sub(now) > renewalWindow {
+		windowDays := int(renewalWindow / (24 * time.Hour))
 		write(w, http.StatusConflict, response{
 			"error": "device_certificate_renewal_not_due",
-			"message": "Renewal is accepted only during the 30-day window before the active certificate expires.",
+			"message": fmt.Sprintf("Renewal is accepted only during the %d-day window before the active certificate expires.", windowDays),
 			"expires_at": expiry,
 		})
 		return
@@ -129,9 +133,10 @@ func (s *Server) stageDeviceCertificateRenewal(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	issuer := s.deviceCertificateIssuer
-	if issuer == nil {
-		issuer = issueEndpointDeviceCertificate
+	issuer, err := s.endpointDeviceCertificateIssuer(r.Context())
+	if err != nil {
+		write(w, http.StatusServiceUnavailable, response{"error": "device_certificate_policy_unavailable"})
+		return
 	}
 	certificateChain, err := issuer(deviceID, csrPEM, now)
 	if err != nil {
