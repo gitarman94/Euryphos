@@ -2,13 +2,18 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"crypto/x509/pkix"
 	"strings"
 	"testing"
 	"time"
@@ -57,6 +62,58 @@ func newEndpointRenewalCSR(t *testing.T, deviceID string) []byte {
 		t.Fatal(err)
 	}
 	return request.CSRPEM
+}
+
+
+func newEndpointRenewalCSRWithKey(t *testing.T, deviceID string, privateKeyPEM []byte) []byte {
+	t.Helper()
+	block, _ := pem.Decode(privateKeyPEM)
+	if block == nil { t.Fatal("active device private key PEM is invalid") }
+	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil { t.Fatal(err) }
+	privateKey, ok := parsed.(*ecdsa.PrivateKey)
+	if !ok { t.Fatalf("active private key type=%T, want ECDSA", parsed) }
+	uri, err := url.Parse("urn:euryphos:device:" + deviceID)
+	if err != nil { t.Fatal(err) }
+	template := &x509.CertificateRequest{
+		Subject: pkix.Name{CommonName: "Euryphos agent endpoint-device"},
+		URIs: []*url.URL{uri},
+	}
+	der, err := x509.CreateCertificateRequest(rand.Reader, template, privateKey)
+	if err != nil { t.Fatal(err) }
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der})
+}
+
+func TestDeviceCertificateRenewalRejectsReusedActiveKey(t *testing.T) {
+	now := time.Now().UTC()
+	const deviceID = "device_renewal_reused_key"
+	cert := newDeviceMTLSTestPKI(t, deviceID, now)
+	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
+	defer cleanup()
+	addDeviceMTLSCertificateRecord(t, server, deviceID, cert, now)
+	if _, err := server.db.Exec("UPDATE device_certificate_identities SET expires_at=? WHERE device_id=?",
+		now.Add(10*24*time.Hour).Format(time.RFC3339Nano), deviceID); err != nil {
+		t.Fatal(err)
+	}
+	issuerCalls := 0
+	server.deviceCertificateIssuer = func(string, []byte, time.Time) ([]byte, error) {
+		issuerCalls++
+		return nil, nil
+	}
+	reusedCSR := newEndpointRenewalCSRWithKey(t, deviceID, cert.leafKeyPEM)
+	response := sendDeviceCertificateRenewalRequest(t, http.HandlerFunc(server.stageDeviceCertificateRenewal),
+		deviceID, cert, reusedCSR, true)
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "device_certificate_renewal_key_not_rotated") {
+		t.Fatalf("reused active key status=%d body=%s", response.Code, response.Body.String())
+	}
+	if issuerCalls != 0 {
+		t.Fatalf("reused active key reached issuer %d times", issuerCalls)
+	}
+	var staged int
+	if err := server.db.QueryRow("SELECT COUNT(*) FROM device_certificate_rotations WHERE device_id=?", deviceID).Scan(&staged); err != nil {
+		t.Fatal(err)
+	}
+	if staged != 0 { t.Fatalf("reused key created %d staged rotations", staged) }
 }
 
 func TestDeviceCertificateRenewalStagesAndRetriesIdempotently(t *testing.T) {
@@ -167,6 +224,10 @@ func TestDeviceCertificateRenewalRequiresDefaultNinetyDayWindow(t *testing.T) {
 			"/api/v1/devices/"+deviceID+"/identity/certificate/renewal", strings.NewReader(string(requestBody)))
 		request.Header.Set("Content-Type", "application/json")
 		request.SetPathValue("id", deviceID)
+		request.TLS = &tls.ConnectionState{
+			PeerCertificates: []*x509.Certificate{cert.leaf, cert.issuer, cert.root},
+			VerifiedChains: [][]*x509.Certificate{{cert.leaf, cert.issuer, cert.root}},
+		}
 		recorder := httptest.NewRecorder()
 		server.stageDeviceCertificateRenewal(recorder, request)
 		return recorder
