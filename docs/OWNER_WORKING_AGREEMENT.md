@@ -159,3 +159,20 @@ Do not silently select the open approval, transport, group-departure, key-custod
 **OWNER-APPROVED:** Use NATS as the Euryphos messaging platform for the current architecture. Do not replace it with EMQX, Kafka, Pulsar or a gRPC-only messaging layer without a new owner-approved decision.
 
 This does not settle whether Agents connect using native NATS/TLS or NATS over WSS. The owner requirement that all communications be HTTPS remains an OPEN transport decision. Keep NATS as the broker while designing and resolving that protocol question. See [OWNER_DECISIONS_AND_OPEN_QUESTIONS.md](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md), section H.
+
+
+## 12. Instruction delivery expiry and force cancellation
+
+**OWNER-APPROVED:** Delivery TTL and force cancellation are separate controls.
+
+- Delivery TTL prevents work that has not yet reached an Agent from being delivered after its deadline. The Server owns expiration decisions and removes or invalidates pending JetStream delivery. Agents independently reject an instruction whose signed expiry has passed.
+- Once an Agent has received/accepted and started an instruction, expiration of its delivery TTL does not stop it. It may finish and must return its output/result. Result retention uses its separate TTL.
+- The active instruction detail in the Console must provide an authorized **Force cancel** action. It applies to the instruction across all target devices currently executing it.
+- The Server durably records the cancellation request and publishes cancellation control through NATS. Connected Agents attempt to terminate the matching process and managed child-process tree, then report the actual result.
+- An offline Agent cannot receive the cancellation and may continue executing. This is unavoidable. The Server retains the cancellation request; on reconnect, the Agent checks outstanding cancellations as a top-priority operation before accepting or starting ordinary queued work.
+- The Agent reconciles cancellation against its durable local execution journal: stop matching work still running; do not start matching work that is still pending; preserve and report output for work that completed while disconnected; never rerun completed work merely because its result was not yet delivered.
+- The UI reports per-device cancellation requested, stopped, already completed, offline/pending reconnect or cancellation failed. It must not report a process as stopped until the Agent confirms it.
+
+The Server's SQLite state is authoritative for instruction state, expiry and cancellation. JetStream does not automatically understand Euryphos TTLs or revoke work already delivered. Server-side cleanup/invalidation prevents late pending delivery; durable cancellation controls reach Agents; Agent-side expiry and cancellation checks provide the final execution guard. Keep cancellation records until all targeted Agents have reconciled them, subject to a defined retention policy.
+
+**Implementation status:** this is an approved requirement, not a claim that current server or Agent code implements it.
