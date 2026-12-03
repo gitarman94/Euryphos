@@ -58,7 +58,7 @@ func compileGroupRules(operator string, rules []groupRule) (string, []any, error
 	parts:=make([]string,0,len(rules))
 	args:=[]any{}
 	for _,rule:=range rules {
-		column:=rule.Field
+		column:="devices."+rule.Field
 		switch rule.Operator {
 		case "eq": parts=append(parts,"lower("+column+")=lower(?)");args=append(args,rule.Value)
 		case "ne": parts=append(parts,"lower("+column+")<>lower(?)");args=append(args,rule.Value)
@@ -71,7 +71,7 @@ func compileGroupRules(operator string, rules []groupRule) (string, []any, error
 	return "("+strings.Join(parts,joiner)+")",args,nil
 }
 
-// refreshOneDynamicMembership reconciles one device against a dynamic group. SQL NULL values are non-matches and must remove stale memberships.
+// refreshOneDynamicMembership reconciles one device against a dynamic group. Empty and SQL NULL attributes are non-matches and must remove stale memberships.
 func (s *Server) refreshOneDynamicMembership(ctx context.Context, tx *sql.Tx, groupID int64, operator string, rules []groupRule, deviceID string) error {
 	where,args,err:=compileGroupRules(operator,rules)
 	if err!=nil { return err }
@@ -80,7 +80,7 @@ func (s *Server) refreshOneDynamicMembership(ctx context.Context, tx *sql.Tx, gr
 		"SELECT ?,id,'dynamic' FROM devices WHERE merged_into IS NULL AND id=? AND "+where,insertArgs...)
 	if err!=nil { return err }
 	deleteArgs:=append([]any{groupID,deviceID},args...)
-	_,err=tx.ExecContext(ctx,"DELETE FROM device_group_memberships WHERE group_id=? AND device_id=? AND NOT COALESCE(("+where+"),0)",deleteArgs...)
+	_,err=tx.ExecContext(ctx,"DELETE FROM device_group_memberships WHERE group_id=? AND device_id=? AND NOT EXISTS ("+\n\t\t\t"SELECT 1 FROM devices WHERE devices.id=device_group_memberships.device_id AND devices.merged_into IS NULL AND ("+where+"))",deleteArgs...)
 	return err
 }
 
