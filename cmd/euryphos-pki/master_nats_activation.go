@@ -108,6 +108,7 @@ func runActivateMasterNATS(args []string) error {
 	}
 	if _, err := natsclient.NewTLSConfig(natsclient.Config{
 		DeploymentID:serverIdentity.DeploymentID, NodeID:serverIdentity.NodeID,
+		BrokerIdentities:[]string{"spiffe://euryphos/" + serverIdentity.DeploymentID + "/" + serverIdentity.NodeID + "/nats"},
 		ClientCertificatePEM:clientCert, ClientPrivateKeyPEM:clientKey, TrustedRootsPEM:trust,
 	}); err != nil { return fmt.Errorf("validate Master NATS mTLS identity: %w", err) }
 
