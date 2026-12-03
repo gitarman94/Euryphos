@@ -1,46 +1,56 @@
 # Euryphos Certificate Lifecycles
 
-**Snapshot:** 2026-12-02 · [Server](https://github.com/gitarman94/Euryphos) · [Agent](https://github.com/gitarman94/Euryphos-Agent)
+**Snapshot:** 2026-12-03 · [Server](https://github.com/gitarman94/Euryphos) · [Agent](https://github.com/gitarman94/Euryphos-Agent)
 
-Euryphos uses two certificate classes:
+## Quick read
 
-| Certificate | Purpose | Owner |
+| Material | What it authenticates | Current boundary |
 |---|---|---|
-| Server HTTPS identity | Authenticates the server to browsers and Agents | Setup / Server Maintenance |
-| Device identity | Authenticates an individual Agent when mTLS is enabled | Agent and Server PKI |
+| **Master HTTPS certificate** | Browser, administrator and Setup HTTP clients | HTTPS is required by DEC-052; current `main` still needs PR #51 |
+| **Agent device certificate** | Agent identity on the legacy dedicated mTLS API | Listener is disabled by default; this is not yet the selected NATS identity format |
+| **NATS broker certificate** | Agent verifies the broker during NATS/TLS connection | Dedicated NATS trust root; chain/validity/server-purpose checks, no DNS hostname matching |
+
+~~~mermaid
+flowchart LR
+    Browser["Browser / Setup"] -->|"HTTPS server identity"| Master["Euryphos Master"]
+    Agent["Endpoint Agent"] -.->|"Target: NATS/TLS"| Broker["NATS broker"]
+    Broker -.-> Master
+    Agent -.->|"Legacy device mTLS certificate"| Legacy["Dedicated Agent API<br/>(disabled by default)"]
+~~~
+
+**Status:** certificate storage, issuance and staged-renewal foundations exist. Full rotation, proof-of-possession activation, revocation/CRL publication and real Debian 13 end-to-end qualification remain incomplete. The NATS device identity mechanism is still an open implementation decision.
 
 ## Server HTTPS identity
 
-**Owner requirement (DEC-052):** HTTPS is mandatory from first launch. Setup imports a trusted customer certificate when available; otherwise it generates a self-signed server identity. Certificate or hostname validation failure blocks startup. Routine replacement must be supported without reinstalling the server.
+**Owner requirement (DEC-052):** browser, administrator API and Setup HTTP surfaces use HTTPS from first launch. Port 80 and plaintext fallbacks are prohibited. Setup preserves a valid customer certificate when present; otherwise it provisions a purpose-bound self-signed Master HTTPS leaf. Invalid certificate, key, purpose or hostname validation blocks startup. Routine replacement must be supported without reinstalling the Server.
 
-A self-signed identity requires explicit trust distribution. Certificate-chain and hostname verification remain enabled.
+A self-signed identity must be explicitly trusted or pinned by administrator clients. Normal HTTPS chain and hostname validation remain enabled. This certificate is **not** the NATS broker certificate and is not the normal Agent identity channel.
 
 ### First-launch provisioning
 
-On `main`, browser HTTPS remains opt-in and the compatibility API listener remains plaintext. [PR #52](https://github.com/gitarman94/Euryphos/pull/52) implements mandatory ingress and first-launch provisioning. It remains under review: five Setup paths still call port 80 (health, first-admin, existing-deployment inspection, handoff redemption and PKI audit receipt), and Debian 13 qualification plus owner review of the bootstrap CA design remain open.
+On `main`, browser HTTPS remains opt-in and the compatibility API listener remains plaintext. [PR #51](https://github.com/gitarman94/Euryphos/pull/51) contains mandatory administrator/Setup HTTPS and all five Setup calls migrated to verified HTTPS. The checked PR head passed both CI validation jobs, but GitHub currently reports the branch non-mergeable against `main`; Debian 13 clean-install and upgrade qualification remains outstanding.
 
-The PR's clean-install path creates a temporary P-256 bootstrap CA and a non-CA HTTPS leaf. It stores the leaf key, leaf-plus-CA chain and CA-only trust bundle; the temporary CA signing key is discarded. Existing complete PKI material is preserved. A partial PKI state stops installation rather than being completed or overwritten automatically.
+The PR clean-install path creates a standalone self-signed Master HTTPS leaf, stores its protected private key and public certificate, and exposes the public certificate/fingerprint for explicit administrator trust. It does not create a temporary issuing CA. Existing complete customer PKI material is preserved; partial key/certificate state fails closed and requires explicit recovery.
 
 ~~~mermaid
 flowchart TD
-    Start["Setup prepares protected PKI storage"] --> State{"Master key, chain and trust bundle"}
-    State -- "All present" --> Preserve["Preserve existing identity"]
-    State -- "All absent" --> CA["Generate temporary P-256 bootstrap CA"]
-    State -- "Partial" --> Stop["Stop; require explicit PKI repair"]
-    CA --> Leaf["Issue non-CA HTTPS leaf with configured DNS/IP SANs"]
-    Leaf --> Store["Store leaf key, chain and CA-only trust bundle"]
-    Store --> Discard["Discard temporary CA signing key"]
-    Preserve --> Validate["Validate key, chain, trust, SAN and validity"]
-    Discard --> Validate
-    Validate -->|"Valid"| StartTLS["Start HTTPS listener"]
-    Validate -->|"Invalid"| Stop
+    Start["Setup prepares protected PKI storage"] --> State{"Master key and certificate"}
+    State -- "Both exist" --> Preserve["Preserve and validate existing identity"]
+    State -- "Both absent" --> Generate["Generate purpose-bound self-signed HTTPS leaf"]
+    State -- "Only one exists" --> Stop["Stop; require explicit recovery"]
+    Generate --> Store["Store protected private key and public certificate"]
+    Store --> Export["Expose public certificate and fingerprint for trust provisioning"]
+    Preserve --> Validate["Validate key, SAN, purpose, dates and trust/pin"]
+    Export --> Validate
+    Validate -->|"Valid"| StartTLS["Start mandatory HTTPS listener"]
+    Validate -->|"Invalid / expired"| Stop
 ~~~
 
 ### Routine replacement
 
-The replacement workflow is: import or generate the candidate, validate key/chain/SAN/validity/trust, stage it, activate it, verify a fresh HTTPS connection, and retain rollback material. The active identity must remain usable until the replacement passes validation and connection checks.
+The replacement workflow is to import or generate a candidate, validate its key/chain/SAN/validity/trust, stage it, activate it, verify a fresh HTTPS connection, and retain rollback material. The active identity must remain usable until the replacement passes validation and connection checks.
 
-**Status:** protected PKI, certificate issuance/import primitives and Master activation foundations exist. The complete operator-driven replacement, rollback and real-target recovery workflow remains open. The first-launch bootstrap in PR #52 does not complete routine rotation.
+**Status:** protected PKI, certificate issuance/import primitives and Master activation foundations exist. The complete operator-driven replacement, rollback and real-target recovery workflow remains open. First-launch provisioning does not complete routine rotation.
 
 ## Endpoint identity certificate lifecycle
 
