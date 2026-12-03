@@ -1,42 +1,46 @@
-# Euryphos Certificate Lifecycles — Server HTTPS and Endpoint Identity
+# Euryphos Certificate Lifecycles
 
-**Scope:** Server HTTPS certificate provisioning/replacement and endpoint device-identity certificate renewal (mTLS), treated as two separate lifecycles.  
-**Snapshot:** 2026-12-02  
-**Repositories:** [Server](https://github.com/gitarman94/Euryphos) · [Agent](https://github.com/gitarman94/Euryphos-Agent)
+**Snapshot:** 2026-12-02 · [Server](https://github.com/gitarman94/Euryphos) · [Agent](https://github.com/gitarman94/Euryphos-Agent)
 
-## Read this first: there are two different certificate jobs
+Euryphos uses two certificate classes:
 
-Euryphos uses certificates for two separate purposes. They must not be confused:
-
-| Certificate | What it protects | Where it is managed |
+| Certificate | Purpose | Owner |
 |---|---|---|
-| **Server HTTPS certificate** | Browser-to-server and Agent-to-server encrypted connections; proves the server's identity | Initial Setup, then Server Maintenance for routine replacement |
-| **Endpoint identity certificate** | Identifies an individual Agent to the server when device mTLS is enabled | Agent + server device-identity lifecycle |
+| Server HTTPS identity | Authenticates the server to browsers and Agents | Setup / Server Maintenance |
+| Device identity | Authenticates an individual Agent when mTLS is enabled | Agent and Server PKI |
 
-**OWNER-APPROVED server requirement:** HTTPS is mandatory from first launch. Port 80 and plaintext HTTP are prohibited. During initial Setup, the operator can supply a trusted server certificate and matching private key. If unavailable, Setup must generate and install a self-signed server certificate. Setup/Maintenance must support routine certificate replacement on each server. A missing or invalid certificate must never cause HTTP fallback.
+## Server HTTPS identity
 
-A self-signed certificate encrypts traffic but is not automatically trusted. The server identity must be explicitly trusted by administrators and Agents, and normal certificate-chain and hostname verification must remain enabled. The trust-distribution method and exact generated certificate hierarchy remain open design decisions.
+**Owner requirement (DEC-052):** HTTPS is mandatory from first launch. Setup imports a trusted customer certificate when available; otherwise it generates a self-signed server identity. Certificate or hostname validation failure blocks startup. Routine replacement must be supported without reinstalling the server.
 
-### Simple server HTTPS certificate workflow
+A self-signed identity requires explicit trust distribution. Certificate-chain and hostname verification remain enabled.
+
+### First-launch provisioning
+
+On `main`, browser HTTPS remains opt-in and the compatibility API listener remains plaintext. [PR #52](https://github.com/gitarman94/Euryphos/pull/52) implements mandatory ingress and first-launch provisioning. It remains under review: five Setup paths still call port 80 (health, first-admin, existing-deployment inspection, handoff redemption and PKI audit receipt), and Debian 13 qualification plus owner review of the bootstrap CA design remain open.
+
+The PR's clean-install path creates a temporary P-256 bootstrap CA and a non-CA HTTPS leaf. It stores the leaf key, leaf-plus-CA chain and CA-only trust bundle; the temporary CA signing key is discarded. Existing complete PKI material is preserved. A partial PKI state stops installation rather than being completed or overwritten automatically.
 
 ~~~mermaid
 flowchart TD
-    A["Initial Setup or Server Maintenance"] --> B{"Trusted certificate supplied?"}
-    B -->|"Yes"| C["Import certificate, key and chain"]
-    B -->|"No"| D["Generate self-signed server certificate"]
-    C --> E["Validate key, names, dates and chain"]
-    D --> E
-    E --> F["Stage certificate without replacing active one"]
-    F --> G["Activate HTTPS identity"]
-    G --> H["Verify a fresh HTTPS connection"]
-    H --> I["Record audit event and retain rollback"]
-    E -->|"Invalid"| X["Stop; keep existing service identity"]
-    H -->|"Failed"| Y["Rollback to prior identity; keep HTTPS only"]
+    Start["Setup prepares protected PKI storage"] --> State{"Master key, chain and trust bundle"}
+    State -- "All present" --> Preserve["Preserve existing identity"]
+    State -- "All absent" --> CA["Generate temporary P-256 bootstrap CA"]
+    State -- "Partial" --> Stop["Stop; require explicit PKI repair"]
+    CA --> Leaf["Issue non-CA HTTPS leaf with configured DNS/IP SANs"]
+    Leaf --> Store["Store leaf key, chain and CA-only trust bundle"]
+    Store --> Discard["Discard temporary CA signing key"]
+    Preserve --> Validate["Validate key, chain, trust, SAN and validity"]
+    Discard --> Validate
+    Validate -->|"Valid"| StartTLS["Start HTTPS listener"]
+    Validate -->|"Invalid"| Stop
 ~~~
 
-The desired operator experience is one guided process: provide or generate, validate, stage, activate, verify. Replacing a server certificate must not require reinstalling Euryphos. This workflow is an approved requirement, not a claim that every step is implemented today.
+### Routine replacement
 
-**Current implementation gap:** the server still has opt-in browser HTTPS and a plaintext compatibility listener. The HTTPS-only requirement is not satisfied until all application listeners and loopback application endpoints use HTTPS and the port-80 listener is removed.
+The replacement workflow is: import or generate the candidate, validate key/chain/SAN/validity/trust, stage it, activate it, verify a fresh HTTPS connection, and retain rollback material. The active identity must remain usable until the replacement passes validation and connection checks.
+
+**Status:** protected PKI, certificate issuance/import primitives and Master activation foundations exist. The complete operator-driven replacement, rollback and real-target recovery workflow remains open. The first-launch bootstrap in PR #52 does not complete routine rotation.
 
 ## Endpoint identity certificate lifecycle
 
@@ -59,86 +63,61 @@ The desired operator experience is one guided process: provide or generate, vali
 | P5.1.3c1 — dedicated Server mTLS listener | Merged | Euryphos PR [#49](https://github.com/gitarman94/Euryphos/pull/49); listener remains disabled by default |
 | P5.1.3c2 — Agent mTLS transport | Merged | Euryphos-Agent PR [#9](https://github.com/gitarman94/Euryphos-Agent/pull/9) |
 | P5.1.3c3 — live qualification harness | Harness merged; target run pending | Euryphos-Agent PR [#10](https://github.com/gitarman94/Euryphos-Agent/pull/10); disposable Debian 13 execution remains outstanding |
-| P5.1.3d1 — Server renewal staging | Merged | Euryphos PR [#50](https://github.com/gitarman94/Euryphos/pull/50), merge commit `122f19d3e1a8adc99c41c81f04d727eaa5f1192d); Server push/PR CI #46951053165 and #46951070650 passed |
+| P5.1.3d1 — Server renewal staging | Merged | Euryphos PR [#50](https://github.com/gitarman94/Euryphos/pull/50), merge commit `122f19d3e1a8adc99c41c81f04d727eaa5f1192d`; Server push/PR CI #46951053165 and #46951070650 passed |
 | P5.1.3d1a — Agent renewal staging | CI passed; PR open | Euryphos-Agent PR [#11](https://github.com/gitarman94/Euryphos-Agent/pull/11); head `d6c72695d9b7b030e5dff4365db6002b441ccbc3`, push #46953380527 and PR runs #46953396745/#46953396824 passed; not merged |
 | P5.1.3d2 — proof-of-possession activation | Planned | Not implemented |
 | P5.1.3d3 — old-certificate revocation and CRL publication | Planned | Not implemented |
 
-The flow below distinguishes merged behavior from work under review and future work. It is not a claim that end-to-end production qualification has passed.
+## Current renewal-staging flow
 
-## Renewal flow
-
-```mermaid
+~~~mermaid
 flowchart TD
-    A([Agent cycle]) --> B{Dedicated mTLS configured?}
-    B -- No --> X[Keep existing configured transport]
-    B -- Yes --> C[Read and validate active key, CSR and certificate]
-    C --> D{Active certificate valid?}
-    D -- No / expired --> R[Stop renewal; require administrator recovery]
-    D -- Yes --> E{Expiry within configured renewal window? (current code: hard-coded 30 days; target default: configurable 90 days)}
-    E -- No --> F[Keep active identity; check again on a later cycle]
-    E -- Yes --> G[Create or reuse protected staged P-256 key and CSR]
-    G --> H[Validate staged key and exact device-URI CSR]
-    H --> I[POST renewal CSR to dedicated mTLS endpoint]
-    I --> J[Authenticate current client certificate]
-    J --> K{Approved canonical device, active cert and CRL valid?}
-    K -- No --> R
-    K -- Yes --> L{Current cert inside renewal window?}
-    L -- No --> M[Return policy conflict; keep active identity]
-    L -- Yes --> N[Validate CSR for exact device identity]
-    N --> O[Issue replacement certificate]
-    O --> P{Replacement outlives active certificate?}
-    P -- No --> Q[Reject issuance; keep active identity]
-    P -- Yes --> S[Persist one staged rotation record and audit event]
-    S --> T{Same CSR and same active fingerprint already staged?}
-    T -- Yes --> U[Return the existing staged certificate]
-    T -- No --> V[Return newly staged certificate]
-    U --> W[Agent validates response and certificate against staged key]
-    V --> W
-    W --> Y{Identity, fingerprint, serial and validity all match?}
-    Y -- No --> Z[Fail closed; retain active identity and require inspection]
-    Y -- Yes --> AA[Store staged certificate separately and persist rotation ID]
-    AA --> AB([Staged; active certificate remains unchanged])
+    Cycle["Agent renewal cycle"] --> Config{"Dedicated mTLS configured?"}
+    Config -->|"No"| Skip["No renewal request; keep current identity"]
+    Config -->|"Yes"| Active["Validate active private key and certificate"]
+    Active --> Valid{"Certificate valid and not expired?"}
+    Valid -->|"No"| Recovery["Stop; use administrator recovery"]
+    Valid -->|"Yes"| Window{"Inside configured renewal window?"}
+    Window -->|"No"| Later["Keep active identity; check next cycle"]
+    Window -->|"Yes"| Stage["Create or reuse protected staged key and CSR"]
+    Stage --> Request["Submit CSR over dedicated mTLS using active certificate"]
+    Request --> Peer["Server verifies TLS client certificate"]
+    Peer --> Device{"Device approved, canonical and active?"}
+    Device -->|"No"| Reject["Reject; no rotation record"]
+    Device -->|"Yes"| CSR{"CSR matches exact device identity and policy?"}
+    CSR -->|"No"| Reject
+    CSR -->|"Yes"| Issue["Issue replacement certificate"]
+    Issue --> Save["Persist staged certificate metadata and audit event"]
+    Save --> Reply["Return certificate chain and rotation ID"]
+    Reply --> Verify["Agent verifies chain, identity, fingerprint, dates and staged-key match"]
+    Verify --> Match{"All checks pass?"}
+    Match -->|"No"| Fail["Fail closed; retain active identity"]
+    Match -->|"Yes"| Store["Store staged certificate and rotation ID separately"]
+    Store --> Done["Staging complete; old identity remains active"]
+~~~
 
-    AB -. P5.1.3d2 planned .-> AC[Prove possession of staged private key]
-    AC --> AD{Proof and cutover checks pass?}
-    AD -- No --> AE[Keep old identity active; recover or cancel staged rotation]
-    AD -- Yes --> AF[Perform recoverable server and Agent identity cutover]
-    AF --> AG[Verify a new mTLS heartbeat using replacement certificate]
-    AG -. P5.1.3d3 planned .-> AH[Revoke old certificate and publish updated CRL]
-    AH --> AI[Verify old certificate is rejected]
-    AI --> AJ([Rotation complete])
-```
+A retry using the same CSR and previous active fingerprint returns the existing staged record. A different CSR conflicts while a staged rotation exists for that device. The Server stores no replacement private key. The Agent stores the staged key and certificate separately from the active identity.
 
-## Request and response sequence
+**Current implementation ends here.** The current renewal window is hard-coded to 30 days; the target default is a customer-configurable 90 days. Staging does not prove possession, activate the replacement, revoke the old certificate or publish a new CRL.
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Agent as Euryphos-Agent
-    participant TLS as Dedicated mTLS listener
-    participant API as Server renewal handler
-    participant PKI as Protected issuing PKI
-    participant DB as SQLite
+## Future activation and revocation gates
 
-    Agent->>Agent: Validate active identity
-    Agent->>Agent: Reuse or generate protected staged key and CSR
-    Agent->>TLS: POST /api/v1/devices/{id}/identity/certificate/renewal
-    Note over Agent,TLS: Current active client certificate; no bearer Authorization header
-    TLS->>API: Forward only after verified TLS client authentication
-    API->>DB: Check approved canonical device and active certificate record
-    API->>API: Check not expired and within the configured renewal window (current code hard-codes 30 days)
-    API->>PKI: Validate exact device CSR and issue replacement
-    PKI-->>API: Leaf plus issuing intermediate
-    API->>API: Validate certificate identity, dates and extended lifetime
-    API->>DB: Insert staged rotation record and audit event
-    API-->>Agent: Staged chain, rotation ID, prior fingerprint and metadata
-    Note over API,DB: Exact retries return the same staged record; a competing CSR conflicts
-    Agent->>Agent: Validate chain against staged private key and response metadata
-    Agent->>Agent: Store staged files separately; persist rotation ID
-    Note over Agent,DB: Active key, CSR and certificate are not replaced or revoked
-    Note over Agent,DB: Activation and old-certificate revocation are future milestones
-```
+~~~mermaid
+flowchart TD
+    Staged["Validated staged certificate"] --> Proof["Agent proves possession of staged private key"]
+    Proof --> Verify{"Proof and current device state valid?"}
+    Verify -->|"No"| Keep["Keep old identity active; inspect or cancel staged rotation"]
+    Verify -->|"Yes"| Cutover["Run designed, recoverable Server-Agent cutover"]
+    Cutover --> Heartbeat["Verify a new mTLS heartbeat with replacement identity"]
+    Heartbeat --> Good{"Replacement identity confirmed?"}
+    Good -->|"No"| Recover["Recover without discarding the working identity"]
+    Good -->|"Yes"| Revoke["Revoke old certificate"]
+    Revoke --> CRL["Publish and verify updated CRL"]
+    CRL --> RejectOld["Confirm old certificate is rejected"]
+    RejectOld --> Done["Rotation complete"]
+~~~
+
+**PLANNED — NOT IMPLEMENTED:** proof-of-possession activation (P5.1.3d2), coordinated overlap/cutover and recovery, old-certificate revocation and CRL publication (P5.1.3d3). The exact overlap and recovery contract must be designed before implementation.
 
 ## Server-side checks
 
