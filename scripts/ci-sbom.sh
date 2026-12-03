@@ -132,7 +132,9 @@ jq --slurpfile overrides .github/sbom-license-overrides.json '
       . as $package
       | ([$overrides[0][] | select(.name == $package.name and .version == $package.versionInfo)] | first) as $override
       | if $override == null then .
-        else .licenseDeclared = $override.license | .licenseConcluded = $override.license
+        else .licenseDeclared = $override.license
+          | .licenseConcluded = $override.license
+          | .licenseComments = ("DEC-086 reviewed exact-version override; source: " + $override.source + "; basis: " + $override.basis)
         end
     )
   | .packages |= map(select(.name != "github.com/gitarman94/euryphos"))
@@ -191,7 +193,9 @@ build_scanner_module_license_sbom() {
       . as $package
       | ([$overrides[0][] | select((.tools | index($tool)) and .name == $package.name and .version == $package.versionInfo)] | first) as $override
       | if $override == null then .
-        else .licenseDeclared = $override.license | .licenseConcluded = $override.license
+        else .licenseDeclared = $override.license
+          | .licenseConcluded = $override.license
+          | .licenseComments = ("DEC-086 reviewed exact-version override; source: " + $override.source + "; basis: " + $override.basis)
         end
     )
   ' "$output" > "$output.tmp"
