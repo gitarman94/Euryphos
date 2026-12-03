@@ -996,12 +996,14 @@ func (s *Server) updateUserRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Capture the actor before revoking the target's sessions; the actor may
+	// be changing their own role, and the audit must retain that identity.
+	actorID := sessionUserID(r, s.db)
 	// A role change invalidates every existing browser session for the target.
 	if _, err := tx.ExecContext(r.Context(), "DELETE FROM admin_sessions WHERE user_id=?", targetID); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "user_session_revoke_failed"})
 		return
 	}
-	actorID := sessionUserID(r, s.db)
 	if err := auditEvent(r.Context(), tx, r, "user", actorID, "user.role_changed", "success",
 		"user", targetID, map[string]any{"username": username, "previous_role": currentRole, "new_role": in.Role}); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "audit_write_failed"})
