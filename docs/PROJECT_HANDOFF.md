@@ -1907,12 +1907,12 @@ Implement package transfer through the approved JetStream Object Store path; pac
 
 The owner asked whether NATS remains appropriate after the latest requirements were established. The full comparison and capacity gate are in [OWNER_DECISIONS_AND_OPEN_QUESTIONS.md](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md), section H.
 
-Current assessment (not an owner-approved final selection):
-- NATS remains the leading candidate for persistent Agent command-and-control because of subject routing, request/reply, Go support, JetStream durability, clustering and Object Store.
+Historical candidate assessment (superseded by the owner-approved NATS selection below):
+- NATS is owner-selected under DEC-053 for persistent Agent command-and-control because of subject routing, request/reply, Go support, JetStream durability, clustering and Object Store. The alternatives below are historical comparison references only.
 - EMQX is the serious alternative to benchmark if adopting MQTT as the Agent-facing protocol. Its Enterprise concurrent-connection claims are vendor figures and must not be treated as Euryphos capacity.
 - Kafka is more naturally suited to durable partitioned telemetry/event streams and analytics.
 - Pulsar is a capable durable messaging/streaming platform but introduces a larger operating footprint.
-- gRPC bidirectional streaming over HTTP/2/TLS is worth evaluating if the owner means literal HTTP-based application transport. It does not provide a broker's durable routing/queue behavior by itself.
+- gRPC bidirectional streaming over HTTP/2/TLS was considered as a comparison alternative, but it is not the selected Agent transport. It does not provide a broker's durable routing/queue behavior by itself.
 
 DEC-052/DEC-053 settle the transport boundary: HTTPS for browser/admin/Setup HTTP surfaces and native NATS/TLS for Agent communications. WSS is not selected. The owner-approved NATS responsibilities are Core NATS for transient events, JetStream for durable instructions/acknowledgements/results, and JetStream Object Store for chunked policy/instruction packages. Agent-side digital signatures remain mandatory. Preserve immutable policy revision history independently of Object Store metadata.
 
