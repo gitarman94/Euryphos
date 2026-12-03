@@ -830,7 +830,7 @@ These are separate evidence levels.
 
 **Production blockers that remain explicit (not silently waived):**
 1. No complete, current end-to-end server plus enrolled Linux/Windows agent qualification has been demonstrated. The latest server authentication/runtime code has not been proven on the operator CT.
-2. The agent's initial Linux service runs as root. A least-privilege capability split and hardening are still required.
+2. The Agent must run as Linux root / Windows SYSTEM under owner decision DEC-056. The Windows service lifecycle is incomplete; the privileged service, installer, IPC, keys and updates still require security hardening and real-target qualification.
 3. The agent currently permits HTTP only through explicit opt-in; HTTP exposes enrollment credentials and device bearer tokens to network interception. Normal deployments require HTTPS and the planned transport trust/mTLS migration.
 4. The agent's one-shot source bootstrap downloads the current public branch without signed release provenance. The product release/update/rollback path for the agent is not complete.
 5. Windows has a cross-build but no installer/service lifecycle. macOS is planned, not implemented.
@@ -898,7 +898,7 @@ The current server main branch has passing CI for tests, vet, installer shell sy
 
 This is the next engineering priority after the alert workflow is verified in CI. Use disposable VMs and a test server/database. For each OS, prove:
 
-- Enrollment, approval, device heartbeat, and all five current inventory categories.
+- **Current implementation test only:** legacy HTTP enrollment, device heartbeat and all currently implemented inventory categories. Manual approval is a known mismatch to DEC-016, not an intended target behavior.
 - A safe typed action reaches the endpoint, is started, executes, and reports its real result.
 - Long-running heartbeat renewal; endpoint/network interruption; agent restart with each persisted journal phase; server restart; lost result response and retry; late/stale claim rejection.
 - Overdue alert detection, acknowledgement, heartbeat recovery, indeterminate resolution, and a manual retry only after independently verifying that the prior process stopped.
@@ -1111,29 +1111,32 @@ The settings service/API has been added, but maintenance scheduling, retention d
 
 ## 16. Endpoint local state, telemetry and trusted command delivery
 
-The agent's local JSON configuration remains a protected settings file, not a client database. It will hold server/connector URL and trust configuration, reconnect/backoff settings, local data-retention days, data directory, sample cadence/rollup policy and privacy controls. Local security/privacy restrictions take precedence over server policy; GPS remains locally opt-in and disabled by default.
+**OWNER-APPROVED TARGET:** the Agent receives an installation-provisioned XML configuration file containing runtime variables such as Server/broker address and logical check-in interval. The exact XML schema and migration from current JSON implementation remain open. Operational data is stored separately in encrypted local SQLite database file(s); the XML configuration is not the client database. Local security/privacy restrictions take precedence over Server policy; GPS remains subject to the client-level disable control.
 
-### Protected local data files
+### Encrypted local Agent SQLite database
 
-The agent will maintain encrypted flat-file segments for versioned policies, offline commands, durable job state/results, boot events and performance telemetry. The client must be able to keep collecting bounded telemetry and execute explicitly authorized offline-safe tasks while disconnected, then upload queued results after reconnection.
+**OWNER-APPROVED (DEC-064/DEC-068):** the Agent stores policies, policy state and persisted information collected from or exchanged with the Server in encrypted local SQLite database file(s). The local database is distinct from the Server's SQLite database. It is expected to contain queryable tables that the eventual policy runtime can read.
 
-Telemetry tiers are live/current, second-level, minute, hourly, daily and monthly. Metric rollups should preserve sample count, minimum, maximum, average, first and last values (and sum where meaningful). Average-only rollups hide short spikes. Monotonic counters must be converted to rates/deltas where appropriate. Discrete events (boot, shutdown, service change, job execution, policy application) remain timestamped event records and are never averaged. All tiers and local retention must be bounded by local configuration.
+The Agent must durably store collected information, requested information, task/policy output, acknowledgements and pending results before considering those records safe for transmission. When NATS is unavailable, data remains locally queued and is sent when the broker connection is available. Server-side persistence remains authoritative for the central fleet record; NATS is the transport, not the durable database.
 
-### Encryption and certificates
+The encryption implementation, key storage/protection on Linux and Windows, integrity/authenticated encryption, database migration, crash recovery and backup/restore remain open engineering choices. Earlier proposals for encrypted flat-file segments, AES-256-GCM per-segment keys and wrapping every segment key to a Server public data-encryption certificate are **not owner-approved** and must not be treated as selected architecture.
 
-Use authenticated encryption (AES-256-GCM) with unique per-segment data-encryption keys. Wrap each segment key separately for (1) the local agent's protected key, so it can decrypt/aggregate offline files, and (2) a dedicated server data-encryption certificate, so the server can decrypt uploaded files. The corresponding server private key remains on the server or in its managed secret/HSM service and is never distributed to endpoints.
+A local database protected by encryption can protect against ordinary local users and offline media theft, but it cannot guarantee secrecy from a fully privileged root/SYSTEM administrator who controls the running endpoint and can inspect process-accessible keys. The product still requires the Agent to run as root/SYSTEM; this is a trust-boundary limitation, not a reason to replace the owner-approved service identity.
 
-TLS trust is separate: clients validate the server TLS certificate/CA, and each endpoint receives a unique revocable device identity/certificate for mutual TLS. The data-encryption certificate must not be confused with the HTTPS listener certificate. Policies and commands also require server authenticity protection through signed, versioned payloads; transport encryption alone does not protect stored commands against local tampering.
+### Device certificates and bootstrap
 
-This protects against ordinary local users and offline media theft. It cannot make data absolutely inaccessible to a fully privileged local root/Administrator while the service is running: such an administrator can inspect process memory or keys available to the Agent. TPM/OS-backed key protection and service hardening may reduce exposure, but the owner requires the Agent to run as root/SYSTEM and the local administrator/root remains a trust boundary.
+Installation supplies public trusted root/intermediate certificate material so the Agent can validate the Euryphos broker/server certificate. This public trust material alone does not authenticate the Agent to the Server. Initial enrollment therefore needs a separate restricted bootstrap proof (DEC-071), which remains undecided.
+
+After successful authorized bootstrap, the Server issues an individual X.509 device certificate associated with the endpoint serial number. The certificate is signed by the Euryphos issuing CA and becomes the Agent's identity for future NATS/TLS communications. Certificate lifetime and the renewal window are Server-configurable. The Agent checks at least daily and whenever it establishes a new Server connection, then automatically renews when eligible (DEC-065). The CA signing private key remains protected on the Server/key service; it is never installed on the endpoint. Exact CA role separation, certificate-to-device binding, serial/VM collision handling and lost-identity recovery remain open.
+
 
 ### Agent communication and internal broker boundary
 
 **Current Agent transport (legacy implementation):** direct HTTPS to the Master machine API. **Approved target (DEC-053):** persistent outbound NATS/TLS to the broker tier; Master communication is routed through NATS. The database remains the durable job/result record.
 
-**NATS role:** NATS is retained as an internal server/service broker. The current implementation is an optional loopback-only broker with a Master mTLS health-probe client. The owner-directed topology allows this broker to run beside the Master or on dedicated node(s) according to load. Remote broker connectivity, broader internal message contracts, multi-node Setup, cluster routing and failover still require implementation and qualification.
+**NATS role:** NATS is the owner-approved Agent message switch and internal Server/service broker. Current implementation is an optional loopback-only broker with a Master mTLS health-probe client. The target allows NATS to run beside the Master or on dedicated node(s) according to load. Agent connections, broader message contracts, multi-node Setup, cluster routing and failover still require implementation and qualification.
 
-**Not approved:** Agent-to-NATS, NATS/TLS Agent sessions, NATS/WSS, per-device NATS subjects or broker-based Agent command delivery. Do not treat the earlier persistent-Agent-connection proposal as selected architecture. An Agent transport change requires a separate explicit owner decision and a complete identity, authorization, durability, reconnect, proxy and recovery contract.
+**OWNER-APPROVED TARGET (DEC-053/DEC-065):** Agent-to-NATS persistent TLS sessions, unique per-device X.509 client certificates, per-device subjects and broker-routed Agent commands, policies, requests, acknowledgements and results are the selected architecture. The current code still has only the transitional HTTP path and loopback NATS health probe. Implement the authenticated bootstrap, check-in contract, client certificate validation, durable delivery and recovery before calling the target complete.
 
 The internal broker's placement is independent of the SQL/database placement. Either role may be co-located with the Master or placed on dedicated node(s); each separated role requires its own supported connection, identity, deployment, health and recovery lifecycle.
 
