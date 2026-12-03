@@ -920,16 +920,12 @@ func (s *Server) updateUserRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tx, err := s.db.BeginTx(r.Context(), nil)
-	if err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "user_role_update_failed"})
-		return
-	}
-	defer tx.Rollback()
-
+	// Read the expected account state before opening the write transaction.
+	// The first write below repeats this state in its predicate, so a stale
+	// read cannot overwrite a concurrent account change.
 	var username, currentRole string
 	var disabled, isPrimary int
-	if err := tx.QueryRowContext(r.Context(),
+	if err := s.db.QueryRowContext(r.Context(),
 		"SELECT username,role,disabled,is_primary FROM users WHERE id=?", targetID).
 		Scan(&username, &currentRole, &disabled, &isPrimary); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -947,31 +943,67 @@ func (s *Server) updateUserRole(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusOK, response{"status": "unchanged", "role": currentRole})
 		return
 	}
-	if disabled == 0 && currentRole == "admin" && in.Role != "admin" {
-		var activeAdmins int
-		if err := tx.QueryRowContext(r.Context(),
-			"SELECT count(*) FROM users WHERE role='admin' AND disabled=0").Scan(&activeAdmins); err != nil {
-			write(w, http.StatusInternalServerError, response{"error": "admin_count_failed"})
-			return
-		}
-		if activeAdmins <= 1 {
-			write(w, http.StatusConflict, response{"error": "cannot_demote_last_active_administrator"})
-			return
-		}
-	}
 
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if _, err := tx.ExecContext(r.Context(),
-		"UPDATE users SET role=?,updated_at=? WHERE id=?", in.Role, now, targetID); err != nil {
+	tx, err := s.db.BeginTx(r.Context(), nil)
+	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "user_role_update_failed"})
 		return
 	}
+	defer tx.Rollback()
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	result, err := tx.ExecContext(r.Context(), `UPDATE users SET role=?,updated_at=?
+		WHERE id=? AND role=? AND disabled=? AND is_primary=?
+		  AND (is_primary=0 OR ?='admin')
+		  AND (role<>'admin' OR disabled<>0 OR ?='admin' OR
+		       (SELECT count(*) FROM users WHERE role='admin' AND disabled=0)>1)`,
+		in.Role, now, targetID, currentRole, disabled, isPrimary, in.Role, in.Role)
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "user_role_update_failed"})
+		return
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "user_role_update_failed"})
+		return
+	}
+	if changed == 0 {
+		var actualRole string
+		var actualDisabled, actualPrimary int
+		if err := s.db.QueryRowContext(r.Context(),
+			"SELECT role,disabled,is_primary FROM users WHERE id=?", targetID).
+			Scan(&actualRole, &actualDisabled, &actualPrimary); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				write(w, http.StatusNotFound, response{"error": "user_not_found"})
+			} else {
+				write(w, http.StatusInternalServerError, response{"error": "user_lookup_failed"})
+			}
+			return
+		}
+		if actualRole == in.Role {
+			write(w, http.StatusOK, response{"status": "unchanged", "role": actualRole})
+			return
+		}
+		if actualPrimary != 0 && in.Role != "admin" {
+			write(w, http.StatusConflict, response{"error": "cannot_change_primary_administrator_role"})
+			return
+		}
+		if actualDisabled == 0 && actualRole == "admin" && in.Role != "admin" {
+			write(w, http.StatusConflict, response{"error": "cannot_demote_last_active_administrator"})
+			return
+		}
+		write(w, http.StatusConflict, response{"error": "account_state_changed"})
+		return
+	}
+
+	// Capture the actor before revoking the target's sessions; the actor may
+	// be changing their own role, and the audit must retain that identity.
+	actorID := sessionUserID(r, s.db)
 	// A role change invalidates every existing browser session for the target.
 	if _, err := tx.ExecContext(r.Context(), "DELETE FROM admin_sessions WHERE user_id=?", targetID); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "user_session_revoke_failed"})
 		return
 	}
-	actorID := sessionUserID(r, s.db)
 	if err := auditEvent(r.Context(), tx, r, "user", actorID, "user.role_changed", "success",
 		"user", targetID, map[string]any{"username": username, "previous_role": currentRole, "new_role": in.Role}); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "audit_write_failed"})

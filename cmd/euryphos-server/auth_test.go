@@ -128,3 +128,125 @@ func TestConcurrentAdministratorDisableLeavesOneActiveAdministrator(t *testing.T
 		t.Fatalf("last-admin invariant violated: active=%d disabled=%d", activeAdmins, disabledAdmins)
 	}
 }
+
+
+func TestUpdateUserRoleProtectsLastActiveAdministrator(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "last-admin-demotion.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+
+	server := &Server{db: db, testAdminToken: "last-admin-demotion-token"}
+	handler := securityHeaders(routes(server))
+	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
+		`{"username":"only-admin","password":"only-admin-password"}`, http.StatusOK)
+
+	var adminID string
+	if err := db.QueryRowContext(ctx, "SELECT id FROM users WHERE username='only-admin'").Scan(&adminID); err != nil {
+		t.Fatal(err)
+	}
+	// Clear the primary marker to exercise the separate last-active-admin guard.
+	if _, err := db.ExecContext(ctx, "UPDATE users SET is_primary=0 WHERE id=?", adminID); err != nil {
+		t.Fatal(err)
+	}
+
+	performRequest(t, handler, http.MethodPut, "/api/v1/users/"+adminID,
+		"last-admin-demotion-token", `{"role":"enroller"}`, http.StatusConflict)
+
+	var role string
+	if err := db.QueryRowContext(ctx, "SELECT role FROM users WHERE id=?", adminID).Scan(&role); err != nil {
+		t.Fatal(err)
+	}
+	if role != "admin" {
+		t.Fatalf("last active administrator was demoted to %q", role)
+	}
+
+	var successfulRoleAudits int
+	if err := db.QueryRowContext(ctx,
+		"SELECT count(*) FROM audit_log WHERE event_type='user.role_changed' AND target_id=? AND outcome='success'",
+		adminID).Scan(&successfulRoleAudits); err != nil {
+		t.Fatal(err)
+	}
+	if successfulRoleAudits != 0 {
+		t.Fatalf("rejected demotion wrote a success audit event: %d", successfulRoleAudits)
+	}
+}
+
+
+func TestConcurrentDisableAndDemotionCannotRemoveLastAdministrator(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "concurrent-admin-state-change.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+
+	server := &Server{db: db, testAdminToken: "concurrent-admin-state-token"}
+	handler := securityHeaders(routes(server))
+	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
+		`{"username":"primary-admin","password":"primary-admin-password"}`, http.StatusOK)
+	created := performRequest(t, handler, http.MethodPost, "/api/v1/users", "concurrent-admin-state-token",
+		`{"username":"secondary-admin","display_name":"Secondary Admin","role":"admin","password":"secondary-admin-password"}`,
+		http.StatusCreated)
+	var secondary struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(created, &secondary); err != nil || secondary.ID == "" {
+		t.Fatalf("could not decode secondary administrator ID: %s (%v)", created, err)
+	}
+	var primaryID string
+	if err := db.QueryRowContext(ctx, "SELECT id FROM users WHERE username='primary-admin'").Scan(&primaryID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "UPDATE users SET is_primary=0 WHERE id IN (?,?)", primaryID, secondary.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	start := make(chan struct{})
+	statuses := make(chan int, 2)
+	requests := []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{method: http.MethodPost, path: "/api/v1/users/" + primaryID + "/disable", body: "{}"},
+		{method: http.MethodPut, path: "/api/v1/users/" + secondary.ID, body: `{"role":"enroller"}`},
+	}
+	for _, request := range requests {
+		request := request
+		go func() {
+			<-start
+			req := httptest.NewRequest(request.method, request.path, strings.NewReader(request.body))
+			req.Header.Set("Authorization", "Bearer concurrent-admin-state-token")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			statuses <- rec.Code
+		}()
+	}
+	close(start)
+	first, second := <-statuses, <-statuses
+	if !((first == http.StatusOK && second == http.StatusConflict) ||
+		(first == http.StatusConflict && second == http.StatusOK)) {
+		t.Fatalf("concurrent disable/demotion responses were %d and %d; expected one success and one last-admin conflict", first, second)
+	}
+
+	var activeAdmins int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM users WHERE role='admin' AND disabled=0").Scan(&activeAdmins); err != nil {
+		t.Fatal(err)
+	}
+	if activeAdmins != 1 {
+		t.Fatalf("last-admin invariant violated after concurrent disable/demotion: active=%d", activeAdmins)
+	}
+}
