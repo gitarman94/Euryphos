@@ -96,8 +96,11 @@ func (s *Server) refreshOneDynamicMembership(ctx context.Context, tx *sql.Tx, gr
 		"SELECT ?,id,'dynamic' FROM devices WHERE merged_into IS NULL AND id=? AND "+where,insertArgs...)
 	if err!=nil { return err }
 	deleteArgs:=append([]any{groupID,deviceID},args...)
-	_,err=tx.ExecContext(ctx,"DELETE FROM device_group_memberships WHERE group_id=? AND device_id=? AND NOT EXISTS ("+
-		"SELECT 1 FROM devices WHERE devices.id=device_group_memberships.device_id AND devices.merged_into IS NULL AND ("+where+"))",deleteArgs...)
+	deleteSQL := strings.Join([]string{
+		"DELETE FROM device_group_memberships WHERE group_id=? AND device_id=? AND NOT EXISTS (",
+		"SELECT 1 FROM devices WHERE devices.id=device_group_memberships.device_id AND devices.merged_into IS NULL AND (" + where + "))",
+	}, " ")
+	_, err = tx.ExecContext(ctx, deleteSQL, deleteArgs...)
 	return err
 }
 
