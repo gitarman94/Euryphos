@@ -150,7 +150,7 @@ Reconnect behavior uses multiple broker seed addresses, exponential backoff and 
 ## 3. Server startup and ingress lifecycle
 
 **Main branch status (2026-12-02):** browser HTTPS is still opt-in and the legacy plaintext API listener remains.  
-**Implementation branch:** `feature/p1-6-5-1-mandatory-https-ingress` removes the plaintext listener, makes TLS mandatory and is pending CI/review. Main has not been changed.
+**Implementation branch:** `security/https-only-ingress` (PR #51) removes the plaintext listener and makes administrator HTTPS mandatory. It also migrates the five Setup operations from port 80 to verified HTTPS. The draft is not mergeable against current main yet; reconcile, rerun CI and qualify Debian 13. Main has not been changed.
 
 The browser console and administrator-facing APIs use the mandatory HTTPS ingress. Agent management traffic is intended to use NATS/TLS directly and does not traverse the Master HTTPS listener. Legacy Agent machine API routes remain only as transitional current implementation and must be retired as NATS message contracts become complete.
 
@@ -200,7 +200,7 @@ The mandatory listener binds once and serves the browser console plus the server
 
 The installer removes retired `EURYPHOS_LISTEN`, `EURYPHOS_API_LISTEN` and `EURYPHOS_HTTPS_ENABLED` settings, provisions or verifies the Master browser identity, and uses CA-verified HTTPS health checks for both `/api/health` and `/login`. A configured HTTPS port of 80 is rejected. Server startup fails if the server name or certificate is missing/invalid; there is no plaintext compatibility listener.
 
-**Setup integration blocker in PR #52:** five Setup paths still use port 80 through SSH: post-install health and first-admin bootstrap in `http.go`, existing-deployment health inspection in `live_inspection.go`, and handoff redemption plus PKI audit receipt in `maintenance_handoff.go`. The new server no longer opens port 80. Convert all five to TLS with server-name and CA verification before accepting the milestone.
+**Setup integration state in PR #51:** the branch converts the five Setup paths—post-install health, first-admin bootstrap, existing-deployment inspection, handoff redemption and PKI audit receipt—from port 80 to verified HTTPS through the SSH tunnel. These changes need review after reconciling the non-mergeable branch with current main, fresh CI and Debian 13 qualification.
 
 ### 3A. First-launch HTTPS identity provisioning
 
@@ -311,7 +311,7 @@ flowchart TD
     Admin --> Done["Installation complete"]
 ~~~
 
-The P1.6.5.1 branch still has Setup calls for post-install health and first-administrator bootstrap targeting HTTP port 80. These must be migrated to CA-verified HTTPS on port 443 before PR #52 can be accepted. The chart shows the required end state; these two steps remain blocked until that migration is complete.
+PR #51 contains the post-install health and first-administrator bootstrap migration to CA-verified HTTPS, as well as the existing-deployment inspection, handoff and PKI receipt migrations. These paths must be revalidated after branch reconciliation and Debian 13 qualification before the HTTPS milestone can be accepted.
 
 ### Pair Setup with an existing deployment
 
@@ -332,7 +332,7 @@ flowchart TD
 
 Handoff redemption and PKI audit receipts currently still use HTTP port 80 through the SSH tunnel. The HTTPS migration must add CA and hostname verification for those calls. Setup journals operations and requires inspection before recovering interrupted work.
 
-**Remaining PR #52 blockers:** post-install health, first-admin bootstrap, existing-deployment health inspection, handoff redemption and PKI audit receipt. All five must use verified HTTPS and have focused regression tests.
+**Remaining PR #51 gates:** reconcile the branch with current main, verify regression tests for post-install health, first-admin bootstrap, existing-deployment inspection, handoff redemption and PKI audit receipt, run final CI, then qualify on Debian 13.
 
 ## 6. Agent enrollment and device identity lifecycle
 
