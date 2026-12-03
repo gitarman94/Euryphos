@@ -743,7 +743,7 @@ P1.7.2.4 is split by one outcome per gate. Do not combine these into one qualifi
 
 - Implement fine-grained RBAC and authorization tests; add MFA and SSO only with a defined identity architecture.
 - Review session management, CSRF, API authentication, enrollment, secrets, certificate handling, uploads, privilege boundaries and audit integrity.
-- Add dependency and release provenance checks, FOSS-only SBOM generation/scanning/license gates (Syft, Grype, Grant, govulncheck), SPDX/CycloneDX artifacts, signed artifacts and supported upgrade paths.
+- Add dependency and release provenance checks, FOSS SBOM generation and license/Go-vulnerability gates (Syft, Grant, govulncheck), SPDX/CycloneDX artifacts, signed artifacts and supported upgrade paths. Add Grype only after its enabled vulnerability-feed licenses are approved for commercial use.
 - Conduct threat modeling and independent security review before production claims.
 - Load test incrementally (for example 10k, 50k, 100k, 300k, 500k and 1M+ simulated connected Agents where test infrastructure permits) and measure memory/client, file descriptors, TLS/WSS CPU and overhead, throughput, reconnect storms, p95/p99 dispatch latency, SQLite and Server write/worker contention, JetStream storage/consumer load and failover.
 - Validate backups, restores, certificate rotation, CA loss, broker loss, Master loss, DB loss and disaster recovery.
