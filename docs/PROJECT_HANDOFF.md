@@ -1130,7 +1130,7 @@ A local database protected by encryption can protect against ordinary local user
 
 ### Device certificates and bootstrap
 
-Installation supplies public trusted root/intermediate certificate material so the Agent can validate the Euryphos broker/server certificate. This public trust material alone does not authenticate the Agent to the Server. Initial enrollment therefore needs a separate restricted bootstrap proof (DEC-071), which remains undecided.
+Installation supplies public trusted root/intermediate certificate material so the Agent can validate the Euryphos broker/server certificate. This public trust material alone does not authenticate the Agent to the Server. **Initial enrollment uses the owner-approved unique, single-use per-device token (DEC-071).** How the Server creates and securely delivers each token through SCCM/other deployment tooling, and how home-lab issuance works operationally, remain open.
 
 After successful authorized bootstrap, the Server issues an individual X.509 device certificate associated with the endpoint serial number. The certificate is signed by the Euryphos issuing CA and becomes the Agent's identity for future NATS/TLS communications. Certificate lifetime and the renewal window are Server-configurable. The Agent checks at least daily and whenever it establishes a new Server connection, then automatically renews when eligible (DEC-065). The CA signing private key remains protected on the Server/key service; it is never installed on the endpoint. Exact CA role separation, certificate-to-device binding, serial/VM collision handling and lost-identity recovery remain open.
 
