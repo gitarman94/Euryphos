@@ -62,7 +62,15 @@ This is a codebase correction milestone, not permission for an indiscriminate re
 - Agent execution state currently occupies one PendingJob field in JSON configuration. Move durable Agent work/execution/cancellation state to the required encrypted local SQLite store, with crash-safe migration/recovery.
 - Current Server schema initialization includes in-code schema version records (through version 16). Respect the owner preference to avoid a separate migration SQL file, but assess safe compatibility/data preservation before simplifying or removing existing schema upgrade logic.
 
-### P0.5 — Rework backlog and implementation sequencing
+### P0.5 — Correct enrollment, authorization, grouping and transport security
+- Replace legacy username/password enrollment, reusable bearer device credentials and pending/manual device approval with the approved restricted shared-bootstrap flow, Server-issued permanent device UUID and unique revocable device certificate; no second manual approval after valid authorized bootstrap.
+- Replace the admin/enroller-only role model with granular per-capability RBAC and permission assignment to users/groups.
+- Preserve static and dynamic local groups, then add the approved external-source integration/synchronization for LDAP, Active Directory and SCCM collections plus scheduled/manual refresh and idempotent membership reconciliation.
+- Add persistent policy-to-group assignments and background delivery to newly qualifying members; do not confuse one-time job target snapshots with persistent policy targeting.
+- Complete DEC-052 HTTPS-only browser/API/Setup ingress. Remove plaintext HTTP listener/fallback and embedded UI behavior that redirects API traffic to port 80.
+- Remove general software install/uninstall from the Euryphos product action surface; retain inventory of installed software. Keep OS patch management separate from general application distribution.
+
+### P0.6 — Rework backlog and implementation sequencing
 - Replace obsolete milestones and duplicate/stale task descriptions with a dependency-ordered work plan based on the audit.
 - Keep approved requirements, proposals, open decisions and implemented facts explicitly separated.
 - Promote source correction and test gaps above new feature development. Move feature work behind the architectural prerequisites it depends on.
