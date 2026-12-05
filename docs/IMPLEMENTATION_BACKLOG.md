@@ -1156,3 +1156,6 @@ The Server now reloads and re-verifies the current password hash after any legac
 
 
 **Handshake regression added:** the pinned real-NATS mTLS integration now inspects the negotiated TLS connection and asserts TLS 1.3 plus exact `SecP384r1MLKEM1024` key exchange. This is stronger than checking only the client config. AES-256-GCM/SHA-384 negotiation is not yet enforced or claimed.
+
+
+**PR #70 CI evidence update:** module tidy, all Go tests, vet, deployment/installer contracts, Linux packaging, real NATS mTLS and subject authorization, negotiated TLS 1.3 + `SecP384r1MLKEM1024`, and the FOSS SBOM/license/vulnerability job passed. Server, PKI-helper and Setup build/cross-build steps remained in progress at the last check. Do not merge until the full workflow concludes successfully.
