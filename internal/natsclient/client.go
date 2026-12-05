@@ -123,7 +123,9 @@ func ConnectAndProbe(config Config) (*nats.Conn, error) {
 		nats.Secure(tlsConfig),
 		nats.Timeout(defaultConnectTimeout),
 		nats.FlusherTimeout(defaultFlushTimeout),
-		nats.MaxReconnects(5),
+		// A running Master must survive broker restarts and transient network loss;
+		// reconnect continues until shutdown, with the configured jitter below.
+		nats.MaxReconnects(-1),
 		nats.ReconnectWait(time.Second),
 		nats.ReconnectJitter(250*time.Millisecond, 250*time.Millisecond),
 		nats.Name("Euryphos Master"),
