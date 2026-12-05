@@ -2847,6 +2847,9 @@ func TestAuditScopesSeparateMaintenanceAndFleetEvents(t *testing.T) {
 	handler := securityHeaders(apiRoutes(&Server{db: db, testAdminToken: "audit-scope-token"}))
 	maintenance := performRequest(t, handler, http.MethodGet, "/api/v1/audit?scope=maintenance&limit=50",
 		"audit-scope-token", "", http.StatusOK)
+	if strings.Contains(string(maintenance), `"has_more"`) {
+		t.Fatalf("legacy limit response unexpectedly advertises cursor metadata: %s", maintenance)
+	}
 	for _, expected := range []string{"auth.login.success", "user.password_reset", "database.backup.created"} {
 		if !strings.Contains(string(maintenance), expected) { t.Fatalf("Maintenance audit is missing %s: %s", expected, maintenance) }
 	}
