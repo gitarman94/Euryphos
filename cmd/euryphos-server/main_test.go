@@ -3084,3 +3084,21 @@ func TestAuditCursorPaginationAndFilters(t *testing.T) {
 	performRequest(t, handler, http.MethodGet, "/api/v1/audit?before_id=10&page=1", "audit-cursor-token", "", http.StatusBadRequest)
 	performRequest(t, handler, http.MethodGet, "/api/v1/audit?from=not-a-time", "audit-cursor-token", "", http.StatusBadRequest)
 }
+
+func TestAgentEnrollmentFailsClosedWithoutBootstrapConfiguration(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "bootstrap-disabled.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
+
+	handler := securityHeaders(routes(&Server{db: db}))
+	performRequest(t, handler, http.MethodPost, "/api/v1/enrollment",
+		"test-agent-bootstrap-token-0123456789",
+		`{"hostname":"blocked-host","os_family":"linux","os_version":"Debian 13"}`,
+		http.StatusServiceUnavailable)
+	var count int
+	if err := db.QueryRow("SELECT count(*) FROM devices").Scan(&count); err != nil { t.Fatal(err) }
+	if count != 0 { t.Fatalf("enrollment created %d devices while bootstrap is disabled", count) }
+}
