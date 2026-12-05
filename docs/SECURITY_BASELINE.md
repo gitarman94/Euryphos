@@ -95,3 +95,26 @@ A control mapping and evidence plan must connect product features, deployment gu
 9. Add performance and interoperability qualification for large Agent fleets, NATS clusters, proxies and load balancers. PQC handshakes increase handshake bytes and CPU; capacity must be measured, not assumed.
 
 **Release gate:** no production release may advertise “post-quantum secure,” “CNSA 2.0 aligned,” “FIPS validated,” “CMMC compliant,” or “DoD approved” unless the exact scope, cryptographic profile, provider certificates, operating environments, tests and independent evidence substantiate that specific claim.
+
+
+## 7. CMVP provider evidence review — 2026-12-05
+
+This is an evidence checkpoint, not a final provider selection.
+
+### Go Cryptographic Module v1.26.0 — primary integration candidate
+
+- NIST CMVP certificate **#5581** is active, FIPS 140-3, overall Security Level 1, with sunset 2031-11-12. Its approved algorithm list includes AES-GCM, SHA2-384/512, TLS 1.3 KDF, ML-KEM key generation/encapsulation/decapsulation and ML-DSA key generation/signature generation/verification.
+- The Go team documents Go Cryptographic Module v1.26.0 as the frozen module version associated with that validation. Go's FIPS documentation says the v1.26.0 snapshot is available with Go 1.27.5 and later; it is not the module snapshot currently shipped by the pinned Go 1.27.4 toolchain.
+- Go 1.27.5 is scheduled for the 2026-12-08 security release. Keep Go 1.27.4 only as the currently available development toolchain; update both repositories to the patched release after it is published, then qualify the `GOFIPS140=certified` build and verify the embedded module version using build metadata. Do not pin or depend on an unreleased toolchain.
+- The CMVP certificate caveat excludes assurance of minimum strength for externally loaded SSPs and SSPs established with externally loaded SSPs. The security policy states that the module supplies ML-KEM primitives but does not itself establish SSPs using an approved KEM; the calling application must compose the protocol/key-establishment process correctly. It also states that TLS protocol implementation itself is not validated by the cryptographic module. Therefore, Go module validation alone does not certify Euryphos TLS, hybrid composition, certificates, or the application.
+- The certificate's tested operational environments do not establish Debian 13 as a tested environment. The product's Debian 13 Proxmox CT target needs explicit environment mapping and qualification; do not infer coverage from generic Linux support or a successful build.
+
+### OpenSSL FIPS Provider 3.5.9 — secondary candidate
+
+- NIST CMVP certificate **#5586** is active, FIPS 140-3, overall Security Level 1, with sunset 2031-11-12. Its approved algorithms include AES-GCM, SHA2-384/512, ML-KEM and ML-DSA.
+- Its security policy lists the SecP384r1MLKEM1024 hybrid combination as a supported component for TLS 1.3 use, but explicitly says the module does not establish SSPs using the approved hybrid KEM and does not contain the full TLS implementation. The calling application must implement the composition and protocol correctly.
+- The module uses a C API and its tested operating environments and deployment integration must be qualified independently. Do not introduce a cgo dependency or provider switch until a complete build, operational, security and FOSS review demonstrates that it is preferable to the Go-native profile.
+
+### Selection rule
+
+Proceed first with a Go-native FIPS profile based on the certified Go Cryptographic Module v1.26.0 when Go 1.27.5 is released, subject to exact security-policy, operating-environment and hybrid key-establishment qualification. Keep OpenSSL FIPS Provider as a researched alternative, not a committed dependency. The general PQC profile and the FIPS-validated profile remain separate build/release profiles until all required algorithms, provider boundaries, TLS negotiation, operating environments and independent evidence are proven. No FIPS claim is permitted from the certificate number alone.
