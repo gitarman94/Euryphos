@@ -1715,11 +1715,17 @@ func (s *Server) inventoryHistory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) auditList(w http.ResponseWriter, r *http.Request) {
+	queryValues := r.URL.Query()
 	page := 1
 	pageSize := 50
-	paginated := r.URL.Query().Has("page") || r.URL.Query().Has("page_size")
+	paginated := queryValues.Has("page") || queryValues.Has("page_size")
+	cursorMode := queryValues.Has("before_id")
+	if cursorMode && paginated {
+		write(w, http.StatusBadRequest, response{"error": "cursor_pagination_cannot_be_combined_with_page"})
+		return
+	}
 	if paginated {
-		if raw := r.URL.Query().Get("page"); raw != "" {
+		if raw := queryValues.Get("page"); raw != "" {
 			value, err := strconv.Atoi(raw)
 			if err != nil || value < 1 || value > 1000000 {
 				write(w, http.StatusBadRequest, response{"error": "invalid_page"})
@@ -1727,7 +1733,7 @@ func (s *Server) auditList(w http.ResponseWriter, r *http.Request) {
 			}
 			page = value
 		}
-		if raw := r.URL.Query().Get("page_size"); raw != "" {
+		if raw := queryValues.Get("page_size"); raw != "" {
 			value, err := strconv.Atoi(raw)
 			if err != nil || (value != 50 && value != 100 && value != 250) {
 				write(w, http.StatusBadRequest, response{"error": "invalid_page_size", "allowed": []int{50, 100, 250}})
@@ -1735,7 +1741,7 @@ func (s *Server) auditList(w http.ResponseWriter, r *http.Request) {
 			}
 			pageSize = value
 		}
-	} else if raw := r.URL.Query().Get("limit"); raw != "" {
+	} else if raw := queryValues.Get("limit"); raw != "" {
 		value, err := strconv.Atoi(raw)
 		if err != nil || value < 1 || value > 500 {
 			write(w, http.StatusBadRequest, response{"error": "invalid_limit", "max": 500})
@@ -1744,9 +1750,19 @@ func (s *Server) auditList(w http.ResponseWriter, r *http.Request) {
 		pageSize = value
 	}
 
+	var beforeID int64
+	if cursorMode {
+		value, err := strconv.ParseInt(queryValues.Get("before_id"), 10, 64)
+		if err != nil || value < 1 {
+			write(w, http.StatusBadRequest, response{"error": "invalid_before_id"})
+			return
+		}
+		beforeID = value
+	}
+
 	where := []string{"1=1"}
 	args := []any{}
-	scope := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("scope")))
+	scope := strings.ToLower(strings.TrimSpace(queryValues.Get("scope")))
 	switch scope {
 	case "":
 	case "maintenance":
@@ -1759,10 +1775,10 @@ func (s *Server) auditList(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, filter := range []struct{ key, column string; max int }{
 		{"event_type", "event_type", 100}, {"actor_type", "actor_type", 40},
-		{"target_type", "target_type", 40}, {"target_id", "target_id", 200},
-		{"outcome", "outcome", 40},
+		{"actor_id", "actor_id", 200}, {"target_type", "target_type", 40},
+		{"target_id", "target_id", 200}, {"outcome", "outcome", 40},
 	} {
-		value := strings.TrimSpace(r.URL.Query().Get(filter.key))
+		value := strings.TrimSpace(queryValues.Get(filter.key))
 		if len(value) > filter.max {
 			write(w, http.StatusBadRequest, response{"error": "invalid_" + filter.key + "_filter"})
 			return
@@ -1772,6 +1788,23 @@ func (s *Server) auditList(w http.ResponseWriter, r *http.Request) {
 			args = append(args, value)
 		}
 	}
+	for _, bound := range []struct{ key, operator string }{{"from", ">="}, {"to", "<"}} {
+		raw := strings.TrimSpace(queryValues.Get(bound.key))
+		if raw == "" {
+			continue
+		}
+		parsed, err := time.Parse(time.RFC3339Nano, raw)
+		if err != nil {
+			write(w, http.StatusBadRequest, response{"error": "invalid_" + bound.key + "_timestamp"})
+			return
+		}
+		where = append(where, "occurred_at"+bound.operator+"?")
+		args = append(args, parsed.UTC().Format(time.RFC3339Nano))
+	}
+	if cursorMode {
+		where = append(where, "id<?")
+		args = append(args, beforeID)
+	}
 	whereSQL := strings.Join(where, " AND ")
 	var total int
 	if paginated {
@@ -1779,8 +1812,6 @@ func (s *Server) auditList(w http.ResponseWriter, r *http.Request) {
 			write(w, http.StatusInternalServerError, response{"error": "audit_read_failed"})
 			return
 		}
-	} else {
-		total = pageSize
 	}
 
 	query := `SELECT id,occurred_at,actor_type,actor_id,event_type,outcome,target_type,target_id,
@@ -1789,6 +1820,8 @@ func (s *Server) auditList(w http.ResponseWriter, r *http.Request) {
 	if paginated {
 		query += " OFFSET ?"
 		queryArgs = append(queryArgs, (page-1)*pageSize)
+	} else if cursorMode {
+		queryArgs[len(queryArgs)-1] = pageSize + 1
 	}
 	rows, err := s.db.QueryContext(r.Context(), query, queryArgs...)
 	if err != nil {
@@ -1818,6 +1851,20 @@ func (s *Server) auditList(w http.ResponseWriter, r *http.Request) {
 		result["page"] = page
 		result["page_size"] = pageSize
 		result["has_more"] = (page-1)*pageSize+len(items) < total
+	} else if cursorMode {
+		hasMore := len(items) > pageSize
+		if hasMore {
+			items = items[:pageSize]
+			result["items"] = items
+			result["count"] = len(items)
+			result["has_more"] = true
+			result["next_before_id"] = items[len(items)-1]["id"]
+		} else {
+			result["has_more"] = false
+			result["next_before_id"] = nil
+		}
+	} else {
+		result["has_more"] = len(items) == pageSize
 	}
 	write(w, http.StatusOK, result)
 }
