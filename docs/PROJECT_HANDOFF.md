@@ -13,7 +13,7 @@ This is the detailed continuation reference for architecture decisions, implemen
 
 Earlier merged milestones remain: PR #57 adds the topology-aware Master-to-NATS client; PR #58 extracts inventory/group handling and fixes dynamic-membership cleanup; PR #61 adds atomic last-administrator protection. These do **not** mean remote NATS listener provisioning, Agent WSS, NATS clustering, JetStream business messaging, remote SQL or arbitrary Setup placement are implemented.
 
-The former DEC-085 no-DNS broker trust conflict is superseded by DEC-088. The required model is standard TLS DNS SAN verification plus exact SPIFFE URI verification, with `InsecureSkipVerify=false`; Agent PR #13's custom verifier using `InsecureSkipVerify=true` remains rejected and must not be merged. The product now has a mandatory PQC/CNSA 2.0-aligned engineering target and CMMC Level 2/Level 3 control-mapping target; see [SECURITY_BASELINE.md](SECURITY_BASELINE.md). Current Go 1.23 binaries are not PQC-qualified.
+The Agent DEC-085 trust conflict remains unresolved. Agent PR [#13](https://github.com/gitarman94/Euryphos-Agent/pull/13) is still a draft: its custom verifier uses `InsecureSkipVerify=true`, which conflicts with the current approved `InsecureSkipVerify=false` requirement. Its Go validation passed but its FOSS supply-chain job failed on unresolved/unknown license evidence; do not merge or ship it. No trust-policy change is authorized.
 
 | Topic | Snapshot |
 |---|---|
@@ -77,7 +77,7 @@ The following records separate confirmed direction from current implementation a
 | DEC-003 | **OWNER-APPROVED** | Endpoint leaf certificates use a 365-day default lifetime, and renewal eligibility begins 90 days before expiry by default. Both values must be customer-configurable through server-side settings. A device already inside the configured renewal window should become eligible promptly. |
 | DEC-004 | **OWNER-APPROVED** | High-assurance security is a product objective. The formal assurance baseline and any certification requirements remain open. |
 | DEC-052 | **OWNER-APPROVED** | All HTTP-based Euryphos application endpoints (browser console, administrator APIs and Setup web UI) use HTTPS from first launch. Port 80 and plaintext HTTP listeners/fallbacks are prohibited. Initial Setup uses a customer-provided trusted server certificate when available; otherwise Setup generates and installs a self-signed server certificate. Setup must support routine certificate replacement/updates. Invalid certificate material blocks startup; no HTTP fallback. Agent messaging uses NATS over WSS/TLS on TCP 443 under DEC-085; private Server-to-broker and broker-cluster links use native NATS/TLS. |
-| DEC-053 | **OWNER-APPROVED; Agent edge transport refined by DEC-085/DEC-088** | NATS is the persistent message switch between Agents and Master services. Normal Agent traffic uses NATS; Agents do not poll the Master API or accept inbound connections. Agent-facing transport is NATS over WSS/TLS on TCP 443; private links use native NATS/TLS. Each Agent presents its individual device certificate for mTLS and verifies broker PKIX/DNS SAN plus exact SPIFFE URI with `InsecureSkipVerify=false`. Core NATS is live routing; JetStream/Object Store provide durable messaging and chunked package transfer; SQLite remains authoritative. |
+| DEC-053 | **OWNER-APPROVED; Agent edge transport refined by DEC-085** | NATS is the persistent message switch between Agents and Master services. Normal Agent traffic—authenticated enrollment, liveness, heartbeat, inventory, telemetry, jobs, commands, policies, acknowledgements and results—uses NATS. Agents do not poll the Master API or accept inbound connections. NATS scales independently using multiple clusters/gateways as required. Small deployments may co-locate Master, database and NATS; larger deployments separate them. The Agent-facing transport is NATS over WSS/TLS on TCP 443 under DEC-085; private Server-to-broker and broker-cluster links use native NATS/TLS. Each Agent presents its individual device certificate for mTLS and validates the broker certificate chain, validity and server-authentication purpose against the provisioned NATS root CA without DNS hostname/SAN matching. Core NATS is live routing; JetStream/Object Store provide selected durable messaging and chunked package transfer; SQLite remains authoritative. Delivery requires acknowledgements, deduplication, Agent journaling and reconnect recovery. Capacity must be benchmarked; no fixed per-node or fleet limit is approved. |
 | DEC-054 | **OWNER-APPROVED PRODUCT SCOPE** | Euryphos is an overarching corporate endpoint-management platform for fleet-wide, low-latency information gathering, system insight, issue remediation and controlled changes. It must query broad OS-specific facts (examples include installed software, system time, Windows registry and Linux kernel data) and support policies that continually enforce desired state. “Unlimited clients instantly” is the scale and responsiveness ambition, not a literal infinite-capacity or zero-latency claim; measurable service objectives and capacity must be established. |
 | DEC-055 | **OWNER-APPROVED AGENT DEPLOYMENT** | Agents are installed independently through the organization's existing deployment method (for example Configuration Manager/SCCM, manual installation or Linux automation). Installation must provision the required trust-root material. The Server does not install Agents or acquire endpoint privileges remotely. |
 | DEC-056 | **OWNER-APPROVED AGENT PRIVILEGE** | The Agent service must run with root-level privileges on Linux and SYSTEM-level privileges on Windows, without prompting an interactive endpoint user, so it can inspect and manage the operating system and hardware. Exact service identity, platform implementation and protection against misuse remain engineering/security design work; do not quietly replace this requirement with an unprivileged service model. |
@@ -2183,7 +2183,7 @@ Still pending: fresh CI must prove both Syft and Grant dependency inventories pa
 
 PR #57 has merged to main as `7d3836453ccd863d2ab890db4e0cb585b6369a12`. The inventory/group source-boundary refactor is being reapplied on top of that current main in PR #58 to avoid a divergent branch after the merge. The dynamic-group cleanup SQL now uses a correlated `devices` lookup; the empty-value regression test remains. PR #58 must pass fresh Go tests, vet, integration/build checks and the FOSS supply-chain gate before merge.
 
-The former Agent TLS DEC-053/DEC-085 conflict is superseded by DEC-088. Standard DNS SAN + PKIX plus exact SPIFFE verification is required; `InsecureSkipVerify=true` remains prohibited.
+The Agent TLS DEC-053/DEC-085 conflict remains unresolved. Do not implement an Agent custom verifier with `InsecureSkipVerify=true` without explicit owner approval.
 
 
 ## PR #58 validation correction — 2026-12-03
@@ -2196,7 +2196,7 @@ The initial PR #58 run failed from malformed Go string concatenation in the corr
 - PR #57 merged: `7d3836453ccd863d2ab890db4e0cb585b6369a12`. Master-to-NATS native TLS client supports the protected remote/private endpoint, SNI server name and exact broker SPIFFE identity allowlist; standard Go hostname verification remains enabled. Full Go validation, real NATS mTLS/subject authorization integration and FOSS supply-chain gate passed.
 - PR #58 merged: `b60ed421b4f88140fa69d4a410d476b0bda4f91f`. Inventory and machine-group code extracted into focused files. Dynamic membership SQL is correlated to the `devices` row; blank/whitespace/NULL inventory values never match, including `ne`. Regression tests, Go validation, Linux packaging, NATS integration, Setup builds/cross-builds and FOSS supply-chain gate passed.
 - These merges do not implement remote NATS listener provisioning, Agent WSS runtime, NATS clustering, JetStream durable workflows, remote SQL or arbitrary Setup topology placement.
-Agent TLS implementation is blocked on DEC-088 engineering qualification (PQC toolchain, hybrid ML-KEM-1024, standard DNS + SPIFFE verification and real WSS proof), not an outstanding owner decision. `InsecureSkipVerify=true` is prohibited.
+- Agent TLS DEC-053/DEC-085 remains blocked pending an explicit owner decision; `InsecureSkipVerify=true` is not approved.
 
 
 ## Administrator-disable transaction guard — 2026-12-03
@@ -2219,7 +2219,7 @@ Agent TLS implementation is blocked on DEC-088 engineering qualification (PQC to
 - PR #65 merged as `730a50b5f02ad8062d1b00a46c63f76e66c55a95`; disabled-account password resets now use a conditional first write.
 - Follow-up fixes use a conditional first write for account enable, preserve actor attribution when an administrator disables their own account, and test that repeated enable requests do not create duplicate success audit events.
 - Agent PR #13 remains draft and blocked: Go validation passes, but its FOSS supply-chain job fails. Its proposed `InsecureSkipVerify=true` verifier still requires explicit owner approval and must not be merged.
-- Continue the source/specification audit and safe correctness work while advancing DEC-088 PQC implementation; no additional owner TLS decision is pending.
+- Continue P0.1 source/specification audit and safe Server-side correctness work. Do not change DEC-053/DEC-085 TLS trust policy or implement the blocked Agent transport path without an explicit owner decision.
 
 
 ## Credential-backed operation race review — 2026-12-05
@@ -2243,29 +2243,3 @@ A delayed/retried Agent inventory post could previously replace a newer category
 ## Device-list operator context — 2026-12-05
 
 A focused Console improvement is under review on branch `feat/device-list-operator-context`: device search includes IP and hardware identity fields; the list surfaces hostname, IP, OS, directory, connection state, last-online and last-boot values. Internal database sequence is no longer the leading display column. API regression tests cover IP-based search and the additional list fields. Enrollment still has a known pending/manual-approval implementation mismatch against the owner-approved bootstrap flow; this change deliberately does not mask or silently alter that security boundary.
-
-
-## Enterprise PQC and defense-contractor security — DEC-088 (2026-12-05)
-
-The owner requires enterprise-class security with PQC as a product requirement. The target is CMMC Level 2 control coverage, Level 3-relevant safeguards where practical, and CNSA 2.0-aligned algorithms where the customer's contract/system category requires them. This is not a certification claim.
-
-The new [Security and Cryptographic Baseline](SECURITY_BASELINE.md) defines TLS 1.3, hybrid P-384 + ML-KEM-1024, AES-256-GCM/SHA-384, ML-DSA-87 artifact signing, standard DNS SAN + exact SPIFFE verification, FIPS/CMVP provider requirements, protected key management and qualification gates. The previous DEC-085 no-DNS exception is superseded. `InsecureSkipVerify=true` remains prohibited. Server and Agent currently declare Go 1.23 and are not PQC-ready; toolchain upgrade and end-to-end TLS/provider qualification are outstanding.
-
-
-## CMVP provider research checkpoint — 2026-12-05
-
-The security baseline now records the active NIST CMVP Go Cryptographic Module v1.26.0 certificate #5581 and OpenSSL FIPS Provider 3.5.9 certificate #5586. The primary integration candidate is the Go-native module: its approved algorithms include AES-GCM, SHA2-384/512, TLS 1.3 KDF, ML-KEM and ML-DSA. The current pinned Go 1.27.4 toolchain does not yet carry the validated v1.26.0 snapshot; Go 1.27.5 is scheduled for 2026-12-08. After publication, update both repos to the patched toolchain, build the certified FIPS profile and verify embedded module metadata. Both certificates are Level 1 and have caveats; neither validates the Euryphos TLS protocol or application. The Go module policy also leaves hybrid key-establishment composition to the caller, and Debian 13 is not a listed tested environment. See [SECURITY_BASELINE.md](SECURITY_BASELINE.md), section 7. Do not make a FIPS claim from the module certificate alone.
-
-
-**Debian 13 environment nuance:** the Go Cryptographic Module v1.26.0 CMVP #5581 policy lists Debian GNU/Linux 13 (Trixie), generic ARM64/AMD64, in its **vendor-affirmed** operational environments, not in the lab-tested OE table. The Proxmox CT host/hypervisor combination is not a tested configuration. Treat vendor affirmation accurately; qualify the exact deployment before any deployment-specific FIPS claim.
-
-
-## PQC implementation checkpoint — 2026-12-05
-
-**Active implementation branch:** `security/pqc-tls13-transport-foundation` (draft PR #70). The Server Go module/toolchain requirement is Go 1.27.0 with Go 1.27.4, the currently published patch. The existing Master-to-NATS TLS client now requires TLS 1.3 only and offers exactly `tls.SecP384r1MLKEM1024`; no classical-only or lower-strength key-exchange fallback is configured. Existing PKIX/DNS verification, exact broker SPIFFE URI allowlisting, mTLS client identity and `InsecureSkipVerify=false` remain intact. A real pinned-NATS integration test checks the actual negotiated TLS version and hybrid group, as well as mTLS and subject authorization.
-
-**Scope boundary:** this is the first transport-enforcement slice only. Browser HTTPS, Setup/API TLS, Agent API mTLS, Agent WSS, NATS listeners and cluster/gateway links, TLS 1.3 AES-256-GCM/SHA-384 enforcement, certificate algorithm migration, ML-DSA signing integration and FIPS provider qualification remain open. Go's TLS 1.3 `CipherSuites` setting does not control TLS 1.3 suite negotiation; AES-256-GCM enforcement remains a separate provider/stack qualification gate. No PQC/CNSA/FIPS/CMMC production claim is implied.
-
-**PR #70 CI evidence:** module tidy, `go test ./...`, `go vet ./...`, installer/deployment safety checks, Linux packaging, real-NATS mTLS and subject authorization, negotiated TLS 1.3 + `SecP384r1MLKEM1024`, FOSS SBOM/license/vulnerability scan, Server build, PKI-helper build and workstation Setup build passed. The final cross-platform Setup build was cancelled by a subsequent documentation push; a fresh full validation run is active. Merge only after the latest run concludes successfully.
-
-**Scheduled toolchain follow-up:** Go 1.27.5 is scheduled for 2026-12-08 as a security release. Patch both repositories after publication before production. The certified Go Cryptographic Module v1.26.0 (CMVP #5581) is documented as available with Go 1.27.5; see the security baseline for certificate caveats and the Debian 13 vendor-affirmed OE classification.
