@@ -1136,3 +1136,8 @@ The Server now reloads and re-verifies the current password hash after any legac
 ## Out-of-order inventory protection — 2026-12-05
 
 **Classification: DATA-INTEGRITY FIX; CI pending.** Inventory ingestion now compares an incoming category snapshot's observation timestamp with the currently stored snapshot before writing history or normalized fields. An older delayed snapshot receives HTTP 409 (`stale_inventory_snapshot`) and cannot roll current device facts backward or create a misleading history entry. Added protocol regression coverage verifying both current payload and history remain unchanged after a stale submission. The check is per device/category; server receipt timestamps and heartbeat state remain server-derived.
+
+
+## Restricted enrollment implementation update — 2026-12-05
+
+The active cross-repository branch `feat/restricted-bootstrap-enrollment` implements the first restricted bootstrap slice: deployment-supplied shared bearer credential, fail-closed behavior when unset, audit of rejected attempts, bounded device-fact validation, and automatic approved-device creation with a transactional audit event. The Agent consumes the shared credential from a temporary environment variable and does not persist it. This is an interim HTTPS bootstrap implementation only; the approved NATS bootstrap exchange, per-device broker permissions, credential rotation/abuse controls, proof-of-possession and retirement of the pending/Approve compatibility route remain outstanding. Do not describe this slice as production-qualified or as completion of DEC-053 enrollment.
