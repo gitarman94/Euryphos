@@ -2239,3 +2239,8 @@ Code and tests are pushed to main in commit `14f095c0f011e8d5a80e70f2b89299c3fb2
 ## Inventory ordering integrity — 2026-12-05
 
 A delayed/retried Agent inventory post could previously replace a newer category snapshot because ingestion always applied the request body regardless of its observation timestamp. The API now reads the current category timestamp inside the transaction and rejects older snapshots with HTTP 409 `stale_inventory_snapshot` before writing history or normalized inventory. A protocol regression verifies the newest payload remains current and no extra history row is written. This is per-category ordering; server-side heartbeat/receipt timestamps remain authoritative for connectivity.
+
+
+## Agent crash outcome classification — 2026-12-05
+
+**Implemented on the active enrollment/delivery branch; CI pending.** The Server result API now accepts the explicit terminal status `indeterminate`. The Agent reports `indeterminate`—not `failed`—when its execution deadline expires with an unknown side-effect outcome or it restarts with a persisted `starting`/`executing` claim. The encrypted local journal remains authoritative until the Server acknowledges the exact claim result; no interrupted action is automatically replayed. The Server stores the terminal state and audit event transactionally and aggregates it as completed-with-errors. This is not a force-cancel confirmation and does not claim the process stopped.
