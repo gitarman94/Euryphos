@@ -191,8 +191,11 @@ func TestLoadAgentAPIMTLSConfigRequiresDedicatedIdentityAndCurrentCRL(t *testing
 	if config.ClientCAs == nil {
 		t.Fatal("Agent API TLS config has no client CA pool")
 	}
-	if config.MinVersion != tls.VersionTLS12 {
-		t.Fatalf("Agent API minimum TLS version=%d, want TLS 1.2", config.MinVersion)
+	if config.MinVersion != tls.VersionTLS13 || config.MaxVersion != tls.VersionTLS13 {
+		t.Fatalf("Agent API TLS version range=%d-%d, want TLS 1.3 only", config.MinVersion, config.MaxVersion)
+	}
+	if len(config.CurvePreferences) != 1 || config.CurvePreferences[0] != tls.SecP384r1MLKEM1024 {
+		t.Fatalf("Agent API key exchanges=%v, want only SecP384r1MLKEM1024", config.CurvePreferences)
 	}
 	if len(config.Certificates) != 1 {
 		t.Fatalf("Agent API server certificate count=%d, want 1", len(config.Certificates))
