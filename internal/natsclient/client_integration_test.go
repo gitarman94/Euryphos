@@ -134,6 +134,9 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 	config = strings.Replace(config,
 		`ca_file: "/etc/euryphos/pki/trust/trust-roots.pem"`,
 		"ca_file: "+strconv.Quote(rootsPath), 1)
+	config = strings.Replace(config,
+		`store_dir: "/var/lib/nats/jetstream"`,
+		"store_dir: "+strconv.Quote(filepath.Join(dir, "jetstream")), 1)
 	configPath := filepath.Join(dir, "nats.conf")
 	if err := os.WriteFile(configPath, []byte(config), 0600); err != nil {
 		t.Fatal(err)
@@ -192,6 +195,16 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mTLS health probe failed: %v\nNATS output:\n%s", err, serverOutput.String())
 	}
+	negotiated, err := connection.TLSConnectionState()
+	if err != nil {
+		t.Fatalf("read negotiated NATS TLS state: %v", err)
+	}
+	if negotiated.Version != tls.VersionTLS13 {
+		t.Fatalf("NATS negotiated TLS version 0x%04x, want TLS 1.3", negotiated.Version)
+	}
+	if negotiated.CurveID != tls.SecP384r1MLKEM1024 {
+		t.Fatalf("NATS negotiated key-exchange group %s, want P-384 + ML-KEM-1024", negotiated.CurveID)
+	}
 	connection.Close()
 
 	tlsConfig, err := NewTLSConfig(clientConfig)
@@ -246,7 +259,8 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 		t.Fatal("could not load integration test root certificate")
 	}
 	noClientCertificate := &tls.Config{
-		MinVersion: tls.VersionTLS12,
+		MinVersion: tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024},
 		RootCAs: roots,
 		ServerName: DefaultServerName,
 	}

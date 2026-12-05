@@ -93,7 +93,11 @@ func NewTLSConfig(config Config) (*tls.Config, error) {
 		allowed[uri] = struct{}{}
 	}
 	return &tls.Config{
-		MinVersion: tls.VersionTLS12,
+		MinVersion: tls.VersionTLS13,
+		MaxVersion: tls.VersionTLS13,
+		// Require the CNSA-aligned P-384 + ML-KEM-1024 hybrid group. No
+		// classical-only or lower-strength group is offered as fallback.
+		CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024},
 		RootCAs: roots.Clone(),
 		Certificates: []tls.Certificate{certificate},
 		ServerName: serverName,
@@ -123,7 +127,7 @@ func ConnectAndProbe(config Config) (*nats.Conn, error) {
 		nats.Secure(tlsConfig),
 		nats.Timeout(defaultConnectTimeout),
 		nats.FlusherTimeout(defaultFlushTimeout),
-		nats.MaxReconnects(5),
+		nats.MaxReconnects(-1),
 		nats.ReconnectWait(time.Second),
 		nats.ReconnectJitter(250*time.Millisecond, 250*time.Millisecond),
 		nats.Name("Euryphos Master"),
