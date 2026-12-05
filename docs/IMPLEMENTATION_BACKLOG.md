@@ -1163,3 +1163,6 @@ The Server now reloads and re-verifies the current password hash after any legac
 - **Secondary candidate:** OpenSSL FIPS Provider 3.5.9, CMVP #5586. It lists ML-KEM, ML-DSA and the P-384 + ML-KEM-1024 hybrid component, but does not itself establish hybrid SSPs or implement full TLS; caller composition and external integration remain in scope. No cgo/provider dependency is approved yet.
 - **Qualification caveats:** both modules are Level 1. Module validation does not validate Euryphos TLS or application behavior. Go's policy requires caller-composed hybrid establishment; Debian 13 is not listed as a tested Go-module environment. Validate exact platform, configuration, entropy, key-management and protocol scope before any FIPS claim.
 - **Status:** research completed; provider/build-profile selection is provisional; production qualification and claims remain blocked.
+
+
+**Debian 13 OE classification correction:** Go Cryptographic Module v1.26.0 certificate #5581 lists Debian GNU/Linux 13 (Trixie), generic ARM64/AMD64, as a vendor-affirmed OE, not a lab-tested OE. The Proxmox CT/hypervisor deployment is not listed as a tested configuration. Track this as vendor-affirmed coverage with deployment qualification required—not as an unlisted OS and not as independently tested.
