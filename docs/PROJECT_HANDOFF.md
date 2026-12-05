@@ -2234,3 +2234,8 @@ Commit `862e900fae8f28851668904311c5ad1c2f72b511` closes this gap: the current p
 Implemented keyset pagination for `GET /api/v1/audit` using `before_id` and `limit`, with `has_more` and `next_before_id` response metadata. Added exact actor ID and inclusive/exclusive RFC3339Nano time filters. Existing page/page_size pagination and scope/filter contracts are retained. The API rejects malformed cursors, malformed timestamps, and mixed cursor/offset pagination. Regression tests exercise a three-page result set, monotonic cursor progression, no repeated rows, actor/time filters, and invalid query combinations.
 
 Code and tests are pushed to main in commit `14f095c0f011e8d5a80e70f2b89299c3fb22ae84`; Go validation and FOSS supply-chain CI are pending. The preceding credential-backed operation race fix is CI-qualified on commit `0de88fb0d052689a30c7621ed7629d0d0bb95488` (Go validation and supply-chain both passed).
+
+
+## Inventory ordering integrity — 2026-12-05
+
+A delayed/retried Agent inventory post could previously replace a newer category snapshot because ingestion always applied the request body regardless of its observation timestamp. The API now reads the current category timestamp inside the transaction and rejects older snapshots with HTTP 409 `stale_inventory_snapshot` before writing history or normalized inventory. A protocol regression verifies the newest payload remains current and no extra history row is written. This is per-category ordering; server-side heartbeat/receipt timestamps remain authoritative for connectivity.
