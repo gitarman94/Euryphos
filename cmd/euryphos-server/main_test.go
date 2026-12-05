@@ -185,14 +185,14 @@ func TestSQLiteServerAgentProtocol(t *testing.T) {
 		t.Fatalf("run migrations: %v", err)
 	}
 
-	server := &Server{db: db, testAdminToken: "admin-test-token"}
+	server := &Server{db: db, testAdminToken: "admin-test-token", agentBootstrapTokenHash: hash("test-agent-bootstrap-token-0123456789")}
 	handler := securityHeaders(routes(server))
 		setupBody := `{"username":"test-admin","password":"correct-horse-battery"}`
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusConflict)
 
-	// Agent enrollment uses a named user credential and receives a per-device secret.
-	enrollResponse := performRequest(t, handler, http.MethodPost, "/api/v1/enrollment", "", `{"username":"test-admin","password":"correct-horse-battery","hostname":"test-linux","os_family":"linux","os_version":"Debian 13"}`, http.StatusCreated)
+	// Restricted bootstrap creates an approved device identity without an administrator sign-in or approval queue.
+	enrollResponse := performRequest(t, handler, http.MethodPost, "/api/v1/enrollment", "test-agent-bootstrap-token-0123456789", `{"hostname":"test-linux","os_family":"linux","os_version":"Debian 13"}`, http.StatusCreated)
 	var enrollment struct {
 		DeviceID    string `json:"device_id"`
 		DeviceToken string `json:"device_token"`
@@ -201,12 +201,12 @@ func TestSQLiteServerAgentProtocol(t *testing.T) {
 	if err := json.Unmarshal(enrollResponse, &enrollment); err != nil {
 		t.Fatalf("decode enrollment response: %v", err)
 	}
-	if enrollment.DeviceID == "" || enrollment.DeviceToken == "" || enrollment.Status != "pending_approval" {
+	if enrollment.DeviceID == "" || enrollment.DeviceToken == "" || enrollment.Status != "approved" {
 		t.Fatalf("unexpected enrollment response: %s", enrollResponse)
 	}
 
-	// Administrator approves the new endpoint; the device secret then authorizes it.
-	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+enrollment.DeviceID+"/approve", "admin-test-token", `{}`, http.StatusOK)
+	// The issued per-device credential is independent of the shared bootstrap secret.
+	performRequest(t, handler, http.MethodPost, "/api/v1/enrollment", "wrong-bootstrap-token", `{"hostname":"blocked","os_family":"linux"}`, http.StatusUnauthorized)
 	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+enrollment.DeviceID+"/heartbeat", enrollment.DeviceToken,
 		`{"hostname":"test-linux","os_family":"linux","os_version":"Debian 13"}`, http.StatusOK)
 	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+enrollment.DeviceID+"/inventory", enrollment.DeviceToken,
