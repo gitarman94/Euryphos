@@ -2334,7 +2334,7 @@ func (s *Server) jobResult(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusBadRequest, response{"error": "invalid_claim_id"})
 		return
 	}
-	allowed := map[string]bool{"started": true, "succeeded": true, "failed": true, "cancelled": true}
+	allowed := map[string]bool{"started": true, "succeeded": true, "failed": true, "cancelled": true, "indeterminate": true}
 	if !allowed[in.Status] {
 		write(w, http.StatusBadRequest, response{"error": "invalid_status"})
 		return
