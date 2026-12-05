@@ -75,6 +75,9 @@ func render(deploymentID, nodeID string) ([]byte, error) {
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "listen: %s\n", strconv.Quote(ListenAddress))
+	b.WriteString("jetstream {\n")
+	b.WriteString("  store_dir: \"/var/lib/nats/jetstream\"\n")
+	b.WriteString("}\n")
 	b.WriteString("tls {\n")
 	fmt.Fprintf(&b, "  cert_file: %s\n", strconv.Quote(serverCertificate))
 	fmt.Fprintf(&b, "  key_file: %s\n", strconv.Quote(serverPrivateKey))
