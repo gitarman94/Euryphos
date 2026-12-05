@@ -2248,3 +2248,8 @@ A focused Console improvement is under review on branch `feat/device-list-operat
 ## Master NATS durability foundation — 2026-12-05
 
 **Implemented on `feat/master-nats-reconnect-resilience`; CI pending.** The internal NATS service configuration now enables JetStream with persistent storage under `/var/lib/nats/jetstream`; the systemd unit provisions a private `nats` state directory. The Master client now retries a dropped established broker session indefinitely using NATS reconnect jitter rather than abandoning the connection after five attempts. Startup still requires an initial authenticated mTLS health-probe success, and health remains degraded while disconnected. This enables the broker's durable-storage capability but does not yet create Euryphos streams, consumers, Object Store buckets, business publishers/subscribers or Agent WSS transport. Stream/consumer topology and storage quotas remain unselected engineering details; the Agent-edge TLS verifier conflict remains blocked by the explicit owner policy and DEC-053.
+
+
+## Master-to-NATS post-quantum TLS floor — 2026-12-05
+
+The internal Master-to-NATS mTLS connection and NATS listener now explicitly require TLS 1.3 and the single `SecP384r1MLKEM1024` hybrid key exchange. The client sets `tls.Config.MinVersion` and `CurvePreferences`; the generated broker configuration sets matching `min_version` and `curve_preferences`, with no classical-only fallback. Configuration tests assert the broker-side policy. The pinned NATS 2.15.3 integration test must confirm runtime compatibility before this change is considered validated. This covers the current local Master-to-NATS link only; it does not imply Agent WSS transport or all external/customer-facing TLS listeners are PQC-enforced.
