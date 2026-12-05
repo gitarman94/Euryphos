@@ -2295,3 +2295,5 @@ The internal Master-to-NATS mTLS connection and NATS listener now explicitly req
 ## Agent API mTLS post-quantum floor — 2026-12-05
 
 The dedicated Agent API listener now requires TLS 1.3 only and the single `SecP384r1MLKEM1024` hybrid key exchange. Its Agent client transport enforces the same version and group, and integration/unit tests assert the profile. This applies to the dedicated device mTLS channel; the transitional HTTPS bootstrap/polling origin and browser HTTPS listener still require separate PQC qualification before the product can claim an end-to-end TLS floor.
+
+The browser HTTPS listener (including the transitional HTTPS bootstrap/API routes) also now requires TLS 1.3 and the browser-compatible `X25519MLKEM768` hybrid key exchange only; no classical-only fallback is configured. The controlled Agent mTLS listener and Master-to-NATS link retain the stronger `SecP384r1MLKEM1024` profile. Browser compatibility target is current Chrome/Edge/Firefox/Safari builds with standardized X25519MLKEM768 support; legacy clients and TLS inspection middleboxes without hybrid support will fail closed.
