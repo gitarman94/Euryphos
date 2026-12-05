@@ -1156,3 +1156,10 @@ The Server now reloads and re-verifies the current password hash after any legac
 
 
 **Handshake regression added:** the pinned real-NATS mTLS integration now inspects the negotiated TLS connection and asserts TLS 1.3 plus exact `SecP384r1MLKEM1024` key exchange. This is stronger than checking only the client config. AES-256-GCM/SHA-384 negotiation is not yet enforced or claimed.
+
+
+### P0.6.2 — ML-DSA-87 detached manifest signature primitive (2026-12-05)
+
+**Implemented on stacked branch `security/mldsa87-manifest-signing`; integration and CI remain pending.** Go-native FIPS 204 ML-DSA-87 signing and verification is added for purpose-bound detached signatures. The FIPS 204 context includes version, purpose and key ID; verification pins the expected public key ID and purpose. Supported purposes are policy, instruction, update manifest and release manifest. Unit tests cover valid verification, payload modification, purpose/key-ID mismatch, unsupported algorithms/keys, malformed envelope data and payload limits.
+
+**Remaining:** canonical payload format, trusted-key registry and distribution, private-key custody, key rotation/revocation, replay/rollback protection, Server release/policy/instruction integration, Agent verification, HSM/KMS, and production FIPS profile qualification. No artifact is considered signed/trusted until the end-to-end integration is complete.
