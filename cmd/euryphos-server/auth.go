@@ -1166,6 +1166,15 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusServiceUnavailable, response{"error": "agent_bootstrap_not_configured"})
 		return
 	}
+	failures, err := loginFailures(r.Context(), s.db, r, "auth.enrollment.failure")
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "enrollment_check_failed"})
+		return
+	}
+	if failures >= maxLoginFailures {
+		write(w, http.StatusTooManyRequests, response{"error": "enrollment_rate_limited"})
+		return
+	}
 	if !constantHashMatch(s.agentBootstrapTokenHash, bootstrap) {
 		_ = auditEvent(r.Context(), s.db, r, "bootstrap", "", "auth.enrollment.failure", "denied", "enrollment", "", map[string]any{"reason": "invalid_bootstrap_credential"})
 		write(w, http.StatusUnauthorized, response{"error": "invalid_bootstrap_credential"})
