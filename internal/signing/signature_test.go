@@ -76,6 +76,7 @@ func TestVerifyRejectsMalformedEnvelope(t *testing.T) {
 		{name: "key id", edit: func(s *DetachedSignature) { s.KeyID = "other-key" }},
 		{name: "purpose", edit: func(s *DetachedSignature) { s.Purpose = PurposeReleaseManifest }},
 		{name: "base64", edit: func(s *DetachedSignature) { s.Signature = "not base64!" }},
+		{name: "non-canonical base64", edit: func(s *DetachedSignature) { s.Signature = s.Signature[:8] + "\n" + s.Signature[8:] }},
 		{name: "length", edit: func(s *DetachedSignature) { s.Signature = "AQ==" }},
 	}
 	for _, test := range tests {
