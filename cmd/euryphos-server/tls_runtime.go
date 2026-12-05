@@ -58,7 +58,7 @@ func selfSignedBrowserTLSConfigFromMaterial(certPEM, keyPEM []byte, serverName s
 		return nil, fmt.Errorf("verify self-signed HTTPS trust anchor: %w", err)
 	}
 	pair.Leaf = leaf
-	return &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}, NextProtos: []string{"http/1.1"}}, nil
+	return &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519MLKEM768}, Certificates: []tls.Certificate{pair}, NextProtos: []string{"http/1.1"}}, nil
 }
 
 // browserTLSConfigFromMaterial validates the stored browser identity before
@@ -84,7 +84,9 @@ func browserTLSConfigFromMaterial(certPEM, keyPEM, rootsPEM []byte, serverName s
 	}
 	pair.Leaf = leaf
 	return &tls.Config{
-		MinVersion:   tls.VersionTLS12,
+		MinVersion:   tls.VersionTLS13,
+		MaxVersion:   tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
 		Certificates: []tls.Certificate{pair},
 		NextProtos:   []string{"http/1.1"},
 	}, nil
