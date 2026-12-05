@@ -2,7 +2,7 @@
 
 **Purpose:** Consolidated inventory of work required to deliver Euryphos. This backlog is both the long-range work inventory and the source of truth for selecting the next dependency-ready milestone. Execution follows the milestone operating model below.
 
-**Status date:** 2026-12-03
+**Status date:** 2026-12-05
 **Server repository:** `gitarman94/Euryphos`  
 **Agent repository:** `gitarman94/Euryphos-Agent`
 
@@ -1119,3 +1119,10 @@ PR #58 run [47225897969](https://github.com/gitarman94/Euryphos/actions/runs/472
 ## Agent DEC-085 / supply-chain gate — 2026-12-05
 
 Agent PR #13 remains draft and is not mergeable by policy. Its Go validation passed, but the supply-chain job failed because Grant reported unresolved license evidence and high-risk GPL-2.0-only findings among the scanner/tool source inventory. Do not blanket-allow unknown licenses or suppress package findings. Review exact package provenance and license texts; only add narrowly scoped overrides after evidence confirms the package's actual license. Separately, the PR's `InsecureSkipVerify=true` custom verifier conflicts with the current owner-approved `InsecureSkipVerify=false` rule and remains blocked pending an explicit owner decision.
+
+
+## Credential verification race closure — 2026-12-05
+
+**Classification: SECURITY FIX; CI pending at checkpoint.** Login and device enrollment previously verified a password against a user row, then created a browser session or enrollment credential in a later transaction without confirming that the account credential and authorization state were still current. A concurrent password reset, disable, or role change could therefore race the credential-backed operation.
+
+The Server now reloads and re-verifies the current password hash after any legacy-hash upgrade, then makes a conditional account-state write the first statement in the session/enrollment transaction. The predicate requires the same password hash, an enabled account, and the required role. This ensures a reset/disable/role change that wins the race prevents the new session or enrollment token from being persisted; if login wins first, the subsequent reset/disable revokes the session through its existing transaction. Regression coverage verifies stale hashes and changed roles are rejected while an active enroller remains eligible for enrollment. Validation is running on commit `862e900fae8f28851668904311c5ad1c2f72b511`; do not treat the fix as CI-qualified until the run completes.
