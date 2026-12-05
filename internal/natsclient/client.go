@@ -93,7 +93,8 @@ func NewTLSConfig(config Config) (*tls.Config, error) {
 		allowed[uri] = struct{}{}
 	}
 	return &tls.Config{
-		MinVersion: tls.VersionTLS12,
+		MinVersion: tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024},
 		RootCAs: roots.Clone(),
 		Certificates: []tls.Certificate{certificate},
 		ServerName: serverName,
