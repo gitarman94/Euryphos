@@ -1166,3 +1166,27 @@ The Server now reloads and re-verifies the current password hash after any legac
 
 
 **Debian 13 OE classification correction:** Go Cryptographic Module v1.26.0 certificate #5581 lists Debian GNU/Linux 13 (Trixie), generic ARM64/AMD64, as a vendor-affirmed OE, not a lab-tested OE. The Proxmox CT/hypervisor deployment is not listed as a tested configuration. Track this as vendor-affirmed coverage with deployment qualification required—not as an unlisted OS and not as independently tested.
+
+
+## P0.6.1 — Master-to-NATS hybrid PQC TLS floor — COMPLETE (2026-12-05)
+
+- PR #70 merged.
+- Server toolchain raised to Go 1.27.0 / Go 1.27.4.
+- Master-to-NATS mTLS requires TLS 1.3 and only `SecP384r1MLKEM1024`; no classical fallback.
+- Standard PKIX/DNS and exact SPIFFE identity checks remain enabled; `InsecureSkipVerify=false`.
+- Real pinned-NATS integration verified the negotiated TLS 1.3 hybrid group, mTLS and subject authorization; full Server CI and FOSS supply-chain workflow passed.
+
+**P0.6 remains OPEN.** Remaining transport surfaces: browser HTTPS, Setup/API, Agent API, Agent WSS/NATS, NATS listener TLS, cluster/gateway links and any inter-service links. TLS 1.3 AES-256-GCM/SHA-384 cannot be pinned through Go's standard `tls.Config.CipherSuites`; choose and qualify a compatible stack/provider before claiming the full CNSA 2.0 suite. PKI/certificate algorithm migration and operational revocation/recovery remain open.
+
+### P0.6.2 — ML-DSA-87 artifact-signing primitives — IN PROGRESS
+
+- Server PR #71: purpose-bound detached ML-DSA-87 signatures for policy, instruction, update-manifest and release-manifest purposes; context binds protocol version, purpose and key ID; verification pins the caller-selected trusted key ID/purpose. Draft, CI pending.
+- Agent PR #19: strict JSON envelope parser and matching ML-DSA-87 verification; rejects duplicate/unknown/missing fields, trailing data, oversized envelopes, non-canonical base64, wrong key/purpose and unsupported parameter sets. Draft, CI pending.
+- Not integrated into live artifact/policy/instruction/update flows. Key custody, trust distribution, rotation/revocation, canonical schemas, replay/rollback prevention, HSM/KMS and release provenance integration remain required.
+
+### P0.6.3 — FIPS profile and toolchain maintenance
+
+- Go Cryptographic Module v1.26.0 / CMVP #5581 is the primary native candidate; OpenSSL FIPS Provider 3.5.9 / CMVP #5586 is secondary.
+- Patch both repos to Go 1.27.5 after the scheduled 2026-12-08 security release; verify the exact certified module snapshot in build metadata.
+- Debian 13 Trixie is vendor-affirmed, not lab-tested, in the Go module OE table. Qualify the actual Proxmox CT/hypervisor environment and all deployed hardware/OS combinations.
+- No FIPS claim until provider, algorithm, protocol, environment and application scope are independently qualified.

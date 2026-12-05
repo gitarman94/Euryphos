@@ -2258,3 +2258,16 @@ The security baseline now records the active NIST CMVP Go Cryptographic Module v
 
 
 **Debian 13 environment nuance:** the Go Cryptographic Module v1.26.0 CMVP #5581 policy lists Debian GNU/Linux 13 (Trixie), generic ARM64/AMD64, in its **vendor-affirmed** operational environments, not in the lab-tested OE table. The Proxmox CT host/hypervisor combination is not a tested configuration. Treat vendor affirmation accurately; qualify the exact deployment before any deployment-specific FIPS claim.
+
+
+## PQC implementation checkpoint — 2026-12-05
+
+**Merged:** PR #69 (enterprise PQC/security baseline) and PR #70 (Master-to-NATS hybrid TLS enforcement).
+
+**Implemented and CI-verified:** Server Go module language floor Go 1.27.0 / pinned Go 1.27.4 toolchain; Master-to-NATS mTLS is TLS 1.3 only and offers exactly `tls.SecP384r1MLKEM1024` with no classical-only fallback. Standard PKIX/DNS verification, exact broker SPIFFE URI allowlisting, client mTLS identity and `InsecureSkipVerify=false` remain intact. The pinned real-NATS integration test verified the actual negotiated TLS version and hybrid key exchange, mTLS authentication, and NATS subject authorization. Full Server CI passed: module tidy, tests, vet, installer/deployment checks, release packaging, NATS integration, Server/PKI-helper/Setup builds and cross-builds, plus FOSS SBOM/license/vulnerability checks.
+
+**Not complete:** Browser HTTPS, Setup/API TLS, Agent API mTLS, Agent WSS/NATS transport, NATS listener and cluster/gateway TLS, certificate/PKI algorithm migration, ML-DSA integration, signer/trust-key lifecycle, revocation/recovery, and performance/interoperability qualification. The Go standard TLS API does not allow TLS 1.3 cipher-suite pinning through `tls.Config.CipherSuites`; AES-256-GCM/SHA-384 enforcement remains a separate transport-stack/provider gate. Do not claim the complete CNSA 2.0 profile or production PQC readiness from the Master-NATS slice.
+
+**ML-DSA work in progress:** Server PR #71 adds a purpose-bound ML-DSA-87 detached-signature primitive; Agent PR #19 adds strict verification/parsing. Both are drafts stacked on their respective toolchain branches. They are not yet merged or integrated into policy, instruction, update or release flows. Key custody, trusted-key distribution, rotation/revocation, canonical manifest schemas and replay/rollback controls remain open.
+
+**FIPS path:** Go Cryptographic Module v1.26.0 / NIST CMVP #5581 is the leading native candidate; OpenSSL FIPS Provider #5586 remains secondary. Go 1.27.5 is scheduled for 2026-12-08 and must replace 1.27.4 after publication. Build against the exact certified module version and verify build metadata. Debian 13 Trixie is vendor-affirmed in the Go module operational-environment table, not independently lab-tested; the Proxmox CT/hypervisor combination still requires qualification. No FIPS claim is permitted from the certificate alone.

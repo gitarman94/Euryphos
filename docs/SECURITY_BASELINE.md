@@ -118,3 +118,12 @@ This is an evidence checkpoint, not a final provider selection.
 ### Selection rule
 
 Proceed first with a Go-native FIPS profile based on the certified Go Cryptographic Module v1.26.0 when Go 1.27.5 is released, subject to exact security-policy, operating-environment and hybrid key-establishment qualification. Keep OpenSSL FIPS Provider as a researched alternative, not a committed dependency. The general PQC profile and the FIPS-validated profile remain separate build/release profiles until all required algorithms, provider boundaries, TLS negotiation, operating environments and independent evidence are proven. No FIPS claim is permitted from the certificate number alone.
+
+
+## 8. Implementation status — 2026-12-05
+
+PR #70 is merged. The Server's Master-to-NATS mTLS transport now requires TLS 1.3 and offers only the P-384 + ML-KEM-1024 hybrid group (`tls.SecP384r1MLKEM1024`). The pinned real-NATS integration test verifies the actual negotiated TLS version/group, mTLS identity and subject authorization. Standard PKIX/DNS verification and exact SPIFFE identity allowlisting remain enabled; `InsecureSkipVerify=false` is preserved. Full Server CI, including FOSS SBOM/license/vulnerability checks and cross-builds, passed.
+
+This is a single transport slice, not completion of the baseline. Browser/API/Setup, Agent API, Agent WSS/NATS, NATS listener and cluster/gateway TLS, certificate/PKI migration, ML-DSA integration, AES-256-GCM/SHA-384 TLS 1.3 suite enforcement, FIPS profile qualification and fleet-scale performance remain open. Go's standard TLS API does not permit TLS 1.3 cipher-suite selection through `tls.Config.CipherSuites`; do not claim AES-256-GCM enforcement until a compatible stack/provider is selected and tested.
+
+Server ML-DSA-87 signing and Agent verification primitives are in draft PRs #71 and #19; they are not merged or connected to live release/policy/instruction flows. The FIPS module/provider selection and operational-environment qualification remain subject to section 7.
