@@ -103,6 +103,9 @@ func Verify(publicKey *mldsa.PublicKey, expectedKeyID string, expectedPurpose Pu
 	if len(signature) != SignatureSize {
 		return fmt.Errorf("invalid %s signature length: got %d, want %d", Algorithm, len(signature), SignatureSize)
 	}
+	if base64.StdEncoding.EncodeToString(signature) != detached.Signature {
+		return errors.New("detached signature is not canonical base64")
+	}
 	if err := mldsa.Verify(publicKey, manifest, signature, &mldsa.Options{Context: signatureContext(expectedKeyID, expectedPurpose)}); err != nil {
 		return fmt.Errorf("verify %s %s manifest: %w", Algorithm, expectedPurpose, err)
 	}
