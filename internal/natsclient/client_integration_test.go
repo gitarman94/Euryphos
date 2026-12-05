@@ -192,6 +192,16 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mTLS health probe failed: %v\nNATS output:\n%s", err, serverOutput.String())
 	}
+	negotiated, err := connection.TLSConnectionState()
+	if err != nil {
+		t.Fatalf("read negotiated NATS TLS state: %v", err)
+	}
+	if negotiated.Version != tls.VersionTLS13 {
+		t.Fatalf("NATS negotiated TLS version 0x%04x, want TLS 1.3", negotiated.Version)
+	}
+	if negotiated.CurveID != tls.SecP384r1MLKEM1024 {
+		t.Fatalf("NATS negotiated key-exchange group %s, want P-384 + ML-KEM-1024", negotiated.CurveID)
+	}
 	connection.Close()
 
 	tlsConfig, err := NewTLSConfig(clientConfig)
