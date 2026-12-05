@@ -2243,3 +2243,10 @@ A delayed/retried Agent inventory post could previously replace a newer category
 ## Device-list operator context — 2026-12-05
 
 A focused Console improvement is under review on branch `feat/device-list-operator-context`: device search includes IP and hardware identity fields; the list surfaces hostname, IP, OS, directory, connection state, last-online and last-boot values. Internal database sequence is no longer the leading display column. API regression tests cover IP-based search and the additional list fields. Enrollment still has a known pending/manual-approval implementation mismatch against the owner-approved bootstrap flow; this change deliberately does not mask or silently alter that security boundary.
+
+
+## PQC implementation checkpoint — 2026-12-05
+
+**Active implementation branch:** `security/pqc-tls13-transport-foundation` (draft PR follows). This increment upgrades the Server Go module/toolchain requirement to Go 1.27.0 with the Go 1.27.4 toolchain and hardens the existing Master-to-NATS TLS client to TLS 1.3 only, with exactly one offered key-exchange group: `tls.SecP384r1MLKEM1024`. The existing standard PKIX/DNS verification, exact broker SPIFFE allowlist check, mTLS client certificate, and `InsecureSkipVerify=false` remain intact. Unit assertions now require the exact TLS version range and single hybrid group.
+
+**Scope boundary:** this is the first transport-enforcement slice only. It does not yet update browser HTTPS, Agent API mTLS, NATS server listeners, Agent WSS, NATS cluster/gateway links, TLS cipher selection, ML-DSA artifact signing, FIPS provider selection, or certificate algorithms. Go's TLS 1.3 `CipherSuites` setting does not enforce TLS 1.3 cipher selection; AES-256-GCM enforcement remains a separate provider/handshake qualification gate. No PQC/FIPS/CNSA certification claim is implied. CI and actual negotiated-handshake evidence are required before merge.
