@@ -787,41 +787,64 @@ func (s *Server) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusInternalServerError, response{"error": "password_hash_failed"})
 		return
 	}
-	var targetUsername, role string
-	var disabled int
-	if err := s.db.QueryRowContext(r.Context(),
-		"SELECT username,role,disabled FROM users WHERE id=?", targetID).
-		Scan(&targetUsername, &role, &disabled); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			write(w, http.StatusNotFound, response{"error": "user_not_found"})
-		} else {
-			write(w, http.StatusInternalServerError, response{"error": "user_lookup_failed"})
-		}
-		return
-	}
-	if disabled != 0 {
-		write(w, http.StatusConflict, response{"error": "user_is_disabled"})
-		return
-	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
+
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "password_reset_failed"})
 		return
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(r.Context(),
-		"UPDATE users SET password_hash=?,updated_at=? WHERE id=?",
-		passwordHash, now, targetID); err != nil {
+
+	// The disabled-state check is part of the first write, not a preflight
+	// read. This prevents a concurrent disable from being overwritten by a
+	// password reset that began with stale account state.
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	result, err := tx.ExecContext(r.Context(),
+		"UPDATE users SET password_hash=?,updated_at=? WHERE id=? AND disabled=0",
+		passwordHash, now, targetID)
+	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "password_reset_failed"})
 		return
 	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "password_reset_failed"})
+		return
+	}
+	if changed == 0 {
+		var disabled int
+		if err := tx.QueryRowContext(r.Context(),
+			"SELECT disabled FROM users WHERE id=?", targetID).Scan(&disabled); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				write(w, http.StatusNotFound, response{"error": "user_not_found"})
+			} else {
+				write(w, http.StatusInternalServerError, response{"error": "user_lookup_failed"})
+			}
+			return
+		}
+		if disabled != 0 {
+			write(w, http.StatusConflict, response{"error": "user_is_disabled"})
+			return
+		}
+		write(w, http.StatusConflict, response{"error": "account_state_changed"})
+		return
+	}
+
+	var targetUsername, role string
+	if err := tx.QueryRowContext(r.Context(),
+		"SELECT username,role FROM users WHERE id=?", targetID).
+		Scan(&targetUsername, &role); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "user_lookup_failed"})
+		return
+	}
+	// Capture the actor before revoking sessions; an administrator may reset
+	// their own password, but the audit must retain the acting user ID.
+	actorID := sessionUserID(r, s.db)
 	// Force the target account to authenticate again everywhere, including other browsers.
 	if _, err := tx.ExecContext(r.Context(), "DELETE FROM admin_sessions WHERE user_id=?", targetID); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "session_revoke_failed"})
 		return
 	}
-	actorID := sessionUserID(r, s.db)
 	if err := auditEvent(r.Context(), tx, r, "user", actorID, "user.password_reset", "success",
 		"user", targetID, map[string]any{"username": targetUsername, "role": role}); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "audit_write_failed"})
