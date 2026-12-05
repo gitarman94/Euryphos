@@ -3102,3 +3102,29 @@ func TestAgentEnrollmentFailsClosedWithoutBootstrapConfiguration(t *testing.T) {
 	if err := db.QueryRow("SELECT count(*) FROM devices").Scan(&count); err != nil { t.Fatal(err) }
 	if count != 0 { t.Fatalf("enrollment created %d devices while bootstrap is disabled", count) }
 }
+
+func TestJobResultAcceptsIndeterminateCrashRecoveryOutcome(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "job-indeterminate.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
+	if _, err := db.Exec("INSERT INTO devices(id,status,token_hash) VALUES('device-indeterminate','approved',?)", hash("device-indeterminate-token")); err != nil { t.Fatal(err) }
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+	created := performRequest(t, handler, http.MethodPost, "/api/v1/jobs", "admin-test-token",
+		`{"action":"inventory.refresh","device_ids":["device-indeterminate"]}`, http.StatusAccepted)
+	var job struct { JobID string `json:"job_id"` }
+	if err := json.Unmarshal(created, &job); err != nil { t.Fatal(err) }
+	next := performRequest(t, handler, http.MethodGet, "/api/v1/devices/device-indeterminate/jobs/next", "device-indeterminate-token", "", http.StatusOK)
+	var delivery struct { Job *struct { ClaimID string `json:"claim_id"` } `json:"job"` }
+	if err := json.Unmarshal(next, &delivery); err != nil { t.Fatal(err) }
+	if delivery.Job == nil || delivery.Job.ClaimID == "" { t.Fatalf("job was not claimed: %s", next) }
+	performRequest(t, handler, http.MethodPost, "/api/v1/devices/device-indeterminate/jobs/"+job.JobID+"/result",
+		"device-indeterminate-token",
+		`{"claim_id":"`+delivery.Job.ClaimID+`","status":"indeterminate","error":"agent_interrupted_outcome_unknown","result":{"message":"Agent restarted during execution"}}`,
+		http.StatusOK)
+	var status string
+	if err := db.QueryRow("SELECT status FROM job_targets WHERE job_id=? AND device_id='device-indeterminate'", job.JobID).Scan(&status); err != nil { t.Fatal(err) }
+	if status != "indeterminate" { t.Fatalf("target status = %q, want indeterminate", status) }
+}
