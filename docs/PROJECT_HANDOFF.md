@@ -2227,3 +2227,10 @@ The initial PR #58 run failed from malformed Go string concatenation in the corr
 A source audit found that login and device enrollment verified credentials before opening their persistence transactions, but did not re-check the account state when persisting the resulting session or enrollment token. A concurrent password reset, account disable, or role change could win between those steps and still allow a fresh credential-derived capability to be created.
 
 Commit `862e900fae8f28851668904311c5ad1c2f72b511` closes this gap: the current password hash is re-read and verified after legacy-hash upgrade, then a conditional account-state write is the first transaction statement before creating the session or enrollment record. The predicate requires the same hash, enabled state, and the applicable role. A focused regression test covers stale verifier rejection, administrator role loss, and valid enroller enrollment. CI run [47519170250](https://github.com/gitarman94/Euryphos/actions/runs/47519170250) was still running when this checkpoint was written; validation status must be refreshed before merge/release decisions.
+
+
+## Audit query scalability checkpoint — 2026-12-05
+
+Implemented keyset pagination for `GET /api/v1/audit` using `before_id` and `limit`, with `has_more` and `next_before_id` response metadata. Added exact actor ID and inclusive/exclusive RFC3339Nano time filters. Existing page/page_size pagination and scope/filter contracts are retained. The API rejects malformed cursors, malformed timestamps, and mixed cursor/offset pagination. Regression tests exercise a three-page result set, monotonic cursor progression, no repeated rows, actor/time filters, and invalid query combinations.
+
+Code and tests are pushed to main in commit `14f095c0f011e8d5a80e70f2b89299c3fb22ae84`; Go validation and FOSS supply-chain CI are pending. The preceding credential-backed operation race fix is CI-qualified on commit `0de88fb0d052689a30c7621ed7629d0d0bb95488` (Go validation and supply-chain both passed).
