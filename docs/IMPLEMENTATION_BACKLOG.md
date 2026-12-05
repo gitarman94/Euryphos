@@ -1110,3 +1110,12 @@ PR #58 run [47225897969](https://github.com/gitarman94/Euryphos/actions/runs/472
 ## Disabled-account password-reset guard — 2026-12-03
 
 **Classification: FIX.** Password reset previously checked whether the target account was disabled before beginning its write transaction, then updated the password without repeating that condition. A concurrent disable could therefore race the preflight. The password update is now the first conditional write (`WHERE id=? AND disabled=0`); session revocation and success auditing occur only after that update succeeds. Added `TestPasswordResetRejectsDisabledAccountWithoutChangingCredential`, which verifies a disabled account's password hash is unchanged and no successful reset audit is written. Fresh CI is required before merge. The acting administrator ID is captured before session revocation, preserving audit attribution when an administrator resets their own password.
+
+
+## Conditional administrator account-state transitions — 2026-12-05
+
+**Classification: FIX.** PR #65 merged as `730a50b5f02ad8062d1b00a46c63f76e66c55a95`; disabled-account password reset is guarded by the first conditional SQLite write, and rejected resets do not revoke sessions or emit success audit events. Follow-up main commits `bc4e805faa2c3f1183b7a08ea68bbf2d7ceb536b` and `2c4023fb85fa6827d80d2ee39f45d445d7de3ab3` make account enable a conditional first write, preserve actor identity before disable-session revocation, and add regressions for self-disable audit attribution and exactly-once enable success auditing. Full validation and FOSS supply-chain checks passed in [run 47517895118](https://github.com/gitarman94/Euryphos/actions/runs/47517895118).
+
+## Agent DEC-085 / supply-chain gate — 2026-12-05
+
+Agent PR #13 remains draft and is not mergeable by policy. Its Go validation passed, but the supply-chain job failed because Grant reported unresolved license evidence and high-risk GPL-2.0-only findings among the scanner/tool source inventory. Do not blanket-allow unknown licenses or suppress package findings. Review exact package provenance and license texts; only add narrowly scoped overrides after evidence confirms the package's actual license. Separately, the PR's `InsecureSkipVerify=true` custom verifier conflicts with the current owner-approved `InsecureSkipVerify=false` rule and remains blocked pending an explicit owner decision.
