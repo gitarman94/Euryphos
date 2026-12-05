@@ -1140,3 +1140,16 @@ The Server now reloads and re-verifies the current password hash after any legac
 ## Device-list operator context — 2026-12-05
 
 **Implemented on branch `feat/device-list-operator-context` (CI pending):** the paginated device API search now includes local IP, serial number, manufacturer, model and Agent version alongside existing hostname/OS/directory fields. The Console list places the hostname link first and displays local IP, connection state, last-online time and last-boot time without exposing the internal database sequence as the first column. Regression coverage verifies IP search and returned IP/boot fields. This is a focused P0.4 operator-surface correction; it does not change enrollment approval semantics, identity, targeting or transport.
+
+
+## P0.6.1 — Master-to-NATS PQC transport floor (2026-12-05)
+
+**Implemented on branch `security/pqc-tls13-transport-foundation`; merge blocked on CI and handshake qualification.**
+
+- Raise the Server module language/toolchain requirement to Go 1.27.0 / pinned Go 1.27.4 so the required standard-library hybrid group is available.
+- Master-to-NATS TLS now sets both minimum and maximum TLS version to TLS 1.3.
+- Offer only `tls.SecP384r1MLKEM1024` through `CurvePreferences`; no classical-only or lower-strength key-exchange fallback is configured.
+- Preserve standard certificate chain, validity, EKU and DNS/IP verification, exact provisioned broker SPIFFE URI allowlisting, and `InsecureSkipVerify=false`.
+- Tests assert TLS 1.3-only and exactly the P-384 + ML-KEM-1024 group.
+
+**Not complete:** browser/API/Setup TLS, Agent API mTLS, Agent WSS, NATS server and cluster TLS, TLS 1.3 AES-256-GCM/SHA-384 negotiation enforcement, ML-DSA-87 artifact signing, FIPS/CMVP provider qualification, PKI algorithm migration, revocation/recovery, cryptographic inventory and fleet-scale PQC performance/interoperability. Do not close P0.6 or make production security claims from this slice. Go's TLS 1.3 `CipherSuites` field does not control TLS 1.3 suite negotiation; a tested provider/stack decision is still required for AES-256-GCM enforcement.
