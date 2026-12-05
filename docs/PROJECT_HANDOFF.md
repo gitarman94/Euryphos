@@ -2291,3 +2291,7 @@ The internal Master-to-NATS mTLS connection and NATS listener now explicitly req
 ## Agent crash outcome classification — 2026-12-05
 
 **Implemented on the active enrollment/delivery branch; CI pending.** The Server result API now accepts the explicit terminal status `indeterminate`. The Agent reports `indeterminate`—not `failed`—when its execution deadline expires with an unknown side-effect outcome or it restarts with a persisted `starting`/`executing` claim. The encrypted local journal remains authoritative until the Server acknowledges the exact claim result; no interrupted action is automatically replayed. The Server stores the terminal state and audit event transactionally and aggregates it as completed-with-errors. This is not a force-cancel confirmation and does not claim the process stopped.
+
+## Agent API mTLS post-quantum floor — 2026-12-05
+
+The dedicated Agent API listener now requires TLS 1.3 only and the single `SecP384r1MLKEM1024` hybrid key exchange. Its Agent client transport enforces the same version and group, and integration/unit tests assert the profile. This applies to the dedicated device mTLS channel; the transitional HTTPS bootstrap/polling origin and browser HTTPS listener still require separate PQC qualification before the product can claim an end-to-end TLS floor.
