@@ -2219,7 +2219,7 @@ Agent TLS implementation is blocked on DEC-088 engineering qualification (PQC to
 - PR #65 merged as `730a50b5f02ad8062d1b00a46c63f76e66c55a95`; disabled-account password resets now use a conditional first write.
 - Follow-up fixes use a conditional first write for account enable, preserve actor attribution when an administrator disables their own account, and test that repeated enable requests do not create duplicate success audit events.
 - Agent PR #13 remains draft and blocked: Go validation passes, but its FOSS supply-chain job fails. Its proposed `InsecureSkipVerify=true` verifier still requires explicit owner approval and must not be merged.
-- Continue P0.1 source/specification audit and safe Server-side correctness work. Do not change DEC-053/DEC-085 TLS trust policy or implement the blocked Agent transport path without an explicit owner decision.
+- Continue the source/specification audit and safe correctness work while advancing DEC-088 PQC implementation; no additional owner TLS decision is pending.
 
 
 ## Credential-backed operation race review — 2026-12-05
