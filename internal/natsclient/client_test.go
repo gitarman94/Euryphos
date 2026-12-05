@@ -39,9 +39,11 @@ func TestNewTLSConfigUsesRoutingSNIAndMandatoryIdentityVerifier(t *testing.T) {
 		ClientCertificatePEM:certificate, ClientPrivateKeyPEM:key, TrustedRootsPEM:roots,
 	})
 	if err != nil { t.Fatal(err) }
-	if config.MinVersion != tls.VersionTLS13 { t.Fatalf("TLS minimum = %d, want TLS 1.3", config.MinVersion) }
+	if config.MinVersion != tls.VersionTLS13 || config.MaxVersion != tls.VersionTLS13 {
+		t.Fatalf("TLS range = %d..%d, want TLS 1.3 only", config.MinVersion, config.MaxVersion)
+	}
 	if len(config.CurvePreferences) != 1 || config.CurvePreferences[0] != tls.SecP384r1MLKEM1024 {
-		t.Fatalf("TLS key exchanges = %v, want only SecP384r1MLKEM1024", config.CurvePreferences)
+		t.Fatalf("TLS key-exchange groups = %v, want only P-384 + ML-KEM-1024", config.CurvePreferences)
 	}
 	if config.ServerName != "nats.example.test" { t.Fatalf("TLS SNI = %q", config.ServerName) }
 	if config.InsecureSkipVerify { t.Fatal("private Master-to-NATS TLS must retain standard certificate verification") }
