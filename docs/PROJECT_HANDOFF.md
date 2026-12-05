@@ -2239,3 +2239,7 @@ Code and tests are pushed to main in commit `14f095c0f011e8d5a80e70f2b89299c3fb2
 ## Inventory ordering integrity — 2026-12-05
 
 A delayed/retried Agent inventory post could previously replace a newer category snapshot because ingestion always applied the request body regardless of its observation timestamp. The API now reads the current category timestamp inside the transaction and rejects older snapshots with HTTP 409 `stale_inventory_snapshot` before writing history or normalized inventory. A protocol regression verifies the newest payload remains current and no extra history row is written. This is per-category ordering; server-side heartbeat/receipt timestamps remain authoritative for connectivity.
+
+## Device-list operator context — 2026-12-05
+
+A focused Console improvement is under review on branch `feat/device-list-operator-context`: device search includes IP and hardware identity fields; the list surfaces hostname, IP, OS, directory, connection state, last-online and last-boot values. Internal database sequence is no longer the leading display column. API regression tests cover IP-based search and the additional list fields. Enrollment still has a known pending/manual-approval implementation mismatch against the owner-approved bootstrap flow; this change deliberately does not mask or silently alter that security boundary.

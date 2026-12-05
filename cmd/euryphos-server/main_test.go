@@ -209,6 +209,7 @@ func TestSQLiteServerAgentProtocol(t *testing.T) {
 	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+enrollment.DeviceID+"/approve", "admin-test-token", `{}`, http.StatusOK)
 	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+enrollment.DeviceID+"/heartbeat", enrollment.DeviceToken,
 		`{"hostname":"test-linux","os_family":"linux","os_version":"Debian 13"}`, http.StatusOK)
+	if _, err := db.Exec(`UPDATE devices SET local_ip='192.0.2.44', serial_number='SN-TEST-44', manufacturer='Example', model='Test VM', last_boot='2026-12-01T08:30:00Z' WHERE id=?`, enrollment.DeviceID); err != nil { t.Fatal(err) }
 	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+enrollment.DeviceID+"/inventory", enrollment.DeviceToken,
 		`{"category":"system","payload":{"cpu":"test-cpu","memory_bytes":8192},"observed_at":"2026-11-24T12:00:00Z"}`, http.StatusAccepted)
 	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+enrollment.DeviceID+"/inventory", enrollment.DeviceToken,
@@ -275,10 +276,11 @@ func TestSQLiteServerAgentProtocol(t *testing.T) {
 	if !strings.Contains(string(devices), `"hostname":"test-linux"`) || !strings.Contains(string(devices), `"status":"approved"`) {
 		t.Fatalf("device inventory not visible through admin API: %s", devices)
 	}
+	if !strings.Contains(string(devices), `"local_ip":"192.0.2.44"`) || !strings.Contains(string(devices), `"last_boot":"2026-12-01T08:30:00Z"`) { t.Fatalf("device list omitted operator context: %s", devices) }
 	if !strings.Contains(string(devices), `"connection_state":"online"`) || !strings.Contains(string(devices), `"first_connected_at":`) || !strings.Contains(string(devices), `"last_connected_at":`) {
 		t.Fatalf("server-derived endpoint connection state is missing: %s", devices)
 	}
-	filtered := performRequest(t, handler, http.MethodGet, "/api/v1/devices?q=test&status=approved&os_family=linux&page=1&page_size=1&connection_state=online&sort=hostname&direction=desc", "admin-test-token", "", http.StatusOK)
+	filtered := performRequest(t, handler, http.MethodGet, "/api/v1/devices?q=192.0.2.44&status=approved&os_family=linux&page=1&page_size=1&connection_state=online&sort=hostname&direction=desc", "admin-test-token", "", http.StatusOK)
 	if !strings.Contains(string(filtered), `"total":1`) || !strings.Contains(string(filtered), `"page_size":1`) || !strings.Contains(string(filtered), `"hostname":"test-linux"`) {
 		t.Fatalf("device search/filter/pagination failed: %s", filtered)
 	}
