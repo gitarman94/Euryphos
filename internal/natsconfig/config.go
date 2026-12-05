@@ -75,11 +75,16 @@ func render(deploymentID, nodeID string) ([]byte, error) {
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "listen: %s\n", strconv.Quote(ListenAddress))
+	b.WriteString("jetstream {\n")
+	b.WriteString("  store_dir: \"/var/lib/nats/jetstream\"\n")
+	b.WriteString("}\n")
 	b.WriteString("tls {\n")
 	fmt.Fprintf(&b, "  cert_file: %s\n", strconv.Quote(serverCertificate))
 	fmt.Fprintf(&b, "  key_file: %s\n", strconv.Quote(serverPrivateKey))
 	fmt.Fprintf(&b, "  ca_file: %s\n", strconv.Quote(trustedRoots))
 	b.WriteString("  verify_and_map: true\n")
+	b.WriteString("  min_version: \"1.3\"\n")
+	b.WriteString("  curve_preferences: [\"SecP384r1MLKEM1024\"]\n")
 	b.WriteString("  timeout: 2\n")
 	b.WriteString("}\n")
 	b.WriteString("authorization {\n")

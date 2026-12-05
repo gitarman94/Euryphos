@@ -127,7 +127,7 @@ func ConnectAndProbe(config Config) (*nats.Conn, error) {
 		nats.Secure(tlsConfig),
 		nats.Timeout(defaultConnectTimeout),
 		nats.FlusherTimeout(defaultFlushTimeout),
-		nats.MaxReconnects(5),
+		nats.MaxReconnects(-1),
 		nats.ReconnectWait(time.Second),
 		nats.ReconnectJitter(250*time.Millisecond, 250*time.Millisecond),
 		nats.Name("Euryphos Master"),
