@@ -118,6 +118,7 @@ func run() error {
 		}
 	}
 	bootstrapToken := strings.TrimSpace(os.Getenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN"))
+	_ = os.Unsetenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN")
 	if bootstrapToken != "" && (len(bootstrapToken) < 32 || len(bootstrapToken) > 256) {
 		return errors.New("EURYPHOS_AGENT_BOOTSTRAP_TOKEN must contain 32 to 256 characters")
 	}
