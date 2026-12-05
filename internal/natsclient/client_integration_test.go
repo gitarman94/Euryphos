@@ -249,7 +249,8 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 		t.Fatal("could not load integration test root certificate")
 	}
 	noClientCertificate := &tls.Config{
-		MinVersion: tls.VersionTLS12,
+		MinVersion: tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024},
 		RootCAs: roots,
 		ServerName: DefaultServerName,
 	}
