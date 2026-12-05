@@ -13,7 +13,7 @@ This is the detailed continuation reference for architecture decisions, implemen
 
 Earlier merged milestones remain: PR #57 adds the topology-aware Master-to-NATS client; PR #58 extracts inventory/group handling and fixes dynamic-membership cleanup; PR #61 adds atomic last-administrator protection. These do **not** mean remote NATS listener provisioning, Agent WSS, NATS clustering, JetStream business messaging, remote SQL or arbitrary Setup placement are implemented.
 
-The Agent DEC-085 trust conflict remains unresolved. Agent PR [#13](https://github.com/gitarman94/Euryphos-Agent/pull/13) is still a draft: its custom verifier uses `InsecureSkipVerify=true`, which conflicts with the current approved `InsecureSkipVerify=false` requirement. Its Go validation passed but its FOSS supply-chain job failed on unresolved/unknown license evidence; do not merge or ship it. No trust-policy change is authorized.
+The former DEC-085 no-DNS broker trust conflict is superseded by DEC-088. The required model is standard TLS DNS SAN verification plus exact SPIFFE URI verification, with `InsecureSkipVerify=false`; Agent PR #13's custom verifier using `InsecureSkipVerify=true` remains rejected and must not be merged. The product now has a mandatory PQC/CNSA 2.0-aligned engineering target and CMMC Level 2/Level 3 control-mapping target; see [SECURITY_BASELINE.md](SECURITY_BASELINE.md). Current Go 1.23 binaries are not PQC-qualified.
 
 | Topic | Snapshot |
 |---|---|
@@ -2243,3 +2243,10 @@ A delayed/retried Agent inventory post could previously replace a newer category
 ## Device-list operator context — 2026-12-05
 
 A focused Console improvement is under review on branch `feat/device-list-operator-context`: device search includes IP and hardware identity fields; the list surfaces hostname, IP, OS, directory, connection state, last-online and last-boot values. Internal database sequence is no longer the leading display column. API regression tests cover IP-based search and the additional list fields. Enrollment still has a known pending/manual-approval implementation mismatch against the owner-approved bootstrap flow; this change deliberately does not mask or silently alter that security boundary.
+
+
+## Enterprise PQC and defense-contractor security — DEC-088 (2026-12-05)
+
+The owner requires enterprise-class security with PQC as a product requirement. The target is CMMC Level 2 control coverage, Level 3-relevant safeguards where practical, and CNSA 2.0-aligned algorithms where the customer's contract/system category requires them. This is not a certification claim.
+
+The new [Security and Cryptographic Baseline](SECURITY_BASELINE.md) defines TLS 1.3, hybrid P-384 + ML-KEM-1024, AES-256-GCM/SHA-384, ML-DSA-87 artifact signing, standard DNS SAN + exact SPIFFE verification, FIPS/CMVP provider requirements, protected key management and qualification gates. The previous DEC-085 no-DNS exception is superseded. `InsecureSkipVerify=true` remains prohibited. Server and Agent currently declare Go 1.23 and are not PQC-ready; toolchain upgrade and end-to-end TLS/provider qualification are outstanding.
