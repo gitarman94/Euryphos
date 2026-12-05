@@ -1874,8 +1874,6 @@ func (s *Server) auditList(w http.ResponseWriter, r *http.Request) {
 			result["has_more"] = false
 			result["next_before_id"] = nil
 		}
-	} else {
-		result["has_more"] = len(items) == pageSize
 	}
 	write(w, http.StatusOK, result)
 }
