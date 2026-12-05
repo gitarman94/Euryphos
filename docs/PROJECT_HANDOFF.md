@@ -2253,3 +2253,6 @@ A focused Console improvement is under review on branch `feat/device-list-operat
 
 
 **Handshake qualification added:** the pinned real-NATS integration test now reads `Conn.TLSConnectionState()` after the authorized mTLS probe and fails unless the actual negotiated version is TLS 1.3 and the negotiated key-exchange group is exactly `SecP384r1MLKEM1024`. This converts the configured-profile assertion into an on-wire regression check. AES-256-GCM negotiation remains a separate unimplemented enforcement gate.
+
+
+**PR #70 CI evidence update (2026-12-05):** Go module tidy, `go test ./...`, `go vet ./...`, installer/deployment safety checks, Linux release packaging, pinned real-NATS mTLS/subject-authorization integration, TLS 1.3 + exact `SecP384r1MLKEM1024` negotiated-state assertion, and the FOSS SBOM/license/vulnerability workflow have passed on the current branch head. Server, PKI helper and workstation Setup builds/cross-builds were still running at the last check. Merge remains blocked until all build steps complete and the final workflow conclusion is success.
