@@ -1180,7 +1180,7 @@ The Server now reloads and re-verifies the current password hash after any legac
 
 ### P0.6.2 — ML-DSA-87 artifact-signing primitives — IN PROGRESS
 
-- Server PR #71: purpose-bound detached ML-DSA-87 signatures for policy, instruction, update-manifest and release-manifest purposes; context binds protocol version, purpose and key ID; verification pins the caller-selected trusted key ID/purpose. Draft, CI pending.
+- Server PR #73 merged: purpose-bound detached ML-DSA-87 signatures for policy, instruction, update-manifest and release-manifest purposes; context binds protocol version, purpose and key ID; verification pins the caller-selected trusted key ID/purpose. Unit tests, vet, all builds/cross-builds and FOSS supply-chain CI passed.
 - Agent PR #19: strict JSON envelope parser and matching ML-DSA-87 verification; rejects duplicate/unknown/missing fields, trailing data, oversized envelopes, non-canonical base64, wrong key/purpose and unsupported parameter sets. Draft, CI pending.
 - Not integrated into live artifact/policy/instruction/update flows. Key custody, trust distribution, rotation/revocation, canonical schemas, replay/rollback prevention, HSM/KMS and release provenance integration remain required.
 
