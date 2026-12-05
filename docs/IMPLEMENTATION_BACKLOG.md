@@ -1131,3 +1131,8 @@ The Server now reloads and re-verifies the current password hash after any legac
 ## Audit API scale and query controls — 2026-12-05
 
 **Classification: IMPLEMENTED; CI pending.** Extended `GET /api/v1/audit` with stable keyset pagination using `before_id` and `limit`, returning `has_more` and `next_before_id`. Added exact `actor_id` filtering and RFC3339Nano `from` (inclusive) / `to` (exclusive) time bounds. Cursor requests reject invalid IDs and cannot be combined with offset-page parameters. Existing page/page_size and limit behavior remains available. The cursor query uses the audit table's integer primary key ordering and avoids increasingly expensive OFFSET scans for deep history. Regression coverage checks monotonic cursors, no duplicate rows, actor/time filtering, and invalid parameter combinations. CI pending on `14f095c0f011e8d5a80e70f2b89299c3fb22ae84`.
+
+
+## Out-of-order inventory protection — 2026-12-05
+
+**Classification: DATA-INTEGRITY FIX; CI pending.** Inventory ingestion now compares an incoming category snapshot's observation timestamp with the currently stored snapshot before writing history or normalized fields. An older delayed snapshot receives HTTP 409 (`stale_inventory_snapshot`) and cannot roll current device facts backward or create a misleading history entry. Added protocol regression coverage verifying both current payload and history remain unchanged after a stale submission. The check is per device/category; server receipt timestamps and heartbeat state remain server-derived.
