@@ -1,6 +1,6 @@
 # Euryphos — Project Context and Continuation Handoff
 
-**Snapshot:** 2026-12-03  
+**Snapshot:** 2026-12-05  
 **Repository:** `gitarman94/Euryphos` — central server  
 **Companion:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent)  
 **Status:** Early development; not production-ready.
@@ -9,9 +9,11 @@ This is the detailed continuation reference for architecture decisions, implemen
 
 ## Read this first — current project position
 
-**Latest work (2026-12-03):** Server PR [#57](https://github.com/gitarman94/Euryphos/pull/57) is **merged** (commit `7d3836453ccd863d2ab890db4e0cb585b6369a12`): the Master-to-NATS client supports a protected topology endpoint, SNI/server name and exact broker SPIFFE allowlist while retaining standard TLS verification. Server PR [#58](https://github.com/gitarman94/Euryphos/pull/58) is **merged**: inventory persistence and group handlers were extracted into `inventory.go` and `groups.go`, including the dynamic-membership cleanup regression fix and corrected FOSS SBOM/license evidence workflow. Server PR [#61](https://github.com/gitarman94/Euryphos/pull/61) is **merged** (commit `450d35e88bcc6a9422f7527ccaf52f82ae5d3127`): last-active-administrator protection is now part of a single conditional SQLite update; tests cover last-admin rejection and concurrent disable requests. Both CI workflows passed on the final PR #61 head.
+**Latest work (2026-12-05):** Server PR [#65](https://github.com/gitarman94/Euryphos/pull/65) is **merged** as `730a50b5f02ad8062d1b00a46c63f76e66c55a95`; it prevents password resets from changing disabled accounts after a stale preflight. Follow-up main commits `bc4e805faa2c3f1183b7a08ea68bbf2d7ceb536b` and `2c4023fb85fa6827d80d2ee39f45d445d7de3ab3` harden account transitions: enable is a conditional first write, disable preserves the acting administrator ID before revoking sessions, and regression tests cover duplicate enable auditing and self-disable audit attribution. Full Server validation and FOSS supply-chain checks passed in [run 47517895118](https://github.com/gitarman94/Euryphos/actions/runs/47517895118).
 
-The merged Master client work does **not** mean remote NATS listener provisioning, Agent WSS, NATS clustering, JetStream business messaging, remote SQL or arbitrary Setup placement are implemented. The persistent Agent NATS/WSS runtime remains unimplemented. Agent DEC-085 remains blocked by the owner-approved no-DNS-name-match requirement together with `InsecureSkipVerify=false`; the Agent draft PR [#13](https://github.com/gitarman94/Euryphos-Agent/pull/13) uses an unapproved `InsecureSkipVerify=true` custom verifier and must not be merged or shipped. Normal heartbeat/check-in and full inventory intervals remain open owner decisions.
+Earlier merged milestones remain: PR #57 adds the topology-aware Master-to-NATS client; PR #58 extracts inventory/group handling and fixes dynamic-membership cleanup; PR #61 adds atomic last-administrator protection. These do **not** mean remote NATS listener provisioning, Agent WSS, NATS clustering, JetStream business messaging, remote SQL or arbitrary Setup placement are implemented.
+
+The Agent DEC-085 trust conflict remains unresolved. Agent PR [#13](https://github.com/gitarman94/Euryphos-Agent/pull/13) is still a draft: its custom verifier uses `InsecureSkipVerify=true`, which conflicts with the current approved `InsecureSkipVerify=false` requirement. Its Go validation passed but its FOSS supply-chain job failed on unresolved/unknown license evidence; do not merge or ship it. No trust-policy change is authorized.
 
 | Topic | Snapshot |
 |---|---|
@@ -2208,3 +2210,13 @@ The initial PR #58 run failed from malformed Go string concatenation in the corr
 ## Disabled-account password-reset guard — 2026-12-03
 
 **Classification: FIX.** Password reset previously checked whether the target account was disabled before beginning its write transaction, then updated the password without repeating that condition. A concurrent disable could therefore race the preflight. The password update is now the first conditional write (`WHERE id=? AND disabled=0`); session revocation and success auditing occur only after that update succeeds. Added `TestPasswordResetRejectsDisabledAccountWithoutChangingCredential`, which verifies a disabled account's password hash is unchanged and no successful reset audit is written. Fresh CI is required before merge. The acting administrator ID is captured before session revocation, preserving audit attribution when an administrator resets their own password.
+
+
+## Continuation checkpoint — 2026-12-05
+
+- Current Server main after the account-transition fixes: `2c4023fb85fa6827d80d2ee39f45d445d7de3ab3`.
+- Server CI run [47517895118](https://github.com/gitarman94/Euryphos/actions/runs/47517895118) passed both `validate` and `supply-chain`.
+- PR #65 merged as `730a50b5f02ad8062d1b00a46c63f76e66c55a95`; disabled-account password resets now use a conditional first write.
+- Follow-up fixes use a conditional first write for account enable, preserve actor attribution when an administrator disables their own account, and test that repeated enable requests do not create duplicate success audit events.
+- Agent PR #13 remains draft and blocked: Go validation passes, but its FOSS supply-chain job fails. Its proposed `InsecureSkipVerify=true` verifier still requires explicit owner approval and must not be merged.
+- Continue P0.1 source/specification audit and safe Server-side correctness work. Do not change DEC-053/DEC-085 TLS trust policy or implement the blocked Agent transport path without an explicit owner decision.
