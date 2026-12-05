@@ -2243,3 +2243,8 @@ A delayed/retried Agent inventory post could previously replace a newer category
 ## Device-list operator context — 2026-12-05
 
 A focused Console improvement is under review on branch `feat/device-list-operator-context`: device search includes IP and hardware identity fields; the list surfaces hostname, IP, OS, directory, connection state, last-online and last-boot values. Internal database sequence is no longer the leading display column. API regression tests cover IP-based search and the additional list fields. Enrollment still has a known pending/manual-approval implementation mismatch against the owner-approved bootstrap flow; this change deliberately does not mask or silently alter that security boundary.
+
+
+## Master NATS durability foundation — 2026-12-05
+
+**Implemented on `feat/master-nats-reconnect-resilience`; CI pending.** The internal NATS service configuration now enables JetStream with persistent storage under `/var/lib/nats/jetstream`; the systemd unit provisions a private `nats` state directory. The Master client now retries a dropped established broker session indefinitely using NATS reconnect jitter rather than abandoning the connection after five attempts. Startup still requires an initial authenticated mTLS health-probe success, and health remains degraded while disconnected. This enables the broker's durable-storage capability but does not yet create Euryphos streams, consumers, Object Store buckets, business publishers/subscribers or Agent WSS transport. Stream/consumer topology and storage quotas remain unselected engineering details; the Agent-edge TLS verifier conflict remains blocked by the explicit owner policy and DEC-053.
