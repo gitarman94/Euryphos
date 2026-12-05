@@ -2253,3 +2253,10 @@ A focused Console improvement is under review on branch `feat/device-list-operat
 
 
 **Handshake qualification added:** the pinned real-NATS integration test now reads `Conn.TLSConnectionState()` after the authorized mTLS probe and fails unless the actual negotiated version is TLS 1.3 and the negotiated key-exchange group is exactly `SecP384r1MLKEM1024`. This converts the configured-profile assertion into an on-wire regression check. AES-256-GCM negotiation remains a separate unimplemented enforcement gate.
+
+
+## ML-DSA-87 manifest-signing primitive — 2026-12-05
+
+**Implemented on stacked branch `security/mldsa87-manifest-signing` (draft PR #71).** Added a Go-native FIPS 204 ML-DSA-87 detached-signature primitive. Signature context binds the protocol version, artifact purpose (policy, instruction, update manifest, release manifest) and signer key ID. Verification requires the caller to provide the expected trusted key ID and purpose; envelope metadata cannot select a trust key. The package rejects unsupported parameter sets, unknown purposes, malformed metadata/signatures and empty/oversized manifests. Unit tests cover round-trip, payload tampering, cross-purpose reuse, wrong key IDs and malformed envelopes.
+
+**Not integrated:** canonical manifest encoding/schema, trusted-key registry, signer key custody, key rotation/revocation, anti-replay/anti-rollback policy, release pipeline, policy/instruction delivery, Agent-side verification, HSM/KMS integration and FIPS profile runtime qualification. The primitive signs the exact caller-provided bytes; it does not by itself make any live product artifact signed or trusted. Go 1.27.5 / certified Go Cryptographic Module v1.26.0 remains the post-2026-12-08 FIPS-profile update.
