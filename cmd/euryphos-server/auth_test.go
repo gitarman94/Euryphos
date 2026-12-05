@@ -411,3 +411,74 @@ func TestEnableUserAuditsOnlyConditionalStateTransition(t *testing.T) {
 		t.Fatalf("enable success audit count = %d, want exactly one", enableAudits)
 	}
 }
+
+
+func TestConfirmAuthenticatedUserRejectsChangedCredentialsAndRole(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "auth-state-race.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	server := &Server{db: db, testAdminToken: "auth-state-race-token"}
+	handler := securityHeaders(routes(server))
+	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
+		`{"username":"race-admin","password":"race-admin-password"}`, http.StatusOK)
+
+	var userID, originalHash string
+	if err := db.QueryRowContext(ctx, "SELECT id,password_hash FROM users WHERE username='race-admin'").Scan(&userID, &originalHash); err != nil {
+		t.Fatal(err)
+	}
+	updatedHash, err := hashPassword("replacement-password-for-race")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "UPDATE users SET password_hash=? WHERE id=?", updatedHash, userID); err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := confirmAuthenticatedUser(ctx, tx, userID, originalHash, false); err == nil {
+		t.Fatal("stale password verifier was accepted after reset")
+	}
+	_ = tx.Rollback()
+
+	tx, err = db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := confirmAuthenticatedUser(ctx, tx, userID, updatedHash, false); err != nil {
+		t.Fatalf("current administrator verifier was rejected: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := db.ExecContext(ctx, "UPDATE users SET role='enroller' WHERE id=?", userID); err != nil {
+		t.Fatal(err)
+	}
+	tx, err = db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := confirmAuthenticatedUser(ctx, tx, userID, updatedHash, false); err == nil {
+		t.Fatal("administrator login accepted after role was changed")
+	}
+	_ = tx.Rollback()
+
+	tx, err = db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := confirmAuthenticatedUser(ctx, tx, userID, updatedHash, true); err != nil {
+		t.Fatalf("enrollment credential rejected for active enroller: %v", err)
+	}
+	_ = tx.Rollback()
+}
