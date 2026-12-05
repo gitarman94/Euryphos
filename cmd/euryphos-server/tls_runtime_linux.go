@@ -91,7 +91,9 @@ func loadAgentAPIMTLSConfigFromStore(store *pki.ProtectedStore, identity pki.Ide
 		return nil, errors.New("protected endpoint device trust bundle contains no trusted certificates")
 	}
 	return &tls.Config{
-		MinVersion: tls.VersionTLS12,
+		MinVersion: tls.VersionTLS13,
+		MaxVersion: tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024},
 		Certificates: []tls.Certificate{pair},
 		ClientAuth: tls.RequireAndVerifyClientCert,
 		ClientCAs: clientRoots,

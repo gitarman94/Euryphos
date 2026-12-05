@@ -35,6 +35,7 @@ type Server struct {
 	db                      *sql.DB
 	natsConn                *nats.Conn
 	testAdminToken          string // Set only by tests; production startup never configures a bearer administrator.
+	agentBootstrapTokenHash string
 	onlineGrace             time.Duration
 	jobStaleAfter           time.Duration
 	onlineGraceEnvOverride  bool
@@ -116,6 +117,11 @@ func run() error {
 			return fmt.Errorf("SQLite schema initialization/upgrade failed: %w", err)
 		}
 	}
+	bootstrapToken := strings.TrimSpace(os.Getenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN"))
+	_ = os.Unsetenv("EURYPHOS_AGENT_BOOTSTRAP_TOKEN")
+	if bootstrapToken != "" && (len(bootstrapToken) < 32 || len(bootstrapToken) > 256) {
+		return errors.New("EURYPHOS_AGENT_BOOTSTRAP_TOKEN must contain 32 to 256 characters")
+	}
 	config, err := NewConfigManager(ctx, db)
 	if err != nil {
 		return fmt.Errorf("load server configuration: %w", err)
@@ -195,6 +201,7 @@ func run() error {
 		return errors.New("EURYPHOS_AGENT_MTLS_LISTEN must use an address separate from the mandatory HTTPS application listener")
 	}
 	s := &Server{db: db, natsConn: natsConnection, dbPath: dbPath,
+		agentBootstrapTokenHash: func() string { if bootstrapToken == "" { return "" }; return hash(bootstrapToken) }(),
 		backupDir: env("EURYPHOS_BACKUP_DIR", "/var/lib/euryphos/backups"),
 		config: config, onlineGrace: time.Duration(graceSeconds) * time.Second,
 		jobStaleAfter: time.Duration(jobStaleSeconds) * time.Second,
@@ -2328,7 +2335,7 @@ func (s *Server) jobResult(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusBadRequest, response{"error": "invalid_claim_id"})
 		return
 	}
-	allowed := map[string]bool{"started": true, "succeeded": true, "failed": true, "cancelled": true}
+	allowed := map[string]bool{"started": true, "succeeded": true, "failed": true, "cancelled": true, "indeterminate": true}
 	if !allowed[in.Status] {
 		write(w, http.StatusBadRequest, response{"error": "invalid_status"})
 		return

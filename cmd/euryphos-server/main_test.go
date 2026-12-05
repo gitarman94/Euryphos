@@ -185,14 +185,14 @@ func TestSQLiteServerAgentProtocol(t *testing.T) {
 		t.Fatalf("run migrations: %v", err)
 	}
 
-	server := &Server{db: db, testAdminToken: "admin-test-token"}
+	server := &Server{db: db, testAdminToken: "admin-test-token", agentBootstrapTokenHash: hash("test-agent-bootstrap-token-0123456789")}
 	handler := securityHeaders(routes(server))
 		setupBody := `{"username":"test-admin","password":"correct-horse-battery"}`
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusConflict)
 
-	// Agent enrollment uses a named user credential and receives a per-device secret.
-	enrollResponse := performRequest(t, handler, http.MethodPost, "/api/v1/enrollment", "", `{"username":"test-admin","password":"correct-horse-battery","hostname":"test-linux","os_family":"linux","os_version":"Debian 13"}`, http.StatusCreated)
+	// Restricted bootstrap creates an approved device identity without an administrator sign-in or approval queue.
+	enrollResponse := performRequest(t, handler, http.MethodPost, "/api/v1/enrollment", "test-agent-bootstrap-token-0123456789", `{"hostname":"test-linux","os_family":"linux","os_version":"Debian 13"}`, http.StatusCreated)
 	var enrollment struct {
 		DeviceID    string `json:"device_id"`
 		DeviceToken string `json:"device_token"`
@@ -201,12 +201,12 @@ func TestSQLiteServerAgentProtocol(t *testing.T) {
 	if err := json.Unmarshal(enrollResponse, &enrollment); err != nil {
 		t.Fatalf("decode enrollment response: %v", err)
 	}
-	if enrollment.DeviceID == "" || enrollment.DeviceToken == "" || enrollment.Status != "pending_approval" {
+	if enrollment.DeviceID == "" || enrollment.DeviceToken == "" || enrollment.Status != "approved" {
 		t.Fatalf("unexpected enrollment response: %s", enrollResponse)
 	}
 
-	// Administrator approves the new endpoint; the device secret then authorizes it.
-	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+enrollment.DeviceID+"/approve", "admin-test-token", `{}`, http.StatusOK)
+	// The issued per-device credential is independent of the shared bootstrap secret.
+	performRequest(t, handler, http.MethodPost, "/api/v1/enrollment", "wrong-bootstrap-token", `{"hostname":"blocked","os_family":"linux"}`, http.StatusUnauthorized)
 	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+enrollment.DeviceID+"/heartbeat", enrollment.DeviceToken,
 		`{"hostname":"test-linux","os_family":"linux","os_version":"Debian 13"}`, http.StatusOK)
 	if _, err := db.Exec(`UPDATE devices SET local_ip='192.0.2.44', serial_number='SN-TEST-44', manufacturer='Example', model='Test VM', last_boot='2026-12-01T08:30:00Z' WHERE id=?`, enrollment.DeviceID); err != nil { t.Fatal(err) }
@@ -3085,4 +3085,48 @@ func TestAuditCursorPaginationAndFilters(t *testing.T) {
 	performRequest(t, handler, http.MethodGet, "/api/v1/audit?before_id=0", "audit-cursor-token", "", http.StatusBadRequest)
 	performRequest(t, handler, http.MethodGet, "/api/v1/audit?before_id=10&page=1", "audit-cursor-token", "", http.StatusBadRequest)
 	performRequest(t, handler, http.MethodGet, "/api/v1/audit?from=not-a-time", "audit-cursor-token", "", http.StatusBadRequest)
+}
+
+func TestAgentEnrollmentFailsClosedWithoutBootstrapConfiguration(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "bootstrap-disabled.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
+
+	handler := securityHeaders(routes(&Server{db: db}))
+	performRequest(t, handler, http.MethodPost, "/api/v1/enrollment",
+		"test-agent-bootstrap-token-0123456789",
+		`{"hostname":"blocked-host","os_family":"linux","os_version":"Debian 13"}`,
+		http.StatusServiceUnavailable)
+	var count int
+	if err := db.QueryRow("SELECT count(*) FROM devices").Scan(&count); err != nil { t.Fatal(err) }
+	if count != 0 { t.Fatalf("enrollment created %d devices while bootstrap is disabled", count) }
+}
+
+func TestJobResultAcceptsIndeterminateCrashRecoveryOutcome(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "job-indeterminate.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
+	if _, err := db.Exec("INSERT INTO devices(id,status,token_hash) VALUES('device-indeterminate','approved',?)", hash("device-indeterminate-token")); err != nil { t.Fatal(err) }
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+	created := performRequest(t, handler, http.MethodPost, "/api/v1/jobs", "admin-test-token",
+		`{"action":"inventory.refresh","device_ids":["device-indeterminate"]}`, http.StatusAccepted)
+	var job struct { JobID string `json:"job_id"` }
+	if err := json.Unmarshal(created, &job); err != nil { t.Fatal(err) }
+	next := performRequest(t, handler, http.MethodGet, "/api/v1/devices/device-indeterminate/jobs/next", "device-indeterminate-token", "", http.StatusOK)
+	var delivery struct { Job *struct { ClaimID string `json:"claim_id"` } `json:"job"` }
+	if err := json.Unmarshal(next, &delivery); err != nil { t.Fatal(err) }
+	if delivery.Job == nil || delivery.Job.ClaimID == "" { t.Fatalf("job was not claimed: %s", next) }
+	performRequest(t, handler, http.MethodPost, "/api/v1/devices/device-indeterminate/jobs/"+job.JobID+"/result",
+		"device-indeterminate-token",
+		`{"claim_id":"`+delivery.Job.ClaimID+`","status":"indeterminate","error":"agent_interrupted_outcome_unknown","result":{"message":"Agent restarted during execution"}}`,
+		http.StatusOK)
+	var status string
+	if err := db.QueryRow("SELECT status FROM job_targets WHERE job_id=? AND device_id='device-indeterminate'", job.JobID).Scan(&status); err != nil { t.Fatal(err) }
+	if status != "indeterminate" { t.Fatalf("target status = %q, want indeterminate", status) }
 }

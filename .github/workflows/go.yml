@@ -361,7 +361,6 @@ jobs:
           path: |
             go.mod
             go.sum
-
   supply-chain:
     runs-on: ubuntu-latest
     timeout-minutes: 45

@@ -146,11 +146,11 @@ The Agent verifies the NATS broker certificate using standard PKIX chain, validi
 
 ### 3.2 Enrollment and identity
 
-The Agent installer provisions the public NATS trust chain, the XML configuration file and a reusable shared bootstrap credential. The same enrollment path works for Configuration Manager/software distribution, manual installation and non-domain-joined endpoints. It does not depend on a Configuration Manager-to-Euryphos API integration or per-machine token delivery.
+The Agent installer provisions the public NATS trust chain, XML configuration and reusable shared bootstrap credential. The same enrollment path supports Configuration Manager/software distribution, manual installation and non-domain-joined endpoints, without a Configuration Manager-to-Euryphos API integration or per-machine secret delivery. The current transitional HTTPS enrollment endpoint accepts the credential in a bearer header; the Server reads it from `EURYPHOS_AGENT_BOOTSTRAP_TOKEN` in its protected environment file. The configured value must contain 32–256 characters. An unset value disables enrollment, and invalid credentials are rejected and audited. Never place the credential in URLs, logs, or the Agent's persistent configuration.
 
 The package credential is extractable and is restricted to first enrollment. It authorizes the creation of a new device identity and receipt of the response associated with that enrollment request. It does not authorize normal device communication, fleet-data access, commands to other devices or Agent-to-Agent communication.
 
-After the Server validates the bootstrap request, it assigns the permanent Euryphos device UUID. The Agent generates its private key locally and submits a CSR bound to that UUID. The Server validates the CSR and issues the endpoint's individual X.509 certificate. The private key remains on the endpoint. Successful authorized enrollment makes the device available in the fleet without a second manual approval step.
+After the Server validates the bootstrap request, it assigns the permanent Euryphos device UUID and creates the device as approved in the same SQLite transaction as its enrollment audit event. The Agent generates its private key locally and submits a CSR bound to that UUID. The Server validates the CSR and issues the endpoint's individual X.509 certificate. The private key remains on the endpoint. No separate manual approval step is used. The current HTTP polling path still returns a per-device bearer credential as a transitional mechanism; that credential is distinct from the shared bootstrap secret and is not the approved normal NATS identity. It will be retired when the NATS Agent message path is complete.
 
 ### 3.3 Device identity
 

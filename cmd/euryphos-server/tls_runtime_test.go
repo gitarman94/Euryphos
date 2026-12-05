@@ -31,7 +31,8 @@ func TestSelfSignedBrowserTLSConfigAcceptsProvisionedLeafAndPinsName(t *testing.
 	if err != nil { t.Fatal(err) }
 	config, err := selfSignedBrowserTLSConfigFromMaterial(material.CertificatePEM,material.PrivateKeyPEM,"console.example.test",now)
 	if err != nil { t.Fatalf("valid self-signed HTTPS leaf rejected: %v",err) }
-	if config.MinVersion != tls.VersionTLS12 { t.Fatalf("TLS minimum=%d, want TLS 1.2",config.MinVersion) }
+	if config.MinVersion != tls.VersionTLS13 || config.MaxVersion != tls.VersionTLS13 { t.Fatalf("TLS version range=%d-%d, want TLS 1.3 only",config.MinVersion,config.MaxVersion) }
+	if len(config.CurvePreferences) != 1 || config.CurvePreferences[0] != tls.X25519MLKEM768 { t.Fatalf("TLS key exchanges=%v, want only X25519MLKEM768",config.CurvePreferences) }
 	if config.Certificates[0].Leaf == nil { t.Fatal("self-signed leaf was not parsed into TLS configuration") }
 	if err := config.Certificates[0].Leaf.VerifyHostname("wrong.example.test"); err == nil {
 		t.Fatal("self-signed server certificate unexpectedly verified for another hostname")
@@ -69,8 +70,11 @@ func TestBrowserTLSConfigFromMaterial(t *testing.T) {
 	if err != nil {
 		t.Fatalf("browserTLSConfigFromMaterial() error = %v", err)
 	}
-	if config.MinVersion != tls.VersionTLS12 {
-		t.Fatalf("TLS minimum = %d, want TLS 1.2", config.MinVersion)
+	if config.MinVersion != tls.VersionTLS13 || config.MaxVersion != tls.VersionTLS13 {
+		t.Fatalf("TLS version range = %d-%d, want TLS 1.3 only", config.MinVersion, config.MaxVersion)
+	}
+	if len(config.CurvePreferences) != 1 || config.CurvePreferences[0] != tls.X25519MLKEM768 {
+		t.Fatalf("TLS key exchanges = %v, want only X25519MLKEM768", config.CurvePreferences)
 	}
 	if len(config.Certificates) != 1 || config.Certificates[0].Leaf == nil {
 		t.Fatal("validated browser certificate was not installed in TLS config")

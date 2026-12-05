@@ -1154,13 +1154,16 @@ func sessionUserID(r *http.Request, db *sql.DB) string {
 
 func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Username  string `json:"username"`
-		Password  string `json:"password"`
 		Hostname  string `json:"hostname"`
 		OSFamily  string `json:"os_family"`
 		OSVersion string `json:"os_version"`
 	}
 	if !decode(w, r, &in) {
+		return
+	}
+	bootstrap := token(r)
+	if s.agentBootstrapTokenHash == "" {
+		write(w, http.StatusServiceUnavailable, response{"error": "agent_bootstrap_not_configured"})
 		return
 	}
 	failures, err := loginFailures(r.Context(), s.db, r, "auth.enrollment.failure")
@@ -1172,53 +1175,37 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusTooManyRequests, response{"error": "enrollment_rate_limited"})
 		return
 	}
-	user, err := loadUserByUsername(r.Context(), s.db, in.Username)
-	authenticated := err == nil && !user.Disabled && (user.Role == "admin" || user.Role == "enroller")
-	if authenticated {
-		var upgradeErr error
-		authenticated, upgradeErr = verifyAndUpgradePassword(r.Context(), s.db, user.ID, user.PasswordHash, in.Password)
-		if upgradeErr != nil {
-			log.Printf("password verifier upgrade failed for user %q during enrollment: %v", user.ID, upgradeErr)
-		}
+	if !constantHashMatch(s.agentBootstrapTokenHash, bootstrap) {
+		_ = auditEvent(r.Context(), s.db, r, "bootstrap", "", "auth.enrollment.failure", "denied", "enrollment", "", map[string]any{"reason": "invalid_bootstrap_credential"})
+		write(w, http.StatusUnauthorized, response{"error": "invalid_bootstrap_credential"})
+		return
 	}
-	if !authenticated {
-		_ = auditEvent(r.Context(), s.db, r, "user", strings.TrimSpace(in.Username),
-			"auth.enrollment.failure", "denied", "enrollment", "", map[string]any{"reason": "invalid_credentials"})
-		write(w, http.StatusUnauthorized, response{"error": "invalid_enrollment_credentials"})
+	in.Hostname = strings.TrimSpace(in.Hostname)
+	in.OSFamily = strings.ToLower(strings.TrimSpace(in.OSFamily))
+	in.OSVersion = strings.TrimSpace(in.OSVersion)
+	if in.Hostname == "" || len(in.Hostname) > 255 || len(in.OSFamily) > 32 ||
+		(in.OSFamily != "windows" && in.OSFamily != "linux" && in.OSFamily != "macos") ||
+		len(in.OSVersion) > 256 {
+		write(w, http.StatusBadRequest, response{"error": "invalid_device_facts"})
 		return
 	}
 
 	id := uuid()
 	secret := randomToken()
-	// The verifier may have been upgraded during authentication. Re-read it and
-	// confirm it in the same transaction before minting an enrollment credential.
-	var verifiedHash string
-	if err := s.db.QueryRowContext(r.Context(), "SELECT password_hash FROM users WHERE id=?", user.ID).Scan(&verifiedHash); err != nil {
-		write(w, http.StatusUnauthorized, response{"error": "authenticated_account_unavailable"})
-		return
-	}
-	if !verifyPassword(verifiedHash, in.Password) {
-		write(w, http.StatusUnauthorized, response{"error": "authenticated_account_changed"})
-		return
-	}
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "database_error"})
 		return
 	}
 	defer tx.Rollback()
-	if err := confirmAuthenticatedUser(r.Context(), tx, user.ID, verifiedHash, true); err != nil {
-		write(w, http.StatusUnauthorized, response{"error": "authenticated_account_changed"})
-		return
-	}
 	if _, err := tx.ExecContext(r.Context(),
-		"INSERT INTO devices(id,hostname,os_family,os_version,token_hash) VALUES(?,?,?,?,?)",
+		"INSERT INTO devices(id,hostname,os_family,os_version,token_hash,status) VALUES(?,?,?,?,?,'approved')",
 		id, in.Hostname, in.OSFamily, in.OSVersion, hash(secret)); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "enrollment_failed"})
 		return
 	}
-	if err := auditEvent(r.Context(), tx, r, "user", user.ID, "device.enrolled", "pending_approval",
-		"device", id, map[string]any{"hostname": in.Hostname, "os_family": in.OSFamily}); err != nil {
+	if err := auditEvent(r.Context(), tx, r, "bootstrap", "shared-bootstrap", "device.enrolled", "success",
+		"device", id, map[string]any{"hostname": in.Hostname, "os_family": in.OSFamily, "enrollment": "restricted_bootstrap"}); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "audit_write_failed"})
 		return
 	}
@@ -1226,5 +1213,5 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusInternalServerError, response{"error": "enrollment_commit_failed"})
 		return
 	}
-	write(w, http.StatusCreated, response{"device_id": id, "device_token": secret, "status": "pending_approval"})
+	write(w, http.StatusCreated, response{"device_id": id, "device_token": secret, "status": "approved"})
 }
