@@ -37,6 +37,8 @@ func TestRenderRequiresLoopbackTLSAndURIIdentityMapping(t *testing.T) {
 		"key_file: \"/etc/euryphos/pki/services/nats-internal_service_server/tls.key\"",
 		"ca_file: \"/etc/euryphos/pki/trust/trust-roots.pem\"",
 		"verify_and_map: true",
+		"min_version: \"1.3\"",
+		"curve_preferences: [\"SecP384r1MLKEM1024\"]",
 		"user: \"spiffe://euryphos/deployment-01/master-01/master\"",
 		"publish: { allow: [\"euryphos.v1.health.probe\"] }",
 		"subscribe: { allow: [\"euryphos.v1.health.probe\"] }",
