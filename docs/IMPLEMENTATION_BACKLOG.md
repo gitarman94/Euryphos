@@ -1190,3 +1190,10 @@ The Server now reloads and re-verifies the current password hash after any legac
 - Patch both repos to Go 1.27.5 after the scheduled 2026-12-08 security release; verify the exact certified module snapshot in build metadata.
 - Debian 13 Trixie is vendor-affirmed, not lab-tested, in the Go module OE table. Qualify the actual Proxmox CT/hypervisor environment and all deployed hardware/OS combinations.
 - No FIPS claim until provider, algorithm, protocol, environment and application scope are independently qualified.
+
+
+### P0.6.2 — ML-DSA-87 detached manifest signature primitive (2026-12-05)
+
+**Implemented on branch `security/mldsa87-manifest-signing-clean`; draft PR #73.** Go-native FIPS 204 ML-DSA-87 signing and verification is added for purpose-bound detached signatures. The FIPS 204 context includes protocol version, purpose and key ID; verification pins the expected public key ID and purpose. Supported purposes are policy, instruction, update manifest and release manifest. Unit tests cover valid verification, payload modification, purpose/key-ID mismatch, unsupported algorithms/keys, malformed envelope data, non-canonical base64 and payload limits.
+
+**Remaining:** canonical payload format, trusted-key registry and distribution, private-key custody, key rotation/revocation, replay/rollback protection, Server release/policy/instruction integration, Agent verification, HSM/KMS and production FIPS profile qualification. No artifact is considered signed/trusted until end-to-end integration is complete.
