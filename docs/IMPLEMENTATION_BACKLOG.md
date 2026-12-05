@@ -1154,3 +1154,12 @@ The Server now reloads and re-verifies the current password hash after any legac
 - Select a CMVP-validated module/provider for the FIPS deployment profile; verify certificate scope, operating environments and PQC algorithm coverage. Do not infer validation from algorithm standards or a FIPS mode flag.
 - Complete protected key management, encrypted data-at-rest/backups, PKI revocation/recovery, MFA/RBAC, tamper-evident audit, secure update chain and a CMMC Level 2 / Level 3 control-evidence mapping.
 - Add PQC handshake interoperability, downgrade, performance and fleet-scale qualification. A release may not claim PQC/CNSA/FIPS/CMMC/DoD status without evidence for the exact product build and deployment profile.
+
+
+### P0.6 provider selection evidence update — 2026-12-05
+
+- **Primary candidate:** Go Cryptographic Module v1.26.0, NIST CMVP #5581 (active FIPS 140-3 Level 1). Approved algorithms include AES-GCM, SHA2-384/512, TLS 1.3 KDF, ML-KEM and ML-DSA.
+- **Toolchain dependency:** Go 1.27.5 is scheduled for 2026-12-08 and is documented as carrying the v1.26.0 snapshot. After release, update Server and Agent from 1.27.4 to the patched version, build with `GOFIPS140=certified`, verify build metadata, and qualify.
+- **Secondary candidate:** OpenSSL FIPS Provider 3.5.9, CMVP #5586. It lists ML-KEM, ML-DSA and the P-384 + ML-KEM-1024 hybrid component, but does not itself establish hybrid SSPs or implement full TLS; caller composition and external integration remain in scope. No cgo/provider dependency is approved yet.
+- **Qualification caveats:** both modules are Level 1. Module validation does not validate Euryphos TLS or application behavior. Go's policy requires caller-composed hybrid establishment; Debian 13 is not listed as a tested Go-module environment. Validate exact platform, configuration, entropy, key-management and protocol scope before any FIPS claim.
+- **Status:** research completed; provider/build-profile selection is provisional; production qualification and claims remain blocked.
