@@ -1219,13 +1219,24 @@ func (s *Server) inventory(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	observedAt := in.ObservedAt.UTC().Format(time.RFC3339Nano)
-	var previousPayload string
-	previousErr := tx.QueryRowContext(r.Context(), "SELECT payload FROM device_inventory WHERE device_id=? AND category=?",
-		r.PathValue("id"), in.Category).Scan(&previousPayload)
+	var previousPayload, previousObservedAt string
+	previousErr := tx.QueryRowContext(r.Context(), "SELECT payload,observed_at FROM device_inventory WHERE device_id=? AND category=?",
+		r.PathValue("id"), in.Category).Scan(&previousPayload, &previousObservedAt)
 	unchangedPayload := previousErr == nil && previousPayload == string(in.Payload)
 	if previousErr != nil && !errors.Is(previousErr, sql.ErrNoRows) {
 		write(w, http.StatusInternalServerError, response{"error":"inventory_current_read_failed"})
 		return
+	}
+	if previousErr == nil {
+		previousTime, parseErr := time.Parse(time.RFC3339Nano, previousObservedAt)
+		if parseErr != nil {
+			write(w, http.StatusInternalServerError, response{"error":"stored_inventory_timestamp_invalid"})
+			return
+		}
+		if in.ObservedAt.Before(previousTime) {
+			write(w, http.StatusConflict, response{"error":"stale_inventory_snapshot","current_observed_at":previousObservedAt})
+			return
+		}
 	}
 	historyChanged := previousErr != nil ||
 		!bytes.Equal(inventoryHistoryFingerprint(in.Category, []byte(previousPayload)),
