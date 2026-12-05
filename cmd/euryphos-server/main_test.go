@@ -2991,3 +2991,76 @@ func TestInitialAdministratorBootstrapRejectsRemoteCallers(t *testing.T) {
 		t.Fatalf("remote bootstrap request status = %d, want %d: %s", recorder.Code, http.StatusForbidden, recorder.Body.String())
 	}
 }
+
+
+func TestAuditCursorPaginationAndFilters(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "audit-cursor.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		occurred := time.Date(2026, 12, 1, 12, 0, i, 0, time.UTC).Format(time.RFC3339Nano)
+		if _, err := db.ExecContext(ctx, `INSERT INTO audit_log(
+			occurred_at,actor_type,actor_id,event_type,outcome,target_type,target_id
+		) VALUES(?,?,?,?,?,?,?)`, occurred, "user", "actor-A", "device.inventory.updated", "success", "device", fmt.Sprintf("device-%d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO audit_log(
+		occurred_at,actor_type,actor_id,event_type,outcome,target_type,target_id
+	) VALUES(?,?,?,?,?,?,?)`, "2026-12-01T12:00:00Z", "user", "actor-B", "device.inventory.updated", "success", "device", "other-actor"); err != nil {
+		t.Fatal(err)
+	}
+
+	handler := securityHeaders(apiRoutes(&Server{db: db, testAdminToken: "audit-cursor-token"}))
+	first := performRequest(t, handler, http.MethodGet,
+		"/api/v1/audit?actor_id=actor-A&from=2026-12-01T00:00:00Z&to=2026-12-02T00:00:00Z&before_id=999999&limit=2",
+		"audit-cursor-token", "", http.StatusOK)
+	var page struct {
+		Items []struct { ID int64 `json:"id"`; TargetID string `json:"target_id"` } `json:"items"`
+		Count int `json:"count"`
+		HasMore bool `json:"has_more"`
+		NextBeforeID int64 `json:"next_before_id"`
+	}
+	if err := json.Unmarshal(first, &page); err != nil {
+		t.Fatal(err)
+	}
+	if page.Count != 2 || !page.HasMore || page.NextBeforeID < 1 {
+		t.Fatalf("first cursor page metadata invalid: %s", first)
+	}
+	seen := map[int64]bool{}
+	for _, item := range page.Items {
+		if item.TargetID == "other-actor" || seen[item.ID] {
+			t.Fatalf("first page returned a duplicate or wrong actor: %#v", item)
+		}
+		seen[item.ID] = true
+	}
+	secondURL := fmt.Sprintf("/api/v1/audit?actor_id=actor-A&from=2026-12-01T00:00:00Z&to=2026-12-02T00:00:00Z&before_id=%d&limit=2", page.NextBeforeID)
+	second := performRequest(t, handler, http.MethodGet, secondURL, "audit-cursor-token", "", http.StatusOK)
+	if err := json.Unmarshal(second, &page); err != nil {
+		t.Fatal(err)
+	}
+	if page.Count != 2 || !page.HasMore || page.NextBeforeID >= page.Items[0].ID {
+		t.Fatalf("second cursor page did not advance monotonically: %s", second)
+	}
+	for _, item := range page.Items {
+		if seen[item.ID] {
+			t.Fatalf("cursor pagination repeated audit row %d", item.ID)
+		}
+		seen[item.ID] = true
+	}
+	thirdURL := fmt.Sprintf("/api/v1/audit?actor_id=actor-A&before_id=%d&limit=2", page.NextBeforeID)
+	third := performRequest(t, handler, http.MethodGet, thirdURL, "audit-cursor-token", "", http.StatusOK)
+	if !strings.Contains(string(third), `"count":1`) || !strings.Contains(string(third), `"has_more":false`) {
+		t.Fatalf("last cursor page metadata invalid: %s", third)
+	}
+	performRequest(t, handler, http.MethodGet, "/api/v1/audit?before_id=0", "audit-cursor-token", "", http.StatusBadRequest)
+	performRequest(t, handler, http.MethodGet, "/api/v1/audit?before_id=10&page=1", "audit-cursor-token", "", http.StatusBadRequest)
+	performRequest(t, handler, http.MethodGet, "/api/v1/audit?from=not-a-time", "audit-cursor-token", "", http.StatusBadRequest)
+}
