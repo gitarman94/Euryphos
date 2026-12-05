@@ -1136,3 +1136,7 @@ The Server now reloads and re-verifies the current password hash after any legac
 ## Out-of-order inventory protection — 2026-12-05
 
 **Classification: DATA-INTEGRITY FIX; CI pending.** Inventory ingestion now compares an incoming category snapshot's observation timestamp with the currently stored snapshot before writing history or normalized fields. An older delayed snapshot receives HTTP 409 (`stale_inventory_snapshot`) and cannot roll current device facts backward or create a misleading history entry. Added protocol regression coverage verifying both current payload and history remain unchanged after a stale submission. The check is per device/category; server receipt timestamps and heartbeat state remain server-derived.
+
+## Device-list operator context — 2026-12-05
+
+**Implemented on branch `feat/device-list-operator-context` (CI pending):** the paginated device API search now includes local IP, serial number, manufacturer, model and Agent version alongside existing hostname/OS/directory fields. The Console list places the hostname link first and displays local IP, connection state, last-online time and last-boot time without exposing the internal database sequence as the first column. Regression coverage verifies IP search and returned IP/boot fields. This is a focused P0.4 operator-surface correction; it does not change enrollment approval semantics, identity, targeting or transport.
