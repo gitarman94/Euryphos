@@ -65,7 +65,7 @@ The Devices page is the central endpoint inventory.
 
 **Device list**
 
-The list is paginated and supports searching and filtering by device attributes, registration status and connection state. Select a hostname to open its device record.
+The list is paginated and supports searching by hostname, IP address, serial number, manufacturer, model, operating system and directory attributes, with filters for enrollment and connection state. It shows hostname, IP address, operating system, distribution, directory, connection state, last online time and last boot time. Select a hostname to open its device record.
 
 **Device details**
 
