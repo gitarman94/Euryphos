@@ -560,7 +560,7 @@ P1.7.2.4 is split by one outcome per gate. Do not combine these into one qualifi
 ### P3.1 Internal NATS messaging and broker placement
 - **Implemented:** NATS Server v2.15.3 packaging/service, protected role-separated configuration, Master mTLS client, authorized health-probe round trip, Setup activation/recovery transactions and narrow subject ACL.
 - NATS is the persistent Agent message switch and an independently scalable broker tier. Small deployment may co-locate Master, local SQLite and NATS; larger deployments separate broker nodes/clusters from the Master.
-- **Remaining:** implement Agent-facing WSS/TLS listener on TCP 443, dedicated broker trust-root validation (chain, validity and server-authentication purpose; no DNS hostname/SAN matching), per-device mTLS authentication/revocation, restricted bootstrap, per-device subjects, Master publishers/subscribers, external broker address/advertisement, NATS gateways/optional leaf nodes, health monitoring, reconnect/replay and qualification.
+- **Remaining:** implement Agent-facing WSS/TLS listener on TCP 443, DEC-088 TLS 1.3/PQC profile, standard DNS SAN + exact SPIFFE verification, per-device mTLS/revocation, restricted bootstrap, per-device subjects, Master publishers/subscribers, external broker advertisement, NATS gateways/optional leaf nodes, health monitoring, reconnect/replay and qualification.
 - Keep SQLite or the selected supported SQL backend as the durable source of truth for business state. Broker messages must not be treated as proof that an operation was received or completed.
 - **OWNER-APPROVED TARGET (DEC-053, Agent edge transport refined by DEC-085):** Agents connect outbound to NATS over WSS/TLS on TCP 443 using unique revocable device identities and strict per-device subject permissions. The Master publishes commands/jobs/policies and consumes Agent events/results through NATS. Private Server-to-broker and broker-cluster links use native NATS/TLS. No polling or inbound endpoint connections.
 - JetStream is the selected durable messaging layer for instructions, acknowledgements and results, with Object Store for chunked packages. Do not assume that one durable consumer per Agent is the correct topology; shard and benchmark stream/consumer design before implementation.
@@ -1118,7 +1118,7 @@ PR #58 run [47225897969](https://github.com/gitarman94/Euryphos/actions/runs/472
 
 ## Agent DEC-085 / supply-chain gate — 2026-12-05
 
-Agent PR #13 remains draft and is not mergeable by policy. Its Go validation passed, but the supply-chain job failed because Grant reported unresolved license evidence and high-risk GPL-2.0-only findings among the scanner/tool source inventory. Do not blanket-allow unknown licenses or suppress package findings. Review exact package provenance and license texts; only add narrowly scoped overrides after evidence confirms the package's actual license. Separately, the PR's `InsecureSkipVerify=true` custom verifier conflicts with the current owner-approved `InsecureSkipVerify=false` rule and remains blocked pending an explicit owner decision.
+Agent PR #13 remains rejected and must not merge: it uses `InsecureSkipVerify=true`, which violates DEC-088. Standard DNS SAN + exact SPIFFE verification is now the required model. Its supply-chain findings remain separate and do not change the TLS decision.
 
 
 ## Credential verification race closure — 2026-12-05
