@@ -126,4 +126,4 @@ PR #70 is merged. The Server's Master-to-NATS mTLS transport now requires TLS 1.
 
 This is a single transport slice, not completion of the baseline. Browser/API/Setup, Agent API, Agent WSS/NATS, NATS listener and cluster/gateway TLS, certificate/PKI migration, ML-DSA integration, AES-256-GCM/SHA-384 TLS 1.3 suite enforcement, FIPS profile qualification and fleet-scale performance remain open. Go's standard TLS API does not permit TLS 1.3 cipher-suite selection through `tls.Config.CipherSuites`; do not claim AES-256-GCM enforcement until a compatible stack/provider is selected and tested.
 
-Server ML-DSA-87 signing and Agent verification primitives are in draft PRs #71 and #19; they are not merged or connected to live release/policy/instruction flows. The FIPS module/provider selection and operational-environment qualification remain subject to section 7.
+Server ML-DSA-87 signing primitive PR #73 is merged and CI-verified; Agent verification/parser PR #19 remains draft. Neither is connected to live release/policy/instruction flows. The FIPS module/provider selection and operational-environment qualification remain subject to section 7.
