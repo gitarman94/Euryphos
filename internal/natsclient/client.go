@@ -94,6 +94,9 @@ func NewTLSConfig(config Config) (*tls.Config, error) {
 	}
 	return &tls.Config{
 		MinVersion: tls.VersionTLS13,
+		MaxVersion: tls.VersionTLS13,
+		// Require the CNSA-aligned P-384 + ML-KEM-1024 hybrid group. No
+		// classical-only or lower-strength group is offered as fallback.
 		CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024},
 		RootCAs: roots.Clone(),
 		Certificates: []tls.Certificate{certificate},
@@ -124,8 +127,6 @@ func ConnectAndProbe(config Config) (*nats.Conn, error) {
 		nats.Secure(tlsConfig),
 		nats.Timeout(defaultConnectTimeout),
 		nats.FlusherTimeout(defaultFlushTimeout),
-		// A running Master must survive broker restarts and transient network loss;
-		// reconnect continues until shutdown, with the configured jitter below.
 		nats.MaxReconnects(-1),
 		nats.ReconnectWait(time.Second),
 		nats.ReconnectJitter(250*time.Millisecond, 250*time.Millisecond),
