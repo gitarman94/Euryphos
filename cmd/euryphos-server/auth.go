@@ -299,6 +299,31 @@ func loadUserByUsername(ctx context.Context, db *sql.DB, username string) (authU
 	return user, err
 }
 
+// confirmAuthenticatedUser is the first write in a credential-backed operation.
+// It closes the gap between password verification and session/enrollment creation:
+// a concurrent password reset, disable, or role change makes this compare-and-swap
+// fail before any credential-derived capability is persisted.
+func confirmAuthenticatedUser(ctx context.Context, tx *sql.Tx, userID, passwordHash string, enrollment bool) error {
+	rolePredicate := "role='admin'"
+	if enrollment {
+		rolePredicate = "role IN ('admin','enroller')"
+	}
+	result, err := tx.ExecContext(ctx,
+		"UPDATE users SET updated_at=updated_at WHERE id=? AND password_hash=? AND disabled=0 AND "+rolePredicate,
+		userID, passwordHash)
+	if err != nil {
+		return fmt.Errorf("confirm authenticated account state: %w", err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("confirm authenticated account state: %w", err)
+	}
+	if changed != 1 {
+		return errors.New("authenticated account state changed")
+	}
+	return nil
+}
+
 func setupRequired(ctx context.Context, db *sql.DB) (bool, error) {
 	var users int
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM users").Scan(&users); err != nil {
@@ -433,12 +458,24 @@ func (s *Server) authSession(w http.ResponseWriter, r *http.Request) {
 	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
 		sourceIP = host
 	}
+	// Reload the possibly upgraded verifier, then make account-state confirmation
+	// the transaction's first write. A password reset or role/disable change that
+	// wins the race prevents this login from creating a fresh session afterward.
+	var verifiedHash string
+	if err := s.db.QueryRowContext(r.Context(), "SELECT password_hash FROM users WHERE id=?", user.ID).Scan(&verifiedHash); err != nil {
+		write(w, http.StatusUnauthorized, response{"error": "authenticated_account_unavailable"})
+		return
+	}
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "session_create_failed"})
 		return
 	}
 	defer tx.Rollback()
+	if err := confirmAuthenticatedUser(r.Context(), tx, user.ID, verifiedHash, false); err != nil {
+		write(w, http.StatusUnauthorized, response{"error": "authenticated_account_changed"})
+		return
+	}
 	if _, err := tx.ExecContext(r.Context(), "DELETE FROM admin_sessions WHERE expires_at<=?", now.Format(time.RFC3339Nano)); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "session_cleanup_failed"})
 		return
@@ -1149,12 +1186,23 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 
 	id := uuid()
 	secret := randomToken()
+	// The verifier may have been upgraded during authentication. Re-read it and
+	// confirm it in the same transaction before minting an enrollment credential.
+	var verifiedHash string
+	if err := s.db.QueryRowContext(r.Context(), "SELECT password_hash FROM users WHERE id=?", user.ID).Scan(&verifiedHash); err != nil {
+		write(w, http.StatusUnauthorized, response{"error": "authenticated_account_unavailable"})
+		return
+	}
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "database_error"})
 		return
 	}
 	defer tx.Rollback()
+	if err := confirmAuthenticatedUser(r.Context(), tx, user.ID, verifiedHash, true); err != nil {
+		write(w, http.StatusUnauthorized, response{"error": "authenticated_account_changed"})
+		return
+	}
 	if _, err := tx.ExecContext(r.Context(),
 		"INSERT INTO devices(id,hostname,os_family,os_version,token_hash) VALUES(?,?,?,?,?)",
 		id, in.Hostname, in.OSFamily, in.OSVersion, hash(secret)); err != nil {
