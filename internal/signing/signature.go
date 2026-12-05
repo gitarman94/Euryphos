@@ -4,12 +4,11 @@
 package signing
 
 import (
+	"crypto/mldsa"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
-
-	"crypto/mldsa"
 )
 
 const (
@@ -24,9 +23,9 @@ const (
 type Purpose string
 
 const (
-	PurposePolicy         Purpose = "policy"
-	PurposeInstruction    Purpose = "instruction"
-	PurposeUpdateManifest Purpose = "update-manifest"
+	PurposePolicy          Purpose = "policy"
+	PurposeInstruction     Purpose = "instruction"
+	PurposeUpdateManifest  Purpose = "update-manifest"
 	PurposeReleaseManifest Purpose = "release-manifest"
 )
 
@@ -64,10 +63,10 @@ func Sign(privateKey *mldsa.PrivateKey, keyID string, purpose Purpose, manifest 
 	}
 
 	return DetachedSignature{
-		Version: SignatureVersion,
+		Version:   SignatureVersion,
 		Algorithm: Algorithm,
-		KeyID: keyID,
-		Purpose: purpose,
+		KeyID:     keyID,
+		Purpose:   purpose,
 		Signature: base64.StdEncoding.EncodeToString(signature),
 	}, nil
 }
