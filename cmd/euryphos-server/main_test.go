@@ -233,6 +233,23 @@ func TestSQLiteServerAgentProtocol(t *testing.T) {
 	if historyRows != 2 {
 		t.Fatalf("unchanged inventory should not add another history snapshot; got %d rows", historyRows)
 	}
+	// A delayed snapshot must not overwrite newer normalized state or append
+	// misleading history after a newer observation has already been accepted.
+	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+enrollment.DeviceID+"/inventory", enrollment.DeviceToken,
+		`{"category":"system","payload":{"cpu":"stale-cpu","memory_bytes":4096},"observed_at":"2026-11-24T12:04:00Z"}`, http.StatusConflict)
+	var currentPayload string
+	if err := db.QueryRow("SELECT payload FROM device_inventory WHERE device_id=? AND category='system'", enrollment.DeviceID).Scan(&currentPayload); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(currentPayload, `"cpu":"test-cpu-v2"`) || strings.Contains(currentPayload, "stale-cpu") {
+		t.Fatalf("stale inventory overwrote the latest snapshot: %s", currentPayload)
+	}
+	if err := db.QueryRow("SELECT count(*) FROM device_inventory_history WHERE device_id=? AND category='system'", enrollment.DeviceID).Scan(&historyRows); err != nil {
+		t.Fatal(err)
+	}
+	if historyRows != 2 {
+		t.Fatalf("stale inventory created a history snapshot: %d rows", historyRows)
+	}
 
 	detail := performRequest(t, handler, http.MethodGet, "/api/v1/devices/"+enrollment.DeviceID, "admin-test-token", "", http.StatusOK)
 	if !strings.Contains(string(detail), `"cpu":"test-cpu-v2"`) || strings.Contains(string(detail), "token_hash") {
