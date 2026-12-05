@@ -83,6 +83,8 @@ func render(deploymentID, nodeID string) ([]byte, error) {
 	fmt.Fprintf(&b, "  key_file: %s\n", strconv.Quote(serverPrivateKey))
 	fmt.Fprintf(&b, "  ca_file: %s\n", strconv.Quote(trustedRoots))
 	b.WriteString("  verify_and_map: true\n")
+	b.WriteString("  min_version: \"1.3\"\n")
+	b.WriteString("  curve_preferences: [\"SecP384r1MLKEM1024\"]\n")
 	b.WriteString("  timeout: 2\n")
 	b.WriteString("}\n")
 	b.WriteString("authorization {\n")
