@@ -306,3 +306,108 @@ func TestPasswordResetRejectsDisabledAccountWithoutChangingCredential(t *testing
 		t.Fatalf("rejected password reset wrote a success audit event: %d", successfulResetAudits)
 	}
 }
+
+
+func TestDisableUserPreservesActorWhenAdministratorDisablesOwnAccount(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "self-disable-audit.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+
+	const adminToken = "self-disable-admin-token"
+	server := &Server{db: db, testAdminToken: adminToken}
+	handler := securityHeaders(routes(server))
+	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
+		`{"username":"primary-admin","password":"primary-admin-password"}`, http.StatusOK)
+	created := performRequest(t, handler, http.MethodPost, "/api/v1/users", adminToken,
+		`{"username":"secondary-admin","display_name":"Secondary Admin","role":"admin","password":"secondary-admin-password"}`,
+		http.StatusCreated)
+	var secondary struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(created, &secondary); err != nil || secondary.ID == "" {
+		t.Fatalf("could not decode secondary administrator ID: %s (%v)", created, err)
+	}
+	if _, err := db.ExecContext(ctx, "UPDATE users SET is_primary=0 WHERE id=?", secondary.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	sessionToken := "secondary-admin-session-token"
+	if _, err := db.ExecContext(ctx, `INSERT INTO admin_sessions(token_hash,csrf_hash,user_id,expires_at)
+		VALUES(?,?,?,?)`, hash(sessionToken), hash("csrf-token"), secondary.ID,
+		time.Now().UTC().Add(time.Hour).Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/users/"+secondary.ID+"/disable", strings.NewReader("{}"))
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	req.AddCookie(&http.Cookie{Name: "euryphos_admin_session", Value: sessionToken})
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("self-disable returned %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var actorID string
+	if err := db.QueryRowContext(ctx,
+		"SELECT actor_id FROM audit_log WHERE event_type='user.disabled' AND target_id=? AND outcome='success'",
+		secondary.ID).Scan(&actorID); err != nil {
+		t.Fatal(err)
+	}
+	if actorID != secondary.ID {
+		t.Fatalf("self-disable audit actor = %q, want %q", actorID, secondary.ID)
+	}
+}
+
+func TestEnableUserAuditsOnlyConditionalStateTransition(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "conditional-user-enable.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+
+	const adminToken = "conditional-enable-admin-token"
+	server := &Server{db: db, testAdminToken: adminToken}
+	handler := securityHeaders(routes(server))
+	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
+		`{"username":"primary-admin","password":"primary-admin-password"}`, http.StatusOK)
+	created := performRequest(t, handler, http.MethodPost, "/api/v1/users", adminToken,
+		`{"username":"managed-user","display_name":"Managed User","role":"enroller","password":"managed-user-password"}`,
+		http.StatusCreated)
+	var managed struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(created, &managed); err != nil || managed.ID == "" {
+		t.Fatalf("could not decode managed user ID: %s (%v)", created, err)
+	}
+
+	performRequest(t, handler, http.MethodPost, "/api/v1/users/"+managed.ID+"/disable",
+		adminToken, "{}", http.StatusOK)
+	performRequest(t, handler, http.MethodPost, "/api/v1/users/"+managed.ID+"/enable",
+		adminToken, "{}", http.StatusOK)
+	performRequest(t, handler, http.MethodPost, "/api/v1/users/"+managed.ID+"/enable",
+		adminToken, "{}", http.StatusOK)
+
+	var enableAudits int
+	if err := db.QueryRowContext(ctx,
+		"SELECT count(*) FROM audit_log WHERE event_type='user.enabled' AND target_id=? AND outcome='success'",
+		managed.ID).Scan(&enableAudits); err != nil {
+		t.Fatal(err)
+	}
+	if enableAudits != 1 {
+		t.Fatalf("enable success audit count = %d, want exactly one", enableAudits)
+	}
+}
