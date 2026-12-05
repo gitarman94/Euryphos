@@ -2220,3 +2220,10 @@ The initial PR #58 run failed from malformed Go string concatenation in the corr
 - Follow-up fixes use a conditional first write for account enable, preserve actor attribution when an administrator disables their own account, and test that repeated enable requests do not create duplicate success audit events.
 - Agent PR #13 remains draft and blocked: Go validation passes, but its FOSS supply-chain job fails. Its proposed `InsecureSkipVerify=true` verifier still requires explicit owner approval and must not be merged.
 - Continue P0.1 source/specification audit and safe Server-side correctness work. Do not change DEC-053/DEC-085 TLS trust policy or implement the blocked Agent transport path without an explicit owner decision.
+
+
+## Credential-backed operation race review — 2026-12-05
+
+A source audit found that login and device enrollment verified credentials before opening their persistence transactions, but did not re-check the account state when persisting the resulting session or enrollment token. A concurrent password reset, account disable, or role change could win between those steps and still allow a fresh credential-derived capability to be created.
+
+Commit `862e900fae8f28851668904311c5ad1c2f72b511` closes this gap: the current password hash is re-read and verified after legacy-hash upgrade, then a conditional account-state write is the first transaction statement before creating the session or enrollment record. The predicate requires the same hash, enabled state, and the applicable role. A focused regression test covers stale verifier rejection, administrator role loss, and valid enroller enrollment. CI run [47519170250](https://github.com/gitarman94/Euryphos/actions/runs/47519170250) was still running when this checkpoint was written; validation status must be refreshed before merge/release decisions.
