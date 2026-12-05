@@ -32,7 +32,7 @@ func TestRenderRequiresLoopbackTLSAndURIIdentityMapping(t *testing.T) {
 	for _, required := range []string{
 		"listen: \"127.0.0.1:4222\"",
 		"jetstream {",
-		"store_dir: \\"/var/lib/nats/jetstream\\"",
+		"store_dir: \"/var/lib/nats/jetstream\"",
 		"cert_file: \"/etc/euryphos/pki/services/nats-internal_service_server/tls.crt\"",
 		"key_file: \"/etc/euryphos/pki/services/nats-internal_service_server/tls.key\"",
 		"ca_file: \"/etc/euryphos/pki/trust/trust-roots.pem\"",
