@@ -134,6 +134,9 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 	config = strings.Replace(config,
 		`ca_file: "/etc/euryphos/pki/trust/trust-roots.pem"`,
 		"ca_file: "+strconv.Quote(rootsPath), 1)
+	config = strings.Replace(config,
+		`store_dir: "/var/lib/nats/jetstream"`,
+		"store_dir: "+strconv.Quote(filepath.Join(dir, "jetstream")), 1)
 	configPath := filepath.Join(dir, "nats.conf")
 	if err := os.WriteFile(configPath, []byte(config), 0600); err != nil {
 		t.Fatal(err)
