@@ -466,6 +466,10 @@ func (s *Server) authSession(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusUnauthorized, response{"error": "authenticated_account_unavailable"})
 		return
 	}
+	if !verifyPassword(verifiedHash, in.Password) {
+		write(w, http.StatusUnauthorized, response{"error": "authenticated_account_changed"})
+		return
+	}
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "session_create_failed"})
@@ -1191,6 +1195,10 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 	var verifiedHash string
 	if err := s.db.QueryRowContext(r.Context(), "SELECT password_hash FROM users WHERE id=?", user.ID).Scan(&verifiedHash); err != nil {
 		write(w, http.StatusUnauthorized, response{"error": "authenticated_account_unavailable"})
+		return
+	}
+	if !verifyPassword(verifiedHash, in.Password) {
+		write(w, http.StatusUnauthorized, response{"error": "authenticated_account_changed"})
 		return
 	}
 	tx, err := s.db.BeginTx(r.Context(), nil)
