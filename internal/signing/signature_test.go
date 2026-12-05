@@ -1,10 +1,9 @@
 package signing
 
 import (
+	"crypto/mldsa"
 	"strings"
 	"testing"
-
-	"crypto/mldsa"
 )
 
 func TestMLDSA87ManifestSignatureRoundTrip(t *testing.T) {
@@ -96,8 +95,9 @@ func TestSignRejectsUnsupportedInputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	tests := []struct {
-		name, keyID string
-		purpose Purpose
+		name     string
+		keyID    string
+		purpose  Purpose
 		manifest []byte
 	}{
 		{name: "empty key id", keyID: "", purpose: PurposePolicy, manifest: []byte("manifest")},
