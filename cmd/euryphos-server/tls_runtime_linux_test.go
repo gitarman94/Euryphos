@@ -51,6 +51,12 @@ func TestLoadBrowserTLSConfigFromProtectedStore(t *testing.T) {
 	if len(config.Certificates) != 1 || config.Certificates[0].Leaf == nil {
 		t.Fatal("protected-store certificate was not loaded into TLS config")
 	}
+	if config.MinVersion != tls.VersionTLS13 || config.MaxVersion != tls.VersionTLS13 {
+		t.Fatalf("browser TLS version range=%d-%d, want TLS 1.3 only", config.MinVersion, config.MaxVersion)
+	}
+	if len(config.CurvePreferences) != 1 || config.CurvePreferences[0] != tls.X25519MLKEM768 {
+		t.Fatalf("browser TLS key exchanges=%v, want only X25519MLKEM768", config.CurvePreferences)
+	}
 }
 
 func TestLoadBrowserTLSConfigFromProtectedStoreAcceptsSelfSignedLeafWithoutCA(t *testing.T) {
