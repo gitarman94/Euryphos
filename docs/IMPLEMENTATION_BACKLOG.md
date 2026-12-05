@@ -1153,3 +1153,6 @@ The Server now reloads and re-verifies the current password hash after any legac
 - Tests assert TLS 1.3-only and exactly the P-384 + ML-KEM-1024 group.
 
 **Not complete:** browser/API/Setup TLS, Agent API mTLS, Agent WSS, NATS server and cluster TLS, TLS 1.3 AES-256-GCM/SHA-384 negotiation enforcement, ML-DSA-87 artifact signing, FIPS/CMVP provider qualification, PKI algorithm migration, revocation/recovery, cryptographic inventory and fleet-scale PQC performance/interoperability. Do not close P0.6 or make production security claims from this slice. Go's TLS 1.3 `CipherSuites` field does not control TLS 1.3 suite negotiation; a tested provider/stack decision is still required for AES-256-GCM enforcement.
+
+
+**Handshake regression added:** the pinned real-NATS mTLS integration now inspects the negotiated TLS connection and asserts TLS 1.3 plus exact `SecP384r1MLKEM1024` key exchange. This is stronger than checking only the client config. AES-256-GCM/SHA-384 negotiation is not yet enforced or claimed.
