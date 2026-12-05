@@ -913,11 +913,11 @@ func (s *Server) disableUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	actorID := sessionUserID(r, s.db)
 	if _, err := tx.ExecContext(r.Context(), "DELETE FROM admin_sessions WHERE user_id=?", targetID); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "user_session_revoke_failed"})
 		return
 	}
-	actorID := sessionUserID(r, s.db)
 	if err := auditEvent(r.Context(), tx, r, "user", actorID, "user.disabled", "success", "user", targetID, nil); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "audit_write_failed"})
 		return
@@ -1048,25 +1048,44 @@ func (s *Server) enableUser(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 
-	var username string
-	var disabled int
-	if err := tx.QueryRowContext(r.Context(),
-		"SELECT username,disabled FROM users WHERE id=?", targetID).Scan(&username, &disabled); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			write(w, http.StatusNotFound, response{"error": "user_not_found"})
-		} else {
-			write(w, http.StatusInternalServerError, response{"error": "user_lookup_failed"})
-		}
-		return
-	}
-	if disabled == 0 {
-		write(w, http.StatusOK, response{"status": "already_enabled"})
-		return
-	}
+	// Make the state transition conditional in the first write. A stale
+	// preflight read must never turn an already-enabled account into a
+	// successful enable operation or produce a duplicate success audit.
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if _, err := tx.ExecContext(r.Context(),
-		"UPDATE users SET disabled=0,updated_at=? WHERE id=?", now, targetID); err != nil {
+	result, err := tx.ExecContext(r.Context(),
+		"UPDATE users SET disabled=0,updated_at=? WHERE id=? AND disabled=1", now, targetID)
+	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "user_enable_failed"})
+		return
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "user_enable_failed"})
+		return
+	}
+	if changed == 0 {
+		var disabled int
+		if err := tx.QueryRowContext(r.Context(),
+			"SELECT disabled FROM users WHERE id=?", targetID).Scan(&disabled); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				write(w, http.StatusNotFound, response{"error": "user_not_found"})
+			} else {
+				write(w, http.StatusInternalServerError, response{"error": "user_lookup_failed"})
+			}
+			return
+		}
+		if disabled == 0 {
+			write(w, http.StatusOK, response{"status": "already_enabled"})
+			return
+		}
+		write(w, http.StatusConflict, response{"error": "account_state_changed"})
+		return
+	}
+
+	var username string
+	if err := tx.QueryRowContext(r.Context(),
+		"SELECT username FROM users WHERE id=?", targetID).Scan(&username); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "user_lookup_failed"})
 		return
 	}
 	actorID := sessionUserID(r, s.db)
