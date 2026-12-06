@@ -93,6 +93,15 @@ func TestSetupPKIHelperCommandIsAllowlisted(t *testing.T) {
 			t.Fatalf("unexpected command for %q: %q", operation, command)
 		}
 	}
+	for _, operation := range []string{"activate-agent-mtls", "recover-agent-mtls-activation"} {
+		command, err := setupPKIHelperCommand(operation, true)
+		if err != nil {
+			t.Fatalf("Agent mTLS helper operation %q rejected: %v", operation, err)
+		}
+		if command != "sudo -n /opt/euryphos/current/euryphos-pki "+operation {
+			t.Fatalf("unexpected command for %q: %q", operation, command)
+		}
+	}
 	for _, unsafe := range []string{"root-create", "sign-intermediate", "create-master-csr; id"} {
 		if _, err := setupPKIHelperCommand(unsafe, false); err == nil {
 			t.Errorf("unsupported helper operation %q was accepted", unsafe)
