@@ -177,7 +177,7 @@ func runActivateAgentMTLS(args []string) error {
 	if err := waitForMasterHealth(expectedMessaging, masterNATSHealthTimeout); err != nil {
 		return rollback(fmt.Errorf("Euryphos API did not become healthy after enabling Agent mTLS: %w", err))
 	}
-	if err := probeAgentMTLSListener(store, identity, listenAddress, serverName, trust, crl, agentMTLSHealthTimeout); err != nil {
+	if err := probeAgentMTLSListener(store, listenAddress, serverName, trust, crl, agentMTLSHealthTimeout); err != nil {
 		return rollback(fmt.Errorf("dedicated Agent API listener failed its TLS 1.3/P-384+ML-KEM-1024 mTLS handshake: %w", err))
 	}
 	finalUnit, finalActive, err := masterNATSSystemdState()
