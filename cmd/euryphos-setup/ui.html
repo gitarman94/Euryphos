@@ -152,6 +152,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <option value="master|internal_service_client">Master → NATS client identity</option>
 <option value="nats|internal_service_server">NATS server identity</option>
 <option value="nats|internal_service_client">NATS cluster client identity (future cluster)</option>
+<option value="agent|internal_service_server">Dedicated Agent API mTLS server identity</option>
 </select></div>
 <div class="field"><label for="pki-service-deployment-id">Deployment ID</label><input id="pki-service-deployment-id" maxlength="128" placeholder="deployment identifier"></div>
 <div class="field"><label for="pki-service-node-id">Node ID</label><input id="pki-service-node-id" maxlength="128" placeholder="node identifier"></div>
@@ -178,6 +179,16 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="field full"><label for="master-nats-client-fingerprint">Master client leaf SHA-256 fingerprint (64 hexadecimal characters)</label><input id="master-nats-client-fingerprint" maxlength="64" autocomplete="off" spellcheck="false" placeholder="Copy the fingerprint returned for the Master internal-service client certificate"></div>
 <div class="actions"><button class="secondary" id="master-nats-inspect-button" onclick="inspectMasterNATS()">Inspect Master NATS state</button><button id="master-nats-activate-button" onclick="activateMasterNATS()">Confirm both fingerprints and enable Master NATS client</button><button class="secondary" id="master-nats-recover-button" onclick="recoverMasterNATS()">Recover interrupted Master activation</button></div>
 <div id="master-nats-activation-status" class="notice hidden"></div>
+
+<hr>
+<h3>Dedicated Agent API mTLS listener</h3>
+<p class="help">Create or retrieve the Agent API server identity using service=agent, the current deployment/node IDs and exactly one DNS SAN that matches the Agent API URL hostname. Issue or import the certificate using the existing service-certificate controls above, then activate the listener on a separate TCP port. Activation requires the exact leaf fingerprint, a current internal CRL, a protected recovery journal, and a real TLS 1.3 P-384 + ML-KEM-1024 mTLS handshake before success is reported.</p>
+<div class="grid">
+<div class="field"><label for="agent-mtls-listen-address">Dedicated Agent API bind address</label><input id="agent-mtls-listen-address" maxlength="128" value=":8443" spellcheck="false" placeholder=":8443"></div>
+<div class="field"><label for="agent-mtls-activation-fingerprint">Agent API server leaf SHA-256 fingerprint (64 hex characters)</label><input id="agent-mtls-activation-fingerprint" maxlength="64" autocomplete="off" spellcheck="false" placeholder="Auto-filled after issuing/importing the Agent API server certificate"></div>
+</div>
+<div class="actions"><button id="agent-mtls-activate-button" onclick="activateAgentMTLS()">Confirm fingerprint and activate Agent mTLS listener</button><button class="secondary" id="agent-mtls-recover-button" onclick="recoverAgentMTLSActivation()">Recover interrupted Agent mTLS activation</button></div>
+<div id="agent-mtls-activation-status" class="notice hidden"></div>
 
 <hr>
 <h2>Optional: Euryphos two-tier private CA</h2>
@@ -2031,6 +2042,7 @@ async function issueInternalServiceCertificate(){
   const data=result.data||{};
   if(request.service==="nats"&&request.purpose==="internal_service_server")document.getElementById("nats-activation-fingerprint").value=data.fingerprint_sha256||"";
   if(request.service==="master"&&request.purpose==="internal_service_client")document.getElementById("master-nats-client-fingerprint").value=data.fingerprint_sha256||"";
+  if(request.service==="agent"&&request.purpose==="internal_service_server")document.getElementById("agent-mtls-activation-fingerprint").value=data.fingerprint_sha256||"";
   status.className="notice good";status.textContent="Internal service certificate issued and stored inactive. Fingerprint SHA-256: "+data.fingerprint_sha256+" · serial: "+data.serial_number+" · expires: "+data.not_after+". No service listener or runtime trust was changed.";
  }catch(e){status.className="notice bad";status.textContent=e.message}
  finally{button.disabled=false}
@@ -2128,6 +2140,55 @@ async function recoverMasterNATS(){
  }catch(e){status.className="notice bad";status.textContent=e.message}
  finally{button.disabled=false}
 }
+function agentMTLSActivationIdentity(){
+ const request=internalServicePKIRequest();
+ if(request.service!=="agent"||request.purpose!=="internal_service_server"){
+  throw new Error("Select the dedicated Agent API mTLS server identity above and generate its CSR first.");
+ }
+ if(!request.deployment_id||!request.node_id||request.dns_names.length!==1||request.ip_addresses.length!==0){
+  throw new Error("The Agent API server identity requires deployment ID, node ID and exactly one DNS SAN; IP SANs are not accepted.");
+ }
+ requireGeneratedInternalServiceCSR();
+ return request;
+}
+async function activateAgentMTLS(){
+ const button=document.getElementById("agent-mtls-activate-button");
+ const status=document.getElementById("agent-mtls-activation-status");
+ let identity,fingerprint,listenAddress;
+ try{
+  identity=agentMTLSActivationIdentity();
+  fingerprint=document.getElementById("agent-mtls-activation-fingerprint").value.trim().toLowerCase();
+  listenAddress=document.getElementById("agent-mtls-listen-address").value.trim();
+  if(!/^[0-9a-f]{64}$/.test(fingerprint))throw new Error("Enter the exact 64-character SHA-256 fingerprint of the Agent API server leaf.");
+  if(!listenAddress)throw new Error("Enter a dedicated Agent API bind address, normally :8443.");
+  if(!window.confirm("Activate the dedicated Agent API mTLS listener?\n\nDNS identity: "+identity.dns_names[0]+"\nBind: "+listenAddress+"\nServer certificate: "+fingerprint+"\n\nSetup will write the protected listener settings, restart euryphos.service, then prove a TLS 1.3 P-384 + ML-KEM-1024 mTLS handshake. Failure triggers rollback."))return;
+ }catch(e){status.className="notice bad";status.textContent=e.message;status.classList.remove("hidden");return}
+ button.disabled=true;status.className="notice";status.textContent="Revalidating the Agent API certificate and CRL, committing a durable activation journal, restarting Euryphos and testing the hybrid mTLS handshake…";status.classList.remove("hidden");
+ try{
+  const result=await api("/api/pki/activate-agent-mtls",{...identity,listen_address:listenAddress,confirm_fingerprint:fingerprint});
+  const data=result.data||{};
+  if(data.activated!==true||data.service!=="euryphos.service"||data.enabled!==true||data.active!==true||
+   data.server_name!==identity.dns_names[0]||String(data.server_fingerprint).toLowerCase()!==fingerprint||
+   data.tls_profile!=="TLS1.3_P384_ML-KEM-1024"||data.probe!=="hybrid_mTLS_handshake"){
+   throw new Error("The target returned an unexpected Agent mTLS activation receipt.");
+  }
+  status.className="notice good";status.textContent="Dedicated Agent API mTLS listener is active at "+data.listen_address+" for "+data.server_name+". TLS 1.3 P-384 + ML-KEM-1024 handshake succeeded. Certificate fingerprint: "+data.server_fingerprint;
+ }catch(e){status.className="notice bad";status.textContent=e.message}
+ finally{button.disabled=false}
+}
+async function recoverAgentMTLSActivation(){
+ const button=document.getElementById("agent-mtls-recover-button");
+ const status=document.getElementById("agent-mtls-activation-status");
+ if(!window.confirm("Recover an interrupted Agent mTLS activation by restoring the exact previous Euryphos environment and restarting the Server?"))return;
+ button.disabled=true;status.className="notice";status.textContent="Validating the protected recovery journal and restoring the previous Server configuration…";status.classList.remove("hidden");
+ try{
+  const result=await api("/api/pki/recover-agent-mtls-activation",{});
+  if(!result.data||result.data.service!=="euryphos.service")throw new Error("The target returned an unexpected Agent mTLS recovery receipt.");
+  status.className="notice good";status.textContent=result.data.recovered?"Interrupted Agent mTLS activation recovered; previous environment and service state restored.":"No pending Agent mTLS activation journal exists.";
+ }catch(e){status.className="notice bad";status.textContent=e.message}
+ finally{button.disabled=false}
+}
+
 async function importInternalServiceCertificate(){
  const button=document.getElementById("pki-service-import-button");
  const status=document.getElementById("pki-service-import-status");
@@ -2141,6 +2202,7 @@ async function importInternalServiceCertificate(){
   const data=result.data||{};
   if(request.service==="nats"&&request.purpose==="internal_service_server")document.getElementById("nats-activation-fingerprint").value=data.fingerprint_sha256||"";
   if(request.service==="master"&&request.purpose==="internal_service_client")document.getElementById("master-nats-client-fingerprint").value=data.fingerprint_sha256||"";
+  if(request.service==="agent"&&request.purpose==="internal_service_server")document.getElementById("agent-mtls-activation-fingerprint").value=data.fingerprint_sha256||"";
   status.className="notice good";status.textContent="Customer-signed internal service certificate validated and stored inactive. Fingerprint SHA-256: "+data.fingerprint_sha256+" · serial: "+data.serial_number+" · expires: "+data.not_after+". A different existing trust bundle or certificate cannot be silently replaced.";
  }catch(e){status.className="notice bad";status.textContent=e.message}
  finally{button.disabled=false}
