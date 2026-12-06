@@ -1214,3 +1214,11 @@ Server branch `feature/activate-dedicated-agent-mtls-listener` adds a Setup-cont
 - Failure after restart triggers rollback to the exact prior environment and service state; incomplete rollback retains the recovery journal.
 
 **Not yet production-qualified:** fresh Server CI must pass, followed by Debian 13 / Proxmox CT target qualification. This is a dedicated mTLS HTTPS API listener, not Agent NATS WSS. The persistent Agent WSS transport, per-device NATS permissions and NATS bootstrap request/reply remain separate work.
+
+## Loopback NATS WSS listener foundation — 2026-12-06
+
+Server branch `feature/server-nats-wss-listener-foundation` adds a separate loopback-only NATS WebSocket listener at `127.0.0.1:4223`, alongside native Master-to-NATS on `127.0.0.1:4222`. It reuses the dedicated NATS server certificate/trust, requires client-certificate mapping, TLS 1.3 and P-384 + ML-KEM-1024 only. The current static ACL is unchanged and still permits only the Master health-probe subject. SELinux now accounts for both loopback ports.
+
+Pinned NATS 2.15.3 integration now performs a real WSS Upgrade/NATS protocol handshake, mTLS client authentication, authorized health probe and negotiated hybrid TLS assertion. Full Server workflow run [47683573564](https://github.com/gitarman94/Euryphos/actions/runs/47683573564) passed, including Go tests/vet, SELinux/deployment checks, release packaging, native NATS + WSS integration, builds and FOSS SBOM/license/vulnerability checks.
+
+**This is not Agent transport completion.** Agent bootstrap auth-callout, restricted per-session reply permissions, device certificate authentication/subject ACLs, durable business message flows and external WSS exposure remain outstanding. The Agent-side WSS client primitive is merged in Euryphos-Agent PR #23; the runtime remains on transitional HTTPS polling. Continue with the Server NATS auth-callout and device-scoped authorization increment, then cross-repository enrollment and durable delivery integration. Keep the WSS listener loopback-only until a DNS-SAN server identity and external routing policy have been provisioned and qualified.
