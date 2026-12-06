@@ -14,8 +14,9 @@ import (
 )
 
 const (
-	ListenAddress       = "127.0.0.1:4222"
-	HealthProbeSubject  = "euryphos.v1.health.probe"
+	ListenAddress             = "127.0.0.1:4222"
+	AgentWSSListenAddress     = "127.0.0.1:4223"
+	HealthProbeSubject        = "euryphos.v1.health.probe"
 	serverCertificate   = "/etc/euryphos/pki/services/nats-internal_service_server/tls.crt"
 	serverPrivateKey    = "/etc/euryphos/pki/services/nats-internal_service_server/tls.key"
 	trustedRoots        = "/etc/euryphos/pki/trust/trust-roots.pem"
@@ -87,7 +88,23 @@ func render(deploymentID, nodeID string) ([]byte, error) {
 	b.WriteString("  curve_preferences: [\"SecP384r1MLKEM1024\"]\n")
 	b.WriteString("  timeout: 2\n")
 	b.WriteString("}\n")
-	b.WriteString("authorization {\n")
+	// The initial Agent-facing WSS listener is deliberately loopback-only.
+	// It requires a verified per-device client certificate and shares the
+	// broker's dedicated server identity. External exposure and bootstrap
+	// authentication are separate, explicitly qualified follow-up work.
+	b.WriteString("websocket {\n")
+	fmt.Fprintf(&b, "  listen: %s\\n", strconv.Quote(AgentWSSListenAddress))
+	b.WriteString("  tls {\n")
+	fmt.Fprintf(&b, "    cert_file: %s\\n", strconv.Quote(serverCertificate))
+	fmt.Fprintf(&b, "    key_file: %s\\n", strconv.Quote(serverPrivateKey))
+	fmt.Fprintf(&b, "    ca_file: %s\\n", strconv.Quote(trustedRoots))
+	b.WriteString("    verify_and_map: true\\n")
+	b.WriteString("    min_version: \\"1.3\\"\\n")
+	b.WriteString("    curve_preferences: [\\"SecP384r1MLKEM1024\\"]\\n")
+	b.WriteString("    timeout: 2\\n")
+	b.WriteString("  }\\n")
+	b.WriteString("}\\n")
+	b.WriteString("authorization {\\n")
 	b.WriteString("  users: [\n")
 	b.WriteString("    {\n")
 	fmt.Fprintf(&b, "      user: %s\n", strconv.Quote(user))
