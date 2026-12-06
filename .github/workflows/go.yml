@@ -85,6 +85,11 @@ jobs:
           grep -Fq '/etc/systemd/system/[^/]+\.wants/euryphos\.service' deploy/selinux/euryphos.fc
           grep -Fq '/etc/systemd/system/[^/]+\.wants/euryphos-nats\.service' deploy/selinux/euryphos.fc
           grep -Fq 'semanage port -a -t euryphos_nats_port_t -p tcp 4222' scripts/selinux-policy.sh
+          grep -Fq 'for port in 4222 4223' scripts/selinux-policy.sh
+          grep -Fq 'AgentWSSListenAddress     = "127.0.0.1:4223"' internal/natsconfig/config.go
+          grep -Fq 'websocket {' internal/natsconfig/config.go
+          grep -Fq 'TestAgentWSSListenerRemainsLoopbackOnly' internal/natsconfig/config_test.go
+          grep -Fq 'websocketURL := fmt.Sprintf("wss://127.0.0.1:%d", websocketPort)' internal/natsclient/client_integration_test.go
           ! grep -Eq '^[[:space:]]*permissive[[:space:]]' deploy/selinux/euryphos.te
           ! grep -Eq 'audit2allow|setenforce' deploy/selinux/* scripts/selinux-policy.sh
 
@@ -230,6 +235,7 @@ jobs:
           grep -Fq 'unix.RENAME_NOREPLACE' cmd/euryphos-pki/main.go
           grep -Fq 'validateNATSConfigWithPinnedServer' cmd/euryphos-pki/main.go
           grep -Fq 'verify_and_map: true' internal/natsconfig/config.go
+          grep -Fq '"websocket_exposure": "loopback_only"' cmd/euryphos-pki/main.go
           grep -Fq 'POST /api/pki/configure-nats' cmd/euryphos-setup/main.go
           grep -Fq '"configure-nats"' cmd/euryphos-setup/pki_workflow.go
           grep -Fq 'case "activate-nats"' cmd/euryphos-pki/main.go
