@@ -104,7 +104,7 @@ func render(deploymentID, nodeID string) ([]byte, error) {
 	b.WriteString("    timeout: 2\n")
 	b.WriteString("  }\n")
 	b.WriteString("}\n")
-	b.WriteString("authorization {\\n")
+	b.WriteString("authorization {\n")
 	b.WriteString("  users: [\n")
 	b.WriteString("    {\n")
 	fmt.Fprintf(&b, "      user: %s\n", strconv.Quote(user))
