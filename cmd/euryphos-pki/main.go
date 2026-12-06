@@ -50,7 +50,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: euryphos-pki ensure-layout|ensure-master-https-identity|export-master-certificate|root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate|create-renewal-csr|issue-renewal-certificate|stage-renewal-certificate|inspect-renewal|approve-renewal|activate-renewal|recover-master-activation|configure-nats|activate-nats|recover-nats-activation|activate-master-nats|inspect-master-nats|recover-master-nats|ensure-crl|inspect-crl|revoke-certificates|inspect-pki-inventory|revoke-identity")
+		return errors.New("usage: euryphos-pki ensure-layout|ensure-master-https-identity|export-master-certificate|root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate|create-renewal-csr|issue-renewal-certificate|stage-renewal-certificate|inspect-renewal|approve-renewal|activate-renewal|recover-master-activation|configure-nats|activate-nats|recover-nats-activation|activate-master-nats|inspect-master-nats|recover-master-nats|activate-agent-mtls|recover-agent-mtls-activation|ensure-crl|inspect-crl|revoke-certificates|inspect-pki-inventory|revoke-identity")
 	}
 	switch args[0] {
 	case "ensure-layout":
@@ -105,6 +105,10 @@ func run(args []string) error {
 		return runInspectMasterNATS(args[1:])
 	case "recover-master-nats":
 		return runRecoverMasterNATS(args[1:])
+	case "activate-agent-mtls":
+		return runActivateAgentMTLS(args[1:])
+	case "recover-agent-mtls-activation":
+		return runRecoverAgentMTLSActivation(args[1:])
 	case "ensure-crl":
 		return runEnsureCRL(args[1:])
 	case "inspect-crl":
