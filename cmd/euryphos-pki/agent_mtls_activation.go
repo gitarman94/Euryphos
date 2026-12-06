@@ -242,7 +242,15 @@ func decodeAgentMTLSActivationRequest(reader io.Reader, target *agentMTLSActivat
 	if err := decoder.Decode(target); err != nil { return fmt.Errorf("decode Agent mTLS activation request: %w", err) }
 	var trailing any
 	if err := decoder.Decode(&trailing); err != io.EOF { return errors.New("Agent mTLS activation request contains trailing data") }
-	if strings.TrimSpace(target.ConfirmFingerprint) == "" { return errors.New("Agent mTLS activation request requires confirm_fingerprint") }
+	if err := validateAgentMTLSServerIdentity(target.Identity); err != nil {
+		return fmt.Errorf("Agent mTLS activation request identity: %w", err)
+	}
+	fingerprint := strings.ToLower(strings.TrimSpace(target.ConfirmFingerprint))
+	decodedFingerprint, fingerprintErr := hex.DecodeString(fingerprint)
+	if fingerprintErr != nil || len(fingerprint) != 64 || len(decodedFingerprint) != 32 {
+		return errors.New("Agent mTLS activation request requires a 64-character hexadecimal confirm_fingerprint")
+	}
+	target.ConfirmFingerprint = fingerprint
 	if strings.TrimSpace(target.ListenAddress) == "" { target.ListenAddress = agentMTLSDefaultListenAddress }
 	return nil
 }
