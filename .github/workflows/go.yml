@@ -314,6 +314,22 @@ jobs:
           grep -Fq 'ExecStartPre=$HELPER recover-master-nats --pre-start' scripts/qualify-master-nats-systemd.sh
           grep -Fq 'cmp -s "$ENV_FILE" "$backup_dir/prior.env"' scripts/qualify-master-nats-systemd.sh
           grep -Fq 'euryphos.service was not restarted or stopped' scripts/qualify-master-nats-systemd.sh
+          grep -Fq 'case "activate-agent-mtls"' cmd/euryphos-pki/main.go
+          grep -Fq 'case "recover-agent-mtls-activation"' cmd/euryphos-pki/main.go
+          grep -Fq 'validateAgentMTLSActivationJournal' cmd/euryphos-pki/agent_mtls_activation.go
+          grep -Fq 'probeAgentMTLSListener' cmd/euryphos-pki/agent_mtls_activation.go
+          grep -Fq 'tls.SecP384r1MLKEM1024' cmd/euryphos-pki/agent_mtls_activation.go
+          grep -Fq 'POST /api/pki/activate-agent-mtls' cmd/euryphos-setup/main.go
+          grep -Fq 'POST /api/pki/recover-agent-mtls-activation' cmd/euryphos-setup/main.go
+          grep -Fq 'activate-agent-mtls' cmd/euryphos-setup/pki_workflow.go
+          grep -Fq 'recover-agent-mtls-activation' cmd/euryphos-setup/pki_workflow.go
+          grep -Fq 'function activateAgentMTLS()' cmd/euryphos-setup/ui.html
+          grep -Fq 'function recoverAgentMTLSActivation()' cmd/euryphos-setup/ui.html
+          grep -Fq 'Dedicated Agent API mTLS listener' cmd/euryphos-setup/ui.html
+          grep -Fq 'recover-agent-mtls-activation --pre-start' deploy/euryphos.service
+          grep -Fq 'TestValidateAgentMTLSListenAddress' cmd/euryphos-pki/agent_mtls_activation_test.go
+          grep -Fq 'TestAgentMTLSActivationJournalRequiresDisabledPriorState' cmd/euryphos-pki/agent_mtls_activation_test.go
+          grep -Fq 'TestSetupPKIHelperCommandIsAllowlisted' cmd/euryphos-setup/pki_workflow_test.go
 
       - name: Verify installer enforces signed release provenance before extraction
         shell: bash
