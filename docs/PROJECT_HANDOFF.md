@@ -2301,3 +2301,19 @@ The browser HTTPS listener (including the transitional HTTPS bootstrap/API route
 ## SBOM and FOSS inventory deferred — 2026-12-05
 
 SBOM generation, constituent-component inventory, FOSS license policy enforcement, and automated dependency vulnerability reporting are enterprise-release requirements, not active development CI gates. The existing `scripts/ci-sbom.sh` and related policy material are retained for later completion and qualification. Reintroduce the pipeline before production release and corporate procurement/security review. Current CI remains focused on application tests, static analysis, secure packaging, provenance checks, and supported builds.
+
+
+## Dedicated Agent API mTLS listener activation — 2026-12-06
+
+Server branch `feature/activate-dedicated-agent-mtls-listener` implements Setup-controlled activation and recovery for the existing dedicated Agent API mTLS listener.
+
+- Uses the pre-existing protected PKI slot `service=agent, purpose=internal_service_server`. The activation request requires exactly one DNS SAN and an exact installed leaf SHA-256 fingerprint.
+- Validates the installed server identity, trusted chain and current CRL before changing configuration.
+- Validates a separate IP/wildcard listen address and forbids port 80 or collision with the HTTPS listener.
+- Writes `EURYPHOS_AGENT_MTLS_ENABLED`, listener address, DNS identity, deployment ID and node ID to the protected Server environment.
+- A root-only activation journal retains the exact previous environment bytes and systemd state. Systemd runs `recover-agent-mtls-activation --pre-start` before Server startup.
+- After restart, Setup requires a real TLS 1.3 / P-384 + ML-KEM-1024 mTLS handshake using an ephemeral in-memory endpoint certificate issued from the protected internal CA and checked against the current CRL. It is not inserted into device inventory.
+- A failed post-restart health/handshake check attempts to restore the exact previous environment and service state; incomplete recovery leaves the protected journal in place.
+- Setup UI offers dedicated Agent service identity selection, fingerprint confirmation, activation and recovery.
+
+This remains under CI review and requires clean Debian 13 / Proxmox CT qualification. It does not implement persistent Agent WSS/NATS transport or replace the transitional restricted HTTPS enrollment path.

@@ -1201,3 +1201,16 @@ The Server now reloads and re-verifies the current password hash after any legac
 ## Restricted enrollment implementation update — 2026-12-05
 
 The active cross-repository branch `feat/restricted-bootstrap-enrollment` implements the first restricted bootstrap slice: deployment-supplied shared bearer credential, fail-closed behavior when unset, audit of rejected attempts, bounded device-fact validation, and automatic approved-device creation with a transactional audit event. The Agent consumes the shared credential from a temporary environment variable and does not persist it. This is an interim HTTPS bootstrap implementation only; the approved NATS bootstrap exchange, per-device broker permissions, credential rotation/abuse controls, proof-of-possession and retirement of the pending/Approve compatibility route remain outstanding. Do not describe this slice as production-qualified or as completion of DEC-053 enrollment.
+
+
+## Dedicated Agent API mTLS activation — implementation in progress (2026-12-06)
+
+Server branch `feature/activate-dedicated-agent-mtls-listener` adds a Setup-controlled activation path for the already implemented dedicated Agent API listener:
+
+- Setup PKI provisions the dedicated `agent` internal-service server identity with one exact DNS SAN and target-held private key.
+- Activation requires the exact installed leaf fingerprint and a current internal CA CRL; listener address is validated as a separate non-port-80 HTTPS endpoint.
+- The target helper writes only the protected Euryphos environment settings, creates a root-only recovery journal, restarts the Server, checks API health, then proves a TLS 1.3 P-384 + ML-KEM-1024 mTLS handshake with an ephemeral CA-issued device certificate.
+- Setup exposes explicit activate/recover controls. The systemd pre-start guard restores the prior environment if an activation is interrupted before its committed listener settings are applied.
+- Failure after restart triggers rollback to the exact prior environment and service state; incomplete rollback retains the recovery journal.
+
+**Not yet production-qualified:** fresh Server CI must pass, followed by Debian 13 / Proxmox CT target qualification. This is a dedicated mTLS HTTPS API listener, not Agent NATS WSS. The persistent Agent WSS transport, per-device NATS permissions and NATS bootstrap request/reply remain separate work.

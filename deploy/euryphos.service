@@ -19,6 +19,9 @@ ExecStartPre=+/opt/euryphos/current/euryphos-pki recover-master-activation
 # Restore the previous disabled Master NATS setting before startup if an
 # approved Setup activation was interrupted; fail closed if recovery is unsafe.
 ExecStartPre=+/opt/euryphos/current/euryphos-pki recover-master-nats --pre-start
+# Restore the previous Agent mTLS listener settings before startup if an
+# approved dedicated-listener activation was interrupted.
+ExecStartPre=+/opt/euryphos/current/euryphos-pki recover-agent-mtls-activation --pre-start
 ExecStart=/opt/euryphos/current/euryphos-server
 Restart=on-failure
 RestartSec=5s
