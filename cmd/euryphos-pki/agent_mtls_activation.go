@@ -93,7 +93,14 @@ func runActivateAgentMTLS(args []string) error {
 
 	environment, err := readProtectedMasterEnvironment()
 	if err != nil { return err }
-	listenAddress, err := validateAgentMTLSListenAddress(request.ListenAddress, envValue(environment, "EURYPHOS_HTTPS_LISTEN", "0.0.0.0:443"))
+	httpsAddress, httpsCount := environmentValueCount(environment, "EURYPHOS_HTTPS_LISTEN")
+	if httpsCount > 1 {
+		return errors.New("Euryphos environment contains duplicate EURYPHOS_HTTPS_LISTEN entries")
+	}
+	if httpsAddress == "" {
+		httpsAddress = "0.0.0.0:443"
+	}
+	listenAddress, err := validateAgentMTLSListenAddress(request.ListenAddress, httpsAddress)
 	if err != nil { return err }
 	serverName := identity.DNSNames[0]
 	if err := validateAgentMTLSEnvironmentBeforeEnable(environment, identity, listenAddress, serverName); err != nil { return err }
@@ -421,7 +428,12 @@ func validateAgentMTLSActivationJournal(journal agentMTLSActivationJournal) erro
 		return errors.New("Agent mTLS activation journal prior environment is invalid")
 	}
 	enabled, count := environmentValueCount(journal.PreviousEnvironment, "EURYPHOS_AGENT_MTLS_ENABLED")
-	if count > 1 || strings.EqualFold(enabled, "true") || strings.EqualFold(enabled, "yes") || strings.EqualFold(enabled, "1") {
+	if count > 1 {
+		return errors.New("Agent mTLS activation journal contains duplicate prior listener settings")
+	}
+	switch strings.ToLower(strings.TrimSpace(enabled)) {
+	case "", "false", "0", "no":
+	default:
 		return errors.New("Agent mTLS activation journal does not contain a disabled prior listener")
 	}
 	return nil
@@ -441,8 +453,10 @@ func removeAgentMTLSActivationJournal() error {
 	return dir.Sync()
 }
 
-func probeAgentMTLSListener(store *pki.ProtectedStore, identity pki.Identity, listenAddress, serverName string, trust, crl []byte, timeout time.Duration) error {
-	if store == nil || timeout <= 0 { return errors.New("Agent mTLS probe inputs are invalid") }
+func probeAgentMTLSListener(store *pki.ProtectedStore, listenAddress, serverName string, trust, crl []byte, timeout time.Duration) error {
+	if store == nil || timeout <= 0 || strings.TrimSpace(serverName) == "" {
+		return errors.New("Agent mTLS probe inputs are invalid")
+	}
 	now := time.Now().UTC()
 	testIdentity := pki.Identity{Purpose:pki.PurposeEndpointDevice, Service:"agent", NodeID:"agent-mtls-healthcheck"}
 	request, err := pki.GenerateServiceCSR(testIdentity)
