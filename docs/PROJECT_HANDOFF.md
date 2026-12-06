@@ -2317,3 +2317,18 @@ Server branch `feature/activate-dedicated-agent-mtls-listener` implements Setup-
 - Setup UI offers dedicated Agent service identity selection, fingerprint confirmation, activation and recovery.
 
 This remains under CI review and requires clean Debian 13 / Proxmox CT qualification. It does not implement persistent Agent WSS/NATS transport or replace the transitional restricted HTTPS enrollment path.
+
+## Loopback NATS WSS listener foundation — 2026-12-06
+
+**Implemented on branch `feature/server-nats-wss-listener-foundation`; Server CI run 47683573564 passed.**
+
+- The rendered NATS configuration retains native Master-to-NATS TLS on `127.0.0.1:4222` and adds a separate WebSocket-over-TLS listener on `127.0.0.1:4223`.
+- WSS uses the existing dedicated NATS server identity and protected trust bundle; mutual TLS client certificate verification and URI-to-user mapping are mandatory.
+- WSS requires TLS 1.3 and only the P-384 + ML-KEM-1024 hybrid group. The endpoint is loopback-only; public binding, DNS certificate identity, load balancing and external broker placement are deliberately not enabled by this increment.
+- Existing static NATS authorization remains unchanged: only the Master service identity can publish/subscribe to the health probe subject. Device certificates do not receive bootstrap or device subjects from this configuration.
+- Setup's NATS configuration receipt reports the WSS bind address and explicit loopback-only exposure.
+- SELinux policy lifecycle now accounts for both NATS listener ports (4222 and 4223), with the same dedicated NATS domain and loopback-only interface boundary.
+- The pinned NATS 2.15.3 integration test now exercises the real WSS HTTP Upgrade and NATS protocol, mTLS client authentication, authorized health-probe round trip and negotiated TLS 1.3/P-384+ML-KEM-1024 group.
+- CI passed Go tests, vet, installer/deployment adapter checks, SELinux lifecycle tests, release packaging, real NATS native-mTLS and WSS integration, all builds, SBOM generation, FOSS license policy and vulnerability reporting.
+
+**Not complete:** this is a loopback-only transport foundation, not Agent enrollment or management messaging. No Agent bootstrap auth-callout, NATS account-key signer, restricted request/reply authorization, per-device subject ACL, durable business streams/consumers or public WSS listener exists yet. Agent PR #23 adds the client-side WSS security primitive but does not switch the runtime away from HTTPS polling. The next required Server increment is an authenticated NATS auth-callout/authorization service that grants only the requesting Agent's scoped reply inbox during bootstrap and per-device subjects after certificate enrollment. External WSS exposure requires a separate DNS-SAN certificate/provisioning and routing qualification. Debian 13 / Proxmox CT qualification remains open.
