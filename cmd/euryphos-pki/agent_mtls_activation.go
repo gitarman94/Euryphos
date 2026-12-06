@@ -165,8 +165,10 @@ func runActivateAgentMTLS(args []string) error {
 			}
 		}
 		if restoreErr == nil && restartErr == nil && healthErr == nil && stateErr == nil {
-			if removeErr := removeAgentMTLSActivationJournal(); removeErr == nil { return cause }
-			return fmt.Errorf("%w; rollback verified but recovery journal cleanup failed: %v", cause, removeErr)
+			if removeErr := removeAgentMTLSActivationJournal(); removeErr != nil {
+				return fmt.Errorf("%w; rollback verified but recovery journal cleanup failed: %v", cause, removeErr)
+			}
+			return cause
 		}
 		return fmt.Errorf("%w; rollback incomplete (restore environment: %v; restart: %v; health: %v; service state: %v); recovery journal retained", cause, restoreErr, restartErr, healthErr, stateErr)
 	}
