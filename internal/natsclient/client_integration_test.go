@@ -115,7 +115,16 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 	if err := listener.Close(); err != nil {
 		t.Fatal(err)
 	}
+	websocketListener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	websocketPort := websocketListener.Addr().(*net.TCPAddr).Port
+	if err := websocketListener.Close(); err != nil {
+		t.Fatal(err)
+	}
 	serverURL := fmt.Sprintf("tls://127.0.0.1:%d", port)
+	websocketURL := fmt.Sprintf("wss://127.0.0.1:%d", websocketPort)
 	rendered, err := natsconfig.RenderValidated(
 		deploymentID, nodeID, serverChain, serverRequest.PrivateKeyPEM,
 		clientChain, clientRequest.PrivateKeyPEM, root.CertificatePEM, now,
@@ -125,15 +134,16 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 	}
 	config := string(rendered)
 	config = strings.Replace(config, `listen: "127.0.0.1:4222"`, `listen: "127.0.0.1:`+strconv.Itoa(port)+`"`, 1)
-	config = strings.Replace(config,
+	config = strings.Replace(config, `listen: "127.0.0.1:4223"`, `listen: "127.0.0.1:`+strconv.Itoa(websocketPort)+`"`, 1)
+	config = strings.ReplaceAll(config,
 		`cert_file: "/etc/euryphos/pki/services/nats-internal_service_server/tls.crt"`,
-		"cert_file: "+strconv.Quote(serverCertPath), 1)
-	config = strings.Replace(config,
+		"cert_file: "+strconv.Quote(serverCertPath))
+	config = strings.ReplaceAll(config,
 		`key_file: "/etc/euryphos/pki/services/nats-internal_service_server/tls.key"`,
-		"key_file: "+strconv.Quote(serverKeyPath), 1)
-	config = strings.Replace(config,
+		"key_file: "+strconv.Quote(serverKeyPath))
+	config = strings.ReplaceAll(config,
 		`ca_file: "/etc/euryphos/pki/trust/trust-roots.pem"`,
-		"ca_file: "+strconv.Quote(rootsPath), 1)
+		"ca_file: "+strconv.Quote(rootsPath))
 	config = strings.Replace(config,
 		`store_dir: "/var/lib/nats/jetstream"`,
 		"store_dir: "+strconv.Quote(filepath.Join(dir, "jetstream")), 1)
@@ -179,6 +189,24 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		probe, dialErr := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", websocketPort), 100*time.Millisecond)
+		if dialErr == nil {
+			_ = probe.Close()
+			break
+		}
+		select {
+		case serverErr := <-wait:
+			waited = true
+			t.Fatalf("NATS server exited before opening its WebSocket listener: %v\n%s", serverErr, serverOutput.String())
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("NATS WebSocket listener did not start: %v\n%s", dialErr, serverOutput.String())
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 
 	clientConfig := Config{
 		DeploymentID: deploymentID,
@@ -211,6 +239,29 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	websocketConnection, err := nats.Connect(
+		websocketURL,
+		nats.Secure(tlsConfig),
+		nats.Timeout(3*time.Second),
+		nats.NoReconnect(),
+	)
+	if err != nil {
+		t.Fatalf("connect to pinned NATS WSS listener: %v\nNATS output:\n%s", err, serverOutput.String())
+	}
+	if err := Probe(websocketConnection); err != nil {
+		websocketConnection.Close()
+		t.Fatalf("authorized WSS health probe failed: %v", err)
+	}
+	websocketTLSState, err := websocketConnection.TLSConnectionState()
+	if err != nil {
+		websocketConnection.Close()
+		t.Fatalf("read negotiated WSS TLS state: %v", err)
+	}
+	if websocketTLSState.Version != tls.VersionTLS13 || websocketTLSState.CurveID != tls.SecP384r1MLKEM1024 {
+		websocketConnection.Close()
+		t.Fatalf("WSS negotiated TLS 0x%04x/%s; want TLS 1.3/P-384+ML-KEM-1024", websocketTLSState.Version, websocketTLSState.CurveID)
+	}
+	websocketConnection.Close()
 	assertPermissionDenied := func(subject, action string) {
 		t.Helper()
 		asyncErrors := make(chan error, 4)
