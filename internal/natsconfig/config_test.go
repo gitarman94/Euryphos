@@ -39,6 +39,9 @@ func TestRenderRequiresLoopbackTLSAndURIIdentityMapping(t *testing.T) {
 		"verify_and_map: true",
 		"min_version: \"1.3\"",
 		"curve_preferences: [\"SecP384r1MLKEM1024\"]",
+		"websocket {",
+		"listen: \"127.0.0.1:4223\"",
+		"verify_and_map: true",
 		"user: \"spiffe://euryphos/deployment-01/master-01/master\"",
 		"publish: { allow: [\"euryphos.v1.health.probe\"] }",
 		"subscribe: { allow: [\"euryphos.v1.health.probe\"] }",
@@ -46,6 +49,34 @@ func TestRenderRequiresLoopbackTLSAndURIIdentityMapping(t *testing.T) {
 		if !strings.Contains(config, required) {
 			t.Errorf("rendered config is missing %q:\n%s", required, config)
 		}
+	}
+}
+
+func TestAgentWSSListenerRemainsLoopbackOnly(t *testing.T) {
+	if AgentWSSListenAddress != "127.0.0.1:4223" {
+		t.Fatalf("Agent WSS listen address = %q, want loopback-only 127.0.0.1:4223", AgentWSSListenAddress)
+	}
+	config, err := render("deployment-01", "master-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(config)
+	wssStart := strings.Index(text, "websocket {")
+	if wssStart < 0 {
+		t.Fatal("rendered NATS config is missing the WebSocket listener")
+	}
+	wssEnd := strings.Index(text[wssStart:], "authorization {")
+	if wssEnd < 0 {
+		t.Fatal("rendered NATS config is missing the authorization block after WebSocket")
+	}
+	wssBlock := text[wssStart : wssStart+wssEnd]
+	if strings.Contains(wssBlock, "0.0.0.0") || strings.Contains(wssBlock, "[::]") {
+		t.Fatalf("Agent WSS listener is not loopback-only:\n%s", wssBlock)
+	}
+	if !strings.Contains(wssBlock, "verify_and_map: true") ||
+		!strings.Contains(wssBlock, "min_version: \"1.3\"") ||
+		!strings.Contains(wssBlock, "curve_preferences: [\"SecP384r1MLKEM1024\"]") {
+		t.Fatalf("Agent WSS listener is missing its mandatory TLS/mTLS profile:\n%s", wssBlock)
 	}
 }
 
