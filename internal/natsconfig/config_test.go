@@ -5,17 +5,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gitarman94/euryphos/internal/pki"
+	"github.com/gitarman94/euryphos/internal/pki"\n\t"github.com/nats-io/nkeys"
 )
 
-func TestRenderRequiresTypedMasterClientIdentity(t *testing.T) {
-	if _, err := render("", "master-01"); err == nil {
+const testAuthIssuer = "ABJHLOVMPA4CI6R5KLNGOB4GSLNIY7IOUPAJC4YFNDLQVIOBYQGUWVLA"\n\nfunc TestRenderRequiresTypedMasterClientIdentity(t *testing.T) {
+	if _, err := render("", "master-01", testAuthIssuer); err == nil {
 		t.Fatal("empty deployment ID was accepted")
 	}
-	if _, err := render("deployment-01", ""); err == nil {
+	if _, err := render("deployment-01", "", testAuthIssuer); err == nil {
 		t.Fatal("empty node ID was accepted")
 	}
-	if _, err := render("deployment-01", "../master"); err == nil {
+	if _, err := render("deployment-01", "../master", testAuthIssuer); err == nil {
 		t.Fatal("path-like node ID was accepted")
 	}
 	if _, err := render("deployment-01\nlisten: 0.0.0.0:4222", "master-01"); err == nil {
@@ -24,7 +24,7 @@ func TestRenderRequiresTypedMasterClientIdentity(t *testing.T) {
 }
 
 func TestRenderRequiresLoopbackTLSAndURIIdentityMapping(t *testing.T) {
-	got, err := render("deployment-01", "master-01")
+	got, err := render("deployment-01", "master-01", testAuthIssuer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestAgentWSSListenerRemainsLoopbackOnly(t *testing.T) {
 	if strings.Contains(wssBlock, "0.0.0.0") || strings.Contains(wssBlock, "[::]") {
 		t.Fatalf("Agent WSS listener is not loopback-only:\n%s", wssBlock)
 	}
-	if !strings.Contains(wssBlock, "verify_and_map: true") ||
+	if !strings.Contains(wssBlock, "verify: \\"optional\\"") || strings.Contains(wssBlock, "verify_and_map: true") ||
 		!strings.Contains(wssBlock, "min_version: \"1.3\"") ||
 		!strings.Contains(wssBlock, "curve_preferences: [\"SecP384r1MLKEM1024\"]") {
 		t.Fatalf("Agent WSS listener is missing its mandatory TLS/mTLS profile:\n%s", wssBlock)
@@ -172,7 +172,7 @@ func TestValidateMaterialsRequiresBothExactRoleIdentities(t *testing.T) {
 	if err != nil {
 		t.Fatalf("render validated NATS config: %v", err)
 	}
-	if !strings.Contains(string(rendered), "verify_and_map: true") {
+	if !strings.Contains(string(rendered), "verify_and_map: true") || !strings.Contains(string(rendered), "auth_callout {") {
 		t.Fatalf("validated NATS config is missing mandatory mTLS mapping: %s", rendered)
 	}
 	if err := ValidateMaterials(
@@ -248,5 +248,38 @@ func TestValidateMaterialsRejectsNATSServerWithoutLoopbackSAN(t *testing.T) {
 		clientChain, clientRequest.PrivateKeyPEM, root.CertificatePEM, now,
 	); err == nil {
 		t.Fatal("NATS server certificate without the required loopback SAN was accepted")
+	}
+}
+
+func TestRenderRejectsInvalidAuthCalloutIssuer(t *testing.T) {
+	if _, err := render("deployment-01", "master-01", "not-an-account-key"); err == nil {
+		t.Fatal("invalid auth-callout issuer was accepted")
+	}
+	if nkeys.IsValidPublicAccountKey(testAuthIssuer) == false {
+		t.Fatal("test auth-callout issuer key is invalid")
+	}
+}
+
+func TestWSSAllowsBootstrapWithoutWeakeningNativeMTLS(t *testing.T) {
+	config, err := render("deployment-01", "master-01", testAuthIssuer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(config)
+	nativeEnd := strings.Index(text, "websocket {")
+	if nativeEnd < 0 {
+		t.Fatal("missing WebSocket config")
+	}
+	native := text[:nativeEnd]
+	if !strings.Contains(native, "verify_and_map: true") || strings.Contains(native, "verify: \\"optional\\"") {
+		t.Fatalf("native listener lost mandatory mTLS:\\n%s", native)
+	}
+	wssEnd := strings.Index(text[nativeEnd:], "authorization {")
+	if wssEnd < 0 {
+		t.Fatal("missing authorization block")
+	}
+	wss := text[nativeEnd : nativeEnd+wssEnd]
+	if !strings.Contains(wss, "verify: \\"optional\\"") || strings.Contains(wss, "verify_and_map: true") {
+		t.Fatalf("WSS bootstrap listener does not use optional verified client certificates:\\n%s", wss)
 	}
 }
