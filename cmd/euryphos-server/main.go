@@ -213,6 +213,10 @@ func run() error {
 		uiPort: httpsPort,
 		startedAt: time.Now().UTC()}
 	defer func() {
+		// Stop callout callbacks before wiping the signer they use.
+		if s.natsConn != nil {
+			s.natsConn.Close()
+		}
 		if s.natsAuthIssuerKey != nil {
 			_ = s.natsAuthIssuerKey.Wipe()
 		}
