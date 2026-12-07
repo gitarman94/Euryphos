@@ -289,7 +289,6 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("start production NATS auth callout and bootstrap handler: %v", err)
 	}
 	deliveryCtx, cancelDelivery := context.WithCancel(context.Background())
-	defer cancelDelivery()
 	if err := server.startNATSOutboxDelivery(deliveryCtx); err != nil {
 		server.stopNATSAuthCallout()
 		masterConnection.Close()
@@ -297,7 +296,10 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("start transactional Core NATS outbox delivery: %v", err)
 	}
 	defer func() {
+		cancelDelivery()
+		server.natsDeliveryWG.Wait()
 		server.stopNATSAuthCallout()
+		masterConnection.Close()
 		_ = db.Close()
 	}()
 
