@@ -13,7 +13,7 @@
 | **Product** | Early development; not production-ready |
 | **Core foundations** | Fleet inventory, groups, typed jobs, audit, local SQLite and PKI foundations |
 | **HTTPS** | Mandatory HTTPS-only ingress and first-run TLS are committed to `main`; all Server CI checks passed in run [47198769868](https://github.com/gitarman94/Euryphos/actions/runs/47198769868). Debian 13 clean-install/upgrade and recovery qualification remain |
-| **Agent messaging** | NATS over WSS/TLS on TCP 443 is selected; current Agent still uses legacy HTTP polling. Agent WSS and JetStream business messaging are not implemented. Heartbeat and full-inventory cadence remain open owner decisions |
+| **Agent messaging** | Bootstrap-only Agent WSS/TLS enrollment over TCP 443 is implemented and live-qualified on the current PR branches. Normal certificate-authenticated Agent sessions, JetStream business delivery and replacement of legacy HTTP polling remain. Heartbeat and full-inventory cadence remain open owner decisions |
 | **Device identity** | Reusable shared package bootstrap is owner-approved for enrollment; Server-issued per-device certificates and configurable automatic renewal are required. Credential scope, rotation and abuse controls remain open |
 | **Agent synchronization** | XML-configured logical check-in reconciles requests, policy revisions, certificate status, device facts and queued results. New policies, information requests and urgent commands are pushed immediately; staggering and rollout pacing are part of the design |
 | **Policy engine** | Owner-approved requirement: server-authored code policies can target individual devices or optional groups and enforce desired state through periodic/event-triggered evaluation; runtime and signing are open |
