@@ -8,8 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"regexp"
+	"strings"
 	"time"
+
+	"github.com/nats-io/nats.go"
 )
 
 const (
@@ -163,3 +167,226 @@ func enqueueNATSWorkAvailableMessages(
 	}
 	return count, nil
 }
+
+const (
+	natsWorkReceiptType = "work_received"
+	natsOutboxBatchSize = 100
+	natsOutboxRetryDelay = 15 * time.Second
+	natsOutboxPollInterval = time.Second
+)
+
+type natsWorkReceipt struct {
+	ProtocolVersion int       `json:"protocol_version"`
+	Type            string    `json:"type"`
+	MessageID       string    `json:"message_id"`
+	JobID           string    `json:"job_id"`
+	DeviceID        string    `json:"device_id"`
+	ReceivedAt      time.Time `json:"received_at"`
+}
+
+func encodeNATSWorkReceipt(receipt natsWorkReceipt) ([]byte, error) {
+	if receipt.ProtocolVersion != natsWorkMessageVersion || receipt.Type != natsWorkReceiptType ||
+		!natsMessageUUIDPattern.MatchString(receipt.MessageID) ||
+		!natsMessageUUIDPattern.MatchString(receipt.JobID) ||
+		!natsDeviceSubjectTokenPattern.MatchString(receipt.DeviceID) ||
+		receipt.ReceivedAt.IsZero() {
+		return nil, errors.New("NATS work receipt is invalid")
+	}
+	return json.Marshal(receipt)
+}
+
+func decodeNATSWorkReceipt(payload []byte) (natsWorkReceipt, error) {
+	if len(payload) == 0 || len(payload) > maxNATSWorkMessageSize {
+		return natsWorkReceipt{}, errors.New("NATS work receipt is empty or oversized")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	var receipt natsWorkReceipt
+	if err := decoder.Decode(&receipt); err != nil {
+		return natsWorkReceipt{}, errors.New("NATS work receipt is malformed")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return natsWorkReceipt{}, errors.New("NATS work receipt contains trailing JSON")
+	}
+	if _, err := encodeNATSWorkReceipt(receipt); err != nil {
+		return natsWorkReceipt{}, err
+	}
+	return receipt, nil
+}
+
+func (s *Server) startNATSOutboxDelivery(ctx context.Context) error {
+	if ctx == nil || s == nil || s.db == nil || s.natsConn == nil {
+		return errors.New("NATS outbox delivery requires context, database, and broker connection")
+	}
+	if !s.natsConn.IsConnected() {
+		return errors.New("Master NATS connection is not connected")
+	}
+	subscription, err := s.natsConn.Subscribe(natsDeviceSubjectRoot+"*.results", s.handleNATSWorkReceipt)
+	if err != nil {
+		return fmt.Errorf("subscribe to Agent NATS work receipts: %w", err)
+	}
+	if err := s.natsConn.FlushTimeout(2 * time.Second); err != nil {
+		_ = subscription.Unsubscribe()
+		return fmt.Errorf("activate Agent NATS work receipt subscription: %w", err)
+	}
+	go func() {
+		defer subscription.Unsubscribe()
+		s.runNATSOutboxDispatcher(ctx)
+	}()
+	return nil
+}
+
+func (s *Server) handleNATSWorkReceipt(message *nats.Msg) {
+	if s == nil || s.db == nil || message == nil {
+		return
+	}
+	receipt, err := decodeNATSWorkReceipt(message.Data)
+	if err != nil {
+		log.Printf("reject malformed Agent NATS work receipt: %v", err)
+		return
+	}
+	expectedSubject := natsDeviceSubjectRoot + receipt.DeviceID + ".results"
+	if message.Subject != expectedSubject {
+		log.Printf("reject Agent NATS work receipt on mismatched subject %q", message.Subject)
+		return
+	}
+	updatedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	result, err := s.db.Exec(
+		"UPDATE nats_message_outbox SET status='acknowledged',acknowledged_at=?,updated_at=?,last_error='' WHERE message_id=? AND job_id=? AND device_id=? AND message_type=? AND status IN ('pending','published')",
+		updatedAt, updatedAt, receipt.MessageID, receipt.JobID, receipt.DeviceID, natsWorkAvailableType,
+	)
+	if err != nil {
+		log.Printf("persist Agent NATS work receipt %s: %v", receipt.MessageID, err)
+		return
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		log.Printf("inspect Agent NATS work receipt %s update: %v", receipt.MessageID, err)
+		return
+	}
+	if rows == 0 {
+		var status string
+		if err := s.db.QueryRow(
+			"SELECT status FROM nats_message_outbox WHERE message_id=? AND job_id=? AND device_id=? AND message_type=?",
+			receipt.MessageID, receipt.JobID, receipt.DeviceID, natsWorkAvailableType,
+		).Scan(&status); err == nil && status == "acknowledged" {
+			return // idempotent duplicate receipt
+		}
+		log.Printf("ignore unmatched Agent NATS work receipt %s for device %s", receipt.MessageID, receipt.DeviceID)
+		return
+	}
+}
+
+type natsOutboxRecord struct {
+	messageID string
+	subject   string
+	payload   []byte
+}
+
+func (s *Server) runNATSOutboxDispatcher(ctx context.Context) {
+	if ctx == nil {
+		return
+	}
+	ticker := time.NewTicker(natsOutboxPollInterval)
+	defer ticker.Stop()
+	for {
+		if err := s.publishNATSOutboxBatch(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("NATS outbox dispatch pass failed: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *Server) publishNATSOutboxBatch(ctx context.Context) error {
+	if ctx == nil || s == nil || s.db == nil || s.natsConn == nil {
+		return errors.New("NATS outbox dispatcher is unavailable")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !s.natsConn.IsConnected() {
+		return nil // retain pending SQL rows until the Master connection returns
+	}
+	retryBefore := time.Now().UTC().Add(-natsOutboxRetryDelay).Format(time.RFC3339Nano)
+	rows, err := s.db.QueryContext(ctx,
+		"SELECT message_id,subject,payload_json FROM nats_message_outbox WHERE status='pending' OR (status='published' AND COALESCE(last_published_at,'')<=?) ORDER BY created_at,message_id LIMIT ?",
+		retryBefore, natsOutboxBatchSize,
+	)
+	if err != nil {
+		return fmt.Errorf("read pending NATS outbox records: %w", err)
+	}
+	var batch []natsOutboxRecord
+	for rows.Next() {
+		var record natsOutboxRecord
+		var payload string
+		if err := rows.Scan(&record.messageID, &record.subject, &payload); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("scan pending NATS outbox record: %w", err)
+		}
+		if !natsDeviceSubjectPattern.MatchString(record.subject) {
+			log.Printf("skip outbox message %s with invalid subject %q", record.messageID, record.subject)
+			continue
+		}
+		if _, err := decodeNATSWorkAvailableMessage([]byte(payload)); err != nil {
+			log.Printf("skip outbox message %s with invalid payload: %v", record.messageID, err)
+			continue
+		}
+		record.payload = []byte(payload)
+		batch = append(batch, record)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return fmt.Errorf("iterate pending NATS outbox records: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("close pending NATS outbox query: %w", err)
+	}
+	if len(batch) == 0 {
+		return nil
+	}
+	var published []natsOutboxRecord
+	for _, record := range batch {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := s.natsConn.Publish(record.subject, record.payload); err != nil {
+			updatedAt := time.Now().UTC().Format(time.RFC3339Nano)
+			_, _ = s.db.ExecContext(ctx,
+				"UPDATE nats_message_outbox SET publish_attempts=publish_attempts+1,last_error=?,updated_at=? WHERE message_id=? AND status!='acknowledged'",
+				err.Error(), updatedAt, record.messageID,
+			)
+			continue
+		}
+		published = append(published, record)
+	}
+	if len(published) == 0 {
+		return nil
+	}
+	if err := s.natsConn.FlushTimeout(2 * time.Second); err != nil {
+		updatedAt := time.Now().UTC().Format(time.RFC3339Nano)
+		for _, record := range published {
+			_, _ = s.db.ExecContext(ctx,
+				"UPDATE nats_message_outbox SET publish_attempts=publish_attempts+1,last_error=?,updated_at=? WHERE message_id=? AND status!='acknowledged'",
+				err.Error(), updatedAt, record.messageID,
+			)
+		}
+		return fmt.Errorf("flush Core NATS work notification batch: %w", err)
+	}
+	publishedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	for _, record := range published {
+		if _, err := s.db.ExecContext(ctx,
+			"UPDATE nats_message_outbox SET status='published',publish_attempts=publish_attempts+1,last_published_at=?,updated_at=?,last_error='' WHERE message_id=? AND status!='acknowledged'",
+			publishedAt, publishedAt, record.messageID,
+		); err != nil {
+			log.Printf("mark NATS outbox message %s published: %v", record.messageID, err)
+		}
+	}
+	return nil
+}
+
+var natsDeviceSubjectPattern = regexp.MustCompile(`^euryphos\.v1\.devices\.[a-z0-9][a-z0-9_-]{0,63}\.work\.available$`)
