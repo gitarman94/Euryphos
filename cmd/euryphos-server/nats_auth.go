@@ -45,7 +45,11 @@ func loadNATSAuthCalloutIssuer() (nkeys.KeyPair, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read protected NATS auth-callout account seed: %w", err)
 	}
-	defer zeroNATSSecret(seed)
+	defer func() {
+		for i := range seed {
+			seed[i] = 0
+		}
+	}()
 	keyPair, err := nkeys.FromSeed(seed)
 	if err != nil {
 		return nil, fmt.Errorf("load NATS auth-callout account signing key: %w", err)
