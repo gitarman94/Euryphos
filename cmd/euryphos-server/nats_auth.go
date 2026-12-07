@@ -71,8 +71,14 @@ func (s *Server) startNATSAuthCallout() error {
 		return err
 	}
 
+	expectedServerID := s.natsConn.ConnectedServerId()
+	if !nkeys.IsValidPublicServerKey(expectedServerID) {
+		issuer.Wipe()
+		return errors.New("connected NATS broker did not expose a valid server identity")
+	}
 	authorizer, err := natsauth.New(natsauth.Config{
 		Issuer: issuer,
+		ExpectedServerID: expectedServerID,
 		JWTLifetime: 10 * time.Minute,
 		BootstrapAuthenticator: func(ctx context.Context, token string) error {
 			if err := ctx.Err(); err != nil {
