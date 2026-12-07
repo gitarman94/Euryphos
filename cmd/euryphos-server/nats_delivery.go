@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -174,7 +175,6 @@ func enqueueNATSWorkAvailableMessages(
 }
 
 const (
-	natsWorkReceiptType = "work_received"
 	natsOutboxBatchSize = 100
 	natsOutboxRetryDelay = 15 * time.Second
 	natsOutboxPollInterval = time.Second
@@ -297,6 +297,26 @@ func encodeNATSJobResultAck(ack natsJobResultAck) ([]byte, error) {
 		return nil, errors.New("NATS job result acknowledgement is invalid")
 	}
 	return json.Marshal(ack)
+}
+
+func decodeNATSJobResultAck(payload []byte) (natsJobResultAck, error) {
+	if len(payload) == 0 || len(payload) > maxNATSWorkMessageSize {
+		return natsJobResultAck{}, errors.New("NATS job result acknowledgement is empty or oversized")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	var ack natsJobResultAck
+	if err := decoder.Decode(&ack); err != nil {
+		return natsJobResultAck{}, errors.New("NATS job result acknowledgement is malformed")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return natsJobResultAck{}, errors.New("NATS job result acknowledgement contains trailing JSON")
+	}
+	if _, err := encodeNATSJobResultAck(ack); err != nil {
+		return natsJobResultAck{}, err
+	}
+	return ack, nil
 }
 
 func validNATSAgentReplySubject(reply string) bool {
