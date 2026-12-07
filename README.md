@@ -80,13 +80,13 @@ Euryphos is aimed at environments that need **centralized endpoint visibility, c
 
 | Start here | What you'll find |
 |---|---|
-| [Product Manual](docs/PRODUCT_MANUAL.md) | What the Console, Maintenance and Setup screens do |
-| [Component Lifecycle Reference](docs/SYSTEM_LIFECYCLE_FLOWS.md) | Separate diagrams for Agent messaging, database, broker, HTTPS, PKI, jobs and deployment |
+| [Product Manual](PROJECT_HANDOFF.md#consolidated-product-manual) | What the Console, Maintenance and Setup screens do |
+| [Component Lifecycle Reference](PROJECT_HANDOFF.md#consolidated-system-lifecycle-reference) | Separate diagrams for Agent messaging, database, broker, HTTPS, PKI, jobs and deployment |
 | [Implementation Backlog](docs/IMPLEMENTATION_BACKLOG.md) | P0 codebase rework, then prioritized implementation work |
 | [Project Handoff](docs/PROJECT_HANDOFF.md) | Engineering context, decisions, source map and continuation notes |
-| [Certificate Lifecycles](docs/CERTIFICATE_RENEWAL_FLOW.md) | Server and endpoint certificate flows |
-| [Owner Working Agreement](docs/OWNER_WORKING_AGREEMENT.md) | Approved decisions and development boundaries |
-| [Owner Decisions and Open Questions](docs/OWNER_DECISIONS_AND_OPEN_QUESTIONS.md) | Numbered answers, confirmed requirements and remaining design questions |
+| [Certificate Lifecycles](PROJECT_HANDOFF.md#consolidated-certificate-renewal-reference) | Server and endpoint certificate flows |
+| [Owner Working Agreement](PROJECT_HANDOFF.md#consolidated-owner-working-agreement) | Approved decisions and development boundaries |
+| [Owner Decisions and Open Questions](PROJECT_HANDOFF.md#consolidated-owner-decisions-and-open-questions) | Numbered answers, confirmed requirements and remaining design questions |
 
 **Separate repositories:** [Euryphos Server](https://github.com/gitarman94/Euryphos) · [Euryphos Agent](https://github.com/gitarman94/Euryphos-Agent)
 
