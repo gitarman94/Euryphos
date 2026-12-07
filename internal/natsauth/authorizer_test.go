@@ -44,10 +44,12 @@ func TestBootstrapAuthorizationIsLimitedToEnrollmentAndPrivateInbox(t *testing.T
 	if response.Error != "" {
 		t.Fatalf("unexpected authorization denial: %s", response.Error)
 	}
-	if got, want := userClaims.Permissions.Pub.Allow, jwt.StringList{BootstrapSubject}; !equalStrings(got, want) {
+	wantPublish := jwt.StringList{BootstrapSubject}
+	if got := userClaims.Permissions.Pub.Allow; !equalStrings(got, wantPublish) {
 		t.Fatalf("publish permission = %v, want %v", got, want)
 	}
-	if got, want := userClaims.Permissions.Sub.Allow, jwt.StringList{testInboxPrefix + ".*"}; !equalStrings(got, want) {
+	wantSubscribe := jwt.StringList{testInboxPrefix + ".*"}
+	if got := userClaims.Permissions.Sub.Allow; !equalStrings(got, wantSubscribe) {
 		t.Fatalf("subscribe permission = %v, want %v", got, want)
 	}
 	if userClaims.Audience != "$G" {
