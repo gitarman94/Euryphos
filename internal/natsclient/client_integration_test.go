@@ -262,7 +262,9 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 			request.Audience != "$SYS.REQ.USER.AUTH" ||
 			request.Issuer != request.Server.ID ||
 			!nkeys.IsValidPublicServerKey(request.Server.ID) {
-			t.Errorf("NATS authorization request issuer, audience, or server identity is invalid")
+			t.Errorf("NATS authorization request mismatch: subject=%q want=%q audience=%q issuer=%q server_id=%q valid_server_id=%t",
+				request.Subject, authIssuerPublicKey, request.Audience, request.Issuer, request.Server.ID,
+				nkeys.IsValidPublicServerKey(request.Server.ID))
 			return
 		}
 		if request.ConnectOptions.Username != "euryphos-bootstrap" ||
