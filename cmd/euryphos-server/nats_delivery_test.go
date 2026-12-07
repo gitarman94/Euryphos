@@ -303,9 +303,13 @@ func TestNATSOutboxReceiptBeforePublishStateCommitRemainsAcknowledged(t *testing
 	if err:=rows.Scan(&replayID,&replaySubject,&replayPayload);err!=nil{
 		t.Fatal(err)
 	}
-	if replayID!=messageID||replaySubject!=natsDeviceSubjectRoot[:0]+natsWorkAvailableType && replaySubject=="" {
-		// Identity is asserted below; subject is retained verbatim in the outbox.
-		t.Fatalf("outbox replay changed message ID/subject: id=%q subject=%q",replayID,replaySubject)
+	expectedSubject, err := natsWorkAvailableSubject(deviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replayID != messageID || replaySubject != expectedSubject {
+		t.Fatalf("outbox replay changed message ID/subject: id=%q subject=%q, want id=%q subject=%q",
+			replayID,replaySubject,messageID,expectedSubject)
 	}
 	if replayPayload!=originalPayload {
 		t.Fatalf("outbox replay payload changed after crash: got %q want %q",replayPayload,originalPayload)
