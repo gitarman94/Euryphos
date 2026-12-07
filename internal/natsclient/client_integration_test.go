@@ -17,6 +17,7 @@ import (
 	"github.com/gitarman94/euryphos/internal/natsconfig"
 	"github.com/gitarman94/euryphos/internal/pki"
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nkeys"
 )
 
 func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
@@ -125,10 +126,19 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 	}
 	serverURL := fmt.Sprintf("tls://127.0.0.1:%d", port)
 	websocketURL := fmt.Sprintf("wss://127.0.0.1:%d", websocketPort)
+	authIssuerKey, err := nkeys.CreateAccount()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer authIssuerKey.Wipe()
+	authIssuerPublicKey, err := authIssuerKey.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
 	rendered, err := natsconfig.RenderValidated(
 		deploymentID, nodeID, serverChain, serverRequest.PrivateKeyPEM,
 		clientChain, clientRequest.PrivateKeyPEM, root.CertificatePEM,
-		"ABJHLOVMPA4CI6R5KLNGOB4GSLNIY7IOUPAJC4YFNDLQVIOBYQGUWVLA", now,
+		authIssuerPublicKey, now,
 	)
 	if err != nil {
 		t.Fatal(err)
