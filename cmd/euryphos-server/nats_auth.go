@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/x509"
-	"encoding/pem"
-	"errors"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -19,8 +19,8 @@ import (
 	"time"
 
 	"github.com/gitarman94/euryphos/internal/natsauth"
-	"github.com/nats-io/jwt/v2"
 	"github.com/gitarman94/euryphos/internal/pki"
+	"github.com/nats-io/jwt/v2"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nkeys"
 )
