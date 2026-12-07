@@ -25,7 +25,7 @@
 | **Deployment topology** | Master, SQL and NATS are independent components and may be co-located or separated in any supported combination; optional external SNI-aware L4 load balancing uses NATS TLS passthrough. Current Setup still supports Master + local SQLite + optional local NATS only |
 | **Next major engineering outcome** | Implement P3.1.1d versioned Core NATS message contract and durable delivery/reconciliation: Server SQL outbox/dispatch state, Agent encrypted SQLite inbox/result journal, receipt/progress/result acknowledgements, idempotency/deduplication, reconnect replay and cancellation/lease reconciliation. SQL and the encrypted journal remain the durable sources of truth; evaluate JetStream only for explicitly defined retained streams, not as a per-Agent consumer by default. Keep HTTP business behavior unchanged until paired recovery tests pass. |
 
-**How to use this backlog:** the short checkpoint below shows the current state. The P-sections hold the detailed work, acceptance criteria and dependencies. Use the [Project Handoff](PROJECT_HANDOFF.md) for source-level facts and history; use the [Lifecycle Reference](SYSTEM_LIFECYCLE_FLOWS.md) for diagrams.
+**How to use this backlog:** the short checkpoint below shows the current state. The P-sections hold the detailed work, acceptance criteria and dependencies. Use the [Project Handoff](PROJECT_HANDOFF.md) for source-level facts and history; use the [Lifecycle Reference](PROJECT_HANDOFF.md#consolidated-system-lifecycle-reference) for diagrams.
 
 ## Current execution checkpoint — 2026-12-07
 
@@ -156,7 +156,7 @@ These requirements define the intended product; they do not describe capabilitie
 
 ## Authority and product workflow
 
-Decision labels and approval rules are defined in [OWNER_WORKING_AGREEMENT.md](OWNER_WORKING_AGREEMENT.md). The owner decision register is maintained once in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md).
+Decision labels and approval rules are defined in [PROJECT_HANDOFF.md#consolidated-owner-working-agreement](PROJECT_HANDOFF.md#consolidated-owner-working-agreement). The owner decision register is maintained once in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md).
 
 The operator workflow is install, secure, connect, manage and maintain. Keep internal infrastructure choices out of normal Setup screens unless they require a customer decision. Operator errors must state the failure, resulting system state and corrective action. Security-sensitive operations require authorization, audit and a tested recovery path.
 
@@ -842,14 +842,14 @@ Required future design/validation:
 
 ## Standing owner working instructions
 
-Follow [OWNER_WORKING_AGREEMENT.md](OWNER_WORKING_AGREEMENT.md) in the server repository. Owner approval labels are mandatory. Do not treat existing code or assistant proposals as approval. Keep routine progress reports concise and include completed, not completed, approval needed, validation and exact documentation links.
+Follow [PROJECT_HANDOFF.md#consolidated-owner-working-agreement](PROJECT_HANDOFF.md#consolidated-owner-working-agreement) in the server repository. Owner approval labels are mandatory. Do not treat existing code or assistant proposals as approval. Keep routine progress reports concise and include completed, not completed, approval needed, validation and exact documentation links.
 
 
 ---
 
 # Owner-approved policy, instruction and authoring requirements (2026-12-03)
 
-This section records the latest owner answers. It supplements the existing implementation history; it does not claim these capabilities are implemented. The full numbered decision record and open questions are in [OWNER_DECISIONS_AND_OPEN_QUESTIONS.md](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md).
+This section records the latest owner answers. It supplements the existing implementation history; it does not claim these capabilities are implemented. The full numbered decision record and open questions are in [PROJECT_HANDOFF.md#consolidated-owner-decisions-and-open-questions](PROJECT_HANDOFF.md#consolidated-owner-decisions-and-open-questions).
 
 ## Confirmed requirements
 
@@ -900,7 +900,7 @@ Do not start editor implementation or a new package-delivery protocol before the
 
 # Supplemental owner-approved requirements — execution, trust and group reconciliation (2026-12-03)
 
-These are requirements, not implementation claims. Detailed decisions and open issues: [OWNER_DECISIONS_AND_OPEN_QUESTIONS.md](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md), section F.
+These are requirements, not implementation claims. Detailed decisions and open issues: [PROJECT_HANDOFF.md#consolidated-owner-decisions-and-open-questions](PROJECT_HANDOFF.md#consolidated-owner-decisions-and-open-questions), section F.
 
 ## Confirmed requirements to implement
 
@@ -931,7 +931,7 @@ These are requirements, not implementation claims. Detailed decisions and open i
 
 # Messaging architecture implementation and capacity gate (2026-12-03)
 
-**OWNER-APPROVED:** NATS is the selected messaging platform for the current Euryphos architecture. Broker selection is not an open task. See [Owner Decisions and Open Questions](OWNER_DECISIONS_AND_OPEN_QUESTIONS.md), section H.
+**OWNER-APPROVED:** NATS is the selected messaging platform for the current Euryphos architecture. Broker selection is not an open task. See [Owner Decisions and Open Questions](PROJECT_HANDOFF.md#consolidated-owner-decisions-and-open-questions), section H.
 
 - [x] Agent edge transport: NATS over WSS/TLS on TCP 443 selected under DEC-085. No gRPC-only Agent transport is selected; native NATS/TLS remains for private service and cluster links.
 - [x] Core NATS for transient live events; JetStream for durable instructions, acknowledgements and results.
@@ -1160,7 +1160,7 @@ The Server now reloads and re-verifies the current password hash after any legac
 
 ### P0.6 — PQC and defense-contractor security baseline (DEC-088)
 
-**Required product target; not yet implemented or certified.** Implement and qualify the security profile in [SECURITY_BASELINE.md](SECURITY_BASELINE.md). This work is a prerequisite to production release and is not subordinate to SBOM tooling.
+**Required product target; not yet implemented or certified.** Implement and qualify the security profile in [PROJECT_HANDOFF.md#consolidated-security-baseline](PROJECT_HANDOFF.md#consolidated-security-baseline). This work is a prerequisite to production release and is not subordinate to SBOM tooling.
 
 - Upgrade Server and Agent from Go 1.23 to a currently supported patched Go toolchain with ML-KEM-1024 hybrid TLS and ML-DSA-87 support; pin exact patch versions and patch cadence.
 - Require TLS 1.3 and hybrid P-384 + ML-KEM-1024 key establishment on all supported Euryphos transport paths; no silent classical-only downgrade in the PQC-required profile.
