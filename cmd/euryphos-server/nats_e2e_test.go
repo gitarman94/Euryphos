@@ -628,7 +628,8 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	// Restore the Master receipt handler, then retry the exact same outbox
 	// record. The restarted Agent must find the existing inbox key, avoid
 	// creating another durable entry, and publish a second receipt.
-	receiptSubscription, err := masterConnection.Subscribe(natsDeviceSubjectRoot+"*.results", server.handleNATSWorkReceipt)
+	var receiptSubscription *nats.Subscription
+	receiptSubscription, err = masterConnection.Subscribe(natsDeviceSubjectRoot+"*.results", server.handleNATSWorkReceipt)
 	if err != nil {
 		t.Fatalf("restore Master NATS receipt subscription: %v", err)
 	}
@@ -666,7 +667,8 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatal("load NATS server trust root for Agent result-test client")
 	}
 	agentInboxPrefix := "_INBOX.EURY." + strings.ReplaceAll(uuid(), "-", "")
-	resultClient, err := nats.Connect(websocketURL,
+	var resultClient *nats.Conn
+	resultClient, err = nats.Connect(websocketURL,
 		nats.Secure(&tls.Config{
 			MinVersion: tls.VersionTLS13,
 			CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024},
