@@ -551,6 +551,100 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 	waitForNATSOutboxAcknowledgement(t, db, outboxJobID, outboxMessageID, 2, 12*time.Second)
 
+	// Simulate a lost application receipt after the Agent has committed the
+	// encrypted inbox entry. Core NATS does not retain the receipt for a
+	// disconnected/unsubscribed Master subscriber; the outbox therefore must
+	// retry the same message ID after the Agent process restarts.
+	if server.natsReceiptSubscription == nil {
+		t.Fatal("Master receipt subscription handle was not retained")
+	}
+	if err := server.natsReceiptSubscription.Unsubscribe(); err != nil {
+		t.Fatalf("temporarily stop Master receipt consumption: %v", err)
+	}
+	if err := masterConnection.FlushTimeout(2 * time.Second); err != nil {
+		t.Fatalf("confirm Master receipt subscription is stopped: %v", err)
+	}
+	lostReceiptJobID := "12121212-1212-4212-8212-121212121212"
+	lostReceiptTx, err := db.BeginTx(dbCtx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lostReceiptTx.ExecContext(dbCtx,
+		"INSERT INTO jobs(id,action,payload) VALUES(?,?,?)", lostReceiptJobID, "inventory.refresh", "{}"); err != nil {
+		_ = lostReceiptTx.Rollback()
+		t.Fatal(err)
+	}
+	if _, err := lostReceiptTx.ExecContext(dbCtx,
+		"INSERT INTO job_targets(job_id,device_id) VALUES(?,?)", lostReceiptJobID, saved.DeviceID); err != nil {
+		_ = lostReceiptTx.Rollback()
+		t.Fatal(err)
+	}
+	if count, err := enqueueNATSWorkAvailableMessages(dbCtx, lostReceiptTx, lostReceiptJobID, time.Now().UTC()); err != nil || count != 1 {
+		_ = lostReceiptTx.Rollback()
+		t.Fatalf("enqueue lost-receipt work notification: count=%d err=%v", count, err)
+	}
+	if err := lostReceiptTx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	var lostReceiptMessageID string
+	if err := db.QueryRowContext(dbCtx,
+		"SELECT message_id FROM nats_message_outbox WHERE job_id=? AND device_id=?",
+		lostReceiptJobID, saved.DeviceID).Scan(&lostReceiptMessageID); err != nil {
+		t.Fatal(err)
+	}
+	agentStateDBPath := filepath.Join(agentDir, "agent-state.db")
+	waitForAgentNATSInboxEntry(t, agentStateDBPath, agentNATSInboxKeyPrefix+lostReceiptMessageID, 12*time.Second)
+	waitForNATSOutboxPublished(t, db, lostReceiptJobID, lostReceiptMessageID, 1, 12*time.Second)
+
+	// The inbox row is durable even though the application receipt was lost.
+	// Gracefully stop the process to force the encrypted journal to close,
+	// then reopen the same state database under the same endpoint identity.
+	if err := agentRuntimeCommand.Process.Signal(os.Interrupt); err != nil {
+		t.Fatalf("stop Agent after inbox commit and lost receipt: %v", err)
+	}
+	select {
+	case err := <-agentRuntimeWait:
+		if err != nil {
+			t.Fatalf("Agent did not shut down after lost receipt: %v\\n%s", err, agentRuntimeOutput.String())
+		}
+	case <-time.After(10 * time.Second):
+		_ = agentRuntimeCommand.Process.Kill()
+		t.Fatal("Agent did not stop after lost receipt")
+	}
+	waitForAgentNATSInboxEntry(t, agentStateDBPath, agentNATSInboxKeyPrefix+lostReceiptMessageID, 2*time.Second)
+
+	agentRuntimeOutput = lockedTestBuffer{}
+	agentRuntimeCommand = exec.Command(agentBinary, "--config", agentConfigPath)
+	agentRuntimeCommand.Env = environmentWithOverrides(natsEnvironment)
+	agentRuntimeCommand.Stdout = &agentRuntimeOutput
+	agentRuntimeCommand.Stderr = &agentRuntimeOutput
+	if err := agentRuntimeCommand.Start(); err != nil {
+		t.Fatalf("restart Agent with persisted inbox entry: %v", err)
+	}
+	agentRuntimeWait = make(chan error, 1)
+	go func() { agentRuntimeWait <- agentRuntimeCommand.Wait() }()
+	waitForAgentOutput(t, &agentRuntimeOutput, "device certificate session connected", agentRuntimeWait, 15*time.Second)
+
+	// Restore the Master receipt handler, then retry the exact same outbox
+	// record. The restarted Agent must find the existing inbox key, avoid
+	// creating another durable entry, and publish a second receipt.
+	receiptSubscription, err := masterConnection.Subscribe(natsDeviceSubjectRoot+"*.results", server.handleNATSWorkReceipt)
+	if err != nil {
+		t.Fatalf("restore Master NATS receipt subscription: %v", err)
+	}
+	if err := masterConnection.FlushTimeout(2 * time.Second); err != nil {
+		_ = receiptSubscription.Unsubscribe()
+		t.Fatalf("confirm Master receipt subscription is restored: %v", err)
+	}
+	server.natsReceiptSubscription = receiptSubscription
+	if _, err := db.ExecContext(dbCtx,
+		"UPDATE nats_message_outbox SET status='pending',last_published_at=NULL,acknowledged_at=NULL WHERE message_id=?",
+		lostReceiptMessageID); err != nil {
+		t.Fatal(err)
+	}
+	waitForNATSOutboxAcknowledgement(t, db, lostReceiptJobID, lostReceiptMessageID, 2, 12*time.Second)
+	assertAgentNATSInboxEntry(t, agentStateDBPath, agentNATSInboxKeyPrefix+lostReceiptMessageID)
+
 	// Exercise the terminal-result request/reply with the enrolled endpoint's
 	// actual device certificate. The Server routes it through jobResult, so
 	// claim validation, auditing and duplicate-terminal handling are identical
