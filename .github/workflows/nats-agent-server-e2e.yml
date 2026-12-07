@@ -37,7 +37,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: gitarman94/Euryphos-Agent
-          ref: 1192ea2965a0384f96562ac0f4bf3a92735be0c8
+          ref: 259a11ef94242d56e08c00ea93ec9516fcd69825
           path: agent-source
 
       - name: Build Euryphos Agent
