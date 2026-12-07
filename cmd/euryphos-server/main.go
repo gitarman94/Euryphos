@@ -869,6 +869,23 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			PRIMARY KEY(job_id, device_id)
 		)`,
+		`CREATE TABLE IF NOT EXISTS nats_message_outbox (
+			message_id TEXT PRIMARY KEY,
+			job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+			device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+			message_type TEXT NOT NULL,
+			subject TEXT NOT NULL,
+			payload_json TEXT NOT NULL,
+			status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','published','acknowledged','retired')),
+			publish_attempts INTEGER NOT NULL DEFAULT 0,
+			last_published_at TEXT,
+			acknowledged_at TEXT,
+			last_error TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_nats_outbox_dispatch ON nats_message_outbox(status, updated_at, created_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_nats_outbox_device_status ON nats_message_outbox(device_id, status, created_at)`,
 		`CREATE TABLE IF NOT EXISTS job_alerts (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
@@ -916,6 +933,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (14)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (15)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (16)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (17)`,
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
@@ -2203,6 +2221,10 @@ func (s *Server) createJob(w http.ResponseWriter, r *http.Request) {
 	}
 	if count == 0 {
 		write(w, http.StatusBadRequest, response{"error": "no_approved_targets"})
+		return
+	}
+	if _, err := enqueueNATSWorkAvailableMessages(r.Context(), tx, id, time.Now().UTC()); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "job_outbox_create_failed"})
 		return
 	}
 	if err := auditEvent(r.Context(), tx, r, "user", sessionUserID(r, s.db), "job.created", "success", "job", id,
