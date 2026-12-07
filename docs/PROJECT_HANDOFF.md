@@ -1,6 +1,6 @@
 # Euryphos — Project Context and Continuation Handoff
 
-**Snapshot:** 2026-12-05  
+**Snapshot:** 2026-12-07  
 **Repository:** `gitarman94/Euryphos` — central server  
 **Companion:** [Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent)  
 **Status:** Early development; not production-ready.
@@ -9,7 +9,7 @@ This is the detailed continuation reference for architecture decisions, implemen
 
 ## Read this first — current project position
 
-**Latest work (2026-12-05):** Server PR [#65](https://github.com/gitarman94/Euryphos/pull/65) is **merged** as `730a50b5f02ad8062d1b00a46c63f76e66c55a95`; it prevents password resets from changing disabled accounts after a stale preflight. Follow-up main commits `bc4e805faa2c3f1183b7a08ea68bbf2d7ceb536b` and `2c4023fb85fa6827d80d2ee39f45d445d7de3ab3` harden account transitions: enable is a conditional first write, disable preserves the acting administrator ID before revoking sessions, and regression tests cover duplicate enable auditing and self-disable audit attribution. Full Server validation and FOSS supply-chain checks passed in [run 47517895118](https://github.com/gitarman94/Euryphos/actions/runs/47517895118).
+**Latest work (2026-12-07):** Server PR [#81](https://github.com/gitarman94/Euryphos/pull/81) is **merged** as `9d08213b294308c646de0949e011a6227a36e577`. The real Agent executable completed one-time WSS/NATS enrollment against the production Server auth-callout and bootstrap handler using pinned NATS Server 2.15.3. Live enrollment, Go validation, and FOSS supply-chain checks passed. The test verifies the assigned device record/token hash, audit attribution, protected Agent-local key/CSR and one-time reply capability consumption. Agent PR [#27](https://github.com/gitarman94/Euryphos-Agent/pull/27) corrected exact NATS request-mux inbox suffix validation and is merged. Next: move UUID-bound CSR submission and certificate delivery from HTTPS onto the authenticated NATS bootstrap flow (P3.1.1b).
 
 Earlier merged milestones remain: PR #57 adds the topology-aware Master-to-NATS client; PR #58 extracts inventory/group handling and fixes dynamic-membership cleanup; PR #61 adds atomic last-administrator protection. These do **not** mean remote NATS listener provisioning, Agent WSS, NATS clustering, JetStream business messaging, remote SQL or arbitrary Setup placement are implemented.
 
@@ -21,10 +21,10 @@ The former DEC-085 no-DNS broker trust conflict is superseded by DEC-088. The re
 | **Core direction** | Self-hosted endpoint management: fleet inventory, groups, controlled jobs and audit |
 | **Runtime roles** | Master, SQL database and NATS are independent deployment components; each may be co-located or placed on its own host in any supported combination |
 | **Approved Agent transport** | Persistent outbound NATS over WSS/TLS on TCP 443 (DEC-085); NATS remains the message switch; no polling or inbound Agent connections in the target |
-| **Current Agent code** | Restricted shared-credential HTTP bootstrap is implemented on the active enrollment branches; heartbeat/job polling remains transitional. Agent-to-NATS messaging is not implemented |
-| **Enrollment correction** | Restricted bootstrap now creates an approved device record atomically with its audit event; legacy pending/Approve endpoints remain for compatibility and must be removed after the new path is qualified |
+| **Current Agent code** | Opt-in one-time NATS WSS bootstrap enrollment is merged and live-qualified; routine heartbeat, inventory and job polling still use transitional HTTPS. NATS-based CSR/certificate exchange and normal certificate-authenticated device sessions remain unimplemented |
+| **Enrollment status** | Restricted Server/Agent bootstrap path is merged and live-qualified; the Agent receives its assigned UUID/token and stores its private key/CSR locally. Certificate issuance still uses the existing HTTPS device endpoint; P3.1.1b moves that exchange onto NATS |
 | **HTTPS work** | Mandatory HTTPS-only browser/API/Setup ingress and first-run TLS are committed to `main`; all Server CI checks passed in run [47198769868](https://github.com/gitarman94/Euryphos/actions/runs/47198769868). Debian 13 qualification remains |
-| **Immediate engineering focus** | Continue the source/specification audit, close safe Server-side correctness gaps, then implement topology-aware broker listener and Setup lifecycle. Do not cross the Agent TLS trust decision boundary. |
+| **Immediate engineering focus** | Implement P3.1.1b: UUID-bound CSR submission and idempotent Server certificate issuance/delivery over a one-time authenticated NATS bootstrap request/reply. Then prove normal per-device mTLS sessions before durable delivery or push. |
 
 **Choose the right reference:**
 
