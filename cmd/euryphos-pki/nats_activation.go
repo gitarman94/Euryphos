@@ -129,6 +129,8 @@ func runActivateNATS(args []string) error {
 	}); err != nil {
 		return fmt.Errorf("validate Master-to-NATS client identity: %w", err)
 	}
+	authIssuerPublicKey, err := loadNATSAuthIssuerPublicKey(store)
+	if err != nil { return fmt.Errorf("read protected NATS auth-callout issuer: %w", err) }
 	expectedConfig, err := natsconfig.RenderValidated(
 		identity.DeploymentID, identity.NodeID, serverCertificate, serverKey,
 		clientCertificate, clientKey, trustBundle, time.Now().UTC(),
