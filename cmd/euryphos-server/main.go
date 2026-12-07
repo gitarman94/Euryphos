@@ -35,11 +35,14 @@ const serverListenNetwork = "tcp4"
 type Server struct {
 	db                      *sql.DB
 	natsConn                *nats.Conn
-	natsAuthIssuerKey       nkeys.KeyPair
-	natsAuthSubscription    *nats.Subscription
-	natsAuthCalloutWG       sync.WaitGroup
-	natsAuthCalloutMu       sync.Mutex
-	natsAuthCalloutClosed   bool
+	natsAuthIssuerKey          nkeys.KeyPair
+	natsAuthSubscription       *nats.Subscription
+	natsBootstrapSubscription  *nats.Subscription
+	natsAuthCalloutWG          sync.WaitGroup
+	natsAuthCalloutMu          sync.Mutex
+	natsAuthCalloutClosed      bool
+	natsBootstrapSessionsMu    sync.Mutex
+	natsBootstrapSessions      map[string]natsBootstrapSession
 	testAdminToken          string // Set only by tests; production startup never configures a bearer administrator.
 	agentBootstrapTokenHash string
 	onlineGrace             time.Duration
