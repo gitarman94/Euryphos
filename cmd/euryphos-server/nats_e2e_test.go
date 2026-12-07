@@ -256,7 +256,16 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 
 	bootstrapToken := randomToken()
-	deviceIssuer, _ := newDeviceCSRTestIssuer(t, time.Now().UTC())
+	deviceIssuer := func(deviceID string, csrPEM []byte, issuedAt time.Time) ([]byte, error) {
+		identity := pki.Identity{Purpose: pki.PurposeEndpointDevice, Service: "agent", NodeID: deviceID}
+		leafPEM, err := pki.IssueServiceCertificate(
+			intermediateCertificate, intermediateRequest.PrivateKeyPEM, csrPEM, identity, issuedAt,
+		)
+		if err != nil {
+			return nil, err
+		}
+		return append(append([]byte(nil), leafPEM...), intermediateCertificate...), nil
+	}
 	crlNow := time.Now().UTC()
 	initialDeviceCRL, err := pki.CreateCertificateRevocationList(
 		intermediateCertificate, intermediateRequest.PrivateKeyPEM, nil,
