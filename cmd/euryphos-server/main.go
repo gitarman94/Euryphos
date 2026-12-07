@@ -38,6 +38,8 @@ type Server struct {
 	natsAuthIssuerKey       nkeys.KeyPair
 	natsAuthSubscription    *nats.Subscription
 	natsAuthCalloutWG       sync.WaitGroup
+	natsAuthCalloutMu       sync.Mutex
+	natsAuthCalloutClosed   bool
 	testAdminToken          string // Set only by tests; production startup never configures a bearer administrator.
 	agentBootstrapTokenHash string
 	onlineGrace             time.Duration
