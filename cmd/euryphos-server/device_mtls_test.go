@@ -130,7 +130,7 @@ func TestDeviceMTLSAuthRequiresVerifiedCertificateAndCanonicalRecord(t *testing.
 	}
 }
 
-func TestDeviceMTLSAuthRejectsPendingRevokedAndMergedRecords(t *testing.T) {
+func TestDeviceMTLSAuthAllowsPendingButRejectsRevokedAndMergedRecords(t *testing.T) {
 	now := time.Now().UTC()
 	const deviceID = "device_mtls_states"
 	cert := newDeviceMTLSTestPKI(t, deviceID, now)
@@ -142,7 +142,7 @@ func TestDeviceMTLSAuthRejectsPendingRevokedAndMergedRecords(t *testing.T) {
 
 	pending := httptest.NewRecorder()
 	handler.ServeHTTP(pending, request.Clone(context.Background()))
-	if pending.Code != http.StatusUnauthorized { t.Fatalf("pending device status=%d", pending.Code) }
+	if pending.Code != http.StatusNoContent { t.Fatalf("valid pending device status=%d", pending.Code) }
 
 	if _, err := server.db.Exec("UPDATE devices SET status='approved' WHERE id=?", deviceID); err != nil { t.Fatal(err) }
 	if _, err := server.db.Exec("UPDATE device_certificate_identities SET revoked_at=? WHERE device_id=?", now.Format(time.RFC3339Nano), deviceID); err != nil { t.Fatal(err) }
@@ -151,6 +151,11 @@ func TestDeviceMTLSAuthRejectsPendingRevokedAndMergedRecords(t *testing.T) {
 	if revoked.Code != http.StatusUnauthorized { t.Fatalf("database-revoked certificate status=%d", revoked.Code) }
 
 	if _, err := server.db.Exec("UPDATE device_certificate_identities SET revoked_at=NULL WHERE device_id=?", deviceID); err != nil { t.Fatal(err) }
+	if _, err := server.db.Exec("UPDATE devices SET status='revoked' WHERE id=?", deviceID); err != nil { t.Fatal(err) }
+	statusRevoked := httptest.NewRecorder()
+	handler.ServeHTTP(statusRevoked, request.Clone(context.Background()))
+	if statusRevoked.Code != http.StatusUnauthorized { t.Fatalf("revoked device status=%d", statusRevoked.Code) }
+
 	if _, err := server.db.Exec("UPDATE devices SET status='approved', merged_into='canonical-device' WHERE id=?", deviceID); err != nil { t.Fatal(err) }
 	merged := httptest.NewRecorder()
 	handler.ServeHTTP(merged, request.Clone(context.Background()))

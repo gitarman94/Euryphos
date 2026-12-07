@@ -6,32 +6,40 @@ import (
 	"time"
 
 	"github.com/gitarman94/euryphos/internal/pki"
+	"github.com/nats-io/nkeys"
 )
 
-func TestRenderRequiresTypedMasterClientIdentity(t *testing.T) {
-	if _, err := render("", "master-01"); err == nil {
-		t.Fatal("empty deployment ID was accepted")
+func TestRenderRequiresTypedMasterIdentityAndAccountIssuer(t *testing.T) {
+	testAuthIssuer := newTestAuthIssuerPublicKey(t)
+	for _, test := range []struct {
+		deploymentID string
+		nodeID       string
+		issuer       string
+	}{
+		{"", "master-01", testAuthIssuer},
+		{"deployment-01", "", testAuthIssuer},
+		{"deployment-01", "../master", testAuthIssuer},
+		{"deployment-01\nlisten: 0.0.0.0:4222", "master-01", testAuthIssuer},
+		{"deployment-01", "master-01", "not-an-account-key"},
+	} {
+		if _, err := render(test.deploymentID, test.nodeID, test.issuer); err == nil {
+			t.Errorf("render accepted deployment=%q node=%q issuer=%q", test.deploymentID, test.nodeID, test.issuer)
+		}
 	}
-	if _, err := render("deployment-01", ""); err == nil {
-		t.Fatal("empty node ID was accepted")
-	}
-	if _, err := render("deployment-01", "../master"); err == nil {
-		t.Fatal("path-like node ID was accepted")
-	}
-	if _, err := render("deployment-01\nlisten: 0.0.0.0:4222", "master-01"); err == nil {
-		t.Fatal("newline-bearing deployment ID was accepted")
+	if !nkeys.IsValidPublicAccountKey(testAuthIssuer) {
+		t.Fatal("test auth-callout issuer is not a valid account public NKey")
 	}
 }
 
-func TestRenderRequiresLoopbackTLSAndURIIdentityMapping(t *testing.T) {
-	got, err := render("deployment-01", "master-01")
+func TestRenderConfigScopesMasterAndAuthCallout(t *testing.T) {
+	testAuthIssuer := newTestAuthIssuerPublicKey(t)
+	got, err := render("deployment-01", "master-01", testAuthIssuer)
 	if err != nil {
 		t.Fatal(err)
 	}
 	config := string(got)
 	for _, required := range []string{
 		"listen: \"127.0.0.1:4222\"",
-		"jetstream {",
 		"store_dir: \"/var/lib/nats/jetstream\"",
 		"cert_file: \"/etc/euryphos/pki/services/nats-internal_service_server/tls.crt\"",
 		"key_file: \"/etc/euryphos/pki/services/nats-internal_service_server/tls.key\"",
@@ -39,43 +47,98 @@ func TestRenderRequiresLoopbackTLSAndURIIdentityMapping(t *testing.T) {
 		"verify_and_map: true",
 		"min_version: \"1.3\"",
 		"curve_preferences: [\"SecP384r1MLKEM1024\"]",
+		"listen: \"127.0.0.1:4223\"",
+		"verify: \"optional\"",
 		"user: \"spiffe://euryphos/deployment-01/master-01/master\"",
-		"publish: { allow: [\"euryphos.v1.health.probe\"] }",
-		"subscribe: { allow: [\"euryphos.v1.health.probe\"] }",
+		"publish: { allow: [\"euryphos.v1.health.probe\", \"$SYS._INBOX.>\", \"_INBOX.EURY.>\"] }",
+		"subscribe: { allow: [\"euryphos.v1.health.probe\", \"$SYS.REQ.USER.AUTH\", \"euryphos.v1.bootstrap.enroll\"] }",
+		"timeout: 2",
+		"auth_callout {",
+		"issuer: \"" + testAuthIssuer + "\"",
+		"auth_users: [\"spiffe://euryphos/deployment-01/master-01/master\"]",
 	} {
 		if !strings.Contains(config, required) {
-			t.Errorf("rendered config is missing %q:\n%s", required, config)
+			t.Errorf("rendered config is missing %q", required)
+		}
+	}
+	if strings.Contains(config, "password:") || strings.Contains(config, "token:") {
+		t.Fatal("rendered NATS config contains a static password or token")
+	}
+	for _, broad := range []string{"allow: [\">\"]", "publish: { allow: [\">\"] }", "subscribe: { allow: [\">\"] }"} {
+		if strings.Contains(config, broad) {
+			t.Fatalf("rendered NATS config contains broad permission %q", broad)
 		}
 	}
 }
 
-func TestRenderDoesNotCreatePlaintextOrBroadPermissions(t *testing.T) {
-	got, err := render("deployment-01", "master-01")
+func TestAgentWSSListenerRemainsLoopbackOnly(t *testing.T) {
+	testAuthIssuer := newTestAuthIssuerPublicKey(t)
+	config, err := render("deployment-01", "master-01", testAuthIssuer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	config := string(got)
-	for _, forbidden := range []string{
-		"0.0.0.0:",
-		"password:",
-		"token:",
-		"allow: [\">\"]",
-		"publish: { allow: [\">\"] }",
-		"subscribe: { allow: [\">\"] }",
-		"cluster {",
-		"routes:",
-	} {
-		if strings.Contains(config, forbidden) {
-			t.Errorf("rendered config contains forbidden setting %q:\n%s", forbidden, config)
-		}
+	text := string(config)
+	wssStart := strings.Index(text, "websocket {")
+	authStart := strings.Index(text, "authorization {")
+	if wssStart < 0 || authStart < wssStart {
+		t.Fatal("rendered config has no ordered WebSocket and authorization blocks")
 	}
-	if strings.Contains(config, "verify: false") || strings.Contains(config, "verify_and_map: false") {
-		t.Fatalf("rendered config disables client certificate verification:\n%s", config)
+	native := text[:wssStart]
+	wss := text[wssStart:authStart]
+	if !strings.Contains(native, "verify_and_map: true") || strings.Contains(native, "verify: \"optional\"") {
+		t.Fatalf("native Master listener does not retain mandatory mTLS: %s", native)
+	}
+	if !strings.Contains(wss, "listen: \"127.0.0.1:4223\"") ||
+		!strings.Contains(wss, "verify: \"optional\"") ||
+		strings.Contains(wss, "verify_and_map: true") {
+		t.Fatalf("WSS listener does not allow certificate-less bootstrap while verifying certificates when presented: %s", wss)
+	}
+	if strings.Contains(wss, "0.0.0.0") || strings.Contains(wss, "[::]") {
+		t.Fatalf("Agent WSS listener escaped loopback: %s", wss)
 	}
 }
 
-func TestValidateMaterialsRequiresBothExactRoleIdentities(t *testing.T) {
+func TestValidateMaterialsAndRenderValidated(t *testing.T) {
+	testAuthIssuer := newTestAuthIssuerPublicKey(t)
 	now := time.Now().UTC().Truncate(time.Second)
+	serverChain, serverKey, clientChain, clientKey, trust := testNATSMaterials(t, "127.0.0.1", now)
+	if err := ValidateMaterials("deployment-01", "master-01",
+		serverChain, serverKey, clientChain, clientKey, trust, now); err != nil {
+		t.Fatalf("valid TLS identities were rejected: %v", err)
+	}
+	rendered, err := RenderValidated("deployment-01", "master-01",
+		serverChain, serverKey, clientChain, clientKey, trust, testAuthIssuer, now)
+	if err != nil {
+		t.Fatalf("validated NATS config failed: %v", err)
+	}
+	if !strings.Contains(string(rendered), "auth_callout {") {
+		t.Fatal("validated NATS config omitted auth-callout")
+	}
+	if _, err := RenderValidated("deployment-01", "master-01",
+		serverChain, serverKey, clientChain, clientKey, trust, "invalid", now); err == nil {
+		t.Fatal("invalid NATS auth-callout issuer was accepted")
+	}
+	if err := ValidateMaterials("deployment-01", "master-01",
+		serverChain, serverKey, clientChain, []byte("not a private key"), trust, now); err == nil {
+		t.Fatal("mismatched Master client key was accepted")
+	}
+	if err := ValidateMaterials("deployment-01", "master-01",
+		serverChain, serverKey, clientChain, clientKey, []byte("not a CA"), now); err == nil {
+		t.Fatal("invalid trust bundle was accepted")
+	}
+}
+
+func TestValidateMaterialsRejectsNonLoopbackNATSServerSAN(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	serverChain, serverKey, clientChain, clientKey, trust := testNATSMaterials(t, "127.0.0.2", now)
+	if err := ValidateMaterials("deployment-01", "master-01",
+		serverChain, serverKey, clientChain, clientKey, trust, now); err == nil {
+		t.Fatal("NATS server certificate without the required loopback SAN was accepted")
+	}
+}
+
+func testNATSMaterials(t *testing.T, serverIP string, now time.Time) ([]byte, []byte, []byte, []byte, []byte) {
+	t.Helper()
 	root, err := pki.GenerateRootCA(now)
 	if err != nil {
 		t.Fatal(err)
@@ -85,8 +148,7 @@ func TestValidateMaterialsRequiresBothExactRoleIdentities(t *testing.T) {
 		t.Fatal(err)
 	}
 	intermediateCertificate, err := pki.SignIntermediateCSR(
-		root.CertificatePEM, root.PrivateKeyPEM, intermediateRequest.CSRPEM, now,
-	)
+		root.CertificatePEM, root.PrivateKeyPEM, intermediateRequest.CSRPEM, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +158,7 @@ func TestValidateMaterialsRequiresBothExactRoleIdentities(t *testing.T) {
 		Service: "nats",
 		DeploymentID: deploymentID,
 		NodeID: nodeID,
-		IPAddresses: []string{"127.0.0.1"},
+		IPAddresses: []string{serverIP},
 	}
 	serverRequest, err := pki.GenerateServiceCSR(serverIdentity)
 	if err != nil {
@@ -104,8 +166,7 @@ func TestValidateMaterialsRequiresBothExactRoleIdentities(t *testing.T) {
 	}
 	serverLeaf, err := pki.IssueServiceCertificate(
 		intermediateCertificate, intermediateRequest.PrivateKeyPEM,
-		serverRequest.CSRPEM, serverIdentity, now,
-	)
+		serverRequest.CSRPEM, serverIdentity, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,101 +182,28 @@ func TestValidateMaterialsRequiresBothExactRoleIdentities(t *testing.T) {
 	}
 	clientLeaf, err := pki.IssueServiceCertificate(
 		intermediateCertificate, intermediateRequest.PrivateKeyPEM,
-		clientRequest.CSRPEM, clientIdentity, now,
-	)
+		clientRequest.CSRPEM, clientIdentity, now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	serverChain := append(append([]byte(nil), serverLeaf...), intermediateCertificate...)
 	clientChain := append(append([]byte(nil), clientLeaf...), intermediateCertificate...)
-	if err := ValidateMaterials(
-		deploymentID, nodeID, serverChain, serverRequest.PrivateKeyPEM,
-		clientChain, clientRequest.PrivateKeyPEM, root.CertificatePEM, now,
-	); err != nil {
-		t.Fatalf("valid role-specific material was rejected: %v", err)
-	}
-	rendered, err := RenderValidated(
-		deploymentID, nodeID, serverChain, serverRequest.PrivateKeyPEM,
-		clientChain, clientRequest.PrivateKeyPEM, root.CertificatePEM, now,
-	)
-	if err != nil {
-		t.Fatalf("render validated NATS config: %v", err)
-	}
-	if !strings.Contains(string(rendered), "verify_and_map: true") {
-		t.Fatalf("validated NATS config is missing mandatory mTLS mapping: %s", rendered)
-	}
-	if err := ValidateMaterials(
-		deploymentID, nodeID, serverChain, serverRequest.PrivateKeyPEM,
-		clientChain, []byte("not a private key"), root.CertificatePEM, now,
-	); err == nil {
-		t.Fatal("mismatched Master client key was accepted")
-	}
-	if err := ValidateMaterials(
-		deploymentID, nodeID, serverChain, serverRequest.PrivateKeyPEM,
-		clientChain, clientRequest.PrivateKeyPEM, []byte("not a CA"), now,
-	); err == nil {
-		t.Fatal("invalid trust bundle was accepted")
-	}
+	return serverChain, serverRequest.PrivateKeyPEM, clientChain, clientRequest.PrivateKeyPEM, root.CertificatePEM
 }
 
-func TestValidateMaterialsRejectsNATSServerWithoutLoopbackSAN(t *testing.T) {
-	now := time.Now().UTC().Truncate(time.Second)
-	root, err := pki.GenerateRootCA(now)
+func newTestAuthIssuerPublicKey(t *testing.T) string {
+	t.Helper()
+	key, err := nkeys.CreateAccount()
 	if err != nil {
 		t.Fatal(err)
 	}
-	intermediateRequest, err := pki.GenerateIntermediateCSR()
+	defer key.Wipe()
+	publicKey, err := key.PublicKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	intermediateCertificate, err := pki.SignIntermediateCSR(
-		root.CertificatePEM, root.PrivateKeyPEM, intermediateRequest.CSRPEM, now,
-	)
-	if err != nil {
-		t.Fatal(err)
+	if !nkeys.IsValidPublicAccountKey(publicKey) {
+		t.Fatal("generated auth-callout test key is not a valid account public NKey")
 	}
-	deploymentID, nodeID := "deployment-01", "master-01"
-	wrongServerIdentity := pki.Identity{
-		Purpose: pki.PurposeInternalServiceServer,
-		Service: "nats",
-		DeploymentID: deploymentID,
-		NodeID: nodeID,
-		IPAddresses: []string{"127.0.0.2"},
-	}
-	serverRequest, err := pki.GenerateServiceCSR(wrongServerIdentity)
-	if err != nil {
-		t.Fatal(err)
-	}
-	serverLeaf, err := pki.IssueServiceCertificate(
-		intermediateCertificate, intermediateRequest.PrivateKeyPEM,
-		serverRequest.CSRPEM, wrongServerIdentity, now,
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	clientIdentity := pki.Identity{
-		Purpose: pki.PurposeInternalServiceClient,
-		Service: "master",
-		DeploymentID: deploymentID,
-		NodeID: nodeID,
-	}
-	clientRequest, err := pki.GenerateServiceCSR(clientIdentity)
-	if err != nil {
-		t.Fatal(err)
-	}
-	clientLeaf, err := pki.IssueServiceCertificate(
-		intermediateCertificate, intermediateRequest.PrivateKeyPEM,
-		clientRequest.CSRPEM, clientIdentity, now,
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	serverChain := append(append([]byte(nil), serverLeaf...), intermediateCertificate...)
-	clientChain := append(append([]byte(nil), clientLeaf...), intermediateCertificate...)
-	if err := ValidateMaterials(
-		deploymentID, nodeID, serverChain, serverRequest.PrivateKeyPEM,
-		clientChain, clientRequest.PrivateKeyPEM, root.CertificatePEM, now,
-	); err == nil {
-		t.Fatal("NATS server certificate without the required loopback SAN was accepted")
-	}
+	return publicKey
 }

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/nats-io/nkeys"
 )
 
 func newTestStore(t *testing.T) (*ProtectedStore, string) {
@@ -466,5 +468,58 @@ func TestProtectedStoreMigratesOnlyKnownLegacyDirectoryModes(t *testing.T) {
 		if info.Mode().Perm() != want {
 			t.Errorf("%s mode = %04o, want %04o", path, info.Mode().Perm(), want)
 		}
+	}
+}
+
+func TestProtectedStoreStoresNATSAuthAccountSeedWithoutReplacement(t *testing.T) {
+	store, root := newTestStore(t)
+	issuer, err := nkeys.CreateAccount()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer issuer.Wipe()
+	seed, err := issuer.Seed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { for i := range seed { seed[i] = 0 } }()
+	if err := store.StoreNATSAuthAccountSeed(seed); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, servicesDirectory, masterDirectory, natsAuthAccountSeedFile)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0640 {
+		t.Fatalf("NATS auth issuer seed mode = %04o, want 0640", info.Mode().Perm())
+	}
+	got, err := store.ReadNATSAuthAccountSeed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { for i := range got { got[i] = 0 } }()
+	if !bytes.Equal(got, seed) {
+		t.Fatal("stored NATS auth issuer seed differs from generated seed")
+	}
+	if err := store.StoreNATSAuthAccountSeed(seed); err == nil {
+		t.Fatal("store replaced an existing NATS auth-callout issuer key")
+	}
+}
+
+func TestProtectedStoreRejectsNonAccountNATSAuthSeed(t *testing.T) {
+	store, _ := newTestStore(t)
+	userKey, err := nkeys.CreateUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer userKey.Wipe()
+	seed, err := userKey.Seed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { for i := range seed { seed[i] = 0 } }()
+	if err := store.StoreNATSAuthAccountSeed(seed); err == nil {
+		t.Fatal("NATS auth-callout store accepted a user seed instead of an account seed")
 	}
 }

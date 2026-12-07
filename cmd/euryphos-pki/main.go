@@ -1050,6 +1050,8 @@ func runConfigureNATS(args []string) error {
 	}
 	crl, err := store.ReadCertificateRevocationList()
 	if err != nil { return fmt.Errorf("read required internal CA revocation list: %w", err) }
+	authIssuerPublicKey, err := loadOrCreateNATSAuthIssuerPublicKey(store)
+	if err != nil { return fmt.Errorf("prepare protected NATS auth-callout issuer: %w", err) }
 	now := time.Now().UTC()
 	if _, _, err := pki.ValidateIdentityCertificateWithCRL(serverCertificate, serverKey, trustBundle, crl, identity, now); err != nil {
 		return fmt.Errorf("NATS server identity failed revocation-aware validation: %w", err)
@@ -1060,7 +1062,7 @@ func runConfigureNATS(args []string) error {
 	config, err := natsconfig.RenderValidated(
 		identity.DeploymentID, identity.NodeID,
 		serverCertificate, serverKey, clientCertificate, clientKey,
-		trustBundle, time.Now().UTC(),
+		trustBundle, authIssuerPublicKey, time.Now().UTC(),
 	)
 	if err != nil {
 		return fmt.Errorf("validate NATS identities and render protected configuration: %w", err)
@@ -1072,6 +1074,9 @@ func runConfigureNATS(args []string) error {
 		"ready": true,
 		"config_path": natsConfigPath,
 		"listen": natsconfig.ListenAddress,
+		"websocket_listen": natsconfig.AgentWSSListenAddress,
+		"websocket_exposure": "loopback_only",
+		"websocket_authentication": "mutual_tls_uri_san_mapping",
 		"authentication": "mutual_tls_uri_san_mapping",
 		"allowed_subjects": []string{natsconfig.HealthProbeSubject},
 		"service_started": false,

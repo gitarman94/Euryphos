@@ -196,12 +196,18 @@ Current open design priorities: migrate the implemented restricted shared-creden
 
 ## Current cross-repository readiness checkpoint
 
-**Snapshot:** 2026-12-03
+**Snapshot:** 2026-12-07
 
-**Assessment:** core server and Agent foundations exist; production readiness is blocked by end-to-end endpoint identity, operational reliability and real-platform qualification.
+**Assessment:** the Server-side NATS WSS/auth foundation and Agent-side private reply-inbox primitive are implemented and tested in the current PR chain. End-to-end NATS enrollment and Agent runtime cutover are not complete; do not describe the product as using NATS instead of HTTPS polling yet.
 
-- Server main has devices, normalized inventory, dynamic groups, jobs/claims/alerts, user/session management, audit, Setup, SQLite maintenance, PKI/CRL, browser HTTPS and optional NATS mTLS health-probe infrastructure.
-- Agent main supports initial Linux/Windows inventory, bearer-token enrollment, 30-second heartbeat/job polling and initial service control. Real executors remain limited to inventory refresh and service control; patch/software/configuration/reboot/shutdown/self-update are not implemented.
+- **Server PR #77 merged into PR #76's feature branch** at merge commit `8919c832`. It adds NATS auth-callout validation, bootstrap credential checks, device-certificate/CRL authorization and per-device subject grants.
+- **Server PR #76** ([PR](https://github.com/gitarman94/Euryphos/pull/76)) now contains the combined loopback-only WSS listener and auth-callout foundation. Its final validation is running against `main`; the feature branch is not yet merged to `main`.
+- **Agent PR #24 merged to main** at `dfad8909`. Agent request/reply permissions now match NATS Go 1.48's `<prefix>.<request-id>.*` subscription pattern with the exact per-session grant `<prefix>.*.*`.
+- The pinned NATS 2.15.3 integration test exercises the certificate-less Agent WSS handshake, Master auth-callout response, restricted bootstrap publish and private request/reply path. Server Go tests/vet, Linux packaging, deployment/SELinux checks, builds and supply-chain validation passed on the PR #77 head.
+- Server NATS bootstrap auth currently issues permissions only; **the enrollment message handler is not yet implemented**. Reuse the existing Server HTTP enrollment transaction/audit logic rather than maintaining a second enrollment database path.
+- Server has existing SQLite enrollment, local device CSR/certificate issuance and mTLS/CRL verification foundations. Agent has local key/CSR/certificate storage and a restricted `requestAgentNATSBootstrap` primitive, but startup still uses HTTPS enrollment and the normal runtime still polls over HTTP.
+- NATS remains loopback-only in Setup. External WSS exposure, remote NATS/SQL placement, clustering, and Debian 13 / Proxmox CT qualification are not included in the current PR.
+
 - Euryphos-Agent PR #1 P5.1.1 merged: HTTPS-by-default, persisted HTTP test exception and redirect refusal. PR-head runs #46876173692/#46876127709 and post-merge main #46876430949 passed.
 - Euryphos-Agent PR #2 P5.1.2 merged: bounded customer CA trust bundle, appended to system roots with normal chain/hostname verification. PR validation and post-merge main #46877805329 passed.
 - Euryphos-Agent PR #3 P5.1.2a merged: Linux installer seeds `server_ca_file` before first enrollment via `--server-ca-file` / `EURYPHOS_SERVER_CA_FILE`. PR push/PR runs #46878627957/#46878639629 and post-merge main #46878835211 passed.
@@ -1074,15 +1080,19 @@ When continuing this work after chat history loss:
 9. Keep code changes scoped. Avoid unrelated refactors and large new file trees. Preserve user changes and historical data.
 10. If blocked, record the exact failing test/log and the smallest next action; do not hide the blocker or claim an unverified pass.
 
-### Immediate next task
+### Immediate next task — dependency order
 
-1. Continue P0.1: finish the file-level Server/Agent source and dependency/test audit. The inventory/group source-boundary extraction is merged; audit remaining API, database, UI, worker, NATS, installer and Agent boundaries against owner decisions before expanding scope.
-2. Continue safe Server-side topology work: design and implement configurable private native NATS listener/certificate provisioning and Setup lifecycle for supported placements. Preserve loopback-only defaults and keep native NATS ports private; do not expose remote placement until install, health, credentials, upgrade, rollback and recovery paths are complete.
-3. Keep Agent WSS implementation blocked at DEC-053/DEC-085 until the TLS trust conflict is resolved by an owner-approved design. Do not merge the `InsecureSkipVerify=true` prototype or substitute DNS hostname verification for the approved SPIFFE-only broker identity rule.
-4. Complete Debian 13 clean-install/upgrade, certificate replacement and recovery qualification for the HTTPS-only implementation now on main. Verify approved TLS listeners, certificate trust, Setup bootstrap, browser access, restart and invalid/partial-PKI recovery.
-5. After the trust boundary is resolved, proceed through restricted enrollment bootstrap, Server-assigned device UUID, local key/CSR issuance, per-device NATS identity/ACLs and durable Agent messaging.
-6. Complete device certificate proof-of-possession activation, overlap, revocation, CRL publication and lost/expired identity recovery; then qualify Linux and Windows Agent lifecycle. macOS remains later.
-7. Continue patch discovery/deployment, software/configuration lifecycle and fleet-scale performance telemetry as separate tested milestones.
+1. **Finish and merge Server PR #76.** Wait for the current combined WSS/auth-callout validation against `main`; merge only after every required CI and supply-chain job passes. Keep the listener loopback-only.
+2. **P3.1.1a — Implement the Server NATS bootstrap handler.** Define a bounded/versioned enrollment request and response; subscribe only to the configured bootstrap subject; validate payload size/schema; rate-limit and audit attempts; call the shared enrollment service; return only on the request's reply subject. Reuse the HTTP enrollment SQLite transaction so device creation and audit remain atomic.
+3. **P3.1.1b — Complete NATS-based device identity issuance.** Agent generates its key locally; after Server assigns the UUID it binds the CSR to that UUID; Server issues and returns the certificate chain; Agent validates and stores key/certificate material securely. Keep retry/idempotency behavior and interrupted-enrollment recovery explicit. Do not add a manual approval gate.
+4. **Wire the Agent enrollment runtime.** Replace only the one-time enrollment path with the already-tested `requestAgentNATSBootstrap` primitive and the XML/configured broker endpoint/trust chain. Preserve the existing HTTPS path until the NATS path passes cross-repository live tests; then remove legacy enrollment deliberately.
+5. **P3.1.1c — Activate device-certificate NATS sessions.** Connect with the issued certificate, verify the current issuer/CRL, and prove the Agent can publish/subscribe only to its own check-in, inventory, result and work subjects. Test revoked, expired, merged, wrong-device and cross-device denial cases.
+6. **P3.1.1d — Add durable messaging.** Specify versioned contracts, SQLite outbox, encrypted Agent journal, idempotency/deduplication, receipt/progress/result acknowledgements, offline replay and restart reconciliation. Benchmark stream/consumer topology before fixing one consumer per Agent.
+7. **P3.1.1e — Add push and logical check-in.** Push new policies, information requests and urgent commands; reconcile revisions, device facts, certificate status and queued results at a measured staggered cadence. Do not invent cadence defaults while owner decisions are open.
+8. **Qualify platforms and scale.** Run Linux/Windows real-host enrollment, renewal/revocation, upgrade/rollback/recovery and fleet-load tests. macOS remains later. Keep remote broker topology and external WSS exposure separate until their install, trust, health and recovery paths are qualified.
+
+**Parallel workstream:** continue P0.1 as one focused Server/Agent subsystem audit per change. It must not block the NATS dependency chain when the next slice has a clear contract and focused tests. Do not start patch installation until identity, authorization, durable delivery, result verification and audit are proven.
+
 
 ---
 
@@ -2317,3 +2327,18 @@ Server branch `feature/activate-dedicated-agent-mtls-listener` implements Setup-
 - Setup UI offers dedicated Agent service identity selection, fingerprint confirmation, activation and recovery.
 
 This remains under CI review and requires clean Debian 13 / Proxmox CT qualification. It does not implement persistent Agent WSS/NATS transport or replace the transitional restricted HTTPS enrollment path.
+
+## Loopback NATS WSS listener foundation — 2026-12-06
+
+**Implemented on branch `feature/server-nats-wss-listener-foundation`; Server CI run 47683573564 passed.**
+
+- The rendered NATS configuration retains native Master-to-NATS TLS on `127.0.0.1:4222` and adds a separate WebSocket-over-TLS listener on `127.0.0.1:4223`.
+- WSS uses the existing dedicated NATS server identity and protected trust bundle; mutual TLS client certificate verification and URI-to-user mapping are mandatory.
+- WSS requires TLS 1.3 and only the P-384 + ML-KEM-1024 hybrid group. The endpoint is loopback-only; public binding, DNS certificate identity, load balancing and external broker placement are deliberately not enabled by this increment.
+- Existing static NATS authorization remains unchanged: only the Master service identity can publish/subscribe to the health probe subject. Device certificates do not receive bootstrap or device subjects from this configuration.
+- Setup's NATS configuration receipt reports the WSS bind address and explicit loopback-only exposure.
+- SELinux policy lifecycle now accounts for both NATS listener ports (4222 and 4223), with the same dedicated NATS domain and loopback-only interface boundary.
+- The pinned NATS 2.15.3 integration test now exercises the real WSS HTTP Upgrade and NATS protocol, mTLS client authentication, authorized health-probe round trip and negotiated TLS 1.3/P-384+ML-KEM-1024 group.
+- CI passed Go tests, vet, installer/deployment adapter checks, SELinux lifecycle tests, release packaging, real NATS native-mTLS and WSS integration, all builds, SBOM generation, FOSS license policy and vulnerability reporting.
+
+**Not complete:** this is a loopback-only transport foundation, not Agent enrollment or management messaging. No Agent bootstrap auth-callout, NATS account-key signer, restricted request/reply authorization, per-device subject ACL, durable business streams/consumers or public WSS listener exists yet. Agent PR #23 adds the client-side WSS security primitive but does not switch the runtime away from HTTPS polling. The next required Server increment is an authenticated NATS auth-callout/authorization service that grants only the requesting Agent's scoped reply inbox during bootstrap and per-device subjects after certificate enrollment. External WSS exposure requires a separate DNS-SAN certificate/provisioning and routing qualification. Debian 13 / Proxmox CT qualification remains open.
