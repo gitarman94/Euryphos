@@ -876,6 +876,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			error TEXT,
 			claim_id TEXT,
 			attempt_count INTEGER NOT NULL DEFAULT 0,
+			last_heartbeat_sequence INTEGER NOT NULL DEFAULT 0,
 			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			PRIMARY KEY(job_id, device_id)
 		)`,
@@ -1041,6 +1042,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	}{
 		{name: "claim_id", definition: "TEXT"},
 		{name: "attempt_count", definition: "INTEGER NOT NULL DEFAULT 0"},
+		{name: "last_heartbeat_sequence", definition: "INTEGER NOT NULL DEFAULT 0"},
 	} {
 		if err := ensureTableColumn(ctx, tx, "job_targets", column.name, column.definition); err != nil {
 			return err
@@ -2287,7 +2289,7 @@ func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 	// attempt cannot overwrite the outcome of a later reclaimed attempt.
 	err = tx.QueryRowContext(r.Context(), `UPDATE job_targets
 		SET status = 'received', claim_id = ?, attempt_count = attempt_count + 1,
-			updated_at = CURRENT_TIMESTAMP
+			last_heartbeat_sequence = 0, updated_at = CURRENT_TIMESTAMP
 		WHERE rowid = (
 			SELECT t.rowid FROM job_targets t
 			JOIN jobs j ON j.id = t.job_id

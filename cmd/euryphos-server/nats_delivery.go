@@ -24,6 +24,10 @@ const (
 	natsWorkReceiptType         = "work_received"
 	natsJobResultType           = "job_result"
 	natsJobResultAckType        = "job_result_ack"
+	natsJobHeartbeatType        = "job_heartbeat"
+	natsJobHeartbeatAckType     = "job_heartbeat_ack"
+	maxNATSJobHeartbeatBytes    = 16 << 10
+	maxNATSJobHeartbeatSequence = uint64(1<<63 - 1)
 	natsDeviceSubjectRoot       = "euryphos.v1.devices."
 	maxNATSWorkMessageSize      = 16 << 10
 	maxNATSJobResultMessageSize = 256 << 10
@@ -251,6 +255,84 @@ type natsJobResultAck struct {
 	Error           string `json:"error,omitempty"`
 }
 
+
+type natsJobHeartbeatMessage struct {
+	ProtocolVersion int    `json:"protocol_version"`
+	Type            string `json:"type"`
+	MessageID       string `json:"message_id"`
+	JobID           string `json:"job_id"`
+	ClaimID         string `json:"claim_id"`
+	DeviceID        string `json:"device_id"`
+	Sequence        uint64 `json:"sequence"`
+}
+
+type natsJobHeartbeatAck struct {
+	ProtocolVersion int    `json:"protocol_version"`
+	Type            string `json:"type"`
+	MessageID       string `json:"message_id"`
+	JobID           string `json:"job_id"`
+	ClaimID         string `json:"claim_id"`
+	DeviceID        string `json:"device_id"`
+	Sequence        uint64 `json:"sequence"`
+	Accepted        bool   `json:"accepted"`
+	HTTPStatus      int    `json:"http_status"`
+	Status          string `json:"status,omitempty"`
+	Error           string `json:"error,omitempty"`
+}
+
+func encodeNATSJobHeartbeat(message natsJobHeartbeatMessage) ([]byte, error) {
+	if message.ProtocolVersion != natsWorkMessageVersion || message.Type != natsJobHeartbeatType ||
+		!natsMessageUUIDPattern.MatchString(message.MessageID) ||
+		!natsMessageUUIDPattern.MatchString(message.JobID) ||
+		!natsMessageUUIDPattern.MatchString(message.ClaimID) ||
+		!natsDeviceSubjectTokenPattern.MatchString(message.DeviceID) ||
+		message.Sequence == 0 || message.Sequence > maxNATSJobHeartbeatSequence {
+		return nil, errors.New("NATS job heartbeat has an unsupported version or invalid identity/sequence")
+	}
+	payload, err := json.Marshal(message)
+	if err != nil {
+		return nil, fmt.Errorf("encode NATS job heartbeat: %w", err)
+	}
+	if len(payload) == 0 || len(payload) > maxNATSJobHeartbeatBytes {
+		return nil, errors.New("NATS job heartbeat is empty or oversized")
+	}
+	return payload, nil
+}
+
+func decodeNATSJobHeartbeat(payload []byte) (natsJobHeartbeatMessage, error) {
+	if len(payload) == 0 || len(payload) > maxNATSJobHeartbeatBytes {
+		return natsJobHeartbeatMessage{}, errors.New("NATS job heartbeat is empty or oversized")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	var message natsJobHeartbeatMessage
+	if err := decoder.Decode(&message); err != nil {
+		return natsJobHeartbeatMessage{}, errors.New("NATS job heartbeat is malformed")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return natsJobHeartbeatMessage{}, errors.New("NATS job heartbeat contains trailing JSON")
+	}
+	if _, err := encodeNATSJobHeartbeat(message); err != nil {
+		return natsJobHeartbeatMessage{}, err
+	}
+	return message, nil
+}
+
+func encodeNATSJobHeartbeatAck(ack natsJobHeartbeatAck) ([]byte, error) {
+	if ack.ProtocolVersion != natsWorkMessageVersion || ack.Type != natsJobHeartbeatAckType ||
+		!natsMessageUUIDPattern.MatchString(ack.MessageID) ||
+		!natsMessageUUIDPattern.MatchString(ack.JobID) ||
+		!natsMessageUUIDPattern.MatchString(ack.ClaimID) ||
+		!natsDeviceSubjectTokenPattern.MatchString(ack.DeviceID) ||
+		ack.Sequence == 0 || ack.Sequence > maxNATSJobHeartbeatSequence ||
+		ack.HTTPStatus < 100 || ack.HTTPStatus > 599 ||
+		ack.Accepted != (ack.HTTPStatus >= 200 && ack.HTTPStatus < 300) {
+		return nil, errors.New("NATS job heartbeat acknowledgement is invalid")
+	}
+	return json.Marshal(ack)
+}
+
 func decodeNATSJobResult(payload []byte) (natsJobResultMessage, error) {
 	if len(payload) == 0 || len(payload) > maxNATSJobResultMessageSize {
 		return natsJobResultMessage{}, errors.New("NATS job result is empty or oversized")
@@ -332,6 +414,117 @@ func validNATSAgentReplySubject(reply string) bool {
 	inboxPrefix := prefix + token
 	return validNATSBootstrapInboxPrefix(inboxPrefix) &&
 		validNATSBootstrapReplySubject(reply, inboxPrefix)
+}
+
+
+func recordNATSJobHeartbeat(ctx context.Context, db *sql.DB, heartbeat natsJobHeartbeatMessage) (int, string, string) {
+	if _, err := encodeNATSJobHeartbeat(heartbeat); err != nil {
+		return http.StatusBadRequest, "", "invalid_job_heartbeat"
+	}
+	if ctx == nil || db == nil {
+		return http.StatusInternalServerError, "", "job_heartbeat_unavailable"
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return http.StatusInternalServerError, "", "job_heartbeat_begin_failed"
+	}
+	defer tx.Rollback()
+
+	var status, currentClaim string
+	var lastSequence int64
+	err = tx.QueryRowContext(ctx,
+		"SELECT status, COALESCE(claim_id,''), last_heartbeat_sequence FROM job_targets WHERE job_id=? AND device_id=?",
+		heartbeat.JobID, heartbeat.DeviceID,
+	).Scan(&status, &currentClaim, &lastSequence)
+	if errors.Is(err, sql.ErrNoRows) {
+		return http.StatusNotFound, "", "job_target_not_found"
+	}
+	if err != nil {
+		return http.StatusInternalServerError, "", "job_heartbeat_lookup_failed"
+	}
+	if currentClaim != heartbeat.ClaimID {
+		return http.StatusConflict, "", "stale_job_claim"
+	}
+	if status != "running" {
+		return http.StatusConflict, "", "job_target_not_running"
+	}
+	if int64(heartbeat.Sequence) <= lastSequence {
+		if err := tx.Commit(); err != nil {
+			return http.StatusInternalServerError, "", "job_heartbeat_commit_failed"
+		}
+		return http.StatusOK, "duplicate_ignored", ""
+	}
+	result, err := tx.ExecContext(ctx,
+		"UPDATE job_targets SET updated_at=CURRENT_TIMESTAMP,last_heartbeat_sequence=? "+
+			"WHERE job_id=? AND device_id=? AND claim_id=? AND status='running' AND last_heartbeat_sequence<?",
+		int64(heartbeat.Sequence), heartbeat.JobID, heartbeat.DeviceID, heartbeat.ClaimID, int64(heartbeat.Sequence),
+	)
+	if err != nil {
+		return http.StatusInternalServerError, "", "job_heartbeat_update_failed"
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return http.StatusInternalServerError, "", "job_heartbeat_update_failed"
+	}
+	if changed == 0 {
+		// A concurrent copy of this sequence may have committed after the read.
+		var currentStatus, latestClaim string
+		var latestSequence int64
+		if readErr := tx.QueryRowContext(ctx,
+			"SELECT status,COALESCE(claim_id,''),last_heartbeat_sequence FROM job_targets WHERE job_id=? AND device_id=?",
+			heartbeat.JobID, heartbeat.DeviceID,
+		).Scan(&currentStatus, &latestClaim, &latestSequence); readErr == nil &&
+			currentStatus == "running" && latestClaim == heartbeat.ClaimID &&
+			latestSequence >= int64(heartbeat.Sequence) {
+			if err := tx.Commit(); err != nil {
+				return http.StatusInternalServerError, "", "job_heartbeat_commit_failed"
+			}
+			return http.StatusOK, "duplicate_ignored", ""
+		}
+		return http.StatusConflict, "", "job_target_changed"
+	}
+	if err := tx.Commit(); err != nil {
+		return http.StatusInternalServerError, "", "job_heartbeat_commit_failed"
+	}
+	return http.StatusOK, "heartbeat_recorded", ""
+}
+
+func (s *Server) processNATSJobHeartbeat(message *nats.Msg, heartbeat natsJobHeartbeatMessage) {
+	if s == nil || s.db == nil || message == nil || message.Reply == "" {
+		return
+	}
+	if !validNATSAgentReplySubject(message.Reply) {
+		log.Printf("reject NATS job heartbeat with non-session reply subject %q", message.Reply)
+		return
+	}
+	expectedSubject := natsDeviceSubjectRoot + heartbeat.DeviceID + ".results"
+	if message.Subject != expectedSubject {
+		log.Printf("reject NATS job heartbeat on mismatched device subject %q", message.Subject)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	httpStatus, status, errorCode := recordNATSJobHeartbeat(ctx, s.db, heartbeat)
+	ack, err := encodeNATSJobHeartbeatAck(natsJobHeartbeatAck{
+		ProtocolVersion: natsWorkMessageVersion,
+		Type: natsJobHeartbeatAckType,
+		MessageID: heartbeat.MessageID,
+		JobID: heartbeat.JobID,
+		ClaimID: heartbeat.ClaimID,
+		DeviceID: heartbeat.DeviceID,
+		Sequence: heartbeat.Sequence,
+		Accepted: httpStatus >= 200 && httpStatus < 300,
+		HTTPStatus: httpStatus,
+		Status: status,
+		Error: errorCode,
+	})
+	if err != nil {
+		log.Printf("encode NATS job heartbeat acknowledgement %s: %v", heartbeat.MessageID, err)
+		return
+	}
+	if err := message.Respond(ack); err != nil {
+		log.Printf("reply to NATS job heartbeat %s: %v", heartbeat.MessageID, err)
+	}
 }
 
 // processNATSJobResult feeds a device-authenticated NATS result through the
@@ -439,6 +632,15 @@ func (s *Server) handleNATSWorkReceipt(message *nats.Msg) {
 	}
 	if err := json.Unmarshal(message.Data, &header); err != nil {
 		log.Printf("reject malformed Agent NATS results message: %v", err)
+		return
+	}
+	if header.Type == natsJobHeartbeatType {
+		heartbeat, err := decodeNATSJobHeartbeat(message.Data)
+		if err != nil {
+			log.Printf("reject malformed Agent NATS job heartbeat: %v", err)
+			return
+		}
+		s.processNATSJobHeartbeat(message, heartbeat)
 		return
 	}
 	if header.Type == natsJobResultType {

@@ -404,3 +404,123 @@ func TestNATSOutboxRowsRollbackWithJobTransaction(t *testing.T) {
 		t.Fatalf("rollback left job/outbox rows: jobs=%d outbox=%d", jobCount, outboxCount)
 	}
 }
+
+
+func TestNATSJobHeartbeatEnvelopeIsStrictAndVersioned(t *testing.T) {
+	message := natsJobHeartbeatMessage{
+		ProtocolVersion: natsWorkMessageVersion,
+		Type: natsJobHeartbeatType,
+		MessageID: "11111111-1111-4111-8111-111111111111",
+		JobID: "22222222-2222-4222-8222-222222222222",
+		ClaimID: "44444444-4444-4444-8444-444444444444",
+		DeviceID: "33333333-3333-4333-8333-333333333333",
+		Sequence: 1,
+	}
+	payload, err := encodeNATSJobHeartbeat(message)
+	if err != nil {
+		t.Fatalf("encode valid heartbeat: %v", err)
+	}
+	decoded, err := decodeNATSJobHeartbeat(payload)
+	if err != nil {
+		t.Fatalf("decode valid heartbeat: %v", err)
+	}
+	if decoded.MessageID != message.MessageID || decoded.JobID != message.JobID ||
+		decoded.ClaimID != message.ClaimID || decoded.DeviceID != message.DeviceID ||
+		decoded.Sequence != message.Sequence {
+		t.Fatalf("decoded heartbeat = %+v, want %+v", decoded, message)
+	}
+	unknown := strings.TrimSuffix(string(payload), "}") + ",\"unexpected\":true}"
+	if _, err := decodeNATSJobHeartbeat([]byte(unknown)); err == nil {
+		t.Fatal("unknown heartbeat field was accepted")
+	}
+	if _, err := decodeNATSJobHeartbeat(append(payload, []byte("{}")...)); err == nil {
+		t.Fatal("trailing JSON was accepted")
+	}
+	message.Sequence = 0
+	if _, err := encodeNATSJobHeartbeat(message); err == nil {
+		t.Fatal("zero heartbeat sequence was accepted")
+	}
+	message.Sequence = maxNATSJobHeartbeatSequence + 1
+	if _, err := encodeNATSJobHeartbeat(message); err == nil {
+		t.Fatal("heartbeat sequence outside SQLite integer range was accepted")
+	}
+}
+
+func TestRecordNATSJobHeartbeatIsClaimBoundAndMonotonic(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "nats-heartbeat.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	const jobID = "22222222-2222-4222-8222-222222222222"
+	const deviceID = "33333333-3333-4333-8333-333333333333"
+	const claimID = "44444444-4444-4444-8444-444444444444"
+	if _, err := db.ExecContext(ctx, "INSERT INTO devices(id,hostname,status) VALUES(?,?,'approved')", deviceID, "heartbeat-host"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "INSERT INTO jobs(id,action,payload) VALUES(?,?,?)", jobID, "inventory.refresh", "{}"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx,
+		"INSERT INTO job_targets(job_id,device_id,status,claim_id) VALUES(?,?,'running',?)",
+		jobID, deviceID, claimID); err != nil {
+		t.Fatal(err)
+	}
+	heartbeat := natsJobHeartbeatMessage{
+		ProtocolVersion: natsWorkMessageVersion, Type: natsJobHeartbeatType,
+		MessageID: "11111111-1111-4111-8111-111111111111",
+		JobID: jobID, ClaimID: claimID, DeviceID: deviceID, Sequence: 1,
+	}
+	code, status, failure := recordNATSJobHeartbeat(ctx, db, heartbeat)
+	if code != http.StatusOK || status != "heartbeat_recorded" || failure != "" {
+		t.Fatalf("first heartbeat = (%d,%q,%q)", code, status, failure)
+	}
+	heartbeat.Sequence = 1
+	heartbeat.MessageID = "55555555-5555-4555-8555-555555555555"
+	code, status, failure = recordNATSJobHeartbeat(ctx, db, heartbeat)
+	if code != http.StatusOK || status != "duplicate_ignored" || failure != "" {
+		t.Fatalf("duplicate heartbeat = (%d,%q,%q)", code, status, failure)
+	}
+	var sequence int64
+	if err := db.QueryRowContext(ctx,
+		"SELECT last_heartbeat_sequence FROM job_targets WHERE job_id=? AND device_id=?",
+		jobID, deviceID).Scan(&sequence); err != nil {
+		t.Fatal(err)
+	}
+	if sequence != 1 {
+		t.Fatalf("stored sequence after duplicate = %d, want 1", sequence)
+	}
+	heartbeat.Sequence = 2
+	code, status, failure = recordNATSJobHeartbeat(ctx, db, heartbeat)
+	if code != http.StatusOK || status != "heartbeat_recorded" || failure != "" {
+		t.Fatalf("second heartbeat = (%d,%q,%q)", code, status, failure)
+	}
+	if err := db.QueryRowContext(ctx,
+		"SELECT last_heartbeat_sequence FROM job_targets WHERE job_id=? AND device_id=?",
+		jobID, deviceID).Scan(&sequence); err != nil {
+		t.Fatal(err)
+	}
+	if sequence != 2 {
+		t.Fatalf("stored sequence after second heartbeat = %d, want 2", sequence)
+	}
+	heartbeat.Sequence = 3
+	heartbeat.ClaimID = "66666666-6666-4666-8666-666666666666"
+	code, _, failure = recordNATSJobHeartbeat(ctx, db, heartbeat)
+	if code != http.StatusConflict || failure != "stale_job_claim" {
+		t.Fatalf("stale-claim heartbeat = (%d,%q), want conflict", code, failure)
+	}
+	if _, err := db.ExecContext(ctx,
+		"UPDATE job_targets SET status='succeeded' WHERE job_id=? AND device_id=?", jobID, deviceID); err != nil {
+		t.Fatal(err)
+	}
+	heartbeat.ClaimID = claimID
+	code, _, failure = recordNATSJobHeartbeat(ctx, db, heartbeat)
+	if code != http.StatusConflict || failure != "job_target_not_running" {
+		t.Fatalf("terminal-target heartbeat = (%d,%q), want conflict", code, failure)
+	}
+}
