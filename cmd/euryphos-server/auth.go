@@ -1152,12 +1152,66 @@ func sessionUserID(r *http.Request, db *sql.DB) string {
 	return id
 }
 
-func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Hostname  string `json:"hostname"`
-		OSFamily  string `json:"os_family"`
-		OSVersion string `json:"os_version"`
+type enrollmentFacts struct {
+	Hostname  string `json:"hostname"`
+	OSFamily  string `json:"os_family"`
+	OSVersion string `json:"os_version"`
+}
+
+func normalizeEnrollmentFacts(in *enrollmentFacts) error {
+	if in == nil {
+		return errors.New("enrollment facts are required")
 	}
+	in.Hostname = strings.TrimSpace(in.Hostname)
+	in.OSFamily = strings.ToLower(strings.TrimSpace(in.OSFamily))
+	in.OSVersion = strings.TrimSpace(in.OSVersion)
+	if in.Hostname == "" || len(in.Hostname) > 255 || len(in.OSFamily) > 32 ||
+		(in.OSFamily != "windows" && in.OSFamily != "linux" && in.OSFamily != "macos") ||
+		len(in.OSVersion) > 256 {
+		return errors.New("invalid device facts")
+	}
+	return nil
+}
+
+// createEnrolledDevice is the single transactional device-creation path shared
+// by HTTPS and NATS bootstrap. The device row and its audit event commit together.
+func (s *Server) createEnrolledDevice(
+	ctx context.Context,
+	r *http.Request,
+	in enrollmentFacts,
+	transport string,
+) (deviceID, deviceToken, errorCode string, err error) {
+	if s == nil || s.db == nil || r == nil || ctx == nil {
+		return "", "", "database_error", errors.New("enrollment database context is unavailable")
+	}
+	deviceID = uuid()
+	deviceToken = randomToken()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", "", "database_error", err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx,
+		"INSERT INTO devices(id,hostname,os_family,os_version,token_hash,status) VALUES(?,?,?,?,?,'approved')",
+		deviceID, in.Hostname, in.OSFamily, in.OSVersion, hash(deviceToken)); err != nil {
+		return "", "", "enrollment_failed", err
+	}
+	if err := auditEvent(ctx, tx, r, "bootstrap", "shared-bootstrap", "device.enrolled", "success",
+		"device", deviceID, map[string]any{
+			"hostname": in.Hostname, "os_family": in.OSFamily,
+			"enrollment": "restricted_bootstrap", "transport": transport,
+		}); err != nil {
+		return "", "", "audit_write_failed", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", "", "enrollment_commit_failed", err
+	}
+	return deviceID, deviceToken, "", nil
+}
+
+func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
+	var in enrollmentFacts
 	if !decode(w, r, &in) {
 		return
 	}
@@ -1180,37 +1234,15 @@ func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusUnauthorized, response{"error": "invalid_bootstrap_credential"})
 		return
 	}
-	in.Hostname = strings.TrimSpace(in.Hostname)
-	in.OSFamily = strings.ToLower(strings.TrimSpace(in.OSFamily))
-	in.OSVersion = strings.TrimSpace(in.OSVersion)
-	if in.Hostname == "" || len(in.Hostname) > 255 || len(in.OSFamily) > 32 ||
-		(in.OSFamily != "windows" && in.OSFamily != "linux" && in.OSFamily != "macos") ||
-		len(in.OSVersion) > 256 {
+	if err := normalizeEnrollmentFacts(&in); err != nil {
 		write(w, http.StatusBadRequest, response{"error": "invalid_device_facts"})
 		return
 	}
 
-	id := uuid()
-	secret := randomToken()
-	tx, err := s.db.BeginTx(r.Context(), nil)
+	id, secret, errorCode, err := s.createEnrolledDevice(r.Context(), r, in, "https")
 	if err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "database_error"})
-		return
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(r.Context(),
-		"INSERT INTO devices(id,hostname,os_family,os_version,token_hash,status) VALUES(?,?,?,?,?,'approved')",
-		id, in.Hostname, in.OSFamily, in.OSVersion, hash(secret)); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "enrollment_failed"})
-		return
-	}
-	if err := auditEvent(r.Context(), tx, r, "bootstrap", "shared-bootstrap", "device.enrolled", "success",
-		"device", id, map[string]any{"hostname": in.Hostname, "os_family": in.OSFamily, "enrollment": "restricted_bootstrap"}); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "audit_write_failed"})
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "enrollment_commit_failed"})
+		log.Printf("HTTPS bootstrap enrollment failed (%s): %v", errorCode, err)
+		write(w, http.StatusInternalServerError, response{"error": errorCode})
 		return
 	}
 	write(w, http.StatusCreated, response{"device_id": id, "device_token": secret, "status": "approved"})
