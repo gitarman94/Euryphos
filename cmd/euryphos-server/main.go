@@ -218,7 +218,7 @@ func run() error {
 			s.natsConn.Close()
 		}
 		if s.natsAuthIssuerKey != nil {
-			_ = s.natsAuthIssuerKey.Wipe()
+			s.natsAuthIssuerKey.Wipe()
 		}
 	}()
 
