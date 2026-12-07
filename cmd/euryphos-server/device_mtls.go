@@ -34,7 +34,7 @@ func deviceMTLSRoutes(s *Server) http.Handler {
 // deviceMTLSAuth is deliberately independent of deviceAuth: it never accepts
 // a bearer token. The TLS listener first validates the certificate chain and
 // client-auth EKU; this middleware then binds that verified certificate to the
-// exact approved device row and current revocation state on every request.
+// exact canonical device row and current revocation state on every request.
 func (s *Server) currentDeviceMTLSRevocationMaterial() ([]byte, []byte, error) {
 	if s.deviceMTLSRevocationMaterial != nil {
 		return s.deviceMTLSRevocationMaterial()
@@ -158,7 +158,7 @@ func (s *Server) validateDeviceMTLSRecordContext(ctx context.Context, deviceID s
 	if err != nil {
 		return err
 	}
-	if status != "approved" || mergedInto != "" || revokedAt != "" ||
+	if (status != "pending" && status != "approved") || mergedInto != "" || revokedAt != "" ||
 		!strings.EqualFold(storedFingerprint, fingerprint) ||
 		!strings.EqualFold(storedSerial, serial) {
 		return sql.ErrNoRows
