@@ -10,7 +10,6 @@ import (
 	"io"
 	"log"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/nats-io/nats.go"
