@@ -311,6 +311,25 @@ func TestNATSJobResultEnvelopeValidatesVersionClaimAndTerminalStatus(t *testing.
 	}
 }
 
+
+func TestNATSAgentResultReplyMustUseSessionInboxShape(t *testing.T) {
+	prefix := "_INBOX.EURY." + strings.ReplaceAll(uuid(), "-", "")
+	if !validNATSAgentReplySubject(prefix+".request.reply") {
+		t.Fatal("valid per-session NATS request inbox was rejected")
+	}
+	for _, subject := range []string{
+		"_INBOX.EURY.>.request.reply",
+		"_INBOX.EURY."+strings.ToUpper(strings.TrimPrefix(prefix, "_INBOX.EURY."))+".request.reply",
+		prefix+".request.reply.extra",
+		"euryphos.v1.devices.device.results",
+		"_INBOX.EURY."+strings.TrimPrefix(prefix, "_INBOX.EURY.")+".>",
+	} {
+		if validNATSAgentReplySubject(subject) {
+			t.Errorf("invalid Agent result reply subject %q was accepted", subject)
+		}
+	}
+}
+
 func TestNATSJobResultAcknowledgementRequiresConsistentOutcome(t *testing.T) {
 	ack := natsJobResultAck{
 		ProtocolVersion: natsWorkMessageVersion,
