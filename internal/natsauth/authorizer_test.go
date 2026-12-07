@@ -139,6 +139,64 @@ func TestInvalidDeviceIdentityIsDenied(t *testing.T) {
 }
 
 
+
+func TestExpectedServerIDRefreshAfterBrokerReconnect(t *testing.T) {
+	issuer, originalServer, user, issuerPublic := testKeys(t)
+	authorizer := testAuthorizer(t, issuer, originalServer,
+		func(context.Context, string) error { return nil },
+		func(context.Context, []*x509.Certificate) (string, error) { return testDeviceID, nil })
+
+	reconnectedServer, err := nkeys.CreateServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reconnectedServer.Wipe()
+	reconnectedID, err := reconnectedServer.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := authorizer.UpdateExpectedServerID(reconnectedID); err != nil {
+		t.Fatalf("refresh expected broker identity: %v", err)
+	}
+
+	responseToken := authorizeTestRequest(t, authorizer, reconnectedServer, user, issuerPublic, func(request *jwt.AuthorizationRequestClaims) {
+		request.ClientInformation.Name = testInboxPrefix
+		request.ConnectOptions.Name = testInboxPrefix
+		request.TLS = testVerifiedChain(t)
+	})
+	response, _ := decodeTestResponse(t, responseToken)
+	if response.Error != "" {
+		t.Fatalf("authorization from reconnected broker was denied: %s", response.Error)
+	}
+
+	if _, err := authorizeTestRequestRaw(t, authorizer, originalServer, user, issuerPublic, func(request *jwt.AuthorizationRequestClaims) {
+		request.ClientInformation.Name = testInboxPrefix
+		request.ConnectOptions.Name = testInboxPrefix
+		request.TLS = testVerifiedChain(t)
+	}); err == nil {
+		t.Fatal("authorization request from the previous broker identity remained trusted")
+	}
+}
+
+func TestExpectedServerIDRefreshRejectsInvalidIdentity(t *testing.T) {
+	issuer, server, user, issuerPublic := testKeys(t)
+	authorizer := testAuthorizer(t, issuer, server,
+		func(context.Context, string) error { return nil },
+		func(context.Context, []*x509.Certificate) (string, error) { return testDeviceID, nil })
+	if err := authorizer.UpdateExpectedServerID("not-a-server-nkey"); err == nil {
+		t.Fatal("invalid broker identity was accepted")
+	}
+	responseToken := authorizeTestRequest(t, authorizer, server, user, issuerPublic, func(request *jwt.AuthorizationRequestClaims) {
+		request.ClientInformation.Name = testInboxPrefix
+		request.ConnectOptions.Name = testInboxPrefix
+		request.TLS = testVerifiedChain(t)
+	})
+	response, _ := decodeTestResponse(t, responseToken)
+	if response.Error != "" {
+		t.Fatalf("invalid update changed the existing trusted server identity: %s", response.Error)
+	}
+}
+
 func TestRejectsAuthorizationRequestFromUnpinnedNATSServer(t *testing.T) {
 	issuer, server, user, issuerPublic := testKeys(t)
 	authorizer := testAuthorizer(t, issuer, server,
