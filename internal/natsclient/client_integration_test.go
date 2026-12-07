@@ -127,7 +127,8 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 	websocketURL := fmt.Sprintf("wss://127.0.0.1:%d", websocketPort)
 	rendered, err := natsconfig.RenderValidated(
 		deploymentID, nodeID, serverChain, serverRequest.PrivateKeyPEM,
-		clientChain, clientRequest.PrivateKeyPEM, root.CertificatePEM, now,
+		clientChain, clientRequest.PrivateKeyPEM, root.CertificatePEM,
+		"ABJHLOVMPA4CI6R5KLNGOB4GSLNIY7IOUPAJC4YFNDLQVIOBYQGUWVLA", now,
 	)
 	if err != nil {
 		t.Fatal(err)
