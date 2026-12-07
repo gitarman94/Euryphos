@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nats-io/jwt/v2"
@@ -55,6 +56,7 @@ type Config struct {
 
 type Authorizer struct {
 	issuer              nkeys.KeyPair
+	expectedServerIDMu  sync.RWMutex
 	expectedServerID    string
 	issuerPublicKey     string
 	bootstrapAuthenticator BootstrapAuthenticator
@@ -95,7 +97,25 @@ func New(config Config) (*Authorizer, error) {
 	}, nil
 }
 
-// AuthorizeRequest verifies a NATS-signed authorization request and returns a
+
+// UpdateExpectedServerID refreshes the trusted NATS server identity after the
+// Master client reconnects to its configured, TLS-verified broker. The server
+// ID remains pinned for each individual authorization request; only the
+// currently connected broker identity may replace the previous pin.
+func (a *Authorizer) UpdateExpectedServerID(serverID string) error {
+	if a == nil {
+		return errors.New("NATS authorization service is unavailable")
+	}
+	if !nkeys.IsValidPublicServerKey(serverID) {
+		return errors.New("connected NATS broker did not expose a valid server identity")
+	}
+	a.expectedServerIDMu.Lock()
+	a.expectedServerID = serverID
+	a.expectedServerIDMu.Unlock()
+	return nil
+}
+
+ // AuthorizeRequest verifies a NATS-signed authorization request and returns a
 // signed authorization response. Credential failures produce a signed denial;
 // malformed or untrusted callout requests return an error and are not answered.
 func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte) (string, error) {
@@ -123,8 +143,11 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte) (stri
 	}
 
 	now := a.now().UTC()
-	if request.Subject != a.issuerPublicKey || request.Issuer != a.expectedServerID ||
-		request.Server.ID != a.expectedServerID ||
+	a.expectedServerIDMu.RLock()
+	expectedServerID := a.expectedServerID
+	a.expectedServerIDMu.RUnlock()
+	if request.Subject != a.issuerPublicKey || request.Issuer != expectedServerID ||
+		request.Server.ID != expectedServerID ||
 		request.Audience != AuthorizationRequestAudience {
 		return "", errors.New("NATS authorization request issuer, audience, or server identity is invalid")
 	}

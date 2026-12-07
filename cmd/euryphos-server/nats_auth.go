@@ -370,6 +370,17 @@ func (s *Server) startNATSAuthCalloutWithIssuer(issuer nkeys.KeyPair) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 
+		// ConnectedServerId is refreshed by the NATS client after a broker
+		// restart/reconnect. Update the auth-callout pin from this active
+		// Master connection before validating its newly signed request.
+		if s.natsConn == nil {
+			log.Printf("NATS authorization request rejected: Master broker connection is unavailable")
+			return
+		}
+		if err := authorizer.UpdateExpectedServerID(s.natsConn.ConnectedServerId()); err != nil {
+			log.Printf("NATS authorization request rejected: current broker identity is unavailable: %v", err)
+			return
+		}
 		response, authErr := authorizer.AuthorizeRequest(ctx, message.Data)
 		if authErr != nil {
 			// Do not log credentials, JWT contents, or certificate material.
