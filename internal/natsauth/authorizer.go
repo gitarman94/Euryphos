@@ -41,6 +41,8 @@ type DeviceAuthenticator func(context.Context, []*x509.Certificate) (string, err
 type Config struct {
 	// Issuer is a dedicated NATS account key used only to sign callout responses.
 	Issuer nkeys.KeyPair
+	// ExpectedServerID pins authorization requests to the local NATS broker.
+	ExpectedServerID string
 
 	BootstrapAuthenticator BootstrapAuthenticator
 	DeviceAuthenticator    DeviceAuthenticator
@@ -53,6 +55,7 @@ type Config struct {
 
 type Authorizer struct {
 	issuer              nkeys.KeyPair
+	expectedServerID    string
 	issuerPublicKey     string
 	bootstrapAuthenticator BootstrapAuthenticator
 	deviceAuthenticator    DeviceAuthenticator
@@ -68,6 +71,9 @@ func New(config Config) (*Authorizer, error) {
 	if err != nil || !nkeys.IsValidPublicAccountKey(publicKey) {
 		return nil, errors.New("NATS auth-callout issuer must be an account NKey")
 	}
+	if !nkeys.IsValidPublicServerKey(config.ExpectedServerID) {
+		return nil, errors.New("expected local NATS server public NKey is required")
+	}
 	if config.BootstrapAuthenticator == nil || config.DeviceAuthenticator == nil {
 		return nil, errors.New("both bootstrap and device authenticators are required")
 	}
@@ -81,6 +87,7 @@ func New(config Config) (*Authorizer, error) {
 	return &Authorizer{
 		issuer: config.Issuer,
 		issuerPublicKey: publicKey,
+		expectedServerID: config.ExpectedServerID,
 		bootstrapAuthenticator: config.BootstrapAuthenticator,
 		deviceAuthenticator: config.DeviceAuthenticator,
 		jwtLifetime: config.JWTLifetime,
@@ -116,9 +123,9 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte) (stri
 	}
 
 	now := a.now().UTC()
-	if request.Subject != a.issuerPublicKey || request.Issuer != request.Server.ID ||
-		request.Audience != AuthorizationRequestAudience ||
-		!nkeys.IsValidPublicServerKey(request.Server.ID) {
+	if request.Subject != a.issuerPublicKey || request.Issuer != a.expectedServerID ||
+		request.Server.ID != a.expectedServerID ||
+		request.Audience != AuthorizationRequestAudience {
 		return "", errors.New("NATS authorization request issuer, audience, or server identity is invalid")
 	}
 	if request.Expires == 0 || now.Unix() >= request.Expires ||
