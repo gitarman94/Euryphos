@@ -9,9 +9,8 @@ import (
 	"github.com/nats-io/nkeys"
 )
 
-const testAuthIssuer = "ABJHLOVMPA4CI6R5KLNGOB4GSLNIY7IOUPAJC4YFNDLQVIOBYVLA"
-
 func TestRenderRequiresTypedMasterIdentityAndAccountIssuer(t *testing.T) {
+	testAuthIssuer := newTestAuthIssuerPublicKey(t)
 	for _, test := range []struct {
 		deploymentID string
 		nodeID       string
@@ -33,6 +32,7 @@ func TestRenderRequiresTypedMasterIdentityAndAccountIssuer(t *testing.T) {
 }
 
 func TestRenderConfigScopesMasterAndAuthCallout(t *testing.T) {
+	testAuthIssuer := newTestAuthIssuerPublicKey(t)
 	got, err := render("deployment-01", "master-01", testAuthIssuer)
 	if err != nil {
 		t.Fatal(err)
@@ -72,6 +72,7 @@ func TestRenderConfigScopesMasterAndAuthCallout(t *testing.T) {
 }
 
 func TestAgentWSSListenerRemainsLoopbackOnly(t *testing.T) {
+	testAuthIssuer := newTestAuthIssuerPublicKey(t)
 	config, err := render("deployment-01", "master-01", testAuthIssuer)
 	if err != nil {
 		t.Fatal(err)
@@ -98,6 +99,7 @@ func TestAgentWSSListenerRemainsLoopbackOnly(t *testing.T) {
 }
 
 func TestValidateMaterialsAndRenderValidated(t *testing.T) {
+	testAuthIssuer := newTestAuthIssuerPublicKey(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	serverChain, serverKey, clientChain, clientKey, trust := testNATSMaterials(t, "127.0.0.1", now)
 	if err := ValidateMaterials("deployment-01", "master-01",
@@ -187,4 +189,21 @@ func testNATSMaterials(t *testing.T, serverIP string, now time.Time) ([]byte, []
 	serverChain := append(append([]byte(nil), serverLeaf...), intermediateCertificate...)
 	clientChain := append(append([]byte(nil), clientLeaf...), intermediateCertificate...)
 	return serverChain, serverRequest.PrivateKeyPEM, clientChain, clientRequest.PrivateKeyPEM, root.CertificatePEM
+}
+
+func newTestAuthIssuerPublicKey(t *testing.T) string {
+	t.Helper()
+	key, err := nkeys.CreateAccount()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Wipe()
+	publicKey, err := key.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !nkeys.IsValidPublicAccountKey(publicKey) {
+		t.Fatal("generated auth-callout test key is not a valid account public NKey")
+	}
+	return publicKey
 }
