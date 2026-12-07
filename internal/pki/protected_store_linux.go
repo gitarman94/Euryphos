@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nats-io/nkeys"
 	"golang.org/x/sys/unix"
 )
 
@@ -29,7 +30,8 @@ const (
 	trustedRootsFile    = "trust-roots.pem"
 	masterKeyFile       = "tls.key"
 	masterCSRFile       = "tls.csr"
-	masterCertFile      = "tls.crt"\n\tnatsAuthAccountSeedFile = "nats-auth-account.seed"
+	masterCertFile      = "tls.crt"
+	natsAuthAccountSeedFile = "nats-auth-account.seed"
 )
 
 type ProtectedStore struct {
