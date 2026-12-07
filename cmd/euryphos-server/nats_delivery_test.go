@@ -54,7 +54,7 @@ func TestNATSWorkAvailableSubjectRejectsNonCanonicalDeviceID(t *testing.T) {
 	if got != "euryphos.v1.devices."+valid+".work.available" {
 		t.Fatalf("subject = %q", got)
 	}
-	for _, invalid := range []string{"../other", "bad", valid + ".evil", strings.ToUpper(valid), "device id", "device.*"} {
+	for _, invalid := range []string{"../other", "", "_leading", valid + ".evil", strings.ToUpper(valid), "device id", "device.*"} {
 		if _, err := natsWorkAvailableSubject(invalid); err == nil {
 			t.Errorf("invalid device ID %q was accepted in a NATS subject", invalid)
 		}
