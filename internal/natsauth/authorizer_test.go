@@ -22,7 +22,7 @@ const testInboxPrefix = "_INBOX.EURY.00112233445566778899aabbccddeeff"
 
 func TestBootstrapAuthorizationIsLimitedToEnrollmentAndPrivateInbox(t *testing.T) {
 	issuer, server, user, issuerPublic := testKeys(t)
-	authorizer := testAuthorizer(t, issuer, func(_ context.Context, token string) error {
+	authorizer := testAuthorizer(t, issuer, server, func(_ context.Context, token string) error {
 		if token != "Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb1" {
 			t.Fatal("unexpected bootstrap token")
 		}
@@ -59,7 +59,7 @@ func TestBootstrapAuthorizationIsLimitedToEnrollmentAndPrivateInbox(t *testing.T
 
 func TestBootstrapCredentialCannotBeCombinedWithClientCertificate(t *testing.T) {
 	issuer, server, user, issuerPublic := testKeys(t)
-	authorizer := testAuthorizer(t, issuer, func(context.Context, string) error { return nil },
+	authorizer := testAuthorizer(t, issuer, server, func(context.Context, string) error { return nil },
 		func(context.Context, []*x509.Certificate) (string, error) {
 			t.Fatal("bootstrap flow must not call device authentication")
 			return "", nil
@@ -82,7 +82,7 @@ func TestBootstrapCredentialCannotBeCombinedWithClientCertificate(t *testing.T) 
 func TestDeviceAuthorizationIsScopedToCertificateIdentity(t *testing.T) {
 	issuer, server, user, issuerPublic := testKeys(t)
 	var called bool
-	authorizer := testAuthorizer(t, issuer, func(context.Context, string) error {
+	authorizer := testAuthorizer(t, issuer, server, func(context.Context, string) error {
 		t.Fatal("device flow must not call bootstrap authentication")
 		return nil
 	}, func(_ context.Context, chain []*x509.Certificate) (string, error) {
@@ -125,7 +125,7 @@ func TestDeviceAuthorizationIsScopedToCertificateIdentity(t *testing.T) {
 
 func TestInvalidDeviceIdentityIsDenied(t *testing.T) {
 	issuer, server, user, issuerPublic := testKeys(t)
-	authorizer := testAuthorizer(t, issuer, func(context.Context, string) error { return nil },
+	authorizer := testAuthorizer(t, issuer, server, func(context.Context, string) error { return nil },
 		func(context.Context, []*x509.Certificate) (string, error) { return "not-a-uuid", nil })
 	responseToken := authorizeTestRequest(t, authorizer, server, user, issuerPublic, func(request *jwt.AuthorizationRequestClaims) {
 		request.ClientInformation.Name = testInboxPrefix
@@ -138,9 +138,31 @@ func TestInvalidDeviceIdentityIsDenied(t *testing.T) {
 	}
 }
 
+
+func TestRejectsAuthorizationRequestFromUnpinnedNATSServer(t *testing.T) {
+	issuer, server, user, issuerPublic := testKeys(t)
+	authorizer := testAuthorizer(t, issuer, server,
+		func(context.Context, string) error { return nil },
+		func(context.Context, []*x509.Certificate) (string, error) { return testDeviceID, nil })
+	untrustedServer, err := nkeys.CreateServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer untrustedServer.Wipe()
+
+	_, err = authorizeTestRequestRaw(t, authorizer, untrustedServer, user, issuerPublic, func(request *jwt.AuthorizationRequestClaims) {
+		request.ClientInformation.Name = testInboxPrefix
+		request.ConnectOptions.Name = testInboxPrefix
+		request.TLS = testVerifiedChain(t)
+	})
+	if err == nil {
+		t.Fatal("authorization request signed by an unpinned NATS server was accepted")
+	}
+}
+
 func TestMalformedInboxAndUnexpectedCredentialAreRejected(t *testing.T) {
 	issuer, server, user, issuerPublic := testKeys(t)
-	authorizer := testAuthorizer(t, issuer, func(context.Context, string) error { return nil },
+	authorizer := testAuthorizer(t, issuer, server, func(context.Context, string) error { return nil },
 		func(context.Context, []*x509.Certificate) (string, error) { return testDeviceID, nil })
 	for name, mutate := range map[string]func(*jwt.AuthorizationRequestClaims){
 		"invalid inbox": func(request *jwt.AuthorizationRequestClaims) {
@@ -183,10 +205,15 @@ func testKeys(t *testing.T) (nkeys.KeyPair, nkeys.KeyPair, nkeys.KeyPair, string
 	return issuer, server, user, issuerPublic
 }
 
-func testAuthorizer(t *testing.T, issuer nkeys.KeyPair, bootstrap BootstrapAuthenticator, device DeviceAuthenticator) *Authorizer {
+func testAuthorizer(t *testing.T, issuer, server nkeys.KeyPair, bootstrap BootstrapAuthenticator, device DeviceAuthenticator) *Authorizer {
 	t.Helper()
+	serverPublic, err := server.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
 	authorizer, err := New(Config{
 		Issuer: issuer,
+		ExpectedServerID: serverPublic,
 		BootstrapAuthenticator: bootstrap,
 		DeviceAuthenticator: device,
 		JWTLifetime: 10 * time.Minute,
