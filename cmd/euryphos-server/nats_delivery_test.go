@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"fmt"
+	"github.com/nats-io/nats.go"
 )
 
 func TestNATSWorkAvailableMessageStrictVersionedContract(t *testing.T) {
@@ -144,6 +147,115 @@ func TestEnqueueNATSWorkAvailableMessagesIsAtomicWithJobTargets(t *testing.T) {
 	}
 	if len(seenDevices) != len(deviceIDs) {
 		t.Fatalf("outbox covered %d devices, want %d", len(seenDevices), len(deviceIDs))
+	}
+}
+
+
+func TestNATSWorkReceiptAcknowledgesOnlyMatchingOutboxMessage(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "nats-receipts.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
+	jobID := "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	deviceID := "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	if _, err := db.ExecContext(ctx, "INSERT INTO devices(id,hostname,status) VALUES(?,?,'approved')", deviceID, "receipt-host"); err != nil { t.Fatal(err) }
+	if _, err := db.ExecContext(ctx, "INSERT INTO jobs(id,action,payload) VALUES(?,?,?)", jobID, "inventory.refresh", "{}"); err != nil { t.Fatal(err) }
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil { t.Fatal(err) }
+	if _, err := tx.ExecContext(ctx, "INSERT INTO job_targets(job_id,device_id) VALUES(?,?)", jobID, deviceID); err != nil { _ = tx.Rollback(); t.Fatal(err) }
+	if _, err := enqueueNATSWorkAvailableMessages(ctx, tx, jobID, time.Now().UTC()); err != nil { _ = tx.Rollback(); t.Fatal(err) }
+	if err := tx.Commit(); err != nil { t.Fatal(err) }
+	var messageID string
+	if err := db.QueryRowContext(ctx, "SELECT message_id FROM nats_message_outbox WHERE job_id=? AND device_id=?", jobID, deviceID).Scan(&messageID); err != nil { t.Fatal(err) }
+	payload, err := encodeNATSWorkReceipt(natsWorkReceipt{
+		ProtocolVersion: natsWorkMessageVersion, Type: natsWorkReceiptType,
+		MessageID: messageID, JobID: jobID, DeviceID: deviceID, ReceivedAt: time.Now().UTC(),
+	})
+	if err != nil { t.Fatal(err) }
+	server := &Server{db: db}
+	expectedSubject := natsDeviceSubjectRoot + deviceID + ".results"
+	server.handleNATSWorkReceipt(&nats.Msg{Subject: expectedSubject, Data: payload})
+	var status string
+	if err := db.QueryRowContext(ctx, "SELECT status FROM nats_message_outbox WHERE message_id=?", messageID).Scan(&status); err != nil { t.Fatal(err) }
+	if status != "acknowledged" { t.Fatalf("valid receipt left status %q", status) }
+
+	server.handleNATSWorkReceipt(&nats.Msg{Subject: expectedSubject, Data: payload})
+	if err := db.QueryRowContext(ctx, "SELECT status FROM nats_message_outbox WHERE message_id=?", messageID).Scan(&status); err != nil { t.Fatal(err) }
+	if status != "acknowledged" { t.Fatalf("duplicate receipt changed status to %q", status) }
+
+	if _, err := db.ExecContext(ctx, "UPDATE nats_message_outbox SET status='pending',acknowledged_at=NULL WHERE message_id=?", messageID); err != nil { t.Fatal(err) }
+	wrongSubject := natsDeviceSubjectRoot + "cccccccc-cccc-4ccc-8ccc-cccccccccccc.results"
+	server.handleNATSWorkReceipt(&nats.Msg{Subject: wrongSubject, Data: payload})
+	if err := db.QueryRowContext(ctx, "SELECT status FROM nats_message_outbox WHERE message_id=?", messageID).Scan(&status); err != nil { t.Fatal(err) }
+	if status != "pending" { t.Fatalf("wrong-subject receipt changed status to %q", status) }
+}
+
+func TestNATSOutboxRetryQueryAppliesBackoffAfterFailedPublish(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "nats-outbox-backoff.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
+	jobID := "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+	devices := []string{
+		"eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+		"ffffffff-ffff-4fff-8fff-ffffffffffff",
+		"11111111-1111-4111-8111-111111111111",
+		"22222222-2222-4222-8222-222222222222",
+		"33333333-3333-4333-8333-333333333333",
+		"44444444-4444-4444-8444-444444444444",
+	}
+	if _, err := db.ExecContext(ctx, "INSERT INTO jobs(id,action,payload) VALUES(?,?,?)", jobID, "inventory.refresh", "{}"); err != nil { t.Fatal(err) }
+	for i, deviceID := range devices {
+		if _, err := db.ExecContext(ctx, "INSERT INTO devices(id,hostname,status) VALUES(?,?,'approved')", deviceID, "backoff-"+deviceID[:4]); err != nil { t.Fatal(err) }
+		if _, err := db.ExecContext(ctx, "INSERT INTO job_targets(job_id,device_id) VALUES(?,?)", jobID, deviceID); err != nil { t.Fatal(err) }
+		subject, err := natsWorkAvailableSubject(deviceID)
+		if err != nil { t.Fatal(err) }
+		status := "pending"
+		attempts := 1
+		updatedAt := time.Now().UTC().Add(-2 * time.Second)
+		var lastPublished any
+		switch i {
+		case 0:
+			attempts = 0 // first delivery is immediately eligible
+		case 1:
+			// failed publish inside retry delay
+		case 2:
+			updatedAt = time.Now().UTC().Add(-20 * time.Second)
+		case 3:
+			status = "published"
+			lastPublished = time.Now().UTC().Add(-20 * time.Second).Format(time.RFC3339Nano)
+		case 4:
+			status = "published"
+			lastPublished = time.Now().UTC().Add(-2 * time.Second).Format(time.RFC3339Nano)
+		case 5:
+			status = "acknowledged"
+		}
+		messageID := fmt.Sprintf("99999999-9999-4999-8999-%012d", i+1)
+		_, err = db.ExecContext(ctx,
+			"INSERT INTO nats_message_outbox(message_id,job_id,device_id,message_type,subject,payload_json,status,publish_attempts,last_published_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+			messageID, jobID, deviceID, natsWorkAvailableType, subject, "{}", status, attempts, lastPublished, updatedAt.Format(time.RFC3339Nano))
+		if err != nil { t.Fatal(err) }
+	}
+	rows, err := db.QueryContext(ctx, natsOutboxDueQuery, "-15 seconds", "-15 seconds", natsOutboxBatchSize)
+	if err != nil { t.Fatal(err) }
+	defer rows.Close()
+	selected := make(map[string]bool)
+	for rows.Next() {
+		var messageID, subject, payload string
+		if err := rows.Scan(&messageID, &subject, &payload); err != nil { t.Fatal(err) }
+		selected[messageID] = true
+	}
+	if err := rows.Err(); err != nil { t.Fatal(err) }
+	wants := []bool{true, false, true, true, false, false}
+	for i, want := range wants {
+		messageID := fmt.Sprintf("99999999-9999-4999-8999-%012d", i+1)
+		if selected[messageID] != want {
+			t.Errorf("outbox message %d selected=%t, want %t", i, selected[messageID], want)
+		}
 	}
 }
 
