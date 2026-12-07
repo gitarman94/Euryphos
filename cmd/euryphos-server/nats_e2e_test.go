@@ -515,6 +515,86 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 	waitForNATSOutboxAcknowledgement(t, db, outboxJobID, outboxMessageID, 1, 12*time.Second)
 
+	// Simulate a lost/uncommitted application receipt after the Agent has
+	// durably committed the inbox event. Stop the actual Agent process, retain
+	// its config and encrypted state database, make the same stable outbox
+	// message eligible for replay, then restart the process.
+	if err := agentRuntimeCommand.Process.Signal(os.Interrupt); err != nil {
+		t.Fatalf("signal Agent process before lost-receipt restart: %v", err)
+	}
+	select {
+	case err := <-agentRuntimeWait:
+		if err != nil {
+			t.Fatalf("Agent did not stop cleanly before restart: %v; output=%s", err, agentRuntimeOutput.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Agent did not exit after SIGINT before lost-receipt restart")
+	}
+
+	agentStateDBPath := filepath.Join(agentDir, "agent-state.db")
+	agentStateDB, err := sql.Open("sqlite", agentStateDBPath)
+	if err != nil {
+		t.Fatalf("open persisted Agent inbox database after process stop: %v", err)
+	}
+	var inboxEntries int
+	inboxStateKey := "nats_inbox:" + outboxMessageID
+	if err := agentStateDB.QueryRowContext(dbCtx,
+		"SELECT count(*) FROM encrypted_state WHERE state_key=?", inboxStateKey,
+	).Scan(&inboxEntries); err != nil {
+		_ = agentStateDB.Close()
+		t.Fatalf("inspect durable encrypted Agent inbox entry after restart: %v", err)
+	}
+	if inboxEntries != 1 {
+		_ = agentStateDB.Close()
+		t.Fatalf("Agent inbox durable entry count before restart=%d, want exactly 1", inboxEntries)
+	}
+	if err := agentStateDB.Close(); err != nil {
+		t.Fatalf("close Agent state database inspection handle: %v", err)
+	}
+
+	// The Server-side row is deliberately returned to its pre-receipt state,
+	// representing a crash/network loss between Agent inbox commit and
+	// authoritative receipt persistence. Replay must retain the same message ID.
+	if _, err := db.ExecContext(dbCtx, `UPDATE nats_message_outbox
+		SET status='pending',last_published_at=NULL,acknowledged_at=NULL,
+			updated_at=datetime('now','-20 seconds')
+		WHERE message_id=?`, outboxMessageID); err != nil {
+		t.Fatalf("simulate unpersisted NATS work receipt: %v", err)
+	}
+	processRestartOutputOffset := len(agentRuntimeOutput.String())
+	agentRuntimeCommand = exec.Command(agentBinary, "--config", agentConfigPath)
+	agentRuntimeCommand.Env = environmentWithOverrides(natsEnvironment)
+	agentRuntimeCommand.Stdout = &agentRuntimeOutput
+	agentRuntimeCommand.Stderr = &agentRuntimeOutput
+	if err := agentRuntimeCommand.Start(); err != nil {
+		t.Fatalf("restart normal Agent process with same encrypted journal: %v", err)
+	}
+	agentRuntimeWait = make(chan error, 1)
+	go func() { agentRuntimeWait <- agentRuntimeCommand.Wait() }()
+	waitForAgentOutputAfter(t, &agentRuntimeOutput, processRestartOutputOffset,
+		[]string{"device certificate session connected"}, agentRuntimeWait, 15*time.Second)
+	waitForNATSOutboxAcknowledgement(t, db, outboxJobID, outboxMessageID, 2, 12*time.Second)
+
+	// The replay used the existing encrypted inbox row rather than inserting
+	// another entry. The duplicate is acknowledged after restart.
+	agentStateDB, err = sql.Open("sqlite", agentStateDBPath)
+	if err != nil {
+		t.Fatalf("reopen Agent inbox database after replay: %v", err)
+	}
+	if err := agentStateDB.QueryRowContext(dbCtx,
+		"SELECT count(*) FROM encrypted_state WHERE state_key=?", inboxStateKey,
+	).Scan(&inboxEntries); err != nil {
+		_ = agentStateDB.Close()
+		t.Fatalf("verify deduplicated inbox entry after Agent restart: %v", err)
+	}
+	if inboxEntries != 1 {
+		_ = agentStateDB.Close()
+		t.Fatalf("Agent inbox entry count after replay=%d, want exactly 1", inboxEntries)
+	}
+	if err := agentStateDB.Close(); err != nil {
+		t.Fatalf("close Agent state database after replay check: %v", err)
+	}
+
 	if err := command.Process.Kill(); err != nil {
 		t.Fatalf("stop NATS broker to exercise Agent reconnect: %v", err)
 	}
@@ -549,7 +629,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	waitForNATSOutboxAcknowledgement(t, db, outboxJobID, outboxMessageID, 2, 12*time.Second)
+	waitForNATSOutboxAcknowledgement(t, db, outboxJobID, outboxMessageID, 3, 12*time.Second)
 
 	// Exercise the terminal-result request/reply with the enrolled endpoint's
 	// actual device certificate. The Server routes it through jobResult, so
