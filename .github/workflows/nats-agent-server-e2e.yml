@@ -1,0 +1,62 @@
+name: NATS Agent bootstrap integration
+
+on:
+  push:
+    branches:
+      - feature/nats-agent-server-e2e
+  pull_request:
+    paths:
+      - cmd/euryphos-server/nats_auth.go
+      - cmd/euryphos-server/nats_e2e_test.go
+      - .github/workflows/nats-agent-server-e2e.yml
+
+permissions:
+  contents: read
+
+jobs:
+  live-enrollment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out Euryphos Server
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check out Euryphos Agent
+        uses: actions/checkout@v4
+        with:
+          repository: gitarman94/Euryphos-Agent
+          ref: 85dac20d98788f095c54fb552f495c9b37773e58
+          path: agent-source
+
+      - name: Build Euryphos Agent
+        working-directory: agent-source
+        shell: bash
+        run: go build -o "${RUNNER_TEMP}/euryphos-agent" ./cmd/euryphos-agent
+
+      - name: Download pinned NATS Server
+        shell: bash
+        run: |
+          nats_dir="${RUNNER_TEMP}/nats-integration"
+          mkdir -p "$nats_dir"
+          archive="$nats_dir/nats-server-v2.15.3-linux-amd64.tar.gz"
+          curl --fail --location --silent --show-error \
+            "https://github.com/nats-io/nats-server/releases/download/v2.15.3/nats-server-v2.15.3-linux-amd64.tar.gz" \
+            -o "$archive"
+          printf '%s  %s\n' '32e18c1e78d7ef4f86e483070eef3abb2647c3d4d67e29668077c7ad81da0797' "$archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$nats_dir"
+          nats_bin="$(find "$nats_dir" -type f -name nats-server -print -quit)"
+          test -n "$nats_bin"
+          chmod 0755 "$nats_bin"
+          echo "EURYPHOS_NATS_SERVER_BIN=$nats_bin" >> "$GITHUB_ENV"
+
+      - name: Run real Agent-to-Server NATS enrollment
+        shell: bash
+        run: |
+          EURYPHOS_AGENT_BIN="${RUNNER_TEMP}/euryphos-agent" \
+            go test ./cmd/euryphos-server -run TestNATSBootstrapEndToEndWithAgentBinary -count=1 -v
