@@ -192,3 +192,133 @@ func TestNATSBootstrapSessionRequiresExactReplySubject(t *testing.T) {
 		t.Fatal("valid NATS request-mux reply subject was rejected")
 	}
 }
+
+
+func TestNATSBootstrapCertificateRequestIsDeviceBoundAndIdempotent(t *testing.T) {
+	now := time.Now().UTC()
+	deviceID := "2d5a4f80-8d9e-4dc1-9b22-41b20e9a34c2"
+	deviceToken := strings.Repeat("a", 64)
+	issuer, newCSR := newDeviceCSRTestIssuer(t, now)
+	issuerCalls := 0
+	countingIssuer := func(id string, csr []byte, issuedAt time.Time) ([]byte, error) {
+		issuerCalls++
+		return issuer(id, csr, issuedAt)
+	}
+	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", deviceToken, countingIssuer)
+	defer cleanup()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	csr := newCSR(deviceID)
+
+	request := natsBootstrapRequest{
+		ProtocolVersion: natsBootstrapProtocolVersion,
+		Operation: "certificate",
+		DeviceID: deviceID,
+		DeviceToken: deviceToken,
+		CSRPEM: string(csr),
+	}
+	payload, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registerSession := func(prefix, sourceIP string) string {
+		t.Helper()
+		authorization := &jwt.AuthorizationRequestClaims{}
+		authorization.ConnectOptions.Username = "euryphos-bootstrap"
+		authorization.ConnectOptions.Name = prefix
+		authorization.ClientInformation.Name = prefix
+		authorization.ClientInformation.Host = sourceIP + ":43122"
+		if err := server.rememberNATSBootstrapSession(authorization); err != nil {
+			t.Fatal(err)
+		}
+		return prefix + ".ABCDEF0123456789012345.1234567890123"
+	}
+
+	firstReply := registerSession("_INBOX.EURY.10112233445566778899aabbccddeeff", "192.0.2.61")
+	firstRaw, err := server.processNATSBootstrapRequest(ctx, firstReply, payload)
+	if err != nil {
+		t.Fatalf("process first NATS CSR request: %v", err)
+	}
+	var first natsBootstrapCertificateResponse
+	if err := json.Unmarshal(firstRaw, &first); err != nil {
+		t.Fatal(err)
+	}
+	if first.Error != "" || first.Status != "issued" || first.DeviceID != deviceID ||
+		first.CertificateChain == "" || first.FingerprintSHA256 == "" ||
+		first.SerialNumber == "" || first.Idempotent {
+		t.Fatalf("unexpected first NATS certificate response: %+v", first)
+	}
+	if issuerCalls != 1 {
+		t.Fatalf("certificate issuer called %d times, want one", issuerCalls)
+	}
+
+	secondReply := registerSession("_INBOX.EURY.20112233445566778899aabbccddeeff", "192.0.2.61")
+	secondRaw, err := server.processNATSBootstrapRequest(ctx, secondReply, payload)
+	if err != nil {
+		t.Fatalf("process idempotent NATS CSR retry: %v", err)
+	}
+	var second natsBootstrapCertificateResponse
+	if err := json.Unmarshal(secondRaw, &second); err != nil {
+		t.Fatal(err)
+	}
+	if second.Error != "" || !second.Idempotent || second.CertificateChain != first.CertificateChain {
+		t.Fatalf("idempotent NATS CSR retry did not return the original certificate: %+v", second)
+	}
+	if issuerCalls != 1 {
+		t.Fatalf("idempotent retry called certificate issuer again: %d", issuerCalls)
+	}
+
+	wrongToken := request
+	wrongToken.DeviceToken = strings.Repeat("b", 64)
+	wrongPayload, err := json.Marshal(wrongToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongReply := registerSession("_INBOX.EURY.30112233445566778899aabbccddeeff", "192.0.2.62")
+	wrongRaw, err := server.processNATSBootstrapRequest(ctx, wrongReply, wrongPayload)
+	if err != nil {
+		t.Fatalf("process wrong-device-token denial: %v", err)
+	}
+	var denied natsBootstrapCertificateResponse
+	if err := json.Unmarshal(wrongRaw, &denied); err != nil {
+		t.Fatal(err)
+	}
+	if denied.Error != "device_credential_invalid" || denied.CertificateChain != "" {
+		t.Fatalf("wrong per-device credential was not denied: %+v", denied)
+	}
+
+	changedCSR := newCSR(deviceID)
+	changed := request
+	changed.CSRPEM = string(changedCSR)
+	changedPayload, err := json.Marshal(changed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changedReply := registerSession("_INBOX.EURY.40112233445566778899aabbccddeeff", "192.0.2.61")
+	changedRaw, err := server.processNATSBootstrapRequest(ctx, changedReply, changedPayload)
+	if err != nil {
+		t.Fatalf("process replacement CSR denial: %v", err)
+	}
+	var changedResponse natsBootstrapCertificateResponse
+	if err := json.Unmarshal(changedRaw, &changedResponse); err != nil {
+		t.Fatal(err)
+	}
+	if changedResponse.Error != "device_certificate_already_issued" {
+		t.Fatalf("replacement CSR response = %+v", changedResponse)
+	}
+	if issuerCalls != 1 {
+		t.Fatalf("rejected token or replacement CSR reached issuer: calls=%d", issuerCalls)
+	}
+
+	var auditCount int
+	var sourceIP, details string
+	if err := server.db.QueryRowContext(ctx,
+		"SELECT count(*),max(source_ip),max(details_json) FROM audit_log WHERE event_type='device.certificate.issued' AND target_id=?",
+		deviceID,
+	).Scan(&auditCount, &sourceIP, &details); err != nil {
+		t.Fatal(err)
+	}
+	if auditCount != 1 || sourceIP != "192.0.2.61" || !strings.Contains(details, `"transport":"nats"`) {
+		t.Fatalf("NATS certificate audit missing or incorrect: count=%d source_ip=%q details=%s", auditCount, sourceIP, details)
+	}
+}
