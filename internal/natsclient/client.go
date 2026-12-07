@@ -200,7 +200,9 @@ func ProbeWorkDeliveryPermissions(connection *nats.Conn) error {
 	if connection == nil || !connection.IsConnected() {
 		return errors.New("NATS connection is not connected")
 	}
-	deviceID := "00000000-0000-4000-8000-000000000001"
+	// The probe token is deliberately not a canonical device UUID, so the
+	// diagnostic can never wake or pollute a real endpoint inbox.
+	deviceID := "__master_acl_probe__"
 	workSubject := "euryphos.v1.devices." + deviceID + ".work.available"
 	receiptSubject := "euryphos.v1.devices." + deviceID + ".results"
 	subscription, err := connection.Subscribe(receiptSubject, func(*nats.Msg) {})
