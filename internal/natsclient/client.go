@@ -122,6 +122,7 @@ func ConnectAndProbe(config Config) (*nats.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
+	probeErrors := make(chan natsProbeError, 16)
 	connection, err := nats.Connect(
 		serverURL,
 		nats.Secure(tlsConfig),
@@ -131,6 +132,19 @@ func ConnectAndProbe(config Config) (*nats.Conn, error) {
 		nats.ReconnectWait(time.Second),
 		nats.ReconnectJitter(250*time.Millisecond, 250*time.Millisecond),
 		nats.Name("Euryphos Master"),
+		nats.ErrorHandler(func(_ *nats.Conn, subscription *nats.Subscription, asyncErr error) {
+			if asyncErr == nil {
+				return
+			}
+			subject := ""
+			if subscription != nil {
+				subject = subscription.Subject
+			}
+			select {
+			case probeErrors <- natsProbeError{subject: subject, err: asyncErr}:
+			default:
+			}
+		}),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("connect to configured NATS broker using mandatory mTLS: %w", err)
@@ -139,7 +153,7 @@ func ConnectAndProbe(config Config) (*nats.Conn, error) {
 		connection.Close()
 		return nil, err
 	}
-	if err := ProbeWorkDeliveryPermissions(connection); err != nil {
+	if err := ProbeWorkDeliveryPermissions(connection, probeErrors); err != nil {
 		connection.Close()
 		return nil, err
 	}
@@ -194,9 +208,16 @@ func Probe(connection *nats.Conn) error {
 	return nil
 }
 
+type natsProbeError struct {
+	subject string
+	err     error
+}
+
 // ProbeWorkDeliveryPermissions validates the exact Master-only Core NATS
-// subjects used by the SQL outbox and device receipt channel.
-func ProbeWorkDeliveryPermissions(connection *nats.Conn) error {
+// subjects used by the SQL outbox and device receipt channel. NATS permission
+// denials can arrive through ErrorHandler after Subscribe/Publish return, so
+// inspect asynchronous errors after each server flush as well.
+func ProbeWorkDeliveryPermissions(connection *nats.Conn, probeErrors <-chan natsProbeError) error {
 	if connection == nil || !connection.IsConnected() {
 		return errors.New("NATS connection is not connected")
 	}
@@ -213,13 +234,40 @@ func ProbeWorkDeliveryPermissions(connection *nats.Conn) error {
 	if err := connection.FlushTimeout(defaultFlushTimeout); err != nil {
 		return fmt.Errorf("confirm authorized Agent receipt subscription: %w", err)
 	}
+	if err := waitForNATSProbePermissionError(probeErrors, receiptSubject); err != nil {
+		return err
+	}
 	if err := connection.Publish(workSubject, []byte("{}")); err != nil {
 		return fmt.Errorf("publish to authorized Agent work subject: %w", err)
 	}
 	if err := connection.FlushTimeout(defaultFlushTimeout); err != nil {
 		return fmt.Errorf("flush authorized Agent work notification probe: %w", err)
 	}
+	if err := waitForNATSProbePermissionError(probeErrors, workSubject); err != nil {
+		return err
+	}
 	return nil
+}
+
+func waitForNATSProbePermissionError(events <-chan natsProbeError, expectedSubject string) error {
+	if events == nil {
+		return errors.New("NATS permission probe error channel is required")
+	}
+	timer := time.NewTimer(100 * time.Millisecond)
+	defer timer.Stop()
+	for {
+		select {
+		case event := <-events:
+			if event.err == nil {
+				continue
+			}
+			if event.subject == expectedSubject || strings.Contains(event.err.Error(), expectedSubject) {
+				return fmt.Errorf("NATS broker denied required Master permission for %s: %w", expectedSubject, event.err)
+			}
+		case <-timer.C:
+			return nil
+		}
+	}
 }
 
 func validateEndpoint(rawURL, serverName string) (string, string, error) {
