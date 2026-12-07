@@ -52,7 +52,7 @@ func TestRenderConfigScopesMasterAndAuthCallout(t *testing.T) {
 		"user: \"spiffe://euryphos/deployment-01/master-01/master\"",
 		"publish: { allow: [\"euryphos.v1.health.probe\", \"$SYS._INBOX.>\"] }",
 		"subscribe: { allow: [\"euryphos.v1.health.probe\", \"$SYS.REQ.USER.AUTH\"] }",
-		"auth_callout {",
+		"timeout: 2",\n\t\t"auth_callout {",
 		"issuer: \"" + testAuthIssuer + "\"",
 		"auth_users: [\"spiffe://euryphos/deployment-01/master-01/master\"]",
 	} {
@@ -70,7 +70,7 @@ func TestRenderConfigScopesMasterAndAuthCallout(t *testing.T) {
 	}
 }
 
-func TestNativeListenerRequiresMTLSWhileWSSAllowsBootstrap(t *testing.T) {
+func TestAgentWSSListenerRemainsLoopbackOnly(t *testing.T) {
 	config, err := render("deployment-01", "master-01", testAuthIssuer)
 	if err != nil {
 		t.Fatal(err)
