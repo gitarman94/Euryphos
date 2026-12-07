@@ -225,6 +225,12 @@ func run() error {
 		if err := s.startNATSAuthCallout(); err != nil {
 			return fmt.Errorf("start NATS authorization callout: %w", err)
 		}
+		natsDeliveryCtx, cancelNATSDelivery := context.WithCancel(context.Background())
+		defer cancelNATSDelivery()
+		if err := s.startNATSOutboxDelivery(natsDeliveryCtx); err != nil {
+			return fmt.Errorf("start NATS outbox delivery: %w", err)
+		}
+		log.Printf("Core NATS outbox dispatcher and Agent receipt subscriber started")
 	}
 
 	httpsListener, err := net.Listen(serverListenNetwork, httpsAddr)
