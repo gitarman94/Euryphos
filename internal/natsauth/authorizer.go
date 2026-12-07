@@ -121,7 +121,10 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte) (stri
 		!nkeys.IsValidPublicServerKey(request.Server.ID) {
 		return "", errors.New("NATS authorization request issuer, audience, or server identity is invalid")
 	}
-	if request.Expires == 0 || now.Unix() >= request.Expires ||\n\t\t(request.NotBefore > 0 && now.Unix() < request.NotBefore) ||\n\t\trequest.IssuedAt == 0 || request.IssuedAt > now.Unix()+5 ||\n\t\tnow.Unix()-request.IssuedAt > 60 || request.Expires-request.IssuedAt > 60 {
+	if request.Expires == 0 || now.Unix() >= request.Expires ||
+		(request.NotBefore > 0 && now.Unix() < request.NotBefore) ||
+		request.IssuedAt == 0 || request.IssuedAt > now.Unix()+5 ||
+		now.Unix()-request.IssuedAt > 60 || request.Expires-request.IssuedAt > 60 {
 		return "", errors.New("NATS authorization request is outside its short validity window")
 	}
 	if request.ConnectOptions.JWT != "" || request.ConnectOptions.Nkey != "" ||
