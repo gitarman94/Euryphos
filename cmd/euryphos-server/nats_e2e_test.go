@@ -481,6 +481,8 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("NATS broker did not stop for reconnect qualification")
 	}
+	waitForAgentOutput(t, &agentRuntimeOutput, "connection lost; reconnecting", agentRuntimeWait, 10*time.Second)
+	reconnectOutputOffset := len(agentRuntimeOutput.String())
 	command = exec.Command(natsBinary, "-c", configPath)
 	command.Stdout = &brokerOutput
 	command.Stderr = &brokerOutput
@@ -492,7 +494,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	brokerExited = false
 	waitForNATSListener(t, nativePort, brokerWait, &brokerExited, &brokerOutput)
 	waitForNATSListener(t, websocketPort, brokerWait, &brokerExited, &brokerOutput)
-	waitForAgentOutputAny(t, &agentRuntimeOutput,
+	waitForAgentOutputAfter(t, &agentRuntimeOutput, reconnectOutputOffset,
 		[]string{"device certificate session reconnected", "device certificate session connected"},
 		agentRuntimeWait, 20*time.Second)
 
@@ -579,6 +581,33 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 func waitForAgentOutput(t *testing.T, output *lockedTestBuffer, expected string, exited <-chan error, timeout time.Duration) {
 	t.Helper()
 	waitForAgentOutputAny(t, output, []string{expected}, exited, timeout)
+}
+
+func waitForAgentOutputAfter(t *testing.T, output *lockedTestBuffer, offset int, expected []string, exited <-chan error, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		current := output.String()
+		if offset < 0 {
+			offset = 0
+		}
+		if offset > len(current) {
+			offset = len(current)
+		}
+		tail := current[offset:]
+		for _, marker := range expected {
+			if strings.Contains(tail, marker) {
+				return
+			}
+		}
+		select {
+		case err := <-exited:
+			t.Fatalf("Agent process exited before reconnecting: %v\\n%s", err, current)
+		default:
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatalf("Agent did not reconnect within %s\\n%s", timeout, output.String())
 }
 
 func waitForAgentOutputAny(t *testing.T, output *lockedTestBuffer, expected []string, exited <-chan error, timeout time.Duration) {
