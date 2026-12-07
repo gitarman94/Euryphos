@@ -2,7 +2,7 @@
 
 **Purpose:** Consolidated inventory of work required to deliver Euryphos. This backlog is both the long-range work inventory and the source of truth for selecting the next dependency-ready milestone. Execution follows the milestone operating model below.
 
-**Status date:** 2026-12-05
+**Status date:** 2026-12-07
 **Server repository:** `gitarman94/Euryphos`  
 **Agent repository:** `gitarman94/Euryphos-Agent`
 
@@ -572,9 +572,9 @@ P1.7.2.4 is split by one outcome per gate. Do not combine these into one qualifi
 - Acceptance: every approved internal message has an identity/authorization contract, bounded delivery/retry behavior, observable failure state and deterministic restart/recovery. Dedicated broker placement passes install, trust, health, restart, upgrade, rollback and network-failure qualification before Setup advertises it.
 
 ### P3.1.1 — Agent bootstrap, device certificates, NATS push and check-in (DEC-053, DEC-065–084)
-**Execution status — 2026-12-07:** Server auth-callout/device authorization and the loopback WSS listener are merged to main (PR #76); the restricted Server NATS enrollment handler is merged (PR #79); the Agent private inbox permission is merged (Agent PR #24). Agent PR #25 adds opt-in NATS one-time enrollment and is awaiting CI. P3.1.1a is **implemented on Server, cross-repository validation in progress**. P3.1.1b is **partially implemented**: Agent key/CSR preparation and Server certificate issuance exist, but certificate exchange still uses HTTPS. P3.1.1c has Server-side device certificate validation and scoped JWT ACLs; the normal Agent WSS/device-certificate runtime and cross-device live proof remain. P3.1.1d/e (durable delivery, push, logical check-in) have not started.
+**Execution status — 2026-12-07:** Server PR #76 (WSS) and PR #79 (NATS auth-callout plus enrollment handler) are merged to main. Agent PR #24 (session inbox permission) and PR #25 (opt-in one-time NATS enrollment caller) are merged to Agent main. Both PR #79 Server CI jobs and both Agent PR #25 CI jobs passed. P3.1.1a is **implemented in both repositories; live-broker end-to-end qualification remains**. P3.1.1b is **partially implemented**: Agent-local key/CSR generation and Server certificate issuance exist, but CSR/certificate exchange still uses HTTPS. P3.1.1c has Server-side certificate/CRL validation and scoped JWT ACLs; the Agent's ordinary certificate-authenticated WSS runtime and cross-device live proof remain. P3.1.1d/e (durable delivery, push and logical check-in) have not started.
 
-**Execution status — 2026-12-07:** NATS listener and auth-callout foundation is implemented in Server PR #76 (pending final merge); Agent request/reply inbox permission is merged in Agent PR #24. Authorization plumbing is tested against pinned NATS 2.15.3. P3.1.1a remains **IN PROGRESS** until a real Server bootstrap handler creates the device record, audits/rate-limits the request, and returns a correlated response. P3.1.1b has reusable HTTP enrollment, CSR and certificate-issuance foundations, but the NATS exchange is not wired. P3.1.1c has the Server authorizer/device-check foundation, but normal Agent certificate-authenticated WSS runtime integration and cross-device denial proof remain.
+
 
 - Replace current Agent HTTP polling with a persistent outbound NATS over WSS/TLS connection on TCP 443. Agent must never accept inbound Server connections or poll the Master machine API.
 - Installation supplies the owner-required XML Agent configuration plus the dedicated broker trust-root/intermediate certificate material and WSS broker FQDN. The XML schema and migration from current JSON remain explicit work.
