@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"net"
 	"os"
 	"os/exec"
@@ -255,12 +256,32 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 
 	bootstrapToken := randomToken()
-	deviceIssuer, _ := newDeviceCSRTestIssuer(t, time.Now().UTC())
+	deviceIssuer := func(deviceID string, csrPEM []byte, issuedAt time.Time) ([]byte, error) {
+		identity := pki.Identity{Purpose: pki.PurposeEndpointDevice, Service: "agent", NodeID: deviceID}
+		leafPEM, err := pki.IssueServiceCertificate(
+			intermediateCertificate, intermediateRequest.PrivateKeyPEM, csrPEM, identity, issuedAt,
+		)
+		if err != nil {
+			return nil, err
+		}
+		return append(append([]byte(nil), leafPEM...), intermediateCertificate...), nil
+	}
+	crlNow := time.Now().UTC()
+	initialDeviceCRL, err := pki.CreateCertificateRevocationList(
+		intermediateCertificate, intermediateRequest.PrivateKeyPEM, nil,
+		big.NewInt(1), crlNow.Add(-time.Minute), crlNow.Add(24*time.Hour),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
 	server := &Server{
 		db: db,
 		natsConn: masterConnection,
 		agentBootstrapTokenHash: hash(bootstrapToken),
 		deviceCertificateIssuer: deviceIssuer,
+		deviceMTLSRevocationMaterial: func() ([]byte, []byte, error) {
+			return intermediateCertificate, initialDeviceCRL, nil
+		},
 	}
 	if err := server.startNATSAuthCalloutWithIssuer(authIssuer); err != nil {
 		masterConnection.Close()
@@ -288,20 +309,25 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	natsEnvironment := map[string]string{
+		"EURYPHOS_AGENT_NATS_URL": websocketURL,
+		"EURYPHOS_AGENT_NATS_SERVER_NAME": "127.0.0.1",
+		"EURYPHOS_AGENT_NATS_CA_FILE": rootsPath,
+		"EURYPHOS_AGENT_NATS_DEPLOYMENT_ID": deploymentID,
+		"EURYPHOS_AGENT_NATS_BROKER_IDENTITIES": "spiffe://euryphos/" + deploymentID + "/" + nodeID + "/nats",
+	}
+	enrollmentEnvironment := make(map[string]string, len(natsEnvironment)+1)
+	for key, value := range natsEnvironment {
+		enrollmentEnvironment[key] = value
+	}
+	enrollmentEnvironment["EURYPHOS_AGENT_BOOTSTRAP_TOKEN"] = bootstrapToken
 	agentCommand := exec.Command(
 		agentBinary,
 		"--config", agentConfigPath,
 		"--enroll-once",
 		"--nats-bootstrap",
 	)
-	agentCommand.Env = environmentWithOverrides(map[string]string{
-		"EURYPHOS_AGENT_BOOTSTRAP_TOKEN": bootstrapToken,
-		"EURYPHOS_AGENT_NATS_URL": websocketURL,
-		"EURYPHOS_AGENT_NATS_SERVER_NAME": "127.0.0.1",
-		"EURYPHOS_AGENT_NATS_CA_FILE": rootsPath,
-		"EURYPHOS_AGENT_NATS_DEPLOYMENT_ID": deploymentID,
-		"EURYPHOS_AGENT_NATS_BROKER_IDENTITIES": "spiffe://euryphos/" + deploymentID + "/" + nodeID + "/nats",
-	})
+	agentCommand.Env = environmentWithOverrides(enrollmentEnvironment)
 	agentOutput, err := agentCommand.CombinedOutput()
 	bootstrapToken = ""
 	if err != nil {
@@ -404,6 +430,82 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	server.natsBootstrapSessionsMu.Unlock()
 	if remainingSessions != 0 {
 		t.Fatalf("successful Agent enrollment left %d unconsumed bootstrap sessions", remainingSessions)
+	}
+
+	// The newly issued per-device certificate must authenticate through the
+	// production NATS auth callout, receive only its own subjects, and be
+	// denied access to a different device's publish and subscribe subjects.
+	deviceAuthCommand := exec.Command(agentBinary, "--config", agentConfigPath, "--nats-auth-check")
+	deviceAuthCommand.Env = environmentWithOverrides(natsEnvironment)
+	deviceAuthOutput, err := deviceAuthCommand.CombinedOutput()
+	if err != nil {
+		t.Fatalf("actual Agent certificate-authenticated NATS session failed: %v\nAgent output:\n%s\nNATS output:\n%s", err, deviceAuthOutput, brokerOutput.String())
+	}
+	if !strings.Contains(string(deviceAuthOutput), "own-device NATS permissions verified") {
+		t.Fatalf("Agent did not confirm device-scoped NATS permissions: %s", deviceAuthOutput)
+	}
+
+	// The auth callout must check the canonical record and current CRL on
+	// every new session rather than trusting a previously issued JWT.
+	if _, err := db.ExecContext(dbCtx,
+		"UPDATE device_certificate_identities SET expires_at=? WHERE device_id=?",
+		time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano), saved.DeviceID,
+	); err != nil {
+		t.Fatal(err)
+	}
+	expiredCommand := exec.Command(agentBinary, "--config", agentConfigPath, "--nats-auth-check")
+	expiredCommand.Env = environmentWithOverrides(natsEnvironment)
+	if output, err := expiredCommand.CombinedOutput(); err == nil {
+		t.Fatalf("expired device certificate was accepted by NATS: %s", output)
+	}
+	if _, err := db.ExecContext(dbCtx,
+		"UPDATE device_certificate_identities SET expires_at=? WHERE device_id=?",
+		certificateMetadata.ExpiresAt.UTC().Format(time.RFC3339Nano), saved.DeviceID,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := db.ExecContext(dbCtx,
+		"UPDATE device_certificate_identities SET revoked_at=? WHERE device_id=?",
+		time.Now().UTC().Format(time.RFC3339Nano), saved.DeviceID,
+	); err != nil {
+		t.Fatal(err)
+	}
+	revokedCommand := exec.Command(agentBinary, "--config", agentConfigPath, "--nats-auth-check")
+	revokedCommand.Env = environmentWithOverrides(natsEnvironment)
+	if output, err := revokedCommand.CombinedOutput(); err == nil {
+		t.Fatalf("database-revoked device certificate was accepted by NATS: %s", output)
+	}
+	if _, err := db.ExecContext(dbCtx,
+		"UPDATE device_certificate_identities SET revoked_at=NULL WHERE device_id=?",
+		saved.DeviceID,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	certificateSerial, ok := new(big.Int).SetString(certificateMetadata.SerialNumber, 16)
+	if !ok || certificateSerial.Sign() <= 0 {
+		t.Fatalf("invalid certificate serial in NATS issuance metadata: %q", certificateMetadata.SerialNumber)
+	}
+	revokedCRL, err := pki.CreateCertificateRevocationList(
+		intermediateCertificate, intermediateRequest.PrivateKeyPEM,
+		[]pki.RevokedCertificate{{
+			SerialNumber: certificateSerial,
+			RevocationTime: time.Now().UTC().Add(-time.Minute),
+			ReasonCode: 1,
+		}},
+		big.NewInt(2), time.Now().UTC().Add(-time.Minute), time.Now().UTC().Add(24*time.Hour),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.deviceMTLSRevocationMaterial = func() ([]byte, []byte, error) {
+		return intermediateCertificate, revokedCRL, nil
+	}
+	crlRevokedCommand := exec.Command(agentBinary, "--config", agentConfigPath, "--nats-auth-check")
+	crlRevokedCommand.Env = environmentWithOverrides(natsEnvironment)
+	if output, err := crlRevokedCommand.CombinedOutput(); err == nil {
+		t.Fatalf("CRL-revoked device certificate was accepted by NATS: %s", output)
 	}
 }
 
