@@ -128,7 +128,7 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte) (stri
 		request.Audience != AuthorizationRequestAudience {
 		return "", errors.New("NATS authorization request issuer, audience, or server identity is invalid")
 	}
-	if request.Expires == 0 || now.Unix() >= request.Expires ||
+	if request.Expires == 0 || request.Expires <= request.IssuedAt || now.Unix() >= request.Expires ||
 		(request.NotBefore > 0 && now.Unix() < request.NotBefore) ||
 		request.IssuedAt == 0 || request.IssuedAt > now.Unix()+5 ||
 		now.Unix()-request.IssuedAt > 60 || request.Expires-request.IssuedAt > 60 {
