@@ -211,6 +211,12 @@ func run() error {
 		uiPort: httpsPort,
 		startedAt: time.Now().UTC()}
 
+	if natsConnection != nil {
+		if err := s.startNATSAuthCallout(); err != nil {
+			return fmt.Errorf("start NATS authorization callout: %w", err)
+		}
+	}
+
 	httpsListener, err := net.Listen(serverListenNetwork, httpsAddr)
 	if err != nil {
 		return fmt.Errorf("listen for mandatory Euryphos HTTPS on %s: %w", httpsAddr, err)
