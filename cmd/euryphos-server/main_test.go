@@ -3203,3 +3203,73 @@ func TestJobResultRejectsDelayedResultFromPreviousClaimAfterRetry(t *testing.T) 
 		t.Fatalf("delayed result overwrote current terminal state: status=%q claim=%q result=%q",status,claim,result)
 	}
 }
+
+
+func TestJobResultRejectsDelayedResultFromPreviousClaimAfterRetry(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "job-delayed-result.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	const jobID = "22222222-2222-4222-8222-222222222222"
+	const deviceID = "33333333-3333-4333-8333-333333333333"
+	const oldClaim = "44444444-4444-4444-8444-444444444444"
+	const currentClaim = "55555555-5555-4555-8555-555555555555"
+	const deviceToken = "delayed-result-device-token"
+	if _, err := db.ExecContext(ctx,
+		"INSERT INTO devices(id,hostname,status,token_hash) VALUES(?,?,'approved',?)",
+		deviceID, "delayed-result-host", hash(deviceToken)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx,
+		"INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'running')",
+		jobID, "inventory.refresh", "{}"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx,
+		"INSERT INTO job_targets(job_id,device_id,status,claim_id,attempt_count) VALUES(?,?,'running',?,2)",
+		jobID, deviceID, currentClaim); err != nil {
+		t.Fatal(err)
+	}
+	handler := securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
+	path := "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/result"
+	late := `{"claim_id":"`+oldClaim+`","status":"succeeded","result":{"message":"late attempt one"}}`
+	body := performRequest(t, handler, http.MethodPost, path, deviceToken, late, http.StatusConflict)
+	if !strings.Contains(string(body), `"error":"stale_job_claim"`) {
+		t.Fatalf("delayed previous-claim result was not rejected: %s", body)
+	}
+	var status, claim, result string
+	if err := db.QueryRowContext(ctx,
+		"SELECT status,claim_id,COALESCE(result,'') FROM job_targets WHERE job_id=? AND device_id=?",
+		jobID,deviceID).Scan(&status,&claim,&result); err != nil {
+		t.Fatal(err)
+	}
+	if status!="running"||claim!=currentClaim||result!="" {
+		t.Fatalf("delayed result mutated current target: status=%q claim=%q result=%q",status,claim,result)
+	}
+
+	current := `{"claim_id":"`+currentClaim+`","status":"succeeded","result":{"message":"attempt two completed"}}`
+	performRequest(t, handler, http.MethodPost, path, deviceToken, current, http.StatusOK)
+	duplicate := performRequest(t, handler, http.MethodPost, path, deviceToken, current, http.StatusOK)
+	if !strings.Contains(string(duplicate), `"status":"already_recorded"`) {
+		t.Fatalf("duplicate current terminal result was not idempotently acknowledged: %s",duplicate)
+	}
+	lateAgain := `{"claim_id":"`+oldClaim+`","status":"failed","result":{"message":"old attempt failed"}}`
+	lateBody := performRequest(t, handler, http.MethodPost, path, deviceToken, lateAgain, http.StatusConflict)
+	if !strings.Contains(string(lateBody), `"error":"stale_job_claim"`) {
+		t.Fatalf("delayed previous-claim result after completion was not rejected: %s",lateBody)
+	}
+	if err := db.QueryRowContext(ctx,
+		"SELECT status,claim_id,result FROM job_targets WHERE job_id=? AND device_id=?",
+		jobID,deviceID).Scan(&status,&claim,&result); err != nil {
+		t.Fatal(err)
+	}
+	if status!="succeeded"||claim!=currentClaim||!strings.Contains(result,"attempt two completed") {
+		t.Fatalf("delayed result overwrote current terminal state: status=%q claim=%q result=%q",status,claim,result)
+	}
+}
