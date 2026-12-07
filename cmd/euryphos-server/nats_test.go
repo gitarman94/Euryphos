@@ -131,6 +131,7 @@ func TestNATSBootstrapRejectsWrongReplySessionAndUnsupportedPayload(t *testing.T
 	server := &Server{db: db}
 	const prefix = "_INBOX.EURY.ffeeddccbbaa99887766554433221100"
 	request := &jwt.AuthorizationRequestClaims{}
+	request.ConnectOptions.Username = "euryphos-bootstrap"
 	request.ConnectOptions.Name = prefix
 	request.ClientInformation.Name = prefix
 	request.ClientInformation.Host = "192.0.2.40"
