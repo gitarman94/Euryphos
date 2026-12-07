@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"time"
 
@@ -16,10 +18,14 @@ import (
 )
 
 const (
-	natsWorkMessageVersion = 1
-	natsWorkAvailableType  = "work_available"
-	natsDeviceSubjectRoot  = "euryphos.v1.devices."
-	maxNATSWorkMessageSize = 16 << 10
+	natsWorkMessageVersion      = 1
+	natsWorkAvailableType       = "work_available"
+	natsWorkReceiptType         = "work_received"
+	natsJobResultType           = "job_result"
+	natsJobResultAckType        = "job_result_ack"
+	natsDeviceSubjectRoot       = "euryphos.v1.devices."
+	maxNATSWorkMessageSize      = 16 << 10
+	maxNATSJobResultMessageSize = 256 << 10
 )
 
 var (
@@ -219,6 +225,143 @@ func decodeNATSWorkReceipt(payload []byte) (natsWorkReceipt, error) {
 	return receipt, nil
 }
 
+type natsJobResultMessage struct {
+	ProtocolVersion int             `json:"protocol_version"`
+	Type            string          `json:"type"`
+	MessageID       string          `json:"message_id"`
+	JobID           string          `json:"job_id"`
+	ClaimID         string          `json:"claim_id"`
+	DeviceID        string          `json:"device_id"`
+	Status          string          `json:"status"`
+	Result          json.RawMessage `json:"result"`
+	Error           string          `json:"error,omitempty"`
+	EmittedAt       time.Time       `json:"emitted_at"`
+}
+
+type natsJobResultAck struct {
+	ProtocolVersion int    `json:"protocol_version"`
+	Type            string `json:"type"`
+	MessageID       string `json:"message_id"`
+	JobID           string `json:"job_id"`
+	ClaimID         string `json:"claim_id"`
+	DeviceID        string `json:"device_id"`
+	Accepted        bool   `json:"accepted"`
+	HTTPStatus      int    `json:"http_status"`
+	Status          string `json:"status,omitempty"`
+	Error           string `json:"error,omitempty"`
+}
+
+func decodeNATSJobResult(payload []byte) (natsJobResultMessage, error) {
+	if len(payload) == 0 || len(payload) > maxNATSJobResultMessageSize {
+		return natsJobResultMessage{}, errors.New("NATS job result is empty or oversized")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	var result natsJobResultMessage
+	if err := decoder.Decode(&result); err != nil {
+		return natsJobResultMessage{}, errors.New("NATS job result is malformed")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return natsJobResultMessage{}, errors.New("NATS job result contains trailing JSON")
+	}
+	if result.ProtocolVersion != natsWorkMessageVersion || result.Type != natsJobResultType ||
+		!natsMessageUUIDPattern.MatchString(result.MessageID) ||
+		!natsMessageUUIDPattern.MatchString(result.JobID) ||
+		!natsMessageUUIDPattern.MatchString(result.ClaimID) ||
+		!natsDeviceSubjectTokenPattern.MatchString(result.DeviceID) ||
+		result.EmittedAt.IsZero() {
+		return natsJobResultMessage{}, errors.New("NATS job result has an unsupported version or invalid identity")
+	}
+	if result.Status != "succeeded" && result.Status != "failed" &&
+		result.Status != "cancelled" && result.Status != "indeterminate" {
+		return natsJobResultMessage{}, errors.New("NATS job result must contain a terminal status")
+	}
+	if len(result.Result) == 0 {
+		result.Result = json.RawMessage(`{}`)
+	}
+	if !json.Valid(result.Result) || len(result.Error) > 512 {
+		return natsJobResultMessage{}, errors.New("NATS job result body or error is invalid")
+	}
+	return result, nil
+}
+
+func encodeNATSJobResultAck(ack natsJobResultAck) ([]byte, error) {
+	if ack.ProtocolVersion != natsWorkMessageVersion || ack.Type != natsJobResultAckType ||
+		!natsMessageUUIDPattern.MatchString(ack.MessageID) ||
+		!natsMessageUUIDPattern.MatchString(ack.JobID) ||
+		!natsMessageUUIDPattern.MatchString(ack.ClaimID) ||
+		!natsDeviceSubjectTokenPattern.MatchString(ack.DeviceID) ||
+		ack.HTTPStatus < 100 || ack.HTTPStatus > 599 ||
+		ack.Accepted != (ack.HTTPStatus >= 200 && ack.HTTPStatus < 300) {
+		return nil, errors.New("NATS job result acknowledgement is invalid")
+	}
+	return json.Marshal(ack)
+}
+
+// processNATSJobResult feeds a device-authenticated NATS result through the
+// same claim-checked, audited SQL handler used by HTTPS. A positive request
+// reply is emitted only after jobResult commits the terminal state.
+func (s *Server) processNATSJobResult(message *nats.Msg, result natsJobResultMessage) {
+	if s == nil || message == nil || message.Reply == "" {
+		return
+	}
+	expectedSubject := natsDeviceSubjectRoot + result.DeviceID + ".results"
+	if message.Subject != expectedSubject {
+		log.Printf("reject NATS job result on mismatched device subject %q", message.Subject)
+		return
+	}
+	body, err := json.Marshal(struct {
+		ClaimID string          `json:"claim_id"`
+		Status  string          `json:"status"`
+		Result  json.RawMessage `json:"result"`
+		Error   string          `json:"error,omitempty"`
+	}{
+		ClaimID: result.ClaimID, Status: result.Status, Result: result.Result, Error: result.Error,
+	})
+	if err != nil {
+		log.Printf("encode NATS job result %s for SQL handler: %v", result.MessageID, err)
+		return
+	}
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"http://nats.local/api/v1/devices/"+result.DeviceID+"/jobs/"+result.JobID+"/result",
+		bytes.NewReader(body),
+	)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("User-Agent", "Euryphos Agent NATS result")
+	request.RemoteAddr = "127.0.0.1:4223"
+	request.SetPathValue("id", result.DeviceID)
+	request.SetPathValue("job", result.JobID)
+
+	recorder := httptest.NewRecorder()
+	s.jobResult(recorder, request)
+	var responseBody struct {
+		Status string `json:"status"`
+		Error  string `json:"error"`
+	}
+	_ = json.Unmarshal(recorder.Body.Bytes(), &responseBody)
+	ack, err := encodeNATSJobResultAck(natsJobResultAck{
+		ProtocolVersion: natsWorkMessageVersion,
+		Type: natsJobResultAckType,
+		MessageID: result.MessageID,
+		JobID: result.JobID,
+		ClaimID: result.ClaimID,
+		DeviceID: result.DeviceID,
+		Accepted: recorder.Code >= 200 && recorder.Code < 300,
+		HTTPStatus: recorder.Code,
+		Status: responseBody.Status,
+		Error: responseBody.Error,
+	})
+	if err != nil {
+		log.Printf("encode NATS job result acknowledgement %s: %v", result.MessageID, err)
+		return
+	}
+	if err := message.Respond(ack); err != nil {
+		log.Printf("reply to NATS job result %s: %v", result.MessageID, err)
+	}
+}
+
 func (s *Server) startNATSOutboxDelivery(ctx context.Context) error {
 	if ctx == nil || s == nil || s.db == nil || s.natsConn == nil {
 		return errors.New("NATS outbox delivery requires context, database, and broker connection")
@@ -250,6 +393,26 @@ func (s *Server) startNATSOutboxDelivery(ctx context.Context) error {
 
 func (s *Server) handleNATSWorkReceipt(message *nats.Msg) {
 	if s == nil || s.db == nil || message == nil {
+		return
+	}
+	var header struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(message.Data, &header); err != nil {
+		log.Printf("reject malformed Agent NATS results message: %v", err)
+		return
+	}
+	if header.Type == natsJobResultType {
+		result, err := decodeNATSJobResult(message.Data)
+		if err != nil {
+			log.Printf("reject malformed Agent NATS job result: %v", err)
+			return
+		}
+		s.processNATSJobResult(message, result)
+		return
+	}
+	if header.Type != natsWorkReceiptType {
+		log.Printf("reject unsupported Agent NATS result type %q", header.Type)
 		return
 	}
 	receipt, err := decodeNATSWorkReceipt(message.Data)
