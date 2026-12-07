@@ -116,7 +116,7 @@ func render(deploymentID, nodeID, authIssuerPublicKey string) ([]byte, error) {
 	b.WriteString("    {\n")
 	fmt.Fprintf(&b, "      user: %s\n", strconv.Quote(user))
 	b.WriteString("      permissions: {\n")
-	b.WriteString("        publish: { allow: [" + strconv.Quote(HealthProbeSubject) + ", \"$SYS._INBOX.>\", \"_INBOX.EURY.>\", \"euryphos.v1.devices.*.work.>\"] }\n")
+	b.WriteString("        publish: { allow: [" + strconv.Quote(HealthProbeSubject) + ", \"$SYS._INBOX.>\", \"_INBOX.EURY.>\", \"euryphos.v1.devices.*.work.available\"] }\n")
 	b.WriteString("        subscribe: { allow: [" + strconv.Quote(HealthProbeSubject) + ", \"$SYS.REQ.USER.AUTH\", " + strconv.Quote(BootstrapSubject) + ", \"euryphos.v1.devices.*.results\"] }\n")
 	b.WriteString("      }\n")
 	b.WriteString("    }\n")
