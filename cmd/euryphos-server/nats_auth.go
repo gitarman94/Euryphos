@@ -66,7 +66,6 @@ func (s *Server) startNATSAuthCallout() error {
 	if err != nil {
 		return err
 	}
-	defer issuer.Wipe()
 
 	authorizer, err := natsauth.New(natsauth.Config{
 		Issuer: issuer,
@@ -84,8 +83,10 @@ func (s *Server) startNATSAuthCallout() error {
 		DeviceAuthenticator: s.authenticateNATSDevice,
 	})
 	if err != nil {
+		_ = issuer.Wipe()
 		return fmt.Errorf("initialize NATS device authorization: %w", err)
 	}
+	s.natsAuthIssuerKey = issuer
 
 	subscription, err := s.natsConn.Subscribe(natsauth.AuthCalloutSubject, func(message *nats.Msg) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -102,10 +103,14 @@ func (s *Server) startNATSAuthCallout() error {
 		}
 	})
 	if err != nil {
+		_ = issuer.Wipe()
+		s.natsAuthIssuerKey = nil
 		return fmt.Errorf("subscribe to NATS authorization callouts: %w", err)
 	}
 	if err := s.natsConn.FlushTimeout(2 * time.Second); err != nil {
 		_ = subscription.Unsubscribe()
+		_ = issuer.Wipe()
+		s.natsAuthIssuerKey = nil
 		return fmt.Errorf("activate NATS authorization callout subscription: %w", err)
 	}
 	return nil
