@@ -139,6 +139,10 @@ func ConnectAndProbe(config Config) (*nats.Conn, error) {
 		connection.Close()
 		return nil, err
 	}
+	if err := ProbeWorkDeliveryPermissions(connection); err != nil {
+		connection.Close()
+		return nil, err
+	}
 	return connection, nil
 }
 
@@ -186,6 +190,32 @@ func Probe(connection *nats.Conn) error {
 	unsubscribed = true
 	if err := connection.FlushTimeout(defaultFlushTimeout); err != nil {
 		return fmt.Errorf("confirm NATS health-probe subscription removal: %w", err)
+	}
+	return nil
+}
+
+// ProbeWorkDeliveryPermissions validates the exact Master-only Core NATS
+// subjects used by the SQL outbox and device receipt channel.
+func ProbeWorkDeliveryPermissions(connection *nats.Conn) error {
+	if connection == nil || !connection.IsConnected() {
+		return errors.New("NATS connection is not connected")
+	}
+	deviceID := "00000000-0000-4000-8000-000000000001"
+	workSubject := "euryphos.v1.devices." + deviceID + ".work.available"
+	receiptSubject := "euryphos.v1.devices." + deviceID + ".results"
+	subscription, err := connection.Subscribe(receiptSubject, func(*nats.Msg) {})
+	if err != nil {
+		return fmt.Errorf("subscribe to authorized Agent receipt subject: %w", err)
+	}
+	defer subscription.Unsubscribe()
+	if err := connection.FlushTimeout(defaultFlushTimeout); err != nil {
+		return fmt.Errorf("confirm authorized Agent receipt subscription: %w", err)
+	}
+	if err := connection.Publish(workSubject, []byte("{}")); err != nil {
+		return fmt.Errorf("publish to authorized Agent work subject: %w", err)
+	}
+	if err := connection.FlushTimeout(defaultFlushTimeout); err != nil {
+		return fmt.Errorf("flush authorized Agent work notification probe: %w", err)
 	}
 	return nil
 }
