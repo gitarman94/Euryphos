@@ -445,6 +445,19 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("Agent did not confirm device-scoped NATS permissions: %s", deviceAuthOutput)
 	}
 
+	// The normal Agent service now owns a persistent certificate-authenticated
+	// connection. Run its explicit lifecycle check to verify startup readiness
+	// and graceful drain/shutdown without changing the HTTP business loop.
+	runtimeCommand := exec.Command(agentBinary, "--config", agentConfigPath, "--nats-runtime-check")
+	runtimeCommand.Env = environmentWithOverrides(natsEnvironment)
+	runtimeOutput, err := runtimeCommand.CombinedOutput()
+	if err != nil {
+		t.Fatalf("Agent persistent NATS runtime lifecycle failed: %v\\nAgent output:\\n%s\\nNATS output:\\n%s", err, runtimeOutput, brokerOutput.String())
+	}
+	if !strings.Contains(string(runtimeOutput), "NATS runtime connected and shut down cleanly") {
+		t.Fatalf("Agent did not confirm persistent NATS readiness and graceful shutdown: %s", runtimeOutput)
+	}
+
 	// The auth callout must check the canonical record and current CRL on
 	// every new session rather than trusting a previously issued JWT.
 	if _, err := db.ExecContext(dbCtx,
