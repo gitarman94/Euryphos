@@ -123,7 +123,29 @@ func (s *Server) startNATSAuthCallout() error {
 		s.natsAuthIssuerKey = nil
 		return fmt.Errorf("activate NATS authorization callout subscription: %w", err)
 	}
+	s.natsAuthSubscription = subscription
 	return nil
+}
+
+func (s *Server) stopNATSAuthCallout() {
+	if s == nil {
+		return
+	}
+	if s.natsAuthSubscription != nil {
+		if err := s.natsAuthSubscription.Drain(); err != nil {
+			log.Printf("NATS authorization subscription drain failed: %v", err)
+			_ = s.natsAuthSubscription.Unsubscribe()
+		}
+		s.natsAuthSubscription = nil
+	}
+	s.natsAuthCalloutWG.Wait()
+	if s.natsConn != nil {
+		s.natsConn.Close()
+	}
+	if s.natsAuthIssuerKey != nil {
+		s.natsAuthIssuerKey.Wipe()
+		s.natsAuthIssuerKey = nil
+	}
 }
 
 func (s *Server) authenticateNATSDevice(ctx context.Context, chain []*x509.Certificate) (string, error) {
