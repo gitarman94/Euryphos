@@ -194,6 +194,128 @@ func TestNATSWorkReceiptAcknowledgesOnlyMatchingOutboxMessage(t *testing.T) {
 	if status != "pending" { t.Fatalf("wrong-subject receipt changed status to %q", status) }
 }
 
+
+
+func TestNATSOutboxReceiptBeforePublishStateCommitRemainsAcknowledged(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "nats-outbox-receipt-race.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	const jobID = "22222222-2222-4222-8222-222222222222"
+	const deviceID = "33333333-3333-4333-8333-333333333333"
+	if _, err := db.ExecContext(ctx, "INSERT INTO devices(id,hostname,status) VALUES(?,?,'approved')", deviceID, "outbox-race-host"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "INSERT INTO jobs(id,action,payload) VALUES(?,?,?)", jobID, "inventory.refresh", "{}"); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO job_targets(job_id,device_id) VALUES(?,?)", jobID, deviceID); err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+	if _, err := enqueueNATSWorkAvailableMessages(ctx, tx, jobID, time.Now().UTC()); err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	var messageID, originalPayload, status string
+	if err := db.QueryRowContext(ctx,
+		"SELECT message_id,payload_json,status FROM nats_message_outbox WHERE job_id=? AND device_id=?",
+		jobID,deviceID).Scan(&messageID,&originalPayload,&status); err != nil {
+		t.Fatal(err)
+	}
+	if status!="pending" {
+		t.Fatalf("new outbox status=%q, want pending",status)
+	}
+
+	// Model the publish/flush succeeding while the Master loses its process
+	// before changing the row from pending to published: the device receipt
+	// can race with that status update and must still be accepted.
+	work, err := decodeNATSWorkAvailableMessage([]byte(originalPayload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := encodeNATSWorkReceipt(natsWorkReceipt{
+		ProtocolVersion:natsWorkMessageVersion,
+		Type:natsWorkReceiptType,
+		MessageID:work.MessageID,
+		JobID:work.JobID,
+		DeviceID:work.DeviceID,
+		ReceivedAt:time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server:=&Server{db:db}
+	server.handleNATSWorkReceipt(&nats.Msg{
+		Subject:natsDeviceSubjectRoot+deviceID+".results",
+		Data:receipt,
+	})
+	if err:=db.QueryRowContext(ctx,"SELECT status FROM nats_message_outbox WHERE message_id=?",messageID).Scan(&status);err!=nil{
+		t.Fatal(err)
+	}
+	if status!="acknowledged"{
+		t.Fatalf("receipt-before-publish-mark status=%q, want acknowledged",status)
+	}
+
+	// The publish worker's post-flush update is guarded by status!='acknowledged'
+	// and therefore cannot regress the receipt committed by the callback.
+	publishedAt:=time.Now().UTC().Format(time.RFC3339Nano)
+	if _,err:=db.ExecContext(ctx,`UPDATE nats_message_outbox
+		SET status='published',publish_attempts=publish_attempts+1,last_published_at=?,updated_at=?,last_error=''
+		WHERE message_id=? AND status!='acknowledged'`,publishedAt,publishedAt,messageID);err!=nil{
+		t.Fatal(err)
+	}
+	if err:=db.QueryRowContext(ctx,"SELECT status FROM nats_message_outbox WHERE message_id=?",messageID).Scan(&status);err!=nil{
+		t.Fatal(err)
+	}
+	if status!="acknowledged"{
+		t.Fatalf("post-publish mark regressed acknowledged row to %q",status)
+	}
+
+	// A crash after publish but before receipt/mark leaves the same stable ID
+	// and payload eligible for another delivery after the retry delay.
+	if _,err:=db.ExecContext(ctx,"UPDATE nats_message_outbox SET status='pending',acknowledged_at=NULL,updated_at=datetime('now','-20 seconds') WHERE message_id=?",messageID);err!=nil{
+		t.Fatal(err)
+	}
+	rows,err:=db.QueryContext(ctx,natsOutboxDueQuery,"-15 seconds",natsOutboxBatchSize)
+	if err!=nil{
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var replayID,replaySubject,replayPayload string
+	if !rows.Next(){
+		t.Fatal("crash-recovered outbox row was not eligible for replay")
+	}
+	if err:=rows.Scan(&replayID,&replaySubject,&replayPayload);err!=nil{
+		t.Fatal(err)
+	}
+	expectedSubject, err := natsWorkAvailableSubject(deviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replayID != messageID || replaySubject != expectedSubject {
+		t.Fatalf("outbox replay changed message ID/subject: id=%q subject=%q, want id=%q subject=%q",
+			replayID,replaySubject,messageID,expectedSubject)
+	}
+	if replayPayload!=originalPayload {
+		t.Fatalf("outbox replay payload changed after crash: got %q want %q",replayPayload,originalPayload)
+	}
+}
+
 func TestNATSOutboxRetryQueryAppliesBackoffAfterFailedPublish(t *testing.T) {
 	db, err := openDatabase(filepath.Join(t.TempDir(), "nats-outbox-backoff.db"))
 	if err != nil { t.Fatal(err) }
@@ -661,5 +783,75 @@ func TestRecordNATSJobProgressIsClaimBoundMonotonicAndDurable(t *testing.T) {
 	}
 	if eventCount != 2 || cursor != 2 {
 		t.Fatalf("after stale/terminal messages: event_count=%d cursor=%d, want 2/2", eventCount, cursor)
+	}
+}
+
+
+
+func TestRecordNATSJobProgressRetentionKeepsLatest200AndCursor(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "nats-progress-retention.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	const jobID = "22222222-2222-4222-8222-222222222222"
+	const deviceID = "33333333-3333-4333-8333-333333333333"
+	const claimID = "44444444-4444-4444-8444-444444444444"
+	if _, err := db.ExecContext(ctx, "INSERT INTO devices(id,hostname,status) VALUES(?,?,'approved')", deviceID, "retention-host"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'running')", jobID, "inventory.refresh", "{}"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "INSERT INTO job_targets(job_id,device_id,status,claim_id) VALUES(?,?,'running',?)", jobID, deviceID, claimID); err != nil {
+		t.Fatal(err)
+	}
+	for sequence := 1; sequence <= natsJobProgressHistoryLimit+5; sequence++ {
+		progress := natsJobProgressMessage{
+			ProtocolVersion:natsWorkMessageVersion,
+			Type:natsJobProgressType,
+			MessageID:fmt.Sprintf("99999999-9999-4999-8999-%012d", sequence),
+			JobID:jobID,ClaimID:claimID,DeviceID:deviceID,
+			Sequence:uint64(sequence),Stage:"executing",
+			Message:fmt.Sprintf("Progress event %d",sequence),
+		}
+		code,status,failure:=recordNATSJobProgress(ctx,db,progress)
+		if code!=http.StatusOK||status!="progress_recorded"||failure!=""{
+			t.Fatalf("record progress %d = (%d,%q,%q)",sequence,code,status,failure)
+		}
+	}
+	var count, minSequence, maxSequence, cursor int64
+	if err:=db.QueryRowContext(ctx,"SELECT count(*),min(sequence),max(sequence) FROM job_progress_events WHERE job_id=?",jobID).Scan(&count,&minSequence,&maxSequence);err!=nil{
+		t.Fatal(err)
+	}
+	if err:=db.QueryRowContext(ctx,"SELECT last_progress_sequence FROM job_targets WHERE job_id=? AND device_id=?",jobID,deviceID).Scan(&cursor);err!=nil{
+		t.Fatal(err)
+	}
+	if count!=natsJobProgressHistoryLimit||minSequence!=6||maxSequence!=int64(natsJobProgressHistoryLimit+5)||cursor!=maxSequence{
+		t.Fatalf("retained progress count/min/max/cursor=%d/%d/%d/%d; want %d/6/%d/%d",
+			count,minSequence,maxSequence,cursor,natsJobProgressHistoryLimit,natsJobProgressHistoryLimit+5,natsJobProgressHistoryLimit+5)
+	}
+	// Retention must not weaken duplicate detection: an old sequence that was
+	// pruned from history is still rejected using the durable per-claim cursor.
+	oldProgress:=natsJobProgressMessage{
+		ProtocolVersion:natsWorkMessageVersion,Type:natsJobProgressType,
+		MessageID:"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",JobID:jobID,ClaimID:claimID,
+		DeviceID:deviceID,Sequence:1,Stage:"preparing",Message:"Late duplicate from pruned history.",
+	}
+	code,status,failure:=recordNATSJobProgress(ctx,db,oldProgress)
+	if code!=http.StatusOK||status!="duplicate_ignored"||failure!=""{
+		t.Fatalf("pruned old sequence replay = (%d,%q,%q)",code,status,failure)
+	}
+	var finalCount int
+	if err:=db.QueryRowContext(ctx,"SELECT count(*) FROM job_progress_events WHERE job_id=?",jobID).Scan(&finalCount);err!=nil{
+		t.Fatal(err)
+	}
+	if finalCount!=natsJobProgressHistoryLimit{
+		t.Fatalf("duplicate replay changed retained event count to %d",finalCount)
 	}
 }

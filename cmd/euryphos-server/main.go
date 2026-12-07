@@ -3123,7 +3123,7 @@ func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
 	}
 	progressRows, err := s.db.QueryContext(r.Context(), `SELECT message_id,device_id,claim_id,sequence,stage,message,created_at
 		FROM job_progress_events WHERE job_id=?
-		ORDER BY created_at DESC, device_id, sequence DESC LIMIT 200`, r.PathValue("id"))
+		ORDER BY created_at DESC, rowid DESC LIMIT 200`, r.PathValue("id"))
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "job_progress_read_failed"})
 		return

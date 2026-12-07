@@ -31,6 +31,7 @@ const (
 	maxNATSJobProgressBytes     = 16 << 10
 	maxNATSJobProgressSequence  = uint64(1<<63 - 1)
 	maxNATSJobProgressMessage   = 512
+	natsJobProgressHistoryLimit = 200
 	maxNATSJobHeartbeatBytes    = 16 << 10
 	maxNATSJobHeartbeatSequence = uint64(1<<63 - 1)
 	natsDeviceSubjectRoot       = "euryphos.v1.devices."
@@ -662,6 +663,18 @@ func recordNATSJobProgress(ctx context.Context, db *sql.DB, progress natsJobProg
 		progress.MessageID,progress.JobID,progress.DeviceID,progress.ClaimID,int64(progress.Sequence),progress.Stage,progress.Message,
 	); err != nil {
 		return http.StatusInternalServerError, "", "job_progress_insert_failed"
+	}
+	// The job-detail API exposes the latest 200 events. Retain exactly that
+	// bounded history per job in the same transaction as cursor/event commit,
+	// so fleet jobs cannot grow the progress table without limit. rowid is a
+	// deterministic insertion-order tie breaker because created_at is stored
+	// at SQLite's current timestamp precision.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM job_progress_events
+		WHERE job_id=? AND rowid NOT IN (
+			SELECT rowid FROM job_progress_events
+			WHERE job_id=? ORDER BY created_at DESC,rowid DESC LIMIT ?
+		)`, progress.JobID, progress.JobID, natsJobProgressHistoryLimit); err != nil {
+		return http.StatusInternalServerError, "", "job_progress_retention_failed"
 	}
 	if err := tx.Commit(); err != nil {
 		return http.StatusInternalServerError, "", "job_progress_commit_failed"
