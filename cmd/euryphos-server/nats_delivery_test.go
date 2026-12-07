@@ -230,7 +230,8 @@ func TestNATSOutboxRetryQueryAppliesBackoffAfterFailedPublish(t *testing.T) {
 			lastPublished = time.Now().UTC().Add(-20 * time.Second).Format(time.RFC3339Nano)
 		case 4:
 			status = "published"
-			lastPublished = time.Now().UTC().Add(-2 * time.Second).Format(time.RFC3339Nano)
+			lastPublished = time.Now().UTC().Add(-20 * time.Second).Format(time.RFC3339Nano)
+			updatedAt = time.Now().UTC().Add(-2 * time.Second) // replay failed recently; honor its new backoff
 		case 5:
 			status = "acknowledged"
 		}
@@ -240,7 +241,7 @@ func TestNATSOutboxRetryQueryAppliesBackoffAfterFailedPublish(t *testing.T) {
 			messageID, jobID, deviceID, natsWorkAvailableType, subject, "{}", status, attempts, lastPublished, updatedAt.Format(time.RFC3339Nano))
 		if err != nil { t.Fatal(err) }
 	}
-	rows, err := db.QueryContext(ctx, natsOutboxDueQuery, "-15 seconds", "-15 seconds", natsOutboxBatchSize)
+	rows, err := db.QueryContext(ctx, natsOutboxDueQuery, "-15 seconds", natsOutboxBatchSize)
 	if err != nil { t.Fatal(err) }
 	defer rows.Close()
 	selected := make(map[string]bool)
