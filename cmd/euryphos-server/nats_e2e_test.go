@@ -178,7 +178,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 			authIssuer.Wipe()
 			t.Fatalf("rendered NATS config did not contain expected replacement anchor %q", oldValue)
 		}
-		brokerConfig = strings.Replace(brokerConfig, oldValue, newValue, 1)
+		brokerConfig = strings.ReplaceAll(brokerConfig, oldValue, newValue)
 	}
 	configPath := filepath.Join(dir, "nats.conf")
 	if err := os.WriteFile(configPath, []byte(brokerConfig), 0600); err != nil {
