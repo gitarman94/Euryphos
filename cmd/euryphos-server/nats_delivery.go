@@ -26,6 +26,11 @@ const (
 	natsJobResultAckType        = "job_result_ack"
 	natsJobHeartbeatType        = "job_heartbeat"
 	natsJobHeartbeatAckType     = "job_heartbeat_ack"
+	natsJobProgressType         = "job_progress"
+	natsJobProgressAckType      = "job_progress_ack"
+	maxNATSJobProgressBytes     = 16 << 10
+	maxNATSJobProgressSequence  = uint64(1<<63 - 1)
+	maxNATSJobProgressMessage   = 512
 	maxNATSJobHeartbeatBytes    = 16 << 10
 	maxNATSJobHeartbeatSequence = uint64(1<<63 - 1)
 	natsDeviceSubjectRoot       = "euryphos.v1.devices."
@@ -256,6 +261,32 @@ type natsJobResultAck struct {
 }
 
 
+type natsJobProgressMessage struct {
+	ProtocolVersion int    `json:"protocol_version"`
+	Type            string `json:"type"`
+	MessageID       string `json:"message_id"`
+	JobID           string `json:"job_id"`
+	ClaimID         string `json:"claim_id"`
+	DeviceID        string `json:"device_id"`
+	Sequence        uint64 `json:"sequence"`
+	Stage           string `json:"stage"`
+	Message         string `json:"message"`
+}
+
+type natsJobProgressAck struct {
+	ProtocolVersion int    `json:"protocol_version"`
+	Type            string `json:"type"`
+	MessageID       string `json:"message_id"`
+	JobID           string `json:"job_id"`
+	ClaimID         string `json:"claim_id"`
+	DeviceID        string `json:"device_id"`
+	Sequence        uint64 `json:"sequence"`
+	Accepted        bool   `json:"accepted"`
+	HTTPStatus      int    `json:"http_status"`
+	Status          string `json:"status,omitempty"`
+	Error           string `json:"error,omitempty"`
+}
+
 type natsJobHeartbeatMessage struct {
 	ProtocolVersion int    `json:"protocol_version"`
 	Type            string `json:"type"`
@@ -278,6 +309,72 @@ type natsJobHeartbeatAck struct {
 	HTTPStatus      int    `json:"http_status"`
 	Status          string `json:"status,omitempty"`
 	Error           string `json:"error,omitempty"`
+}
+
+func validNATSJobProgressStage(stage string) bool {
+	switch stage {
+	case "preparing", "executing", "reporting":
+		return true
+	default:
+		return false
+	}
+}
+
+func encodeNATSJobProgress(message natsJobProgressMessage) ([]byte, error) {
+	if message.ProtocolVersion != natsWorkMessageVersion || message.Type != natsJobProgressType ||
+		!natsMessageUUIDPattern.MatchString(message.MessageID) ||
+		!natsMessageUUIDPattern.MatchString(message.JobID) ||
+		!natsMessageUUIDPattern.MatchString(message.ClaimID) ||
+		!natsDeviceSubjectTokenPattern.MatchString(message.DeviceID) ||
+		message.Sequence == 0 || message.Sequence > maxNATSJobProgressSequence ||
+		!validNATSJobProgressStage(message.Stage) ||
+		message.Message == "" || strings.TrimSpace(message.Message) != message.Message ||
+		len(message.Message) > maxNATSJobProgressMessage ||
+		strings.ContainsAny(message.Message, "\r\n") {
+		return nil, errors.New("NATS job progress has an unsupported version or invalid identity, sequence, stage, or message")
+	}
+	payload, err := json.Marshal(message)
+	if err != nil {
+		return nil, fmt.Errorf("encode NATS job progress: %w", err)
+	}
+	if len(payload) == 0 || len(payload) > maxNATSJobProgressBytes {
+		return nil, errors.New("NATS job progress is empty or oversized")
+	}
+	return payload, nil
+}
+
+func decodeNATSJobProgress(payload []byte) (natsJobProgressMessage, error) {
+	if len(payload) == 0 || len(payload) > maxNATSJobProgressBytes {
+		return natsJobProgressMessage{}, errors.New("NATS job progress is empty or oversized")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	var message natsJobProgressMessage
+	if err := decoder.Decode(&message); err != nil {
+		return natsJobProgressMessage{}, errors.New("NATS job progress is malformed")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return natsJobProgressMessage{}, errors.New("NATS job progress contains trailing JSON")
+	}
+	if _, err := encodeNATSJobProgress(message); err != nil {
+		return natsJobProgressMessage{}, err
+	}
+	return message, nil
+}
+
+func encodeNATSJobProgressAck(ack natsJobProgressAck) ([]byte, error) {
+	if ack.ProtocolVersion != natsWorkMessageVersion || ack.Type != natsJobProgressAckType ||
+		!natsMessageUUIDPattern.MatchString(ack.MessageID) ||
+		!natsMessageUUIDPattern.MatchString(ack.JobID) ||
+		!natsMessageUUIDPattern.MatchString(ack.ClaimID) ||
+		!natsDeviceSubjectTokenPattern.MatchString(ack.DeviceID) ||
+		ack.Sequence == 0 || ack.Sequence > maxNATSJobProgressSequence ||
+		ack.HTTPStatus < 100 || ack.HTTPStatus > 599 ||
+		ack.Accepted != (ack.HTTPStatus >= 200 && ack.HTTPStatus < 300) {
+		return nil, errors.New("NATS job progress acknowledgement is invalid")
+	}
+	return json.Marshal(ack)
 }
 
 func encodeNATSJobHeartbeat(message natsJobHeartbeatMessage) ([]byte, error) {
@@ -489,6 +586,121 @@ func recordNATSJobHeartbeat(ctx context.Context, db *sql.DB, heartbeat natsJobHe
 	return http.StatusOK, "heartbeat_recorded", ""
 }
 
+func recordNATSJobProgress(ctx context.Context, db *sql.DB, progress natsJobProgressMessage) (int, string, string) {
+	if _, err := encodeNATSJobProgress(progress); err != nil {
+		return http.StatusBadRequest, "", "invalid_job_progress"
+	}
+	if ctx == nil || db == nil {
+		return http.StatusInternalServerError, "", "job_progress_unavailable"
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return http.StatusInternalServerError, "", "job_progress_begin_failed"
+	}
+	defer tx.Rollback()
+
+	var targetStatus, currentClaim string
+	var lastSequence int64
+	err = tx.QueryRowContext(ctx,
+		"SELECT status,COALESCE(claim_id,''),last_progress_sequence FROM job_targets WHERE job_id=? AND device_id=?",
+		progress.JobID, progress.DeviceID,
+	).Scan(&targetStatus, &currentClaim, &lastSequence)
+	if errors.Is(err, sql.ErrNoRows) {
+		return http.StatusNotFound, "", "job_target_not_found"
+	}
+	if err != nil {
+		return http.StatusInternalServerError, "", "job_progress_lookup_failed"
+	}
+	if currentClaim != progress.ClaimID {
+		return http.StatusConflict, "", "stale_job_claim"
+	}
+	if targetStatus != "running" {
+		return http.StatusConflict, "", "job_target_not_running"
+	}
+	if int64(progress.Sequence) <= lastSequence {
+		if err := tx.Commit(); err != nil {
+			return http.StatusInternalServerError, "", "job_progress_commit_failed"
+		}
+		return http.StatusOK, "duplicate_ignored", ""
+	}
+	var existingJob, existingDevice, existingClaim string
+	var existingSequence int64
+	err = tx.QueryRowContext(ctx,
+		"SELECT job_id,device_id,claim_id,sequence FROM job_progress_events WHERE message_id=?",
+		progress.MessageID,
+	).Scan(&existingJob,&existingDevice,&existingClaim,&existingSequence)
+	if err == nil {
+		if existingJob == progress.JobID && existingDevice == progress.DeviceID &&
+			existingClaim == progress.ClaimID && existingSequence == int64(progress.Sequence) {
+			if err := tx.Commit(); err != nil {
+				return http.StatusInternalServerError, "", "job_progress_commit_failed"
+			}
+			return http.StatusOK, "duplicate_ignored", ""
+		}
+		return http.StatusConflict, "", "progress_message_id_reused"
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return http.StatusInternalServerError, "", "job_progress_message_lookup_failed"
+	}
+	result, err := tx.ExecContext(ctx,
+		"UPDATE job_targets SET last_progress_sequence=?,updated_at=CURRENT_TIMESTAMP "+
+			"WHERE job_id=? AND device_id=? AND claim_id=? AND status='running' AND last_progress_sequence<?",
+		int64(progress.Sequence),progress.JobID,progress.DeviceID,progress.ClaimID,int64(progress.Sequence),
+	)
+	if err != nil {
+		return http.StatusInternalServerError, "", "job_progress_cursor_update_failed"
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return http.StatusInternalServerError, "", "job_progress_cursor_update_failed"
+	}
+	if changed == 0 {
+		return http.StatusConflict, "", "job_target_changed"
+	}
+	if _, err := tx.ExecContext(ctx,
+		"INSERT INTO job_progress_events(message_id,job_id,device_id,claim_id,sequence,stage,message) VALUES(?,?,?,?,?,?,?)",
+		progress.MessageID,progress.JobID,progress.DeviceID,progress.ClaimID,int64(progress.Sequence),progress.Stage,progress.Message,
+	); err != nil {
+		return http.StatusInternalServerError, "", "job_progress_insert_failed"
+	}
+	if err := tx.Commit(); err != nil {
+		return http.StatusInternalServerError, "", "job_progress_commit_failed"
+	}
+	return http.StatusOK, "progress_recorded", ""
+}
+
+func (s *Server) processNATSJobProgress(message *nats.Msg, progress natsJobProgressMessage) {
+	if s == nil || s.db == nil || message == nil || message.Reply == "" {
+		return
+	}
+	if !validNATSAgentReplySubject(message.Reply) {
+		log.Printf("reject NATS job progress with non-session reply subject %q", message.Reply)
+		return
+	}
+	expectedSubject := natsDeviceSubjectRoot + progress.DeviceID + ".results"
+	if message.Subject != expectedSubject {
+		log.Printf("reject NATS job progress on mismatched device subject %q", message.Subject)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	httpStatus, status, errorCode := recordNATSJobProgress(ctx, s.db, progress)
+	ack, err := encodeNATSJobProgressAck(natsJobProgressAck{
+		ProtocolVersion: natsWorkMessageVersion, Type: natsJobProgressAckType,
+		MessageID: progress.MessageID, JobID: progress.JobID, ClaimID: progress.ClaimID,
+		DeviceID: progress.DeviceID, Sequence: progress.Sequence,
+		Accepted: httpStatus >= 200 && httpStatus < 300, HTTPStatus: httpStatus,
+		Status: status, Error: errorCode,
+	})
+	if err != nil {
+		log.Printf("encode NATS job progress acknowledgement %s: %v", progress.MessageID, err)
+		return
+	}
+	if err := message.Respond(ack); err != nil {
+		log.Printf("reply to NATS job progress %s: %v", progress.MessageID, err)
+	}
+}
+
 func (s *Server) processNATSJobHeartbeat(message *nats.Msg, heartbeat natsJobHeartbeatMessage) {
 	if s == nil || s.db == nil || message == nil || message.Reply == "" {
 		return
@@ -632,6 +844,15 @@ func (s *Server) handleNATSWorkReceipt(message *nats.Msg) {
 	}
 	if err := json.Unmarshal(message.Data, &header); err != nil {
 		log.Printf("reject malformed Agent NATS results message: %v", err)
+		return
+	}
+	if header.Type == natsJobProgressType {
+		progress, err := decodeNATSJobProgress(message.Data)
+		if err != nil {
+			log.Printf("reject malformed Agent NATS job progress: %v", err)
+			return
+		}
+		s.processNATSJobProgress(message, progress)
 		return
 	}
 	if header.Type == natsJobHeartbeatType {

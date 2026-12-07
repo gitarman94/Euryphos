@@ -524,3 +524,142 @@ func TestRecordNATSJobHeartbeatIsClaimBoundAndMonotonic(t *testing.T) {
 		t.Fatalf("terminal-target heartbeat = (%d,%q), want conflict", code, failure)
 	}
 }
+
+
+func TestNATSJobProgressEnvelopeIsStrictAndVersioned(t *testing.T) {
+	message := natsJobProgressMessage{
+		ProtocolVersion: natsWorkMessageVersion,
+		Type: natsJobProgressType,
+		MessageID: "11111111-1111-4111-8111-111111111111",
+		JobID: "22222222-2222-4222-8222-222222222222",
+		ClaimID: "44444444-4444-4444-8444-444444444444",
+		DeviceID: "33333333-3333-4333-8333-333333333333",
+		Sequence: 1,
+		Stage: "executing",
+		Message: "The requested action is executing.",
+	}
+	payload, err := encodeNATSJobProgress(message)
+	if err != nil {
+		t.Fatalf("encode valid progress event: %v", err)
+	}
+	decoded, err := decodeNATSJobProgress(payload)
+	if err != nil {
+		t.Fatalf("decode valid progress event: %v", err)
+	}
+	if decoded.MessageID != message.MessageID || decoded.JobID != message.JobID ||
+		decoded.ClaimID != message.ClaimID || decoded.DeviceID != message.DeviceID ||
+		decoded.Sequence != message.Sequence || decoded.Stage != message.Stage ||
+		decoded.Message != message.Message {
+		t.Fatalf("decoded progress = %+v, want %+v", decoded, message)
+	}
+	unknown := strings.TrimSuffix(string(payload), "}") + ",\"unexpected\":true}"
+	if _, err := decodeNATSJobProgress([]byte(unknown)); err == nil {
+		t.Fatal("unknown progress field was accepted")
+	}
+	if _, err := decodeNATSJobProgress(append(append([]byte(nil), payload...), []byte("{}")...)); err == nil {
+		t.Fatal("trailing JSON was accepted")
+	}
+	invalid := message
+	invalid.Stage = "completed"
+	if _, err := encodeNATSJobProgress(invalid); err == nil {
+		t.Fatal("unsupported progress stage was accepted")
+	}
+	invalid = message
+	invalid.Message = "line one\nline two"
+	if _, err := encodeNATSJobProgress(invalid); err == nil {
+		t.Fatal("multiline progress message was accepted")
+	}
+	invalid = message
+	invalid.Sequence = 0
+	if _, err := encodeNATSJobProgress(invalid); err == nil {
+		t.Fatal("zero progress sequence was accepted")
+	}
+}
+
+func TestRecordNATSJobProgressIsClaimBoundMonotonicAndDurable(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "nats-progress.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	const jobID = "22222222-2222-4222-8222-222222222222"
+	const deviceID = "33333333-3333-4333-8333-333333333333"
+	const claimID = "44444444-4444-4444-8444-444444444444"
+	if _, err := db.ExecContext(ctx, "INSERT INTO devices(id,hostname,status) VALUES(?,?,'approved')", deviceID, "progress-host"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'running')", jobID, "inventory.refresh", "{}"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "INSERT INTO job_targets(job_id,device_id,status,claim_id) VALUES(?,?,'running',?)", jobID, deviceID, claimID); err != nil {
+		t.Fatal(err)
+	}
+	progress := natsJobProgressMessage{
+		ProtocolVersion: natsWorkMessageVersion, Type: natsJobProgressType,
+		MessageID: "11111111-1111-4111-8111-111111111111",
+		JobID: jobID, ClaimID: claimID, DeviceID: deviceID,
+		Sequence: 1, Stage: "preparing", Message: "The Agent accepted the job and is preparing execution.",
+	}
+	code, status, failure := recordNATSJobProgress(ctx, db, progress)
+	if code != http.StatusOK || status != "progress_recorded" || failure != "" {
+		t.Fatalf("first progress event = (%d,%q,%q)", code, status, failure)
+	}
+	progress.MessageID = "55555555-5555-4555-8555-555555555555"
+	code, status, failure = recordNATSJobProgress(ctx, db, progress)
+	if code != http.StatusOK || status != "duplicate_ignored" || failure != "" {
+		t.Fatalf("duplicate sequence = (%d,%q,%q)", code, status, failure)
+	}
+	var eventCount, cursor int64
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM job_progress_events WHERE job_id=? AND device_id=?", jobID, deviceID).Scan(&eventCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(ctx, "SELECT last_progress_sequence FROM job_targets WHERE job_id=? AND device_id=?", jobID, deviceID).Scan(&cursor); err != nil {
+		t.Fatal(err)
+	}
+	if eventCount != 1 || cursor != 1 {
+		t.Fatalf("after duplicate: event_count=%d cursor=%d, want 1/1", eventCount, cursor)
+	}
+	progress.MessageID = "11111111-1111-4111-8111-111111111111"
+	progress.Sequence = 2
+	code, _, failure = recordNATSJobProgress(ctx, db, progress)
+	if code != http.StatusConflict || failure != "progress_message_id_reused" {
+		t.Fatalf("reused message ID = (%d,%q), want conflict", code, failure)
+	}
+	progress.MessageID = "66666666-6666-4666-8666-666666666666"
+	progress.Sequence = 2
+	progress.Stage = "executing"
+	progress.Message = "The requested action is executing."
+	code, status, failure = recordNATSJobProgress(ctx, db, progress)
+	if code != http.StatusOK || status != "progress_recorded" || failure != "" {
+		t.Fatalf("second progress event = (%d,%q,%q)", code, status, failure)
+	}
+	progress.MessageID = "77777777-7777-4777-8777-777777777777"
+	progress.Sequence = 3
+	progress.ClaimID = "88888888-8888-4888-8888-888888888888"
+	code, _, failure = recordNATSJobProgress(ctx, db, progress)
+	if code != http.StatusConflict || failure != "stale_job_claim" {
+		t.Fatalf("stale-claim progress = (%d,%q), want conflict", code, failure)
+	}
+	progress.ClaimID = claimID
+	if _, err := db.ExecContext(ctx, "UPDATE job_targets SET status='succeeded' WHERE job_id=? AND device_id=?", jobID, deviceID); err != nil {
+		t.Fatal(err)
+	}
+	code, _, failure = recordNATSJobProgress(ctx, db, progress)
+	if code != http.StatusConflict || failure != "job_target_not_running" {
+		t.Fatalf("terminal-target progress = (%d,%q), want conflict", code, failure)
+	}
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM job_progress_events WHERE job_id=? AND device_id=?", jobID, deviceID).Scan(&eventCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(ctx, "SELECT last_progress_sequence FROM job_targets WHERE job_id=? AND device_id=?", jobID, deviceID).Scan(&cursor); err != nil {
+		t.Fatal(err)
+	}
+	if eventCount != 2 || cursor != 2 {
+		t.Fatalf("after stale/terminal messages: event_count=%d cursor=%d, want 2/2", eventCount, cursor)
+	}
+}

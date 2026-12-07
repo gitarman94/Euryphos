@@ -797,6 +797,110 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("heartbeat sequence after stale/terminal requests = %d, err=%v; want 2", heartbeatSequence, err)
 	}
 
+	// Exercise execution-progress delivery using the same enrolled device
+	// certificate, per-device results subject and SQL claim used by the Agent.
+	const progressJobID = "abababab-abab-4bab-8bab-abababababab"
+	const progressClaimID = "cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd"
+	if _, err := db.ExecContext(dbCtx,
+		"INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'running')",
+		progressJobID, "inventory.refresh", "{}",
+	); err != nil {
+		t.Fatalf("create SQL job for NATS progress test: %v", err)
+	}
+	if _, err := db.ExecContext(dbCtx,
+		"INSERT INTO job_targets(job_id,device_id,status,claim_id) VALUES(?,?,'running',?)",
+		progressJobID, saved.DeviceID, progressClaimID,
+	); err != nil {
+		t.Fatalf("create active SQL claim for NATS progress test: %v", err)
+	}
+	progress := natsJobProgressMessage{
+		ProtocolVersion: natsWorkMessageVersion,
+		Type: natsJobProgressType,
+		MessageID: "efefefef-efef-4fef-8fef-efefefefefef",
+		JobID: progressJobID,
+		ClaimID: progressClaimID,
+		DeviceID: saved.DeviceID,
+		Sequence: 1,
+		Stage: "preparing",
+		Message: "The Agent accepted the job and is preparing execution.",
+	}
+	progressPayload, err := encodeNATSJobProgress(progress)
+	if err != nil {
+		t.Fatalf("encode NATS job progress: %v", err)
+	}
+	progressResponse, err := resultClient.Request(resultSubject, progressPayload, 5*time.Second)
+	if err != nil {
+		t.Fatalf("send claim-bound NATS job progress: %v", err)
+	}
+	var progressAck natsJobProgressAck
+	if err := json.Unmarshal(progressResponse.Data, &progressAck); err != nil {
+		t.Fatalf("decode NATS job progress acknowledgement: %v", err)
+	}
+	if !progressAck.Accepted || progressAck.HTTPStatus != http.StatusOK ||
+		progressAck.MessageID != progress.MessageID || progressAck.JobID != progress.JobID ||
+		progressAck.ClaimID != progress.ClaimID || progressAck.DeviceID != progress.DeviceID ||
+		progressAck.Sequence != progress.Sequence || progressAck.Status != "progress_recorded" {
+		t.Fatalf("NATS job progress acknowledgement does not match active claim: %+v", progressAck)
+	}
+	var progressCount, progressCursor int64
+	if err := db.QueryRowContext(dbCtx,
+		"SELECT count(*) FROM job_progress_events WHERE job_id=? AND device_id=?",
+		progressJobID, saved.DeviceID,
+	).Scan(&progressCount); err != nil || progressCount != 1 {
+		t.Fatalf("first NATS progress event count=%d err=%v; want 1", progressCount, err)
+	}
+	if err := db.QueryRowContext(dbCtx,
+		"SELECT last_progress_sequence FROM job_targets WHERE job_id=? AND device_id=?",
+		progressJobID, saved.DeviceID,
+	).Scan(&progressCursor); err != nil || progressCursor != 1 {
+		t.Fatalf("first NATS progress cursor=%d err=%v; want 1", progressCursor, err)
+	}
+
+	// A lost acknowledgement causes the Agent to replay the same stable event.
+	// The Server must ACK it without adding a second timeline entry.
+	progressResponse, err = resultClient.Request(resultSubject, progressPayload, 5*time.Second)
+	if err != nil {
+		t.Fatalf("retry committed NATS progress event: %v", err)
+	}
+	if err := json.Unmarshal(progressResponse.Data, &progressAck); err != nil {
+		t.Fatal(err)
+	}
+	if !progressAck.Accepted || progressAck.Status != "duplicate_ignored" ||
+		progressAck.MessageID != progress.MessageID || progressAck.Sequence != progress.Sequence {
+		t.Fatalf("duplicate NATS progress acknowledgement = %+v", progressAck)
+	}
+	if err := db.QueryRowContext(dbCtx,
+		"SELECT count(*) FROM job_progress_events WHERE job_id=? AND device_id=?",
+		progressJobID, saved.DeviceID,
+	).Scan(&progressCount); err != nil || progressCount != 1 {
+		t.Fatalf("duplicate NATS progress created %d timeline rows (err=%v), want 1", progressCount, err)
+	}
+	progress.MessageID = "abababab-1111-4111-8111-222222222222"
+	progress.Sequence = 2
+	progress.Stage = "executing"
+	progress.Message = "The requested action is executing."
+	progressPayload, err = encodeNATSJobProgress(progress)
+	if err != nil {
+		t.Fatal(err)
+	}
+	progressResponse, err = resultClient.Request(resultSubject, progressPayload, 5*time.Second)
+	if err != nil {
+		t.Fatalf("send second NATS progress event: %v", err)
+	}
+	if err := json.Unmarshal(progressResponse.Data, &progressAck); err != nil {
+		t.Fatal(err)
+	}
+	if !progressAck.Accepted || progressAck.Status != "progress_recorded" ||
+		progressAck.Sequence != 2 {
+		t.Fatalf("second NATS progress acknowledgement = %+v", progressAck)
+	}
+	if err := db.QueryRowContext(dbCtx,
+		"SELECT count(*) FROM job_progress_events WHERE job_id=? AND device_id=?",
+		progressJobID, saved.DeviceID,
+	).Scan(&progressCount); err != nil || progressCount != 2 {
+		t.Fatalf("progress timeline count=%d err=%v; want 2", progressCount, err)
+	}
+
 	if err := agentRuntimeCommand.Process.Signal(os.Interrupt); err != nil {
 		t.Fatalf("signal Agent service for graceful shutdown: %v", err)
 	}
