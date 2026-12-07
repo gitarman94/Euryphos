@@ -1,0 +1,319 @@
+package natsauth
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
+	"testing"
+	"time"
+
+	"github.com/nats-io/jwt/v2"
+	"github.com/nats-io/nkeys"
+)
+
+const testDeviceID = "3d2f1e5a-4b6c-4d8e-9f10-112233445566"
+const testInboxPrefix = "_INBOX.EURY.00112233445566778899aabbccddeeff"
+
+func TestBootstrapAuthorizationIsLimitedToEnrollmentAndPrivateInbox(t *testing.T) {
+	issuer, server, user, issuerPublic := testKeys(t)
+	authorizer := testAuthorizer(t, issuer, func(_ context.Context, token string) error {
+		if token != "Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb1" {
+			t.Fatal("unexpected bootstrap token")
+		}
+		return nil
+	}, func(context.Context, []*x509.Certificate) (string, error) {
+		t.Fatal("bootstrap flow must not call device authentication")
+		return "", nil
+	})
+
+	responseToken := authorizeTestRequest(t, authorizer, server, user, issuerPublic, func(request *jwt.AuthorizationRequestClaims) {
+		request.ClientInformation.Name = testInboxPrefix
+		request.ConnectOptions.Name = testInboxPrefix
+		request.ClientInformation.User = BootstrapUsername
+		request.ConnectOptions.Username = BootstrapUsername
+		request.ConnectOptions.Password = "Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb1"
+		request.TLS = &jwt.ClientTLS{Version: "TLSv1.3"}
+	})
+	response, userClaims := decodeTestResponse(t, responseToken)
+	if response.Error != "" {
+		t.Fatalf("unexpected authorization denial: %s", response.Error)
+	}
+	if got, want := userClaims.Permissions.Pub.Allow, jwt.StringList{BootstrapSubject}; !equalStrings(got, want) {
+		t.Fatalf("publish permission = %v, want %v", got, want)
+	}
+	if got, want := userClaims.Permissions.Sub.Allow, jwt.StringList{testInboxPrefix + ".*"}; !equalStrings(got, want) {
+		t.Fatalf("subscribe permission = %v, want %v", got, want)
+	}
+	if userClaims.Audience != "$G" {
+		t.Fatalf("user JWT audience = %q, want $G", userClaims.Audience)
+	}
+}
+
+func TestBootstrapCredentialCannotBeCombinedWithClientCertificate(t *testing.T) {
+	issuer, server, user, issuerPublic := testKeys(t)
+	authorizer := testAuthorizer(t, issuer, func(context.Context, string) error { return nil },
+		func(context.Context, []*x509.Certificate) (string, error) {
+			t.Fatal("bootstrap flow must not call device authentication")
+			return "", nil
+		})
+	chain := testVerifiedChain(t)
+	responseToken := authorizeTestRequest(t, authorizer, server, user, issuerPublic, func(request *jwt.AuthorizationRequestClaims) {
+		request.ClientInformation.Name = testInboxPrefix
+		request.ConnectOptions.Name = testInboxPrefix
+		request.ClientInformation.User = BootstrapUsername
+		request.ConnectOptions.Username = BootstrapUsername
+		request.ConnectOptions.Password = "Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb1"
+		request.TLS = chain
+	})
+	response, _ := decodeTestResponse(t, responseToken)
+	if response.Error == "" {
+		t.Fatal("bootstrap credential with a client certificate was authorized")
+	}
+}
+
+func TestDeviceAuthorizationIsScopedToCertificateIdentity(t *testing.T) {
+	issuer, server, user, issuerPublic := testKeys(t)
+	var called bool
+	authorizer := testAuthorizer(t, issuer, func(context.Context, string) error {
+		t.Fatal("device flow must not call bootstrap authentication")
+		return nil
+	}, func(_ context.Context, chain []*x509.Certificate) (string, error) {
+		called = true
+		if len(chain) < 2 || chain[0].Subject.CommonName != "Euryphos agent endpoint_device" {
+			t.Fatal("device authenticator did not receive the verified leaf and issuer")
+		}
+		return testDeviceID, nil
+	})
+	responseToken := authorizeTestRequest(t, authorizer, server, user, issuerPublic, func(request *jwt.AuthorizationRequestClaims) {
+		request.ClientInformation.Name = testInboxPrefix
+		request.ConnectOptions.Name = testInboxPrefix
+		request.TLS = testVerifiedChain(t)
+	})
+	response, userClaims := decodeTestResponse(t, responseToken)
+	if response.Error != "" || !called {
+		t.Fatalf("device authorization failed: error=%q called=%v", response.Error, called)
+	}
+	publish := jwt.StringList{
+		"euryphos.v1.devices." + testDeviceID + ".checkin",
+		"euryphos.v1.devices." + testDeviceID + ".inventory",
+		"euryphos.v1.devices." + testDeviceID + ".results",
+	}
+	subscribe := jwt.StringList{
+		"euryphos.v1.devices." + testDeviceID + ".work.>",
+		testInboxPrefix + ".*",
+	}
+	if !equalStrings(userClaims.Permissions.Pub.Allow, publish) {
+		t.Fatalf("device publish permissions = %v, want %v", userClaims.Permissions.Pub.Allow, publish)
+	}
+	if !equalStrings(userClaims.Permissions.Sub.Allow, subscribe) {
+		t.Fatalf("device subscribe permissions = %v, want %v", userClaims.Permissions.Sub.Allow, subscribe)
+	}
+	for _, permission := range append(append(jwt.StringList{}, userClaims.Permissions.Pub.Allow...), userClaims.Permissions.Sub.Allow...) {
+		if contains(permission, "another-device") || permission == "euryphos.v1.devices.>" || permission == "_INBOX.>" {
+			t.Fatalf("broad or cross-device permission issued: %q", permission)
+		}
+	}
+}
+
+func TestInvalidDeviceIdentityIsDenied(t *testing.T) {
+	issuer, server, user, issuerPublic := testKeys(t)
+	authorizer := testAuthorizer(t, issuer, func(context.Context, string) error { return nil },
+		func(context.Context, []*x509.Certificate) (string, error) { return "not-a-uuid", nil })
+	responseToken := authorizeTestRequest(t, authorizer, server, user, issuerPublic, func(request *jwt.AuthorizationRequestClaims) {
+		request.ClientInformation.Name = testInboxPrefix
+		request.ConnectOptions.Name = testInboxPrefix
+		request.TLS = testVerifiedChain(t)
+	})
+	response, _ := decodeTestResponse(t, responseToken)
+	if response.Error == "" {
+		t.Fatal("invalid device identity was authorized")
+	}
+}
+
+func TestMalformedInboxAndUnexpectedCredentialAreRejected(t *testing.T) {
+	issuer, server, user, issuerPublic := testKeys(t)
+	authorizer := testAuthorizer(t, issuer, func(context.Context, string) error { return nil },
+		func(context.Context, []*x509.Certificate) (string, error) { return testDeviceID, nil })
+	for name, mutate := range map[string]func(*jwt.AuthorizationRequestClaims){
+		"invalid inbox": func(request *jwt.AuthorizationRequestClaims) {
+			request.ClientInformation.Name = "_INBOX.>"
+			request.ConnectOptions.Name = "_INBOX.>"
+		},
+		"secondary credential": func(request *jwt.AuthorizationRequestClaims) {
+			request.ClientInformation.Name = testInboxPrefix
+			request.ConnectOptions.Name = testInboxPrefix
+			request.ConnectOptions.Token = "unexpected"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := authorizeTestRequestRaw(t, authorizer, server, user, issuerPublic, mutate)
+			if err == nil {
+				t.Fatal("malformed authorization request was accepted")
+			}
+		})
+	}
+}
+
+func testKeys(t *testing.T) (nkeys.KeyPair, nkeys.KeyPair, nkeys.KeyPair, string) {
+	t.Helper()
+	issuer, err := nkeys.CreateAccount()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := nkeys.CreateServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := nkeys.CreateUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuerPublic, err := issuer.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return issuer, server, user, issuerPublic
+}
+
+func testAuthorizer(t *testing.T, issuer nkeys.KeyPair, bootstrap BootstrapAuthenticator, device DeviceAuthenticator) *Authorizer {
+	t.Helper()
+	authorizer, err := New(Config{
+		Issuer: issuer,
+		BootstrapAuthenticator: bootstrap,
+		DeviceAuthenticator: device,
+		JWTLifetime: 10 * time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return authorizer
+}
+
+func authorizeTestRequest(t *testing.T, authorizer *Authorizer, server, user nkeys.KeyPair, issuerPublic string, mutate func(*jwt.AuthorizationRequestClaims)) string {
+	t.Helper()
+	token, err := authorizeTestRequestRaw(t, authorizer, server, user, issuerPublic, mutate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token
+}
+
+func authorizeTestRequestRaw(t *testing.T, authorizer *Authorizer, server, user nkeys.KeyPair, issuerPublic string, mutate func(*jwt.AuthorizationRequestClaims)) (string, error) {
+	t.Helper()
+	serverPublic, err := server.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	userPublic, err := user.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := jwt.NewAuthorizationRequestClaims(issuerPublic)
+	request.Audience = AuthorizationRequestAudience
+	request.UserNkey = userPublic
+	request.Server = jwt.ServerID{ID: serverPublic}
+	request.Expires = time.Now().Add(30 * time.Second).Unix()
+	request.ClientInformation.Name = testInboxPrefix
+	request.ConnectOptions.Name = testInboxPrefix
+	if mutate != nil {
+		mutate(request)
+	}
+	signedRequest, err := request.Encode(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return authorizer.AuthorizeRequest(context.Background(), []byte(signedRequest))
+}
+
+func decodeTestResponse(t *testing.T, token string) (*jwt.AuthorizationResponseClaims, *jwt.UserClaims) {
+	t.Helper()
+	response, err := jwt.DecodeAuthorizationResponseClaims(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Error != "" {
+		return response, nil
+	}
+	claims, err := jwt.DecodeUserClaims(response.Jwt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return response, claims
+}
+
+func testVerifiedChain(t *testing.T) *jwt.ClientTLS {
+	t.Helper()
+	now := time.Now().UTC()
+	rootKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject: pkix.Name{CommonName: "Euryphos Test Issuer"},
+		NotBefore: now.Add(-time.Hour),
+		NotAfter: now.Add(time.Hour),
+		IsCA: true,
+		BasicConstraintsValid: true,
+		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+	}
+	rootDER, err := x509.CreateCertificate(rand.Reader, rootTemplate, rootTemplate, rootKey.Public(), rootKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := x509.ParseCertificate(rootDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uri, err := urlParse("urn:euryphos:device:" + testDeviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(2),
+		Subject: pkix.Name{CommonName: "Euryphos agent endpoint_device"},
+		NotBefore: now.Add(-time.Minute),
+		NotAfter: now.Add(30 * time.Minute),
+		BasicConstraintsValid: true,
+		KeyUsage: x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		URIs: []*url.URL{uri},
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTemplate, root, leafKey.Public(), rootKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER})
+	rootPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: rootDER})
+	return &jwt.ClientTLS{
+		VerifiedChains: []jwt.StringList{{string(leafPEM), string(rootPEM)}},
+	}
+}
+
+func urlParse(value string) (*url.URL, error) {
+	return url.Parse(value)
+}
+
+func equalStrings(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for i := range left {
+		if left[i] != right[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func contains(value, part string) bool {
+	return strings.Contains(value, part)
+}
