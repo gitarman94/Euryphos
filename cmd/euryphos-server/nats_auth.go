@@ -126,13 +126,11 @@ func (s *Server) startNATSAuthCallout() error {
 		s.natsAuthIssuerKey = nil
 		return fmt.Errorf("subscribe to NATS authorization callouts: %w", err)
 	}
+	s.natsAuthSubscription = subscription
 	if err := s.natsConn.FlushTimeout(2 * time.Second); err != nil {
-		_ = subscription.Unsubscribe()
-		issuer.Wipe()
-		s.natsAuthIssuerKey = nil
+		s.stopNATSAuthCallout()
 		return fmt.Errorf("activate NATS authorization callout subscription: %w", err)
 	}
-	s.natsAuthSubscription = subscription
 	return nil
 }
 
@@ -159,7 +157,7 @@ func (s *Server) stopNATSAuthCallout() {
 		s.natsConn.Close()
 	}
 	if s.natsAuthIssuerKey != nil {
-		_ = s.natsAuthIssuerKey.Wipe()
+		s.natsAuthIssuerKey.Wipe()
 		s.natsAuthIssuerKey = nil
 	}
 }
