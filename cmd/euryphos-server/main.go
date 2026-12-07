@@ -36,6 +36,8 @@ type Server struct {
 	db                      *sql.DB
 	natsConn                *nats.Conn
 	natsAuthIssuerKey       nkeys.KeyPair
+	natsAuthSubscription    *nats.Subscription
+	natsAuthCalloutWG       sync.WaitGroup
 	testAdminToken          string // Set only by tests; production startup never configures a bearer administrator.
 	agentBootstrapTokenHash string
 	onlineGrace             time.Duration
@@ -212,15 +214,7 @@ func run() error {
 		cookieSecure: true,
 		uiPort: httpsPort,
 		startedAt: time.Now().UTC()}
-	defer func() {
-		// Stop callout callbacks before wiping the signer they use.
-		if s.natsConn != nil {
-			s.natsConn.Close()
-		}
-		if s.natsAuthIssuerKey != nil {
-			s.natsAuthIssuerKey.Wipe()
-		}
-	}()
+	defer s.stopNATSAuthCallout()
 
 	if natsConnection != nil {
 		if err := s.startNATSAuthCallout(); err != nil {
