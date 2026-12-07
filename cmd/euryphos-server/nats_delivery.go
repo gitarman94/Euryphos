@@ -172,6 +172,11 @@ const (
 	natsOutboxBatchSize = 100
 	natsOutboxRetryDelay = 15 * time.Second
 	natsOutboxPollInterval = time.Second
+	natsOutboxDueQuery = `SELECT message_id,subject,payload_json
+		FROM nats_message_outbox
+		WHERE (status='pending' AND (publish_attempts=0 OR julianday(updated_at)<=julianday('now', ?)))
+			OR (status='published' AND julianday(COALESCE(last_published_at,'1970-01-01T00:00:00Z'))<=julianday('now', ?))
+		ORDER BY created_at,message_id LIMIT ?`
 )
 
 type natsWorkReceipt struct {
@@ -229,8 +234,15 @@ func (s *Server) startNATSOutboxDelivery(ctx context.Context) error {
 		_ = subscription.Unsubscribe()
 		return fmt.Errorf("activate Agent NATS work receipt subscription: %w", err)
 	}
+	s.natsDeliveryWG.Add(1)
 	go func() {
-		defer subscription.Unsubscribe()
+		defer s.natsDeliveryWG.Done()
+		defer func() {
+			if err := subscription.Drain(); err != nil {
+				log.Printf("drain Agent NATS receipt subscription: %v", err)
+				_ = subscription.Unsubscribe()
+			}
+		}()
 		s.runNATSOutboxDispatcher(ctx)
 	}()
 	return nil
@@ -311,10 +323,10 @@ func (s *Server) publishNATSOutboxBatch(ctx context.Context) error {
 	if !s.natsConn.IsConnected() {
 		return nil // retain pending SQL rows until the Master connection returns
 	}
-	retryBefore := time.Now().UTC().Add(-natsOutboxRetryDelay).Format(time.RFC3339Nano)
+	retryOffset := fmt.Sprintf("-%d seconds", int(natsOutboxRetryDelay.Seconds()))
 	rows, err := s.db.QueryContext(ctx,
-		"SELECT message_id,subject,payload_json FROM nats_message_outbox WHERE status='pending' OR (status='published' AND COALESCE(last_published_at,'')<=?) ORDER BY created_at,message_id LIMIT ?",
-		retryBefore, natsOutboxBatchSize,
+		natsOutboxDueQuery,
+		retryOffset, retryOffset, natsOutboxBatchSize,
 	)
 	if err != nil {
 		return fmt.Errorf("read pending NATS outbox records: %w", err)
