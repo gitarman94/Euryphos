@@ -299,11 +299,30 @@ func encodeNATSJobResultAck(ack natsJobResultAck) ([]byte, error) {
 	return json.Marshal(ack)
 }
 
+func validNATSAgentReplySubject(reply string) bool {
+	const prefix = "_INBOX.EURY."
+	rest, ok := strings.CutPrefix(reply, prefix)
+	if !ok {
+		return false
+	}
+	token, _, ok := strings.Cut(rest, ".")
+	if !ok {
+		return false
+	}
+	inboxPrefix := prefix + token
+	return validNATSBootstrapInboxPrefix(inboxPrefix) &&
+		validNATSBootstrapReplySubject(reply, inboxPrefix)
+}
+
 // processNATSJobResult feeds a device-authenticated NATS result through the
 // same claim-checked, audited SQL handler used by HTTPS. A positive request
 // reply is emitted only after jobResult commits the terminal state.
 func (s *Server) processNATSJobResult(message *nats.Msg, result natsJobResultMessage) {
 	if s == nil || message == nil || message.Reply == "" {
+		return
+	}
+	if !validNATSAgentReplySubject(message.Reply) {
+		log.Printf("reject NATS job result with non-session reply subject %q", message.Reply)
 		return
 	}
 	expectedSubject := natsDeviceSubjectRoot + result.DeviceID + ".results"
