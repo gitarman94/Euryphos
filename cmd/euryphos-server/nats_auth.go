@@ -6,17 +6,254 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"io"
 	"log"
+	"net"
+	"net/http"
 	"os/user"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gitarman94/euryphos/internal/natsauth"
+	"github.com/nats-io/jwt/v2"
 	"github.com/gitarman94/euryphos/internal/pki"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nkeys"
 )
+
+const (
+	maxNATSBootstrapPayloadBytes = 64 << 10
+	maxNATSBootstrapSessions     = 4096
+	natsBootstrapSessionLifetime = 2 * time.Minute
+	natsBootstrapProtocolVersion = 1
+)
+
+type natsBootstrapSession struct {
+	sourceIP  string
+	expiresAt time.Time
+}
+
+type natsBootstrapRequest struct {
+	ProtocolVersion int    `json:"protocol_version"`
+	Hostname        string `json:"hostname"`
+	OSFamily        string `json:"os_family"`
+	OSVersion       string `json:"os_version"`
+}
+
+type natsBootstrapResponse struct {
+	ProtocolVersion int    `json:"protocol_version"`
+	Status          string `json:"status,omitempty"`
+	DeviceID        string `json:"device_id,omitempty"`
+	DeviceToken     string `json:"device_token,omitempty"`
+	Error           string `json:"error,omitempty"`
+}
+
+func natsClientIP(value string) string {
+	host := strings.TrimSpace(value)
+	if parsed, _, err := net.SplitHostPort(host); err == nil {
+		host = parsed
+	}
+	host = strings.Trim(host, "[]")
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return ""
+	}
+	return ip.String()
+}
+
+func validNATSBootstrapInboxPrefix(value string) bool {
+	const prefix = "_INBOX.EURY."
+	if !strings.HasPrefix(value, prefix) {
+		return false
+	}
+	token := strings.TrimPrefix(value, prefix)
+	decoded, err := hex.DecodeString(token)
+	return err == nil && len(decoded) == 16 && len(token) == 32 && token == strings.ToLower(token)
+}
+
+func validNATSBootstrapReplySubject(reply, prefix string) bool {
+	suffix, ok := strings.CutPrefix(reply, prefix+".")
+	if !ok {
+		return false
+	}
+	parts := strings.Split(suffix, ".")
+	if len(parts) != 2 {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" || len(part) > 64 {
+			return false
+		}
+		for _, character := range part {
+			if !(character >= 'a' && character <= 'z' ||
+				character >= 'A' && character <= 'Z' ||
+				character >= '0' && character <= '9' || character == '_' || character == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (s *Server) rememberNATSBootstrapSession(request *jwt.AuthorizationRequestClaims) error {
+	if s == nil || request == nil || request.ConnectOptions.Username != natsauth.BootstrapUsername {
+		return errors.New("NATS bootstrap authorization request is invalid")
+	}
+	prefix := request.ClientInformation.Name
+	if !validNATSBootstrapInboxPrefix(prefix) || request.ConnectOptions.Name != prefix {
+		return errors.New("NATS bootstrap authorization did not supply a valid private inbox prefix")
+	}
+	sourceIP := natsClientIP(request.ClientInformation.Host)
+	if sourceIP == "" {
+		return errors.New("NATS bootstrap authorization did not contain a valid client IP address")
+	}
+
+	s.natsBootstrapSessionsMu.Lock()
+	defer s.natsBootstrapSessionsMu.Unlock()
+	now := time.Now().UTC()
+	if s.natsBootstrapSessions == nil {
+		s.natsBootstrapSessions = make(map[string]natsBootstrapSession)
+	}
+	for key, session := range s.natsBootstrapSessions {
+		if !now.Before(session.expiresAt) {
+			delete(s.natsBootstrapSessions, key)
+		}
+	}
+	if _, exists := s.natsBootstrapSessions[prefix]; exists {
+		return errors.New("NATS bootstrap inbox prefix was already registered")
+	}
+	if len(s.natsBootstrapSessions) >= maxNATSBootstrapSessions {
+		return errors.New("NATS bootstrap session capacity is full")
+	}
+	s.natsBootstrapSessions[prefix] = natsBootstrapSession{
+		sourceIP: sourceIP, expiresAt: now.Add(natsBootstrapSessionLifetime),
+	}
+	return nil
+}
+
+func (s *Server) consumeNATSBootstrapSession(reply string) (natsBootstrapSession, error) {
+	if s == nil || reply == "" {
+		return natsBootstrapSession{}, errors.New("NATS bootstrap reply subject is missing")
+	}
+	s.natsBootstrapSessionsMu.Lock()
+	defer s.natsBootstrapSessionsMu.Unlock()
+	now := time.Now().UTC()
+	for prefix, session := range s.natsBootstrapSessions {
+		if !now.Before(session.expiresAt) {
+			delete(s.natsBootstrapSessions, prefix)
+			continue
+		}
+		if validNATSBootstrapReplySubject(reply, prefix) {
+			delete(s.natsBootstrapSessions, prefix)
+			return session, nil
+		}
+	}
+	return natsBootstrapSession{}, errors.New("NATS bootstrap reply subject is not bound to an authorized one-time session")
+}
+
+func natsBootstrapAuditRequest(sourceIP string) *http.Request {
+	request := &http.Request{RemoteAddr: net.JoinHostPort(sourceIP, "0"), Header: make(http.Header)}
+	request.Header.Set("User-Agent", "Euryphos NATS bootstrap")
+	return request
+}
+
+func (s *Server) auditNATSBootstrapFailure(ctx context.Context, sourceIP, reason string) {
+	if s == nil || s.db == nil || natsClientIP(sourceIP) == "" {
+		return
+	}
+	request := natsBootstrapAuditRequest(natsClientIP(sourceIP))
+	if err := auditEvent(ctx, s.db, request, "bootstrap", "shared-bootstrap",
+		"auth.enrollment.failure", "denied", "enrollment", "",
+		map[string]any{"reason": reason, "transport": "nats"}); err != nil {
+		log.Printf("NATS bootstrap failure audit could not be recorded: %v", err)
+	}
+}
+
+func (s *Server) processNATSBootstrapRequest(ctx context.Context, reply string, payload []byte) ([]byte, error) {
+	session, err := s.consumeNATSBootstrapSession(reply)
+	if err != nil {
+		return nil, err
+	}
+	request := natsBootstrapAuditRequest(session.sourceIP)
+	deny := func(code string) ([]byte, error) {
+		s.auditNATSBootstrapFailure(ctx, session.sourceIP, code)
+		encoded, marshalErr := json.Marshal(natsBootstrapResponse{
+			ProtocolVersion: natsBootstrapProtocolVersion, Error: code,
+		})
+		return encoded, marshalErr
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	failures, err := loginFailures(ctx, s.db, request, "auth.enrollment.failure")
+	if err != nil {
+		return nil, fmt.Errorf("check NATS enrollment rate limit: %w", err)
+	}
+	if failures >= maxLoginFailures {
+		return deny("enrollment_rate_limited")
+	}
+	if len(payload) == 0 || len(payload) > maxNATSBootstrapPayloadBytes {
+		return deny("invalid_enrollment_request_size")
+	}
+	decoder := json.NewDecoder(strings.NewReader(string(payload)))
+	decoder.DisallowUnknownFields()
+	var input natsBootstrapRequest
+	if err := decoder.Decode(&input); err != nil {
+		return deny("invalid_enrollment_request")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return deny("invalid_enrollment_request")
+	}
+	if input.ProtocolVersion != natsBootstrapProtocolVersion {
+		return deny("unsupported_enrollment_protocol")
+	}
+	facts := enrollmentFacts{Hostname: input.Hostname, OSFamily: input.OSFamily, OSVersion: input.OSVersion}
+	if err := normalizeEnrollmentFacts(&facts); err != nil {
+		return deny("invalid_device_facts")
+	}
+	deviceID, deviceToken, errorCode, err := s.createEnrolledDevice(ctx, request, facts, "nats")
+	if err != nil {
+		return nil, fmt.Errorf("create NATS-enrolled device (%s): %w", errorCode, err)
+	}
+	return json.Marshal(natsBootstrapResponse{
+		ProtocolVersion: natsBootstrapProtocolVersion,
+		Status: "approved", DeviceID: deviceID, DeviceToken: deviceToken,
+	})
+}
+
+func (s *Server) handleNATSBootstrapMessage(message *nats.Msg) {
+	if message == nil || message.Reply == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	response, err := s.processNATSBootstrapRequest(ctx, message.Reply, message.Data)
+	if err != nil {
+		log.Printf("NATS bootstrap request failed: %v", err)
+		return
+	}
+	if err := message.Respond(response); err != nil {
+		log.Printf("NATS bootstrap response could not be delivered: %v", err)
+	}
+}
+
+func (s *Server) beginNATSCallback() bool {
+	if s == nil {
+		return false
+	}
+	s.natsAuthCalloutMu.Lock()
+	defer s.natsAuthCalloutMu.Unlock()
+	if s.natsAuthCalloutClosed {
+		return false
+	}
+	s.natsAuthCalloutWG.Add(1)
+	return true
+}
 
 func loadNATSAuthCalloutIssuer() (nkeys.KeyPair, error) {
 	serviceGroup, err := user.LookupGroup("euryphos")
@@ -99,13 +336,9 @@ func (s *Server) startNATSAuthCallout() error {
 	s.natsAuthIssuerKey = issuer
 
 	subscription, err := s.natsConn.Subscribe(natsauth.AuthCalloutSubject, func(message *nats.Msg) {
-		s.natsAuthCalloutMu.Lock()
-		if s.natsAuthCalloutClosed {
-			s.natsAuthCalloutMu.Unlock()
+		if !s.beginNATSCallback() {
 			return
 		}
-		s.natsAuthCalloutWG.Add(1)
-		s.natsAuthCalloutMu.Unlock()
 		defer s.natsAuthCalloutWG.Done()
 
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -117,6 +350,18 @@ func (s *Server) startNATSAuthCallout() error {
 			log.Printf("NATS authorization request rejected: %v", authErr)
 			return
 		}
+		request, decodeErr := jwt.DecodeAuthorizationRequestClaims(string(message.Data))
+		if decodeErr == nil && request.ConnectOptions.Username == natsauth.BootstrapUsername {
+			responseClaims, responseErr := jwt.DecodeAuthorizationResponseClaims(response)
+			if responseErr == nil && responseClaims.Error != "" {
+				s.auditNATSBootstrapFailure(ctx, request.ClientInformation.Host, "invalid_bootstrap_credential")
+			} else if responseErr == nil {
+				if rememberErr := s.rememberNATSBootstrapSession(request); rememberErr != nil {
+					log.Printf("NATS bootstrap session could not be registered: %v", rememberErr)
+					return
+				}
+			}
+		}
 		if err := message.Respond([]byte(response)); err != nil {
 			log.Printf("NATS authorization response could not be delivered: %v", err)
 		}
@@ -126,10 +371,24 @@ func (s *Server) startNATSAuthCallout() error {
 		s.natsAuthIssuerKey = nil
 		return fmt.Errorf("subscribe to NATS authorization callouts: %w", err)
 	}
+	bootstrapSubscription, err := s.natsConn.Subscribe(natsauth.BootstrapSubject, func(message *nats.Msg) {
+		if !s.beginNATSCallback() {
+			return
+		}
+		defer s.natsAuthCalloutWG.Done()
+		s.handleNATSBootstrapMessage(message)
+	})
+	if err != nil {
+		_ = subscription.Unsubscribe()
+		issuer.Wipe()
+		s.natsAuthIssuerKey = nil
+		return fmt.Errorf("subscribe to NATS bootstrap enrollment subject: %w", err)
+	}
 	s.natsAuthSubscription = subscription
+	s.natsBootstrapSubscription = bootstrapSubscription
 	if err := s.natsConn.FlushTimeout(2 * time.Second); err != nil {
 		s.stopNATSAuthCallout()
-		return fmt.Errorf("activate NATS authorization callout subscription: %w", err)
+		return fmt.Errorf("activate NATS authorization and bootstrap subscriptions: %w", err)
 	}
 	return nil
 }
@@ -142,17 +401,25 @@ func (s *Server) stopNATSAuthCallout() {
 	// incremented the WaitGroup while holding this same mutex.
 	s.natsAuthCalloutMu.Lock()
 	s.natsAuthCalloutClosed = true
-	subscription := s.natsAuthSubscription
+	authSubscription := s.natsAuthSubscription
+	bootstrapSubscription := s.natsBootstrapSubscription
 	s.natsAuthSubscription = nil
+	s.natsBootstrapSubscription = nil
 	s.natsAuthCalloutMu.Unlock()
 
-	if subscription != nil {
+	for _, subscription := range []*nats.Subscription{bootstrapSubscription, authSubscription} {
+		if subscription == nil {
+			continue
+		}
 		if err := subscription.Drain(); err != nil {
-			log.Printf("NATS authorization subscription drain failed: %v", err)
+			log.Printf("NATS authorization/bootstrap subscription drain failed: %v", err)
 			_ = subscription.Unsubscribe()
 		}
 	}
 	s.natsAuthCalloutWG.Wait()
+	s.natsBootstrapSessionsMu.Lock()
+	clear(s.natsBootstrapSessions)
+	s.natsBootstrapSessionsMu.Unlock()
 	if s.natsConn != nil {
 		s.natsConn.Close()
 	}
