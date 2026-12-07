@@ -8,6 +8,8 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"math/big"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -248,7 +250,7 @@ func decodeTestResponse(t *testing.T, token string) (*jwt.AuthorizationResponseC
 func testVerifiedChain(t *testing.T) *jwt.ClientTLS {
 	t.Helper()
 	now := time.Now().UTC()
-	rootKey, err := ed25519.GenerateKey(rand.Reader)
+	rootPublic, rootKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +263,7 @@ func testVerifiedChain(t *testing.T) *jwt.ClientTLS {
 		BasicConstraintsValid: true,
 		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
 	}
-	rootDER, err := x509.CreateCertificate(rand.Reader, rootTemplate, rootTemplate, rootKey.Public(), rootKey)
+	rootDER, err := x509.CreateCertificate(rand.Reader, rootTemplate, rootTemplate, rootPublic, rootKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +271,7 @@ func testVerifiedChain(t *testing.T) *jwt.ClientTLS {
 	if err != nil {
 		t.Fatal(err)
 	}
-	leafKey, err := ed25519.GenerateKey(rand.Reader)
+	leafPublic, leafKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +289,7 @@ func testVerifiedChain(t *testing.T) *jwt.ClientTLS {
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 		URIs: []*url.URL{uri},
 	}
-	leafDER, err := x509.CreateCertificate(rand.Reader, leafTemplate, root, leafKey.Public(), rootKey)
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTemplate, root, leafPublic, rootKey)
 	if err != nil {
 		t.Fatal(err)
 	}
