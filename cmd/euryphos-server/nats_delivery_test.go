@@ -228,6 +228,7 @@ func TestNATSOutboxRetryQueryAppliesBackoffAfterFailedPublish(t *testing.T) {
 		case 3:
 			status = "published"
 			lastPublished = time.Now().UTC().Add(-20 * time.Second).Format(time.RFC3339Nano)
+			updatedAt = time.Now().UTC().Add(-20 * time.Second)
 		case 4:
 			status = "published"
 			lastPublished = time.Now().UTC().Add(-20 * time.Second).Format(time.RFC3339Nano)
