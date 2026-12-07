@@ -330,7 +330,7 @@ func encodeNATSJobProgress(message natsJobProgressMessage) ([]byte, error) {
 		!validNATSJobProgressStage(message.Stage) ||
 		message.Message == "" || strings.TrimSpace(message.Message) != message.Message ||
 		len(message.Message) > maxNATSJobProgressMessage ||
-		strings.ContainsAny(message.Message, "\\r\\n") {
+		strings.ContainsAny(message.Message, "\r\n") {
 		return nil, errors.New("NATS job progress has an unsupported version or invalid identity, sequence, stage, or message")
 	}
 	payload, err := json.Marshal(message)
