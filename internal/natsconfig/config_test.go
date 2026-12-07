@@ -50,7 +50,7 @@ func TestRenderConfigScopesMasterAndAuthCallout(t *testing.T) {
 		"listen: \"127.0.0.1:4223\"",
 		"verify: \"optional\"",
 		"user: \"spiffe://euryphos/deployment-01/master-01/master\"",
-		"publish: { allow: [\"euryphos.v1.health.probe\", \"$SYS._INBOX.>\", \"_INBOX.EURY.>\", \"euryphos.v1.devices.*.work.>\"] }",
+		"publish: { allow: [\"euryphos.v1.health.probe\", \"$SYS._INBOX.>\", \"_INBOX.EURY.>\", \"euryphos.v1.devices.*.work.available\"] }",
 		"subscribe: { allow: [\"euryphos.v1.health.probe\", \"$SYS.REQ.USER.AUTH\", \"euryphos.v1.bootstrap.enroll\", \"euryphos.v1.devices.*.results\"] }",
 		"timeout: 2",
 		"auth_callout {",
