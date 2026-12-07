@@ -7,7 +7,7 @@
 | Material | What it authenticates | Current boundary |
 |---|---|---|
 | **Master HTTPS certificate** | Browser, administrator and Setup HTTP clients | Mandatory HTTPS-only ingress is on `main`; Debian 13 installation/recovery qualification remains |
-| **Agent device certificate** | Normal Agent identity on NATS WSS/TLS | Initial UUID-bound issuance over restricted one-time NATS bootstrap is merged and live-qualified; ordinary certificate-authenticated NATS sessions and per-device runtime ACL proof remain |
+| **Agent device certificate** | Normal Agent identity on NATS WSS/TLS | UUID-bound issuance and actual certificate-authenticated WSS/mTLS plus own-device ACL, cross-device denial and session inbox isolation are live-qualified. Current proof is an explicit diagnostic; persistent normal Agent service-session integration remains |
 | **NATS broker certificate** | Agent verifies the broker during NATS WSS/TLS connection | Dedicated NATS trust root; standard PKIX, validity, ServerAuth and DNS/IP SAN verification, plus exact provisioned SPIFFE URI verification; `InsecureSkipVerify=false` |
 
 ~~~mermaid
