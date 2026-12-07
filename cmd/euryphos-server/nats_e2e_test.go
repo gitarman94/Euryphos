@@ -660,6 +660,143 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("duplicate terminal NATS result acknowledgement = %+v, err=%v", resultAck, err)
 	}
 
+	// Exercise running-job lease heartbeats over the same per-device results
+	// subject and live authenticated session. SQL remains authoritative, and
+	// the receiver must ignore replayed/lower sequence numbers.
+	const heartbeatJobID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	const heartbeatClaimID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	if _, err := db.ExecContext(dbCtx,
+		"INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'running')",
+		heartbeatJobID, "inventory.refresh", "{}",
+	); err != nil {
+		t.Fatalf("create SQL job for NATS heartbeat test: %v", err)
+	}
+	if _, err := db.ExecContext(dbCtx,
+		"INSERT INTO job_targets(job_id,device_id,status,claim_id) VALUES(?,?,'running',?)",
+		heartbeatJobID, saved.DeviceID, heartbeatClaimID,
+	); err != nil {
+		t.Fatalf("create active SQL claim for NATS heartbeat test: %v", err)
+	}
+	heartbeat := natsJobHeartbeatMessage{
+		ProtocolVersion: natsWorkMessageVersion,
+		Type: natsJobHeartbeatType,
+		MessageID: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+		JobID: heartbeatJobID,
+		ClaimID: heartbeatClaimID,
+		DeviceID: saved.DeviceID,
+		Sequence: 1,
+	}
+	heartbeatPayload, err := encodeNATSJobHeartbeat(heartbeat)
+	if err != nil {
+		t.Fatalf("encode NATS job heartbeat: %v", err)
+	}
+	heartbeatSubject := natsDeviceSubjectRoot + saved.DeviceID + ".results"
+	heartbeatResponse, err := resultClient.Request(heartbeatSubject, heartbeatPayload, 5*time.Second)
+	if err != nil {
+		t.Fatalf("send claim-bound NATS job heartbeat: %v", err)
+	}
+	var heartbeatAck natsJobHeartbeatAck
+	if err := json.Unmarshal(heartbeatResponse.Data, &heartbeatAck); err != nil {
+		t.Fatalf("decode NATS job heartbeat acknowledgement: %v", err)
+	}
+	if !heartbeatAck.Accepted || heartbeatAck.HTTPStatus != http.StatusOK ||
+		heartbeatAck.MessageID != heartbeat.MessageID || heartbeatAck.JobID != heartbeat.JobID ||
+		heartbeatAck.ClaimID != heartbeat.ClaimID || heartbeatAck.DeviceID != heartbeat.DeviceID ||
+		heartbeatAck.Sequence != heartbeat.Sequence || heartbeatAck.Status != "heartbeat_recorded" {
+		t.Fatalf("NATS job heartbeat acknowledgement does not match active claim: %+v", heartbeatAck)
+	}
+	var heartbeatSequence int64
+	if err := db.QueryRowContext(dbCtx,
+		"SELECT last_heartbeat_sequence FROM job_targets WHERE job_id=? AND device_id=?",
+		heartbeatJobID, saved.DeviceID,
+	).Scan(&heartbeatSequence); err != nil || heartbeatSequence != 1 {
+		t.Fatalf("first NATS heartbeat SQL sequence = %d, err=%v; want 1", heartbeatSequence, err)
+	}
+
+	// An identical message/sequence retry returns an ACK but does not move the
+	// server's monotonic sequence or create a second lease refresh.
+	heartbeatResponse, err = resultClient.Request(heartbeatSubject, heartbeatPayload, 5*time.Second)
+	if err != nil {
+		t.Fatalf("retry NATS job heartbeat: %v", err)
+	}
+	if err := json.Unmarshal(heartbeatResponse.Data, &heartbeatAck); err != nil {
+		t.Fatal(err)
+	}
+	if !heartbeatAck.Accepted || heartbeatAck.Status != "duplicate_ignored" ||
+		heartbeatAck.Sequence != 1 {
+		t.Fatalf("duplicate NATS heartbeat acknowledgement = %+v", heartbeatAck)
+	}
+
+	heartbeat.MessageID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+	heartbeat.Sequence = 2
+	heartbeatPayload, err = encodeNATSJobHeartbeat(heartbeat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	heartbeatResponse, err = resultClient.Request(heartbeatSubject, heartbeatPayload, 5*time.Second)
+	if err != nil {
+		t.Fatalf("send next NATS job heartbeat: %v", err)
+	}
+	if err := json.Unmarshal(heartbeatResponse.Data, &heartbeatAck); err != nil {
+		t.Fatal(err)
+	}
+	if !heartbeatAck.Accepted || heartbeatAck.Status != "heartbeat_recorded" ||
+		heartbeatAck.Sequence != 2 {
+		t.Fatalf("second NATS heartbeat acknowledgement = %+v", heartbeatAck)
+	}
+
+	// A heartbeat from an old delivery claim must not refresh a newer claim.
+	staleHeartbeat := heartbeat
+	staleHeartbeat.MessageID = "ffffffff-ffff-4fff-8fff-ffffffffffff"
+	staleHeartbeat.ClaimID = "11111111-2222-4333-8444-555555555555"
+	staleHeartbeat.Sequence = 3
+	stalePayload, err := encodeNATSJobHeartbeat(staleHeartbeat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	heartbeatResponse, err = resultClient.Request(heartbeatSubject, stalePayload, 5*time.Second)
+	if err != nil {
+		t.Fatalf("request stale-claim NATS heartbeat acknowledgement: %v", err)
+	}
+	if err := json.Unmarshal(heartbeatResponse.Data, &heartbeatAck); err != nil {
+		t.Fatal(err)
+	}
+	if heartbeatAck.Accepted || heartbeatAck.HTTPStatus != http.StatusConflict ||
+		heartbeatAck.Error != "stale_job_claim" {
+		t.Fatalf("stale-claim NATS heartbeat was not denied: %+v", heartbeatAck)
+	}
+
+	// A terminal target cannot be kept alive by a delayed heartbeat.
+	if _, err := db.ExecContext(dbCtx,
+		"UPDATE job_targets SET status='succeeded' WHERE job_id=? AND device_id=?",
+		heartbeatJobID, saved.DeviceID,
+	); err != nil {
+		t.Fatal(err)
+	}
+	heartbeat.MessageID = "12121212-1212-4212-8212-121212121212"
+	heartbeat.Sequence = 3
+	heartbeatPayload, err = encodeNATSJobHeartbeat(heartbeat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	heartbeatResponse, err = resultClient.Request(heartbeatSubject, heartbeatPayload, 5*time.Second)
+	if err != nil {
+		t.Fatalf("request terminal-target NATS heartbeat acknowledgement: %v", err)
+	}
+	if err := json.Unmarshal(heartbeatResponse.Data, &heartbeatAck); err != nil {
+		t.Fatal(err)
+	}
+	if heartbeatAck.Accepted || heartbeatAck.HTTPStatus != http.StatusConflict ||
+		heartbeatAck.Error != "job_target_not_running" {
+		t.Fatalf("terminal-target NATS heartbeat was not denied: %+v", heartbeatAck)
+	}
+	if err := db.QueryRowContext(dbCtx,
+		"SELECT last_heartbeat_sequence FROM job_targets WHERE job_id=? AND device_id=?",
+		heartbeatJobID, saved.DeviceID,
+	).Scan(&heartbeatSequence); err != nil || heartbeatSequence != 2 {
+		t.Fatalf("heartbeat sequence after stale/terminal requests = %d, err=%v; want 2", heartbeatSequence, err)
+	}
+
 	if err := agentRuntimeCommand.Process.Signal(os.Interrupt); err != nil {
 		t.Fatalf("signal Agent service for graceful shutdown: %v", err)
 	}
