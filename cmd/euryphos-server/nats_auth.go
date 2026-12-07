@@ -56,7 +56,7 @@ func loadNATSAuthCalloutIssuer() (nkeys.KeyPair, error) {
 	}
 	publicKey, err := keyPair.PublicKey()
 	if err != nil || !nkeys.IsValidPublicAccountKey(publicKey) {
-		_ = keyPair.Wipe()
+		keyPair.Wipe()
 		return nil, errors.New("protected NATS auth-callout key is not a valid account key")
 	}
 	return keyPair, nil
@@ -87,7 +87,7 @@ func (s *Server) startNATSAuthCallout() error {
 		DeviceAuthenticator: s.authenticateNATSDevice,
 	})
 	if err != nil {
-		_ = issuer.Wipe()
+		issuer.Wipe()
 		return fmt.Errorf("initialize NATS device authorization: %w", err)
 	}
 	s.natsAuthIssuerKey = issuer
@@ -107,13 +107,13 @@ func (s *Server) startNATSAuthCallout() error {
 		}
 	})
 	if err != nil {
-		_ = issuer.Wipe()
+		issuer.Wipe()
 		s.natsAuthIssuerKey = nil
 		return fmt.Errorf("subscribe to NATS authorization callouts: %w", err)
 	}
 	if err := s.natsConn.FlushTimeout(2 * time.Second); err != nil {
 		_ = subscription.Unsubscribe()
-		_ = issuer.Wipe()
+		issuer.Wipe()
 		s.natsAuthIssuerKey = nil
 		return fmt.Errorf("activate NATS authorization callout subscription: %w", err)
 	}
