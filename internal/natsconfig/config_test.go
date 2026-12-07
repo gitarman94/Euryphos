@@ -9,7 +9,7 @@ import (
 	"github.com/nats-io/nkeys"
 )
 
-const testAuthIssuer = "ABJHLOVMPA4CI6R5KLNGOB4GSLNIY7IOUPAJC4YFNDLQVIOBYVLA"
+const testAuthIssuer = "ABJHLOVMPA4CI6R5KLNGOB4GSLNIY7IOUPAJC4YFNDLQVIOBYQGUWVLA"
 
 func TestRenderRequiresTypedMasterIdentityAndAccountIssuer(t *testing.T) {
 	for _, test := range []struct {
