@@ -834,6 +834,7 @@ func (s *Server) startNATSOutboxDelivery(ctx context.Context) error {
 		_ = subscription.Unsubscribe()
 		return fmt.Errorf("activate Agent NATS work receipt subscription: %w", err)
 	}
+	s.natsReceiptSubscription = subscription
 	s.natsDeliveryWG.Add(1)
 	go func() {
 		defer s.natsDeliveryWG.Done()
