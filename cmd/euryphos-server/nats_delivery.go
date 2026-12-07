@@ -174,8 +174,8 @@ const (
 	natsOutboxPollInterval = time.Second
 	natsOutboxDueQuery = `SELECT message_id,subject,payload_json
 		FROM nats_message_outbox
-		WHERE (status='pending' AND (publish_attempts=0 OR julianday(updated_at)<=julianday('now', ?)))
-			OR (status='published' AND julianday(COALESCE(last_published_at,'1970-01-01T00:00:00Z'))<=julianday('now', ?))
+		WHERE status IN ('pending','published')
+			AND (publish_attempts=0 OR julianday(updated_at)<=julianday('now', ?))
 		ORDER BY created_at,message_id LIMIT ?`
 )
 
@@ -326,7 +326,7 @@ func (s *Server) publishNATSOutboxBatch(ctx context.Context) error {
 	retryOffset := fmt.Sprintf("-%d seconds", int(natsOutboxRetryDelay.Seconds()))
 	rows, err := s.db.QueryContext(ctx,
 		natsOutboxDueQuery,
-		retryOffset, retryOffset, natsOutboxBatchSize,
+		retryOffset, natsOutboxBatchSize,
 	)
 	if err != nil {
 		return fmt.Errorf("read pending NATS outbox records: %w", err)
