@@ -19,7 +19,7 @@ const (
 	// AuthCalloutSubject is the request subject used by NATS 2.x auth callouts.
 	AuthCalloutSubject = "$SYS.REQ.USER.AUTH"
 	// AuthorizationRequestAudience is the audience on NATS-signed callout requests.
-	AuthorizationRequestAudience = "$SYS.REQ.USER.AUTH"
+	AuthorizationRequestAudience = "nats-authorization-request"
 
 	BootstrapUsername = "euryphos-bootstrap"
 	BootstrapSubject  = "euryphos.v1.bootstrap.enroll"
