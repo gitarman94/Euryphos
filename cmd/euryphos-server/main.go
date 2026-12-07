@@ -39,6 +39,7 @@ type Server struct {
 	natsAuthSubscription       *nats.Subscription
 	natsBootstrapSubscription  *nats.Subscription
 	natsAuthCalloutWG          sync.WaitGroup
+	natsDeliveryWG             sync.WaitGroup
 	natsAuthCalloutMu          sync.Mutex
 	natsAuthCalloutClosed      bool
 	natsBootstrapSessionsMu    sync.Mutex
@@ -226,7 +227,10 @@ func run() error {
 			return fmt.Errorf("start NATS authorization callout: %w", err)
 		}
 		natsDeliveryCtx, cancelNATSDelivery := context.WithCancel(context.Background())
-		defer cancelNATSDelivery()
+		defer func() {
+			cancelNATSDelivery()
+			s.natsDeliveryWG.Wait()
+		}()
 		if err := s.startNATSOutboxDelivery(natsDeliveryCtx); err != nil {
 			return fmt.Errorf("start NATS outbox delivery: %w", err)
 		}
