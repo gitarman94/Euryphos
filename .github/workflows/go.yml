@@ -86,7 +86,7 @@ jobs:
           grep -Fq '/etc/systemd/system/[^/]+\.wants/euryphos-nats\.service' deploy/selinux/euryphos.fc
           grep -Fq 'semanage port -a -t euryphos_nats_port_t -p tcp "$port"' scripts/selinux-policy.sh
           grep -Fq 'for port in 4222 4223' scripts/selinux-policy.sh
-          grep -Fq 'AgentWSSListenAddress     = "127.0.0.1:4223"' internal/natsconfig/config.go
+          grep -Eq 'AgentWSSListenAddress[[:space:]]*=[[:space:]]*"127\.0\.0\.1:4223"' internal/natsconfig/config.go
           grep -Fq 'websocket {' internal/natsconfig/config.go
           grep -Fq 'TestAgentWSSListenerRemainsLoopbackOnly' internal/natsconfig/config_test.go
           grep -Fq 'websocketURL := fmt.Sprintf("wss://127.0.0.1:%d", websocketPort)' internal/natsclient/client_integration_test.go

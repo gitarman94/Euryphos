@@ -1,6 +1,6 @@
 // Package natsconfig renders the deliberately narrow single-node NATS
 // configuration used by Euryphos. It does not enable the service or install
-// certificates; Setup must provision and validate both service identities first.
+// certificates; Setup must provision and validate all identities first.
 package natsconfig
 
 import (
@@ -11,20 +11,21 @@ import (
 	"time"
 
 	"github.com/gitarman94/euryphos/internal/pki"
+	"github.com/nats-io/nkeys"
 )
 
 const (
-	ListenAddress             = "127.0.0.1:4222"
-	AgentWSSListenAddress     = "127.0.0.1:4223"
-	HealthProbeSubject        = "euryphos.v1.health.probe"
-	serverCertificate   = "/etc/euryphos/pki/services/nats-internal_service_server/tls.crt"
-	serverPrivateKey    = "/etc/euryphos/pki/services/nats-internal_service_server/tls.key"
-	trustedRoots        = "/etc/euryphos/pki/trust/trust-roots.pem"
+	ListenAddress         = "127.0.0.1:4222"
+	AgentWSSListenAddress = "127.0.0.1:4223"
+	HealthProbeSubject    = "euryphos.v1.health.probe"
+	BootstrapSubject      = "euryphos.v1.bootstrap.enroll"
+	serverCertificate    = "/etc/euryphos/pki/services/nats-internal_service_server/tls.crt"
+	serverPrivateKey     = "/etc/euryphos/pki/services/nats-internal_service_server/tls.key"
+	trustedRoots         = "/etc/euryphos/pki/trust/trust-roots.pem"
 )
 
 // ValidateMaterials verifies both role-specific leaf chains and key pairs
-// against the installed trust roots. The server identity is deliberately
-// bound to loopback because this increment does not support remote NATS clients.
+// against the installed trust roots. The server identity remains loopback-only.
 func ValidateMaterials(deploymentID, nodeID string, serverCertificatePEM, serverKeyPEM, clientCertificatePEM, clientKeyPEM, trustBundlePEM []byte, now time.Time) error {
 	serverIdentity := pki.Identity{
 		Purpose: pki.PurposeInternalServiceServer,
@@ -48,18 +49,21 @@ func ValidateMaterials(deploymentID, nodeID string, serverCertificatePEM, server
 	return nil
 }
 
-// RenderValidated returns a NATS configuration only after both role-specific
-// certificate chains, key pairs, EKUs and exact SANs have been validated.
-func RenderValidated(deploymentID, nodeID string, serverCertificatePEM, serverKeyPEM, clientCertificatePEM, clientKeyPEM, trustBundlePEM []byte, now time.Time) ([]byte, error) {
+// RenderValidated returns the broker configuration only when both TLS roles
+// and the dedicated auth-callout account issuer are valid.
+func RenderValidated(deploymentID, nodeID string, serverCertificatePEM, serverKeyPEM, clientCertificatePEM, clientKeyPEM, trustBundlePEM []byte, authIssuerPublicKey string, now time.Time) ([]byte, error) {
 	if err := ValidateMaterials(deploymentID, nodeID, serverCertificatePEM, serverKeyPEM, clientCertificatePEM, clientKeyPEM, trustBundlePEM, now); err != nil {
 		return nil, err
 	}
-	return render(deploymentID, nodeID)
+	if !nkeys.IsValidPublicAccountKey(authIssuerPublicKey) {
+		return nil, errors.New("NATS auth-callout issuer must be a valid dedicated account public NKey")
+	}
+	return render(deploymentID, nodeID, authIssuerPublicKey)
 }
 
-// render returns the fixed fail-closed NATS configuration after the caller
-// has established the certificate-material preconditions.
-func render(deploymentID, nodeID string) ([]byte, error) {
+// render returns the fixed fail-closed configuration after its caller has
+// established the certificate and auth-callout key preconditions.
+func render(deploymentID, nodeID, authIssuerPublicKey string) ([]byte, error) {
 	identity := pki.Identity{
 		Purpose: pki.PurposeInternalServiceClient,
 		Service: "master",
@@ -71,6 +75,9 @@ func render(deploymentID, nodeID string) ([]byte, error) {
 	}
 	if strings.ContainsAny(deploymentID+nodeID, "\r\n\x00") {
 		return nil, errors.New("NATS identity contains a forbidden control character")
+	}
+	if !nkeys.IsValidPublicAccountKey(authIssuerPublicKey) {
+		return nil, errors.New("NATS auth-callout issuer must be a valid dedicated account public NKey")
 	}
 	user := "spiffe://euryphos/" + deploymentID + "/" + nodeID + "/master"
 
@@ -88,32 +95,36 @@ func render(deploymentID, nodeID string) ([]byte, error) {
 	b.WriteString("  curve_preferences: [\"SecP384r1MLKEM1024\"]\n")
 	b.WriteString("  timeout: 2\n")
 	b.WriteString("}\n")
-	// The initial Agent-facing WSS listener is deliberately loopback-only.
-	// It requires a verified per-device client certificate and shares the
-	// broker's dedicated server identity. External exposure and bootstrap
-	// authentication are separate, explicitly qualified follow-up work.
+	// This WSS endpoint stays on loopback. Optional verification requests and
+	// validates a client certificate when present, while allowing the one-time
+	// installer bootstrap credential to establish the initial session.
 	b.WriteString("websocket {\n")
 	fmt.Fprintf(&b, "  listen: %s\n", strconv.Quote(AgentWSSListenAddress))
 	b.WriteString("  tls {\n")
 	fmt.Fprintf(&b, "    cert_file: %s\n", strconv.Quote(serverCertificate))
 	fmt.Fprintf(&b, "    key_file: %s\n", strconv.Quote(serverPrivateKey))
 	fmt.Fprintf(&b, "    ca_file: %s\n", strconv.Quote(trustedRoots))
-	b.WriteString("    verify_and_map: true\n")
+	b.WriteString("    verify: \"optional\"\n")
 	b.WriteString("    min_version: \"1.3\"\n")
 	b.WriteString("    curve_preferences: [\"SecP384r1MLKEM1024\"]\n")
 	b.WriteString("    timeout: 2\n")
 	b.WriteString("  }\n")
 	b.WriteString("}\n")
 	b.WriteString("authorization {\n")
+	b.WriteString("  timeout: 2\n")
 	b.WriteString("  users: [\n")
 	b.WriteString("    {\n")
 	fmt.Fprintf(&b, "      user: %s\n", strconv.Quote(user))
 	b.WriteString("      permissions: {\n")
-	b.WriteString("        publish: { allow: [" + strconv.Quote(HealthProbeSubject) + "] }\n")
-	b.WriteString("        subscribe: { allow: [" + strconv.Quote(HealthProbeSubject) + "] }\n")
+	b.WriteString("        publish: { allow: [" + strconv.Quote(HealthProbeSubject) + ", \"$SYS._INBOX.>\", \"_INBOX.EURY.>\"] }\n")
+	b.WriteString("        subscribe: { allow: [" + strconv.Quote(HealthProbeSubject) + ", \"$SYS.REQ.USER.AUTH\", " + strconv.Quote(BootstrapSubject) + "] }\n")
 	b.WriteString("      }\n")
 	b.WriteString("    }\n")
 	b.WriteString("  ]\n")
+	b.WriteString("  auth_callout {\n")
+	fmt.Fprintf(&b, "    issuer: %s\n", strconv.Quote(authIssuerPublicKey))
+	b.WriteString("    auth_users: [" + strconv.Quote(user) + "]\n")
+	b.WriteString("  }\n")
 	b.WriteString("}\n")
 	return []byte(b.String()), nil
 }

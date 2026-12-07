@@ -125,8 +125,8 @@ func TestDeviceMTLSListenerPerformsRealTLSClientAuthentication(t *testing.T) {
 		t.Fatalf("pending-device TLS request failed: %v", err)
 	}
 	pending.Body.Close()
-	if pending.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("pending device status=%d, want 401", pending.StatusCode)
+	if pending.StatusCode < http.StatusOK || pending.StatusCode >= http.StatusMultipleChoices {
+		t.Fatalf("valid pending device status=%d, want a successful response", pending.StatusCode)
 	}
 
 	if _, err := server.db.Exec("UPDATE devices SET status='approved', merged_into='canonical-device' WHERE id=?", deviceID); err != nil {

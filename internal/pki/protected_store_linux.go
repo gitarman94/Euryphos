@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nats-io/nkeys"
 	"golang.org/x/sys/unix"
 )
 
@@ -30,6 +31,7 @@ const (
 	masterKeyFile       = "tls.key"
 	masterCSRFile       = "tls.csr"
 	masterCertFile      = "tls.crt"
+	natsAuthAccountSeedFile = "nats-auth-account.seed"
 )
 
 type ProtectedStore struct {
@@ -323,6 +325,49 @@ func (s *ProtectedStore) ReadMasterKey() ([]byte, error) {
 	}
 	return readProtectedFile(filepath.Join(s.rootPath, servicesDirectory, masterDirectory, masterKeyFile),
 		s.rootUID, s.serviceGID, 0640, MaxPEMBytes)
+}
+
+func (s *ProtectedStore) StoreNATSAuthAccountSeed(seed []byte) error {
+	if len(seed) == 0 || len(seed) > 512 {
+		return errors.New("NATS auth-callout account seed is empty or oversized")
+	}
+	keyPair, err := nkeys.FromSeed(seed)
+	if err != nil {
+		return fmt.Errorf("refuse invalid NATS auth-callout account seed: %w", err)
+	}
+	defer keyPair.Wipe()
+	publicKey, err := keyPair.PublicKey()
+	if err != nil || !nkeys.IsValidPublicAccountKey(publicKey) {
+		return errors.New("NATS auth-callout seed must be an account NKey")
+	}
+	if err := s.EnsureLayout(); err != nil {
+		return err
+	}
+	return writeNewFile(filepath.Join(s.rootPath, servicesDirectory, masterDirectory, natsAuthAccountSeedFile),
+		seed, s.rootUID, s.serviceGID, 0640)
+}
+
+func (s *ProtectedStore) ReadNATSAuthAccountSeed() ([]byte, error) {
+	if err := s.verifyServiceLayout(); err != nil {
+		return nil, err
+	}
+	seed, err := readProtectedFile(filepath.Join(s.rootPath, servicesDirectory, masterDirectory, natsAuthAccountSeedFile),
+		s.rootUID, s.serviceGID, 0640, 512)
+	if err != nil {
+		return nil, err
+	}
+	keyPair, err := nkeys.FromSeed(seed)
+	if err != nil {
+		for i := range seed { seed[i] = 0 }
+		return nil, fmt.Errorf("stored NATS auth-callout account seed is invalid: %w", err)
+	}
+	defer keyPair.Wipe()
+	publicKey, err := keyPair.PublicKey()
+	if err != nil || !nkeys.IsValidPublicAccountKey(publicKey) {
+		for i := range seed { seed[i] = 0 }
+		return nil, errors.New("stored NATS auth-callout seed is not an account NKey")
+	}
+	return seed, nil
 }
 
 func (s *ProtectedStore) StoreMasterCSR(csrPEM []byte) error {

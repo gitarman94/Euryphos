@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nkeys"
 	_ "modernc.org/sqlite"
 )
 
@@ -34,6 +35,11 @@ const serverListenNetwork = "tcp4"
 type Server struct {
 	db                      *sql.DB
 	natsConn                *nats.Conn
+	natsAuthIssuerKey       nkeys.KeyPair
+	natsAuthSubscription    *nats.Subscription
+	natsAuthCalloutWG       sync.WaitGroup
+	natsAuthCalloutMu       sync.Mutex
+	natsAuthCalloutClosed   bool
 	testAdminToken          string // Set only by tests; production startup never configures a bearer administrator.
 	agentBootstrapTokenHash string
 	onlineGrace             time.Duration
@@ -210,6 +216,13 @@ func run() error {
 		cookieSecure: true,
 		uiPort: httpsPort,
 		startedAt: time.Now().UTC()}
+	defer s.stopNATSAuthCallout()
+
+	if natsConnection != nil {
+		if err := s.startNATSAuthCallout(); err != nil {
+			return fmt.Errorf("start NATS authorization callout: %w", err)
+		}
+	}
 
 	httpsListener, err := net.Listen(serverListenNetwork, httpsAddr)
 	if err != nil {
