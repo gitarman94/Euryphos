@@ -111,18 +111,18 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte) (stri
 	}
 	validation := jwt.CreateValidationResults()
 	request.Validate(validation)
-	if len(validation.Issues) != 0 {
-		return "", fmt.Errorf("NATS authorization request failed claim validation: %s", validation.Issues[0])
+	if validation.IsBlocking(false) {
+		return "", fmt.Errorf("NATS authorization request failed claim validation: %v", validation.Errors()[0])
 	}
 
 	now := a.now().UTC()
-	if request.Subject != a.issuerPublicKey ||
+	if request.Subject != a.issuerPublicKey || request.Issuer != request.Server.ID ||
 		request.Audience != AuthorizationRequestAudience ||
 		!nkeys.IsValidPublicServerKey(request.Server.ID) {
 		return "", errors.New("NATS authorization request issuer, audience, or server identity is invalid")
 	}
-	if request.Expires == 0 || now.Unix() >= request.Expires {
-		return "", errors.New("NATS authorization request has expired")
+	if request.Expires == 0 || now.Unix() >= request.Expires ||\n\t\t(request.NotBefore > 0 && now.Unix() < request.NotBefore) ||\n\t\trequest.IssuedAt == 0 || request.IssuedAt > now.Unix()+5 ||\n\t\tnow.Unix()-request.IssuedAt > 60 || request.Expires-request.IssuedAt > 60 {
+		return "", errors.New("NATS authorization request is outside its short validity window")
 	}
 	if request.ConnectOptions.JWT != "" || request.ConnectOptions.Nkey != "" ||
 		request.ConnectOptions.SignedNonce != "" || request.ConnectOptions.Token != "" {
@@ -188,8 +188,8 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte) (stri
 	userClaims.Permissions = permissions
 	userValidation := jwt.CreateValidationResults()
 	userClaims.Validate(userValidation)
-	if len(userValidation.Issues) != 0 {
-		return "", fmt.Errorf("refuse invalid scoped NATS user claims: %s", userValidation.Issues[0])
+	if userValidation.IsBlocking(false) {
+		return "", fmt.Errorf("refuse invalid scoped NATS user claims: %v", userValidation.Errors()[0])
 	}
 	userJWT, err := userClaims.Encode(a.issuer)
 	if err != nil {
