@@ -282,7 +282,7 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 		userClaims.Audience = "$G"
 		userClaims.Expires = time.Now().Add(time.Minute).Unix()
 		userClaims.Permissions.Pub.Allow.Add(natsconfig.BootstrapSubject)
-		userClaims.Permissions.Sub.Allow.Add(inboxPrefix + ".*")
+		userClaims.Permissions.Sub.Allow.Add(inboxPrefix + ".*.*")
 		userJWT, encodeErr := userClaims.Encode(authIssuerKey)
 		if encodeErr != nil {
 			t.Errorf("sign scoped bootstrap user JWT: %v", encodeErr)
