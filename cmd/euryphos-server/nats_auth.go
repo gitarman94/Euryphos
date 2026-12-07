@@ -39,9 +39,13 @@ type natsBootstrapSession struct {
 
 type natsBootstrapRequest struct {
 	ProtocolVersion int    `json:"protocol_version"`
-	Hostname        string `json:"hostname"`
-	OSFamily        string `json:"os_family"`
-	OSVersion       string `json:"os_version"`
+	Operation       string `json:"operation,omitempty"`
+	Hostname        string `json:"hostname,omitempty"`
+	OSFamily        string `json:"os_family,omitempty"`
+	OSVersion       string `json:"os_version,omitempty"`
+	DeviceID        string `json:"device_id,omitempty"`
+	DeviceToken     string `json:"device_token,omitempty"`
+	CSRPEM          string `json:"csr_pem,omitempty"`
 }
 
 type natsBootstrapResponse struct {
@@ -214,6 +218,12 @@ func (s *Server) processNATSBootstrapRequest(ctx context.Context, reply string, 
 	}
 	if input.ProtocolVersion != natsBootstrapProtocolVersion {
 		return deny("unsupported_enrollment_protocol")
+	}
+	if input.Operation == "certificate" {
+		return s.processNATSBootstrapCertificateRequest(ctx, request, input)
+	}
+	if input.Operation != "" && input.Operation != "enroll" {
+		return deny("unsupported_enrollment_operation")
 	}
 	facts := enrollmentFacts{Hostname: input.Hostname, OSFamily: input.OSFamily, OSVersion: input.OSVersion}
 	if err := normalizeEnrollmentFacts(&facts); err != nil {
