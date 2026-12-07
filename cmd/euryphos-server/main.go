@@ -25,7 +25,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nats-io/nats.go"\n\t"github.com/nats-io/nkeys"
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nkeys"
 	_ "modernc.org/sqlite"
 )
 
@@ -34,6 +35,7 @@ const serverListenNetwork = "tcp4"
 type Server struct {
 	db                      *sql.DB
 	natsConn                *nats.Conn
+	natsAuthIssuerKey       nkeys.KeyPair
 	testAdminToken          string // Set only by tests; production startup never configures a bearer administrator.
 	agentBootstrapTokenHash string
 	onlineGrace             time.Duration
@@ -210,6 +212,11 @@ func run() error {
 		cookieSecure: true,
 		uiPort: httpsPort,
 		startedAt: time.Now().UTC()}
+	defer func() {
+		if s.natsAuthIssuerKey != nil {
+			_ = s.natsAuthIssuerKey.Wipe()
+		}
+	}()
 
 	if natsConnection != nil {
 		if err := s.startNATSAuthCallout(); err != nil {
