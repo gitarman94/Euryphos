@@ -48,7 +48,7 @@ func TestBootstrapAuthorizationIsLimitedToEnrollmentAndPrivateInbox(t *testing.T
 	if got := userClaims.Permissions.Pub.Allow; !equalStrings(got, wantPublish) {
 		t.Fatalf("publish permission = %v, want %v", got, wantPublish)
 	}
-	wantSubscribe := jwt.StringList{testInboxPrefix + ".*"}
+	wantSubscribe := jwt.StringList{testInboxPrefix + ".*.*"}
 	if got := userClaims.Permissions.Sub.Allow; !equalStrings(got, wantSubscribe) {
 		t.Fatalf("subscribe permission = %v, want %v", got, wantSubscribe)
 	}
@@ -108,7 +108,7 @@ func TestDeviceAuthorizationIsScopedToCertificateIdentity(t *testing.T) {
 	}
 	subscribe := jwt.StringList{
 		"euryphos.v1.devices." + testDeviceID + ".work.>",
-		testInboxPrefix + ".*",
+		testInboxPrefix + ".*.*",
 	}
 	if !equalStrings(userClaims.Permissions.Pub.Allow, publish) {
 		t.Fatalf("device publish permissions = %v, want %v", userClaims.Permissions.Pub.Allow, publish)
