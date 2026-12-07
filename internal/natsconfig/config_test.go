@@ -5,10 +5,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gitarman94/euryphos/internal/pki"\n\t"github.com/nats-io/nkeys"
+	"github.com/gitarman94/euryphos/internal/pki"
+\t"github.com/nats-io/nkeys"
 )
 
-const testAuthIssuer = "ABJHLOVMPA4CI6R5KLNGOB4GSLNIY7IOUPAJC4YFNDLQVIOBYQGUWVLA"\n\nfunc TestRenderRequiresTypedMasterClientIdentity(t *testing.T) {
+const testAuthIssuer = "ABJHLOVMPA4CI6R5KLNGOB4GSLNIY7IOUPAJC4YFNDLQVIOBYQGUWVLA"
+
+func TestRenderRequiresTypedMasterClientIdentity(t *testing.T) {
 	if _, err := render("", "master-01", testAuthIssuer); err == nil {
 		t.Fatal("empty deployment ID was accepted")
 	}
@@ -18,7 +21,8 @@ const testAuthIssuer = "ABJHLOVMPA4CI6R5KLNGOB4GSLNIY7IOUPAJC4YFNDLQVIOBYQGUWVLA
 	if _, err := render("deployment-01", "../master", testAuthIssuer); err == nil {
 		t.Fatal("path-like node ID was accepted")
 	}
-	if _, err := render("deployment-01\nlisten: 0.0.0.0:4222", "master-01"); err == nil {
+	if _, err := render("deployment-01
+listen: 0.0.0.0:4222", "master-01"); err == nil {
 		t.Fatal("newline-bearing deployment ID was accepted")
 	}
 }
@@ -43,11 +47,12 @@ func TestRenderRequiresLoopbackTLSAndURIIdentityMapping(t *testing.T) {
 		"listen: \"127.0.0.1:4223\"",
 		"verify_and_map: true",
 		"user: \"spiffe://euryphos/deployment-01/master-01/master\"",
-		"publish: { allow: [\"euryphos.v1.health.probe\"] }",
-		"subscribe: { allow: [\"euryphos.v1.health.probe\"] }",
+		"publish: { allow: [\"euryphos.v1.health.probe\", \"$SYS._INBOX.>\"] }",
+		"subscribe: { allow: [\"euryphos.v1.health.probe\", \"$SYS.REQ.USER.AUTH\"] }",\n\t\t"auth_callout {",\n\t\t"issuer: \"" + testAuthIssuer + "\"",\n\t\t"auth_users: [\"spiffe://euryphos/deployment-01/master-01/master\"]",
 	} {
 		if !strings.Contains(config, required) {
-			t.Errorf("rendered config is missing %q:\n%s", required, config)
+			t.Errorf("rendered config is missing %q:
+%s", required, config)
 		}
 	}
 }
@@ -56,7 +61,7 @@ func TestAgentWSSListenerRemainsLoopbackOnly(t *testing.T) {
 	if AgentWSSListenAddress != "127.0.0.1:4223" {
 		t.Fatalf("Agent WSS listen address = %q, want loopback-only 127.0.0.1:4223", AgentWSSListenAddress)
 	}
-	config, err := render("deployment-01", "master-01")
+	config, err := render("deployment-01", "master-01", testAuthIssuer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,17 +76,19 @@ func TestAgentWSSListenerRemainsLoopbackOnly(t *testing.T) {
 	}
 	wssBlock := text[wssStart : wssStart+wssEnd]
 	if strings.Contains(wssBlock, "0.0.0.0") || strings.Contains(wssBlock, "[::]") {
-		t.Fatalf("Agent WSS listener is not loopback-only:\n%s", wssBlock)
+		t.Fatalf("Agent WSS listener is not loopback-only:
+%s", wssBlock)
 	}
-	if !strings.Contains(wssBlock, "verify: \\"optional\\"") || strings.Contains(wssBlock, "verify_and_map: true") ||
+	if !strings.Contains(wssBlock, "verify: \"optional\"") || strings.Contains(wssBlock, "verify_and_map: true") ||
 		!strings.Contains(wssBlock, "min_version: \"1.3\"") ||
 		!strings.Contains(wssBlock, "curve_preferences: [\"SecP384r1MLKEM1024\"]") {
-		t.Fatalf("Agent WSS listener is missing its mandatory TLS/mTLS profile:\n%s", wssBlock)
+		t.Fatalf("Agent WSS listener is missing its mandatory TLS/mTLS profile:
+%s", wssBlock)
 	}
 }
 
 func TestRenderDoesNotCreatePlaintextOrBroadPermissions(t *testing.T) {
-	got, err := render("deployment-01", "master-01")
+	got, err := render("deployment-01", "master-01", testAuthIssuer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,11 +104,13 @@ func TestRenderDoesNotCreatePlaintextOrBroadPermissions(t *testing.T) {
 		"routes:",
 	} {
 		if strings.Contains(config, forbidden) {
-			t.Errorf("rendered config contains forbidden setting %q:\n%s", forbidden, config)
+			t.Errorf("rendered config contains forbidden setting %q:
+%s", forbidden, config)
 		}
 	}
 	if strings.Contains(config, "verify: false") || strings.Contains(config, "verify_and_map: false") {
-		t.Fatalf("rendered config disables client certificate verification:\n%s", config)
+		t.Fatalf("rendered config disables client certificate verification:
+%s", config)
 	}
 }
 
@@ -271,15 +280,17 @@ func TestWSSAllowsBootstrapWithoutWeakeningNativeMTLS(t *testing.T) {
 		t.Fatal("missing WebSocket config")
 	}
 	native := text[:nativeEnd]
-	if !strings.Contains(native, "verify_and_map: true") || strings.Contains(native, "verify: \\"optional\\"") {
-		t.Fatalf("native listener lost mandatory mTLS:\\n%s", native)
+	if !strings.Contains(native, "verify_and_map: true") || strings.Contains(native, "verify: \"optional\"") {
+		t.Fatalf("native listener lost mandatory mTLS:\
+%s", native)
 	}
 	wssEnd := strings.Index(text[nativeEnd:], "authorization {")
 	if wssEnd < 0 {
 		t.Fatal("missing authorization block")
 	}
 	wss := text[nativeEnd : nativeEnd+wssEnd]
-	if !strings.Contains(wss, "verify: \\"optional\\"") || strings.Contains(wss, "verify_and_map: true") {
-		t.Fatalf("WSS bootstrap listener does not use optional verified client certificates:\\n%s", wss)
+	if !strings.Contains(wss, "verify: \"optional\"") || strings.Contains(wss, "verify_and_map: true") {
+		t.Fatalf("WSS bootstrap listener does not use optional verified client certificates:\
+%s", wss)
 	}
 }
