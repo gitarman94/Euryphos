@@ -151,6 +151,11 @@ func TestDeviceMTLSAuthAllowsPendingButRejectsRevokedAndMergedRecords(t *testing
 	if revoked.Code != http.StatusUnauthorized { t.Fatalf("database-revoked certificate status=%d", revoked.Code) }
 
 	if _, err := server.db.Exec("UPDATE device_certificate_identities SET revoked_at=NULL WHERE device_id=?", deviceID); err != nil { t.Fatal(err) }
+	if _, err := server.db.Exec("UPDATE devices SET status='revoked' WHERE id=?", deviceID); err != nil { t.Fatal(err) }
+	statusRevoked := httptest.NewRecorder()
+	handler.ServeHTTP(statusRevoked, request.Clone(context.Background()))
+	if statusRevoked.Code != http.StatusUnauthorized { t.Fatalf("revoked device status=%d", statusRevoked.Code) }
+
 	if _, err := server.db.Exec("UPDATE devices SET status='approved', merged_into='canonical-device' WHERE id=?", deviceID); err != nil { t.Fatal(err) }
 	merged := httptest.NewRecorder()
 	handler.ServeHTTP(merged, request.Clone(context.Background()))
