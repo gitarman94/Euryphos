@@ -19,49 +19,9 @@ const (
 	maxNATSWorkMessageSize = 16 << 10
 )
 
-var natsMessageUUIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}package main
-
-import (
-	"bytes"
-	"context"
-	"database/sql"
-	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
-	"regexp"
-	"time"
-)
-
-const (
-	natsWorkMessageVersion = 1
-	natsWorkAvailableType  = "work_available"
-	natsDeviceSubjectRoot  = "euryphos.v1.devices."
-	maxNATSWorkMessageSize = 16 << 10
-)
-
-)
-var natsDeviceSubjectTokenPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}package main
-
-import (
-	"bytes"
-	"context"
-	"database/sql"
-	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
-	"regexp"
-	"time"
-)
-
-const (
-	natsWorkMessageVersion = 1
-	natsWorkAvailableType  = "work_available"
-	natsDeviceSubjectRoot  = "euryphos.v1.devices."
-	maxNATSWorkMessageSize = 16 << 10
-)
-
+var (
+	natsMessageUUIDPattern = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+	natsDeviceSubjectTokenPattern = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,63}$")
 )
 
 // natsWorkAvailableMessage is a versioned wake-up notification. The SQL job
@@ -93,7 +53,7 @@ func validateNATSWorkAvailableMessage(message natsWorkAvailableMessage) error {
 	if !natsMessageUUIDPattern.MatchString(message.MessageID) ||
 		!natsMessageUUIDPattern.MatchString(message.JobID) ||
 		!natsDeviceSubjectTokenPattern.MatchString(message.DeviceID) {
-		return errors.New("NATS work message contains an invalid message, job, or device UUID")
+		return errors.New("NATS work message contains an invalid message, job, or device ID")
 	}
 	if message.CreatedAt.IsZero() {
 		return errors.New("NATS work message creation time is required")
@@ -153,8 +113,7 @@ func enqueueNATSWorkAvailableMessages(
 	if createdAt.IsZero() {
 		return 0, errors.New("NATS outbox creation time is required")
 	}
-	rows, err := tx.QueryContext(ctx,
-		"SELECT device_id FROM job_targets WHERE job_id=? ORDER BY device_id", jobID)
+	rows, err := tx.QueryContext(ctx, "SELECT device_id FROM job_targets WHERE job_id=? ORDER BY device_id", jobID)
 	if err != nil {
 		return 0, fmt.Errorf("read job targets for NATS outbox: %w", err)
 	}
