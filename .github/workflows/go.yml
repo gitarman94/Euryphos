@@ -226,6 +226,411 @@ jobs:
           EURYPHOS_NATS_SERVER_BIN="$nats_bin" \
           EURYPHOS_AGENT_BIN="${RUNNER_TEMP}/euryphos-agent" \
             go test ./cmd/euryphos-server -run '^TestNATSBootstrapEndToEndWithAgentBinary
+        shell: bash
+        run: |
+          grep -Fq 'NATS_VERSION="2.15.3"' scripts/install.sh
+          grep -Fq '32e18c1e78d7ef4f86e483070eef3abb2647c3d4d67e29668077c7ad81da0797' scripts/install.sh
+          grep -Fq '4a2088b3ec7103bf79d6484f55e80ab5d10204811d9ae6f7a33e8544d98dd45d' scripts/install.sh
+          grep -Fq 'sha256sum -c --status' scripts/install.sh
+          grep -Fq 'User=nats' deploy/euryphos-nats.service
+          grep -Fq 'Group=nats' deploy/euryphos-nats.service
+          grep -Fq 'NoNewPrivileges=true' deploy/euryphos-nats.service
+          grep -Fq 'ProtectSystem=strict' deploy/euryphos-nats.service
+          grep -Fq 'ExecStartPre=/usr/bin/test -r /etc/euryphos/pki/services/nats-internal_service_server/tls.key' deploy/euryphos-nats.service
+          grep -Fq 'ExecStartPre=/usr/bin/test -r /etc/euryphos/pki/trust/trust-roots.pem' deploy/euryphos-nats.service
+          grep -Fq 'ExecStartPre=/usr/bin/test ! -e /etc/euryphos/nats/activation.pending' deploy/euryphos-nats.service
+          ! grep -Eq 'systemctl (enable|start) .*NATS_SERVICE' scripts/install.sh
+
+      - name: Verify protected NATS configuration remains fail-closed
+        shell: bash
+        run: |
+          grep -Fq 'case "configure-nats"' cmd/euryphos-pki/main.go
+          grep -Fq 'unix.RENAME_NOREPLACE' cmd/euryphos-pki/main.go
+          grep -Fq 'validateNATSConfigWithPinnedServer' cmd/euryphos-pki/main.go
+          grep -Fq 'verify_and_map: true' internal/natsconfig/config.go
+          grep -Fq '"websocket_exposure": "loopback_only"' cmd/euryphos-pki/main.go
+          grep -Fq 'POST /api/pki/configure-nats' cmd/euryphos-setup/main.go
+          grep -Fq '"configure-nats"' cmd/euryphos-setup/pki_workflow.go
+          grep -Fq 'case "activate-nats"' cmd/euryphos-pki/main.go
+          grep -Fq 'case "recover-nats-activation"' cmd/euryphos-pki/main.go
+          grep -Fq 'validateNATSActivationJournal' cmd/euryphos-pki/nats_activation.go
+          grep -Fq 'func validateNATSUnitFile' cmd/euryphos-pki/nats_activation.go
+          grep -Fq 'function activateNATS()' cmd/euryphos-setup/ui.html
+          grep -Fq 'function recoverNATSActivation()' cmd/euryphos-setup/ui.html
+          grep -Fq 'POST /api/pki/activate-nats' cmd/euryphos-setup/main.go
+          grep -Fq 'POST /api/pki/recover-nats-activation' cmd/euryphos-setup/main.go
+          grep -Fq 'activate-nats' cmd/euryphos-setup/pki_workflow.go
+          grep -Fq 'recover-nats-activation' cmd/euryphos-setup/pki_workflow.go
+          ! grep -Eq 'systemctl (enable|start) .*NATS_SERVICE' cmd/euryphos-pki/main.go
+          grep -Fq 'case "activate-master-nats"' cmd/euryphos-pki/main.go
+          grep -Fq 'case "inspect-master-nats"' cmd/euryphos-pki/main.go
+          grep -Fq 'case "recover-master-nats"' cmd/euryphos-pki/main.go
+          grep -Fq 'validateMasterNATSActivationJournal' cmd/euryphos-pki/master_nats_activation.go
+          grep -Fq 'func CreateCertificateRevocationList' internal/pki/revocation.go
+          grep -Fq 'func ValidateCertificateRevocation' internal/pki/revocation.go
+          grep -Fq 'TestCreateAndValidateCertificateRevocationList' internal/pki/revocation_test.go
+          grep -Fq 'TestValidateCertificateRevocationFailsClosed' internal/pki/revocation_test.go
+          grep -Fq 'func InspectCertificateRevocationList' internal/pki/revocation_identity.go
+          grep -Fq 'func ValidateIdentityCertificateWithCRL' internal/pki/revocation_identity.go
+          grep -Fq 'func (s *ProtectedStore) StoreCertificateRevocationList' internal/pki/protected_crl_linux.go
+          grep -Fq 'atomicReplaceProtectedFile' internal/pki/protected_crl_linux.go
+          grep -Fq 'func runRevokeCertificates' cmd/euryphos-pki/crl.go
+          grep -Fq 'func appendRevocationsToCRL' cmd/euryphos-pki/crl.go
+          grep -Fq 'TestAppendRevocationsToCRLPreservesExistingSerialsAndIncrementsNumber' cmd/euryphos-pki/crl_test.go
+          grep -Fq 'TestProtectedStoreStoresAndAtomicallyReplacesCRL' internal/pki/protected_crl_linux_test.go
+          grep -Fq 'TestValidateIdentityCertificateWithCRL' internal/pki/revocation_enforcement_test.go
+          grep -Fq 'func inspectMaintenanceCRL' cmd/euryphos-server/maintenance_certificates_linux.go
+          grep -Fq '"crl_status": crlStatus' cmd/euryphos-server/maintenance_certificates_linux.go
+          grep -Fq 'Internal CA revocation list' cmd/euryphos-server/ui.go
+          grep -Fq 'TestMaintenanceCRLStatusReportsMissingCurrentAndInvalidStates' cmd/euryphos-server/maintenance_certificates_linux_test.go
+          grep -Fq 'TestExpiredCRLCanBeInspectedOnlyForControlledUpdate' internal/pki/revocation_enforcement_test.go
+          grep -Fq 'TestRefreshExpiredCRLPreservesRevokedSerialsAndAdvancesNumber' cmd/euryphos-pki/crl_test.go
+          grep -Fq 'validateBrowserRevocationIfInternal' cmd/euryphos-server/tls_runtime_linux.go
+          grep -Fq 'TestLoadBrowserTLSConfigRequiresCRLForEuryphosIssuedIdentity' cmd/euryphos-server/tls_runtime_linux_test.go
+          grep -Fq 'TestLoadBrowserTLSConfigKeepsCustomerPKIIndependentOfInternalCRL' cmd/euryphos-server/tls_runtime_linux_test.go
+          grep -Fq 'func InspectCertificateRevocationListForUpdate' internal/pki/revocation_identity.go
+          grep -Fq 'func refreshExpiredCRL' cmd/euryphos-pki/crl.go
+          grep -Fq 'TestRefreshExpiredCRLPreservesRevokedSerialsAndAdvancesNumber' cmd/euryphos-pki/crl_test.go
+          grep -Fq 'TestExpiredCRLCanBeInspectedOnlyForControlledUpdate' internal/pki/revocation_enforcement_test.go
+          grep -Fq 'Status = "stale"' cmd/euryphos-server/maintenance_certificates_linux.go
+          grep -Fq 'ValidateIdentityCertificateWithCRL' cmd/euryphos-pki/master_nats_activation.go
+          grep -Fq 'ValidateIdentityCertificateWithCRL' cmd/euryphos-pki/main.go
+          grep -Fq 'ensure-crl' cmd/euryphos-setup/pki_workflow.go
+          grep -Fq 'inspect-pki-inventory' cmd/euryphos-pki/main.go
+          grep -Fq 'revoke-identity' cmd/euryphos-pki/main.go
+          grep -Fq 'func inspectPKIInventory' cmd/euryphos-pki/crl_inventory.go
+          grep -Fq 'func revokeIdentityFromStore' cmd/euryphos-pki/crl_inventory.go
+          grep -Fq 'TestInspectPKIInventoryReturnsPublicFixedSlotMetadataOnly' cmd/euryphos-pki/crl_inventory_test.go
+          grep -Fq 'TestRevokeIdentityRequiresExactSlotFingerprintAndCRLNumber' cmd/euryphos-pki/crl_inventory_test.go
+          grep -Fq 'inspect-pki-inventory' cmd/euryphos-setup/pki_workflow.go
+          grep -Fq 'func openSetupPKIRevocationJournalStoreAt' cmd/euryphos-setup/pki_revocation_journal.go
+          grep -Fq 'func (a *setupApp) createPKIRevocationReview' cmd/euryphos-setup/pki_revocation_workflow.go
+          grep -Fq 'func (a *setupApp) approvePKIRevocation' cmd/euryphos-setup/pki_revocation_workflow.go
+          grep -Fq 'func (a *setupApp) executePKIRevocation' cmd/euryphos-setup/pki_revocation_workflow.go
+          grep -Fq 'POST /api/pki/review-revocation' cmd/euryphos-setup/main.go
+          grep -Fq 'POST /api/pki/execute-revocation' cmd/euryphos-setup/main.go
+          grep -Fq 'Certificate revocation · review and approval' cmd/euryphos-setup/ui.html
+          grep -Fq 'TestSetupPKIRevocationJournalPersistsPrivateBoundReview' cmd/euryphos-setup/pki_revocation_journal_test.go
+          grep -Fq 'TestValidatePKIRevocationReviewAgainstFreshInventory' cmd/euryphos-setup/pki_revocation_workflow_test.go
+          grep -Fq 'func (a *setupApp) inspectPKICRL' cmd/euryphos-setup/pki_crl_workflow.go
+          grep -Fq 'func (a *setupApp) ensurePKICRL' cmd/euryphos-setup/pki_crl_workflow.go
+          grep -Fq 'func validateSetupPKICRLRefresh' cmd/euryphos-setup/pki_crl_workflow.go
+          grep -Fq 'POST /api/pki/ensure-crl' cmd/euryphos-setup/main.go
+          grep -Fq 'Initialize / refresh CRL' cmd/euryphos-setup/ui.html
+          grep -Fq 'TestValidateSetupPKICRLRefreshPreservesRevocationsAndIncrementsNumber' cmd/euryphos-setup/pki_crl_workflow_test.go
+          grep -Fq 'decodeMasterNATSActivationJournal' cmd/euryphos-pki/master_nats_activation.go
+          grep -Fq 'TestDecodeMasterNATSActivationJournalRejectsMalformedAndTrailingData' cmd/euryphos-pki/master_nats_activation_test.go
+          grep -Fq 'TestMasterNATSActivationJournalPreservesArbitraryPriorEnvironmentBytes' cmd/euryphos-pki/master_nats_activation_test.go
+          grep -Fq 'PreviousEnvironment' cmd/euryphos-pki/master_nats_activation.go
+          grep -Fq 'waitForMasterHealth("nats-mtls"' cmd/euryphos-pki/master_nats_activation.go
+          grep -Fq 'POST /api/pki/activate-master-nats' cmd/euryphos-setup/main.go
+          grep -Fq 'POST /api/pki/inspect-master-nats' cmd/euryphos-setup/main.go
+          grep -Fq 'POST /api/pki/recover-master-nats' cmd/euryphos-setup/main.go
+          grep -Fq 'function activateMasterNATS()' cmd/euryphos-setup/ui.html
+          grep -Fq 'function inspectMasterNATS()' cmd/euryphos-setup/ui.html
+          grep -Fq 'function recoverMasterNATS()' cmd/euryphos-setup/ui.html
+          grep -Fq 'recover-master-nats --pre-start' deploy/euryphos.service
+          grep -Fq 'ExecStartPre=$HELPER recover-master-nats --pre-start' scripts/qualify-master-nats-systemd.sh
+          grep -Fq 'cmp -s "$ENV_FILE" "$backup_dir/prior.env"' scripts/qualify-master-nats-systemd.sh
+          grep -Fq 'euryphos.service was not restarted or stopped' scripts/qualify-master-nats-systemd.sh
+          grep -Fq 'case "activate-agent-mtls"' cmd/euryphos-pki/main.go
+          grep -Fq 'case "recover-agent-mtls-activation"' cmd/euryphos-pki/main.go
+          grep -Fq 'validateAgentMTLSActivationJournal' cmd/euryphos-pki/agent_mtls_activation.go
+          grep -Fq 'probeAgentMTLSListener' cmd/euryphos-pki/agent_mtls_activation.go
+          grep -Fq 'tls.SecP384r1MLKEM1024' cmd/euryphos-pki/agent_mtls_activation.go
+          grep -Fq 'POST /api/pki/activate-agent-mtls' cmd/euryphos-setup/main.go
+          grep -Fq 'POST /api/pki/recover-agent-mtls-activation' cmd/euryphos-setup/main.go
+          grep -Fq 'activate-agent-mtls' cmd/euryphos-setup/pki_workflow.go
+          grep -Fq 'recover-agent-mtls-activation' cmd/euryphos-setup/pki_workflow.go
+          grep -Fq 'function activateAgentMTLS()' cmd/euryphos-setup/ui.html
+          grep -Fq 'function recoverAgentMTLSActivation()' cmd/euryphos-setup/ui.html
+          grep -Fq 'Dedicated Agent API mTLS listener' cmd/euryphos-setup/ui.html
+          grep -Fq 'recover-agent-mtls-activation --pre-start' deploy/euryphos.service
+          grep -Fq 'TestValidateAgentMTLSListenAddress' cmd/euryphos-pki/agent_mtls_activation_test.go
+          grep -Fq 'TestAgentMTLSActivationJournalRequiresDisabledPriorState' cmd/euryphos-pki/agent_mtls_activation_test.go
+          grep -Fq 'TestSetupPKIHelperCommandIsAllowlisted' cmd/euryphos-setup/pki_workflow_test.go
+
+      - name: Verify installer enforces signed release provenance before extraction
+        shell: bash
+        run: |
+          grep -Fq 'gh attestation verify' scripts/install.sh
+          grep -Fq -- '--signer-workflow' scripts/install.sh
+          grep -Fq -- '--source-ref' scripts/install.sh
+          grep -Fq 'https://slsa.dev/provenance/v1' scripts/install.sh
+          grep -Fq 'if [[ "${EURYPHOS_SOURCE_BUILD:-0}" != "1" ]]' scripts/install.sh
+          test -x scripts/install.sh
+          test "$(grep -Fc 'gh attestation verify' scripts/install.sh)" -ge 2
+          attest_line="$(grep -n 'gh attestation verify "${TMP_DIR}/${ARCHIVE}"' scripts/install.sh | head -n 1 | cut -d: -f1)"
+          extract_line="$(grep -n 'tar --no-same-owner --no-same-permissions -xzf "${TMP_DIR}/${ARCHIVE}" -C "$STAGE_DIR"' scripts/install.sh | head -n 1 | cut -d: -f1)"
+          [[ -n "$attest_line" && -n "$extract_line" && "$attest_line" -lt "$extract_line" ]]
+
+      - name: Verify release provenance permissions and action pin
+        run: |
+          grep -Fq "id-token: write" .github/workflows/release.yml
+          grep -Fq "attestations: write" .github/workflows/release.yml
+          grep -Fq "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6" .github/workflows/release.yml
+          grep -Fq "subject-path:" .github/workflows/release.yml
+          grep -Fq "euryphos-linux-amd64.tar.gz" .github/workflows/release.yml
+          grep -Fq "euryphos-linux-arm64.tar.gz" .github/workflows/release.yml
+          grep -Fq "SHA256SUMS" .github/workflows/release.yml
+
+      - name: Build server
+        run: go build -trimpath ./cmd/euryphos-server
+
+      - name: Build Linux PKI helper
+        run: go build -trimpath ./cmd/euryphos-pki
+
+      - name: Build workstation Setup
+        run: go build -trimpath ./cmd/euryphos-setup
+
+      - name: Cross-compile workstation Setup
+        run: |
+          GOOS=windows GOARCH=amd64 go build -trimpath -o "${RUNNER_TEMP}/euryphos-setup.exe" ./cmd/euryphos-setup
+          GOOS=darwin GOARCH=arm64 go build -trimpath -o "${RUNNER_TEMP}/euryphos-setup-macos" ./cmd/euryphos-setup
+
+      - name: Upload resolved module metadata
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: euryphos-go-module-metadata
+          path: |
+            go.mod
+            go.sum
+  supply-chain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Verify module metadata is tidy
+        run: go mod tidy -diff
+
+      - name: Check supply-chain script syntax
+        run: bash -n scripts/ci-sbom.sh
+
+      - name: Generate SBOMs, enforce FOSS license policy and scan Go vulnerabilities
+        run: bash scripts/ci-sbom.sh
+
+      - name: Retain SBOM, license and vulnerability reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: euryphos-server-supply-chain
+          path: artifacts/supply-chain/
+          if-no-files-found: warn
+          retention-days: 90
+ -count=1 -v
+
+      - name: Verify pinned NATS runtime and fail-closed service contract
+        shell: bash
+        run: |
+          grep -Fq 'NATS_VERSION="2.15.3"' scripts/install.sh
+          grep -Fq '32e18c1e78d7ef4f86e483070eef3abb2647c3d4d67e29668077c7ad81da0797' scripts/install.sh
+          grep -Fq '4a2088b3ec7103bf79d6484f55e80ab5d10204811d9ae6f7a33e8544d98dd45d' scripts/install.sh
+          grep -Fq 'sha256sum -c --status' scripts/install.sh
+          grep -Fq 'User=nats' deploy/euryphos-nats.service
+          grep -Fq 'Group=nats' deploy/euryphos-nats.service
+          grep -Fq 'NoNewPrivileges=true' deploy/euryphos-nats.service
+          grep -Fq 'ProtectSystem=strict' deploy/euryphos-nats.service
+          grep -Fq 'ExecStartPre=/usr/bin/test -r /etc/euryphos/pki/services/nats-internal_service_server/tls.key' deploy/euryphos-nats.service
+          grep -Fq 'ExecStartPre=/usr/bin/test -r /etc/euryphos/pki/trust/trust-roots.pem' deploy/euryphos-nats.service
+          grep -Fq 'ExecStartPre=/usr/bin/test ! -e /etc/euryphos/nats/activation.pending' deploy/euryphos-nats.service
+          ! grep -Eq 'systemctl (enable|start) .*NATS_SERVICE' scripts/install.sh
+
+      - name: Verify protected NATS configuration remains fail-closed
+        shell: bash
+        run: |
+          grep -Fq 'case "configure-nats"' cmd/euryphos-pki/main.go
+          grep -Fq 'unix.RENAME_NOREPLACE' cmd/euryphos-pki/main.go
+          grep -Fq 'validateNATSConfigWithPinnedServer' cmd/euryphos-pki/main.go
+          grep -Fq 'verify_and_map: true' internal/natsconfig/config.go
+          grep -Fq '"websocket_exposure": "loopback_only"' cmd/euryphos-pki/main.go
+          grep -Fq 'POST /api/pki/configure-nats' cmd/euryphos-setup/main.go
+          grep -Fq '"configure-nats"' cmd/euryphos-setup/pki_workflow.go
+          grep -Fq 'case "activate-nats"' cmd/euryphos-pki/main.go
+          grep -Fq 'case "recover-nats-activation"' cmd/euryphos-pki/main.go
+          grep -Fq 'validateNATSActivationJournal' cmd/euryphos-pki/nats_activation.go
+          grep -Fq 'func validateNATSUnitFile' cmd/euryphos-pki/nats_activation.go
+          grep -Fq 'function activateNATS()' cmd/euryphos-setup/ui.html
+          grep -Fq 'function recoverNATSActivation()' cmd/euryphos-setup/ui.html
+          grep -Fq 'POST /api/pki/activate-nats' cmd/euryphos-setup/main.go
+          grep -Fq 'POST /api/pki/recover-nats-activation' cmd/euryphos-setup/main.go
+          grep -Fq 'activate-nats' cmd/euryphos-setup/pki_workflow.go
+          grep -Fq 'recover-nats-activation' cmd/euryphos-setup/pki_workflow.go
+          ! grep -Eq 'systemctl (enable|start) .*NATS_SERVICE' cmd/euryphos-pki/main.go
+          grep -Fq 'case "activate-master-nats"' cmd/euryphos-pki/main.go
+          grep -Fq 'case "inspect-master-nats"' cmd/euryphos-pki/main.go
+          grep -Fq 'case "recover-master-nats"' cmd/euryphos-pki/main.go
+          grep -Fq 'validateMasterNATSActivationJournal' cmd/euryphos-pki/master_nats_activation.go
+          grep -Fq 'func CreateCertificateRevocationList' internal/pki/revocation.go
+          grep -Fq 'func ValidateCertificateRevocation' internal/pki/revocation.go
+          grep -Fq 'TestCreateAndValidateCertificateRevocationList' internal/pki/revocation_test.go
+          grep -Fq 'TestValidateCertificateRevocationFailsClosed' internal/pki/revocation_test.go
+          grep -Fq 'func InspectCertificateRevocationList' internal/pki/revocation_identity.go
+          grep -Fq 'func ValidateIdentityCertificateWithCRL' internal/pki/revocation_identity.go
+          grep -Fq 'func (s *ProtectedStore) StoreCertificateRevocationList' internal/pki/protected_crl_linux.go
+          grep -Fq 'atomicReplaceProtectedFile' internal/pki/protected_crl_linux.go
+          grep -Fq 'func runRevokeCertificates' cmd/euryphos-pki/crl.go
+          grep -Fq 'func appendRevocationsToCRL' cmd/euryphos-pki/crl.go
+          grep -Fq 'TestAppendRevocationsToCRLPreservesExistingSerialsAndIncrementsNumber' cmd/euryphos-pki/crl_test.go
+          grep -Fq 'TestProtectedStoreStoresAndAtomicallyReplacesCRL' internal/pki/protected_crl_linux_test.go
+          grep -Fq 'TestValidateIdentityCertificateWithCRL' internal/pki/revocation_enforcement_test.go
+          grep -Fq 'func inspectMaintenanceCRL' cmd/euryphos-server/maintenance_certificates_linux.go
+          grep -Fq '"crl_status": crlStatus' cmd/euryphos-server/maintenance_certificates_linux.go
+          grep -Fq 'Internal CA revocation list' cmd/euryphos-server/ui.go
+          grep -Fq 'TestMaintenanceCRLStatusReportsMissingCurrentAndInvalidStates' cmd/euryphos-server/maintenance_certificates_linux_test.go
+          grep -Fq 'TestExpiredCRLCanBeInspectedOnlyForControlledUpdate' internal/pki/revocation_enforcement_test.go
+          grep -Fq 'TestRefreshExpiredCRLPreservesRevokedSerialsAndAdvancesNumber' cmd/euryphos-pki/crl_test.go
+          grep -Fq 'validateBrowserRevocationIfInternal' cmd/euryphos-server/tls_runtime_linux.go
+          grep -Fq 'TestLoadBrowserTLSConfigRequiresCRLForEuryphosIssuedIdentity' cmd/euryphos-server/tls_runtime_linux_test.go
+          grep -Fq 'TestLoadBrowserTLSConfigKeepsCustomerPKIIndependentOfInternalCRL' cmd/euryphos-server/tls_runtime_linux_test.go
+          grep -Fq 'func InspectCertificateRevocationListForUpdate' internal/pki/revocation_identity.go
+          grep -Fq 'func refreshExpiredCRL' cmd/euryphos-pki/crl.go
+          grep -Fq 'TestRefreshExpiredCRLPreservesRevokedSerialsAndAdvancesNumber' cmd/euryphos-pki/crl_test.go
+          grep -Fq 'TestExpiredCRLCanBeInspectedOnlyForControlledUpdate' internal/pki/revocation_enforcement_test.go
+          grep -Fq 'Status = "stale"' cmd/euryphos-server/maintenance_certificates_linux.go
+          grep -Fq 'ValidateIdentityCertificateWithCRL' cmd/euryphos-pki/master_nats_activation.go
+          grep -Fq 'ValidateIdentityCertificateWithCRL' cmd/euryphos-pki/main.go
+          grep -Fq 'ensure-crl' cmd/euryphos-setup/pki_workflow.go
+          grep -Fq 'inspect-pki-inventory' cmd/euryphos-pki/main.go
+          grep -Fq 'revoke-identity' cmd/euryphos-pki/main.go
+          grep -Fq 'func inspectPKIInventory' cmd/euryphos-pki/crl_inventory.go
+          grep -Fq 'func revokeIdentityFromStore' cmd/euryphos-pki/crl_inventory.go
+          grep -Fq 'TestInspectPKIInventoryReturnsPublicFixedSlotMetadataOnly' cmd/euryphos-pki/crl_inventory_test.go
+          grep -Fq 'TestRevokeIdentityRequiresExactSlotFingerprintAndCRLNumber' cmd/euryphos-pki/crl_inventory_test.go
+          grep -Fq 'inspect-pki-inventory' cmd/euryphos-setup/pki_workflow.go
+          grep -Fq 'func openSetupPKIRevocationJournalStoreAt' cmd/euryphos-setup/pki_revocation_journal.go
+          grep -Fq 'func (a *setupApp) createPKIRevocationReview' cmd/euryphos-setup/pki_revocation_workflow.go
+          grep -Fq 'func (a *setupApp) approvePKIRevocation' cmd/euryphos-setup/pki_revocation_workflow.go
+          grep -Fq 'func (a *setupApp) executePKIRevocation' cmd/euryphos-setup/pki_revocation_workflow.go
+          grep -Fq 'POST /api/pki/review-revocation' cmd/euryphos-setup/main.go
+          grep -Fq 'POST /api/pki/execute-revocation' cmd/euryphos-setup/main.go
+          grep -Fq 'Certificate revocation · review and approval' cmd/euryphos-setup/ui.html
+          grep -Fq 'TestSetupPKIRevocationJournalPersistsPrivateBoundReview' cmd/euryphos-setup/pki_revocation_journal_test.go
+          grep -Fq 'TestValidatePKIRevocationReviewAgainstFreshInventory' cmd/euryphos-setup/pki_revocation_workflow_test.go
+          grep -Fq 'func (a *setupApp) inspectPKICRL' cmd/euryphos-setup/pki_crl_workflow.go
+          grep -Fq 'func (a *setupApp) ensurePKICRL' cmd/euryphos-setup/pki_crl_workflow.go
+          grep -Fq 'func validateSetupPKICRLRefresh' cmd/euryphos-setup/pki_crl_workflow.go
+          grep -Fq 'POST /api/pki/ensure-crl' cmd/euryphos-setup/main.go
+          grep -Fq 'Initialize / refresh CRL' cmd/euryphos-setup/ui.html
+          grep -Fq 'TestValidateSetupPKICRLRefreshPreservesRevocationsAndIncrementsNumber' cmd/euryphos-setup/pki_crl_workflow_test.go
+          grep -Fq 'decodeMasterNATSActivationJournal' cmd/euryphos-pki/master_nats_activation.go
+          grep -Fq 'TestDecodeMasterNATSActivationJournalRejectsMalformedAndTrailingData' cmd/euryphos-pki/master_nats_activation_test.go
+          grep -Fq 'TestMasterNATSActivationJournalPreservesArbitraryPriorEnvironmentBytes' cmd/euryphos-pki/master_nats_activation_test.go
+          grep -Fq 'PreviousEnvironment' cmd/euryphos-pki/master_nats_activation.go
+          grep -Fq 'waitForMasterHealth("nats-mtls"' cmd/euryphos-pki/master_nats_activation.go
+          grep -Fq 'POST /api/pki/activate-master-nats' cmd/euryphos-setup/main.go
+          grep -Fq 'POST /api/pki/inspect-master-nats' cmd/euryphos-setup/main.go
+          grep -Fq 'POST /api/pki/recover-master-nats' cmd/euryphos-setup/main.go
+          grep -Fq 'function activateMasterNATS()' cmd/euryphos-setup/ui.html
+          grep -Fq 'function inspectMasterNATS()' cmd/euryphos-setup/ui.html
+          grep -Fq 'function recoverMasterNATS()' cmd/euryphos-setup/ui.html
+          grep -Fq 'recover-master-nats --pre-start' deploy/euryphos.service
+          grep -Fq 'ExecStartPre=$HELPER recover-master-nats --pre-start' scripts/qualify-master-nats-systemd.sh
+          grep -Fq 'cmp -s "$ENV_FILE" "$backup_dir/prior.env"' scripts/qualify-master-nats-systemd.sh
+          grep -Fq 'euryphos.service was not restarted or stopped' scripts/qualify-master-nats-systemd.sh
+          grep -Fq 'case "activate-agent-mtls"' cmd/euryphos-pki/main.go
+          grep -Fq 'case "recover-agent-mtls-activation"' cmd/euryphos-pki/main.go
+          grep -Fq 'validateAgentMTLSActivationJournal' cmd/euryphos-pki/agent_mtls_activation.go
+          grep -Fq 'probeAgentMTLSListener' cmd/euryphos-pki/agent_mtls_activation.go
+          grep -Fq 'tls.SecP384r1MLKEM1024' cmd/euryphos-pki/agent_mtls_activation.go
+          grep -Fq 'POST /api/pki/activate-agent-mtls' cmd/euryphos-setup/main.go
+          grep -Fq 'POST /api/pki/recover-agent-mtls-activation' cmd/euryphos-setup/main.go
+          grep -Fq 'activate-agent-mtls' cmd/euryphos-setup/pki_workflow.go
+          grep -Fq 'recover-agent-mtls-activation' cmd/euryphos-setup/pki_workflow.go
+          grep -Fq 'function activateAgentMTLS()' cmd/euryphos-setup/ui.html
+          grep -Fq 'function recoverAgentMTLSActivation()' cmd/euryphos-setup/ui.html
+          grep -Fq 'Dedicated Agent API mTLS listener' cmd/euryphos-setup/ui.html
+          grep -Fq 'recover-agent-mtls-activation --pre-start' deploy/euryphos.service
+          grep -Fq 'TestValidateAgentMTLSListenAddress' cmd/euryphos-pki/agent_mtls_activation_test.go
+          grep -Fq 'TestAgentMTLSActivationJournalRequiresDisabledPriorState' cmd/euryphos-pki/agent_mtls_activation_test.go
+          grep -Fq 'TestSetupPKIHelperCommandIsAllowlisted' cmd/euryphos-setup/pki_workflow_test.go
+
+      - name: Verify installer enforces signed release provenance before extraction
+        shell: bash
+        run: |
+          grep -Fq 'gh attestation verify' scripts/install.sh
+          grep -Fq -- '--signer-workflow' scripts/install.sh
+          grep -Fq -- '--source-ref' scripts/install.sh
+          grep -Fq 'https://slsa.dev/provenance/v1' scripts/install.sh
+          grep -Fq 'if [[ "${EURYPHOS_SOURCE_BUILD:-0}" != "1" ]]' scripts/install.sh
+          test -x scripts/install.sh
+          test "$(grep -Fc 'gh attestation verify' scripts/install.sh)" -ge 2
+          attest_line="$(grep -n 'gh attestation verify "${TMP_DIR}/${ARCHIVE}"' scripts/install.sh | head -n 1 | cut -d: -f1)"
+          extract_line="$(grep -n 'tar --no-same-owner --no-same-permissions -xzf "${TMP_DIR}/${ARCHIVE}" -C "$STAGE_DIR"' scripts/install.sh | head -n 1 | cut -d: -f1)"
+          [[ -n "$attest_line" && -n "$extract_line" && "$attest_line" -lt "$extract_line" ]]
+
+      - name: Verify release provenance permissions and action pin
+        run: |
+          grep -Fq "id-token: write" .github/workflows/release.yml
+          grep -Fq "attestations: write" .github/workflows/release.yml
+          grep -Fq "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6" .github/workflows/release.yml
+          grep -Fq "subject-path:" .github/workflows/release.yml
+          grep -Fq "euryphos-linux-amd64.tar.gz" .github/workflows/release.yml
+          grep -Fq "euryphos-linux-arm64.tar.gz" .github/workflows/release.yml
+          grep -Fq "SHA256SUMS" .github/workflows/release.yml
+
+      - name: Build server
+        run: go build -trimpath ./cmd/euryphos-server
+
+      - name: Build Linux PKI helper
+        run: go build -trimpath ./cmd/euryphos-pki
+
+      - name: Build workstation Setup
+        run: go build -trimpath ./cmd/euryphos-setup
+
+      - name: Cross-compile workstation Setup
+        run: |
+          GOOS=windows GOARCH=amd64 go build -trimpath -o "${RUNNER_TEMP}/euryphos-setup.exe" ./cmd/euryphos-setup
+          GOOS=darwin GOARCH=arm64 go build -trimpath -o "${RUNNER_TEMP}/euryphos-setup-macos" ./cmd/euryphos-setup
+
+      - name: Upload resolved module metadata
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: euryphos-go-module-metadata
+          path: |
+            go.mod
+            go.sum
+  supply-chain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Verify module metadata is tidy
+        run: go mod tidy -diff
+
+      - name: Check supply-chain script syntax
+        run: bash -n scripts/ci-sbom.sh
+
+      - name: Generate SBOMs, enforce FOSS license policy and scan Go vulnerabilities
+        run: bash scripts/ci-sbom.sh
+
+      - name: Retain SBOM, license and vulnerability reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: euryphos-server-supply-chain
+          path: artifacts/supply-chain/
+          if-no-files-found: warn
+          retention-days: 90
+ -count=1 -v
+
       - name: Verify pinned NATS runtime and fail-closed service contract
         shell: bash
         run: |
