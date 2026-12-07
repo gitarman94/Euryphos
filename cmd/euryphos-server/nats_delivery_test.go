@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -258,6 +260,85 @@ func TestNATSOutboxRetryQueryAppliesBackoffAfterFailedPublish(t *testing.T) {
 		if selected[messageID] != want {
 			t.Errorf("outbox message %d selected=%t, want %t", i, selected[messageID], want)
 		}
+	}
+}
+
+
+func TestNATSJobResultEnvelopeValidatesVersionClaimAndTerminalStatus(t *testing.T) {
+	message := natsJobResultMessage{
+		ProtocolVersion: natsWorkMessageVersion,
+		Type: natsJobResultType,
+		MessageID: "11111111-1111-4111-8111-111111111111",
+		JobID: "22222222-2222-4222-8222-222222222222",
+		ClaimID: "44444444-4444-4444-8444-444444444444",
+		DeviceID: "33333333-3333-4333-8333-333333333333",
+		Status: "succeeded",
+		Result: json.RawMessage(`{"changed":true}`),
+		EmittedAt: time.Date(2026, 12, 7, 19, 0, 0, 0, time.UTC),
+	}
+	payload, err := json.Marshal(message)
+	if err != nil { t.Fatal(err) }
+	decoded, err := decodeNATSJobResult(payload)
+	if err != nil { t.Fatalf("decode valid NATS job result: %v", err) }
+	if decoded.MessageID != message.MessageID || decoded.JobID != message.JobID ||
+		decoded.ClaimID != message.ClaimID || decoded.DeviceID != message.DeviceID ||
+		decoded.Status != message.Status {
+		t.Fatalf("decoded result = %+v, want %+v", decoded, message)
+	}
+
+	unknown := strings.TrimSuffix(string(payload), "}") + `,"unexpected":true}`
+	if _, err := decodeNATSJobResult([]byte(unknown)); err == nil {
+		t.Fatal("unknown job result field was accepted")
+	}
+	if _, err := decodeNATSJobResult(append(append([]byte(nil), payload...), []byte("{}")...)); err == nil {
+		t.Fatal("trailing job result JSON was accepted")
+	}
+	message.ProtocolVersion++
+	if encoded, err := json.Marshal(message); err != nil {
+		t.Fatal(err)
+	} else if _, err := decodeNATSJobResult(encoded); err == nil {
+		t.Fatal("unsupported job result protocol version was accepted")
+	}
+	message.ProtocolVersion = natsWorkMessageVersion
+	message.Status = "started"
+	if encoded, err := json.Marshal(message); err != nil {
+		t.Fatal(err)
+	} else if _, err := decodeNATSJobResult(encoded); err == nil {
+		t.Fatal("non-terminal NATS job result was accepted")
+	}
+	if _, err := decodeNATSJobResult(make([]byte, maxNATSJobResultMessageSize+1)); err == nil {
+		t.Fatal("oversized NATS job result was accepted")
+	}
+}
+
+func TestNATSJobResultAcknowledgementRequiresConsistentOutcome(t *testing.T) {
+	ack := natsJobResultAck{
+		ProtocolVersion: natsWorkMessageVersion,
+		Type: natsJobResultAckType,
+		MessageID: "11111111-1111-4111-8111-111111111111",
+		JobID: "22222222-2222-4222-8222-222222222222",
+		ClaimID: "44444444-4444-4444-8444-444444444444",
+		DeviceID: "33333333-3333-4333-8333-333333333333",
+		Accepted: true,
+		HTTPStatus: http.StatusOK,
+		Status: "recorded",
+	}
+	if _, err := encodeNATSJobResultAck(ack); err != nil {
+		t.Fatalf("valid positive NATS result ack rejected: %v", err)
+	}
+	ack.Accepted = false
+	ack.HTTPStatus = http.StatusConflict
+	if _, err := encodeNATSJobResultAck(ack); err != nil {
+		t.Fatalf("valid negative NATS result ack rejected: %v", err)
+	}
+	ack.Accepted = true
+	if _, err := encodeNATSJobResultAck(ack); err == nil {
+		t.Fatal("accepted acknowledgement with HTTP 409 was allowed")
+	}
+	ack.Accepted = false
+	ack.HTTPStatus = 700
+	if _, err := encodeNATSJobResultAck(ack); err == nil {
+		t.Fatal("out-of-range acknowledgement status was allowed")
 	}
 }
 
