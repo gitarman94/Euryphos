@@ -310,7 +310,20 @@ func (s *Server) startNATSAuthCallout() error {
 	if err != nil {
 		return err
 	}
+	return s.startNATSAuthCalloutWithIssuer(issuer)
+}
 
+// startNATSAuthCalloutWithIssuer starts the same production authorization
+// and enrollment handlers with an already-loaded signing key. The exported
+// startup path always loads that key from the protected PKI store; this narrow
+// seam lets the live-broker integration test use an ephemeral test key.
+func (s *Server) startNATSAuthCalloutWithIssuer(issuer nkeys.KeyPair) error {
+	if s == nil || s.natsConn == nil || issuer == nil {
+		if issuer != nil {
+			issuer.Wipe()
+		}
+		return errors.New("Master NATS connection and auth-callout account issuer are required")
+	}
 	expectedServerID := s.natsConn.ConnectedServerId()
 	if !nkeys.IsValidPublicServerKey(expectedServerID) {
 		issuer.Wipe()

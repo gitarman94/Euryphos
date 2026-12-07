@@ -1,0 +1,430 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gitarman94/euryphos/internal/natsclient"
+	"github.com/gitarman94/euryphos/internal/natsconfig"
+	"github.com/gitarman94/euryphos/internal/pki"
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nkeys"
+)
+
+type lockedTestBuffer struct {
+	mu sync.Mutex
+	buffer bytes.Buffer
+}
+
+func (b *lockedTestBuffer) Write(value []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buffer.Write(value)
+}
+
+func (b *lockedTestBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buffer.String()
+}
+
+func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
+	natsBinary := os.Getenv("EURYPHOS_NATS_SERVER_BIN")
+	agentBinary := os.Getenv("EURYPHOS_AGENT_BIN")
+	if natsBinary == "" && agentBinary == "" {
+		t.Skip("EURYPHOS_NATS_SERVER_BIN and EURYPHOS_AGENT_BIN are required for the cross-repository live-broker test")
+	}
+	if natsBinary == "" || agentBinary == "" {
+		t.Fatal("both EURYPHOS_NATS_SERVER_BIN and EURYPHOS_AGENT_BIN must be set")
+	}
+	for label, path := range map[string]string{
+		"pinned NATS server": natsBinary,
+		"Euryphos Agent": agentBinary,
+	} {
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+			t.Fatalf("%s binary is unavailable or not executable: %q (%v)", label, path, err)
+		}
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	root, err := pki.GenerateRootCA(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zeroTestBytes(root.PrivateKeyPEM)
+	intermediateRequest, err := pki.GenerateIntermediateCSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zeroTestBytes(intermediateRequest.PrivateKeyPEM)
+	intermediateCertificate, err := pki.SignIntermediateCSR(
+		root.CertificatePEM, root.PrivateKeyPEM, intermediateRequest.CSRPEM, now,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const deploymentID, nodeID = "integration-deployment", "master-01"
+	serverIdentity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceServer,
+		Service: "nats",
+		DeploymentID: deploymentID,
+		NodeID: nodeID,
+		IPAddresses: []string{"127.0.0.1"},
+	}
+	serverRequest, err := pki.GenerateServiceCSR(serverIdentity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zeroTestBytes(serverRequest.PrivateKeyPEM)
+	serverLeaf, err := pki.IssueServiceCertificate(
+		intermediateCertificate, intermediateRequest.PrivateKeyPEM,
+		serverRequest.CSRPEM, serverIdentity, now,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverChain := append(append([]byte(nil), serverLeaf...), intermediateCertificate...)
+
+	masterIdentity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceClient,
+		Service: "master",
+		DeploymentID: deploymentID,
+		NodeID: nodeID,
+	}
+	masterRequest, err := pki.GenerateServiceCSR(masterIdentity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zeroTestBytes(masterRequest.PrivateKeyPEM)
+	masterLeaf, err := pki.IssueServiceCertificate(
+		intermediateCertificate, intermediateRequest.PrivateKeyPEM,
+		masterRequest.CSRPEM, masterIdentity, now,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	masterChain := append(append([]byte(nil), masterLeaf...), intermediateCertificate...)
+
+	dir := t.TempDir()
+	serverCertPath := filepath.Join(dir, "nats-server-chain.pem")
+	serverKeyPath := filepath.Join(dir, "nats-server-key.pem")
+	masterCertPath := filepath.Join(dir, "master-chain.pem")
+	masterKeyPath := filepath.Join(dir, "master-key.pem")
+	rootsPath := filepath.Join(dir, "trust-roots.pem")
+	for path, value := range map[string][]byte{
+		serverCertPath: serverChain,
+		serverKeyPath: serverRequest.PrivateKeyPEM,
+		masterCertPath: masterChain,
+		masterKeyPath: masterRequest.PrivateKeyPEM,
+		rootsPath: root.CertificatePEM,
+	} {
+		if err := os.WriteFile(path, value, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	nativePort := freeLoopbackTCPPort(t)
+	websocketPort := freeLoopbackTCPPort(t)
+	for websocketPort == nativePort {
+		websocketPort = freeLoopbackTCPPort(t)
+	}
+	serverURL := fmt.Sprintf("tls://127.0.0.1:%d", nativePort)
+	websocketURL := fmt.Sprintf("wss://127.0.0.1:%d", websocketPort)
+
+	authIssuer, err := nkeys.CreateAccount()
+	if err != nil {
+		t.Fatal(err)
+	}
+	authIssuerPublicKey, err := authIssuer.PublicKey()
+	if err != nil {
+		authIssuer.Wipe()
+		t.Fatal(err)
+	}
+	rendered, err := natsconfig.RenderValidated(
+		deploymentID, nodeID,
+		serverChain, serverRequest.PrivateKeyPEM,
+		masterChain, masterRequest.PrivateKeyPEM,
+		root.CertificatePEM, authIssuerPublicKey, now,
+	)
+	if err != nil {
+		authIssuer.Wipe()
+		t.Fatal(err)
+	}
+	brokerConfig := string(rendered)
+	replacements := map[string]string{
+		"listen: \"127.0.0.1:4222\"": "listen: " + strconv.Quote(fmt.Sprintf("127.0.0.1:%d", nativePort)),
+		"listen: \"127.0.0.1:4223\"": "listen: " + strconv.Quote(fmt.Sprintf("127.0.0.1:%d", websocketPort)),
+		"cert_file: \"/etc/euryphos/pki/services/nats-internal_service_server/tls.crt\"": "cert_file: " + strconv.Quote(serverCertPath),
+		"key_file: \"/etc/euryphos/pki/services/nats-internal_service_server/tls.key\"": "key_file: " + strconv.Quote(serverKeyPath),
+		"ca_file: \"/etc/euryphos/pki/trust/trust-roots.pem\"": "ca_file: " + strconv.Quote(rootsPath),
+		"store_dir: \"/var/lib/nats/jetstream\"": "store_dir: " + strconv.Quote(filepath.Join(dir, "jetstream")),
+	}
+	for oldValue, newValue := range replacements {
+		if !strings.Contains(brokerConfig, oldValue) {
+			authIssuer.Wipe()
+			t.Fatalf("rendered NATS config did not contain expected replacement anchor %q", oldValue)
+		}
+		brokerConfig = strings.ReplaceAll(brokerConfig, oldValue, newValue)
+	}
+	configPath := filepath.Join(dir, "nats.conf")
+	if err := os.WriteFile(configPath, []byte(brokerConfig), 0600); err != nil {
+		authIssuer.Wipe()
+		t.Fatal(err)
+	}
+
+	command := exec.Command(natsBinary, "-c", configPath)
+	var brokerOutput lockedTestBuffer
+	command.Stdout = &brokerOutput
+	command.Stderr = &brokerOutput
+	if err := command.Start(); err != nil {
+		authIssuer.Wipe()
+		t.Fatal(err)
+	}
+	brokerWait := make(chan error, 1)
+	go func() { brokerWait <- command.Wait() }()
+	brokerExited := false
+	defer func() {
+		if !brokerExited {
+			if command.ProcessState == nil || !command.ProcessState.Exited() {
+				_ = command.Process.Kill()
+			}
+			<-brokerWait
+		}
+	}()
+
+	waitForNATSListener(t, nativePort, brokerWait, &brokerExited, &brokerOutput)
+	waitForNATSListener(t, websocketPort, brokerWait, &brokerExited, &brokerOutput)
+
+	masterTLS, err := natsclient.NewTLSConfig(natsclient.Config{
+		DeploymentID: deploymentID,
+		NodeID: nodeID,
+		ServerURL: serverURL,
+		ServerName: "127.0.0.1",
+		BrokerIdentities: []string{
+			"spiffe://euryphos/" + deploymentID + "/" + nodeID + "/nats",
+		},
+		ClientCertificatePEM: masterChain,
+		ClientPrivateKeyPEM: masterRequest.PrivateKeyPEM,
+		TrustedRootsPEM: root.CertificatePEM,
+	})
+	if err != nil {
+		authIssuer.Wipe()
+		t.Fatalf("construct Master TLS identity: %v", err)
+	}
+	masterConnection, err := nats.Connect(
+		serverURL,
+		nats.Secure(masterTLS),
+		nats.Timeout(3*time.Second),
+		nats.NoReconnect(),
+		nats.Name("Euryphos Master"),
+	)
+	if err != nil {
+		authIssuer.Wipe()
+		t.Fatalf("connect Master mTLS client to pinned NATS: %v\n%s", err, brokerOutput.String())
+	}
+
+	db, err := openDatabase(filepath.Join(dir, "euryphos.db"))
+	if err != nil {
+		masterConnection.Close()
+		authIssuer.Wipe()
+		t.Fatal(err)
+	}
+	dbCtx, cancelDB := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancelDB()
+	if err := migrate(dbCtx, db); err != nil {
+		masterConnection.Close()
+		_ = db.Close()
+		authIssuer.Wipe()
+		t.Fatal(err)
+	}
+
+	bootstrapToken := randomToken()
+	server := &Server{
+		db: db,
+		natsConn: masterConnection,
+		agentBootstrapTokenHash: hash(bootstrapToken),
+	}
+	if err := server.startNATSAuthCalloutWithIssuer(authIssuer); err != nil {
+		masterConnection.Close()
+		_ = db.Close()
+		t.Fatalf("start production NATS auth callout and bootstrap handler: %v", err)
+	}
+	defer func() {
+		server.stopNATSAuthCallout()
+		_ = db.Close()
+	}()
+
+	agentDir := filepath.Join(dir, "agent")
+	if err := os.Mkdir(agentDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	agentConfigPath := filepath.Join(agentDir, "agent.json")
+	initialConfig, err := json.Marshal(map[string]any{
+		"server_url": "https://127.0.0.1",
+		"random_stagger_seconds": 0,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(agentConfigPath, initialConfig, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	agentCommand := exec.Command(
+		agentBinary,
+		"--config", agentConfigPath,
+		"--enroll-once",
+		"--nats-bootstrap",
+	)
+	agentCommand.Env = environmentWithOverrides(map[string]string{
+		"EURYPHOS_AGENT_BOOTSTRAP_TOKEN": bootstrapToken,
+		"EURYPHOS_AGENT_NATS_URL": websocketURL,
+		"EURYPHOS_AGENT_NATS_SERVER_NAME": "127.0.0.1",
+		"EURYPHOS_AGENT_NATS_CA_FILE": rootsPath,
+		"EURYPHOS_AGENT_NATS_DEPLOYMENT_ID": deploymentID,
+		"EURYPHOS_AGENT_NATS_BROKER_IDENTITIES": "spiffe://euryphos/" + deploymentID + "/" + nodeID + "/nats",
+	})
+	agentOutput, err := agentCommand.CombinedOutput()
+	bootstrapToken = ""
+	if err != nil {
+		t.Fatalf("actual Agent NATS enrollment failed: %v\nAgent output:\n%s\nNATS output:\n%s", err, agentOutput, brokerOutput.String())
+	}
+
+	var saved struct {
+		DeviceID string "json:\"device_id\""
+		DeviceToken string "json:\"device_token\""
+		DevicePrivateKeyFile string "json:\"device_private_key_file\""
+		DeviceCSRFile string "json:\"device_csr_file\""
+	}
+	configBytes, err := os.ReadFile(agentConfigPath)
+	if err != nil {
+		t.Fatalf("read persisted Agent enrollment config: %v", err)
+	}
+	if err := json.Unmarshal(configBytes, &saved); err != nil {
+		t.Fatalf("decode persisted Agent enrollment config: %v", err)
+	}
+	if len(saved.DeviceID) != 36 || len(saved.DeviceToken) != 64 ||
+		saved.DevicePrivateKeyFile == "" || saved.DeviceCSRFile == "" {
+		t.Fatalf("Agent persisted incomplete enrollment credentials or identity paths: %+v", saved)
+	}
+	privateKeyInfo, err := os.Stat(saved.DevicePrivateKeyFile)
+	if err != nil {
+		t.Fatalf("inspect Agent private identity key: %v", err)
+	}
+	if privateKeyInfo.Mode().Perm() != 0600 {
+		t.Fatalf("Agent private identity key mode = %04o, want 0600", privateKeyInfo.Mode().Perm())
+	}
+	csrPEM, err := os.ReadFile(saved.DeviceCSRFile)
+	if err != nil {
+		t.Fatalf("Agent did not persist its locally generated CSR: %v", err)
+	}
+	if err := pki.ValidateEndpointDeviceCSR(csrPEM, saved.DeviceID); err != nil {
+		t.Fatalf("Agent-generated CSR is not bound to its assigned device UUID: %v", err)
+	}
+
+	var hostname, osFamily, osVersion, storedTokenHash, status string
+	if err := db.QueryRowContext(dbCtx,
+		"SELECT hostname,os_family,os_version,token_hash,status FROM devices WHERE id=?",
+		saved.DeviceID).Scan(&hostname, &osFamily, &osVersion, &storedTokenHash, &status); err != nil {
+		t.Fatalf("Server did not persist the Agent device: %v", err)
+	}
+	if hostname == "" || (osFamily != "linux" && osFamily != "windows" && osFamily != "macos") ||
+		storedTokenHash != hash(saved.DeviceToken) || status != "approved" {
+		t.Fatalf("Server device row does not match Agent enrollment: hostname=%q os_family=%q token_hash_matches=%t status=%q",
+			hostname, osFamily, storedTokenHash == hash(saved.DeviceToken), status)
+	}
+	var auditCount int
+	var sourceIP, details string
+	if err := db.QueryRowContext(dbCtx,
+		"SELECT count(*),max(source_ip),max(details_json) FROM audit_log WHERE event_type='device.enrolled' AND target_id=?",
+		saved.DeviceID).Scan(&auditCount, &sourceIP, &details); err != nil {
+		t.Fatalf("read Server enrollment audit record: %v", err)
+	}
+	if auditCount != 1 || sourceIP != "127.0.0.1" || !strings.Contains(details, "\"transport\":\"nats\"") {
+		t.Fatalf("Server enrollment audit does not match the NATS exchange: count=%d source_ip=%q details=%s",
+			auditCount, sourceIP, details)
+	}
+	var deviceCount int
+	if err := db.QueryRowContext(dbCtx, "SELECT count(*) FROM devices").Scan(&deviceCount); err != nil || deviceCount != 1 {
+		t.Fatalf("expected exactly one enrolled device, count=%d err=%v", deviceCount, err)
+	}
+	server.natsBootstrapSessionsMu.Lock()
+	remainingSessions := len(server.natsBootstrapSessions)
+	server.natsBootstrapSessionsMu.Unlock()
+	if remainingSessions != 0 {
+		t.Fatalf("successful Agent enrollment left %d unconsumed bootstrap sessions", remainingSessions)
+	}
+}
+
+func freeLoopbackTCPPort(t *testing.T) int {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	return listener.Addr().(*net.TCPAddr).Port
+}
+
+func waitForNATSListener(t *testing.T, port int, exited <-chan error, brokerExited *bool, output *lockedTestBuffer) {
+	t.Helper()
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		connection, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 100*time.Millisecond)
+		if err == nil {
+			_ = connection.Close()
+			return
+		}
+		select {
+		case runErr := <-exited:
+			*brokerExited = true
+			t.Fatalf("NATS server exited before opening port %d: %v\n%s", port, runErr, output.String())
+		default:
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("NATS server did not open port %d\n%s", port, output.String())
+}
+
+func environmentWithOverrides(overrides map[string]string) []string {
+	values := make(map[string]string, len(os.Environ())+len(overrides))
+	for _, entry := range os.Environ() {
+		key, value, ok := strings.Cut(entry, "=")
+		if ok {
+			values[key] = value
+		}
+	}
+	for key, value := range overrides {
+		values[key] = value
+	}
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	result := make([]string, 0, len(keys))
+	for _, key := range keys {
+		result = append(result, key+"="+values[key])
+	}
+	return result
+}
+
+func zeroTestBytes(value []byte) {
+	for index := range value {
+		value[index] = 0
+	}
+}
