@@ -139,6 +139,9 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 
 	nativePort := freeLoopbackTCPPort(t)
 	websocketPort := freeLoopbackTCPPort(t)
+	for websocketPort == nativePort {
+		websocketPort = freeLoopbackTCPPort(t)
+	}
 	serverURL := fmt.Sprintf("tls://127.0.0.1:%d", nativePort)
 	websocketURL := fmt.Sprintf("wss://127.0.0.1:%d", websocketPort)
 
