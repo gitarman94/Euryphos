@@ -255,7 +255,7 @@ func inboxPermission(name string) (string, error) {
 	if err != nil || len(decoded) != 16 || len(token) != 32 || token != strings.ToLower(token) {
 		return "", errors.New("reply inbox prefix must contain a 128-bit lowercase hexadecimal token")
 	}
-	return name + ".*", nil
+	return name + ".*.*", nil
 }
 
 func verifiedCertificateChain(tlsInfo *jwt.ClientTLS) ([]*x509.Certificate, error) {
