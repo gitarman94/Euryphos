@@ -1062,7 +1062,7 @@ func runConfigureNATS(args []string) error {
 	config, err := natsconfig.RenderValidated(
 		identity.DeploymentID, identity.NodeID,
 		serverCertificate, serverKey, clientCertificate, clientKey,
-		trustBundle, time.Now().UTC(),
+		trustBundle, authIssuerPublicKey, time.Now().UTC(),
 	)
 	if err != nil {
 		return fmt.Errorf("validate NATS identities and render protected configuration: %w", err)
