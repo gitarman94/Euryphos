@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -253,10 +255,12 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 
 	bootstrapToken := randomToken()
+	deviceIssuer, _ := newDeviceCSRTestIssuer(t, time.Now().UTC())
 	server := &Server{
 		db: db,
 		natsConn: masterConnection,
 		agentBootstrapTokenHash: hash(bootstrapToken),
+		deviceCertificateIssuer: deviceIssuer,
 	}
 	if err := server.startNATSAuthCalloutWithIssuer(authIssuer); err != nil {
 		masterConnection.Close()
@@ -309,6 +313,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		DeviceToken string "json:\"device_token\""
 		DevicePrivateKeyFile string "json:\"device_private_key_file\""
 		DeviceCSRFile string "json:\"device_csr_file\""
+		DeviceCertificateFile string "json:\"device_certificate_file\""
 	}
 	configBytes, err := os.ReadFile(agentConfigPath)
 	if err != nil {
@@ -318,7 +323,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("decode persisted Agent enrollment config: %v", err)
 	}
 	if len(saved.DeviceID) != 36 || len(saved.DeviceToken) != 64 ||
-		saved.DevicePrivateKeyFile == "" || saved.DeviceCSRFile == "" {
+		saved.DevicePrivateKeyFile == "" || saved.DeviceCSRFile == "" || saved.DeviceCertificateFile == "" {
 		t.Fatalf("Agent persisted incomplete enrollment credentials or identity paths: %+v", saved)
 	}
 	privateKeyInfo, err := os.Stat(saved.DevicePrivateKeyFile)
@@ -334,6 +339,21 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 	if err := pki.ValidateEndpointDeviceCSR(csrPEM, saved.DeviceID); err != nil {
 		t.Fatalf("Agent-generated CSR is not bound to its assigned device UUID: %v", err)
+	}
+	certificateInfo, err := os.Stat(saved.DeviceCertificateFile)
+	if err != nil {
+		t.Fatalf("Agent did not persist its NATS-issued device certificate: %v", err)
+	}
+	if certificateInfo.Mode().Perm() != 0600 {
+		t.Fatalf("Agent certificate file mode = %04o, want 0600", certificateInfo.Mode().Perm())
+	}
+	certificateChain, err := os.ReadFile(saved.DeviceCertificateFile)
+	if err != nil {
+		t.Fatalf("read Agent NATS-issued certificate chain: %v", err)
+	}
+	certificateMetadata, err := inspectIssuedEndpointCertificate(saved.DeviceID, certificateChain)
+	if err != nil {
+		t.Fatalf("Agent stored a certificate that does not match its assigned UUID: %v", err)
 	}
 
 	var hostname, osFamily, osVersion, storedTokenHash, status string
@@ -357,6 +377,23 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	if auditCount != 1 || sourceIP != "127.0.0.1" || !strings.Contains(details, "\"transport\":\"nats\"") {
 		t.Fatalf("Server enrollment audit does not match the NATS exchange: count=%d source_ip=%q details=%s",
 			auditCount, sourceIP, details)
+	}
+
+	var issuedCSRHash, issuedChain, issuedFingerprint, issuedSerial, issuedSourceIP, issuedDetails string
+	if err := db.QueryRowContext(dbCtx,
+		"SELECT c.csr_sha256,c.certificate_chain_pem,c.fingerprint_sha256,c.serial_number,a.source_ip,a.details_json FROM device_certificate_identities c JOIN audit_log a ON a.target_id=c.device_id AND a.event_type='device.certificate.issued' WHERE c.device_id=?",
+		saved.DeviceID,
+	).Scan(&issuedCSRHash, &issuedChain, &issuedFingerprint, &issuedSerial, &issuedSourceIP, &issuedDetails); err != nil {
+		t.Fatalf("Server did not persist the NATS-issued device certificate and audit: %v", err)
+	}
+	csrDigest := sha256.Sum256(csrPEM)
+	if issuedCSRHash != hex.EncodeToString(csrDigest[:]) || issuedChain != string(certificateChain) ||
+		issuedFingerprint != certificateMetadata.FingerprintSHA256 || issuedSerial != certificateMetadata.SerialNumber ||
+		issuedSourceIP != "127.0.0.1" || !strings.Contains(issuedDetails, "\"transport\":\"nats\"") {
+		t.Fatalf("Server certificate record/audit does not match Agent's NATS certificate: csr=%t chain=%t fingerprint=%t serial=%t source=%q details=%s",
+			issuedCSRHash == hex.EncodeToString(csrDigest[:]), issuedChain == string(certificateChain),
+			issuedFingerprint == certificateMetadata.FingerprintSHA256, issuedSerial == certificateMetadata.SerialNumber,
+			issuedSourceIP, issuedDetails)
 	}
 	var deviceCount int
 	if err := db.QueryRowContext(dbCtx, "SELECT count(*) FROM devices").Scan(&deviceCount); err != nil || deviceCount != 1 {
