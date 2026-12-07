@@ -239,14 +239,14 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 
 	db, err := openDatabase(filepath.Join(dir, "euryphos.db"))
 	if err != nil {
-		_ = masterConnection.Close()
+		masterConnection.Close()
 		authIssuer.Wipe()
 		t.Fatal(err)
 	}
 	dbCtx, cancelDB := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancelDB()
 	if err := migrate(dbCtx, db); err != nil {
-		_ = masterConnection.Close()
+		masterConnection.Close()
 		_ = db.Close()
 		authIssuer.Wipe()
 		t.Fatal(err)
@@ -259,7 +259,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		agentBootstrapTokenHash: hash(bootstrapToken),
 	}
 	if err := server.startNATSAuthCalloutWithIssuer(authIssuer); err != nil {
-		_ = masterConnection.Close()
+		masterConnection.Close()
 		_ = db.Close()
 		t.Fatalf("start production NATS auth callout and bootstrap handler: %v", err)
 	}
