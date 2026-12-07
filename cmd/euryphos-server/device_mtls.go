@@ -135,14 +135,21 @@ func endpointDeviceIDFromCertificate(leaf *x509.Certificate) (string, error) {
 }
 
 func (s *Server) validateDeviceMTLSRecord(r *http.Request, deviceID string, leaf *x509.Certificate) error {
-	if s == nil || s.db == nil || leaf == nil {
-		return errors.New("device identity database or certificate is unavailable")
+	if r == nil {
+		return errors.New("device request context is unavailable")
+	}
+	return s.validateDeviceMTLSRecordContext(r.Context(), deviceID, leaf)
+}
+
+func (s *Server) validateDeviceMTLSRecordContext(ctx context.Context, deviceID string, leaf *x509.Certificate) error {
+	if s == nil || s.db == nil || leaf == nil || ctx == nil {
+		return errors.New("device identity database, request context, or certificate is unavailable")
 	}
 	digest := sha256.Sum256(leaf.Raw)
 	fingerprint := strings.ToUpper(hex.EncodeToString(digest[:]))
 	serial := strings.ToUpper(leaf.SerialNumber.Text(16))
 	var status, mergedInto, storedFingerprint, storedSerial, expiresAt, revokedAt string
-	err := s.db.QueryRowContext(r.Context(), `SELECT d.status, COALESCE(d.merged_into, ''),
+	err := s.db.QueryRowContext(ctx, `SELECT d.status, COALESCE(d.merged_into, ''),
 		c.fingerprint_sha256, c.serial_number, c.expires_at, COALESCE(c.revoked_at, '')
 		FROM devices d JOIN device_certificate_identities c ON c.device_id = d.id
 		WHERE d.id = ?`, deviceID,
