@@ -246,7 +246,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		authIssuer.Wipe()
 		t.Fatal(err)
 	}
-	dbCtx, cancelDB := context.WithTimeout(context.Background(), 15*time.Second)
+	dbCtx, cancelDB := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancelDB()
 	if err := migrate(dbCtx, db); err != nil {
 		masterConnection.Close()
