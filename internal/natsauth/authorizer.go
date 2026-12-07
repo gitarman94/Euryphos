@@ -35,7 +35,7 @@ var deviceIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[
 type BootstrapAuthenticator func(context.Context, string) error
 
 // DeviceAuthenticator binds a TLS-verified certificate chain to a current,
-// approved, canonical device record and returns that record's immutable UUID.
+// active canonical device record and returns that record's immutable UUID.
 type DeviceAuthenticator func(context.Context, []*x509.Certificate) (string, error)
 
 type Config struct {
