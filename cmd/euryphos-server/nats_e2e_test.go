@@ -232,7 +232,6 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		serverURL,
 		nats.Secure(masterTLS),
 		nats.Timeout(3*time.Second),
-		nats.NoReconnect(),
 		nats.Name("Euryphos Master"),
 	)
 	if err != nil {
@@ -458,6 +457,61 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("Agent did not confirm persistent NATS readiness and graceful shutdown: %s", runtimeOutput)
 	}
 
+	// Exercise the normal long-running Agent process, not only the diagnostic.
+	// It must retain the certificate-authenticated session, recover after a
+	// broker restart, and drain when the service receives SIGINT.
+	agentRuntimeCommand := exec.Command(agentBinary, "--config", agentConfigPath)
+	agentRuntimeCommand.Env = environmentWithOverrides(natsEnvironment)
+	var agentRuntimeOutput lockedTestBuffer
+	agentRuntimeCommand.Stdout = &agentRuntimeOutput
+	agentRuntimeCommand.Stderr = &agentRuntimeOutput
+	if err := agentRuntimeCommand.Start(); err != nil {
+		t.Fatalf("start normal Agent service with persistent NATS runtime: %v", err)
+	}
+	agentRuntimeWait := make(chan error, 1)
+	go func() { agentRuntimeWait <- agentRuntimeCommand.Wait() }()
+	waitForAgentOutput(t, &agentRuntimeOutput, "device certificate session connected", agentRuntimeWait, 15*time.Second)
+
+	if err := command.Process.Kill(); err != nil {
+		t.Fatalf("stop NATS broker to exercise Agent reconnect: %v", err)
+	}
+	select {
+	case <-brokerWait:
+		brokerExited = true
+	case <-time.After(5 * time.Second):
+		t.Fatal("NATS broker did not stop for reconnect qualification")
+	}
+	command = exec.Command(natsBinary, "-c", configPath)
+	command.Stdout = &brokerOutput
+	command.Stderr = &brokerOutput
+	if err := command.Start(); err != nil {
+		t.Fatalf("restart NATS broker for Agent reconnect qualification: %v", err)
+	}
+	brokerWait = make(chan error, 1)
+	go func() { brokerWait <- command.Wait() }()
+	brokerExited = false
+	waitForNATSListener(t, nativePort, brokerWait, &brokerExited, &brokerOutput)
+	waitForNATSListener(t, websocketPort, brokerWait, &brokerExited, &brokerOutput)
+	waitForAgentOutputAny(t, &agentRuntimeOutput,
+		[]string{"device certificate session reconnected", "device certificate session connected"},
+		agentRuntimeWait, 20*time.Second)
+
+	if err := agentRuntimeCommand.Process.Signal(os.Interrupt); err != nil {
+		t.Fatalf("signal Agent service for graceful shutdown: %v", err)
+	}
+	select {
+	case err := <-agentRuntimeWait:
+		if err != nil {
+			t.Fatalf("Agent service did not exit cleanly after SIGINT: %v\\n%s", err, agentRuntimeOutput.String())
+		}
+	case <-time.After(10 * time.Second):
+		_ = agentRuntimeCommand.Process.Kill()
+		t.Fatalf("Agent service did not stop after SIGINT\\n%s", agentRuntimeOutput.String())
+	}
+	if !strings.Contains(agentRuntimeOutput.String(), "authenticated session closed cleanly") {
+		t.Fatalf("Agent service did not drain its NATS session on shutdown: %s", agentRuntimeOutput.String())
+	}
+
 	// The auth callout must check the canonical record and current CRL on
 	// every new session rather than trusting a previously issued JWT.
 	if _, err := db.ExecContext(dbCtx,
@@ -520,6 +574,31 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	if output, err := crlRevokedCommand.CombinedOutput(); err == nil {
 		t.Fatalf("CRL-revoked device certificate was accepted by NATS: %s", output)
 	}
+}
+
+func waitForAgentOutput(t *testing.T, output *lockedTestBuffer, expected string, exited <-chan error, timeout time.Duration) {
+	t.Helper()
+	waitForAgentOutputAny(t, output, []string{expected}, exited, timeout)
+}
+
+func waitForAgentOutputAny(t *testing.T, output *lockedTestBuffer, expected []string, exited <-chan error, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		current := output.String()
+		for _, marker := range expected {
+			if strings.Contains(current, marker) {
+				return
+			}
+		}
+		select {
+		case err := <-exited:
+			t.Fatalf("Agent process exited before emitting any of %q: %v\\n%s", expected, err, current)
+		default:
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatalf("Agent did not emit any of %q within %s\\n%s", expected, timeout, output.String())
 }
 
 func freeLoopbackTCPPort(t *testing.T) int {
