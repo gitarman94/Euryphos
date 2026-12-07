@@ -46,11 +46,11 @@ func TestBootstrapAuthorizationIsLimitedToEnrollmentAndPrivateInbox(t *testing.T
 	}
 	wantPublish := jwt.StringList{BootstrapSubject}
 	if got := userClaims.Permissions.Pub.Allow; !equalStrings(got, wantPublish) {
-		t.Fatalf("publish permission = %v, want %v", got, want)
+		t.Fatalf("publish permission = %v, want %v", got, wantPublish)
 	}
 	wantSubscribe := jwt.StringList{testInboxPrefix + ".*"}
 	if got := userClaims.Permissions.Sub.Allow; !equalStrings(got, wantSubscribe) {
-		t.Fatalf("subscribe permission = %v, want %v", got, want)
+		t.Fatalf("subscribe permission = %v, want %v", got, wantSubscribe)
 	}
 	if userClaims.Audience != "$G" {
 		t.Fatalf("user JWT audience = %q, want $G", userClaims.Audience)
@@ -273,7 +273,7 @@ func testVerifiedChain(t *testing.T) *jwt.ClientTLS {
 	if err != nil {
 		t.Fatal(err)
 	}
-	leafPublic, leafKey, err := ed25519.GenerateKey(rand.Reader)
+	leafPublic, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
