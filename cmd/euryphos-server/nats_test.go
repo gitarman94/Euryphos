@@ -139,8 +139,16 @@ func TestNATSBootstrapRejectsWrongReplySessionAndUnsupportedPayload(t *testing.T
 	}
 
 	payload := []byte(`{"protocol_version":2,"hostname":"agent-02","os_family":"linux","os_version":"Debian"}`)
-	if _, err := server.processNATSBootstrapRequest(ctx, prefix+".ABCDEF0123456789012345.1234567890123", payload); err == nil {
-		t.Fatal("unsupported protocol version unexpectedly enrolled a device")
+	raw, err := server.processNATSBootstrapRequest(ctx, prefix+".ABCDEF0123456789012345.1234567890123", payload)
+	if err != nil {
+		t.Fatalf("process unsupported protocol denial: %v", err)
+	}
+	var denied natsBootstrapResponse
+	if err := json.Unmarshal(raw, &denied); err != nil {
+		t.Fatal(err)
+	}
+	if denied.Error != "unsupported_enrollment_protocol" {
+		t.Fatalf("unsupported protocol response = %+v", denied)
 	}
 	if _, err := server.processNATSBootstrapRequest(ctx, prefix+".ABCDEF0123456789012345.1234567890123", payload); err == nil {
 		t.Fatal("one-time session was retained after a rejected enrollment request")
