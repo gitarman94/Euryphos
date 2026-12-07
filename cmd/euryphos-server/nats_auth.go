@@ -99,6 +99,15 @@ func (s *Server) startNATSAuthCallout() error {
 	s.natsAuthIssuerKey = issuer
 
 	subscription, err := s.natsConn.Subscribe(natsauth.AuthCalloutSubject, func(message *nats.Msg) {
+		s.natsAuthCalloutMu.Lock()
+		if s.natsAuthCalloutClosed {
+			s.natsAuthCalloutMu.Unlock()
+			return
+		}
+		s.natsAuthCalloutWG.Add(1)
+		s.natsAuthCalloutMu.Unlock()
+		defer s.natsAuthCalloutWG.Done()
+
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 
@@ -131,19 +140,26 @@ func (s *Server) stopNATSAuthCallout() {
 	if s == nil {
 		return
 	}
-	if s.natsAuthSubscription != nil {
-		if err := s.natsAuthSubscription.Drain(); err != nil {
+	// Stop new callback work before waiting. A callback already in flight has
+	// incremented the WaitGroup while holding this same mutex.
+	s.natsAuthCalloutMu.Lock()
+	s.natsAuthCalloutClosed = true
+	subscription := s.natsAuthSubscription
+	s.natsAuthSubscription = nil
+	s.natsAuthCalloutMu.Unlock()
+
+	if subscription != nil {
+		if err := subscription.Drain(); err != nil {
 			log.Printf("NATS authorization subscription drain failed: %v", err)
-			_ = s.natsAuthSubscription.Unsubscribe()
+			_ = subscription.Unsubscribe()
 		}
-		s.natsAuthSubscription = nil
 	}
 	s.natsAuthCalloutWG.Wait()
 	if s.natsConn != nil {
 		s.natsConn.Close()
 	}
 	if s.natsAuthIssuerKey != nil {
-		s.natsAuthIssuerKey.Wipe()
+		_ = s.natsAuthIssuerKey.Wipe()
 		s.natsAuthIssuerKey = nil
 	}
 }
@@ -180,7 +196,7 @@ func (s *Server) authenticateNATSDevice(ctx context.Context, chain []*x509.Certi
 		return "", err
 	}
 	if err := s.validateDeviceMTLSRecordContext(ctx, deviceID, leaf); err != nil {
-		return "", fmt.Errorf("endpoint-device certificate is not an active approved device identity: %w", err)
+		return "", fmt.Errorf("endpoint-device certificate is not an active canonical device identity: %w", err)
 	}
 	return deviceID, nil
 }
