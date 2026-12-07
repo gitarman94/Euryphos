@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/gitarman94/euryphos/internal/pki"
-\t"github.com/nats-io/nkeys"
+	"github.com/nats-io/nkeys"
 )
 
 const testAuthIssuer = "ABJHLOVMPA4CI6R5KLNGOB4GSLNIY7IOUPAJC4YFNDLQVIOBYQGUWVLA"
@@ -48,7 +48,7 @@ func TestRenderRequiresLoopbackTLSAndURIIdentityMapping(t *testing.T) {
 		"verify_and_map: true",
 		"user: \"spiffe://euryphos/deployment-01/master-01/master\"",
 		"publish: { allow: [\"euryphos.v1.health.probe\", \"$SYS._INBOX.>\"] }",
-		"subscribe: { allow: [\"euryphos.v1.health.probe\", \"$SYS.REQ.USER.AUTH\"] }",\n\t\t"auth_callout {",\n\t\t"issuer: \"" + testAuthIssuer + "\"",\n\t\t"auth_users: [\"spiffe://euryphos/deployment-01/master-01/master\"]",
+		"subscribe: { allow: [\"euryphos.v1.health.probe\", \"$SYS.REQ.USER.AUTH\"] }",\n		"auth_callout {",\n		"issuer: \"" + testAuthIssuer + "\"",\n		"auth_users: [\"spiffe://euryphos/deployment-01/master-01/master\"]",
 	} {
 		if !strings.Contains(config, required) {
 			t.Errorf("rendered config is missing %q:
@@ -170,7 +170,7 @@ func TestValidateMaterialsRequiresBothExactRoleIdentities(t *testing.T) {
 	clientChain := append(append([]byte(nil), clientLeaf...), intermediateCertificate...)
 	if err := ValidateMaterials(
 		deploymentID, nodeID, serverChain, serverRequest.PrivateKeyPEM,
-		clientChain, clientRequest.PrivateKeyPEM, root.CertificatePEM, now,
+		clientChain, clientRequest.PrivateKeyPEM, root.CertificatePEM, testAuthIssuer, now,
 	); err != nil {
 		t.Fatalf("valid role-specific material was rejected: %v", err)
 	}
