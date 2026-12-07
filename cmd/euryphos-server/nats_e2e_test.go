@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math/big"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -547,6 +550,115 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForNATSOutboxAcknowledgement(t, db, outboxJobID, outboxMessageID, 2, 12*time.Second)
+
+	// Exercise the terminal-result request/reply with the enrolled endpoint's
+	// actual device certificate. The Server routes it through jobResult, so
+	// claim validation, auditing and duplicate-terminal handling are identical
+	// to the existing HTTPS API.
+	deviceCertificate, err := os.ReadFile(saved.DeviceCertificateFile)
+	if err != nil {
+		t.Fatalf("read Agent certificate for result transport test: %v", err)
+	}
+	devicePrivateKey, err := os.ReadFile(saved.DevicePrivateKeyFile)
+	if err != nil {
+		t.Fatalf("read Agent private key for result transport test: %v", err)
+	}
+	clientCertificate, err := tls.X509KeyPair(deviceCertificate, devicePrivateKey)
+	if err != nil {
+		t.Fatalf("load Agent result-test client identity: %v", err)
+	}
+	brokerRoots := x509.NewCertPool()
+	if !brokerRoots.AppendCertsFromPEM(root.CertificatePEM) {
+		t.Fatal("load NATS server trust root for Agent result-test client")
+	}
+	agentInboxPrefix := "_INBOX.EURY." + strings.ReplaceAll(uuid(), "-", "")
+	resultClient, err := nats.Connect(websocketURL,
+		nats.Secure(&tls.Config{
+			MinVersion: tls.VersionTLS13,
+			CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024},
+			RootCAs: brokerRoots,
+			Certificates: []tls.Certificate{clientCertificate},
+			ServerName: "127.0.0.1",
+			InsecureSkipVerify: false,
+		}),
+		nats.Timeout(5*time.Second),
+		nats.MaxReconnects(0),
+		nats.Name(agentInboxPrefix),
+		nats.CustomInboxPrefix(agentInboxPrefix),
+	)
+	if err != nil {
+		t.Fatalf("connect result-test client with Agent device certificate: %v", err)
+	}
+	defer resultClient.Close()
+
+	resultJobID := "88888888-8888-4888-8888-888888888888"
+	resultClaimID := "99999999-9999-4999-8999-999999999999"
+	if _, err := db.ExecContext(dbCtx,
+		"INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'running')",
+		resultJobID, "inventory.refresh", "{}",
+	); err != nil {
+		t.Fatalf("create SQL job for NATS result test: %v", err)
+	}
+	if _, err := db.ExecContext(dbCtx,
+		"INSERT INTO job_targets(job_id,device_id,status,claim_id) VALUES(?,?,'running',?)",
+		resultJobID, saved.DeviceID, resultClaimID,
+	); err != nil {
+		t.Fatalf("create active SQL claim for NATS result test: %v", err)
+	}
+	resultMessage := natsJobResultMessage{
+		ProtocolVersion: natsWorkMessageVersion,
+		Type: natsJobResultType,
+		MessageID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+		JobID: resultJobID,
+		ClaimID: resultClaimID,
+		DeviceID: saved.DeviceID,
+		Status: "succeeded",
+		Result: json.RawMessage(`{"transport":"nats","verified":true}`),
+		EmittedAt: time.Now().UTC(),
+	}
+	resultPayload, err := json.Marshal(resultMessage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resultSubject := natsDeviceSubjectRoot + saved.DeviceID + ".results"
+	resultResponse, err := resultClient.Request(resultSubject, resultPayload, 5*time.Second)
+	if err != nil {
+		t.Fatalf("request terminal job result over authenticated NATS WSS: %v", err)
+	}
+	resultAck, err := decodeNATSJobResultAck(resultResponse.Data)
+	if err != nil {
+		t.Fatalf("decode Server NATS job result acknowledgement: %v", err)
+	}
+	if !resultAck.Accepted || resultAck.HTTPStatus != http.StatusOK ||
+		resultAck.MessageID != resultMessage.MessageID || resultAck.JobID != resultJobID ||
+		resultAck.ClaimID != resultClaimID || resultAck.DeviceID != saved.DeviceID {
+		t.Fatalf("Server NATS job result acknowledgement does not match terminal claim: %+v", resultAck)
+	}
+	var finalTargetStatus, finalJobStatus, finalResult string
+	if err := db.QueryRowContext(dbCtx,
+		"SELECT status,result FROM job_targets WHERE job_id=? AND device_id=?",
+		resultJobID, saved.DeviceID,
+	).Scan(&finalTargetStatus, &finalResult); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(dbCtx, "SELECT status FROM jobs WHERE id=?", resultJobID).Scan(&finalJobStatus); err != nil {
+		t.Fatal(err)
+	}
+	if finalTargetStatus != "succeeded" || finalJobStatus != "completed" ||
+		!strings.Contains(finalResult, `"verified":true`) {
+		t.Fatalf("NATS result did not commit matching SQL state: target=%q job=%q result=%s", finalTargetStatus, finalJobStatus, finalResult)
+	}
+
+	// The same terminal claim/message can be retried if its first reply was
+	// lost. The SQL handler must return an idempotent acknowledgement.
+	resultResponse, err = resultClient.Request(resultSubject, resultPayload, 5*time.Second)
+	if err != nil {
+		t.Fatalf("retry committed NATS job result: %v", err)
+	}
+	resultAck, err = decodeNATSJobResultAck(resultResponse.Data)
+	if err != nil || !resultAck.Accepted || resultAck.Status != "already_recorded" {
+		t.Fatalf("duplicate terminal NATS result acknowledgement = %+v, err=%v", resultAck, err)
+	}
 
 	if err := agentRuntimeCommand.Process.Signal(os.Interrupt); err != nil {
 		t.Fatalf("signal Agent service for graceful shutdown: %v", err)
