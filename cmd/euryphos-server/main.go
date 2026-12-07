@@ -25,7 +25,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go"\n\t"github.com/nats-io/nkeys"
 	_ "modernc.org/sqlite"
 )
 
