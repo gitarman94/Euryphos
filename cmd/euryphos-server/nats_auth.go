@@ -174,6 +174,9 @@ func (s *Server) auditNATSBootstrapFailure(ctx context.Context, sourceIP, reason
 }
 
 func (s *Server) processNATSBootstrapRequest(ctx context.Context, reply string, payload []byte) ([]byte, error) {
+	if ctx == nil || s == nil || s.db == nil {
+		return nil, errors.New("NATS bootstrap service is unavailable")
+	}
 	session, err := s.consumeNATSBootstrapSession(reply)
 	if err != nil {
 		return nil, err
@@ -199,7 +202,7 @@ func (s *Server) processNATSBootstrapRequest(ctx context.Context, reply string, 
 	if len(payload) == 0 || len(payload) > maxNATSBootstrapPayloadBytes {
 		return deny("invalid_enrollment_request_size")
 	}
-	decoder := json.NewDecoder(strings.NewReader(string(payload)))
+	decoder := json.NewDecoder(bytes.NewReader(payload))
 	decoder.DisallowUnknownFields()
 	var input natsBootstrapRequest
 	if err := decoder.Decode(&input); err != nil {
