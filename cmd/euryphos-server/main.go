@@ -398,6 +398,7 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", s.deviceAuth(s.nextJob))
 	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/{job}/claims/{claim}", s.deviceAuth(s.jobClaimResolution))
 	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/result", s.deviceAuth(s.jobResult))
+	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/progress", s.deviceAuth(s.jobProgress))
 	mux.HandleFunc("GET /api/v1/jobs/{id}", s.admin(s.getJob))
 	mux.HandleFunc("GET /api/v1/groups", s.admin(s.listGroups))
 	mux.HandleFunc("POST /api/v1/groups", s.admin(s.createGroup))
@@ -877,9 +878,25 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			claim_id TEXT,
 			attempt_count INTEGER NOT NULL DEFAULT 0,
 			last_heartbeat_sequence INTEGER NOT NULL DEFAULT 0,
+			last_progress_sequence INTEGER NOT NULL DEFAULT 0,
 			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			PRIMARY KEY(job_id, device_id)
 		)`,
+		`CREATE TABLE IF NOT EXISTS job_progress_events (
+			message_id TEXT NOT NULL UNIQUE,
+			job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+			device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+			claim_id TEXT NOT NULL,
+			sequence INTEGER NOT NULL,
+			stage TEXT NOT NULL,
+			message TEXT NOT NULL,
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			UNIQUE(job_id, device_id, claim_id, sequence)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_job_progress_job_created
+			ON job_progress_events(job_id, created_at DESC, device_id, sequence DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_job_progress_claim
+			ON job_progress_events(job_id, device_id, claim_id, sequence)`,
 		`CREATE TABLE IF NOT EXISTS nats_message_outbox (
 			message_id TEXT PRIMARY KEY,
 			job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
@@ -945,6 +962,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (15)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (16)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (17)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (18)`,
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
@@ -1043,6 +1061,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		{name: "claim_id", definition: "TEXT"},
 		{name: "attempt_count", definition: "INTEGER NOT NULL DEFAULT 0"},
 		{name: "last_heartbeat_sequence", definition: "INTEGER NOT NULL DEFAULT 0"},
+		{name: "last_progress_sequence", definition: "INTEGER NOT NULL DEFAULT 0"},
 	} {
 		if err := ensureTableColumn(ctx, tx, "job_targets", column.name, column.definition); err != nil {
 			return err
@@ -2289,7 +2308,7 @@ func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 	// attempt cannot overwrite the outcome of a later reclaimed attempt.
 	err = tx.QueryRowContext(r.Context(), `UPDATE job_targets
 		SET status = 'received', claim_id = ?, attempt_count = attempt_count + 1,
-			last_heartbeat_sequence = 0, updated_at = CURRENT_TIMESTAMP
+			last_heartbeat_sequence = 0, last_progress_sequence = 0, updated_at = CURRENT_TIMESTAMP
 		WHERE rowid = (
 			SELECT t.rowid FROM job_targets t
 			JOIN jobs j ON j.id = t.job_id
@@ -2369,6 +2388,23 @@ func (s *Server) jobClaimResolution(w http.ResponseWriter, r *http.Request) {
 		"alert_status": alertStatus, "resolution": resolution,
 		"journal_action": journalAction, "reason": reason,
 	})
+}
+
+func (s *Server) jobProgress(w http.ResponseWriter, r *http.Request) {
+	var progress natsJobProgressMessage
+	if !decode(w, r, &progress) {
+		return
+	}
+	if progress.DeviceID != r.PathValue("id") || progress.JobID != r.PathValue("job") {
+		write(w, http.StatusBadRequest, response{"error": "progress_path_identity_mismatch"})
+		return
+	}
+	status, result, failure := recordNATSJobProgress(r.Context(), s.db, progress)
+	if status < 200 || status >= 300 {
+		write(w, status, response{"error": failure})
+		return
+	}
+	write(w, status, response{"status": result, "sequence": progress.Sequence})
 }
 
 func (s *Server) jobResult(w http.ResponseWriter, r *http.Request) {
@@ -3085,7 +3121,35 @@ func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusInternalServerError, response{"error": "job_group_read_failed"})
 		return
 	}
-	write(w, http.StatusOK, response{"job_id": r.PathValue("id"), "action": action, "status": status, "groups": groups, "executions": items})
+	progressRows, err := s.db.QueryContext(r.Context(), `SELECT message_id,device_id,claim_id,sequence,stage,message,created_at
+		FROM job_progress_events WHERE job_id=?
+		ORDER BY created_at DESC, device_id, sequence DESC LIMIT 200`, r.PathValue("id"))
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "job_progress_read_failed"})
+		return
+	}
+	defer progressRows.Close()
+	progressEvents := []map[string]any{}
+	for progressRows.Next() {
+		var messageID, deviceID, claimID, stage, message, createdAt string
+		var sequence int64
+		if err := progressRows.Scan(&messageID,&deviceID,&claimID,&sequence,&stage,&message,&createdAt); err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "job_progress_read_failed"})
+			return
+		}
+		progressEvents = append(progressEvents, map[string]any{
+			"message_id":messageID,"device_id":deviceID,"claim_id":claimID,
+			"sequence":sequence,"stage":stage,"message":message,"created_at":createdAt,
+		})
+	}
+	if err := progressRows.Err(); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "job_progress_read_failed"})
+		return
+	}
+	write(w, http.StatusOK, response{
+		"job_id": r.PathValue("id"), "action": action, "status": status,
+		"groups": groups, "executions": items, "progress_events": progressEvents,
+	})
 }
 
 func decode(w http.ResponseWriter, r *http.Request, target any) bool {
