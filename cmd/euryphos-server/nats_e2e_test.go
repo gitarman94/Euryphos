@@ -552,15 +552,6 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("close Agent state database inspection handle: %v", err)
 	}
 
-	// The Server-side row is deliberately returned to its pre-receipt state,
-	// representing a crash/network loss between Agent inbox commit and
-	// authoritative receipt persistence. Replay must retain the same message ID.
-	if _, err := db.ExecContext(dbCtx, `UPDATE nats_message_outbox
-		SET status='pending',last_published_at=NULL,acknowledged_at=NULL,
-			updated_at=datetime('now','-20 seconds')
-		WHERE message_id=?`, outboxMessageID); err != nil {
-		t.Fatalf("simulate unpersisted NATS work receipt: %v", err)
-	}
 	processRestartOutputOffset := len(agentRuntimeOutput.String())
 	agentRuntimeCommand = exec.Command(agentBinary, "--config", agentConfigPath)
 	agentRuntimeCommand.Env = environmentWithOverrides(natsEnvironment)
@@ -573,6 +564,17 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	go func() { agentRuntimeWait <- agentRuntimeCommand.Wait() }()
 	waitForAgentOutputAfter(t, &agentRuntimeOutput, processRestartOutputOffset,
 		[]string{"device certificate session connected"}, agentRuntimeWait, 15*time.Second)
+
+	// The Server-side row is deliberately returned to its pre-receipt state
+	// only after the restarted Agent is subscribed. This represents a lost
+	// application receipt while preserving the stable event ID and encrypted
+	// inbox record from the prior process.
+	if _, err := db.ExecContext(dbCtx, `UPDATE nats_message_outbox
+		SET status='pending',last_published_at=NULL,acknowledged_at=NULL,
+			updated_at=datetime('now','-20 seconds')
+		WHERE message_id=?`, outboxMessageID); err != nil {
+		t.Fatalf("simulate unpersisted NATS work receipt: %v", err)
+	}
 	waitForNATSOutboxAcknowledgement(t, db, outboxJobID, outboxMessageID, 2, 12*time.Second)
 
 	// The replay used the existing encrypted inbox row rather than inserting
