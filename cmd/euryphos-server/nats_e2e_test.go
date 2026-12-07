@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -287,6 +288,14 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		_ = db.Close()
 		t.Fatalf("start production NATS auth callout and bootstrap handler: %v", err)
 	}
+	deliveryCtx, cancelDelivery := context.WithCancel(context.Background())
+	defer cancelDelivery()
+	if err := server.startNATSOutboxDelivery(deliveryCtx); err != nil {
+		server.stopNATSAuthCallout()
+		masterConnection.Close()
+		_ = db.Close()
+		t.Fatalf("start transactional Core NATS outbox delivery: %v", err)
+	}
 	defer func() {
 		server.stopNATSAuthCallout()
 		_ = db.Close()
@@ -472,6 +481,35 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	go func() { agentRuntimeWait <- agentRuntimeCommand.Wait() }()
 	waitForAgentOutput(t, &agentRuntimeOutput, "device certificate session connected", agentRuntimeWait, 15*time.Second)
 
+	// Persist a per-device notification in the same SQL transaction as its job.
+	// The Agent must encrypt it locally and send an application receipt before
+	// the outbox row can transition to acknowledged.
+	outboxJobID := "77777777-7777-4777-8777-777777777777"
+	outboxTx, err := db.BeginTx(dbCtx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := outboxTx.ExecContext(dbCtx, "INSERT INTO jobs(id,action,payload) VALUES(?,?,?)", outboxJobID, "inventory.refresh", "{}"); err != nil {
+		_ = outboxTx.Rollback()
+		t.Fatal(err)
+	}
+	if _, err := outboxTx.ExecContext(dbCtx, "INSERT INTO job_targets(job_id,device_id) VALUES(?,?)", outboxJobID, saved.DeviceID); err != nil {
+		_ = outboxTx.Rollback()
+		t.Fatal(err)
+	}
+	if count, err := enqueueNATSWorkAvailableMessages(dbCtx, outboxTx, outboxJobID, time.Now().UTC()); err != nil || count != 1 {
+		_ = outboxTx.Rollback()
+		t.Fatalf("enqueue transactional NATS work notification: count=%d err=%v", count, err)
+	}
+	if err := outboxTx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	var outboxMessageID string
+	if err := db.QueryRowContext(dbCtx, "SELECT message_id FROM nats_message_outbox WHERE job_id=? AND device_id=?", outboxJobID, saved.DeviceID).Scan(&outboxMessageID); err != nil {
+		t.Fatal(err)
+	}
+	waitForNATSOutboxAcknowledgement(t, db, outboxJobID, outboxMessageID, 1, 12*time.Second)
+
 	if err := command.Process.Kill(); err != nil {
 		t.Fatalf("stop NATS broker to exercise Agent reconnect: %v", err)
 	}
@@ -497,6 +535,16 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	waitForAgentOutputAfter(t, &agentRuntimeOutput, reconnectOutputOffset,
 		[]string{"device certificate session reconnected", "device certificate session connected"},
 		agentRuntimeWait, 20*time.Second)
+
+	// Requeue the same message ID after the broker restart. The Agent should
+	// recognize the encrypted inbox duplicate and re-acknowledge it.
+	if _, err := db.ExecContext(dbCtx,
+		"UPDATE nats_message_outbox SET status='pending',last_published_at=NULL,acknowledged_at=NULL WHERE message_id=?",
+		outboxMessageID,
+	); err != nil {
+		t.Fatal(err)
+	}
+	waitForNATSOutboxAcknowledgement(t, db, outboxJobID, outboxMessageID, 2, 12*time.Second)
 
 	if err := agentRuntimeCommand.Process.Signal(os.Interrupt); err != nil {
 		t.Fatalf("signal Agent service for graceful shutdown: %v", err)
@@ -576,6 +624,36 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	if output, err := crlRevokedCommand.CombinedOutput(); err == nil {
 		t.Fatalf("CRL-revoked device certificate was accepted by NATS: %s", output)
 	}
+}
+
+func waitForNATSOutboxAcknowledgement(
+	t *testing.T,
+	db *sql.DB,
+	jobID, messageID string,
+	minimumAttempts int,
+	timeout time.Duration,
+) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		var status string
+		var attempts int
+		err := db.QueryRow(
+			"SELECT status,publish_attempts FROM nats_message_outbox WHERE message_id=? AND job_id=?",
+			messageID, jobID,
+		).Scan(&status, &attempts)
+		if err == nil && status == "acknowledged" && attempts >= minimumAttempts {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	var status string
+	var attempts int
+	err := db.QueryRow(
+		"SELECT status,publish_attempts FROM nats_message_outbox WHERE message_id=? AND job_id=?",
+		messageID, jobID,
+	).Scan(&status, &attempts)
+	t.Fatalf("NATS outbox message was not application-acknowledged: status=%q attempts=%d err=%v", status, attempts, err)
 }
 
 func waitForAgentOutput(t *testing.T, output *lockedTestBuffer, expected string, exited <-chan error, timeout time.Duration) {
