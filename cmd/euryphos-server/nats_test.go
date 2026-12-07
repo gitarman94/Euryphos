@@ -139,6 +139,10 @@ func TestNATSBootstrapRejectsWrongReplySessionAndUnsupportedPayload(t *testing.T
 	}
 
 	payload := []byte(`{"protocol_version":2,"hostname":"agent-02","os_family":"linux","os_version":"Debian"}`)
+	wrongReply := "_INBOX.EURY.ffffffffffffffffffffffffffffffff.ABCDEF0123456789012345.1234567890123"
+	if _, err := server.processNATSBootstrapRequest(ctx, wrongReply, payload); err == nil {
+		t.Fatal("another Agent's reply inbox consumed this session")
+	}
 	raw, err := server.processNATSBootstrapRequest(ctx, prefix+".ABCDEF0123456789012345.1234567890123", payload)
 	if err != nil {
 		t.Fatalf("process unsupported protocol denial: %v", err)
