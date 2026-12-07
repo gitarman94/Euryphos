@@ -86,6 +86,7 @@ func (s *Server) processNATSBootstrapCertificateRequest(
 		input.DeviceID,
 	).Scan(&deviceStatus, &mergedInto, &storedTokenHash)
 	if errors.Is(err, sql.ErrNoRows) {
+		_ = tx.Rollback()
 		return deny("device_not_found")
 	}
 	if err != nil {
@@ -93,6 +94,7 @@ func (s *Server) processNATSBootstrapCertificateRequest(
 	}
 	if deviceStatus != "approved" || mergedInto != "" ||
 		!constantHashMatch(storedTokenHash, input.DeviceToken) {
+		_ = tx.Rollback()
 		return deny("device_credential_invalid")
 	}
 
@@ -108,6 +110,7 @@ func (s *Server) processNATSBootstrapCertificateRequest(
 	).Scan(&storedCSRHash, &storedChain, &fingerprint, &serial, &issuedAt, &expiresAt, &revokedAt)
 	if err == nil {
 		if storedCSRHash != csrHash || revokedAt != "" {
+			_ = tx.Rollback()
 			return deny("device_certificate_already_issued")
 		}
 		metadata, validationErr := inspectIssuedEndpointCertificate(input.DeviceID, []byte(storedChain))
@@ -117,6 +120,7 @@ func (s *Server) processNATSBootstrapCertificateRequest(
 		storedExpiry, parseErr := time.Parse(time.RFC3339Nano, expiresAt)
 		storedIssued, issuedErr := time.Parse(time.RFC3339Nano, issuedAt)
 		if parseErr != nil || issuedErr != nil || !now.Before(storedExpiry) || !now.Before(metadata.ExpiresAt) {
+			_ = tx.Rollback()
 			return deny("device_certificate_expired_rotation_required")
 		}
 		if err := tx.Commit(); err != nil {
