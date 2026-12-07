@@ -1082,6 +1082,11 @@ func waitForAgentNATSInboxEntry(t *testing.T, databasePath, stateKey string, tim
 	deadline := time.Now().Add(timeout)
 	var lastErr error
 	for time.Now().Before(deadline) {
+		if _, statErr := os.Stat(databasePath); statErr != nil {
+			lastErr = statErr
+			time.Sleep(50 * time.Millisecond)
+			continue
+		}
 		stateDB, err := sql.Open("sqlite", databasePath)
 		if err == nil {
 			stateDB.SetMaxOpenConns(1)
