@@ -1,0 +1,306 @@
+package main
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"fmt"
+	"github.com/nats-io/nats.go"
+)
+
+func TestNATSWorkAvailableMessageStrictVersionedContract(t *testing.T) {
+	now := time.Date(2026, 12, 7, 18, 0, 0, 0, time.UTC)
+	message := natsWorkAvailableMessage{
+		ProtocolVersion: natsWorkMessageVersion,
+		Type: natsWorkAvailableType,
+		MessageID: "11111111-1111-4111-8111-111111111111",
+		JobID: "22222222-2222-4222-8222-222222222222",
+		DeviceID: "33333333-3333-4333-8333-333333333333",
+		CreatedAt: now,
+	}
+	payload, err := encodeNATSWorkAvailableMessage(message)
+	if err != nil {
+		t.Fatalf("encode valid NATS work notification: %v", err)
+	}
+	decoded, err := decodeNATSWorkAvailableMessage(payload)
+	if err != nil {
+		t.Fatalf("decode valid NATS work notification: %v", err)
+	}
+	if decoded.ProtocolVersion != message.ProtocolVersion || decoded.Type != message.Type ||
+		decoded.MessageID != message.MessageID || decoded.JobID != message.JobID ||
+		decoded.DeviceID != message.DeviceID || !decoded.CreatedAt.Equal(message.CreatedAt) {
+		t.Fatalf("decoded message = %+v, want %+v", decoded, message)
+	}
+
+	unknown := strings.TrimSuffix(string(payload), "}") + ",\"unexpected\":true}"
+	if _, err := decodeNATSWorkAvailableMessage([]byte(unknown)); err == nil {
+		t.Fatal("unknown NATS message field was accepted")
+	}
+	if _, err := decodeNATSWorkAvailableMessage(append(payload, []byte("{}")...)); err == nil {
+		t.Fatal("trailing JSON was accepted")
+	}
+	message.ProtocolVersion++
+	if _, err := encodeNATSWorkAvailableMessage(message); err == nil {
+		t.Fatal("unsupported NATS message version was accepted")
+	}
+}
+
+func TestNATSWorkAvailableSubjectRejectsNonCanonicalDeviceID(t *testing.T) {
+	valid := "abcdefff-cdef-4abc-8def-abcdefabcdef"
+	got, err := natsWorkAvailableSubject(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "euryphos.v1.devices."+valid+".work.available" {
+		t.Fatalf("subject = %q", got)
+	}
+	for _, invalid := range []string{"../other", "", "_leading", valid + ".evil", strings.ToUpper(valid), "device id", "device.*"} {
+		if _, err := natsWorkAvailableSubject(invalid); err == nil {
+			t.Errorf("invalid device ID %q was accepted in a NATS subject", invalid)
+		}
+	}
+}
+
+func TestEnqueueNATSWorkAvailableMessagesIsAtomicWithJobTargets(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "nats-outbox.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	jobID := "22222222-2222-4222-8222-222222222222"
+	deviceIDs := []string{
+		"33333333-3333-4333-8333-333333333333",
+		"44444444-4444-4444-8444-444444444444",
+	}
+	for _, deviceID := range deviceIDs {
+		if _, err := db.ExecContext(ctx, "INSERT INTO devices(id,hostname,status) VALUES(?,?,'approved')", deviceID, "host-"+deviceID[:4]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, "INSERT INTO jobs(id,action,payload) VALUES(?,?,?)", jobID, "inventory.refresh", "{}"); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, deviceID := range deviceIDs {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO job_targets(job_id,device_id) VALUES(?,?)", jobID, deviceID); err != nil {
+			_ = tx.Rollback()
+			t.Fatal(err)
+		}
+	}
+	createdAt := time.Date(2026, 12, 7, 18, 1, 0, 0, time.UTC)
+	count, err := enqueueNATSWorkAvailableMessages(ctx, tx, jobID, createdAt)
+	if err != nil {
+		_ = tx.Rollback()
+		t.Fatal(err)
+	}
+	if count != len(deviceIDs) {
+		_ = tx.Rollback()
+		t.Fatalf("outbox count = %d, want %d", count, len(deviceIDs))
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := db.QueryContext(ctx, "SELECT message_id,device_id,message_type,subject,payload_json,status,publish_attempts FROM nats_message_outbox WHERE job_id=? ORDER BY device_id", jobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	seenIDs := make(map[string]bool)
+	seenDevices := make(map[string]bool)
+	for rows.Next() {
+		var messageID, deviceID, messageType, subject, payload, status string
+		var attempts int
+		if err := rows.Scan(&messageID, &deviceID, &messageType, &subject, &payload, &status, &attempts); err != nil {
+			t.Fatal(err)
+		}
+		if seenIDs[messageID] || seenDevices[deviceID] {
+			t.Fatalf("duplicate outbox entry: message=%q device=%q", messageID, deviceID)
+		}
+		seenIDs[messageID], seenDevices[deviceID] = true, true
+		if messageType != natsWorkAvailableType || status != "pending" || attempts != 0 ||
+			subject != "euryphos.v1.devices."+deviceID+".work.available" {
+			t.Fatalf("unexpected outbox metadata: type=%q status=%q attempts=%d subject=%q", messageType, status, attempts, subject)
+		}
+		message, err := decodeNATSWorkAvailableMessage([]byte(payload))
+		if err != nil {
+			t.Fatalf("decode stored outbox payload: %v", err)
+		}
+		if message.MessageID != messageID || message.JobID != jobID || message.DeviceID != deviceID ||
+			!message.CreatedAt.Equal(createdAt) {
+			t.Fatalf("stored outbox message does not match row: %+v", message)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(seenDevices) != len(deviceIDs) {
+		t.Fatalf("outbox covered %d devices, want %d", len(seenDevices), len(deviceIDs))
+	}
+}
+
+
+func TestNATSWorkReceiptAcknowledgesOnlyMatchingOutboxMessage(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "nats-receipts.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
+	jobID := "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	deviceID := "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	if _, err := db.ExecContext(ctx, "INSERT INTO devices(id,hostname,status) VALUES(?,?,'approved')", deviceID, "receipt-host"); err != nil { t.Fatal(err) }
+	if _, err := db.ExecContext(ctx, "INSERT INTO jobs(id,action,payload) VALUES(?,?,?)", jobID, "inventory.refresh", "{}"); err != nil { t.Fatal(err) }
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil { t.Fatal(err) }
+	if _, err := tx.ExecContext(ctx, "INSERT INTO job_targets(job_id,device_id) VALUES(?,?)", jobID, deviceID); err != nil { _ = tx.Rollback(); t.Fatal(err) }
+	if _, err := enqueueNATSWorkAvailableMessages(ctx, tx, jobID, time.Now().UTC()); err != nil { _ = tx.Rollback(); t.Fatal(err) }
+	if err := tx.Commit(); err != nil { t.Fatal(err) }
+	var messageID string
+	if err := db.QueryRowContext(ctx, "SELECT message_id FROM nats_message_outbox WHERE job_id=? AND device_id=?", jobID, deviceID).Scan(&messageID); err != nil { t.Fatal(err) }
+	payload, err := encodeNATSWorkReceipt(natsWorkReceipt{
+		ProtocolVersion: natsWorkMessageVersion, Type: natsWorkReceiptType,
+		MessageID: messageID, JobID: jobID, DeviceID: deviceID, ReceivedAt: time.Now().UTC(),
+	})
+	if err != nil { t.Fatal(err) }
+	server := &Server{db: db}
+	expectedSubject := natsDeviceSubjectRoot + deviceID + ".results"
+	server.handleNATSWorkReceipt(&nats.Msg{Subject: expectedSubject, Data: payload})
+	var status string
+	if err := db.QueryRowContext(ctx, "SELECT status FROM nats_message_outbox WHERE message_id=?", messageID).Scan(&status); err != nil { t.Fatal(err) }
+	if status != "acknowledged" { t.Fatalf("valid receipt left status %q", status) }
+
+	server.handleNATSWorkReceipt(&nats.Msg{Subject: expectedSubject, Data: payload})
+	if err := db.QueryRowContext(ctx, "SELECT status FROM nats_message_outbox WHERE message_id=?", messageID).Scan(&status); err != nil { t.Fatal(err) }
+	if status != "acknowledged" { t.Fatalf("duplicate receipt changed status to %q", status) }
+
+	if _, err := db.ExecContext(ctx, "UPDATE nats_message_outbox SET status='pending',acknowledged_at=NULL WHERE message_id=?", messageID); err != nil { t.Fatal(err) }
+	wrongSubject := natsDeviceSubjectRoot + "cccccccc-cccc-4ccc-8ccc-cccccccccccc.results"
+	server.handleNATSWorkReceipt(&nats.Msg{Subject: wrongSubject, Data: payload})
+	if err := db.QueryRowContext(ctx, "SELECT status FROM nats_message_outbox WHERE message_id=?", messageID).Scan(&status); err != nil { t.Fatal(err) }
+	if status != "pending" { t.Fatalf("wrong-subject receipt changed status to %q", status) }
+}
+
+func TestNATSOutboxRetryQueryAppliesBackoffAfterFailedPublish(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "nats-outbox-backoff.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
+	jobID := "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+	devices := []string{
+		"eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+		"ffffffff-ffff-4fff-8fff-ffffffffffff",
+		"11111111-1111-4111-8111-111111111111",
+		"22222222-2222-4222-8222-222222222222",
+		"33333333-3333-4333-8333-333333333333",
+		"44444444-4444-4444-8444-444444444444",
+	}
+	if _, err := db.ExecContext(ctx, "INSERT INTO jobs(id,action,payload) VALUES(?,?,?)", jobID, "inventory.refresh", "{}"); err != nil { t.Fatal(err) }
+	for i, deviceID := range devices {
+		if _, err := db.ExecContext(ctx, "INSERT INTO devices(id,hostname,status) VALUES(?,?,'approved')", deviceID, "backoff-"+deviceID[:4]); err != nil { t.Fatal(err) }
+		if _, err := db.ExecContext(ctx, "INSERT INTO job_targets(job_id,device_id) VALUES(?,?)", jobID, deviceID); err != nil { t.Fatal(err) }
+		subject, err := natsWorkAvailableSubject(deviceID)
+		if err != nil { t.Fatal(err) }
+		status := "pending"
+		attempts := 1
+		updatedAt := time.Now().UTC().Add(-2 * time.Second)
+		var lastPublished any
+		switch i {
+		case 0:
+			attempts = 0 // first delivery is immediately eligible
+		case 1:
+			// failed publish inside retry delay
+		case 2:
+			updatedAt = time.Now().UTC().Add(-20 * time.Second)
+		case 3:
+			status = "published"
+			lastPublished = time.Now().UTC().Add(-20 * time.Second).Format(time.RFC3339Nano)
+			updatedAt = time.Now().UTC().Add(-20 * time.Second)
+		case 4:
+			status = "published"
+			lastPublished = time.Now().UTC().Add(-20 * time.Second).Format(time.RFC3339Nano)
+			updatedAt = time.Now().UTC().Add(-2 * time.Second) // replay failed recently; honor its new backoff
+		case 5:
+			status = "acknowledged"
+		}
+		messageID := fmt.Sprintf("99999999-9999-4999-8999-%012d", i+1)
+		_, err = db.ExecContext(ctx,
+			"INSERT INTO nats_message_outbox(message_id,job_id,device_id,message_type,subject,payload_json,status,publish_attempts,last_published_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+			messageID, jobID, deviceID, natsWorkAvailableType, subject, "{}", status, attempts, lastPublished, updatedAt.Format(time.RFC3339Nano))
+		if err != nil { t.Fatal(err) }
+	}
+	rows, err := db.QueryContext(ctx, natsOutboxDueQuery, "-15 seconds", natsOutboxBatchSize)
+	if err != nil { t.Fatal(err) }
+	defer rows.Close()
+	selected := make(map[string]bool)
+	for rows.Next() {
+		var messageID, subject, payload string
+		if err := rows.Scan(&messageID, &subject, &payload); err != nil { t.Fatal(err) }
+		selected[messageID] = true
+	}
+	if err := rows.Err(); err != nil { t.Fatal(err) }
+	wants := []bool{true, false, true, true, false, false}
+	for i, want := range wants {
+		messageID := fmt.Sprintf("99999999-9999-4999-8999-%012d", i+1)
+		if selected[messageID] != want {
+			t.Errorf("outbox message %d selected=%t, want %t", i, selected[messageID], want)
+		}
+	}
+}
+
+func TestNATSOutboxRowsRollbackWithJobTransaction(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "nats-outbox-rollback.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	jobID := "55555555-5555-4555-8555-555555555555"
+	deviceID := "66666666-6666-4666-8666-666666666666"
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO devices(id,hostname,status) VALUES(?,?,'approved')", deviceID, "rollback-host"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO jobs(id,action,payload) VALUES(?,?,?)", jobID, "inventory.refresh", "{}"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO job_targets(job_id,device_id) VALUES(?,?)", jobID, deviceID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := enqueueNATSWorkAvailableMessages(ctx, tx, jobID, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	var outboxCount, jobCount int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM nats_message_outbox").Scan(&outboxCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM jobs").Scan(&jobCount); err != nil {
+		t.Fatal(err)
+	}
+	if outboxCount != 0 || jobCount != 0 {
+		t.Fatalf("rollback left job/outbox rows: jobs=%d outbox=%d", jobCount, outboxCount)
+	}
+}
