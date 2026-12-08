@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -268,9 +269,22 @@ func TestInstructionEndpointsRejectInvalidInputAndUnauthenticatedAccess(t *testi
 
 	// The migration must retain valid FK metadata for revision-to-instruction and
 	// dispatch-to-job references.
-	var fkViolations int
-	if err := db.QueryRow("PRAGMA foreign_key_check").Scan(new(sql.NullString)); err == nil {
-		fkViolations++
+	fkRows, err := db.Query("PRAGMA foreign_key_check")
+	if err != nil {
+		t.Fatal(err)
 	}
-	_ = fkViolations
+	defer fkRows.Close()
+	if fkRows.Next() {
+		var table, parent string
+		var rowID sql.NullInt64
+		var foreignKeyID int64
+		if err := fkRows.Scan(&table, &rowID, &parent, &foreignKeyID); err != nil {
+			t.Fatal(err)
+		}
+		t.Fatalf("foreign-key violation: table=%q rowid=%v parent=%q fk=%d",
+			table, rowID, parent, foreignKeyID)
+	}
+	if err := fkRows.Err(); err != nil {
+		t.Fatal(err)
+	}
 }
