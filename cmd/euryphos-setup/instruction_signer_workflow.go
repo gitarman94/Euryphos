@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -96,7 +97,7 @@ func (a *setupApp) manageInstructionSigningKey(w http.ResponseWriter, r *http.Re
 		var receipt setupInstructionSignerKeyReceipt
 		decoder:=json.NewDecoder(bytes.NewReader(output))
 		decoder.DisallowUnknownFields()
-		if err:=decoder.Decode(&receipt);err!=nil||decoder.Decode(new(any))!=nil {
+		if err:=decoder.Decode(&receipt);err!=nil||decoder.Decode(new(any))!=io.EOF {
 			writeSetup(w,http.StatusBadGateway,apiResponse{"error":"Master returned an invalid public signer receipt"})
 			return
 		}
@@ -142,7 +143,7 @@ func postSetupInstructionSignerLifecycleOverSSH(client *ssh.Client,token string,
 	var result setupInstructionSignerLifecycleResponse
 	decoder:=json.NewDecoder(bytes.NewReader(output))
 	decoder.DisallowUnknownFields()
-	if err:=decoder.Decode(&result);err!=nil||decoder.Decode(new(any))!=nil||
+	if err:=decoder.Decode(&result);err!=nil||decoder.Decode(new(any))!=io.EOF||
 		result.KeyID!=payload.KeyID||strings.TrimSpace(result.Status)==""{
 		return setupInstructionSignerLifecycleResponse{},errors.New("Master returned an invalid instruction signer lifecycle response")
 	}
