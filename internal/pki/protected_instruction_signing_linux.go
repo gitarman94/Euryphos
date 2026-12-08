@@ -35,6 +35,7 @@ func (s *ProtectedStore) StoreInstructionSigningKey(keyID string, privateKey *ml
 	}
 
 	seed := privateKey.Bytes()
+	defer clear(seed)
 	if len(seed) != mldsa.PrivateKeySize {
 		return fmt.Errorf("ML-DSA private seed must be %d bytes", mldsa.PrivateKeySize)
 	}
@@ -66,6 +67,7 @@ func (s *ProtectedStore) ReadInstructionSigningKey(keyID string) (*mldsa.Private
 	if err != nil {
 		return nil, fmt.Errorf("read protected ML-DSA-87 instruction signing key %q: %w", keyID, err)
 	}
+	defer clear(seed)
 	key, err := mldsa.NewPrivateKey(mldsa.MLDSA87(), seed)
 	if err != nil {
 		return nil, fmt.Errorf("parse protected ML-DSA-87 instruction signing key %q: %w", keyID, err)
