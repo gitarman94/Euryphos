@@ -409,6 +409,11 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("GET /api/v1/devices", s.admin(s.devices))
 	mux.HandleFunc("GET /api/v1/devices/{id}", s.admin(s.deviceDetail))
 	mux.HandleFunc("GET /api/v1/devices/{id}/inventory/history", s.admin(s.inventoryHistory))
+	mux.HandleFunc("GET /api/v1/instructions", s.admin(s.listInstructions))
+	mux.HandleFunc("POST /api/v1/instructions", s.admin(s.createInstruction))
+	mux.HandleFunc("GET /api/v1/instructions/{id}", s.admin(s.getInstruction))
+	mux.HandleFunc("POST /api/v1/instructions/{id}/revisions", s.admin(s.createInstructionRevision))
+	mux.HandleFunc("POST /api/v1/instructions/{id}/dispatch", s.admin(s.dispatchInstruction))
 	mux.HandleFunc("GET /api/v1/jobs", s.admin(s.listJobs))
 	mux.HandleFunc("GET /api/v1/job-alerts", s.admin(s.listJobAlerts))
 	mux.HandleFunc("POST /api/v1/job-alerts/{id}/acknowledge", s.admin(s.acknowledgeJobAlert))
@@ -921,6 +926,28 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			status TEXT NOT NULL DEFAULT 'queued',
 			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)`,
+		`CREATE TABLE IF NOT EXISTS instructions (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			description TEXT NOT NULL DEFAULT '',
+			status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','dispatched','archived')),
+			created_by TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_instructions_status_updated ON instructions(status,updated_at DESC)`,
+		`CREATE TABLE IF NOT EXISTS instruction_revisions (
+			id TEXT PRIMARY KEY,
+			instruction_id TEXT NOT NULL REFERENCES instructions(id) ON DELETE RESTRICT,
+			revision_number INTEGER NOT NULL CHECK(revision_number>0),
+			action TEXT NOT NULL,
+			payload_json TEXT NOT NULL DEFAULT '{}',
+			created_by TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			UNIQUE(instruction_id,revision_number),
+			UNIQUE(instruction_id,id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_instruction_revisions_history ON instruction_revisions(instruction_id,revision_number DESC)`,
 		`CREATE TABLE IF NOT EXISTS job_targets (
 			job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
 			device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
@@ -939,6 +966,18 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			PRIMARY KEY(job_id, device_id)
 		)`,
+		`CREATE TABLE IF NOT EXISTS instruction_dispatches (
+			id TEXT PRIMARY KEY,
+			instruction_id TEXT NOT NULL REFERENCES instructions(id) ON DELETE RESTRICT,
+			revision_id TEXT NOT NULL,
+			job_id TEXT NOT NULL UNIQUE REFERENCES jobs(id) ON DELETE RESTRICT,
+			created_by TEXT NOT NULL DEFAULT '',
+			dispatched_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			FOREIGN KEY(instruction_id,revision_id)
+				REFERENCES instruction_revisions(instruction_id,id) ON DELETE RESTRICT
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_instruction_dispatches_history
+			ON instruction_dispatches(instruction_id,dispatched_at DESC)`,
 		`CREATE TABLE IF NOT EXISTS job_force_cancel_requests (
 			id TEXT PRIMARY KEY,
 			job_id TEXT NOT NULL UNIQUE REFERENCES jobs(id) ON DELETE CASCADE,
@@ -1061,6 +1100,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (20)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (21)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (22)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (23)`,
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
@@ -2321,12 +2361,7 @@ func (s *Server) createJob(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	allowed := map[string]bool{
-		"inventory.refresh": true, "patch.scan": true, "patch.install": true,
-		"configuration.apply": true,
-		"service.control": true, "device.reboot": true, "device.shutdown": true, "agent.update": true,
-	}
-	if !allowed[in.Action] || len(in.DeviceIDs) > 10000 || len(in.GroupIDs) > 500 ||
+	if !supportedInstructionAction(in.Action) || len(in.DeviceIDs) > 10000 || len(in.GroupIDs) > 500 ||
 		(len(in.DeviceIDs) == 0 && len(in.GroupIDs) == 0) {
 		write(w, http.StatusBadRequest, response{"error": "invalid_action_or_targets"})
 		return
@@ -3635,8 +3670,14 @@ func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
 	} else {
 		forceCancelAvailable=activeTargets>0
 	}
+	instructionSummary, err := loadInstructionDispatchSummary(r.Context(), s.db, r.PathValue("id"))
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "job_instruction_read_failed"})
+		return
+	}
 	write(w, http.StatusOK, response{
 		"job_id": r.PathValue("id"), "action": action, "status": status,
+		"instruction": instructionSummary,
 		"groups": groups, "executions": items, "progress_events": progressEvents,
 		"force_cancel":forceCancel,"force_cancel_available":forceCancelAvailable,
 	})
