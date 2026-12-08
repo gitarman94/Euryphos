@@ -4838,3 +4838,9 @@ The delivery TTL duration/default/configuration and maximum offline trust-snapsh
 Server PR #50 merged the authenticated endpoint certificate renewal staging API. Review against the canonical DEC-003 entry found a policy mismatch: DEC-003 approves a customer-configurable 90-day renewal eligibility default and 365-day leaf lifetime default, while the staged renewal handler currently uses a hard-coded 30-day window. Server issue #106 tracks policy/configuration alignment.
 
 The Agent-side staged replacement client is not yet implemented on current Agent main. Agent issue #47 tracks reimplementation against the current Agent architecture; old Agent PR #11 is reference only and must not be merged. Keep staging separate from proof-of-possession activation/cutover and revocation.
+
+## 2026-12-08 — P0.3.3 Server delivery-expiry enforcement merged
+
+Server PR #104 is merged to main (squash commit `34b9202d2de25b3b5bb1fc07414fe50b5fd66cc8`). It adds the optional `jobs.delivery_ttl_seconds` setting (disabled by default; only an explicitly configured positive whole-number duration enables expiry), signs absolute claim expiry with the active trusted ML-DSA instruction-signing key, binds expiry and signer metadata to the claimed target, and enforces expiry/signer status again at durable Agent acceptance. Late acceptance and revoked-signer outcomes are persisted as expired, audited and reflected in job aggregates. The PR's Go validation, supply-chain and pinned-NATS live-enrollment workflows all passed.
+
+P0.3.3 is implemented on Server main, but the cross-repository P0.3.1/#95 and P0.3.2/#96 milestones remain open until the paired Agent signed-manifest verification, restart/replay, expiry-boundary and broker redelivery qualification is complete. Delivery TTL remains disabled by default until an owner-approved duration is explicitly configured; do not infer a default from execution timeouts.
