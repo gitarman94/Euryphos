@@ -63,6 +63,13 @@ func (s *Server) acceptJob(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusConflict, response{"error": "stale_job_claim"})
 		return
 	}
+	if deliveryExpiresAt != "" && !agentSupportsSignedDeliveryExpiry(r) {
+		write(w, http.StatusUpgradeRequired, response{
+			"error": "agent_upgrade_required",
+			"required_capability": signedDeliveryExpiryCapability,
+		})
+		return
+	}
 
 	// The Agent persists a stable acceptance ID and timestamp before sending
 	// this request. If the reply is lost, the same exact record is safe to
@@ -84,13 +91,6 @@ func (s *Server) acceptJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if deliveryExpiresAt != "" {
-		if !agentSupportsSignedDeliveryExpiry(r) {
-			write(w, http.StatusUpgradeRequired, response{
-				"error": "agent_upgrade_required",
-				"required_capability": signedDeliveryExpiryCapability,
-			})
-			return
-		}
 		expiresAt, err := parseStoredDeliveryExpiry(deliveryExpiresAt)
 		if err != nil {
 			write(w, http.StatusInternalServerError, response{"error": "job_delivery_expiry_invalid"})
