@@ -880,7 +880,7 @@ func TestNATSJobForceCancelEnvelopesAndOutboxSubjectAreStrict(t *testing.T) {
 	if _,err:=decodeNATSJobForceCancelMessage(append(append([]byte(nil),payload...),[]byte("{}")...));err==nil{t.Fatal("trailing JSON was accepted")}
 	invalid:=message;invalid.Reason=strings.Repeat("x",maxNATSJobForceCancelReason+1)
 	if _,err:=encodeNATSJobForceCancelMessage(invalid);err==nil{t.Fatal("oversized Force cancel reason was accepted")}
-	if _,err:=natsJobForceCancelSubject("not-a-device");err==nil{t.Fatal("unsafe Force cancel subject identity was accepted")}
+	if _,err:=natsJobForceCancelSubject("bad.device");err==nil{t.Fatal("unsafe Force cancel subject identity was accepted")}
 
 	result:=natsJobForceCancelResultMessage{
 		ProtocolVersion:natsWorkMessageVersion,Type:natsJobForceCancelResultType,
