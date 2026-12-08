@@ -3,6 +3,7 @@ name: NATS Agent bootstrap integration
 on:
   push:
     branches:
+      - main
       - feature/nats-agent-server-e2e
   pull_request:
     paths:
