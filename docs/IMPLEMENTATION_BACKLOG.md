@@ -67,18 +67,17 @@ Transport or privilege changes require negative-path and restart/replay regressi
 
 ### P0.3 — Correct instruction lifecycle before expanding execution
 
-**Implemented and merged:** claim-bound durable acceptance (Server #97 / Agent #40); protected ML-DSA-87 signer custody, initialization and audited trust registry (Server #98–#101); canonical signing and Agent verification/trust sync (Server #102–#103 / Agent #41–#43); Server signed-expiry enforcement (Server #104); Agent capability over device mTLS (Agent #44); and Setup signer registration/activation/rotation/revocation through a scoped Maintenance→Setup handoff (Server #111). Private signer seeds remain in protected Server PKI storage. Delivery TTL stays disabled unless a positive value is explicitly configured.
+**Implemented:** durable claim acceptance; protected ML-DSA-87 signer custody and audited trust registry; canonical signed expiry; Agent mTLS trust sync, encrypted persistence and claim verification; Server acceptance enforcement; and Setup-controlled registration, activation, rotation and revocation. Signer private seeds remain in protected Server storage. Delivery TTL remains opt-in.
 
-**P0.3.1 / Server #95 — COMPLETE:** Server #109 and Agent #49 add deterministic just-before/at/after expiry tests using injected clocks. The paired actual Agent + Server + pinned-NATS test covers lost receipts, Agent/broker/Server restart and replay. Required Server and Agent workflows passed. #95 is closed.
+**P0.3.1 / #95 — COMPLETE:** deterministic expiry-boundary tests and paired pinned-NATS lost-acknowledgement, restart and replay qualification passed; #95 is closed.
 
-**P0.3.2 / Server #96 — remaining acceptance**
-- Test Agent trust removal/revocation across refresh, reconnect and encrypted-journal restart; prove stale trust responses cannot reintroduce a retired signer. Agent PR #52 is merged and CI-green; it verifies trust removal/revocation across encrypted-journal restart and rejects stale trust reintroduction. Agent PR #52's local trust-removal/restart regression and Server PR #116's device-mTLS trust-endpoint filtering test are both merged and CI-green. A real Server+Agent process-level rotation/revocation/claim integration run remains.
-- Qualify the Setup signer lifecycle on the reference Debian 13 target, including retries and restart during register, activate/rotate and revoke.
-- **Owner decision required:** maximum offline signer-trust age and fail-closed behavior. Do not invent a default. Connected Agents see revocation on authenticated refresh; offline Agents retain their last authenticated trust snapshot until reconnect.
-- Preserve private-key isolation and actor audit attribution. Never distribute or back up signer private seeds.
-- Keep delivery TTL separate from execution timeout and result retention.
+**P0.3.2 / #96 — OPEN only for:**
+- A real Server + Agent process-level rotation/revocation test through authenticated trust refresh and the actual claim path, including result and audit verification. Agent #52 covers local tombstones/restart; Server #116 covers the real mTLS trust endpoint.
+- Debian 13 Setup qualification for signer lifecycle retries and interrupted/restart recovery.
+- Owner decision on maximum offline trust age and fail-closed behavior. No default is assumed; offline Agents retain their last authenticated trust snapshot until reconnect.
+- Preserve key isolation and actor audit attribution. Never distribute or back up private signer seeds.
 
-P0.3 closes only after real Server+Agent signer-revocation/claim-path qualification, reference-host Setup qualification and the explicit offline-trust policy decision pass. Force Cancel host/race qualification is tracked separately.
+P0.3 closes when these three gates pass. Force Cancel host/race qualification is tracked separately.
 
 ### P0.4 — Rework existing data model and operator interface
 - Current Server schema centers on transitional generic `jobs/job_targets/job_alerts` rather than the complete first-class Questions, Actions, Tasks, Policies, Deployments and Results model with shared revisions. Signed delivery expiry and Force Cancel are implemented against the transitional job-target model; preserve those protections when moving to first-class objects rather than rebuilding or dropping them.
@@ -282,13 +281,11 @@ The P1.6 implementation sequence advances this platform-independent PKI/TLS work
 ## P3 — Modular server deployment and persistent messaging
 
 ### P3.1 Internal NATS messaging and broker placement
-- **Implemented:** NATS Server v2.15.3 packaging/service, protected role-separated configuration, Master mTLS client, authorized health-probe round trip, Setup activation/recovery transactions and narrow subject ACL.
-- NATS is the persistent Agent message switch and an independently scalable broker tier. Small deployment may co-locate Master, local SQLite and NATS; larger deployments separate broker nodes/clusters from the Master.
-- **Remaining:** implement Agent-facing WSS/TLS listener on TCP 443, DEC-088 TLS 1.3/PQC profile, standard DNS SAN + exact SPIFFE verification, per-device mTLS/revocation, restricted bootstrap, per-device subjects, Master publishers/subscribers, external broker advertisement, NATS gateways/optional leaf nodes, health monitoring, reconnect/replay and qualification.
-- Keep SQLite or the selected supported SQL backend as the durable source of truth for business state. Broker messages must not be treated as proof that an operation was received or completed.
-- **OWNER-APPROVED TARGET (DEC-053, Agent edge transport refined by DEC-085):** Agents connect outbound to NATS over WSS/TLS on TCP 443 using unique revocable device identities and strict per-device subject permissions. The Master publishes commands/jobs/policies and consumes Agent events/results through NATS. Private Server-to-broker and broker-cluster links use native NATS/TLS. No polling or inbound endpoint connections.
-- JetStream is the selected durable messaging layer for instructions, acknowledgements and results, with Object Store for chunked packages. Do not assume that one durable consumer per Agent is the correct topology; shard and benchmark stream/consumer design before implementation.
-- Acceptance: every approved internal message has an identity/authorization contract, bounded delivery/retry behavior, observable failure state and deterministic restart/recovery. Dedicated broker placement passes install, trust, health, restart, upgrade, rollback and network-failure qualification before Setup advertises it.
+- **Implemented:** NATS service/packaging, protected Master identity, auth-callout, loopback WSS, restricted bootstrap, device mTLS/ACLs, outbox/inbox and live Agent messaging.
+- **Remaining:** public WSS/DNS/SAN and external routing; installer NATS bootstrap default [#53]; routine claim/start/presence/inventory migration from HTTPS [P3.1.1e]; Debian 13 service and recovery qualification [#22]; and later broker placement/cluster lifecycle.
+- SQLite remains the durable business source of truth; broker delivery alone is not proof of receipt or completion. Agents remain outbound-only and use unique revocable identities.
+- **Approved target:** NATS WSS/TLS on TCP 443 at the Agent edge; native NATS/TLS for private links. JetStream provides durable instructions, acknowledgements and results; Object Store holds immutable chunked policy/instruction content. Benchmark stream/consumer topology before scaling.
+- Advertise remote broker placement only after Setup supports trust, health, restart, upgrade, rollback and network-failure recovery.
 
 ### P3.1.1 — Agent bootstrap, device certificates, NATS push and check-in
 
