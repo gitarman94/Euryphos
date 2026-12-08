@@ -1023,6 +1023,10 @@ func (a *setupApp) ensureInstructionSigningKey(w http.ResponseWriter, r *http.Re
 		writeSetupPKIError(w, http.StatusConflict, err)
 		return
 	}
+	if capability.client != target {
+		writeSetupPKIError(w, http.StatusConflict, errors.New("the verified SSH target changed while preparing instruction signer setup"))
+		return
+	}
 	receipt, err := runSetupInstructionSigningKeyHelper(target, input.KeyID, useSudo)
 	if err != nil {
 		writeSetupPKIError(w, http.StatusBadGateway, err)
@@ -1080,6 +1084,10 @@ func (a *setupApp) activateInstructionSigningKey(w http.ResponseWriter, r *http.
 		writeSetupPKIError(w, http.StatusConflict, err)
 		return
 	}
+	if capability.client != target {
+		writeSetupPKIError(w, http.StatusConflict, errors.New("the verified SSH target changed during signer activation"))
+		return
+	}
 	request, _ := json.Marshal(setupInstructionSigningOperationRequest{
 		CapabilityToken: capability.token, DeploymentID: capability.deploymentID,
 		MasterNodeID: capability.masterNodeID, KeyID: input.KeyID,
@@ -1125,6 +1133,10 @@ func (a *setupApp) revokeInstructionSigningKey(w http.ResponseWriter, r *http.Re
 	target, _, err := a.setupPKITarget()
 	if err != nil {
 		writeSetupPKIError(w, http.StatusConflict, err)
+		return
+	}
+	if capability.client != target {
+		writeSetupPKIError(w, http.StatusConflict, errors.New("the verified SSH target changed during signer revocation"))
 		return
 	}
 	request, _ := json.Marshal(setupInstructionSigningOperationRequest{
