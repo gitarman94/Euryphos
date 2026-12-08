@@ -671,7 +671,7 @@ func recordNATSJobHeartbeat(ctx context.Context, db *sql.DB, heartbeat natsJobHe
 	if currentClaim != heartbeat.ClaimID {
 		return http.StatusConflict, "", "stale_job_claim"
 	}
-	if status != "running" {
+	if status != "running" && status != "cancel_requested" {
 		return http.StatusConflict, "", "job_target_not_running"
 	}
 	if int64(heartbeat.Sequence) <= lastSequence {
@@ -682,7 +682,7 @@ func recordNATSJobHeartbeat(ctx context.Context, db *sql.DB, heartbeat natsJobHe
 	}
 	result, err := tx.ExecContext(ctx,
 		"UPDATE job_targets SET updated_at=CURRENT_TIMESTAMP,last_heartbeat_sequence=? "+
-			"WHERE job_id=? AND device_id=? AND claim_id=? AND status='running' AND last_heartbeat_sequence<?",
+			"WHERE job_id=? AND device_id=? AND claim_id=? AND status IN ('running','cancel_requested') AND last_heartbeat_sequence<?",
 		int64(heartbeat.Sequence), heartbeat.JobID, heartbeat.DeviceID, heartbeat.ClaimID, int64(heartbeat.Sequence),
 	)
 	if err != nil {
@@ -700,7 +700,7 @@ func recordNATSJobHeartbeat(ctx context.Context, db *sql.DB, heartbeat natsJobHe
 			"SELECT status,COALESCE(claim_id,''),last_heartbeat_sequence FROM job_targets WHERE job_id=? AND device_id=?",
 			heartbeat.JobID, heartbeat.DeviceID,
 		).Scan(&currentStatus, &latestClaim, &latestSequence); readErr == nil &&
-			currentStatus == "running" && latestClaim == heartbeat.ClaimID &&
+			(currentStatus == "running" || currentStatus == "cancel_requested") && latestClaim == heartbeat.ClaimID &&
 			latestSequence >= int64(heartbeat.Sequence) {
 			if err := tx.Commit(); err != nil {
 				return http.StatusInternalServerError, "", "job_heartbeat_commit_failed"
@@ -743,7 +743,7 @@ func recordNATSJobProgress(ctx context.Context, db *sql.DB, progress natsJobProg
 	if currentClaim != progress.ClaimID {
 		return http.StatusConflict, "", "stale_job_claim"
 	}
-	if targetStatus != "running" {
+	if targetStatus != "running" && targetStatus != "cancel_requested" {
 		return http.StatusConflict, "", "job_target_not_running"
 	}
 	if int64(progress.Sequence) <= lastSequence {
@@ -773,7 +773,7 @@ func recordNATSJobProgress(ctx context.Context, db *sql.DB, progress natsJobProg
 	}
 	result, err := tx.ExecContext(ctx,
 		"UPDATE job_targets SET last_progress_sequence=?,updated_at=CURRENT_TIMESTAMP "+
-			"WHERE job_id=? AND device_id=? AND claim_id=? AND status='running' AND last_progress_sequence<?",
+			"WHERE job_id=? AND device_id=? AND claim_id=? AND status IN ('running','cancel_requested') AND last_progress_sequence<?",
 		int64(progress.Sequence),progress.JobID,progress.DeviceID,progress.ClaimID,int64(progress.Sequence),
 	)
 	if err != nil {
