@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/mldsa"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -29,6 +30,7 @@ import (
 	"github.com/gitarman94/euryphos/internal/natsclient"
 	"github.com/gitarman94/euryphos/internal/natsconfig"
 	"github.com/gitarman94/euryphos/internal/pki"
+	"github.com/gitarman94/euryphos/internal/signing"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nkeys"
 )
@@ -1174,46 +1176,42 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 
 	var allowJobClaims atomic.Bool
+	// Seed active and retiring signer trust before the real Agent process starts.
+	activeSigner, err := mldsa.GenerateKey(mldsa.MLDSA87())
+	if err != nil { t.Fatal(err) }
+	retiringSigner, err := mldsa.GenerateKey(mldsa.MLDSA87())
+	if err != nil { t.Fatal(err) }
+	const activeSignerID = "p03-active-signer"
+	const retiringSignerID = "p03-retiring-signer"
+	insertTrustedKeyForTest(t, server, activeSignerID, activeSigner.PublicKey().Bytes(), "active", time.Now().UTC())
+	insertTrustedKeyForTest(t, server, retiringSignerID, retiringSigner.PublicKey().Bytes(), "retiring", time.Now().UTC().Add(-time.Minute))
+	configManager, err := NewConfigManager(dbCtx, db)
+	if err != nil { t.Fatalf("initialize integration Server settings: %v", err) }
+	if _, err := configManager.Set(dbCtx, "jobs.delivery_ttl_seconds", "120", "integration-test"); err != nil { t.Fatalf("enable signed delivery expiry: %v", err) }
+	server.config = configManager
 	apiMux := http.NewServeMux()
-	apiMux.HandleFunc("POST /api/v1/devices/{id}/heartbeat", func(w http.ResponseWriter, r *http.Request) {
-		server.deviceAuth(server.heartbeat)(w, r)
-	})
-	apiMux.HandleFunc("POST /api/v1/devices/{id}/inventory", func(w http.ResponseWriter, r *http.Request) {
-		server.deviceAuth(server.inventory)(w, r)
-	})
-	apiMux.HandleFunc("GET /api/v1/devices/{id}/force-cancellations", func(w http.ResponseWriter, r *http.Request) {
-		server.deviceAuth(server.deviceForceCancellations)(w, r)
-	})
-	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/force-cancel-result", func(w http.ResponseWriter, r *http.Request) {
-		server.deviceAuth(server.jobForceCancelResult)(w, r)
-	})
-	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/result", func(w http.ResponseWriter, r *http.Request) {
-		server.deviceAuth(server.jobResult)(w, r)
-	})
-	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/progress", func(w http.ResponseWriter, r *http.Request) {
-		server.deviceAuth(server.jobProgress)(w, r)
-	})
-	apiMux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", func(w http.ResponseWriter, r *http.Request) {
-		if !allowJobClaims.Load() {
-			server.deviceAuth(func(w http.ResponseWriter, r *http.Request) {
-				write(w, http.StatusOK, response{"job": nil})
-			})(w, r)
-			return
-		}
-		server.deviceAuth(server.nextJob)(w, r)
-	})
-	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/accept", func(w http.ResponseWriter, r *http.Request) {
-		server.deviceAuth(server.acceptJob)(w, r)
-	})
+	apiMux.HandleFunc("POST /api/v1/devices/{id}/heartbeat", server.deviceMTLSAuth(server.heartbeat))
+	apiMux.HandleFunc("POST /api/v1/devices/{id}/inventory", server.deviceMTLSAuth(server.inventory))
+	apiMux.HandleFunc("GET /api/v1/devices/{id}/instruction-signing-keys", server.deviceMTLSAuth(server.deviceInstructionSigningKeys))
+	apiMux.HandleFunc("GET /api/v1/devices/{id}/force-cancellations", server.deviceMTLSAuth(server.deviceForceCancellations))
+	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/force-cancel-result", server.deviceMTLSAuth(server.jobForceCancelResult))
+	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/result", server.deviceMTLSAuth(server.jobResult))
+	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/progress", server.deviceMTLSAuth(server.jobProgress))
+	apiMux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", server.deviceMTLSAuth(func(w http.ResponseWriter, r *http.Request) {
+		if !allowJobClaims.Load() { write(w, http.StatusOK, response{"job": nil}); return }
+		server.nextJob(w, r)
+	}))
+	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/accept", server.deviceMTLSAuth(server.acceptJob))
 	apiCertificate, err := tls.X509KeyPair(serverChain, serverRequest.PrivateKeyPEM)
 	if err != nil {
 		t.Fatalf("load test HTTPS API certificate: %v", err)
 	}
 	apiServer := httptest.NewUnstartedServer(apiMux)
+	apiClientRoots := x509.NewCertPool()
+	if !apiClientRoots.AppendCertsFromPEM(root.CertificatePEM) { t.Fatal("load endpoint device CA for mTLS test API") }
 	apiServer.TLS = &tls.Config{
-		MinVersion:       tls.VersionTLS13,
-		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
-		Certificates:     []tls.Certificate{apiCertificate},
+		MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
+		Certificates: []tls.Certificate{apiCertificate}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: apiClientRoots,
 	}
 	apiServer.StartTLS()
 	defer apiServer.Close()
@@ -1228,6 +1226,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 	forceCancelAgentConfig["server_url"] = apiServer.URL
 	forceCancelAgentConfig["server_ca_file"] = rootsPath
+	forceCancelAgentConfig["agent_api_url"] = apiServer.URL
 	forceCancelAgentConfig["interval_seconds"] = 5
 	forceCancelAgentConfig["random_stagger_seconds"] = 0
 	updatedAgentConfig, err := json.Marshal(forceCancelAgentConfig)
@@ -1281,6 +1280,47 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	go func() { agentRuntimeWait <- agentRuntimeCommand.Wait() }()
 	waitForAgentOutputAfter(t, &agentRuntimeOutput, forceCancelAgentOutputOffset,
 		[]string{"device certificate session connected"}, agentRuntimeWait, 15*time.Second)
+
+	// Confirm the real Agent has persisted its initial trust snapshot over device mTLS.
+	trustDeadline := time.Now().Add(15 * time.Second)
+	for {
+		stateDB, openErr := sql.Open("sqlite", agentStateDBPath)
+		if openErr != nil { t.Fatalf("open Agent state for signer trust check: %v", openErr) }
+		var trustRows int
+		queryErr := stateDB.QueryRowContext(dbCtx, "SELECT count(*) FROM encrypted_state WHERE state_key='instruction_signing.trust'").Scan(&trustRows)
+		_ = stateDB.Close()
+		if queryErr != nil { t.Fatalf("inspect encrypted Agent signer trust state: %v", queryErr) }
+		if trustRows == 1 { break }
+		if time.Now().After(trustDeadline) { t.Fatal("Agent did not persist its initial device-mTLS signer trust snapshot") }
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	// Revoke the retiring signer. The test signer models a stale in-flight delivery created just before revocation became visible.
+	revokedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := db.ExecContext(dbCtx, "UPDATE instruction_signing_keys SET status='revoked',revoked_at=?,updated_at=? WHERE key_id=?", revokedAt, revokedAt, retiringSignerID); err != nil { t.Fatalf("revoke retiring signer: %v", err) }
+	server.testInstructionExpirySigner = func(ctx context.Context, tx *sql.Tx, manifest signing.InstructionExpiryManifest) (signedInstructionExpiry, error) {
+		manifestBytes, detached, signErr := signing.SignInstructionExpiry(retiringSigner, retiringSignerID, manifest)
+		if signErr != nil { return signedInstructionExpiry{}, signErr }
+		return signedInstructionExpiry{Manifest: manifestBytes, Signature: detached}, nil
+	}
+	const revokedDeliveryJobID = "17171717-1717-4717-8717-171717171717"
+	if _, err := db.ExecContext(dbCtx, "INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'queued')", revokedDeliveryJobID, "inventory.refresh", "{}"); err != nil { t.Fatalf("create stale-signer job: %v", err) }
+	if _, err := db.ExecContext(dbCtx, "INSERT INTO job_targets(job_id,device_id,status) VALUES(?,?,'queued')", revokedDeliveryJobID, saved.DeviceID); err != nil { t.Fatalf("create stale-signer target: %v", err) }
+	allowJobClaims.Store(true)
+	waitForAgentOutput(t, &agentRuntimeOutput, "reject job claim with invalid signed delivery expiry", agentRuntimeWait, 15*time.Second)
+
+	var targetStatus, claimID, acceptedAt, acceptanceID, signerID string
+	if err := db.QueryRowContext(dbCtx, "SELECT status,COALESCE(claim_id,''),COALESCE(accepted_at,''),COALESCE(acceptance_id,''),COALESCE(delivery_signer_key_id,'') FROM job_targets WHERE job_id=? AND device_id=?", revokedDeliveryJobID, saved.DeviceID).Scan(&targetStatus, &claimID, &acceptedAt, &acceptanceID, &signerID); err != nil { t.Fatalf("read stale-signer target: %v", err) }
+	if targetStatus != "received" || claimID == "" || acceptedAt != "" || acceptanceID != "" || signerID != retiringSignerID {
+		t.Fatalf("Agent crossed acceptance for revoked signer: status=%q claim=%q accepted_at=%q acceptance_id=%q signer=%q", targetStatus, claimID, acceptedAt, acceptanceID, signerID)
+	}
+	var acceptanceAudit int
+	if err := db.QueryRowContext(dbCtx, "SELECT count(*) FROM audit_log WHERE event_type='job.execution.accepted' AND target_id=?", revokedDeliveryJobID).Scan(&acceptanceAudit); err != nil { t.Fatal(err) }
+	if acceptanceAudit != 0 { t.Fatalf("revoked-signer claim generated %d acceptance audit events", acceptanceAudit) }
+	if _, err := db.ExecContext(dbCtx, "UPDATE job_targets SET status='cancelled',error='integration_fixture_retired',result='{}' WHERE job_id=? AND device_id=?", revokedDeliveryJobID, saved.DeviceID); err != nil { t.Fatalf("retire stale-signer target: %v", err) }
+	if _, err := db.ExecContext(dbCtx, "UPDATE jobs SET status='completed_with_errors' WHERE id=?", revokedDeliveryJobID); err != nil { t.Fatalf("retire stale-signer job: %v", err) }
+	server.testInstructionExpirySigner = nil
+	server.config = nil
 
 	// Exercise the paired Force Cancel path against the actual Agent process,
 	// authenticated per-device NATS session, durable Server outbox and
