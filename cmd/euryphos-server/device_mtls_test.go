@@ -189,12 +189,93 @@ func TestDeviceMTLSAuthChecksCurrentCRLAndIssuerBinding(t *testing.T) {
 	if wrongIssuer.Code != http.StatusUnauthorized { t.Fatalf("wrong issuer material status=%d", wrongIssuer.Code) }
 }
 
+func TestDeviceMTLSCRLDistributionRequiresActiveDeviceAndReturnsOnlySignedPublicMaterial(t *testing.T) {
+	now := time.Now().UTC()
+	const deviceID = "device_mtls_crl_distribution"
+	cert := newDeviceMTLSTestPKI(t, deviceID, now)
+	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
+	defer cleanup()
+	addDeviceMTLSCertificateRecord(t, server, deviceID, cert, now)
+
+	handler := deviceMTLSRoutes(server)
+	request := httptest.NewRequest(http.MethodGet,
+		"/api/v1/devices/"+deviceID+"/identity/revocation-list", nil)
+	request.SetPathValue("id", deviceID)
+	request.TLS = &tls.ConnectionState{
+		PeerCertificates: []*x509.Certificate{cert.leaf, cert.issuer, cert.root},
+		VerifiedChains: [][]*x509.Certificate{{cert.leaf, cert.issuer, cert.root}},
+	}
+	request.Header.Set("Authorization", "Bearer should-not-be-used")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("authenticated CRL distribution status=%d body=%s", response.Code, response.Body.String())
+	}
+	var got deviceCertificateRevocationListResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode CRL distribution response: %v", err)
+	}
+	if got.ProtocolVersion != 1 || got.Status != "current" || got.Number != "1" ||
+		got.RevokedCount != 0 || !got.NextUpdate.After(now) {
+		t.Fatalf("CRL distribution metadata is incomplete or invalid: %+v", got)
+	}
+	if strings.TrimSpace(got.IssuerCertificatePEM) == "" || got.CRLPEM != string(cert.crlPEM) ||
+		got.IssuerCertificatePEM != string(cert.issuerPEM) {
+		t.Fatal("CRL distribution did not return the current public CRL and direct issuer")
+	}
+	if strings.Contains(response.Body.String(), "PRIVATE KEY") {
+		t.Fatal("CRL distribution exposed private key material")
+	}
+
+	unauthenticated := httptest.NewRequest(http.MethodGet,
+		"/api/v1/devices/"+deviceID+"/identity/revocation-list", nil)
+	unauthenticated.SetPathValue("id", deviceID)
+	denied := httptest.NewRecorder()
+	handler.ServeHTTP(denied, unauthenticated)
+	if denied.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated CRL distribution status=%d, want 401", denied.Code)
+	}
+}
+
+func TestDeviceMTLSCRLDistributionFailsClosedForStaleOrMalformedCRL(t *testing.T) {
+	now := time.Now().UTC()
+	const deviceID = "device_mtls_crl_distribution_invalid"
+	cert := newDeviceMTLSTestPKI(t, deviceID, now)
+	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
+	defer cleanup()
+	addDeviceMTLSCertificateRecord(t, server, deviceID, cert, now)
+	handler := deviceMTLSRoutes(server)
+	request := newDeviceMTLSRequest(deviceID, cert, true)
+
+	staleCRL, err := pki.CreateCertificateRevocationList(cert.issuerPEM, cert.intermediateKey, nil,
+		big.NewInt(2), now.Add(-2*time.Hour), now.Add(-time.Hour))
+	if err != nil { t.Fatal(err) }
+	server.deviceMTLSRevocationMaterial = func() ([]byte, []byte, error) {
+		return cert.issuerPEM, staleCRL, nil
+	}
+	stale := httptest.NewRecorder()
+	handler.ServeHTTP(stale, request.Clone(context.Background()))
+	if stale.Code != http.StatusUnauthorized && stale.Code != http.StatusServiceUnavailable {
+		t.Fatalf("stale CRL was not rejected: status=%d body=%s", stale.Code, stale.Body.String())
+	}
+
+	server.deviceMTLSRevocationMaterial = func() ([]byte, []byte, error) {
+		return cert.issuerPEM, []byte("not a CRL"), nil
+	}
+	malformed := httptest.NewRecorder()
+	handler.ServeHTTP(malformed, request.Clone(context.Background()))
+	if malformed.Code != http.StatusUnauthorized && malformed.Code != http.StatusServiceUnavailable {
+		t.Fatalf("malformed CRL was not rejected: status=%d body=%s", malformed.Code, malformed.Body.String())
+	}
+}
+
 func TestDeviceMTLSRoutesExposeOnlyAgentOperations(t *testing.T) {
 	server := &Server{db: nil}
 	handler := deviceMTLSRoutes(server)
 	for _, test := range []struct{ method, path string; want int }{
 		{http.MethodPost, "/api/v1/enrollment", http.StatusNotFound},
 		{http.MethodGet, "/api/v1/devices", http.StatusNotFound},
+		{http.MethodGet, "/api/v1/devices/device-1/identity/revocation-list", http.StatusUnauthorized},
 		{http.MethodGet, "/login", http.StatusNotFound},
 		{http.MethodPost, "/api/v1/devices/device-1/revoke", http.StatusNotFound},
 	} {
