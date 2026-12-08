@@ -422,6 +422,13 @@ func TestNATSJobResultEnvelopeValidatesVersionClaimAndTerminalStatus(t *testing.
 		t.Fatal("unsupported job result protocol version was accepted")
 	}
 	message.ProtocolVersion = natsWorkMessageVersion
+	message.Status = "indeterminate"
+	indeterminatePayload, err := json.Marshal(message)
+	if err != nil { t.Fatal(err) }
+	indeterminateDecoded, err := decodeNATSJobResult(indeterminatePayload)
+	if err != nil || indeterminateDecoded.Status != "indeterminate" {
+		t.Fatalf("indeterminate NATS terminal result was rejected: result=%+v err=%v", indeterminateDecoded, err)
+	}
 	message.Status = "started"
 	if encoded, err := json.Marshal(message); err != nil {
 		t.Fatal(err)

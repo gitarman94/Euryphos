@@ -3170,9 +3170,19 @@ func TestJobResultAcceptsIndeterminateCrashRecoveryOutcome(t *testing.T) {
 		"device-indeterminate-token",
 		`{"claim_id":"`+delivery.Job.ClaimID+`","status":"indeterminate","error":"agent_interrupted_outcome_unknown","result":{"message":"Agent restarted during execution"}}`,
 		http.StatusOK)
-	var status string
+	var status, jobStatus string
 	if err := db.QueryRow("SELECT status FROM job_targets WHERE job_id=? AND device_id='device-indeterminate'", job.JobID).Scan(&status); err != nil { t.Fatal(err) }
 	if status != "indeterminate" { t.Fatalf("target status = %q, want indeterminate", status) }
+	if err := db.QueryRow("SELECT status FROM jobs WHERE id=?", job.JobID).Scan(&jobStatus); err != nil { t.Fatal(err) }
+	if jobStatus != "completed_with_errors" { t.Fatalf("aggregate job status = %q, want completed_with_errors", jobStatus) }
+	var auditOutcome, auditDetails string
+	if err := db.QueryRow("SELECT outcome,details_json FROM audit_log WHERE event_type='job.execution.result' AND target_id=?", job.JobID).Scan(&auditOutcome, &auditDetails); err != nil { t.Fatal(err) }
+	if auditOutcome != "indeterminate" { t.Fatalf("job result audit outcome = %q, want indeterminate", auditOutcome) }
+	var details map[string]any
+	if err := json.Unmarshal([]byte(auditDetails), &details); err != nil { t.Fatal(err) }
+	if details["error"] != "agent_interrupted_outcome_unknown" || details["claim_id"] != delivery.Job.ClaimID {
+		t.Fatalf("job result audit details lost stable error or claim identity: %#v", details)
+	}
 }
 
 
