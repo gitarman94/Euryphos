@@ -2599,6 +2599,18 @@ func (s *Server) jobClaimResolution(w http.ResponseWriter, r *http.Request) {
 	}
 
 	journalAction := "retain"
+	cancelRequestID,cancelReason := "",""
+	cancelErr := s.db.QueryRowContext(r.Context(),`SELECT ct.request_id,cr.reason
+		FROM job_cancel_targets ct JOIN job_cancel_requests cr ON cr.id=ct.request_id
+		WHERE ct.job_id=? AND ct.device_id=? AND ct.claim_id=? AND ct.outcome='pending'
+		ORDER BY ct.created_at DESC LIMIT 1`,jobID,deviceID,claimID).Scan(&cancelRequestID,&cancelReason)
+	if cancelErr!=nil && !errors.Is(cancelErr,sql.ErrNoRows) {
+		write(w,http.StatusInternalServerError,response{"error":"job_cancel_claim_lookup_failed"})
+		return
+	}
+	if cancelRequestID!="" && currentClaim==claimID && targetStatus=="cancel_requested" {
+		journalAction="force_cancel"
+	}
 	switch {
 	case alertStatus == "resolved" && (resolution == "retry" || resolution == "mark_indeterminate"):
 		// An administrator explicitly resolved this exact claim. The audit row
@@ -2616,6 +2628,7 @@ func (s *Server) jobClaimResolution(w http.ResponseWriter, r *http.Request) {
 		"target_status": targetStatus, "current_claim_id": currentClaim,
 		"alert_status": alertStatus, "resolution": resolution,
 		"journal_action": journalAction, "reason": reason,
+		"cancel_request_id":cancelRequestID,"cancel_reason":cancelReason,
 	})
 }
 
@@ -3477,9 +3490,62 @@ func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusInternalServerError, response{"error": "job_progress_read_failed"})
 		return
 	}
+	cancelRows,err:=s.db.QueryContext(r.Context(),`SELECT id,requested_by,reason,status,created_at,updated_at
+		FROM job_cancel_requests WHERE job_id=? ORDER BY created_at DESC LIMIT 20`,r.PathValue("id"))
+	if err!=nil {
+		write(w,http.StatusInternalServerError,response{"error":"job_cancel_history_read_failed"})
+		return
+	}
+	cancellations:=[]map[string]any{}
+	for cancelRows.Next() {
+		var requestID,requestedBy,reason,requestStatus,createdAt,updatedAt string
+		if err:=cancelRows.Scan(&requestID,&requestedBy,&reason,&requestStatus,&createdAt,&updatedAt);err!=nil {
+			_ = cancelRows.Close()
+			write(w,http.StatusInternalServerError,response{"error":"job_cancel_history_read_failed"})
+			return
+		}
+		targetRows,err:=s.db.QueryContext(r.Context(),`SELECT device_id,claim_id,delivery_status,outcome,detail,created_at,received_at,resolved_at
+			FROM job_cancel_targets WHERE request_id=? ORDER BY device_id`,requestID)
+		if err!=nil {
+			_ = cancelRows.Close()
+			write(w,http.StatusInternalServerError,response{"error":"job_cancel_targets_read_failed"})
+			return
+		}
+		targets:=[]map[string]any{}
+		for targetRows.Next() {
+			var deviceID,claimID,deliveryStatus,outcome,detail,targetCreated string
+			var receivedAt,resolvedAt sql.NullString
+			if err:=targetRows.Scan(&deviceID,&claimID,&deliveryStatus,&outcome,&detail,&targetCreated,&receivedAt,&resolvedAt);err!=nil {
+				_ = targetRows.Close(); _ = cancelRows.Close()
+				write(w,http.StatusInternalServerError,response{"error":"job_cancel_targets_read_failed"})
+				return
+			}
+			targets=append(targets,map[string]any{
+				"device_id":deviceID,"claim_id":claimID,"delivery_status":deliveryStatus,"outcome":outcome,
+				"detail":detail,"created_at":targetCreated,"received_at":receivedAt.String,"resolved_at":resolvedAt.String,
+			})
+		}
+		if err:=targetRows.Err();err!=nil {
+			_ = targetRows.Close(); _ = cancelRows.Close()
+			write(w,http.StatusInternalServerError,response{"error":"job_cancel_targets_read_failed"})
+			return
+		}
+		_ = targetRows.Close()
+		cancellations=append(cancellations,map[string]any{
+			"request_id":requestID,"requested_by":requestedBy,"reason":reason,"status":requestStatus,
+			"created_at":createdAt,"updated_at":updatedAt,"targets":targets,
+		})
+	}
+	if err:=cancelRows.Err();err!=nil {
+		_ = cancelRows.Close()
+		write(w,http.StatusInternalServerError,response{"error":"job_cancel_history_read_failed"})
+		return
+	}
+	_ = cancelRows.Close()
 	write(w, http.StatusOK, response{
 		"job_id": r.PathValue("id"), "action": action, "status": status,
 		"groups": groups, "executions": items, "progress_events": progressEvents,
+		"cancellations":cancellations,
 	})
 }
 
