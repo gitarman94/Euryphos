@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"crypto/mldsa"
 	"math/big"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
@@ -202,5 +204,92 @@ func TestDeviceMTLSRoutesExposeOnlyAgentOperations(t *testing.T) {
 		if response.Code != test.want {
 			t.Errorf("%s %s status=%d want=%d", test.method, test.path, response.Code, test.want)
 		}
+	}
+}
+
+
+func TestDeviceInstructionSigningTrustPublishesOnlyActiveAndRetiringKeys(t *testing.T) {
+	now := time.Now().UTC()
+	const deviceID = "device_signing_trust_endpoint"
+	certificate := newDeviceMTLSTestPKI(t, deviceID, now)
+	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
+	defer cleanup()
+	addDeviceMTLSCertificateRecord(t, server, deviceID, certificate, now)
+
+	activeKey, err := mldsa.GenerateKey(mldsa.MLDSA87())
+	if err != nil {
+		t.Fatal(err)
+	}
+	retiringKey, err := mldsa.GenerateKey(mldsa.MLDSA87())
+	if err != nil {
+		t.Fatal(err)
+	}
+	revokedKey, err := mldsa.GenerateKey(mldsa.MLDSA87())
+	if err != nil {
+		t.Fatal(err)
+	}
+	insertDeliveryTestSigner(t, server.db, "endpoint-active", activeKey.PublicKey().Bytes(), "active")
+	insertDeliveryTestSigner(t, server.db, "endpoint-retiring", retiringKey.PublicKey().Bytes(), "retiring")
+	insertDeliveryTestSigner(t, server.db, "endpoint-revoked", revokedKey.PublicKey().Bytes(), "revoked")
+
+	request := httptest.NewRequest(http.MethodGet,
+		"/api/v1/devices/"+deviceID+"/instruction-signing-keys", nil)
+	request.TLS = &tls.ConnectionState{
+		PeerCertificates: []*x509.Certificate{certificate.leaf, certificate.issuer, certificate.root},
+		VerifiedChains: [][]*x509.Certificate{{certificate.leaf, certificate.issuer, certificate.root}},
+	}
+	handler := deviceMTLSRoutes(server)
+	first := httptest.NewRecorder()
+	handler.ServeHTTP(first, request)
+	if first.Code != http.StatusOK {
+		t.Fatalf("authenticated signer trust request returned %d: %s", first.Code, first.Body.String())
+	}
+	var initial deviceInstructionSigningKeysResponse
+	if err := json.Unmarshal(first.Body.Bytes(), &initial); err != nil {
+		t.Fatalf("decode initial signer trust response: %v", err)
+	}
+	if initial.ProtocolVersion != 1 || initial.DeviceID != deviceID {
+		t.Fatalf("unexpected signer trust response identity: %+v", initial)
+	}
+	if len(initial.Keys) != 2 || initial.Keys[0].KeyID != "endpoint-active" ||
+		initial.Keys[0].Status != "active" || initial.Keys[1].KeyID != "endpoint-retiring" ||
+		initial.Keys[1].Status != "retiring" {
+		t.Fatalf("trust endpoint did not return only active/retiring keys in priority order: %+v", initial.Keys)
+	}
+
+	// The Server's revocation transition immediately removes the key from the
+	// device-mTLS trust response. The Agent persists its own tombstone when it
+	// observes this reduced set (covered by Agent PR #52).
+	if _, err := server.db.ExecContext(request.Context(),
+		"UPDATE instruction_signing_keys SET status='revoked',revoked_at=?,updated_at=? WHERE key_id=? AND status='retiring'",
+		now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano), "endpoint-retiring"); err != nil {
+		t.Fatalf("revoke retiring instruction signer: %v", err)
+	}
+	secondRequest := httptest.NewRequest(http.MethodGet,
+		"/api/v1/devices/"+deviceID+"/instruction-signing-keys", nil)
+	secondRequest.TLS = request.TLS
+	second := httptest.NewRecorder()
+	handler.ServeHTTP(second, secondRequest)
+	if second.Code != http.StatusOK {
+		t.Fatalf("trust request after signer revocation returned %d: %s", second.Code, second.Body.String())
+	}
+	var afterRevocation deviceInstructionSigningKeysResponse
+	if err := json.Unmarshal(second.Body.Bytes(), &afterRevocation); err != nil {
+		t.Fatalf("decode post-revocation signer trust response: %v", err)
+	}
+	if len(afterRevocation.Keys) != 1 || afterRevocation.Keys[0].KeyID != "endpoint-active" ||
+		afterRevocation.Keys[0].Status != "active" {
+		t.Fatalf("revoked signer remained in the device trust response: %+v", afterRevocation.Keys)
+	}
+
+	// A bearer token is never a substitute for the device certificate on this
+	// endpoint, even when it matches the device's legacy enrollment token.
+	withoutCertificate := httptest.NewRequest(http.MethodGet,
+		"/api/v1/devices/"+deviceID+"/instruction-signing-keys", nil)
+	withoutCertificate.Header.Set("Authorization", "Bearer legacy-bearer")
+	denied := httptest.NewRecorder()
+	handler.ServeHTTP(denied, withoutCertificate)
+	if denied.Code != http.StatusUnauthorized {
+		t.Fatalf("bearer-only signer trust request returned %d, want 401: %s", denied.Code, denied.Body.String())
 	}
 }
