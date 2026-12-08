@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -21,7 +22,7 @@ func TestSignInstructionExpiryManifestUsesActiveProtectedSigner(t *testing.T) {
 	server, cleanup := newDeviceCertificateTestServer(t, "device_signer_test", "approved", "device-token", nil)
 	defer cleanup()
 
-	store, err := pki.NewProtectedStore(t.TempDir(), uint32(os.Getuid()), uint32(os.Getgid()), uint32(os.Getgid()))
+	store, err := pki.NewProtectedStore(filepath.Join(t.TempDir(), "pki"), uint32(os.Getuid()), uint32(os.Getgid()), uint32(os.Getgid()))
 	if err != nil {
 		t.Fatal(err)
 	}
