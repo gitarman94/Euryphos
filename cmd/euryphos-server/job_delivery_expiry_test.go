@@ -129,9 +129,12 @@ func TestNextJobReturnsManifestSignedForExactPersistedClaimExpiry(t *testing.T) 
 		t.Fatalf("nextJob did not return its signed delivery claim: %s", result.Body.String())
 	}
 
-	manifest, err := signing.ParseInstructionExpiry(responseData.Job.Manifest)
-	if err != nil {
-		t.Fatalf("parse returned canonical manifest: %v", err)
+	var manifest signing.InstructionExpiryManifest
+	if err := json.Unmarshal(responseData.Job.Manifest, &manifest); err != nil {
+		t.Fatalf("decode returned canonical manifest: %v", err)
+	}
+	if err := signing.VerifyCanonicalInstructionExpiry(responseData.Job.Manifest, manifest); err != nil {
+		t.Fatalf("returned manifest is not canonical: %v", err)
 	}
 	if manifest.DeviceID != deviceID || manifest.JobID != jobID || manifest.ClaimID != responseData.Job.ClaimID ||
 		responseData.Job.Signature.KeyID != keyID || responseData.Job.Signature.Purpose != signing.PurposeInstruction {
