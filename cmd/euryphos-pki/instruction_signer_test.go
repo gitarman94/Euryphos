@@ -5,12 +5,12 @@ package main
 import (
 	"bytes"
 	"crypto/mldsa"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"testing"
 
-	"github.com/gitarman94/euryphos/internal/pki"
 )
 
 func TestLoadOrCreateInstructionSigningKeyIsIdempotentAndPublicOnly(t *testing.T) {
@@ -92,4 +92,3 @@ func sha256ForTest(value []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-var _ = pki.PurposeBrowserHTTPS
