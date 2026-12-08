@@ -3,6 +3,7 @@
 package main
 
 import (
+	"strings"
 	"bytes"
 	"crypto/mldsa"
 	"crypto/sha256"
@@ -91,3 +92,15 @@ func sha256ForTest(value []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func TestInstructionSignerKeyIDRejectsPathAndShellCharacters(t *testing.T) {
+	for _, valid := range []string{"signer-2026-01", "deployment.master_1", "key.v2"} {
+		if err := validateInstructionSignerKeyID(valid); err != nil {
+			t.Errorf("valid signer key ID %q rejected: %v", valid, err)
+		}
+	}
+	for _, invalid := range []string{"", "../escape", "key;id", "$(id)", "bad/key", "has space", strings.Repeat("a", 65)} {
+		if err := validateInstructionSignerKeyID(invalid); err == nil {
+			t.Errorf("unsafe signer key ID %q accepted", invalid)
+		}
+	}
+}
