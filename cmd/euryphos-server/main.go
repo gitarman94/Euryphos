@@ -2544,6 +2544,23 @@ func recordJobForceCancelResult(ctx context.Context,db *sql.DB,request *http.Req
 func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 	const receiveLeaseMinutes = 10
 	deviceID := r.PathValue("id")
+	deliveryTTL, err := s.jobDeliveryTTL(r.Context())
+	if err != nil {
+		write(w, http.StatusServiceUnavailable, response{"error": "job_delivery_ttl_unavailable"})
+		return
+	}
+	if deliveryTTL > 0 && !s.requireSignedDeliveryCapability(w, r) {
+		return
+	}
+	now := time.Now().UTC()
+	var deliveryExpiry *time.Time
+	var deliveryExpiryText any
+	if deliveryTTL > 0 {
+		expiresAt := now.Add(deliveryTTL)
+		deliveryExpiry = &expiresAt
+		deliveryExpiryText = expiresAt.Format(time.RFC3339Nano)
+	}
+
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "job_claim_failed"})
@@ -2551,15 +2568,26 @@ func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 
-	// A delivery that was claimed but never completed is returned to the queue
-	// when this endpoint checks in again after the receive lease expires. Scope
-	// recovery to this device so an ordinary poll does not scan the whole fleet.
+	expiredJobs, err := expireUnacceptedDeliveryClaims(r.Context(), tx, r, deviceID, now)
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "job_delivery_expiry_recovery_failed"})
+		return
+	}
+	if err := refreshJobAggregatesForExpiredClaims(r.Context(), tx, expiredJobs); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "job_delivery_expiry_aggregation_failed"})
+		return
+	}
+
+	// Only unaccepted and not-yet-expired receives may return to the queue.
+	// A deadline that elapsed before durable acceptance is terminal; it must
+	// not be silently reissued with a new claim after the receive lease.
 	recovered, err := tx.ExecContext(r.Context(), `UPDATE job_targets
-		SET status = 'queued', claim_id = NULL, updated_at = CURRENT_TIMESTAMP
+		SET status = 'queued', claim_id = NULL, delivery_expires_at = NULL, updated_at = CURRENT_TIMESTAMP
 		WHERE device_id = ? AND status = 'received' AND accepted_at IS NULL
 			AND updated_at < datetime('now', ?)
+			AND (delivery_expires_at IS NULL OR julianday(delivery_expires_at) > julianday(?))
 			AND job_id IN (SELECT id FROM jobs WHERE status IN ('queued', 'running'))`,
-		deviceID, fmt.Sprintf("-%d minutes", receiveLeaseMinutes))
+		deviceID, fmt.Sprintf("-%d minutes", receiveLeaseMinutes), now.Format(time.RFC3339Nano))
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "job_lease_recovery_failed"})
 		return
@@ -2578,7 +2606,8 @@ func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 	// Each delivery attempt receives a unique claim ID. A response from a timed-out
 	// attempt cannot overwrite the outcome of a later reclaimed attempt.
 	err = tx.QueryRowContext(r.Context(), `UPDATE job_targets
-		SET status = 'received', claim_id = ?, attempt_count = attempt_count + 1,
+		SET status = 'received', claim_id = ?, delivery_expires_at = ?,
+			attempt_count = attempt_count + 1,
 			last_heartbeat_sequence = 0, last_progress_sequence = 0,
 			accepted_at = NULL, acceptance_id = NULL, acceptance_recorded_at = NULL,
 			updated_at = CURRENT_TIMESTAMP
@@ -2594,7 +2623,7 @@ func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 			ORDER BY j.created_at LIMIT 1
 		)
 		AND status = 'queued'
-		RETURNING job_id, attempt_count`, claimID, deviceID).Scan(&jobID, &attempt)
+		RETURNING job_id, attempt_count`, claimID, deliveryExpiryText, deviceID).Scan(&jobID, &attempt)
 	if errors.Is(err, sql.ErrNoRows) {
 		if err := tx.Commit(); err != nil {
 			write(w, http.StatusInternalServerError, response{"error": "job_claim_commit_failed"})
@@ -2613,13 +2642,28 @@ func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusInternalServerError, response{"error": "job_load_failed"})
 		return
 	}
+
+	jobResponse := response{
+		"id": jobID, "action": action, "payload": json.RawMessage(payload),
+		"claim_id": claimID, "attempt": attempt,
+	}
+	if deliveryExpiry != nil {
+		signed, err := s.signClaimDeliveryExpiry(r.Context(), tx, deviceID, jobID, claimID, *deliveryExpiry)
+		if err != nil {
+			log.Printf("cannot sign delivery expiry for job %s device %s claim %s: %v", jobID, deviceID, claimID, err)
+			write(w, http.StatusServiceUnavailable, response{"error": "job_delivery_signing_unavailable"})
+			return
+		}
+		jobResponse["delivery_expiry_required"] = true
+		jobResponse["delivery_expiry_manifest"] = json.RawMessage(signed.Manifest)
+		jobResponse["delivery_expiry_signature"] = signed.Signature
+	}
 	if err := tx.Commit(); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "job_claim_commit_failed"})
 		return
 	}
-	write(w, http.StatusOK, response{"job": map[string]any{"id": jobID, "action": action, "payload": json.RawMessage(payload), "claim_id": claimID, "attempt": attempt}})
+	write(w, http.StatusOK, response{"job": jobResponse})
 }
-
 
 func (s *Server) jobClaimResolution(w http.ResponseWriter, r *http.Request) {
 	deviceID, jobID, claimID := r.PathValue("id"), r.PathValue("job"), r.PathValue("claim")
