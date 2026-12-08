@@ -122,6 +122,10 @@ func (s *Server) setupRegisterInstructionSigningKey(w http.ResponseWriter, r *ht
 	if !decodeSetupInstructionSigningRequest(w, r, &in) {
 		return
 	}
+	if !loopbackRequest(r) {
+		write(w, http.StatusForbidden, response{"error": "setup_signer_requires_verified_ssh_loopback"})
+		return
+	}
 	registration := registerInstructionSigningKeyRequest{
 		KeyID: in.KeyID, Algorithm: in.Algorithm,
 		PublicKeyBase64: in.PublicKeyBase64, FingerprintSHA256: in.FingerprintSHA256,
@@ -204,6 +208,10 @@ func (s *Server) setupActivateInstructionSigningKey(w http.ResponseWriter, r *ht
 	if !decodeSetupInstructionSigningRequest(w, r, &in) {
 		return
 	}
+	if !loopbackRequest(r) {
+		write(w, http.StatusForbidden, response{"error": "setup_signer_requires_verified_ssh_loopback"})
+		return
+	}
 	if err := validateInstructionSigningKeyID(in.KeyID); err != nil {
 		write(w, http.StatusBadRequest, response{"error": "invalid_instruction_signing_key_id"})
 		return
@@ -284,6 +292,10 @@ func (s *Server) setupActivateInstructionSigningKey(w http.ResponseWriter, r *ht
 func (s *Server) setupRevokeInstructionSigningKey(w http.ResponseWriter, r *http.Request) {
 	var in setupInstructionSigningRequest
 	if !decodeSetupInstructionSigningRequest(w, r, &in) {
+		return
+	}
+	if !loopbackRequest(r) {
+		write(w, http.StatusForbidden, response{"error": "setup_signer_requires_verified_ssh_loopback"})
 		return
 	}
 	if err := validateInstructionSigningKeyID(in.KeyID); err != nil {
