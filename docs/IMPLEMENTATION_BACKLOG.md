@@ -13,7 +13,7 @@
 | **Product** | Early development; not production-ready |
 | **Core foundations** | Fleet inventory, groups, typed jobs, audit, local SQLite and PKI foundations |
 | **HTTPS** | Mandatory HTTPS-only ingress and first-run TLS are committed to `main`; all Server CI checks passed in run [47198769868](https://github.com/gitarman94/Euryphos/actions/runs/47198769868). Debian 13 clean-install/upgrade and recovery qualification remain |
-| **Agent messaging** | NATS bootstrap/identity, per-device WSS ACLs, durable notifications/results/progress, acceptance, signed expiry and Force Cancel are implemented. P0.3.1 paired expiry/restart/replay qualification is complete (#95 closed). The Linux installer still defaults to HTTPS bootstrap [#53]; ordinary presence, inventory, claim and start remain HTTPS; check-in/policy sync, XML config, public WSS and remaining Force Cancel host qualification are open |
+| **Agent messaging** | NATS bootstrap/identity, per-device WSS ACLs, durable notifications/results/progress, acceptance, signed expiry and Force Cancel are implemented. Agent commit [dc1ae10](https://github.com/gitarman94/Euryphos-Agent/commit/dc1ae10db6fae00c6b2b35b82b1d82b30988ec9b) switches the Linux installer to NATS-only enrollment and provisions root-only broker settings. Installer/package and Debian 13 qualification remain open [#22/#53]; ordinary presence, inventory, claim and start remain HTTPS; check-in/policy sync, XML config, public WSS and remaining Force Cancel host qualification are open |
 | **Device identity** | Reusable shared package bootstrap is owner-approved for enrollment; Server-issued per-device certificates and configurable automatic renewal are required. Credential scope, rotation and abuse controls remain open |
 | **Agent synchronization** | XML-configured logical check-in reconciles requests, policy revisions, certificate status, device facts and queued results. New policies, information requests and urgent commands are pushed immediately; staggering and rollout pacing are part of the design |
 | **Policy engine** | Owner-approved requirement: server-authored code policies can target individual devices or optional groups and enforce desired state through periodic/event-triggered evaluation; runtime and signing are open |
@@ -23,7 +23,7 @@
 | **Endpoint platforms** | Windows 10+, Windows Server 2016+, Debian/Arch/Fedora families and derivatives; macOS deferred |
 | **Scale** | Small co-located deployments through more than one million endpoints; measurable capacity and latency targets still require testing |
 | **Deployment topology** | Master, SQL and NATS are independent components and may be co-located or separated in any supported combination; optional external SNI-aware L4 load balancing uses NATS TLS passthrough. Current Setup still supports Master + local SQLite + optional local NATS only |
-| **Next major engineering outcome** | Complete P0.3 Debian 13 Setup qualification and offline-trust-age owner decision (#96); NATS bootstrap installer wiring (#53); configurable certificate renewal (#106 / Agent #47); Debian 13/systemd qualification (#22); interrupted-job outcome semantics (Agent #48); CRL runtime lifecycle (#107); and common group targeting (#54). Then P0.4 first-class Instructions/Tasks/Actions/Policies, P3.1.1e check-in/policy sync and P3.1.1f scale/failure qualification, begin regression inventory and readiness work under [P9.0 / issue #108](https://github.com/gitarman94/Euryphos/issues/108) now; product tuning follows once repeatable regression baselines and platform qualification exist. |
+| **Next major engineering outcome** | Complete P0.3 Debian 13 Setup qualification and offline-trust-age owner decision (#96); qualify the NATS-only Linux installer/package path and Setup-provisioned broker activation (#22/#53); configurable certificate renewal (#106 / Agent #47); interrupted-job outcome semantics (Agent #48); CRL runtime lifecycle (#107); and common group targeting (#54). Then P0.4 first-class Instructions/Tasks/Actions/Policies, P3.1.1e check-in/policy sync and P3.1.1f scale/failure qualification, begin regression inventory and readiness work under [P9.0 / issue #108](https://github.com/gitarman94/Euryphos/issues/108) now; product tuning follows once repeatable regression baselines and platform qualification exist. |
 
 **How to use this backlog:** the checkpoint and P-sections define status, scope, dependencies and acceptance. GitHub PRs/commits hold implementation history; the [Project Handoff](PROJECT_HANDOFF.md) holds only current source-level boundaries and continuation notes.
 
@@ -33,7 +33,7 @@
 
 - **P0.3.1 / #95 complete:** Server/Agent signed expiry, claim-bound durable acceptance, deterministic before/at/after boundary tests and paired pinned-NATS lost-receipt/restart/replay qualification are merged and CI-green. Server #95 is closed.
 - **P0.3.2 / #96 in qualification:** protected signer custody, trust registry/distribution, Agent verification and Setup lifecycle are merged. Agent #52 covers trust tombstones/restart; Server #116 covers the device-mTLS trust endpoint. Server #118 passes live Setup rotation/revocation and actual Agent claim-path rejection; Server #120 verifies stale-claim rejection after restarting the Agent. Remaining: Debian 13 Setup qualification and owner decision on maximum offline trust age.
-- **Transport boundary:** NATS WSS/device identity, outbox/inbox, results/progress/leases, Force Cancel and bootstrap CLI are implemented. The standard Linux installer still defaults to HTTPS bootstrap (#53); claim/start, presence and inventory still use transitional HTTPS. Public WSS, final XML config and logical check-in/policy sync remain open.
+- **Transport boundary:** NATS WSS/device identity, outbox/inbox, results/progress/leases, Force Cancel and bootstrap CLI are implemented. Agent commit [dc1ae10](https://github.com/gitarman94/Euryphos-Agent/commit/dc1ae10db6fae00c6b2b35b82b1d82b30988ec9b) switches the Linux installer to NATS-only bootstrap; #53 remains open for installer/package and Setup qualification. Claim/start, presence and inventory remain transitional HTTPS. Public WSS, final XML config and logical check-in/policy sync remain open.
 - **Current constraints:** the supported deployment remains Master + local SQLite + optional local NATS. Generic `jobs/job_targets` is transitional; first-class Instructions, Questions, Actions, Tasks, Policies, Deployments and Results remain P0.4.
 - **Next order:** #96 residual P0.3 acceptance; then #53, #106/Agent #47, #22, Agent #48, #107 and #54. P9.0/#108 regression inventory proceeds in parallel. Product tuning follows stable regression and reference-host baselines.
 - **Status:** early development, not production-ready. Use the Current Work Queue and open GitHub issues as the active task list; merged PRs are implementation history, not outstanding work.
@@ -56,7 +56,7 @@ This is not a full-rewrite authorization and is no longer a hard gate in front o
 **Implemented:** HTTPS-only Server ingress; protected Master/NATS service identity and activation/recovery; restricted NATS enrollment; UUID-bound device certificates; outbound device-mTLS WSS with strict PKIX/DNS + SPIFFE verification and per-device ACLs; SQL outbox, encrypted Agent inbox, durable results/progress/leases/acceptance, signed expiry and Force Cancel.
 
 **Remaining**
-1. Make NATS bootstrap the standard Linux installer/package default; pass broker FQDN, public trust and bootstrap configuration, with no HTTPS fallback [#53].
+1. **Agent installer implementation merged to Agent main (dc1ae10):** NATS WSS URL, dedicated CA, deployment identity and broker SPIFFE allowlist are required; a root-only systemd environment file supplies runtime settings; one-shot enrollment selects NATS and does not fall back to HTTPS. Remaining: installer/package qualification, Setup-provisioned broker activation and Debian 13/systemd recovery evidence [#22/#53].
 2. Migrate claim acquisition, start acknowledgement, ordinary presence and inventory from HTTPS to versioned NATS flows with durable, idempotent retry/recovery [P3.1.1e].
 3. Keep WSS loopback-only until Setup provisions public DNS/SAN, trust, listener exposure and external routing.
 4. Qualify service ownership, activation/recovery, WSS/mTLS, auth-callout and ACLs on disposable Debian 13/systemd [#22].
@@ -103,7 +103,7 @@ Keep endpoint, browser HTTPS and internal-service certificate profiles separate.
 ### P0.6 — Correct enrollment, authorization, grouping and transport security
 
 **Implemented foundations**
-- NATS restricted shared-credential bootstrap protocol and Agent CLI; UUID-bound device certificate issuance; device-certificate WSS identity and per-device ACLs. The standard Linux installer still defaults to transitional HTTPS enrollment; finish default NATS installer/package wiring under [issue #53](https://github.com/gitarman94/Euryphos/issues/53).
+- NATS restricted shared-credential bootstrap protocol and Agent CLI; UUID-bound device certificate issuance; device-certificate WSS identity and per-device ACLs. Agent commit [dc1ae10](https://github.com/gitarman94/Euryphos-Agent/commit/dc1ae10db6fae00c6b2b35b82b1d82b30988ec9b) switches the Linux installer to NATS-only enrollment. Complete installer/package and Setup broker qualification under [issue #53](https://github.com/gitarman94/Euryphos/issues/53) and #22.
 - Mandatory HTTPS-only browser, administrator API and Setup ingress is implemented on main.
 - Static and dynamic local groups exist, with correlated membership reconciliation and blank/null rule-value protections. Group membership remains optional and is not an authorization boundary.
 - General application install/uninstall actions are rejected; installed-software inventory and OS patch management remain separate.
@@ -112,7 +112,7 @@ Keep endpoint, browser HTTPS and internal-service certificate profiles separate.
 - Complete the common optional target selector for direct devices and static/dynamic groups across persistent Policies, information Questions and Tasks/Actions. Snapshot resolved targets and preserve history; membership never grants RBAC or cross-device authority [issue #54].
 - Implement granular per-capability RBAC for operators and groups, with Active Directory compatibility and Linux directory-attribute equivalents. Keep user/group authorization separate from device identity and targeting.
 - Add directory-derived group membership where approved (AD/LDAP and Linux-compatible sources); define source freshness, deletion and failure semantics before adding more connectors.
-- Finish the NATS-first installer and routine Agent-operation migration. Keep HTTPS-only browser/Setup ingress intact; remove transitional device HTTP paths only after NATS replacements and recovery tests pass.
+- Qualify the NATS-first Linux installer/package path and complete routine Agent-operation migration. Keep HTTPS-only browser/Setup ingress intact; remove transitional device HTTP paths only after NATS replacements and recovery tests pass.
 - Keep delivery-expiry signing/acceptance, signer trust, per-device permissions and TLS verification fail-closed. Standard PKIX/DNS SAN plus exact SPIFFE URI verification is required; `InsecureSkipVerify=false`.
 - Complete the external Agent WSS FQDN/listener/ingress and remote topology lifecycle only when Setup can provision certificates, firewall/listener settings, health checks, upgrades, rollback and recovery together. Do not expose unfinished placement choices.
 
@@ -218,7 +218,7 @@ Setup handles deployment operations; Maintenance handles ongoing server administ
 
 - **Server:** Go + local SQLite in the supported single-host profile; HTTPS Console/API/Setup; inventory/history, groups, jobs, audit, PKI and Maintenance foundations.
 - **Agent:** separate Go service; Windows/Linux inventory foundations, initial system actions, Linux apt/dnf/pacman patching, encrypted SQLite journal and device identity.
-- **Transport:** NATS WSS is implemented for enrollment, work notifications, results, progress and leases. Standard installer bootstrap plus claim/start/presence/inventory still use transitional HTTPS.
+- **Transport:** NATS WSS is implemented for enrollment, work notifications, results, progress and leases. Agent Linux installer bootstrap now uses NATS-only enrollment (dc1ae10); claim/start/presence/inventory still use transitional HTTPS.
 - **Security:** strict DNS/PKIX + SPIFFE on qualified NATS paths; protected ML-DSA-87 signer lifecycle foundation and signed expiry. paired Server/Agent signer-revocation qualification, Debian 13 Setup qualification, the offline-trust-age owner decision and CRL runtime remain.
 - **Deployment:** Master + local SQLite + optional local NATS only. Public WSS, remote placements and HA remain disabled pending full Setup lifecycle.
 - **Product model:** generic jobs are transitional. First-class Questions, Actions, Tasks, Policies, Deployments and Results plus common targeting remain.
@@ -279,7 +279,7 @@ Purpose-specific validation covers browser HTTPS, internal service server/client
 
 ### P3.1 Internal NATS messaging and broker placement
 - **Implemented:** NATS service/packaging, protected Master identity, auth-callout, loopback WSS, restricted bootstrap, device mTLS/ACLs, outbox/inbox and live Agent messaging.
-- **Remaining:** public WSS/DNS/SAN and external routing; installer NATS bootstrap default [#53]; routine claim/start/presence/inventory migration from HTTPS [P3.1.1e]; Debian 13 service and recovery qualification [#22]; and later broker placement/cluster lifecycle.
+- **Remaining:** public WSS/DNS/SAN and external routing; NATS installer/package plus Setup qualification [#22/#53]; routine claim/start/presence/inventory migration from HTTPS [P3.1.1e]; Debian 13 service and recovery qualification [#22]; and later broker placement/cluster lifecycle.
 - SQLite remains the durable business source of truth; broker delivery alone is not proof of receipt or completion. Agents remain outbound-only and use unique revocable identities.
 - **Approved target:** NATS WSS/TLS on TCP 443 at the Agent edge; native NATS/TLS for private links. JetStream provides durable instructions, acknowledgements and results; Object Store holds immutable chunked policy/instruction content. Benchmark stream/consumer topology before scaling.
 - Advertise remote broker placement only after Setup supports trust, health, restart, upgrade, rollback and network-failure recovery.
@@ -288,7 +288,7 @@ Purpose-specific validation covers browser HTTPS, internal service server/client
 
 **Implemented:** restricted NATS enrollment/auth-callout; Server-assigned UUID and device certificate issuance; outbound device-mTLS WSS; per-device subject ACLs; SQL outbox/Core NATS wake-ups; encrypted Agent inbox/deduplication; correlated results, progress and running leases; durable acceptance; signed expiry; Force Cancel. Actual Agent/Server paths have pinned NATS 2.15.3 integration coverage.
 
-**Remaining transport gaps:** standard Linux installer still defaults to HTTPS bootstrap [#53]. Claim acquisition, start acknowledgement, ordinary presence and inventory also remain HTTPS. The WSS listener is loopback-only pending Setup-managed public FQDN/DNS SAN, trust and external ingress. Do not add an inbound Agent listener or native NATS exposure to endpoint networks.
+**Remaining transport gaps:** the Linux installer now selects NATS-only bootstrap (Agent dc1ae10); complete installer/package qualification and Setup-provisioned broker activation [#22/#53]. Claim acquisition, start acknowledgement, ordinary presence and inventory also remain HTTPS. The WSS listener is loopback-only pending Setup-managed public FQDN/DNS SAN, trust and external ingress. Do not add an inbound Agent listener or native NATS exposure to endpoint networks.
 
 **P3.1.1e — logical check-in, policy sync and event delivery**
 1. Define versioned NATS contracts for check-in reconciliation, information requests, policy revisions, renewal eligibility, device-fact changes and queued state/results.
@@ -349,9 +349,9 @@ Purpose-specific validation covers browser HTTPS, internal service server/client
 
 **Approved:** installation uses the same package/XML path for manual, Configuration Manager and non-domain deployment. A reusable, extractable bootstrap credential creates a new Server-assigned UUID and is never a normal Agent credential. The Agent creates its private key locally and receives a certificate bound to the UUID. Hardware serial is an attribute, not the cryptographic identity. Normal traffic uses an individual device certificate and per-device NATS permissions; no inbound listener, Agent-to-Agent access or relay/proxy.
 
-**Implemented:** restricted NATS bootstrap CLI, UUID-bound CSR/certificate issuance, protected local identity, device-mTLS WSS and live per-device ACL tests. The standard installer still uses HTTPS bootstrap [Server #53]. Dedicated device mTLS API support is a separate transitional channel.
+**Implemented:** restricted NATS bootstrap CLI, UUID-bound CSR/certificate issuance, protected local identity, device-mTLS WSS and live per-device ACL tests. Agent commit dc1ae10 switches the Linux installer to NATS-only bootstrap; Server #53 remains open for installer/package qualification and Setup broker activation. Dedicated device mTLS API support is a separate transitional channel.
 
-**Remaining:** NATS installer default/no fallback (#53); configurable renewal window alignment (#106); Agent staged replacement key/CSR/certificate and retry-safe persistence (#47); later proof-of-possession cutover/overlap/rollback/revocation; protected CRL runtime (#107); Windows native key protection/mTLS and platform-specific qualification. Never replace the active identity during staging; macOS is deferred.
+**Remaining:** NATS installer/package and Setup qualification (#22/#53); configurable renewal window alignment (#106); Agent staged replacement key/CSR/certificate and retry-safe persistence (#47); later proof-of-possession cutover/overlap/rollback/revocation; protected CRL runtime (#107); Windows native key protection/mTLS and platform-specific qualification. Never replace the active identity during staging; macOS is deferred.
 
 ### P5.2 Encrypted local SQLite state
 - Implement the owner-required local encrypted SQLite database file(s) for Agent policy tables/state and persisted data collected from or exchanged with the Server.

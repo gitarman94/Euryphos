@@ -55,7 +55,7 @@ P0.3 remains open until Debian 13 Setup qualification and the offline-trust poli
 
 ## Current implementation boundaries
 
-- Restricted NATS bootstrap protocol and Agent CLI are implemented/live-tested, but standard Linux installer still uses transitional HTTPS bootstrap. Server issue #53 tracks changing installer/package defaults to NATS and removing fallback.
+- Agent commit [dc1ae10](https://github.com/gitarman94/Euryphos-Agent/commit/dc1ae10db6fae00c6b2b35b82b1d82b30988ec9b) switches the Linux installer to NATS-only bootstrap, persists broker settings in a root-only systemd environment file and does not provide an HTTPS enrollment fallback. Server #53 remains open for installer/package and Setup-provisioned broker qualification; #22 still owns controlled broker activation.
 - Normal Agent WSS event/result/progress/lease paths are implemented. Claim acquisition, start acknowledgement, ordinary presence heartbeat and inventory synchronization still use transitional HTTPS; migrate them in P3.1.1e.
 - WSS listener is loopback-only. Public broker FQDN/DNS SAN, external ingress and Setup routing are not qualified.
 - NATS Core plus SQL outbox is used for current work/result messaging. Do not claim JetStream business consumers or Object Store package delivery are implemented.
