@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"sync"
 	"testing"
@@ -1172,6 +1173,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatal("Agent did not stop before Force Cancel API setup")
 	}
 
+	var allowJobClaims atomic.Bool
 	apiMux := http.NewServeMux()
 	apiMux.HandleFunc("POST /api/v1/devices/{id}/heartbeat", func(w http.ResponseWriter, r *http.Request) {
 		server.deviceAuth(server.heartbeat)(w, r)
@@ -1192,6 +1194,12 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		server.deviceAuth(server.jobProgress)(w, r)
 	})
 	apiMux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", func(w http.ResponseWriter, r *http.Request) {
+		if !allowJobClaims.Load() {
+			server.deviceAuth(func(w http.ResponseWriter, r *http.Request) {
+				write(w, http.StatusOK, response{"job": nil})
+			})(w, r)
+			return
+		}
 		server.deviceAuth(server.nextJob)(w, r)
 	})
 	apiCertificate, err := tls.X509KeyPair(serverChain, serverRequest.PrivateKeyPEM)
@@ -1384,6 +1392,23 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	if forceTombstones != 0 {
 		t.Fatalf("Agent retained %d Force Cancel tombstones after the Server acknowledgement; want 0", forceTombstones)
 	}
+
+	// Earlier outbox/restart fixtures deliberately remain queued so they can
+	// exercise broker behavior. Retire only those per-device queued fixtures
+	// before enabling real claim processing; otherwise the Agent could claim
+	// an unrelated fixture before the active process test job is inserted.
+	if _, err := db.ExecContext(dbCtx, `UPDATE job_targets
+		SET status='cancelled',error='integration_fixture_retired',result='{}',updated_at=CURRENT_TIMESTAMP
+		WHERE device_id=? AND status='queued'`, saved.DeviceID); err != nil {
+		t.Fatalf("retire earlier queued integration fixtures: %v", err)
+	}
+	if _, err := db.ExecContext(dbCtx, `UPDATE jobs SET status='completed_with_errors'
+		WHERE id IN (SELECT job_id FROM job_targets
+			WHERE device_id=? AND status='cancelled' AND error='integration_fixture_retired')`,
+		saved.DeviceID); err != nil {
+		t.Fatalf("close earlier queued integration fixture jobs: %v", err)
+	}
+	allowJobClaims.Store(true)
 
 	// Now exercise Force Cancel after the real Agent has claimed and started a
 	// service.control instruction. The test systemctl shim starts a child
