@@ -13,7 +13,7 @@
 | **Product** | Early development; not production-ready |
 | **Core foundations** | Fleet inventory, groups, typed jobs, audit, local SQLite and PKI foundations |
 | **HTTPS** | Mandatory HTTPS-only ingress and first-run TLS are committed to `main`; all Server CI checks passed in run [47198769868](https://github.com/gitarman94/Euryphos/actions/runs/47198769868). Debian 13 clean-install/upgrade and recovery qualification remain |
-| **Agent messaging** | P3.1.1a/b/c/d, Force Cancel and durable claim acceptance are merged. Signed delivery expiry is also wired: Server PR #104 signs claim expiry and enforces deadline/signer status at durable acceptance; Agent PR #43 verifies/persists the envelope and recovers accepted claims; Agent PR #44 advertises capability only over device mTLS. Paired boundary/restart/replay/revocation qualification and Setup signer activation remain under Server #95/#96. TTL remains disabled unless explicitly configured; offline trust age is an owner decision. Agent PRs #45/#46 are merged and tested. Final XML config, public WSS routing, Debian 13 deployment qualification and load/failure testing remain |
+| **Agent messaging** | Restricted NATS bootstrap, device certificates/WSS, per-device ACLs, outbox/inbox notifications, results/progress/lease heartbeats, durable acceptance, signed expiry and Force Cancel are implemented and tested. The Linux installer still defaults to HTTPS bootstrap [#53]; ordinary presence, inventory, claim and start remain HTTPS; check-in/policy sync, final XML config, public WSS routing, paired expiry/Force Cancel qualification and scale tests remain |
 | **Device identity** | Reusable shared package bootstrap is owner-approved for enrollment; Server-issued per-device certificates and configurable automatic renewal are required. Credential scope, rotation and abuse controls remain open |
 | **Agent synchronization** | XML-configured logical check-in reconciles requests, policy revisions, certificate status, device facts and queued results. New policies, information requests and urgent commands are pushed immediately; staggering and rollout pacing are part of the design |
 | **Policy engine** | Owner-approved requirement: server-authored code policies can target individual devices or optional groups and enforce desired state through periodic/event-triggered evaluation; runtime and signing are open |
@@ -23,9 +23,11 @@
 | **Endpoint platforms** | Windows 10+, Windows Server 2016+, Debian/Arch/Fedora families and derivatives; macOS deferred |
 | **Scale** | Small co-located deployments through more than one million endpoints; measurable capacity and latency targets still require testing |
 | **Deployment topology** | Master, SQL and NATS are independent components and may be co-located or separated in any supported combination; optional external SNI-aware L4 load balancing uses NATS TLS passthrough. Current Setup still supports Master + local SQLite + optional local NATS only |
-| **Next major engineering outcome** | Finish paired P0.3.1/P0.3.2 qualification, Setup signer lifecycle and explicit trust/TTL policy decisions (#95/#96); then resolve configurable certificate renewal (#106 / Agent #47), interrupted-job outcome semantics (Agent #48), operational qualification (#22), CRL runtime lifecycle (#107), and common group targeting (#54). P0.4 first-class Instructions, P3.1.1e logical check-in/policy sync and P3.1.1f load/failure qualification remain later milestones. |
+| **Next major engineering outcome** | Finish paired P0.3 expiry/trust qualification (#95/#96), NATS bootstrap installer wiring (#53), configurable certificate renewal (#106 / Agent #47), Debian 13/systemd qualification (#22), interrupted-job outcome semantics (Agent #48), CRL runtime lifecycle (#107) and common group targeting (#54). Then P0.4 first-class Instructions/Tasks/Actions/Policies, P3.1.1e check-in/policy sync and P3.1.1f scale/failure qualification, followed by product regression and tuning readiness (P9). |
 
 **How to use this backlog:** the short checkpoint below shows the current state. The P-sections hold the detailed work, acceptance criteria and dependencies. Use the [Project Handoff](PROJECT_HANDOFF.md) for source-level facts and history; use the [Lifecycle Reference](PROJECT_HANDOFF.md#consolidated-system-lifecycle-reference) for diagrams.
+
+**Backlog authority:** the quick read, current execution checkpoint, P0/P1/P3/P5 sections and current open GitHub issues below define active work. Dated implementation/PR snapshots later in this file are retained as historical evidence; old phrases such as "CI pending", "not implemented" or "draft branch" are not current status unless repeated in an active section and verified against main.
 
 ## Current execution checkpoint — 2026-12-08
 
@@ -57,11 +59,11 @@
 - **P3.1.1d running-job lease heartbeat — PASSED and merged (2026-12-07):** Server PR [#87](https://github.com/gitarman94/Euryphos/pull/87) merged to `main` as `72d31766f04e31781b50daacdb137a323df7869c`; Agent PR [#34](https://github.com/gitarman94/Euryphos-Agent/pull/34) merged as `fdc4f20798eac088189fce90ca328f7d4d44e45f`. The Server stores a monotonic sequence per `job_targets` claim and refreshes the lease only while the target remains running and the claim ID matches; duplicate/lower sequences are acknowledged without refreshing, while stale claims and terminal targets are rejected. The Agent persists the sequence in its encrypted pending-job journal before sending, validates the correlated acknowledgement and retains HTTPS fallback. SQLite/codec/journal regression coverage, the Server pinned NATS 2.15.3 live-broker acceptance/replay/stale/terminal tests, Server Go/vet/packaging/FOSS gates, and Agent Go/vet/platform cross-build/FOSS gates all passed. This completes the running-lease heartbeat transport slice; execution-progress events and full claim/outbox restart reconciliation remain in P3.1.1d.
 - **P3.1.1d execution-progress delivery — PASSED and merged (2026-12-07):** Server PR [#88](https://github.com/gitarman94/Euryphos/pull/88) merged to `main` as `81ae895cdbe9604d848907c5f1b2720f7be9c088`; Agent PR [#35](https://github.com/gitarman94/Euryphos-Agent/pull/35) merged as `2603db989f3fbfc5ce072c855b03839ec20a65c0`. Strict claim-bound progress messages use the existing device-authenticated `.results` subject with monotonic per-claim sequences and correlated acknowledgements. The Server persists each accepted event in SQLite, suppresses duplicate/out-of-order events, rejects stale claims, terminal targets and reused message IDs, and exposes the latest 200 to the job-detail API/Console. The Agent journals each event and sequence in encrypted SQLite before delivery, retries the queue in order, retires only after a matching NATS acknowledgement or successful HTTPS fallback, and flushes progress before terminal results. Server Go/vet, packaging, FOSS/SBOM and pinned NATS Server 2.15.3 integration passed; Agent Go/vet, Linux/Windows/macOS cross-build and FOSS/SBOM passed. Post-merge `main` CI runs are in progress. **Retention note:** the API is limited to 200 returned events, but the underlying event table is not yet pruned; bounded retention is a next-phase task.
 - **P3.1.1d restart/replay and retention hardening — PASSED and merged (2026-12-08):** Server PR #89 and Agent PR #36 are merged. Server retains the latest 200 progress events per job transactionally, preserves monotonic claim cursors after pruning, prevents receipt/publish races from regressing acknowledged rows, reuses stable outbox identity, and rejects delayed results from superseded claims. Agent encrypted-journal tests prove reporting-phase progress is replayed before terminal results and interrupted executing work is reported as unknown without re-execution. **Agent lost-receipt process restart — PASSED:** Server PR [#92](https://github.com/gitarman94/Euryphos/pull/92), pinned NATS Server 2.15.3 run [#67](https://github.com/gitarman94/Euryphos/actions/runs/47949552258) and Go/vet/package/FOSS run [#4294](https://github.com/gitarman94/Euryphos/actions/runs/47949552249). The test drops the receipt, confirms actual Agent inbox persistence, restarts the actual Agent with the same encrypted journal, and verifies same-ID re-ack without duplicate inbox rows. **Master NATS runtime/outbox restart — PASSED:** Server PR [#93](https://github.com/gitarman94/Euryphos/pull/93) merged as `83605814c7e40be5d7cc72f81da3bae3a71c6f5c`; PR Go/vet/release packaging/FOSS/SBOM passed in [run #4307](https://github.com/gitarman94/Euryphos/actions/runs/47951170414), independent push validation in [#4306](https://github.com/gitarman94/Euryphos/actions/runs/47951163647), and pinned NATS Server 2.15.3 cross-repo integration in [#71](https://github.com/gitarman94/Euryphos/actions/runs/47951170431). PR #93 reconstructs the Master NATS auth/receipt/outbox runtime against the same SQLite DB and broker identity inside the integration process; it does not restart the complete production Master executable/host. The test verifies stable message ID/subject/payload replay and eventual receipt acknowledgement.
-- **P3.1.1d remaining boundary:** work-available wake-up, terminal-result delivery, running-lease heartbeats, execution progress, bounded retention, delayed-result safeguards, Agent restart after lost receipt and Master NATS runtime/outbox reconstruction are merged and pinned-broker-qualified. PR #93 reconstructs the Master NATS subsystem over the same durable SQLite DB and broker identity; it does not restart the whole production Master executable/host. P3.1.1d is complete at the tested subsystem boundary. Explicit administrator Force cancel remains unimplemented; Agent-reported `cancelled` is not a Server-issued command. Claim acquisition/start acknowledgement and ordinary device-presence heartbeat remain HTTPS; progress and running-lease traffic retain HTTPS fallback. No JetStream durable consumer, public WSS listener or production/fleet-scale qualification is claimed.
-- **Next implementation — Force cancel control plane:** implement owner-approved instruction-level Force cancel across Server, NATS and Agent. Define durable request/target/ack states, stable request identity, SQL outbox retry, reconnect priority, encrypted local tombstones, cooperative cancellation of matching process trees, actual per-device outcome reporting, offline behavior, audit and expiry/retention. A queued request, publish or broker ACK is not proof of termination.
-- **Still outstanding:** owner-approved Force cancel control plane; P3.1.1e logical check-in, policy sync and event delivery; P3.1.1f load/failure qualification; final XML Agent configuration and migration; public WSS ingress; Debian 13/Proxmox CT and Windows endpoint qualification.
+- **P3.1.1d current boundary:** work notifications, terminal-result delivery, running-lease heartbeats, execution progress, bounded retention, delayed-result safeguards, Agent restart after lost receipt and Master NATS runtime/outbox reconstruction are merged and pinned-broker-qualified. Force Cancel implementation is also merged on Server and Agent; remaining work is natural-completion race, restart/offline-reconnect and full Windows cross-repository qualification. Claim acquisition/start acknowledgement, ordinary device-presence heartbeat and inventory synchronization remain HTTPS. The standard installer still uses HTTPS bootstrap; switch it to the implemented/tested NATS bootstrap path [issue #53]. Public WSS DNS/ingress, final XML Agent configuration, disposable Debian 13 qualification and fleet-scale testing remain. Core NATS plus SQL outbox is the business-message transport; do not imply JetStream business consumers are implemented.
+- **Next implementation — finish the transport and qualification gaps:** switch installer bootstrap to NATS [#53]; move claim/start/presence/inventory operations to NATS under P3.1.1e; complete signed-expiry and Force Cancel paired tests [#95/#96]; finish public WSS, XML configuration and target qualification. A queued request, publish or broker ACK is not proof of termination; only verified per-device outcomes count.
+- **Still outstanding:** NATS installer default and remaining HTTPS-to-NATS migration; P3.1.1e logical check-in/policy sync/event delivery; P3.1.1f load/failure qualification; final XML Agent configuration; public WSS ingress; Debian 13/Proxmox and Windows endpoint qualification; P0.4 first-class product objects.
 - Existing Server SQLite enrollment, device-certificate issuance, current-CRL verification and Agent local key/CSR/certificate storage are reusable. Do not recreate these foundations.
-- The final XML Agent configuration schema and migration from JSON remain explicit product work. PR #25 uses temporary environment settings for this one-time bootstrap-only step; it does not claim to implement the final XML contract.
+- The final XML Agent configuration schema and migration from JSON remain explicit product work. Current NATS bootstrap and normal NATS runtime are still selected/configured through transitional CLI/environment/JSON settings; package/XML configuration must become the supported shared contract.
 - P0.1 source/spec audit continues as a parallel, small-slice workstream. Heartbeat/inventory cadence, bootstrap credential rotation/quota policy, external WSS/DNS-SAN provisioning, remote broker/SQL placement, clustering and Debian 13 / Proxmox CT qualification remain open or unqualified.
 
 
@@ -137,12 +139,22 @@ See [Server #95](https://github.com/gitarman94/Euryphos/issues/95), [#96](https:
 Keep endpoint, browser HTTPS and internal-service certificate profiles separate. Do not apply endpoint renewal defaults to service certificates.
 
 ### P0.6 — Correct enrollment, authorization, grouping and transport security
-- Replace legacy username/password enrollment, reusable bearer device credentials and pending/manual device approval with the approved restricted shared-bootstrap flow, Server-issued permanent device UUID and unique revocable device certificate; no second manual approval after valid authorized bootstrap.
-- Replace the admin/enroller-only role model with granular per-capability RBAC and permission assignment to users/groups.
-- Preserve static and dynamic local groups, then add the approved external-source integration/synchronization for LDAP, Active Directory and SCCM collections plus scheduled/manual refresh and idempotent membership reconciliation.
-- Add persistent policy-to-group assignments and background delivery to newly qualifying members; do not confuse one-time job target snapshots with persistent policy targeting.
-- **DEC-052 source correction committed to `main`:** removed the plaintext API listener and standalone HTTP UI listener; browser, administrator API and Setup HTTP calls now use verified HTTPS. Installer provisions/preserves the Master HTTPS identity, removes legacy listener configuration, rejects port 80 and performs CA-verified HTTPS health checks. First-run self-signed Master leaf is purpose-bound and create-once. Setup health, bootstrap, inspection, Maintenance handoff and PKI receipt paths were migrated. Final CI and Debian 13 clean-install/upgrade qualification remain required before closing this correction.
-- Remove general software install/uninstall from the Euryphos product action surface; retain inventory of installed software. Keep OS patch management separate from general application distribution.
+
+**Implemented foundations**
+- NATS restricted shared-credential bootstrap protocol and Agent CLI; UUID-bound device certificate issuance; device-certificate WSS identity and per-device ACLs. The standard Linux installer still defaults to transitional HTTPS enrollment; finish default NATS installer/package wiring under [issue #53](https://github.com/gitarman94/Euryphos/issues/53).
+- Mandatory HTTPS-only browser, administrator API and Setup ingress is implemented on main.
+- Static and dynamic local groups exist, with correlated membership reconciliation and blank/null rule-value protections. Group membership remains optional and is not an authorization boundary.
+- General application install/uninstall actions are rejected; installed-software inventory and OS patch management remain separate.
+
+**Remaining**
+- Complete the common optional target selector for direct devices and static/dynamic groups across persistent Policies, information Questions and Tasks/Actions. Snapshot resolved targets and preserve history; membership never grants RBAC or cross-device authority [issue #54].
+- Implement granular per-capability RBAC for operators and groups, with Active Directory compatibility and Linux directory-attribute equivalents. Keep user/group authorization separate from device identity and targeting.
+- Add directory-derived group membership where approved (AD/LDAP and Linux-compatible sources); define source freshness, deletion and failure semantics before adding more connectors.
+- Finish the NATS-first installer and routine Agent-operation migration. Keep HTTPS-only browser/Setup ingress intact; remove transitional device HTTP paths only after NATS replacements and recovery tests pass.
+- Keep delivery-expiry signing/acceptance, signer trust, per-device permissions and TLS verification fail-closed. Standard PKIX/DNS SAN plus exact SPIFFE URI verification is required; `InsecureSkipVerify=false`.
+- Complete the external Agent WSS FQDN/listener/ingress and remote topology lifecycle only when Setup can provision certificates, firewall/listener settings, health checks, upgrades, rollback and recovery together. Do not expose unfinished placement choices.
+
+**Acceptance:** test direct/group target resolution, overlapping/empty groups, membership changes, group source loss, RBAC denial, cross-device denial, fresh enrollment through the supported installer and NATS disconnect/restart recovery.
 
 ### P0.7 — Consolidate documentation and rework implementation sequencing
 - Refactor the oversized/duplicated backlog, handoff and decision text into concise, navigable documents while preserving every current owner-approved requirement and material decision.
@@ -215,7 +227,7 @@ Current workflow requirements:
 
 Split a milestone when its acceptance criteria require a different OS image, lifecycle operation, approval, or external environment. Do not split a coherent implementation merely to reduce its file count. Select the next milestone by dependency and risk, not by the largest unchecked section.
 
-## Current execution checkpoint — 2026-12-03
+## Historical execution checkpoint — 2026-12-03 (superseded by current main)
 
 - **P1.6.5.1:** mandatory administrator/API/Setup HTTPS ingress, self-signed identity provisioning and all five Setup HTTPS conversions are committed to `main`; all Server CI checks passed in [run 47198769868](https://github.com/gitarman94/Euryphos/actions/runs/47198769868). PR #51 was closed as superseded; Debian 13 qualification remains.
 - **Agent mTLS:** server and Agent transports are merged; dedicated ingress remains disabled. The full server-Agent qualification harness still needs to run on a disposable Debian 13 target.
@@ -1191,63 +1203,29 @@ The Server now reloads and re-verifies the current password hash after any legac
 
 ### P0.6 — PQC and defense-contractor security baseline (DEC-088)
 
-**Required product target; not yet implemented or certified.** Implement and qualify the security profile in [PROJECT_HANDOFF.md#consolidated-security-baseline](PROJECT_HANDOFF.md#consolidated-security-baseline). This work is a prerequisite to production release and is not subordinate to SBOM tooling.
+**Engineering target; not fully implemented or certified.** Both repositories currently pin Go 1.27.4. TLS 1.3 hybrid P-384 + ML-KEM-1024 and standard PKIX/DNS plus exact SPIFFE verification are implemented on the qualified Master-to-NATS and Agent-to-NATS paths. The previous DEC-085 no-DNS exception and any `InsecureSkipVerify=true` implementation are rejected.
 
-- Upgrade Server and Agent from Go 1.23 to a currently supported patched Go toolchain with ML-KEM-1024 hybrid TLS and ML-DSA-87 support; pin exact patch versions and patch cadence.
-- Require TLS 1.3 and hybrid P-384 + ML-KEM-1024 key establishment on all supported Euryphos transport paths; no silent classical-only downgrade in the PQC-required profile.
-- Enforce and test AES-256-GCM / SHA-384 profile; select a TLS/provider implementation that can enforce TLS 1.3 cipher requirements rather than assuming `CipherSuites` config controls TLS 1.3.
-- Verify broker identity with standard DNS SAN + exact SPIFFE URI, `InsecureSkipVerify=false`, per-device client certificates and TLS passthrough.
-- Add ML-DSA-87 signing/verification for release metadata, updates, policy and instruction packages, including rotation/revocation/rollback tests.
-- Select a CMVP-validated module/provider for the FIPS deployment profile; verify certificate scope, operating environments and PQC algorithm coverage. Do not infer validation from algorithm standards or a FIPS mode flag.
-- Complete protected key management, encrypted data-at-rest/backups, PKI revocation/recovery, MFA/RBAC, tamper-evident audit, secure update chain and a CMMC Level 2 / Level 3 control-evidence mapping.
-- Add PQC handshake interoperability, downgrade, performance and fleet-scale qualification. A release may not claim PQC/CNSA/FIPS/CMMC/DoD status without evidence for the exact product build and deployment profile.
+**Already implemented**
+- Master-to-NATS and Agent WSS/TLS use the required TLS 1.3 hybrid group on the qualified paths, without classical-only fallback.
+- Server has purpose-bound ML-DSA-87 detached-signature primitives; protected instruction-signer seed storage, root-only initialization, audited registry, active/retiring/revoked lifecycle and device-mTLS trust distribution are implemented.
+- Agent synchronizes signer trust into encrypted local storage, verifies canonical signed instruction-expiry manifests and persists/re-verifies claim envelopes across restart.
+- Server signs claim expiry using the active protected key and enforces expiry/signer status at durable acceptance.
 
+**Remaining**
+- Integrate Setup registration/activation/rotation/revocation and define maximum offline signer-trust age with the owner [#96].
+- Integrate ML-DSA-87 signing/verification into actual policy packages, update artifacts and release manifests, including canonical schemas, freshness/version rollback prevention, key lifecycle and Agent validation. Delivery-expiry signing does not complete general artifact signing.
+- Complete CRL protected storage/distribution/runtime enforcement [#107] and staged certificate renewal policy/client [#106 / Agent #47].
+- Select and qualify a TLS/provider profile capable of the full required AES-256-GCM/SHA-384 and approved hybrid suite on every required transport. Do not assume Go's TLS 1.3 CipherSuites setting controls TLS 1.3 cipher selection.
+- Verify exact FIPS module version/build metadata, use the intended certified build mode where applicable, and qualify the exact Debian 13/Proxmox and endpoint environments. A Go toolchain pin, standard algorithm or CMVP certificate alone does not establish Euryphos application compliance.
+- Complete security review, key management, encrypted backups/data-at-rest, MFA/RBAC, tamper-evident audit, secure release/update provenance and CMMC control evidence. No FIPS/CNSA/CMMC/DoD claim without exact build/deployment evidence.
 
-### P0.6 provider selection evidence update — 2026-12-05
+**P0.6.1 — Master-to-NATS hybrid TLS floor:** complete and CI-qualified (PR #70).
+**P0.6.2 — ML-DSA-87 signing primitive:** Server PR #73 merged. Agent PR #19 was closed without merge; Agent PR #42 provides the narrower canonical expiry verifier used by PR #43.
+**P0.6.3 — FIPS profile/toolchain:** Go Cryptographic Module v1.26.0 / CMVP #5581 remains a candidate profile; validation must cover the exact binary, algorithms, protocols and operating environment. No application-level FIPS claim currently exists.
 
-- **Primary candidate:** Go Cryptographic Module v1.26.0, NIST CMVP #5581 (active FIPS 140-3 Level 1). Approved algorithms include AES-GCM, SHA2-384/512, TLS 1.3 KDF, ML-KEM and ML-DSA.
-- **Toolchain dependency:** Go 1.27.5 is scheduled for 2026-12-08 and is documented as carrying the v1.26.0 snapshot. After release, update Server and Agent from 1.27.4 to the patched version, build with `GOFIPS140=certified`, verify build metadata, and qualify.
-- **Secondary candidate:** OpenSSL FIPS Provider 3.5.9, CMVP #5586. It lists ML-KEM, ML-DSA and the P-384 + ML-KEM-1024 hybrid component, but does not itself establish hybrid SSPs or implement full TLS; caller composition and external integration remain in scope. No cgo/provider dependency is approved yet.
-- **Qualification caveats:** both modules are Level 1. Module validation does not validate Euryphos TLS or application behavior. Go's policy requires caller-composed hybrid establishment; Debian 13 is not listed as a tested Go-module environment. Validate exact platform, configuration, entropy, key-management and protocol scope before any FIPS claim.
-- **Status:** research completed; provider/build-profile selection is provisional; production qualification and claims remain blocked.
+## Historical restricted-enrollment checkpoint — 2026-12-05 (superseded)
 
-
-**Debian 13 OE classification correction:** Go Cryptographic Module v1.26.0 certificate #5581 lists Debian GNU/Linux 13 (Trixie), generic ARM64/AMD64, as a vendor-affirmed OE, not a lab-tested OE. The Proxmox CT/hypervisor deployment is not listed as a tested configuration. Track this as vendor-affirmed coverage with deployment qualification required—not as an unlisted OS and not as independently tested.
-
-
-## P0.6.1 — Master-to-NATS hybrid PQC TLS floor — COMPLETE (2026-12-05)
-
-- PR #70 merged.
-- Server toolchain raised to Go 1.27.0 / Go 1.27.4.
-- Master-to-NATS mTLS requires TLS 1.3 and only `SecP384r1MLKEM1024`; no classical fallback.
-- Standard PKIX/DNS and exact SPIFFE identity checks remain enabled; `InsecureSkipVerify=false`.
-- Real pinned-NATS integration verified the negotiated TLS 1.3 hybrid group, mTLS and subject authorization; full Server CI and FOSS supply-chain workflow passed.
-
-**P0.6 remains OPEN.** Remaining transport surfaces: browser HTTPS, Setup/API, Agent API, Agent WSS/NATS, NATS listener TLS, cluster/gateway links and any inter-service links. TLS 1.3 AES-256-GCM/SHA-384 cannot be pinned through Go's standard `tls.Config.CipherSuites`; choose and qualify a compatible stack/provider before claiming the full CNSA 2.0 suite. PKI/certificate algorithm migration and operational revocation/recovery remain open.
-
-### P0.6.2 — ML-DSA-87 artifact-signing integration — IN PROGRESS
-
-- Server PR #73 merged: purpose-bound detached ML-DSA-87 signatures for policy, instruction, update-manifest and release-manifest purposes; context binds protocol version, purpose and key ID; verification pins the caller-selected trusted key ID/purpose. Unit tests, vet, all builds/cross-builds and FOSS supply-chain CI passed.
-- Agent PR #19 was closed without merge. The narrower instruction-expiry verifier is merged in Agent PR #42 and wired into the claim lifecycle by Agent PR #43; do not report the general artifact-signing flow as complete.
-- Live policy, update-manifest and release-manifest signing/verification, canonical payload schemas, replay/rollback protection, integration with Setup and release provenance remain. Signer custody and trust distribution are implemented for the instruction-expiry path, but operational Setup activation and rotation/revocation qualification remain.
-
-### P0.6.3 — FIPS profile and toolchain maintenance
-
-- Go Cryptographic Module v1.26.0 / CMVP #5581 is the primary native candidate; OpenSSL FIPS Provider 3.5.9 / CMVP #5586 is secondary.
-- Both repositories currently pin Go 1.27.4, the latest published Go 1.27 point release as of 2026-12-08 (see https://go.dev/doc/devel/release). Review new security releases promptly; do not assume the ordinary toolchain pin is itself a FIPS-certified build.
-- Debian 13 Trixie is vendor-affirmed, not lab-tested, in the Go module OE table. Qualify the actual Proxmox CT/hypervisor environment and all deployed hardware/OS combinations.
-- No FIPS claim until provider, algorithm, protocol, environment and application scope are independently qualified.
-
-
-### P0.6.2 — ML-DSA-87 detached manifest signature primitive (2026-12-05)
-
-**Implemented on branch `security/mldsa87-manifest-signing-clean`; draft PR #73.** Go-native FIPS 204 ML-DSA-87 signing and verification is added for purpose-bound detached signatures. The FIPS 204 context includes protocol version, purpose and key ID; verification pins the expected public key ID and purpose. Supported purposes are policy, instruction, update manifest and release manifest. Unit tests cover valid verification, payload modification, purpose/key-ID mismatch, unsupported algorithms/keys, malformed envelope data, non-canonical base64 and payload limits.
-
-**Remaining:** canonical payload format, trusted-key registry and distribution, private-key custody, key rotation/revocation, replay/rollback protection, Server release/policy/instruction integration, Agent verification, HSM/KMS and production FIPS profile qualification. No artifact is considered signed/trusted until end-to-end integration is complete.
-
-## Restricted enrollment implementation update — 2026-12-05
-
-The active cross-repository branch `feat/restricted-bootstrap-enrollment` implements the first restricted bootstrap slice: deployment-supplied shared bearer credential, fail-closed behavior when unset, audit of rejected attempts, bounded device-fact validation, and automatic approved-device creation with a transactional audit event. The Agent consumes the shared credential from a temporary environment variable and does not persist it. This is an interim HTTPS bootstrap implementation only; the approved NATS bootstrap exchange, per-device broker permissions, credential rotation/abuse controls, proof-of-possession and retirement of the pending/Approve compatibility route remain outstanding. Do not describe this slice as production-qualified or as completion of DEC-053 enrollment.
+The first cross-repository restricted-bootstrap slice used HTTPS as an interim implementation. Current main now contains the restricted NATS bootstrap request/reply and device-certificate WSS identity path. The remaining gap is standard installer/package integration: the Linux installer still invokes the transitional HTTPS path rather than the explicit NATS bootstrap mode. Track that remaining implementation under [issue #53](https://github.com/gitarman94/Euryphos/issues/53).
 
 
 ## Dedicated Agent API mTLS activation — implementation in progress (2026-12-06)
@@ -1268,7 +1246,7 @@ Server branch `feature/server-nats-wss-listener-foundation` adds a separate loop
 
 Pinned NATS 2.15.3 integration now performs a real WSS Upgrade/NATS protocol handshake, mTLS client authentication, authorized health probe and negotiated hybrid TLS assertion. Full Server workflow run [47683573564](https://github.com/gitarman94/Euryphos/actions/runs/47683573564) passed, including Go tests/vet, SELinux/deployment checks, release packaging, native NATS + WSS integration, builds and FOSS SBOM/license/vulnerability checks.
 
-**This is not Agent transport completion.** Agent bootstrap auth-callout, restricted per-session reply permissions, device certificate authentication/subject ACLs, durable business message flows and external WSS exposure remain outstanding. The Agent-side WSS client primitive is merged in Euryphos-Agent PR #23; the runtime remains on transitional HTTPS polling. Continue with the Server NATS auth-callout and device-scoped authorization increment, then cross-repository enrollment and durable delivery integration. Keep the WSS listener loopback-only until a DNS-SAN server identity and external routing policy have been provisioned and qualified.
+**Current boundary:** Agent auth-callout, session-bound bootstrap, device-certificate WSS, scoped subjects and durable Core NATS event/result paths are implemented and live-qualified. The WSS listener remains loopback-only pending public DNS/SAN provisioning, external ingress and Setup-controlled deployment qualification. Routine Agent claim/start/presence/inventory flows and the standard installer's bootstrap path remain transitional HTTPS and must be migrated before describing the full Agent management plane as NATS-only.
 
 
 ## 2026-12-08 — group and administrator audit correctness follow-ups
