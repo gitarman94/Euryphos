@@ -4831,3 +4831,10 @@ Dynamic-group rule validation also rejects whitespace-only values. Tests cover m
 Server issue #95 (P0.3.1) and dependent issue #96 (P0.3.2) remain open. Durable Agent acceptance, protected ML-DSA-87 key custody/registry, trust refresh, canonical expiry-manifest parsing/verification and the Server runtime signing primitive are merged across the Server and Agent repositories. The end-to-end claim lifecycle is not complete: nextJob must attach the signed manifest, the claim must persist its absolute expiry, Server acceptance must independently reject late acceptance, Agent verification must run before durable acceptance/start and after restart, and expired outcomes must be audited and visible. Setup automation for signer initialization/registration/activation also remains.
 
 The delivery TTL duration/default/configuration and maximum offline trust-snapshot age are OPEN OWNER DECISIONS. Do not infer these from execution timeouts or introduce an unapproved default. Keep #95 and #96 open until the paired Server/Agent restart, replay, expiry-boundary and pinned-NATS acceptance tests pass.
+
+
+## 2026-12-08 — certificate renewal policy consistency review
+
+Server PR #50 merged the authenticated endpoint certificate renewal staging API. Review against the canonical DEC-003 entry found a policy mismatch: DEC-003 approves a customer-configurable 90-day renewal eligibility default and 365-day leaf lifetime default, while the staged renewal handler currently uses a hard-coded 30-day window. Server issue #106 tracks policy/configuration alignment.
+
+The Agent-side staged replacement client is not yet implemented on current Agent main. Agent issue #47 tracks reimplementation against the current Agent architecture; old Agent PR #11 is reference only and must not be merged. Keep staging separate from proof-of-possession activation/cutover and revocation.
