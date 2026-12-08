@@ -35,7 +35,7 @@ Euryphos is being built around that complete management loop:
 
 ## How the system fits together
 
-This is the current communication model, not a promise that every planned management feature is already complete.
+This is the approved target communication model. NATS is a required broker in every supported deployment profile, not an optional enterprise add-on. A small installation co-locates NATS with the Master and SQLite; larger installations may separate and scale the broker tier.
 
 ```mermaid
 flowchart TB
@@ -56,11 +56,9 @@ flowchart TB
         AgentB["Agent B"]
     end
 
-    Console <-->|"NATS events"| NATS
-    NATS <-->|"WSS/TLS"| AgentA
-    NATS <-->|"WSS/TLS"| AgentB
-    AgentA <-->|"HTTPS API"| Console
-    AgentB <-->|"HTTPS API"| Console
+    Console <-->|"Master · native NATS/TLS"| NATS
+    NATS <-->|"Agent · WSS/TLS · TCP 443"| AgentA
+    NATS <-->|"Agent · WSS/TLS · TCP 443"| AgentB
 
     classDef human fill:#e8eefc,stroke:#526da8,color:#182b50,stroke-width:1.5px
     classDef server fill:#e6f4ee,stroke:#43846a,color:#183d30,stroke-width:1.5px
@@ -72,7 +70,9 @@ flowchart TB
     class AgentA,AgentB endpoint
 ```
 
-**What the diagram means:** administrators use the HTTPS Console/API. The Server stores device records, groups, jobs, results and audit activity in SQLite. Each Agent authenticates to NATS with its device-specific identity and opens an outbound WSS/TLS connection over TCP 443; that connection carries work notifications and correlated Agent result messages. Agents also call the Server's authenticated HTTPS API for inventory, heartbeat, job claim and start acknowledgement. Endpoints do not accept inbound Server connections.
+**What the diagram means:** administrators use HTTPS for the Console/API and Setup. The Master stores durable business state in SQLite and connects to the mandatory NATS broker over native NATS/TLS. Every Agent connects outbound to that broker over WSS/TLS on TCP 443 using its own device certificate and narrowly scoped NATS permissions. Agent enrollment, inventory, liveness, claim/start, signer trust, policy/check-in, actions, progress and results belong on the broker path. There is no normal Agent-to-Master HTTPS data-plane path and no inbound Agent listener.
+
+**Current implementation gap:** the installer still defaults to HTTPS enrollment, the Master can still be configured to start with NATS disabled, and some Agent operations (including claim/start, presence, inventory and device-mTLS trust/API requests) still use transitional HTTPS. These are unfinished migrations, not approved alternate paths. Server issues [#22](https://github.com/gitarman94/Euryphos/issues/22) and [#53](https://github.com/gitarman94/Euryphos/issues/53), plus P3.1.1e in the backlog, track the required broker activation, NATS-first enrollment and removal of Agent HTTPS bypasses.
 
 ## What is implemented today
 
@@ -82,7 +82,7 @@ flowchart TB
 | **Device inventory** | Device records, hardware/OS/network inventory foundations, inventory history and device detail views; full field and platform parity is still being validated |
 | **Groups and targeting** | Static and rule-based groups; individual-device and group-targeted job creation |
 | **Jobs and results** | Device-targeted jobs, claim identity, execution state, progress/result records, alerts, audit foundations and the transitional durable Force Cancel workflow with per-device outcomes |
-| **Agent identity and messaging** | Device certificate and scoped NATS authorization foundations; persistent outbound NATS WSS/TLS sessions, work notifications and correlated terminal-result delivery are implemented and have passed pinned-broker integration tests |
+| **Agent identity and messaging** | Device certificates and scoped NATS authorization; persistent outbound WSS/TLS sessions, work notifications, results, progress and lease messages are implemented and tested against pinned NATS. NATS bootstrap installer default and the remaining Agent HTTPS-to-NATS migrations are still open |
 | **Linux patch actions** | Patch scan and patch installation foundations for apt-get, DNF and pacman |
 | **Maintenance and Setup** | Database checks/backups, certificate administration and deployment/install lifecycle foundations |
 
@@ -91,11 +91,11 @@ flowchart TB
 Euryphos is an active development project. The current implementation should not be mistaken for a production-qualified fleet-management release.
 
 - **Instruction and policy model:** the Console currently uses the existing jobs model. The fuller Questions, Actions, Tasks and Policies model, policy revisioning and desired-state enforcement remain to be implemented.
-- **Cancellation and expiry:** durable Force Cancel control delivery, per-device outcomes and Agent process-tree termination are merged. Linux active-process end-to-end, native Windows process-tree and local natural-exit race tests pass; end-to-end natural-completion races, Agent restart/offline-reconnect and full Windows cross-repository qualification remain. **Durable claim acceptance is implemented**: the Agent persists the exact payload and stable receipt in encrypted SQLite before calling Server; Server audits it idempotently and protects accepted work from receive-lease requeue ([Server PR #97](https://github.com/gitarman94/Euryphos/pull/97), [Agent PR #40](https://github.com/gitarman94/Euryphos-Agent/pull/40)). Signed absolute expiry/TTL enforcement remains unimplemented pending [signer trust integration](https://github.com/gitarman94/Euryphos/issues/96) and the owner-defined TTL duration/default/configuration ([issue #95](https://github.com/gitarman94/Euryphos/issues/95)).
-- **Agent synchronization:** logical check-in, policy synchronization, final XML configuration and the remaining event-delivery model are still in progress.
+- **Cancellation and expiry:** durable Force Cancel delivery, per-device outcomes and Agent process-tree termination are implemented; natural-completion races, Agent restart/offline reconnect and full Windows cross-repository qualification remain. Claim-bound durable acceptance and signed absolute delivery expiry are implemented and paired boundary/restart/replay qualification is complete ([Server #95 closed](https://github.com/gitarman94/Euryphos/issues/95)). Remaining signer revocation/Setup qualification and the offline-trust-age owner decision are tracked in [Server #96](https://github.com/gitarman94/Euryphos/issues/96).
+- **Agent synchronization:** all Agent operational communication is intended to use NATS. Logical check-in, policy synchronization, certificate-trust refresh, inventory/liveness reconciliation and removal of the remaining device-HTTPS endpoints are still in progress.
 - **Platform qualification:** Linux and Windows Agent foundations exist, but installer, service lifecycle and runtime behavior must be validated on actual supported operating-system versions. Linux patch execution is currently implemented; Windows patch execution is not. macOS is deferred.
 - **Deployment qualification:** disposable Debian 13 install, upgrade, backup/restore, interruption and rollback drills remain necessary. Source-level support for other Linux families is not the same as target qualification.
-- **Scale and distributed deployment:** the current reference deployment is a single Master with local SQLite and an optional local NATS broker. Remote SQL, full multi-node orchestration, broker clustering and measured large-fleet capacity are not complete.
+- **Scale and distributed deployment:** NATS is required at every deployment size. The all-in-one profile co-locates Master, SQLite and NATS on one server; larger profiles may separate/scale the broker tier when Setup supports the full lifecycle. The current installer still leaves the Master NATS client disabled by default, so the implementation does not yet meet this requirement. Remote SQL, broker clustering/orchestration and measured large-fleet capacity are not complete.
 
 **Do not use the current development build to manage production systems.** Passing Go tests, static checks or cross-builds does not replace live endpoint, recovery and security qualification.
 
