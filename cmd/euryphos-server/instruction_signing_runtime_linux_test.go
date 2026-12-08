@@ -20,7 +20,11 @@ import (
 
 func newInstructionSigningRuntimeTestStore(t *testing.T) *pki.ProtectedStore {
 	t.Helper()
-	root := filepath.Join(t.TempDir(), "protected-pki")
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(parent, "protected-pki")
 	store, err := pki.NewProtectedStore(root, uint32(os.Getuid()), uint32(os.Getgid()), uint32(os.Getgid()))
 	if err != nil {
 		t.Fatal(err)
