@@ -16,7 +16,6 @@ import (
 
 const maintenanceSetupHandoffTTL = 5 * time.Minute
 const maintenanceSetupAuditTTL = 8 * time.Hour
-const maintenanceSetupInstructionSignerTTL = 30 * time.Minute
 
 var maintenanceSetupHandoffCodePattern = regexp.MustCompile("^[a-f0-9]{64}$")
 
@@ -189,20 +188,6 @@ func (s *Server) redeemMaintenanceSetupHandoff(w http.ResponseWriter, r *http.Re
 		write(w, http.StatusInternalServerError, response{"error": "setup_audit_capability_create_failed"})
 		return
 	}
-	signerToken, err := newMaintenanceSetupHandoffCode()
-	if err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "setup_instruction_signing_capability_generation_failed"})
-		return
-	}
-	signerExpires := now.Add(maintenanceSetupInstructionSignerTTL)
-	if _, err := tx.ExecContext(r.Context(), `INSERT INTO setup_instruction_signing_capabilities
-		(id,token_hash,handoff_id,created_by,deployment_id,master_node_id,created_at,expires_at)
-		VALUES(?,?,?,?,?,?,?,?)`,
-		uuid(), hash(signerToken), handoffID, actorID, deploymentID, masterNodeID,
-		nowText, signerExpires.Format(time.RFC3339Nano)); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "setup_instruction_signing_capability_create_failed"})
-		return
-	}
 	if err := auditEvent(r.Context(), tx, r, "user", actorID,
 		"maintenance.setup_handoff.redeemed", "success", "deployment", deploymentID,
 		map[string]any{"master_node_id": masterNodeID, "handoff_id": handoffID, "transport": "verified_ssh_loopback"}); err != nil {
@@ -219,7 +204,5 @@ func (s *Server) redeemMaintenanceSetupHandoff(w http.ResponseWriter, r *http.Re
 		"status": "redeemed", "deployment_id": deploymentID, "master_node_id": masterNodeID,
 		"issued_by": actorID, "redeemed_at": nowText,
 		"audit_token": auditToken, "audit_expires_at": auditExpires.Format(time.RFC3339Nano),
-		"instruction_signing_token": signerToken,
-		"instruction_signing_expires_at": signerExpires.Format(time.RFC3339Nano),
 	})
 }

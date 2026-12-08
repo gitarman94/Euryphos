@@ -6,10 +6,8 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
-	"crypto/mldsa"
 	"database/sql"
 	"encoding/hex"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"math/big"
@@ -22,16 +20,15 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/gitarman94/euryphos/internal/natsclient"
 	"github.com/gitarman94/euryphos/internal/natsconfig"
 	"github.com/gitarman94/euryphos/internal/pki"
-	"github.com/gitarman94/euryphos/internal/signing"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nkeys"
 )
@@ -459,6 +456,46 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	server.natsBootstrapSessionsMu.Unlock()
 	if remainingSessions != 0 {
 		t.Fatalf("successful Agent enrollment left %d unconsumed bootstrap sessions", remainingSessions)
+	}
+
+	// The NATS authorization diagnostic also refreshes the signed device
+	// CRL. Give it a short-lived, independently CA-verified mTLS endpoint,
+	// then restore the original NATS-only Agent config before normal runtime.
+	crlServer := httptest.NewUnstartedServer(deviceMTLSRoutes(server))
+	crlServerCertificate, err := tls.X509KeyPair(serverChain, serverRequest.PrivateKeyPEM)
+	if err != nil {
+		t.Fatalf("load temporary CRL API certificate: %v", err)
+	}
+	crlClientRoots := x509.NewCertPool()
+	if !crlClientRoots.AppendCertsFromPEM(root.CertificatePEM) {
+		t.Fatal("load endpoint device CA for temporary CRL API")
+	}
+	crlServer.TLS = &tls.Config{
+		MinVersion: tls.VersionTLS13,
+		Certificates: []tls.Certificate{crlServerCertificate},
+		ClientAuth: tls.RequireAndVerifyClientCert,
+		ClientCAs: crlClientRoots,
+	}
+	crlServer.StartTLS()
+	defer crlServer.Close()
+
+	originalAgentConfig, err := os.ReadFile(agentConfigPath)
+	if err != nil {
+		t.Fatalf("read NATS-only Agent config before CRL diagnostic: %v", err)
+	}
+	var crlDiagnosticConfig map[string]any
+	if err := json.Unmarshal(originalAgentConfig, &crlDiagnosticConfig); err != nil {
+		t.Fatalf("decode Agent config before CRL diagnostic: %v", err)
+	}
+	crlDiagnosticConfig["agent_api_url"] = crlServer.URL
+	crlDiagnosticConfig["server_ca_file"] = rootsPath
+	crlDiagnosticConfig["server_url"] = crlServer.URL
+	crlDiagnosticBytes, err := json.Marshal(crlDiagnosticConfig)
+	if err != nil {
+		t.Fatalf("encode temporary CRL diagnostic Agent config: %v", err)
+	}
+	if err := os.WriteFile(agentConfigPath, crlDiagnosticBytes, 0600); err != nil {
+		t.Fatalf("write temporary CRL diagnostic Agent config: %v", err)
 	}
 
 	// The newly issued per-device certificate must authenticate through the
@@ -1177,61 +1214,13 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 
 	var allowJobClaims atomic.Bool
-	// Exercise the real Maintenance-to-Setup handoff and signer lifecycle on
-	// this Server instance. The offline-root/private-seed boundary remains
-	// separately covered by the PKI helper tests.
-	server.testAdminToken = "p03-maintenance-admin"
-	manifestPath := filepath.Join(t.TempDir(), "deployment-manifest.json")
-	manifestBytes, err := json.Marshal(deploymentManifest{SchemaVersion: 1, DeploymentID: deploymentID, MasterNodeID: nodeID,
-		Nodes: []deploymentNode{{ID: nodeID, Hostname: "master.example.test"}}})
-	if err != nil { t.Fatal(err) }
-	if err := os.WriteFile(manifestPath, manifestBytes, 0600); err != nil { t.Fatal(err) }
-	server.deploymentManifestPath = manifestPath
-	setupHandler := apiRoutes(server)
-	registerSetupSigner := func(keyID string, publicKey []byte) (string, string) {
-		t.Helper()
-		handoffBody := performRequest(t, setupHandler, http.MethodPost, "/api/v1/maintenance/setup-handoff", server.testAdminToken, "{}", http.StatusCreated)
-		var issued struct { Code string `json:"code"` }
-		if err := json.Unmarshal(handoffBody, &issued); err != nil || issued.Code == "" { t.Fatalf("decode Setup handoff: %s (%v)", handoffBody, err) }
-		redeem := httptest.NewRequest(http.MethodPost, "/api/v1/setup/handoff/redeem", nil)
-		redeem.RemoteAddr = "127.0.0.1:50123"
-		redeem.Header.Set("Authorization", "Bearer "+issued.Code)
-		redeemResponse := httptest.NewRecorder()
-		setupHandler.ServeHTTP(redeemResponse, redeem)
-		if redeemResponse.Code != http.StatusOK { t.Fatalf("redeem Setup handoff status=%d body=%s", redeemResponse.Code, redeemResponse.Body.String()) }
-		var redeemed struct { InstructionSigningToken string `json:"instruction_signing_token"` }
-		if err := json.Unmarshal(redeemResponse.Body.Bytes(), &redeemed); err != nil || redeemed.InstructionSigningToken == "" { t.Fatalf("decode Setup signer capability: %s (%v)", redeemResponse.Body.String(), err) }
-		digest := sha256.Sum256(publicKey)
-		fingerprint := hex.EncodeToString(digest[:])
-		registered := setupSignerCapabilityRequest(t, setupHandler, "register", map[string]any{
-			"capability_token": redeemed.InstructionSigningToken, "deployment_id": deploymentID, "master_node_id": nodeID,
-			"key_id": keyID, "algorithm": "ML-DSA-87", "public_key_base64": base64.StdEncoding.EncodeToString(publicKey),
-			"fingerprint_sha256": fingerprint,
-		}, "127.0.0.1:50123")
-		if registered.Code != http.StatusCreated && registered.Code != http.StatusOK { t.Fatalf("Setup register signer %q status=%d body=%s", keyID, registered.Code, registered.Body.String()) }
-		return redeemed.InstructionSigningToken, fingerprint
-	}
-	activateSetupSigner := func(capability, keyID, fingerprint string) {
-		t.Helper()
-		activated := setupSignerCapabilityRequest(t, setupHandler, "activate", map[string]any{
-			"capability_token": capability, "deployment_id": deploymentID, "master_node_id": nodeID,
-			"key_id": keyID, "fingerprint_sha256": fingerprint, "confirmation": "ACTIVATE "+fingerprint,
-		}, "127.0.0.1:50123")
-		if activated.Code != http.StatusOK { t.Fatalf("Setup activate signer %q status=%d body=%s", keyID, activated.Code, activated.Body.String()) }
-	}
-	retiringSigner, err := mldsa.GenerateKey(mldsa.MLDSA87())
-	if err != nil { t.Fatal(err) }
-	const retiringSignerID = "p03-retiring-signer"
-	retiringCapability, retiringFingerprint := registerSetupSigner(retiringSignerID, retiringSigner.PublicKey().Bytes())
-	activateSetupSigner(retiringCapability, retiringSignerID, retiringFingerprint)
 	configManager, err := NewConfigManager(dbCtx, db)
 	if err != nil { t.Fatalf("initialize integration Server settings: %v", err) }
-	if _, err := configManager.Set(dbCtx, "jobs.delivery_ttl_seconds", "120", "integration-test"); err != nil { t.Fatalf("enable signed delivery expiry: %v", err) }
 	server.config = configManager
 	apiMux := http.NewServeMux()
 	apiMux.HandleFunc("POST /api/v1/devices/{id}/heartbeat", server.deviceMTLSAuth(server.heartbeat))
 	apiMux.HandleFunc("POST /api/v1/devices/{id}/inventory", server.deviceMTLSAuth(server.inventory))
-	apiMux.HandleFunc("GET /api/v1/devices/{id}/instruction-signing-keys", server.deviceMTLSAuth(server.deviceInstructionSigningKeys))
+	apiMux.HandleFunc("GET /api/v1/devices/{id}/identity/revocation-list", server.deviceMTLSAuth(server.deviceCertificateRevocationList))
 	apiMux.HandleFunc("GET /api/v1/devices/{id}/force-cancellations", server.deviceMTLSAuth(server.deviceForceCancellations))
 	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/force-cancel-result", server.deviceMTLSAuth(server.jobForceCancelResult))
 	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/result", server.deviceMTLSAuth(server.jobResult))
@@ -1320,92 +1309,6 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	waitForAgentOutputAfter(t, &agentRuntimeOutput, forceCancelAgentOutputOffset,
 		[]string{"device certificate session connected"}, agentRuntimeWait, 15*time.Second)
 
-	// Confirm the real Agent has persisted its initial trust snapshot over device mTLS.
-	trustDeadline := time.Now().Add(15 * time.Second)
-	for {
-		stateDB, openErr := sql.Open("sqlite", agentStateDBPath)
-		if openErr != nil { t.Fatalf("open Agent state for signer trust check: %v", openErr) }
-		var trustRows int
-		queryErr := stateDB.QueryRowContext(dbCtx, "SELECT count(*) FROM encrypted_state WHERE state_key='instruction_signing.trust'").Scan(&trustRows)
-		_ = stateDB.Close()
-		if queryErr != nil { t.Fatalf("inspect encrypted Agent signer trust state: %v", queryErr) }
-		if trustRows == 1 { break }
-		if time.Now().After(trustDeadline) { t.Fatal("Agent did not persist its initial device-mTLS signer trust snapshot") }
-		time.Sleep(100 * time.Millisecond)
-	}
-
-	// Rotate to a new signer through Setup. The previous active key becomes
-	// retiring and remains in the Agent trust overlap until explicitly revoked.
-	activeSigner, err := mldsa.GenerateKey(mldsa.MLDSA87())
-	if err != nil { t.Fatal(err) }
-	const activeSignerID = "p03-active-signer"
-	activeCapability, activeFingerprint := registerSetupSigner(activeSignerID, activeSigner.PublicKey().Bytes())
-	activateSetupSigner(activeCapability, activeSignerID, activeFingerprint)
-	time.Sleep(6 * time.Second)
-
-	// Retire earlier queued broker fixtures so this test's claim is deterministic.
-	if _, err := db.ExecContext(dbCtx, `UPDATE job_targets SET status='cancelled',error='integration_fixture_retired',result='{}',updated_at=CURRENT_TIMESTAMP WHERE device_id=? AND status='queued'`, saved.DeviceID); err != nil { t.Fatalf("retire queued integration fixtures before signer test: %v", err) }
-	if _, err := db.ExecContext(dbCtx, `UPDATE jobs SET status='completed_with_errors' WHERE id IN (SELECT job_id FROM job_targets WHERE device_id=? AND status='cancelled' AND error='integration_fixture_retired')`, saved.DeviceID); err != nil { t.Fatalf("close queued integration fixtures before signer test: %v", err) }
-
-	// Revoke the old signer through the original Setup capability after the
-	// Agent has had a cycle to observe the active+retiring overlap.
-	revoked := setupSignerCapabilityRequest(t, setupHandler, "revoke", map[string]any{
-		"capability_token": retiringCapability, "deployment_id": deploymentID, "master_node_id": nodeID,
-		"key_id": retiringSignerID, "fingerprint_sha256": retiringFingerprint,
-		"reason": "paired Server-Agent signer revocation regression", "confirmation": "REVOKE "+retiringFingerprint,
-	}, "127.0.0.1:50123")
-	if revoked.Code != http.StatusOK { t.Fatalf("Setup revoke retiring signer status=%d body=%s", revoked.Code, revoked.Body.String()) }
-	var oldSignerStatus, newSignerStatus string
-	if err := db.QueryRowContext(dbCtx, "SELECT status FROM instruction_signing_keys WHERE key_id=?", retiringSignerID).Scan(&oldSignerStatus); err != nil { t.Fatal(err) }
-	if err := db.QueryRowContext(dbCtx, "SELECT status FROM instruction_signing_keys WHERE key_id=?", activeSignerID).Scan(&newSignerStatus); err != nil { t.Fatal(err) }
-	if oldSignerStatus != "revoked" || newSignerStatus != "active" { t.Fatalf("Setup rotation/revocation states old=%q new=%q", oldSignerStatus, newSignerStatus) }
-	var setupRevokeAudit int
-	if err := db.QueryRowContext(dbCtx, "SELECT count(*) FROM audit_log WHERE event_type='security.instruction_signing_key.setup_revoked' AND target_id=?", retiringSignerID).Scan(&setupRevokeAudit); err != nil { t.Fatal(err) }
-	if setupRevokeAudit == 0 { t.Fatal("Setup signer revocation did not create an audit event") }
-	// Restart the actual Agent after Setup revocation. Its encrypted trust
-	// tombstone must survive process shutdown; the next cycle refreshes over
-	// device mTLS before it is allowed to poll for the stale claim.
-	if err := agentRuntimeCommand.Process.Signal(os.Interrupt); err != nil { t.Fatalf("stop Agent after signer revocation: %v", err) }
-	select {
-	case err := <-agentRuntimeWait:
-		if err != nil { t.Fatalf("Agent exit after signer revocation: %v", err) }
-	case <-time.After(10 * time.Second):
-		t.Fatal("Agent did not exit after signer revocation")
-	}
-	signerRestartOutputOffset := len(agentRuntimeOutput.String())
-	agentRuntimeCommand = exec.Command(agentBinary, "--config", agentConfigPath)
-	agentRuntimeCommand.Env = environmentWithOverrides(agentEnvironment)
-	agentRuntimeCommand.Stdout = &agentRuntimeOutput
-	agentRuntimeCommand.Stderr = &agentRuntimeOutput
-	if err := agentRuntimeCommand.Start(); err != nil { t.Fatalf("restart Agent after signer revocation: %v", err) }
-	agentRuntimeWait = make(chan error, 1)
-	go func() { agentRuntimeWait <- agentRuntimeCommand.Wait() }()
-	waitForAgentOutputAfter(t, &agentRuntimeOutput, signerRestartOutputOffset,
-		[]string{"device certificate session connected"}, agentRuntimeWait, 15*time.Second)
-
-	server.testInstructionExpirySigner = func(ctx context.Context, tx *sql.Tx, manifest signing.InstructionExpiryManifest) (signedInstructionExpiry, error) {
-		manifestBytes, detached, signErr := signing.SignInstructionExpiry(retiringSigner, retiringSignerID, manifest)
-		if signErr != nil { return signedInstructionExpiry{}, signErr }
-		return signedInstructionExpiry{Manifest: manifestBytes, Signature: detached}, nil
-	}
-	const revokedDeliveryJobID = "17171717-1717-4717-8717-171717171717"
-	if _, err := db.ExecContext(dbCtx, "INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'queued')", revokedDeliveryJobID, "inventory.refresh", "{}"); err != nil { t.Fatalf("create stale-signer job: %v", err) }
-	if _, err := db.ExecContext(dbCtx, "INSERT INTO job_targets(job_id,device_id,status) VALUES(?,?,'queued')", revokedDeliveryJobID, saved.DeviceID); err != nil { t.Fatalf("create stale-signer target: %v", err) }
-	allowJobClaims.Store(true)
-	waitForAgentOutput(t, &agentRuntimeOutput, "reject job claim with invalid signed delivery expiry", agentRuntimeWait, 15*time.Second)
-
-	var targetStatus, claimID, acceptedAt, acceptanceID, signerID string
-	if err := db.QueryRowContext(dbCtx, "SELECT status,COALESCE(claim_id,''),COALESCE(accepted_at,''),COALESCE(acceptance_id,''),COALESCE(delivery_signer_key_id,'') FROM job_targets WHERE job_id=? AND device_id=?", revokedDeliveryJobID, saved.DeviceID).Scan(&targetStatus, &claimID, &acceptedAt, &acceptanceID, &signerID); err != nil { t.Fatalf("read stale-signer target: %v", err) }
-	if targetStatus != "received" || claimID == "" || acceptedAt != "" || acceptanceID != "" || signerID != retiringSignerID {
-		t.Fatalf("Agent crossed acceptance for revoked signer: status=%q claim=%q accepted_at=%q acceptance_id=%q signer=%q", targetStatus, claimID, acceptedAt, acceptanceID, signerID)
-	}
-	var acceptanceAudit int
-	if err := db.QueryRowContext(dbCtx, "SELECT count(*) FROM audit_log WHERE event_type='job.execution.accepted' AND target_id=?", revokedDeliveryJobID).Scan(&acceptanceAudit); err != nil { t.Fatal(err) }
-	if acceptanceAudit != 0 { t.Fatalf("revoked-signer claim generated %d acceptance audit events", acceptanceAudit) }
-	if _, err := db.ExecContext(dbCtx, "UPDATE job_targets SET status='cancelled',error='integration_fixture_retired',result='{}' WHERE job_id=? AND device_id=?", revokedDeliveryJobID, saved.DeviceID); err != nil { t.Fatalf("retire stale-signer target: %v", err) }
-	if _, err := db.ExecContext(dbCtx, "UPDATE jobs SET status='completed_with_errors' WHERE id=?", revokedDeliveryJobID); err != nil { t.Fatalf("retire stale-signer job: %v", err) }
-	server.testInstructionExpirySigner = nil
-	server.config = nil
 	allowJobClaims.Store(false)
 
 	// Exercise the paired Force Cancel path against the actual Agent process,

@@ -23,7 +23,7 @@
 | **Endpoint platforms** | Windows 10+, Windows Server 2016+, Debian/Arch/Fedora families and derivatives; macOS deferred |
 | **Scale** | Small co-located deployments through more than one million endpoints; measurable capacity and latency targets still require testing |
 | **Deployment topology** | Master, SQL and NATS are independent components and may be co-located or separated in any supported combination; optional external SNI-aware L4 load balancing uses NATS TLS passthrough. Current Setup still supports Master + local SQLite + optional local NATS only |
-| **Next major engineering outcome** | Complete P0.3 Debian 13 Setup qualification and offline-trust-age owner decision (#96), plus NATS-only Linux installer/package and Setup broker qualification (#22/#53). Server #106 policy, Agent #47 staged renewal and Agent #48 indeterminate outcomes are implemented and CI-verified. Next: staged identity proof-of-possession/cutover/rollback/revocation, P3.1.1e check-in/policy sync and P3.1.1f scale/failure qualification. Shared group-target resolution (#54) is in progress: the generic job path now uses the common selector; first-class operation integration remains. CRL runtime code (#107) is implemented across Server and Agent; freshness/session policy and Debian 13 qualification remain. Continue regression inventory/readiness under [P9.0 / issue #108](https://github.com/gitarman94/Euryphos/issues/108). Product tuning follows repeatable regression baselines and platform qualification. |
+| **Next major engineering outcome** | Complete the NATS-only Linux installer/package and Debian 13 Setup broker qualification (#22/#53). Server #106 policy, Agent #47 staged renewal and Agent #48 indeterminate outcomes are implemented and CI-verified. Next: staged device-identity proof-of-possession/cutover/rollback/revocation, P3.1.1e check-in/policy sync and P3.1.1f scale/failure qualification. Shared group-target resolution (#54) is in progress: the generic job path now uses the common selector; first-class operation integration remains. CRL runtime code (#107) is implemented across Server and Agent; freshness/session policy and Debian 13 qualification remain. Continue regression inventory/readiness under [P9.0 / issue #108](https://github.com/gitarman94/Euryphos/issues/108). Product tuning follows repeatable regression baselines and platform qualification. |
 
 **How to use this backlog:** the checkpoint and P-sections define status, scope, dependencies and acceptance. GitHub PRs/commits hold implementation history; the [Project Handoff](PROJECT_HANDOFF.md) holds only current source-level boundaries and continuation notes.
 
@@ -31,7 +31,9 @@
 
 ## Current execution checkpoint — 2026-12-08
 
-- **Delivery TTL correction — owner-directed.** Delivery expiry is a database-backed, Server-enforced TTL. The separate ML-DSA claim-expiry signer, signed claim, trust registry and Agent trust synchronization are not required and are being removed. This does not remove the separate instruction code-signing trust system.
+- **P0.3.1 / #95 — complete.** TTL expiry boundaries and pinned-NATS lost-receipt, restart and replay acceptance are merged.
+- **Reference-host qualification remains:** Debian 13 device identity, instruction code-signing trust and Server-side TTL/acceptance paths are qualified under #22/#53. This is separate from the retired delivery-expiry signer lifecycle.
+- **P0.3.2 / #96 — removed by owner decision.** The separate ML-DSA delivery-expiry signing key, signer registry, Agent trust snapshot and Setup lifecycle are being removed. No offline signer-age policy or signer-host qualification remains; instruction TTL stays a Server-owned timestamp enforced by the Server clock.
 - **#22 / #53 — host qualification open.** NATS-only Linux enrollment and Setup-controlled Master mTLS activation are on main; Debian 13 install, activation and recovery qualification remain.
 - **#107 — policy/host qualification open.** CRL runtime is implemented in Server and Agent; CRL freshness/established-session policy and Debian 13 qualification remain.
 - **P0.4 — in progress.** First-class Instructions with revisions, dispatch history and a Console workspace are on Server main. Actions, Tasks, Policies, Deployments, Results and shared lifecycle work remain.
@@ -53,30 +55,26 @@ This is not a full-rewrite authorization and is no longer a hard gate in front o
 
 ### P0.2 — Correct existing architecture and boundaries
 
-**Implemented foundations:** HTTPS-only Server ingress; protected Master/NATS identity and controlled activation/recovery; restricted NATS enrollment; UUID-bound device certificates; outbound device-mTLS WSS and per-device ACLs; durable SQL outbox/encrypted Agent inbox; acceptance, Server-side TTL expiry, results/progress and Force Cancel.
+**Implemented foundations:** HTTPS-only Server ingress; protected Master/NATS identity and controlled activation/recovery; restricted NATS enrollment; UUID-bound device certificates; outbound device-mTLS WSS and per-device ACLs; durable SQL outbox/encrypted Agent inbox; acceptance, Server-enforced TTL, results/progress and Force Cancel.
 
 **Remaining:** Debian 13 Setup and installer qualification (#22/#53); migrate claim/start/presence/inventory to versioned NATS flows (P3.1.1e); qualify public WSS only after Setup provisions DNS/SAN, trust and ingress; complete supported Windows and Linux distribution qualification. The supported reference profile remains Master + local SQLite + local NATS.
 
-### P0.3 — Correct instruction lifecycle before expanding execution
+### P0.3 — Plain Server-owned instruction TTL and durable acceptance
 
-**Retained:** durable claim acceptance and Server-side TTL expiry enforcement. **Removed by owner direction:** the separate ML-DSA claim-expiry signer, signed expiry manifest, signer trust registry, Agent trust synchronization and signer Setup lifecycle. Instruction code-signing trust remains separate. Delivery TTL remains opt-in.
+**Implemented:** durable claim acceptance; optional `jobs.delivery_ttl_seconds`; persisted Server-owned claim deadlines; Server-clock enforcement at first acceptance; encrypted Agent persistence; and idempotent retry after a lost acceptance acknowledgement. A first acceptance after the deadline is rejected. An acceptance already recorded before expiry remains valid after the deadline.
 
-**P0.3.1 / #95 — COMPLETE:** deterministic expiry-boundary tests and paired pinned-NATS lost-acknowledgement, restart and replay qualification passed; #95 is closed.
+**P0.3.1 / #95 — COMPLETE:** deterministic TTL-boundary tests and paired pinned-NATS lost-acknowledgement, restart and replay qualification passed; #95 is closed.
 
-**P0.3.2 / #96 — OPEN only for:**
-- **Completed in Server #118:** live Agent-process Setup registration/activation/rotation/revocation, device-mTLS trust refresh and stale revoked-signer claim rejection before acceptance; Setup revocation audit verified.
-- **Completed in Server #120:** the actual Agent process restarts after Setup revocation, refreshes trust over device mTLS and rejects the stale claim before acceptance. Server #95 covers paired expiry/lost-ack/restart/replay.
-- Debian 13 qualification for the remaining device identity, instruction trust and Server-side TTL paths.
-- Preserve key isolation and actor audit attribution. Never distribute or back up private signer seeds.
+**P0.3.2 / #96 — removed by owner decision:** do not add a separate ML-DSA-87 key, signer registry, signed TTL manifest, Agent trust snapshot or Setup signer lifecycle. Those mechanisms were unnecessary for a time-based TTL and have been removed from the implementation. No offline signer-age policy or Debian signer-host qualification is required. Instruction code-signing certificates remain a separate P0.4 requirement.
 
-P0.3 closes after Debian 13 Setup qualification and the offline-trust policy decision pass. Force Cancel host/race qualification is tracked separately.
+The Server remains authoritative for TTL. The Agent persists received work before requesting acceptance and clears an unaccepted local claim only after the Server returns `410 delivery_expired`. Force Cancel host/race qualification remains separate.
 
 ### P0.4 — Rework existing data model and operator interface
 
 - Keep `jobs/job_targets/job_alerts` as the transitional execution substrate. First-class objects must link to it until a tested replacement preserves delivery expiry, acceptance, results/progress and Force Cancel.
 - **Implemented:** first-class Instructions with numbered revisions, explicit dispatch, immutable target provenance, audit history and a Console workspace.
 - **Remaining:** Actions catalog, Tasks, Policies, Deployments and Results; durable policy/result lifecycle; shared revisions and device-level history; broader Console restructuring. Policy language/runtime remains owner-deferred.
-- Server schema initialization remains in Go (currently schema v23). Preserve the additive upgrade path and existing data; no separate migration SQL file.
+- Server schema initialization remains in Go (currently schema v24 after the delivery-signer removal). Preserve the additive upgrade path and existing data; no separate migration SQL file.
 
 ### P0.5 — Correct PKI and certificate lifecycle defaults
 
@@ -157,7 +155,7 @@ Server and Agent main branches already contain the following foundations; do not
 - HTTPS-only Server UI/API/Setup ingress; PKI identities, protected key storage and staged certificate operations.
 - Hardened NATS service, restricted bootstrap, outbound device-certificate WSS, per-device ACLs and pinned-broker tests.
 - Fleet inventory/history, static/dynamic groups, administrator/session safeguards, audit and Maintenance.
-- SQL outbox, encrypted Agent inbox/journal, durable acceptance, signed delivery expiry, results/progress/leases and Force Cancel.
+- SQL outbox, encrypted Agent inbox/journal, durable acceptance, Server-enforced TTL, results/progress/leases and Force Cancel.
 - Linux packaging and patch-management foundations; Windows/Linux Agent inventory and service foundations.
 - FOSS SBOM/license/vulnerability gates in both CI pipelines.
 
@@ -236,7 +234,7 @@ Purpose-specific validation covers browser HTTPS, internal service and endpoint/
 
 ### P3.1.1 — Agent bootstrap, device certificates, NATS push and check-in
 
-**Implemented:** restricted NATS enrollment, Server-assigned UUID/device certificates, outbound device-mTLS WSS and ACLs, SQL outbox/Core NATS notifications, encrypted Agent inbox, durable results/progress/leases, acceptance, Server-side TTL expiry and Force Cancel. Pinned-NATS integration covers actual Server/Agent processes.
+**Implemented:** restricted NATS enrollment, Server-assigned UUID/device certificates, outbound device-mTLS WSS and ACLs, SQL outbox/Core NATS notifications, encrypted Agent inbox, durable results/progress/leases, acceptance, Server-enforced TTL and Force Cancel. Pinned-NATS integration covers actual Server/Agent processes.
 
 **Remaining:** Debian 13 installer/Setup and interrupted-recovery qualification (#22/#53); claim/start/presence/inventory still use transitional HTTPS; WSS remains loopback-only until Setup provisions public FQDN/DNS SAN, trust and ingress. Do not expose native NATS to endpoint networks or add inbound Agent listeners.
 

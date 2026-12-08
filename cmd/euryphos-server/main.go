@@ -26,7 +26,6 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
-	"github.com/gitarman94/euryphos/internal/signing"
 	"github.com/nats-io/nkeys"
 	_ "modernc.org/sqlite"
 )
@@ -61,7 +60,6 @@ type Server struct {
 	backupDir               string
 	startedAt               time.Time
 	deviceCertificateIssuer      func(deviceID string, csrPEM []byte, now time.Time) ([]byte, error)
-	testInstructionExpirySigner func(context.Context, *sql.Tx, signing.InstructionExpiryManifest) (signedInstructionExpiry, error)
 	testNow                      func() time.Time // Test-only clock for deterministic expiry boundary coverage.
 	deviceMTLSRevocationMaterial  func() (issuerPEM, crlPEM []byte, err error) // Test override; production uses the short-lived protected-file cache.
 	deviceMTLSCacheMu             sync.Mutex
@@ -379,17 +377,10 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("GET /api/v1/maintenance/database/backups/{name}", s.admin(s.downloadMaintenanceBackup))
 	mux.HandleFunc("GET /api/v1/audit", s.admin(s.auditList))
 	mux.HandleFunc("GET /api/v1/settings", s.admin(s.listServerSettings))
-	mux.HandleFunc("GET /api/v1/security/instruction-signing-keys", s.admin(s.listInstructionSigningKeys))
-	mux.HandleFunc("POST /api/v1/security/instruction-signing-keys", s.admin(s.registerInstructionSigningKey))
-	mux.HandleFunc("POST /api/v1/security/instruction-signing-keys/{id}/activate", s.admin(s.activateInstructionSigningKey))
-	mux.HandleFunc("POST /api/v1/security/instruction-signing-keys/{id}/revoke", s.admin(s.revokeInstructionSigningKey))
 	mux.HandleFunc("GET /api/v1/deployment/manifest", s.admin(s.deploymentManifest))
 	mux.HandleFunc("POST /api/v1/maintenance/setup-handoff", s.admin(s.createMaintenanceSetupHandoff))
 	mux.HandleFunc("POST /api/v1/setup/handoff/redeem", s.redeemMaintenanceSetupHandoff)
 	mux.HandleFunc("POST /api/v1/setup/pki-audit/receipt", s.submitMaintenancePKIAudit)
-	mux.HandleFunc("POST /api/v1/setup/instruction-signing/register", s.setupRegisterInstructionSigningKey)
-	mux.HandleFunc("POST /api/v1/setup/instruction-signing/activate", s.setupActivateInstructionSigningKey)
-	mux.HandleFunc("POST /api/v1/setup/instruction-signing/revoke", s.setupRevokeInstructionSigningKey)
 	mux.HandleFunc("PUT /api/v1/settings/{key}", s.admin(s.updateServerSetting))
 	mux.HandleFunc("GET /api/v1/users", s.admin(s.listUsers))
 	mux.HandleFunc("POST /api/v1/users", s.admin(s.createUser))
@@ -661,21 +652,6 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			ON device_certificate_rotations(device_id) WHERE status = 'staged'`,
 		`CREATE INDEX IF NOT EXISTS idx_device_certificate_rotations_history
 			ON device_certificate_rotations(device_id, created_at DESC)`,
-		`CREATE TABLE IF NOT EXISTS instruction_signing_keys (
-			key_id TEXT PRIMARY KEY,
-			algorithm TEXT NOT NULL CHECK(algorithm='ML-DSA-87'),
-			public_key BLOB NOT NULL CHECK(length(public_key)=2592),
-			fingerprint_sha256 TEXT NOT NULL UNIQUE CHECK(length(fingerprint_sha256)=64),
-			status TEXT NOT NULL CHECK(status IN ('pending','active','retiring','revoked')),
-			created_at TEXT NOT NULL,
-			updated_at TEXT NOT NULL,
-			activated_at TEXT,
-			revoked_at TEXT,
-			revocation_reason TEXT NOT NULL DEFAULT ''
-		)`,
-		`CREATE INDEX IF NOT EXISTS idx_instruction_signing_keys_status ON instruction_signing_keys(status,updated_at)`,
-		`CREATE UNIQUE INDEX IF NOT EXISTS idx_instruction_signing_keys_single_active
-			ON instruction_signing_keys(status) WHERE status='active'`,
 		`CREATE TABLE IF NOT EXISTS device_duplicate_candidates (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			device_id TEXT NOT NULL REFERENCES devices(id),
@@ -726,20 +702,6 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			revoked_at TEXT
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_setup_pki_audit_capabilities_expiry ON setup_pki_audit_capabilities(expires_at)`,
-		`CREATE TABLE IF NOT EXISTS setup_instruction_signing_capabilities (
-			id TEXT PRIMARY KEY,
-			token_hash TEXT NOT NULL UNIQUE,
-			handoff_id TEXT NOT NULL UNIQUE REFERENCES setup_handoffs(id) ON DELETE CASCADE,
-			created_by TEXT NOT NULL,
-			deployment_id TEXT NOT NULL,
-			master_node_id TEXT NOT NULL,
-			created_at TEXT NOT NULL,
-			expires_at TEXT NOT NULL,
-			revoked_at TEXT,
-			key_id TEXT NOT NULL DEFAULT '',
-			fingerprint_sha256 TEXT NOT NULL DEFAULT ''
-		)`,
-		`CREATE INDEX IF NOT EXISTS idx_setup_instruction_signing_capabilities_expiry ON setup_instruction_signing_capabilities(expires_at)`,
 		`CREATE TABLE IF NOT EXISTS setup_pki_audit_receipts (
 			event_id TEXT PRIMARY KEY,
 			operation_id TEXT NOT NULL,
@@ -962,7 +924,6 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			acceptance_id TEXT,
 			acceptance_recorded_at TEXT,
 			delivery_expires_at TEXT,
-			delivery_signer_key_id TEXT NOT NULL DEFAULT '',
 			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			PRIMARY KEY(job_id, device_id)
 		)`,
@@ -1100,7 +1061,10 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (20)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (21)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (22)`,
+		`DROP TABLE IF EXISTS setup_instruction_signing_capabilities`,
+		`DROP TABLE IF EXISTS instruction_signing_keys`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (23)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (24)`,
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
@@ -1204,11 +1168,13 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		{name: "acceptance_id", definition: "TEXT"},
 		{name: "acceptance_recorded_at", definition: "TEXT"},
 		{name: "delivery_expires_at", definition: "TEXT"},
-		{name: "delivery_signer_key_id", definition: "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if err := ensureTableColumn(ctx, tx, "job_targets", column.name, column.definition); err != nil {
 			return err
 		}
+	}
+	if err := dropDeliverySignerColumn(ctx, tx); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_job_targets_delivery_expiry
 		ON job_targets(device_id, status, delivery_expires_at) WHERE delivery_expires_at IS NOT NULL`); err != nil {
@@ -1245,6 +1211,24 @@ func migrate(ctx context.Context, db *sql.DB) error {
 
 func ensureDeviceColumn(ctx context.Context, tx *sql.Tx, columnName, definition string) error {
 	return ensureTableColumn(ctx, tx, "devices", columnName, definition)
+}
+
+func dropDeliverySignerColumn(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, "PRAGMA table_info(job_targets)")
+	if err != nil { return err }
+	found := false
+	for rows.Next() {
+		var cid, notNull, primaryKey int
+		var name, dataType string
+		var defaultValue sql.NullString
+		if err := rows.Scan(&cid, &name, &dataType, &notNull, &defaultValue, &primaryKey); err != nil { rows.Close(); return err }
+		if name == "delivery_signer_key_id" { found = true }
+	}
+	if err := rows.Err(); err != nil { rows.Close(); return err }
+	if err := rows.Close(); err != nil { return err }
+	if !found { return nil }
+	_, err = tx.ExecContext(ctx, "ALTER TABLE job_targets DROP COLUMN delivery_signer_key_id")
+	return err
 }
 
 func ensureTableColumn(ctx context.Context, tx *sql.Tx, tableName, columnName, definition string) error {
@@ -2663,11 +2647,9 @@ func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := s.serverNowUTC()
-	var deliveryExpiry *time.Time
 	var deliveryExpiryText any
 	if deliveryTTL > 0 {
 		expiresAt := now.Add(deliveryTTL)
-		deliveryExpiry = &expiresAt
 		deliveryExpiryText = expiresAt.Format(time.RFC3339Nano)
 	}
 
@@ -2687,18 +2669,6 @@ func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusInternalServerError, response{"error": "job_delivery_expiry_aggregation_failed"})
 		return
 	}
-	// Retire elapsed claims even when the installed Agent is too old to
-	// support signed expiry. Commit that cleanup, then refuse to issue any
-	// additional work to an Agent without the required mTLS capability.
-	if deliveryTTL > 0 && !agentSupportsSignedDeliveryExpiry(r) {
-		if err := tx.Commit(); err != nil {
-			write(w, http.StatusInternalServerError, response{"error": "job_delivery_expiry_commit_failed"})
-			return
-		}
-		_ = s.requireSignedDeliveryCapability(w, r)
-		return
-	}
-
 	// Only unaccepted and not-yet-expired receives may return to the queue.
 	// A deadline that elapsed before durable acceptance is terminal; it must
 	// not be silently reissued with a new claim after the receive lease.
@@ -2730,7 +2700,6 @@ func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 			attempt_count = attempt_count + 1,
 			last_heartbeat_sequence = 0, last_progress_sequence = 0,
 			accepted_at = NULL, acceptance_id = NULL, acceptance_recorded_at = NULL,
-			delivery_signer_key_id = '',
 			updated_at = CURRENT_TIMESTAMP
 		WHERE rowid = (
 			SELECT t.rowid FROM job_targets t
@@ -2767,29 +2736,6 @@ func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 	jobResponse := response{
 		"id": jobID, "action": action, "payload": json.RawMessage(payload),
 		"claim_id": claimID, "attempt": attempt,
-	}
-	if deliveryExpiry != nil {
-		signed, err := s.signClaimDeliveryExpiry(r.Context(), tx, deviceID, jobID, claimID, *deliveryExpiry)
-		if err != nil {
-			log.Printf("cannot sign delivery expiry for job %s device %s claim %s: %v", jobID, deviceID, claimID, err)
-			write(w, http.StatusServiceUnavailable, response{"error": "job_delivery_signing_unavailable"})
-			return
-		}
-		result, err := tx.ExecContext(r.Context(), `UPDATE job_targets
-			SET delivery_signer_key_id=?
-			WHERE job_id=? AND device_id=? AND claim_id=? AND status='received'`,
-			signed.Signature.KeyID, jobID, deviceID, claimID)
-		if err != nil {
-			write(w, http.StatusInternalServerError, response{"error": "job_delivery_signer_persist_failed"})
-			return
-		}
-		if changed, err := result.RowsAffected(); err != nil || changed != 1 {
-			write(w, http.StatusConflict, response{"error": "job_delivery_claim_changed"})
-			return
-		}
-		jobResponse["delivery_expiry_required"] = true
-		jobResponse["delivery_expiry_manifest"] = json.RawMessage(signed.Manifest)
-		jobResponse["delivery_expiry_signature"] = signed.Signature
 	}
 	if err := tx.Commit(); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "job_claim_commit_failed"})

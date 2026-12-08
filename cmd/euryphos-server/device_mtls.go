@@ -1,8 +1,8 @@
 package main
 
 import (
-	"context"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/x509"
 	"database/sql"
@@ -35,7 +35,6 @@ func deviceMTLSRoutes(s *Server) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/devices/{id}/heartbeat", s.deviceMTLSAuth(s.heartbeat))
 	mux.HandleFunc("POST /api/v1/devices/{id}/inventory", s.deviceMTLSAuth(s.inventory))
-	mux.HandleFunc("GET /api/v1/devices/{id}/instruction-signing-keys", s.deviceMTLSAuth(s.deviceInstructionSigningKeys))
 	mux.HandleFunc("GET /api/v1/devices/{id}/identity/revocation-list", s.deviceMTLSAuth(s.deviceCertificateRevocationList))
 	mux.HandleFunc("POST /api/v1/devices/{id}/identity/certificate/renewal", s.deviceMTLSAuth(s.stageDeviceCertificateRenewal))
 	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", s.deviceMTLSAuth(s.nextJob))
@@ -152,8 +151,7 @@ func (s *Server) deviceMTLSAuth(next http.HandlerFunc) http.HandlerFunc {
 			write(w, http.StatusUnauthorized, response{"error": "device_client_certificate_not_authorized"})
 			return
 		}
-		authenticatedRequest := r.WithContext(context.WithValue(r.Context(), deviceMTLSAuthenticatedDeviceIDKey{}, deviceID))
-		next(w, authenticatedRequest)
+		next(w, r)
 	}
 }
 

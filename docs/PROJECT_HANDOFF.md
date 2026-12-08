@@ -9,8 +9,8 @@ This is the compact engineering handoff. The [Implementation Backlog](IMPLEMENTA
 
 ## Current state
 
-- P0.3 signed-expiry work is being removed by owner direction. Delivery expiry remains a Server-side TTL with database-backed deadlines and Server-side enforcement; it is not a certificate or signed claim. Debian 13 Setup qualification remains tracked under #22/#53.
-- Server open issues: [#22](https://github.com/gitarman94/Euryphos/issues/22), [#53](https://github.com/gitarman94/Euryphos/issues/53), [#54](https://github.com/gitarman94/Euryphos/issues/54), [#96](https://github.com/gitarman94/Euryphos/issues/96), [#107](https://github.com/gitarman94/Euryphos/issues/107), [#108](https://github.com/gitarman94/Euryphos/issues/108). #95 and #106 are closed.
+- P0.3.1/#95 TTL acceptance and retry/replay coverage is complete. The separate ML-DSA delivery-expiry signer/key system was removed by owner decision; no offline signer-trust policy or signer lifecycle qualification remains. Debian 13 device identity, instruction code-signing trust, Server TTL/acceptance, install and NATS activation qualification remain under #22/#53.
+- Server open issues: [#22](https://github.com/gitarman94/Euryphos/issues/22), [#53](https://github.com/gitarman94/Euryphos/issues/53), [#54](https://github.com/gitarman94/Euryphos/issues/54), [#107](https://github.com/gitarman94/Euryphos/issues/107), [#108](https://github.com/gitarman94/Euryphos/issues/108). #95 and #106 are closed; #96 is being closed as no longer planned.
 - P0.4 Instructions are on Server main: numbered revisions, explicit dispatch, target provenance, audit history and a Console workspace. Actions, Tasks, Policies, Deployments and Results remain open; Jobs remain the transitional execution substrate.
 - Agent #47 staged renewal and #48 indeterminate interrupted outcomes are implemented on main and CI-verified. Proof-of-possession cutover/rollback/revocation remains separate work.
 - Both repositories are Go-first. Server uses SQLite for the supported single-host profile. Deployment target is a Debian 13 Proxmox CT; no required Docker Compose or PostgreSQL.
@@ -36,21 +36,20 @@ Euryphos is a self-hosted endpoint/fleet management platform for broad device vi
 - **TLS identity:** TLS 1.3, hybrid P-384 + ML-KEM-1024 on qualified NATS paths, standard PKIX/DNS SAN verification plus exact provisioned SPIFFE URI verification, and `InsecureSkipVerify=false`. DEC-088 supersedes the earlier DEC-085 no-DNS exception.
 - **Enrollment:** reusable shared bootstrap credential is extractable and bootstrap-only. Server allocates a new device UUID; Agent generates its private key locally; Server issues a unique certificate; no second administrator approval follows valid bootstrap.
 - **Authorization:** broker derives Agent identity from its verified device certificate. Each Agent may access only its own authorized subjects and work. No cross-device access.
-- **Instruction expiry:** the Server assigns a database-backed TTL to each delivery and enforces expiration before acceptance. Expiration is time-based and server-authoritative; it has no separate signing key, certificate, signed claim, or Agent-side trust snapshot. Delivery TTL remains disabled unless a positive `jobs.delivery_ttl_seconds` is explicitly configured.
+- **Instruction TTL:** Optional `jobs.delivery_ttl_seconds` sets a Server-owned deadline persisted with each claim. The Server uses its own clock to reject first acceptance after expiry. The Agent persists the received job and acceptance receipt before requesting acceptance; an exact `410 delivery_expired` response retires the unaccepted local claim. An acceptance already recorded before expiry remains valid and idempotent after the deadline. No separate expiry signature, key or trust snapshot is used.
 - **Accepted-before-expiry semantics:** durable acceptance before the deadline remains valid after it. Wake-up/receipt is not durable acceptance. Unaccepted late delivery must not start. Agent time is not trusted as a signed Server timestamp.
 - **PKI:** private keys stay on their destination host. Offline root private key never resides on the Master. Server process cannot read CA/signer private seeds. Key replacement is staged; cutover requires proof-of-possession, health verification and rollback. Revocation/CRL runtime must fail closed.
-- **Agent state:** encrypted local SQLite for durable in-flight execution, accepted claims, results/progress, signer trust and cancellation tombstones. Do not silently replay work whose outcome is unknown.
+- **Agent state:** encrypted local SQLite for durable in-flight execution, accepted claims, results/progress, claim retirement and cancellation tombstones. Do not silently replay work whose outcome is unknown.
 
-## P0.3 — current implementation and remaining acceptance
+## P0.3 — TTL and durable acceptance
 
-**Retained:** durable claim acceptance and Server-side delivery TTL enforcement. **Removed by owner direction:** the separate ML-DSA claim-expiry signer, its trust registry, Agent trust synchronization, signed expiry manifests, and signer Setup lifecycle. Instruction code-signing trust remains a separate product feature. Delivery TTL stays disabled unless explicitly configured.
+**Implemented:** plain Server-owned instruction TTL, persisted claim deadlines, Server-clock acceptance enforcement, encrypted Agent claim persistence and idempotent acceptance retry. Unaccepted claims expire; a previously recorded acceptance remains valid after expiry.
 
-**P0.3.1 / #95 — complete.** Deterministic expiry-boundary and pinned-NATS lost-receipt/restart/replay coverage are merged.
+**P0.3.1 / #95 — complete.** Deterministic TTL-boundary and pinned-NATS lost-receipt/restart/replay coverage is merged.
 
-**P0.3.2 / #96 — remaining acceptance:**
-- No offline trust-age decision is required for delivery expiry because the separate claim-expiry signer has been rejected. Continue Debian 13 qualification for the remaining device identity, instruction trust and delivery TTL paths.
+**P0.3.2 / #96 — removed by owner decision.** The separate ML-DSA-87 delivery-expiry signer, key registry, protected key custody, Setup lifecycle, Agent trust endpoint/journal and signed-expiry envelope have been removed. No substitute signer or third trust system is required. Server #96 is being closed as no longer planned.
 
-Instruction code-signing certificates are a separate P0.4 product trust system. Live tests using the actual Agent process already cover Setup rotation/revocation and restart-before-stale-claim delivery. P0.3 closes after the internal signer policy and host qualification pass.
+The two remaining cryptographic trust systems are the device certificate for Agent↔Server identity and the instruction code-signing certificates managed through the product certificate workflow. Instruction code-signing certificates remain a separate P0.4 requirement.
 
 ## Current implementation boundaries
 
@@ -70,19 +69,14 @@ Instruction code-signing certificates are a separate P0.4 product trust system. 
 - `cmd/euryphos-server/main.go`: routes, Server startup and core process.
 - `cmd/euryphos-server/jobs.go` / job handlers: transitional job/claim execution API.
 - `cmd/euryphos-server/job_acceptance.go`: durable claim acceptance.
-- `cmd/euryphos-server/job_delivery_expiry.go`: expiry/capability/expiry retirement helpers.
-- `cmd/euryphos-server/instruction_signing_keys.go`: signer registry, activation, revocation and device-mTLS trust response.
-- `cmd/euryphos-pki/instruction_signer.go`: root-only ML-DSA-87 key initialization helper.
+- `cmd/euryphos-server/job_delivery_expiry.go`: plain TTL expiry/recovery helpers.
 - `cmd/euryphos-setup/pki_workflow.go`: verified-SSH PKI and NATS Setup operations.
 - `cmd/euryphos-server/nats*.go`, `internal/nats*`: NATS runtime, auth-callout, outbox/inbox and client/server config.
 - `docs/IMPLEMENTATION_BACKLOG.md`: authoritative active backlog.
 
 **Agent**
 - `cmd/euryphos-agent/main.go`: service, cycle, claim execution and runtime startup.
-- `cmd/euryphos-server/job_delivery_expiry.go`: Server-side delivery TTL and expiration enforcement.
-- `cmd/euryphos-agent/instruction_signing_trust.go` (where present): trust snapshot synchronization and encrypted persistence.
 - `internal/agentstate`: encrypted local journal/database.
-- `internal/signing`: canonical manifest/signature verification.
 - `internal/nats*`: WSS client/runtime and device-scoped messaging.
 
 Check the current tree before relying on a path; the list above is a navigation aid, not an exhaustive inventory.
@@ -101,11 +95,11 @@ Passing a lower level does not imply a higher one. Each regression fix must add 
 
 ## Immediate work order
 
-1. **#22 / #53:** complete the Debian 13 Master NATS activation, Linux NATS-only installer/package and recovery qualification.
+1. **#22 / #53:** complete Debian 13 Master NATS activation, Linux NATS-only installer/package and recovery qualification.
 2. **P0.4:** continue the first-class object model from Instructions to Actions, Tasks, Policies, Deployments and Results; keep Jobs as the execution substrate until replacement semantics are tested.
-3. **Endpoint identity:** implement proof-of-possession activation/cutover, overlap, rollback and old-certificate revocation for the staged renewal identity.
-5. **#107:** obtain the CRL freshness/established-session policy decision and complete Debian 13 qualification.
-6. **P3.1.1e / P9:** migrate remaining Agent operations to versioned NATS check-in/policy-sync contracts and maintain the cross-repository regression inventory.
+3. **Endpoint identity:** implement proof-of-possession activation/cutover, overlap, rollback and old-certificate revocation for the staged device certificate.
+4. **#107:** obtain the CRL freshness/established-session policy decision and complete Debian 13 qualification.
+5. **P3.1.1e / P9:** migrate remaining Agent operations to versioned NATS check-in/policy-sync contracts and maintain the cross-repository regression inventory.
 
 P7.4's shared resolver is implemented for generic Jobs; first-class operation integration remains under P0.4/#54.
 
@@ -115,7 +109,7 @@ The [Implementation Backlog](IMPLEMENTATION_BACKLOG.md) is authoritative for own
 
 Keep these choices open until the owner decides:
 - Instruction code-signing certificates are an owner-approved P0.4 policy: each certificate is trusted only within its NotBefore/NotAfter interval; uploads are additive and distributed promptly; multiple developer certificates may coexist; explicit revocation overrides validity after an authenticated update.
-- Delivery TTL default and duration; currently disabled unless explicitly configured.
+- Delivery TTL default and duration; the implementation uses optional `jobs.delivery_ttl_seconds` and enforces it with the Server clock.
 - Shared bootstrap credential scope, rotation/overlap and quotas (DEC-071).
 - Policy language/runtime, trigger behavior, execution context, conflict/precedence and rollback.
 - Administrator directory/federation, MFA and granular RBAC mapping.
