@@ -152,6 +152,58 @@ func TestLoadBrowserTLSConfigRequiresCRLForEuryphosIssuedIdentity(t *testing.T) 
 	}
 }
 
+func TestBrowserTLSHandshakeRechecksProtectedCRL(t *testing.T) {
+	fixture := newMaintenancePKIFixture(t)
+	caChain, err := fixture.store.ReadCAChain()
+	if err != nil { t.Fatal(err) }
+	issuer, err := parseFirstCertificate(caChain)
+	if err != nil { t.Fatal(err) }
+	issuerPEM := pem.EncodeToMemory(&pem.Block{Type:"CERTIFICATE",Bytes:issuer.Raw})
+	currentCRL, err := pki.CreateCertificateRevocationList(issuerPEM, fixture.intermediateKey, nil,
+		big.NewInt(20), fixture.now.Add(-time.Minute), fixture.now.Add(24*time.Hour))
+	if err != nil { t.Fatal(err) }
+	if err := fixture.store.StoreCertificateRevocationList(currentCRL, fixture.now); err != nil { t.Fatal(err) }
+
+	serverTLS, err := loadBrowserTLSConfigFromStore(fixture.store, "console.example.test", fixture.now)
+	if err != nil { t.Fatalf("load initial browser TLS config: %v", err) }
+	if serverTLS.GetConfigForClient == nil {
+		t.Fatal("browser TLS config does not refresh the protected CRL on new handshakes")
+	}
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	server.TLS = serverTLS
+	server.StartTLS()
+	defer server.Close()
+
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(fixture.rootPEM) { t.Fatal("test root could not be loaded") }
+	transport := &http.Transport{TLSClientConfig:&tls.Config{
+		RootCAs:roots, ServerName:"console.example.test", MinVersion:tls.VersionTLS13,
+	}, DisableKeepAlives:true}
+	client := &http.Client{Transport:transport, Timeout:5*time.Second}
+	defer transport.CloseIdleConnections()
+	response, err := client.Get(server.URL)
+	if err != nil { t.Fatalf("initial browser TLS handshake failed: %v",err) }
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusNoContent { t.Fatalf("initial status=%d, want 204",response.StatusCode) }
+
+	browserChain, err := fixture.store.ReadMasterCertificate()
+	if err != nil { t.Fatal(err) }
+	browserLeaf, err := parseFirstCertificate(browserChain)
+	if err != nil { t.Fatal(err) }
+	revokedCRL, err := pki.CreateCertificateRevocationList(issuerPEM, fixture.intermediateKey,
+		[]pki.RevokedCertificate{{SerialNumber:browserLeaf.SerialNumber,RevocationTime:fixture.now.Add(-time.Minute),ReasonCode:1}},
+		big.NewInt(21), fixture.now.Add(-time.Minute), fixture.now.Add(24*time.Hour))
+	if err != nil { t.Fatal(err) }
+	if err := fixture.store.StoreCertificateRevocationList(revokedCRL, time.Now().UTC()); err != nil { t.Fatal(err) }
+
+	if response, err := client.Get(server.URL); err == nil {
+		if response != nil { _ = response.Body.Close() }
+		t.Fatal("new browser TLS handshake continued presenting a certificate revoked by the current CRL")
+	}
+}
+
 func TestLoadBrowserTLSConfigKeepsCustomerPKIIndependentOfInternalCRL(t *testing.T) {
 	fixture := newCertificateFixture(t,
 		[]x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
@@ -283,6 +335,21 @@ func TestAgentAPIMTLSHandshakeRequiresDeviceCertificate(t *testing.T) {
 	_ = response.Body.Close()
 	if response.StatusCode != http.StatusNoContent {
 		t.Fatalf("mTLS request status=%d, want %d", response.StatusCode, http.StatusNoContent)
+	}
+
+	serverChain, err := fixture.store.ReadIdentityCertificate(identity)
+	if err != nil { t.Fatal(err) }
+	serverLeaf, err := parseFirstCertificate(serverChain)
+	if err != nil { t.Fatal(err) }
+	revokedCRL, err := pki.CreateCertificateRevocationList(issuerPEM, fixture.intermediateKey,
+		[]pki.RevokedCertificate{{SerialNumber:serverLeaf.SerialNumber,RevocationTime:fixture.now.Add(-time.Minute),ReasonCode:1}},
+		big.NewInt(11), fixture.now.Add(-time.Minute), fixture.now.Add(24*time.Hour))
+	if err != nil { t.Fatal(err) }
+	if err := fixture.store.StoreCertificateRevocationList(revokedCRL,time.Now().UTC()); err != nil { t.Fatal(err) }
+	// A distinct TCP/TLS connection must reload and enforce the new CRL.
+	if response, err := withCertificate.Get(httpsServer.URL); err == nil {
+		if response != nil { _ = response.Body.Close() }
+		t.Fatal("new Agent API TLS handshake continued presenting a certificate revoked by the current CRL")
 	}
 }
 

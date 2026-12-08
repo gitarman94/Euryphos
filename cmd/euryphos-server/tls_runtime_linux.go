@@ -56,6 +56,14 @@ func loadAgentAPIMTLSConfig(deploymentID, nodeID, serverName string, now time.Ti
 // without reading system PKI paths. It deliberately requires verified client
 // certificates and never shares the browser HTTPS configuration.
 func loadAgentAPIMTLSConfigFromStore(store *pki.ProtectedStore, identity pki.Identity, now time.Time) (*tls.Config, error) {
+	return loadAgentAPIMTLSConfigFromStoreWithHandshakeRefresh(store, identity, now, true)
+}
+
+// loadAgentAPIMTLSConfigFromStoreWithHandshakeRefresh validates the current
+// serving identity and CRL at startup and, for the outer runtime config, again
+// for every new TLS handshake. The inner config deliberately has no callback
+// to avoid recursion when GetConfigForClient returns the refreshed config.
+func loadAgentAPIMTLSConfigFromStoreWithHandshakeRefresh(store *pki.ProtectedStore, identity pki.Identity, now time.Time, refreshPerHandshake bool) (*tls.Config, error) {
 	if store == nil {
 		return nil, errors.New("protected PKI store is not configured")
 	}
@@ -90,14 +98,20 @@ func loadAgentAPIMTLSConfigFromStore(store *pki.ProtectedStore, identity pki.Ide
 	if !clientRoots.AppendCertsFromPEM(rootsPEM) {
 		return nil, errors.New("protected endpoint device trust bundle contains no trusted certificates")
 	}
-	return &tls.Config{
+	config := &tls.Config{
 		MinVersion: tls.VersionTLS13,
 		MaxVersion: tls.VersionTLS13,
 		CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024},
 		Certificates: []tls.Certificate{pair},
 		ClientAuth: tls.RequireAndVerifyClientCert,
 		ClientCAs: clientRoots,
-	}, nil
+	}
+	if refreshPerHandshake {
+		config.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) {
+			return loadAgentAPIMTLSConfigFromStoreWithHandshakeRefresh(store, identity, time.Now().UTC(), false)
+		}
+	}
+	return config, nil
 }
 
 func loadMasterBrowserTLSConfig(serverName string, now time.Time) (*tls.Config, error) {
@@ -111,6 +125,13 @@ func loadMasterBrowserTLSConfig(serverName string, now time.Time) (*tls.Config, 
 // loadBrowserTLSConfigFromStore is separate from system path resolution so the
 // protected read/validation contract can be exercised with a temporary store.
 func loadBrowserTLSConfigFromStore(store *pki.ProtectedStore, serverName string, now time.Time) (*tls.Config, error) {
+	return loadBrowserTLSConfigFromStoreWithHandshakeRefresh(store, serverName, now, true)
+}
+
+// loadBrowserTLSConfigFromStoreWithHandshakeRefresh reloads protected serving
+// identity and CRL for every new TLS handshake. This makes a CRL publication
+// effective for new connections without requiring the Server process to restart.
+func loadBrowserTLSConfigFromStoreWithHandshakeRefresh(store *pki.ProtectedStore, serverName string, now time.Time, refreshPerHandshake bool) (*tls.Config, error) {
 	if store == nil {
 		return nil, fmt.Errorf("protected PKI store is not configured")
 	}
@@ -152,6 +173,11 @@ func loadBrowserTLSConfigFromStore(store *pki.ProtectedStore, serverName string,
 	}
 	if err := validateBrowserRevocationIfInternal(store, certPEM, keyPEM, rootsPEM, now); err != nil {
 		return nil, fmt.Errorf("validate Master browser certificate revocation status: %w", err)
+	}
+	if refreshPerHandshake {
+		config.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) {
+			return loadBrowserTLSConfigFromStoreWithHandshakeRefresh(store, serverName, time.Now().UTC(), false)
+		}
 	}
 	return config, nil
 }
