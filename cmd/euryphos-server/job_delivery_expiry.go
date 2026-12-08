@@ -6,9 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
-
 )
 
 // expireUnacceptedDeliveryClaims retires only unaccepted deliveries whose
