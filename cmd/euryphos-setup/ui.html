@@ -223,6 +223,20 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="actions"><button class="secondary" id="pki-crl-inspect-button" onclick="inspectPKICRL()">Inspect internal CRL</button><button id="pki-crl-ensure-button" onclick="ensurePKICRL()" disabled>Initialize / refresh CRL</button></div>
 <div id="pki-crl-status" class="notice">Internal CRL status has not been inspected.</div>
 <hr>
+<h2>Instruction signer · initialization and activation</h2>
+<p class="help">Initialize the ML-DSA-87 private seed on this Master using the root-only PKI helper. Only its public key and fingerprint are registered centrally. Setup requires a current Maintenance pairing; its signer capability is separate from the audit token and expires after 30 minutes.</p>
+<div class="field"><label for="instruction-signer-key-id">Stable signer key ID (1–64 letters, digits, dots, underscores or hyphens)</label><input id="instruction-signer-key-id" maxlength="64" autocomplete="off" spellcheck="false" placeholder="euryphos-instruction-2026-01"></div>
+<div class="actions"><button id="instruction-signer-initialize" onclick="ensureInstructionSigningKey()">Initialize protected key and register public key</button></div>
+<div id="instruction-signer-status" class="notice">No Setup signer operation has been run.</div>
+<div class="field"><label for="instruction-signer-fingerprint">Registered public-key SHA-256 fingerprint</label><input id="instruction-signer-fingerprint" readonly spellcheck="false"></div>
+<div class="field"><label for="instruction-signer-key-status">Server registry state</label><input id="instruction-signer-key-status" readonly spellcheck="false"></div>
+<div class="field"><label for="instruction-signer-activation-confirm">Type the exact phrase ACTIVATE followed by the fingerprint</label><input id="instruction-signer-activation-confirm" maxlength="80" autocomplete="off" spellcheck="false"></div>
+<div class="actions"><button id="instruction-signer-activate" onclick="activateInstructionSigningKey()" disabled>Activate signer and retire previous key</button></div>
+<p class="help">Activation is a separate explicit action. The prior active key becomes retiring so connected Agents can verify already-issued work during overlap. Do not revoke a retiring key until Agent trust refresh and outstanding signed work are qualified.</p>
+<div class="field"><label for="instruction-signer-revoke-reason">Revocation reason</label><input id="instruction-signer-revoke-reason" maxlength="256" placeholder="Reason for emergency signer revocation"></div>
+<div class="field"><label for="instruction-signer-revoke-confirm">Type the exact phrase REVOKE followed by the fingerprint</label><input id="instruction-signer-revoke-confirm" maxlength="80" autocomplete="off" spellcheck="false"></div>
+<div class="actions"><button class="secondary" id="instruction-signer-revoke" onclick="revokeInstructionSigningKey()" disabled>Revoke this signer</button></div>
+<hr>
 <h2>Certificate renewal · review and approval</h2>
 <p class="help">Prepare a replacement key/CSR on the target, stage a validated candidate, inspect it, then explicitly approve the exact candidate. Approval is recorded locally and on the target; it does not activate the certificate or restart a service.</p>
 <div class="field">
@@ -294,6 +308,7 @@ let operationHistoryItems=[];
 let pollHandle=null;
 let activeRenewalOperationID="";
 let activeRevocationOperationID="";
+let activeInstructionSigning={keyId:"",fingerprint:"",keyStatus:""};
 async function api(path,body){
  const response=await fetch(path,{method:body===undefined?"GET":"POST",headers:{"Content-Type":"application/json","X-Euryphos-Setup-Token":setupToken},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store"});
  const data=await response.json().catch(()=>({error:"Unexpected response from local Setup"}));
@@ -2458,6 +2473,75 @@ async function cancelPKIRevocation(){
  }catch(e){setRevocationOperationMessage(e.message,"bad")}
  finally{button.disabled=false}
 }
+
+function setInstructionSignerStatus(message,kind){
+ const status=document.getElementById("instruction-signer-status");
+ status.className="notice"+(kind?" "+kind:"");
+ status.textContent=message;
+}
+function ensureInstructionSigningKeyLoaded(){
+ const fingerprint=activeInstructionSigning.fingerprint;
+ document.getElementById("instruction-signer-fingerprint").value=fingerprint;
+ document.getElementById("instruction-signer-key-status").value=activeInstructionSigning.keyStatus;
+ const bound=!!(activeInstructionSigning.keyId&&fingerprint);
+ document.getElementById("instruction-signer-activate").disabled=!bound||activeInstructionSigning.keyStatus==="active"||activeInstructionSigning.keyStatus==="revoked";
+ document.getElementById("instruction-signer-revoke").disabled=!bound||activeInstructionSigning.keyStatus==="revoked";
+}
+async function ensureInstructionSigningKey(){
+ const keyID=document.getElementById("instruction-signer-key-id").value.trim();
+ const button=document.getElementById("instruction-signer-initialize");
+ if(!keyID){setInstructionSignerStatus("Enter a stable signer key ID.","bad");return}
+ button.disabled=true;
+ setInstructionSignerStatus("Creating or verifying the protected ML-DSA-87 key on the Master, then registering only the public key through the scoped Maintenance capability…","");
+ try{
+  const result=await api("/api/pki/ensure-instruction-signing-key",{key_id:keyID});
+  const value=result.data;
+  activeInstructionSigning={keyId:value.key_id,fingerprint:value.fingerprint_sha256,keyStatus:value.key_status||"pending"};
+  ensureInstructionSigningKeyLoaded();
+  setInstructionSignerStatus("Public key registered. State: "+activeInstructionSigning.keyStatus+". Private seed remains in root-only target storage. Activation has not occurred.", "good");
+ }catch(e){setInstructionSignerStatus(e.message||"Instruction signer initialization failed.","bad")}
+ finally{button.disabled=false}
+}
+async function activateInstructionSigningKey(){
+ const phrase=document.getElementById("instruction-signer-activation-confirm").value.trim();
+ const expected="ACTIVATE "+activeInstructionSigning.fingerprint;
+ if(!activeInstructionSigning.keyId||!activeInstructionSigning.fingerprint||phrase!==expected){
+  setInstructionSignerStatus("Activation requires the exact phrase ACTIVATE followed by the displayed fingerprint.","bad");return
+ }
+ const button=document.getElementById("instruction-signer-activate");button.disabled=true;
+ setInstructionSignerStatus("Activating the confirmed signer. The existing active key will move to retiring overlap…","");
+ try{
+  const result=await api("/api/pki/activate-instruction-signing-key",{
+   key_id:activeInstructionSigning.keyId,fingerprint_sha256:activeInstructionSigning.fingerprint,confirmation:phrase
+  });
+  activeInstructionSigning.keyStatus=result.data.status||"active";
+  document.getElementById("instruction-signer-activation-confirm").value="";
+  ensureInstructionSigningKeyLoaded();
+  setInstructionSignerStatus("Signer is active. The previously active signer is retained as retiring for trust overlap.", "good");
+ }catch(e){setInstructionSignerStatus(e.message||"Instruction signer activation failed.","bad");ensureInstructionSigningKeyLoaded()}
+}
+async function revokeInstructionSigningKey(){
+ const phrase=document.getElementById("instruction-signer-revoke-confirm").value.trim();
+ const expected="REVOKE "+activeInstructionSigning.fingerprint;
+ const reason=document.getElementById("instruction-signer-revoke-reason").value.trim();
+ if(!activeInstructionSigning.keyId||!activeInstructionSigning.fingerprint||phrase!==expected){
+  setInstructionSignerStatus("Revocation requires the exact phrase REVOKE followed by the displayed fingerprint.","bad");return
+ }
+ if(!reason){setInstructionSignerStatus("Enter a reason for signer revocation.","bad");return}
+ if(!window.confirm("Revoke this ML-DSA-87 signer? Agents will stop trusting it when they refresh the signer trust set."))return;
+ const button=document.getElementById("instruction-signer-revoke");button.disabled=true;
+ try{
+  const result=await api("/api/pki/revoke-instruction-signing-key",{
+   key_id:activeInstructionSigning.keyId,fingerprint_sha256:activeInstructionSigning.fingerprint,
+   reason:reason,confirmation:phrase
+  });
+  activeInstructionSigning.keyStatus=result.data.status||"revoked";
+  document.getElementById("instruction-signer-revoke-confirm").value="";
+  ensureInstructionSigningKeyLoaded();
+  setInstructionSignerStatus("Signer revoked and the action audited. Connected Agents will observe the revocation when their trusted snapshot refreshes; offline trust-age policy remains owner-defined.", "good");
+ }catch(e){setInstructionSignerStatus(e.message||"Instruction signer revocation failed.","bad");ensureInstructionSigningKeyLoaded()}
+}
+
 refreshStatus();
 </script>
 </body></html>
