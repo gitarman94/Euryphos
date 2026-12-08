@@ -46,13 +46,12 @@ Euryphos is a self-hosted endpoint/fleet management platform for broad device vi
 **P0.3.1 / Server #95 — COMPLETE and closed.** Server #109 and Agent #49 provide deterministic just-before/at/after expiry tests using injected clocks. The paired pinned-NATS test exercises the actual Agent and Server through lost receipt, restart and replay paths; required Server and Agent workflows passed.
 
 **P0.3.2 / Server #96 — remaining acceptance**
-- Server PR [#118](https://github.com/gitarman94/Euryphos/pull/118) is merged. The live pinned-NATS test runs the actual Agent process, performs Setup registration/activation/rotation/revocation, refreshes trust over device mTLS and proves a stale revoked-signer claim is rejected before durable acceptance; Setup revocation audit is checked.
-- Agent #52 covers trust tombstones and encrypted-journal restart; Server #116 covers mTLS trust filtering. The remaining paired test is Server + Agent restart/recovery with an unaccepted pending claim, target/job aggregate and audit verification.
-- Qualify Setup signer retries and interrupted/restart recovery on the reference Debian 13 Proxmox CT.
+- Server #118 exercises Setup registration/activation/rotation/revocation with the actual Agent process and device-mTLS claim path. Server #120 restarts the Agent after revocation and proves the stale claim is still rejected before durable acceptance. Agent #52 covers tombstone persistence; Server #116 covers trust-endpoint filtering. Required Go, live integration and supply-chain workflows passed.
+- Qualify Setup signer initialization, retries and interrupted/restart recovery on the reference Debian 13 Proxmox CT.
 - **Owner decision required:** maximum offline signer-trust age and fail-closed behavior. Do not invent a default. Offline Agents retain their last authenticated snapshot until reconnect.
 - Signer seeds remain only in protected Server PKI storage. Delivery TTL remains disabled unless a positive duration is explicitly configured.
 
-P0.3 remains open until combined restart/recovery, Debian 13 Setup qualification and the offline-trust policy decision pass.
+P0.3 remains open until Debian 13 Setup qualification and the offline-trust policy decision pass.
 
 ## Current implementation boundaries
 
@@ -104,7 +103,7 @@ Passing a lower level does not imply a higher one. Each regression fix must add 
 
 ## Immediate work order
 
-1. P0.3.2 combined Server+Agent restart/recovery qualification after the live Setup rotation/revocation test passed (#118).
+1. P0.3.2 Debian 13 Setup qualification and owner offline-trust-age decision (#96); live Setup rotation/revocation and Agent restart tests passed (#118/#120).
 2. Reference Debian 13 Setup qualification for signer registration, activation/rotation, revocation, retry and restart (#22/#96).
 3. Obtain the owner decision for maximum offline signer-trust age and fail-closed behavior (#96).
 4. Server #106, then Agent #47 staged certificate renewal; preserve the active identity until explicit PoP cutover.
