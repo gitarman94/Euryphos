@@ -154,17 +154,18 @@ func TestLoadBrowserTLSConfigRequiresCRLForEuryphosIssuedIdentity(t *testing.T) 
 
 func TestBrowserTLSHandshakeRechecksProtectedCRL(t *testing.T) {
 	fixture := newMaintenancePKIFixture(t)
+	now := time.Now().UTC()
 	caChain, err := fixture.store.ReadCAChain()
 	if err != nil { t.Fatal(err) }
 	issuer, err := parseFirstCertificate(caChain)
 	if err != nil { t.Fatal(err) }
 	issuerPEM := pem.EncodeToMemory(&pem.Block{Type:"CERTIFICATE",Bytes:issuer.Raw})
 	currentCRL, err := pki.CreateCertificateRevocationList(issuerPEM, fixture.intermediateKey, nil,
-		big.NewInt(20), fixture.now.Add(-time.Minute), fixture.now.Add(24*time.Hour))
+		big.NewInt(20), now.Add(-time.Minute), now.Add(24*time.Hour))
 	if err != nil { t.Fatal(err) }
-	if err := fixture.store.StoreCertificateRevocationList(currentCRL, fixture.now); err != nil { t.Fatal(err) }
+	if err := fixture.store.StoreCertificateRevocationList(currentCRL, now); err != nil { t.Fatal(err) }
 
-	serverTLS, err := loadBrowserTLSConfigFromStore(fixture.store, "console.example.test", fixture.now)
+	serverTLS, err := loadBrowserTLSConfigFromStore(fixture.store, "console.example.test", now)
 	if err != nil { t.Fatalf("load initial browser TLS config: %v", err) }
 	if serverTLS.GetConfigForClient == nil {
 		t.Fatal("browser TLS config does not refresh the protected CRL on new handshakes")
@@ -193,10 +194,10 @@ func TestBrowserTLSHandshakeRechecksProtectedCRL(t *testing.T) {
 	browserLeaf, err := parseFirstCertificate(browserChain)
 	if err != nil { t.Fatal(err) }
 	revokedCRL, err := pki.CreateCertificateRevocationList(issuerPEM, fixture.intermediateKey,
-		[]pki.RevokedCertificate{{SerialNumber:browserLeaf.SerialNumber,RevocationTime:fixture.now.Add(-time.Minute),ReasonCode:1}},
-		big.NewInt(21), fixture.now.Add(-time.Minute), fixture.now.Add(24*time.Hour))
+		[]pki.RevokedCertificate{{SerialNumber:browserLeaf.SerialNumber,RevocationTime:now.Add(-time.Minute),ReasonCode:1}},
+		big.NewInt(21), now.Add(-time.Minute), now.Add(24*time.Hour))
 	if err != nil { t.Fatal(err) }
-	if err := fixture.store.StoreCertificateRevocationList(revokedCRL, time.Now().UTC()); err != nil { t.Fatal(err) }
+	if err := fixture.store.StoreCertificateRevocationList(revokedCRL, now); err != nil { t.Fatal(err) }
 
 	if response, err := client.Get(server.URL); err == nil {
 		if response != nil { _ = response.Body.Close() }
@@ -285,21 +286,22 @@ func TestLoadBrowserTLSConfigDoesNotRequireEndpointClientCertificate(t *testing.
 }
 func TestAgentAPIMTLSHandshakeRequiresDeviceCertificate(t *testing.T) {
 	fixture := newMaintenancePKIFixture(t)
+	now := time.Now().UTC()
 	caChain, err := fixture.store.ReadCAChain()
 	if err != nil { t.Fatal(err) }
 	issuer, err := parseFirstCertificate(caChain)
 	if err != nil { t.Fatal(err) }
 	issuerPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: issuer.Raw})
 	crl, err := pki.CreateCertificateRevocationList(issuerPEM, fixture.intermediateKey, nil,
-		big.NewInt(10), fixture.now.Add(-time.Minute), fixture.now.Add(24*time.Hour))
+		big.NewInt(10), now.Add(-time.Minute), now.Add(24*time.Hour))
 	if err != nil { t.Fatal(err) }
-	if err := fixture.store.StoreCertificateRevocationList(crl, fixture.now); err != nil { t.Fatal(err) }
+	if err := fixture.store.StoreCertificateRevocationList(crl, now); err != nil { t.Fatal(err) }
 
 	identity := pki.Identity{
 		Purpose: pki.PurposeInternalServiceServer, Service: "agent",
 		DeploymentID: "dep-test", NodeID: "api", DNSNames: []string{"agent.example.test"},
 	}
-	serverTLS, err := loadAgentAPIMTLSConfigFromStore(fixture.store, identity, fixture.now)
+	serverTLS, err := loadAgentAPIMTLSConfigFromStore(fixture.store, identity, now)
 	if err != nil { t.Fatalf("load Agent API mTLS config: %v", err) }
 	httpsServer := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
@@ -342,10 +344,10 @@ func TestAgentAPIMTLSHandshakeRequiresDeviceCertificate(t *testing.T) {
 	serverLeaf, err := parseFirstCertificate(serverChain)
 	if err != nil { t.Fatal(err) }
 	revokedCRL, err := pki.CreateCertificateRevocationList(issuerPEM, fixture.intermediateKey,
-		[]pki.RevokedCertificate{{SerialNumber:serverLeaf.SerialNumber,RevocationTime:fixture.now.Add(-time.Minute),ReasonCode:1}},
-		big.NewInt(11), fixture.now.Add(-time.Minute), fixture.now.Add(24*time.Hour))
+		[]pki.RevokedCertificate{{SerialNumber:serverLeaf.SerialNumber,RevocationTime:now.Add(-time.Minute),ReasonCode:1}},
+		big.NewInt(11), now.Add(-time.Minute), now.Add(24*time.Hour))
 	if err != nil { t.Fatal(err) }
-	if err := fixture.store.StoreCertificateRevocationList(revokedCRL,time.Now().UTC()); err != nil { t.Fatal(err) }
+	if err := fixture.store.StoreCertificateRevocationList(revokedCRL,now); err != nil { t.Fatal(err) }
 	// A distinct TCP/TLS connection must reload and enforce the new CRL.
 	if response, err := withCertificate.Get(httpsServer.URL); err == nil {
 		if response != nil { _ = response.Body.Close() }
