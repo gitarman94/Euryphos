@@ -13,7 +13,7 @@
 | **Product** | Early development; not production-ready |
 | **Core foundations** | Fleet inventory, groups, typed jobs, audit, local SQLite and PKI foundations |
 | **HTTPS** | Mandatory HTTPS-only ingress and first-run TLS are committed to `main`; all Server CI checks passed in run [47198769868](https://github.com/gitarman94/Euryphos/actions/runs/47198769868). Debian 13 clean-install/upgrade and recovery qualification remain |
-| **Agent messaging** | NATS bootstrap/identity, per-device WSS ACLs, durable notifications/results/progress, acceptance, Server-enforced instruction TTL and Force Cancel are implemented. Agent commit [dc1ae10](https://github.com/gitarman94/Euryphos-Agent/commit/dc1ae10db6fae00c6b2b35b82b1d82b30988ec9b) switches the Linux installer to NATS-only enrollment and provisions root-only broker settings. Installer/package and Debian 13 qualification remain open [#22/#53]; ordinary presence, inventory, claim and start remain HTTPS; check-in/policy sync, XML config, public WSS and remaining Force Cancel host qualification are open |
+| **Agent messaging** | NATS bootstrap/identity, per-device WSS ACLs, durable notifications/results/progress, acceptance, Server-side delivery TTL expiry and Force Cancel are implemented. Agent commit [dc1ae10](https://github.com/gitarman94/Euryphos-Agent/commit/dc1ae10db6fae00c6b2b35b82b1d82b30988ec9b) switches the Linux installer to NATS-only enrollment and provisions root-only broker settings. Installer/package and Debian 13 qualification remain open [#22/#53]; ordinary presence, inventory, claim and start remain HTTPS; check-in/policy sync, XML config, public WSS and remaining Force Cancel host qualification are open |
 | **Device identity** | Reusable shared package bootstrap is owner-approved for enrollment; Server-issued per-device certificates and configurable automatic renewal are required. Credential scope, rotation and abuse controls remain open |
 | **Agent synchronization** | XML-configured logical check-in reconciles requests, policy revisions, certificate status, device facts and queued results. New policies, information requests and urgent commands are pushed immediately; staggering and rollout pacing are part of the design |
 | **Policy engine** | Owner-approved requirement: server-authored code policies can target individual devices or optional groups and enforce desired state through periodic/event-triggered evaluation; runtime and signing are open |
@@ -32,6 +32,7 @@
 ## Current execution checkpoint — 2026-12-08
 
 - **P0.3.1 / #95 — complete.** TTL expiry boundaries and pinned-NATS lost-receipt, restart and replay acceptance are merged.
+- **Reference-host qualification remains:** Debian 13 device identity, instruction code-signing trust and Server-side TTL/acceptance paths are qualified under #22/#53. This is separate from the retired delivery-expiry signer lifecycle.
 - **P0.3.2 / #96 — removed by owner decision.** The separate ML-DSA delivery-expiry signing key, signer registry, Agent trust snapshot and Setup lifecycle are being removed. No offline signer-age policy or signer-host qualification remains; instruction TTL stays a Server-owned timestamp enforced by the Server clock.
 - **#22 / #53 — host qualification open.** NATS-only Linux enrollment and Setup-controlled Master mTLS activation are on main; Debian 13 install, activation and recovery qualification remain.
 - **#107 — policy/host qualification open.** CRL runtime is implemented in Server and Agent; CRL freshness/established-session policy and Debian 13 qualification remain.
@@ -73,7 +74,7 @@ The Server remains authoritative for TTL. The Agent persists received work befor
 - Keep `jobs/job_targets/job_alerts` as the transitional execution substrate. First-class objects must link to it until a tested replacement preserves delivery expiry, acceptance, results/progress and Force Cancel.
 - **Implemented:** first-class Instructions with numbered revisions, explicit dispatch, immutable target provenance, audit history and a Console workspace.
 - **Remaining:** Actions catalog, Tasks, Policies, Deployments and Results; durable policy/result lifecycle; shared revisions and device-level history; broader Console restructuring. Policy language/runtime remains owner-deferred.
-- Server schema initialization remains in Go (currently schema v23). Preserve the additive upgrade path and existing data; no separate migration SQL file.
+- Server schema initialization remains in Go (currently schema v24 after the delivery-signer removal). Preserve the additive upgrade path and existing data; no separate migration SQL file.
 
 ### P0.5 — Correct PKI and certificate lifecycle defaults
 
