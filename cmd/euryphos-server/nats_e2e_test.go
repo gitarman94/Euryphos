@@ -1191,7 +1191,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	registerSetupSigner := func(keyID string, publicKey []byte) (string, string) {
 		t.Helper()
 		handoffBody := performRequest(t, setupHandler, http.MethodPost, "/api/v1/maintenance/setup-handoff", server.testAdminToken, "{}", http.StatusCreated)
-		var issued struct { Code string `json:\"code\"` }
+		var issued struct { Code string `json:"code"` }
 		if err := json.Unmarshal(handoffBody, &issued); err != nil || issued.Code == "" { t.Fatalf("decode Setup handoff: %s (%v)", handoffBody, err) }
 		redeem := httptest.NewRequest(http.MethodPost, "/api/v1/setup/handoff/redeem", nil)
 		redeem.RemoteAddr = "127.0.0.1:50123"
@@ -1199,7 +1199,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		redeemResponse := httptest.NewRecorder()
 		setupHandler.ServeHTTP(redeemResponse, redeem)
 		if redeemResponse.Code != http.StatusOK { t.Fatalf("redeem Setup handoff status=%d body=%s", redeemResponse.Code, redeemResponse.Body.String()) }
-		var redeemed struct { InstructionSigningToken string `json:\"instruction_signing_token\"` }
+		var redeemed struct { InstructionSigningToken string `json:"instruction_signing_token"` }
 		if err := json.Unmarshal(redeemResponse.Body.Bytes(), &redeemed); err != nil || redeemed.InstructionSigningToken == "" { t.Fatalf("decode Setup signer capability: %s (%v)", redeemResponse.Body.String(), err) }
 		digest := sha256.Sum256(publicKey)
 		fingerprint := hex.EncodeToString(digest[:])
