@@ -1202,6 +1202,9 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		}
 		server.deviceAuth(server.nextJob)(w, r)
 	})
+	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/accept", func(w http.ResponseWriter, r *http.Request) {
+		server.deviceAuth(server.acceptJob)(w, r)
+	})
 	apiCertificate, err := tls.X509KeyPair(serverChain, serverRequest.PrivateKeyPEM)
 	if err != nil {
 		t.Fatalf("load test HTTPS API certificate: %v", err)
