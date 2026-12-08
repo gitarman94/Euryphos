@@ -4,7 +4,7 @@
 
 Euryphos is a systems-management platform for keeping an accurate view of managed computers and carrying out controlled work across a fleet. A central Server brings device information, targeting, administration and activity records together. A separately installed Agent runs on each endpoint and reports information or performs the work assigned to that device.
 
-**The guiding idea: understand the state of a system before changing it—and be able to see what happened afterward.**
+**<u>The guiding idea: understand the state of a system before changing it—and be able to see what happened afterward.</u>**
 
 <sub>Active development · Not production-ready · See the status and qualification boundaries below.</sub>
 
@@ -130,7 +130,7 @@ A verified, signed release installation path and real-target upgrade/recovery qu
 
 The Agent is maintained in a separate repository and must be installed separately on each managed endpoint. Its installers, device identity settings and platform-specific qualification are documented there:
 
-[ Euryphos Agent repository ](https://github.com/gitarman94/Euryphos-Agent)
+[Euryphos Agent repository](https://github.com/gitarman94/Euryphos-Agent)
 
 ## Licensing and use
 
