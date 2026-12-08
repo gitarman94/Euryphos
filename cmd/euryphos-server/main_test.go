@@ -3292,3 +3292,53 @@ func TestJobForceCancelRejectsAlreadyCompletedInstruction(t *testing.T) {
 	if err:=db.QueryRowContext(ctx,"SELECT count(*) FROM job_force_cancel_requests WHERE job_id=?",jobID).Scan(&requests);err!=nil{t.Fatal(err)}
 	if requests!=0{t.Fatalf("terminal job created %d Force cancel requests",requests)}
 }
+
+
+func TestJobForceCancelIndeterminateRequiresConfirmedStop(t *testing.T) {
+	db,err:=openDatabase(filepath.Join(t.TempDir(),"job-force-cancel-indeterminate.db"))
+	if err!=nil{t.Fatal(err)}
+	defer db.Close()
+	ctx,cancel:=context.WithTimeout(context.Background(),15*time.Second);defer cancel()
+	if err:=migrate(ctx,db);err!=nil{t.Fatal(err)}
+	handler:=securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
+	cases:=[]struct{
+		jobID,deviceID,requestID,messageID,claimID,token string
+		outcome,wantTarget,wantForce,wantRequest string
+	}{
+		{"22222222-2222-4222-8222-222222222222","33333333-3333-4333-8333-333333333333","44444444-4444-4444-8444-444444444444","55555555-5555-4555-8555-555555555555","66666666-6666-4666-8666-666666666666","fc-indeterminate-stop-token","stopped","cancelled","stopped","completed"},
+		{"77777777-7777-4777-8777-777777777777","88888888-8888-4888-8888-888888888888","99999999-9999-4999-8999-999999999999","aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","fc-indeterminate-unknown-token","already_completed","indeterminate","failed","completed_with_errors"},
+	}
+	for index,item:=range cases{
+		if _,err:=db.ExecContext(ctx,"INSERT INTO devices(id,hostname,status,token_hash) VALUES(?,?,'approved',?)",item.deviceID,"fc-indeterminate-"+strconv.Itoa(index),hash(item.token));err!=nil{t.Fatal(err)}
+		if _,err:=db.ExecContext(ctx,"INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'completed_with_errors')",item.jobID,"patch.install","{}");err!=nil{t.Fatal(err)}
+		if _,err:=db.ExecContext(ctx,"INSERT INTO job_targets(job_id,device_id,status,claim_id,error) VALUES(?,?,'indeterminate',?,'agent_interrupted_outcome_unknown')",item.jobID,item.deviceID,item.claimID);err!=nil{t.Fatal(err)}
+		if _,err:=db.ExecContext(ctx,"INSERT INTO job_force_cancel_requests(id,job_id,requested_by,reason,status) VALUES(?,?,?,'test','requested')",item.requestID,item.jobID,"test-admin");err!=nil{t.Fatal(err)}
+		if _,err:=db.ExecContext(ctx,"INSERT INTO job_force_cancel_targets(request_id,message_id,job_id,device_id,claim_id,status) VALUES(?,?,?,?,?,'requested')",item.requestID,item.messageID,item.jobID,item.deviceID,item.claimID);err!=nil{t.Fatal(err)}
+		control:=natsJobForceCancelMessage{
+			ProtocolVersion:natsWorkMessageVersion,Type:natsJobForceCancelType,
+			MessageID:item.messageID,RequestID:item.requestID,JobID:item.jobID,
+			ClaimID:item.claimID,DeviceID:item.deviceID,Reason:"test",RequestedAt:time.Now().UTC(),
+		}
+		payload,err:=encodeNATSJobForceCancelMessage(control);if err!=nil{t.Fatal(err)}
+		subject,err:=natsJobForceCancelSubject(item.deviceID);if err!=nil{t.Fatal(err)}
+		if _,err:=db.ExecContext(ctx,"INSERT INTO nats_message_outbox(message_id,job_id,device_id,message_type,subject,payload_json,status,publish_attempts,last_error) VALUES(?,?,?,?,?,?,'published',1,'')",item.messageID,item.jobID,item.deviceID,natsJobForceCancelType,subject,string(payload));err!=nil{t.Fatal(err)}
+		result:=natsJobForceCancelResultMessage{
+			ProtocolVersion:natsWorkMessageVersion,Type:natsJobForceCancelResultType,
+			MessageID:item.messageID,RequestID:item.requestID,JobID:item.jobID,
+			ClaimID:item.claimID,DeviceID:item.deviceID,Outcome:item.outcome,
+			Detail:"Test Force cancel outcome",ReportedAt:time.Now().UTC(),
+		}
+		resultBytes,err:=encodeNATSJobForceCancelResult(result);if err!=nil{t.Fatal(err)}
+		path:="/api/v1/devices/"+item.deviceID+"/jobs/"+item.jobID+"/force-cancel-result"
+		performRequest(t,handler,http.MethodPost,path,item.token,string(resultBytes),http.StatusOK)
+		var targetStatus,forceStatus,requestStatus,outboxStatus string
+		if err:=db.QueryRowContext(ctx,"SELECT status FROM job_targets WHERE job_id=? AND device_id=?",item.jobID,item.deviceID).Scan(&targetStatus);err!=nil{t.Fatal(err)}
+		if err:=db.QueryRowContext(ctx,"SELECT status FROM job_force_cancel_targets WHERE request_id=? AND device_id=?",item.requestID,item.deviceID).Scan(&forceStatus);err!=nil{t.Fatal(err)}
+		if err:=db.QueryRowContext(ctx,"SELECT status FROM job_force_cancel_requests WHERE id=?",item.requestID).Scan(&requestStatus);err!=nil{t.Fatal(err)}
+		if err:=db.QueryRowContext(ctx,"SELECT status FROM nats_message_outbox WHERE message_id=?",item.messageID).Scan(&outboxStatus);err!=nil{t.Fatal(err)}
+		if targetStatus!=item.wantTarget||forceStatus!=item.wantForce||requestStatus!=item.wantRequest||outboxStatus!="acknowledged"{
+			t.Fatalf("outcome %q produced target/force/request/outbox=%q/%q/%q/%q; want %q/%q/%q/acknowledged",
+				item.outcome,targetStatus,forceStatus,requestStatus,outboxStatus,item.wantTarget,item.wantForce,item.wantRequest)
+		}
+	}
+}
