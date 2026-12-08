@@ -67,19 +67,22 @@ func (a *setupApp) manageInstructionSigningKey(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	client, useSudo, err := a.setupPKITarget()
+	if err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error":err.Error()})
+		return
+	}
 	a.mu.Lock()
 	target, handoff := a.target, a.handoff
-	if a.installing || target == nil || target.client == nil || !target.state.Connected ||
-		!target.state.ExistingInstallation || target.state.Host == "" ||
+	if target == nil || target.client != client || !target.state.Connected ||
 		handoff == nil || target.state.Host != handoff.TargetHost ||
 		target.state.Fingerprint != handoff.HostKey ||
 		handoff.SignerToken == "" || !handoff.SignerExpiresAt.After(time.Now().UTC()) {
 		a.mu.Unlock()
-		writeSetup(w, http.StatusConflict, apiResponse{"error":"connect to the paired Master over its verified SSH host key and redeem a fresh Maintenance handoff"})
+		writeSetup(w, http.StatusConflict, apiResponse{"error":"pair Setup with Maintenance over the verified SSH host key and redeem a fresh handoff"})
 		return
 	}
-	client, useSudo, targetHost, hostKey := target.client, target.useSudo, target.state.Host, target.state.Fingerprint
-	token := handoff.SignerToken
+	targetHost, hostKey, token := target.state.Host, target.state.Fingerprint, handoff.SignerToken
 	a.mu.Unlock()
 
 	payload := setupInstructionSignerLifecyclePayload{Action:input.Action,KeyID:input.KeyID,Reason:input.Reason}
