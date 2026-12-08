@@ -151,12 +151,13 @@ func (s *Server) acceptJob(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if deliveryExpiresAt != "" {
+		serverNow := s.serverNowUTC()
 		expiresAt, err := parseStoredDeliveryExpiry(deliveryExpiresAt)
 		if err != nil {
 			write(w, http.StatusInternalServerError, response{"error": "job_delivery_expiry_invalid"})
 			return
 		}
-		if !time.Now().UTC().Before(expiresAt) {
+		if !serverNow.Before(expiresAt) {
 			result, err := tx.ExecContext(r.Context(), `UPDATE job_targets
 				SET status='expired',error='delivery_expired',updated_at=CURRENT_TIMESTAMP
 				WHERE job_id=? AND device_id=? AND claim_id=? AND status='received'
@@ -173,7 +174,7 @@ func (s *Server) acceptJob(w http.ResponseWriter, r *http.Request) {
 			}
 			if err := auditEvent(r.Context(), tx, r, "device", deviceID,
 				"job.delivery.expired", "expired", "job", jobID,
-				map[string]any{"claim_id": in.ClaimID, "delivery_expires_at": deliveryExpiresAt, "server_rejected_at": time.Now().UTC().Format(time.RFC3339Nano)}); err != nil {
+				map[string]any{"claim_id": in.ClaimID, "delivery_expires_at": deliveryExpiresAt, "server_rejected_at": serverNow.Format(time.RFC3339Nano)}); err != nil {
 				write(w, http.StatusInternalServerError, response{"error": "job_delivery_expiry_audit_failed"})
 				return
 			}
