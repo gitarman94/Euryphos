@@ -11,6 +11,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -27,6 +28,47 @@ type instructionSigningKeyReceipt struct {
 
 // runEnsureInstructionSigningKey is a root-only setup helper. The private
 // seed stays in the protected PKI store; stdout contains only public material.
+// runEnsureInstructionSigningKeyFromStdin is the bounded, argument-free
+// interface used by Setup. The key ID is data, never part of a shell command.
+func runEnsureInstructionSigningKeyFromStdin() error {
+	decoder := json.NewDecoder(io.LimitReader(os.Stdin, 4097))
+	decoder.DisallowUnknownFields()
+	var request struct {
+		KeyID string `json:"key_id"`
+	}
+	if err := decoder.Decode(&request); err != nil {
+		return fmt.Errorf("decode instruction signer request: %w", err)
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return errors.New("instruction signer request must contain one JSON object")
+	}
+	if !validInstructionSignerKeyID(request.KeyID) {
+		return errors.New("instruction signer key ID is invalid")
+	}
+	store, err := systemStore()
+	if err != nil {
+		return err
+	}
+	receipt, err := loadOrCreateInstructionSigningKey(store, request.KeyID)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(receipt)
+}
+
+func validInstructionSignerKeyID(value string) bool {
+	if len(value) < 1 || len(value) > 64 || strings.TrimSpace(value) != value {
+		return false
+	}
+	for i, r := range value {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9' && i > 0) || (r == '-' || r == '_' || r == '.' ) && i > 0) {
+			return false
+		}
+	}
+	return true
+}
+
 func runEnsureInstructionSigningKey(args []string) error {
 	flags := flag.NewFlagSet("ensure-instruction-signing-key", flag.ContinueOnError)
 	keyID := flags.String("key-id", "", "stable administrator-selected ML-DSA-87 key identifier")
