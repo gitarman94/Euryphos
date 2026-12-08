@@ -2343,42 +2343,37 @@ func (s *Server) createJob(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusInternalServerError, response{"error": "job_create_failed"})
 		return
 	}
-	for _, deviceID := range in.DeviceIDs {
-		if _, err = tx.ExecContext(r.Context(), `INSERT OR IGNORE INTO job_targets(job_id, device_id)
-			SELECT ?, id FROM devices WHERE id = ? AND status = 'approved' AND merged_into IS NULL`, id, deviceID); err != nil {
+	resolution, err := resolveDeviceTargets(r.Context(), tx, in.DeviceIDs, in.GroupIDs)
+	if err != nil {
+		if selectionErr, ok := err.(*deviceTargetSelectionError); ok {
+			switch selectionErr.code {
+			case "invalid_group_ids":
+				write(w, http.StatusBadRequest, response{"error": "invalid_group_ids"})
+			case "group_not_found":
+				write(w, http.StatusBadRequest, response{"error": "group_not_found", "group_id": selectionErr.groupID})
+			default:
+				write(w, http.StatusBadRequest, response{"error": "invalid_action_or_targets"})
+			}
+			return
+		}
+		write(w, http.StatusInternalServerError, response{"error": "job_target_resolution_failed"})
+		return
+	}
+	for _, group := range resolution.Groups {
+		if _, err := tx.ExecContext(r.Context(), `INSERT INTO job_group_targets(job_id,group_id,group_name) VALUES(?,?,?)`,
+			id, group.ID, group.Name); err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "job_group_target_failed"})
+			return
+		}
+	}
+	for _, deviceID := range resolution.DeviceIDs {
+		if _, err := tx.ExecContext(r.Context(), `INSERT OR IGNORE INTO job_targets(job_id,device_id) VALUES(?,?)`,
+			id, deviceID); err != nil {
 			write(w, http.StatusInternalServerError, response{"error": "job_target_failed"})
 			return
 		}
 	}
-	seenGroups := make(map[int64]bool, len(in.GroupIDs))
-	for _, groupID := range in.GroupIDs {
-		if groupID < 1 || seenGroups[groupID] {
-			write(w, http.StatusBadRequest, response{"error": "invalid_group_ids"})
-			return
-		}
-		seenGroups[groupID] = true
-		var groupName string
-		if err := tx.QueryRowContext(r.Context(), "SELECT name FROM machine_groups WHERE id=?", groupID).Scan(&groupName); err != nil {
-			write(w, http.StatusBadRequest, response{"error": "group_not_found", "group_id": groupID})
-			return
-		}
-		if _, err := tx.ExecContext(r.Context(), `INSERT INTO job_group_targets(job_id,group_id,group_name) VALUES(?,?,?)`, id, groupID, groupName); err != nil {
-			write(w, http.StatusInternalServerError, response{"error": "job_group_target_failed"})
-			return
-		}
-		if _, err := tx.ExecContext(r.Context(), `INSERT OR IGNORE INTO job_targets(job_id,device_id)
-			SELECT ?, d.id FROM device_group_memberships m
-			JOIN devices d ON d.id=m.device_id
-			WHERE m.group_id=? AND d.status='approved' AND d.merged_into IS NULL`, id, groupID); err != nil {
-			write(w, http.StatusInternalServerError, response{"error": "job_group_expansion_failed"})
-			return
-		}
-	}
-	var count int
-	if err = tx.QueryRowContext(r.Context(), "SELECT count(*) FROM job_targets WHERE job_id = ?", id).Scan(&count); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "job_target_count_failed"})
-		return
-	}
+	count := len(resolution.DeviceIDs)
 	if count == 0 {
 		write(w, http.StatusBadRequest, response{"error": "no_approved_targets"})
 		return
@@ -2396,7 +2391,7 @@ func (s *Server) createJob(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusInternalServerError, response{"error": "job_commit_failed"})
 		return
 	}
-	write(w, http.StatusAccepted, response{"job_id": id, "status": "queued", "target_count": count, "group_count": len(seenGroups)})
+	write(w, http.StatusAccepted, response{"job_id": id, "status": "queued", "target_count": count, "group_count": len(resolution.Groups)})
 }
 
 
