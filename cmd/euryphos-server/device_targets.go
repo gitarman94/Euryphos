@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -23,9 +24,16 @@ type deviceTargetGroupSnapshot struct {
 	Name string
 }
 
+type deviceTargetSource struct {
+	Type string `json:"type"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 type deviceTargetResolution struct {
 	DeviceIDs []string
 	Groups    []deviceTargetGroupSnapshot
+	Sources   map[string][]deviceTargetSource
 }
 
 type deviceTargetSelectionError struct {
@@ -56,6 +64,13 @@ func resolveDeviceTargets(
 	}
 
 	deviceSet := make(map[string]struct{}, len(requestedDeviceIDs))
+	sourceSets := make(map[string]map[string]deviceTargetSource)
+	addSource := func(deviceID string, source deviceTargetSource) {
+		if _, exists := sourceSets[deviceID]; !exists {
+			sourceSets[deviceID] = make(map[string]deviceTargetSource)
+		}
+		sourceSets[deviceID][source.Type+"\x00"+source.ID] = source
+	}
 	uniqueRequestedIDs := make([]string, 0, len(requestedDeviceIDs))
 	seenRequestedIDs := make(map[string]struct{}, len(requestedDeviceIDs))
 	for _, requestedID := range requestedDeviceIDs {
@@ -86,6 +101,7 @@ func resolveDeviceTargets(
 				return resolution, err
 			}
 			deviceSet[deviceID] = struct{}{}
+			addSource(deviceID, deviceTargetSource{Type: "direct", ID: deviceID})
 		}
 		if err := rows.Err(); err != nil {
 			_ = rows.Close()
@@ -135,6 +151,9 @@ func resolveDeviceTargets(
 			groupNames[groupID] = groupName
 			if deviceID.Valid {
 				deviceSet[deviceID.String] = struct{}{}
+				addSource(deviceID.String, deviceTargetSource{
+					Type: "group", ID: strconv.FormatInt(groupID, 10), Name: groupName,
+				})
 			}
 		}
 		if err := rows.Err(); err != nil {
@@ -156,8 +175,20 @@ func resolveDeviceTargets(
 	}
 
 	resolution.DeviceIDs = make([]string, 0, len(deviceSet))
+	resolution.Sources = make(map[string][]deviceTargetSource, len(deviceSet))
 	for deviceID := range deviceSet {
 		resolution.DeviceIDs = append(resolution.DeviceIDs, deviceID)
+		sources := make([]deviceTargetSource, 0, len(sourceSets[deviceID]))
+		for _, source := range sourceSets[deviceID] {
+			sources = append(sources, source)
+		}
+		sort.Slice(sources, func(i, j int) bool {
+			if sources[i].Type != sources[j].Type {
+				return sources[i].Type < sources[j].Type
+			}
+			return sources[i].ID < sources[j].ID
+		})
+		resolution.Sources[deviceID] = sources
 	}
 	sort.Strings(resolution.DeviceIDs)
 	return resolution, nil
