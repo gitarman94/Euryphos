@@ -1220,6 +1220,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	apiMux := http.NewServeMux()
 	apiMux.HandleFunc("POST /api/v1/devices/{id}/heartbeat", server.deviceMTLSAuth(server.heartbeat))
 	apiMux.HandleFunc("POST /api/v1/devices/{id}/inventory", server.deviceMTLSAuth(server.inventory))
+	apiMux.HandleFunc("GET /api/v1/devices/{id}/identity/revocation-list", server.deviceMTLSAuth(server.deviceCertificateRevocationList))
 	apiMux.HandleFunc("GET /api/v1/devices/{id}/force-cancellations", server.deviceMTLSAuth(server.deviceForceCancellations))
 	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/force-cancel-result", server.deviceMTLSAuth(server.jobForceCancelResult))
 	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/result", server.deviceMTLSAuth(server.jobResult))
