@@ -62,6 +62,7 @@ type Server struct {
 	startedAt               time.Time
 	deviceCertificateIssuer      func(deviceID string, csrPEM []byte, now time.Time) ([]byte, error)
 	testInstructionExpirySigner func(context.Context, *sql.Tx, signing.InstructionExpiryManifest) (signedInstructionExpiry, error)
+	testNow                      func() time.Time // Test-only clock for deterministic expiry boundary coverage.
 	deviceMTLSRevocationMaterial  func() (issuerPEM, crlPEM []byte, err error) // Test override; production uses the short-lived protected-file cache.
 	deviceMTLSCacheMu             sync.Mutex
 	deviceMTLSCacheUntil          time.Time
@@ -93,6 +94,13 @@ func (s *Server) setJobStaleDuration(value time.Duration) {
 	s.runtimeSettingsMu.Lock()
 	s.jobStaleAfter = value
 	s.runtimeSettingsMu.Unlock()
+}
+
+func (s *Server) serverNowUTC() time.Time {
+	if s != nil && s.testNow != nil {
+		return s.testNow().UTC()
+	}
+	return time.Now().UTC()
 }
 
 
