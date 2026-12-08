@@ -81,7 +81,7 @@ flowchart TB
 | **Server and Console** | Go Server, HTTPS administrator Console/API, local SQLite storage, administrator accounts and session controls |
 | **Device inventory** | Device records, hardware/OS/network inventory foundations, inventory history and device detail views; full field and platform parity is still being validated |
 | **Groups and targeting** | Static and rule-based groups; individual-device and group-targeted job creation |
-| **Jobs and results** | Device-targeted jobs, claim identity, execution state, progress/result records, alerts and activity/audit foundations |
+| **Jobs and results** | Device-targeted jobs, claim identity, execution state, progress/result records, alerts, audit foundations and the transitional durable Force Cancel workflow with per-device outcomes |
 | **Agent identity and messaging** | Device certificate and scoped NATS authorization foundations; persistent outbound NATS WSS/TLS sessions, work notifications and correlated terminal-result delivery are implemented and have passed pinned-broker integration tests |
 | **Linux patch actions** | Patch scan and patch installation foundations for apt-get, DNF and pacman |
 | **Maintenance and Setup** | Database checks/backups, certificate administration and deployment/install lifecycle foundations |
@@ -91,7 +91,7 @@ flowchart TB
 Euryphos is an active development project. The current implementation should not be mistaken for a production-qualified fleet-management release.
 
 - **Instruction and policy model:** the Console currently uses the existing jobs model. The fuller Questions, Actions, Tasks and Policies model, policy revisioning and desired-state enforcement remain to be implemented.
-- **Cancellation and expiry:** fleet-wide Force Cancel, delivery TTL rules and the complete offline/reconnect cancellation contract are not yet merged into the main branches.
+- **Cancellation and expiry:** durable Force Cancel control delivery, per-device outcomes and Agent process-tree termination are merged. Linux active-process end-to-end and native Windows Agent process-tree tests pass; completion races, Agent restart/offline-reconnect and full Windows cross-repository qualification remain. Delivery TTL and durable acceptance semantics are not implemented; see [issue #95](https://github.com/gitarman94/Euryphos/issues/95).
 - **Agent synchronization:** logical check-in, policy synchronization, final XML configuration and the remaining event-delivery model are still in progress.
 - **Platform qualification:** Linux and Windows Agent foundations exist, but installer, service lifecycle and runtime behavior must be validated on actual supported operating-system versions. Linux patch execution is currently implemented; Windows patch execution is not. macOS is deferred.
 - **Deployment qualification:** disposable Debian 13 install, upgrade, backup/restore, interruption and rollback drills remain necessary. Source-level support for other Linux families is not the same as target qualification.
