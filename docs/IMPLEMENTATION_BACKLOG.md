@@ -119,7 +119,7 @@ This is not a full-rewrite authorization and is no longer a hard gate in front o
 See [Server #95](https://github.com/gitarman94/Euryphos/issues/95), [#96](https://github.com/gitarman94/Euryphos/issues/96), and [Agent #48](https://github.com/gitarman94/Euryphos-Agent/issues/48).
 
 ### P0.4 — Rework existing data model and operator interface
-- Current Server schema centers on generic jobs/job_targets/job_alerts and lacks the complete first-class Questions, Actions, Tasks, Policies, revision, delivery-expiry and cancellation model.
+- Current Server schema centers on transitional generic `jobs/job_targets/job_alerts` rather than the complete first-class Questions, Actions, Tasks, Policies, Deployments and Results model with shared revisions. Signed delivery expiry and Force Cancel are implemented against the transitional job-target model; preserve those protections when moving to first-class objects rather than rebuilding or dropping them.
 - Preserve device inventory, group membership, authentication, audit, PKI and job-claim foundations where they satisfy requirements; identify gaps and conflicting legacy semantics.
 - Current Console source embeds a large UI in one source constant and the current operator workflow is Jobs-centric. Restructure the product areas around Policies, Deployments, Results and Instructions, with device-level policy/instruction history.
 - Agent PendingJob execution state has been moved from JSON configuration into an AES-256-GCM encrypted local SQLite journal with crash-safe migration/recovery. Separate claim-retirement tombstones are persisted and reconciled before ordinary work; these are not Force-cancel tombstones. Force Cancel controls, encrypted tombstones, reconciliation and cancellation behavior are merged on both repositories; cancellation-before-claim and Linux active-process-tree end-to-end coverage have passed, native Windows Agent process-tree CI has passed, and local Linux/Windows natural-exit race tests are merged. Full Server–Agent natural-completion races, offline/reconnect, Agent-restart and full Windows cross-repository qualification remain open. P0.4 still requires first-class Instructions/Tasks/Actions/Policies, revisioning, durable policy/result data and operator workflows.
@@ -156,7 +156,9 @@ Keep endpoint, browser HTTPS and internal-service certificate profiles separate.
 
 **Acceptance:** test direct/group target resolution, overlapping/empty groups, membership changes, group source loss, RBAC denial, cross-device denial, fresh enrollment through the supported installer and NATS disconnect/restart recovery.
 
-### P0.7 — Consolidate documentation and rework implementation sequencing
+### P0.7 — Consolidate documentation and rework implementation sequencing (IN PROGRESS)
+- **Completed in the latest reconciliation:** stale P0/P1/P3 implementation claims corrected; merged features removed from active work; the current Server/Agent issue queue consolidated; owner-approved scope separated from implementation status; historical CI/PR entries labeled as evidence; regression/tuning readiness added as P9.
+- **Remaining documentation audit:** deduplicate older decision/history copies, verify lifecycle diagrams against the latest contracts, and keep installer/platform qualification evidence synchronized with main.
 - Refactor the oversized/duplicated backlog, handoff and decision text into concise, navigable documents while preserving every current owner-approved requirement and material decision.
 - Keep the README installation path simple; keep the Product Manual focused on operator-facing behavior; keep one authoritative decision register and one concise continuation handoff.
 - Retain individual flow diagrams and security lifecycle references where they add operational value; remove obsolete overview/lifecycle material only after verifying no unique requirements or recovery steps are lost.
