@@ -104,9 +104,9 @@ Passing a lower level does not imply a higher one. Each regression fix must add 
 
 ## Immediate work order
 
-1. P0.3.1 paired expiry boundary/restart/replay/revocation qualification (#95).
-2. P0.3.2 Setup signer initialization/registration/activation/revocation and owner decision for offline trust age (#96).
-3. P1.6.4.4 / #22 actual Debian 13 NATS activation/recovery qualification.
+1. P0.3.2 paired Server+Agent signer revocation/claim-path qualification; Agent local trust/restart regression is merged (#96).
+2. Reference Debian 13 Setup qualification for signer registration, activation/rotation, revocation, retry and restart (#22/#96).
+3. Obtain the owner decision for maximum offline signer-trust age and fail-closed behavior (#96).
 4. Server #106, then Agent #47 staged certificate renewal; preserve the active identity until explicit PoP cutover.
 5. Agent #48 indeterminate outcomes after Server contract validation.
 6. Server #107 CRL runtime lifecycle.
