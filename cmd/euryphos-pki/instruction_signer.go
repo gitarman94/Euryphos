@@ -27,6 +27,19 @@ type instructionSigningKeyReceipt struct {
 
 // runEnsureInstructionSigningKey is a root-only setup helper. The private
 // seed stays in the protected PKI store; stdout contains only public material.
+func validateInstructionSignerKeyID(keyID string) error {
+	if len(keyID) == 0 || len(keyID) > 64 {
+		return errors.New("key ID must contain 1 to 64 ASCII letters, digits, dots, underscores or hyphens")
+	}
+	for _, character := range keyID {
+		if !(character >= 'a' && character <= 'z' || character >= 'A' && character <= 'Z' ||
+			character >= '0' && character <= '9' || character == '.' || character == '_' || character == '-') {
+			return errors.New("key ID must contain 1 to 64 ASCII letters, digits, dots, underscores or hyphens")
+		}
+	}
+	return nil
+}
+
 func runEnsureInstructionSigningKey(args []string) error {
 	flags := flag.NewFlagSet("ensure-instruction-signing-key", flag.ContinueOnError)
 	keyID := flags.String("key-id", "", "stable administrator-selected ML-DSA-87 key identifier")
@@ -35,6 +48,9 @@ func runEnsureInstructionSigningKey(args []string) error {
 	}
 	if flags.NArg() != 0 || strings.TrimSpace(*keyID) == "" || strings.TrimSpace(*keyID) != *keyID {
 		return errors.New("usage: euryphos-pki ensure-instruction-signing-key --key-id <stable-key-id>")
+	}
+	if err := validateInstructionSignerKeyID(*keyID); err != nil {
+		return err
 	}
 
 	store, err := systemStore()
@@ -54,6 +70,9 @@ func runEnsureInstructionSigningKey(args []string) error {
 func loadOrCreateInstructionSigningKey(store *pki.ProtectedStore, keyID string) (instructionSigningKeyReceipt, error) {
 	if store == nil {
 		return instructionSigningKeyReceipt{}, errors.New("protected PKI store is required for the instruction signer")
+	}
+	if err := validateInstructionSignerKeyID(keyID); err != nil {
+		return instructionSigningKeyReceipt{}, err
 	}
 
 	existing, err := store.ReadInstructionSigningKey(keyID)
