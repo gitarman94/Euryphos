@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -283,5 +284,50 @@ func TestSetupPKIHelperAllowsOnlyNamedCRLOperations(t *testing.T) {
 		if _, err := setupPKIHelperCommand(operation, true); err == nil {
 			t.Fatalf("unapproved operation %q accepted", operation)
 		}
+	}
+}
+
+func TestSetupInstructionSigningKeyIDAndHelperCommandAreAllowlisted(t *testing.T) {
+	for _, keyID := range []string{"signer-2026-01", "deployment.master_1", "key.v2"} {
+		if err := validateSetupInstructionSigningKeyID(keyID); err != nil {
+			t.Errorf("valid signer key ID %q rejected: %v", keyID, err)
+		}
+		command, err := setupInstructionSigningHelperCommand(keyID, true)
+		if err != nil {
+			t.Fatalf("allowlisted signer helper key %q rejected: %v", keyID, err)
+		}
+		want := "sudo -n " + setupPKICommandPath + " ensure-instruction-signing-key --key-id " + keyID
+		if command != want {
+			t.Errorf("signer helper command = %q, want %q", command, want)
+		}
+	}
+	for _, keyID := range []string{"", " bad", "bad ", "../escape", "key;id", "$(id)", "bad/key", strings.Repeat("a", 65)} {
+		if err := validateSetupInstructionSigningKeyID(keyID); err == nil {
+			t.Errorf("unsafe signer key ID %q was accepted", keyID)
+		}
+		if _, err := setupInstructionSigningHelperCommand(keyID, false); err == nil {
+			t.Errorf("unsafe signer key ID %q reached remote command construction", keyID)
+		}
+	}
+}
+
+func TestSetupHandoffNeverSerializesScopedCredentials(t *testing.T) {
+	state := setupHandoffState{
+		DeploymentID: "deployment-test", MasterNodeID: "master-test",
+		AuditToken: "audit-capability-secret",
+		InstructionSigningToken: "signer-capability-secret",
+	}
+	payload, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serialized := string(payload)
+	for _, secret := range []string{state.AuditToken, state.InstructionSigningToken} {
+		if strings.Contains(serialized, secret) {
+			t.Fatalf("Setup handoff JSON leaked an in-memory credential: %s", serialized)
+		}
+	}
+	if !strings.Contains(serialized, "deployment-test") || !strings.Contains(serialized, "master-test") {
+		t.Fatalf("public handoff binding metadata was lost: %s", serialized)
 	}
 }

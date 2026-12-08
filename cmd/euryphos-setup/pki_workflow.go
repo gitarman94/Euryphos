@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/mldsa"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -9,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gitarman94/euryphos/internal/pki"
 	"golang.org/x/crypto/ssh"
@@ -835,4 +839,322 @@ func writeSetupPKIJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Pragma", "no-cache")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
+}
+
+
+type setupInstructionSigningKeyRequest struct {
+	KeyID string "json:\"key_id\""
+}
+
+type setupInstructionSigningKeyReceipt struct {
+	Status string "json:\"status\""
+	KeyID string "json:\"key_id\""
+	Algorithm string "json:\"algorithm\""
+	PublicKeyBase64 string "json:\"public_key_base64\""
+	PublicKeySHA256 string "json:\"public_key_sha256\""
+}
+
+type setupInstructionSigningOperationRequest struct {
+	CapabilityToken string "json:\"capability_token\""
+	DeploymentID string "json:\"deployment_id\""
+	MasterNodeID string "json:\"master_node_id\""
+	KeyID string "json:\"key_id\""
+	Algorithm string "json:\"algorithm,omitempty\""
+	PublicKeyBase64 string "json:\"public_key_base64,omitempty\""
+	FingerprintSHA256 string "json:\"fingerprint_sha256\""
+	Confirmation string "json:\"confirmation,omitempty\""
+	Reason string "json:\"reason,omitempty\""
+}
+
+type setupInstructionSigningOperationResponse struct {
+	Status string "json:\"status\""
+	KeyID string "json:\"key_id\""
+	FingerprintSHA256 string "json:\"fingerprint_sha256\""
+	KeyStatus string "json:\"key_status,omitempty\""
+}
+
+type setupInstructionSigningContext struct {
+	client *ssh.Client
+	token string
+	deploymentID string
+	masterNodeID string
+}
+
+const setupInstructionSigningReasonLimit = 256
+const setupInstructionSigningBodyLimit = 16 << 10
+
+func validateSetupInstructionSigningKeyID(keyID string) error {
+	if len(keyID) == 0 || len(keyID) > 64 || strings.TrimSpace(keyID) != keyID {
+		return errors.New("key ID must contain 1 to 64 ASCII letters, digits, dots, underscores or hyphens")
+	}
+	for _, character := range keyID {
+		if !(character >= 'a' && character <= 'z' || character >= 'A' && character <= 'Z' ||
+			character >= '0' && character <= '9' || character == '.' || character == '_' || character == '-') {
+			return errors.New("key ID must contain 1 to 64 ASCII letters, digits, dots, underscores or hyphens")
+		}
+	}
+	return nil
+}
+
+func setupInstructionSigningHelperCommand(keyID string, useSudo bool) (string, error) {
+	if err := validateSetupInstructionSigningKeyID(keyID); err != nil {
+		return "", err
+	}
+	command := setupPKICommandPath + " ensure-instruction-signing-key --key-id " + keyID
+	if useSudo {
+		command = "sudo -n " + command
+	}
+	return command, nil
+}
+
+func runSetupInstructionSigningKeyHelper(client *ssh.Client, keyID string, useSudo bool) (setupInstructionSigningKeyReceipt, error) {
+	if client == nil {
+		return setupInstructionSigningKeyReceipt{}, errors.New("verified SSH connection is required")
+	}
+	command, err := setupInstructionSigningHelperCommand(keyID, useSudo)
+	if err != nil {
+		return setupInstructionSigningKeyReceipt{}, err
+	}
+	session, err := client.NewSession()
+	if err != nil {
+		return setupInstructionSigningKeyReceipt{}, fmt.Errorf("open verified SSH session for signer initialization: %w", err)
+	}
+	defer session.Close()
+	var stdout, stderr boundedSetupPKIBuffer
+	stdout.limit = 16 << 10
+	stderr.limit = setupPKIErrorMaxBytes
+	session.Stdout = &stdout
+	session.Stderr = &stderr
+	if err := session.Run(command); err != nil {
+		detail := strings.TrimSpace(stderr.buffer.String())
+		if detail != "" {
+			return setupInstructionSigningKeyReceipt{}, fmt.Errorf("remote instruction signer initialization failed: %s", detail)
+		}
+		return setupInstructionSigningKeyReceipt{}, fmt.Errorf("remote instruction signer initialization failed: %w", err)
+	}
+	var receipt setupInstructionSigningKeyReceipt
+	decoder := json.NewDecoder(bytes.NewReader(stdout.buffer.Bytes()))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&receipt); err != nil || decoder.Decode(new(any)) != io.EOF {
+		return setupInstructionSigningKeyReceipt{}, errors.New("remote PKI helper returned invalid signer receipt JSON")
+	}
+	if receipt.KeyID != keyID || receipt.Algorithm != "ML-DSA-87" ||
+		(receipt.Status != "created" && receipt.Status != "existing") ||
+		receipt.PublicKeySHA256 == "" || receipt.PublicKeyBase64 == "" {
+		return setupInstructionSigningKeyReceipt{}, errors.New("remote PKI helper returned incomplete or mismatched signer identity")
+	}
+	publicKey, err := base64.StdEncoding.Strict().DecodeString(receipt.PublicKeyBase64)
+	if err != nil || len(publicKey) != mldsa.MLDSA87PublicKeySize {
+		return setupInstructionSigningKeyReceipt{}, errors.New("remote PKI helper returned invalid ML-DSA-87 public key material")
+	}
+	if _, err := mldsa.NewPublicKey(mldsa.MLDSA87(), publicKey); err != nil {
+		return setupInstructionSigningKeyReceipt{}, errors.New("remote PKI helper returned malformed ML-DSA-87 public key")
+	}
+	digest := sha256.Sum256(publicKey)
+	if hex.EncodeToString(digest[:]) != receipt.PublicKeySHA256 {
+		return setupInstructionSigningKeyReceipt{}, errors.New("remote PKI helper public-key fingerprint does not match")
+	}
+	return receipt, nil
+}
+
+func (a *setupApp) setupInstructionSigningCapability() (setupInstructionSigningContext, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	target, handoff := a.target, a.handoff
+	if target == nil || target.client == nil || !target.state.Connected ||
+		!target.state.ExistingInstallation || handoff == nil ||
+		target.state.Host != handoff.TargetHost || target.state.Fingerprint != handoff.HostKey {
+		return setupInstructionSigningContext{}, errors.New("pair Setup with Maintenance on this verified SSH target first")
+	}
+	if handoff.InstructionSigningToken == "" ||
+		!handoff.InstructionSigningExpiresAt.After(time.Now().UTC()) {
+		return setupInstructionSigningContext{}, errors.New("the scoped instruction-signing capability is expired; request and redeem a new Maintenance handoff")
+	}
+	return setupInstructionSigningContext{
+		client: target.client, token: handoff.InstructionSigningToken,
+		deploymentID: handoff.DeploymentID, masterNodeID: handoff.MasterNodeID,
+	}, nil
+}
+
+func postSetupInstructionSigningOverSSH(client *ssh.Client, endpoint string, payload []byte) (setupInstructionSigningOperationResponse, error) {
+	var result setupInstructionSigningOperationResponse
+	if client == nil || len(payload) == 0 || len(payload) > setupInstructionSigningBodyLimit {
+		return result, errors.New("verified SSH client and bounded signer request are required")
+	}
+	switch endpoint {
+	case "register", "activate", "revoke":
+	default:
+		return result, errors.New("unsupported Setup instruction-signing operation")
+	}
+	curl := "curl --silent --show-error --fail --noproxy \"*\" --cacert \"$trust_bundle\" --connect-to \"$connect_to\" --connect-timeout 3 --max-time 15 " +
+		"--header \"Accept: application/json\" --header \"Content-Type: application/json\" " +
+		"--data-binary @- \"https://$url_host:$https_port/api/v1/setup/instruction-signing/" + endpoint + "\""
+	body, err := remoteMasterHTTPSRequestOverSSH(client, remoteMasterHTTPSCommand(curl), payload, 32<<10)
+	if err != nil {
+		return result, fmt.Errorf("submit Setup instruction-signing request over verified HTTPS: %w", err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&result); err != nil || decoder.Decode(new(any)) != io.EOF {
+		return result, errors.New("Master returned an invalid instruction-signing response")
+	}
+	if strings.TrimSpace(result.Status) == "" || strings.TrimSpace(result.KeyID) == "" ||
+		len(result.FingerprintSHA256) != 64 {
+		return result, errors.New("Master returned an incomplete instruction-signing response")
+	}
+	return result, nil
+}
+
+func (a *setupApp) ensureInstructionSigningKey(w http.ResponseWriter, r *http.Request) {
+	var input setupInstructionSigningKeyRequest
+	if err := decodeSetupPKIJSON(r.Body, &input); err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := validateSetupInstructionSigningKeyID(input.KeyID); err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, err)
+		return
+	}
+	target, useSudo, err := a.setupPKITarget()
+	if err != nil {
+		writeSetupPKIError(w, http.StatusConflict, err)
+		return
+	}
+	capability, err := a.setupInstructionSigningCapability()
+	if err != nil {
+		writeSetupPKIError(w, http.StatusConflict, err)
+		return
+	}
+	if capability.client != target {
+		writeSetupPKIError(w, http.StatusConflict, errors.New("the verified SSH target changed while preparing instruction signer setup"))
+		return
+	}
+	receipt, err := runSetupInstructionSigningKeyHelper(target, input.KeyID, useSudo)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadGateway, err)
+		return
+	}
+	request := setupInstructionSigningOperationRequest{
+		CapabilityToken: capability.token, DeploymentID: capability.deploymentID,
+		MasterNodeID: capability.masterNodeID, KeyID: receipt.KeyID,
+		Algorithm: receipt.Algorithm, PublicKeyBase64: receipt.PublicKeyBase64,
+		FingerprintSHA256: receipt.PublicKeySHA256,
+	}
+	payload, err := json.Marshal(request)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusInternalServerError, err)
+		return
+	}
+	result, err := postSetupInstructionSigningOverSSH(target, "register", payload)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadGateway, err)
+		return
+	}
+	if result.KeyID != receipt.KeyID || result.FingerprintSHA256 != receipt.PublicKeySHA256 {
+		writeSetupPKIError(w, http.StatusBadGateway, errors.New("Master registration did not match the target-held public key"))
+		return
+	}
+	writeSetupPKIJSON(w, http.StatusOK, map[string]any{
+		"status": result.Status, "key_id": result.KeyID,
+		"algorithm": receipt.Algorithm, "fingerprint_sha256": result.FingerprintSHA256,
+		"key_status": result.KeyStatus,
+	})
+}
+
+func (a *setupApp) activateInstructionSigningKey(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		KeyID string "json:\"key_id\""
+		Fingerprint string "json:\"fingerprint_sha256\""
+		Confirmation string "json:\"confirmation\""
+	}
+	if err := decodeSetupPKIJSON(r.Body, &input); err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, err)
+		return
+	}
+	capability, err := a.setupInstructionSigningCapability()
+	if err != nil {
+		writeSetupPKIError(w, http.StatusConflict, err)
+		return
+	}
+	if err := validateSetupInstructionSigningKeyID(input.KeyID); err != nil ||
+		input.Confirmation != "ACTIVATE "+input.Fingerprint {
+		writeSetupPKIError(w, http.StatusBadRequest, errors.New("type the exact activation phrase ACTIVATE followed by the displayed SHA-256 fingerprint"))
+		return
+	}
+	target, _, err := a.setupPKITarget()
+	if err != nil {
+		writeSetupPKIError(w, http.StatusConflict, err)
+		return
+	}
+	if capability.client != target {
+		writeSetupPKIError(w, http.StatusConflict, errors.New("the verified SSH target changed during signer activation"))
+		return
+	}
+	request, _ := json.Marshal(setupInstructionSigningOperationRequest{
+		CapabilityToken: capability.token, DeploymentID: capability.deploymentID,
+		MasterNodeID: capability.masterNodeID, KeyID: input.KeyID,
+		FingerprintSHA256: input.Fingerprint, Confirmation: input.Confirmation,
+	})
+	result, err := postSetupInstructionSigningOverSSH(target, "activate", request)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadGateway, err)
+		return
+	}
+	if result.KeyID != input.KeyID || result.FingerprintSHA256 != input.Fingerprint || result.Status != "active" {
+		writeSetupPKIError(w, http.StatusBadGateway, errors.New("Master activation response does not match the confirmed signer"))
+		return
+	}
+	writeSetupPKIJSON(w, http.StatusOK, result)
+}
+
+func (a *setupApp) revokeInstructionSigningKey(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		KeyID string "json:\"key_id\""
+		Fingerprint string "json:\"fingerprint_sha256\""
+		Reason string "json:\"reason\""
+		Confirmation string "json:\"confirmation\""
+	}
+	if err := decodeSetupPKIJSON(r.Body, &input); err != nil {
+		writeSetupPKIError(w, http.StatusBadRequest, err)
+		return
+	}
+	capability, err := a.setupInstructionSigningCapability()
+	if err != nil {
+		writeSetupPKIError(w, http.StatusConflict, err)
+		return
+	}
+	if err := validateSetupInstructionSigningKeyID(input.KeyID); err != nil ||
+		input.Confirmation != "REVOKE "+input.Fingerprint {
+		writeSetupPKIError(w, http.StatusBadRequest, errors.New("type the exact revocation phrase REVOKE followed by the displayed SHA-256 fingerprint"))
+		return
+	}
+	if len(strings.TrimSpace(input.Reason)) > setupInstructionSigningReasonLimit {
+		writeSetupPKIError(w, http.StatusBadRequest, errors.New("revocation reason exceeds the 256-character limit"))
+		return
+	}
+	target, _, err := a.setupPKITarget()
+	if err != nil {
+		writeSetupPKIError(w, http.StatusConflict, err)
+		return
+	}
+	if capability.client != target {
+		writeSetupPKIError(w, http.StatusConflict, errors.New("the verified SSH target changed during signer revocation"))
+		return
+	}
+	request, _ := json.Marshal(setupInstructionSigningOperationRequest{
+		CapabilityToken: capability.token, DeploymentID: capability.deploymentID,
+		MasterNodeID: capability.masterNodeID, KeyID: input.KeyID,
+		FingerprintSHA256: input.Fingerprint, Reason: strings.TrimSpace(input.Reason),
+		Confirmation: input.Confirmation,
+	})
+	result, err := postSetupInstructionSigningOverSSH(target, "revoke", request)
+	if err != nil {
+		writeSetupPKIError(w, http.StatusBadGateway, err)
+		return
+	}
+	if result.KeyID != input.KeyID || result.FingerprintSHA256 != input.Fingerprint || result.Status != "revoked" {
+		writeSetupPKIError(w, http.StatusBadGateway, errors.New("Master revocation response does not match the confirmed signer"))
+		return
+	}
+	writeSetupPKIJSON(w, http.StatusOK, result)
 }
