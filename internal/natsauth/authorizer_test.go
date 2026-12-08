@@ -108,6 +108,7 @@ func TestDeviceAuthorizationIsScopedToCertificateIdentity(t *testing.T) {
 	}
 	subscribe := jwt.StringList{
 		"euryphos.v1.devices." + testDeviceID + ".work.>",
+		"euryphos.v1.devices." + testDeviceID + ".control",
 		testInboxPrefix + ".*.*",
 	}
 	if !equalStrings(userClaims.Permissions.Pub.Allow, publish) {

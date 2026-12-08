@@ -396,10 +396,13 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("POST /api/v1/job-alerts/{id}/acknowledge", s.admin(s.acknowledgeJobAlert))
 	mux.HandleFunc("POST /api/v1/job-alerts/{id}/resolve", s.admin(s.resolveJobAlert))
 	mux.HandleFunc("POST /api/v1/jobs", s.admin(s.createJob))
+	mux.HandleFunc("POST /api/v1/jobs/{id}/force-cancel", s.admin(s.forceCancelJob))
 	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", s.deviceAuth(s.nextJob))
 	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/{job}/claims/{claim}", s.deviceAuth(s.jobClaimResolution))
 	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/result", s.deviceAuth(s.jobResult))
 	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/progress", s.deviceAuth(s.jobProgress))
+	mux.HandleFunc("GET /api/v1/devices/{id}/force-cancellations", s.deviceAuth(s.deviceForceCancellations))
+	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/force-cancel-result", s.deviceAuth(s.jobForceCancelResult))
 	mux.HandleFunc("GET /api/v1/jobs/{id}", s.admin(s.getJob))
 	mux.HandleFunc("GET /api/v1/groups", s.admin(s.listGroups))
 	mux.HandleFunc("POST /api/v1/groups", s.admin(s.createGroup))
@@ -883,6 +886,33 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			PRIMARY KEY(job_id, device_id)
 		)`,
+		`CREATE TABLE IF NOT EXISTS job_force_cancel_requests (
+			id TEXT PRIMARY KEY,
+			job_id TEXT NOT NULL UNIQUE REFERENCES jobs(id) ON DELETE CASCADE,
+			requested_by TEXT NOT NULL,
+			reason TEXT NOT NULL DEFAULT '',
+			status TEXT NOT NULL CHECK(status IN ('requested','completed','completed_with_errors')),
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE IF NOT EXISTS job_force_cancel_targets (
+			request_id TEXT NOT NULL REFERENCES job_force_cancel_requests(id) ON DELETE CASCADE,
+			message_id TEXT NOT NULL UNIQUE,
+			job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+			device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+			claim_id TEXT NOT NULL DEFAULT '',
+			status TEXT NOT NULL CHECK(status IN ('requested','pending_reconnect','stopped','already_completed','failed')),
+			detail TEXT NOT NULL DEFAULT '',
+			result_json TEXT NOT NULL DEFAULT '{}',
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			reconciled_at TEXT,
+			PRIMARY KEY(request_id, device_id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_job_force_cancel_device_status
+			ON job_force_cancel_targets(device_id,status,created_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_job_force_cancel_job_status
+			ON job_force_cancel_targets(job_id,status)`,
 		`CREATE TABLE IF NOT EXISTS job_progress_events (
 			message_id TEXT NOT NULL UNIQUE,
 			job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
@@ -964,6 +994,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (16)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (17)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (18)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (19)`,
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
@@ -2271,6 +2302,211 @@ func (s *Server) createJob(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusAccepted, response{"job_id": id, "status": "queued", "target_count": count, "group_count": len(seenGroups)})
 }
 
+
+type forceCancelHTTPError struct { status int }
+func (e *forceCancelHTTPError) Error() string { return "Force cancel target conflict" }
+
+func refreshJobForceCancelRequestStatus(ctx context.Context, tx *sql.Tx, requestID string) (string, error) {
+	var total, active, failed int
+	err := tx.QueryRowContext(ctx,
+		"SELECT count(*),sum(CASE WHEN status IN ('requested','pending_reconnect') THEN 1 ELSE 0 END),sum(CASE WHEN status='failed' THEN 1 ELSE 0 END) FROM job_force_cancel_targets WHERE request_id=?",
+		requestID).Scan(&total,&active,&failed)
+	if err != nil { return "", fmt.Errorf("count Force cancel targets: %w",err) }
+	if total==0 { return "",errors.New("Force cancel request has no target devices") }
+	status:="completed"
+	if active>0 { status="requested" } else if failed>0 { status="completed_with_errors" }
+	_,err=tx.ExecContext(ctx,"UPDATE job_force_cancel_requests SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",status,requestID)
+	if err!=nil{return "",fmt.Errorf("update Force cancel request status: %w",err)}
+	return status,nil
+}
+
+func (s *Server) forceCancelJob(w http.ResponseWriter, r *http.Request) {
+	var in struct { Reason string `json:"reason"` }
+	if !decode(w,r,&in){return}
+	if len(in.Reason)>maxNATSJobForceCancelReason || strings.TrimSpace(in.Reason)!=in.Reason || strings.ContainsAny(in.Reason,"\r\n") {
+		write(w,http.StatusBadRequest,response{"error":"invalid_force_cancel_reason"});return
+	}
+	jobID:=r.PathValue("id")
+	tx,err:=s.db.BeginTx(r.Context(),nil)
+	if err!=nil{write(w,http.StatusInternalServerError,response{"error":"force_cancel_begin_failed"});return}
+	defer tx.Rollback()
+	var existingID,existingStatus string
+	err=tx.QueryRowContext(r.Context(),"SELECT id,status FROM job_force_cancel_requests WHERE job_id=?",jobID).Scan(&existingID,&existingStatus)
+	if err==nil{
+		if err:=tx.Commit();err!=nil{write(w,http.StatusInternalServerError,response{"error":"force_cancel_commit_failed"});return}
+		write(w,http.StatusOK,response{"request_id":existingID,"job_id":jobID,"status":existingStatus,"idempotent":true});return
+	}
+	if !errors.Is(err,sql.ErrNoRows){write(w,http.StatusInternalServerError,response{"error":"force_cancel_lookup_failed"});return}
+	var jobStatus string
+	if err:=tx.QueryRowContext(r.Context(),"SELECT status FROM jobs WHERE id=?",jobID).Scan(&jobStatus);err!=nil{
+		write(w,http.StatusNotFound,response{"error":"job_not_found"});return
+	}
+	type target struct{deviceID,status,claimID string;lastSeen sql.NullString}
+	rows,err:=tx.QueryContext(r.Context(),"SELECT t.device_id,t.status,COALESCE(t.claim_id,''),d.last_seen FROM job_targets t JOIN devices d ON d.id=t.device_id WHERE t.job_id=? ORDER BY t.device_id",jobID)
+	if err!=nil{write(w,http.StatusInternalServerError,response{"error":"force_cancel_targets_read_failed"});return}
+	var targets []target
+	activeCount:=0
+	for rows.Next(){
+		var item target
+		if err:=rows.Scan(&item.deviceID,&item.status,&item.claimID,&item.lastSeen);err!=nil{_ = rows.Close();write(w,http.StatusInternalServerError,response{"error":"force_cancel_targets_read_failed"});return}
+		if item.status=="queued"||item.status=="received"||item.status=="running"||item.status=="indeterminate"{activeCount++}
+		targets=append(targets,item)
+	}
+	if err:=rows.Err();err!=nil{_ = rows.Close();write(w,http.StatusInternalServerError,response{"error":"force_cancel_targets_read_failed"});return}
+	if err:=rows.Close();err!=nil{write(w,http.StatusInternalServerError,response{"error":"force_cancel_targets_read_failed"});return}
+	if len(targets)==0||activeCount==0{write(w,http.StatusConflict,response{"error":"instruction_not_active","status":jobStatus});return}
+	requestID:=uuid()
+	requestedBy:=sessionUserID(r,s.db)
+	if _,err:=tx.ExecContext(r.Context(),"INSERT INTO job_force_cancel_requests(id,job_id,requested_by,reason,status) VALUES(?,?,?,?,'requested')",requestID,jobID,requestedBy,in.Reason);err!=nil{
+		write(w,http.StatusInternalServerError,response{"error":"force_cancel_request_insert_failed"});return
+	}
+	now:=time.Now().UTC()
+	for _,item:=range targets{
+		messageID:=uuid()
+		state:="already_completed"
+		detail:="The Server already has a terminal result for this device."
+		if item.status=="queued"||item.status=="received"||item.status=="running"||item.status=="indeterminate"{
+			state="requested"
+			if s.connectionState(item.lastSeen)!="online"{
+				state="pending_reconnect";detail="The endpoint is offline; cancellation is retained until reconnect."
+			}else{detail="Cancellation requested; awaiting Agent confirmation."}
+		}
+		_,err:=tx.ExecContext(r.Context(),
+			"INSERT INTO job_force_cancel_targets(request_id,message_id,job_id,device_id,claim_id,status,detail,result_json,reconciled_at) VALUES(?,?,?,?,?,?,?,'{}',CASE WHEN ?='already_completed' THEN CURRENT_TIMESTAMP ELSE NULL END)",
+			requestID,messageID,jobID,item.deviceID,item.claimID,state,detail,state)
+		if err!=nil{write(w,http.StatusInternalServerError,response{"error":"force_cancel_target_insert_failed"});return}
+		if state=="already_completed"{continue}
+		message:=natsJobForceCancelMessage{ProtocolVersion:natsWorkMessageVersion,Type:natsJobForceCancelType,MessageID:messageID,RequestID:requestID,JobID:jobID,ClaimID:item.claimID,DeviceID:item.deviceID,Reason:in.Reason,RequestedAt:now}
+		payload,err:=encodeNATSJobForceCancelMessage(message)
+		if err!=nil{write(w,http.StatusInternalServerError,response{"error":"force_cancel_message_invalid"});return}
+		subject,err:=natsJobForceCancelSubject(item.deviceID)
+		if err!=nil{write(w,http.StatusInternalServerError,response{"error":"force_cancel_subject_invalid"});return}
+		created:=now.Format(time.RFC3339Nano)
+		_,err=tx.ExecContext(r.Context(),"INSERT INTO nats_message_outbox(message_id,job_id,device_id,message_type,subject,payload_json,status,publish_attempts,last_error,created_at,updated_at) VALUES(?,?,?,?,?,?,'pending',0,'',?,?)",messageID,jobID,item.deviceID,natsJobForceCancelType,subject,string(payload),created,created)
+		if err!=nil{write(w,http.StatusInternalServerError,response{"error":"force_cancel_outbox_insert_failed"});return}
+	}
+	requestStatus,err:=refreshJobForceCancelRequestStatus(r.Context(),tx,requestID)
+	if err!=nil{write(w,http.StatusInternalServerError,response{"error":"force_cancel_status_update_failed"});return}
+	if err:=auditEvent(r.Context(),tx,r,"user",requestedBy,"job.force_cancel.requested","success","job",jobID,map[string]any{"request_id":requestID,"reason":in.Reason,"target_count":len(targets)});err!=nil{
+		write(w,http.StatusInternalServerError,response{"error":"audit_write_failed"});return
+	}
+	if err:=tx.Commit();err!=nil{write(w,http.StatusInternalServerError,response{"error":"force_cancel_commit_failed"});return}
+	write(w,http.StatusAccepted,response{"request_id":requestID,"job_id":jobID,"status":requestStatus,"target_count":len(targets),"message":"Offline devices may continue until reconnect; stopped requires Agent confirmation."})
+}
+
+func (s *Server) deviceForceCancellations(w http.ResponseWriter, r *http.Request) {
+	deviceID := r.PathValue("id")
+	rows, err := s.db.QueryContext(r.Context(), `
+		SELECT t.message_id,t.request_id,t.job_id,t.claim_id,t.device_id,o.payload_json
+		FROM job_force_cancel_targets t
+		JOIN job_force_cancel_requests q ON q.id=t.request_id
+		JOIN nats_message_outbox o ON o.message_id=t.message_id AND o.device_id=t.device_id
+		WHERE t.device_id=? AND t.status IN ('requested','pending_reconnect')
+		ORDER BY q.created_at,t.request_id
+	`, deviceID)
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "force_cancel_queue_read_failed"})
+		return
+	}
+	defer rows.Close()
+
+	items := []json.RawMessage{}
+	for rows.Next() {
+		var messageID, requestID, jobID, claimID, targetDeviceID, payload string
+		if err := rows.Scan(&messageID, &requestID, &jobID, &claimID, &targetDeviceID, &payload); err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "force_cancel_queue_read_failed"})
+			return
+		}
+		control, err := decodeNATSJobForceCancelMessage([]byte(payload))
+		if err != nil || control.MessageID != messageID || control.RequestID != requestID ||
+			control.JobID != jobID || control.ClaimID != claimID || control.DeviceID != targetDeviceID ||
+			targetDeviceID != deviceID {
+			write(w, http.StatusInternalServerError, response{"error": "force_cancel_queue_payload_invalid"})
+			return
+		}
+		items = append(items, json.RawMessage(payload))
+	}
+	if err := rows.Err(); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "force_cancel_queue_read_failed"})
+		return
+	}
+	write(w, http.StatusOK, response{"items": items, "count": len(items)})
+}
+
+func (s *Server) jobForceCancelResult(w http.ResponseWriter,r *http.Request){
+	var result natsJobForceCancelResultMessage
+	if !decode(w,r,&result){return}
+	if err:=validateNATSJobForceCancelResult(result);err!=nil{write(w,http.StatusBadRequest,response{"error":"invalid_force_cancel_result"});return}
+	if result.DeviceID!=r.PathValue("id")||result.JobID!=r.PathValue("job"){write(w,http.StatusBadRequest,response{"error":"force_cancel_result_path_identity_mismatch"});return}
+	status,err:=recordJobForceCancelResult(r.Context(),s.db,r,result)
+	if err!=nil{
+		var httpErr *forceCancelHTTPError
+		if errors.As(err,&httpErr){write(w,httpErr.status,response{"error":"force_cancel_result_rejected"});return}
+		write(w,http.StatusInternalServerError,response{"error":"force_cancel_result_record_failed"});return
+	}
+	write(w,http.StatusOK,response{"status":status,"request_id":result.RequestID,"message_id":result.MessageID})
+}
+
+func recordJobForceCancelResult(ctx context.Context,db *sql.DB,request *http.Request,result natsJobForceCancelResultMessage)(string,error){
+	tx,err:=db.BeginTx(ctx,nil);if err!=nil{return "",err};defer tx.Rollback()
+	var expectedMessage,expectedClaim,targetStatus,currentStatus,currentClaim string
+	err=tx.QueryRowContext(ctx,"SELECT t.message_id,t.claim_id,t.status,jt.status,COALESCE(jt.claim_id,'') FROM job_force_cancel_targets t JOIN job_targets jt ON jt.job_id=t.job_id AND jt.device_id=t.device_id WHERE t.request_id=? AND t.job_id=? AND t.device_id=?",result.RequestID,result.JobID,result.DeviceID).Scan(&expectedMessage,&expectedClaim,&targetStatus,&currentStatus,&currentClaim)
+	if errors.Is(err,sql.ErrNoRows){return "",&forceCancelHTTPError{status:http.StatusNotFound}};if err!=nil{return "",err}
+	if expectedMessage!=result.MessageID||expectedClaim!=result.ClaimID||currentClaim!=result.ClaimID{return "",&forceCancelHTTPError{status:http.StatusConflict}}
+	if targetStatus=="stopped"||targetStatus=="already_completed"||targetStatus=="failed"{
+		// The stable message ID and claim have already been checked above.
+		// Any replay of this same control message receives an acknowledgement,
+		// even if a delayed Agent retry recomputes a different local outcome.
+		if err:=tx.Commit();err!=nil{return "",err}
+		return "already_recorded",nil
+	}
+	if result.Outcome=="already_completed" && currentStatus=="cancelled" {
+		var priorError string
+		_ = tx.QueryRowContext(ctx,"SELECT COALESCE(error,'') FROM job_targets WHERE job_id=? AND device_id=?",result.JobID,result.DeviceID).Scan(&priorError)
+		if priorError=="force_cancelled" {
+			result.Outcome="stopped"
+			result.Detail="The Agent had already recorded the Force cancel terminal result before its outcome acknowledgement was lost."
+		}
+	}
+	if result.Outcome=="already_completed" && currentStatus=="indeterminate" {
+		// Indeterminate means the Server has no confirmed terminal result. An
+		// Agent without its matching journal cannot turn that uncertainty into
+		// success merely by reporting that no local work remains.
+		result.Outcome="failed"
+		result.Detail="The execution outcome remains indeterminate; the Agent could not verify a completed result or confirm process termination."
+	}
+	if result.Outcome=="stopped"{
+		if currentStatus=="succeeded"||currentStatus=="failed"{
+			result.Outcome="already_completed"
+			result.Detail="The instruction completed before it could be stopped; the original result was preserved."
+		}else if currentStatus=="cancelled"{
+			var priorError string
+			_ = tx.QueryRowContext(ctx,"SELECT COALESCE(error,'') FROM job_targets WHERE job_id=? AND device_id=?",result.JobID,result.DeviceID).Scan(&priorError)
+			if priorError!="force_cancelled"{result.Outcome="already_completed";result.Detail="A different cancellation outcome was already recorded."}
+		}else{
+			resultJSON:=[]byte(`{"message":"Agent confirmed the instruction stopped after Force cancel."}`)
+			update,err:=tx.ExecContext(ctx,"UPDATE job_targets SET status='cancelled',error='force_cancelled',result=?,updated_at=CURRENT_TIMESTAMP WHERE job_id=? AND device_id=? AND COALESCE(claim_id,'')=? AND status IN ('queued','received','running','indeterminate')",string(resultJSON),result.JobID,result.DeviceID,result.ClaimID)
+			if err!=nil{return "",err};changed,_:=update.RowsAffected();if changed==0{return "",&forceCancelHTTPError{status:http.StatusConflict}}
+			_,err=tx.ExecContext(ctx,"UPDATE jobs SET status=CASE WHEN EXISTS(SELECT 1 FROM job_targets WHERE job_id=? AND status IN ('queued','received','running')) THEN CASE WHEN EXISTS(SELECT 1 FROM job_targets WHERE job_id=? AND status='running') THEN 'running' ELSE 'queued' END WHEN EXISTS(SELECT 1 FROM job_targets WHERE job_id=? AND status IN ('failed','cancelled','indeterminate')) THEN 'completed_with_errors' ELSE 'completed' END WHERE id=?",result.JobID,result.JobID,result.JobID,result.JobID)
+			if err!=nil{return "",err}
+		}
+	}
+	resultJSON,err:=json.Marshal(result);if err!=nil{return "",err}
+	_,err=tx.ExecContext(ctx,"UPDATE job_force_cancel_targets SET status=?,detail=?,result_json=?,updated_at=CURRENT_TIMESTAMP,reconciled_at=CURRENT_TIMESTAMP WHERE request_id=? AND device_id=? AND message_id=?",result.Outcome,result.Detail,string(resultJSON),result.RequestID,result.DeviceID,result.MessageID)
+	if err!=nil{return "",err}
+	outbox,err:=tx.ExecContext(ctx,"UPDATE nats_message_outbox SET status='acknowledged',acknowledged_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP,last_error='' WHERE message_id=? AND message_type=? AND job_id=? AND device_id=? AND status IN ('pending','published')",result.MessageID,natsJobForceCancelType,result.JobID,result.DeviceID)
+	if err!=nil{return "",err}
+	if changed,_:=outbox.RowsAffected();changed==0{
+		var outboxStatus string
+		if err:=tx.QueryRowContext(ctx,"SELECT status FROM nats_message_outbox WHERE message_id=? AND message_type=?",result.MessageID,natsJobForceCancelType).Scan(&outboxStatus);err!=nil{return "",err}
+		if outboxStatus!="acknowledged"{return "",errors.New("Force cancel result has no pending control outbox")}
+	}
+	if err:=auditEvent(ctx,tx,request,"device",result.DeviceID,"job.force_cancel.outcome",result.Outcome,"job",result.JobID,map[string]any{"request_id":result.RequestID,"claim_id":result.ClaimID,"detail":result.Detail});err!=nil{return "",err}
+	requestStatus,err:=refreshJobForceCancelRequestStatus(ctx,tx,result.RequestID);if err!=nil{return "",err}
+	if err:=tx.Commit();err!=nil{return "",err}
+	return requestStatus,nil
+}
+
 func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 	const receiveLeaseMinutes = 10
 	deviceID := r.PathValue("id")
@@ -2314,6 +2550,11 @@ func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 			SELECT t.rowid FROM job_targets t
 			JOIN jobs j ON j.id = t.job_id
 			WHERE t.device_id = ? AND t.status = 'queued' AND j.status IN ('queued', 'running')
+				AND NOT EXISTS (
+					SELECT 1 FROM job_force_cancel_targets fc
+					WHERE fc.job_id=t.job_id AND fc.device_id=t.device_id
+						AND fc.status IN ('requested','pending_reconnect')
+				)
 			ORDER BY j.created_at LIMIT 1
 		)
 		AND status = 'queued'
@@ -3147,9 +3388,45 @@ func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusInternalServerError, response{"error": "job_progress_read_failed"})
 		return
 	}
+	forceCancel := map[string]any(nil)
+	forceCancelAvailable := false
+	var activeTargets int
+	for _,item := range items {
+		state, _ := item["status"].(string)
+		if state=="queued"||state=="received"||state=="running"||state=="indeterminate" { activeTargets++ }
+	}
+	var cancelRequestID,cancelStatus,cancelReason,cancelCreated string
+	cancelErr := s.db.QueryRowContext(r.Context(), `SELECT id,status,reason,created_at
+		FROM job_force_cancel_requests WHERE job_id=?`,r.PathValue("id")).Scan(&cancelRequestID,&cancelStatus,&cancelReason,&cancelCreated)
+	if cancelErr==nil {
+		cancelRows,err:=s.db.QueryContext(r.Context(), `SELECT device_id,status,detail,reconciled_at
+			FROM job_force_cancel_targets WHERE request_id=? ORDER BY device_id`,cancelRequestID)
+		if err!=nil { write(w,http.StatusInternalServerError,response{"error":"force_cancel_detail_read_failed"}); return }
+		cancelTargets:=[]map[string]any{}
+		for cancelRows.Next() {
+			var deviceID,state,detail string
+			var reconciled sql.NullString
+			if err:=cancelRows.Scan(&deviceID,&state,&detail,&reconciled);err!=nil {
+				_ = cancelRows.Close()
+				write(w,http.StatusInternalServerError,response{"error":"force_cancel_detail_read_failed"}); return
+			}
+			cancelTargets=append(cancelTargets,map[string]any{"device_id":deviceID,"status":state,"detail":detail,"reconciled_at":reconciled.String})
+		}
+		if err:=cancelRows.Err();err!=nil {
+			_ = cancelRows.Close()
+			write(w,http.StatusInternalServerError,response{"error":"force_cancel_detail_read_failed"}); return
+		}
+		if err:=cancelRows.Close();err!=nil { write(w,http.StatusInternalServerError,response{"error":"force_cancel_detail_read_failed"}); return }
+		forceCancel=map[string]any{"request_id":cancelRequestID,"status":cancelStatus,"reason":cancelReason,"requested_at":cancelCreated,"targets":cancelTargets}
+	} else if !errors.Is(cancelErr,sql.ErrNoRows) {
+		write(w,http.StatusInternalServerError,response{"error":"force_cancel_detail_read_failed"}); return
+	} else {
+		forceCancelAvailable=activeTargets>0
+	}
 	write(w, http.StatusOK, response{
 		"job_id": r.PathValue("id"), "action": action, "status": status,
 		"groups": groups, "executions": items, "progress_events": progressEvents,
+		"force_cancel":forceCancel,"force_cancel_available":forceCancelAvailable,
 	})
 }
 

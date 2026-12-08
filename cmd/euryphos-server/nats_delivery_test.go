@@ -855,3 +855,55 @@ func TestRecordNATSJobProgressRetentionKeepsLatest200AndCursor(t *testing.T) {
 		t.Fatalf("duplicate replay changed retained event count to %d",finalCount)
 	}
 }
+
+
+func TestNATSJobForceCancelEnvelopesAndOutboxSubjectAreStrict(t *testing.T) {
+	message:=natsJobForceCancelMessage{
+		ProtocolVersion:natsWorkMessageVersion,Type:natsJobForceCancelType,
+		MessageID:"11111111-1111-4111-8111-111111111111",
+		RequestID:"22222222-2222-4222-8222-222222222222",
+		JobID:"33333333-3333-4333-8333-333333333333",
+		ClaimID:"44444444-4444-4444-8444-444444444444",
+		DeviceID:"55555555-5555-4555-8555-555555555555",
+		Reason:"Approved administrator cancellation",RequestedAt:time.Now().UTC(),
+	}
+	payload,err:=encodeNATSJobForceCancelMessage(message);if err!=nil{t.Fatal(err)}
+	decoded,err:=decodeNATSJobForceCancelMessage(payload);if err!=nil{t.Fatal(err)}
+	if decoded!=message{t.Fatalf("decoded Force cancel message=%+v want %+v",decoded,message)}
+	subject,err:=natsJobForceCancelSubject(message.DeviceID);if err!=nil{t.Fatal(err)}
+	if err:=validateNATSOutboxMessage(subject,payload);err!=nil{t.Fatalf("valid Force cancel outbox rejected: %v",err)}
+	if err:=validateNATSOutboxMessage(natsDeviceSubjectRoot+"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.control",payload);err==nil{
+		t.Fatal("Force cancel outbox was accepted on another device control subject")
+	}
+	unknown:=strings.TrimSuffix(string(payload),"}")+",\"unexpected\":true}"
+	if _,err:=decodeNATSJobForceCancelMessage([]byte(unknown));err==nil{t.Fatal("unknown Force cancel message field was accepted")}
+	if _,err:=decodeNATSJobForceCancelMessage(append(append([]byte(nil),payload...),[]byte("{}")...));err==nil{t.Fatal("trailing JSON was accepted")}
+	invalid:=message;invalid.Reason=strings.Repeat("x",maxNATSJobForceCancelReason+1)
+	if _,err:=encodeNATSJobForceCancelMessage(invalid);err==nil{t.Fatal("oversized Force cancel reason was accepted")}
+	if _,err:=natsJobForceCancelSubject("bad.device");err==nil{t.Fatal("unsafe Force cancel subject identity was accepted")}
+
+	result:=natsJobForceCancelResultMessage{
+		ProtocolVersion:natsWorkMessageVersion,Type:natsJobForceCancelResultType,
+		MessageID:message.MessageID,RequestID:message.RequestID,JobID:message.JobID,
+		ClaimID:message.ClaimID,DeviceID:message.DeviceID,Outcome:"stopped",
+		Detail:"Agent confirmed process tree termination",ReportedAt:time.Now().UTC(),
+	}
+	resultPayload,err:=encodeNATSJobForceCancelResult(result);if err!=nil{t.Fatal(err)}
+	decodedResult,err:=decodeNATSJobForceCancelResult(resultPayload);if err!=nil{t.Fatal(err)}
+	if decodedResult!=result{t.Fatalf("decoded Force cancel result=%+v want %+v",decodedResult,result)}
+	result.Outcome="requested"
+	if _,err:=encodeNATSJobForceCancelResult(result);err==nil{t.Fatal("unsupported Force cancel outcome was accepted")}
+
+	ack,err:=encodeNATSJobForceCancelAck(natsJobForceCancelAck{
+		ProtocolVersion:natsWorkMessageVersion,Type:natsJobForceCancelAckType,
+		MessageID:message.MessageID,RequestID:message.RequestID,JobID:message.JobID,
+		ClaimID:message.ClaimID,DeviceID:message.DeviceID,Accepted:true,
+		HTTPStatus:http.StatusOK,Status:"completed",
+	})
+	if err!=nil{t.Fatalf("encode valid Force cancel acknowledgement: %v",err)}
+	var decodedAck natsJobForceCancelAck
+	if err:=json.Unmarshal(ack,&decodedAck);err!=nil{t.Fatal(err)}
+	if !decodedAck.Accepted||decodedAck.MessageID!=message.MessageID||decodedAck.RequestID!=message.RequestID{
+		t.Fatalf("Force cancel acknowledgement correlation mismatch: %+v",decodedAck)
+	}
+}

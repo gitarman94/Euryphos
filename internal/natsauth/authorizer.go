@@ -205,6 +205,7 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte) (stri
 		)
 		permissions.Sub.Allow.Add(
 			devicePrefix+".work.>",
+			devicePrefix+".control",
 			inboxPermission,
 		)
 

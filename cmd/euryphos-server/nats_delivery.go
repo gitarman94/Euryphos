@@ -28,6 +28,12 @@ const (
 	natsJobHeartbeatAckType     = "job_heartbeat_ack"
 	natsJobProgressType         = "job_progress"
 	natsJobProgressAckType      = "job_progress_ack"
+	natsJobForceCancelType      = "job_force_cancel"
+	natsJobForceCancelResultType = "job_force_cancel_result"
+	natsJobForceCancelAckType   = "job_force_cancel_ack"
+	maxNATSJobForceCancelBytes  = 16 << 10
+	maxNATSJobForceCancelReason = 512
+	maxNATSJobForceCancelDetail = 512
 	maxNATSJobProgressBytes     = 16 << 10
 	maxNATSJobProgressSequence  = uint64(1<<63 - 1)
 	maxNATSJobProgressMessage   = 512
@@ -54,6 +60,13 @@ type natsWorkAvailableMessage struct {
 	JobID           string    `json:"job_id"`
 	DeviceID        string    `json:"device_id"`
 	CreatedAt       time.Time `json:"created_at"`
+}
+
+func natsJobForceCancelSubject(deviceID string) (string, error) {
+	if !natsDeviceSubjectTokenPattern.MatchString(deviceID) {
+		return "", errors.New("NATS Force cancel device ID is not a safe subject token")
+	}
+	return natsDeviceSubjectRoot + deviceID + ".control", nil
 }
 
 func natsWorkAvailableSubject(deviceID string) (string, error) {
@@ -274,6 +287,45 @@ type natsJobProgressMessage struct {
 	Message         string `json:"message"`
 }
 
+type natsJobForceCancelMessage struct {
+	ProtocolVersion int       `json:"protocol_version"`
+	Type            string    `json:"type"`
+	MessageID       string    `json:"message_id"`
+	RequestID       string    `json:"request_id"`
+	JobID           string    `json:"job_id"`
+	ClaimID         string    `json:"claim_id"`
+	DeviceID        string    `json:"device_id"`
+	Reason          string    `json:"reason"`
+	RequestedAt     time.Time `json:"requested_at"`
+}
+
+type natsJobForceCancelResultMessage struct {
+	ProtocolVersion int       `json:"protocol_version"`
+	Type            string    `json:"type"`
+	MessageID       string    `json:"message_id"`
+	RequestID       string    `json:"request_id"`
+	JobID           string    `json:"job_id"`
+	ClaimID         string    `json:"claim_id"`
+	DeviceID        string    `json:"device_id"`
+	Outcome         string    `json:"outcome"`
+	Detail          string    `json:"detail"`
+	ReportedAt      time.Time `json:"reported_at"`
+}
+
+type natsJobForceCancelAck struct {
+	ProtocolVersion int    `json:"protocol_version"`
+	Type            string `json:"type"`
+	MessageID       string `json:"message_id"`
+	RequestID       string `json:"request_id"`
+	JobID           string `json:"job_id"`
+	ClaimID         string `json:"claim_id"`
+	DeviceID        string `json:"device_id"`
+	Accepted        bool   `json:"accepted"`
+	HTTPStatus      int    `json:"http_status"`
+	Status          string `json:"status,omitempty"`
+	Error           string `json:"error,omitempty"`
+}
+
 type natsJobProgressAck struct {
 	ProtocolVersion int    `json:"protocol_version"`
 	Type            string `json:"type"`
@@ -310,6 +362,153 @@ type natsJobHeartbeatAck struct {
 	HTTPStatus      int    `json:"http_status"`
 	Status          string `json:"status,omitempty"`
 	Error           string `json:"error,omitempty"`
+}
+
+func validateNATSJobForceCancelMessage(message natsJobForceCancelMessage) error {
+	if message.ProtocolVersion != natsWorkMessageVersion || message.Type != natsJobForceCancelType ||
+		!natsMessageUUIDPattern.MatchString(message.MessageID) ||
+		!natsMessageUUIDPattern.MatchString(message.RequestID) ||
+		!natsMessageUUIDPattern.MatchString(message.JobID) ||
+		(message.ClaimID != "" && !natsMessageUUIDPattern.MatchString(message.ClaimID)) ||
+		!natsDeviceSubjectTokenPattern.MatchString(message.DeviceID) ||
+		message.RequestedAt.IsZero() ||
+		len(message.Reason) > maxNATSJobForceCancelReason ||
+		strings.TrimSpace(message.Reason) != message.Reason ||
+		strings.ContainsAny(message.Reason, "\r\n") {
+		return errors.New("NATS Force cancel message has an unsupported version or invalid identity/reason")
+	}
+	return nil
+}
+
+func encodeNATSJobForceCancelMessage(message natsJobForceCancelMessage) ([]byte, error) {
+	if err := validateNATSJobForceCancelMessage(message); err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(message)
+	if err != nil {
+		return nil, fmt.Errorf("encode NATS Force cancel message: %w", err)
+	}
+	if len(payload) == 0 || len(payload) > maxNATSJobForceCancelBytes {
+		return nil, errors.New("NATS Force cancel message is empty or oversized")
+	}
+	return payload, nil
+}
+
+func decodeNATSJobForceCancelMessage(payload []byte) (natsJobForceCancelMessage, error) {
+	if len(payload) == 0 || len(payload) > maxNATSJobForceCancelBytes {
+		return natsJobForceCancelMessage{}, errors.New("NATS Force cancel message is empty or oversized")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	var message natsJobForceCancelMessage
+	if err := decoder.Decode(&message); err != nil {
+		return natsJobForceCancelMessage{}, errors.New("NATS Force cancel message is malformed")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return natsJobForceCancelMessage{}, errors.New("NATS Force cancel message contains trailing JSON")
+	}
+	if err := validateNATSJobForceCancelMessage(message); err != nil {
+		return natsJobForceCancelMessage{}, err
+	}
+	return message, nil
+}
+
+func validateNATSJobForceCancelResult(result natsJobForceCancelResultMessage) error {
+	if result.ProtocolVersion != natsWorkMessageVersion || result.Type != natsJobForceCancelResultType ||
+		!natsMessageUUIDPattern.MatchString(result.MessageID) ||
+		!natsMessageUUIDPattern.MatchString(result.RequestID) ||
+		!natsMessageUUIDPattern.MatchString(result.JobID) ||
+		(result.ClaimID != "" && !natsMessageUUIDPattern.MatchString(result.ClaimID)) ||
+		!natsDeviceSubjectTokenPattern.MatchString(result.DeviceID) ||
+		(result.Outcome != "stopped" && result.Outcome != "already_completed" && result.Outcome != "failed") ||
+		len(result.Detail) > maxNATSJobForceCancelDetail ||
+		strings.TrimSpace(result.Detail) != result.Detail ||
+		strings.ContainsAny(result.Detail, "\r\n") ||
+		result.ReportedAt.IsZero() {
+		return errors.New("NATS Force cancel result contains an unsupported version or invalid identity/outcome")
+	}
+	return nil
+}
+
+func encodeNATSJobForceCancelResult(result natsJobForceCancelResultMessage) ([]byte, error) {
+	if err := validateNATSJobForceCancelResult(result); err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(result)
+	if err != nil {
+		return nil, fmt.Errorf("encode NATS Force cancel result: %w", err)
+	}
+	if len(payload) == 0 || len(payload) > maxNATSJobForceCancelBytes {
+		return nil, errors.New("NATS Force cancel result is empty or oversized")
+	}
+	return payload, nil
+}
+
+func decodeNATSJobForceCancelResult(payload []byte) (natsJobForceCancelResultMessage, error) {
+	if len(payload) == 0 || len(payload) > maxNATSJobForceCancelBytes {
+		return natsJobForceCancelResultMessage{}, errors.New("NATS Force cancel result is empty or oversized")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	var result natsJobForceCancelResultMessage
+	if err := decoder.Decode(&result); err != nil {
+		return natsJobForceCancelResultMessage{}, errors.New("NATS Force cancel result is malformed")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return natsJobForceCancelResultMessage{}, errors.New("NATS Force cancel result contains trailing JSON")
+	}
+	if err := validateNATSJobForceCancelResult(result); err != nil {
+		return natsJobForceCancelResultMessage{}, err
+	}
+	return result, nil
+}
+
+func encodeNATSJobForceCancelAck(ack natsJobForceCancelAck) ([]byte, error) {
+	if ack.ProtocolVersion != natsWorkMessageVersion || ack.Type != natsJobForceCancelAckType ||
+		!natsMessageUUIDPattern.MatchString(ack.MessageID) ||
+		!natsMessageUUIDPattern.MatchString(ack.RequestID) ||
+		!natsMessageUUIDPattern.MatchString(ack.JobID) ||
+		(ack.ClaimID != "" && !natsMessageUUIDPattern.MatchString(ack.ClaimID)) ||
+		!natsDeviceSubjectTokenPattern.MatchString(ack.DeviceID) ||
+		ack.HTTPStatus < 100 || ack.HTTPStatus > 599 ||
+		ack.Accepted != (ack.HTTPStatus >= 200 && ack.HTTPStatus < 300) {
+		return nil, errors.New("NATS Force cancel acknowledgement is invalid")
+	}
+	return json.Marshal(ack)
+}
+
+func validateNATSOutboxMessage(subject string, payload []byte) error {
+	var header struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(payload, &header); err != nil {
+		return errors.New("NATS outbox payload header is malformed")
+	}
+	switch header.Type {
+	case natsWorkAvailableType:
+		message, err := decodeNATSWorkAvailableMessage(payload)
+		if err != nil {
+			return err
+		}
+		expected, _ := natsWorkAvailableSubject(message.DeviceID)
+		if subject != expected {
+			return errors.New("NATS work outbox subject does not match its device")
+		}
+	case natsJobForceCancelType:
+		message, err := decodeNATSJobForceCancelMessage(payload)
+		if err != nil {
+			return err
+		}
+		expected, _ := natsJobForceCancelSubject(message.DeviceID)
+		if subject != expected {
+			return errors.New("NATS Force cancel outbox subject does not match its device")
+		}
+	default:
+		return fmt.Errorf("unsupported NATS outbox payload type %q", header.Type)
+	}
+	return nil
 }
 
 func validNATSJobProgressStage(stage string) bool {
@@ -819,6 +1018,63 @@ func (s *Server) processNATSJobResult(message *nats.Msg, result natsJobResultMes
 	}
 }
 
+func (s *Server) processNATSJobForceCancelResult(message *nats.Msg, result natsJobForceCancelResultMessage) {
+	if s == nil || message == nil || message.Reply == "" {
+		return
+	}
+	if !validNATSAgentReplySubject(message.Reply) {
+		log.Printf("reject NATS Force cancel result with non-session reply subject %q", message.Reply)
+		return
+	}
+	expectedSubject := natsDeviceSubjectRoot + result.DeviceID + ".results"
+	if message.Subject != expectedSubject {
+		log.Printf("reject NATS Force cancel result on mismatched device subject %q", message.Subject)
+		return
+	}
+	body, err := json.Marshal(result)
+	if err != nil {
+		log.Printf("encode NATS Force cancel result %s for SQL handler: %v", result.MessageID, err)
+		return
+	}
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"http://nats.local/api/v1/devices/"+result.DeviceID+"/jobs/"+result.JobID+"/force-cancel-result",
+		bytes.NewReader(body),
+	)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("User-Agent", "Euryphos Agent NATS Force cancel")
+	request.RemoteAddr = "127.0.0.1:4223"
+	request.SetPathValue("id", result.DeviceID)
+	request.SetPathValue("job", result.JobID)
+	recorder := httptest.NewRecorder()
+	s.jobForceCancelResult(recorder, request)
+	var responseBody struct {
+		Status string `json:"status"`
+		Error  string `json:"error"`
+	}
+	_ = json.Unmarshal(recorder.Body.Bytes(), &responseBody)
+	ack, err := encodeNATSJobForceCancelAck(natsJobForceCancelAck{
+		ProtocolVersion: natsWorkMessageVersion,
+		Type: natsJobForceCancelAckType,
+		MessageID: result.MessageID,
+		RequestID: result.RequestID,
+		JobID: result.JobID,
+		ClaimID: result.ClaimID,
+		DeviceID: result.DeviceID,
+		Accepted: recorder.Code >= 200 && recorder.Code < 300,
+		HTTPStatus: recorder.Code,
+		Status: responseBody.Status,
+		Error: responseBody.Error,
+	})
+	if err != nil {
+		log.Printf("encode NATS Force cancel acknowledgement %s: %v", result.MessageID, err)
+		return
+	}
+	if err := message.Respond(ack); err != nil {
+		log.Printf("reply to NATS Force cancel result %s: %v", result.MessageID, err)
+	}
+}
+
 func (s *Server) startNATSOutboxDelivery(ctx context.Context) error {
 	if ctx == nil || s == nil || s.db == nil || s.natsConn == nil {
 		return errors.New("NATS outbox delivery requires context, database, and broker connection")
@@ -885,6 +1141,15 @@ func (s *Server) handleNATSWorkReceipt(message *nats.Msg) {
 			return
 		}
 		s.processNATSJobResult(message, result)
+		return
+	}
+	if header.Type == natsJobForceCancelResultType {
+		result, err := decodeNATSJobForceCancelResult(message.Data)
+		if err != nil {
+			log.Printf("reject malformed Agent NATS Force cancel result: %v", err)
+			return
+		}
+		s.processNATSJobForceCancelResult(message, result)
 		return
 	}
 	if header.Type != natsWorkReceiptType {
@@ -982,8 +1247,8 @@ func (s *Server) publishNATSOutboxBatch(ctx context.Context) error {
 			log.Printf("skip outbox message %s with invalid subject %q", record.messageID, record.subject)
 			continue
 		}
-		if _, err := decodeNATSWorkAvailableMessage([]byte(payload)); err != nil {
-			log.Printf("skip outbox message %s with invalid payload: %v", record.messageID, err)
+		if err := validateNATSOutboxMessage(record.subject, []byte(payload)); err != nil {
+			log.Printf("skip outbox message %s with invalid subject or payload: %v", record.messageID, err)
 			continue
 		}
 		record.payload = []byte(payload)
@@ -1039,4 +1304,4 @@ func (s *Server) publishNATSOutboxBatch(ctx context.Context) error {
 	return nil
 }
 
-var natsDeviceSubjectPattern = regexp.MustCompile(`^euryphos\.v1\.devices\.[a-z0-9][a-z0-9_-]{0,63}\.work\.available$`)
+var natsDeviceSubjectPattern = regexp.MustCompile(`^euryphos\.v1\.devices\.[a-z0-9][a-z0-9_-]{0,63}\.(?:work\.available|control)$`)
