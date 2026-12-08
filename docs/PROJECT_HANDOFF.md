@@ -9,7 +9,7 @@ This is the compact engineering handoff. The [Implementation Backlog](IMPLEMENTA
 
 ## Current state
 
-- Open PRs: Agent [#52](https://github.com/gitarman94/Euryphos-Agent/pull/52) adds trust-revocation/restart regression; CI is being corrected and rerun. Server has no open feature PR.
+- P0.3 PRs are merged: Server #109/#111 and Agent #49/#52. The documentation cleanup is also merged in Server #115 and Agent #53.
 - Server open issues: [#22](https://github.com/gitarman94/Euryphos/issues/22), [#53](https://github.com/gitarman94/Euryphos/issues/53), [#54](https://github.com/gitarman94/Euryphos/issues/54), [#96](https://github.com/gitarman94/Euryphos/issues/96), [#106](https://github.com/gitarman94/Euryphos/issues/106), [#107](https://github.com/gitarman94/Euryphos/issues/107), [#108](https://github.com/gitarman94/Euryphos/issues/108). #95 is closed.
 - Agent open issues: [#47](https://github.com/gitarman94/Euryphos-Agent/issues/47), [#48](https://github.com/gitarman94/Euryphos-Agent/issues/48).
 - Both repositories are Go-first. Server uses SQLite for the supported single-host profile. Deployment target is a Debian 13 Proxmox CT; do not add Docker Compose or PostgreSQL.
