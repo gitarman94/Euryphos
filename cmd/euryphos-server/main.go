@@ -2394,24 +2394,43 @@ func (s *Server) forceCancelJob(w http.ResponseWriter, r *http.Request) {
 	write(w,http.StatusAccepted,response{"request_id":requestID,"job_id":jobID,"status":requestStatus,"target_count":len(targets),"message":"Offline devices may continue until reconnect; stopped requires Agent confirmation."})
 }
 
-func (s *Server) deviceForceCancellations(w http.ResponseWriter,r *http.Request){
-	deviceID:=r.PathValue("id")
-	rows,err:=s.db.QueryContext(r.Context(),"SELECT t.message_id,t.request_id,t.job_id,t.claim_id,q.reason,q.created_at,t.status,t.detail FROM job_force_cancel_targets t JOIN job_force_cancel_requests q ON q.id=t.request_id WHERE t.device_id=? AND t.status IN ('requested','pending_reconnect') ORDER BY q.created_at,t.request_id",deviceID)
-	if err!=nil{write(w,http.StatusInternalServerError,response{"error":"force_cancel_queue_read_failed"});return}
+func (s *Server) deviceForceCancellations(w http.ResponseWriter, r *http.Request) {
+	deviceID := r.PathValue("id")
+	rows, err := s.db.QueryContext(r.Context(), `
+		SELECT t.message_id,t.request_id,t.job_id,t.claim_id,t.device_id,o.payload_json
+		FROM job_force_cancel_targets t
+		JOIN job_force_cancel_requests q ON q.id=t.request_id
+		JOIN nats_message_outbox o ON o.message_id=t.message_id AND o.device_id=t.device_id
+		WHERE t.device_id=? AND t.status IN ('requested','pending_reconnect')
+		ORDER BY q.created_at,t.request_id
+	`, deviceID)
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "force_cancel_queue_read_failed"})
+		return
+	}
 	defer rows.Close()
-	items:=[]map[string]any{}
-	for rows.Next(){
-		var messageID,requestID,jobID,claimID,reason,requestedAt,status,detail string
-		if err:=rows.Scan(&messageID,&requestID,&jobID,&claimID,&reason,&requestedAt,&status,&detail);err!=nil{write(w,http.StatusInternalServerError,response{"error":"force_cancel_queue_read_failed"});return}
-		requestedAtTime, parseErr := time.Parse("2006-01-02 15:04:05", requestedAt)
-		if parseErr != nil {
-			write(w,http.StatusInternalServerError,response{"error":"force_cancel_timestamp_invalid"})
+
+	items := []json.RawMessage{}
+	for rows.Next() {
+		var messageID, requestID, jobID, claimID, targetDeviceID, payload string
+		if err := rows.Scan(&messageID, &requestID, &jobID, &claimID, &targetDeviceID, &payload); err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "force_cancel_queue_read_failed"})
 			return
 		}
-		items=append(items,map[string]any{"protocol_version":natsWorkMessageVersion,"type":natsJobForceCancelType,"message_id":messageID,"request_id":requestID,"job_id":jobID,"claim_id":claimID,"device_id":deviceID,"reason":reason,"requested_at":requestedAtTime.UTC(),"status":status,"detail":detail})
+		control, err := decodeNATSJobForceCancelMessage([]byte(payload))
+		if err != nil || control.MessageID != messageID || control.RequestID != requestID ||
+			control.JobID != jobID || control.ClaimID != claimID || control.DeviceID != targetDeviceID ||
+			targetDeviceID != deviceID {
+			write(w, http.StatusInternalServerError, response{"error": "force_cancel_queue_payload_invalid"})
+			return
+		}
+		items = append(items, json.RawMessage(payload))
 	}
-	if err:=rows.Err();err!=nil{write(w,http.StatusInternalServerError,response{"error":"force_cancel_queue_read_failed"});return}
-	write(w,http.StatusOK,response{"items":items,"count":len(items)})
+	if err := rows.Err(); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "force_cancel_queue_read_failed"})
+		return
+	}
+	write(w, http.StatusOK, response{"items": items, "count": len(items)})
 }
 
 func (s *Server) jobForceCancelResult(w http.ResponseWriter,r *http.Request){
