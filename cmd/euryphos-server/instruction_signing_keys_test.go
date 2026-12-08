@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -269,3 +270,59 @@ func insertTrustedKeyForTest(t *testing.T, server *Server, keyID string, publicK
 	}
 }
 
+
+
+func TestInstructionSigningKeyActivationEnforcesAgentTrustBundleLimit(t *testing.T) {
+	server, cleanup := newDeviceCertificateTestServer(t, "registry-cap-device", "approved", "device-token", nil)
+	defer cleanup()
+	handler := apiRoutes(server)
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	for i := 0; i < maxInstructionSigningTrustKeys; i++ {
+		keyID := "retiring-key-" + strconv.Itoa(i)
+		publicKey := make([]byte, 2592)
+		publicKey[0] = byte(i + 1)
+		fingerprintBytes := make([]byte, sha256.Size)
+		fingerprintBytes[0] = byte(i + 1)
+		fingerprintBytes[1] = byte(i >> 8)
+		fingerprint := hex.EncodeToString(fingerprintBytes)
+		if _, err := server.db.Exec(`INSERT INTO instruction_signing_keys(
+			key_id,algorithm,public_key,fingerprint_sha256,status,created_at,updated_at
+		) VALUES(?, 'ML-DSA-87', ?, ?, 'retiring', ?, ?)`, keyID, publicKey, fingerprint, now, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Reactivating an existing retiring key keeps the set size unchanged and
+	// remains permitted at the limit.
+	reactivate := performInstructionSigningAdminRequest(t, handler, http.MethodPost,
+		"/api/v1/security/instruction-signing-keys/retiring-key-0/activate", "{}")
+	if reactivate.Code != http.StatusOK || decodeInstructionSigningResponseStatus(t, reactivate) != "active" {
+		t.Fatalf("reactivating an existing retiring key at the limit status=%d body=%s", reactivate.Code, reactivate.Body.String())
+	}
+
+	privateKey, err := mldsa.GenerateKey(mldsa.MLDSA87())
+	if err != nil {
+		t.Fatal(err)
+	}
+	registration := instructionSigningRegistrationForTest(t, "pending-new-key", privateKey.PublicKey().Bytes())
+	registered := performInstructionSigningAdminRequest(t, handler, http.MethodPost,
+		"/api/v1/security/instruction-signing-keys", registration)
+	if registered.Code != http.StatusCreated {
+		t.Fatalf("register additional pending key status=%d body=%s", registered.Code, registered.Body.String())
+	}
+
+	activation := performInstructionSigningAdminRequest(t, handler, http.MethodPost,
+		"/api/v1/security/instruction-signing-keys/pending-new-key/activate", "{}")
+	if activation.Code != http.StatusConflict ||
+		!strings.Contains(activation.Body.String(), "instruction_signing_trust_set_full") {
+		t.Fatalf("activation above the Agent bundle limit status=%d body=%s", activation.Code, activation.Body.String())
+	}
+	var status string
+	if err := server.db.QueryRow("SELECT status FROM instruction_signing_keys WHERE key_id='pending-new-key'").Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "pending" {
+		t.Fatalf("overflow activation changed pending key status to %q", status)
+	}
+}
