@@ -458,6 +458,47 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("successful Agent enrollment left %d unconsumed bootstrap sessions", remainingSessions)
 	}
 
+	// The NATS authorization diagnostic also refreshes the signed device
+	// CRL. Give it a short-lived, independently CA-verified mTLS endpoint,
+	// then restore the original NATS-only Agent config before normal runtime.
+	crlServer := httptest.NewUnstartedServer(deviceMTLSRoutes(server))
+	crlServerCertificate, err := tls.X509KeyPair(serverChain, serverRequest.PrivateKeyPEM)
+	if err != nil {
+		t.Fatalf("load temporary CRL API certificate: %v", err)
+	}
+	crlClientRoots := x509.NewCertPool()
+	if !crlClientRoots.AppendCertsFromPEM(root.CertificatePEM) {
+		t.Fatal("load endpoint device CA for temporary CRL API")
+	}
+	crlServer.TLS = &tls.Config{
+		MinVersion: tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.CurveP384r1MLKEM1024, tls.X25519MLKEM768},
+		Certificates: []tls.Certificate{crlServerCertificate},
+		ClientAuth: tls.RequireAndVerifyClientCert,
+		ClientCAs: crlClientRoots,
+	}
+	crlServer.StartTLS()
+	defer crlServer.Close()
+
+	originalAgentConfig, err := os.ReadFile(agentConfigPath)
+	if err != nil {
+		t.Fatalf("read NATS-only Agent config before CRL diagnostic: %v", err)
+	}
+	var crlDiagnosticConfig map[string]any
+	if err := json.Unmarshal(originalAgentConfig, &crlDiagnosticConfig); err != nil {
+		t.Fatalf("decode Agent config before CRL diagnostic: %v", err)
+	}
+	crlDiagnosticConfig["agent_api_url"] = crlServer.URL
+	crlDiagnosticConfig["server_ca_file"] = rootsPath
+	crlDiagnosticConfig["server_url"] = crlServer.URL
+	crlDiagnosticBytes, err := json.Marshal(crlDiagnosticConfig)
+	if err != nil {
+		t.Fatalf("encode temporary CRL diagnostic Agent config: %v", err)
+	}
+	if err := os.WriteFile(agentConfigPath, crlDiagnosticBytes, 0600); err != nil {
+		t.Fatalf("write temporary CRL diagnostic Agent config: %v", err)
+	}
+
 	// The newly issued per-device certificate must authenticate through the
 	// production NATS auth callout, receive only its own subjects, and be
 	// denied access to a different device's publish and subscribe subjects.
@@ -469,6 +510,9 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 	if !strings.Contains(string(deviceAuthOutput), "own-device NATS permissions verified") {
 		t.Fatalf("Agent did not confirm device-scoped NATS permissions: %s", deviceAuthOutput)
+	}
+	if err := os.WriteFile(agentConfigPath, originalAgentConfig, 0600); err != nil {
+		t.Fatalf("restore NATS-only Agent config after CRL diagnostic: %v", err)
 	}
 
 	// The normal Agent service now owns a persistent certificate-authenticated
