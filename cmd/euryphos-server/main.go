@@ -60,6 +60,7 @@ type Server struct {
 	backupDir               string
 	startedAt               time.Time
 	deviceCertificateIssuer      func(deviceID string, csrPEM []byte, now time.Time) ([]byte, error)
+	instructionSigningKeyReader  instructionSigningPrivateKeyReader
 	deviceMTLSRevocationMaterial  func() (issuerPEM, crlPEM []byte, err error) // Test override; production uses the short-lived protected-file cache.
 	deviceMTLSCacheMu             sync.Mutex
 	deviceMTLSCacheUntil          time.Time
