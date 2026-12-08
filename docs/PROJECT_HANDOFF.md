@@ -61,7 +61,7 @@ P0.3 remains open until Debian 13 Setup qualification and the offline-trust poli
 - WSS listener is loopback-only. Public broker FQDN/DNS SAN, external ingress and Setup routing are not qualified.
 - NATS Core plus SQL outbox is used for current work/result messaging. Do not claim JetStream business consumers or Object Store package delivery are implemented.
 - Server staged renewal API and DEC-003 policy are implemented: endpoint leaf lifetime defaults to 365 days and `pki.endpoint_certificate_renewal_window_days` defaults to a customer-configurable 90 days. Both are runtime-bound settings exposed by the generic Settings API/UI; the handler reads them for issuance and eligibility, with default-window, customer-override, expired-certificate, mTLS-only and idempotent-retry tests. Agent #47's current-main staged client is implemented and CI-verified: it creates a separate protected identity, uses active-device mTLS, obeys Server eligibility, validates the new chain and all prior-identity metadata, and recovers idempotently without replacing the active identity.
-- CRL generation/validation primitive is complete; protected distribution/runtime enforcement is #107.
+- CRL runtime code is implemented across Server and Agent: protected monotonic Server storage, audited Setup refresh/revocation, browser/device/NATS TLS checks, and public CRL distribution over device mTLS. Agent persists verified updates and reconnects NATS after a newer CRL. Go validation passed in Server #4661 and Agent #1301. #107 remains open for owner-approved freshness/established-session propagation policy and Debian 13 qualification.
 - Common targeting across policies, Questions and Actions/Tasks is #54.
 - Agent #48 is implemented and CI-verified: deadline expiry or restart during the persisted `executing` phase reports `indeterminate` with stable error `agent_interrupted_outcome_unknown`; restart during earlier `starting` remains a confirmed pre-execution failure. Server HTTP/NATS results persist and audit this status and aggregate the job as completed-with-errors. The Agent preserves the result through retries and never automatically replays an uncertain action.
 - Windows native process-tree CI passes; complete Server–Agent–broker Windows workflow remains to be qualified. macOS is deferred.
@@ -109,11 +109,12 @@ Passing a lower level does not imply a higher one. Each regression fix must add 
 3. Obtain the owner decision for maximum offline signer-trust age and fail-closed behavior (#96).
 4. Implement proof-of-possession activation/cutover, rollback and revocation for the already-staged endpoint identity; staged renewal and Server eligibility policy are complete.
 5. Continue P3.1.1e check-in/policy synchronization and the remaining Agent-to-NATS migrations.
-6. Server #107 CRL runtime lifecycle.
-7. Server #54 common device/group target resolver.
-8. P0.4 first-class Instructions/Questions/Actions/Tasks/Policies/Deployments/Results.
-9. P3.1.1e NATS-first check-in/policy sync and XML Agent configuration.
-10. P3.1.1f measured scale/failure testing; then P9 regression maturity and product tuning.
+6. Server #54 common device/group target resolver.
+7. P0.4 first-class Instructions/Questions/Actions/Tasks/Policies/Deployments/Results.
+8. P3.1.1e NATS-first check-in/policy sync and XML Agent configuration.
+9. P3.1.1f measured scale/failure testing; then P9 regression maturity and product tuning.
+
+#107 CRL code is implemented; close it only after the CRL freshness/established-session policy and Debian 13 qualification pass.
 
 Regression coverage starts with every change. Tune only measured bottlenecks. The >1M endpoint goal is not a current performance claim.
 
