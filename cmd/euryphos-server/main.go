@@ -396,6 +396,7 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("POST /api/v1/job-alerts/{id}/acknowledge", s.admin(s.acknowledgeJobAlert))
 	mux.HandleFunc("POST /api/v1/job-alerts/{id}/resolve", s.admin(s.resolveJobAlert))
 	mux.HandleFunc("POST /api/v1/jobs", s.admin(s.createJob))
+	mux.HandleFunc("POST /api/v1/jobs/{id}/force-cancel", s.admin(s.forceCancelJob))
 	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", s.deviceAuth(s.nextJob))
 	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/{job}/claims/{claim}", s.deviceAuth(s.jobClaimResolution))
 	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/result", s.deviceAuth(s.jobResult))
@@ -931,6 +932,33 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			reason TEXT NOT NULL DEFAULT '',
 			UNIQUE(job_id, device_id, claim_id)
 		)`,
+		`CREATE TABLE IF NOT EXISTS job_cancel_requests (
+			id TEXT PRIMARY KEY,
+			job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+			requested_by TEXT NOT NULL,
+			reason TEXT NOT NULL,
+			status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','in_progress','completed','completed_with_errors')),
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_job_cancel_requests_job
+			ON job_cancel_requests(job_id, created_at DESC)`,
+		`CREATE TABLE IF NOT EXISTS job_cancel_targets (
+			request_id TEXT NOT NULL REFERENCES job_cancel_requests(id) ON DELETE CASCADE,
+			job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+			device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+			claim_id TEXT NOT NULL DEFAULT '',
+			delivery_status TEXT NOT NULL DEFAULT 'pending' CHECK(delivery_status IN ('not_required','pending','received')),
+			outcome TEXT NOT NULL DEFAULT 'pending' CHECK(outcome IN ('pending','not_started','stopped','already_completed','failed')),
+			detail TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			received_at TEXT,
+			resolved_at TEXT,
+			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			PRIMARY KEY(request_id, device_id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_job_cancel_targets_pending
+			ON job_cancel_targets(device_id, outcome, updated_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_job_alerts_status_seen ON job_alerts(status, first_seen_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_job_targets_status_updated ON job_targets(status, updated_at)`,
 		`CREATE TABLE IF NOT EXISTS job_group_targets (
@@ -964,6 +992,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (16)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (17)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (18)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (19)`,
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
@@ -2171,6 +2200,204 @@ func validServiceControlPayload(payload []byte) bool {
 	}
 }
 
+func (s *Server) forceCancelJob(w http.ResponseWriter, r *http.Request) {
+	jobID := r.PathValue("id")
+	var in struct {
+		Reason string `json:"reason"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if strings.TrimSpace(in.Reason) != in.Reason || len(in.Reason) == 0 ||
+		len(in.Reason) > 512 || strings.ContainsAny(in.Reason, "\r\n") {
+		write(w, http.StatusBadRequest, response{"error":"invalid_cancel_reason","maximum_length":512})
+		return
+	}
+	tx, err := s.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error":"job_cancel_begin_failed"})
+		return
+	}
+	defer tx.Rollback()
+
+	var action string
+	if err := tx.QueryRowContext(r.Context(),"SELECT action FROM jobs WHERE id=?",jobID).Scan(&action); err != nil {
+		if errors.Is(err,sql.ErrNoRows) {
+			write(w,http.StatusNotFound,response{"error":"job_not_found"})
+			return
+		}
+		write(w,http.StatusInternalServerError,response{"error":"job_cancel_lookup_failed"})
+		return
+	}
+	// A repeated Force cancel while one is still reconciling is idempotent:
+	// return the existing instruction-level request rather than creating
+	// duplicate per-device controls.
+	var existingID,existingStatus string
+	err=tx.QueryRowContext(r.Context(),`SELECT id,status FROM job_cancel_requests
+		WHERE job_id=? AND status IN ('pending','in_progress')
+		ORDER BY created_at DESC LIMIT 1`,jobID).Scan(&existingID,&existingStatus)
+	if err==nil {
+		var total,pending,received,stopped,alreadyCompleted,failed int
+		_ = tx.QueryRowContext(r.Context(),`SELECT count(*),
+			SUM(CASE WHEN outcome='pending' THEN 1 ELSE 0 END),
+			SUM(CASE WHEN delivery_status='received' THEN 1 ELSE 0 END),
+			SUM(CASE WHEN outcome='stopped' THEN 1 ELSE 0 END),
+			SUM(CASE WHEN outcome IN ('already_completed','not_started') THEN 1 ELSE 0 END),
+			SUM(CASE WHEN outcome='failed' THEN 1 ELSE 0 END)
+			FROM job_cancel_targets WHERE request_id=?`,existingID).
+			Scan(&total,&pending,&received,&stopped,&alreadyCompleted,&failed)
+		if err:=tx.Commit();err!=nil {
+			write(w,http.StatusInternalServerError,response{"error":"job_cancel_commit_failed"})
+			return
+		}
+		write(w,http.StatusAccepted,response{
+			"request_id":existingID,"job_id":jobID,"status":existingStatus,"already_requested":true,
+			"target_count":total,"pending_count":pending,"received_count":received,
+			"stopped_count":stopped,"already_completed_count":alreadyCompleted,"failed_count":failed,
+		})
+		return
+	}
+	if !errors.Is(err,sql.ErrNoRows) {
+		write(w,http.StatusInternalServerError,response{"error":"job_cancel_existing_request_lookup_failed"})
+		return
+	}
+
+	rows,err:=tx.QueryContext(r.Context(),`SELECT device_id,status,COALESCE(claim_id,'')
+		FROM job_targets WHERE job_id=? ORDER BY device_id`,jobID)
+	if err!=nil {
+		write(w,http.StatusInternalServerError,response{"error":"job_cancel_targets_read_failed"})
+		return
+	}
+	type target struct{deviceID,status,claimID string}
+	targets:=[]target{}
+	for rows.Next(){
+		var t target
+		if err:=rows.Scan(&t.deviceID,&t.status,&t.claimID);err!=nil{
+			_ = rows.Close()
+			write(w,http.StatusInternalServerError,response{"error":"job_cancel_targets_read_failed"})
+			return
+		}
+		targets=append(targets,t)
+	}
+	if err:=rows.Err();err!=nil{
+		_ = rows.Close()
+		write(w,http.StatusInternalServerError,response{"error":"job_cancel_targets_read_failed"})
+		return
+	}
+	if err:=rows.Close();err!=nil{
+		write(w,http.StatusInternalServerError,response{"error":"job_cancel_targets_read_failed"})
+		return
+	}
+	requestID:=uuid()
+	now:=time.Now().UTC()
+	created:=now.Format(time.RFC3339Nano)
+	if _,err:=tx.ExecContext(r.Context(),`INSERT INTO job_cancel_requests(id,job_id,requested_by,reason,status,created_at,updated_at)
+		VALUES(?,?,?,?,'pending',?,?)`,requestID,jobID,sessionUserID(r,s.db),in.Reason,created,created);err!=nil{
+		write(w,http.StatusInternalServerError,response{"error":"job_cancel_request_insert_failed"})
+		return
+	}
+	var controlCount,notStarted,alreadyCompleted int
+	for _,t:=range targets {
+		switch t.status {
+		case "queued":
+			resultJSON,_:=json.Marshal(map[string]any{"message":"Force cancel was applied before this endpoint claimed the instruction."})
+			if _,err:=tx.ExecContext(r.Context(),`UPDATE job_targets
+				SET status='cancelled',result=?,error='force_cancelled_before_start',updated_at=?
+				WHERE job_id=? AND device_id=? AND status='queued'`,string(resultJSON),created,jobID,t.deviceID);err!=nil{
+				write(w,http.StatusInternalServerError,response{"error":"job_cancel_unclaimed_target_update_failed"})
+				return
+			}
+			if _,err:=tx.ExecContext(r.Context(),`INSERT INTO job_cancel_targets(
+				request_id,job_id,device_id,claim_id,delivery_status,outcome,detail,created_at,resolved_at,updated_at
+			) VALUES(?,?,?,'','not_required','not_started','Cancelled before claim',?,?,?)`,
+				requestID,jobID,t.deviceID,created,created,created);err!=nil{
+				write(w,http.StatusInternalServerError,response{"error":"job_cancel_target_insert_failed"})
+				return
+			}
+			notStarted++
+		case "received","running":
+			if t.claimID=="" {
+				write(w,http.StatusConflict,response{"error":"active_target_missing_claim","device_id":t.deviceID})
+				return
+			}
+			if _,err:=tx.ExecContext(r.Context(),`UPDATE job_targets
+				SET status='cancel_requested',updated_at=?
+				WHERE job_id=? AND device_id=? AND claim_id=? AND status IN ('received','running')`,
+				created,jobID,t.deviceID,t.claimID);err!=nil{
+				write(w,http.StatusInternalServerError,response{"error":"job_cancel_active_target_update_failed"})
+				return
+			}
+			if _,err:=tx.ExecContext(r.Context(),`INSERT INTO job_cancel_targets(
+				request_id,job_id,device_id,claim_id,delivery_status,outcome,created_at,updated_at
+			) VALUES(?,?,?,?, 'pending','pending',?,?)`,requestID,jobID,t.deviceID,t.claimID,created,created);err!=nil{
+				write(w,http.StatusInternalServerError,response{"error":"job_cancel_target_insert_failed"})
+				return
+			}
+			message:=natsJobCancelMessage{
+				ProtocolVersion:natsWorkMessageVersion,Type:natsJobCancelType,
+				MessageID:uuid(),RequestID:requestID,JobID:jobID,DeviceID:t.deviceID,
+				ClaimID:t.claimID,Reason:in.Reason,CreatedAt:now,
+			}
+			if err:=enqueueNATSJobCancelMessage(r.Context(),tx,message);err!=nil{
+				write(w,http.StatusInternalServerError,response{"error":"job_cancel_outbox_insert_failed"})
+				return
+			}
+			controlCount++
+		case "cancel_requested":
+			// An earlier active cancellation request should normally be found
+			// above. Refuse to create a second request if target state is orphaned.
+			write(w,http.StatusConflict,response{"error":"job_target_already_cancel_requested","device_id":t.deviceID})
+			return
+		default:
+			if t.status=="succeeded"||t.status=="failed"||t.status=="cancelled"||t.status=="indeterminate" {
+				if _,err:=tx.ExecContext(r.Context(),`INSERT INTO job_cancel_targets(
+					request_id,job_id,device_id,claim_id,delivery_status,outcome,detail,created_at,resolved_at,updated_at
+				) VALUES(?,?,?,?, 'not_required','already_completed','Target was already terminal when Force cancel was requested',?,?,?)`,
+					requestID,jobID,t.deviceID,t.claimID,created,created,created);err!=nil{
+					write(w,http.StatusInternalServerError,response{"error":"job_cancel_target_insert_failed"})
+					return
+				}
+				alreadyCompleted++
+			}
+		}
+	}
+	if len(targets)==0 {
+		write(w,http.StatusConflict,response{"error":"job_has_no_targets"})
+		return
+	}
+	requestStatus:="completed"
+	if controlCount>0 { requestStatus="in_progress" }
+	if _,err:=tx.ExecContext(r.Context(),`UPDATE job_cancel_requests SET status=?,updated_at=? WHERE id=?`,requestStatus,created,requestID);err!=nil{
+		write(w,http.StatusInternalServerError,response{"error":"job_cancel_request_update_failed"})
+		return
+	}
+	if _,err:=tx.ExecContext(r.Context(),`UPDATE jobs SET status=CASE
+		WHEN EXISTS(SELECT 1 FROM job_targets WHERE job_id=? AND status IN ('queued','received','running','cancel_requested')) THEN
+			CASE WHEN EXISTS(SELECT 1 FROM job_targets WHERE job_id=? AND status IN ('running','cancel_requested')) THEN 'running' ELSE 'queued' END
+		WHEN EXISTS(SELECT 1 FROM job_targets WHERE job_id=? AND status IN ('failed','cancelled','indeterminate')) THEN 'completed_with_errors'
+		ELSE 'completed' END WHERE id=?`,jobID,jobID,jobID,jobID);err!=nil{
+		write(w,http.StatusInternalServerError,response{"error":"job_cancel_job_aggregate_failed"})
+		return
+	}
+	if err:=auditEvent(r.Context(),tx,r,"user",sessionUserID(r,s.db),"job.force_cancel.requested","success","job",jobID,
+		map[string]any{"request_id":requestID,"reason":in.Reason,"control_count":controlCount,
+			"cancelled_before_start":notStarted,"already_completed":alreadyCompleted});err!=nil{
+		write(w,http.StatusInternalServerError,response{"error":"audit_write_failed"})
+		return
+	}
+	if err:=tx.Commit();err!=nil{
+		write(w,http.StatusInternalServerError,response{"error":"job_cancel_commit_failed"})
+		return
+	}
+	status:=http.StatusAccepted
+	if controlCount==0 { status=http.StatusOK }
+	write(w,status,response{
+		"request_id":requestID,"job_id":jobID,"status":requestStatus,
+		"target_count":len(targets),"control_count":controlCount,
+		"cancelled_before_start":notStarted,"already_completed":alreadyCompleted,
+	})
+}
+
 func (s *Server) createJob(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Action    string          `json:"action"`
@@ -2495,14 +2722,14 @@ func (s *Server) jobResult(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusOK, response{"status": "already_recorded"})
 		return
 	}
-	if currentStatus != "received" && currentStatus != "running" {
+	if currentStatus != "received" && currentStatus != "running" && currentStatus != "cancel_requested" {
 		write(w, http.StatusConflict, response{"error": "job_target_not_active", "status": currentStatus})
 		return
 	}
 
 	result, err := tx.ExecContext(r.Context(), `UPDATE job_targets
 		SET status = ?, result = ?, error = ?, updated_at = CURRENT_TIMESTAMP
-		WHERE job_id = ? AND device_id = ? AND claim_id = ? AND status IN ('received', 'running')`,
+		WHERE job_id = ? AND device_id = ? AND claim_id = ? AND status IN ('received', 'running', 'cancel_requested')`,
 		state, string(in.Result), in.Error, r.PathValue("job"), r.PathValue("id"), in.ClaimID)
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "result_update_failed"})
@@ -2514,8 +2741,8 @@ func (s *Server) jobResult(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, err = tx.ExecContext(r.Context(), `UPDATE jobs SET status = CASE
-		WHEN EXISTS (SELECT 1 FROM job_targets WHERE job_id = ? AND status IN ('queued', 'received', 'running')) THEN
-			CASE WHEN EXISTS (SELECT 1 FROM job_targets WHERE job_id = ? AND status = 'running') THEN 'running' ELSE 'queued' END
+		WHEN EXISTS (SELECT 1 FROM job_targets WHERE job_id = ? AND status IN ('queued', 'received', 'running', 'cancel_requested')) THEN
+			CASE WHEN EXISTS (SELECT 1 FROM job_targets WHERE job_id = ? AND status IN ('running','cancel_requested')) THEN 'running' ELSE 'queued' END
 		WHEN EXISTS (SELECT 1 FROM job_targets WHERE job_id = ? AND status IN ('failed', 'cancelled', 'indeterminate')) THEN 'completed_with_errors'
 		ELSE 'completed' END WHERE id = ?`,
 		r.PathValue("job"), r.PathValue("job"), r.PathValue("job"), r.PathValue("job"))
