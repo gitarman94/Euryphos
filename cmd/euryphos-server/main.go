@@ -909,6 +909,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			acceptance_id TEXT,
 			acceptance_recorded_at TEXT,
 			delivery_expires_at TEXT,
+			delivery_signer_key_id TEXT NOT NULL DEFAULT '',
 			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			PRIMARY KEY(job_id, device_id)
 		)`,
@@ -1127,6 +1128,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		{name: "acceptance_id", definition: "TEXT"},
 		{name: "acceptance_recorded_at", definition: "TEXT"},
 		{name: "delivery_expires_at", definition: "TEXT"},
+		{name: "delivery_signer_key_id", definition: "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if err := ensureTableColumn(ctx, tx, "job_targets", column.name, column.definition); err != nil {
 			return err
@@ -2620,6 +2622,7 @@ func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 			attempt_count = attempt_count + 1,
 			last_heartbeat_sequence = 0, last_progress_sequence = 0,
 			accepted_at = NULL, acceptance_id = NULL, acceptance_recorded_at = NULL,
+			delivery_signer_key_id = '',
 			updated_at = CURRENT_TIMESTAMP
 		WHERE rowid = (
 			SELECT t.rowid FROM job_targets t
@@ -2662,6 +2665,18 @@ func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			log.Printf("cannot sign delivery expiry for job %s device %s claim %s: %v", jobID, deviceID, claimID, err)
 			write(w, http.StatusServiceUnavailable, response{"error": "job_delivery_signing_unavailable"})
+			return
+		}
+		result, err := tx.ExecContext(r.Context(), `UPDATE job_targets
+			SET delivery_signer_key_id=?
+			WHERE job_id=? AND device_id=? AND claim_id=? AND status='received'`,
+			signed.Signature.KeyID, jobID, deviceID, claimID)
+		if err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "job_delivery_signer_persist_failed"})
+			return
+		}
+		if changed, err := result.RowsAffected(); err != nil || changed != 1 {
+			write(w, http.StatusConflict, response{"error": "job_delivery_claim_changed"})
 			return
 		}
 		jobResponse["delivery_expiry_required"] = true
