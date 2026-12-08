@@ -1268,3 +1268,11 @@ Pinned NATS 2.15.3 integration now performs a real WSS Upgrade/NATS protocol han
 - **Administrator self-disable audit:** capture the authenticated actor ID before revoking the target's sessions so a self-disable success event retains the acting administrator identity.
 - Regression coverage verifies merged-device exclusion in both group views, rejection of whitespace-only rule values, and cookie/CSRF-authenticated self-disable audit attribution.
 - No SQLite schema or public API response-shape change is intended. The fresh correction branch requires a new full Go/deployment/integration/FOSS supply-chain CI run; historical runs on stale predecessor branches do not qualify this revision.
+
+
+## 2026-12-08 — staged certificate renewal policy follow-up
+
+- Server PR #50 is merged: authenticated endpoint mTLS renewal can stage a replacement certificate without replacing/revoking the active identity.
+- Server issue #106 is open: reconcile the hard-coded 30-day handler window with owner-approved DEC-003 (90-day default, customer-configurable renewal eligibility and 365-day default leaf lifetime).
+- Agent issue #47 is open: implement local staged key/CSR/certificate persistence, mTLS-only request, rotation ID/idempotent retry/recovery and active-identity preservation on current Agent main. Do not merge stale Agent PR #11.
+- No activation/cutover or revocation is included in these staging milestones.
