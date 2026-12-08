@@ -2449,7 +2449,7 @@ func recordJobForceCancelResult(ctx context.Context,db *sql.DB,request *http.Req
 			resultJSON:=[]byte(`{"message":"Agent confirmed the instruction stopped after Force cancel."}`)
 			update,err:=tx.ExecContext(ctx,"UPDATE job_targets SET status='cancelled',error='force_cancelled',result=?,updated_at=CURRENT_TIMESTAMP WHERE job_id=? AND device_id=? AND COALESCE(claim_id,'')=? AND status IN ('queued','received','running','indeterminate')",string(resultJSON),result.JobID,result.DeviceID,result.ClaimID)
 			if err!=nil{return "",err};changed,_:=update.RowsAffected();if changed==0{return "",&forceCancelHTTPError{status:http.StatusConflict}}
-			_,err=tx.ExecContext(ctx,"UPDATE jobs SET status=CASE WHEN EXISTS(SELECT 1 FROM job_targets WHERE job_id=? AND status IN ('queued','received','running','indeterminate')) THEN CASE WHEN EXISTS(SELECT 1 FROM job_targets WHERE job_id=? AND status='running') THEN 'running' ELSE 'queued' END WHEN EXISTS(SELECT 1 FROM job_targets WHERE job_id=? AND status IN ('failed','cancelled','indeterminate')) THEN 'completed_with_errors' ELSE 'completed' END WHERE id=?",result.JobID,result.JobID,result.JobID,result.JobID)
+			_,err=tx.ExecContext(ctx,"UPDATE jobs SET status=CASE WHEN EXISTS(SELECT 1 FROM job_targets WHERE job_id=? AND status IN ('queued','received','running')) THEN CASE WHEN EXISTS(SELECT 1 FROM job_targets WHERE job_id=? AND status='running') THEN 'running' ELSE 'queued' END WHEN EXISTS(SELECT 1 FROM job_targets WHERE job_id=? AND status IN ('failed','cancelled','indeterminate')) THEN 'completed_with_errors' ELSE 'completed' END WHERE id=?",result.JobID,result.JobID,result.JobID,result.JobID)
 			if err!=nil{return "",err}
 		}
 	}
@@ -3175,7 +3175,7 @@ func (s *Server) resolveJobAlert(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if _, err := tx.ExecContext(r.Context(), `UPDATE jobs SET status=CASE
-		WHEN EXISTS (SELECT 1 FROM job_targets WHERE job_id=? AND status IN ('queued','received','running','indeterminate')) THEN
+		WHEN EXISTS (SELECT 1 FROM job_targets WHERE job_id=? AND status IN ('queued','received','running')) THEN
 			CASE WHEN EXISTS (SELECT 1 FROM job_targets WHERE job_id=? AND status='running') THEN 'running' ELSE 'queued' END
 		WHEN EXISTS (SELECT 1 FROM job_targets WHERE job_id=? AND status IN ('failed','cancelled','indeterminate')) THEN 'completed_with_errors'
 		ELSE 'completed' END WHERE id=?`, jobID,jobID,jobID,jobID); err != nil {
