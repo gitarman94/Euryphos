@@ -254,13 +254,9 @@ Setup handles deployment operations; Maintenance handles ongoing server administ
 
 The P1.6 implementation sequence advances this platform-independent PKI/TLS workstream. Certificate purposes and validation rules must not depend on Debian paths, APT packages or a particular service manager.
 
-### P1.6.1 Purpose-bound X.509 identity validation (implemented foundation)
+### P1.6.1 Purpose-bound X.509 identity validation — IMPLEMENTED
 
-- `cmd/euryphos-server/certificate_identity.go` defines distinct purposes for browser HTTPS, internal service server identity, internal service client identity and endpoint/device identity. Telemetry encryption is explicitly not treated as a TLS identity.
-- Validation requires a certificate/private-key pair and an explicit trusted CA bundle. It verifies the chain at a supplied validation time, checks validity dates, rejects CA certificates as leaf identities, requires exactly the purpose-specific EKU, requires an exact DNS/IP SAN for server identities or exact URI SAN for service/device identities, and rejects weak or unsupported private-key algorithms (RSA below 3072 bits and ECDSA below 256 bits).
-- PEM input and chain sizes are bounded; malformed blocks, non-CA trust roots/intermediates, mismatched keys, untrusted chains, ambiguous EKU and telemetry-encryption-as-TLS use are rejected.
-- Regression tests cover valid browser/service/device identities, wrong EKU/SAN, untrusted roots, expired certificates, mismatched keys, malformed trust bundles, trailing PEM data and weak keys.
-- This increment is validation groundwork only: no CA or leaf certificate is generated, no private key is persisted, no certificate is uploaded, no listener is switched to HTTPS, and no mTLS path is enabled yet.
+Purpose-specific validation covers browser HTTPS, internal service server/client and endpoint/device identities. It enforces trusted chains, validity, exact EKU/SAN, supported key strength and bounded PEM input. This foundation is integrated with the CA custody, Setup issuance, HTTPS listeners and device mTLS paths summarized in P1.6.2–P1.6.4; remaining work is host-level qualification below.
 
 ### P1.6.2–P1.6.4 — CA custody, Setup issuance and runtime trust
 
