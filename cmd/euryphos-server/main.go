@@ -2408,7 +2408,7 @@ func (s *Server) deviceForceCancellations(w http.ResponseWriter,r *http.Request)
 			write(w,http.StatusInternalServerError,response{"error":"force_cancel_timestamp_invalid"})
 			return
 		}
-		items=append(items,map[string]any{"message_id":messageID,"request_id":requestID,"job_id":jobID,"claim_id":claimID,"device_id":deviceID,"reason":reason,"requested_at":requestedAtTime.UTC(),"status":status,"detail":detail})
+		items=append(items,map[string]any{"protocol_version":natsWorkMessageVersion,"type":natsJobForceCancelType,"message_id":messageID,"request_id":requestID,"job_id":jobID,"claim_id":claimID,"device_id":deviceID,"reason":reason,"requested_at":requestedAtTime.UTC(),"status":status,"detail":detail})
 	}
 	if err:=rows.Err();err!=nil{write(w,http.StatusInternalServerError,response{"error":"force_cancel_queue_read_failed"});return}
 	write(w,http.StatusOK,response{"items":items,"count":len(items)})
