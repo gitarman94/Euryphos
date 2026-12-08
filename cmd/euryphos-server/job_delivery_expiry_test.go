@@ -338,3 +338,100 @@ func TestLateAcceptanceExpiresClaimButExactPreviouslyRecordedAcceptanceRemainsId
 		t.Fatalf("revoked signer target state status=%q error=%q", revokedStatus, revokedError)
 	}
 }
+
+func TestDurableAcceptanceUsesExactServerExpiryBoundary(t *testing.T) {
+	base := time.Now().UTC().Add(5 * time.Minute).Truncate(time.Second)
+	expiresAt := base.Add(time.Minute)
+	cases := []struct {
+		name       string
+		serverNow  time.Time
+		wantStatus int
+		wantTarget string
+	}{
+		{name: "immediately_before", serverNow: expiresAt.Add(-time.Nanosecond), wantStatus: http.StatusOK, wantTarget: "received"},
+		{name: "exactly_at", serverNow: expiresAt, wantStatus: http.StatusGone, wantTarget: "expired"},
+		{name: "immediately_after", serverNow: expiresAt.Add(time.Nanosecond), wantStatus: http.StatusGone, wantTarget: "expired"},
+	}
+
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			deviceID := "device-expiry-clock-" + test.name
+			jobID := "job-expiry-clock-" + test.name
+			claimID := "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+			acceptanceID := "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+			server, certificate, cleanup := newSignedDeliveryExpiryTestServer(
+				t, deviceID, "expiry-clock-token", "120")
+			defer cleanup()
+			server.testNow = func() time.Time { return test.serverNow }
+
+			privateKey, err := mldsa.GenerateKey(mldsa.MLDSA87())
+			if err != nil {
+				t.Fatal(err)
+			}
+			const signerID = "expiry-clock-signer"
+			insertDeliveryTestSigner(t, server.db, signerID, privateKey.PublicKey().Bytes(), "active")
+			if _, err := server.db.Exec(
+				"INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'queued')",
+				jobID, "inventory.refresh", "{}"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := server.db.Exec("INSERT INTO job_targets(job_id,device_id,status,claim_id,attempt_count,delivery_expires_at,delivery_signer_key_id) VALUES(?,?,'received',?,1,?,?)",
+				jobID, deviceID, claimID, expiresAt.Format(time.RFC3339Nano), signerID); err != nil {
+				t.Fatal(err)
+			}
+
+			// This Agent timestamp is deliberately before the deadline in every
+			// case. The Server must use its own clock for the first acceptance.
+			acceptedAt := base.Add(-time.Hour)
+			body, err := json.Marshal(map[string]any{
+				"claim_id": claimID, "acceptance_id": acceptanceID,
+				"accepted_at": acceptedAt.Format(time.RFC3339Nano),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := "/api/v1/devices/" + deviceID + "/jobs/" + jobID + "/accept"
+			result := httptest.NewRecorder()
+			deviceMTLSRoutes(server).ServeHTTP(result,
+				signedDeliveryMTLSRequest(http.MethodPost, path, certificate, true, string(body)))
+			if result.Code != test.wantStatus {
+				t.Fatalf("acceptance at %s returned %d, want %d: %s",
+					test.serverNow.Format(time.RFC3339Nano), result.Code, test.wantStatus, result.Body.String())
+			}
+
+			var status, storedAcceptance, storedError string
+			if err := server.db.QueryRow("SELECT status,COALESCE(acceptance_id,''),COALESCE(error,'') FROM job_targets WHERE job_id=? AND device_id=?",
+				jobID, deviceID).Scan(&status, &storedAcceptance, &storedError); err != nil {
+				t.Fatal(err)
+			}
+			if status != test.wantTarget {
+				t.Fatalf("target status = %q, want %q", status, test.wantTarget)
+			}
+			if test.wantTarget == "received" {
+				if storedAcceptance != acceptanceID || storedError != "" {
+					t.Fatalf("accepted target stored acceptance=%q error=%q", storedAcceptance, storedError)
+				}
+			} else if storedAcceptance != "" || storedError != "delivery_expired" {
+				t.Fatalf("expired target stored acceptance=%q error=%q", storedAcceptance, storedError)
+			}
+
+			var expiredAudits, acceptedAudits int
+			if err := server.db.QueryRow(
+				"SELECT count(*) FROM audit_log WHERE event_type='job.delivery.expired' AND target_id=?", jobID,
+			).Scan(&expiredAudits); err != nil {
+				t.Fatal(err)
+			}
+			if err := server.db.QueryRow(
+				"SELECT count(*) FROM audit_log WHERE event_type='job.execution.accepted' AND target_id=?", jobID,
+			).Scan(&acceptedAudits); err != nil {
+				t.Fatal(err)
+			}
+			if test.wantTarget == "received" && (expiredAudits != 0 || acceptedAudits != 1) {
+				t.Fatalf("audit outcomes expired=%d accepted=%d", expiredAudits, acceptedAudits)
+			}
+			if test.wantTarget == "expired" && (expiredAudits != 1 || acceptedAudits != 0) {
+				t.Fatalf("audit outcomes expired=%d accepted=%d", expiredAudits, acceptedAudits)
+			}
+		})
+	}
+}
