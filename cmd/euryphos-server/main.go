@@ -2644,7 +2644,7 @@ func (s *Server) jobCancelOutcome(w http.ResponseWriter, r *http.Request) {
 		write(w,http.StatusBadRequest,response{"error":"invalid_cancel_outcome"})
 		return
 	}
-	if in.Outcome!="stopped" && in.Outcome!="already_completed" && in.Outcome!="failed" {
+	if in.Outcome!="not_started" && in.Outcome!="stopped" && in.Outcome!="already_completed" && in.Outcome!="failed" {
 		write(w,http.StatusBadRequest,response{"error":"invalid_cancel_outcome"})
 		return
 	}
@@ -2686,6 +2686,11 @@ func (s *Server) jobCancelOutcome(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch in.Outcome {
+	case "not_started":
+		if targetStatus!="cancelled" {
+			write(w,http.StatusConflict,response{"error":"target_not_cancelled_before_start","status":targetStatus})
+			return
+		}
 	case "stopped":
 		if targetStatus!="cancelled" {
 			write(w,http.StatusConflict,response{"error":"target_not_terminal_cancelled","status":targetStatus})
