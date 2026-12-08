@@ -3205,4 +3205,125 @@ func TestJobResultRejectsDelayedResultFromPreviousClaimAfterRetry(t *testing.T) 
 }
 
 
+func TestForceCancelJobCreatesDurableInstructionAndPerDeviceRequests(t *testing.T) {
+	db,err:=openDatabase(filepath.Join(t.TempDir(),"force-cancel-create.db"))
+	if err!=nil{t.Fatal(err)}
+	defer db.Close()
+	ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second)
+	defer cancel()
+	if err:=migrate(ctx,db);err!=nil{t.Fatal(err)}
+	const jobID="22222222-2222-4222-8222-222222222222"
+	const queuedDevice="33333333-3333-4333-8333-333333333333"
+	const runningDevice="44444444-4444-4444-8444-444444444444"
+	const completedDevice="55555555-5555-4555-8555-555555555555"
+	const runningClaim="66666666-6666-4666-8666-666666666666"
+	for _,device:=range []string{queuedDevice,runningDevice,completedDevice}{
+		if _,err:=db.ExecContext(ctx,"INSERT INTO devices(id,hostname,status) VALUES(?,?,'approved')",device,device+"-host");err!=nil{t.Fatal(err)}
+	}
+	if _,err:=db.ExecContext(ctx,"INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'running')",jobID,"patch.install","{}");err!=nil{t.Fatal(err)}
+	if _,err:=db.ExecContext(ctx,"INSERT INTO job_targets(job_id,device_id,status) VALUES(?,?,'queued')",jobID,queuedDevice);err!=nil{t.Fatal(err)}
+	if _,err:=db.ExecContext(ctx,"INSERT INTO job_targets(job_id,device_id,status,claim_id) VALUES(?,?,'running',?)",jobID,runningDevice,runningClaim);err!=nil{t.Fatal(err)}
+	if _,err:=db.ExecContext(ctx,"INSERT INTO job_targets(job_id,device_id,status,claim_id,result) VALUES(?,?,'succeeded',?,?)",
+		jobID,completedDevice,"77777777-7777-4777-8777-777777777777",`{"message":"completed"}`);err!=nil{t.Fatal(err)}
+	handler:=securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
+	path:="/api/v1/jobs/"+jobID+"/force-cancel"
+	body:=performRequest(t,handler,http.MethodPost,path,"admin-test-token",`{"reason":"Operator initiated Force cancel."}`,http.StatusAccepted)
+	var response struct{
+		RequestID string `json:"request_id"`
+		Status string `json:"status"`
+		TargetCount int `json:"target_count"`
+		ControlCount int `json:"control_count"`
+		CancelledBeforeStart int `json:"cancelled_before_start"`
+		AlreadyCompleted int `json:"already_completed"`
+	}
+	if err:=json.Unmarshal(body,&response);err!=nil{t.Fatal(err)}
+	if !natsMessageUUIDPattern.MatchString(response.RequestID)||response.Status!="in_progress"||
+		response.TargetCount!=3||response.ControlCount!=1||response.CancelledBeforeStart!=1||response.AlreadyCompleted!=1{
+		t.Fatalf("Force cancel response = %+v (%s)",response,body)
+	}
+	states:=map[string]string{}
+	rows,err:=db.QueryContext(ctx,"SELECT device_id,status FROM job_targets WHERE job_id=?",jobID)
+	if err!=nil{t.Fatal(err)}
+	for rows.Next(){var device,status string;if err:=rows.Scan(&device,&status);err!=nil{t.Fatal(err)};states[device]=status}
+	rows.Close()
+	if states[queuedDevice]!="cancelled"||states[runningDevice]!="cancel_requested"||states[completedDevice]!="succeeded"{
+		t.Fatalf("Force cancel changed unexpected target states: %#v",states)
+	}
+	var notStarted,alreadyCompleted,pending int
+	if err:=db.QueryRowContext(ctx,`SELECT
+		SUM(CASE WHEN outcome='not_started' THEN 1 ELSE 0 END),
+		SUM(CASE WHEN outcome='already_completed' THEN 1 ELSE 0 END),
+		SUM(CASE WHEN outcome='pending' THEN 1 ELSE 0 END)
+		FROM job_cancel_targets WHERE request_id=?`,response.RequestID).Scan(&notStarted,&alreadyCompleted,&pending);err!=nil{t.Fatal(err)}
+	if notStarted!=1||alreadyCompleted!=1||pending!=1{
+		t.Fatalf("Force cancel target outcomes = %d/%d/%d",notStarted,alreadyCompleted,pending)
+	}
+	var messageID,subject,payload,messageType string
+	if err:=db.QueryRowContext(ctx,`SELECT message_id,subject,payload_json,message_type
+		FROM nats_message_outbox WHERE job_id=? AND device_id=?`,jobID,runningDevice).
+		Scan(&messageID,&subject,&payload,&messageType);err!=nil{t.Fatal(err)}
+		cancelMessage,err:=decodeNATSJobCancelMessage([]byte(payload))
+	if err!=nil{t.Fatal(err)}
+	if messageType!=natsJobCancelType||subject!=natsDeviceSubjectRoot+runningDevice+".work.cancel"||
+		cancelMessage.MessageID!=messageID||cancelMessage.RequestID!=response.RequestID||
+		cancelMessage.JobID!=jobID||cancelMessage.DeviceID!=runningDevice||cancelMessage.ClaimID!=runningClaim{
+		t.Fatalf("persisted Force cancel outbox identity mismatch: type=%q subject=%q message=%+v",messageType,subject,cancelMessage)
+	}
+	var audits int
+	if err:=db.QueryRowContext(ctx,"SELECT count(*) FROM audit_log WHERE event_type='job.force_cancel.requested' AND target_id=?",jobID).Scan(&audits);err!=nil{t.Fatal(err)}
+	if audits!=1{t.Fatalf("Force cancel request audit rows=%d, want 1",audits)}
 
+	// A retry while this instruction-level request is still open returns the
+	// same request and never inserts a second per-device control message.
+	repeated:=performRequest(t,handler,http.MethodPost,path,"admin-test-token",`{"reason":"Duplicate click."}`,http.StatusAccepted)
+	var repeatedResponse map[string]any
+	if err:=json.Unmarshal(repeated,&repeatedResponse);err!=nil{t.Fatal(err)}
+	if repeatedResponse["request_id"]!=response.RequestID||repeatedResponse["already_requested"]!=true{
+		t.Fatalf("duplicate Force cancel did not return existing request: %s",repeated)
+	}
+	var outboxCount,requestCount int
+	if err:=db.QueryRowContext(ctx,"SELECT count(*) FROM nats_message_outbox WHERE message_type=?",natsJobCancelType).Scan(&outboxCount);err!=nil{t.Fatal(err)}
+	if err:=db.QueryRowContext(ctx,"SELECT count(*) FROM job_cancel_requests WHERE job_id=?",jobID).Scan(&requestCount);err!=nil{t.Fatal(err)}
+	if outboxCount!=1||requestCount!=1{t.Fatalf("duplicate Force cancel grew request/outbox: %d/%d",requestCount,outboxCount)}
+}
+
+func TestJobCancelOutcomeRequiresMatchingClaimAndTerminalEvidence(t *testing.T) {
+	db,err:=openDatabase(filepath.Join(t.TempDir(),"force-cancel-outcome.db"))
+	if err!=nil{t.Fatal(err)}
+	defer db.Close()
+	ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second)
+	defer cancel()
+	if err:=migrate(ctx,db);err!=nil{t.Fatal(err)}
+	const jobID="22222222-2222-4222-8222-222222222222"
+	const deviceID="33333333-3333-4333-8333-333333333333"
+	const claimID="44444444-4444-4444-8444-444444444444"
+	const requestID="55555555-5555-4555-8555-555555555555"
+	if _,err:=db.ExecContext(ctx,"INSERT INTO devices(id,hostname,status,token_hash) VALUES(?,?,'approved',?)",deviceID,"cancel-host",hash("cancel-device-token"));err!=nil{t.Fatal(err)}
+	if _,err:=db.ExecContext(ctx,"INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'running')",jobID,"patch.install","{}");err!=nil{t.Fatal(err)}
+	if _,err:=db.ExecContext(ctx,"INSERT INTO job_targets(job_id,device_id,status,claim_id) VALUES(?,?,'cancel_requested',?)",jobID,deviceID,claimID);err!=nil{t.Fatal(err)}
+	if _,err:=db.ExecContext(ctx,"INSERT INTO job_cancel_requests(id,job_id,requested_by,reason,status) VALUES(?,?,?,'Operator request','in_progress')",requestID,jobID,"admin");err!=nil{t.Fatal(err)}
+	if _,err:=db.ExecContext(ctx,"INSERT INTO job_cancel_targets(request_id,job_id,device_id,claim_id,delivery_status,outcome) VALUES(?,?,?,?,'received','pending')",requestID,jobID,deviceID,claimID);err!=nil{t.Fatal(err)}
+	handler:=securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
+	path:="/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/cancellations/"+requestID+"/outcome"
+	wrong:=performRequest(t,handler,http.MethodPost,path,"cancel-device-token",
+		`{"claim_id":"66666666-6666-4666-8666-666666666666","outcome":"stopped"}`,http.StatusConflict)
+	if !strings.Contains(string(wrong),`"error":"stale_cancel_claim"`){t.Fatalf("wrong-claim cancel outcome was not rejected: %s",wrong)}
+	premature:=performRequest(t,handler,http.MethodPost,path,"cancel-device-token",
+		`{"claim_id":"`+claimID+`","outcome":"stopped"}`,http.StatusConflict)
+	if !strings.Contains(string(premature),`"error":"target_not_terminal_cancelled"`){t.Fatalf("premature stopped outcome was accepted: %s",premature)}
+
+	// The Agent first reports the actual terminal job result as cancelled.
+	resultPath:="/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/result"
+	performRequest(t,handler,http.MethodPost,resultPath,"cancel-device-token",
+		`{"claim_id":"`+claimID+`","status":"cancelled","result":{"message":"Stopped by Force cancel"}}`,http.StatusOK)
+	outcome:=performRequest(t,handler,http.MethodPost,path,"cancel-device-token",
+		`{"claim_id":"`+claimID+`","outcome":"stopped","detail":"Process tree stopped and reaped."}`,http.StatusOK)
+	if !strings.Contains(string(outcome),`"outcome":"stopped"`){t.Fatalf("actual stop outcome not recorded: %s",outcome)}
+	duplicate:=performRequest(t,handler,http.MethodPost,path,"cancel-device-token",
+		`{"claim_id":"`+claimID+`","outcome":"stopped","detail":"Process tree stopped and reaped."}`,http.StatusOK)
+	if !strings.Contains(string(duplicate),`"status":"already_recorded"`){t.Fatalf("duplicate cancel outcome not idempotent: %s",duplicate)}
+	var requestStatus,targetOutcome string
+	if err:=db.QueryRowContext(ctx,"SELECT status FROM job_cancel_requests WHERE id=?",requestID).Scan(&requestStatus);err!=nil{t.Fatal(err)}
+	if err:=db.QueryRowContext(ctx,"SELECT outcome FROM job_cancel_targets WHERE request_id=? AND device_id=?",requestID,deviceID).Scan(&targetOutcome);err!=nil{t.Fatal(err)}
+	if requestStatus!="completed"||targetOutcome!="stopped"{t.Fatalf("Force cancel request state=%q target outcome=%q",requestStatus,targetOutcome)}
+}
