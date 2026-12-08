@@ -32,7 +32,7 @@
 ## Current execution checkpoint — 2026-12-08
 
 - **P0.3.1 / #95 — complete.** Signed-expiry boundaries and pinned-NATS lost-receipt, restart and replay acceptance are merged.
-- **P0.3.2 / #96 — implementation complete; qualification open.** Signer lifecycle and live Agent revocation/restart tests are complete. Remaining: Debian 13/systemd Setup qualification and the owner decision on maximum offline signer-trust age/fail-closed behavior.
+- **P0.3.2 / #96 — implementation complete; qualification open.** Signer lifecycle and live Agent revocation/restart tests are complete. Remaining: Debian 13/systemd Setup qualification and the owner decision on cached offline trust age/fail-closed behavior for the internal ML-DSA claim-expiry signing key. This is not the instruction code-signing certificate store.
 - **#22 / #53 — host qualification open.** NATS-only Linux enrollment and Setup-controlled Master mTLS activation are on main; Debian 13 install, activation and recovery qualification remain.
 - **#107 — policy/host qualification open.** CRL runtime is implemented in Server and Agent; CRL freshness/established-session policy and Debian 13 qualification remain.
 - **P0.4 — in progress.** First-class Instructions with revisions, dispatch history and a Console workspace are on Server main. Actions, Tasks, Policies, Deployments, Results and shared lifecycle work remain.
@@ -68,7 +68,7 @@ This is not a full-rewrite authorization and is no longer a hard gate in front o
 - **Completed in Server #118:** live Agent-process Setup registration/activation/rotation/revocation, device-mTLS trust refresh and stale revoked-signer claim rejection before acceptance; Setup revocation audit verified.
 - **Completed in Server #120:** the actual Agent process restarts after Setup revocation, refreshes trust over device mTLS and rejects the stale claim before acceptance. Server #95 covers paired expiry/lost-ack/restart/replay.
 - Debian 13 Setup qualification for signer lifecycle retries and interrupted/restart recovery.
-- Owner decision on maximum offline trust age and fail-closed behavior. No default is assumed; offline Agents retain their last authenticated trust snapshot until reconnect.
+- Owner decision on maximum offline trust age and fail-closed behavior for the internal ML-DSA claim-expiry signing key. No default is assumed; offline Agents retain their last authenticated trust snapshot until reconnect. Instruction code-signing certificates are a separate P0.4 trust system.
 - Preserve key isolation and actor audit attribution. Never distribute or back up private signer seeds.
 
 P0.3 closes after Debian 13 Setup qualification and the offline-trust policy decision pass. Force Cancel host/race qualification is tracked separately.
@@ -546,7 +546,7 @@ These are approved requirements and design constraints, not a status checklist o
 - Adopt the object model: Question = collect/evaluate; Action = operation; Task = workflow combining Questions and Actions; Policy = persistent validation/remediation definition.
 - Add per-Action/script approval metadata. Some actions require no approval; sensitive actions can require approval. The approval workflow and override permissions remain open.
 - Policy code controls validate-only versus validate-and-fix behavior and can define preconditions before remediation.
-- Manage signing certificate material in Server Settings > Certificates; persist trusted public verification material on each Agent for offline policy verification.
+- Manage instruction code-signing certificates in Server Settings > Certificates and persist their public verification material on Agents for offline instruction verification. Each uploaded developer certificate is additive; multiple certificates may remain trusted concurrently. Trust each certificate only within its NotBefore/NotAfter interval. Distribute new certificates promptly to connected Agents without replacing older certificates; explicit revocation overrides validity after an authenticated update. An offline Agent may use a cached certificate only until its own NotAfter.
 - Agent service defaults to root on Linux/macOS and SYSTEM on Windows; user-context execution must be explicitly requested.
 - Support stop-on-error and continue-on-failure instruction execution. Preserve step-level failure results in either mode.
 - Default Agent logging records lifecycle and error metadata without dumping all command output. Add an Agent-configurable verbose mode for expanded output capture.
