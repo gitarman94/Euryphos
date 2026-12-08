@@ -39,7 +39,7 @@ This is the approved target communication model. NATS is a required broker in ev
 
 ```mermaid
 flowchart TB
-    Admin["Administrator"] -->|"HTTPS"| Console["Euryphos Console/API"]
+    Admin["Administrator"] -->|"HTTPS"| Console["Euryphos Master · Console/API"]
 
     subgraph Server["Self-hosted Euryphos Server"]
         Console
