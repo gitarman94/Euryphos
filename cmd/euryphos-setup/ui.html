@@ -144,6 +144,21 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div id="pki-import-status" class="notice hidden"></div>
 
 <hr>
+<h2>Instruction signing key lifecycle</h2>
+<p class="help">Pair Setup with Maintenance first. Register creates or retrieves an ML-DSA-87 private key in the Master root-only PKI store and registers only its public key as pending. Activate is a separate operator action; it activates the selected key and marks the former active key as retiring. Revocation is irreversible and removes the key from future Agent trust snapshots.</p>
+<div class="notice warn">The private signing seed never leaves the Master. These actions require the short-lived instruction-signer capability issued by the single-use Maintenance handoff and the same verified SSH host. The capability is separate from the audit-receipt token.</div>
+<div class="grid">
+<div class="field"><label for="instruction-signer-key-id">Signer key ID</label><input id="instruction-signer-key-id" maxlength="64" autocomplete="off" spellcheck="false" placeholder="master-signer-2026-01"></div>
+<div class="field"><label for="instruction-signer-reason">Revocation reason (optional)</label><input id="instruction-signer-reason" maxlength="256" placeholder="Compromised or retired"></div>
+</div>
+<div class="actions">
+<button id="instruction-signer-register" onclick="registerInstructionSigningKey()">Create / retrieve and register pending key</button>
+<button class="secondary" id="instruction-signer-activate" onclick="activateInstructionSigningKey()">Activate / rotate selected key</button>
+<button class="danger" id="instruction-signer-revoke" onclick="revokeInstructionSigningKey()">Revoke selected key</button>
+</div>
+<div id="instruction-signer-status" class="notice">No instruction signer operation has been run in this Setup session.</div>
+
+<hr>
 <h2>Internal service identities</h2>
 <p class="help">Provision distinct internal service identities for Master-to-NATS authentication, the NATS server listener, and a future NATS cluster client. Enter the deployment and node IDs exactly as recorded for this deployment. Server identities require DNS/IP SANs; client identities do not use endpoint SANs. Keys are generated and retained on the target Master.</p>
 <div class="notice warn">NATS is installed but remains disabled/stopped by default. Configure the protected single-node mTLS policy only after both Master client and NATS server identities are installed. Activation is a separate fingerprint-confirmed transaction; failed or interrupted activation is rolled back or blocked until explicit recovery. The cluster client slot is preparatory only; multi-node operation remains unavailable.</div>
@@ -1911,6 +1926,38 @@ async function approvePKIRenewal(operationID,fingerprint){
   await refreshPKIRenewals();
  }catch(e){setRenewalStatus(e.message,"bad");await refreshPKIRenewals()}
 }
+
+function setInstructionSignerStatus(message,kind){
+ const status=document.getElementById("instruction-signer-status");
+ status.className="notice "+(kind||"");
+ status.textContent=message;
+}
+async function sendInstructionSignerLifecycle(action){
+ const keyID=document.getElementById("instruction-signer-key-id").value.trim();
+ const reason=document.getElementById("instruction-signer-reason").value.trim();
+ if(!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(keyID)){
+  setInstructionSignerStatus("Enter a key ID of 1–64 letters, digits, dots, underscores or hyphens.","bad");
+  return;
+ }
+ if(action==="activate"&&!window.confirm("Activate signer "+keyID+"? The currently active signer will become retiring and remain in Agent trust until revoked."))return;
+ if(action==="revoke"&&!window.confirm("Permanently revoke signer "+keyID+"? Agents will no longer receive it as trusted for new instruction claims. This cannot be undone."))return;
+ const button=document.getElementById("instruction-signer-"+action);
+ button.disabled=true;
+ setInstructionSignerStatus("Running the "+action+" operation through the verified Master SSH connection…","");
+ try{
+  const result=await api("/api/pki/instruction-signing-key",{action,key_id:keyID,reason});
+  const data=result.data||{};
+  setInstructionSignerStatus("Signer "+keyID+": "+data.status+(data.key_status?" · registry state "+data.key_status:"")+
+   ". Main Server audit event recorded. Target: "+(data.target_host||"verified Master")+".","good");
+ }catch(e){
+  setInstructionSignerStatus(e.message,"bad");
+ }finally{
+  button.disabled=false;
+ }
+}
+async function registerInstructionSigningKey(){await sendInstructionSignerLifecycle("register");}
+async function activateInstructionSigningKey(){await sendInstructionSignerLifecycle("activate");}
+async function revokeInstructionSigningKey(){await sendInstructionSignerLifecycle("revoke");}
 
 function splitPKISANs(id){
  return document.getElementById(id).value.split(",").map(value=>value.trim()).filter(Boolean);
