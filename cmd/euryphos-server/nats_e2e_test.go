@@ -8,6 +8,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"crypto/sha256"
+	"encoding/hex"
 	"math/big"
 	"net"
 	"net/http"
