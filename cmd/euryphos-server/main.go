@@ -1023,6 +1023,16 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			PRIMARY KEY(job_id, group_id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_job_group_targets_group ON job_group_targets(group_id)`,
+		`CREATE TABLE IF NOT EXISTS job_target_sources (
+			job_id TEXT NOT NULL,
+			device_id TEXT NOT NULL,
+			source_type TEXT NOT NULL CHECK(source_type IN ('direct','group')),
+			source_id TEXT NOT NULL,
+			source_name TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY(job_id,device_id,source_type,source_id),
+			FOREIGN KEY(job_id,device_id) REFERENCES job_targets(job_id,device_id) ON DELETE CASCADE
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_job_target_sources_job_device ON job_target_sources(job_id,device_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_devices_status ON devices(status)`,
 		`CREATE INDEX IF NOT EXISTS idx_devices_hostname ON devices(hostname)`,
 		`CREATE INDEX IF NOT EXISTS idx_inventory_category ON device_inventory(category)`,
@@ -2202,6 +2212,8 @@ func (s *Server) mergeDevice(w http.ResponseWriter, r *http.Request) {
 			SELECT group_id,?,added_by FROM device_group_memberships WHERE device_id=?`,
 		`INSERT OR IGNORE INTO job_targets(job_id,device_id,status,result,error,updated_at)
 			SELECT job_id,?,status,result,error,updated_at FROM job_targets WHERE device_id=?`,
+		`INSERT OR IGNORE INTO job_target_sources(job_id,device_id,source_type,source_id,source_name)
+			SELECT job_id,?,source_type,source_id,source_name FROM job_target_sources WHERE device_id=?`,
 		"__MERGE_TYPED_DEVICE_FIELDS__",
 		"DELETE FROM device_inventory WHERE device_id=?",
 		"DELETE FROM device_inventory_history WHERE device_id=?",
@@ -2222,11 +2234,11 @@ func (s *Server) mergeDevice(w http.ResponseWriter, r *http.Request) {
 		var args []any
 		switch index {
 		case 0,1,2,3: args=[]any{in.CanonicalDeviceID,sourceID}
-		case 4,5: args=[]any{in.CanonicalDeviceID,sourceID}
-		case 6: args=[]any{sourceID,sourceID,sourceID,sourceID,sourceID,sourceID,sourceID,sourceID,sourceID,in.CanonicalDeviceID}
-		case 7,8,9,10,11,12: args=[]any{sourceID}
-		case 13: args=[]any{in.CanonicalDeviceID,in.CanonicalDeviceID,sourceID}
-		case 14: args=[]any{sourceID,in.CanonicalDeviceID}
+		case 4,5,6: args=[]any{in.CanonicalDeviceID,sourceID}
+		case 7: args=[]any{sourceID,sourceID,sourceID,sourceID,sourceID,sourceID,sourceID,sourceID,sourceID,in.CanonicalDeviceID}
+		case 8,9,10,11,12,13: args=[]any{sourceID}
+		case 14: args=[]any{in.CanonicalDeviceID,in.CanonicalDeviceID,sourceID}
+		case 15: args=[]any{sourceID,in.CanonicalDeviceID}
 		}
 		if _,err:=tx.ExecContext(r.Context(),statement,args...);err!=nil {
 			write(w,http.StatusInternalServerError,response{"error":"device_merge_failed","step":index});return
@@ -2371,6 +2383,14 @@ func (s *Server) createJob(w http.ResponseWriter, r *http.Request) {
 			id, deviceID); err != nil {
 			write(w, http.StatusInternalServerError, response{"error": "job_target_failed"})
 			return
+		}
+		for _, source := range resolution.Sources[deviceID] {
+			if _, err := tx.ExecContext(r.Context(), `INSERT OR IGNORE INTO job_target_sources(
+				job_id,device_id,source_type,source_id,source_name) VALUES(?,?,?,?,?)`,
+				id, deviceID, source.Type, source.ID, source.Name); err != nil {
+				write(w, http.StatusInternalServerError, response{"error": "job_target_source_failed"})
+				return
+			}
 		}
 	}
 	count := len(resolution.DeviceIDs)
@@ -3478,6 +3498,32 @@ func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusNotFound, response{"error": "job_not_found"})
 		return
 	}
+	sourceRows, err := s.db.QueryContext(r.Context(), `SELECT device_id,source_type,source_id,source_name
+		FROM job_target_sources WHERE job_id=? ORDER BY device_id,source_type,source_id`, r.PathValue("id"))
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "job_target_source_read_failed"})
+		return
+	}
+	sourcesByDevice := make(map[string][]deviceTargetSource)
+	for sourceRows.Next() {
+		var deviceID string
+		var source deviceTargetSource
+		if err := sourceRows.Scan(&deviceID,&source.Type,&source.ID,&source.Name); err != nil {
+			_ = sourceRows.Close()
+			write(w, http.StatusInternalServerError, response{"error": "job_target_source_read_failed"})
+			return
+		}
+		sourcesByDevice[deviceID] = append(sourcesByDevice[deviceID], source)
+	}
+	if err := sourceRows.Err(); err != nil {
+		_ = sourceRows.Close()
+		write(w, http.StatusInternalServerError, response{"error": "job_target_source_read_failed"})
+		return
+	}
+	if err := sourceRows.Close(); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "job_target_source_read_failed"})
+		return
+	}
 	rows, err := s.db.QueryContext(r.Context(), `SELECT device_id, status, error, updated_at,
 		CASE WHEN status='running' AND updated_at < datetime('now', ?) THEN 'overdue'
 			WHEN status='running' THEN 'current' ELSE 'not_applicable' END
@@ -3495,7 +3541,15 @@ func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
 			write(w, http.StatusInternalServerError, response{"error": "database_error"})
 			return
 		}
-		items = append(items, map[string]any{"device_id": deviceID, "status": state, "updated_at": updatedAt, "heartbeat_state": heartbeatState, "error": message.String})
+		targetSources := sourcesByDevice[deviceID]
+		if targetSources == nil {
+			targetSources = []deviceTargetSource{}
+		}
+		items = append(items, map[string]any{
+			"device_id": deviceID, "status": state, "updated_at": updatedAt,
+			"heartbeat_state": heartbeatState, "error": message.String,
+			"target_sources": targetSources,
+		})
 	}
 	if err := rows.Err(); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "database_error"})
