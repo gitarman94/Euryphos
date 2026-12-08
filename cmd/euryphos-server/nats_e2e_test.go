@@ -576,61 +576,6 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("close Agent state database inspection handle: %v", err)
 	}
 
-	// Give the real Agent's normal cycle an authenticated HTTPS API for
-	// heartbeat, Force Cancel reconciliation, and result fallback. The API
-	// certificate is issued by the same ephemeral test root as the NATS
-	// service certificate; the Agent validates it through its configured CA.
-	apiMux := http.NewServeMux()
-	apiMux.HandleFunc("POST /api/v1/devices/{id}/heartbeat", func(w http.ResponseWriter, r *http.Request) {
-		server.deviceAuth(server.heartbeat)(w, r)
-	})
-	apiMux.HandleFunc("POST /api/v1/devices/{id}/inventory", func(w http.ResponseWriter, r *http.Request) {
-		server.deviceAuth(server.inventory)(w, r)
-	})
-	apiMux.HandleFunc("GET /api/v1/devices/{id}/force-cancellations", func(w http.ResponseWriter, r *http.Request) {
-		server.deviceAuth(server.deviceForceCancellations)(w, r)
-	})
-	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/force-cancel-result", func(w http.ResponseWriter, r *http.Request) {
-		server.deviceAuth(server.jobForceCancelResult)(w, r)
-	})
-	apiMux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", func(w http.ResponseWriter, r *http.Request) {
-		server.deviceAuth(func(w http.ResponseWriter, r *http.Request) {
-			write(w, http.StatusOK, response{"job": nil})
-		})(w, r)
-	})
-	apiCertificate, err := tls.X509KeyPair(serverChain, serverRequest.PrivateKeyPEM)
-	if err != nil {
-		t.Fatalf("load test HTTPS API certificate: %v", err)
-	}
-	apiServer := httptest.NewUnstartedServer(apiMux)
-	apiServer.TLS = &tls.Config{
-		MinVersion:       tls.VersionTLS13,
-		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
-		Certificates:     []tls.Certificate{apiCertificate},
-	}
-	apiServer.StartTLS()
-	defer apiServer.Close()
-
-	// Keep the enrolled device identity and credentials intact while pointing
-	// its normal HTTP API calls at the authenticated integration server.
-	currentAgentConfigBytes, err := os.ReadFile(agentConfigPath)
-	if err != nil {
-		t.Fatalf("read enrolled Agent config before API setup: %v", err)
-	}
-	var agentConfig map[string]any
-	if err := json.Unmarshal(currentAgentConfigBytes, &agentConfig); err != nil {
-		t.Fatalf("decode enrolled Agent config before API setup: %v", err)
-	}
-	agentConfig["server_url"] = apiServer.URL
-	agentConfig["server_ca_file"] = rootsPath
-	updatedAgentConfig, err := json.Marshal(agentConfig)
-	if err != nil {
-		t.Fatalf("encode Agent config with test API URL: %v", err)
-	}
-	if err := os.WriteFile(agentConfigPath, updatedAgentConfig, 0600); err != nil {
-		t.Fatalf("write Agent test API configuration: %v", err)
-	}
-
 	processRestartOutputOffset := len(agentRuntimeOutput.String())
 	agentRuntimeCommand = exec.Command(agentBinary, "--config", agentConfigPath)
 	agentRuntimeCommand.Env = environmentWithOverrides(natsEnvironment)
@@ -1208,6 +1153,85 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	).Scan(&progressCount); err != nil || progressCount != 2 {
 		t.Fatalf("progress timeline count=%d err=%v; want 2", progressCount, err)
 	}
+
+	// The earlier replay and broker-restart checks deliberately run without a
+	// functioning HTTPS API. Now restart the Agent once with a valid, CA-verified
+	// test API so the Force Cancel test can exercise its normal heartbeat and
+	// reconciliation cycle without changing those prior test expectations.
+	if err := agentRuntimeCommand.Process.Signal(os.Interrupt); err != nil {
+		t.Fatalf("stop Agent before enabling Force Cancel API: %v", err)
+	}
+	select {
+	case err := <-agentRuntimeWait:
+		if err != nil {
+			t.Fatalf("Agent did not stop before Force Cancel API setup: %v\\n%s", err, agentRuntimeOutput.String())
+		}
+	case <-time.After(10 * time.Second):
+		_ = agentRuntimeCommand.Process.Kill()
+		t.Fatal("Agent did not stop before Force Cancel API setup")
+	}
+
+	apiMux := http.NewServeMux()
+	apiMux.HandleFunc("POST /api/v1/devices/{id}/heartbeat", func(w http.ResponseWriter, r *http.Request) {
+		server.deviceAuth(server.heartbeat)(w, r)
+	})
+	apiMux.HandleFunc("POST /api/v1/devices/{id}/inventory", func(w http.ResponseWriter, r *http.Request) {
+		server.deviceAuth(server.inventory)(w, r)
+	})
+	apiMux.HandleFunc("GET /api/v1/devices/{id}/force-cancellations", func(w http.ResponseWriter, r *http.Request) {
+		server.deviceAuth(server.deviceForceCancellations)(w, r)
+	})
+	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/force-cancel-result", func(w http.ResponseWriter, r *http.Request) {
+		server.deviceAuth(server.jobForceCancelResult)(w, r)
+	})
+	apiMux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", func(w http.ResponseWriter, r *http.Request) {
+		server.deviceAuth(func(w http.ResponseWriter, r *http.Request) {
+			write(w, http.StatusOK, response{"job": nil})
+		})(w, r)
+	})
+	apiCertificate, err := tls.X509KeyPair(serverChain, serverRequest.PrivateKeyPEM)
+	if err != nil {
+		t.Fatalf("load test HTTPS API certificate: %v", err)
+	}
+	apiServer := httptest.NewUnstartedServer(apiMux)
+	apiServer.TLS = &tls.Config{
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
+		Certificates:     []tls.Certificate{apiCertificate},
+	}
+	apiServer.StartTLS()
+	defer apiServer.Close()
+
+	currentAgentConfigBytes, err := os.ReadFile(agentConfigPath)
+	if err != nil {
+		t.Fatalf("read enrolled Agent config before API setup: %v", err)
+	}
+	var forceCancelAgentConfig map[string]any
+	if err := json.Unmarshal(currentAgentConfigBytes, &forceCancelAgentConfig); err != nil {
+		t.Fatalf("decode enrolled Agent config before API setup: %v", err)
+	}
+	forceCancelAgentConfig["server_url"] = apiServer.URL
+	forceCancelAgentConfig["server_ca_file"] = rootsPath
+	updatedAgentConfig, err := json.Marshal(forceCancelAgentConfig)
+	if err != nil {
+		t.Fatalf("encode Agent config with test API URL: %v", err)
+	}
+	if err := os.WriteFile(agentConfigPath, updatedAgentConfig, 0600); err != nil {
+		t.Fatalf("write Agent test API configuration: %v", err)
+	}
+
+	forceCancelAgentOutputOffset := len(agentRuntimeOutput.String())
+	agentRuntimeCommand = exec.Command(agentBinary, "--config", agentConfigPath)
+	agentRuntimeCommand.Env = environmentWithOverrides(natsEnvironment)
+	agentRuntimeCommand.Stdout = &agentRuntimeOutput
+	agentRuntimeCommand.Stderr = &agentRuntimeOutput
+	if err := agentRuntimeCommand.Start(); err != nil {
+		t.Fatalf("restart Agent with authenticated Force Cancel API: %v", err)
+	}
+	agentRuntimeWait = make(chan error, 1)
+	go func() { agentRuntimeWait <- agentRuntimeCommand.Wait() }()
+	waitForAgentOutputAfter(t, &agentRuntimeOutput, forceCancelAgentOutputOffset,
+		[]string{"device certificate session connected"}, agentRuntimeWait, 15*time.Second)
 
 	// Exercise the paired Force Cancel path against the actual Agent process,
 	// authenticated per-device NATS session, durable Server outbox and
