@@ -46,11 +46,11 @@ func (s *Server) acceptJob(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 
-	var targetStatus, currentClaim, storedAcceptedAt, storedAcceptanceID string
+	var targetStatus, currentClaim, storedAcceptedAt, storedAcceptanceID, deliveryExpiresAt string
 	err = tx.QueryRowContext(r.Context(), `SELECT status,COALESCE(claim_id,''),
-		COALESCE(accepted_at,''),COALESCE(acceptance_id,'')
+		COALESCE(accepted_at,''),COALESCE(acceptance_id,''),COALESCE(delivery_expires_at,'')
 		FROM job_targets WHERE job_id=? AND device_id=?`, jobID, deviceID).
-		Scan(&targetStatus, &currentClaim, &storedAcceptedAt, &storedAcceptanceID)
+		Scan(&targetStatus, &currentClaim, &storedAcceptedAt, &storedAcceptanceID, &deliveryExpiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		write(w, http.StatusNotFound, response{"error": "job_target_not_found"})
 		return
@@ -83,6 +83,53 @@ func (s *Server) acceptJob(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if deliveryExpiresAt != "" {
+		if !agentSupportsSignedDeliveryExpiry(r) {
+			write(w, http.StatusUpgradeRequired, response{
+				"error": "agent_upgrade_required",
+				"required_capability": signedDeliveryExpiryCapability,
+			})
+			return
+		}
+		expiresAt, err := parseStoredDeliveryExpiry(deliveryExpiresAt)
+		if err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "job_delivery_expiry_invalid"})
+			return
+		}
+		if !time.Now().UTC().Before(expiresAt) {
+			result, err := tx.ExecContext(r.Context(), `UPDATE job_targets
+				SET status='expired',error='delivery_expired',updated_at=CURRENT_TIMESTAMP
+				WHERE job_id=? AND device_id=? AND claim_id=? AND status='received'
+					AND accepted_at IS NULL AND delivery_expires_at=?`,
+				jobID, deviceID, in.ClaimID, deliveryExpiresAt)
+			if err != nil {
+				write(w, http.StatusInternalServerError, response{"error": "job_delivery_expiry_update_failed"})
+				return
+			}
+			changed, err := result.RowsAffected()
+			if err != nil || changed != 1 {
+				write(w, http.StatusConflict, response{"error": "job_acceptance_claim_changed"})
+				return
+			}
+			if err := auditEvent(r.Context(), tx, r, "device", deviceID,
+				"job.delivery.expired", "expired", "job", jobID,
+				map[string]any{"claim_id": in.ClaimID, "delivery_expires_at": deliveryExpiresAt, "server_rejected_at": time.Now().UTC().Format(time.RFC3339Nano)}); err != nil {
+				write(w, http.StatusInternalServerError, response{"error": "job_delivery_expiry_audit_failed"})
+				return
+			}
+			if err := refreshJobAggregatesForExpiredClaims(r.Context(), tx, []string{jobID}); err != nil {
+				write(w, http.StatusInternalServerError, response{"error": "job_delivery_expiry_aggregation_failed"})
+				return
+			}
+			if err := tx.Commit(); err != nil {
+				write(w, http.StatusInternalServerError, response{"error": "job_delivery_expiry_commit_failed"})
+				return
+			}
+			write(w, http.StatusGone, response{"error": "delivery_expired", "status": "expired"})
+			return
+		}
+	}
+
 	if targetStatus != "received" {
 		write(w, http.StatusConflict, response{"error": "job_target_not_receivable", "status": targetStatus})
 		return
