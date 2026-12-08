@@ -1224,12 +1224,6 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	const retiringSignerID = "p03-retiring-signer"
 	retiringCapability, retiringFingerprint := registerSetupSigner(retiringSignerID, retiringSigner.PublicKey().Bytes())
 	activateSetupSigner(retiringCapability, retiringSignerID, retiringFingerprint)
-	activeSigner, err := mldsa.GenerateKey(mldsa.MLDSA87())
-	if err != nil { t.Fatal(err) }
-	const activeSignerID = "p03-active-signer"
-	_, activeFingerprint := registerSetupSigner(activeSignerID, activeSigner.PublicKey().Bytes())
-	activeCapability, _ := registerSetupSigner(activeSignerID, activeSigner.PublicKey().Bytes())
-	activateSetupSigner(activeCapability, activeSignerID, activeFingerprint)
 	configManager, err := NewConfigManager(dbCtx, db)
 	if err != nil { t.Fatalf("initialize integration Server settings: %v", err) }
 	if _, err := configManager.Set(dbCtx, "jobs.delivery_ttl_seconds", "120", "integration-test"); err != nil { t.Fatalf("enable signed delivery expiry: %v", err) }
@@ -1340,13 +1334,21 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 
+	// Rotate to a new signer through Setup. The previous active key becomes
+	// retiring and remains in the Agent trust overlap until explicitly revoked.
+	activeSigner, err := mldsa.GenerateKey(mldsa.MLDSA87())
+	if err != nil { t.Fatal(err) }
+	const activeSignerID = "p03-active-signer"
+	activeCapability, activeFingerprint := registerSetupSigner(activeSignerID, activeSigner.PublicKey().Bytes())
+	activateSetupSigner(activeCapability, activeSignerID, activeFingerprint)
+	time.Sleep(6 * time.Second)
+
 	// Retire earlier queued broker fixtures so this test's claim is deterministic.
 	if _, err := db.ExecContext(dbCtx, `UPDATE job_targets SET status='cancelled',error='integration_fixture_retired',result='{}',updated_at=CURRENT_TIMESTAMP WHERE device_id=? AND status='queued'`, saved.DeviceID); err != nil { t.Fatalf("retire queued integration fixtures before signer test: %v", err) }
 	if _, err := db.ExecContext(dbCtx, `UPDATE jobs SET status='completed_with_errors' WHERE id IN (SELECT job_id FROM job_targets WHERE device_id=? AND status='cancelled' AND error='integration_fixture_retired')`, saved.DeviceID); err != nil { t.Fatalf("close queued integration fixtures before signer test: %v", err) }
 
-	// Give the Agent a check-in cycle to observe the new active+retiring overlap,
-	// then revoke the retiring key through the second Setup capability.
-	time.Sleep(6 * time.Second)
+	// Revoke the old signer through the original Setup capability after the
+	// Agent has had a cycle to observe the active+retiring overlap.
 	revoked := setupSignerCapabilityRequest(t, setupHandler, "revoke", map[string]any{
 		"capability_token": retiringCapability, "deployment_id": deploymentID, "master_node_id": nodeID,
 		"key_id": retiringSignerID, "fingerprint_sha256": retiringFingerprint,
