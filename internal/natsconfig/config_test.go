@@ -50,7 +50,7 @@ func TestRenderConfigScopesMasterAndAuthCallout(t *testing.T) {
 		"listen: \"127.0.0.1:4223\"",
 		"verify: \"optional\"",
 		"user: \"spiffe://euryphos/deployment-01/master-01/master\"",
-		"publish: { allow: [\"euryphos.v1.health.probe\", \"$SYS._INBOX.>\", \"_INBOX.EURY.>\", \"euryphos.v1.devices.*.work.>\"] }",
+		"publish: { allow: [\"euryphos.v1.health.probe\", \"$SYS._INBOX.>\", \"_INBOX.EURY.>\", \"euryphos.v1.devices.*.work.>\", \"euryphos.v1.devices.*.control\"] }",
 		"subscribe: { allow: [\"euryphos.v1.health.probe\", \"$SYS.REQ.USER.AUTH\", \"euryphos.v1.bootstrap.enroll\", \"euryphos.v1.devices.*.results\"] }",
 		"timeout: 2",
 		"auth_callout {",
@@ -60,6 +60,9 @@ func TestRenderConfigScopesMasterAndAuthCallout(t *testing.T) {
 		if !strings.Contains(config, required) {
 			t.Errorf("rendered config is missing %q", required)
 		}
+	}
+	if !strings.Contains(config, "\"euryphos.v1.devices.*.control\"") || strings.Contains(config, "\"euryphos.v1.devices.>\"") || strings.Contains(config, "\"euryphos.v1.>\"") {
+		t.Fatal("Master publish ACL must allow only the device control subject pattern, not a broad device namespace")
 	}
 	if strings.Contains(config, "password:") || strings.Contains(config, "token:") {
 		t.Fatal("rendered NATS config contains a static password or token")
