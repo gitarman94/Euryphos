@@ -25,12 +25,12 @@ Euryphos is a self-hosted endpoint/fleet management platform for broad device vi
 - Every enrolled device exists in the fleet independently of group membership. Groups are optional target collections, not an authorization boundary.
 - Installed-software inventory is in scope. OS patch management is in scope where implemented. General application install/uninstall and software distribution are out of scope; Euryphos is not an SCCM replacement.
 - Distinct first-class Questions, Actions, Tasks, persistent Policies, Deployments and Results are the target object model. Generic `jobs/job_targets` is a transitional execution substrate.
-- Current supported deployment profile is Master + local SQLite + optional local NATS. Although component separation is an architectural objective, remote SQL/NATS, clustering, HA and other topology choices stay disabled until Setup supports their full trust, installation, health, upgrade, rollback and recovery lifecycle.
+- NATS is mandatory in every supported deployment size. The reference all-in-one profile co-locates Master + local SQLite + local NATS; larger supported profiles may separate or scale the broker tier. NATS never becomes optional because components share a host. Current code still permits a transitional brokerless Server start until issue [#22](https://github.com/gitarman94/Euryphos/issues/22) is completed; that state is not a supported/Ready deployment. Remote SQL, remote broker placement, clustering and HA remain unavailable until Setup supports their full trust, installation, health, upgrade, rollback and recovery lifecycle.
 - The scale objective is to grow beyond one million endpoints without arbitrary hard-coded fleet ceilings. This is an objective, not a present capacity claim.
 
 ## Architecture and security invariants
 
-- **Agent transport:** persistent outbound NATS over WSS/TLS on TCP 443. Agents do not poll the Master as the final design and never accept inbound Server connections. NATS is the message switch; SQL and encrypted Agent SQLite hold durable state.
+- **Agent transport:** NATS is the required messaging switch for every deployment size. Agents use outbound WSS/TLS on TCP 443; the Master uses native NATS/TLS. No Agent polls or calls the Master HTTPS API for normal management traffic in the target architecture, and no Agent accepts inbound Server connections. SQL and encrypted Agent SQLite hold durable state.
 - **TLS identity:** TLS 1.3, hybrid P-384 + ML-KEM-1024 on qualified NATS paths, standard PKIX/DNS SAN verification plus exact provisioned SPIFFE URI verification, and `InsecureSkipVerify=false`. DEC-088 supersedes the earlier DEC-085 no-DNS exception.
 - **Enrollment:** reusable shared bootstrap credential is extractable and bootstrap-only. Server allocates a new device UUID; Agent generates its private key locally; Server issues a unique certificate; no second administrator approval follows valid bootstrap.
 - **Authorization:** broker derives Agent identity from its verified device certificate. Each Agent may access only its own authorized subjects and work. No cross-device access.
@@ -57,7 +57,7 @@ P0.3 remains open until the paired Server+Agent signer-revocation flow, Debian 1
 ## Current implementation boundaries
 
 - Restricted NATS bootstrap protocol and Agent CLI are implemented/live-tested, but standard Linux installer still uses transitional HTTPS bootstrap. Server issue #53 tracks changing installer/package defaults to NATS and removing fallback.
-- Normal Agent WSS event/result/progress/lease paths are implemented. Claim acquisition, start acknowledgement, ordinary presence heartbeat and inventory synchronization still use transitional HTTPS; migrate them in P3.1.1e.
+- Normal Agent WSS event/result/progress/lease paths are implemented. Claim acquisition, start acknowledgement, ordinary presence, inventory and some signer-trust/renewal requests still use transitional HTTPS/device-mTLS routes; these are migration gaps, not alternative supported paths. P3.1.1e must retire them and make NATS the only Agent management/data-plane transport.
 - WSS listener is loopback-only. Public broker FQDN/DNS SAN, external ingress and Setup routing are not qualified.
 - NATS Core plus SQL outbox is used for current work/result messaging. Do not claim JetStream business consumers or Object Store package delivery are implemented.
 - Server staged renewal API exists, but #106 must align its fixed handler window with DEC-003's customer-configurable 90-day default/365-day leaf default. Agent #47 depends on that fix; staging must not replace the active identity.
