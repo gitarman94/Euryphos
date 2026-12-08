@@ -224,8 +224,8 @@ func TestSetupInstructionSigningCapabilityExpiresAndIsDeploymentBound(t *testing
 		"fingerprint_sha256": strings.Repeat("a", 64),
 		"confirmation": "ACTIVATE " + strings.Repeat("a", 64),
 	}, "127.0.0.1:50123")
-	if request.Code != http.StatusNotFound {
-		t.Fatalf("unregistered signer activation status=%d body=%s", request.Code, request.Body.String())
+	if request.Code != http.StatusConflict {
+		t.Fatalf("unbound Setup capability must not activate an arbitrary signer: status=%d body=%s", request.Code, request.Body.String())
 	}
 	expired := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano)
 	if _, err := db.Exec("UPDATE setup_instruction_signing_capabilities SET expires_at=?", expired); err != nil {
