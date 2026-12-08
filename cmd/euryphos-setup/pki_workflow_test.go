@@ -84,7 +84,7 @@ func TestSetupPKIHelperCommandIsAllowlisted(t *testing.T) {
 	if got != "/opt/euryphos/current/euryphos-pki install-master-certificate" {
 		t.Fatalf("unexpected command: %q", got)
 	}
-	for _, operation := range []string{"init-intermediate", "install-intermediate", "issue-master-certificate"} {
+	for _, operation := range []string{"init-intermediate", "install-intermediate", "issue-master-certificate", "ensure-instruction-signing-key-stdin"} {
 		command, err := setupPKIHelperCommand(operation, true)
 		if err != nil {
 			t.Fatalf("allowlisted operation %q rejected: %v", operation, err)
