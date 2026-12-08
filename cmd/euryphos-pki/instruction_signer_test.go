@@ -10,7 +10,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"testing"
-
 )
 
 func TestLoadOrCreateInstructionSigningKeyIsIdempotentAndPublicOnly(t *testing.T) {
