@@ -2562,7 +2562,7 @@ func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusServiceUnavailable, response{"error": "job_delivery_ttl_unavailable"})
 		return
 	}
-	now := time.Now().UTC()
+	now := s.serverNowUTC()
 	var deliveryExpiry *time.Time
 	var deliveryExpiryText any
 	if deliveryTTL > 0 {
