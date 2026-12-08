@@ -50,13 +50,16 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: euryphos-pki ensure-layout|ensure-master-https-identity|export-master-certificate|root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate|create-renewal-csr|issue-renewal-certificate|stage-renewal-certificate|inspect-renewal|approve-renewal|activate-renewal|recover-master-activation|configure-nats|activate-nats|recover-nats-activation|activate-master-nats|inspect-master-nats|recover-master-nats|activate-agent-mtls|recover-agent-mtls-activation|ensure-crl|inspect-crl|revoke-certificates|inspect-pki-inventory|revoke-identity|ensure-instruction-signing-key")
+		return errors.New("usage: euryphos-pki ensure-layout|ensure-master-https-identity|export-master-certificate|root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate|create-renewal-csr|issue-renewal-certificate|stage-renewal-certificate|inspect-renewal|approve-renewal|activate-renewal|recover-master-activation|configure-nats|activate-nats|recover-nats-activation|activate-master-nats|inspect-master-nats|recover-master-nats|activate-agent-mtls|recover-agent-mtls-activation|ensure-crl|inspect-crl|revoke-certificates|inspect-pki-inventory|revoke-identity|ensure-instruction-signing-key|ensure-instruction-signing-key-stdin")
 	}
 	switch args[0] {
 	case "ensure-layout":
 		return runEnsureLayout(args[1:])
 	case "ensure-instruction-signing-key":
 		return runEnsureInstructionSigningKey(args[1:])
+	case "ensure-instruction-signing-key-stdin":
+		if len(args) != 1 { return errors.New("usage: euryphos-pki ensure-instruction-signing-key-stdin") }
+		return runEnsureInstructionSigningKeyFromStdin()
 	case "ensure-master-https-identity":
 		return runEnsureMasterHTTPSIdentity(args[1:])
 	case "export-master-certificate":
