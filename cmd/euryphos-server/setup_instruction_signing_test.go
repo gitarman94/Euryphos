@@ -66,6 +66,10 @@ func TestSetupInstructionSigningCapabilityRegistersActivatesAndRevokesOneBoundKe
 	defer db.Close()
 
 	token, _ := issueSetupInstructionSigningTestCapability(t, handler)
+	var issuedActor string
+	if err := db.QueryRow("SELECT created_by FROM setup_handoffs").Scan(&issuedActor); err != nil {
+		t.Fatal(err)
+	}
 	var rawAuditHash, rawSignerHash string
 	if err := db.QueryRow("SELECT token_hash FROM setup_pki_audit_capabilities").Scan(&rawAuditHash); err != nil {
 		t.Fatal(err)
@@ -200,7 +204,7 @@ func TestSetupInstructionSigningCapabilityRegistersActivatesAndRevokesOneBoundKe
 		{"security.instruction_signing_key.setup_activated", &activatedAudit},
 		{"security.instruction_signing_key.setup_revoked", &revokedAudit},
 	} {
-		if err := db.QueryRow("SELECT count(*) FROM audit_log WHERE event_type=? AND actor_id='handoff-admin-test'", item.event).Scan(item.count); err != nil {
+		if err := db.QueryRow("SELECT count(*) FROM audit_log WHERE event_type=? AND actor_id=?", item.event, issuedActor).Scan(item.count); err != nil {
 			t.Fatal(err)
 		}
 	}
