@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/mldsa"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
