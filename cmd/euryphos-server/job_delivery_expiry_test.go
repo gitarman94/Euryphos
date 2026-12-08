@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"crypto/mldsa"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
 	"encoding/json"
+	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,6 +17,17 @@ import (
 
 	"github.com/gitarman94/euryphos/internal/signing"
 )
+
+func insertDeliveryTestSigner(t *testing.T, db *sql.DB, keyID string, publicKey []byte, status string) {
+	t.Helper()
+	fingerprint := sha256.Sum256(publicKey)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := db.Exec(`INSERT INTO instruction_signing_keys(
+		key_id,algorithm,public_key,fingerprint_sha256,status,created_at,updated_at
+	) VALUES(?,?,?,?,?,?,?)`, keyID, signing.Algorithm, publicKey, hex.EncodeToString(fingerprint[:]), status, now, now); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func newSignedDeliveryExpiryTestServer(t *testing.T, deviceID, deviceToken, ttl string) (*Server, deviceMTLSTestPKI, func()) {
 	t.Helper()
@@ -97,6 +110,7 @@ func TestNextJobReturnsManifestSignedForExactPersistedClaimExpiry(t *testing.T) 
 		t.Fatal(err)
 	}
 	const keyID = "test-delivery-signer"
+	insertDeliveryTestSigner(t, server.db, keyID, privateKey.PublicKey().Bytes(), "active")
 	server.testInstructionExpirySigner = func(_ context.Context, _ *sql.Tx, manifest signing.InstructionExpiryManifest) (signedInstructionExpiry, error) {
 		manifestBytes, detached, err := signing.SignInstructionExpiry(privateKey, keyID, manifest)
 		if err != nil {
@@ -145,14 +159,14 @@ func TestNextJobReturnsManifestSignedForExactPersistedClaimExpiry(t *testing.T) 
 		t.Fatalf("returned manifest signature invalid: %v", err)
 	}
 
-	var status, storedClaim, storedExpiry string
-	if err := server.db.QueryRow("SELECT status,claim_id,delivery_expires_at FROM job_targets WHERE job_id=? AND device_id=?",
-		jobID, deviceID).Scan(&status, &storedClaim, &storedExpiry); err != nil {
+	var status, storedClaim, storedExpiry, storedSigner string
+	if err := server.db.QueryRow("SELECT status,claim_id,delivery_expires_at,delivery_signer_key_id FROM job_targets WHERE job_id=? AND device_id=?",
+		jobID, deviceID).Scan(&status, &storedClaim, &storedExpiry, &storedSigner); err != nil {
 		t.Fatal(err)
 	}
-	if status != "received" || storedClaim != manifest.ClaimID || storedExpiry != manifest.ExpiresAt {
-		t.Fatalf("claim row does not match the signed expiry: status=%q claim=%q stored expiry=%q manifest expiry=%q",
-			status, storedClaim, storedExpiry, manifest.ExpiresAt)
+	if status != "received" || storedClaim != manifest.ClaimID || storedExpiry != manifest.ExpiresAt || storedSigner != keyID {
+		t.Fatalf("claim row does not match the signed expiry: status=%q claim=%q stored expiry=%q manifest expiry=%q stored signer=%q",
+			status, storedClaim, storedExpiry, manifest.ExpiresAt, storedSigner)
 	}
 }
 
@@ -213,12 +227,18 @@ func TestLateAcceptanceExpiresClaimButExactPreviouslyRecordedAcceptanceRemainsId
 	const jobID = "job-late-acceptance"
 	const claimID = "99999999-9999-4999-8999-999999999999"
 	const acceptanceID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	privateKey, err := mldsa.GenerateKey(mldsa.MLDSA87())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const keyID = "late-acceptance-signer"
+	insertDeliveryTestSigner(t, server.db, keyID, privateKey.PublicKey().Bytes(), "active")
 	if _, err := server.db.Exec("INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'queued')", jobID, "inventory.refresh", "{}"); err != nil {
 		t.Fatal(err)
 	}
 	expiredAt := time.Now().UTC().Add(-time.Second).Format(time.RFC3339Nano)
-	if _, err := server.db.Exec(`INSERT INTO job_targets(job_id,device_id,status,claim_id,attempt_count,delivery_expires_at)
-		VALUES(?,?,'received',?,1,?)`, jobID, deviceID, claimID, expiredAt); err != nil {
+	if _, err := server.db.Exec(`INSERT INTO job_targets(job_id,device_id,status,claim_id,attempt_count,delivery_expires_at,delivery_signer_key_id)
+		VALUES(?,?,'received',?,1,?,?)`, jobID, deviceID, claimID, expiredAt, keyID); err != nil {
 		t.Fatal(err)
 	}
 	acceptedAt := time.Now().UTC().Format(time.RFC3339Nano)
@@ -251,9 +271,9 @@ func TestLateAcceptanceExpiresClaimButExactPreviouslyRecordedAcceptanceRemainsId
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := server.db.Exec(`INSERT INTO job_targets(job_id,device_id,status,claim_id,attempt_count,accepted_at,acceptance_id,acceptance_recorded_at,delivery_expires_at)
-		VALUES(?,?,'received',?,1,?,?,CURRENT_TIMESTAMP,?)`,
-		acceptedJobID, deviceID, acceptedClaimID, acceptedBefore, acceptedAcceptanceID, expiredAt); err != nil {
+	if _, err := server.db.Exec(`INSERT INTO job_targets(job_id,device_id,status,claim_id,attempt_count,accepted_at,acceptance_id,acceptance_recorded_at,delivery_expires_at,delivery_signer_key_id)
+		VALUES(?,?,'received',?,1,?,?,CURRENT_TIMESTAMP,?,?)`,
+		acceptedJobID, deviceID, acceptedClaimID, acceptedBefore, acceptedAcceptanceID, expiredAt, keyID); err != nil {
 		t.Fatal(err)
 	}
 	retryBody, err := json.Marshal(map[string]any{
@@ -274,5 +294,47 @@ func TestLateAcceptanceExpiresClaimButExactPreviouslyRecordedAcceptanceRemainsId
 	}
 	if acceptedStatus != "received" {
 		t.Fatalf("already accepted target was changed after expiry: %q", acceptedStatus)
+	}
+
+	// A claim signed by a key revoked before its first acceptance cannot be
+	// accepted from a stale Agent trust snapshot.
+	const revokedJobID = "job-signer-revoked"
+	const revokedClaimID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+	const revokedAcceptanceID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+	revokedKey, err := mldsa.GenerateKey(mldsa.MLDSA87())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const revokedKeyID = "revoked-delivery-signer"
+	insertDeliveryTestSigner(t, server.db, revokedKeyID, revokedKey.PublicKey().Bytes(), "revoked")
+	if _, err := server.db.Exec("INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'queued')", revokedJobID, "inventory.refresh", "{}"); err != nil {
+		t.Fatal(err)
+	}
+	futureExpiry := time.Now().UTC().Add(time.Minute).Format(time.RFC3339Nano)
+	if _, err := server.db.Exec(`INSERT INTO job_targets(job_id,device_id,status,claim_id,attempt_count,delivery_expires_at,delivery_signer_key_id)
+		VALUES(?,?,'received',?,1,?,?)`, revokedJobID, deviceID, revokedClaimID, futureExpiry, revokedKeyID); err != nil {
+		t.Fatal(err)
+	}
+	revokedBody, err := json.Marshal(map[string]any{
+		"claim_id": revokedClaimID, "acceptance_id": revokedAcceptanceID,
+		"accepted_at": time.Now().UTC().Format(time.RFC3339Nano),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	revokedPath := "/api/v1/devices/" + deviceID + "/jobs/" + revokedJobID + "/accept"
+	revokedResponse := httptest.NewRecorder()
+	deviceMTLSRoutes(server).ServeHTTP(revokedResponse, signedDeliveryMTLSRequest(
+		http.MethodPost, revokedPath, certificate, true, string(revokedBody)))
+	if revokedResponse.Code != http.StatusGone {
+		t.Fatalf("acceptance using revoked signer returned %d, want 410: %s", revokedResponse.Code, revokedResponse.Body.String())
+	}
+	var revokedStatus, revokedError string
+	if err := server.db.QueryRow("SELECT status,COALESCE(error,'') FROM job_targets WHERE job_id=? AND device_id=?",
+		revokedJobID, deviceID).Scan(&revokedStatus, &revokedError); err != nil {
+		t.Fatal(err)
+	}
+	if revokedStatus != "expired" || revokedError != "delivery_signer_revoked" {
+		t.Fatalf("revoked signer target state status=%q error=%q", revokedStatus, revokedError)
 	}
 }
