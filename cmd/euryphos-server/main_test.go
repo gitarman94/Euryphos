@@ -2286,6 +2286,32 @@ func TestSelfServicePasswordChangeVerifiesCurrentPasswordAndRevokesSessions(t *t
 }
 
 
+func TestReadinessRequiresNATSWhileLivenessRemainsAvailable(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "readiness.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	server := &Server{db: db}
+	handler := apiRoutes(server)
+
+	health := performRequest(t, handler, http.MethodGet, "/api/health", "", "", http.StatusOK)
+	if !strings.Contains(string(health), `"status":"ok"`) ||
+		!strings.Contains(string(health), `"ready":false`) ||
+		!strings.Contains(string(health), `"messaging":"disabled"`) {
+		t.Fatalf("liveness response must report the live HTTP/SQLite process separately from readiness: %s", health)
+	}
+
+	ready := performRequest(t, handler, http.MethodGet, "/api/ready", "", "", http.StatusServiceUnavailable)
+	if !strings.Contains(string(ready), `"status":"not_ready"`) ||
+		!strings.Contains(string(ready), `"ready":false`) ||
+		!strings.Contains(string(ready), `"database":"sqlite"`) ||
+		!strings.Contains(string(ready), `"messaging":"disabled"`) {
+		t.Fatalf("deployment readiness must fail closed while NATS is disabled: %s", ready)
+	}
+}
+
 func TestMaintenanceDatabaseHealthCheckOptimizeAndBackup(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "maintenance-db.db")
 	db, err := openDatabase(dbPath)

@@ -364,6 +364,7 @@ func uiRoutes(s *Server) http.Handler {
 func apiRoutes(s *Server) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", s.health)
+	mux.HandleFunc("GET /api/ready", s.ready)
 	mux.HandleFunc("POST /api/v1/auth/session", s.authSession)
 	mux.HandleFunc("POST /api/v1/auth/setup", s.completeSetup)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.admin(s.logoutSession))
@@ -1233,18 +1234,50 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
 	if err := s.db.PingContext(ctx); err != nil {
-		write(w, http.StatusServiceUnavailable, response{"status": "degraded", "database": "unavailable"})
+		write(w, http.StatusServiceUnavailable, response{"status": "degraded", "ready": false, "database": "unavailable", "messaging": "unknown"})
 		return
 	}
 	messaging := "disabled"
 	if s.natsConn != nil {
 		if !s.natsConn.IsConnected() {
-			write(w, http.StatusServiceUnavailable, response{"status": "degraded", "service": "Euryphos", "runtime": "go", "database": "sqlite", "messaging": "disconnected"})
+			write(w, http.StatusServiceUnavailable, response{"status": "degraded", "ready": false, "service": "Euryphos", "runtime": "go", "database": "sqlite", "messaging": "disconnected"})
 			return
 		}
 		messaging = "nats-mtls"
 	}
-	write(w, http.StatusOK, response{"status": "ok", "service": "Euryphos", "runtime": "go", "database": "sqlite", "messaging": messaging})
+	write(w, http.StatusOK, response{"status": "ok", "ready": messaging == "nats-mtls", "service": "Euryphos", "runtime": "go", "database": "sqlite", "messaging": messaging})
+}
+
+// ready is the deployment-readiness endpoint. Liveness remains independent so
+// Setup can inspect, activate or recover NATS while the Master HTTP process is up.
+func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := s.db.PingContext(ctx); err != nil {
+		write(w, http.StatusServiceUnavailable, response{
+			"status": "not_ready", "ready": false, "service": "Euryphos",
+			"database": "unavailable", "messaging": "unknown",
+		})
+		return
+	}
+	if s.natsConn == nil {
+		write(w, http.StatusServiceUnavailable, response{
+			"status": "not_ready", "ready": false, "service": "Euryphos",
+			"database": "sqlite", "messaging": "disabled",
+		})
+		return
+	}
+	if !s.natsConn.IsConnected() {
+		write(w, http.StatusServiceUnavailable, response{
+			"status": "not_ready", "ready": false, "service": "Euryphos",
+			"database": "sqlite", "messaging": "disconnected",
+		})
+		return
+	}
+	write(w, http.StatusOK, response{
+		"status": "ready", "ready": true, "service": "Euryphos",
+		"database": "sqlite", "messaging": "nats-mtls",
+	})
 }
 
 type auditExecutor interface {

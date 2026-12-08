@@ -31,6 +31,7 @@ Euryphos is a self-hosted endpoint/fleet management platform for broad device vi
 ## Architecture and security invariants
 
 - **Agent transport:** persistent outbound NATS over WSS/TLS on TCP 443. Agents do not poll the Master as the final design and never accept inbound Server connections. NATS is the message switch; SQL and encrypted Agent SQLite hold durable state.
+- **Server readiness:** GET /api/health reports process/SQLite liveness and includes ready=false while required NATS messaging is disabled; GET /api/ready returns HTTP 503 until SQLite and the connected NATS mTLS client are healthy. Initial Setup separately verifies the activation journal, service enable/active state and messaging=nats-mtls before first-admin creation.
 - **TLS identity:** TLS 1.3, hybrid P-384 + ML-KEM-1024 on qualified NATS paths, standard PKIX/DNS SAN verification plus exact provisioned SPIFFE URI verification, and `InsecureSkipVerify=false`. DEC-088 supersedes the earlier DEC-085 no-DNS exception.
 - **Enrollment:** reusable shared bootstrap credential is extractable and bootstrap-only. Server allocates a new device UUID; Agent generates its private key locally; Server issues a unique certificate; no second administrator approval follows valid bootstrap.
 - **Authorization:** broker derives Agent identity from its verified device certificate. Each Agent may access only its own authorized subjects and work. No cross-device access.
