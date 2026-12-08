@@ -110,7 +110,8 @@ func (s *Server) deviceMTLSAuth(next http.HandlerFunc) http.HandlerFunc {
 			write(w, http.StatusUnauthorized, response{"error": "device_client_certificate_not_authorized"})
 			return
 		}
-		next(w, r)
+		authenticatedRequest := r.WithContext(context.WithValue(r.Context(), deviceMTLSAuthenticatedDeviceIDKey{}, deviceID))
+		next(w, authenticatedRequest)
 	}
 }
 

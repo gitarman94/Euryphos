@@ -17,6 +17,10 @@ type instructionSigningKeyReader interface {
 	ReadInstructionSigningKey(keyID string) (*mldsa.PrivateKey, error)
 }
 
+type instructionSigningRegistryReader interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
 type signedInstructionExpiry struct {
 	Manifest  []byte
 	Signature signing.DetachedSignature
@@ -25,14 +29,14 @@ type signedInstructionExpiry struct {
 // signActiveInstructionExpiry always selects the signer from the Server's
 // active trusted-key registry. The protected private seed is never loaded
 // from SQLite, a job payload, environment value or signature envelope.
-func signActiveInstructionExpiryWithStore(ctx context.Context, db *sql.DB,
+func signActiveInstructionExpiryWithStore(ctx context.Context, registry instructionSigningRegistryReader,
 	store instructionSigningKeyReader, manifest signing.InstructionExpiryManifest) (signedInstructionExpiry, error) {
-	if ctx == nil || db == nil || store == nil {
+	if ctx == nil || registry == nil || store == nil {
 		return signedInstructionExpiry{}, errors.New("instruction signing requires request context, Server database and protected key store")
 	}
 	var keyID, algorithm, fingerprint string
 	var registeredPublicKey []byte
-	if err := db.QueryRowContext(ctx, `SELECT key_id,algorithm,public_key,fingerprint_sha256
+	if err := registry.QueryRowContext(ctx, `SELECT key_id,algorithm,public_key,fingerprint_sha256
 		FROM instruction_signing_keys WHERE status='active'`).Scan(
 		&keyID, &algorithm, &registeredPublicKey, &fingerprint); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

@@ -46,11 +46,13 @@ func (s *Server) acceptJob(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 
-	var targetStatus, currentClaim, storedAcceptedAt, storedAcceptanceID string
+	var targetStatus, currentClaim, storedAcceptedAt, storedAcceptanceID, deliveryExpiresAt, deliverySignerKeyID, targetError string
 	err = tx.QueryRowContext(r.Context(), `SELECT status,COALESCE(claim_id,''),
-		COALESCE(accepted_at,''),COALESCE(acceptance_id,'')
+		COALESCE(accepted_at,''),COALESCE(acceptance_id,''),COALESCE(delivery_expires_at,''),
+		COALESCE(delivery_signer_key_id,''),COALESCE(error,'')
 		FROM job_targets WHERE job_id=? AND device_id=?`, jobID, deviceID).
-		Scan(&targetStatus, &currentClaim, &storedAcceptedAt, &storedAcceptanceID)
+		Scan(&targetStatus, &currentClaim, &storedAcceptedAt, &storedAcceptanceID,
+			&deliveryExpiresAt, &deliverySignerKeyID, &targetError)
 	if errors.Is(err, sql.ErrNoRows) {
 		write(w, http.StatusNotFound, response{"error": "job_target_not_found"})
 		return
@@ -61,6 +63,13 @@ func (s *Server) acceptJob(w http.ResponseWriter, r *http.Request) {
 	}
 	if currentClaim != in.ClaimID {
 		write(w, http.StatusConflict, response{"error": "stale_job_claim"})
+		return
+	}
+	if deliveryExpiresAt != "" && !agentSupportsSignedDeliveryExpiry(r) {
+		write(w, http.StatusUpgradeRequired, response{
+			"error": "agent_upgrade_required",
+			"required_capability": signedDeliveryExpiryCapability,
+		})
 		return
 	}
 
@@ -83,6 +92,104 @@ func (s *Server) acceptJob(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if targetStatus == "expired" {
+		if err := tx.Commit(); err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "job_delivery_expiry_commit_failed"})
+			return
+		}
+		if targetError == "delivery_signer_revoked" {
+			write(w, http.StatusGone, response{"error": "delivery_signer_revoked", "status": "expired"})
+		} else {
+			write(w, http.StatusGone, response{"error": "delivery_expired", "status": "expired"})
+		}
+		return
+	}
+	if deliveryExpiresAt != "" {
+		if deliverySignerKeyID == "" {
+			write(w, http.StatusInternalServerError, response{"error": "job_delivery_signer_missing"})
+			return
+		}
+		var signerStatus string
+		if err := tx.QueryRowContext(r.Context(),
+			"SELECT status FROM instruction_signing_keys WHERE key_id=?", deliverySignerKeyID).Scan(&signerStatus); err != nil {
+			if !errors.Is(err, sql.ErrNoRows) {
+				write(w, http.StatusInternalServerError, response{"error": "job_delivery_signer_lookup_failed"})
+				return
+			}
+			signerStatus = "revoked"
+		}
+		if signerStatus != "active" && signerStatus != "retiring" {
+			result, err := tx.ExecContext(r.Context(), `UPDATE job_targets
+				SET status='expired',error='delivery_signer_revoked',updated_at=CURRENT_TIMESTAMP
+				WHERE job_id=? AND device_id=? AND claim_id=? AND status='received'
+					AND accepted_at IS NULL AND delivery_signer_key_id=?`,
+				jobID, deviceID, in.ClaimID, deliverySignerKeyID)
+			if err != nil {
+				write(w, http.StatusInternalServerError, response{"error": "job_delivery_signer_revocation_update_failed"})
+				return
+			}
+			if changed, err := result.RowsAffected(); err != nil || changed != 1 {
+				write(w, http.StatusConflict, response{"error": "job_acceptance_claim_changed"})
+				return
+			}
+			if err := auditEvent(r.Context(), tx, r, "device", deviceID,
+				"job.delivery.signer_revoked", "expired", "job", jobID,
+				map[string]any{"claim_id": in.ClaimID, "signer_key_id": deliverySignerKeyID}); err != nil {
+				write(w, http.StatusInternalServerError, response{"error": "job_delivery_signer_revocation_audit_failed"})
+				return
+			}
+			if err := refreshJobAggregatesForExpiredClaims(r.Context(), tx, []string{jobID}); err != nil {
+				write(w, http.StatusInternalServerError, response{"error": "job_delivery_expiry_aggregation_failed"})
+				return
+			}
+			if err := tx.Commit(); err != nil {
+				write(w, http.StatusInternalServerError, response{"error": "job_delivery_signer_revocation_commit_failed"})
+				return
+			}
+			write(w, http.StatusGone, response{"error": "delivery_signer_revoked", "status": "expired"})
+			return
+		}
+	}
+	if deliveryExpiresAt != "" {
+		expiresAt, err := parseStoredDeliveryExpiry(deliveryExpiresAt)
+		if err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "job_delivery_expiry_invalid"})
+			return
+		}
+		if !time.Now().UTC().Before(expiresAt) {
+			result, err := tx.ExecContext(r.Context(), `UPDATE job_targets
+				SET status='expired',error='delivery_expired',updated_at=CURRENT_TIMESTAMP
+				WHERE job_id=? AND device_id=? AND claim_id=? AND status='received'
+					AND accepted_at IS NULL AND delivery_expires_at=?`,
+				jobID, deviceID, in.ClaimID, deliveryExpiresAt)
+			if err != nil {
+				write(w, http.StatusInternalServerError, response{"error": "job_delivery_expiry_update_failed"})
+				return
+			}
+			changed, err := result.RowsAffected()
+			if err != nil || changed != 1 {
+				write(w, http.StatusConflict, response{"error": "job_acceptance_claim_changed"})
+				return
+			}
+			if err := auditEvent(r.Context(), tx, r, "device", deviceID,
+				"job.delivery.expired", "expired", "job", jobID,
+				map[string]any{"claim_id": in.ClaimID, "delivery_expires_at": deliveryExpiresAt, "server_rejected_at": time.Now().UTC().Format(time.RFC3339Nano)}); err != nil {
+				write(w, http.StatusInternalServerError, response{"error": "job_delivery_expiry_audit_failed"})
+				return
+			}
+			if err := refreshJobAggregatesForExpiredClaims(r.Context(), tx, []string{jobID}); err != nil {
+				write(w, http.StatusInternalServerError, response{"error": "job_delivery_expiry_aggregation_failed"})
+				return
+			}
+			if err := tx.Commit(); err != nil {
+				write(w, http.StatusInternalServerError, response{"error": "job_delivery_expiry_commit_failed"})
+				return
+			}
+			write(w, http.StatusGone, response{"error": "delivery_expired", "status": "expired"})
+			return
+		}
+	}
+
 	if targetStatus != "received" {
 		write(w, http.StatusConflict, response{"error": "job_target_not_receivable", "status": targetStatus})
 		return

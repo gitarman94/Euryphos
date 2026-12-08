@@ -18,3 +18,11 @@ func signActiveInstructionExpiry(ctx context.Context, db *sql.DB, manifest signi
 	}
 	return signActiveInstructionExpiryWithStore(ctx, db, store, manifest)
 }
+
+func signActiveInstructionExpiryWithTx(ctx context.Context, tx *sql.Tx, manifest signing.InstructionExpiryManifest) (signedInstructionExpiry, error) {
+	store, err := newProtectedServicePKIStore()
+	if err != nil {
+		return signedInstructionExpiry{}, err
+	}
+	return signActiveInstructionExpiryWithStore(ctx, tx, store, manifest)
+}

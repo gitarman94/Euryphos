@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
+	"github.com/gitarman94/euryphos/internal/signing"
 	"github.com/nats-io/nkeys"
 	_ "modernc.org/sqlite"
 )
@@ -60,6 +61,7 @@ type Server struct {
 	backupDir               string
 	startedAt               time.Time
 	deviceCertificateIssuer      func(deviceID string, csrPEM []byte, now time.Time) ([]byte, error)
+	testInstructionExpirySigner func(context.Context, *sql.Tx, signing.InstructionExpiryManifest) (signedInstructionExpiry, error)
 	deviceMTLSRevocationMaterial  func() (issuerPEM, crlPEM []byte, err error) // Test override; production uses the short-lived protected-file cache.
 	deviceMTLSCacheMu             sync.Mutex
 	deviceMTLSCacheUntil          time.Time
@@ -906,6 +908,8 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			accepted_at TEXT,
 			acceptance_id TEXT,
 			acceptance_recorded_at TEXT,
+			delivery_expires_at TEXT,
+			delivery_signer_key_id TEXT NOT NULL DEFAULT '',
 			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			PRIMARY KEY(job_id, device_id)
 		)`,
@@ -1020,6 +1024,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (19)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (20)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (21)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (22)`,
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
@@ -1122,10 +1127,16 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		{name: "accepted_at", definition: "TEXT"},
 		{name: "acceptance_id", definition: "TEXT"},
 		{name: "acceptance_recorded_at", definition: "TEXT"},
+		{name: "delivery_expires_at", definition: "TEXT"},
+		{name: "delivery_signer_key_id", definition: "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if err := ensureTableColumn(ctx, tx, "job_targets", column.name, column.definition); err != nil {
 			return err
 		}
+	}
+	if _, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_job_targets_delivery_expiry
+		ON job_targets(device_id, status, delivery_expires_at) WHERE delivery_expires_at IS NOT NULL`); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE devices SET database_id = rowid WHERE database_id IS NULL"); err != nil {
 		return err
@@ -2515,7 +2526,7 @@ func recordJobForceCancelResult(ctx context.Context,db *sql.DB,request *http.Req
 			resultJSON:=[]byte(`{"message":"Agent confirmed the instruction stopped after Force cancel."}`)
 			update,err:=tx.ExecContext(ctx,"UPDATE job_targets SET status='cancelled',error='force_cancelled',result=?,updated_at=CURRENT_TIMESTAMP WHERE job_id=? AND device_id=? AND COALESCE(claim_id,'')=? AND status IN ('queued','received','running','indeterminate')",string(resultJSON),result.JobID,result.DeviceID,result.ClaimID)
 			if err!=nil{return "",err};changed,_:=update.RowsAffected();if changed==0{return "",&forceCancelHTTPError{status:http.StatusConflict}}
-			_,err=tx.ExecContext(ctx,"UPDATE jobs SET status=CASE WHEN EXISTS(SELECT 1 FROM job_targets WHERE job_id=? AND status IN ('queued','received','running')) THEN CASE WHEN EXISTS(SELECT 1 FROM job_targets WHERE job_id=? AND status='running') THEN 'running' ELSE 'queued' END WHEN EXISTS(SELECT 1 FROM job_targets WHERE job_id=? AND status IN ('failed','cancelled','indeterminate')) THEN 'completed_with_errors' ELSE 'completed' END WHERE id=?",result.JobID,result.JobID,result.JobID,result.JobID)
+			_,err=tx.ExecContext(ctx,"UPDATE jobs SET status=CASE WHEN EXISTS(SELECT 1 FROM job_targets WHERE job_id=? AND status IN ('queued','received','running')) THEN CASE WHEN EXISTS(SELECT 1 FROM job_targets WHERE job_id=? AND status='running') THEN 'running' ELSE 'queued' END WHEN EXISTS(SELECT 1 FROM job_targets WHERE job_id=? AND status IN ('failed','cancelled','indeterminate','expired')) THEN 'completed_with_errors' ELSE 'completed' END WHERE id=?",result.JobID,result.JobID,result.JobID,result.JobID)
 			if err!=nil{return "",err}
 		}
 	}
@@ -2538,6 +2549,20 @@ func recordJobForceCancelResult(ctx context.Context,db *sql.DB,request *http.Req
 func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 	const receiveLeaseMinutes = 10
 	deviceID := r.PathValue("id")
+	deliveryTTL, err := s.jobDeliveryTTL(r.Context())
+	if err != nil {
+		write(w, http.StatusServiceUnavailable, response{"error": "job_delivery_ttl_unavailable"})
+		return
+	}
+	now := time.Now().UTC()
+	var deliveryExpiry *time.Time
+	var deliveryExpiryText any
+	if deliveryTTL > 0 {
+		expiresAt := now.Add(deliveryTTL)
+		deliveryExpiry = &expiresAt
+		deliveryExpiryText = expiresAt.Format(time.RFC3339Nano)
+	}
+
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "job_claim_failed"})
@@ -2545,11 +2570,32 @@ func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 
-	// A delivery that was claimed but never completed is returned to the queue
-	// when this endpoint checks in again after the receive lease expires. Scope
-	// recovery to this device so an ordinary poll does not scan the whole fleet.
+	expiredJobs, err := expireUnacceptedDeliveryClaims(r.Context(), tx, r, deviceID, now)
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "job_delivery_expiry_recovery_failed"})
+		return
+	}
+	if err := refreshJobAggregatesForExpiredClaims(r.Context(), tx, expiredJobs); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "job_delivery_expiry_aggregation_failed"})
+		return
+	}
+	// Retire elapsed claims even when the installed Agent is too old to
+	// support signed expiry. Commit that cleanup, then refuse to issue any
+	// additional work to an Agent without the required mTLS capability.
+	if deliveryTTL > 0 && !agentSupportsSignedDeliveryExpiry(r) {
+		if err := tx.Commit(); err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "job_delivery_expiry_commit_failed"})
+			return
+		}
+		_ = s.requireSignedDeliveryCapability(w, r)
+		return
+	}
+
+	// Only unaccepted and not-yet-expired receives may return to the queue.
+	// A deadline that elapsed before durable acceptance is terminal; it must
+	// not be silently reissued with a new claim after the receive lease.
 	recovered, err := tx.ExecContext(r.Context(), `UPDATE job_targets
-		SET status = 'queued', claim_id = NULL, updated_at = CURRENT_TIMESTAMP
+		SET status = 'queued', claim_id = NULL, delivery_expires_at = NULL, updated_at = CURRENT_TIMESTAMP
 		WHERE device_id = ? AND status = 'received' AND accepted_at IS NULL
 			AND updated_at < datetime('now', ?)
 			AND job_id IN (SELECT id FROM jobs WHERE status IN ('queued', 'running'))`,
@@ -2572,9 +2618,11 @@ func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 	// Each delivery attempt receives a unique claim ID. A response from a timed-out
 	// attempt cannot overwrite the outcome of a later reclaimed attempt.
 	err = tx.QueryRowContext(r.Context(), `UPDATE job_targets
-		SET status = 'received', claim_id = ?, attempt_count = attempt_count + 1,
+		SET status = 'received', claim_id = ?, delivery_expires_at = ?,
+			attempt_count = attempt_count + 1,
 			last_heartbeat_sequence = 0, last_progress_sequence = 0,
 			accepted_at = NULL, acceptance_id = NULL, acceptance_recorded_at = NULL,
+			delivery_signer_key_id = '',
 			updated_at = CURRENT_TIMESTAMP
 		WHERE rowid = (
 			SELECT t.rowid FROM job_targets t
@@ -2588,7 +2636,7 @@ func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 			ORDER BY j.created_at LIMIT 1
 		)
 		AND status = 'queued'
-		RETURNING job_id, attempt_count`, claimID, deviceID).Scan(&jobID, &attempt)
+		RETURNING job_id, attempt_count`, claimID, deliveryExpiryText, deviceID).Scan(&jobID, &attempt)
 	if errors.Is(err, sql.ErrNoRows) {
 		if err := tx.Commit(); err != nil {
 			write(w, http.StatusInternalServerError, response{"error": "job_claim_commit_failed"})
@@ -2607,13 +2655,40 @@ func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusInternalServerError, response{"error": "job_load_failed"})
 		return
 	}
+
+	jobResponse := response{
+		"id": jobID, "action": action, "payload": json.RawMessage(payload),
+		"claim_id": claimID, "attempt": attempt,
+	}
+	if deliveryExpiry != nil {
+		signed, err := s.signClaimDeliveryExpiry(r.Context(), tx, deviceID, jobID, claimID, *deliveryExpiry)
+		if err != nil {
+			log.Printf("cannot sign delivery expiry for job %s device %s claim %s: %v", jobID, deviceID, claimID, err)
+			write(w, http.StatusServiceUnavailable, response{"error": "job_delivery_signing_unavailable"})
+			return
+		}
+		result, err := tx.ExecContext(r.Context(), `UPDATE job_targets
+			SET delivery_signer_key_id=?
+			WHERE job_id=? AND device_id=? AND claim_id=? AND status='received'`,
+			signed.Signature.KeyID, jobID, deviceID, claimID)
+		if err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "job_delivery_signer_persist_failed"})
+			return
+		}
+		if changed, err := result.RowsAffected(); err != nil || changed != 1 {
+			write(w, http.StatusConflict, response{"error": "job_delivery_claim_changed"})
+			return
+		}
+		jobResponse["delivery_expiry_required"] = true
+		jobResponse["delivery_expiry_manifest"] = json.RawMessage(signed.Manifest)
+		jobResponse["delivery_expiry_signature"] = signed.Signature
+	}
 	if err := tx.Commit(); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "job_claim_commit_failed"})
 		return
 	}
-	write(w, http.StatusOK, response{"job": map[string]any{"id": jobID, "action": action, "payload": json.RawMessage(payload), "claim_id": claimID, "attempt": attempt}})
+	write(w, http.StatusOK, response{"job": jobResponse})
 }
-
 
 func (s *Server) jobClaimResolution(w http.ResponseWriter, r *http.Request) {
 	deviceID, jobID, claimID := r.PathValue("id"), r.PathValue("job"), r.PathValue("claim")
@@ -2787,7 +2862,7 @@ func (s *Server) jobResult(w http.ResponseWriter, r *http.Request) {
 	_, err = tx.ExecContext(r.Context(), `UPDATE jobs SET status = CASE
 		WHEN EXISTS (SELECT 1 FROM job_targets WHERE job_id = ? AND status IN ('queued', 'received', 'running')) THEN
 			CASE WHEN EXISTS (SELECT 1 FROM job_targets WHERE job_id = ? AND status = 'running') THEN 'running' ELSE 'queued' END
-		WHEN EXISTS (SELECT 1 FROM job_targets WHERE job_id = ? AND status IN ('failed', 'cancelled', 'indeterminate')) THEN 'completed_with_errors'
+		WHEN EXISTS (SELECT 1 FROM job_targets WHERE job_id = ? AND status IN ('failed', 'cancelled', 'indeterminate', 'expired')) THEN 'completed_with_errors'
 		ELSE 'completed' END WHERE id = ?`,
 		r.PathValue("job"), r.PathValue("job"), r.PathValue("job"), r.PathValue("job"))
 	if err != nil {
@@ -3245,7 +3320,7 @@ func (s *Server) resolveJobAlert(w http.ResponseWriter, r *http.Request) {
 	if _, err := tx.ExecContext(r.Context(), `UPDATE jobs SET status=CASE
 		WHEN EXISTS (SELECT 1 FROM job_targets WHERE job_id=? AND status IN ('queued','received','running')) THEN
 			CASE WHEN EXISTS (SELECT 1 FROM job_targets WHERE job_id=? AND status='running') THEN 'running' ELSE 'queued' END
-		WHEN EXISTS (SELECT 1 FROM job_targets WHERE job_id=? AND status IN ('failed','cancelled','indeterminate')) THEN 'completed_with_errors'
+		WHEN EXISTS (SELECT 1 FROM job_targets WHERE job_id=? AND status IN ('failed','cancelled','indeterminate','expired')) THEN 'completed_with_errors'
 		ELSE 'completed' END WHERE id=?`, jobID,jobID,jobID,jobID); err != nil {
 		write(w, http.StatusInternalServerError, response{"error":"job_aggregation_failed"})
 		return
