@@ -994,6 +994,19 @@ func (s *Server) processNATSJobCancelReceipt(message *nats.Msg, receipt natsJobC
 		return
 	}
 	defer tx.Rollback()
+	var outboxPayload string
+	if err:=tx.QueryRowContext(ctx,`SELECT payload_json FROM nats_message_outbox
+		WHERE message_id=? AND job_id=? AND device_id=? AND message_type=?`,
+		receipt.MessageID,receipt.JobID,receipt.DeviceID,natsJobCancelType).Scan(&outboxPayload);err!=nil {
+		log.Printf("ignore unknown NATS cancellation receipt %s: %v",receipt.MessageID,err)
+		return
+	}
+	expected,err:=decodeNATSJobCancelMessage([]byte(outboxPayload))
+	if err!=nil||expected.MessageID!=receipt.MessageID||expected.RequestID!=receipt.RequestID||
+		expected.JobID!=receipt.JobID||expected.DeviceID!=receipt.DeviceID||expected.ClaimID!=receipt.ClaimID {
+		log.Printf("reject NATS cancellation receipt with mismatched outbox/request/claim identity %s",receipt.MessageID)
+		return
+	}
 	updatedAt:=time.Now().UTC().Format(time.RFC3339Nano)
 	result,err:=tx.ExecContext(ctx,`UPDATE nats_message_outbox
 		SET status='acknowledged',acknowledged_at=?,updated_at=?,last_error=''
