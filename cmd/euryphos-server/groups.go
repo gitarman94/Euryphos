@@ -43,7 +43,7 @@ var groupFields = map[string]bool{
 func validGroupRules(rules []groupRule) bool {
 	if len(rules)==0 || len(rules)>20 { return false }
 	for _, rule := range rules {
-		if !groupFields[rule.Field] || rule.Value=="" || len(rule.Value)>512 { return false }
+		if !groupFields[rule.Field] || strings.TrimSpace(rule.Value)=="" || len(rule.Value)>512 { return false }
 		switch rule.Operator { case "eq","ne","contains","starts_with","ends_with": default: return false }
 	}
 	return true
@@ -132,8 +132,9 @@ func (s *Server) refreshDynamicMemberships(ctx context.Context, tx *sql.Tx, devi
 
 func (s *Server) listGroups(w http.ResponseWriter, r *http.Request) {
 	rows,err:=s.db.QueryContext(r.Context(),`SELECT g.id,g.name,g.description,g.group_type,g.match_operator,g.rules_json,
-		g.created_at,g.updated_at,count(m.device_id)
+		g.created_at,g.updated_at,count(d.id)
 		FROM machine_groups g LEFT JOIN device_group_memberships m ON m.group_id=g.id
+		LEFT JOIN devices d ON d.id=m.device_id AND d.merged_into IS NULL
 		GROUP BY g.id ORDER BY g.name COLLATE NOCASE`)
 	if err!=nil { write(w,http.StatusInternalServerError,response{"error":"group_read_failed"});return }
 	defer rows.Close()
