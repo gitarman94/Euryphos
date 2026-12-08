@@ -9,63 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gitarman94/euryphos/internal/signing"
 )
-
-const signedDeliveryExpiryCapability = "signed-delivery-expiry-v1"
-const agentCapabilitiesHeader = "X-Euryphos-Agent-Capabilities"
-
-type deviceMTLSAuthenticatedDeviceIDKey struct{}
-
-func deviceMTLSAuthenticatedDeviceID(r *http.Request) string {
-	if r == nil {
-		return ""
-	}
-	deviceID, _ := r.Context().Value(deviceMTLSAuthenticatedDeviceIDKey{}).(string)
-	if deviceID == "" || deviceID != r.PathValue("id") {
-		return ""
-	}
-	return deviceID
-}
-
-func agentSupportsSignedDeliveryExpiry(r *http.Request) bool {
-	if deviceMTLSAuthenticatedDeviceID(r) == "" {
-		return false
-	}
-	for _, capability := range strings.Split(r.Header.Get(agentCapabilitiesHeader), ",") {
-		if strings.TrimSpace(capability) == signedDeliveryExpiryCapability {
-			return true
-		}
-	}
-	return false
-}
-
-func (s *Server) requireSignedDeliveryCapability(w http.ResponseWriter, r *http.Request) bool {
-	if !agentSupportsSignedDeliveryExpiry(r) {
-		write(w, http.StatusUpgradeRequired, response{
-			"error": "agent_upgrade_required",
-			"required_capability": signedDeliveryExpiryCapability,
-			"message": "This Server has delivery expiry enabled; use an Agent with the signed delivery expiry capability over device mTLS.",
-		})
-		return false
-	}
-	return true
-}
-
-func (s *Server) signClaimDeliveryExpiry(ctx context.Context, tx *sql.Tx,
-	deviceID, jobID, claimID string, expiresAt time.Time) (signedInstructionExpiry, error) {
-	manifest := signing.InstructionExpiryManifest{
-		Version: 1,
-		DeviceID: deviceID,
-		JobID: jobID,
-		ClaimID: claimID,
-		ExpiresAt: expiresAt.UTC().Format(time.RFC3339Nano),
-	}
-	if s != nil && s.testInstructionExpirySigner != nil {
-		return s.testInstructionExpirySigner(ctx, tx, manifest)
-	}
-	return signActiveInstructionExpiryWithTx(ctx, tx, manifest)
-}
 
 // expireUnacceptedDeliveryClaims retires only unaccepted deliveries whose
 // Server-issued absolute deadline has elapsed. A durable acceptance always
