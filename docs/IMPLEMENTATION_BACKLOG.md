@@ -22,7 +22,7 @@
 | **Agent privilege and data** | Linux root / Windows SYSTEM service without user prompts; collected/exchanged Agent data stored in encrypted local database file(s) |
 | **Endpoint platforms** | Windows 10+, Windows Server 2016+, Debian/Arch/Fedora families and derivatives; macOS deferred |
 | **Scale** | Small co-located deployments through more than one million endpoints; measurable capacity and latency targets still require testing |
-| **Deployment topology** | Master, SQL and NATS are independent components and may be co-located or separated in any supported combination; optional external SNI-aware L4 load balancing uses NATS TLS passthrough. Current Setup still supports Master + local SQLite + optional local NATS only |
+| **Deployment topology** | Master, SQL and NATS are independent components and may be co-located or separated in any supported combination; optional external SNI-aware L4 load balancing uses NATS TLS passthrough. Current Setup is limited to one Master + local SQLite + local NATS; the broker is required by the target architecture, but the installer still leaves Master NATS activation disabled by default |
 | **Next major engineering outcome** | Finish remaining P0.3 signer trust-refresh/revocation, Debian 13 Setup qualification and offline-trust-age owner decision (#96); NATS bootstrap installer wiring (#53); configurable certificate renewal (#106 / Agent #47); Debian 13/systemd qualification (#22); interrupted-job outcome semantics (Agent #48); CRL runtime lifecycle (#107); and common group targeting (#54). Then P0.4 first-class Instructions/Tasks/Actions/Policies, P3.1.1e check-in/policy sync and P3.1.1f scale/failure qualification, begin regression inventory and readiness work under [P9.0 / issue #108](https://github.com/gitarman94/Euryphos/issues/108) now; product tuning follows once repeatable regression baselines and platform qualification exist. |
 
 **How to use this backlog:** the checkpoint and P-sections define status, scope, dependencies and acceptance. GitHub PRs/commits hold implementation history; the [Project Handoff](PROJECT_HANDOFF.md) holds only current source-level boundaries and continuation notes.
@@ -34,7 +34,7 @@
 - **P0.3.1 / #95 complete:** Server/Agent signed expiry, claim-bound durable acceptance, deterministic before/at/after boundary tests and paired pinned-NATS lost-receipt/restart/replay qualification are merged and CI-green. Server #95 is closed.
 - **P0.3.2 / #96 in qualification:** protected ML-DSA-87 signer custody, trust registry/distribution, Agent encrypted trust sync/verification, Server acceptance enforcement and Setup registration/activation/rotation/revocation workflow are merged (Server #98–#104, #111; Agent #41–#44). Agent PR #52 is now merged and its Go, Windows process-tree and supply-chain checks passed; it covers authenticated trust removal, claim rejection, encrypted-journal restart and stale-key reintroduction rejection. Remaining: pair a real Server rotation/revocation with the Agent's actual trust refresh/claim path, qualify Setup on Debian 13 and obtain the owner decision on maximum offline trust age.
 - **Transport boundary:** NATS WSS/device identity, outbox/inbox, results/progress/leases, Force Cancel and bootstrap CLI are implemented. The standard Linux installer still defaults to HTTPS bootstrap (#53); claim/start, presence and inventory still use transitional HTTPS. Public WSS, final XML config and logical check-in/policy sync remain open.
-- **Current constraints:** the supported deployment remains Master + local SQLite + optional local NATS. Generic `jobs/job_targets` is transitional; first-class Instructions, Questions, Actions, Tasks, Policies, Deployments and Results remain P0.4.
+- **Current constraints:** the required deployment baseline is Master + SQL + NATS; the current all-in-one profile is intended to co-locate Master, local SQLite and NATS. Generic `jobs/job_targets` is transitional; first-class Instructions, Questions, Actions, Tasks, Policies, Deployments and Results remain P0.4.
 - **Next order:** #96 residual P0.3 acceptance; then #53, #106/Agent #47, #22, Agent #48, #107 and #54. P9.0/#108 regression inventory proceeds in parallel. Product tuning follows stable regression and reference-host baselines.
 - **Status:** early development, not production-ready. Use the Current Work Queue and open GitHub issues as the active task list; merged PRs are implementation history, not outstanding work.
 
@@ -60,7 +60,7 @@ This is not a full-rewrite authorization and is no longer a hard gate in front o
 2. Migrate claim acquisition, start acknowledgement, ordinary presence and inventory from HTTPS to versioned NATS flows with durable, idempotent retry/recovery [P3.1.1e].
 3. Keep WSS loopback-only until Setup provisions public DNS/SAN, trust, listener exposure and external routing.
 4. Qualify service ownership, activation/recovery, WSS/mTLS, auth-callout and ACLs on disposable Debian 13/systemd [#22].
-5. Keep supported topology at Master + local SQLite + optional local NATS. Remote SQL/broker, HA and cluster choices stay disabled until their install, trust, health, upgrade, rollback and recovery lifecycle is complete.
+5. Keep NATS required in every supported profile. The current reference profile co-locates Master + local SQLite + NATS; remote SQL/broker placement, HA and clusters stay unavailable until their install, trust, health, upgrade, rollback and recovery lifecycle is complete. Remote SQL/broker, HA and cluster choices stay disabled until their install, trust, health, upgrade, rollback and recovery lifecycle is complete.
 6. Preserve outbound-only Agent access, per-device identity/subjects, strict certificate verification and no Agent-to-Agent, inbound listener or relay/proxy behavior.
 
 Transport or privilege changes require negative-path and restart/replay regression coverage; use live pinned-NATS and disposable-host evidence where appropriate.
@@ -155,7 +155,7 @@ These requirements define the intended product; they do not describe capabilitie
 
 **Important:** the backlog still contains implementation and qualification work for much of this scope. Owner approval of a requirement must never be reported as implementation, test completion or production qualification.
 
-- **Component-independent deployment (DEC-087):** Master, SQL database and NATS are independently deployable roles. Any supported combination of co-location and separation is valid; all three may run together, each may run separately, or two may share a host while the third is remote. The deployment environment determines placement. This is one product architecture, not separate small/enterprise editions. The current embedded SQLite implementation remains local-only; remote SQL requires a supported client/server backend and is not yet implemented. An external SNI-aware L4 load balancer is optional and can distribute new Agent TLS connections across a NATS pool using TLS passthrough.
+- **Component-independent deployment (DEC-087):** Master, SQL database and NATS are required roles in every supported deployment. Their placement is independent: the all-in-one profile co-locates Master + local SQLite + NATS; larger supported profiles may separate SQL and/or the NATS broker tier, with NATS pools/clusters as the measured scale requirement demands. Co-location never makes the broker optional. This is one product architecture, not separate small/enterprise editions. The current embedded SQLite implementation remains local-only; remote SQL and remote/clustered broker placement are not yet implemented. An external SNI-aware L4 load balancer may distribute Agent TLS connections across a qualified NATS pool using TLS passthrough.
 
 ## Authority and product workflow
 
@@ -220,7 +220,7 @@ Setup handles deployment operations; Maintenance handles ongoing server administ
 - **Agent:** separate Go service; Windows/Linux inventory foundations, initial system actions, Linux apt/dnf/pacman patching, encrypted SQLite journal and device identity.
 - **Transport:** NATS WSS is implemented for enrollment, work notifications, results, progress and leases. Standard installer bootstrap plus claim/start/presence/inventory still use transitional HTTPS.
 - **Security:** strict DNS/PKIX + SPIFFE on qualified NATS paths; protected ML-DSA-87 signer lifecycle foundation and signed expiry. paired Server/Agent signer-revocation qualification, Debian 13 Setup qualification, the offline-trust-age owner decision and CRL runtime remain.
-- **Deployment:** Master + local SQLite + optional local NATS only. Public WSS, remote placements and HA remain disabled pending full Setup lifecycle.
+- **Deployment:** intended all-in-one profile is Master + local SQLite + required local NATS. The current installer still disables the Master NATS client by default; issue #22 must close that gap. Public WSS, remote placements and HA remain unqualified pending full Setup lifecycle.
 - **Product model:** generic jobs are transitional. First-class Questions, Actions, Tasks, Policies, Deployments and Results plus common targeting remain.
 - **Qualification:** CI is not disposable-host, full platform or scale evidence. Follow P9 for gates.
 
@@ -228,7 +228,7 @@ Setup handles deployment operations; Maintenance handles ongoing server administ
 ## P1 — Separate Setup, Maintenance and fleet management
 
 ### P1.2 Additional topology and deployment-profile support
-- Current executable profile: one Master with embedded SQLite and optional local NATS. Dedicated remote SQL/NATS placement is not yet supported; do not advertise it as selectable in Setup.
+- Current executable code still permits one Master with embedded SQLite and NATS disabled; this is a transitional brokerless mode, not an approved supported deployment profile. The required reference profile is one Master + local SQLite + local NATS. Dedicated remote SQL/NATS placement remains unsupported; do not advertise it as selectable in Setup.
 - Keep Custom and all unimplemented component-placement choices disabled. Enable a choice only after its installer, runtime integration, certificate/trust handling, health checks, update path and rollback behavior are implemented and tested together.
 - With local NATS runtime already implemented, add dedicated remote broker placement and a supported external database backend only after their identities, trust, installers, health checks and recovery paths exist.
 - Complete multi-node validation for DNS, package-repository and inter-node connectivity, resource capacity, certificate trust and component/version compatibility before any host is mutated.
@@ -283,7 +283,7 @@ The P1.6 implementation sequence advances this platform-independent PKI/TLS work
 
 ### P3.1 Internal NATS messaging and broker placement
 - **Implemented:** NATS Server v2.15.3 packaging/service, protected role-separated configuration, Master mTLS client, authorized health-probe round trip, Setup activation/recovery transactions and narrow subject ACL.
-- NATS is the persistent Agent message switch and an independently scalable broker tier. Small deployment may co-locate Master, local SQLite and NATS; larger deployments separate broker nodes/clusters from the Master.
+- NATS is a mandatory persistent Agent message switch and independently scalable broker tier at every deployment size. Small installations co-locate Master, local SQLite and NATS on one host. Larger installations may separate or cluster the broker tier; only placement changes, never the requirement to use NATS.
 - **Remaining:** implement Agent-facing WSS/TLS listener on TCP 443, DEC-088 TLS 1.3/PQC profile, standard DNS SAN + exact SPIFFE verification, per-device mTLS/revocation, restricted bootstrap, per-device subjects, Master publishers/subscribers, external broker advertisement, NATS gateways/optional leaf nodes, health monitoring, reconnect/replay and qualification.
 - Keep SQLite or the selected supported SQL backend as the durable source of truth for business state. Broker messages must not be treated as proof that an operation was received or completed.
 - **OWNER-APPROVED TARGET (DEC-053, Agent edge transport refined by DEC-085):** Agents connect outbound to NATS over WSS/TLS on TCP 443 using unique revocable device identities and strict per-device subject permissions. The Master publishes commands/jobs/policies and consumes Agent events/results through NATS. Private Server-to-broker and broker-cluster links use native NATS/TLS. No polling or inbound endpoint connections.
@@ -294,21 +294,23 @@ The P1.6 implementation sequence advances this platform-independent PKI/TLS work
 
 **Implemented:** restricted NATS enrollment/auth-callout; Server-assigned UUID and device certificate issuance; outbound device-mTLS WSS; per-device subject ACLs; SQL outbox/Core NATS wake-ups; encrypted Agent inbox/deduplication; correlated results, progress and running leases; durable acceptance; signed expiry; Force Cancel. Actual Agent/Server paths have pinned NATS 2.15.3 integration coverage.
 
-**Remaining transport gaps:** standard Linux installer still defaults to HTTPS bootstrap [#53]. Claim acquisition, start acknowledgement, ordinary presence and inventory also remain HTTPS. The WSS listener is loopback-only pending Setup-managed public FQDN/DNS SAN, trust and external ingress. Do not add an inbound Agent listener or native NATS exposure to endpoint networks.
+**Remaining transport gaps:** standard Linux installer still defaults to HTTPS bootstrap [#53]; the Master NATS client is disabled by default and may start without a broker (#22); claim acquisition, start acknowledgement, ordinary presence, inventory and some dedicated device-mTLS requests still use HTTPS. These are transitional bypasses, not supported final paths. The WSS listener is loopback-only pending Setup-managed public FQDN/DNS SAN, trust and external ingress. Do not add an inbound Agent listener or native NATS exposure to endpoint networks.
 
 **P3.1.1e — logical check-in, policy sync and event delivery**
-1. Define versioned NATS contracts for check-in reconciliation, information requests, policy revisions, renewal eligibility, device-fact changes and queued state/results.
-2. Push urgent requests and changed policies immediately; scheduled check-in reconciles state. Use stable IDs, encrypted local persistence, idempotent acknowledgements and restart replay.
-3. Verify policy signature, target, schema and resource limits before atomic activation. Policy language/runtime and execution context remain owner decisions.
-4. Finalize XML Agent configuration and safe migration from JSON: broker/trust, bootstrap, intervals/jitter, privacy controls and credential handling.
-5. Bound downloads, retries, concurrency and queue pressure; pace non-urgent fleet rollouts.
+1. Define versioned NATS contracts for check-in reconciliation, information requests, policy revisions, certificate/signer trust refresh, renewal eligibility, device-fact changes and queued state/results.
+2. Move claim acquisition, start acknowledgement, ordinary presence, inventory, acceptance/claim resolution and remaining Agent device-mTLS API operations onto NATS. Push urgent requests and changed policies immediately; scheduled check-in reconciles state.
+3. Make NATS the only Agent management/data-plane transport. Do not retain Agent-to-Master HTTPS fallback for broker loss; persist work locally and retry/replay through NATS with stable IDs, durable acknowledgements and idempotency. HTTPS remains for browser/admin/Setup ingress only.
+4. Verify policy signature, target, schema and resource limits before atomic activation. Policy language/runtime and execution context remain owner decisions.
+5. Finalize XML Agent configuration and safe migration from JSON: required broker address/trust, NATS bootstrap, intervals/jitter, privacy controls and credential handling.
+6. Bound downloads, retries, concurrency and queue pressure; pace non-urgent fleet rollouts.
+7. Add negative tests proving the Agent cannot silently send management work through the Server HTTPS/device-mTLS API when the NATS path is unavailable or misconfigured.
 
 **P3.1.1f — scale and failure qualification**
 - Measure session count, reconnect waves, event/result throughput, inventory ingestion, queue pressure, resource use and p50/p95/p99 latency.
 - Inject Agent, Master, NATS and SQLite restart/loss, duplicate/stale events, lost acknowledgements, offline Agents and slow subscribers.
 - Test representative fleet sizes and report recovery time and measured capacity. The >1M objective is not a current capacity claim.
 
-**Topology:** current supported setup remains Master + local SQLite + optional local NATS. Remote SQL, remote brokers, cluster/gateway/leaf topology and HA require full Setup trust, health, upgrade, rollback and recovery.
+**Topology:** every supported deployment requires Master + SQL + NATS. The current reference/all-in-one profile co-locates Master + local SQLite + local NATS. Remote SQL, remote broker placement, cluster/gateway/leaf topology and HA change component placement, not NATS's required role, and remain unavailable until full Setup trust, health, upgrade, rollback and recovery are qualified.
 
 ### P3.2 Database abstraction and external backend
 - Keep SQLite as the zero-setup all-in-one default.
