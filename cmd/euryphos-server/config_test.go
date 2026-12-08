@@ -114,3 +114,34 @@ func TestConfigManagerReadsDirectDatabaseEditsAfterReload(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	if value != 60 { t.Fatalf("direct database override = %d, want 60", value) }
 }
+
+func TestDeliveryTTLIsDisabledByDefaultAndRequiresExplicitPositiveSeconds(t *testing.T) {
+	db, ctx := newConfigTestDB(t)
+	manager, err := NewConfigManager(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := manager.String(ctx, "jobs.delivery_ttl_seconds")
+	if err != nil || raw != "" {
+		t.Fatalf("default delivery TTL = %q, err=%v; want disabled/empty", raw, err)
+	}
+	for _, invalid := range []string{"0", "-1", "1.5", " 30", "30 ", "not-seconds", "9223372037"} {
+		if _, err := manager.Set(ctx, "jobs.delivery_ttl_seconds", invalid, "test-admin"); err == nil {
+			t.Errorf("accepted invalid delivery TTL %q", invalid)
+		}
+	}
+	if _, err := manager.Set(ctx, "jobs.delivery_ttl_seconds", "900", "test-admin"); err != nil {
+		t.Fatalf("set explicit delivery TTL: %v", err)
+	}
+	raw, err = manager.String(ctx, "jobs.delivery_ttl_seconds")
+	if err != nil || raw != "900" {
+		t.Fatalf("configured delivery TTL = %q, err=%v; want 900", raw, err)
+	}
+	if _, err := manager.Set(ctx, "jobs.delivery_ttl_seconds", "", "test-admin"); err != nil {
+		t.Fatalf("disable delivery TTL: %v", err)
+	}
+	raw, err = manager.String(ctx, "jobs.delivery_ttl_seconds")
+	if err != nil || raw != "" {
+		t.Fatalf("disabled delivery TTL = %q, err=%v; want empty", raw, err)
+	}
+}
