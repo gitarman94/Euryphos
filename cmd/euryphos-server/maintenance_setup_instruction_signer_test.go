@@ -146,9 +146,10 @@ func TestSetupInstructionSignerLifecycleRegistersActivatesRotatesAndRevokes(t *t
 	if registeredEvents!=2||activatedEvents!=2||revokedEvents!=1{
 		t.Fatalf("audit counts register=%d activate=%d revoke=%d",registeredEvents,activatedEvents,revokedEvents)
 	}
-	var actorID string
+	var actorID, expectedActor string
 	if err:=db.QueryRow("SELECT actor_id FROM audit_log WHERE event_type='security.instruction_signing_key.registered' ORDER BY id LIMIT 1").Scan(&actorID);err!=nil{t.Fatal(err)}
-	if actorID!="handoff-admin-test"{t.Fatalf("Setup signer audit actor=%q; want admin handoff owner",actorID)}
+	if err:=db.QueryRow("SELECT created_by FROM setup_handoffs").Scan(&expectedActor);err!=nil{t.Fatal(err)}
+	if actorID==""||actorID!=expectedActor{t.Fatalf("Setup signer audit actor=%q; handoff owner=%q",actorID,expectedActor)}
 	_ = server
 }
 
