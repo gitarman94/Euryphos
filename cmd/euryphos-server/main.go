@@ -2588,9 +2588,8 @@ func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 		SET status = 'queued', claim_id = NULL, delivery_expires_at = NULL, updated_at = CURRENT_TIMESTAMP
 		WHERE device_id = ? AND status = 'received' AND accepted_at IS NULL
 			AND updated_at < datetime('now', ?)
-			AND (delivery_expires_at IS NULL OR julianday(delivery_expires_at) > julianday(?))
 			AND job_id IN (SELECT id FROM jobs WHERE status IN ('queued', 'running'))`,
-		deviceID, fmt.Sprintf("-%d minutes", receiveLeaseMinutes), now.Format(time.RFC3339Nano))
+		deviceID, fmt.Sprintf("-%d minutes", receiveLeaseMinutes))
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "job_lease_recovery_failed"})
 		return
