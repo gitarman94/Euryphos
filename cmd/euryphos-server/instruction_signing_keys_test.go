@@ -1,10 +1,11 @@
 package main
 
 import (
+	"context"
 	"crypto/mldsa"
 	"crypto/sha256"
-	"crypto/x509"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -13,8 +14,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"context"
 )
 
 func TestInstructionSigningKeyRegistryLifecycleAndAudit(t *testing.T) {
