@@ -78,7 +78,7 @@ Transport or privilege changes require negative-path and restart/replay regressi
 - Preserve private-key isolation and actor audit attribution. Never distribute or back up signer private seeds.
 - Keep delivery TTL separate from execution timeout and result retention.
 
-P0.3 closes only after #96's Agent trust/revocation regression, reference-host Setup qualification and explicit offline-trust policy decision pass. Force Cancel host/race qualification is tracked separately.
+P0.3 closes only after real Server+Agent signer-revocation/claim-path qualification, reference-host Setup qualification and the explicit offline-trust policy decision pass. Force Cancel host/race qualification is tracked separately.
 
 ### P0.4 — Rework existing data model and operator interface
 - Current Server schema centers on transitional generic `jobs/job_targets/job_alerts` rather than the complete first-class Questions, Actions, Tasks, Policies, Deployments and Results model with shared revisions. Signed delivery expiry and Force Cancel are implemented against the transitional job-target model; preserve those protections when moving to first-class objects rather than rebuilding or dropping them.
@@ -219,7 +219,7 @@ Setup handles deployment operations; Maintenance handles ongoing server administ
 - **Server:** Go + local SQLite in the supported single-host profile; HTTPS Console/API/Setup; inventory/history, groups, jobs, audit, PKI and Maintenance foundations.
 - **Agent:** separate Go service; Windows/Linux inventory foundations, initial system actions, Linux apt/dnf/pacman patching, encrypted SQLite journal and device identity.
 - **Transport:** NATS WSS is implemented for enrollment, work notifications, results, progress and leases. Standard installer bootstrap plus claim/start/presence/inventory still use transitional HTTPS.
-- **Security:** strict DNS/PKIX + SPIFFE on qualified NATS paths; protected ML-DSA-87 signer lifecycle foundation and signed expiry. Setup activation/trust freshness, paired P0.3 qualification and CRL runtime remain.
+- **Security:** strict DNS/PKIX + SPIFFE on qualified NATS paths; protected ML-DSA-87 signer lifecycle foundation and signed expiry. paired Server/Agent signer-revocation qualification, Debian 13 Setup qualification, the offline-trust-age owner decision and CRL runtime remain.
 - **Deployment:** Master + local SQLite + optional local NATS only. Public WSS, remote placements and HA remain disabled pending full Setup lifecycle.
 - **Product model:** generic jobs are transitional. First-class Questions, Actions, Tasks, Policies, Deployments and Results plus common targeting remain.
 - **Qualification:** CI is not disposable-host, full platform or scale evidence. Follow P9 for gates.
