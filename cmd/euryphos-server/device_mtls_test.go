@@ -248,7 +248,7 @@ func TestDeviceMTLSCRLDistributionFailsClosedForStaleOrMalformedCRL(t *testing.T
 	request := newDeviceMTLSRequest(deviceID, cert, true)
 
 	staleCRL, err := pki.CreateCertificateRevocationList(cert.issuerPEM, cert.intermediateKey, nil,
-		big.NewInt(2), now.Add(-2*time.Hour), now.Add(-time.Hour))
+		big.NewInt(2), now.Add(-2*time.Minute), now.Add(-time.Minute))
 	if err != nil { t.Fatal(err) }
 	server.deviceMTLSRevocationMaterial = func() ([]byte, []byte, error) {
 		return cert.issuerPEM, staleCRL, nil
