@@ -654,6 +654,51 @@ func (a *setupApp) activateMasterNATS(w http.ResponseWriter, r *http.Request) {
 	writeSetupPKIJSON(w, http.StatusOK, result)
 }
 
+type setupMasterNATSInspection struct {
+	JournalPending     bool   `json:"journal_pending"`
+	EnvironmentEnabled bool   `json:"environment_enabled"`
+	Service            string `json:"service"`
+	UnitFileState      string `json:"unit_file_state"`
+	ActiveState        string `json:"active_state"`
+	Messaging          string `json:"messaging"`
+	ServerFingerprint  string `json:"server_fingerprint"`
+	ClientFingerprint  string `json:"client_fingerprint"`
+}
+
+func (inspection setupMasterNATSInspection) ready() bool {
+	return !inspection.JournalPending &&
+		inspection.EnvironmentEnabled &&
+		inspection.Service == "euryphos.service" &&
+		inspection.UnitFileState == "enabled" &&
+		inspection.ActiveState == "active" &&
+		inspection.Messaging == "nats-mtls"
+}
+
+func readSetupMasterNATSInspection(client *ssh.Client, useSudo bool) (setupMasterNATSInspection, error) {
+	var result setupMasterNATSInspection
+	output, err := runSetupPKIHelper(client, "inspect-master-nats", useSudo, []byte("{}"), 8<<10)
+	if err != nil {
+		return result, err
+	}
+	if err := decodeSetupPKIJSON(bytes.NewReader(output), &result); err != nil {
+		return result, fmt.Errorf("remote helper returned an invalid Master NATS inspection receipt: %w", err)
+	}
+	if result.Service != "euryphos.service" ||
+		(result.Messaging != "unknown" && result.Messaging != "disabled" && result.Messaging != "nats-mtls") ||
+		(result.JournalPending && (!validSetupPKIFingerprint(result.ServerFingerprint) || !validSetupPKIFingerprint(result.ClientFingerprint))) {
+		return result, errors.New("remote helper returned an unexpected Master NATS inspection receipt")
+	}
+	return result, nil
+}
+
+func validSetupPKIFingerprint(value string) bool {
+	if len(value) != 64 {
+		return false
+	}
+	decoded, err := hex.DecodeString(value)
+	return err == nil && len(decoded) == 32
+}
+
 func (a *setupApp) inspectMasterNATS(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength > 0 {
 		var request struct{}
@@ -667,29 +712,9 @@ func (a *setupApp) inspectMasterNATS(w http.ResponseWriter, r *http.Request) {
 		writeSetupPKIError(w, http.StatusConflict, err)
 		return
 	}
-	output, err := runSetupPKIHelper(client, "inspect-master-nats", useSudo, []byte("{}"), 8<<10)
+	result, err := readSetupMasterNATSInspection(client, useSudo)
 	if err != nil {
 		writeSetupPKIError(w, http.StatusBadGateway, err)
-		return
-	}
-	var result struct {
-		JournalPending bool `json:"journal_pending"`
-		EnvironmentEnabled bool `json:"environment_enabled"`
-		Service string `json:"service"`
-		UnitFileState string `json:"unit_file_state"`
-		ActiveState string `json:"active_state"`
-		Messaging string `json:"messaging"`
-		ServerFingerprint string `json:"server_fingerprint"`
-		ClientFingerprint string `json:"client_fingerprint"`
-	}
-	if err := decodeSetupPKIJSON(bytes.NewReader(output), &result); err != nil {
-		writeSetupPKIError(w, http.StatusBadGateway, fmt.Errorf("remote helper returned an invalid Master NATS inspection receipt: %w", err))
-		return
-	}
-	if result.Service != "euryphos.service" ||
-		(result.Messaging != "unknown" && result.Messaging != "disabled" && result.Messaging != "nats-mtls") ||
-		(result.JournalPending && (result.ServerFingerprint == "" || result.ClientFingerprint == "")) {
-		writeSetupPKIError(w, http.StatusBadGateway, errors.New("remote helper returned an unexpected Master NATS inspection receipt"))
 		return
 	}
 	writeSetupPKIJSON(w, http.StatusOK, result)

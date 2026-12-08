@@ -8,6 +8,39 @@ import (
 	"github.com/gitarman94/euryphos/internal/pki"
 )
 
+func TestSetupMasterNATSReadinessRequiresCompleteHealthyActivation(t *testing.T) {
+	base := setupMasterNATSInspection{
+		EnvironmentEnabled: true,
+		Service: "euryphos.service",
+		UnitFileState: "enabled",
+		ActiveState: "active",
+		Messaging: "nats-mtls",
+	}
+	if !base.ready() {
+		t.Fatal("complete healthy NATS mTLS activation was not considered ready")
+	}
+	tests := []struct {
+		name string
+		change func(*setupMasterNATSInspection)
+	}{
+		{name: "pending recovery journal", change: func(v *setupMasterNATSInspection) { v.JournalPending = true }},
+		{name: "disabled environment", change: func(v *setupMasterNATSInspection) { v.EnvironmentEnabled = false }},
+		{name: "wrong service", change: func(v *setupMasterNATSInspection) { v.Service = "other.service" }},
+		{name: "disabled unit", change: func(v *setupMasterNATSInspection) { v.UnitFileState = "disabled" }},
+		{name: "inactive service", change: func(v *setupMasterNATSInspection) { v.ActiveState = "inactive" }},
+		{name: "missing mTLS messaging", change: func(v *setupMasterNATSInspection) { v.Messaging = "disabled" }},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			inspection := base
+			test.change(&inspection)
+			if inspection.ready() {
+				t.Fatal("incomplete or unhealthy NATS activation was considered ready")
+			}
+		})
+	}
+}
+
 func TestSetupMasterBrowserIdentityRequiresExactMasterSANs(t *testing.T) {
 	identity, err := setupMasterBrowserIdentity(
 		[]string{" console.example.test ", "admin.example.test"},

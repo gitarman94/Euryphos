@@ -102,7 +102,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="muted">Deployment</div><div>Single-node Basic</div>
 <div class="muted">Master</div><div>Install Euryphos Master service</div>
 <div class="muted">Database</div><div>Embedded local SQLite</div>
-<div class="muted">NATS</div><div>Not installed in this build</div>
+<div class="muted">NATS</div><div>Pinned NATS Server v2.15.3 is installed; disabled until controlled mTLS activation</div>
 <div class="muted">Initial transport</div><div>SSH from workstation</div>
 <div class="muted">Manifest</div><div>Written to the Master after successful installation</div>
 </div>
@@ -111,6 +111,10 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 </section>
 
 <section id="admin" class="hidden">
+<h2>Required NATS activation</h2>
+<p class="help">The base Master service is installed first, but that does not make the deployment ready. Before creating the first administrator, configure and activate the pinned NATS broker and the Master mTLS client in the PKI section below. The readiness check requires an enabled and active broker connection, messaging=nats-mtls, and no interrupted activation journal. There is no HTTPS fallback.</p>
+<div id="admin-nats-readiness" class="notice warn">NATS readiness has not been checked. First-administrator creation is locked until the live remote state passes inspection.</div>
+<div class="actions"><button id="admin-nats-inspect-button" class="secondary" onclick="inspectFirstRunNATSReadiness()">Inspect NATS readiness</button></div>
 <h2>Create the primary server administrator</h2><p class="help">The first Euryphos administrator is created here, during initial Setup. The Main Console will not provide this first-run setup flow.</p>
 <div class="grid">
 <div class="field full"><label for="admin-username">Administrator username</label><input id="admin-username" minlength="3" maxlength="64" autocomplete="username" placeholder="euryphos-admin"></div>
@@ -118,7 +122,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="field"><label for="admin-password-confirm">Confirm password</label><input id="admin-password-confirm" type="password" minlength="15" maxlength="1024" autocomplete="new-password"></div>
 </div>
 <div class="notice">The password is sent from this local Setup UI through the encrypted SSH session to the Master’s localhost-only bootstrap API. It is not written to the deployment manifest or remote command line.</div>
-<div class="actions"><button id="admin-create-button" onclick="createPrimaryAdmin()">Create primary administrator</button></div>
+<div class="actions"><button id="admin-create-button" onclick="createPrimaryAdmin()" disabled>Create primary administrator</button></div>
 <div id="admin-result" class="notice hidden"></div>
 </section>
 <section id="progress" class="hidden">
@@ -146,7 +150,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <hr>
 <h2>Internal service identities</h2>
 <p class="help">Provision distinct internal service identities for Master-to-NATS authentication, the NATS server listener, and a future NATS cluster client. Enter the deployment and node IDs exactly as recorded for this deployment. Server identities require DNS/IP SANs; client identities do not use endpoint SANs. Keys are generated and retained on the target Master.</p>
-<div class="notice warn">NATS is installed but remains disabled/stopped by default. Configure the protected single-node mTLS policy only after both Master client and NATS server identities are installed. Activation is a separate fingerprint-confirmed transaction; failed or interrupted activation is rolled back or blocked until explicit recovery. The cluster client slot is preparatory only; multi-node operation remains unavailable.</div>
+<div class="notice warn">NATS is installed but remains disabled/stopped by default. It is required for a ready deployment. Configure the protected single-node mTLS policy only after both Master client and NATS server identities are installed. Activation is a separate fingerprint-confirmed transaction; failed or interrupted activation is rolled back or blocked until explicit recovery. The cluster client slot is preparatory only; multi-node operation remains unavailable.</div>
 <div class="grid">
 <div class="field full"><label for="pki-service-role">Internal service role</label><select id="pki-service-role">
 <option value="master|internal_service_client">Master → NATS client identity</option>
@@ -1733,8 +1737,8 @@ async function refreshStatus(){
   document.getElementById("logs").textContent=(s.logs||[]).join(String.fromCharCode(10))||"No installer output yet.";
   const box=document.getElementById("install-state");
   if(s.installing)box.textContent="Installation is running on "+(s.target.host||"the remote server")+".";
-  else if(s.installed && s.admin_created){box.className="notice good";box.textContent="Installation completed and the primary administrator has been created.";clearInterval(pollHandle)}
-  else if(s.installed){box.className="notice good";box.textContent="Installation completed and remote Master health check passed. Create the primary administrator to finish Setup.";clearInterval(pollHandle);show("admin");step(4)}
+  else if(s.installed && s.admin_created){box.className="notice good";box.textContent="NATS mTLS readiness was verified and the primary administrator has been created.";clearInterval(pollHandle);document.getElementById("pki-panel").classList.remove("hidden")}
+  else if(s.installed){box.className="notice warn";box.textContent="Base Master installation and HTTPS health passed. The deployment is not ready yet: activate the NATS broker and Master mTLS in the PKI section, then inspect readiness before creating the first administrator.";clearInterval(pollHandle);document.getElementById("pki-panel").classList.remove("hidden");show("admin");step(4)}
   else if(s.last_error){box.className="notice bad";box.textContent=s.last_error;clearInterval(pollHandle);document.getElementById("install-button").disabled=false}
  }catch(e){document.getElementById("install-state").textContent=e.message}
 }
@@ -2109,6 +2113,40 @@ async function recoverNATSActivation(){
  }catch(e){status.className="notice bad";status.textContent=e.message}
  finally{button.disabled=false}
 }
+function applyFirstRunNATSReadiness(data,error){
+ const status=document.getElementById("admin-nats-readiness");
+ const createButton=document.getElementById("admin-create-button");
+ if(!status||!createButton)return;
+ const ready=!!data&&data.service==="euryphos.service"&&data.journal_pending!==true&&
+  data.environment_enabled===true&&data.unit_file_state==="enabled"&&
+  data.active_state==="active"&&data.messaging==="nats-mtls";
+ createButton.disabled=!ready;
+ if(error){
+  status.className="notice warn";
+  status.textContent="NATS readiness could not be verified: "+error+". First-administrator creation remains locked; complete the PKI activation and retry inspection.";
+ }else if(ready){
+  status.className="notice good";
+  status.textContent="NATS readiness verified: the Master client is enabled, euryphos.service is active, messaging=nats-mtls, and no activation recovery journal is pending. First-administrator creation is enabled.";
+ }else{
+  status.className="notice warn";
+  status.textContent="Not ready: EURYPHOS_NATS_ENABLED="+(data&&data.environment_enabled?"true":"false")+
+   " · unit="+(data&&data.unit_file_state||"unknown")+
+   " · service="+(data&&data.active_state||"unknown")+
+   " · messaging="+(data&&data.messaging||"unknown")+
+   " · recovery pending="+(data&&data.journal_pending===true?"yes":"no")+
+   ". Complete or recover broker and Master mTLS activation in the PKI section below.";
+ }
+}
+async function inspectFirstRunNATSReadiness(){
+ const button=document.getElementById("admin-nats-inspect-button");
+ button.disabled=true;
+ try{
+  const result=await api("/api/pki/inspect-master-nats",{});
+  applyFirstRunNATSReadiness(result.data||{},null);
+ }catch(e){
+  applyFirstRunNATSReadiness(null,e.message||"remote inspection failed");
+ }finally{button.disabled=false}
+}
 async function inspectMasterNATS(){
  const button=document.getElementById("master-nats-inspect-button");
  const status=document.getElementById("master-nats-activation-status");
@@ -2119,7 +2157,11 @@ async function inspectMasterNATS(){
   if(data.service!=="euryphos.service")throw new Error("The target returned an unexpected Master NATS inspection receipt.");
   status.className=data.journal_pending?"notice warn":"notice";
   status.textContent="Master service: "+data.active_state+" · unit: "+data.unit_file_state+" · EURYPHOS_NATS_ENABLED: "+(data.environment_enabled?"true":"false")+" · messaging health: "+data.messaging+(data.journal_pending?" · RECOVERY REQUIRED; server fingerprint "+data.server_fingerprint+"; client fingerprint "+data.client_fingerprint:" · no pending activation journal");
- }catch(e){status.className="notice bad";status.textContent=e.message}
+  applyFirstRunNATSReadiness(data,null);
+ }catch(e){
+  status.className="notice bad";status.textContent=e.message;
+  applyFirstRunNATSReadiness(null,e.message);
+ }
  finally{button.disabled=false}
 }
 async function activateMasterNATS(){

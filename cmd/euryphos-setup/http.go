@@ -633,6 +633,7 @@ func (a *setupApp) bootstrapAdmin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	client := a.target.client
+	useSudo := a.target.useSudo
 	operationID := a.operationID
 	a.mu.Unlock()
 
@@ -640,7 +641,24 @@ func (a *setupApp) bootstrapAdmin(w http.ResponseWriter, r *http.Request) {
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "the completed installation has no active local Setup operation record"})
 		return
 	}
-	if err := a.setOperationStep(operationID, "primary_admin_bootstrap", "running", "Sending the one-time first-administrator request through the authenticated SSH channel."); err != nil {
+	inspection, err := readSetupMasterNATSInspection(client, useSudo)
+	if err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "could not verify required Master NATS mTLS readiness; inspect and recover the NATS activation in the PKI section before creating the first administrator"})
+		return
+	}
+	if !inspection.ready() {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": fmt.Sprintf("the deployment is not ready for its first administrator: NATS must be enabled and active, the Master mTLS client must report messaging=nats-mtls, and no activation journal may remain (enabled=%t unit=%s active=%s messaging=%s recovery_pending=%t)", inspection.EnvironmentEnabled, inspection.UnitFileState, inspection.ActiveState, inspection.Messaging, inspection.JournalPending)})
+		return
+	}
+	a.mu.Lock()
+	targetStillCurrent := a.installed && a.target != nil && a.target.client == client &&
+		!a.adminCreated && a.operationID == operationID
+	a.mu.Unlock()
+	if !targetStillCurrent {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the Setup target or installation state changed during the NATS readiness check; reconnect and inspect before retrying"})
+		return
+	}
+	if err := a.setOperationStep(operationID, "primary_admin_bootstrap", "running", "NATS broker and Master mTLS readiness were verified; sending the one-time first-administrator request through the authenticated SSH channel."); err != nil {
 		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "could not persist the administrator bootstrap step; no request was sent"})
 		return
 	}
