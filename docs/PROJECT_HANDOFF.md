@@ -102,19 +102,14 @@ Passing a lower level does not imply a higher one. Each regression fix must add 
 
 ## Immediate work order
 
-1. P0.3.2 Debian 13 Setup qualification and owner offline-trust-age decision (#96); live Setup rotation/revocation and Agent restart tests passed (#118/#120).
-2. Reference Debian 13 Setup qualification for signer registration, activation/rotation, revocation, retry and restart (#22/#96).
-3. Obtain the owner decision for maximum offline signer-trust age and fail-closed behavior (#96).
-4. Implement proof-of-possession activation/cutover, rollback and revocation for the already-staged endpoint identity; staged renewal and Server eligibility policy are complete.
-5. Continue P3.1.1e check-in/policy synchronization and the remaining Agent-to-NATS migrations.
-6. Server #54 common device/group target resolver.
-7. P0.4 first-class Instructions/Questions/Actions/Tasks/Policies/Deployments/Results.
-8. P3.1.1e NATS-first check-in/policy sync and XML Agent configuration.
-9. P3.1.1f measured scale/failure testing; then P9 regression maturity and product tuning.
+1. **P0.3.2 / #96:** qualify Setup signer initialization, registration, activation/rotation, revocation, retries and interrupted/restart recovery on the Debian 13 Proxmox CT. Obtain the owner decision on maximum offline signer-trust age and fail-closed behavior; do not invent a default.
+2. **#22 / #53:** complete the separate Debian 13 Master NATS activation, Linux NATS-only installer/package and recovery qualification.
+3. **P0.4:** continue the first-class object model from Instructions to Actions, Tasks, Policies, Deployments and Results; keep Jobs as the execution substrate until replacement semantics are tested.
+4. **Endpoint identity:** implement proof-of-possession activation/cutover, overlap, rollback and old-certificate revocation for the staged renewal identity.
+5. **#107:** obtain the CRL freshness/established-session policy decision and complete Debian 13 qualification.
+6. **P3.1.1e / P9:** migrate remaining Agent operations to versioned NATS check-in/policy-sync contracts and maintain the cross-repository regression inventory.
 
-#107 CRL code is implemented; close it only after the CRL freshness/established-session policy and Debian 13 qualification pass.
-
-Regression coverage starts with every change. Tune only measured bottlenecks. The >1M endpoint goal is not a current performance claim.
+P7.4's shared resolver is implemented for generic Jobs; first-class operation integration remains under P0.4/#54.
 
 ## Decisions and unresolved constraints
 
