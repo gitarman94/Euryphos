@@ -9,12 +9,12 @@ This is the compact engineering handoff. The [Implementation Backlog](IMPLEMENTA
 
 ## Current state
 
-- P0.3 PRs are merged: Server #109/#111 and Agent #49/#52. The documentation cleanup is also merged in Server #115 and Agent #53.
+- P0.3 implementation PRs and documentation cleanup are merged. Remaining P0.3 gates: Debian 13 Setup/installer qualification (#22/#53/#96) and the owner decision on maximum offline signer-trust age (#96).
 - Server open issues: [#22](https://github.com/gitarman94/Euryphos/issues/22), [#53](https://github.com/gitarman94/Euryphos/issues/53), [#54](https://github.com/gitarman94/Euryphos/issues/54), [#96](https://github.com/gitarman94/Euryphos/issues/96), [#107](https://github.com/gitarman94/Euryphos/issues/107), [#108](https://github.com/gitarman94/Euryphos/issues/108). #95 and #106 are closed.
-- P0.4 Instructions slice is on Server main: numbered revisions, explicit dispatch linked to existing Jobs, target provenance, audit history and a console workspace. Go validation/supply-chain/package run [#4682](https://github.com/gitarman94/Euryphos/actions/runs/48176392925) and live NATS integration [#193](https://github.com/gitarman94/Euryphos/actions/runs/48176393043) passed. Tasks, an Action catalog, Policies, Deployments and Results remain open; Jobs are still the execution substrate.
-- Agent issues #47 (staged certificate renewal) and #48 (indeterminate interrupted outcomes) are implemented on main, CI-verified and closed. The later proof-of-possession identity cutover/rollback/revocation is a separate milestone.
-- Both repositories are Go-first. Server uses SQLite for the supported single-host profile. Deployment target is a Debian 13 Proxmox CT; do not add Docker Compose or PostgreSQL.
-- Separate Server and privileged Agent projects. No inbound Agent listener, Agent-to-Agent messaging or arbitrary relay/proxy.
+- P0.4 Instructions are on Server main: numbered revisions, explicit dispatch, target provenance, audit history and a Console workspace. Actions, Tasks, Policies, Deployments and Results remain open; Jobs remain the transitional execution substrate.
+- Agent #47 staged renewal and #48 indeterminate interrupted outcomes are implemented on main and CI-verified. Proof-of-possession cutover/rollback/revocation remains separate work.
+- Both repositories are Go-first. Server uses SQLite for the supported single-host profile. Deployment target is a Debian 13 Proxmox CT; no required Docker Compose or PostgreSQL.
+- Server and privileged Agent remain separate projects. No inbound Agent listener, Agent-to-Agent messaging or arbitrary relay/proxy.
 
 ## Product direction and boundaries
 
@@ -43,30 +43,27 @@ Euryphos is a self-hosted endpoint/fleet management platform for broad device vi
 
 ## P0.3 — current implementation and remaining acceptance
 
-**Implemented on current main:** claim-bound durable acceptance (Server #97 / Agent #40); protected ML-DSA-87 signer custody, root-only initialization and audited trust registry (Server #98–#101); canonical signing and Agent trust synchronization/verification (Server #102–#103 / Agent #41–#43); signed-expiry enforcement (Server #104); device-mTLS capability advertisement (Agent #44); and Setup signer lifecycle through the scoped Maintenance→Setup handoff (Server #111). Private seeds remain only in protected Server PKI storage.
+**Implemented:** claim-bound durable acceptance; protected ML-DSA-87 signer custody and trust registry; signed-expiry enforcement; Agent mTLS trust sync, encrypted persistence and claim verification; and Setup registration, activation, rotation and revocation. Signer private seeds remain in protected Server PKI storage. Delivery TTL stays disabled unless explicitly configured.
 
-**P0.3.1 / Server #95 — COMPLETE and closed.** Server #109 and Agent #49 provide deterministic just-before/at/after expiry tests using injected clocks. The paired pinned-NATS test exercises the actual Agent and Server through lost receipt, restart and replay paths; required Server and Agent workflows passed.
+**P0.3.1 / #95 — complete.** Deterministic expiry-boundary and pinned-NATS lost-receipt/restart/replay coverage are merged.
 
-**P0.3.2 / Server #96 — remaining acceptance**
-- Server #118 exercises Setup registration/activation/rotation/revocation with the actual Agent process and device-mTLS claim path. Server #120 restarts the Agent after revocation and proves the stale claim is still rejected before durable acceptance. Agent #52 covers tombstone persistence; Server #116 covers trust-endpoint filtering. Required Go, live integration and supply-chain workflows passed.
-- Qualify Setup signer initialization, retries and interrupted/restart recovery on the reference Debian 13 Proxmox CT.
-- **Owner decision required:** maximum offline signer-trust age and fail-closed behavior. Do not invent a default. Offline Agents retain their last authenticated snapshot until reconnect.
-- Signer seeds remain only in protected Server PKI storage. Delivery TTL remains disabled unless a positive duration is explicitly configured.
+**P0.3.2 / #96 — remaining acceptance:**
+- Qualify signer initialization, registration, activation/rotation, revocation, retry and interrupted/restart recovery on the Debian 13 Proxmox reference host.
+- Owner decision: maximum offline signer-trust age and fail-closed behavior. Connected Agents refresh revocation state; offline Agents retain their last authenticated snapshot until reconnect. No default is assumed.
 
-P0.3 remains open until Debian 13 Setup qualification and the offline-trust policy decision pass.
+Live tests using the actual Agent process cover Setup rotation/revocation and restart-before-stale-claim delivery. P0.3 closes only after the host qualification and owner decision pass.
 
 ## Current implementation boundaries
 
-- Agent commits [dc1ae10](https://github.com/gitarman94/Euryphos-Agent/commit/dc1ae10db6fae00c6b2b35b82b1d82b30988ec9b) and [da9480](https://github.com/gitarman94/Euryphos-Agent/commit/da948020d831bab2690c2027febdaa6a6067b0b9) switch the Linux installer to NATS-only bootstrap and reload broker settings on repair. Server Setup now exposes the PKI panel after fresh install and blocks first-admin creation until a live inspection confirms enabled/active Master mTLS messaging with no pending activation journal. #22/#53 remain open for Debian 13 Setup/install qualification and recovery evidence.
-- Normal Agent WSS event/result/progress/lease paths are implemented. Claim acquisition, start acknowledgement, ordinary presence heartbeat and inventory synchronization still use transitional HTTPS; migrate them in P3.1.1e.
-- WSS listener is loopback-only. Public broker FQDN/DNS SAN, external ingress and Setup routing are not qualified.
-- NATS Core plus SQL outbox is used for current work/result messaging. Do not claim JetStream business consumers or Object Store package delivery are implemented.
-- Server staged renewal API and DEC-003 policy are implemented: endpoint leaf lifetime defaults to 365 days and `pki.endpoint_certificate_renewal_window_days` defaults to a customer-configurable 90 days. Both are runtime-bound settings exposed by the generic Settings API/UI; the handler reads them for issuance and eligibility, with default-window, customer-override, expired-certificate, mTLS-only and idempotent-retry tests. Agent #47's current-main staged client is implemented and CI-verified: it creates a separate protected identity, uses active-device mTLS, obeys Server eligibility, validates the new chain and all prior-identity metadata, and recovers idempotently without replacing the active identity.
-- CRL runtime code is implemented across Server and Agent: protected monotonic Server storage, audited Setup refresh/revocation, browser/device/NATS TLS checks, and public CRL distribution over device mTLS. Agent persists verified updates and reconnects NATS after a newer CRL. #107 remains open for owner-approved freshness/established-session propagation policy and Debian 13 qualification.
-- Shared `resolveDeviceTargets` handles direct IDs and static/dynamic groups for generic jobs and Instruction dispatch, with deduplication and immutable per-device snapshots. Each device retains direct/group inclusion provenance; job detail API and console show it, and device merge preserves it. P0.4 Instructions now add revision and dispatch history on top. #54 remains open for first-class Question and Policy use plus per-operation history semantics.
-- Agent #48 is implemented and CI-verified: deadline expiry or restart during the persisted `executing` phase reports `indeterminate` with stable error `agent_interrupted_outcome_unknown`; restart during earlier `starting` remains a confirmed pre-execution failure. Server HTTP/NATS results persist and audit this status and aggregate the job as completed-with-errors. The Agent preserves the result through retries and never automatically replays an uncertain action.
-- Windows native process-tree CI passes; complete Server–Agent–broker Windows workflow remains to be qualified. macOS is deferred.
-- Disposable Debian 13/systemd/Proxmox install, upgrade, restart, recovery and backup/restore evidence is still required.
+- **Installer/Setup:** Linux enrollment uses NATS-only bootstrap. First-admin creation is gated on enabled/active Master mTLS and no pending activation journal. Debian 13 qualification remains open (#22/#53).
+- **Transport:** WSS event/result/progress/lease paths are implemented. Claim acquisition, start acknowledgement, ordinary presence and inventory still use transitional HTTPS; migrate them in P3.1.1e.
+- **Ingress:** Agent WSS is loopback-only. Public FQDN/DNS SAN, external ingress and Setup routing are not qualified.
+- **Messaging:** NATS Core plus SQL outbox carries current work/results. Do not claim JetStream business consumers or Object Store package delivery.
+- **Endpoint certificates:** staged renewal is implemented; leaf lifetime defaults to 365 days and the configurable renewal window defaults to 90 days. Proof-of-possession cutover/rollback/revocation is separate work.
+- **CRL:** protected runtime storage, distribution and TLS enforcement are implemented across Server and Agent. #107 remains open for freshness/established-session policy and Debian 13 qualification.
+- **Targeting:** shared direct/group resolution and immutable provenance are implemented for generic Jobs. First-class Question/Policy targeting and per-operation history remain (#54/P0.4).
+- **Agent recovery:** interrupted execution reports indeterminate; uncertain work is never automatically replayed.
+- **Platforms/operations:** native Windows process-tree CI passes, but full Windows Server–Agent–broker qualification remains. macOS is deferred. Disposable Debian 13 install, upgrade, restart, recovery and backup/restore evidence remains required.
 
 ## Repository source map
 
