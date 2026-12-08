@@ -9,6 +9,7 @@ import (
 	"crypto/mldsa"
 	"database/sql"
 	"encoding/hex"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"math/big"
@@ -1176,15 +1177,59 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 
 	var allowJobClaims atomic.Bool
-	// Seed active and retiring signer trust before the real Agent process starts.
-	activeSigner, err := mldsa.GenerateKey(mldsa.MLDSA87())
+	// Exercise the real Maintenance-to-Setup handoff and signer lifecycle on
+	// this Server instance. The offline-root/private-seed boundary remains
+	// separately covered by the PKI helper tests.
+	server.testAdminToken = "p03-maintenance-admin"
+	manifestPath := filepath.Join(t.TempDir(), "deployment-manifest.json")
+	manifestBytes, err := json.Marshal(deploymentManifest{SchemaVersion: 1, DeploymentID: deploymentID, MasterNodeID: nodeID,
+		Nodes: []deploymentNode{{ID: nodeID, Hostname: "master.example.test"}}})
 	if err != nil { t.Fatal(err) }
+	if err := os.WriteFile(manifestPath, manifestBytes, 0600); err != nil { t.Fatal(err) }
+	server.deploymentManifestPath = manifestPath
+	setupHandler := apiRoutes(server)
+	registerSetupSigner := func(keyID string, publicKey []byte) (string, string) {
+		t.Helper()
+		handoffBody := performRequest(t, setupHandler, http.MethodPost, "/api/v1/maintenance/setup-handoff", server.testAdminToken, "{}", http.StatusCreated)
+		var issued struct { Code string `json:\"code\"` }
+		if err := json.Unmarshal(handoffBody, &issued); err != nil || issued.Code == "" { t.Fatalf("decode Setup handoff: %s (%v)", handoffBody, err) }
+		redeem := httptest.NewRequest(http.MethodPost, "/api/v1/setup/handoff/redeem", nil)
+		redeem.RemoteAddr = "127.0.0.1:50123"
+		redeem.Header.Set("Authorization", "Bearer "+issued.Code)
+		redeemResponse := httptest.NewRecorder()
+		setupHandler.ServeHTTP(redeemResponse, redeem)
+		if redeemResponse.Code != http.StatusOK { t.Fatalf("redeem Setup handoff status=%d body=%s", redeemResponse.Code, redeemResponse.Body.String()) }
+		var redeemed struct { InstructionSigningToken string `json:\"instruction_signing_token\"` }
+		if err := json.Unmarshal(redeemResponse.Body.Bytes(), &redeemed); err != nil || redeemed.InstructionSigningToken == "" { t.Fatalf("decode Setup signer capability: %s (%v)", redeemResponse.Body.String(), err) }
+		digest := sha256.Sum256(publicKey)
+		fingerprint := hex.EncodeToString(digest[:])
+		registered := setupSignerCapabilityRequest(t, setupHandler, "register", map[string]any{
+			"capability_token": redeemed.InstructionSigningToken, "deployment_id": deploymentID, "master_node_id": nodeID,
+			"key_id": keyID, "algorithm": "ML-DSA-87", "public_key_base64": base64.StdEncoding.EncodeToString(publicKey),
+			"fingerprint_sha256": fingerprint,
+		}, "127.0.0.1:50123")
+		if registered.Code != http.StatusCreated && registered.Code != http.StatusOK { t.Fatalf("Setup register signer %q status=%d body=%s", keyID, registered.Code, registered.Body.String()) }
+		return redeemed.InstructionSigningToken, fingerprint
+	}
+	activateSetupSigner := func(capability, keyID, fingerprint string) {
+		t.Helper()
+		activated := setupSignerCapabilityRequest(t, setupHandler, "activate", map[string]any{
+			"capability_token": capability, "deployment_id": deploymentID, "master_node_id": nodeID,
+			"key_id": keyID, "fingerprint_sha256": fingerprint, "confirmation": "ACTIVATE "+fingerprint,
+		}, "127.0.0.1:50123")
+		if activated.Code != http.StatusOK { t.Fatalf("Setup activate signer %q status=%d body=%s", keyID, activated.Code, activated.Body.String()) }
+	}
 	retiringSigner, err := mldsa.GenerateKey(mldsa.MLDSA87())
 	if err != nil { t.Fatal(err) }
-	const activeSignerID = "p03-active-signer"
 	const retiringSignerID = "p03-retiring-signer"
-	insertTrustedKeyForTest(t, server, activeSignerID, activeSigner.PublicKey().Bytes(), "active", time.Now().UTC())
-	insertTrustedKeyForTest(t, server, retiringSignerID, retiringSigner.PublicKey().Bytes(), "retiring", time.Now().UTC().Add(-time.Minute))
+	retiringCapability, retiringFingerprint := registerSetupSigner(retiringSignerID, retiringSigner.PublicKey().Bytes())
+	activateSetupSigner(retiringCapability, retiringSignerID, retiringFingerprint)
+	activeSigner, err := mldsa.GenerateKey(mldsa.MLDSA87())
+	if err != nil { t.Fatal(err) }
+	const activeSignerID = "p03-active-signer"
+	_, activeFingerprint := registerSetupSigner(activeSignerID, activeSigner.PublicKey().Bytes())
+	activeCapability, _ := registerSetupSigner(activeSignerID, activeSigner.PublicKey().Bytes())
+	activateSetupSigner(activeCapability, activeSignerID, activeFingerprint)
 	configManager, err := NewConfigManager(dbCtx, db)
 	if err != nil { t.Fatalf("initialize integration Server settings: %v", err) }
 	if _, err := configManager.Set(dbCtx, "jobs.delivery_ttl_seconds", "120", "integration-test"); err != nil { t.Fatalf("enable signed delivery expiry: %v", err) }
@@ -1299,9 +1344,22 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	if _, err := db.ExecContext(dbCtx, `UPDATE job_targets SET status='cancelled',error='integration_fixture_retired',result='{}',updated_at=CURRENT_TIMESTAMP WHERE device_id=? AND status='queued'`, saved.DeviceID); err != nil { t.Fatalf("retire queued integration fixtures before signer test: %v", err) }
 	if _, err := db.ExecContext(dbCtx, `UPDATE jobs SET status='completed_with_errors' WHERE id IN (SELECT job_id FROM job_targets WHERE device_id=? AND status='cancelled' AND error='integration_fixture_retired')`, saved.DeviceID); err != nil { t.Fatalf("close queued integration fixtures before signer test: %v", err) }
 
-	// Revoke the retiring signer. The test signer models a stale in-flight delivery created just before revocation became visible.
-	revokedAt := time.Now().UTC().Format(time.RFC3339Nano)
-	if _, err := db.ExecContext(dbCtx, "UPDATE instruction_signing_keys SET status='revoked',revoked_at=?,updated_at=? WHERE key_id=?", revokedAt, revokedAt, retiringSignerID); err != nil { t.Fatalf("revoke retiring signer: %v", err) }
+	// Give the Agent a check-in cycle to observe the new active+retiring overlap,
+	// then revoke the retiring key through the second Setup capability.
+	time.Sleep(6 * time.Second)
+	revoked := setupSignerCapabilityRequest(t, setupHandler, "revoke", map[string]any{
+		"capability_token": retiringCapability, "deployment_id": deploymentID, "master_node_id": nodeID,
+		"key_id": retiringSignerID, "fingerprint_sha256": retiringFingerprint,
+		"reason": "paired Server-Agent signer revocation regression", "confirmation": "REVOKE "+retiringFingerprint,
+	}, "127.0.0.1:50123")
+	if revoked.Code != http.StatusOK { t.Fatalf("Setup revoke retiring signer status=%d body=%s", revoked.Code, revoked.Body.String()) }
+	var oldSignerStatus, newSignerStatus string
+	if err := db.QueryRowContext(dbCtx, "SELECT status FROM instruction_signing_keys WHERE key_id=?", retiringSignerID).Scan(&oldSignerStatus); err != nil { t.Fatal(err) }
+	if err := db.QueryRowContext(dbCtx, "SELECT status FROM instruction_signing_keys WHERE key_id=?", activeSignerID).Scan(&newSignerStatus); err != nil { t.Fatal(err) }
+	if oldSignerStatus != "revoked" || newSignerStatus != "active" { t.Fatalf("Setup rotation/revocation states old=%q new=%q", oldSignerStatus, newSignerStatus) }
+	var setupRevokeAudit int
+	if err := db.QueryRowContext(dbCtx, "SELECT count(*) FROM audit_log WHERE event_type='security.instruction_signing_key.setup_revoked' AND target_id=?", retiringSignerID).Scan(&setupRevokeAudit); err != nil { t.Fatal(err) }
+	if setupRevokeAudit == 0 { t.Fatal("Setup signer revocation did not create an audit event") }
 	server.testInstructionExpirySigner = func(ctx context.Context, tx *sql.Tx, manifest signing.InstructionExpiryManifest) (signedInstructionExpiry, error) {
 		manifestBytes, detached, signErr := signing.SignInstructionExpiry(retiringSigner, retiringSignerID, manifest)
 		if signErr != nil { return signedInstructionExpiry{}, signErr }
