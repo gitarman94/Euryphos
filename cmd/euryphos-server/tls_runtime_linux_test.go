@@ -348,6 +348,9 @@ func TestAgentAPIMTLSHandshakeRequiresDeviceCertificate(t *testing.T) {
 		big.NewInt(11), now.Add(-time.Minute), now.Add(24*time.Hour))
 	if err != nil { t.Fatal(err) }
 	if err := fixture.store.StoreCertificateRevocationList(revokedCRL,now); err != nil { t.Fatal(err) }
+	// CRLs apply to new TLS handshakes. Close the prior keep-alive session
+	// so this assertion exercises a distinct connection after revocation.
+	withCertificate.CloseIdleConnections()
 	// A distinct TCP/TLS connection must reload and enforce the new CRL.
 	if response, err := withCertificate.Get(httpsServer.URL); err == nil {
 		if response != nil { _ = response.Body.Close() }
