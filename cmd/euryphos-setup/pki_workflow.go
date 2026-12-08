@@ -137,7 +137,7 @@ func validateSetupPKIPublicMaterial(chainText, trustText string) ([]byte, []byte
 
 func setupPKIHelperCommand(operation string, useSudo bool) (string, error) {
 	switch operation {
-	case "create-master-csr", "install-master-certificate", "issue-master-certificate", "init-intermediate", "install-intermediate",
+	case "create-master-csr", "install-master-certificate", "issue-master-certificate", "init-intermediate", "install-intermediate", "ensure-instruction-signing-key-stdin",
 		"create-service-csr", "issue-service-certificate", "install-service-certificate", "configure-nats", "activate-nats", "recover-nats-activation", "activate-master-nats", "inspect-master-nats", "recover-master-nats", "activate-agent-mtls", "recover-agent-mtls-activation", "ensure-crl", "inspect-crl", "revoke-certificates", "inspect-pki-inventory", "revoke-identity",
 		"create-renewal-csr", "issue-renewal-certificate", "stage-renewal-certificate", "inspect-renewal", "approve-renewal", "activate-renewal":
 	default:
