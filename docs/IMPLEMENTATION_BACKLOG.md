@@ -31,14 +31,13 @@
 
 ## Current execution checkpoint — 2026-12-08
 
-- **P0.3.1 / #95 complete:** Server/Agent signed expiry, claim-bound durable acceptance, deterministic before/at/after boundary tests and paired pinned-NATS lost-receipt/restart/replay qualification are merged and CI-green. Server #95 is closed.
-- **P0.3.2 / #96:** implementation and live Agent revocation tests are complete; Debian 13 Setup qualification and the owner decision on maximum offline trust age remain.
-- **P1.6.4.6 / #107:** Server protected CRL storage, Setup audit/refresh, HTTPS/NATS mTLS enforcement and device-mTLS distribution are implemented. Agent verifies and persists signed Server CRLs, enforces Server and broker TLS revocation, and reconnects NATS after a newer CRL is stored. Latest Server Go run [#4661](https://github.com/gitarman94/Euryphos/actions/runs/48151700336) and Agent Go run [#1301](https://github.com/gitarman94/Euryphos-Agent/actions/runs/48153946912) passed. Remaining: owner-approved CRL freshness/established-session propagation policy and Debian 13 qualification; keep #107 open.
-- **P7.4 / #54 targeting foundation merged:** shared `resolveDeviceTargets` powers generic job creation. It resolves direct IDs and static/dynamic groups to distinct approved, non-merged devices; persists immutable per-device job targets and group-name snapshots; and records every inclusion source (direct device or group ID/name). Job detail API and UI expose the `Selected by` provenance. Device merges move source history to the canonical execution target without losing the original selection source. Tests cover overlaps, empty groups, ungrouped direct targets, pending/merged filtering, membership mutation, detail responses and merge preservation. Full Server Go validation, vet, packaging/build and supply-chain run [#4674](https://github.com/gitarman94/Euryphos/actions/runs/48172491110) and live Agent–Server NATS integration [#185](https://github.com/gitarman94/Euryphos/actions/runs/48172491374) passed. First-class Questions/Policy integration and per-operation history semantics remain.
-- **Transport boundary:** NATS WSS/device identity, outbox/inbox, results/progress/leases, Force Cancel and bootstrap CLI are implemented. Agent commits [dc1ae10](https://github.com/gitarman94/Euryphos-Agent/commit/dc1ae10db6fae00c6b2b35b82b1d82b30988ec9b) and [da9480](https://github.com/gitarman94/Euryphos-Agent/commit/da948020d831bab2690c2027febdaa6a6067b0b9) switch Linux install to NATS-only enrollment and reload broker settings on repair. Server Setup exposes required NATS activation after clean install and gates first-admin creation on live Master mTLS readiness. /api/health is a liveness probe and reports ready=false while NATS is disabled; /api/ready returns HTTP 503 until SQLite and the NATS mTLS connection are healthy. Debian 13 host qualification remains open under #22/#53. Claim/start, presence and inventory remain transitional HTTPS. Public WSS, final XML config and logical check-in/policy sync remain open.
-- **Current constraints:** the supported deployment remains Master + local SQLite + optional local NATS. Generic `jobs/job_targets` is transitional; first-class Instructions, Questions, Actions, Tasks, Policies, Deployments and Results remain P0.4.
-- **Next order:** #96 residual P0.3 host/policy acceptance; then #22/#53 Debian 13 Setup and broker-installer qualification, staged identity proof-of-possession/cutover/rollback/revocation, and #107 CRL freshness/session policy plus Debian 13 qualification. P7.4's shared job-targeting foundation is implemented; first-class Questions/Policy use depends on P0.4 object APIs. Server #106 policy, Agent #47 staged renewal and Agent #48 interrupted-job outcomes are complete and CI-verified. P3.1.1e and P9.0/#108 proceed in parallel.
-- **Status:** early development, not production-ready. Use the Current Work Queue and open GitHub issues as the active task list; merged PRs are implementation history, not outstanding work.
+- **P0.3.1 / #95 — complete.** Signed-expiry boundaries and pinned-NATS lost-receipt, restart and replay acceptance are merged.
+- **P0.3.2 / #96 — implementation complete; qualification open.** Signer lifecycle and live Agent revocation/restart tests are complete. Remaining: Debian 13/systemd Setup qualification and the owner decision on maximum offline signer-trust age/fail-closed behavior.
+- **#22 / #53 — host qualification open.** NATS-only Linux enrollment and Setup-controlled Master mTLS activation are on main; Debian 13 install, activation and recovery qualification remain.
+- **#107 — policy/host qualification open.** CRL runtime is implemented in Server and Agent; CRL freshness/established-session policy and Debian 13 qualification remain.
+- **P0.4 — in progress.** First-class Instructions with revisions, dispatch history and a Console workspace are on Server main. Actions, Tasks, Policies, Deployments, Results and shared lifecycle work remain.
+- **P7.4 — partial.** Direct/group target resolution is implemented for generic Jobs; first-class Questions, Policies and Tasks/Actions still need integration.
+- **Readiness:** early development, not production-ready. Implementation history and CI logs belong in GitHub, not this checkpoint.
 
 ## P0 — Continuous source/spec audit and safe corrections (parallel workstream)
 
@@ -55,17 +54,9 @@ This is not a full-rewrite authorization and is no longer a hard gate in front o
 
 ### P0.2 — Correct existing architecture and boundaries
 
-**Implemented:** HTTPS-only Server ingress; protected Master/NATS service identity and activation/recovery; restricted NATS enrollment; UUID-bound device certificates; outbound device-mTLS WSS with strict PKIX/DNS + SPIFFE verification and per-device ACLs; SQL outbox, encrypted Agent inbox, durable results/progress/leases/acceptance, signed expiry and Force Cancel.
+**Implemented foundations:** HTTPS-only Server ingress; protected Master/NATS identity and controlled activation/recovery; restricted NATS enrollment; UUID-bound device certificates; outbound device-mTLS WSS and per-device ACLs; durable SQL outbox/encrypted Agent inbox; acceptance, signed expiry, results/progress and Force Cancel.
 
-**Remaining**
-1. **Agent installer implementation merged to Agent main (dc1ae10/da9480):** NATS WSS URL, dedicated CA, deployment identity and broker SPIFFE allowlist are required; a root-only systemd environment file supplies runtime settings; one-shot enrollment selects NATS and does not fall back to HTTPS; repair reloads the environment. Server Setup now shows the NATS activation panel after fresh install and rejects first-admin creation unless the broker and Master mTLS are enabled, active and healthy with no pending journal. Remaining: Debian 13 Setup/install qualification and failure/recovery evidence [#22/#53].
-2. Migrate claim acquisition, start acknowledgement, ordinary presence and inventory from HTTPS to versioned NATS flows with durable, idempotent retry/recovery [P3.1.1e].
-3. Keep WSS loopback-only until Setup provisions public DNS/SAN, trust, listener exposure and external routing.
-4. Qualify service ownership, activation/recovery, WSS/mTLS, auth-callout and ACLs on disposable Debian 13/systemd [#22].
-5. Keep supported topology at Master + local SQLite + optional local NATS. Remote SQL/broker, HA and cluster choices stay disabled until their install, trust, health, upgrade, rollback and recovery lifecycle is complete.
-6. Preserve outbound-only Agent access, per-device identity/subjects, strict certificate verification and no Agent-to-Agent, inbound listener or relay/proxy behavior.
-
-Transport or privilege changes require negative-path and restart/replay regression coverage; use live pinned-NATS and disposable-host evidence where appropriate.
+**Remaining:** Debian 13 Setup and installer qualification (#22/#53); migrate claim/start/presence/inventory to versioned NATS flows (P3.1.1e); qualify public WSS only after Setup provisions DNS/SAN, trust and ingress; complete supported Windows and Linux distribution qualification. The supported reference profile remains Master + local SQLite + local NATS.
 
 ### P0.3 — Correct instruction lifecycle before expanding execution
 
@@ -83,50 +74,31 @@ Transport or privilege changes require negative-path and restart/replay regressi
 P0.3 closes after Debian 13 Setup qualification and the offline-trust policy decision pass. Force Cancel host/race qualification is tracked separately.
 
 ### P0.4 — Rework existing data model and operator interface
-- `jobs/job_targets/job_alerts` remain the transitional execution substrate. Signed delivery expiry, durable acceptance, results/progress and Force Cancel still live there; first-class objects must link to this path until a tested migration replaces it, not fork or weaken it.
-- Preserve device inventory, group membership, authentication, audit, PKI and job-claim foundations where they satisfy requirements; identify gaps and conflicting legacy semantics.
-- **Implemented slice — Instructions:** schema v23 adds logical Instructions, numbered revisions and dispatch records linked to the exact revision and execution Job. Admin APIs create drafts, append revisions, list/detail history and dispatch an explicit revision. Dispatch resolves direct/group targets through the shared selector and atomically records target provenance, group snapshots, the Job, NATS outbox and audit event. Job detail links back to its Instruction/revision. The console has an Instructions workspace for draft creation, revisioning and dispatch history. Go validation/build/package/supply-chain run [#4682](https://github.com/gitarman94/Euryphos/actions/runs/48176392925) and live Agent–Server NATS integration [#193](https://github.com/gitarman94/Euryphos/actions/runs/48176393043) passed.
-- **Remaining P0.4:** first-class Actions catalog, Tasks, Policies, Deployments and Results; durable policy/result lifecycle; shared revisions and device-level history across those objects; broader console restructuring. Policies' language/runtime remains owner-deferred—do not select or implement one yet. Generic Jobs remain available as the execution/history substrate during this transition.
-- Agent PendingJob execution state has been moved from JSON configuration into an AES-256-GCM encrypted local SQLite journal with crash-safe migration/recovery. Separate claim-retirement tombstones are persisted and reconciled before ordinary work; these are not Force-cancel tombstones. Force Cancel controls, encrypted tombstones, reconciliation and cancellation behavior are merged on both repositories; cancellation-before-claim and Linux active-process-tree end-to-end coverage have passed, native Windows Agent process-tree CI has passed, and local Linux/Windows natural-exit race tests are merged. Full Server–Agent natural-completion races, offline/reconnect, Agent-restart and full Windows cross-repository qualification remain open. P0.4 still requires first-class Instructions/Tasks/Actions/Policies, revisioning, durable policy/result data and operator workflows.
-- Server schema initialization is in code (schema version 23). Continue the additive in-code upgrade path; do not add a separate migration SQL file or remove compatibility checks without a data-preservation review.
+
+- Keep `jobs/job_targets/job_alerts` as the transitional execution substrate. First-class objects must link to it until a tested replacement preserves delivery expiry, acceptance, results/progress and Force Cancel.
+- **Implemented:** first-class Instructions with numbered revisions, explicit dispatch, immutable target provenance, audit history and a Console workspace.
+- **Remaining:** Actions catalog, Tasks, Policies, Deployments and Results; durable policy/result lifecycle; shared revisions and device-level history; broader Console restructuring. Policy language/runtime remains owner-deferred.
+- Server schema initialization remains in Go (currently schema v23). Preserve the additive upgrade path and existing data; no separate migration SQL file.
 
 ### P0.5 — Correct PKI and certificate lifecycle defaults
 
-**Completed:** endpoint certificate defaults were separated from internal-service certificates. Device leaf lifetime defaults to 365 days and the renewal eligibility window defaults to 90 days; both are customer-configurable through `pki.endpoint_certificate_lifetime_days` and `pki.endpoint_certificate_renewal_window_days`. The generic internal-service leaf default remains 90 days. The base defaults and configuration are implemented and CI-tested.
+**Implemented:** purpose-bound certificate validation, protected CA/key custody, Setup issuance and staged endpoint renewal. Endpoint leaves default to 365 days with a configurable 90-day renewal window; internal service leaf defaults remain separate.
 
-**Remaining work**
-- **Server staged-renewal policy alignment (#106):** complete. The handler reads `pki.endpoint_certificate_renewal_window_days` at runtime (90-day default), the leaf lifetime setting defaults to 365 days, and both values are customer-editable runtime-bound settings. Tests cover the default 90-day boundary, 30/90-day customer overrides, expired active identity and idempotent staging.
-- **Agent staged renewal (#47):** implemented on Agent main at [8e55843](https://github.com/gitarman94/Euryphos-Agent/commit/8e558436749f18905308789f4c3fbd173b4b0aa9), corrected at [f66fad5](https://github.com/gitarman94/Euryphos-Agent/commit/f66fad5f78801eab982b3507a93b5e9f43de047b), CI green [48144374246](https://github.com/gitarman94/Euryphos-Agent/actions/runs/48144374246). The client stages a separate protected key/CSR/chain/metadata through device mTLS, follows Server-controlled eligibility and preserves the active identity. PoP cutover/rollback/revocation is separate future work.
-- **Activation is separate:** proof-of-possession, overlap, atomic cutover, rollback and only-then old identity revocation remain a later milestone. Staging must never silently replace or revoke the active identity.
-- **Revocation lifecycle:** the CRL generation/validation primitive is complete (Server #26 closed), but protected CRL storage/distribution, runtime enforcement, freshness behavior and recovery are tracked in [Server #107](https://github.com/gitarman94/Euryphos/issues/107).
-- **Qualification:** test invalid/mismatched keys, partial staged files, disk/fsync failures, restart, expired identity, old/new certificate overlap and rollback on disposable Debian 13/systemd. Windows native protected key storage and mTLS support require their own platform work.
+**Remaining:** proof-of-possession activation/cutover, overlap, rollback and old-identity revocation; CRL freshness/established-session policy and Debian 13 qualification (#107); real-host tests for permissions, interrupted writes and recovery; Windows-native key protection and mTLS qualification.
 
-Keep endpoint, browser HTTPS and internal-service certificate profiles separate. Do not apply endpoint renewal defaults to service certificates.
+Staging must never replace or revoke the active endpoint identity. Keep endpoint, browser and internal-service certificate profiles separate.
 
 ### P0.6 — Correct enrollment, authorization, grouping and transport security
 
-**Implemented foundations**
-- NATS restricted shared-credential bootstrap protocol and Agent CLI; UUID-bound device certificate issuance; device-certificate WSS identity and per-device ACLs. Agent commit [dc1ae10](https://github.com/gitarman94/Euryphos-Agent/commit/dc1ae10db6fae00c6b2b35b82b1d82b30988ec9b) switches the Linux installer to NATS-only enrollment. Complete installer/package and Setup broker qualification under [issue #53](https://github.com/gitarman94/Euryphos/issues/53) and #22.
-- Mandatory HTTPS-only browser, administrator API and Setup ingress is implemented on main.
-- Static and dynamic local groups exist, with correlated membership reconciliation and blank/null rule-value protections. Group membership remains optional and is not an authorization boundary.
-- General application install/uninstall actions are rejected; installed-software inventory and OS patch management remain separate.
+**Implemented foundations:** restricted NATS enrollment, UUID-bound device identity, outbound device-mTLS WSS/ACLs, mandatory HTTPS ingress, optional static/dynamic groups and shared direct/group resolution for generic Jobs. Installed-software inventory remains separate from OS patch management.
 
-**Remaining**
-- Complete the common optional target selector for direct devices and static/dynamic groups across persistent Policies, information Questions and Tasks/Actions. Snapshot resolved targets and preserve history; membership never grants RBAC or cross-device authority [issue #54].
-- Implement granular per-capability RBAC for operators and groups, with Active Directory compatibility and Linux directory-attribute equivalents. Keep user/group authorization separate from device identity and targeting.
-- Add directory-derived group membership where approved (AD/LDAP and Linux-compatible sources); define source freshness, deletion and failure semantics before adding more connectors.
-- Qualify the NATS-first Linux installer/package path and complete routine Agent-operation migration. Keep HTTPS-only browser/Setup ingress intact; remove transitional device HTTP paths only after NATS replacements and recovery tests pass.
-- Keep delivery-expiry signing/acceptance, signer trust, per-device permissions and TLS verification fail-closed. Standard PKIX/DNS SAN plus exact SPIFFE URI verification is required; `InsecureSkipVerify=false`.
-- Complete the external Agent WSS FQDN/listener/ingress and remote topology lifecycle only when Setup can provision certificates, firewall/listener settings, health checks, upgrades, rollback and recovery together. Do not expose unfinished placement choices.
+**Remaining:** first-class targeting for Questions, Policies and Tasks/Actions (#54); granular operator RBAC; approved AD/LDAP and Linux directory attributes; Debian 13 NATS installer/Setup qualification (#22/#53); remaining Agent HTTPS-to-NATS migrations; public WSS only after its full Setup trust and recovery lifecycle exists.
 
-**Acceptance:** test direct/group target resolution, overlapping/empty groups, membership changes, group source loss, RBAC denial, cross-device denial, fresh enrollment through the supported installer and NATS disconnect/restart recovery.
+**Acceptance:** prove direct targeting without group membership, overlapping/empty groups, membership changes, RBAC denial, cross-device denial, installer bootstrap and disconnect/restart recovery.
 
-### P0.7 — Documentation and sequencing (IN PROGRESS)
-- Remove repeated merged-PR narratives, duplicate status tables and superseded correction queues.
-- Keep this backlog authoritative for active work, the handoff concise, and owner decisions/requirements separate from implementation status.
-- Preserve unique architecture, security, recovery, platform and owner-decision details; do not delete unresolved requirements when shortening history.
-- Keep diagrams only where they clarify current flows; verify them against current contracts.
-- Order development by dependency and test evidence, not by the date an item was first recorded.
+### P0.7 — Documentation and sequencing — COMPLETE FOR THIS PASS
+
+Active status and remaining work are kept here. Merged implementation and CI history stays in GitHub; current source boundaries and continuation notes stay in Project Handoff. Owner-approved requirements below remain normative and are not removed as completed work.
 
 ### P0.8 — FOSS SBOM and software supply-chain gates — BASELINE COMPLETE
 
@@ -162,34 +134,24 @@ These requirements define the intended product; they do not describe capabilitie
 
 ## Authority and product workflow
 
-Decision labels and approval rules are defined in [PROJECT_HANDOFF.md#consolidated-owner-working-agreement](PROJECT_HANDOFF.md#consolidated-owner-working-agreement). The owner decision register is maintained once in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md).
+Owner decisions and unresolved questions are recorded once in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md). Do not duplicate the decision register here.
 
-The operator workflow is install, secure, connect, manage and maintain. Keep internal infrastructure choices out of normal Setup screens unless they require a customer decision. Operator errors must state the failure, resulting system state and corrective action. Security-sensitive operations require authorization, audit and a tested recovery path.
-
-Current workflow requirements:
-- Setup installs, repairs and upgrades the supported server deployment.
-- HTTP-based browser, administrator API and Setup endpoints must use HTTPS from first launch; DEC-052 prohibits port 80 and plaintext HTTP fallback. Agent management traffic uses NATS over WSS/TLS on TCP 443 under DEC-085; private Server-to-broker and broker-cluster links use native NATS/TLS.
-- **Approved target (DEC-053, transport refined by DEC-085):** Agents initiate persistent outbound NATS over WSS/TLS on TCP 443 and enroll through an authenticated, restricted NATS bootstrap flow. No second manual approval after valid authorized enrollment. Current HTTP enrollment/polling is transitional implementation.
-- The Console manages fleet inventory, groups and implemented actions.
-- Maintenance manages accounts, certificates, server settings, health, audit and database operations.
-
-**P1.6.5.1:** Mandatory HTTPS-only administrator/API/Setup ingress and first-launch TLS are implemented on `main`. All five Setup HTTPS conversions are present. All Server CI checks passed in [run 47198769868](https://github.com/gitarman94/Euryphos/actions/runs/47198769868). The former PR #51 was closed as superseded because its branch had diverged 239 commits; its source changes were transplanted into main without its stale docs. Debian 13 qualification, routine certificate replacement and end-to-end device mTLS remain separate work.
+The operator workflow is install, secure, connect, manage and maintain:
+- **Setup:** install, repair and upgrade the supported deployment.
+- **Maintenance:** accounts, certificates, service health, settings, database operations, backups and audit.
+- **Main Console:** fleet inventory, groups, Questions, Actions, Tasks, Policies, Deployments and Results.
+- Browser, administrator API and Setup use HTTPS. Agent management uses outbound NATS over WSS/TLS on TCP 443; private broker links use NATS/TLS.
+- No plaintext fallback or second manual approval after valid authorized enrollment.
 
 ## Milestone operating model
 
-**Milestone rule:** one small, independently verifiable outcome per PR. Include the required code, focused tests and documentation together; separate real-host qualification from CI. Avoid both oversized PRs and trivial file-by-file fragmentation.
-
-1. **One primary outcome per milestone.** Deliver one behavior, one platform-specific gate, or one tightly bounded operational result. Do not combine multiple operating systems, install plus upgrade plus restore, or code implementation plus unrelated live-host qualification.
-2. **Keep necessary work together.** Include production code, focused success/failure tests, required CI/static guards, and documentation needed for the same outcome. Do not create separate PRs for individual test files or documentation edits that belong with the implementation.
-3. **Use one focused branch and PR per milestone.** A PR may touch several files when required, but must remain reviewable as one coherent change. Split when a separate platform, lifecycle phase, external prerequisite, failure boundary or operator approval is involved. Avoid unrelated refactoring.
-4. **Separate implementation from qualification.** CI and reproducible automated tests validate code. Disposable-host qualification validates actual OS/service behavior. Track these separately; do not hold completed CI work open because a separately gated VM is unavailable.
-5. **Keep external prerequisites out of the critical path where possible.** Record missing VM access, release approval, credentials or console access explicitly. Continue dependency-ready code/tests that do not require the missing prerequisite; do not substitute mocks for real-host evidence or claim qualification.
-6. **Validate at the PR boundary.** Run focused checks while developing, then the required complete CI workflow on the final PR head. Fix failures before merging. Do not rerun expensive suites for unrelated documentation-only edits unless the workflow requires it.
-7. **Close with evidence and move on.** Update this backlog and the Project Handoff with the result, merge commit, CI links, remaining gates and next small milestone. Keep README updates concise. Once a milestone passes its acceptance criteria and is merged, select the next dependency-ready milestone without waiting for another instruction.
-8. **Report maturity accurately.** Keep implemented, tests passed, CI passed, disposable-target qualified and production-ready as separate states. Never infer one state from another.
-9. **Preserve project constraints.** Go-first implementation, SQLite direction, Debian 13 reference deployment, separate agent repository, no required Docker Compose, no broad host OS/package upgrades, no unapproved live/destructive changes, and explicit rollback/recovery remain mandatory.
-
-Split a milestone when its acceptance criteria require a different OS image, lifecycle operation, approval, or external environment. Do not split a coherent implementation merely to reduce its file count. Select the next milestone by dependency and risk, not by the largest unchecked section.
+- Deliver one small, independently verifiable outcome per PR; avoid unrelated refactoring and file-by-file fragmentation.
+- Keep production changes, focused success/failure tests, required CI and necessary documentation together.
+- Separate automated/CI evidence from disposable-host qualification. Never substitute mocks or CI builds for real-host evidence.
+- Record unavailable environments or owner decisions explicitly. Continue dependency-ready work without claiming the missing qualification.
+- Validate the final PR head, fix failures, then update the backlog and Project Handoff with current status, evidence and the next dependency-ready task.
+- Distinguish implemented, tested, CI-passed, host-qualified and production-ready.
+- Preserve project constraints: Go-first, SQLite, Debian 13 Proxmox reference deployment, separate Agent repository, no required Docker Compose/PostgreSQL, no unapproved live/destructive changes and explicit recovery.
 
 ## Implemented baseline — concise reference
 
@@ -219,14 +181,7 @@ Setup handles deployment operations; Maintenance handles ongoing server administ
 
 ## Current implementation boundaries
 
-- **Server:** Go + local SQLite in the supported single-host profile; HTTPS Console/API/Setup; inventory/history, groups, jobs, audit, PKI and Maintenance foundations.
-- **Agent:** separate Go service; Windows/Linux inventory foundations, initial system actions, Linux apt/dnf/pacman patching, encrypted SQLite journal and device identity.
-- **Transport:** NATS WSS is implemented for enrollment, work notifications, results, progress and leases. Agent Linux installer bootstrap now uses NATS-only enrollment (dc1ae10); claim/start/presence/inventory still use transitional HTTPS.
-- **Security:** strict DNS/PKIX + SPIFFE on qualified NATS paths; protected ML-DSA-87 signer lifecycle and signed expiry. Debian 13 Setup qualification, offline-trust-age policy and CRL freshness/session qualification remain.
-- **Deployment:** Master + local SQLite + optional local NATS only. Public WSS, remote placements and HA remain disabled pending full Setup lifecycle.
-- **Product model:** generic jobs are transitional. First-class Questions, Actions, Tasks, Policies, Deployments and Results plus common targeting remain.
-- **Qualification:** CI is not disposable-host, full platform or scale evidence. Follow P9 for gates.
-
+Current source-level boundaries and code navigation are maintained in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md) to avoid duplicating the live architecture summary here.
 
 ## P1 — Separate Setup, Maintenance and fleet management
 
@@ -240,19 +195,15 @@ Setup handles deployment operations; Maintenance handles ongoing server administ
 
 ### P1.4 Main Server → Maintenance
 
-**Implemented for the supported Master + local SQLite profile:** account lifecycle and password recovery; last-administrator protection; session revocation and audit; database health/integrity/optimization; consistent backups and guarded restore with rollback; live device-presence/stale-job settings; read-only deployment manifest; filtered audit; and a short-lived, verified-SSH Setup handoff.
+**Remaining:** constrained host service controls with authorization/rollback; scheduled database maintenance, retention and archive/offload; automated restore drills; stronger tamper-evident/off-host audit; and the certificate/CRL qualification gates tracked under P0.5/#107.
 
-**Still open:** staged endpoint certificate proof-of-possession/cutover/rollback; CRL freshness/session policy and Debian 13 qualification; constrained host service controls with authorization/rollback; scheduled database maintenance, retention and archive/offload; automated restore drills; stronger tamper-evident/off-host audit. Do not expose privileged service controls until their helper, allowlist, permission checks, audit and rollback are implemented.
-
-**Acceptance:** every Maintenance API is admin-authorized/CSRF-protected as appropriate; backups and restores preserve integrity and a recovery copy; host recovery remains available without an unauthenticated browser reset; Setup actions require the single-use handoff and verified SSH host key.
+**Acceptance:** Maintenance APIs are authorized and CSRF-protected as appropriate; backup/restore preserves integrity and a recovery copy; host recovery does not rely on an unauthenticated browser reset; Setup actions require the single-use handoff and verified SSH host key.
 
 ### P1.5 Manifest-driven reconfiguration and update orchestration
 
-**Implemented:** Master-owned deployment manifest; verified-SSH read-only discovery and target preflight; Setup's durable operation journal; signed release/provenance verification; explicit approval and typed activation; guarded upgrade/rollback/reconciliation; protected SQLite recovery snapshots; off-host backup verification and manual retention controls. Setup rejects unsupported topologies before mutation.
+**Remaining:** disposable Debian 13 product-update/rollback/backup-restore/reboot/uninstall drill; publish and consume an approved tagged release; complete RHEL-family/SELinux host qualification; add multi-node orchestration only after each role has a tested installer, identity, health, upgrade, rollback and recovery contract.
 
-**Remaining:** disposable Debian 13 product-update/rollback/backup-restore/reboot/uninstall drill; publish and consume one approved tagged release; complete RHEL-family/SELinux host qualification; add multi-node/remote component orchestration only after each role has a tested installer, identity, health, upgrade, rollback and recovery contract. Remote SQL/NATS placement, Custom topology and multi-node mutation remain disabled.
-
-**Guardrails:** no OS package upgrade or host reboot as part of an Euryphos app update; use OpenSSH with verified host keys; keep private credentials out of manifests/journals; unsupported platforms/topologies fail before mutation.
+**Guardrails:** no OS package upgrade or host reboot as part of an Euryphos app update; use verified SSH host keys; keep private credentials out of manifests/journals; reject unsupported platforms/topologies before mutation.
 
 ## P2 — Certificate and service trust infrastructure
 
@@ -260,42 +211,40 @@ The P1.6 implementation sequence advances this platform-independent PKI/TLS work
 
 ### P1.6.1 Purpose-bound X.509 identity validation — IMPLEMENTED
 
-Purpose-specific validation covers browser HTTPS, internal service server/client and endpoint/device identities. It enforces trusted chains, validity, exact EKU/SAN, supported key strength and bounded PEM input. This foundation is integrated with the CA custody, Setup issuance, HTTPS listeners and device mTLS paths summarized in P1.6.2–P1.6.4; remaining work is host-level qualification below.
+Purpose-specific validation covers browser HTTPS, internal service and endpoint/device identities. Keep identity validation independent of OS paths and service-manager behavior.
 
 ### P1.6.2–P1.6.4 — CA custody, Setup issuance and runtime trust
 
-**Implemented:** customer PKI import without receiving customer CA private keys; Euryphos two-tier offline-root/online-intermediate model; host-generated service private keys; protected role-separated key storage; purpose-bound X.509 validation; Setup CSR/issue/import workflows; staged Master HTTPS rotation and rollback; NATS server/client identities; protected NATS config, controlled service activation/recovery, Master mTLS probe and dedicated Agent mTLS/WSS identity paths.
+**Implemented:** offline-root/online-intermediate custody, host-generated service keys, protected role-separated storage, Setup issuance/import, staged certificate operations, NATS identities and controlled service activation/recovery.
 
-**Required trust boundaries:** private keys remain on their destination host; the offline root never resides on the Master; the unprivileged Server process cannot read CA signing keys; service identities use separate purposes/SAN/EKU and service groups; existing identity material is never overwritten on mismatch; replacement remains staged until explicit approval and health-checked activation.
+**Invariants:** private keys stay on destination hosts; the offline root never resides on the Master; the Server process cannot read CA signing keys; mismatched existing identity material is never overwritten; replacement requires explicit approval and health-checked activation.
 
-**Qualification:** disposable Debian 13 filesystem ownership/mode, SELinux/RHEL host enforcement, interrupted key/certificate writes, root/intermediate backup recovery, actual listener handshake, and proof-of-possession certificate cutover/rollback. Endpoint staged renewal is implemented (#47/#106); Server/Agent CRL runtime code is implemented (#107), with freshness/session policy and host qualification still open.
+**Remaining qualification:** Debian 13 filesystem/service ownership, SELinux/RHEL enforcement, interrupted writes, root/intermediate backup recovery, real listener handshakes, endpoint proof-of-possession cutover/rollback and CRL policy/host qualification.
 
 ## P1.7 — Cross-distribution Linux server deployment
 
-**Implemented:** OS detection and fail-closed support gating; Debian 13 APT path; RHEL/Rocky/AlmaLinux DNF/RPM packaging; signed artifact/provenance verification; SELinux policy packaging and process domains.
+**Implemented:** Debian APT and RHEL-family DNF/RPM packaging, OS support gating, signed artifact/provenance checks and SELinux policy packaging.
 
-**Remaining:** qualify one disposable Debian 13 reference host (install, upgrade/rollback, backup/restore, reboot/recovery, uninstall); qualify RHEL 9 enforcing SELinux install/runtime/upgrade/recovery; then run separate clean-install gates for RHEL 10, Rocky 9/10 and AlmaLinux 9/10. Record exact image, architecture, policy version and AVC evidence. Never use permissive mode or broad host OS updates to make a test pass.
-
-**Release gate:** no distribution is production-supported until its actual clean-install, service, upgrade, rollback, restore, reboot and uninstall tests pass.
+**Remaining:** qualify Debian 13 install/upgrade/rollback/backup-restore/reboot/recovery/uninstall; qualify RHEL 9 with enforcing SELinux; then qualify RHEL 10, Rocky 9/10 and AlmaLinux 9/10 separately. Record exact image, architecture, policy version and AVC evidence. Never use permissive mode or broad host upgrades to pass.
 
 ## P3 — Modular server deployment and persistent messaging
 
 ### P3.1 Internal NATS messaging and broker placement
-- **Implemented:** NATS service/packaging, protected Master identity, auth-callout, loopback WSS, restricted bootstrap, device mTLS/ACLs, outbox/inbox and live Agent messaging.
-- **Remaining:** public WSS/DNS/SAN and external routing; NATS installer/package qualification and Debian 13 Setup/recovery evidence [#22/#53]; routine claim/start/presence/inventory migration from HTTPS [P3.1.1e]; and later broker placement/cluster lifecycle.
-- SQLite remains the durable business source of truth; broker delivery alone is not proof of receipt or completion. Agents remain outbound-only and use unique revocable identities.
-- **Approved target:** NATS WSS/TLS on TCP 443 at the Agent edge; native NATS/TLS for private links. JetStream provides durable instructions, acknowledgements and results; Object Store holds immutable chunked policy/instruction content. Benchmark stream/consumer topology before scaling.
-- Advertise remote broker placement only after Setup supports trust, health, restart, upgrade, rollback and network-failure recovery.
+
+- **Implemented:** NATS service/packaging, protected Master identity, auth-callout, restricted bootstrap, device mTLS/ACLs, outbox/inbox and live Agent messaging.
+- **Remaining:** public WSS/DNS/SAN and external routing; Debian 13 installer/Setup qualification (#22/#53); claim/start/presence/inventory migration to NATS (P3.1.1e); later broker placement and cluster lifecycle.
+- SQLite remains the durable business source of truth. Broker delivery is not proof of receipt or completion; Agents remain outbound-only with unique revocable identities.
+- Agent edge transport is WSS/TLS on TCP 443; private links use NATS/TLS. Complete trust, health, upgrade, rollback and recovery before enabling remote broker placement.
 
 ### P3.1.1 — Agent bootstrap, device certificates, NATS push and check-in
 
-**Implemented:** restricted NATS enrollment/auth-callout; Server-assigned UUID and device certificate issuance; outbound device-mTLS WSS; per-device subject ACLs; SQL outbox/Core NATS wake-ups; encrypted Agent inbox/deduplication; correlated results, progress and running leases; durable acceptance; signed expiry; Force Cancel. Actual Agent/Server paths have pinned NATS 2.15.3 integration coverage.
+**Implemented:** restricted NATS enrollment, Server-assigned UUID/device certificates, outbound device-mTLS WSS and ACLs, SQL outbox/Core NATS notifications, encrypted Agent inbox, durable results/progress/leases, acceptance, signed expiry and Force Cancel. Pinned-NATS integration covers actual Server/Agent processes.
 
-**Remaining transport gaps:** the Linux installer selects NATS-only bootstrap (Agent dc1ae10/da9480), and clean-install Setup now requires enabled/active Master mTLS before first-admin creation. Complete Debian 13 installer/Setup qualification and interrupted-activation recovery evidence [#22/#53]. Claim acquisition, start acknowledgement, ordinary presence and inventory also remain HTTPS. The WSS listener is loopback-only pending Setup-managed public FQDN/DNS SAN, trust and external ingress. Do not add an inbound Agent listener or native NATS exposure to endpoint networks.
+**Remaining:** Debian 13 installer/Setup and interrupted-recovery qualification (#22/#53); claim/start/presence/inventory still use transitional HTTPS; WSS remains loopback-only until Setup provisions public FQDN/DNS SAN, trust and ingress. Do not expose native NATS to endpoint networks or add inbound Agent listeners.
 
 **P3.1.1e — logical check-in, policy sync and event delivery**
-1. Define versioned NATS contracts for check-in reconciliation, information requests, policy revisions, renewal eligibility, device-fact changes and queued state/results.
-2. Push urgent requests and changed policies immediately; scheduled check-in reconciles state. Use stable IDs, encrypted local persistence, idempotent acknowledgements and restart replay.
+1. Define versioned NATS contracts for check-in, information requests, policy revisions, renewal eligibility, device-fact changes and queued results.
+2. Push urgent requests and changed policies immediately; periodic check-in reconciles state. Use stable IDs, encrypted persistence, idempotent acknowledgements and restart replay.
 3. Verify policy signature, target, schema and resource limits before atomic activation. Policy language/runtime and execution context remain owner decisions.
 4. Finalize XML Agent configuration and safe migration from JSON: broker/trust, bootstrap, intervals/jitter, privacy controls and credential handling.
 5. Bound downloads, retries, concurrency and queue pressure; pace non-urgent fleet rollouts.
@@ -305,7 +254,7 @@ Purpose-specific validation covers browser HTTPS, internal service server/client
 - Inject Agent, Master, NATS and SQLite restart/loss, duplicate/stale events, lost acknowledgements, offline Agents and slow subscribers.
 - Test representative fleet sizes and report recovery time and measured capacity. The >1M objective is not a current capacity claim.
 
-**Topology:** current supported setup remains Master + local SQLite + optional local NATS. Remote SQL, remote brokers, cluster/gateway/leaf topology and HA require full Setup trust, health, upgrade, rollback and recovery.
+**Topology:** current supported setup remains Master + local SQLite + local NATS. Remote SQL, remote brokers, cluster/gateway/leaf topology and HA require full Setup trust, health, upgrade, rollback and recovery.
 
 ### P3.2 Database abstraction and external backend
 - Keep SQLite as the zero-setup all-in-one default.
@@ -350,11 +299,9 @@ Purpose-specific validation covers browser HTTPS, internal service server/client
 
 ### P5.1 Agent identity, shared bootstrap and certificate lifecycle
 
-**Approved:** installation uses the same package/XML path for manual, Configuration Manager and non-domain deployment. A reusable, extractable bootstrap credential creates a new Server-assigned UUID and is never a normal Agent credential. The Agent creates its private key locally and receives a certificate bound to the UUID. Hardware serial is an attribute, not the cryptographic identity. Normal traffic uses an individual device certificate and per-device NATS permissions; no inbound listener, Agent-to-Agent access or relay/proxy.
+**Approved model:** one install path for manual, Configuration Manager and non-domain deployment; reusable bootstrap credential is bootstrap-only; Server allocates the UUID; Agent creates its private key locally; normal traffic uses a unique device certificate and per-device NATS permissions. Hardware serial is an attribute, not the cryptographic identity.
 
-**Implemented:** restricted NATS bootstrap CLI, UUID-bound CSR/certificate issuance, protected local identity, device-mTLS WSS and live per-device ACL tests. Agent commit dc1ae10 switches the Linux installer to NATS-only bootstrap; Server #53 remains open for installer/package qualification and Setup broker activation. Dedicated device mTLS API support is a separate transitional channel.
-
-**Remaining:** NATS installer/package and Setup qualification (#22/#53); proof-of-possession activation/cutover/overlap/rollback/revocation for the staged endpoint identity; CRL freshness/session policy and Debian 13 qualification (#107); Windows native key protection/mTLS and platform-specific qualification. Staged renewal (#47) and Server policy (#106) are complete; never replace the active identity during staging. macOS endpoint support remains deferred.
+**Remaining:** Debian 13 installer/Setup qualification (#22/#53); proof-of-possession activation/cutover/overlap/rollback/revocation for staged endpoint identity; CRL freshness/session policy and host qualification (#107); Windows native key protection/mTLS and platform qualification. Staged renewal is implemented; never replace the active identity during staging. macOS remains deferred.
 
 ### P5.2 Encrypted local SQLite state
 - Implement the owner-required local encrypted SQLite database file(s) for Agent policy tables/state and persisted data collected from or exchanged with the Server.
@@ -430,16 +377,15 @@ Purpose-specific validation covers browser HTTPS, internal service server/client
 
 ### P7.4 Common group targeting for policies, information questions and tasks/actions
 
-**Tracked implementation:** [Euryphos issue #54 — common optional group targeting](https://github.com/gitarman94/Euryphos/issues/54).
+**Tracked:** [Server issue #54](https://github.com/gitarman94/Euryphos/issues/54).
 
-- Treat each successfully enrolled device as a connected fleet record, whether or not it belongs to a group.
-- Keep groups optional. A group is a named collection of devices used to make target selection easier; it is not an enrollment state, device status or permission boundary.
-- Allow an operator to target an individual device or a group when creating a policy assignment, an information query/question or a task/action.
-- **Group model:** static membership is changed explicitly through member add/remove operations. Dynamic group type is immutable and uses 1–20 rules over an allowlisted set of device fields: hostname/FQDN, OS family/version/distribution/distribution-version/architecture, directory type/domain/OU/site, manufacturer/model/serial/chassis, Agent version, timezone and CPU model/vendor. Rule operators are case-insensitive `eq`, `ne`, `contains`, `starts_with` and `ends_with`; `match_operator` is `all` or `any`. A rule value is 1–512 characters. Empty or NULL inventory fields never match, including `ne`. Dynamic membership is reconciled after changed system inventory, when a group is created or updated, and after device merge. Directory rules only match facts reported by the endpoint; absent directory attributes remain non-matches.
-- **Implemented foundation:** shared transaction-aware `resolveDeviceTargets` is used by generic job creation. It resolves direct IDs and static/dynamic group IDs with bounded queries, filters to approved non-merged devices, removes overlaps and returns a sorted distinct device set. In the same job-creation transaction, Euryphos persists immutable `job_targets`, selected group ID/name snapshots and per-device `job_target_sources` entries for every direct or group inclusion. Source history is retained across later membership changes and device merges; the original source device/group ID and selection-time group name are kept. Job detail API returns `target_sources`; the console displays them in its **Selected by** column. Full Go tests, vet, builds, package checks and supply-chain checks passed in [#4674](https://github.com/gitarman94/Euryphos/actions/runs/48172491110); live Agent–Server NATS integration and subject authorization passed in [#185](https://github.com/gitarman94/Euryphos/actions/runs/48172491374).
-- **Remaining:** reuse this selector for first-class Questions, information requests and Policy assignments as P0.4 object APIs land; define their target-resolution timing and history semantics; finish operation-specific authorization and lifecycle acceptance. The generic job implementation is not a substitute for those first-class objects.
-- Enforce RBAC and per-device authorization independently of group membership. Membership selects devices; it does not grant an administrator permission or expand an Agent's device identity. The Agent receives device-scoped work only and never expands group membership.
-- Acceptance: an enrolled device is visible and directly manageable without group membership; group membership changes do not change connection/presence state; policies, information requests and tasks/actions resolve the expected unique device set; cross-device authorization remains denied.
+- Devices exist as fleet records independently of group membership. Groups are optional target collections, not enrollment states, device status or permission boundaries.
+- Operators can target individual devices or groups for policy assignments, information Questions and Tasks/Actions.
+- **Group model:** static membership is explicit. Dynamic groups use 1–20 rules over an allowlisted set of device fields: hostname/FQDN, OS family/version/distribution/architecture, directory type/domain/OU/site, manufacturer/model/serial/chassis, Agent version, timezone and CPU model/vendor. Operators are case-insensitive `eq`, `ne`, `contains`, `starts_with` and `ends_with`; `match_operator` is `all` or `any`. Rule values are 1–512 characters. Empty/NULL inventory fields never match, including `ne`. Membership is reconciled after relevant inventory changes, group edits and device merges.
+- **Implemented foundation:** shared target resolution deduplicates direct/group selections for generic Jobs and stores immutable target and inclusion-source history. It does not yet define Questions or Policy assignment history.
+- **Remaining:** integrate the selector with first-class Questions, information requests and Policy assignments as P0.4 APIs land; define their resolution timing/history; complete operation-specific authorization.
+- Group membership never grants RBAC permissions or expands Agent identity. The Agent receives device-scoped work and never expands groups.
+- **Acceptance:** ungrouped enrolled devices remain visible and directly targetable; membership changes do not alter presence; each operation resolves the intended unique set; cross-device authorization remains denied.
 
 ## P8 — Enterprise security and release qualification
 
