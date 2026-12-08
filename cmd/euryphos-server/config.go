@@ -316,6 +316,23 @@ func parseDeliveryTTLSeconds(raw string) (int64, error) {
 	return seconds, nil
 }
 
+func (s *Server) jobDeliveryTTL(ctx context.Context) (time.Duration, error) {
+	if s == nil || s.config == nil {
+		// Tests and pre-configuration bootstrap handlers remain in legacy mode.
+		// Production startup installs ConfigManager before serving requests.
+		return 0, nil
+	}
+	raw, err := s.config.String(ctx, "jobs.delivery_ttl_seconds")
+	if err != nil {
+		return 0, fmt.Errorf("read optional job delivery TTL: %w", err)
+	}
+	seconds, err := parseDeliveryTTLSeconds(raw)
+	if err != nil {
+		return 0, fmt.Errorf("invalid configured job delivery TTL: %w", err)
+	}
+	return time.Duration(seconds) * time.Second, nil
+}
+
 func (m *ConfigManager) Bool(ctx context.Context, key string) (bool, error) {
 	def, ok := settingDefinitionFor(key)
 	if !ok || def.ValueType != "boolean" { return false, errors.New("boolean setting is not defined") }
