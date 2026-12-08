@@ -161,6 +161,9 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		authIssuer.Wipe()
 		t.Fatal(err)
 	}
+	// Keep an independent copy: stopping the original Server wipes its
+	// KeyPair seed, while the restarted runtime must restore the same issuer.
+	authIssuerSeed = append([]byte(nil), authIssuerSeed...)
 	defer zeroTestBytes(authIssuerSeed)
 	authIssuerPublicKey, err := authIssuer.PublicKey()
 	if err != nil {
