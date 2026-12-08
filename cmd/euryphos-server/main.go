@@ -35,6 +35,7 @@ const serverListenNetwork = "tcp4"
 type Server struct {
 	db                      *sql.DB
 	natsConn                *nats.Conn
+	natsReceiptSubscription *nats.Subscription
 	natsAuthIssuerKey          nkeys.KeyPair
 	natsAuthSubscription       *nats.Subscription
 	natsBootstrapSubscription  *nats.Subscription

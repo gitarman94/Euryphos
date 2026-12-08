@@ -486,6 +486,19 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	go func() { agentRuntimeWait <- agentRuntimeCommand.Wait() }()
 	waitForAgentOutput(t, &agentRuntimeOutput, "device certificate session connected", agentRuntimeWait, 15*time.Second)
 
+	// Remove the Master receipt consumer before dispatch. The Agent's receipt
+	// publish will therefore be lost by Core NATS after its encrypted inbox
+	// commit; the SQL outbox must remain unacknowledged until the Agent restarts.
+	if server.natsReceiptSubscription == nil {
+		t.Fatal("Master receipt subscription handle was not retained")
+	}
+	if err := server.natsReceiptSubscription.Unsubscribe(); err != nil {
+		t.Fatalf("disable Master work-receipt consumption: %v", err)
+	}
+	if err := masterConnection.FlushTimeout(2 * time.Second); err != nil {
+		t.Fatalf("confirm Master receipt consumer is disabled: %v", err)
+	}
+
 	// Persist a per-device notification in the same SQL transaction as its job.
 	// The Agent must encrypt it locally and send an application receipt before
 	// the outbox row can transition to acknowledged.
@@ -513,12 +526,13 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	if err := db.QueryRowContext(dbCtx, "SELECT message_id FROM nats_message_outbox WHERE job_id=? AND device_id=?", outboxJobID, saved.DeviceID).Scan(&outboxMessageID); err != nil {
 		t.Fatal(err)
 	}
-	waitForNATSOutboxAcknowledgement(t, db, outboxJobID, outboxMessageID, 1, 12*time.Second)
+	agentStateDBPath := filepath.Join(agentDir, "agent-state.db")
+	waitForNATSOutboxPublished(t, db, outboxJobID, outboxMessageID, 1, 12*time.Second)
+	waitForAgentNATSInboxEntry(t, agentStateDBPath, "nats_inbox:"+outboxMessageID, 12*time.Second)
 
-	// Simulate a lost/uncommitted application receipt after the Agent has
-	// durably committed the inbox event. Stop the actual Agent process, retain
-	// its config and encrypted state database, make the same stable outbox
-	// message eligible for replay, then restart the process.
+	// The application receipt was dropped because the Master consumer was
+	// disabled. The same outbox row stays published, and its encrypted Agent
+	// inbox entry must survive a real process shutdown and restart.
 	if err := agentRuntimeCommand.Process.Signal(os.Interrupt); err != nil {
 		t.Fatalf("signal Agent process before lost-receipt restart: %v", err)
 	}
@@ -531,7 +545,6 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatal("Agent did not exit after SIGINT before lost-receipt restart")
 	}
 
-	agentStateDBPath := filepath.Join(agentDir, "agent-state.db")
 	agentStateDB, err := sql.Open("sqlite", agentStateDBPath)
 	if err != nil {
 		t.Fatalf("open persisted Agent inbox database after process stop: %v", err)
@@ -564,6 +577,19 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	go func() { agentRuntimeWait <- agentRuntimeCommand.Wait() }()
 	waitForAgentOutputAfter(t, &agentRuntimeOutput, processRestartOutputOffset,
 		[]string{"device certificate session connected"}, agentRuntimeWait, 15*time.Second)
+
+	// Restore application receipt handling only after the restarted Agent has
+	// subscribed. Requeue the same stable outbox message so the Agent's
+	// PutJSONIfAbsent path detects the prior encrypted inbox event and re-acks.
+	receiptSubscription, err := masterConnection.Subscribe(natsDeviceSubjectRoot+"*.results", server.handleNATSWorkReceipt)
+	if err != nil {
+		t.Fatalf("restore Master NATS receipt subscription: %v", err)
+	}
+	if err := masterConnection.FlushTimeout(2 * time.Second); err != nil {
+		_ = receiptSubscription.Unsubscribe()
+		t.Fatalf("confirm Master receipt subscription is restored: %v", err)
+	}
+	server.natsReceiptSubscription = receiptSubscription
 
 	// The Server-side row is deliberately returned to its pre-receipt state
 	// only after the restarted Agent is subscribed. This represents a lost
@@ -1061,6 +1087,69 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	if output, err := crlRevokedCommand.CombinedOutput(); err == nil {
 		t.Fatalf("CRL-revoked device certificate was accepted by NATS: %s", output)
 	}
+}
+
+
+
+func waitForAgentNATSInboxEntry(t *testing.T, databasePath, stateKey string, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	var lastErr error
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(databasePath); err != nil {
+			lastErr = err
+			time.Sleep(50 * time.Millisecond)
+			continue
+		}
+		stateDB, err := sql.Open("sqlite", databasePath)
+		if err == nil {
+			stateDB.SetMaxOpenConns(1)
+			var count int
+			err = stateDB.QueryRow(
+				"SELECT count(*) FROM encrypted_state WHERE state_key=? AND length(nonce)>0 AND length(ciphertext)>16",
+				stateKey,
+			).Scan(&count)
+			_ = stateDB.Close()
+			if err == nil && count == 1 {
+				return
+			}
+			if err == nil && count > 1 {
+				t.Fatalf("Agent inbox entry %q has %d encrypted rows; want one", stateKey, count)
+			}
+			lastErr = err
+		} else {
+			lastErr = err
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("Agent did not durably store encrypted inbox entry %q in %s: %v", stateKey, databasePath, lastErr)
+}
+
+func waitForNATSOutboxPublished(t *testing.T, db *sql.DB, jobID, messageID string, minimumAttempts int, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		var status string
+		var attempts int
+		err := db.QueryRow(
+			"SELECT status,publish_attempts FROM nats_message_outbox WHERE message_id=? AND job_id=?",
+			messageID, jobID,
+		).Scan(&status, &attempts)
+		if err == nil && status == "published" && attempts >= minimumAttempts {
+			return
+		}
+		if err == nil && status == "acknowledged" {
+			t.Fatalf("outbox message %s was acknowledged while the Master receipt consumer was disabled", messageID)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	var status string
+	var attempts int
+	err := db.QueryRow(
+		"SELECT status,publish_attempts FROM nats_message_outbox WHERE message_id=? AND job_id=?",
+		messageID, jobID,
+	).Scan(&status, &attempts)
+	t.Fatalf("outbox did not remain published without a receipt: status=%q attempts=%d err=%v", status, attempts, err)
 }
 
 func waitForNATSOutboxAcknowledgement(
