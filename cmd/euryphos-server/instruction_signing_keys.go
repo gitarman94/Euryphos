@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"crypto/mldsa"
 	"crypto/sha256"
 	"database/sql"
@@ -374,4 +373,3 @@ func decodeInstructionSigningKeyRequest(w http.ResponseWriter, r *http.Request, 
 	return true
 }
 
-var _ = context.Canceled
