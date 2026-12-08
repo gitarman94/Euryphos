@@ -156,6 +156,15 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	authIssuerSeed, err := authIssuer.Seed()
+	if err != nil {
+		authIssuer.Wipe()
+		t.Fatal(err)
+	}
+	// Keep an independent copy: stopping the original Server wipes its
+	// KeyPair seed, while the restarted runtime must restore the same issuer.
+	authIssuerSeed = append([]byte(nil), authIssuerSeed...)
+	defer zeroTestBytes(authIssuerSeed)
 	authIssuerPublicKey, err := authIssuer.PublicKey()
 	if err != nil {
 		authIssuer.Wipe()
@@ -259,6 +268,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 
 	bootstrapToken := randomToken()
+	bootstrapTokenHash := hash(bootstrapToken)
 	deviceIssuer := func(deviceID string, csrPEM []byte, issuedAt time.Time) ([]byte, error) {
 		identity := pki.Identity{Purpose: pki.PurposeEndpointDevice, Service: "agent", NodeID: deviceID}
 		leafPEM, err := pki.IssueServiceCertificate(
@@ -280,7 +290,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	server := &Server{
 		db: db,
 		natsConn: masterConnection,
-		agentBootstrapTokenHash: hash(bootstrapToken),
+		agentBootstrapTokenHash: bootstrapTokenHash,
 		deviceCertificateIssuer: deviceIssuer,
 		deviceMTLSRevocationMaterial: func() ([]byte, []byte, error) {
 			return intermediateCertificate, initialDeviceCRL, nil
@@ -658,6 +668,140 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForNATSOutboxAcknowledgement(t, db, outboxJobID, outboxMessageID, 3, 12*time.Second)
+
+	// The prior Agent-restart test proved a dropped receipt is recovered by
+	// the same Master runtime. Now stop the complete Master NATS auth/receipt/
+	// outbox runtime after publishing a second event but before its SQL publish
+	// status is committed. Recreate the Server runtime with the same SQLite DB,
+	// broker identity and auth-callout signing key, then prove the outbox row is
+	// replayed with exactly the original identity and acknowledged.
+	masterRestartJobID := "34343434-3434-4434-8434-343434343434"
+	masterRestartTx, err := db.BeginTx(dbCtx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := masterRestartTx.ExecContext(dbCtx,
+		"INSERT INTO jobs(id,action,payload) VALUES(?,?,?)", masterRestartJobID, "inventory.refresh", "{}"); err != nil {
+		_ = masterRestartTx.Rollback()
+		t.Fatal(err)
+	}
+	if _, err := masterRestartTx.ExecContext(dbCtx,
+		"INSERT INTO job_targets(job_id,device_id) VALUES(?,?)", masterRestartJobID, saved.DeviceID); err != nil {
+		_ = masterRestartTx.Rollback()
+		t.Fatal(err)
+	}
+	if count, err := enqueueNATSWorkAvailableMessages(dbCtx, masterRestartTx, masterRestartJobID, time.Now().UTC()); err != nil || count != 1 {
+		_ = masterRestartTx.Rollback()
+		t.Fatalf("enqueue outbox message for Master-runtime restart: count=%d err=%v", count, err)
+	}
+	if err := masterRestartTx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	var masterRestartMessageID, masterRestartSubject, masterRestartPayload string
+	var masterRestartStatus string
+	var masterRestartAttempts int
+	if err := db.QueryRowContext(dbCtx, `SELECT message_id,subject,payload_json,status,publish_attempts
+		FROM nats_message_outbox WHERE job_id=? AND device_id=?`,
+		masterRestartJobID, saved.DeviceID,
+	).Scan(&masterRestartMessageID,&masterRestartSubject,&masterRestartPayload,&masterRestartStatus,&masterRestartAttempts); err != nil {
+		t.Fatal(err)
+	}
+	if masterRestartStatus != "pending" || masterRestartAttempts != 0 {
+		t.Fatalf("new Master-restart outbox state=%q/%d; want pending/0",masterRestartStatus,masterRestartAttempts)
+	}
+	if server.natsReceiptSubscription == nil {
+		t.Fatal("Master receipt subscription handle was not retained before restart")
+	}
+	if err := server.natsReceiptSubscription.Unsubscribe(); err != nil {
+		t.Fatalf("disable receipt consumption for Master restart window: %v",err)
+	}
+	if err := masterConnection.FlushTimeout(2*time.Second); err != nil {
+		t.Fatalf("confirm receipt subscription is disabled for Master restart window: %v",err)
+	}
+	// Publish and flush directly, deliberately bypassing the dispatcher's
+	// post-flush SQL update to model a Master crash in that exact window.
+	if err := masterConnection.Publish(masterRestartSubject, []byte(masterRestartPayload)); err != nil {
+		t.Fatalf("publish outbox payload before simulated Master crash: %v",err)
+	}
+	if err := masterConnection.FlushTimeout(2*time.Second); err != nil {
+		t.Fatalf("flush outbox payload before simulated Master crash: %v",err)
+	}
+	waitForAgentNATSInboxEntry(t, agentStateDBPath, "nats_inbox:"+masterRestartMessageID, 12*time.Second)
+	if err := db.QueryRowContext(dbCtx,
+		"SELECT status,publish_attempts FROM nats_message_outbox WHERE message_id=?",
+		masterRestartMessageID).Scan(&masterRestartStatus,&masterRestartAttempts); err != nil {
+		t.Fatal(err)
+	}
+	if masterRestartStatus != "pending" || masterRestartAttempts != 0 {
+		t.Fatalf("publish-before-outbox-mark crash window became %q/%d; want pending/0",masterRestartStatus,masterRestartAttempts)
+	}
+
+	// Stop dispatcher and auth-callout subscriptions, then close the old
+	// Master connection. SQLite and the Agent's WSS session stay alive.
+	cancelDelivery()
+	server.natsDeliveryWG.Wait()
+	server.stopNATSAuthCallout()
+	server.natsReceiptSubscription = nil
+
+	// Recreate the Master mTLS connection, auth-callout issuer and Server
+	// runtime as a new instance over the same database and same broker issuer.
+	masterConnection, err = nats.Connect(
+		serverURL,
+		nats.Secure(masterTLS),
+		nats.Timeout(3*time.Second),
+		nats.Name("Euryphos Master Restart"),
+	)
+	if err != nil {
+		t.Fatalf("reconnect Master after NATS runtime restart: %v\\n%s",err,brokerOutput.String())
+	}
+	restartedAuthIssuer, err := nkeys.FromSeed(authIssuerSeed)
+	if err != nil {
+		t.Fatalf("restore Master auth-callout signing identity: %v",err)
+	}
+	restartedIssuerPublicKey, err := restartedAuthIssuer.PublicKey()
+	if err != nil || restartedIssuerPublicKey != authIssuerPublicKey {
+		restartedAuthIssuer.Wipe()
+		t.Fatalf("restored auth-callout issuer differs from broker configuration: public=%q err=%v",restartedIssuerPublicKey,err)
+	}
+	server = &Server{
+		db: db,
+		natsConn: masterConnection,
+		agentBootstrapTokenHash: bootstrapTokenHash,
+		deviceCertificateIssuer: deviceIssuer,
+		deviceMTLSRevocationMaterial: func() ([]byte, []byte, error) {
+			return intermediateCertificate, initialDeviceCRL, nil
+		},
+	}
+	if err := server.startNATSAuthCalloutWithIssuer(restartedAuthIssuer); err != nil {
+		masterConnection.Close()
+		t.Fatalf("restart Master NATS auth-callout subscriptions: %v",err)
+	}
+	restartedDeliveryCtx, cancelRestartedDelivery := context.WithCancel(context.Background())
+	defer cancelRestartedDelivery()
+	if err := server.startNATSOutboxDelivery(restartedDeliveryCtx); err != nil {
+		server.stopNATSAuthCallout()
+		t.Fatalf("restart Master NATS receipt/outbox delivery: %v",err)
+	}
+	waitForNATSOutboxAcknowledgement(t,db,masterRestartJobID,masterRestartMessageID,1,12*time.Second)
+
+	var replayMessageID,replaySubject,replayPayload,replayStatus string
+	var replayAttempts int
+	if err := db.QueryRowContext(dbCtx,`SELECT message_id,subject,payload_json,status,publish_attempts
+		FROM nats_message_outbox WHERE job_id=? AND device_id=?`,
+		masterRestartJobID,saved.DeviceID,
+	).Scan(&replayMessageID,&replaySubject,&replayPayload,&replayStatus,&replayAttempts); err != nil {
+		t.Fatal(err)
+	}
+	// A fast application receipt can win the race against the dispatcher's
+	// post-flush SQL update. In that case the row is already acknowledged and
+	// publish_attempts may remain zero; the stable identity and terminal
+	// acknowledgement are the authoritative recovery evidence.
+	if replayMessageID != masterRestartMessageID || replaySubject != masterRestartSubject ||
+		replayPayload != masterRestartPayload || replayStatus != "acknowledged" || replayAttempts > 1 {
+		t.Fatalf("Master restart outbox replay changed identity/state: id=%q subject=%q status=%q attempts=%d",
+			replayMessageID,replaySubject,replayStatus,replayAttempts)
+	}
+	waitForAgentNATSInboxEntry(t,agentStateDBPath,"nats_inbox:"+masterRestartMessageID,2*time.Second)
 
 	// Exercise the terminal-result request/reply with the enrolled endpoint's
 	// actual device certificate. The Server routes it through jobResult, so
@@ -1168,7 +1312,11 @@ func waitForNATSOutboxAcknowledgement(
 			"SELECT status,publish_attempts FROM nats_message_outbox WHERE message_id=? AND job_id=?",
 			messageID, jobID,
 		).Scan(&status, &attempts)
-		if err == nil && status == "acknowledged" && attempts >= minimumAttempts {
+		// The Agent receipt callback may commit before the publish worker's
+		// post-flush update. That callback intentionally prevents the worker from
+		// changing an acknowledged row back to published, so the final attempt
+		// counter increment can be skipped even though the replay was accepted.
+		if err == nil && status == "acknowledged" && attempts >= max(0, minimumAttempts-1) {
 			return
 		}
 		time.Sleep(50 * time.Millisecond)
