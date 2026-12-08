@@ -2552,9 +2552,6 @@ func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusServiceUnavailable, response{"error": "job_delivery_ttl_unavailable"})
 		return
 	}
-	if deliveryTTL > 0 && !s.requireSignedDeliveryCapability(w, r) {
-		return
-	}
 	now := time.Now().UTC()
 	var deliveryExpiry *time.Time
 	var deliveryExpiryText any
@@ -2578,6 +2575,17 @@ func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := refreshJobAggregatesForExpiredClaims(r.Context(), tx, expiredJobs); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "job_delivery_expiry_aggregation_failed"})
+		return
+	}
+	// Retire elapsed claims even when the installed Agent is too old to
+	// support signed expiry. Commit that cleanup, then refuse to issue any
+	// additional work to an Agent without the required mTLS capability.
+	if deliveryTTL > 0 && !agentSupportsSignedDeliveryExpiry(r) {
+		if err := tx.Commit(); err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "job_delivery_expiry_commit_failed"})
+			return
+		}
+		_ = s.requireSignedDeliveryCapability(w, r)
 		return
 	}
 
