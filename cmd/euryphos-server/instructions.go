@@ -298,7 +298,7 @@ func (s *Server) dispatchInstruction(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusInternalServerError, response{"error": "instruction_dispatch_create_failed"})
 		return
 	}
-	if _, err := enqueueNATSWorkAvailableMessages(ctx, tx, jobID, s.nowUTC()); err != nil {
+	if _, err := enqueueNATSWorkAvailableMessages(ctx, tx, jobID, s.serverNowUTC()); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "job_outbox_create_failed"})
 		return
 	}
