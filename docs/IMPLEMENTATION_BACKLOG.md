@@ -105,12 +105,12 @@ This is not a full-rewrite authorization and is no longer a hard gate in front o
 
 ### P0.3 — Correct instruction lifecycle before expanding execution
 
-**Implementation status:** signed delivery expiry and durable claim acceptance are implemented across both repositories. This is no longer an unimplemented feature; the remaining work is paired qualification and Setup/policy integration.
+**Implementation status:** signed delivery expiry and durable claim acceptance are implemented across both repositories. Server #109 and Agent #49 add deterministic just-before/at/after expiry tests using injected clocks; required CI passed in both repositories. The remaining work is paired actual Agent+Server+NATS restart/replay/revocation qualification and Setup/policy integration.
 
 - **Server implementation:** PR #104 attaches a signed absolute expiry to each expiring claim, stores expiry and signer identity with the target, enforces expiry and signer status again at durable acceptance, and records/audits expired outcomes. Delivery TTL is disabled unless an operator explicitly configures a positive `jobs.delivery_ttl_seconds`.
 - **Agent implementation:** PR #43 verifies the canonical signed manifest against independently synchronized signer trust before first acceptance, binds it to device/job/claim/expiry, persists exact signed bytes and signer material in encrypted SQLite, and re-verifies safely after restart. PR #44 advertises the capability only through dedicated device mTLS. A claim accepted before expiry remains valid after expiry; a not-yet-accepted claim must not start late.
 - **Acceptance boundary:** the NATS `work_received` receipt is only a wake-up acknowledgement. The Agent persists the exact payload and stable acceptance identity before requesting acceptance. The Server persists/audits the claim-bound receipt idempotently and excludes accepted work from receive-lease requeue. Agent-reported receipt time is not a trusted signed clock.
-- **Remaining paired qualification:** keep [Server #95](https://github.com/gitarman94/Euryphos/issues/95) and [#96](https://github.com/gitarman94/Euryphos/issues/96) open until tests cover just-before/at/after-expiry boundaries, acceptance acknowledgement loss, Agent and Server restart, duplicate/stale NATS notifications, accepted-before-expiry work starting after expiry, unaccepted late work, signer rotation/revocation, audit and visible per-device target outcomes.
+- **Remaining paired qualification:** deterministic expiry boundaries are complete (Server #109 / Agent #49). Keep [#95](https://github.com/gitarman94/Euryphos/issues/95) and [#96](https://github.com/gitarman94/Euryphos/issues/96) open until actual Agent+Server+pinned-NATS tests cover acceptance ACK loss, Agent/Server restart, accepted-before-expiry retry after deadline, unaccepted late delivery, duplicate/stale notifications, signer rotation/revocation and visible per-target audit outcomes.
 - **Remaining Setup/trust work:** integrate root-only signer initialization and registry registration/activation/rotation/revocation into the supported Setup workflow. Connected Agents observe revocation on refresh; the maximum offline trust-snapshot age remains an explicit owner decision. Do not silently select a time limit.
 - **TTL policy:** numeric TTL default remains disabled/unconfigured until owner approval. Never derive delivery TTL from execution timeout. Result retention has a separate lifecycle.
 - **Force Cancel qualification:** implementation is merged on Server and Agent. Still test natural-completion races, Agent/Server restart, offline/reconnect and full Windows Server–Agent–broker behavior. Offline endpoints may continue running until they reconnect; do not claim otherwise.
@@ -229,104 +229,19 @@ Current workflow requirements:
 
 Split a milestone when its acceptance criteria require a different OS image, lifecycle operation, approval, or external environment. Do not split a coherent implementation merely to reduce its file count. Select the next milestone by dependency and risk, not by the largest unchecked section.
 
-## Historical execution checkpoint — 2026-12-03 (superseded by current main)
+## Completed implementation baseline — concise reference
 
-- **P1.6.5.1:** mandatory administrator/API/Setup HTTPS ingress, self-signed identity provisioning and all five Setup HTTPS conversions are committed to `main`; all Server CI checks passed in [run 47198769868](https://github.com/gitarman94/Euryphos/actions/runs/47198769868). PR #51 was closed as superseded; Debian 13 qualification remains.
-- **Agent mTLS:** server and Agent transports are merged; dedicated ingress remains disabled. The full server-Agent qualification harness still needs to run on a disposable Debian 13 target.
-- **Device certificate renewal:** server-side staging is merged. Agent staging is in Agent PR #11; proof-of-possession activation, overlap, old-certificate revocation, CRL publication and lost/expired-device recovery remain open.
-- **Server deployment:** Debian 13 is the reference target. DNF/RPM/SELinux paths are implemented but require real RHEL-family qualification. A signed tagged release and actual artifact-consumption test are outstanding.
-- **Product gaps:** OS patch discovery/installation, desired-state configuration, performance telemetry, complete Windows service lifecycle, macOS support, enterprise identity and measured scale remain unfinished. General application install/uninstall and a software deployment catalog are out of scope; installed-software inventory remains supported.
+The following foundations are merged on Server/Agent `main`. Do not recreate them. Detailed historical PR notes and CI logs have been removed from this backlog; use GitHub PRs and the Project Handoff only when investigating a specific implementation.
 
-Use the Project Handoff for implementation history and CI evidence. This backlog tracks open work and the next dependency-ready milestone.
+- **PKI and identity:** role-specific X.509 identities, protected CA/leaf storage, Setup CSR/import/issuance and key-isolated service identities; staged Master certificate replacement and approval/rollback mechanisms.
+- **Server HTTPS:** mandatory HTTPS-only UI/API/Setup ingress, first-run Master identity and verified Setup HTTPS.
+- **NATS runtime:** pinned NATS Server, protected configuration, hardened service, controlled configure/activate/recover, Master mTLS probe and loopback WSS listener. Public WSS routing remains unqualified.
+- **Agent transport:** restricted NATS bootstrap protocol, UUID-bound device certificate, outbound device-mTLS WSS, per-device subject ACLs and pinned-broker integration tests.
+- **Durable jobs:** SQL outbox/Core NATS notifications, encrypted Agent inbox/journal, correlated results/progress/lease heartbeats, claim acceptance, signed delivery expiry and Force Cancel. Claim/start/presence/inventory and installer bootstrap still use transitional HTTPS.
+- **Accounts and operations:** administrator lifecycle/last-admin guards, Maintenance, SQLite integrity/backup/restore, Setup handoff, release provenance and supply-chain CI.
+- **Linux packaging:** Debian install path and DNF/RPM/SELinux implementation foundations; real RHEL-family host qualification remains open.
 
-### P1.6.4.1 — staged leaf-renewal foundation (merged PR #12)
-
-PR #12 is merged into `main` at `14d25c7c0fc3732260c8e9dd8ad1707ea38e4d15`. Branch and PR validation passed ([runs 46684276484](https://github.com/gitarman94/Euryphos/actions/runs/46684276484), [46684295358](https://github.com/gitarman94/Euryphos/actions/runs/46684295358)); post-merge `main` validation passed ([run 46684623799](https://github.com/gitarman94/Euryphos/actions/runs/46684623799)). The implementation branch was `feature/p1.6.4.1-staged-leaf-renewal`.
-
-- The verified-SSH Setup API can request a renewal CSR for an existing Master browser or provisioned internal-service identity. The new P-256 private key and CSR are generated on the target; only the CSR, operation ID and prior public certificate metadata return to the workstation.
-- Pending material is stored below the fixed `/etc/euryphos/pki/pending/<operation-id>/` hierarchy. The pending root and operation directories are root-owned `0700`; pending key, CSR, record and candidate-chain files are root-owned `0600`. The unprivileged Main Server service account cannot traverse this location.
-- The operation record binds a 128-bit lowercase hexadecimal operation ID to the typed service identity and SHA-256 fingerprint of the active certificate. Retries return the existing CSR for the same operation. Existing operation directories and candidate chains are never overwritten.
-- For Euryphos-managed PKI, the root-only helper validates the pending key/CSR, rechecks that the active certificate is unchanged, uses the root-only online intermediate key, validates the resulting chain and stages the candidate.
-- For customer PKI, Setup can relay a customer-signed chain. The target validates it against the currently installed trust roots and pending key. Trust-root replacement is explicitly excluded from this operation.
-- Both staging paths require the same exact identity and a candidate fingerprint different from the active certificate; the candidate must remain valid at staging time and expire later than the active leaf. The active key, CSR and certificate slots are read-only throughout the operation.
-
-**Not included in 1.6.4.1:** Maintenance UI, durable workstation approval/journal integration, pending-operation inspection/cleanup, automatic renewal scheduling, expired-leaf recovery, activation, reload/restart, health verification, rollback, revocation or CA rotation. A staged candidate is inert and is not consumed by the browser HTTPS listener or any internal runtime. Do not treat successful staging as deployment success.
-
-The active leaf must still be valid when this first workflow starts; expired-leaf recovery is a separate procedure. No database/schema changes, live deployment changes, listener changes or certificate activation are made by this increment.
- 
-### P1.6.4.2 — durable renewal approval and inspection/recovery (merged PR #13)
-
-PR #13 is merged into `main` at `44943d0c3b37b104ac4463b55e4e91c37bd54888`. Branch and PR validation passed all Go tests, vet, Linux packaging checks, server/helper/Setup builds and Windows/macOS Setup cross-compilation ([runs 46725165311](https://github.com/gitarman94/Euryphos/actions/runs/46725165311), [46725203360](https://github.com/gitarman94/Euryphos/actions/runs/46725203360)); post-merge `main` validation passed ([run 46725444388](https://github.com/gitarman94/Euryphos/actions/runs/46725444388)). The implementation branch was `feature/p1.6.4.2-renewal-approval-recovery`.
-
-- The workstation Setup app has a separate durable `pki-renewals.json` journal under its private Setup directory. It stores operation IDs, typed identities, verified SSH target binding, public certificate metadata, candidate fingerprint, local approval intent and reconciliation outcome. Journal files are mode `0600`; directories are mode `0700`; writes use a synced temporary file and atomic rename. No private key or passphrase is journaled.
-- Setup persists a fresh operation ID and exact SSH target binding before it asks the target to generate a renewal key/CSR. If the first SSH response is lost, the operator can reconnect to the same verified target and inspect the pending operation; the target returns the public CSR and prior-certificate metadata without generating a second key.
-- The root-only helper provides `inspect-renewal` and `approve-renewal`. Inspection revalidates the active certificate, staged candidate, exact identity, current trust and any stored target receipt. It reports stale, invalid or mismatched state rather than authorizing continuation.
-- The target stores a write-once root-only approval receipt bound to operation ID, typed identity, previous and candidate SHA-256 fingerprints, candidate serial/expiry, approval time and a deterministic domain-separated digest. It is public metadata only; pending private keys remain inaccessible to Setup and the Main Server process.
-- Setup writes a durable local approval intent before sending the approval request to the target. If SSH is interrupted, later inspection reconciles the target receipt only when the local intent, operation, identity and exact candidate fingerprint match. An unexplained target receipt or a missing/mismatched receipt becomes `needs_inspection`; it is never silently replayed.
-- Setup exposes a renewal review panel with saved-operation inspection and an explicit operator confirmation displaying the exact candidate fingerprint. This approval records intent/receipt only; it does not consume or activate the candidate.
-
-**Not included:** certificate/key activation or swapping, service reload/restart, listener health verification, automatic rollback, revocation, CA rotation, automatic scheduling, pending-slot cleanup or expired-leaf recovery. No live deployment, active certificate, listener, SQLite schema or server configuration is changed. The next increment must design activation/rollback as a separate transaction, retaining the prior identity until a health-checked switch succeeds.
-
-- The disposable Euryphos application-update/recovery drill remains a separate qualification task; it does not block certificate implementation. Keep multi-node mutation disabled until its prerequisites are implemented and qualified. No live deployment was modified.
-
-### P1.6.4.3 — approval-bound Master leaf activation and rollback (original branch snapshot; superseded by merged PR #14)
-
-Historical pre-merge snapshot of `feature/p1.6.4.3-approved-leaf-activation`. The implementation was subsequently merged in PR #14 below; do not treat this branch snapshot as an open or unmerged task.
-
-- Consumes the P1.6.4.2 target approval receipt and deterministic digest; activation requires a separate Setup confirmation of the exact candidate fingerprint.
-- Prepares a complete Master HTTPS identity directory and retains the previous key/certificate/CSR directory. A Linux renameat2(RENAME_EXCHANGE) operation switches the key and certificate together; no per-file partial swap is permitted.
-- Persists a root-only activation journal before mutation. The journal binds operation ID, typed identity, old and candidate fingerprints, and approval digest; state transitions are monotonic and reject changed bindings.
-- The Setup workflow records activation intent before SSH mutation and reconciles the target receipt after an interrupted/lost response. The UI differentiates pending, active, rolled-back and unresolved rollback states.
-- The Master service restart is guarded by a root-only systemd pre-start recovery command. An interrupted/unconfirmed switch is restored to the prior certificate before service start. Ambiguous fingerprints or an unresolved rollback block startup.
-- Activation preflight requires opt-in HTTPS, an exact configured server-name SAN, a local health-checkable listener and valid trust/candidate material. The health check requires HTTP 200 and the exact approved TLS leaf fingerprint. Candidate failure triggers previous-identity restore, restart and previous-fingerprint health verification.
-- Scope is only the Master browser HTTPS identity. Internal-service/NATS leaf activation is explicitly refused until dedicated runtime and health checks are implemented. No key is sent to Setup. Old identities remain retained; no automated cleanup is included.
-
-**Automated coverage added:** successful activation and retained previous identity; automatic rollback after candidate health failure; boot recovery after an interrupted directory exchange; refusal to activate internal-service certificates; HTTPS environment/probe validation; Setup journal binding and target-state reconciliation.
-
-**CI passed:** Go validation run #1942 completed successfully, including tests, vet, shell/approval-order checks, release packaging and provenance checks, Linux builds, Setup build, and Windows/macOS Setup cross-compilation (https://github.com/gitarman94/Euryphos/actions/runs/46749982394).
-
-**Still required before production qualification:** isolated Debian 13/systemd integration with actual root/service accounts and filesystem permissions; interruption and failed-start exercises; operator verification that the existing HTTPS service configuration is enabled and the server-name SAN/listener satisfy activation preflight. CI passing does not substitute for those target checks. Do not deploy to a production Master until they are recorded.
-
-**Follow-on:** separate NATS/internal-service activation work must implement runtime-specific reload/start, trust/mTLS handshake checks and rollback. Revocation, CA rotation/recovery, retained-identity cleanup, expired-certificate recovery and RHEL-family SELinux qualification remain separate increments.
-
-
-### P1.6.4.3 — Master browser HTTPS activation (source implementation merged; target qualification open)
-
-PR #14 is merged into main at 834360412bbf4a86c9624a783e359160693fc6fe. Final PR-head Go validation run #1946 passed: https://github.com/gitarman94/Euryphos/actions/runs/46750321893. The implementation includes the approval-bound activation journal, atomic Master identity directory exchange, retained previous identity, Setup confirmation, systemd pre-start recovery, exact-fingerprint HTTPS health check and compensating rollback.
-
-**Outstanding qualification:** no isolated Debian 13/systemd target has been exercised from this chat. Before production use, run the disposable-host test procedure in PROJECT_HANDOFF.md, including ownership/mode inspection, normal activation, failed candidate health, interrupted directory exchange, interrupted post-exchange recovery and service-start blocking on ambiguous state. Keep P1.6.4.3 target qualification open until evidence is recorded. Do not deploy this feature to a production Master before that gate passes.
-
-### P1.6.4.4 — NATS/internal-service runtime and certificate activation — IMPLEMENTED; target qualification remains
-
-**Merged implementation on current main**
-- Pinned NATS Server 2.15.3 runtime, non-login `nats` service identity, hardened systemd unit and protected root:nats configuration.
-- Separate Master and NATS server identities, TLS/mTLS configuration, exact role-specific identity mapping, Master-to-NATS native TLS client and least-privilege health probe.
-- Controlled NATS service configure/activate/recover operations with a root-only durable recovery journal and systemd pre-start guard; Master NATS client activation remains separately controlled.
-- Loopback Agent-facing WSS listener, TLS 1.3 and hybrid P-384 + ML-KEM-1024, client certificate mapping and auth-callout.
-- Restricted NATS bootstrap exchange with session-bound private response, replay/cross-session denial, bounded request, throttling and audit.
-- UUID-bound Agent certificate issuance, device-certificate-authenticated WSS sessions and per-device publish/subscribe ACLs, including cross-device denial tests.
-- Server SQL outbox/Core NATS wake-ups; encrypted Agent inbox receipts/deduplication; correlated results, progress and lease heartbeats; durable replay/recovery and Force Cancel.
-- Agent certificate chain, device identity and instruction signer trust are handled through the approved separate trust paths. Standard PKIX/DNS plus exact SPIFFE identity checks remain enabled; no custom `InsecureSkipVerify` bypass.
-
-**Still open**
-1. Make the standard Linux installer/package use the NATS bootstrap path by default rather than transitional HTTPS enrollment [issue #53].
-2. Provision the public Agent-facing WSS FQDN, DNS SAN, external listener exposure and optional TLS-passthrough SNI routing through Setup. Keep loopback-only until this is qualified.
-3. Run the actual disposable Debian 13/systemd configuration, activation, restart, interruption and recovery matrix [issue #22].
-4. Support remote broker placement, cluster/gateway/leaf topology only after complete Setup, trust, health, upgrade, rollback and backup/restore support exists. These options remain disabled in Setup.
-5. Move remaining routine Agent claim/start/presence/inventory operations from transitional HTTPS to the approved NATS request/event model through P3.1.1e.
-
-**Qualification boundary:** pinned-broker CI and real Agent integration tests are implemented; production public ingress, disposable-host operation and full deployment/recovery are not yet qualified. Historical sub-sections below document the original individual PR slices; they are evidence, not a current list of unimplemented components.
-
-### P1.6.5.1 — Mandatory HTTPS-only administrator/API/Setup ingress — IMPLEMENTED; target qualification remains
-
-**Implemented on current main**
-- One mandatory HTTPS application listener serves browser UI, administrator APIs and Setup API routes. Plaintext application listeners are removed; port 80/plaintext fallbacks are prohibited.
-- Installer provisions/preserves the Master HTTPS identity before startup, rejects partial PKI state and performs CA-verified HTTPS health checks.
-- First-run fallback uses an explicit purpose-bound, create-once self-signed Master leaf; it is not reused as an endpoint or internal-service identity.
-- Setup uses loopback-only workstation access and verified HTTPS over its authenticated SSH transport.
-- Separate Agent device mTLS and Agent WSS/NATS transports are documented independently; browser HTTPS qualification does not imply those channels are complete.
-
-**Remaining:** disposable Debian 13 clean-install, upgrade, first-admin bootstrap, CA trust, restart, rollback and invalid/partial-PKI recovery qualification. Retain the current mandatory HTTPS-only behavior during all other transport migrations.
+**Qualification still required:** disposable Debian 13/Proxmox CT installation, upgrade, backup/restore, NATS service activation/recovery, external WSS ingress, Windows end-to-end Agent lifecycle, RHEL-family enforcing SELinux hosts and an actual tagged-release artifact-consumption test.
 
 ## Product boundaries
 
@@ -393,56 +308,21 @@ Acceptance: Setup can inspect and render a read-only deployment plan from the Ma
 - Do not silently SSH to remote hosts, copy their private keys or provision them without a separately approved remote-host workflow.
 - Acceptance: every selectable deployment profile and component placement has an end-to-end installation, verification and rollback test; unsupported combinations remain disabled or are rejected before mutation.
 
-### P1.4 Main Server → Maintenance (implemented for the current Master + SQLite profile; dependency-gated scope remains)
+### P1.4 Main Server → Maintenance
 
-Implemented in the current increment:
-- Persistent Maintenance navigation and a Maintenance landing page are served by the always-running Main Server, separate from fleet navigation.
-- Account administration is in Maintenance → Accounts: list/create accounts, set administrator or enrollment-only role, enable/disable accounts and reset another user's password. A signed-in administrator can also change their own password from Maintenance using the current password.
-- The primary administrator cannot be disabled or demoted. Active administrator-count checks protect the last active administrator.
-- Role changes, password resets, self-service password changes and disablement revoke the target user's active browser sessions. Account create/role/enable/disable/reset/change operations are written to the audit log; rejected current-password attempts are also recorded.
-- The authenticated host break-glass password reset is complete: `scripts/install.sh reset-password` securely prompts for a new primary-admin password, updates the verifier in SQLite, revokes sessions and audits the operation without restarting the service or deleting customer data. Login displays the recovery command; another active administrator can reset other users. No unauthenticated web reset endpoint is exposed.
-- Database Maintenance exposes SQLite connectivity/storage/WAL status and core row counts; quick/full integrity checks plus foreign-key validation; `PRAGMA optimize` and passive WAL checkpoint; and manual consistent backups created via SQLite `VACUUM INTO`. Backups are private, read-only verified (quick_check, foreign_key_check, expected schema and active administrator), SHA-256 hashed, audited and downloadable.
-- Restore is executed by the root installer while the service is stopped, not by the live server process. The operator must type an explicit confirmation; the selected backup and current database are checked; a verified pre-restore snapshot is retained; the replaced database is verified; the installer restarts and health-checks a previously active service and restores the pre-restore snapshot on a failed health probe.
-- Maintenance → Settings marks only runtime-connected controls as editable: `devices.online_grace_seconds` and `jobs.stale_after_seconds`. Changes validate, persist and apply immediately; environment-variable overrides take precedence and appear read-only. Other persisted defaults (retention, scheduled database maintenance, agent check-in interval, default job timeout/retry) remain labeled planned/read-only until their runtime consumers are implemented. Maintenance → Deployment displays the Master-held manifest and node/component data read-only; existing-deployment actions are not presented as available.
-- Maintenance and Fleet audit pages now use separate, validated `scope=maintenance|fleet` filters. The unscoped audit API remains available for combined review.
+**Implemented for the supported Master + local SQLite profile:** account lifecycle and password recovery; last-administrator protection; session revocation and audit; database health/integrity/optimization; consistent backups and guarded restore with rollback; live device-presence/stale-job settings; read-only deployment manifest; filtered audit; and a short-lived, verified-SSH Setup handoff.
 
-Remaining (dependency-gated or separately sequenced):
-- Complete certificate lifecycle operations: approval-bound leaf renewal/replacement/rotation with rollback, revocation semantics, CA root/intermediate recovery, rotation and proactive notification delivery; aggregate 30/90-day expiry/trust counts are implemented in merged PR #11; public root/intermediate metadata inventory is implemented in merged PR #10; the first read-only leaf-certificate inventory is in PR #9.
-- Add start/stop/restart/reload controls only after a constrained host-level helper, explicit service allowlist, authorization model and rollback/audit contract exist. The current Main Server and SQLite health can be observed through the Maintenance page/API; no privileged systemd controls are exposed.
-- Maintenance-to-Setup handoff is implemented: Maintenance issues a short-lived single-use code, Setup redeems it over the already verified SSH connection, and both issuance and redemption are audited. The workstation operator still starts Setup locally. Do not add browser-to-local arbitrary process execution or reusable credentials.
-- Scheduled background database maintenance, automatic retention, offload/archive and restore-drill automation remain in P4; the current Maintenance tools are operator-triggered and SQLite-specific.
-- Preserve the host root/installer `reset-password` route as the browser-independent break-glass path. An unauthenticated login reset remains intentionally absent until a verified external recovery provider/channel is configured.
-- Continue authorization checks on every endpoint, CSRF protection for browser mutations, safe last-administrator/primary-account invariants, and tamper-evident/off-host audit protection as a separate security requirement.
+**Still open:** full certificate/CRL lifecycle; constrained host service controls with authorization/rollback; scheduled database maintenance, retention and archive/offload; automated restore drills; stronger tamper-evident/off-host audit. Do not expose privileged service controls until their helper, allowlist, permission checks, audit and rollback are implemented.
 
-Acceptance:
-- Account administration and password changes/resets are only exposed through authorized Maintenance routes; protected administrator invariants, session revocation, audit and CSRF checks have tests.
-- The root installer reset works against an installed active primary account without stopping the service or discarding customer data; the recovery instructions appear on the login page.
-- SQLite health/integrity/foreign-key checks, optimize/checkpoint, consistent backup creation/list/download and root-only stopped-service restore are authenticated or host-authorized as appropriate, audited and tested. Restore retains a verified rollback snapshot and health-checks reactivation.
-- Live device-presence and stale-job thresholds are editable, audited, immediately applied and covered by tests; environment overrides are read-only. Planned persisted defaults are identified as not runtime-connected. Read-only deployment manifest inspection and filtered Maintenance audit are available to administrators.
-- PKI/TLS, privileged systemd operations and existing-deployment Setup launch remain disabled until their dependent runtimes and safety/rollback controls pass their own acceptance tests.
+**Acceptance:** every Maintenance API is admin-authorized/CSRF-protected as appropriate; backups and restores preserve integrity and a recovery copy; host recovery remains available without an unauthenticated browser reset; Setup actions require the single-use handoff and verified SSH host key.
 
-### P1.5 Manifest-driven reconfiguration and remote update orchestration
+### P1.5 Manifest-driven reconfiguration and update orchestration
 
-- Keep the deployment manifest on the Master as the sole source of truth; do not require operators to maintain or carry a local cluster layout file.
-- **Implemented read-only discovery:** the workstation Setup UI can connect to an existing Debian 13 target over the verified SSH channel and read `/var/lib/euryphos/deployment/manifest.json` without a Master HTTPS dependency. It rejects symlinked directories/files, non-`euryphos` ownership, non-0600 permissions, empty/oversized files, unsupported schema versions, duplicate node identities and a missing Master node. The UI shows a read-only deployment/node/component summary and exposes no mutation action.
-- **Workstation operation journal, signed-release verification and approval workflow implemented:** `cmd/euryphos-setup/journal.go` uses schema v4 and migrates v1/v2/v3. It persists initial-install progress, distinct read-only `existing_review` records, and separate `existing_operation` records; keeps at most 40 records and evicts older reviews before completed installs. A review stores target/host-key identity, manifest/plan/live-state fingerprints, readiness, impact, timestamps, bounded steps and verified same-host/off-host backup filename/size/SHA-256 evidence. `cmd/euryphos-setup/release_verifier.go` resolves the exact semver Git tag to a commit, downloads the architecture-matched Linux archive and `SHA256SUMS` from the canonical GitHub release API into bounded private temporary files, re-hashes both, requires the selected archive's unique SHA-256 entry to match, then separately runs `gh attestation verify` on the archive and checksum manifest. The verifier requires GitHub CLI >=2.63.0 with strict signer-workflow/source-ref/source-digest/self-hosted-runner flags; it validates the canonical repository and ID, exact tag/ref/commit, certificate issuer/owner/repository/SAN, verified timestamp, SLSA predicate/build type, external workflow metadata, hosted-runner/repository ID, `runDetails.builder.id`, resolved source dependency and exact subject filename/SHA-256. It deletes temporary download files after verification and stores only hashes/metadata. `cmd/euryphos-setup/existing_operation_http.go` and protected loopback/local-token routes create an approval-pending record only from the exact saved review ID/digest and the active verified SSH target; before creation Setup re-reads the Master manifest and live release/SQLite identity and requires fresh integrity and storage-headroom checks. The distinct operation binds target, host key, manifest/live fingerprints, same-host/off-host backup fingerprints, selected release evidence, impact and initiating SSH account. The UI shows the full evidence and requires the exact typed phrase from that same SSH account within 15 minutes. Approval records only approval and does not itself mutate the remote target. A separate guarded activation operation now re-verifies the actual recovery files, staged archive, prepared payload, published release and signed provenance immediately before mutation; requires a second exact typed activation phrase; journals the one-shot transaction; and attempts compensating rollback. Interrupted outcomes require fresh read-only inspection and explicit typed journal-only reconciliation of a fully verified candidate-active, candidate-inactive or previous-release-restored state. Mixed/unknown states remain blocked; automatic replay is never performed.
-- **Manifest-derived review plans implemented:** `cmd/euryphos-setup/existing_plan.go` builds SHA-256-bound, read-only Master upgrade/repair reviews from a fresh SSH manifest read. It summarizes nodes, roles, platforms and components; recognizes only the single-node embedded-SQLite profile; blocks unsupported profiles, additional nodes, roles, components, platforms and database placements; warns when the SSH target differs from the Master identity; and lists expected impact and required backup, artifact, compatibility, approval, verification and rollback checks.
-- **Live preflight implemented for existing Basic-profile targets:** `cmd/euryphos-setup/live_inspection.go` performs a bounded, 60-second, read-only SSH inspection of systemd state, active release VERSION and executable SHA-256, running process executable, free/total storage on `/var/lib/euryphos` and `/opt/euryphos`, the local Master health endpoint and SQLite quick_check/foreign_key_check only when the validated manifest declares embedded SQLite. The measured SQLite size includes its WAL file; required recovery headroom is at least 10% or 64 MiB. Unsupported/external database profiles do not run SQLite probes. The plan digest binds all returned live facts; failed/unknown critical checks are surfaced and block readiness rather than being treated as passes. The preview does not select/verify a target release, approve, execute, resume or roll back a change.
-- **Protected same-host SQLite recovery snapshot implemented:** `cmd/euryphos-setup/existing_backup.go` and `existing_backup_http.go` expose a separate local-token-protected action for a fresh, journaled review of the supported single-node embedded-SQLite profile. Before remote work, Setup rechecks the verified SSH host-key fingerprint, Master manifest fingerprint, installed release/binary identity, SQLite integrity and data-filesystem headroom. The fixed remote script uses `sqlite3 -readonly ... .backup` so the live service is not stopped and the active database is not modified; it checks the real database/WAL size and backup filesystem headroom, refuses symlinks/unsafe paths and never overwrites an existing deterministic backup. The resulting file is root:euryphos mode 0640: the unprivileged Main Server service can read it for the existing authenticated Maintenance → Database backup download flow, but cannot modify the backup contents. It is verified for quick_check, foreign_key_check, required Euryphos schema tables, at least one active administrator and exactly one active primary administrator. The restore path accepts the same mode-0640 file format and tests the positive restore path, pre-restore snapshot and audit outcome. A malformed backup is rejected before a rollback file is made or live database rows are changed. Setup records file name/size/SHA-256 and bounded step state in the workstation journal. A timed-out/interrupted result is marked unknown and the deterministic file must be re-verified before reuse. The operator can download the snapshot through Maintenance → Database, move it to separate storage and select that file in Setup. The host restore success path is also tested with a mode-0640 snapshot: `cmd/euryphos-server/main_test.go` verifies it is accepted, a pre-restore snapshot is preserved and verified, restored data invariants hold and the restore audit event is written. Restore failure tests now cover malformed input rejected before database mutation, WAL symlink rejection before SQLite opens the live database, and compensating rollback after an injected post-activation audit-write failure; the original database rows are verified after rollback. Manual retention cleanup is implemented: only ordinary server-created mode-0600 backups owned by the running service account and older than 90 days are candidates. Deletion re-verifies the SQLite file, requires an off-host-copy operator attestation and exact typed confirmation, preserves the newest verified server backup, and refuses to leave fewer than two verified server backups. Setup-created mode-0640 snapshots and all pre-restore rollback snapshots are excluded. The action is audited and runs only when an administrator explicitly requests it; there is no automatic purge. `cmd/euryphos-setup/existing_backup_offhost.go` streams the selected file through the workstation app, compares its exact filename, size and SHA-256 with the journaled snapshot, and discards the bytes. It records the successful file fingerprint and a non-secret destination label. This verifies the selected file's bytes; the destination label is operator-provided and Setup cannot independently inspect the physical storage location.
-- **Tagged Linux release packaging, SLSA provenance attestation and installer enforcement implemented; not yet exercised by a real release tag:** `scripts/package-release.sh` builds the installer's exact `euryphos-linux-amd64.tar.gz` and `euryphos-linux-arm64.tar.gz` assets from tagged source, embeds the exact tag in each `VERSION`, validates archive contents, emits `SHA256SUMS` and only publishes the complete local output directory after both archives validate. `.github/workflows/release.yml` runs tests/vet, packages both architectures, generates signed SLSA provenance attestations for both archives and `SHA256SUMS` with `actions/attest@v4.2.2` pinned to commit `1e69f48acb82d1966a394da916b4c1698aa569d6`, and creates the corresponding GitHub Release assets. `.github/workflows/go.yml` tests the packaging, checks required attestation workflow permissions/action pin, and verifies the installer runs two attestation checks before extraction. `scripts/install.sh` installs GitHub CLI from its official signed APT repository after validating the published keyring SHA-256, then runs `gh attestation verify` on the archive and `SHA256SUMS`, requiring the Euryphos release workflow, SLSA provenance predicate, Actions OIDC issuer, hosted runner identity and exact `refs/tags/$VERSION`. Any failure blocks extraction. Normal CI passed for the attestation workflow commit `1d1d54a74aea4ac28386d6ba5de93846ed91b7b1` (run [46500684054](https://github.com/gitarman94/Euryphos/actions/runs/46500684054)). Installer enforcement, including checks for both attestation subjects before archive extraction, passed full CI at commit `a8261b8bb6f9c9affe95c3f4112759c19bf826f9` (run [46502973667](https://github.com/gitarman94/Euryphos/actions/runs/46502973667)); this also passed tests, vet, shell validation, release packaging, server/Setup builds and Windows/macOS cross-compilation. No production version tag has been created and no real release attestation/installer verification has yet been exercised, so a production target version cannot yet be selected.
+**Implemented:** Master-owned deployment manifest; verified-SSH read-only discovery and target preflight; Setup's durable operation journal; signed release/provenance verification; explicit approval and typed activation; guarded upgrade/rollback/reconciliation; protected SQLite recovery snapshots; off-host backup verification and manual retention controls. Setup rejects unsupported topologies before mutation.
 
-- **Remaining P1.5 delivery sequence:**
-  1. **Disposable Euryphos product-update qualification.** Run the supported single-node application update on a disposable Debian 13 systemd/SQLite host. This tests Euryphos binaries, service configuration and SQLite compatibility only; it must not run `apt upgrade`, change Debian packages or upgrade the host OS. Inject failures at service stop/start, current-link switch, unit replacement/daemon-reload, API/UI health, SQLite integrity/restore, SSH loss, Setup termination and disk-full. Verify the original active/inactive and enabled/disabled state, exact data restore and off-host recovery copy. CI contract tests do not replace this product-update drill.
-  2. **Published application artifact check (later release task, not a coding gate).** The GitHub release workflow packages versioned Euryphos Linux binaries, `SHA256SUMS` and provenance attestations. No public Euryphos version has been published yet; once a normal product build is ready to publish, exercise that workflow and confirm the installer consumes the published Euryphos artifacts. This is not an OS update and does not block continued feature development.
-  3. **P1.6 certificate and service trust.** Continue from the purpose-bound validation foundation into protected CA/key storage, CSR/import, HTTPS for the Master UI/API and verified internal service trust. Keep TLS/mTLS-dependent options disabled until runtime validation and rollback are implemented.
-  4. **P1.5.5 multi-node lifecycle.** Multi-node installation, node add/remove, distributed upgrade, Custom topology and multi-Master remain disabled. Resume only after P1.6 service identity/internal mTLS and trust, messaging, external database support, component installers, remote authorization, dependency ordering, health checks and rollback contracts are implemented and qualified together.
+**Remaining:** disposable Debian 13 product-update/rollback/backup-restore/reboot/uninstall drill; publish and consume one approved tagged release; complete RHEL-family/SELinux host qualification; add multi-node/remote component orchestration only after each role has a tested installer, identity, health, upgrade, rollback and recovery contract. Remote SQL/NATS placement, Custom topology and multi-node mutation remain disabled.
 
-- Reinstall/repair, node add/remove, topology changes and coordinated component upgrades remain unavailable. Keep Custom/multi-node, dedicated remote NATS placement or clustering, and external SQL backend choices disabled until their runtimes, trust configuration, installers, health checks and recovery paths exist.
-- The orchestration engine must order dependencies, verify every supported node before mutation, enforce concurrency limits, stop on unsafe partial state, and resume/rollback only where component contracts explicitly permit it.
-- Continue to separate operator authentication from host authorization. Current workstation app uses SSH password, key or agent; AD-style usernames work only when the target SSH/PAM authentication accepts them. GSSAPI/Kerberos and Entra/Azure-specific SSH auth remain future adapters.
-- Support Linux remoting through OpenSSH with host-key verification and host-local privilege elevation. Add Windows remoting only through a separately designed and tested WinRM/PowerShell path.
-- Keep private credentials in workstation agents, OS credential stores or a dedicated secret provider. Never store passwords/private keys in the Master manifest.
-- Acceptance: from an admin workstation with no local cluster file or Master HTTPS dependency, an authenticated operator can retrieve the Master manifest over SSH, preview target/impact, approve once, execute supported component updates, and inspect per-node results. Unsupported roles/topologies fail before any target is changed. The initial-install journal must remain private, bounded, durable across process restarts and free of reusable credentials; interrupted operations must be inspected before any recovery action.
+**Guardrails:** no OS package upgrade or host reboot as part of an Euryphos app update; use OpenSSH with verified host keys; keep private credentials out of manifests/journals; unsupported platforms/topologies fail before mutation.
 
 ## P2 — Certificate and service trust infrastructure
 
@@ -456,122 +336,22 @@ The P1.6 implementation sequence advances this platform-independent PKI/TLS work
 - Regression tests cover valid browser/service/device identities, wrong EKU/SAN, untrusted roots, expired certificates, mismatched keys, malformed trust bundles, trailing PEM data and weak keys.
 - This increment is validation groundwork only: no CA or leaf certificate is generated, no private key is persisted, no certificate is uploaded, no listener is switched to HTTPS, and no mTLS path is enabled yet.
 
-### P1.6.2 CA custody and protected key storage — initial implementation merged; qualification open
+### P1.6.2–P1.6.4 — CA custody, Setup issuance and runtime trust
 
-**Selected trust model**
+**Implemented:** customer PKI import without receiving customer CA private keys; Euryphos two-tier offline-root/online-intermediate model; host-generated service private keys; protected role-separated key storage; purpose-bound X.509 validation; Setup CSR/issue/import workflows; staged Master HTTPS rotation and rollback; NATS server/client identities; protected NATS config, controlled service activation/recovery, Master mTLS probe and dedicated Agent mTLS/WSS identity paths.
 
-- Customer-provided PKI is the preferred enterprise path. Euryphos generates each service key on its destination host, exports only the CSR, imports the customer-signed leaf and issuer chain, and never receives or stores the customer CA private key.
-- The Euryphos-managed private CA uses a two-tier hierarchy: an offline root CA and a distinct online issuing intermediate. The root private key is created and retained on an administrator-controlled offline workstation or HSM-backed trust authority. Only its public certificate is installed on Euryphos hosts. Setup temporarily uses the protected root key to sign an intermediate CSR; the root key is not copied to the Master and is not stored in the Setup journal, manifest, database, environment file, application release or ordinary backup.
-- The intermediate private key is generated on the Master and stored root-owned, mode 0600. Only a fixed-purpose root helper invoked by the verified-SSH Setup workflow may use it to sign approved CSRs. The unprivileged `euryphos` server process must never read the root or intermediate signing key.
-- Each service leaf private key is generated on the host where that service runs. The leaf key is root-owned and readable by only that service account/group; the service can read but cannot replace or rotate its own key. A service private key is never copied to another host.
+**Required trust boundaries:** private keys remain on their destination host; the offline root never resides on the Master; the unprivileged Server process cannot read CA signing keys; service identities use separate purposes/SAN/EKU and service groups; existing identity material is never overwritten on mismatch; replacement remains staged until explicit approval and health-checked activation.
 
-**Linux path and permission contract**
-
-- CA/intermediate signing material: `/etc/euryphos/pki/private/`, directory `root:root 0700`, private key `root:root 0600`.
-- Public trust chain: `/etc/euryphos/pki/trust/ca-chain.pem`, directory `root:euryphos 0750`, chain file `root:euryphos 0640`.
-- Master leaf identity: `/etc/euryphos/pki/services/master/tls.key` and `tls.crt`; directory `root:euryphos 0750`, key `root:euryphos 0640`, certificate `root:euryphos 0640`. The Master daemon receives read access only; it does not own or write these files.
-- Future service identities use distinct directories and service-specific groups. Do not grant the common `euryphos` group read access to keys for unrelated services.
-- Paths are fixed by the host helper, not supplied as arbitrary API or UI paths. Every path component is checked for symlinks and unexpected ownership/type before use. Creation uses restrictive umask, exclusive temporary files, fsync and atomic rename. SELinux labels are handled by the later cross-distribution adapter; disabling SELinux is never an acceptable workaround.
-
-**Cryptographic profile and lifecycle defaults**
-
-- Default generated service keys use ECDSA P-256 with SHA-256 signatures. Customer-supplied RSA keys must be at least 3072 bits; supported alternatives must pass the common validator and compatibility tests.
-- Default validity targets: offline root 10 years, issuing intermediate 3 years and internal-service leaf 90 days. Endpoint device certificates have a separate 365-day default lifetime and 90-day configurable renewal window (DEC-003). These defaults do not imply completed automatic activation; proof-of-possession, overlap, cutover, revocation and recovery remain separate work.
-- Every CA and leaf has a stable fingerprint, serial number, issuer fingerprint, purpose, exact SAN/EKU, validity period and lifecycle status. These public metadata may be recorded; private keys and passphrases never enter SQLite.
-- Replacement must be staged as new material and validated against the active trust chain and exact identity. P1.6.4.1 starts that staging foundation in root-only pending slots; it deliberately does not install or activate the candidate. A later lifecycle increment must perform an approval-bound switch, retain the prior key/certificate for rollback, and complete listener health checks before retiring the prior identity.
-- Use the Go library `filippo.io/age` v1.2.1 for encrypted offline-root exports. Its tagged `go.mod` declares Go 1.19 compatibility and its license is BSD-3-Clause. Use the standard age v1 passphrase format via `ScryptRecipient` and `ScryptIdentity`, explicitly set the generation work factor to 18 and cap decryption at 22, and bound encrypted input size. Pin the dependency and test interoperability with the age CLI. The upstream v1.3.2 line requires Go 1.25, so the DEC-088 toolchain upgrade is now required for PQC support; retest age CLI interoperability after the upgrade. References: [age v1.2.1](https://github.com/FiloSottile/age/tree/v1.2.1), [go.mod](https://github.com/FiloSottile/age/blob/v1.2.1/go.mod), [license](https://github.com/FiloSottile/age/blob/v1.2.1/LICENSE), [Go API](https://pkg.go.dev/filippo.io/age@v1.2.1).
-- The offline root backup is operator/customer-controlled and separate from the Euryphos database backup. The online intermediate-key backup is also separately protected; neither is silently bundled into ordinary application or SQLite backups. Root loss, intermediate compromise, CA replacement and dependent-leaf reissuance require explicit recovery procedures.
-
-**Implementation boundary**
-
-The initial P1.6.2 implementation is merged in PR #6. P1.6.3 Setup CSR, customer-PKI import and internal-CA issuance workflows are merged in PR #7. Remaining CA/key-storage interoperability, backup/recovery, failure-injection and real-target permission/SELinux work is qualification work within these increments. Browser HTTPS runtime is merged in PR #8; the read-only Maintenance leaf-certificate inventory is merged in PR #9 at `3760a3581850b547c23745d8e8ef72bffdedaf82`; CA root/intermediate metadata inventory is merged in PR #10 at `11fb03fba2191c505d58b2f2427e63f33c9eda82`; the aggregate expiry/trust summary is in progress as the next Maintenance UI increment. Agent mTLS production qualification, remote NATS placement/trust, CA lifecycle, issuance/renewal/rotation/revocation and privileged Maintenance controls remain open. The current Agent/Setup HTTP API remains unchanged. No live deployment has been reconfigured by these implementation slices.
-
-**Acceptance**
-
-- The Master process cannot read CA signing keys and cannot write certificate directories.
-- Root/intermediate/service keys are distinct; each service's key remains on its destination host.
-- Customer PKI import never asks for or persists the customer's CA private key.
-- Root and intermediate compromise/rotation paths are documented and tested before enabling signing.
-- Symlink, path traversal, owner/mode, malformed PEM, key mismatch, invalid identity, expiry and interrupted/low-disk writes fail closed without replacing the active material.
-- Logs and workstation journals contain only operation IDs, fingerprints, serials, role/identity and outcomes—not private-key bytes, passphrases or raw secret files.
-
-### P1.6.3 Setup certificate workflows
-
-**Merged implementation:** PR #7 is merged into `main` at `1d841a039eb7173ea0c090bd804a0f207d32ca6e`, on top of P1.6.2 PR #6.
-
-- **Customer-PKI Master browser HTTPS:** the Master generates and retains its private key and CSR. Setup imports a customer-signed leaf/issuer chain and optional public trust bundle; the target validates exact purpose/SAN/EKU, chain/trust, validity and key match before storing inactive material.
-- **Euryphos-managed two-tier CA:** local Setup generates the offline P-256 root and age/scrypt-encrypted private-key export. The root key is backed up offline with its passphrase stored separately. Setup creates/retrieves the online intermediate CSR on the Master, signs it locally with the offline root, and sends only the public intermediate/root chain back to the Master. The intermediate private key remains root-only.
-- **Master browser leaf:** Setup invokes the fixed helper to issue a 90-day leaf from the target-held CSR and stored key. The leaf plus intermediate chain is validated and stored inactive. Repeated issuance returns the matching stored certificate rather than generating a new serial.
-- **Additional internal identities:** separate CSR/key/certificate slots are implemented for `master/internal_service_client` (Master-to-NATS client), `nats/internal_service_server` (NATS listener), and `nats/internal_service_client` (future NATS cluster client). Identities are bound to deployment ID and node ID through the typed identity and URI SAN. Server identities require DNS/IP SANs and serverAuth EKU; clients reject endpoint SANs and use clientAuth EKU.
-- **Customer PKI and internal CA for service identities:** local-token-protected Setup routes create/retrieve each CSR, issue through the installed intermediate, or import a customer-signed leaf chain plus public trust bundle. The target generates and retains private keys; no customer CA private key is requested or transferred. CSR retrieval, issuance and identical imports are retry-safe.
-- **Storage isolation / current state:** internal service keys use separate fixed directories under `/etc/euryphos/pki/services`. Master private keys are restricted to the `euryphos` service group; NATS server and cluster-client private keys are restricted to the dedicated `nats` service group. The P1.6.4.4a installer/helper work implements these role boundaries; public trust and certificate metadata remain readable by the services that require them.
-- **No silent replacement:** partial or mismatched key/CSR state is rejected. Existing different trust roots, service keys or leaf certificates are not overwritten. Certificate/key rotation with overlap, rollback and revocation is a separate lifecycle operation and is not implemented here.
-- **Boundaries:** the offline root private key never reaches the Master, and the unprivileged Master service cannot read the online intermediate key. P1.6.3 itself stored internal-service certificates inactive and did not activate NATS; later P1.6.4.4b/c increments added the optional local NATS runtime, controlled activation/recovery and Master mTLS health probe. This P1.6.3 increment did not change the SQLite schema or automatically restart/reconfigure a live deployment.
-
-The multi-role code and regression tests passed the full GitHub Actions validation job at code head `3a9772cc63d31651ca7edeca0ce3fdbff0eaf1d0` ([run 46658245541](https://github.com/gitarman94/Euryphos/actions/runs/46658245541), [run 46658235197](https://github.com/gitarman94/Euryphos/actions/runs/46658235197)). The merged documentation head also passed ([run 46658593237](https://github.com/gitarman94/Euryphos/actions/runs/46658593237), [run 46658575847](https://github.com/gitarman94/Euryphos/actions/runs/46658575847)). The merged main commit `1d841a0` passed full post-merge CI ([run 46662634102](https://github.com/gitarman94/Euryphos/actions/runs/46662634102)); the following documentation/status sync commit also passed ([run 46663102427](https://github.com/gitarman94/Euryphos/actions/runs/46663102427)). Both code and documentation workflows passed the complete validation job, including tests, vet, shell checks, Linux release packaging, installer/provenance checks, server/helper builds and Setup Linux/Windows/macOS builds. Tests cover separate service identity slots, target-key-bound CSR storage, idempotent issuance/import, identity substitution rejection, customer trust replacement refusal and no trust side effect after a rejected certificate replacement.
-
-**Still open within P1.6.3:** approved certificate/key replacement and rotation with rollback; offline-root/intermediate backup and recovery drills; low-disk/fsync/rename failure injection; and actual target ownership/mode/SELinux qualification. Dedicated NATS service identity and role-specific PKI ownership merged in P1.6.4.4a; host qualification remains open.
- 
-### P1.6.4 Runtime trust enforcement — merged baseline
-
-PR #8 added an opt-in browser HTTPS listener with protected certificate/key/trust validation and same-origin browser API routing. The main branch retained a separate plaintext compatibility API listener; this is the DEC-052 gap addressed by P1.6.5.1 / PR #51.
-
-The dedicated Agent mTLS listener is also merged but remains disabled by default. Server HTTPS, device mTLS and routine certificate rotation have separate activation and qualification requirements.
-
-**Historical main-branch configuration:** `EURYPHOS_HTTPS_ENABLED`, `EURYPHOS_HTTPS_SERVER_NAME` and `EURYPHOS_HTTPS_LISTEN`. Do not use the opt-in design for new deployments; PR #51 removes the opt-in and plaintext listener.
+**Qualification:** disposable Debian 13 filesystem ownership/mode, SELinux/RHEL host enforcement, interrupted key/certificate writes, root/intermediate backup recovery, certificate replacement/rollback and actual listener handshake. Endpoint staged renewal and runtime CRL distribution/enforcement are tracked separately in #106/#47 and #107.
 
 ## P1.7 — Cross-distribution Linux server deployment
 
-The server application and SQLite runtime remain shared Go components. Distribution differences belong in the host-deployment adapter, not duplicated server implementations.
+**Implemented:** OS detection and fail-closed support gating; Debian 13 APT path; RHEL/Rocky/AlmaLinux DNF/RPM packaging; signed artifact/provenance verification; SELinux policy packaging and process domains.
 
-### Completed slices
+**Remaining:** qualify one disposable Debian 13 reference host (install, upgrade/rollback, backup/restore, reboot/recovery, uninstall); qualify RHEL 9 enforcing SELinux install/runtime/upgrade/recovery; then run separate clean-install gates for RHEL 10, Rocky 9/10 and AlmaLinux 9/10. Record exact image, architecture, policy version and AVC evidence. Never use permissive mode or broad host OS updates to make a test pass.
 
-- **P1.7.1 — Distribution identification and fail-closed support gate:** merged in PR #38 (`44276436f1d4cd06abc1219e007395e434e0eab8`). Added read-only `/etc/os-release` classification, rejected unknown and unsupported distributions before mutation, and established Debian 13 as the first installable target.
-- **P1.7.2.1 — DNF dependency and baseline SELinux adapter:** merged in PR #39 (`09aaa9fb42c2d3abf104f1490a3ca69491f1c7f7`). Added DNF prerequisite operations, GitHub CLI RPM repo key verification, RHEL/Rocky/AlmaLinux 9/10 installer and Setup preflight paths, early SELinux mode checks, persistent baseline file contexts, and distribution-aware manifest metadata. PR-head validation run #46784143875 passed; post-merge main run #46784362253 and documentation run #46784487520 passed.
-- **P1.7.2.2 — Euryphos application RPM release artifacts and verified staging:** merged in PR #40 at `82cd62cc27980a4aef7124641967380b7363b8ab`. Adds scriptless x86_64/aarch64 RPM transport payloads to tagged release packaging, checksums and pinned SLSA provenance; the DNF installer verifies provenance, checksum, RPM metadata, file inventory, modes and SHA-256 digests before non-installing extraction into inactive staging. It never installs the RPM into the host database or executes package scriptlets. PR-head runs #46792450629 and #46792443606 passed, including both-architecture byte-for-byte round trips.
-- **P1.7.2.3 — SELinux process confinement:** merged in [PR #41](https://github.com/gitarman94/Euryphos/pull/41), squash commit `aec915d8aab0dd7e306759b69f95289aad05645d`. Adds separate server, root PKI-helper and NATS process domains; dedicated labels for binaries, SQLite/application state, NATS state/configuration, role-separated PKI material, activation journals and Euryphos systemd units/symlinks; constrained systemd control and local health-probe network rules; and a fail-closed policy lifecycle that does not change SELinux mode or overwrite administrator-defined port mappings. The module compiles against AlmaLinux 9 targeted policy and is packaged in the Linux tar/RPM payloads. PR-head workflows #46868929931 and #46868917718 passed; post-merge `main` run #46869393001 passed. Real-host AVC and install/upgrade/recovery qualification remains P1.7.2.4.
- 
-### Next small increments
+**Release gate:** no distribution is production-supported until its actual clean-install, service, upgrade, rollback, restore, reboot and uninstall tests pass.
 
-P1.7.2.3 is merged in PR #41 (squash commit `aec915d8aab0dd7e306759b69f95289aad05645d`). Its exact-head workflows #46868929931 and #46868917718 and post-merge main workflow #46869393001 passed. The module compiles against the AlmaLinux 9 targeted policy and is included in both Linux archive and RPM payloads. This is code/CI validation only; no live host has been qualified.
-
-P1.7.2.4 is split by one outcome per gate. Do not combine these into one qualification milestone:
-
-**Release and RPM path**
-- **P1.7.2.4a.1 — Tagged-release provenance gate: completed.** PR #42 merged at `c56d06572ba34c2d9bdaab84e12067a6ded24a83`. The release workflow verifies SLSA provenance for both architecture tar archives, both RPM assets and `SHA256SUMS` before publication. PR validation runs #46873007453 and #46872981409 passed. The post-merge workflow was still running at that historical checkpoint; subsequent main validation/supply-chain gates are green. The separate real-release tag/artifact-consumption smoke remains open.
-- **P1.7.2.4a.2 — Publish and verify one approved release candidate:** create one explicitly approved semantic-version tag; confirm the release contains the expected amd64/arm64 tar and RPM assets plus `SHA256SUMS`; verify all five attestations against the exact tag and check all four payload digests. Do not perform a target install in this gate.
-- **P1.7.2.4a.3 — Consume the published RPM on one disposable RHEL-compatible VM:** use the normal installer path; verify architecture selection, provenance/checksum validation, rejection of RPM scriptlets, exact payload staging and SELinux module handling without changing SELinux mode. This is an artifact-consumption smoke, not full OS certification.
-
-**Debian 13 reference path**
-- **P1.7.2.4b.1 — Clean install and service smoke:** on a disposable Debian 13/systemd target, run the supported APT/tar path, verify service ownership, API/UI health and SQLite creation/write/read. Confirm the RHEL policy artifact is not installed or loaded.
-- **P1.7.2.4b.2 — Product upgrade and rollback:** qualify one application upgrade and one deliberately failed activation/rollback. Confirm the host OS and unrelated packages remain unchanged and the previous release remains recoverable.
-- **P1.7.2.4b.3 — SQLite backup and restore:** restore a consistent snapshot and verify integrity, foreign keys, administrator invariants, application records and audit data.
-- **P1.7.2.4b.4 — Reboot recovery and uninstall:** qualify restart/reboot behavior, recovery from an interrupted product operation, and removal of Euryphos-owned files/services while preserving retained data and unrelated host state.
-
-**First enforcing RHEL 9 path**
-- **P1.7.2.4c.1 — Clean install under SELinux Enforcing:** on one disposable RHEL 9 target, verify DNF, scriptless RPM staging, policy installation, labels, executable transitions and service startup. SELinux must remain Enforcing.
-- **P1.7.2.4c.2 — Runtime confinement smoke:** verify SQLite writes, Master/NATS mTLS health, PKI role separation and expected SELinux allow/deny behavior. Review AVCs; do not use permissive rules, `setenforce 0` or generated `audit2allow` rules to make tests pass.
-- **P1.7.2.4c.3 — Upgrade, rollback and reboot recovery:** exercise one product upgrade, an injected activation failure, rollback and reboot with services returning to the correct state.
-- **P1.7.2.4c.4 — Uninstall and policy cleanup:** verify removal of Euryphos-owned services, labels, policy and artifacts without removing unrelated administrator resources.
-
-**Expansion to other Red Hat-family distributions**
-- **P1.7.2.4d.1 — RHEL 10 clean-install smoke.**
-- **P1.7.2.4d.2 — Rocky Linux 9 clean-install smoke.**
-- **P1.7.2.4d.3 — Rocky Linux 10 clean-install smoke.**
-- **P1.7.2.4d.4 — AlmaLinux 9 clean-install smoke.**
-- **P1.7.2.4d.5 — AlmaLinux 10 clean-install smoke.**
-- Run the relevant upgrade/recovery/uninstall suite for each OS only after its clean-install smoke passes. Record exact image/minor version, architecture, DNF/RPM/SELinux policy versions and AVC evidence. Passing on one distribution does not certify another.
-
-**External prerequisites:** an approved release tag/version; disposable VM images for the specific OS gate; console/recovery access; test-only credentials and no production data. Host qualification is incomplete until the actual target result is recorded. A missing VM blocks only the affected target gate; safe independent implementation and CI work may continue.
-
-### Cross-distribution acceptance rules
-
-- Use `/etc/os-release`; reject unknown platforms before any package/service/data change.
-- Keep APT and DNF dependency installation narrowly scoped. No broad `apt upgrade`, `dnf upgrade`, distro-sync, host reboot or operating-system updater.
-- Keep server/SQLite payload behavior and operator approval/recovery contracts shared between distributions.
-- Use SHA-256 checksums and signed SLSA provenance for both archive and RPM artifacts. Never weaken provenance verification to accommodate a new format.
-- Keep SELinux Enforcing where enabled; apply explicit file labels and a least-privilege policy. Do not generate permissive policy automatically from AVC logs.
-- Do not claim RHEL-family production support until clean install, upgrade, rollback, restore, reboot recovery, uninstall and service-confinement qualification pass on actual targets.
 ## P3 — Modular server deployment and persistent messaging
 
 ### P3.1 Internal NATS messaging and broker placement
@@ -894,7 +674,7 @@ Follow [PROJECT_HANDOFF.md#consolidated-owner-working-agreement](PROJECT_HANDOFF
 
 # Owner-approved policy, instruction and authoring requirements — scope reference, not a status checklist (2026-12-03)
 
-This section records owner-approved product scope and deferred choices. It is a normative requirements/acceptance catalog, not a task-progress checklist: its `[ ]` markers do not mean every item is currently scheduled or unstarted. Current implementation status, dependencies and actionable work are maintained in the active P0–P9 sections and Current Work Queue near the end of this document. It does not claim these capabilities are implemented. The full numbered decision record and open questions are in [PROJECT_HANDOFF.md#consolidated-owner-decisions-and-open-questions](PROJECT_HANDOFF.md#consolidated-owner-decisions-and-open-questions).
+This section records owner-approved product scope and deferred choices. It is normative, not a progress checklist: these items define the intended product, but are not all scheduled or implemented. Current status and work order live in P0–P9 and the Current Work Queue. The full decision record is in the Project Handoff. The full numbered decision record and open questions are in [PROJECT_HANDOFF.md#consolidated-owner-decisions-and-open-questions](PROJECT_HANDOFF.md#consolidated-owner-decisions-and-open-questions).
 
 ## Confirmed requirements
 
@@ -1045,7 +825,7 @@ Do not treat this list as proof that the audit is complete. Findings must be sou
 
 # Historical first correction queue — source-confirmed conflicts and gaps (2026-12-03)
 
-This is the original prioritized correction snapshot derived from the source review recorded in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md). It is retained as audit history, not as the current task list. Some source conditions and proposed corrections below have since been implemented or superseded; use the active P0–P9 sections and Current Work Queue for current status and order.
+This dated correction snapshot is superseded by the active P0–P9 roadmap and Current Work Queue. Keep it only as a short record of the original audit themes; current status is maintained above.
 
 ## Priority 0 — architecture and security contradictions
 
@@ -1082,190 +862,24 @@ This is the original prioritized correction snapshot derived from the source rev
 - Keep truly absent capabilities in the later DEVELOP backlog. The correction queue takes precedence; do not start new feature work while Priority 0/1 corrections remain unqualified.
 - Do not close an item because documentation was updated. Close only after code correction and required tests/qualification pass.
 
-## Focused implementation update — Agent scheduling (2026-12-03)
-
-**Implemented and CI-validated:** Agent config now exposes random_stagger_seconds with the approved 600-second default. Each process draws one independent cryptographic startup/enrollment offset, establishing a distributed phase for routine check-ins without extending the configured interval. Failed cycles use bounded exponential retry with equal jitter, capped by the configured stagger window. A zero setting disables added startup staggering and retry jitter. Existing seconds-based cycle and inventory interval settings remain separate and backward-compatible.
-
-Agent CI [47202240587](https://github.com/gitarman94/Euryphos-Agent/actions/runs/47202240587) passed module tidy, tests, vet, Linux build and Windows/macOS cross-builds.
-
-**Still open:** restart-safe inventory staggering, independent liveness/inventory/policy schedules, NATS reconnect jitter, and fleet-scale simulation/load validation. This increment does not close the overall fleet-load-spreading requirement.
-
-
-
-## DEC-086 — FOSS SBOM and software supply-chain gates
-
-**Implemented in both repositories; CI qualification pending.**
-
-- Syft v1.57.2 and Grant v0.7.0 are downloaded from official Anchore releases. Their checksum-manifest digests are pinned, and downloaded archives plus official release SBOM assets are verified against those manifests.
-- govulncheck v1.10.0 is installed from an exact Go module version, not @latest.
-- Server and Agent CI generate SPDX JSON and CycloneDX JSON SBOMs, run Grant against the project SBOM and official Syft/Grant release SBOMs, and retain reports as 90-day artifacts.
-- The initial Grant policy fails closed on missing licenses, unknown/non-SPDX license identifiers and licenses outside an explicit permissive allow-list. New or ambiguous licenses require review; do not silently widen the allow-list.
-- govulncheck emits a machine-readable JSON report retained as an artifact. Findings are initially report-only pending baseline triage; a successful workflow does not prove there are no vulnerabilities.
-- Tool code licenses: Syft/Grant Apache-2.0; govulncheck BSD-3-Clause. The Go vulnerability database is CC-BY-4.0; attribution is required if database records are redistributed. Euryphos retains scan output, not the database.
-
-**Validation remaining:** both workflows must pass; review every reported dependency license; verify SBOM coverage for release artifacts as well as source trees; define severity/waiver policy before making vulnerability findings a hard release blocker.
-
-
-## PR #57 — regression found and corrected (2026-12-03)
-
-- **FIX committed:** the pinned real-NATS integration fixture omitted the now-required exact broker SPIFFE identity allowlist. The integration test failed closed before connecting. Added the exact identity matching the issued test broker certificate in `internal/natsclient/client_integration_test.go`.
-- **Commit:** `2e696e0c98ff35cdaef1c74a1d21892ce24cb1f2`.
-- **Validation:** corrected PR #57 merged as `7d3836453ccd863d2ab890db4e0cb585b6369a12`; full Go validation, real NATS mTLS/subject-authorization integration and FOSS supply-chain checks passed in [run 47219089481](https://github.com/gitarman94/Euryphos/actions/runs/47219089481).
-
-
-## DEC-086 CI correction — PR #57
-
-- **FIX committed:** the previous Grant input combined product Go modules with transitive modules from the Syft, Grant and govulncheck toolchains into one 3,450-package synthetic source inventory. The resulting missing-license findings were not attributable to the product or to one scanner release.
-- The pipeline now runs separate strict Grant checks for (1) Server go.mod dependencies, (2) checksum-verified Syft official release SBOM, (3) checksum-verified Grant official release SBOM and (4) the exact pinned govulncheck binary SBOM.
-- No package is ignored and the permissive allow-list is unchanged. Unknown/unlicensed or non-allowlisted entries still fail each relevant gate.
-- Correction commits: `bdaeec15705b7206f2a1dd5112af6a1524675788`, `21cbec37d2b69918ae0c30dab37a53789e7460f6`, `ee90879c8cb7ae0b4ea78281933b2ee8efed0c30`.
-- **Validation:** Server supply-chain and Go validation passed in PR #57 and again on PR #58 head; retain fail-closed unknown-license handling. Agent workflow qualification remains tracked separately.
-
-
-### DEC-086 Go module scan correction
-
-- The intermediate source-tree scan still discovered nested GitHub workflows/examples and failed to provide a clean dependency-only inventory.
-- The pipeline now uses Syft's Go cataloger on the repository's actual Go module graph and searches the local module cache for license files.
-- Only the Euryphos root package is excluded from the third-party Grant decision; it remains in the complete SBOM. The script fails if the root package is missing or duplicated.
-- Added exact evidence for `c2sp.org/CCTV/age@v0.0.0-20240306222714-3ec4d716e805`: upstream C2SP policy states code/data are BSD 1-Clause; exact version override is recorded in `.github/sbom-license-overrides.json`, and BSD-1-Clause is explicitly allow-listed.
-- The override must match exactly one package. No wildcard or package-wide ignore is used.
-- The historical scanner-dependency checkpoint above preceded the current green supply-chain gate. Current Server validation/supply-chain passed in [#48079410743](https://github.com/gitarman94/Euryphos/actions/runs/48079410743); the P0.8 baseline is complete, with routine dependency/license/vulnerability maintenance retained in P8.
-
-
-### DEC-086 scanner dependency license evidence
-
-- First scanner-source SBOM check failed closed on unknown LicenseRef values, documentation/license-notice matches, and FOSS copyleft licenses missing from the initial permissive-only allow-list.
-- Added exact scanner/tool/module/version-scoped evidence mappings in .github/scanner-license-overrides.json. Every mapping must match exactly one package in the corresponding Syft or Grant SBOM; no package ignore or broad wildcard is permitted.
-- Added MPL-2.0, GPL-2.0-only/or-later and BSD-2-Clause-Views to the explicit FOSS allow-list. Existing Unicode-DFS-2016 and Unlicense allowances cover the reviewed Unicode data and public-domain source.
-- Distinguish software-code licenses from bundled documentation and notice files. The source SBOM continues to enumerate dependencies individually; reviewed overrides only correct the license expression attributed to the exact Go module package.
-- Fresh CI is required for Syft, Grant and govulncheck after these changes. Any further unknown or non-FOSS license remains a blocker pending upstream review.
-
-
-## Inventory/group extraction — PR #58 checkpoint (2026-12-03)
-
-Inventory persistence/history and machine-group rule evaluation/API handlers have been extracted from `cmd/euryphos-server/main.go` into `inventory.go` and `groups.go`. Dynamic-group cleanup now evaluates rules against a correlated `devices` row and deletes stale membership only for the affected device/group. Empty and SQL NULL values are non-matches. Regression coverage is in `TestDynamicGroupMembershipRemovesWhenAttributeIsCleared`.
-
-This branch is based on current `main` after PR #57 merged (`7d3836453ccd863d2ab890db4e0cb585b6369a12`), so it retains the approved topology-aware Master NATS client and the qualified FOSS SBOM workflow. PR #58 merged as `b60ed421b4f88140fa69d4a410d476b0bda4f91f` after full Go validation, deployment checks, real NATS integration, cross-builds and FOSS supply-chain validation passed in run [47226328604](https://github.com/gitarman94/Euryphos/actions/runs/47226328604).
-
-
-## Dynamic-group correction follow-up — 2026-12-03
-
-PR #58 run [47225897969](https://github.com/gitarman94/Euryphos/actions/runs/47225897969) failed because the first correlated-cleanup SQL edit contained literal escape characters in Go source. The compiler errors in the remaining handlers and the downstream govulncheck job were parser/build cascades, not independent defects. Corrected the SQL string construction in `groups.go`. Also tightened rule compilation so every operator, including `ne`, rejects empty/whitespace and SQL NULL inventory attributes using `NULLIF(trim(devices.<field>),'') IS NOT NULL`. Extended the SQLite regression to prove a cleared attribute does not match a `ne` rule. Corrected head passed full validation and supply-chain checks in [run 47226328604](https://github.com/gitarman94/Euryphos/actions/runs/47226328604); PR #58 merged as `b60ed421b4f88140fa69d4a410d476b0bda4f91f`.
-
-
-## Merge checkpoint — 2026-12-03
-
-- PR #57 merged as `7d3836453ccd863d2ab890db4e0cb585b6369a12`: topology-aware Master-to-NATS native TLS client; Go, real NATS mTLS/subject authorization and FOSS supply-chain gates passed.
-- PR #58 merged as `b60ed421b4f88140fa69d4a410d476b0bda4f91f`: inventory/group source extraction; correlated dynamic-group cleanup; empty/whitespace/NULL values are non-matches for every rule operator; SQLite regression test covers cleared values and `ne`; full Go/deployment/integration/cross-build and FOSS supply-chain gates passed.
-- Agent WSS remains blocked by the unresolved DEC-053/DEC-085 Go TLS verification conflict. Do not weaken the approved trust policy.
-
-
-## Administrator-disable transaction guard — 2026-12-03
-
-**Classification: FIX.** `disableUser` previously counted active administrators before opening its write transaction. Two concurrent disable requests could both observe multiple active administrators and then invalidate the last-admin invariant. The first write is now a single conditional SQLite `UPDATE` whose predicate includes the active-admin count. SQLite serializes that write before the count is evaluated, preventing two concurrent requests from both acting on the same stale count. Rejected requests are classified afterward without writing a success audit event. Added `TestDisableUserProtectsLastActiveAdministratorInsideTransaction` and `TestConcurrentAdministratorDisableLeavesOneActiveAdministrator`. Fresh CI is required before merge.
-
-## Atomic administrator-demotion guard — 2026-12-03
-
-**Classification: FIX.** Follow-up review of the account invariants found that changing the last active administrator's role to `enroller` used a transaction-local count followed by an unconditional update. Concurrent account changes could make that count stale. The role update now uses one conditional SQLite `UPDATE` that compares the expected account state and checks the active-admin count in the same write statement. Failed predicates are classified without writing a success audit event. Added `TestUpdateUserRoleProtectsLastActiveAdministrator` and `TestConcurrentDisableAndDemotionCannotRemoveLastAdministrator`; the latter races a disable against a demotion and verifies exactly one active administrator remains. Fresh CI is required before merge. The acting administrator ID is captured before target-session revocation, so self-demotion requests do not lose actor attribution in the audit record.
-
-## Disabled-account password-reset guard — 2026-12-03
-
-**Classification: FIX.** Password reset previously checked whether the target account was disabled before beginning its write transaction, then updated the password without repeating that condition. A concurrent disable could therefore race the preflight. The password update is now the first conditional write (`WHERE id=? AND disabled=0`); session revocation and success auditing occur only after that update succeeds. Added `TestPasswordResetRejectsDisabledAccountWithoutChangingCredential`, which verifies a disabled account's password hash is unchanged and no successful reset audit is written. Fresh CI is required before merge. The acting administrator ID is captured before session revocation, preserving audit attribution when an administrator resets their own password.
-
-
-## Conditional administrator account-state transitions — 2026-12-05
-
-**Classification: FIX.** PR #65 merged as `730a50b5f02ad8062d1b00a46c63f76e66c55a95`; disabled-account password reset is guarded by the first conditional SQLite write, and rejected resets do not revoke sessions or emit success audit events. Follow-up main commits `bc4e805faa2c3f1183b7a08ea68bbf2d7ceb536b` and `2c4023fb85fa6827d80d2ee39f45d445d7de3ab3` make account enable a conditional first write, preserve actor identity before disable-session revocation, and add regressions for self-disable audit attribution and exactly-once enable success auditing. Full validation and FOSS supply-chain checks passed in [run 47517895118](https://github.com/gitarman94/Euryphos/actions/runs/47517895118).
-
-## Agent DEC-085 / supply-chain gate — 2026-12-05
-
-Agent PR #13 remains rejected and must not merge: it uses `InsecureSkipVerify=true`, which violates DEC-088. Standard DNS SAN + exact SPIFFE verification is now the required model. Its supply-chain findings remain separate and do not change the TLS decision.
-
-
-## Credential verification race closure — 2026-12-05
-
-**Historical checkpoint: the initial CI run was cancelled; the source fix is on current main and subsequent main validation passed.** Login and device enrollment previously verified a password against a user row, then created a browser session or enrollment credential in a later transaction without confirming that the account credential and authorization state were still current. A concurrent password reset, disable, or role change could therefore race the credential-backed operation.
-
-The Server now reloads and re-verifies the current password hash after any legacy-hash upgrade, then makes a conditional account-state write the first statement in the session/enrollment transaction. The predicate requires the same password hash, an enabled account, and the required role. This ensures a reset/disable/role change that wins the race prevents the new session or enrollment token from being persisted; if login wins first, the subsequent reset/disable revokes the session through its existing transaction. Regression coverage verifies stale hashes and changed roles are rejected while an active enroller remains eligible for enrollment. The initial run on commit `862e900fae8f28851668904311c5ad1c2f72b511` was cancelled, but this commit is included in current main and later main validation/supply-chain run [#48079410743](https://github.com/gitarman94/Euryphos/actions/runs/48079410743) passed.
-
-
-## Audit API scale and query controls — 2026-12-05
-
-**Implemented on current main; the original feature-head run was cancelled, and subsequent main validation passed.** Extended `GET /api/v1/audit` with stable keyset pagination using `before_id` and `limit`, returning `has_more` and `next_before_id`. Added exact `actor_id` filtering and RFC3339Nano `from` (inclusive) / `to` (exclusive) time bounds. Cursor requests reject invalid IDs and cannot be combined with offset-page parameters. Existing page/page_size and limit behavior remains available. The cursor query uses the audit table's integer primary key ordering and avoids increasingly expensive OFFSET scans for deep history. Regression coverage checks monotonic cursors, no duplicate rows, actor/time filtering, and invalid parameter combinations. The implementation and tests are on current main; main validation/supply-chain passed in [#48079410743](https://github.com/gitarman94/Euryphos/actions/runs/48079410743).
-
-
-## Out-of-order inventory protection — 2026-12-05
-
-**Data-integrity fix implemented on current main; the original feature-head run was cancelled, and subsequent main validation passed.** Inventory ingestion now compares an incoming category snapshot's observation timestamp with the currently stored snapshot before writing history or normalized fields. An older delayed snapshot receives HTTP 409 (`stale_inventory_snapshot`) and cannot roll current device facts backward or create a misleading history entry. Added protocol regression coverage verifying both current payload and history remain unchanged after a stale submission. The check is per device/category; server receipt timestamps and heartbeat state remain server-derived. The implementation is on current main; main validation/supply-chain passed in [#48079410743](https://github.com/gitarman94/Euryphos/actions/runs/48079410743).
-
-## Device-list operator context — 2026-12-05
-
-**Merged in Server PR #66** as `b1a4994aef5c16e7f07555f552f28bc9917017f2`; subsequent main validation/supply-chain passed in [#48079410743](https://github.com/gitarman94/Euryphos/actions/runs/48079410743). The paginated device API search includes local IP, serial number, manufacturer, model and Agent version alongside existing hostname/OS/directory fields. The Console list places the hostname link first and displays local IP, connection state, last-online time and last-boot time without exposing the internal database sequence as the first column. Regression coverage verifies IP search and returned IP/boot fields. This is a focused P0.4 operator-surface correction; it does not change enrollment approval semantics, identity, targeting or transport.
-
-
-### P0.6 — PQC and defense-contractor security baseline (DEC-088)
-
-**Engineering target; not fully implemented or certified.** Both repositories currently pin Go 1.27.4. TLS 1.3 hybrid P-384 + ML-KEM-1024 and standard PKIX/DNS plus exact SPIFFE verification are implemented on the qualified Master-to-NATS and Agent-to-NATS paths. The previous DEC-085 no-DNS exception and any `InsecureSkipVerify=true` implementation are rejected.
-
-**Already implemented**
-- Master-to-NATS and Agent WSS/TLS use the required TLS 1.3 hybrid group on the qualified paths, without classical-only fallback.
-- Server has purpose-bound ML-DSA-87 detached-signature primitives; protected instruction-signer seed storage, root-only initialization, audited registry, active/retiring/revoked lifecycle and device-mTLS trust distribution are implemented.
-- Agent synchronizes signer trust into encrypted local storage, verifies canonical signed instruction-expiry manifests and persists/re-verifies claim envelopes across restart.
-- Server signs claim expiry using the active protected key and enforces expiry/signer status at durable acceptance.
-
-**Remaining**
-- Integrate Setup registration/activation/rotation/revocation and define maximum offline signer-trust age with the owner [#96].
-- Integrate ML-DSA-87 signing/verification into actual policy packages, update artifacts and release manifests, including canonical schemas, freshness/version rollback prevention, key lifecycle and Agent validation. Delivery-expiry signing does not complete general artifact signing.
-- Complete CRL protected storage/distribution/runtime enforcement [#107] and staged certificate renewal policy/client [#106 / Agent #47].
-- Select and qualify a TLS/provider profile capable of the full required AES-256-GCM/SHA-384 and approved hybrid suite on every required transport. Do not assume Go's TLS 1.3 CipherSuites setting controls TLS 1.3 cipher selection.
-- Verify exact FIPS module version/build metadata, use the intended certified build mode where applicable, and qualify the exact Debian 13/Proxmox and endpoint environments. A Go toolchain pin, standard algorithm or CMVP certificate alone does not establish Euryphos application compliance.
-- Complete security review, key management, encrypted backups/data-at-rest, MFA/RBAC, tamper-evident audit, secure release/update provenance and CMMC control evidence. No FIPS/CNSA/CMMC/DoD claim without exact build/deployment evidence.
-
-**P0.6.1 — Master-to-NATS hybrid TLS floor:** complete and CI-qualified (PR #70).
-**P0.6.2 — ML-DSA-87 signing primitive:** Server PR #73 merged. Agent PR #19 was closed without merge; Agent PR #42 provides the narrower canonical expiry verifier used by PR #43.
-**P0.6.3 — FIPS profile/toolchain:** Go Cryptographic Module v1.26.0 / CMVP #5581 remains a candidate profile; validation must cover the exact binary, algorithms, protocols and operating environment. No application-level FIPS claim currently exists.
-
-## Historical restricted-enrollment checkpoint — 2026-12-05 (superseded)
-
-The first cross-repository restricted-bootstrap slice used HTTPS as an interim implementation. Current main now contains the restricted NATS bootstrap request/reply and device-certificate WSS identity path. The remaining gap is standard installer/package integration: the Linux installer still invokes the transitional HTTPS path rather than the explicit NATS bootstrap mode. Track that remaining implementation under [issue #53](https://github.com/gitarman94/Euryphos/issues/53).
-
-
-## Dedicated Agent API mTLS activation — implementation in progress (2026-12-06)
-
-Server branch `feature/activate-dedicated-agent-mtls-listener` adds a Setup-controlled activation path for the already implemented dedicated Agent API listener:
-
-- Setup PKI provisions the dedicated `agent` internal-service server identity with one exact DNS SAN and target-held private key.
-- Activation requires the exact installed leaf fingerprint and a current internal CA CRL; listener address is validated as a separate non-port-80 HTTPS endpoint.
-- The target helper writes only the protected Euryphos environment settings, creates a root-only recovery journal, restarts the Server, checks API health, then proves a TLS 1.3 P-384 + ML-KEM-1024 mTLS handshake with an ephemeral CA-issued device certificate.
-- Setup exposes explicit activate/recover controls. The systemd pre-start guard restores the prior environment if an activation is interrupted before its committed listener settings are applied.
-- Failure after restart triggers rollback to the exact prior environment and service state; incomplete rollback retains the recovery journal.
-
-**Not yet production-qualified:** fresh Server CI must pass, followed by Debian 13 / Proxmox CT target qualification. This is a dedicated mTLS HTTPS API listener, not Agent NATS WSS. The persistent Agent WSS transport, per-device NATS permissions and NATS bootstrap request/reply remain separate work.
-
-## Loopback NATS WSS listener foundation — 2026-12-06
-
-Server branch `feature/server-nats-wss-listener-foundation` adds a separate loopback-only NATS WebSocket listener at `127.0.0.1:4223`, alongside native Master-to-NATS on `127.0.0.1:4222`. It reuses the dedicated NATS server certificate/trust, requires client-certificate mapping, TLS 1.3 and P-384 + ML-KEM-1024 only. The current static ACL is unchanged and still permits only the Master health-probe subject. SELinux now accounts for both loopback ports.
-
-Pinned NATS 2.15.3 integration now performs a real WSS Upgrade/NATS protocol handshake, mTLS client authentication, authorized health probe and negotiated hybrid TLS assertion. Full Server workflow run [47683573564](https://github.com/gitarman94/Euryphos/actions/runs/47683573564) passed, including Go tests/vet, SELinux/deployment checks, release packaging, native NATS + WSS integration, builds and FOSS SBOM/license/vulnerability checks.
-
-**Current boundary:** Agent auth-callout, session-bound bootstrap, device-certificate WSS, scoped subjects and durable Core NATS event/result paths are implemented and live-qualified. The WSS listener remains loopback-only pending public DNS/SAN provisioning, external ingress and Setup-controlled deployment qualification. Routine Agent claim/start/presence/inventory flows and the standard installer's bootstrap path remain transitional HTTPS and must be migrated before describing the full Agent management plane as NATS-only.
-
-
-## 2026-12-08 — group and administrator audit correctness follow-ups
-
-- **Group membership counts:** the group-list aggregate counts only non-merged device rows, matching the group-member detail endpoint. Historical membership rows for merged devices remain available for history and are excluded from the current member count.
-- **Dynamic group rule validation:** whitespace-only values are invalid. Trimming is used only to detect an empty rule value; it does not silently rewrite the stored comparison value.
-- **Administrator self-disable audit:** capture the authenticated actor ID before revoking the target's sessions so a self-disable success event retains the acting administrator identity.
-- Regression coverage verifies merged-device exclusion in both group views, rejection of whitespace-only rule values, and cookie/CSRF-authenticated self-disable audit attribution.
-- No SQLite schema or public API response-shape change is intended. Server PR #105 merged these correctness fixes as af58c15cce2d8a20d4696599df011e29dabfe438. Its live-enrollment run [#48079410829](https://github.com/gitarman94/Euryphos/actions/runs/48079410829) and validation/supply-chain run [#48079410743](https://github.com/gitarman94/Euryphos/actions/runs/48079410743) passed.
-
-
-## 2026-12-08 — staged certificate renewal policy follow-up
-
-- Server PR #50 is merged: authenticated endpoint mTLS renewal can stage a replacement certificate without replacing/revoking the active identity.
-- Server issue #106 is open: reconcile the hard-coded 30-day handler window with owner-approved DEC-003 (90-day default, customer-configurable renewal eligibility and 365-day default leaf lifetime).
-- Agent issue #47 is open: implement local staged key/CSR/certificate persistence, mTLS-only request, rotation ID/idempotent retry/recovery and active-identity preservation on current Agent main. Do not merge stale Agent PR #11.
-- No activation/cutover or revocation is included in these staging milestones.
+## Completed work index — compact history
+
+These items are completed on current main. They are retained only as a navigation index; old branch narratives, failure transcripts and per-run CI logs belong in GitHub history, not the active backlog.
+
+| Area | Completed baseline | Evidence |
+|---|---|---|
+| Agent scheduling | Random startup/enrollment staggering and bounded retry jitter | Agent scheduling implementation commit |
+| FOSS supply chain | Pinned Syft/Grant/govulncheck, SBOMs and license gates in both repos | DEC-086 CI workflows |
+| NATS base | Master NATS client, role-separated identities, auth-callout, loopback WSS and strict PKIX/SPIFFE verification | Server PRs #57, #76–#81 |
+| Inventory/groups | Source extraction, correlated dynamic-group reconciliation and empty/null safeguards | Server PR #58 |
+| Administrator safety | Last-admin, role/password races, session revocation and self-disable audit attribution | Server PR #65 and #105 |
+| Operator/API correctness | Audit keyset pagination, stale-inventory rejection and device-list identity fields | Server PR #66 and current-main validation |
+| Device transport | Restricted enrollment, UUID-bound certificate, device mTLS/WSS, per-device ACLs | Server PRs #79–#84; Agent PRs #24–#30 |
+| Durable NATS work | SQL outbox/inbox, results, progress, running leases, replay/restart, Force Cancel | Server PRs #85–#93; Agent PRs #31–#40 |
+| Signed delivery expiry | Protected ML-DSA-87 key, registry/trust sync, canonical manifest, Agent verification, Server acceptance enforcement | Server PRs #98–#104; Agent PRs #41–#44 |
+| Current correctness | Group summaries exclude merged devices; dynamic rule blanks rejected; audit actor preserved | Server PR #105 |
+
+Do not treat these merged foundations as unfinished. Remaining work and qualification gates are listed in P0–P9 and the Current Work Queue below.
 
 ## Current work queue reconciliation — 2026-12-08
 
