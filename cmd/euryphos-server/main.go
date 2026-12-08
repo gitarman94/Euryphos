@@ -2444,8 +2444,15 @@ func recordJobForceCancelResult(ctx context.Context,db *sql.DB,request *http.Req
 			result.Detail="The Agent had already recorded the Force cancel terminal result before its outcome acknowledgement was lost."
 		}
 	}
+	if result.Outcome=="already_completed" && currentStatus=="indeterminate" {
+		// Indeterminate means the Server has no confirmed terminal result. An
+		// Agent without its matching journal cannot turn that uncertainty into
+		// success merely by reporting that no local work remains.
+		result.Outcome="failed"
+		result.Detail="The execution outcome remains indeterminate; the Agent could not verify a completed result or confirm process termination."
+	}
 	if result.Outcome=="stopped"{
-		if currentStatus=="succeeded"||currentStatus=="failed"||currentStatus=="indeterminate"{
+		if currentStatus=="succeeded"||currentStatus=="failed"{
 			result.Outcome="already_completed"
 			result.Detail="The instruction completed before it could be stopped; the original result was preserved."
 		}else if currentStatus=="cancelled"{
