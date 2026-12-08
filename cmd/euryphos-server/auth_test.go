@@ -482,3 +482,72 @@ func TestConfirmAuthenticatedUserRejectsChangedCredentialsAndRole(t *testing.T) 
 	}
 	_ = tx.Rollback()
 }
+
+
+func TestSelfDisableAuditRetainsActorIdentityAfterSessionRevocation(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "self-disable-audit.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+
+	server := &Server{db: db, testAdminToken: "self-disable-setup-token"}
+	handler := securityHeaders(routes(server))
+	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
+		`{"username":"first-admin","password":"first-admin-password"}`, http.StatusOK)
+	created := performRequest(t, handler, http.MethodPost, "/api/v1/users", "self-disable-setup-token",
+		`{"username":"second-admin","display_name":"Second Admin","role":"admin","password":"second-admin-password"}`,
+		http.StatusCreated)
+	var second struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(created, &second); err != nil || second.ID == "" {
+		t.Fatalf("could not decode second administrator ID: %s (%v)", created, err)
+	}
+
+	var firstID string
+	if err := db.QueryRowContext(ctx, "SELECT id FROM users WHERE username='first-admin'").Scan(&firstID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "UPDATE users SET is_primary=0 WHERE id=?", firstID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "UPDATE users SET is_primary=1 WHERE id=?", second.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	sessionToken := "self-disable-session-token"
+	csrfToken := "self-disable-csrf-token"
+	expires := time.Now().UTC().Add(time.Hour).Format(time.RFC3339Nano)
+	if _, err := db.ExecContext(ctx,
+		"INSERT INTO admin_sessions(token_hash,csrf_hash,user_id,expires_at) VALUES(?,?,?,?)",
+		hash(sessionToken), hash(csrfToken), firstID, expires); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/users/"+firstID+"/disable", strings.NewReader("{}"))
+	req.AddCookie(&http.Cookie{Name: "euryphos_admin_session", Value: sessionToken})
+	req.AddCookie(&http.Cookie{Name: "euryphos_csrf", Value: csrfToken})
+	req.Header.Set("X-Euryphos-CSRF", csrfToken)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("self-disable returned %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var actorID string
+	if err := db.QueryRowContext(ctx,
+		"SELECT actor_id FROM audit_log WHERE event_type='user.disabled' AND target_id=? AND outcome='success' ORDER BY occurred_at DESC LIMIT 1",
+		firstID).Scan(&actorID); err != nil {
+		t.Fatal(err)
+	}
+	if actorID != firstID {
+		t.Fatalf("self-disable audit actor = %q, want %q", actorID, firstID)
+	}
+}
