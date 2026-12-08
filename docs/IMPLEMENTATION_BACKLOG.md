@@ -267,9 +267,9 @@ PR #13 is merged into `main` at `44943d0c3b37b104ac4463b55e4e91c37bd54888`. Bran
 
 - The disposable Euryphos application-update/recovery drill remains a separate qualification task; it does not block certificate implementation. Keep multi-node mutation disabled until its prerequisites are implemented and qualified. No live deployment was modified.
 
-### P1.6.4.3 — approval-bound Master leaf activation and rollback (implementation branch; CI passed; target validation pending)
+### P1.6.4.3 — approval-bound Master leaf activation and rollback (original branch snapshot; superseded by merged PR #14)
 
-Branch: feature/p1.6.4.3-approved-leaf-activation (not merged).
+Historical pre-merge snapshot of `feature/p1.6.4.3-approved-leaf-activation`. The implementation was subsequently merged in PR #14 below; do not treat this branch snapshot as an open or unmerged task.
 
 - Consumes the P1.6.4.2 target approval receipt and deterministic digest; activation requires a separate Setup confirmation of the exact candidate fingerprint.
 - Prepares a complete Master HTTPS identity directory and retains the previous key/certificate/CSR directory. A Linux renameat2(RENAME_EXCHANGE) operation switches the key and certificate together; no per-file partial swap is permitted.
@@ -536,7 +536,7 @@ P1.7.2.3 is merged in PR #41 (squash commit `aec915d8aab0dd7e306759b69f95289aad0
 P1.7.2.4 is split by one outcome per gate. Do not combine these into one qualification milestone:
 
 **Release and RPM path**
-- **P1.7.2.4a.1 — Tagged-release provenance gate: completed.** PR #42 merged at `c56d06572ba34c2d9bdaab84e12067a6ded24a83`. The release workflow verifies SLSA provenance for both architecture tar archives, both RPM assets and `SHA256SUMS` before publication. PR validation runs #46873007453 and #46872981409 passed. Post-merge `main` validation run #46873868708 was in progress at the time of this update; verify its final result before treating main validation as complete.
+- **P1.7.2.4a.1 — Tagged-release provenance gate: completed.** PR #42 merged at `c56d06572ba34c2d9bdaab84e12067a6ded24a83`. The release workflow verifies SLSA provenance for both architecture tar archives, both RPM assets and `SHA256SUMS` before publication. PR validation runs #46873007453 and #46872981409 passed. The post-merge workflow was still running at that historical checkpoint; subsequent main validation/supply-chain gates are green. The separate real-release tag/artifact-consumption smoke remains open.
 - **P1.7.2.4a.2 — Publish and verify one approved release candidate:** create one explicitly approved semantic-version tag; confirm the release contains the expected amd64/arm64 tar and RPM assets plus `SHA256SUMS`; verify all five attestations against the exact tag and check all four payload digests. Do not perform a target install in this gate.
 - **P1.7.2.4a.3 — Consume the published RPM on one disposable RHEL-compatible VM:** use the normal installer path; verify architecture selection, provenance/checksum validation, rejection of RPM scriptlets, exact payload staging and SELinux module handling without changing SELinux mode. This is an artifact-consumption smoke, not full OS certification.
 
@@ -890,40 +890,40 @@ Follow [PROJECT_HANDOFF.md#consolidated-owner-working-agreement](PROJECT_HANDOFF
 
 ---
 
-# Owner-approved policy, instruction and authoring requirements (2026-12-03)
+# Owner-approved policy, instruction and authoring requirements — scope reference, not a status checklist (2026-12-03)
 
-This section records the latest owner answers. It supplements the existing implementation history; it does not claim these capabilities are implemented. The full numbered decision record and open questions are in [PROJECT_HANDOFF.md#consolidated-owner-decisions-and-open-questions](PROJECT_HANDOFF.md#consolidated-owner-decisions-and-open-questions).
+This section records owner-approved product scope and deferred choices. It is a normative requirements/acceptance catalog, not a task-progress checklist: its `[ ]` markers do not mean every item is currently scheduled or unstarted. Current implementation status, dependencies and actionable work are maintained in the active P0–P9 sections and Current Work Queue near the end of this document. It does not claim these capabilities are implemented. The full numbered decision record and open questions are in [PROJECT_HANDOFF.md#consolidated-owner-decisions-and-open-questions](PROJECT_HANDOFF.md#consolidated-owner-decisions-and-open-questions).
 
 ## Confirmed requirements
 
-- [ ] Define distinct product objects for Questions, Actions, Tasks and persistent Policies; keep Deployments and Results as separate concepts.
-- [ ] Define a common versioned revision model for Questions, Actions, Tasks and Policies; preserve revisions and support restoration/rollback. Each deployment must pin the exact revision.
-- [ ] Define a common package/manifest contract that can represent native PowerShell, CMD, Linux and macOS components. Whether a higher-level Euryphos language is needed remains open.
-- [ ] Design the integrated administrative-UI authoring/editor experience. A VS Code extension is later work.
-- [ ] Use JSON for metadata/manifests and evaluate binary streaming for package content; do not Base64-encode ordinary binary packages. This is a technical recommendation, not a finalized transfer protocol.
-- [ ] Reconcile package delivery with the owner-approved outbound Agent-to-NATS/WSS/TLS architecture before implementation. JetStream Object Store is the selected package-content path; validate chunking, resumability, integrity/signature checks, bounded download concurrency and backpressure.
-- [ ] Require complete Agent-side package download, digest validation and digital-signature verification before execution. Agent automatically retries failed/incomplete downloads. Unsigned instructions are rejected.
-- [ ] Design certificate/key issuance, custody, signing, revocation and rotation.
-- [ ] Implement temporary instruction delivery TTL and separate result-retention TTL for Questions, Actions and Tasks: configurable 5 minutes to 10 days, units minutes/hours/days.
-- [ ] Keep persistent Policies installed and evaluating/enforcing/reporting until explicitly withdrawn; do not apply temporary instruction TTL to installed policies.
-- [ ] Support static/manual and dynamic/rule-based groups, plus external group sources LDAP, Active Directory and SCCM collections. A device can belong to multiple groups.
-- [ ] Keep one-time commands/instructions separate from persistent policies.
-- [ ] Provide device-level policy health and targeted-instruction views; aggregate policy health and instruction executions in separate Console sections.
-- [ ] Define clear pass/fail outcomes for checks and fixes; finalize status names and transitions.
-- [ ] Detect and warn about potential policy conflicts; define severity and any deployment-blocking classes.
-- [ ] Keep Euryphos out of general software distribution; do not build an SCCM replacement.
-- [ ] Implement granular RBAC for distinct administrative operations; administrators retain full access.
-- [ ] Upload policy results and state changes; maintain central Server audit logging and comprehensive rolling Agent logs.
-- [ ] Provide deployment pause, resume, cancel, rollback and policy withdrawal controls, with granular RBAC.
+- Define distinct product objects for Questions, Actions, Tasks and persistent Policies; keep Deployments and Results as separate concepts.
+- Define a common versioned revision model for Questions, Actions, Tasks and Policies; preserve revisions and support restoration/rollback. Each deployment must pin the exact revision.
+- Define a common package/manifest contract that can represent native PowerShell, CMD, Linux and macOS components. Whether a higher-level Euryphos language is needed remains open.
+- Design the integrated administrative-UI authoring/editor experience. A VS Code extension is later work.
+- Use JSON for metadata/manifests and evaluate binary streaming for package content; do not Base64-encode ordinary binary packages. This is a technical recommendation, not a finalized transfer protocol.
+- Reconcile package delivery with the owner-approved outbound Agent-to-NATS/WSS/TLS architecture before implementation. JetStream Object Store is the selected package-content path; validate chunking, resumability, integrity/signature checks, bounded download concurrency and backpressure.
+- Require complete Agent-side package download, digest validation and digital-signature verification before execution. Agent automatically retries failed/incomplete downloads. Unsigned instructions are rejected.
+- Design certificate/key issuance, custody, signing, revocation and rotation.
+- Implement temporary instruction delivery TTL and separate result-retention TTL for Questions, Actions and Tasks: configurable 5 minutes to 10 days, units minutes/hours/days.
+- Keep persistent Policies installed and evaluating/enforcing/reporting until explicitly withdrawn; do not apply temporary instruction TTL to installed policies.
+- Support static/manual and dynamic/rule-based groups, plus external group sources LDAP, Active Directory and SCCM collections. A device can belong to multiple groups.
+- Keep one-time commands/instructions separate from persistent policies.
+- Provide device-level policy health and targeted-instruction views; aggregate policy health and instruction executions in separate Console sections.
+- Define clear pass/fail outcomes for checks and fixes; finalize status names and transitions.
+- Detect and warn about potential policy conflicts; define severity and any deployment-blocking classes.
+- Keep Euryphos out of general software distribution; do not build an SCCM replacement.
+- Implement granular RBAC for distinct administrative operations; administrators retain full access.
+- Upload policy results and state changes; maintain central Server audit logging and comprehensive rolling Agent logs.
+- Provide deployment pause, resume, cancel, rollback and policy withdrawal controls, with granular RBAC.
 
 ## Deferred or not yet approved
 
-- [ ] Scheduled deployment and staged rollout (future expansion; immediate deployment is the initial workflow).
-- [ ] Final policy language/orchestration model.
-- [ ] Final package/archive format, manifest schema, compression, size limits and resumable transfer.
-- [ ] Final policy conflict-resolution/blocking behavior.
-- [ ] Exact status vocabulary and state transitions.
-- [ ] Final editor testing/sandbox architecture and production signing approval workflow.
+- Scheduled deployment and staged rollout (future expansion; immediate deployment is the initial workflow).
+- Final policy language/orchestration model.
+- Final package/archive format, manifest schema, compression, size limits and resumable transfer.
+- Final policy conflict-resolution/blocking behavior.
+- Exact status vocabulary and state transitions.
+- Final editor testing/sandbox architecture and production signing approval workflow.
 
 ## Dependency order before implementation
 
@@ -943,24 +943,24 @@ Do not start editor implementation or a new package-delivery protocol before the
 
 # Supplemental owner-approved requirements — execution, trust and group reconciliation (2026-12-03)
 
-These are requirements, not implementation claims. Detailed decisions and open issues: [PROJECT_HANDOFF.md#consolidated-owner-decisions-and-open-questions](PROJECT_HANDOFF.md#consolidated-owner-decisions-and-open-questions), section F.
+These are approved requirements and design constraints, not a status checklist or implementation claim. Current status and execution order are maintained in active P0–P9 sections and Current Work Queue. Detailed decisions and open issues: [PROJECT_HANDOFF.md#consolidated-owner-decisions-and-open-questions](PROJECT_HANDOFF.md#consolidated-owner-decisions-and-open-questions), section F.
 
 ## Confirmed requirements to implement
 
-- [ ] Adopt the object model: Question = collect/evaluate; Action = operation; Task = workflow combining Questions and Actions; Policy = persistent validation/remediation definition.
-- [ ] Add per-Action/script approval metadata. Some actions require no approval; sensitive actions can require approval. The approval workflow and override permissions remain open.
-- [ ] Policy code controls validate-only versus validate-and-fix behavior and can define preconditions before remediation.
-- [ ] Manage signing certificate material in Server Settings > Certificates; persist trusted public verification material on each Agent for offline policy verification.
-- [ ] Agent service defaults to root on Linux/macOS and SYSTEM on Windows; user-context execution must be explicitly requested.
-- [ ] Support stop-on-error and continue-on-failure instruction execution. Preserve step-level failure results in either mode.
-- [ ] Default Agent logging records lifecycle and error metadata without dumping all command output. Add an Agent-configurable verbose mode for expanded output capture.
-- [ ] Policy withdrawal removes policy-owned local artifacts/state and records the removal action.
-- [ ] Group synchronization is scheduled/configurable and has a manual Sync now action.
-- [ ] Maintain persistent policy-to-group assignments and run background reconciliation so newly matching devices automatically receive the active assigned policy revision without a manual redeployment.
+- Adopt the object model: Question = collect/evaluate; Action = operation; Task = workflow combining Questions and Actions; Policy = persistent validation/remediation definition.
+- Add per-Action/script approval metadata. Some actions require no approval; sensitive actions can require approval. The approval workflow and override permissions remain open.
+- Policy code controls validate-only versus validate-and-fix behavior and can define preconditions before remediation.
+- Manage signing certificate material in Server Settings > Certificates; persist trusted public verification material on each Agent for offline policy verification.
+- Agent service defaults to root on Linux/macOS and SYSTEM on Windows; user-context execution must be explicitly requested.
+- Support stop-on-error and continue-on-failure instruction execution. Preserve step-level failure results in either mode.
+- Default Agent logging records lifecycle and error metadata without dumping all command output. Add an Agent-configurable verbose mode for expanded output capture.
+- Policy withdrawal removes policy-owned local artifacts/state and records the removal action.
+- Group synchronization is scheduled/configurable and has a manual Sync now action.
+- Maintain persistent policy-to-group assignments and run background reconciliation so newly matching devices automatically receive the active assigned policy revision without a manual redeployment.
 
 ## Open gates; do not guess
 
-- [x] Agent transport: NATS over WSS/TLS on TCP 443 selected under DEC-085; NATS remains the broker/message switch. Private server-to-broker and broker-cluster links use native NATS/TLS. HTTP-based browser/admin/Setup surfaces use HTTPS under DEC-052.
+- [x] Agent transport: persistent outbound NATS over WSS/TLS on TCP 443 is the approved architecture (DEC-053/DEC-088); NATS remains the broker/message switch. Private Server-to-broker and broker-cluster links use native NATS/TLS. Browser/admin/Setup surfaces use HTTPS under DEC-052. DEC-088 supersedes the earlier DEC-085 no-DNS-match exception: standard PKIX/DNS SAN plus exact SPIFFE URI verification is required with `InsecureSkipVerify=false`.
 - [ ] Define approval requirements, second-person approval, MFA step-up, notification, waiver authority and per-action/task propagation.
 - [ ] Define behavior when devices leave a policy-target group.
 - [ ] Define whether policy withdrawal reverses system changes or only removes policy-owned files/state.
@@ -1041,9 +1041,9 @@ First audit and classify all existing Server and Agent behavior. Prioritize FIX 
 
 Do not treat this list as proof that the audit is complete. Findings must be source-verified and marked with their evidence and validation status.
 
-# First correction queue — source-confirmed conflicts and gaps (2026-12-03)
+# Historical first correction queue — source-confirmed conflicts and gaps (2026-12-03)
 
-This is the initial prioritized correction queue derived from the source-review findings already recorded in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md). It is intentionally not marked complete; remaining packages and paths still require audit. Items below are not a claim that the full codebase has been reviewed.
+This is the original prioritized correction snapshot derived from the source review recorded in [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md). It is retained as audit history, not as the current task list. Some source conditions and proposed corrections below have since been implemented or superseded; use the active P0–P9 sections and Current Work Queue for current status and order.
 
 ## Priority 0 — architecture and security contradictions
 
@@ -1127,7 +1127,7 @@ Agent CI [47202240587](https://github.com/gitarman94/Euryphos-Agent/actions/runs
 - Only the Euryphos root package is excluded from the third-party Grant decision; it remains in the complete SBOM. The script fails if the root package is missing or duplicated.
 - Added exact evidence for `c2sp.org/CCTV/age@v0.0.0-20240306222714-3ec4d716e805`: upstream C2SP policy states code/data are BSD 1-Clause; exact version override is recorded in `.github/sbom-license-overrides.json`, and BSD-1-Clause is explicitly allow-listed.
 - The override must match exactly one package. No wildcard or package-wide ignore is used.
-- Fresh CI pending for the Go dependency gate and each scanner's official/binary SBOM.
+- The historical scanner-dependency checkpoint above preceded the current green supply-chain gate. Current Server validation/supply-chain passed in [#48079410743](https://github.com/gitarman94/Euryphos/actions/runs/48079410743); the P0.8 baseline is complete, with routine dependency/license/vulnerability maintenance retained in P8.
 
 
 ### DEC-086 scanner dependency license evidence
@@ -1182,23 +1182,23 @@ Agent PR #13 remains rejected and must not merge: it uses `InsecureSkipVerify=tr
 
 ## Credential verification race closure — 2026-12-05
 
-**Classification: SECURITY FIX; CI pending at checkpoint.** Login and device enrollment previously verified a password against a user row, then created a browser session or enrollment credential in a later transaction without confirming that the account credential and authorization state were still current. A concurrent password reset, disable, or role change could therefore race the credential-backed operation.
+**Historical checkpoint: the initial CI run was cancelled; the source fix is on current main and subsequent main validation passed.** Login and device enrollment previously verified a password against a user row, then created a browser session or enrollment credential in a later transaction without confirming that the account credential and authorization state were still current. A concurrent password reset, disable, or role change could therefore race the credential-backed operation.
 
-The Server now reloads and re-verifies the current password hash after any legacy-hash upgrade, then makes a conditional account-state write the first statement in the session/enrollment transaction. The predicate requires the same password hash, an enabled account, and the required role. This ensures a reset/disable/role change that wins the race prevents the new session or enrollment token from being persisted; if login wins first, the subsequent reset/disable revokes the session through its existing transaction. Regression coverage verifies stale hashes and changed roles are rejected while an active enroller remains eligible for enrollment. Validation is running on commit `862e900fae8f28851668904311c5ad1c2f72b511`; do not treat the fix as CI-qualified until the run completes.
+The Server now reloads and re-verifies the current password hash after any legacy-hash upgrade, then makes a conditional account-state write the first statement in the session/enrollment transaction. The predicate requires the same password hash, an enabled account, and the required role. This ensures a reset/disable/role change that wins the race prevents the new session or enrollment token from being persisted; if login wins first, the subsequent reset/disable revokes the session through its existing transaction. Regression coverage verifies stale hashes and changed roles are rejected while an active enroller remains eligible for enrollment. The initial run on commit `862e900fae8f28851668904311c5ad1c2f72b511` was cancelled, but this commit is included in current main and later main validation/supply-chain run [#48079410743](https://github.com/gitarman94/Euryphos/actions/runs/48079410743) passed.
 
 
 ## Audit API scale and query controls — 2026-12-05
 
-**Classification: IMPLEMENTED; CI pending.** Extended `GET /api/v1/audit` with stable keyset pagination using `before_id` and `limit`, returning `has_more` and `next_before_id`. Added exact `actor_id` filtering and RFC3339Nano `from` (inclusive) / `to` (exclusive) time bounds. Cursor requests reject invalid IDs and cannot be combined with offset-page parameters. Existing page/page_size and limit behavior remains available. The cursor query uses the audit table's integer primary key ordering and avoids increasingly expensive OFFSET scans for deep history. Regression coverage checks monotonic cursors, no duplicate rows, actor/time filtering, and invalid parameter combinations. CI pending on `14f095c0f011e8d5a80e70f2b89299c3fb22ae84`.
+**Implemented on current main; the original feature-head run was cancelled, and subsequent main validation passed.** Extended `GET /api/v1/audit` with stable keyset pagination using `before_id` and `limit`, returning `has_more` and `next_before_id`. Added exact `actor_id` filtering and RFC3339Nano `from` (inclusive) / `to` (exclusive) time bounds. Cursor requests reject invalid IDs and cannot be combined with offset-page parameters. Existing page/page_size and limit behavior remains available. The cursor query uses the audit table's integer primary key ordering and avoids increasingly expensive OFFSET scans for deep history. Regression coverage checks monotonic cursors, no duplicate rows, actor/time filtering, and invalid parameter combinations. The implementation and tests are on current main; main validation/supply-chain passed in [#48079410743](https://github.com/gitarman94/Euryphos/actions/runs/48079410743).
 
 
 ## Out-of-order inventory protection — 2026-12-05
 
-**Classification: DATA-INTEGRITY FIX; CI pending.** Inventory ingestion now compares an incoming category snapshot's observation timestamp with the currently stored snapshot before writing history or normalized fields. An older delayed snapshot receives HTTP 409 (`stale_inventory_snapshot`) and cannot roll current device facts backward or create a misleading history entry. Added protocol regression coverage verifying both current payload and history remain unchanged after a stale submission. The check is per device/category; server receipt timestamps and heartbeat state remain server-derived.
+**Data-integrity fix implemented on current main; the original feature-head run was cancelled, and subsequent main validation passed.** Inventory ingestion now compares an incoming category snapshot's observation timestamp with the currently stored snapshot before writing history or normalized fields. An older delayed snapshot receives HTTP 409 (`stale_inventory_snapshot`) and cannot roll current device facts backward or create a misleading history entry. Added protocol regression coverage verifying both current payload and history remain unchanged after a stale submission. The check is per device/category; server receipt timestamps and heartbeat state remain server-derived. The implementation is on current main; main validation/supply-chain passed in [#48079410743](https://github.com/gitarman94/Euryphos/actions/runs/48079410743).
 
 ## Device-list operator context — 2026-12-05
 
-**Implemented on branch `feat/device-list-operator-context` (CI pending):** the paginated device API search now includes local IP, serial number, manufacturer, model and Agent version alongside existing hostname/OS/directory fields. The Console list places the hostname link first and displays local IP, connection state, last-online time and last-boot time without exposing the internal database sequence as the first column. Regression coverage verifies IP search and returned IP/boot fields. This is a focused P0.4 operator-surface correction; it does not change enrollment approval semantics, identity, targeting or transport.
+**Merged in Server PR #66** as `b1a4994aef5c16e7f07555f552f28bc9917017f2`; subsequent main validation/supply-chain passed in [#48079410743](https://github.com/gitarman94/Euryphos/actions/runs/48079410743). The paginated device API search includes local IP, serial number, manufacturer, model and Agent version alongside existing hostname/OS/directory fields. The Console list places the hostname link first and displays local IP, connection state, last-online time and last-boot time without exposing the internal database sequence as the first column. Regression coverage verifies IP search and returned IP/boot fields. This is a focused P0.4 operator-surface correction; it does not change enrollment approval semantics, identity, targeting or transport.
 
 
 ### P0.6 — PQC and defense-contractor security baseline (DEC-088)
