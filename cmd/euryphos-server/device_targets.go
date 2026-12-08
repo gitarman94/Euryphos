@@ -56,23 +56,44 @@ func resolveDeviceTargets(
 	}
 
 	deviceSet := make(map[string]struct{}, len(requestedDeviceIDs))
+	uniqueRequestedIDs := make([]string, 0, len(requestedDeviceIDs))
+	seenRequestedIDs := make(map[string]struct{}, len(requestedDeviceIDs))
 	for _, requestedID := range requestedDeviceIDs {
 		if strings.TrimSpace(requestedID) == "" {
 			continue
 		}
-		if _, seen := deviceSet[requestedID]; seen {
+		if _, seen := seenRequestedIDs[requestedID]; seen {
 			continue
 		}
-		var deviceID string
-		err := queryer.QueryRowContext(ctx, `SELECT id FROM devices
-			WHERE id=? AND status='approved' AND merged_into IS NULL`, requestedID).Scan(&deviceID)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
+		seenRequestedIDs[requestedID] = struct{}{}
+		uniqueRequestedIDs = append(uniqueRequestedIDs, requestedID)
+	}
+	if len(uniqueRequestedIDs) > 0 {
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(uniqueRequestedIDs)), ",")
+		args := make([]any, len(uniqueRequestedIDs))
+		for i, deviceID := range uniqueRequestedIDs {
+			args[i] = deviceID
 		}
+		rows, err := queryer.QueryContext(ctx, `SELECT id FROM devices
+			WHERE id IN (`+placeholders+`) AND status='approved' AND merged_into IS NULL`, args...)
 		if err != nil {
 			return resolution, err
 		}
-		deviceSet[deviceID] = struct{}{}
+		for rows.Next() {
+			var deviceID string
+			if err := rows.Scan(&deviceID); err != nil {
+				_ = rows.Close()
+				return resolution, err
+			}
+			deviceSet[deviceID] = struct{}{}
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return resolution, err
+		}
+		if err := rows.Close(); err != nil {
+			return resolution, err
+		}
 	}
 
 	seenGroups := make(map[int64]struct{}, len(requestedGroupIDs))
