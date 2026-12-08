@@ -9,7 +9,7 @@ This is the compact engineering handoff. The [Implementation Backlog](IMPLEMENTA
 
 ## Current state
 
-- P0.3 implementation PRs and documentation cleanup are merged. Remaining P0.3 gates: certificate-bounded Agent trust/update behavior and Debian 13 Setup qualification (#22/#53/#96). The offline-trust policy is owner-approved; there is no separate snapshot-age timer.
+- P0.3 implementation PRs and documentation cleanup are merged. Remaining P0.3 gates: Debian 13 Setup qualification (#22/#53/#96) and the owner decision on cached trust age for the internal ML-DSA claim-expiry signing key. This is separate from instruction code-signing certificates.
 - Server open issues: [#22](https://github.com/gitarman94/Euryphos/issues/22), [#53](https://github.com/gitarman94/Euryphos/issues/53), [#54](https://github.com/gitarman94/Euryphos/issues/54), [#96](https://github.com/gitarman94/Euryphos/issues/96), [#107](https://github.com/gitarman94/Euryphos/issues/107), [#108](https://github.com/gitarman94/Euryphos/issues/108). #95 and #106 are closed.
 - P0.4 Instructions are on Server main: numbered revisions, explicit dispatch, target provenance, audit history and a Console workspace. Actions, Tasks, Policies, Deployments and Results remain open; Jobs remain the transitional execution substrate.
 - Agent #47 staged renewal and #48 indeterminate interrupted outcomes are implemented on main and CI-verified. Proof-of-possession cutover/rollback/revocation remains separate work.
@@ -48,11 +48,10 @@ Euryphos is a self-hosted endpoint/fleet management platform for broad device vi
 **P0.3.1 / #95 — complete.** Deterministic expiry-boundary and pinned-NATS lost-receipt/restart/replay coverage are merged.
 
 **P0.3.2 / #96 — remaining acceptance:**
-- Implement certificate-bounded trust: validate each certificate's NotBefore/NotAfter; do not apply a separate cached-snapshot age. A cached certificate remains usable offline only through its own NotAfter.
-- Add new certificates to the trust set and distribute them promptly to connected Agents without waiting for older certificates to expire. Existing certificates remain trusted until their own expiry or explicit revocation; revocation overrides validity when an authenticated update arrives.
+- Owner decision: maximum age an offline Agent may use its cached authenticated trust snapshot for the internal ML-DSA claim-expiry signing key, plus required fail-closed behavior. This is a raw public-key trust entry, not a developer-uploaded X.509 code-signing certificate. Connected Agents observe revocation on authenticated refresh; offline Agents retain their last authenticated snapshot until reconnect. No default is assumed.
 - Qualify signer initialization, registration, activation/rotation, revocation, retries and interrupted/restart recovery on the Debian 13 Proxmox reference host.
 
-The P0.3 ML-DSA signer is the Server's internal claim-expiry signer. The multi-certificate, per-developer content-signing trust store is a separate product capability tracked under P0.4. Live tests using the actual Agent process already cover Setup rotation/revocation and restart-before-stale-claim delivery. P0.3 closes after certificate-bounded trust behavior and host qualification pass.
+Instruction code-signing certificates are a separate P0.4 product trust system. Live tests using the actual Agent process already cover Setup rotation/revocation and restart-before-stale-claim delivery. P0.3 closes after the internal signer policy and host qualification pass.
 
 ## Current implementation boundaries
 
@@ -103,7 +102,7 @@ Passing a lower level does not imply a higher one. Each regression fix must add 
 
 ## Immediate work order
 
-1. **P0.3.2 / #96:** implement certificate-bounded trust validity/update behavior (no independent snapshot-age timer), then qualify signer initialization, registration, activation/rotation, revocation, retries and interrupted/restart recovery on the Debian 13 Proxmox CT.
+1. **P0.3.2 / #96:** obtain the owner policy for cached offline trust age/fail-closed behavior for the internal ML-DSA claim-expiry signing key, then qualify signer initialization, registration, activation/rotation, revocation, retries and interrupted/restart recovery on the Debian 13 Proxmox CT.
 2. **#22 / #53:** complete the separate Debian 13 Master NATS activation, Linux NATS-only installer/package and recovery qualification.
 3. **P0.4:** continue the first-class object model from Instructions to Actions, Tasks, Policies, Deployments and Results; keep Jobs as the execution substrate until replacement semantics are tested.
 4. **Endpoint identity:** implement proof-of-possession activation/cutover, overlap, rollback and old-certificate revocation for the staged renewal identity.
@@ -117,7 +116,8 @@ P7.4's shared resolver is implemented for generic Jobs; first-class operation in
 The [Implementation Backlog](IMPLEMENTATION_BACKLOG.md) is authoritative for owner-approved requirements, decision IDs, deferred scope and implementation status. This handoff does not duplicate that register.
 
 Keep these choices open until the owner decides:
-- Signing-certificate trust lifetime and coexistence policy are decided: each certificate is trusted only through its own NotAfter (and within NotBefore/NotAfter), new uploads are additive and distributed promptly, multiple certificates may coexist, and explicit revocation overrides validity on authenticated update. Implementation remains tracked in [#96](https://github.com/gitarman94/Euryphos/issues/96) and P0.4.
+- Internal ML-DSA claim-expiry signing-key cached-trust age and fail-closed behavior; P0.3 blocker [#96](https://github.com/gitarman94/Euryphos/issues/96).
+- Instruction code-signing certificates are an owner-approved P0.4 policy: each certificate is trusted only within its NotBefore/NotAfter interval; uploads are additive and distributed promptly; multiple developer certificates may coexist; explicit revocation overrides validity after an authenticated update.
 - Delivery TTL default and duration; currently disabled unless explicitly configured.
 - Shared bootstrap credential scope, rotation/overlap and quotas (DEC-071).
 - Policy language/runtime, trigger behavior, execution context, conflict/precedence and rollback.
