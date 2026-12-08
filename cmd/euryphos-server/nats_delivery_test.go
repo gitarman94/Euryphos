@@ -855,3 +855,92 @@ func TestRecordNATSJobProgressRetentionKeepsLatest200AndCursor(t *testing.T) {
 		t.Fatalf("duplicate replay changed retained event count to %d",finalCount)
 	}
 }
+
+
+func TestNATSJobCancelEnvelopeAndReceiptAreStrict(t *testing.T) {
+	message:=natsJobCancelMessage{
+		ProtocolVersion:natsWorkMessageVersion,Type:natsJobCancelType,
+		MessageID:"11111111-1111-4111-8111-111111111111",
+		RequestID:"22222222-2222-4222-8222-222222222222",
+		JobID:"33333333-3333-4333-8333-333333333333",
+		DeviceID:"44444444-4444-4444-8444-444444444444",
+		ClaimID:"55555555-5555-4555-8555-555555555555",
+		Reason:"Administrator requested Force cancel.",
+		CreatedAt:time.Date(2026,12,8,12,0,0,0,time.UTC),
+	}
+	payload,err:=encodeNATSJobCancelMessage(message)
+	if err!=nil{t.Fatalf("encode valid cancellation: %v",err)}
+	decoded,err:=decodeNATSJobCancelMessage(payload)
+	if err!=nil{t.Fatalf("decode valid cancellation: %v",err)}
+	if decoded!=message{t.Fatalf("decoded cancellation=%+v, want %+v",decoded,message)}
+	unknown:=strings.TrimSuffix(string(payload),"}")+`,\"unexpected\":true}`
+	if _,err:=decodeNATSJobCancelMessage([]byte(unknown));err==nil{t.Fatal("unknown cancellation field was accepted")}
+	invalid:=message
+	invalid.Reason="first line\nsecond line"
+	if _,err:=encodeNATSJobCancelMessage(invalid);err==nil{t.Fatal("multiline cancellation reason was accepted")}
+	invalid=message
+	invalid.ClaimID="not-a-claim"
+	if _,err:=encodeNATSJobCancelMessage(invalid);err==nil{t.Fatal("invalid cancellation claim ID was accepted")}
+
+	receipt:=natsJobCancelReceipt{
+		ProtocolVersion:natsWorkMessageVersion,Type:natsJobCancelReceiptType,
+		MessageID:message.MessageID,RequestID:message.RequestID,JobID:message.JobID,
+		DeviceID:message.DeviceID,ClaimID:message.ClaimID,ReceivedAt:message.CreatedAt,
+	}
+	receiptPayload,err:=encodeNATSJobCancelReceipt(receipt)
+	if err!=nil{t.Fatalf("encode valid cancellation receipt: %v",err)}
+	decodedReceipt,err:=decodeNATSJobCancelReceipt(receiptPayload)
+	if err!=nil{t.Fatalf("decode valid cancellation receipt: %v",err)}
+	if decodedReceipt!=receipt{t.Fatalf("decoded receipt=%+v, want %+v",decodedReceipt,receipt)}
+	invalidReceipt:=receipt
+	invalidReceipt.Type=natsWorkReceiptType
+	if _,err:=encodeNATSJobCancelReceipt(invalidReceipt);err==nil{t.Fatal("work receipt type was accepted as cancellation receipt")}
+}
+
+func TestNATSJobCancelReceiptAcknowledgesOnlyMatchingOutboxAndTarget(t *testing.T) {
+	db,err:=openDatabase(filepath.Join(t.TempDir(),"nats-job-cancel-receipt.db"))
+	if err!=nil{t.Fatal(err)}
+	defer db.Close()
+	ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second)
+	defer cancel()
+	if err:=migrate(ctx,db);err!=nil{t.Fatal(err)}
+	const jobID="33333333-3333-4333-8333-333333333333"
+	const deviceID="44444444-4444-4444-8444-444444444444"
+	const claimID="55555555-5555-4555-8555-555555555555"
+	const requestID="66666666-6666-4666-8666-666666666666"
+	const messageID="11111111-1111-4111-8111-111111111111"
+	const secondID="77777777-7777-4777-8777-777777777777"
+	if _,err:=db.ExecContext(ctx,"INSERT INTO devices(id,hostname,status) VALUES(?,?,'approved')",deviceID,"cancel-receipt-host");err!=nil{t.Fatal(err)}
+	if _,err:=db.ExecContext(ctx,"INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'running')",jobID,"patch.install","{}");err!=nil{t.Fatal(err)}
+	if _,err:=db.ExecContext(ctx,"INSERT INTO job_targets(job_id,device_id,status,claim_id) VALUES(?,?,'cancel_requested',?)",jobID,deviceID,claimID);err!=nil{t.Fatal(err)}
+	if _,err:=db.ExecContext(ctx,"INSERT INTO job_cancel_requests(id,job_id,requested_by,reason,status) VALUES(?,?,?,'Force cancel','in_progress')",requestID,jobID,"admin");err!=nil{t.Fatal(err)}
+	if _,err:=db.ExecContext(ctx,"INSERT INTO job_cancel_targets(request_id,job_id,device_id,claim_id,delivery_status,outcome) VALUES(?,?,?,?,'pending','pending')",requestID,jobID,deviceID,claimID);err!=nil{t.Fatal(err)}
+	created:=time.Now().UTC().Format(time.RFC3339Nano)
+	for _,id:=range []string{messageID,secondID}{
+		if _,err:=db.ExecContext(ctx,`INSERT INTO nats_message_outbox(message_id,job_id,device_id,message_type,subject,payload_json,status,created_at,updated_at)
+			VALUES(?,?,?,?,?,?,'pending',?,?)`,id,jobID,deviceID,natsJobCancelType,natsDeviceSubjectRoot+deviceID+".work.cancel","{}",created,created);err!=nil{t.Fatal(err)}
+	}
+	receiptPayload,err:=encodeNATSJobCancelReceipt(natsJobCancelReceipt{
+		ProtocolVersion:natsWorkMessageVersion,Type:natsJobCancelReceiptType,
+		MessageID:messageID,RequestID:requestID,JobID:jobID,DeviceID:deviceID,ClaimID:claimID,ReceivedAt:time.Now().UTC(),
+	})
+	if err!=nil{t.Fatal(err)}
+	server:=&Server{db:db}
+	server.handleNATSWorkReceipt(&nats.Msg{Subject:natsDeviceSubjectRoot+deviceID+".results",Data:receiptPayload})
+	var outboxStatus,deliveryStatus string
+	if err:=db.QueryRowContext(ctx,"SELECT status FROM nats_message_outbox WHERE message_id=?",messageID).Scan(&outboxStatus);err!=nil{t.Fatal(err)}
+	if err:=db.QueryRowContext(ctx,"SELECT delivery_status FROM job_cancel_targets WHERE request_id=? AND device_id=?",requestID,deviceID).Scan(&deliveryStatus);err!=nil{t.Fatal(err)}
+	if outboxStatus!="acknowledged"||deliveryStatus!="received"{t.Fatalf("receipt result: outbox=%q target=%q",outboxStatus,deliveryStatus)}
+	// The receipt is idempotent; a wrong message ID/subject cannot acknowledge
+	// another outbox row for the same device.
+	server.handleNATSWorkReceipt(&nats.Msg{Subject:natsDeviceSubjectRoot+deviceID+".results",Data:receiptPayload})
+	wrongSubject:=natsDeviceSubjectRoot+"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.results"
+	wrongPayload,err:=encodeNATSJobCancelReceipt(natsJobCancelReceipt{
+		ProtocolVersion:natsWorkMessageVersion,Type:natsJobCancelReceiptType,
+		MessageID:secondID,RequestID:requestID,JobID:jobID,DeviceID:deviceID,ClaimID:claimID,ReceivedAt:time.Now().UTC(),
+	})
+	if err!=nil{t.Fatal(err)}
+	server.handleNATSWorkReceipt(&nats.Msg{Subject:wrongSubject,Data:wrongPayload})
+	if err:=db.QueryRowContext(ctx,"SELECT status FROM nats_message_outbox WHERE message_id=?",secondID).Scan(&outboxStatus);err!=nil{t.Fatal(err)}
+	if outboxStatus!="pending"{t.Fatalf("wrong-subject receipt changed outbox status to %q",outboxStatus)}
+}
