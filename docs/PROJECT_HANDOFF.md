@@ -4815,3 +4815,19 @@ Every dynamic-group rule predicate now requires a non-empty, non-NULL inventory 
 ## Verified changes merged — 2026-12-03
 
 PR #57 (`7d3836453ccd863d2ab890db4e0cb585b6369a12`) adds topology-aware Master-to-NATS native TLS client configuration with SNI and exact broker SPIFFE identity checks while preserving standard Go certificate verification. PR #58 (`b60ed421b4f88140fa69d4a410d476b0bda4f91f`) extracts inventory and group handlers and corrects dynamic membership reconciliation: only the correlated device is evaluated, and blank/whitespace/NULL attributes do not match any operator. Both merged heads passed their required Go, deployment, integration and FOSS supply-chain checks. Agent WSS TLS policy remains unresolved; no insecure custom-verifier workaround is approved.
+
+
+## Correctness follow-ups — 2026-12-08
+
+Two current-main edge cases were identified and covered by the focused correction branch:
+
+1. Group-list member_count previously counted membership rows even when the referenced device had been merged. The aggregate now joins only non-merged devices, consistent with the group-member endpoint. Historical membership rows are retained.
+2. disableUser previously revoked the target's sessions before reading the actor ID. For an administrator disabling their own non-primary account, that erased the session lookup and produced an empty audit actor. The actor is now captured before revocation.
+
+Dynamic-group rule validation also rejects whitespace-only values. Tests cover merged-device exclusion in the group summary and member detail, blank-rule rejection, and a cookie/CSRF-authenticated self-disable request. These are correctness fixes only: no schema or public API shape change. The focused branch requires fresh CI; the historical predecessor-branch runs do not qualify this revision.
+
+## Delivery-expiry and signed-instruction integration — 2026-12-08
+
+Server issue #95 (P0.3.1) and dependent issue #96 (P0.3.2) remain open. Durable Agent acceptance, protected ML-DSA-87 key custody/registry, trust refresh, canonical expiry-manifest parsing/verification and the Server runtime signing primitive are merged across the Server and Agent repositories. The end-to-end claim lifecycle is not complete: nextJob must attach the signed manifest, the claim must persist its absolute expiry, Server acceptance must independently reject late acceptance, Agent verification must run before durable acceptance/start and after restart, and expired outcomes must be audited and visible. Setup automation for signer initialization/registration/activation also remains.
+
+The delivery TTL duration/default/configuration and maximum offline trust-snapshot age are OPEN OWNER DECISIONS. Do not infer these from execution timeouts or introduce an unapproved default. Keep #95 and #96 open until the paired Server/Agent restart, replay, expiry-boundary and pinned-NATS acceptance tests pass.
