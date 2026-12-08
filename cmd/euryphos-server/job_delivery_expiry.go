@@ -76,38 +76,47 @@ func expireUnacceptedDeliveryClaims(ctx context.Context, tx *sql.Tx, r *http.Req
 		FROM job_targets
 		WHERE device_id=? AND status='received' AND accepted_at IS NULL
 			AND delivery_expires_at IS NOT NULL
-			AND julianday(delivery_expires_at) <= julianday(?)
-		ORDER BY delivery_expires_at,job_id`,
-		deviceID, now.UTC().Format(time.RFC3339Nano))
+		ORDER BY delivery_expires_at,job_id`, deviceID)
 	if err != nil {
-		return nil, fmt.Errorf("list expired unaccepted delivery claims: %w", err)
+		return nil, fmt.Errorf("list unaccepted delivery claims with expiry: %w", err)
 	}
-	type expiredClaim struct{ jobID, claimID, expiresAt string }
+	type expiredClaim struct{ jobID, claimID, expiresAt, errorCode, eventType string }
 	expired := make([]expiredClaim, 0)
 	for rows.Next() {
 		var item expiredClaim
 		if err := rows.Scan(&item.jobID, &item.claimID, &item.expiresAt); err != nil {
 			rows.Close()
-			return nil, fmt.Errorf("read expired unaccepted delivery claim: %w", err)
+			return nil, fmt.Errorf("read unaccepted delivery claim expiry: %w", err)
+		}
+		expiresAt, parseErr := parseStoredDeliveryExpiry(item.expiresAt)
+		switch {
+		case parseErr != nil:
+			item.errorCode = "delivery_expiry_invalid"
+			item.eventType = "job.delivery.expiry_invalid"
+		case !now.UTC().Before(expiresAt):
+			item.errorCode = "delivery_expired"
+			item.eventType = "job.delivery.expired"
+		default:
+			continue
 		}
 		expired = append(expired, item)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return nil, fmt.Errorf("iterate expired unaccepted delivery claims: %w", err)
+		return nil, fmt.Errorf("iterate unaccepted delivery claim expiries: %w", err)
 	}
 	if err := rows.Close(); err != nil {
-		return nil, fmt.Errorf("close expired delivery claim rows: %w", err)
+		return nil, fmt.Errorf("close unaccepted delivery claim rows: %w", err)
 	}
 
 	jobIDs := make([]string, 0, len(expired))
+	nowText := now.UTC().Format(time.RFC3339Nano)
 	for _, item := range expired {
 		result, err := tx.ExecContext(ctx, `UPDATE job_targets
-			SET status='expired',error='delivery_expired',updated_at=CURRENT_TIMESTAMP
+			SET status='expired',error=?,updated_at=CURRENT_TIMESTAMP
 			WHERE job_id=? AND device_id=? AND claim_id=? AND status='received'
-				AND accepted_at IS NULL AND delivery_expires_at=?
-				AND julianday(delivery_expires_at) <= julianday(?)`,
-			item.jobID, deviceID, item.claimID, item.expiresAt, now.UTC().Format(time.RFC3339Nano))
+				AND accepted_at IS NULL AND delivery_expires_at=?`,
+			item.errorCode, item.jobID, deviceID, item.claimID, item.expiresAt)
 		if err != nil {
 			return nil, fmt.Errorf("mark delivery claim expired: %w", err)
 		}
@@ -118,9 +127,14 @@ func expireUnacceptedDeliveryClaims(ctx context.Context, tx *sql.Tx, r *http.Req
 		if changed == 0 {
 			continue
 		}
+		outcome := "expired"
+		if item.errorCode == "delivery_expiry_invalid" {
+			outcome = "invalid"
+		}
 		if err := auditEvent(ctx, tx, r, "system", "delivery-expiry",
-			"job.delivery.expired", "expired", "job", item.jobID,
-			map[string]any{"device_id": deviceID, "claim_id": item.claimID, "delivery_expires_at": item.expiresAt}); err != nil {
+			item.eventType, outcome, "job", item.jobID,
+			map[string]any{"device_id": deviceID, "claim_id": item.claimID,
+				"delivery_expires_at": item.expiresAt, "server_checked_at": nowText}); err != nil {
 			return nil, fmt.Errorf("audit expired delivery claim: %w", err)
 		}
 		jobIDs = append(jobIDs, item.jobID)
