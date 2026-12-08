@@ -23,7 +23,7 @@
 | **Endpoint platforms** | Windows 10+, Windows Server 2016+, Debian/Arch/Fedora families and derivatives; macOS deferred |
 | **Scale** | Small co-located deployments through more than one million endpoints; measurable capacity and latency targets still require testing |
 | **Deployment topology** | Master, SQL and NATS are independent components and may be co-located or separated in any supported combination; optional external SNI-aware L4 load balancing uses NATS TLS passthrough. Current Setup still supports Master + local SQLite + optional local NATS only |
-| **Next major engineering outcome** | Finish remaining P0.3 signer trust-refresh/revocation, Debian 13 Setup qualification and offline-trust-age owner decision (#96); NATS bootstrap installer wiring (#53); configurable certificate renewal (#106 / Agent #47); Debian 13/systemd qualification (#22); interrupted-job outcome semantics (Agent #48); CRL runtime lifecycle (#107); and common group targeting (#54). Then P0.4 first-class Instructions/Tasks/Actions/Policies, P3.1.1e check-in/policy sync and P3.1.1f scale/failure qualification, begin regression inventory and readiness work under [P9.0 / issue #108](https://github.com/gitarman94/Euryphos/issues/108) now; product tuning follows once repeatable regression baselines and platform qualification exist. |
+| **Next major engineering outcome** | Complete P0.3 combined restart/recovery qualification, Debian 13 Setup qualification and offline-trust-age owner decision (#96); NATS bootstrap installer wiring (#53); configurable certificate renewal (#106 / Agent #47); Debian 13/systemd qualification (#22); interrupted-job outcome semantics (Agent #48); CRL runtime lifecycle (#107); and common group targeting (#54). Then P0.4 first-class Instructions/Tasks/Actions/Policies, P3.1.1e check-in/policy sync and P3.1.1f scale/failure qualification, begin regression inventory and readiness work under [P9.0 / issue #108](https://github.com/gitarman94/Euryphos/issues/108) now; product tuning follows once repeatable regression baselines and platform qualification exist. |
 
 **How to use this backlog:** the checkpoint and P-sections define status, scope, dependencies and acceptance. GitHub PRs/commits hold implementation history; the [Project Handoff](PROJECT_HANDOFF.md) holds only current source-level boundaries and continuation notes.
 
@@ -32,7 +32,7 @@
 ## Current execution checkpoint — 2026-12-08
 
 - **P0.3.1 / #95 complete:** Server/Agent signed expiry, claim-bound durable acceptance, deterministic before/at/after boundary tests and paired pinned-NATS lost-receipt/restart/replay qualification are merged and CI-green. Server #95 is closed.
-- **P0.3.2 / #96 in qualification:** protected ML-DSA-87 signer custody, trust registry/distribution, Agent encrypted trust sync/verification, Server acceptance enforcement and Setup registration/activation/rotation/revocation workflow are merged (Server #98–#104, #111; Agent #41–#44). Agent #52 verifies trust removal/rejection across encrypted-journal restart and stale-key reintroduction; Server #116 verifies the real device-mTLS trust endpoint immediately removes a revoked key and denies bearer-only access. Both PRs passed their required CI. Remaining: pair real Server rotation/revocation with the Agent's actual trust refresh/claim path, qualify Setup on Debian 13 and obtain the owner decision on maximum offline trust age.
+- **P0.3.2 / #96 in qualification:** protected ML-DSA-87 signer custody, trust registry/distribution, Agent encrypted trust sync/verification, Server acceptance enforcement and Setup registration/activation/rotation/revocation workflow are merged (Server #98–#104, #111; Agent #41–#44). Agent #52 verifies trust removal/rejection across encrypted-journal restart and stale-key reintroduction; Server #116 verifies the real device-mTLS trust endpoint immediately removes a revoked key and denies bearer-only access. Both PRs passed CI. Server #118 now passes the live Agent-process Setup rotation/revocation and mTLS claim-path test. Remaining: combined Server/Agent restart-recovery qualification, Debian 13 Setup qualification and owner decision on maximum offline trust age.
 - **Transport boundary:** NATS WSS/device identity, outbox/inbox, results/progress/leases, Force Cancel and bootstrap CLI are implemented. The standard Linux installer still defaults to HTTPS bootstrap (#53); claim/start, presence and inventory still use transitional HTTPS. Public WSS, final XML config and logical check-in/policy sync remain open.
 - **Current constraints:** the supported deployment remains Master + local SQLite + optional local NATS. Generic `jobs/job_targets` is transitional; first-class Instructions, Questions, Actions, Tasks, Policies, Deployments and Results remain P0.4.
 - **Next order:** #96 residual P0.3 acceptance; then #53, #106/Agent #47, #22, Agent #48, #107 and #54. P9.0/#108 regression inventory proceeds in parallel. Product tuning follows stable regression and reference-host baselines.
@@ -72,12 +72,13 @@ Transport or privilege changes require negative-path and restart/replay regressi
 **P0.3.1 / #95 — COMPLETE:** deterministic expiry-boundary tests and paired pinned-NATS lost-acknowledgement, restart and replay qualification passed; #95 is closed.
 
 **P0.3.2 / #96 — OPEN only for:**
-- A real Server + Agent process-level rotation/revocation test through authenticated trust refresh and the actual claim path, including result and audit verification. Agent #52 covers local tombstones/restart; Server #116 covers the real mTLS trust endpoint.
+- **Completed in Server #118:** live Agent-process Setup registration/activation/rotation/revocation, device-mTLS trust refresh and stale revoked-signer claim rejection before acceptance; Setup revocation audit verified.
+- Combined Server + Agent restart/recovery qualification with an unaccepted pending claim, aggregate correctness and audit verification. Agent #52 covers local tombstones/restart; Server #118 covers the live Setup/claim path.
 - Debian 13 Setup qualification for signer lifecycle retries and interrupted/restart recovery.
 - Owner decision on maximum offline trust age and fail-closed behavior. No default is assumed; offline Agents retain their last authenticated trust snapshot until reconnect.
 - Preserve key isolation and actor audit attribution. Never distribute or back up private signer seeds.
 
-P0.3 closes when these three gates pass. Force Cancel host/race qualification is tracked separately.
+P0.3 closes after the combined restart/recovery test, Debian 13 Setup qualification and the offline-trust policy decision pass. Force Cancel host/race qualification is tracked separately.
 
 ### P0.4 — Rework existing data model and operator interface
 - Current Server schema centers on transitional generic `jobs/job_targets/job_alerts` rather than the complete first-class Questions, Actions, Tasks, Policies, Deployments and Results model with shared revisions. Signed delivery expiry and Force Cancel are implemented against the transitional job-target model; preserve those protections when moving to first-class objects rather than rebuilding or dropping them.
@@ -254,13 +255,9 @@ Setup handles deployment operations; Maintenance handles ongoing server administ
 
 The P1.6 implementation sequence advances this platform-independent PKI/TLS workstream. Certificate purposes and validation rules must not depend on Debian paths, APT packages or a particular service manager.
 
-### P1.6.1 Purpose-bound X.509 identity validation (implemented foundation)
+### P1.6.1 Purpose-bound X.509 identity validation — IMPLEMENTED
 
-- `cmd/euryphos-server/certificate_identity.go` defines distinct purposes for browser HTTPS, internal service server identity, internal service client identity and endpoint/device identity. Telemetry encryption is explicitly not treated as a TLS identity.
-- Validation requires a certificate/private-key pair and an explicit trusted CA bundle. It verifies the chain at a supplied validation time, checks validity dates, rejects CA certificates as leaf identities, requires exactly the purpose-specific EKU, requires an exact DNS/IP SAN for server identities or exact URI SAN for service/device identities, and rejects weak or unsupported private-key algorithms (RSA below 3072 bits and ECDSA below 256 bits).
-- PEM input and chain sizes are bounded; malformed blocks, non-CA trust roots/intermediates, mismatched keys, untrusted chains, ambiguous EKU and telemetry-encryption-as-TLS use are rejected.
-- Regression tests cover valid browser/service/device identities, wrong EKU/SAN, untrusted roots, expired certificates, mismatched keys, malformed trust bundles, trailing PEM data and weak keys.
-- This increment is validation groundwork only: no CA or leaf certificate is generated, no private key is persisted, no certificate is uploaded, no listener is switched to HTTPS, and no mTLS path is enabled yet.
+Purpose-specific validation covers browser HTTPS, internal service server/client and endpoint/device identities. It enforces trusted chains, validity, exact EKU/SAN, supported key strength and bounded PEM input. This foundation is integrated with the CA custody, Setup issuance, HTTPS listeners and device mTLS paths summarized in P1.6.2–P1.6.4; remaining work is host-level qualification below.
 
 ### P1.6.2–P1.6.4 — CA custody, Setup issuance and runtime trust
 
