@@ -396,10 +396,13 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("POST /api/v1/job-alerts/{id}/acknowledge", s.admin(s.acknowledgeJobAlert))
 	mux.HandleFunc("POST /api/v1/job-alerts/{id}/resolve", s.admin(s.resolveJobAlert))
 	mux.HandleFunc("POST /api/v1/jobs", s.admin(s.createJob))
+	mux.HandleFunc("POST /api/v1/jobs/{id}/force-cancel", s.admin(s.forceCancelJob))
 	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", s.deviceAuth(s.nextJob))
 	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/{job}/claims/{claim}", s.deviceAuth(s.jobClaimResolution))
 	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/result", s.deviceAuth(s.jobResult))
 	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/progress", s.deviceAuth(s.jobProgress))
+	mux.HandleFunc("GET /api/v1/devices/{id}/force-cancellations", s.deviceAuth(s.deviceForceCancellations))
+	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/force-cancel-result", s.deviceAuth(s.jobForceCancelResult))
 	mux.HandleFunc("GET /api/v1/jobs/{id}", s.admin(s.getJob))
 	mux.HandleFunc("GET /api/v1/groups", s.admin(s.listGroups))
 	mux.HandleFunc("POST /api/v1/groups", s.admin(s.createGroup))
@@ -883,6 +886,33 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			PRIMARY KEY(job_id, device_id)
 		)`,
+		`CREATE TABLE IF NOT EXISTS job_force_cancel_requests (
+			id TEXT PRIMARY KEY,
+			job_id TEXT NOT NULL UNIQUE REFERENCES jobs(id) ON DELETE CASCADE,
+			requested_by TEXT NOT NULL,
+			reason TEXT NOT NULL DEFAULT '',
+			status TEXT NOT NULL CHECK(status IN ('requested','completed','completed_with_errors')),
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE IF NOT EXISTS job_force_cancel_targets (
+			request_id TEXT NOT NULL REFERENCES job_force_cancel_requests(id) ON DELETE CASCADE,
+			message_id TEXT NOT NULL UNIQUE,
+			job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+			device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+			claim_id TEXT NOT NULL DEFAULT '',
+			status TEXT NOT NULL CHECK(status IN ('requested','pending_reconnect','stopped','already_completed','failed')),
+			detail TEXT NOT NULL DEFAULT '',
+			result_json TEXT NOT NULL DEFAULT '{}',
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			reconciled_at TEXT,
+			PRIMARY KEY(request_id, device_id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_job_force_cancel_device_status
+			ON job_force_cancel_targets(device_id,status,created_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_job_force_cancel_job_status
+			ON job_force_cancel_targets(job_id,status)`,
 		`CREATE TABLE IF NOT EXISTS job_progress_events (
 			message_id TEXT NOT NULL UNIQUE,
 			job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
@@ -964,6 +994,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (16)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (17)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (18)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (19)`,
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
@@ -2314,6 +2345,11 @@ func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 			SELECT t.rowid FROM job_targets t
 			JOIN jobs j ON j.id = t.job_id
 			WHERE t.device_id = ? AND t.status = 'queued' AND j.status IN ('queued', 'running')
+				AND NOT EXISTS (
+					SELECT 1 FROM job_force_cancel_targets fc
+					WHERE fc.job_id=t.job_id AND fc.device_id=t.device_id
+						AND fc.status IN ('requested','pending_reconnect')
+				)
 			ORDER BY j.created_at LIMIT 1
 		)
 		AND status = 'queued'
