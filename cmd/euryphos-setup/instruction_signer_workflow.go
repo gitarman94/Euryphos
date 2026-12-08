@@ -74,7 +74,7 @@ func (a *setupApp) manageInstructionSigningKey(w http.ResponseWriter, r *http.Re
 	}
 	a.mu.Lock()
 	target, handoff := a.target, a.handoff
-	if target == nil || target.client != client || !target.state.Connected ||
+	if a.installing || target == nil || target.client != client || !target.state.Connected ||
 		handoff == nil || target.state.Host != handoff.TargetHost ||
 		target.state.Fingerprint != handoff.HostKey ||
 		handoff.SignerToken == "" || !handoff.SignerExpiresAt.After(time.Now().UTC()) {
