@@ -1,0 +1,275 @@
+package main
+
+import (
+	"context"
+	"crypto/mldsa"
+	"crypto/tls"
+	"crypto/x509"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/gitarman94/euryphos/internal/signing"
+)
+
+func newSignedDeliveryExpiryTestServer(t *testing.T, deviceID, deviceToken, ttl string) (*Server, deviceMTLSTestPKI, func()) {
+	t.Helper()
+	now := time.Now().UTC()
+	cert := newDeviceMTLSTestPKI(t, deviceID, now)
+	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", deviceToken, nil)
+	addDeviceMTLSCertificateRecord(t, server, deviceID, cert, now)
+
+	manager, err := NewConfigManager(context.Background(), server.db)
+	if err != nil {
+		cleanup()
+		t.Fatal(err)
+	}
+	if _, err := manager.Set(context.Background(), "jobs.delivery_ttl_seconds", ttl, "test-admin"); err != nil {
+		cleanup()
+		t.Fatal(err)
+	}
+	server.config = manager
+	return server, cert, cleanup
+}
+
+func insertDeliveryExpiryTestJob(t *testing.T, db *sql.DB, jobID, deviceID string) {
+	t.Helper()
+	if _, err := db.Exec("INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'queued')", jobID, "inventory.refresh", "{}"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO job_targets(job_id,device_id,status) VALUES(?,?,'queued')", jobID, deviceID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func signedDeliveryMTLSRequest(method, path string, cert deviceMTLSTestPKI, capability bool, body string) *http.Request {
+	request := httptest.NewRequest(method, path, strings.NewReader(body))
+	request.TLS = &tls.ConnectionState{
+		PeerCertificates: []*x509.Certificate{cert.leaf, cert.issuer, cert.root},
+		VerifiedChains: [][]*x509.Certificate{{cert.leaf, cert.issuer, cert.root}},
+	}
+	if capability {
+		request.Header.Set(agentCapabilitiesHeader, signedDeliveryExpiryCapability)
+	}
+	if body != "" {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	return request
+}
+
+func TestNextJobRequiresSignedExpiryCapabilityWhenTTLIsEnabled(t *testing.T) {
+	const deviceID = "device_expiry_capability"
+	server, certificate, cleanup := newSignedDeliveryExpiryTestServer(t, deviceID, "delivery-expiry-token", "120")
+	defer cleanup()
+	insertDeliveryExpiryTestJob(t, server.db, "job-expiry-capability", deviceID)
+
+	path := "/api/v1/devices/" + deviceID + "/jobs/next"
+	request := signedDeliveryMTLSRequest(http.MethodGet, path, certificate, false, "")
+	result := httptest.NewRecorder()
+	deviceMTLSRoutes(server).ServeHTTP(result, request)
+	if result.Code != http.StatusUpgradeRequired {
+		t.Fatalf("mTLS Agent without signed-expiry capability returned %d, want 426: %s", result.Code, result.Body.String())
+	}
+	var status, claimID string
+	var expiry sql.NullString
+	if err := server.db.QueryRow("SELECT status,COALESCE(claim_id,''),delivery_expires_at FROM job_targets WHERE job_id=? AND device_id=?",
+		"job-expiry-capability", deviceID).Scan(&status, &claimID, &expiry); err != nil {
+		t.Fatal(err)
+	}
+	if status != "queued" || claimID != "" || expiry.Valid {
+		t.Fatalf("unsupported Agent changed queued target: status=%q claim=%q expiry=%+v", status, claimID, expiry)
+	}
+}
+
+func TestNextJobReturnsManifestSignedForExactPersistedClaimExpiry(t *testing.T) {
+	const deviceID = "device_signed_delivery"
+	const jobID = "job-signed-delivery"
+	server, certificate, cleanup := newSignedDeliveryExpiryTestServer(t, deviceID, "signed-delivery-token", "120")
+	defer cleanup()
+	insertDeliveryExpiryTestJob(t, server.db, jobID, deviceID)
+
+	privateKey, err := mldsa.GenerateKey(mldsa.MLDSA87())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const keyID = "test-delivery-signer"
+	server.testInstructionExpirySigner = func(_ context.Context, _ *sql.Tx, manifest signing.InstructionExpiryManifest) (signedInstructionExpiry, error) {
+		manifestBytes, detached, err := signing.SignInstructionExpiry(privateKey, keyID, manifest)
+		if err != nil {
+			return signedInstructionExpiry{}, err
+		}
+		return signedInstructionExpiry{Manifest: manifestBytes, Signature: detached}, nil
+	}
+
+	path := "/api/v1/devices/" + deviceID + "/jobs/next"
+	request := signedDeliveryMTLSRequest(http.MethodGet, path, certificate, true, "")
+	result := httptest.NewRecorder()
+	deviceMTLSRoutes(server).ServeHTTP(result, request)
+	if result.Code != http.StatusOK {
+		t.Fatalf("signed delivery nextJob returned %d: %s", result.Code, result.Body.String())
+	}
+	var responseData struct {
+		Job *struct {
+			ID string `json:"id"`
+			ClaimID string `json:"claim_id"`
+			DeliveryExpiryRequired bool `json:"delivery_expiry_required"`
+			Manifest json.RawMessage `json:"delivery_expiry_manifest"`
+			Signature signing.DetachedSignature `json:"delivery_expiry_signature"`
+		} `json:"job"`
+	}
+	if err := json.Unmarshal(result.Body.Bytes(), &responseData); err != nil {
+		t.Fatalf("decode nextJob response: %v", err)
+	}
+	if responseData.Job == nil || responseData.Job.ID != jobID ||
+		!responseData.Job.DeliveryExpiryRequired || len(responseData.Job.Manifest) == 0 {
+		t.Fatalf("nextJob did not return its signed delivery claim: %s", result.Body.String())
+	}
+
+	manifest, err := signing.ParseInstructionExpiry(responseData.Job.Manifest)
+	if err != nil {
+		t.Fatalf("parse returned canonical manifest: %v", err)
+	}
+	if manifest.DeviceID != deviceID || manifest.JobID != jobID || manifest.ClaimID != responseData.Job.ClaimID ||
+		responseData.Job.Signature.KeyID != keyID || responseData.Job.Signature.Purpose != signing.PurposeInstruction {
+		t.Fatalf("signed delivery identity mismatch: manifest=%+v signature=%+v", manifest, responseData.Job.Signature)
+	}
+	if err := signing.Verify(privateKey.PublicKey(), keyID, signing.PurposeInstruction,
+		responseData.Job.Manifest, responseData.Job.Signature); err != nil {
+		t.Fatalf("returned manifest signature invalid: %v", err)
+	}
+
+	var status, storedClaim, storedExpiry string
+	if err := server.db.QueryRow("SELECT status,claim_id,delivery_expires_at FROM job_targets WHERE job_id=? AND device_id=?",
+		jobID, deviceID).Scan(&status, &storedClaim, &storedExpiry); err != nil {
+		t.Fatal(err)
+	}
+	if status != "received" || storedClaim != manifest.ClaimID || storedExpiry != manifest.ExpiresAt {
+		t.Fatalf("claim row does not match the signed expiry: status=%q claim=%q stored expiry=%q manifest expiry=%q",
+			status, storedClaim, storedExpiry, manifest.ExpiresAt)
+	}
+}
+
+func TestExpiredUnacceptedReceiveLeaseIsRetiredRatherThanRequeued(t *testing.T) {
+	const deviceID = "device_expired_lease"
+	certificate := newDeviceMTLSTestPKI(t, deviceID, time.Now().UTC())
+	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "expired-lease-token", nil)
+	defer cleanup()
+	addDeviceMTLSCertificateRecord(t, server, deviceID, certificate, time.Now().UTC())
+
+	const jobID = "job-expired-receive"
+	const claimID = "88888888-8888-4888-8888-888888888888"
+	if _, err := server.db.Exec("INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'queued')", jobID, "inventory.refresh", "{}"); err != nil {
+		t.Fatal(err)
+	}
+	expiredAt := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano)
+	if _, err := server.db.Exec(`INSERT INTO job_targets(job_id,device_id,status,claim_id,attempt_count,delivery_expires_at,updated_at)
+		VALUES(?,?,'received',?,1,?,datetime('now','-11 minutes'))`, jobID, deviceID, claimID, expiredAt); err != nil {
+		t.Fatal(err)
+	}
+	request := signedDeliveryMTLSRequest(http.MethodGet, "/api/v1/devices/"+deviceID+"/jobs/next", certificate, false, "")
+	result := httptest.NewRecorder()
+	deviceMTLSRoutes(server).ServeHTTP(result, request)
+	if result.Code != http.StatusOK {
+		t.Fatalf("nextJob after expiry returned %d: %s", result.Code, result.Body.String())
+	}
+	var responseData map[string]any
+	if err := json.Unmarshal(result.Body.Bytes(), &responseData); err != nil {
+		t.Fatal(err)
+	}
+	if responseData["job"] != nil {
+		t.Fatalf("expired unaccepted claim was reissued: %s", result.Body.String())
+	}
+	var status, storedClaim, storedError string
+	if err := server.db.QueryRow("SELECT status,claim_id,error FROM job_targets WHERE job_id=? AND device_id=?", jobID, deviceID).
+		Scan(&status, &storedClaim, &storedError); err != nil {
+		t.Fatal(err)
+	}
+	if status != "expired" || storedClaim != claimID || storedError != "delivery_expired" {
+		t.Fatalf("expired claim state = status:%q claim:%q error:%q", status, storedClaim, storedError)
+	}
+	var auditCount int
+	if err := server.db.QueryRow("SELECT count(*) FROM audit_log WHERE event_type='job.delivery.expired' AND target_id=?", jobID).Scan(&auditCount); err != nil {
+		t.Fatal(err)
+	}
+	if auditCount != 1 {
+		t.Fatalf("delivery expiry audit count = %d, want 1", auditCount)
+	}
+}
+
+func TestLateAcceptanceExpiresClaimButExactPreviouslyRecordedAcceptanceRemainsIdempotent(t *testing.T) {
+	const deviceID = "device_late_acceptance"
+	certificate := newDeviceMTLSTestPKI(t, deviceID, time.Now().UTC())
+	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "late-acceptance-token", nil)
+	defer cleanup()
+	addDeviceMTLSCertificateRecord(t, server, deviceID, certificate, time.Now().UTC())
+
+	const jobID = "job-late-acceptance"
+	const claimID = "99999999-9999-4999-8999-999999999999"
+	const acceptanceID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	if _, err := server.db.Exec("INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'queued')", jobID, "inventory.refresh", "{}"); err != nil {
+		t.Fatal(err)
+	}
+	expiredAt := time.Now().UTC().Add(-time.Second).Format(time.RFC3339Nano)
+	if _, err := server.db.Exec(`INSERT INTO job_targets(job_id,device_id,status,claim_id,attempt_count,delivery_expires_at)
+		VALUES(?,?,'received',?,1,?)`, jobID, deviceID, claimID, expiredAt); err != nil {
+		t.Fatal(err)
+	}
+	acceptedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	body, err := json.Marshal(map[string]any{"claim_id": claimID, "acceptance_id": acceptanceID, "accepted_at": acceptedAt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/devices/" + deviceID + "/jobs/" + jobID + "/accept"
+	late := httptest.NewRecorder()
+	deviceMTLSRoutes(server).ServeHTTP(late, signedDeliveryMTLSRequest(http.MethodPost, path, certificate, true, string(body)))
+	if late.Code != http.StatusGone {
+		t.Fatalf("late acceptance returned %d, want 410: %s", late.Code, late.Body.String())
+	}
+	var status, storedAcceptance, storedError string
+	if err := server.db.QueryRow("SELECT status,COALESCE(acceptance_id,''),COALESCE(error,'') FROM job_targets WHERE job_id=? AND device_id=?",
+		jobID, deviceID).Scan(&status, &storedAcceptance, &storedError); err != nil {
+		t.Fatal(err)
+	}
+	if status != "expired" || storedAcceptance != "" || storedError != "delivery_expired" {
+		t.Fatalf("late acceptance state = status:%q acceptance:%q error:%q", status, storedAcceptance, storedError)
+	}
+
+	// A separate claim whose acceptance was committed before expiry remains
+	// idempotently accepted after the delivery deadline.
+	const acceptedJobID = "job-already-accepted-before-expiry"
+	const acceptedClaimID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	const acceptedAcceptanceID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	acceptedBefore := time.Now().UTC().Add(-2*time.Minute).Format(time.RFC3339Nano)
+	_, err = server.db.Exec("INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'running')", acceptedJobID, "inventory.refresh", "{}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.db.Exec(`INSERT INTO job_targets(job_id,device_id,status,claim_id,attempt_count,accepted_at,acceptance_id,acceptance_recorded_at,delivery_expires_at)
+		VALUES(?,?,'received',?,1,?,?,CURRENT_TIMESTAMP,?)`,
+		acceptedJobID, deviceID, acceptedClaimID, acceptedBefore, acceptedAcceptanceID, expiredAt); err != nil {
+		t.Fatal(err)
+	}
+	retryBody, err := json.Marshal(map[string]any{
+		"claim_id": acceptedClaimID, "acceptance_id": acceptedAcceptanceID, "accepted_at": acceptedBefore,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	retryPath := "/api/v1/devices/" + deviceID + "/jobs/" + acceptedJobID + "/accept"
+	retry := httptest.NewRecorder()
+	deviceMTLSRoutes(server).ServeHTTP(retry, signedDeliveryMTLSRequest(http.MethodPost, retryPath, certificate, true, string(retryBody)))
+	if retry.Code != http.StatusOK || !strings.Contains(retry.Body.String(), "already_recorded") {
+		t.Fatalf("previously recorded acceptance retry returned %d: %s", retry.Code, retry.Body.String())
+	}
+	var acceptedStatus string
+	if err := server.db.QueryRow("SELECT status FROM job_targets WHERE job_id=? AND device_id=?", acceptedJobID, deviceID).Scan(&acceptedStatus); err != nil {
+		t.Fatal(err)
+	}
+	if acceptedStatus != "received" {
+		t.Fatalf("already accepted target was changed after expiry: %q", acceptedStatus)
+	}
+}
