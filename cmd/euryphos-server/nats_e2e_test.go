@@ -1295,6 +1295,10 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 
+	// Retire earlier queued broker fixtures so this test's claim is deterministic.
+	if _, err := db.ExecContext(dbCtx, `UPDATE job_targets SET status='cancelled',error='integration_fixture_retired',result='{}',updated_at=CURRENT_TIMESTAMP WHERE device_id=? AND status='queued'`, saved.DeviceID); err != nil { t.Fatalf("retire queued integration fixtures before signer test: %v", err) }
+	if _, err := db.ExecContext(dbCtx, `UPDATE jobs SET status='completed_with_errors' WHERE id IN (SELECT job_id FROM job_targets WHERE device_id=? AND status='cancelled' AND error='integration_fixture_retired')`, saved.DeviceID); err != nil { t.Fatalf("close queued integration fixtures before signer test: %v", err) }
+
 	// Revoke the retiring signer. The test signer models a stale in-flight delivery created just before revocation became visible.
 	revokedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	if _, err := db.ExecContext(dbCtx, "UPDATE instruction_signing_keys SET status='revoked',revoked_at=?,updated_at=? WHERE key_id=?", revokedAt, revokedAt, retiringSignerID); err != nil { t.Fatalf("revoke retiring signer: %v", err) }
@@ -1321,6 +1325,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	if _, err := db.ExecContext(dbCtx, "UPDATE jobs SET status='completed_with_errors' WHERE id=?", revokedDeliveryJobID); err != nil { t.Fatalf("retire stale-signer job: %v", err) }
 	server.testInstructionExpirySigner = nil
 	server.config = nil
+	allowJobClaims.Store(false)
 
 	// Exercise the paired Force Cancel path against the actual Agent process,
 	// authenticated per-device NATS session, durable Server outbox and
