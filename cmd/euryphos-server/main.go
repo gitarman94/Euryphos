@@ -2430,12 +2430,19 @@ func recordJobForceCancelResult(ctx context.Context,db *sql.DB,request *http.Req
 	if errors.Is(err,sql.ErrNoRows){return "",&forceCancelHTTPError{status:http.StatusNotFound}};if err!=nil{return "",err}
 	if expectedMessage!=result.MessageID||expectedClaim!=result.ClaimID||currentClaim!=result.ClaimID{return "",&forceCancelHTTPError{status:http.StatusConflict}}
 	if targetStatus=="stopped"||targetStatus=="already_completed"||targetStatus=="failed"{
-		var previous struct{Outcome string `json:"outcome"`}
-		var priorJSON string
-		if err:=tx.QueryRowContext(ctx,"SELECT result_json FROM job_force_cancel_targets WHERE request_id=? AND device_id=?",result.RequestID,result.DeviceID).Scan(&priorJSON);err!=nil{return "",err}
-		_ = json.Unmarshal([]byte(priorJSON),&previous)
-		if previous.Outcome==result.Outcome{if err:=tx.Commit();err!=nil{return "",err};return "already_recorded",nil}
-		return "",&forceCancelHTTPError{status:http.StatusConflict}
+		// The stable message ID and claim have already been checked above.
+		// Any replay of this same control message receives an acknowledgement,
+		// even if a delayed Agent retry recomputes a different local outcome.
+		if err:=tx.Commit();err!=nil{return "",err}
+		return "already_recorded",nil
+	}
+	if result.Outcome=="already_completed" && currentStatus=="cancelled" {
+		var priorError string
+		_ = tx.QueryRowContext(ctx,"SELECT COALESCE(error,'') FROM job_targets WHERE job_id=? AND device_id=?",result.JobID,result.DeviceID).Scan(&priorError)
+		if priorError=="force_cancelled" {
+			result.Outcome="stopped"
+			result.Detail="The Agent had already recorded the Force cancel terminal result before its outcome acknowledgement was lost."
+		}
 	}
 	if result.Outcome=="stopped"{
 		if currentStatus=="succeeded"||currentStatus=="failed"||currentStatus=="indeterminate"{
