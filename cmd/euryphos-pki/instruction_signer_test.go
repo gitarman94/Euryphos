@@ -91,3 +91,12 @@ func sha256ForTest(value []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+
+func TestValidInstructionSignerKeyID(t *testing.T) {
+	for _, value := range []string{"a","master-key-2026_01","A9"} {
+		if !validInstructionSignerKeyID(value) { t.Errorf("rejected valid key ID %q",value) }
+	}
+	for _, value := range []string{"","../escape","unsafe/id","not a key","-leading","a..b","a/b"} {
+		if validInstructionSignerKeyID(value) { t.Errorf("accepted invalid key ID %q",value) }
+	}
+}
