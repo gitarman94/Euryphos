@@ -368,6 +368,10 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("GET /api/v1/maintenance/database/backups/{name}", s.admin(s.downloadMaintenanceBackup))
 	mux.HandleFunc("GET /api/v1/audit", s.admin(s.auditList))
 	mux.HandleFunc("GET /api/v1/settings", s.admin(s.listServerSettings))
+	mux.HandleFunc("GET /api/v1/security/instruction-signing-keys", s.admin(s.listInstructionSigningKeys))
+	mux.HandleFunc("POST /api/v1/security/instruction-signing-keys", s.admin(s.registerInstructionSigningKey))
+	mux.HandleFunc("POST /api/v1/security/instruction-signing-keys/{id}/activate", s.admin(s.activateInstructionSigningKey))
+	mux.HandleFunc("POST /api/v1/security/instruction-signing-keys/{id}/revoke", s.admin(s.revokeInstructionSigningKey))
 	mux.HandleFunc("GET /api/v1/deployment/manifest", s.admin(s.deploymentManifest))
 	mux.HandleFunc("POST /api/v1/maintenance/setup-handoff", s.admin(s.createMaintenanceSetupHandoff))
 	mux.HandleFunc("POST /api/v1/setup/handoff/redeem", s.redeemMaintenanceSetupHandoff)
@@ -638,6 +642,21 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			ON device_certificate_rotations(device_id) WHERE status = 'staged'`,
 		`CREATE INDEX IF NOT EXISTS idx_device_certificate_rotations_history
 			ON device_certificate_rotations(device_id, created_at DESC)`,
+		`CREATE TABLE IF NOT EXISTS instruction_signing_keys (
+			key_id TEXT PRIMARY KEY,
+			algorithm TEXT NOT NULL CHECK(algorithm='ML-DSA-87'),
+			public_key BLOB NOT NULL CHECK(length(public_key)=2592),
+			fingerprint_sha256 TEXT NOT NULL UNIQUE CHECK(length(fingerprint_sha256)=64),
+			status TEXT NOT NULL CHECK(status IN ('pending','active','retiring','revoked')),
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			activated_at TEXT,
+			revoked_at TEXT,
+			revocation_reason TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_instruction_signing_keys_status ON instruction_signing_keys(status,updated_at)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_instruction_signing_keys_single_active
+			ON instruction_signing_keys(status) WHERE status='active'`,
 		`CREATE TABLE IF NOT EXISTS device_duplicate_candidates (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			device_id TEXT NOT NULL REFERENCES devices(id),
@@ -1000,6 +1019,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (18)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (19)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (20)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (21)`,
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
