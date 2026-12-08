@@ -46,13 +46,11 @@ func (s *Server) acceptJob(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 
-	var targetStatus, currentClaim, storedAcceptedAt, storedAcceptanceID, deliveryExpiresAt, deliverySignerKeyID, targetError string
+	var targetStatus, currentClaim, storedAcceptedAt, storedAcceptanceID, deliveryExpiresAt string
 	err = tx.QueryRowContext(r.Context(), `SELECT status,COALESCE(claim_id,''),
-		COALESCE(accepted_at,''),COALESCE(acceptance_id,''),COALESCE(delivery_expires_at,''),
-		COALESCE(delivery_signer_key_id,''),COALESCE(error,'')
+		COALESCE(accepted_at,''),COALESCE(acceptance_id,''),COALESCE(delivery_expires_at,'')
 		FROM job_targets WHERE job_id=? AND device_id=?`, jobID, deviceID).
-		Scan(&targetStatus, &currentClaim, &storedAcceptedAt, &storedAcceptanceID,
-			&deliveryExpiresAt, &deliverySignerKeyID, &targetError)
+		Scan(&targetStatus, &currentClaim, &storedAcceptedAt, &storedAcceptanceID, &deliveryExpiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		write(w, http.StatusNotFound, response{"error": "job_target_not_found"})
 		return
@@ -65,14 +63,6 @@ func (s *Server) acceptJob(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusConflict, response{"error": "stale_job_claim"})
 		return
 	}
-	if deliveryExpiresAt != "" && !agentSupportsSignedDeliveryExpiry(r) {
-		write(w, http.StatusUpgradeRequired, response{
-			"error": "agent_upgrade_required",
-			"required_capability": signedDeliveryExpiryCapability,
-		})
-		return
-	}
-
 	// The Agent persists a stable acceptance ID and timestamp before sending
 	// this request. If the reply is lost, the same exact record is safe to
 	// submit again, including after the target has advanced to running.
@@ -97,58 +87,8 @@ func (s *Server) acceptJob(w http.ResponseWriter, r *http.Request) {
 			write(w, http.StatusInternalServerError, response{"error": "job_delivery_expiry_commit_failed"})
 			return
 		}
-		if targetError == "delivery_signer_revoked" {
-			write(w, http.StatusGone, response{"error": "delivery_signer_revoked", "status": "expired"})
-		} else {
-			write(w, http.StatusGone, response{"error": "delivery_expired", "status": "expired"})
-		}
+		write(w, http.StatusGone, response{"error": "delivery_expired", "status": "expired"})
 		return
-	}
-	if deliveryExpiresAt != "" {
-		if deliverySignerKeyID == "" {
-			write(w, http.StatusInternalServerError, response{"error": "job_delivery_signer_missing"})
-			return
-		}
-		var signerStatus string
-		if err := tx.QueryRowContext(r.Context(),
-			"SELECT status FROM instruction_signing_keys WHERE key_id=?", deliverySignerKeyID).Scan(&signerStatus); err != nil {
-			if !errors.Is(err, sql.ErrNoRows) {
-				write(w, http.StatusInternalServerError, response{"error": "job_delivery_signer_lookup_failed"})
-				return
-			}
-			signerStatus = "revoked"
-		}
-		if signerStatus != "active" && signerStatus != "retiring" {
-			result, err := tx.ExecContext(r.Context(), `UPDATE job_targets
-				SET status='expired',error='delivery_signer_revoked',updated_at=CURRENT_TIMESTAMP
-				WHERE job_id=? AND device_id=? AND claim_id=? AND status='received'
-					AND accepted_at IS NULL AND delivery_signer_key_id=?`,
-				jobID, deviceID, in.ClaimID, deliverySignerKeyID)
-			if err != nil {
-				write(w, http.StatusInternalServerError, response{"error": "job_delivery_signer_revocation_update_failed"})
-				return
-			}
-			if changed, err := result.RowsAffected(); err != nil || changed != 1 {
-				write(w, http.StatusConflict, response{"error": "job_acceptance_claim_changed"})
-				return
-			}
-			if err := auditEvent(r.Context(), tx, r, "device", deviceID,
-				"job.delivery.signer_revoked", "expired", "job", jobID,
-				map[string]any{"claim_id": in.ClaimID, "signer_key_id": deliverySignerKeyID}); err != nil {
-				write(w, http.StatusInternalServerError, response{"error": "job_delivery_signer_revocation_audit_failed"})
-				return
-			}
-			if err := refreshJobAggregatesForExpiredClaims(r.Context(), tx, []string{jobID}); err != nil {
-				write(w, http.StatusInternalServerError, response{"error": "job_delivery_expiry_aggregation_failed"})
-				return
-			}
-			if err := tx.Commit(); err != nil {
-				write(w, http.StatusInternalServerError, response{"error": "job_delivery_signer_revocation_commit_failed"})
-				return
-			}
-			write(w, http.StatusGone, response{"error": "delivery_signer_revoked", "status": "expired"})
-			return
-		}
 	}
 	if deliveryExpiresAt != "" {
 		serverNow := s.serverNowUTC()
