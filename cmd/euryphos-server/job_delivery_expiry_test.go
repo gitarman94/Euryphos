@@ -56,6 +56,49 @@ func deliveryMTLSRequest(method, path string, cert deviceMTLSTestPKI, body strin
 	return request
 }
 
+func TestNextJobReturnsPlainServerOwnedTTLWithoutSignerCapability(t *testing.T) {
+	const deviceID = "device_plain_ttl"
+	const jobID = "job_plain_ttl"
+	server, certificate, cleanup := newDeliveryExpiryTestServer(t, deviceID, "plain-ttl-token", "120")
+	defer cleanup()
+	insertDeliveryExpiryTestJob(t, server.db, jobID, deviceID)
+
+	request := deliveryMTLSRequest(http.MethodGet, "/api/v1/devices/"+deviceID+"/jobs/next", certificate, "")
+	result := httptest.NewRecorder()
+	deviceMTLSRoutes(server).ServeHTTP(result, request)
+	if result.Code != http.StatusOK {
+		t.Fatalf("nextJob without a signing capability returned %d: %s", result.Code, result.Body.String())
+	}
+	var responseData struct {
+		Job map[string]json.RawMessage `json:"job"`
+	}
+	if err := json.Unmarshal(result.Body.Bytes(), &responseData); err != nil {
+		t.Fatal(err)
+	}
+	if responseData.Job == nil {
+		t.Fatalf("nextJob did not return queued instruction: %s", result.Body.String())
+	}
+	for _, obsolete := range []string{"delivery_expiry_manifest", "delivery_expiry_signature", "delivery_expiry_required"} {
+		if _, ok := responseData.Job[obsolete]; ok {
+			t.Fatalf("nextJob returned obsolete signature field %q", obsolete)
+		}
+	}
+	var status, claimID, expiresText string
+	if err := server.db.QueryRow("SELECT status,COALESCE(claim_id,''),COALESCE(delivery_expires_at,'') FROM job_targets WHERE job_id=? AND device_id=?",
+		jobID, deviceID).Scan(&status, &claimID, &expiresText); err != nil {
+		t.Fatal(err)
+	}
+	expiresAt, err := parseStoredDeliveryExpiry(expiresText)
+	if err != nil {
+		t.Fatalf("Server did not persist the plain TTL deadline: %v", err)
+	}
+	serverNow := server.serverNowUTC()
+	if status != "received" || claimID == "" || !expiresAt.After(serverNow) ||
+		expiresAt.After(serverNow.Add(2*time.Minute+time.Second)) {
+		t.Fatalf("unexpected plain TTL claim: status=%q claim=%q expires=%q", status, claimID, expiresText)
+	}
+}
+
 func TestExpiredUnacceptedReceiveLeaseIsRetiredRatherThanRequeued(t *testing.T) {
 	const deviceID = "device_expired_lease"
 	certificate := newDeviceMTLSTestPKI(t, deviceID, time.Now().UTC())
