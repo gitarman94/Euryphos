@@ -46,14 +46,14 @@ Euryphos is a self-hosted endpoint/fleet management platform for broad device vi
 **P0.3.1 / Server #95 — COMPLETE and closed.** Server #109 and Agent #49 provide deterministic just-before/at/after expiry tests using injected clocks. The paired pinned-NATS test exercises the actual Agent and Server through lost receipt, restart and replay paths; required Server and Agent workflows passed.
 
 **P0.3.2 / Server #96 — remaining acceptance**
-- Agent PR [#52](https://github.com/gitarman94/Euryphos-Agent/pull/52) and Server PR [#116](https://github.com/gitarman94/Euryphos/pull/116) are merged. Agent #52 tests device-mTLS trust removal, rejection of new claims signed by the removed key, active-key acceptance, encrypted-journal restart and rejection of stale trust reintroduction. Server #116 tests the real device-mTLS trust route, active/retiring filtering, removal after revocation and bearer-only denial. Both required CI workflows passed.
-- Still pair an actual Server signer rotation/revocation with the Agent trust-refresh and claim path, including Server/Agent restart and resulting audit/target state.
-- Run Setup signer registration, activation/rotation and revocation on the reference Debian 13 target, including retry and restart recovery.
-- **Owner decision required:** maximum offline signer-trust age and fail-closed behavior. Do not invent a default. Connected Agents see revocation on the next authenticated refresh; offline Agents retain their last authenticated snapshot until reconnect.
-- Protect key isolation and audit attribution. Never distribute or back up signer private seeds.
-- Delivery TTL remains disabled unless a positive duration is explicitly configured.
+- Server PR [#118](https://github.com/gitarman94/Euryphos/pull/118) is merged. The live pinned-NATS test runs the actual Agent process, performs Setup registration/activation/rotation/revocation, refreshes trust over device mTLS and proves a stale revoked-signer claim is rejected before durable acceptance; Setup revocation audit is checked.
+- Agent #52 covers trust tombstones and encrypted-journal restart; Server #116 covers mTLS trust filtering. The remaining paired test is Server + Agent restart/recovery with an unaccepted pending claim, target/job aggregate and audit verification.
+- Qualify Setup signer retries and interrupted/restart recovery on the reference Debian 13 Proxmox CT.
+- **Owner decision required:** maximum offline signer-trust age and fail-closed behavior. Do not invent a default. Offline Agents retain their last authenticated snapshot until reconnect.
+- Signer seeds remain only in protected Server PKI storage. Delivery TTL remains disabled unless a positive duration is explicitly configured.
 
-P0.3 remains open until the paired Server+Agent signer-revocation flow, Debian 13 Setup qualification and offline-trust policy decision are complete.
+P0.3 remains open until combined restart/recovery, Debian 13 Setup qualification and the offline-trust policy decision pass.
+
 ## Current implementation boundaries
 
 - Restricted NATS bootstrap protocol and Agent CLI are implemented/live-tested, but standard Linux installer still uses transitional HTTPS bootstrap. Server issue #53 tracks changing installer/package defaults to NATS and removing fallback.
@@ -104,7 +104,7 @@ Passing a lower level does not imply a higher one. Each regression fix must add 
 
 ## Immediate work order
 
-1. P0.3.2 paired Server+Agent signer revocation/claim-path qualification; Agent local trust/restart regression is merged (#96).
+1. P0.3.2 combined Server+Agent restart/recovery qualification after the live Setup rotation/revocation test passed (#118).
 2. Reference Debian 13 Setup qualification for signer registration, activation/rotation, revocation, retry and restart (#22/#96).
 3. Obtain the owner decision for maximum offline signer-trust age and fail-closed behavior (#96).
 4. Server #106, then Agent #47 staged certificate renewal; preserve the active identity until explicit PoP cutover.
