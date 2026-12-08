@@ -510,9 +510,6 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	if !strings.Contains(string(deviceAuthOutput), "own-device NATS permissions verified") {
 		t.Fatalf("Agent did not confirm device-scoped NATS permissions: %s", deviceAuthOutput)
 	}
-	if err := os.WriteFile(agentConfigPath, originalAgentConfig, 0600); err != nil {
-		t.Fatalf("restore NATS-only Agent config after CRL diagnostic: %v", err)
-	}
 
 	// The normal Agent service now owns a persistent certificate-authenticated
 	// connection. Run its explicit lifecycle check to verify startup readiness
