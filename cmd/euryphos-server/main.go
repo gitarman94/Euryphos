@@ -401,6 +401,7 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/{job}/claims/{claim}", s.deviceAuth(s.jobClaimResolution))
 	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/result", s.deviceAuth(s.jobResult))
 	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/progress", s.deviceAuth(s.jobProgress))
+	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/cancellations/{request}/outcome", s.deviceAuth(s.jobCancelOutcome))
 	mux.HandleFunc("GET /api/v1/jobs/{id}", s.admin(s.getJob))
 	mux.HandleFunc("GET /api/v1/groups", s.admin(s.listGroups))
 	mux.HandleFunc("POST /api/v1/groups", s.admin(s.createGroup))
@@ -2618,6 +2619,104 @@ func (s *Server) jobClaimResolution(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) jobCancelOutcome(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ClaimID string `json:"claim_id"`
+		Outcome string `json:"outcome"`
+		Detail string `json:"detail"`
+	}
+	if !decode(w,r,&in) { return }
+	if len(in.ClaimID)!=36 || strings.TrimSpace(in.ClaimID)!=in.ClaimID ||
+		len(in.Detail)>1024 || strings.ContainsAny(in.Detail,"\r\n") {
+		write(w,http.StatusBadRequest,response{"error":"invalid_cancel_outcome"})
+		return
+	}
+	if in.Outcome!="stopped" && in.Outcome!="already_completed" && in.Outcome!="failed" {
+		write(w,http.StatusBadRequest,response{"error":"invalid_cancel_outcome"})
+		return
+	}
+	jobID,deviceID,requestID:=r.PathValue("job"),r.PathValue("id"),r.PathValue("request")
+	tx,err:=s.db.BeginTx(r.Context(),nil)
+	if err!=nil {
+		write(w,http.StatusInternalServerError,response{"error":"cancel_outcome_begin_failed"})
+		return
+	}
+	defer tx.Rollback()
+	var expectedClaim,currentClaim,targetStatus,existingOutcome string
+	err=tx.QueryRowContext(r.Context(),`SELECT ct.claim_id,COALESCE(jt.claim_id,''),jt.status,ct.outcome
+		FROM job_cancel_targets ct
+		JOIN job_targets jt ON jt.job_id=ct.job_id AND jt.device_id=ct.device_id
+		WHERE ct.request_id=? AND ct.job_id=? AND ct.device_id=?`,
+		requestID,jobID,deviceID).Scan(&expectedClaim,&currentClaim,&targetStatus,&existingOutcome)
+	if errors.Is(err,sql.ErrNoRows) {
+		write(w,http.StatusNotFound,response{"error":"cancel_target_not_found"})
+		return
+	}
+	if err!=nil {
+		write(w,http.StatusInternalServerError,response{"error":"cancel_target_lookup_failed"})
+		return
+	}
+	if expectedClaim!=in.ClaimID || currentClaim!=in.ClaimID {
+		write(w,http.StatusConflict,response{"error":"stale_cancel_claim"})
+		return
+	}
+	if existingOutcome!="pending" {
+		if existingOutcome==in.Outcome {
+			if err:=tx.Commit();err!=nil {
+				write(w,http.StatusInternalServerError,response{"error":"cancel_outcome_commit_failed"})
+				return
+			}
+			write(w,http.StatusOK,response{"status":"already_recorded","outcome":existingOutcome})
+			return
+		}
+		write(w,http.StatusConflict,response{"error":"cancel_outcome_already_terminal","outcome":existingOutcome})
+		return
+	}
+	switch in.Outcome {
+	case "stopped":
+		if targetStatus!="cancelled" {
+			write(w,http.StatusConflict,response{"error":"target_not_terminal_cancelled","status":targetStatus})
+			return
+		}
+	case "already_completed":
+		if targetStatus!="succeeded" && targetStatus!="failed" && targetStatus!="cancelled" && targetStatus!="indeterminate" {
+			write(w,http.StatusConflict,response{"error":"target_not_completed","status":targetStatus})
+			return
+		}
+	case "failed":
+		if targetStatus!="cancel_requested" && targetStatus!="succeeded" && targetStatus!="failed" &&
+			targetStatus!="cancelled" && targetStatus!="indeterminate" {
+			write(w,http.StatusConflict,response{"error":"target_not_active_for_cancel_failure","status":targetStatus})
+			return
+		}
+	}
+	now:=time.Now().UTC().Format(time.RFC3339Nano)
+	if _,err:=tx.ExecContext(r.Context(),`UPDATE job_cancel_targets
+		SET outcome=?,detail=?,resolved_at=?,updated_at=?
+		WHERE request_id=? AND job_id=? AND device_id=? AND outcome='pending'`,
+		in.Outcome,in.Detail,now,now,requestID,jobID,deviceID);err!=nil {
+		write(w,http.StatusInternalServerError,response{"error":"cancel_outcome_update_failed"})
+		return
+	}
+	if _,err:=tx.ExecContext(r.Context(),`UPDATE job_cancel_requests SET status=CASE
+		WHEN EXISTS(SELECT 1 FROM job_cancel_targets WHERE request_id=? AND outcome='pending') THEN 'in_progress'
+		WHEN EXISTS(SELECT 1 FROM job_cancel_targets WHERE request_id=? AND outcome='failed') THEN 'completed_with_errors'
+		ELSE 'completed' END,updated_at=? WHERE id=?`,requestID,requestID,now,requestID);err!=nil {
+		write(w,http.StatusInternalServerError,response{"error":"cancel_request_state_update_failed"})
+		return
+	}
+	if err:=auditEvent(r.Context(),tx,r,"device",deviceID,"job.force_cancel.outcome",in.Outcome,"job",jobID,
+		map[string]any{"request_id":requestID,"claim_id":in.ClaimID,"detail":in.Detail});err!=nil {
+		write(w,http.StatusInternalServerError,response{"error":"audit_write_failed"})
+		return
+	}
+	if err:=tx.Commit();err!=nil {
+		write(w,http.StatusInternalServerError,response{"error":"cancel_outcome_commit_failed"})
+		return
+	}
+	write(w,http.StatusOK,response{"status":"recorded","outcome":in.Outcome})
+}
+
 func (s *Server) jobProgress(w http.ResponseWriter, r *http.Request) {
 	var progress natsJobProgressMessage
 	if !decode(w, r, &progress) {
@@ -2686,6 +2785,10 @@ func (s *Server) jobResult(w http.ResponseWriter, r *http.Request) {
 	}
 	if currentClaim != in.ClaimID {
 		write(w, http.StatusConflict, response{"error": "stale_job_claim"})
+		return
+	}
+	if state == "running" && currentStatus == "cancel_requested" {
+		write(w,http.StatusConflict,response{"error":"job_cancel_requested"})
 		return
 	}
 	// A started acknowledgement may be retried when the agent loses the
