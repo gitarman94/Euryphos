@@ -11,8 +11,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -269,8 +269,6 @@ func insertTrustedKeyForTest(t *testing.T, server *Server, keyID string, publicK
 		t.Fatal(err)
 	}
 }
-
-
 
 func TestInstructionSigningKeyActivationEnforcesAgentTrustBundleLimit(t *testing.T) {
 	server, cleanup := newDeviceCertificateTestServer(t, "registry-cap-device", "approved", "device-token", nil)
