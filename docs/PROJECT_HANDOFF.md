@@ -42,6 +42,7 @@ Euryphos is a self-hosted endpoint/fleet management platform for broad device vi
 ## P0.3 — current implementation and remaining acceptance
 
 **Implemented on current main**
+- Server PR #109 adds an injectable test clock to claim creation/expiry retirement and durable acceptance; tests prove before-expiry acceptance and exact-at/after-expiry rejection, including that a stale Agent-supplied `accepted_at` cannot override Server time. Agent PR #49 adds the matching exact-boundary verifier tests and preserves post-expiry signature-only verification for previously accepted work. Both passed required CI and are merged.
 - Server #97 + Agent #40: claim-bound, idempotent durable acceptance and encrypted Agent persistence.
 - Server #98–#103: protected signer key storage/initialization, audited trust registry, device-mTLS key distribution, canonical manifest signing and runtime active-key signing.
 - Agent #41–#43: encrypted trust sync/tombstones, canonical signature verification, signed claim verification and exact claim envelope persistence/restart behavior.
@@ -50,7 +51,7 @@ Euryphos is a self-hosted endpoint/fleet management platform for broad device vi
 - Force Cancel implementation and durable Agent claim acceptance are merged. Remaining cancellation work is race/restart/offline/Windows qualification, not initial implementation.
 
 **P0.3.1 / Server #95 — paired expiry qualification**
-1. Add deterministic just-before, exact-at and just-after expiry tests using injected clocks (no sleeps).
+1. **Completed:** deterministic just-before, exact-at and just-after expiry tests using injected clocks (no sleeps) are merged on Server #109 and Agent #49.
 2. Test wake-up/receipt without acceptance, late acceptance rejection, and acceptance committed before expiry followed by lost ACK, Agent restart and delivery after deadline.
 3. Test duplicate/stale broker notifications, signer rotation/revocation before acceptance, and audit/target/job aggregate outcomes.
 4. Keep Agent/Server/ pinned-NATS tests paired. Unit tests do not replace a real Agent + Server + pinned-broker scenario.
