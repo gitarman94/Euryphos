@@ -3245,8 +3245,43 @@ func TestJobForceCancelPersistsOutboxAndWaitsForAgentConfirmation(t *testing.T) 
 	var outboxCount int
 	if err:=db.QueryRowContext(ctx,"SELECT count(*) FROM nats_message_outbox WHERE job_id=? AND message_type=?",jobID,natsJobForceCancelType).Scan(&outboxCount);err!=nil{t.Fatal(err)}
 	if outboxCount!=2{t.Fatalf("Force cancel outbox rows=%d, want 2 (including offline retry)",outboxCount)}
-	queue:=performRequest(t,handler,http.MethodGet,"/api/v1/devices/"+offlineID+"/force-cancellations",offlineToken,"",http.StatusOK)
-	if !strings.Contains(string(queue),`"request_id":"`+responseBody.RequestID+`"`)||!strings.Contains(string(queue),`"status":"pending_reconnect"`){t.Fatalf("offline Force cancel was not retained for reconnect: %s",queue)}
+	queue := performRequest(t, handler, http.MethodGet, "/api/v1/devices/"+offlineID+"/force-cancellations", offlineToken, "", http.StatusOK)
+	var reconnectQueue struct {
+		Items []natsJobForceCancelMessage `json:"items"`
+		Count int                        `json:"count"`
+	}
+	if err := json.Unmarshal(queue, &reconnectQueue); err != nil {
+		t.Fatalf("decode offline Force cancel reconnect queue: %v; body=%s", err, queue)
+	}
+	if reconnectQueue.Count != 1 || len(reconnectQueue.Items) != 1 {
+		t.Fatalf("offline Force cancel was not retained for reconnect: %s", queue)
+	}
+	offlineControl := reconnectQueue.Items[0]
+	if err := validateNATSJobForceCancelMessage(offlineControl); err != nil {
+		t.Fatalf("offline reconnect queue returned an invalid control envelope: %v", err)
+	}
+	if offlineControl.ProtocolVersion != natsWorkMessageVersion ||
+		offlineControl.Type != natsJobForceCancelType ||
+		offlineControl.RequestID != responseBody.RequestID ||
+		offlineControl.JobID != jobID ||
+		offlineControl.DeviceID != offlineID ||
+		offlineControl.ClaimID != "" {
+		t.Fatalf("offline Force cancel reconnect envelope has incorrect identity: %+v", offlineControl)
+	}
+	var offlineOutboxPayload string
+	if err := db.QueryRowContext(ctx,
+		"SELECT payload_json FROM nats_message_outbox WHERE job_id=? AND device_id=? AND message_type=?",
+		jobID, offlineID, natsJobForceCancelType,
+	).Scan(&offlineOutboxPayload); err != nil {
+		t.Fatalf("load offline Force cancel outbox payload: %v", err)
+	}
+	expectedOfflineControl, err := decodeNATSJobForceCancelMessage([]byte(offlineOutboxPayload))
+	if err != nil {
+		t.Fatalf("decode offline Force cancel outbox payload: %v", err)
+	}
+	if offlineControl != expectedOfflineControl {
+		t.Fatalf("HTTPS reconnect payload differs from canonical NATS outbox payload: got=%+v want=%+v", offlineControl, expectedOfflineControl)
+	}
 	next:=performRequest(t,handler,http.MethodGet,"/api/v1/devices/"+offlineID+"/jobs/next",offlineToken,"",http.StatusOK)
 	if !strings.Contains(string(next),`"job":null`){t.Fatalf("Agent claimed ordinary work while Force cancel was outstanding: %s",next)}
 	duplicate:=performRequest(t,handler,http.MethodPost,"/api/v1/jobs/"+jobID+"/force-cancel","admin-test-token",`{"reason":"A different retry reason must not replace the original request."}`,http.StatusOK)
