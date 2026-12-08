@@ -3,13 +3,13 @@ package main
 import (
 	"crypto/mldsa"
 	"crypto/sha256"
+	"crypto/x509"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -20,7 +20,7 @@ import (
 func TestInstructionSigningKeyRegistryLifecycleAndAudit(t *testing.T) {
 	server, cleanup := newDeviceCertificateTestServer(t, "registry-test-device", "approved", "device-token", nil)
 	defer cleanup()
-	server.testAdminToken = "registry-admin-token"
+	server.testAdminToken = "test-admin"
 	handler := apiRoutes(server)
 
 	unauthorized := httptest.NewRecorder()
@@ -270,4 +270,3 @@ func insertTrustedKeyForTest(t *testing.T, server *Server, keyID string, publicK
 	}
 }
 
-var _ = filepath.Separator
