@@ -776,8 +776,9 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		masterConnection.Close()
 		t.Fatalf("restart Master NATS auth-callout subscriptions: %v",err)
 	}
-	deliveryCtx, cancelDelivery = context.WithCancel(context.Background())
-	if err := server.startNATSOutboxDelivery(deliveryCtx); err != nil {
+	restartedDeliveryCtx, cancelRestartedDelivery := context.WithCancel(context.Background())
+	defer cancelRestartedDelivery()
+	if err := server.startNATSOutboxDelivery(restartedDeliveryCtx); err != nil {
 		server.stopNATSAuthCallout()
 		t.Fatalf("restart Master NATS receipt/outbox delivery: %v",err)
 	}
