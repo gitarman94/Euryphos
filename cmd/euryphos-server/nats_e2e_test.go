@@ -1362,6 +1362,27 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	var setupRevokeAudit int
 	if err := db.QueryRowContext(dbCtx, "SELECT count(*) FROM audit_log WHERE event_type='security.instruction_signing_key.setup_revoked' AND target_id=?", retiringSignerID).Scan(&setupRevokeAudit); err != nil { t.Fatal(err) }
 	if setupRevokeAudit == 0 { t.Fatal("Setup signer revocation did not create an audit event") }
+	// Restart the actual Agent after Setup revocation. Its encrypted trust
+	// tombstone must survive process shutdown; the next cycle refreshes over
+	// device mTLS before it is allowed to poll for the stale claim.
+	if err := agentRuntimeCommand.Process.Signal(os.Interrupt); err != nil { t.Fatalf("stop Agent after signer revocation: %v", err) }
+	select {
+	case err := <-agentRuntimeWait:
+		if err != nil { t.Fatalf("Agent exit after signer revocation: %v", err) }
+	case <-time.After(10 * time.Second):
+		t.Fatal("Agent did not exit after signer revocation")
+	}
+	signerRestartOutputOffset := len(agentRuntimeOutput.String())
+	agentRuntimeCommand = exec.Command(agentBinary, "--config", agentConfigPath)
+	agentRuntimeCommand.Env = environmentWithOverrides(agentEnvironment)
+	agentRuntimeCommand.Stdout = &agentRuntimeOutput
+	agentRuntimeCommand.Stderr = &agentRuntimeOutput
+	if err := agentRuntimeCommand.Start(); err != nil { t.Fatalf("restart Agent after signer revocation: %v", err) }
+	agentRuntimeWait = make(chan error, 1)
+	go func() { agentRuntimeWait <- agentRuntimeCommand.Wait() }()
+	waitForAgentOutputAfter(t, &agentRuntimeOutput, signerRestartOutputOffset,
+		[]string{"device certificate session connected"}, agentRuntimeWait, 15*time.Second)
+
 	server.testInstructionExpirySigner = func(ctx context.Context, tx *sql.Tx, manifest signing.InstructionExpiryManifest) (signedInstructionExpiry, error) {
 		manifestBytes, detached, signErr := signing.SignInstructionExpiry(retiringSigner, retiringSignerID, manifest)
 		if signErr != nil { return signedInstructionExpiry{}, signErr }
