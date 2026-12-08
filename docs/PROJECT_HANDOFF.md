@@ -43,16 +43,17 @@ Euryphos is a self-hosted endpoint/fleet management platform for broad device vi
 
 **Implemented on current main:** claim-bound durable acceptance (Server #97 / Agent #40); protected ML-DSA-87 signer custody, root-only initialization and audited trust registry (Server #98–#101); canonical signing and Agent trust synchronization/verification (Server #102–#103 / Agent #41–#43); signed-expiry enforcement (Server #104); device-mTLS capability advertisement (Agent #44); and Setup signer lifecycle through the scoped Maintenance→Setup handoff (Server #111). Private seeds remain only in protected Server PKI storage.
 
-**P0.3.1 / Server #95 — COMPLETE and closed.** Server #109 and Agent #49 provide deterministic just-before/at/after expiry tests using injected clocks. The paired pinned-NATS test now exercises the actual Agent and Server through lost receipt, restart and replay paths; required Server and Agent workflows passed.
+**P0.3.1 / Server #95 — COMPLETE and closed.** Server #109 and Agent #49 provide deterministic just-before/at/after expiry tests using injected clocks. The paired pinned-NATS test exercises the actual Agent and Server through lost receipt, restart and replay paths; required Server and Agent workflows passed.
 
 **P0.3.2 / Server #96 — remaining acceptance**
-- Agent trust removal/revocation must be proven across authenticated refresh, reconnect and encrypted-journal restart. Stale trust responses must not reintroduce a retired key. Agent PR [#52](https://github.com/gitarman94/Euryphos-Agent/pull/52) adds the focused regression; CI is in progress after an import correction.
+- Agent PR [#52](https://github.com/gitarman94/Euryphos-Agent/pull/52) is merged. It tests device-mTLS trust removal, rejection of new claims signed by the removed key, continued active-key acceptance, encrypted-journal close/reopen and rejection of stale trust responses that reintroduce a retired key. Go validation, Windows process-tree and supply-chain workflows passed.
+- Still pair an actual Server signer rotation/revocation with the Agent trust-refresh and claim path, including Server/Agent restart and resulting audit/target state.
 - Run Setup signer registration, activation/rotation and revocation on the reference Debian 13 target, including retry and restart recovery.
 - **Owner decision required:** maximum offline signer-trust age and fail-closed behavior. Do not invent a default. Connected Agents see revocation on the next authenticated refresh; offline Agents retain their last authenticated snapshot until reconnect.
 - Protect key isolation and audit attribution. Never distribute or back up signer private seeds.
 - Delivery TTL remains disabled unless a positive duration is explicitly configured.
 
-P0.3 remains open until the #96 regression, Debian 13 Setup qualification and offline-trust policy decision are complete.
+P0.3 remains open until the paired Server+Agent signer-revocation flow, Debian 13 Setup qualification and offline-trust policy decision are complete.
 ## Current implementation boundaries
 
 - Restricted NATS bootstrap protocol and Agent CLI are implemented/live-tested, but standard Linux installer still uses transitional HTTPS bootstrap. Server issue #53 tracks changing installer/package defaults to NATS and removing fallback.
