@@ -2,9 +2,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/mldsa"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -12,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/gitarman94/euryphos/internal/pki"
 	"golang.org/x/crypto/ssh"
