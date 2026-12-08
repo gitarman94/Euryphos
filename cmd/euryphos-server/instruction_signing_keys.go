@@ -17,6 +17,7 @@ import (
 )
 
 const (
+	maxInstructionSigningTrustKeys = 64
 	instructionSigningKeyAlgorithm = "ML-DSA-87"
 	instructionSigningKeyBodyLimit = 16 << 10
 	instructionSigningKeyIDLimit   = 64
@@ -179,6 +180,21 @@ func (s *Server) activateInstructionSigningKey(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	// The Agent enforces the same bound before accepting a trust snapshot.
+	// Exclude this key so reactivating an existing retiring key does not
+	// artificially increase the number of distributed keys.
+	var distributedKeyCount int
+	if err := tx.QueryRowContext(r.Context(), `SELECT count(*) FROM instruction_signing_keys
+		WHERE status IN ('active','retiring') AND key_id<>?`, keyID).Scan(&distributedKeyCount); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "instruction_signing_key_activation_failed"})
+		return
+	}
+	if distributedKeyCount >= maxInstructionSigningTrustKeys {
+		write(w, http.StatusConflict, response{"error": "instruction_signing_trust_set_full",
+			"limit": maxInstructionSigningTrustKeys})
+		return
+	}
+
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	if _, err := tx.ExecContext(r.Context(), `UPDATE instruction_signing_keys
 		SET status='retiring',updated_at=? WHERE status='active'`, now); err != nil {
@@ -274,7 +290,7 @@ func (s *Server) deviceInstructionSigningKeys(w http.ResponseWriter, r *http.Req
 	rows, err := s.db.QueryContext(r.Context(), `SELECT key_id,algorithm,public_key,fingerprint_sha256,
 		status,created_at,updated_at,COALESCE(activated_at,''),COALESCE(revoked_at,''),revocation_reason
 		FROM instruction_signing_keys WHERE status IN ('active','retiring')
-		ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END,created_at,key_id`)
+		ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END,created_at,key_id LIMIT ?`, maxInstructionSigningTrustKeys+1)
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "instruction_signing_key_trust_unavailable"})
 		return
@@ -291,6 +307,11 @@ func (s *Server) deviceInstructionSigningKeys(w http.ResponseWriter, r *http.Req
 	}
 	if err := rows.Err(); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "instruction_signing_key_trust_unavailable"})
+		return
+	}
+	if len(items) > maxInstructionSigningTrustKeys {
+		write(w, http.StatusServiceUnavailable, response{"error": "instruction_signing_trust_set_full",
+			"limit": maxInstructionSigningTrustKeys})
 		return
 	}
 	write(w, http.StatusOK, deviceInstructionSigningKeysResponse{
