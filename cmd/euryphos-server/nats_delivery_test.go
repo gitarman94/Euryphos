@@ -917,8 +917,14 @@ func TestNATSJobCancelReceiptAcknowledgesOnlyMatchingOutboxAndTarget(t *testing.
 	if _,err:=db.ExecContext(ctx,"INSERT INTO job_cancel_targets(request_id,job_id,device_id,claim_id,delivery_status,outcome) VALUES(?,?,?,?,'pending','pending')",requestID,jobID,deviceID,claimID);err!=nil{t.Fatal(err)}
 	created:=time.Now().UTC().Format(time.RFC3339Nano)
 	for _,id:=range []string{messageID,secondID}{
+		controlPayload,err:=encodeNATSJobCancelMessage(natsJobCancelMessage{
+			ProtocolVersion:natsWorkMessageVersion,Type:natsJobCancelType,
+			MessageID:id,RequestID:requestID,JobID:jobID,DeviceID:deviceID,ClaimID:claimID,
+			Reason:"Force cancel",CreatedAt:time.Now().UTC(),
+		})
+		if err!=nil{t.Fatal(err)}
 		if _,err:=db.ExecContext(ctx,`INSERT INTO nats_message_outbox(message_id,job_id,device_id,message_type,subject,payload_json,status,created_at,updated_at)
-			VALUES(?,?,?,?,?,?,'pending',?,?)`,id,jobID,deviceID,natsJobCancelType,natsDeviceSubjectRoot+deviceID+".work.cancel","{}",created,created);err!=nil{t.Fatal(err)}
+			VALUES(?,?,?,?,?,?,'pending',?,?)`,id,jobID,deviceID,natsJobCancelType,natsDeviceSubjectRoot+deviceID+".work.cancel",string(controlPayload),created,created);err!=nil{t.Fatal(err)}
 	}
 	receiptPayload,err:=encodeNATSJobCancelReceipt(natsJobCancelReceipt{
 		ProtocolVersion:natsWorkMessageVersion,Type:natsJobCancelReceiptType,
