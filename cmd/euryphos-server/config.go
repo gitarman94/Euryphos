@@ -33,6 +33,7 @@ type settingDefinition struct {
 var serverSettingDefaults = []settingDefinition{
 	{Key: "devices.online_grace_seconds", Default: "90", ValueType: "integer", Category: "devices", Description: "Seconds without a heartbeat before an approved endpoint is marked offline.", MinInt: 15, MaxInt: 3600, RuntimeBound: true},
 	{Key: "jobs.stale_after_seconds", Default: "180", ValueType: "integer", Category: "jobs", Description: "Seconds without a valid job heartbeat/result before a running job target is marked overdue for review.", MinInt: 60, MaxInt: 86400, RuntimeBound: true},
+	{Key: "jobs.delivery_ttl_seconds", Default: "", ValueType: "string", Category: "jobs", Description: "Optional delivery lifetime in seconds before an Agent durably accepts a claim. Empty disables delivery expiry; set a positive whole number to enable signed claim expiry. This is separate from the job execution timeout.", RuntimeBound: true},
 	{Key: "retention.default_days", Default: "90", ValueType: "integer", Category: "retention", Description: "Default age in days for historical operational data before it becomes eligible for cleanup.", MinInt: 1, MaxInt: 3650},
 	{Key: "database.maintenance.enabled", Default: "true", ValueType: "boolean", Category: "database", Description: "Enables scheduled SQLite maintenance tasks."},
 	{Key: "database.maintenance.optimize_interval_seconds", Default: "86400", ValueType: "integer", Category: "database", Description: "Minimum interval between SQLite query-planner optimization runs.", MinInt: 3600, MaxInt: 604800},
@@ -174,6 +175,16 @@ func normalizeSettingValue(def settingDefinition, value any) (string, error) {
 	case "string":
 		v, ok := value.(string)
 		if !ok || len(v) > 4096 { return "", errors.New("setting value must be a string no longer than 4096 bytes") }
+		if def.Key == "jobs.delivery_ttl_seconds" {
+			seconds, err := parseDeliveryTTLSeconds(v)
+			if err != nil {
+				return "", err
+			}
+			if seconds == 0 {
+				return "", nil
+			}
+			return strconv.FormatInt(seconds, 10), nil
+		}
 		return v, nil
 	default:
 		return "", errors.New("unsupported server setting type")
@@ -258,6 +269,51 @@ func (m *ConfigManager) Int(ctx context.Context, key string) (int, error) {
 		return 0, fmt.Errorf("stored setting %s is outside its supported range", key)
 	}
 	return value, nil
+}
+
+func (m *ConfigManager) String(ctx context.Context, key string) (string, error) {
+	def, ok := settingDefinitionFor(key)
+	if !ok || def.ValueType != "string" {
+		return "", errors.New("string setting is not defined")
+	}
+	if err := m.refreshIfStale(ctx); err != nil {
+		return "", err
+	}
+	m.mu.RLock()
+	raw, found := m.values[key]
+	m.mu.RUnlock()
+	if !found {
+		raw = def.Default
+	}
+	if key == "jobs.delivery_ttl_seconds" {
+		seconds, err := parseDeliveryTTLSeconds(raw)
+		if err != nil {
+			return "", fmt.Errorf("invalid stored setting %s: %w", key, err)
+		}
+		if seconds == 0 {
+			return "", nil
+		}
+		return strconv.FormatInt(seconds, 10), nil
+	}
+	return raw, nil
+}
+
+func parseDeliveryTTLSeconds(raw string) (int64, error) {
+	if raw == "" {
+		return 0, nil
+	}
+	if strings.TrimSpace(raw) != raw {
+		return 0, errors.New("delivery TTL must be empty or a positive whole number of seconds without whitespace")
+	}
+	seconds, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || seconds <= 0 {
+		return 0, errors.New("delivery TTL must be empty or a positive whole number of seconds")
+	}
+	const maxDurationSeconds = int64((1<<63 - 1) / int64(time.Second))
+	if seconds > maxDurationSeconds {
+		return 0, errors.New("delivery TTL exceeds the maximum representable Go duration")
+	}
+	return seconds, nil
 }
 
 func (m *ConfigManager) Bool(ctx context.Context, key string) (bool, error) {
