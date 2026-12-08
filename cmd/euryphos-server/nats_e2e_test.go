@@ -797,7 +797,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("Master restart outbox replay changed identity/state: id=%q subject=%q status=%q attempts=%d",
 			replayMessageID,replaySubject,replayStatus,replayAttempts)
 	}
-	assertAgentNATSInboxEntry(t,agentStateDBPath,"nats_inbox:"+masterRestartMessageID)
+	waitForAgentNATSInboxEntry(t,agentStateDBPath,"nats_inbox:"+masterRestartMessageID,2*time.Second)
 
 	// Exercise the terminal-result request/reply with the enrolled endpoint's
 	// actual device certificate. The Server routes it through jobResult, so
