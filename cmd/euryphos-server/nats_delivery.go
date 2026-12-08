@@ -28,6 +28,10 @@ const (
 	natsJobHeartbeatAckType     = "job_heartbeat_ack"
 	natsJobProgressType         = "job_progress"
 	natsJobProgressAckType      = "job_progress_ack"
+	natsJobCancelType           = "job_cancel"
+	natsJobCancelReceiptType    = "job_cancel_received"
+	maxNATSJobCancelBytes       = 16 << 10
+	maxNATSJobCancelReason      = 512
 	maxNATSJobProgressBytes     = 16 << 10
 	maxNATSJobProgressSequence  = uint64(1<<63 - 1)
 	maxNATSJobProgressMessage   = 512
@@ -54,6 +58,107 @@ type natsWorkAvailableMessage struct {
 	JobID           string    `json:"job_id"`
 	DeviceID        string    `json:"device_id"`
 	CreatedAt       time.Time `json:"created_at"`
+}
+
+func validateNATSJobCancelMessage(message natsJobCancelMessage) error {
+	if message.ProtocolVersion != natsWorkMessageVersion || message.Type != natsJobCancelType ||
+		!natsMessageUUIDPattern.MatchString(message.MessageID) ||
+		!natsMessageUUIDPattern.MatchString(message.RequestID) ||
+		!natsMessageUUIDPattern.MatchString(message.JobID) ||
+		!natsDeviceSubjectTokenPattern.MatchString(message.DeviceID) ||
+		(message.ClaimID != "" && !natsMessageUUIDPattern.MatchString(message.ClaimID)) ||
+		message.Reason == "" || strings.TrimSpace(message.Reason) != message.Reason ||
+		len(message.Reason) > maxNATSJobCancelReason || strings.ContainsAny(message.Reason, "\r\n") ||
+		message.CreatedAt.IsZero() {
+		return errors.New("NATS job cancellation message contains invalid identity, reason, or timestamp")
+	}
+	return nil
+}
+
+func encodeNATSJobCancelMessage(message natsJobCancelMessage) ([]byte, error) {
+	if err := validateNATSJobCancelMessage(message); err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(message)
+	if err != nil {
+		return nil, fmt.Errorf("encode NATS job cancellation: %w", err)
+	}
+	if len(payload) == 0 || len(payload) > maxNATSJobCancelBytes {
+		return nil, errors.New("NATS job cancellation is empty or oversized")
+	}
+	return payload, nil
+}
+
+func decodeNATSJobCancelMessage(payload []byte) (natsJobCancelMessage, error) {
+	if len(payload) == 0 || len(payload) > maxNATSJobCancelBytes {
+		return natsJobCancelMessage{}, errors.New("NATS job cancellation is empty or oversized")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	var message natsJobCancelMessage
+	if err := decoder.Decode(&message); err != nil {
+		return natsJobCancelMessage{}, errors.New("NATS job cancellation is malformed")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return natsJobCancelMessage{}, errors.New("NATS job cancellation contains trailing JSON")
+	}
+	if err := validateNATSJobCancelMessage(message); err != nil {
+		return natsJobCancelMessage{}, err
+	}
+	return message, nil
+}
+
+func encodeNATSJobCancelReceipt(receipt natsJobCancelReceipt) ([]byte, error) {
+	if receipt.ProtocolVersion != natsWorkMessageVersion || receipt.Type != natsJobCancelReceiptType ||
+		!natsMessageUUIDPattern.MatchString(receipt.MessageID) ||
+		!natsMessageUUIDPattern.MatchString(receipt.RequestID) ||
+		!natsMessageUUIDPattern.MatchString(receipt.JobID) ||
+		!natsDeviceSubjectTokenPattern.MatchString(receipt.DeviceID) ||
+		(receipt.ClaimID != "" && !natsMessageUUIDPattern.MatchString(receipt.ClaimID)) ||
+		receipt.ReceivedAt.IsZero() {
+		return nil, errors.New("NATS job cancellation receipt is invalid")
+	}
+	return json.Marshal(receipt)
+}
+
+func decodeNATSJobCancelReceipt(payload []byte) (natsJobCancelReceipt, error) {
+	if len(payload) == 0 || len(payload) > maxNATSJobCancelBytes {
+		return natsJobCancelReceipt{}, errors.New("NATS job cancellation receipt is empty or oversized")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	var receipt natsJobCancelReceipt
+	if err := decoder.Decode(&receipt); err != nil {
+		return natsJobCancelReceipt{}, errors.New("NATS job cancellation receipt is malformed")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return natsJobCancelReceipt{}, errors.New("NATS job cancellation receipt contains trailing JSON")
+	}
+	if _, err := encodeNATSJobCancelReceipt(receipt); err != nil {
+		return natsJobCancelReceipt{}, err
+	}
+	return receipt, nil
+}
+
+func enqueueNATSJobCancelMessage(ctx context.Context, tx *sql.Tx, message natsJobCancelMessage) error {
+	if ctx == nil || tx == nil {
+		return errors.New("NATS cancellation outbox transaction and context are required")
+	}
+	payload, err := encodeNATSJobCancelMessage(message)
+	if err != nil {
+		return err
+	}
+	subject := natsDeviceSubjectRoot + message.DeviceID + ".work.cancel"
+	created := message.CreatedAt.UTC().Format(time.RFC3339Nano)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO nats_message_outbox(
+		message_id,job_id,device_id,message_type,subject,payload_json,status,created_at,updated_at
+	) VALUES(?,?,?,?,?,?,'pending',?,?)`,
+		message.MessageID,message.JobID,message.DeviceID,message.Type,subject,string(payload),created,created); err != nil {
+		return fmt.Errorf("persist NATS cancellation outbox for device %s: %w",message.DeviceID,err)
+	}
+	return nil
 }
 
 func natsWorkAvailableSubject(deviceID string) (string, error) {
@@ -233,6 +338,29 @@ func decodeNATSWorkReceipt(payload []byte) (natsWorkReceipt, error) {
 		return natsWorkReceipt{}, err
 	}
 	return receipt, nil
+}
+
+type natsJobCancelMessage struct {
+	ProtocolVersion int       `json:"protocol_version"`
+	Type            string    `json:"type"`
+	MessageID       string    `json:"message_id"`
+	RequestID       string    `json:"request_id"`
+	JobID           string    `json:"job_id"`
+	DeviceID        string    `json:"device_id"`
+	ClaimID         string    `json:"claim_id"`
+	Reason          string    `json:"reason"`
+	CreatedAt       time.Time `json:"created_at"`
+}
+
+type natsJobCancelReceipt struct {
+	ProtocolVersion int       `json:"protocol_version"`
+	Type            string    `json:"type"`
+	MessageID       string    `json:"message_id"`
+	RequestID       string    `json:"request_id"`
+	JobID           string    `json:"job_id"`
+	DeviceID        string    `json:"device_id"`
+	ClaimID         string    `json:"claim_id"`
+	ReceivedAt      time.Time `json:"received_at"`
 }
 
 type natsJobResultMessage struct {
@@ -849,6 +977,55 @@ func (s *Server) startNATSOutboxDelivery(ctx context.Context) error {
 	return nil
 }
 
+func (s *Server) processNATSJobCancelReceipt(message *nats.Msg, receipt natsJobCancelReceipt) {
+	if s == nil || s.db == nil || message == nil {
+		return
+	}
+	expectedSubject := natsDeviceSubjectRoot + receipt.DeviceID + ".results"
+	if message.Subject != expectedSubject {
+		log.Printf("reject cancellation receipt on mismatched device subject %q",message.Subject)
+		return
+	}
+	ctx,cancel:=context.WithTimeout(context.Background(),3*time.Second)
+	defer cancel()
+	tx,err:=s.db.BeginTx(ctx,nil)
+	if err!=nil {
+		log.Printf("begin NATS cancellation receipt transaction %s: %v",receipt.RequestID,err)
+		return
+	}
+	defer tx.Rollback()
+	updatedAt:=time.Now().UTC().Format(time.RFC3339Nano)
+	result,err:=tx.ExecContext(ctx,`UPDATE nats_message_outbox
+		SET status='acknowledged',acknowledged_at=?,updated_at=?,last_error=''
+		WHERE message_id=? AND job_id=? AND device_id=? AND message_type=? AND status IN ('pending','published')`,
+		updatedAt,updatedAt,receipt.MessageID,receipt.JobID,receipt.DeviceID,natsJobCancelType)
+	if err!=nil {
+		log.Printf("persist NATS cancellation outbox receipt %s: %v",receipt.MessageID,err)
+		return
+	}
+	changed,err:=result.RowsAffected()
+	if err!=nil { return }
+	if changed==0 {
+		var status string
+		err=tx.QueryRowContext(ctx,`SELECT status FROM nats_message_outbox
+			WHERE message_id=? AND job_id=? AND device_id=? AND message_type=?`,
+			receipt.MessageID,receipt.JobID,receipt.DeviceID,natsJobCancelType).Scan(&status)
+		if err!=nil || status!="acknowledged" {
+			log.Printf("ignore unmatched NATS cancellation receipt %s",receipt.MessageID)
+			return
+		}
+	}
+	if _,err:=tx.ExecContext(ctx,`UPDATE job_cancel_targets SET delivery_status='received',received_at=COALESCE(received_at,?),updated_at=?
+		WHERE request_id=? AND job_id=? AND device_id=? AND COALESCE(claim_id,'')=?`,
+		updatedAt,updatedAt,receipt.RequestID,receipt.JobID,receipt.DeviceID,receipt.ClaimID);err!=nil {
+		log.Printf("persist Agent cancellation receipt state %s: %v",receipt.RequestID,err)
+		return
+	}
+	if err:=tx.Commit();err!=nil {
+		log.Printf("commit Agent cancellation receipt %s: %v",receipt.RequestID,err)
+	}
+}
+
 func (s *Server) handleNATSWorkReceipt(message *nats.Msg) {
 	if s == nil || s.db == nil || message == nil {
 		return
@@ -858,6 +1035,15 @@ func (s *Server) handleNATSWorkReceipt(message *nats.Msg) {
 	}
 	if err := json.Unmarshal(message.Data, &header); err != nil {
 		log.Printf("reject malformed Agent NATS results message: %v", err)
+		return
+	}
+	if header.Type == natsJobCancelReceiptType {
+		receipt, err := decodeNATSJobCancelReceipt(message.Data)
+		if err != nil {
+			log.Printf("reject malformed Agent NATS job cancellation receipt: %v", err)
+			return
+		}
+		s.processNATSJobCancelReceipt(message, receipt)
 		return
 	}
 	if header.Type == natsJobProgressType {
