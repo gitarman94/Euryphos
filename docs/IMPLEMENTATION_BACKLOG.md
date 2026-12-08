@@ -13,7 +13,7 @@
 | **Product** | Early development; not production-ready |
 | **Core foundations** | Fleet inventory, groups, typed jobs, audit, local SQLite and PKI foundations |
 | **HTTPS** | Mandatory HTTPS-only ingress and first-run TLS are committed to `main`; all Server CI checks passed in run [47198769868](https://github.com/gitarman94/Euryphos/actions/runs/47198769868). Debian 13 clean-install/upgrade and recovery qualification remain |
-| **Agent messaging** | NATS bootstrap/identity, per-device WSS ACLs, durable notifications/results/progress, acceptance, signed expiry and Force Cancel are implemented. Agent commit [dc1ae10](https://github.com/gitarman94/Euryphos-Agent/commit/dc1ae10db6fae00c6b2b35b82b1d82b30988ec9b) switches the Linux installer to NATS-only enrollment and provisions root-only broker settings. Installer/package and Debian 13 qualification remain open [#22/#53]; ordinary presence, inventory, claim and start remain HTTPS; check-in/policy sync, XML config, public WSS and remaining Force Cancel host qualification are open |
+| **Agent messaging** | NATS bootstrap/identity, per-device WSS ACLs, durable notifications/results/progress, acceptance, Server-side delivery TTL expiry and Force Cancel are implemented. Agent commit [dc1ae10](https://github.com/gitarman94/Euryphos-Agent/commit/dc1ae10db6fae00c6b2b35b82b1d82b30988ec9b) switches the Linux installer to NATS-only enrollment and provisions root-only broker settings. Installer/package and Debian 13 qualification remain open [#22/#53]; ordinary presence, inventory, claim and start remain HTTPS; check-in/policy sync, XML config, public WSS and remaining Force Cancel host qualification are open |
 | **Device identity** | Reusable shared package bootstrap is owner-approved for enrollment; Server-issued per-device certificates and configurable automatic renewal are required. Credential scope, rotation and abuse controls remain open |
 | **Agent synchronization** | XML-configured logical check-in reconciles requests, policy revisions, certificate status, device facts and queued results. New policies, information requests and urgent commands are pushed immediately; staggering and rollout pacing are part of the design |
 | **Policy engine** | Owner-approved requirement: server-authored code policies can target individual devices or optional groups and enforce desired state through periodic/event-triggered evaluation; runtime and signing are open |
@@ -31,8 +31,7 @@
 
 ## Current execution checkpoint — 2026-12-08
 
-- **P0.3.1 / #95 — complete.** Signed-expiry boundaries and pinned-NATS lost-receipt, restart and replay acceptance are merged.
-- **P0.3.2 / #96 — implementation complete; qualification open.** Signer lifecycle and live Agent revocation/restart tests are complete. Remaining: Debian 13/systemd Setup qualification and the owner decision on cached offline trust age/fail-closed behavior for the internal ML-DSA claim-expiry signing key. This is not the instruction code-signing certificate store.
+- **Delivery TTL correction — owner-directed.** Delivery expiry is a database-backed, Server-enforced TTL. The separate ML-DSA claim-expiry signer, signed claim, trust registry and Agent trust synchronization are not required and are being removed. This does not remove the separate instruction code-signing trust system.
 - **#22 / #53 — host qualification open.** NATS-only Linux enrollment and Setup-controlled Master mTLS activation are on main; Debian 13 install, activation and recovery qualification remain.
 - **#107 — policy/host qualification open.** CRL runtime is implemented in Server and Agent; CRL freshness/established-session policy and Debian 13 qualification remain.
 - **P0.4 — in progress.** First-class Instructions with revisions, dispatch history and a Console workspace are on Server main. Actions, Tasks, Policies, Deployments, Results and shared lifecycle work remain.
@@ -54,21 +53,20 @@ This is not a full-rewrite authorization and is no longer a hard gate in front o
 
 ### P0.2 — Correct existing architecture and boundaries
 
-**Implemented foundations:** HTTPS-only Server ingress; protected Master/NATS identity and controlled activation/recovery; restricted NATS enrollment; UUID-bound device certificates; outbound device-mTLS WSS and per-device ACLs; durable SQL outbox/encrypted Agent inbox; acceptance, signed expiry, results/progress and Force Cancel.
+**Implemented foundations:** HTTPS-only Server ingress; protected Master/NATS identity and controlled activation/recovery; restricted NATS enrollment; UUID-bound device certificates; outbound device-mTLS WSS and per-device ACLs; durable SQL outbox/encrypted Agent inbox; acceptance, Server-side TTL expiry, results/progress and Force Cancel.
 
 **Remaining:** Debian 13 Setup and installer qualification (#22/#53); migrate claim/start/presence/inventory to versioned NATS flows (P3.1.1e); qualify public WSS only after Setup provisions DNS/SAN, trust and ingress; complete supported Windows and Linux distribution qualification. The supported reference profile remains Master + local SQLite + local NATS.
 
 ### P0.3 — Correct instruction lifecycle before expanding execution
 
-**Implemented:** durable claim acceptance; protected ML-DSA-87 signer custody and audited trust registry; canonical signed expiry; Agent mTLS trust sync, encrypted persistence and claim verification; Server acceptance enforcement; and Setup-controlled registration, activation, rotation and revocation. Signer private seeds remain in protected Server storage. Delivery TTL remains opt-in.
+**Retained:** durable claim acceptance and Server-side TTL expiry enforcement. **Removed by owner direction:** the separate ML-DSA claim-expiry signer, signed expiry manifest, signer trust registry, Agent trust synchronization and signer Setup lifecycle. Instruction code-signing trust remains separate. Delivery TTL remains opt-in.
 
 **P0.3.1 / #95 — COMPLETE:** deterministic expiry-boundary tests and paired pinned-NATS lost-acknowledgement, restart and replay qualification passed; #95 is closed.
 
 **P0.3.2 / #96 — OPEN only for:**
 - **Completed in Server #118:** live Agent-process Setup registration/activation/rotation/revocation, device-mTLS trust refresh and stale revoked-signer claim rejection before acceptance; Setup revocation audit verified.
 - **Completed in Server #120:** the actual Agent process restarts after Setup revocation, refreshes trust over device mTLS and rejects the stale claim before acceptance. Server #95 covers paired expiry/lost-ack/restart/replay.
-- Debian 13 Setup qualification for signer lifecycle retries and interrupted/restart recovery.
-- Owner decision on maximum offline trust age and fail-closed behavior for the internal ML-DSA claim-expiry signing key. No default is assumed; offline Agents retain their last authenticated trust snapshot until reconnect. Instruction code-signing certificates are a separate P0.4 trust system.
+- Debian 13 qualification for the remaining device identity, instruction trust and Server-side TTL paths.
 - Preserve key isolation and actor audit attribution. Never distribute or back up private signer seeds.
 
 P0.3 closes after Debian 13 Setup qualification and the offline-trust policy decision pass. Force Cancel host/race qualification is tracked separately.
@@ -238,7 +236,7 @@ Purpose-specific validation covers browser HTTPS, internal service and endpoint/
 
 ### P3.1.1 — Agent bootstrap, device certificates, NATS push and check-in
 
-**Implemented:** restricted NATS enrollment, Server-assigned UUID/device certificates, outbound device-mTLS WSS and ACLs, SQL outbox/Core NATS notifications, encrypted Agent inbox, durable results/progress/leases, acceptance, signed expiry and Force Cancel. Pinned-NATS integration covers actual Server/Agent processes.
+**Implemented:** restricted NATS enrollment, Server-assigned UUID/device certificates, outbound device-mTLS WSS and ACLs, SQL outbox/Core NATS notifications, encrypted Agent inbox, durable results/progress/leases, acceptance, Server-side TTL expiry and Force Cancel. Pinned-NATS integration covers actual Server/Agent processes.
 
 **Remaining:** Debian 13 installer/Setup and interrupted-recovery qualification (#22/#53); claim/start/presence/inventory still use transitional HTTPS; WSS remains loopback-only until Setup provisions public FQDN/DNS SAN, trust and ingress. Do not expose native NATS to endpoint networks or add inbound Agent listeners.
 
