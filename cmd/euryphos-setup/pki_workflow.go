@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gitarman94/euryphos/internal/pki"
 	"golang.org/x/crypto/ssh"
@@ -880,6 +881,7 @@ type setupInstructionSigningContext struct {
 }
 
 const setupInstructionSigningReasonLimit = 256
+const setupInstructionSigningBodyLimit = 16 << 10
 
 func validateSetupInstructionSigningKeyID(keyID string) error {
 	if len(keyID) == 0 || len(keyID) > 64 || strings.TrimSpace(keyID) != keyID {
