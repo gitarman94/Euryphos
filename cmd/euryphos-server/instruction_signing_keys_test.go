@@ -324,3 +324,33 @@ func TestInstructionSigningKeyActivationEnforcesAgentTrustBundleLimit(t *testing
 		t.Fatalf("overflow activation changed pending key status to %q", status)
 	}
 }
+
+
+func TestDeviceInstructionSigningKeysFailClosedForOversizedLegacyTrustSet(t *testing.T) {
+	now := time.Now().UTC()
+	const deviceID = "registry-oversized-device"
+	certificate := newDeviceMTLSTestPKI(t, deviceID, now)
+	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "device-token", nil)
+	defer cleanup()
+	addDeviceMTLSCertificateRecord(t, server, deviceID, certificate, now)
+
+	for i := 0; i < maxInstructionSigningTrustKeys+1; i++ {
+		publicKey := make([]byte, 2592)
+		publicKey[0] = byte(i + 1)
+		publicKey[1] = byte((i + 1) >> 8)
+		insertTrustedKeyForTest(t, server, "legacy-key-"+strconv.Itoa(i), publicKey, "retiring", now)
+	}
+
+	request := httptest.NewRequest(http.MethodGet,
+		"/api/v1/devices/"+deviceID+"/instruction-signing-keys", nil)
+	request.TLS = &tls.ConnectionState{
+		PeerCertificates: []*x509.Certificate{certificate.leaf, certificate.issuer, certificate.root},
+		VerifiedChains: [][]*x509.Certificate{{certificate.leaf, certificate.issuer, certificate.root}},
+	}
+	result := httptest.NewRecorder()
+	deviceMTLSRoutes(server).ServeHTTP(result, request)
+	if result.Code != http.StatusServiceUnavailable ||
+		!strings.Contains(result.Body.String(), "instruction_signing_trust_set_full") {
+		t.Fatalf("oversized legacy trust set response status=%d body=%s", result.Code, result.Body.String())
+	}
+}
