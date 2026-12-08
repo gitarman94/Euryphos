@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -573,6 +574,61 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 	if err := agentStateDB.Close(); err != nil {
 		t.Fatalf("close Agent state database inspection handle: %v", err)
+	}
+
+	// Give the real Agent's normal cycle an authenticated HTTPS API for
+	// heartbeat, Force Cancel reconciliation, and result fallback. The API
+	// certificate is issued by the same ephemeral test root as the NATS
+	// service certificate; the Agent validates it through its configured CA.
+	apiMux := http.NewServeMux()
+	apiMux.HandleFunc("POST /api/v1/devices/{id}/heartbeat", func(w http.ResponseWriter, r *http.Request) {
+		server.deviceAuth(server.heartbeat)(w, r)
+	})
+	apiMux.HandleFunc("POST /api/v1/devices/{id}/inventory", func(w http.ResponseWriter, r *http.Request) {
+		server.deviceAuth(server.inventory)(w, r)
+	})
+	apiMux.HandleFunc("GET /api/v1/devices/{id}/force-cancellations", func(w http.ResponseWriter, r *http.Request) {
+		server.deviceAuth(server.deviceForceCancellations)(w, r)
+	})
+	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/force-cancel-result", func(w http.ResponseWriter, r *http.Request) {
+		server.deviceAuth(server.jobForceCancelResult)(w, r)
+	})
+	apiMux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", func(w http.ResponseWriter, r *http.Request) {
+		server.deviceAuth(func(w http.ResponseWriter, r *http.Request) {
+			write(w, http.StatusOK, response{"job": nil})
+		})(w, r)
+	})
+	apiCertificate, err := tls.X509KeyPair(serverChain, serverRequest.PrivateKeyPEM)
+	if err != nil {
+		t.Fatalf("load test HTTPS API certificate: %v", err)
+	}
+	apiServer := httptest.NewUnstartedServer(apiMux)
+	apiServer.TLS = &tls.Config{
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
+		Certificates:     []tls.Certificate{apiCertificate},
+	}
+	apiServer.StartTLS()
+	defer apiServer.Close()
+
+	// Keep the enrolled device identity and credentials intact while pointing
+	// its normal HTTP API calls at the authenticated integration server.
+	currentAgentConfigBytes, err := os.ReadFile(agentConfigPath)
+	if err != nil {
+		t.Fatalf("read enrolled Agent config before API setup: %v", err)
+	}
+	var agentConfig map[string]any
+	if err := json.Unmarshal(currentAgentConfigBytes, &agentConfig); err != nil {
+		t.Fatalf("decode enrolled Agent config before API setup: %v", err)
+	}
+	agentConfig["server_url"] = apiServer.URL
+	agentConfig["server_ca_file"] = rootsPath
+	updatedAgentConfig, err := json.Marshal(agentConfig)
+	if err != nil {
+		t.Fatalf("encode Agent config with test API URL: %v", err)
+	}
+	if err := os.WriteFile(agentConfigPath, updatedAgentConfig, 0600); err != nil {
+		t.Fatalf("write Agent test API configuration: %v", err)
 	}
 
 	processRestartOutputOffset := len(agentRuntimeOutput.String())
@@ -1151,6 +1207,120 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		progressJobID, saved.DeviceID,
 	).Scan(&progressCount); err != nil || progressCount != 2 {
 		t.Fatalf("progress timeline count=%d err=%v; want 2", progressCount, err)
+	}
+
+	// Exercise the paired Force Cancel path against the actual Agent process,
+	// authenticated per-device NATS session, durable Server outbox and
+	// request/reply result acknowledgement. This target has no active claim,
+	// so the test specifically proves that an unclaimed instruction is blocked
+	// before it can be started.
+	const forceCancelJobID = "a1a1a1a1-a1a1-41a1-81a1-a1a1a1a1a1a1"
+	const forceCancelRequestID = "b2b2b2b2-b2b2-42b2-82b2-b2b2b2b2b2b2"
+	const forceCancelMessageID = "c3c3c3c3-c3c3-43c3-83c3-c3c3c3c3c3c3"
+	forceCancelNow := time.Now().UTC()
+	forceCancel := natsJobForceCancelMessage{
+		ProtocolVersion: natsWorkMessageVersion,
+		Type:            natsJobForceCancelType,
+		MessageID:       forceCancelMessageID,
+		RequestID:       forceCancelRequestID,
+		JobID:           forceCancelJobID,
+		DeviceID:        saved.DeviceID,
+		Reason:          "Integration test: prevent an unclaimed instruction from starting",
+		RequestedAt:     forceCancelNow,
+	}
+	forceCancelPayload, err := encodeNATSJobForceCancelMessage(forceCancel)
+	if err != nil {
+		t.Fatalf("encode live Force Cancel control message: %v", err)
+	}
+	forceCancelSubject, err := natsJobForceCancelSubject(saved.DeviceID)
+	if err != nil {
+		t.Fatalf("construct live Force Cancel control subject: %v", err)
+	}
+	forceCancelTx, err := db.BeginTx(dbCtx, nil)
+	if err != nil {
+		t.Fatalf("begin Force Cancel integration transaction: %v", err)
+	}
+	if _, err := forceCancelTx.ExecContext(dbCtx,
+		"INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'queued')",
+		forceCancelJobID, "inventory.refresh", "{}"); err != nil {
+		_ = forceCancelTx.Rollback()
+		t.Fatalf("create queued Force Cancel integration job: %v", err)
+	}
+	if _, err := forceCancelTx.ExecContext(dbCtx,
+		"INSERT INTO job_targets(job_id,device_id,status) VALUES(?,?,'queued')",
+		forceCancelJobID, saved.DeviceID); err != nil {
+		_ = forceCancelTx.Rollback()
+		t.Fatalf("create unclaimed Force Cancel job target: %v", err)
+	}
+	if _, err := forceCancelTx.ExecContext(dbCtx,
+		"INSERT INTO job_force_cancel_requests(id,job_id,requested_by,reason,status) VALUES(?,?,?,?,'requested')",
+		forceCancelRequestID, forceCancelJobID, "integration-test", forceCancel.Reason); err != nil {
+		_ = forceCancelTx.Rollback()
+		t.Fatalf("persist Force Cancel request: %v", err)
+	}
+	if _, err := forceCancelTx.ExecContext(dbCtx,
+		"INSERT INTO job_force_cancel_targets(request_id,message_id,job_id,device_id,claim_id,status,detail,result_json) VALUES(?,?,?,?,?,'requested','','{}')",
+		forceCancelRequestID, forceCancelMessageID, forceCancelJobID, saved.DeviceID, ""); err != nil {
+		_ = forceCancelTx.Rollback()
+		t.Fatalf("persist Force Cancel device target: %v", err)
+	}
+	forceCancelTimestamp := forceCancelNow.Format(time.RFC3339Nano)
+	if _, err := forceCancelTx.ExecContext(dbCtx,
+		"INSERT INTO nats_message_outbox(message_id,job_id,device_id,message_type,subject,payload_json,status,publish_attempts,last_error,created_at,updated_at) VALUES(?,?,?,?,?,?,'pending',0,'',?,?)",
+		forceCancelMessageID, forceCancelJobID, saved.DeviceID, natsJobForceCancelType,
+		forceCancelSubject, string(forceCancelPayload), forceCancelTimestamp, forceCancelTimestamp); err != nil {
+		_ = forceCancelTx.Rollback()
+		t.Fatalf("persist Force Cancel control outbox row: %v", err)
+	}
+	if err := forceCancelTx.Commit(); err != nil {
+		t.Fatalf("commit Force Cancel integration request and outbox: %v", err)
+	}
+
+	forceCancelDeadline := time.Now().Add(20 * time.Second)
+	var forceTargetStatus, jobTargetStatus, jobTargetError, requestStatus, forceOutboxStatus string
+	for time.Now().Before(forceCancelDeadline) {
+		err := db.QueryRowContext(dbCtx, "SELECT "+
+			"(SELECT status FROM job_force_cancel_targets WHERE request_id=? AND device_id=?),"+
+			"(SELECT status FROM job_targets WHERE job_id=? AND device_id=?),"+
+			"(SELECT COALESCE(error,'') FROM job_targets WHERE job_id=? AND device_id=?),"+
+			"(SELECT status FROM job_force_cancel_requests WHERE id=?),"+
+			"(SELECT status FROM nats_message_outbox WHERE message_id=?)",
+			forceCancelRequestID, saved.DeviceID,
+			forceCancelJobID, saved.DeviceID,
+			forceCancelJobID, saved.DeviceID,
+			forceCancelRequestID, forceCancelMessageID,
+		).Scan(&forceTargetStatus, &jobTargetStatus, &jobTargetError, &requestStatus, &forceOutboxStatus)
+		if err == nil && forceTargetStatus == "stopped" && jobTargetStatus == "cancelled" &&
+			jobTargetError == "force_cancelled" && requestStatus == "completed" &&
+			forceOutboxStatus == "acknowledged" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if forceTargetStatus != "stopped" || jobTargetStatus != "cancelled" ||
+		jobTargetError != "force_cancelled" || requestStatus != "completed" ||
+		forceOutboxStatus != "acknowledged" {
+		t.Fatalf("live Force Cancel did not complete across Server, broker and Agent: target=%q job_target=%q job_error=%q request=%q outbox=%q Agent output=%s NATS output=%s",
+			forceTargetStatus, jobTargetStatus, jobTargetError, requestStatus, forceOutboxStatus,
+			agentRuntimeOutput.String(), brokerOutput.String())
+	}
+	forceAgentStateDB, err := sql.Open("sqlite", agentStateDBPath)
+	if err != nil {
+		t.Fatalf("open Agent journal after Force Cancel acknowledgement: %v", err)
+	}
+	var forceTombstones int
+	if err := forceAgentStateDB.QueryRowContext(dbCtx,
+		"SELECT count(*) FROM encrypted_state WHERE state_key=?",
+		"force_cancel:"+forceCancelRequestID,
+	).Scan(&forceTombstones); err != nil {
+		_ = forceAgentStateDB.Close()
+		t.Fatalf("inspect acknowledged Force Cancel tombstone: %v", err)
+	}
+	if err := forceAgentStateDB.Close(); err != nil {
+		t.Fatalf("close Agent journal after Force Cancel verification: %v", err)
+	}
+	if forceTombstones != 0 {
+		t.Fatalf("Agent retained %d Force Cancel tombstones after the Server acknowledgement; want 0", forceTombstones)
 	}
 
 	if err := agentRuntimeCommand.Process.Signal(os.Interrupt); err != nil {
