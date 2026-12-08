@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
 )
 
 func newDeliveryExpiryTestServer(t *testing.T, deviceID, deviceToken, ttl string) (*Server, deviceMTLSTestPKI, func()) {
