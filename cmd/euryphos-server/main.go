@@ -398,6 +398,7 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("POST /api/v1/jobs", s.admin(s.createJob))
 	mux.HandleFunc("POST /api/v1/jobs/{id}/force-cancel", s.admin(s.forceCancelJob))
 	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", s.deviceAuth(s.nextJob))
+	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/accept", s.deviceAuth(s.acceptJob))
 	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/{job}/claims/{claim}", s.deviceAuth(s.jobClaimResolution))
 	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/result", s.deviceAuth(s.jobResult))
 	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/progress", s.deviceAuth(s.jobProgress))
@@ -883,6 +884,9 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			attempt_count INTEGER NOT NULL DEFAULT 0,
 			last_heartbeat_sequence INTEGER NOT NULL DEFAULT 0,
 			last_progress_sequence INTEGER NOT NULL DEFAULT 0,
+			accepted_at TEXT,
+			acceptance_id TEXT,
+			acceptance_recorded_at TEXT,
 			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			PRIMARY KEY(job_id, device_id)
 		)`,
@@ -995,6 +999,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (17)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (18)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (19)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (20)`,
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
@@ -1094,6 +1099,9 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		{name: "attempt_count", definition: "INTEGER NOT NULL DEFAULT 0"},
 		{name: "last_heartbeat_sequence", definition: "INTEGER NOT NULL DEFAULT 0"},
 		{name: "last_progress_sequence", definition: "INTEGER NOT NULL DEFAULT 0"},
+		{name: "accepted_at", definition: "TEXT"},
+		{name: "acceptance_id", definition: "TEXT"},
+		{name: "acceptance_recorded_at", definition: "TEXT"},
 	} {
 		if err := ensureTableColumn(ctx, tx, "job_targets", column.name, column.definition); err != nil {
 			return err
@@ -2522,7 +2530,7 @@ func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 	// recovery to this device so an ordinary poll does not scan the whole fleet.
 	recovered, err := tx.ExecContext(r.Context(), `UPDATE job_targets
 		SET status = 'queued', claim_id = NULL, updated_at = CURRENT_TIMESTAMP
-		WHERE device_id = ? AND status = 'received'
+		WHERE device_id = ? AND status = 'received' AND accepted_at IS NULL
 			AND updated_at < datetime('now', ?)
 			AND job_id IN (SELECT id FROM jobs WHERE status IN ('queued', 'running'))`,
 		deviceID, fmt.Sprintf("-%d minutes", receiveLeaseMinutes))
@@ -2545,7 +2553,9 @@ func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 	// attempt cannot overwrite the outcome of a later reclaimed attempt.
 	err = tx.QueryRowContext(r.Context(), `UPDATE job_targets
 		SET status = 'received', claim_id = ?, attempt_count = attempt_count + 1,
-			last_heartbeat_sequence = 0, last_progress_sequence = 0, updated_at = CURRENT_TIMESTAMP
+			last_heartbeat_sequence = 0, last_progress_sequence = 0,
+			accepted_at = NULL, acceptance_id = NULL, acceptance_recorded_at = NULL,
+			updated_at = CURRENT_TIMESTAMP
 		WHERE rowid = (
 			SELECT t.rowid FROM job_targets t
 			JOIN jobs j ON j.id = t.job_id
@@ -2591,10 +2601,10 @@ func (s *Server) jobClaimResolution(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusBadRequest, response{"error": "invalid_claim_id"})
 		return
 	}
-	var targetStatus, currentClaim string
-	if err := s.db.QueryRowContext(r.Context(), `SELECT status,COALESCE(claim_id,'')
+	var targetStatus, currentClaim, acceptedAt string
+	if err := s.db.QueryRowContext(r.Context(), `SELECT status,COALESCE(claim_id,''),COALESCE(accepted_at,'')
 		FROM job_targets WHERE job_id=? AND device_id=?`, jobID, deviceID).
-		Scan(&targetStatus, &currentClaim); err != nil {
+		Scan(&targetStatus, &currentClaim, &acceptedAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			write(w, http.StatusNotFound, response{"error": "job_target_not_found"})
 			return
@@ -2618,7 +2628,7 @@ func (s *Server) jobClaimResolution(w http.ResponseWriter, r *http.Request) {
 		// for that decision is the authorization for the agent to retire only
 		// this stale local journal; it is never authorization to replay it.
 		journalAction = "retire"
-	case currentClaim != claimID && (targetStatus == "queued" || targetStatus == "received"):
+	case currentClaim != claimID && acceptedAt == "" && (targetStatus == "queued" || targetStatus == "received"):
 		// An unstarted received delivery can be reclaimed after its receive
 		// lease expires. The agent's received/starting phase is the only phase
 		// allowed to use this response to retire a journal without an alert.

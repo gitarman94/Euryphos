@@ -26,6 +26,7 @@ func deviceMTLSRoutes(s *Server) http.Handler {
 	mux.HandleFunc("POST /api/v1/devices/{id}/inventory", s.deviceMTLSAuth(s.inventory))
 	mux.HandleFunc("POST /api/v1/devices/{id}/identity/certificate/renewal", s.deviceMTLSAuth(s.stageDeviceCertificateRenewal))
 	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", s.deviceMTLSAuth(s.nextJob))
+	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/accept", s.deviceMTLSAuth(s.acceptJob))
 	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/{job}/claims/{claim}", s.deviceMTLSAuth(s.jobClaimResolution))
 	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/result", s.deviceMTLSAuth(s.jobResult))
 	return securityHeaders(mux)
