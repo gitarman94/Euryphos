@@ -1210,7 +1210,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	apiClientRoots := x509.NewCertPool()
 	if !apiClientRoots.AppendCertsFromPEM(root.CertificatePEM) { t.Fatal("load endpoint device CA for mTLS test API") }
 	apiServer.TLS = &tls.Config{
-		MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
+		MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024, tls.X25519MLKEM768},
 		Certificates: []tls.Certificate{apiCertificate}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: apiClientRoots,
 	}
 	apiServer.StartTLS()
