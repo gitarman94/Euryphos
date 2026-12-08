@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
+	"github.com/gitarman94/euryphos/internal/signing"
 	"github.com/nats-io/nkeys"
 	_ "modernc.org/sqlite"
 )
@@ -60,6 +61,7 @@ type Server struct {
 	backupDir               string
 	startedAt               time.Time
 	deviceCertificateIssuer      func(deviceID string, csrPEM []byte, now time.Time) ([]byte, error)
+	testInstructionExpirySigner func(context.Context, *sql.Tx, signing.InstructionExpiryManifest) (signedInstructionExpiry, error)
 	deviceMTLSRevocationMaterial  func() (issuerPEM, crlPEM []byte, err error) // Test override; production uses the short-lived protected-file cache.
 	deviceMTLSCacheMu             sync.Mutex
 	deviceMTLSCacheUntil          time.Time
@@ -906,6 +908,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			accepted_at TEXT,
 			acceptance_id TEXT,
 			acceptance_recorded_at TEXT,
+			delivery_expires_at TEXT,
 			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			PRIMARY KEY(job_id, device_id)
 		)`,
@@ -998,6 +1001,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`CREATE INDEX IF NOT EXISTS idx_inventory_category ON device_inventory(category)`,
 		`CREATE INDEX IF NOT EXISTS idx_job_targets_device_status ON job_targets(device_id, status)`,
 		`CREATE INDEX IF NOT EXISTS idx_job_targets_device_lease ON job_targets(device_id, status, updated_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_job_targets_delivery_expiry ON job_targets(device_id, status, delivery_expires_at) WHERE delivery_expires_at IS NOT NULL`,
 		`CREATE INDEX IF NOT EXISTS idx_jobs_status_created ON jobs(status, created_at)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (1)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (2)`,
@@ -1020,6 +1024,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (19)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (20)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (21)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (22)`,
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
@@ -1122,6 +1127,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		{name: "accepted_at", definition: "TEXT"},
 		{name: "acceptance_id", definition: "TEXT"},
 		{name: "acceptance_recorded_at", definition: "TEXT"},
+		{name: "delivery_expires_at", definition: "TEXT"},
 	} {
 		if err := ensureTableColumn(ctx, tx, "job_targets", column.name, column.definition); err != nil {
 			return err
@@ -2787,7 +2793,7 @@ func (s *Server) jobResult(w http.ResponseWriter, r *http.Request) {
 	_, err = tx.ExecContext(r.Context(), `UPDATE jobs SET status = CASE
 		WHEN EXISTS (SELECT 1 FROM job_targets WHERE job_id = ? AND status IN ('queued', 'received', 'running')) THEN
 			CASE WHEN EXISTS (SELECT 1 FROM job_targets WHERE job_id = ? AND status = 'running') THEN 'running' ELSE 'queued' END
-		WHEN EXISTS (SELECT 1 FROM job_targets WHERE job_id = ? AND status IN ('failed', 'cancelled', 'indeterminate')) THEN 'completed_with_errors'
+		WHEN EXISTS (SELECT 1 FROM job_targets WHERE job_id = ? AND status IN ('failed', 'cancelled', 'indeterminate', 'expired')) THEN 'completed_with_errors'
 		ELSE 'completed' END WHERE id = ?`,
 		r.PathValue("job"), r.PathValue("job"), r.PathValue("job"), r.PathValue("job"))
 	if err != nil {
