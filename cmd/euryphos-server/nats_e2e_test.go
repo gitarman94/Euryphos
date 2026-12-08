@@ -472,7 +472,6 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 	crlServer.TLS = &tls.Config{
 		MinVersion: tls.VersionTLS13,
-		CurvePreferences: []tls.CurveID{tls.CurveP384r1MLKEM1024, tls.X25519MLKEM768},
 		Certificates: []tls.Certificate{crlServerCertificate},
 		ClientAuth: tls.RequireAndVerifyClientCert,
 		ClientCAs: crlClientRoots,
