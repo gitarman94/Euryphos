@@ -62,7 +62,7 @@ func validInstructionSignerKeyID(value string) bool {
 	}
 	for i, r := range value {
 		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
-			(r >= '0' && r <= '9' && i > 0) || (r == '-' || r == '_' || r == '.' ) && i > 0) {
+			(r >= '0' && r <= '9') || ((r == '-' || r == '_' || r == '.') && i > 0)) {
 			return false
 		}
 	}
@@ -75,7 +75,7 @@ func runEnsureInstructionSigningKey(args []string) error {
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if flags.NArg() != 0 || strings.TrimSpace(*keyID) == "" || strings.TrimSpace(*keyID) != *keyID {
+	if flags.NArg() != 0 || !validInstructionSignerKeyID(*keyID) {
 		return errors.New("usage: euryphos-pki ensure-instruction-signing-key --key-id <stable-key-id>")
 	}
 
@@ -96,6 +96,9 @@ func runEnsureInstructionSigningKey(args []string) error {
 func loadOrCreateInstructionSigningKey(store *pki.ProtectedStore, keyID string) (instructionSigningKeyReceipt, error) {
 	if store == nil {
 		return instructionSigningKeyReceipt{}, errors.New("protected PKI store is required for the instruction signer")
+	}
+	if !validInstructionSignerKeyID(keyID) {
+		return instructionSigningKeyReceipt{}, errors.New("instruction signer key ID is invalid")
 	}
 
 	existing, err := store.ReadInstructionSigningKey(keyID)
