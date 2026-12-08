@@ -85,6 +85,21 @@ func TestResolveDeviceTargetsDeduplicatesAndFiltersDevices(t *testing.T) {
 	if !reflect.DeepEqual(first.DeviceIDs, want) {
 		t.Fatalf("resolved device IDs = %v, want %v", first.DeviceIDs, want)
 	}
+	if got, wantSources := first.Sources["target-a"], []deviceTargetSource{{Type: "direct", ID: "target-a"}}; !reflect.DeepEqual(got, wantSources) {
+		t.Fatalf("direct target source = %+v, want %+v", got, wantSources)
+	}
+	if got, wantSources := first.Sources["target-b"], []deviceTargetSource{
+		{Type: "direct", ID: "target-b"},
+		{Type: "group", ID: "1", Name: "Static Fleet"},
+		{Type: "group", ID: "2", Name: "Dynamic Fleet"},
+	}; !reflect.DeepEqual(got, wantSources) {
+		t.Fatalf("overlapping target sources = %+v, want %+v", got, wantSources)
+	}
+	if got, wantSources := first.Sources["target-c"], []deviceTargetSource{
+		{Type: "group", ID: "1", Name: "Static Fleet"},
+	}; !reflect.DeepEqual(got, wantSources) {
+		t.Fatalf("group-only target sources = %+v, want %+v", got, wantSources)
+	}
 	if len(first.Groups) != 3 ||
 		first.Groups[0] != (deviceTargetGroupSnapshot{ID: staticGroup, Name: "Static Fleet"}) ||
 		first.Groups[1] != (deviceTargetGroupSnapshot{ID: dynamicGroup, Name: "Dynamic Fleet"}) ||
@@ -207,4 +222,117 @@ func TestCreateJobUsesSharedTargetResolverAndSnapshotsOverlappingGroups(t *testi
 	if groupSnapshots != 2 {
 		t.Fatalf("persisted group snapshots = %d, want 2", groupSnapshots)
 	}
+
+	detailRaw := performRequest(t, handler, http.MethodGet, "/api/v1/jobs/"+response.JobID,
+		"admin-test-token", "", http.StatusOK)
+	var detail struct {
+		Executions []struct {
+			DeviceID string `json:"device_id"`
+			Sources  []deviceTargetSource `json:"target_sources"`
+		} `json:"executions"`
+	}
+	if err := json.Unmarshal(detailRaw, &detail); err != nil {
+		t.Fatalf("decode job detail target source snapshot: %v", err)
+	}
+	gotSources := make(map[string][]deviceTargetSource, len(detail.Executions))
+	for _, execution := range detail.Executions {
+		gotSources[execution.DeviceID] = execution.Sources
+	}
+	wantSources := map[string][]deviceTargetSource{
+		"unassigned-device": {{Type: "direct", ID: "unassigned-device"}},
+		"member-one": {
+			{Type: "direct", ID: "member-one"},
+			{Type: "group", ID: strconv.FormatInt(staticGroup, 10), Name: "Static Operations"},
+			{Type: "group", ID: strconv.FormatInt(dynamicGroup, 10), Name: "Dynamic Operations"},
+		},
+		"member-two": {
+			{Type: "group", ID: strconv.FormatInt(staticGroup, 10), Name: "Static Operations"},
+			{Type: "group", ID: strconv.FormatInt(dynamicGroup, 10), Name: "Dynamic Operations"},
+		},
+	}
+	if !reflect.DeepEqual(gotSources, wantSources) {
+		t.Fatalf("job detail target source history = %+v, want %+v", gotSources, wantSources)
+	}
+
+	var lateTargetSourceCount int
+	if err := db.QueryRow("SELECT count(*) FROM job_target_sources WHERE job_id=? AND device_id='late-member'",
+		response.JobID).Scan(&lateTargetSourceCount); err != nil {
+		t.Fatal(err)
+	}
+	if lateTargetSourceCount != 0 {
+		t.Fatalf("post-creation member unexpectedly gained historical source rows: %d", lateTargetSourceCount)
+	}
 }
+
+func TestDeviceMergePreservesHistoricalJobTargetSources(t *testing.T) {
+	db := newDeviceTargetTestDB(t)
+	insertTargetTestDevice(t, db, "canonical", "approved", "")
+	insertTargetTestDevice(t, db, "duplicate", "approved", "")
+	groupID := insertTargetTestGroup(t, db, "Source Membership", "static")
+	addTargetTestMembership(t, db, groupID, "duplicate")
+
+	handler := securityHeaders(routes(&Server{
+		db: db, testAdminToken: "admin-test-token", onlineGrace: time.Minute,
+	}))
+	requestBody := `{"action":"inventory.refresh","device_ids":["duplicate"],"group_ids":[` +
+		strconv.FormatInt(groupID, 10) + "]}"
+	raw := performRequest(t, handler, http.MethodPost, "/api/v1/jobs", "admin-test-token",
+		requestBody, http.StatusAccepted)
+	var created struct {
+		JobID string `json:"job_id"`
+	}
+	if err := json.Unmarshal(raw, &created); err != nil || created.JobID == "" {
+		t.Fatalf("decode source-attributed job response: %s (%v)", raw, err)
+	}
+
+	performRequest(t, handler, http.MethodPost, "/api/v1/devices/duplicate/merge",
+		"admin-test-token", `{"canonical_device_id":"canonical"}`, http.StatusOK)
+
+	var targetCount int
+	if err := db.QueryRow("SELECT count(*) FROM job_targets WHERE job_id=? AND device_id='canonical'",
+		created.JobID).Scan(&targetCount); err != nil {
+		t.Fatal(err)
+	}
+	if targetCount != 1 {
+		t.Fatalf("merged historical target not moved to canonical device: count=%d", targetCount)
+	}
+	var sourceRows int
+	if err := db.QueryRow("SELECT count(*) FROM job_target_sources WHERE job_id=? AND device_id='canonical'",
+		created.JobID).Scan(&sourceRows); err != nil {
+		t.Fatal(err)
+	}
+	if sourceRows != 2 {
+		t.Fatalf("expected direct and group sources after merge, got %d", sourceRows)
+	}
+	var staleRows int
+	if err := db.QueryRow("SELECT count(*) FROM job_target_sources WHERE job_id=? AND device_id='duplicate'",
+		created.JobID).Scan(&staleRows); err != nil {
+		t.Fatal(err)
+	}
+	if staleRows != 0 {
+		t.Fatalf("merged source device retained target source rows: %d", staleRows)
+	}
+
+	detail := performRequest(t, handler, http.MethodGet, "/api/v1/jobs/"+created.JobID,
+		"admin-test-token", "", http.StatusOK)
+	var result struct {
+		Executions []struct {
+			DeviceID string `json:"device_id"`
+			Sources []deviceTargetSource `json:"target_sources"`
+		} `json:"executions"`
+	}
+	if err := json.Unmarshal(detail, &result); err != nil {
+		t.Fatalf("decode merged job detail: %v", err)
+	}
+	if len(result.Executions) != 1 || result.Executions[0].DeviceID != "canonical" {
+		t.Fatalf("merged job history executions = %+v", result.Executions)
+	}
+	want := []deviceTargetSource{
+		{Type: "direct", ID: "duplicate"},
+		{Type: "group", ID: strconv.FormatInt(groupID, 10), Name: "Source Membership"},
+	}
+	if !reflect.DeepEqual(result.Executions[0].Sources, want) {
+		t.Fatalf("merged target source history = %+v, want %+v", result.Executions[0].Sources, want)
+	}
+}
+
