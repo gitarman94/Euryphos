@@ -26,7 +26,9 @@ type setupHandoffState struct {
 	TargetHost   string `json:"target_host"`
 	HostKey       string    `json:"host_key_fingerprint"`
 	AuditExpiresAt time.Time `json:"audit_expires_at"`
-	AuditToken    string    `json:"-"`
+	AuditToken string `json:"-"`
+	SignerExpiresAt time.Time `json:"instruction_signer_expires_at"`
+	SignerToken string `json:"-"`
 }
 
 type setupHandoffRedemption struct {
@@ -35,8 +37,10 @@ type setupHandoffRedemption struct {
 	MasterNodeID string `json:"master_node_id"`
 	IssuedBy     string `json:"issued_by"`
 	RedeemedAt   string `json:"redeemed_at"`
-	AuditToken   string `json:"audit_token"`
+	AuditToken string `json:"audit_token"`
 	AuditExpiresAt string `json:"audit_expires_at"`
+	InstructionSignerToken string `json:"instruction_signer_token"`
+	InstructionSignerExpiresAt string `json:"instruction_signer_expires_at"`
 }
 
 func redeemMaintenanceSetupHandoffOverSSH(client *ssh.Client, code string) (setupHandoffRedemption, int, error) {
@@ -226,6 +230,11 @@ func (a *setupApp) redeemMaintenanceSetupHandoff(w http.ResponseWriter, r *http.
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "Master returned an invalid or expired central audit capability"})
 		return
 	}
+	signerExpiresAt, err := time.Parse(time.RFC3339Nano, redeemed.InstructionSignerExpiresAt)
+	if err != nil || !signerExpiresAt.After(time.Now().UTC()) || !setupMaintenanceHandoffCodePattern.MatchString(redeemed.InstructionSignerToken) {
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "Master returned an invalid or expired instruction signer capability"})
+		return
+	}
 	a.mu.Lock()
 	if a.target != target || target.client != client || !target.state.Connected ||
 		target.state.Fingerprint != targetSnapshot.Fingerprint {
@@ -238,6 +247,7 @@ func (a *setupApp) redeemMaintenanceSetupHandoff(w http.ResponseWriter, r *http.
 		IssuedBy: redeemed.IssuedBy, RedeemedAt: redeemedAt.UTC(),
 		TargetHost: targetSnapshot.Host, HostKey: targetSnapshot.Fingerprint,
 		AuditExpiresAt: auditExpiresAt.UTC(), AuditToken: redeemed.AuditToken,
+		SignerExpiresAt: signerExpiresAt.UTC(), SignerToken: redeemed.InstructionSignerToken,
 	}
 	a.handoff = state
 	a.mu.Unlock()
