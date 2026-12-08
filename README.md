@@ -39,11 +39,11 @@ This is the current communication model, not a promise that every planned manage
 
 ```mermaid
 flowchart TB
-    Admin["Administrator"] -->|"HTTPS"| Console["Euryphos Console and API"]
+    Admin["Administrator"] -->|"HTTPS"| Console["Euryphos Console/API"]
 
     subgraph Server["Self-hosted Euryphos Server"]
         Console
-        DB[("SQLite\nDevice records · Groups\nJobs · Results · Audit")]
+        DB[("SQLite")]
         Console <--> DB
     end
 
@@ -52,15 +52,15 @@ flowchart TB
     end
 
     subgraph Endpoints["Managed endpoints"]
-        AgentA["Euryphos Agent\nEndpoint A"]
-        AgentB["Euryphos Agent\nEndpoint B"]
+        AgentA["Agent A"]
+        AgentB["Agent B"]
     end
 
-    Console <-->|"Work notifications and Agent result events"| NATS
-    NATS <-->|"Device identity · WSS/TLS · TCP 443"| AgentA
-    NATS <-->|"Device identity · WSS/TLS · TCP 443"| AgentB
-    AgentA <-->|"HTTPS · inventory, heartbeat, claim and start flow"| Console
-    AgentB <-->|"HTTPS · inventory, heartbeat, claim and start flow"| Console
+    Console <-->|"NATS events"| NATS
+    NATS <-->|"WSS/TLS"| AgentA
+    NATS <-->|"WSS/TLS"| AgentB
+    AgentA <-->|"HTTPS API"| Console
+    AgentB <-->|"HTTPS API"| Console
 
     classDef human fill:#e8eefc,stroke:#526da8,color:#182b50,stroke-width:1.5px
     classDef server fill:#e6f4ee,stroke:#43846a,color:#183d30,stroke-width:1.5px
@@ -72,7 +72,7 @@ flowchart TB
     class AgentA,AgentB endpoint
 ```
 
-**What the diagram means:** administrators use the HTTPS Console; the Server stores authoritative fleet and activity records in SQLite; Agents communicate outward using their device identity. The persistent NATS connection carries work notifications and Agent result messages. Some routine device operations—including inventory, heartbeat, job claim and start acknowledgement—still use the authenticated HTTPS API. Endpoints do not accept inbound Server connections.
+**What the diagram means:** administrators use the HTTPS Console/API. The Server stores device records, groups, jobs, results and audit activity in SQLite. Each Agent authenticates to NATS with its device-specific identity and opens an outbound WSS/TLS connection over TCP 443; that connection carries work notifications and correlated Agent result messages. Agents also call the Server's authenticated HTTPS API for inventory, heartbeat, job claim and start acknowledgement. Endpoints do not accept inbound Server connections.
 
 ## What is implemented today
 
