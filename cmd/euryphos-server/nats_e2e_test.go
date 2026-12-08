@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"sync"
 	"testing"
 	"time"
@@ -1184,10 +1185,14 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/force-cancel-result", func(w http.ResponseWriter, r *http.Request) {
 		server.deviceAuth(server.jobForceCancelResult)(w, r)
 	})
+	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/result", func(w http.ResponseWriter, r *http.Request) {
+		server.deviceAuth(server.jobResult)(w, r)
+	})
+	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/progress", func(w http.ResponseWriter, r *http.Request) {
+		server.deviceAuth(server.jobProgress)(w, r)
+	})
 	apiMux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", func(w http.ResponseWriter, r *http.Request) {
-		server.deviceAuth(func(w http.ResponseWriter, r *http.Request) {
-			write(w, http.StatusOK, response{"job": nil})
-		})(w, r)
+		server.deviceAuth(server.nextJob)(w, r)
 	})
 	apiCertificate, err := tls.X509KeyPair(serverChain, serverRequest.PrivateKeyPEM)
 	if err != nil {
@@ -1212,6 +1217,8 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 	forceCancelAgentConfig["server_url"] = apiServer.URL
 	forceCancelAgentConfig["server_ca_file"] = rootsPath
+	forceCancelAgentConfig["interval_seconds"] = 5
+	forceCancelAgentConfig["random_stagger_seconds"] = 0
 	updatedAgentConfig, err := json.Marshal(forceCancelAgentConfig)
 	if err != nil {
 		t.Fatalf("encode Agent config with test API URL: %v", err)
@@ -1220,9 +1227,40 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("write Agent test API configuration: %v", err)
 	}
 
+	// A test-only systemctl shim lets the real Agent execute the supported
+	// service.control action without touching the host service manager. It
+	// creates one long-lived child so Force Cancel must stop the full process
+	// group, not just the command's root process.
+	testWorkDir := t.TempDir()
+	testBinDir := filepath.Join(testWorkDir, "bin")
+	if err := os.MkdirAll(testBinDir, 0700); err != nil {
+		t.Fatalf("create test service-manager directory: %v", err)
+	}
+	childPIDFile := filepath.Join(testWorkDir, "managed-child.pid")
+	fakeSystemctl := "#!/bin/sh\n" +
+		"set -eu\n" +
+		"if [ \"$1\" != \"restart\" ] || [ \"$2\" != \"euryphos-agent\" ]; then\n" +
+		"  echo \"unexpected systemctl arguments\" >&2\n" +
+		"  exit 91\n" +
+		"fi\n" +
+		"sleep 90 &\n" +
+		"child_pid=$!\n" +
+		"printf '%s\\n' \"$child_pid\" > \"$EURYPHOS_TEST_CHILD_PID_FILE\"\n" +
+		"wait \"$child_pid\"\n"
+	fakeSystemctlPath := filepath.Join(testBinDir, "systemctl")
+	if err := os.WriteFile(fakeSystemctlPath, []byte(fakeSystemctl), 0700); err != nil {
+		t.Fatalf("write test systemctl shim: %v", err)
+	}
+	agentEnvironment := make(map[string]string, len(natsEnvironment)+2)
+	for key, value := range natsEnvironment {
+		agentEnvironment[key] = value
+	}
+	agentEnvironment["PATH"] = testBinDir + string(os.PathListSeparator) + os.Getenv("PATH")
+	agentEnvironment["EURYPHOS_TEST_CHILD_PID_FILE"] = childPIDFile
+
 	forceCancelAgentOutputOffset := len(agentRuntimeOutput.String())
 	agentRuntimeCommand = exec.Command(agentBinary, "--config", agentConfigPath)
-	agentRuntimeCommand.Env = environmentWithOverrides(natsEnvironment)
+	agentRuntimeCommand.Env = environmentWithOverrides(agentEnvironment)
 	agentRuntimeCommand.Stdout = &agentRuntimeOutput
 	agentRuntimeCommand.Stderr = &agentRuntimeOutput
 	if err := agentRuntimeCommand.Start(); err != nil {
@@ -1345,6 +1383,177 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 	if forceTombstones != 0 {
 		t.Fatalf("Agent retained %d Force Cancel tombstones after the Server acknowledgement; want 0", forceTombstones)
+	}
+
+	// Now exercise Force Cancel after the real Agent has claimed and started a
+	// service.control instruction. The test systemctl shim starts a child
+	// process; the Agent must terminate and verify the entire managed group.
+	const activeJobID = "d4d4d4d4-d4d4-44d4-84d4-d4d4d4d4d4d4"
+	const activeRequestID = "e5e5e5e5-e5e5-45e5-85e5-e5e5e5e5e5e5"
+	const activeMessageID = "f6f6f6f6-f6f6-46f6-86f6-f6f6f6f6f6f6"
+	activePayload, err := json.Marshal(map[string]any{
+		"service_name": "euryphos-agent",
+		"operation":    "restart",
+	})
+	if err != nil {
+		t.Fatalf("encode active process test job payload: %v", err)
+	}
+	if _, err := db.ExecContext(dbCtx,
+		"INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'queued')",
+		activeJobID, "service.control", string(activePayload)); err != nil {
+		t.Fatalf("create active process Force Cancel job: %v", err)
+	}
+	if _, err := db.ExecContext(dbCtx,
+		"INSERT INTO job_targets(job_id,device_id,status) VALUES(?,?,'queued')",
+		activeJobID, saved.DeviceID); err != nil {
+		t.Fatalf("create active process Force Cancel target: %v", err)
+	}
+
+	activeStartDeadline := time.Now().Add(30 * time.Second)
+	var activeClaimID string
+	var activeTargetStatus string
+	var activeChildPID int
+	for time.Now().Before(activeStartDeadline) {
+		err := db.QueryRowContext(dbCtx,
+			"SELECT status,COALESCE(claim_id,'') FROM job_targets WHERE job_id=? AND device_id=?",
+			activeJobID, saved.DeviceID,
+		).Scan(&activeTargetStatus, &activeClaimID)
+		if err == nil {
+			if rawPID, readErr := os.ReadFile(childPIDFile); readErr == nil {
+				activeChildPID, _ = strconv.Atoi(strings.TrimSpace(string(rawPID)))
+			}
+			if activeTargetStatus == "running" && activeClaimID != "" && activeChildPID > 0 {
+				break
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if activeTargetStatus != "running" || activeClaimID == "" || activeChildPID <= 0 {
+		t.Fatalf("Agent did not start the controlled process tree: target=%q claim=%q child_pid=%d output=%s",
+			activeTargetStatus, activeClaimID, activeChildPID, agentRuntimeOutput.String())
+	}
+	if err := syscall.Kill(activeChildPID, 0); err != nil {
+		t.Fatalf("controlled child process %d was not alive before Force Cancel: %v", activeChildPID, err)
+	}
+
+	activeCancelNow := time.Now().UTC()
+	activeCancel := natsJobForceCancelMessage{
+		ProtocolVersion: natsWorkMessageVersion,
+		Type:            natsJobForceCancelType,
+		MessageID:       activeMessageID,
+		RequestID:       activeRequestID,
+		JobID:           activeJobID,
+		ClaimID:         activeClaimID,
+		DeviceID:        saved.DeviceID,
+		Reason:          "Integration test: terminate active service-control process tree",
+		RequestedAt:     activeCancelNow,
+	}
+	activeCancelPayload, err := encodeNATSJobForceCancelMessage(activeCancel)
+	if err != nil {
+		t.Fatalf("encode active Force Cancel control message: %v", err)
+	}
+	activeCancelSubject, err := natsJobForceCancelSubject(saved.DeviceID)
+	if err != nil {
+		t.Fatalf("construct active Force Cancel control subject: %v", err)
+	}
+	activeForceCancelTx, err := db.BeginTx(dbCtx, nil)
+	if err != nil {
+		t.Fatalf("begin active Force Cancel transaction: %v", err)
+	}
+	if _, err := activeForceCancelTx.ExecContext(dbCtx,
+		"INSERT INTO job_force_cancel_requests(id,job_id,requested_by,reason,status) VALUES(?,?,?,?,'requested')",
+		activeRequestID, activeJobID, "integration-test", activeCancel.Reason); err != nil {
+		_ = activeForceCancelTx.Rollback()
+		t.Fatalf("persist active Force Cancel request: %v", err)
+	}
+	if _, err := activeForceCancelTx.ExecContext(dbCtx,
+		"INSERT INTO job_force_cancel_targets(request_id,message_id,job_id,device_id,claim_id,status,detail,result_json) VALUES(?,?,?,?,?,'requested','','{}')",
+		activeRequestID, activeMessageID, activeJobID, saved.DeviceID, activeClaimID); err != nil {
+		_ = activeForceCancelTx.Rollback()
+		t.Fatalf("persist active Force Cancel target: %v", err)
+	}
+	activeTimestamp := activeCancelNow.Format(time.RFC3339Nano)
+	if _, err := activeForceCancelTx.ExecContext(dbCtx,
+		"INSERT INTO nats_message_outbox(message_id,job_id,device_id,message_type,subject,payload_json,status,publish_attempts,last_error,created_at,updated_at) VALUES(?,?,?,?,?,?,'pending',0,'',?,?)",
+		activeMessageID, activeJobID, saved.DeviceID, natsJobForceCancelType,
+		activeCancelSubject, string(activeCancelPayload), activeTimestamp, activeTimestamp); err != nil {
+		_ = activeForceCancelTx.Rollback()
+		t.Fatalf("persist active Force Cancel outbox row: %v", err)
+	}
+	if err := activeForceCancelTx.Commit(); err != nil {
+		t.Fatalf("commit active Force Cancel request: %v", err)
+	}
+
+	activeCancelDeadline := time.Now().Add(25 * time.Second)
+	var activeForceTargetStatus, activeJobTargetStatus, activeJobTargetError, activeRequestStatus, activeOutboxStatus string
+	for time.Now().Before(activeCancelDeadline) {
+		err := db.QueryRowContext(dbCtx, "SELECT "+
+			"(SELECT status FROM job_force_cancel_targets WHERE request_id=? AND device_id=?),"+
+			"(SELECT status FROM job_targets WHERE job_id=? AND device_id=?),"+
+			"(SELECT COALESCE(error,'') FROM job_targets WHERE job_id=? AND device_id=?),"+
+			"(SELECT status FROM job_force_cancel_requests WHERE id=?),"+
+			"(SELECT status FROM nats_message_outbox WHERE message_id=?)",
+			activeRequestID, saved.DeviceID,
+			activeJobID, saved.DeviceID,
+			activeJobID, saved.DeviceID,
+			activeRequestID, activeMessageID,
+		).Scan(&activeForceTargetStatus, &activeJobTargetStatus, &activeJobTargetError, &activeRequestStatus, &activeOutboxStatus)
+		if err == nil && activeForceTargetStatus == "stopped" && activeJobTargetStatus == "cancelled" &&
+			activeJobTargetError == "force_cancelled" && activeRequestStatus == "completed" &&
+			activeOutboxStatus == "acknowledged" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if activeForceTargetStatus != "stopped" || activeJobTargetStatus != "cancelled" ||
+		activeJobTargetError != "force_cancelled" || activeRequestStatus != "completed" ||
+		activeOutboxStatus != "acknowledged" {
+		t.Fatalf("active Force Cancel did not complete across Server, broker and Agent: target=%q job_target=%q job_error=%q request=%q outbox=%q Agent output=%s NATS output=%s",
+			activeForceTargetStatus, activeJobTargetStatus, activeJobTargetError, activeRequestStatus, activeOutboxStatus,
+			agentRuntimeOutput.String(), brokerOutput.String())
+	}
+
+	childStopped := false
+	childStopDeadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(childStopDeadline) {
+		killErr := syscall.Kill(activeChildPID, 0)
+		if killErr == syscall.ESRCH {
+			childStopped = true
+			break
+		}
+		stat, statErr := os.ReadFile(filepath.Join("/proc", strconv.Itoa(activeChildPID), "stat"))
+		if statErr != nil {
+			childStopped = true
+			break
+		}
+		fields := strings.Fields(string(stat))
+		if len(fields) > 2 && fields[2] == "Z" {
+			childStopped = true
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !childStopped {
+		t.Fatalf("managed child process %d remained active after Agent-confirmed Force Cancel", activeChildPID)
+	}
+
+	activeAgentStateDB, err := sql.Open("sqlite", agentStateDBPath)
+	if err != nil {
+		t.Fatalf("open Agent journal after active Force Cancel: %v", err)
+	}
+	var activeForceTombstones int
+	if err := activeAgentStateDB.QueryRowContext(dbCtx,
+		"SELECT count(*) FROM encrypted_state WHERE state_key=?",
+		"force_cancel:"+activeRequestID,
+	).Scan(&activeForceTombstones); err != nil {
+		_ = activeAgentStateDB.Close()
+		t.Fatalf("inspect active Force Cancel tombstone: %v", err)
+	}
+	if err := activeAgentStateDB.Close(); err != nil {
+		t.Fatalf("close Agent journal after active Force Cancel: %v", err)
+	}
+	if activeForceTombstones != 0 {
+		t.Fatalf("Agent retained %d active Force Cancel tombstones after Server acknowledgement; want 0", activeForceTombstones)
 	}
 
 	if err := agentRuntimeCommand.Process.Signal(os.Interrupt); err != nil {
