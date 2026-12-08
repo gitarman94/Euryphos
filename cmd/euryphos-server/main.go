@@ -1001,7 +1001,6 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`CREATE INDEX IF NOT EXISTS idx_inventory_category ON device_inventory(category)`,
 		`CREATE INDEX IF NOT EXISTS idx_job_targets_device_status ON job_targets(device_id, status)`,
 		`CREATE INDEX IF NOT EXISTS idx_job_targets_device_lease ON job_targets(device_id, status, updated_at)`,
-		`CREATE INDEX IF NOT EXISTS idx_job_targets_delivery_expiry ON job_targets(device_id, status, delivery_expires_at) WHERE delivery_expires_at IS NOT NULL`,
 		`CREATE INDEX IF NOT EXISTS idx_jobs_status_created ON jobs(status, created_at)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (1)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (2)`,
@@ -1132,6 +1131,10 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		if err := ensureTableColumn(ctx, tx, "job_targets", column.name, column.definition); err != nil {
 			return err
 		}
+	}
+	if _, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_job_targets_delivery_expiry
+		ON job_targets(device_id, status, delivery_expires_at) WHERE delivery_expires_at IS NOT NULL`); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE devices SET database_id = rowid WHERE database_id IS NULL"); err != nil {
 		return err
