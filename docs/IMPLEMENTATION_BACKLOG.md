@@ -13,7 +13,7 @@
 | **Product** | Early development; not production-ready |
 | **Core foundations** | Fleet inventory, groups, typed jobs, audit, local SQLite and PKI foundations |
 | **HTTPS** | Mandatory HTTPS-only ingress and first-run TLS are committed to `main`; all Server CI checks passed in run [47198769868](https://github.com/gitarman94/Euryphos/actions/runs/47198769868). Debian 13 clean-install/upgrade and recovery qualification remain |
-| **Agent messaging** | NATS bootstrap/identity, per-device WSS ACLs, durable notifications/results/progress, acceptance, signed expiry and Force Cancel are implemented. Agent commit [dc1ae10](https://github.com/gitarman94/Euryphos-Agent/commit/dc1ae10db6fae00c6b2b35b82b1d82b30988ec9b) switches the Linux installer to NATS-only enrollment and provisions root-only broker settings. Installer/package and Debian 13 qualification remain open [#22/#53]; ordinary presence, inventory, claim and start remain HTTPS; check-in/policy sync, XML config, public WSS and remaining Force Cancel host qualification are open |
+| **Agent messaging** | NATS bootstrap/identity, per-device WSS ACLs, durable notifications/results/progress, acceptance, Server-enforced instruction TTL and Force Cancel are implemented. Agent commit [dc1ae10](https://github.com/gitarman94/Euryphos-Agent/commit/dc1ae10db6fae00c6b2b35b82b1d82b30988ec9b) switches the Linux installer to NATS-only enrollment and provisions root-only broker settings. Installer/package and Debian 13 qualification remain open [#22/#53]; ordinary presence, inventory, claim and start remain HTTPS; check-in/policy sync, XML config, public WSS and remaining Force Cancel host qualification are open |
 | **Device identity** | Reusable shared package bootstrap is owner-approved for enrollment; Server-issued per-device certificates and configurable automatic renewal are required. Credential scope, rotation and abuse controls remain open |
 | **Agent synchronization** | XML-configured logical check-in reconciles requests, policy revisions, certificate status, device facts and queued results. New policies, information requests and urgent commands are pushed immediately; staggering and rollout pacing are part of the design |
 | **Policy engine** | Owner-approved requirement: server-authored code policies can target individual devices or optional groups and enforce desired state through periodic/event-triggered evaluation; runtime and signing are open |
@@ -54,7 +54,7 @@ This is not a full-rewrite authorization and is no longer a hard gate in front o
 
 ### P0.2 — Correct existing architecture and boundaries
 
-**Implemented foundations:** HTTPS-only Server ingress; protected Master/NATS identity and controlled activation/recovery; restricted NATS enrollment; UUID-bound device certificates; outbound device-mTLS WSS and per-device ACLs; durable SQL outbox/encrypted Agent inbox; acceptance, signed expiry, results/progress and Force Cancel.
+**Implemented foundations:** HTTPS-only Server ingress; protected Master/NATS identity and controlled activation/recovery; restricted NATS enrollment; UUID-bound device certificates; outbound device-mTLS WSS and per-device ACLs; durable SQL outbox/encrypted Agent inbox; acceptance, Server-enforced TTL, results/progress and Force Cancel.
 
 **Remaining:** Debian 13 Setup and installer qualification (#22/#53); migrate claim/start/presence/inventory to versioned NATS flows (P3.1.1e); qualify public WSS only after Setup provisions DNS/SAN, trust and ingress; complete supported Windows and Linux distribution qualification. The supported reference profile remains Master + local SQLite + local NATS.
 
@@ -233,7 +233,7 @@ Purpose-specific validation covers browser HTTPS, internal service and endpoint/
 
 ### P3.1.1 — Agent bootstrap, device certificates, NATS push and check-in
 
-**Implemented:** restricted NATS enrollment, Server-assigned UUID/device certificates, outbound device-mTLS WSS and ACLs, SQL outbox/Core NATS notifications, encrypted Agent inbox, durable results/progress/leases, acceptance, signed expiry and Force Cancel. Pinned-NATS integration covers actual Server/Agent processes.
+**Implemented:** restricted NATS enrollment, Server-assigned UUID/device certificates, outbound device-mTLS WSS and ACLs, SQL outbox/Core NATS notifications, encrypted Agent inbox, durable results/progress/leases, acceptance, Server-enforced TTL and Force Cancel. Pinned-NATS integration covers actual Server/Agent processes.
 
 **Remaining:** Debian 13 installer/Setup and interrupted-recovery qualification (#22/#53); claim/start/presence/inventory still use transitional HTTPS; WSS remains loopback-only until Setup provisions public FQDN/DNS SAN, trust and ingress. Do not expose native NATS to endpoint networks or add inbound Agent listeners.
 
