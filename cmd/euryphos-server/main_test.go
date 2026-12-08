@@ -3229,8 +3229,8 @@ func TestJobForceCancelPersistsOutboxAndWaitsForAgentConfirmation(t *testing.T) 
 	if _,err:=db.ExecContext(ctx,"INSERT INTO job_targets(job_id,device_id,status,claim_id) VALUES(?,?,'running',?)",jobID,onlineID,onlineClaim);err!=nil{t.Fatal(err)}
 	if _,err:=db.ExecContext(ctx,"INSERT INTO job_targets(job_id,device_id,status) VALUES(?,?,'queued')",jobID,offlineID);err!=nil{t.Fatal(err)}
 	handler:=securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token",onlineGrace:time.Minute}))
-	created:=performRequest(t,handler,http.MethodPost,"/api/v1/jobs/"+jobID+"/force-cancel","admin-test-token",\`{"reason":"Operator requested cancellation during incident response."}\`,http.StatusAccepted)
-	var responseBody struct{RequestID string \`json:"request_id"\`;Status string \`json:"status"\`;TargetCount int \`json:"target_count"\`}
+	created:=performRequest(t,handler,http.MethodPost,"/api/v1/jobs/"+jobID+"/force-cancel","admin-test-token",`{"reason":"Operator requested cancellation during incident response."}`,http.StatusAccepted)
+	var responseBody struct{RequestID string `json:"request_id"`;Status string `json:"status"`;TargetCount int `json:"target_count"`}
 	if err:=json.Unmarshal(created,&responseBody);err!=nil{t.Fatal(err)}
 	if responseBody.RequestID==""||responseBody.Status!="requested"||responseBody.TargetCount!=2{t.Fatalf("Force cancel response=%s",created)}
 	var targetOnline,targetOffline string
@@ -3246,11 +3246,11 @@ func TestJobForceCancelPersistsOutboxAndWaitsForAgentConfirmation(t *testing.T) 
 	if err:=db.QueryRowContext(ctx,"SELECT count(*) FROM nats_message_outbox WHERE job_id=? AND message_type=?",jobID,natsJobForceCancelType).Scan(&outboxCount);err!=nil{t.Fatal(err)}
 	if outboxCount!=2{t.Fatalf("Force cancel outbox rows=%d, want 2 (including offline retry)",outboxCount)}
 	queue:=performRequest(t,handler,http.MethodGet,"/api/v1/devices/"+offlineID+"/force-cancellations",offlineToken,"",http.StatusOK)
-	if !strings.Contains(string(queue),\`"request_id":"\`+responseBody.RequestID+\`"\`)||!strings.Contains(string(queue),\`"status":"pending_reconnect"\`){t.Fatalf("offline Force cancel was not retained for reconnect: %s",queue)}
+	if !strings.Contains(string(queue),`"request_id":"`+responseBody.RequestID+`"`)||!strings.Contains(string(queue),`"status":"pending_reconnect"`){t.Fatalf("offline Force cancel was not retained for reconnect: %s",queue)}
 	next:=performRequest(t,handler,http.MethodGet,"/api/v1/devices/"+offlineID+"/jobs/next",offlineToken,"",http.StatusOK)
-	if !strings.Contains(string(next),\`"job":null\`){t.Fatalf("Agent claimed ordinary work while Force cancel was outstanding: %s",next)}
-	duplicate:=performRequest(t,handler,http.MethodPost,"/api/v1/jobs/"+jobID+"/force-cancel","admin-test-token",\`{"reason":"A different retry reason must not replace the original request."}\`,http.StatusOK)
-	if !strings.Contains(string(duplicate),\`"idempotent":true\`)||!strings.Contains(string(duplicate),responseBody.RequestID){t.Fatalf("duplicate Force cancel was not idempotent: %s",duplicate)}
+	if !strings.Contains(string(next),`"job":null`){t.Fatalf("Agent claimed ordinary work while Force cancel was outstanding: %s",next)}
+	duplicate:=performRequest(t,handler,http.MethodPost,"/api/v1/jobs/"+jobID+"/force-cancel","admin-test-token",`{"reason":"A different retry reason must not replace the original request."}`,http.StatusOK)
+	if !strings.Contains(string(duplicate),`"idempotent":true`)||!strings.Contains(string(duplicate),responseBody.RequestID){t.Fatalf("duplicate Force cancel was not idempotent: %s",duplicate)}
 
 	result:=natsJobForceCancelResultMessage{
 		ProtocolVersion:natsWorkMessageVersion,Type:natsJobForceCancelResultType,
@@ -3260,7 +3260,7 @@ func TestJobForceCancelPersistsOutboxAndWaitsForAgentConfirmation(t *testing.T) 
 	resultBytes,err:=encodeNATSJobForceCancelResult(result);if err!=nil{t.Fatal(err)}
 	path:="/api/v1/devices/"+onlineID+"/jobs/"+jobID+"/force-cancel-result"
 	accepted:=performRequest(t,handler,http.MethodPost,path,onlineToken,string(resultBytes),http.StatusOK)
-	if !strings.Contains(string(accepted),\`"status":"requested"\`){t.Fatalf("request must remain open while offline device is pending: %s",accepted)}
+	if !strings.Contains(string(accepted),`"status":"requested"`){t.Fatalf("request must remain open while offline device is pending: %s",accepted)}
 	var jobTargetStatus,jobTargetError,forceStatus string
 	if err:=db.QueryRowContext(ctx,"SELECT status,error FROM job_targets WHERE job_id=? AND device_id=?",jobID,onlineID).Scan(&jobTargetStatus,&jobTargetError);err!=nil{t.Fatal(err)}
 	if jobTargetStatus!="cancelled"||jobTargetError!="force_cancelled"{t.Fatalf("Agent-confirmed stop not applied: %q/%q",jobTargetStatus,jobTargetError)}
@@ -3270,7 +3270,7 @@ func TestJobForceCancelPersistsOutboxAndWaitsForAgentConfirmation(t *testing.T) 
 	if err:=db.QueryRowContext(ctx,"SELECT status FROM nats_message_outbox WHERE message_id=?",messageID).Scan(&outboxStatus);err!=nil{t.Fatal(err)}
 	if outboxStatus!="acknowledged"{t.Fatalf("control outbox status=%q, want acknowledged",outboxStatus)}
 	duplicateResult:=performRequest(t,handler,http.MethodPost,path,onlineToken,string(resultBytes),http.StatusOK)
-	if !strings.Contains(string(duplicateResult),\`"status":"already_recorded"\`){t.Fatalf("duplicate outcome was not idempotent: %s",duplicateResult)}
+	if !strings.Contains(string(duplicateResult),`"status":"already_recorded"`){t.Fatalf("duplicate outcome was not idempotent: %s",duplicateResult)}
 	stale:=result;stale.MessageID="66666666-6666-4666-8666-666666666666";stale.ClaimID="77777777-7777-4777-8777-777777777777"
 	staleBytes,err:=encodeNATSJobForceCancelResult(stale);if err!=nil{t.Fatal(err)}
 	performRequest(t,handler,http.MethodPost,path,onlineToken,string(staleBytes),http.StatusConflict)
@@ -3287,7 +3287,7 @@ func TestJobForceCancelRejectsAlreadyCompletedInstruction(t *testing.T) {
 	if _,err:=db.ExecContext(ctx,"INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'completed')",jobID,"inventory.refresh","{}");err!=nil{t.Fatal(err)}
 	if _,err:=db.ExecContext(ctx,"INSERT INTO job_targets(job_id,device_id,status,claim_id) VALUES(?,?,'succeeded',?)",jobID,deviceID,"44444444-4444-4444-8444-444444444444");err!=nil{t.Fatal(err)}
 	handler:=securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
-	performRequest(t,handler,http.MethodPost,"/api/v1/jobs/"+jobID+"/force-cancel","admin-test-token",\`{"reason":"Too late"}\`,http.StatusConflict)
+	performRequest(t,handler,http.MethodPost,"/api/v1/jobs/"+jobID+"/force-cancel","admin-test-token",`{"reason":"Too late"}`,http.StatusConflict)
 	var requests int
 	if err:=db.QueryRowContext(ctx,"SELECT count(*) FROM job_force_cancel_requests WHERE job_id=?",jobID).Scan(&requests);err!=nil{t.Fatal(err)}
 	if requests!=0{t.Fatalf("terminal job created %d Force cancel requests",requests)}
