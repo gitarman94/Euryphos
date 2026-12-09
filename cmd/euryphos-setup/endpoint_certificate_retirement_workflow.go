@@ -369,6 +369,11 @@ func (a *setupApp) endpointRetirementPreflight(record setupPKIRevocationRecord) 
 	if err := a.fetchAndValidateEndpointRetirementEvidence(record); err != nil {
 		return nil, false, targetState{}, err
 	}
+	currentClient, _, currentState, targetErr := a.setupPKITargetSnapshot()
+	if targetErr != nil || currentClient != client ||
+		!setupPKIRenewalTargetMatches(record.Target, currentState) {
+		return nil, false, targetState{}, errors.New("verified SSH target changed while finalized rotation evidence was being rechecked")
+	}
 	inventory, err := a.fetchRemotePKIInventory(client, useSudo)
 	if err != nil {
 		return nil, false, targetState{}, err
@@ -485,6 +490,11 @@ func (a *setupApp) executeEndpointCertificateRetirement(w http.ResponseWriter, r
 	now := time.Now().UTC()
 	if !record.ExpiresAt.After(now) {
 		writeSetupPKIError(w, http.StatusConflict, errors.New("approved endpoint retirement review expired; create a new review"))
+		return
+	}
+	digest, _, phraseHash, bindingErr := endpointCertificateRetirementApprovalMaterial(endpointCertificateRetirementDigestPayload(record))
+	if bindingErr != nil || digest != record.ReviewDigestSHA256 || phraseHash != record.ApprovalPhraseSHA256 || record.ApprovedAt == nil {
+		writeSetupPKIError(w, http.StatusConflict, errors.New("saved endpoint retirement approval no longer matches its recorded review binding"))
 		return
 	}
 	client, useSudo, _, err := a.endpointRetirementPreflight(record)

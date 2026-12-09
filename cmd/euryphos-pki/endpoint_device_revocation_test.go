@@ -2,7 +2,8 @@
 
 package main
 
-import (\n\t"bytes"
+import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
