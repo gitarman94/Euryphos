@@ -5,6 +5,7 @@ import (
 	"strings"
 )
 
+// inspectExistingDeploymentPayload inspects the prepared deployment payload on the remote target.
 func (a *setupApp) inspectExistingDeploymentPayload(w http.ResponseWriter, r *http.Request) {
 	if a.journal == nil {
 		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable"})
