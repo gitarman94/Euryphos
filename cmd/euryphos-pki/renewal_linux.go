@@ -23,6 +23,7 @@ type renewalCSRResponse struct {
 	PreviousCertificate  pki.CertificateMetadata `json:"previous_certificate"`
 }
 
+// runCreateRenewalCSR creates a certificate request for a staged leaf renewal.
 func runCreateRenewalCSR(args []string) error {
 	if len(args) != 0 {
 		return errors.New("usage: euryphos-pki create-renewal-csr < request.json")
@@ -42,6 +43,7 @@ func runCreateRenewalCSR(args []string) error {
 	return json.NewEncoder(os.Stdout).Encode(result)
 }
 
+// runIssueRenewalCertificate issues the certificate for an approved staged renewal.
 func runIssueRenewalCertificate(args []string) error {
 	if len(args) != 0 {
 		return errors.New("usage: euryphos-pki issue-renewal-certificate < request.json")
@@ -61,6 +63,7 @@ func runIssueRenewalCertificate(args []string) error {
 	return json.NewEncoder(os.Stdout).Encode(metadata)
 }
 
+// runStageRenewalCertificate stages a renewal certificate without replacing the active identity.
 func runStageRenewalCertificate(args []string) error {
 	if len(args) != 0 {
 		return errors.New("usage: euryphos-pki stage-renewal-certificate < request.json")
@@ -80,6 +83,7 @@ func runStageRenewalCertificate(args []string) error {
 	return json.NewEncoder(os.Stdout).Encode(metadata)
 }
 
+// validateRenewalIdentity validates a requested certificate renewal identity.
 func validateRenewalIdentity(identity pki.Identity) error {
 	switch identity.Purpose {
 	case pki.PurposeBrowserHTTPS:
@@ -226,6 +230,7 @@ func stageRenewalCertificate(store *pki.ProtectedStore, request helperRequest, n
 	return metadata, nil
 }
 
+// loadRenewalMaterial loads the staged renewal certificate and private key material.
 func loadRenewalMaterial(store *pki.ProtectedStore, request helperRequest, now time.Time) (pki.PendingLeafMaterial, pki.CertificateMetadata, []byte, error) {
 	var empty pki.PendingLeafMaterial
 	if store == nil {
@@ -257,6 +262,7 @@ func loadRenewalMaterial(store *pki.ProtectedStore, request helperRequest, now t
 	return material, active, trust, nil
 }
 
+// inspectActiveRenewalIdentity inspects the currently active leaf certificate identity.
 func inspectActiveRenewalIdentity(store *pki.ProtectedStore, identity pki.Identity, now time.Time) (pki.CertificateMetadata, []byte, error) {
 	if now.IsZero() {
 		return pki.CertificateMetadata{}, nil, errors.New("renewal validation time is required")
@@ -293,6 +299,7 @@ func inspectActiveRenewalIdentity(store *pki.ProtectedStore, identity pki.Identi
 	return metadata, trust, nil
 }
 
+// validateRenewalCandidate validates the staged renewal against the active identity.
 func validateRenewalCandidate(chain, key, trust []byte, identity pki.Identity, active pki.CertificateMetadata, now time.Time) (pki.CertificateMetadata, error) {
 	metadata, err := pki.ValidateIdentityCertificate(chain, key, trust, identity, now)
 	if err != nil {
@@ -342,6 +349,7 @@ type renewalApprovalDigestPayload struct {
 	ApprovedAt                   time.Time   `json:"approved_at"`
 }
 
+// runInspectRenewal inspects the pending leaf certificate renewal.
 func runInspectRenewal(args []string) error {
 	if len(args) != 0 {
 		return errors.New("usage: euryphos-pki inspect-renewal < request.json")
@@ -361,6 +369,7 @@ func runInspectRenewal(args []string) error {
 	return json.NewEncoder(os.Stdout).Encode(result)
 }
 
+// runApproveRenewal approves a validated staged leaf certificate renewal.
 func runApproveRenewal(args []string) error {
 	if len(args) != 0 {
 		return errors.New("usage: euryphos-pki approve-renewal < request.json")
@@ -380,6 +389,7 @@ func runApproveRenewal(args []string) error {
 	return json.NewEncoder(os.Stdout).Encode(approval)
 }
 
+// inspectLeafRenewal inspects the durable state of a leaf renewal.
 func inspectLeafRenewal(store *pki.ProtectedStore, operationID string, now time.Time) (renewalInspection, error) {
 	var result renewalInspection
 	if store == nil || !pki.ValidPendingLeafOperationID(operationID) || now.IsZero() {
@@ -472,6 +482,7 @@ func inspectLeafRenewal(store *pki.ProtectedStore, operationID string, now time.
 	return result, nil
 }
 
+// approveLeafRenewal records approval for the staged leaf renewal.
 func approveLeafRenewal(store *pki.ProtectedStore, request helperRequest, now time.Time) (pki.PendingLeafApproval, error) {
 	var empty pki.PendingLeafApproval
 	if store == nil || !pki.ValidPendingLeafOperationID(request.OperationID) ||
@@ -525,6 +536,7 @@ func approveLeafRenewal(store *pki.ProtectedStore, request helperRequest, now ti
 	return approval, nil
 }
 
+// renewalApprovalDigest calculates the digest of the renewal approval evidence.
 func renewalApprovalDigest(operationID string, identity pki.Identity, previousFingerprint, candidateFingerprint, serial string, notAfter, approvedAt time.Time) (string, error) {
 	payload := renewalApprovalDigestPayload{
 		Domain: "euryphos-certificate-renewal-approval-v1",
@@ -544,6 +556,7 @@ func renewalApprovalDigest(operationID string, identity pki.Identity, previousFi
 	return strings.ToUpper(hex.EncodeToString(sum[:])), nil
 }
 
+// pkiIdentityEqual checks whether two PKI identities are equivalent.
 func pkiIdentityEqual(left, right pki.Identity) bool {
 	if left.Purpose != right.Purpose || left.Service != right.Service ||
 		left.DeploymentID != right.DeploymentID || left.NodeID != right.NodeID ||
@@ -559,6 +572,7 @@ func pkiIdentityEqual(left, right pki.Identity) bool {
 	return true
 }
 
+// validFingerprintText validates a normalized certificate fingerprint.
 func validFingerprintText(value string) bool {
 	if len(value) != 64 { return false }
 	decoded, err := hex.DecodeString(value)
@@ -566,6 +580,7 @@ func validFingerprintText(value string) bool {
 }
 
 
+// inspectPendingLeafActivation inspects the protected pending leaf activation state.
 func inspectPendingLeafActivation(store *pki.ProtectedStore, material pki.PendingLeafMaterial, activation pki.PendingLeafActivation, now time.Time, result renewalInspection) (renewalInspection, error) {
 	identity := material.Record.Identity
 	if activation.OperationID != result.OperationID ||
