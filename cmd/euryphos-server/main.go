@@ -438,6 +438,9 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("POST /api/v1/actions/{id}/deployments", s.admin(s.createActionDeployment))
 	mux.HandleFunc("POST /api/v1/questions/{id}/deployments", s.admin(s.createQuestionDeployment))
 	mux.HandleFunc("POST /api/v1/tasks/{id}/deployments", s.admin(s.createTaskDeployment))
+	mux.HandleFunc("POST /api/v1/deployments/{id}/activate", s.admin(s.activateTaskDeployment))
+	mux.HandleFunc("GET /api/v1/task-runs", s.admin(s.listTaskRuns))
+	mux.HandleFunc("GET /api/v1/task-runs/{id}", s.admin(s.getTaskRun))
 	mux.HandleFunc("GET /api/v1/deployments", s.admin(s.listDeployments))
 	mux.HandleFunc("GET /api/v1/deployments/{id}", s.admin(s.getDeployment))
 	mux.HandleFunc("GET /api/v1/questions", s.admin(s.listQuestions))
@@ -1398,6 +1401,9 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return err
 		}
+	}
+	if err := migrateTaskExecution(ctx, tx); err != nil {
+		return err
 	}
  	if err := seedActionCatalog(ctx, tx); err != nil {
 		return err
@@ -2999,7 +3005,7 @@ func (s *Server) jobForceCancelResult(w http.ResponseWriter,r *http.Request){
 	if !decode(w,r,&result){return}
 	if err:=validateNATSJobForceCancelResult(result);err!=nil{write(w,http.StatusBadRequest,response{"error":"invalid_force_cancel_result"});return}
 	if result.DeviceID!=r.PathValue("id")||result.JobID!=r.PathValue("job"){write(w,http.StatusBadRequest,response{"error":"force_cancel_result_path_identity_mismatch"});return}
-	status,err:=recordJobForceCancelResult(r.Context(),s.db,r,result)
+	status,err:=s.recordJobForceCancelResult(r.Context(),r,result)
 	if err!=nil{
 		var httpErr *forceCancelHTTPError
 		if errors.As(err,&httpErr){write(w,httpErr.status,response{"error":"force_cancel_result_rejected"});return}
@@ -3009,8 +3015,8 @@ func (s *Server) jobForceCancelResult(w http.ResponseWriter,r *http.Request){
 }
 
 // recordJobForceCancelResult stores a Force Cancel outcome and updates its job state.
-func recordJobForceCancelResult(ctx context.Context,db *sql.DB,request *http.Request,result natsJobForceCancelResultMessage)(string,error){
-	tx,err:=db.BeginTx(ctx,nil);if err!=nil{return "",err};defer tx.Rollback()
+func (s *Server) recordJobForceCancelResult(ctx context.Context,request *http.Request,result natsJobForceCancelResultMessage)(string,error){
+	tx,err:=s.db.BeginTx(ctx,nil);if err!=nil{return "",err};defer tx.Rollback()
 	var expectedMessage,expectedClaim,targetStatus,currentStatus,currentClaim string
 	err=tx.QueryRowContext(ctx,"SELECT t.message_id,t.claim_id,t.status,jt.status,COALESCE(jt.claim_id,'') FROM job_force_cancel_targets t JOIN job_targets jt ON jt.job_id=t.job_id AND jt.device_id=t.device_id WHERE t.request_id=? AND t.job_id=? AND t.device_id=?",result.RequestID,result.JobID,result.DeviceID).Scan(&expectedMessage,&expectedClaim,&targetStatus,&currentStatus,&currentClaim)
 	if errors.Is(err,sql.ErrNoRows){return "",&forceCancelHTTPError{status:http.StatusNotFound}};if err!=nil{return "",err}
@@ -3052,6 +3058,9 @@ func recordJobForceCancelResult(ctx context.Context,db *sql.DB,request *http.Req
 			_,err=tx.ExecContext(ctx,"UPDATE jobs SET status=CASE WHEN EXISTS(SELECT 1 FROM job_targets WHERE job_id=? AND status IN ('queued','received','running')) THEN CASE WHEN EXISTS(SELECT 1 FROM job_targets WHERE job_id=? AND status='running') THEN 'running' ELSE 'queued' END WHEN EXISTS(SELECT 1 FROM job_targets WHERE job_id=? AND status IN ('failed','cancelled','indeterminate','expired')) THEN 'completed_with_errors' ELSE 'completed' END WHERE id=?",result.JobID,result.JobID,result.JobID,result.JobID)
 			if err!=nil{return "",err}
 		}
+	}
+	if result.Outcome=="stopped" {
+		if err:=s.advanceTaskRunForJob(ctx,tx,request,result.JobID,result.DeviceID,"cancelled","force_cancelled");err!=nil{return "",err}
 	}
 	resultJSON,err:=json.Marshal(result);if err!=nil{return "",err}
 	_,err=tx.ExecContext(ctx,"UPDATE job_force_cancel_targets SET status=?,detail=?,result_json=?,updated_at=CURRENT_TIMESTAMP,reconciled_at=CURRENT_TIMESTAMP WHERE request_id=? AND device_id=? AND message_id=?",result.Outcome,result.Detail,string(resultJSON),result.RequestID,result.DeviceID,result.MessageID)
@@ -3100,6 +3109,12 @@ func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 	if err := refreshJobAggregatesForExpiredClaims(r.Context(), tx, expiredJobs); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "job_delivery_expiry_aggregation_failed"})
 		return
+	}
+	for _, jobID := range expiredJobs {
+		if err := s.advanceTaskRunForJob(r.Context(), tx, r, jobID, deviceID, "expired", "delivery_expired"); err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "task_run_expiry_transition_failed"})
+			return
+		}
 	}
 	// Only unaccepted and not-yet-expired receives may return to the queue.
 	// A deadline that elapsed before durable acceptance is terminal; it must
@@ -3362,6 +3377,10 @@ func (s *Server) jobResult(w http.ResponseWriter, r *http.Request) {
 		r.PathValue("job"), r.PathValue("job"), r.PathValue("job"), r.PathValue("job"))
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "job_aggregation_failed"})
+		return
+	}
+	if err := s.advanceTaskRunForJob(r.Context(), tx, r, r.PathValue("job"), r.PathValue("id"), state, in.Error); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "task_run_result_transition_failed"})
 		return
 	}
 	if err := auditEvent(r.Context(), tx, r, "device", r.PathValue("id"), "job.execution.result", in.Status, "job", r.PathValue("job"),
@@ -3825,6 +3844,12 @@ func (s *Server) resolveJobAlert(w http.ResponseWriter, r *http.Request) {
 		ELSE 'completed' END WHERE id=?`, jobID,jobID,jobID,jobID); err != nil {
 		write(w, http.StatusInternalServerError, response{"error":"job_aggregation_failed"})
 		return
+	}
+	if in.Decision == "mark_indeterminate" {
+		if err := s.advanceTaskRunForJob(r.Context(), tx, r, jobID, deviceID, "indeterminate", "Administrator marked execution outcome indeterminate: "+in.Reason); err != nil {
+			write(w, http.StatusInternalServerError, response{"error":"task_run_resolution_transition_failed"})
+			return
+		}
 	}
 	if _, err := tx.ExecContext(r.Context(), `UPDATE job_alerts
 		SET status='resolved',resolved_at=CURRENT_TIMESTAMP,resolved_by='configured-admin',

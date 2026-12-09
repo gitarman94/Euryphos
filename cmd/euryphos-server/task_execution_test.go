@@ -1,0 +1,412 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strconv"
+	"testing"
+	"time"
+)
+
+func readJSONField(t *testing.T, raw json.RawMessage, key string) json.RawMessage {
+	t.Helper()
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	return fields[key]
+}
+
+func readJSONText(t *testing.T, raw json.RawMessage, key string) string {
+	t.Helper()
+	var value string
+	if err := json.Unmarshal(readJSONField(t, raw, key), &value); err != nil {
+		t.Fatal(err)
+	}
+	return value
+}
+
+func createTaskExecutionFixture(t *testing.T, failureMode, actionID string) (*sql.DB, http.Handler, string, string, string) {
+	t.Helper()
+	db := newDeviceTargetTestDB(t)
+	deviceID, token := "task-run-device", "task-run-device-token"
+	insertTargetTestDevice(t, db, deviceID, "approved", "")
+	setTargetTestOSFamily(t, db, deviceID, "linux")
+	setQuestionTestDeviceToken(t, db, deviceID, token)
+	_, questionRevisionID := createDeploymentTestQuestion(t,
+		securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"})))
+
+	var actionRevisionID string
+	if err := db.QueryRow("SELECT id FROM action_revisions WHERE action_id=? AND revision_number=1", actionID).
+		Scan(&actionRevisionID); err != nil {
+		t.Fatalf("load %s Action revision: %v", actionID, err)
+	}
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+	taskBody := fmt.Sprintf(
+		`{"name":"Task run fixture","description":"exercise Task execution","failure_mode":%q,"steps":[{"type":"question","question_revision_id":%q},{"type":"action","action_revision_id":%q}]}`,
+		failureMode, questionRevisionID, actionRevisionID)
+	taskRaw := performRequest(t, handler, http.MethodPost, "/api/v1/tasks", "admin-test-token", taskBody, http.StatusCreated)
+	taskID := readJSONText(t, taskRaw, "task_id")
+	if taskID == "" {
+		t.Fatalf("create Task=%s", taskRaw)
+	}
+	groupID := insertTargetTestGroup(t, db, "Task execution group", "static")
+	addTargetTestMembership(t, db, groupID, deviceID)
+	deploymentBody := fmt.Sprintf(`{"revision_number":1,"device_ids":[%q],"group_ids":[%d]}`, deviceID, groupID)
+	deploymentRaw := performRequest(t, handler, http.MethodPost,
+		"/api/v1/tasks/"+taskID+"/deployments", "admin-test-token", deploymentBody, http.StatusCreated)
+	deploymentID := readJSONText(t, deploymentRaw, "deployment_id")
+	if deploymentID == "" {
+		t.Fatalf("create Task Deployment=%s", deploymentRaw)
+	}
+	return db, handler, deviceID, token, deploymentID
+}
+
+func activateTaskExecutionFixture(t *testing.T, handler http.Handler, deploymentID string) string {
+	t.Helper()
+	raw := performRequest(t, handler, http.MethodPost, "/api/v1/deployments/"+deploymentID+"/activate",
+		"admin-test-token", `{}`, http.StatusAccepted)
+	id := readJSONText(t, raw, "task_run_id")
+	if id == "" || readJSONText(t, raw, "status") != "running" {
+		t.Fatalf("activate Task Deployment=%s", raw)
+	}
+	var count int
+	if err := json.Unmarshal(readJSONField(t, raw, "target_count"), &count); err != nil || count != 1 {
+		t.Fatalf("activation target count response=%s", raw)
+	}
+	return id
+}
+
+func performTaskActionResult(t *testing.T, handler http.Handler, deviceID, token, expectedAction, status string) string {
+	t.Helper()
+	nextRaw := performRequest(t, handler, http.MethodGet,
+		"/api/v1/devices/"+deviceID+"/jobs/next", token, "", http.StatusOK)
+	jobRaw := readJSONField(t, nextRaw, "job")
+	if string(jobRaw) == "null" || len(jobRaw) == 0 {
+		t.Fatalf("expected Task Action Job, got %s", nextRaw)
+	}
+	jobID := readJSONText(t, jobRaw, "id")
+	action := readJSONText(t, jobRaw, "action")
+	claimID := readJSONText(t, jobRaw, "claim_id")
+	if action != expectedAction || len(claimID) != 36 {
+		t.Fatalf("Task Action Job claim=%s action=%s", nextRaw, action)
+	}
+	acceptance, _ := json.Marshal(map[string]any{
+		"claim_id": claimID, "acceptance_id": uuid(),
+		"accepted_at": time.Now().UTC().Format(time.RFC3339Nano),
+	})
+	performRequest(t, handler, http.MethodPost,
+		"/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/accept", token, string(acceptance), http.StatusOK)
+	started, _ := json.Marshal(map[string]any{"claim_id": claimID, "status": "started"})
+	performRequest(t, handler, http.MethodPost,
+		"/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/result", token, string(started), http.StatusOK)
+	terminal, _ := json.Marshal(map[string]any{"claim_id": claimID, "status": status,
+		"result": map[string]any{"message": "Task Action complete"}})
+	performRequest(t, handler, http.MethodPost,
+		"/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/result", token, string(terminal), http.StatusOK)
+	return jobID
+}
+
+func TestTaskDeploymentActivationRunsPinnedStepsThroughJobs(t *testing.T) {
+	db, handler, deviceID, token, deploymentID := createTaskExecutionFixture(t, "stop_on_error", "patch.scan")
+	runID := activateTaskExecutionFixture(t, handler, deploymentID)
+
+	deploymentRaw := performRequest(t, handler, http.MethodGet, "/api/v1/deployments/"+deploymentID,
+		"admin-test-token", "", http.StatusOK)
+	deploymentView := readJSONField(t, deploymentRaw, "deployment")
+	var executionStarted bool
+	if err := json.Unmarshal(readJSONField(t, deploymentView, "execution_started"), &executionStarted); err != nil ||
+		!executionStarted || readJSONText(t, deploymentView, "task_run_id") != runID {
+		t.Fatalf("Deployment did not expose its active Task run: %s", deploymentRaw)
+	}
+
+	var firstJobID string
+	if err := db.QueryRow("SELECT current_job_id FROM task_run_targets WHERE run_id=? AND device_id=?",
+		runID, deviceID).Scan(&firstJobID); err != nil || firstJobID == "" {
+		t.Fatalf("read first Task Job=%q err=%v", firstJobID, err)
+	}
+	var firstAction string
+	if err := db.QueryRow("SELECT action FROM jobs WHERE id=?", firstJobID).Scan(&firstAction); err != nil || firstAction != "inventory.refresh" {
+		t.Fatalf("first Task step Job action=%q err=%v", firstAction, err)
+	}
+	var sourceCount, groupCount, dispatchCount int
+	if err := db.QueryRow("SELECT count(*) FROM job_target_sources WHERE job_id=?", firstJobID).Scan(&sourceCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT count(*) FROM job_group_targets WHERE job_id=?", firstJobID).Scan(&groupCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT count(*) FROM question_dispatches WHERE job_id=?", firstJobID).Scan(&dispatchCount); err != nil {
+		t.Fatal(err)
+	}
+	if sourceCount != 2 || groupCount != 1 || dispatchCount != 1 {
+		t.Fatalf("first Task Job source/group/Question dispatch counts=%d/%d/%d", sourceCount, groupCount, dispatchCount)
+	}
+
+	performQuestionInventoryRefreshResult(t, handler, deviceID, token, firstJobID, "succeeded", true)
+	secondJobID := performTaskActionResult(t, handler, deviceID, token, "patch.scan", "succeeded")
+	if secondJobID == firstJobID {
+		t.Fatal("Task reused one Job for multiple steps")
+	}
+	var runStatus, targetStatus string
+	if err := db.QueryRow("SELECT status FROM task_runs WHERE id=?", runID).Scan(&runStatus); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT status FROM task_run_targets WHERE run_id=? AND device_id=?", runID, deviceID).Scan(&targetStatus); err != nil {
+		t.Fatal(err)
+	}
+	if runStatus != "completed" || targetStatus != "completed" {
+		t.Fatalf("Task final statuses run=%q target=%q", runStatus, targetStatus)
+	}
+	var stepCount int
+	if err := db.QueryRow("SELECT count(*) FROM task_run_steps WHERE run_id=? AND device_id=?", runID, deviceID).Scan(&stepCount); err != nil || stepCount != 2 {
+		t.Fatalf("Task step history count=%d err=%v", stepCount, err)
+	}
+	detail := performRequest(t, handler, http.MethodGet, "/api/v1/task-runs/"+runID+"?page_size=10",
+		"admin-test-token", "", http.StatusOK)
+	taskRun := readJSONField(t, detail, "task_run")
+	if readJSONText(t, taskRun, "status") != "completed" {
+		t.Fatalf("Task run API status=%s", detail)
+	}
+	targets := readJSONField(t, detail, "targets")
+	var targetItems []json.RawMessage
+	if err := json.Unmarshal(targets, &targetItems); err != nil || len(targetItems) != 1 {
+		t.Fatalf("Task run target detail=%s err=%v", detail, err)
+	}
+	steps := readJSONField(t, targetItems[0], "steps")
+	var stepItems []json.RawMessage
+	if err := json.Unmarshal(steps, &stepItems); err != nil || len(stepItems) != 2 {
+		t.Fatalf("Task run step detail=%s err=%v", detail, err)
+	}
+	if readJSONText(t, stepItems[0], "status") != "succeeded" ||
+		readJSONText(t, stepItems[0], "question_revision_id") == "" ||
+		readJSONText(t, stepItems[0], "question_dispatch_id") == "" ||
+		readJSONText(t, stepItems[1], "status") != "succeeded" ||
+		readJSONText(t, stepItems[1], "action_revision_id") == "" {
+		t.Fatalf("Task step history did not preserve revision pins/status: %s", detail)
+	}
+	sources := readJSONField(t, targetItems[0], "target_sources")
+	var sourceItems []json.RawMessage
+	if err := json.Unmarshal(sources, &sourceItems); err != nil || len(sourceItems) != 2 {
+		t.Fatalf("Task run target provenance=%s err=%v", detail, err)
+	}
+
+	replay := performRequest(t, handler, http.MethodPost, "/api/v1/deployments/"+deploymentID+"/activate",
+		"admin-test-token", `{}`, http.StatusOK)
+	if readJSONText(t, replay, "task_run_id") != runID {
+		t.Fatalf("idempotent activation=%s", replay)
+	}
+	var alreadyStarted bool
+	if err := json.Unmarshal(readJSONField(t, replay, "already_started"), &alreadyStarted); err != nil || !alreadyStarted {
+		t.Fatalf("activation replay was not identified: %s", replay)
+	}
+	if err := db.QueryRow("SELECT count(*) FROM task_run_steps WHERE run_id=?", runID).Scan(&stepCount); err != nil || stepCount != 2 {
+		t.Fatalf("activation replay duplicated Task step history: count=%d err=%v", stepCount, err)
+	}
+}
+
+func TestTaskFailureModesControlPerDeviceStepProgression(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode string
+		wantSteps int
+	}{
+		{name:"stop_on_error",mode:"stop_on_error",wantSteps:1},
+		{name:"continue_on_failure",mode:"continue_on_failure",wantSteps:2},
+	} {
+		t.Run(tc.name,func(t *testing.T){
+			db,handler,deviceID,token,deploymentID:=createTaskExecutionFixture(t,tc.mode,"patch.scan")
+			runID:=activateTaskExecutionFixture(t,handler,deploymentID)
+			var firstJobID string
+			if err:=db.QueryRow("SELECT current_job_id FROM task_run_targets WHERE run_id=? AND device_id=?",runID,deviceID).Scan(&firstJobID);err!=nil{t.Fatal(err)}
+			performQuestionInventoryRefreshResult(t,handler,deviceID,token,firstJobID,"failed",false)
+			if tc.mode=="continue_on_failure" {
+				performTaskActionResult(t,handler,deviceID,token,"patch.scan","succeeded")
+			} else {
+				next:=performRequest(t,handler,http.MethodGet,"/api/v1/devices/"+deviceID+"/jobs/next",token,"",http.StatusOK)
+				if string(readJSONField(t,next,"job"))!="null"{t.Fatalf("stop_on_error dispatched a later step: %s",next)}
+			}
+			var stepCount int
+			if err:=db.QueryRow("SELECT count(*) FROM task_run_steps WHERE run_id=?",runID).Scan(&stepCount);err!=nil{t.Fatal(err)}
+			var runStatus,targetStatus string
+			if err:=db.QueryRow("SELECT status FROM task_runs WHERE id=?",runID).Scan(&runStatus);err!=nil{t.Fatal(err)}
+			if err:=db.QueryRow("SELECT status FROM task_run_targets WHERE run_id=? AND device_id=?",runID,deviceID).Scan(&targetStatus);err!=nil{t.Fatal(err)}
+			if stepCount!=tc.wantSteps||runStatus!="completed_with_errors"||targetStatus!="completed_with_errors"{
+				t.Fatalf("failure mode=%s steps=%d run=%s target=%s",tc.mode,stepCount,runStatus,targetStatus)
+			}
+		})
+	}
+}
+
+func TestTaskActivationFailsClosedWhenActionPayloadIsRequired(t *testing.T) {
+	db:=newDeviceTargetTestDB(t)
+	insertTargetTestDevice(t,db,"task-service-device","approved","")
+	setTargetTestOSFamily(t,db,"task-service-device","linux")
+	handler:=securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
+	var serviceRevision string
+	if err:=db.QueryRow("SELECT id FROM action_revisions WHERE action_id='service.control' AND revision_number=1").Scan(&serviceRevision);err!=nil{t.Fatal(err)}
+	body:=fmt.Sprintf(`{"name":"Service operation","failure_mode":"stop_on_error","steps":[{"type":"action","action_revision_id":%q}]}`,serviceRevision)
+	created:=performRequest(t,handler,http.MethodPost,"/api/v1/tasks","admin-test-token",body,http.StatusCreated)
+	taskID:=readJSONText(t,created,"task_id")
+	plan:=performRequest(t,handler,http.MethodPost,"/api/v1/tasks/"+taskID+"/deployments","admin-test-token",
+		`{"revision_number":1,"device_ids":["task-service-device"]}`,http.StatusCreated)
+	deploymentID:=readJSONText(t,plan,"deployment_id")
+	performRequest(t,handler,http.MethodPost,"/api/v1/deployments/"+deploymentID+"/activate","admin-test-token",
+		`{}`,http.StatusConflict)
+	var runCount,jobCount int
+	if err:=db.QueryRow("SELECT count(*) FROM task_runs").Scan(&runCount);err!=nil{t.Fatal(err)}
+	if err:=db.QueryRow("SELECT count(*) FROM jobs").Scan(&jobCount);err!=nil{t.Fatal(err)}
+	if runCount!=0||jobCount!=0{t.Fatalf("unsupported payload created work: TaskRuns=%d Jobs=%d",runCount,jobCount)}
+}
+
+func TestTaskExecutionSchemaVersionAndRepeatableUpgrade(t *testing.T) {
+	db:=newDeviceTargetTestDB(t)
+	if err:=migrate(t.Context(),db);err!=nil{t.Fatalf("repeat schema migration: %v",err)}
+	var version int
+	if err:=db.QueryRow("SELECT max(version) FROM schema_migrations").Scan(&version);err!=nil||version<32{
+		t.Fatalf("schema version=%d err=%v",version,err)
+	}
+	for _,table:=range []string{"task_runs","task_run_targets","task_run_steps"}{
+		var count int
+		if err:=db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table).Scan(&count);err!=nil||count!=1{
+			t.Fatalf("table %s count=%d err=%v",table,count,err)
+		}
+	}
+}
+
+
+func TestTaskExecutionHonorsFailureModeWhenUnacceptedStepExpires(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		mode              string
+		wantStepCount     int
+		wantRunStatus     string
+		wantNextJobAction string
+	}{
+		{name: "stop_on_error", mode: "stop_on_error", wantStepCount: 1, wantRunStatus: "completed_with_errors"},
+		{name: "continue_on_failure", mode: "continue_on_failure", wantStepCount: 2, wantRunStatus: "running", wantNextJobAction: "patch.scan"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, handler, deviceID, token, deploymentID := createTaskExecutionFixture(t, tc.mode, "patch.scan")
+			runID := activateTaskExecutionFixture(t, handler, deploymentID)
+			var firstJobID string
+			if err := db.QueryRow("SELECT current_job_id FROM task_run_targets WHERE run_id=? AND device_id=?",
+				runID, deviceID).Scan(&firstJobID); err != nil {
+				t.Fatal(err)
+			}
+			const claimID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+			expiredAt := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano)
+			if _, err := db.Exec(`UPDATE job_targets SET status='received',claim_id=?,attempt_count=1,
+				delivery_expires_at=? WHERE job_id=? AND device_id=?`, claimID, expiredAt, firstJobID, deviceID); err != nil {
+				t.Fatal(err)
+			}
+
+			next := performRequest(t, handler, http.MethodGet,
+				"/api/v1/devices/"+deviceID+"/jobs/next", token, "", http.StatusOK)
+			nextJob := readJSONField(t, next, "job")
+			if tc.wantNextJobAction == "" {
+				if string(nextJob) != "null" {
+					t.Fatalf("stop_on_error reissued work after delivery expiry: %s", next)
+				}
+			} else {
+				if string(nextJob) == "null" || readJSONText(t, nextJob, "action") != tc.wantNextJobAction {
+					t.Fatalf("continue_on_failure did not dispatch the next Task step: %s", next)
+				}
+			}
+
+			var targetStatus, runStatus, firstStepStatus string
+			if err := db.QueryRow("SELECT status FROM task_run_targets WHERE run_id=? AND device_id=?",
+				runID, deviceID).Scan(&targetStatus); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.QueryRow("SELECT status FROM task_runs WHERE id=?", runID).Scan(&runStatus); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.QueryRow("SELECT status FROM task_run_steps WHERE run_id=? AND device_id=? AND step_number=1",
+				runID, deviceID).Scan(&firstStepStatus); err != nil {
+				t.Fatal(err)
+			}
+			var stepCount int
+			if err := db.QueryRow("SELECT count(*) FROM task_run_steps WHERE run_id=?", runID).Scan(&stepCount); err != nil {
+				t.Fatal(err)
+			}
+			if stepCount != tc.wantStepCount || runStatus != tc.wantRunStatus || firstStepStatus != "expired" {
+				t.Fatalf("expiry progression: step_count=%d run=%s target=%s first_step=%s",
+					stepCount, runStatus, targetStatus, firstStepStatus)
+			}
+			if tc.mode == "stop_on_error" && targetStatus != "completed_with_errors" {
+				t.Fatalf("stop_on_error target status=%s", targetStatus)
+			}
+			if tc.mode == "continue_on_failure" && targetStatus != "queued" {
+				t.Fatalf("continue_on_failure target status=%s", targetStatus)
+			}
+		})
+	}
+}
+
+
+func TestTaskExecutionTerminatesWhenAdministratorMarksJobIndeterminate(t *testing.T) {
+	db, handler, deviceID, token, deploymentID := createTaskExecutionFixture(t, "continue_on_failure", "patch.scan")
+	runID := activateTaskExecutionFixture(t, handler, deploymentID)
+	next := performRequest(t, handler, http.MethodGet,
+		"/api/v1/devices/"+deviceID+"/jobs/next", token, "", http.StatusOK)
+	job := readJSONField(t, next, "job")
+	jobID := readJSONText(t, job, "id")
+	claimID := readJSONText(t, job, "claim_id")
+	if jobID == "" || claimID == "" {
+		t.Fatalf("Task step Job was not claimed: %s", next)
+	}
+	accepted, _ := json.Marshal(map[string]any{
+		"claim_id": claimID, "acceptance_id": uuid(),
+		"accepted_at": time.Now().UTC().Format(time.RFC3339Nano),
+	})
+	performRequest(t, handler, http.MethodPost,
+		"/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/accept", token, string(accepted), http.StatusOK)
+	started, _ := json.Marshal(map[string]any{"claim_id": claimID, "status": "started"})
+	performRequest(t, handler, http.MethodPost,
+		"/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/result", token, string(started), http.StatusOK)
+	if _, err := db.Exec("UPDATE job_targets SET updated_at=datetime('now','-5 minutes') WHERE job_id=? AND device_id=?",
+		jobID, deviceID); err != nil {
+		t.Fatal(err)
+	}
+
+	alertHandler := securityHeaders(routes(&Server{
+		db: db, testAdminToken: "admin-test-token", jobStaleAfter: time.Minute,
+	}))
+	alertID, alertClaimID, _ := requestJobAlertQueue(t, alertHandler)
+	if alertClaimID != claimID {
+		t.Fatalf("stale Job alert claim=%q, want %q", alertClaimID, claimID)
+	}
+	body := fmt.Sprintf(`{"decision":"mark_indeterminate","expected_claim_id":%q,"reason":"Execution could not be verified.","confirm":true}`, claimID)
+	performRequest(t, alertHandler, http.MethodPost,
+		"/api/v1/job-alerts/"+strconv.FormatInt(alertID, 10)+"/resolve",
+		"admin-test-token", body, http.StatusOK)
+
+	var runStatus, targetStatus, stepStatus string
+	if err := db.QueryRow("SELECT status FROM task_runs WHERE id=?", runID).Scan(&runStatus); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT status FROM task_run_targets WHERE run_id=? AND device_id=?",
+		runID, deviceID).Scan(&targetStatus); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT status FROM task_run_steps WHERE run_id=? AND device_id=? AND step_number=1",
+		runID, deviceID).Scan(&stepStatus); err != nil {
+		t.Fatal(err)
+	}
+	if runStatus != "indeterminate" || targetStatus != "indeterminate" || stepStatus != "indeterminate" {
+		t.Fatalf("administrator decision did not terminate Task state: run=%s target=%s step=%s",
+			runStatus, targetStatus, stepStatus)
+	}
+	next = performRequest(t, handler, http.MethodGet,
+		"/api/v1/devices/"+deviceID+"/jobs/next", token, "", http.StatusOK)
+	if string(readJSONField(t, next, "job")) != "null" {
+		t.Fatalf("Task dispatched another step after indeterminate resolution: %s", next)
+	}
+	var stepCount int
+	if err := db.QueryRow("SELECT count(*) FROM task_run_steps WHERE run_id=?", runID).Scan(&stepCount); err != nil || stepCount != 1 {
+		t.Fatalf("indeterminate Task created later steps: count=%d err=%v", stepCount, err)
+	}
+}

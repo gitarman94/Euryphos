@@ -190,20 +190,21 @@ func (s *Server) createActionDeployment(w http.ResponseWriter, r *http.Request) 
 
 // listDeployments returns the most recent immutable deployment target plans.
 func (s *Server) listDeployments(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.db.QueryContext(r.Context(), "SELECT d.id,d.object_type,d.object_id,d.object_name,d.object_revision_id,d.revision_number,d.status,d.created_by,d.created_at,d.target_resolved_at,COUNT(DISTINCT t.device_id),COUNT(DISTINCT g.group_id) FROM deployments d LEFT JOIN deployment_targets t ON t.deployment_id=d.id LEFT JOIN deployment_group_targets g ON g.deployment_id=d.id GROUP BY d.id ORDER BY d.created_at DESC,d.id LIMIT 100")
+	rows, err := s.db.QueryContext(r.Context(), "SELECT d.id,d.object_type,d.object_id,d.object_name,d.object_revision_id,d.revision_number,d.status,d.created_by,d.created_at,d.target_resolved_at,COUNT(DISTINCT t.device_id),COUNT(DISTINCT g.group_id),COALESCE((SELECT tr.id FROM task_runs tr WHERE tr.deployment_id=d.id),''),EXISTS(SELECT 1 FROM task_runs tr WHERE tr.deployment_id=d.id) FROM deployments d LEFT JOIN deployment_targets t ON t.deployment_id=d.id LEFT JOIN deployment_group_targets g ON g.deployment_id=d.id GROUP BY d.id ORDER BY d.created_at DESC,d.id LIMIT 100")
 	if err != nil { write(w, http.StatusInternalServerError, response{"error": "deployment_list_failed"}); return }
 	defer rows.Close()
 	items := make([]map[string]any, 0)
 	for rows.Next() {
-		var id, objectType, objectID, objectName, revisionID, status, createdBy, createdAt, resolvedAt string
+		var id, objectType, objectID, objectName, revisionID, status, createdBy, createdAt, resolvedAt, taskRunID string
 		var revisionNumber, targetCount, groupCount int64
-		if err := rows.Scan(&id, &objectType, &objectID, &objectName, &revisionID, &revisionNumber, &status, &createdBy, &createdAt, &resolvedAt, &targetCount, &groupCount); err != nil {
+		var executionStarted int
+		if err := rows.Scan(&id, &objectType, &objectID, &objectName, &revisionID, &revisionNumber, &status, &createdBy, &createdAt, &resolvedAt, &targetCount, &groupCount, &taskRunID, &executionStarted); err != nil {
 			write(w, http.StatusInternalServerError, response{"error": "deployment_list_failed"}); return
 		}
 		items = append(items, map[string]any{"id": id, "object_type": objectType, "object_id": objectID, "object_name": objectName,
 			"object_revision_id": revisionID, "revision_number": revisionNumber, "status": status, "created_by": createdBy,
 			"created_at": createdAt, "target_resolved_at": resolvedAt, "target_count": targetCount, "group_count": groupCount,
-			"execution_started": false})
+			"execution_started": executionStarted != 0, "task_run_id": taskRunID})
 	}
 	if err := rows.Err(); err != nil { write(w, http.StatusInternalServerError, response{"error": "deployment_list_failed"}); return }
 	write(w, http.StatusOK, response{"items": items, "count": len(items), "limit": 100})
@@ -213,8 +214,9 @@ func (s *Server) getDeployment(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(r.PathValue("id"))
 	var objectType, objectID, objectName, revisionID, status, createdBy, createdAt, resolvedAt string
 	var revisionNumber int64
-	if err := s.db.QueryRowContext(r.Context(), "SELECT object_type,object_id,object_name,object_revision_id,revision_number,status,created_by,created_at,target_resolved_at FROM deployments WHERE id=?", id).
-		Scan(&objectType, &objectID, &objectName, &revisionID, &revisionNumber, &status, &createdBy, &createdAt, &resolvedAt); err != nil {
+	var taskRunID string
+	if err := s.db.QueryRowContext(r.Context(), "SELECT object_type,object_id,object_name,object_revision_id,revision_number,status,created_by,created_at,target_resolved_at,COALESCE((SELECT tr.id FROM task_runs tr WHERE tr.deployment_id=deployments.id),'') FROM deployments WHERE id=?", id).
+		Scan(&objectType, &objectID, &objectName, &revisionID, &revisionNumber, &status, &createdBy, &createdAt, &resolvedAt, &taskRunID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) { write(w, http.StatusNotFound, response{"error": "deployment_not_found"}) } else { write(w, http.StatusInternalServerError, response{"error": "deployment_read_failed"}) }
 		return
 	}
@@ -256,7 +258,7 @@ func (s *Server) getDeployment(w http.ResponseWriter, r *http.Request) {
 		"deployment": map[string]any{"id": id, "object_type": objectType, "object_id": objectID, "object_name": objectName,
 			"object_revision_id": revisionID, "revision_number": revisionNumber, "status": status, "created_by": createdBy,
 			"created_at": createdAt, "target_resolved_at": resolvedAt, "target_count": len(targets), "group_count": len(groups),
-			"execution_started": false},
+			"execution_started": taskRunID != "", "task_run_id": taskRunID},
 		"groups": groups, "targets": targets,
 	})
 }
