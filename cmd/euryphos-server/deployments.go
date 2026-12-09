@@ -190,13 +190,7 @@ func (s *Server) createActionDeployment(w http.ResponseWriter, r *http.Request) 
 
 // listDeployments returns the most recent immutable deployment target plans.
 func (s *Server) listDeployments(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.db.QueryContext(r.Context(), "SELECT d.id,d.object_type,d.object_id,d.object_name,d.object_revision_id,d.revision_number,d.status,d.created_by,d.created_at,d.target_resolved_at,COUNT(DISTINCT t.device_id),COUNT(DISTINCT g.group_id),
-		COALESCE((SELECT tr.id FROM task_runs tr WHERE tr.deployment_id=d.id),''),
-		COALESCE((SELECT ad.id FROM action_deployment_dispatches ad WHERE ad.deployment_id=d.id),''),
-		COALESCE((SELECT ad.job_id FROM action_deployment_dispatches ad WHERE ad.deployment_id=d.id),''),
-		COALESCE((SELECT j.status FROM action_deployment_dispatches ad JOIN jobs j ON j.id=ad.job_id WHERE ad.deployment_id=d.id),''),
-		CASE WHEN EXISTS(SELECT 1 FROM task_runs tr WHERE tr.deployment_id=d.id)
-			OR EXISTS(SELECT 1 FROM action_deployment_dispatches ad WHERE ad.deployment_id=d.id) THEN 1 ELSE 0 END FROM deployments d LEFT JOIN deployment_targets t ON t.deployment_id=d.id LEFT JOIN deployment_group_targets g ON g.deployment_id=d.id GROUP BY d.id ORDER BY d.created_at DESC,d.id LIMIT 100")
+	rows, err := s.db.QueryContext(r.Context(), "SELECT d.id,d.object_type,d.object_id,d.object_name,d.object_revision_id,d.revision_number,d.status,d.created_by,d.created_at,d.target_resolved_at,COUNT(DISTINCT t.device_id),COUNT(DISTINCT g.group_id),COALESCE((SELECT tr.id FROM task_runs tr WHERE tr.deployment_id=d.id),''),COALESCE((SELECT ad.id FROM action_deployment_dispatches ad WHERE ad.deployment_id=d.id),''),COALESCE((SELECT ad.job_id FROM action_deployment_dispatches ad WHERE ad.deployment_id=d.id),''),COALESCE((SELECT j.status FROM action_deployment_dispatches ad JOIN jobs j ON j.id=ad.job_id WHERE ad.deployment_id=d.id),''),CASE WHEN EXISTS(SELECT 1 FROM task_runs tr WHERE tr.deployment_id=d.id) OR EXISTS(SELECT 1 FROM action_deployment_dispatches ad WHERE ad.deployment_id=d.id) THEN 1 ELSE 0 END FROM deployments d LEFT JOIN deployment_targets t ON t.deployment_id=d.id LEFT JOIN deployment_group_targets g ON g.deployment_id=d.id GROUP BY d.id ORDER BY d.created_at DESC,d.id LIMIT 100")
 	if err != nil { write(w, http.StatusInternalServerError, response{"error": "deployment_list_failed"}); return }
 	defer rows.Close()
 	items := make([]map[string]any, 0)
