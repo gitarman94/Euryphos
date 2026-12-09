@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"fmt"
+	"math/big"
 	"net"
 	"os"
 	"os/exec"
@@ -90,6 +92,12 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	clientChain := append(append([]byte(nil), clientLeaf...), intermediateCertificate...)
+
+	initialCRL, err := pki.CreateCertificateRevocationList(
+		intermediateCertificate, intermediateRequest.PrivateKeyPEM, nil,
+		big.NewInt(1), now.Add(-time.Minute), now.Add(24*time.Hour),
+	)
+	if err != nil { t.Fatal(err) }
 
 	dir := t.TempDir()
 	serverCertPath := filepath.Join(dir, "server.crt")
@@ -230,6 +238,9 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 		ClientCertificatePEM: clientChain,
 		ClientPrivateKeyPEM: clientRequest.PrivateKeyPEM,
 		TrustedRootsPEM: root.CertificatePEM,
+		ReadRevocationMaterial: func() ([]byte, []byte, error) {
+			return intermediateCertificate, initialCRL, nil
+		},
 	}
 	connection, err := ConnectAndProbe(clientConfig)
 	if err != nil {
@@ -244,6 +255,51 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 	}
 	if negotiated.CurveID != tls.SecP384r1MLKEM1024 {
 		t.Fatalf("NATS negotiated key-exchange group %s, want P-384 + ML-KEM-1024", negotiated.CurveID)
+	}
+
+	// A newly issued CRL must be read on the next TLS handshake, not pinned
+	// when the Master NATS TLS config was first constructed.
+	serverLeafBlock, _ := pem.Decode(serverLeaf)
+	serverLeafCertificate, err := x509.ParseCertificate(serverLeafBlock.Bytes)
+	if err != nil { t.Fatal(err) }
+	revokedBrokerCRL, err := pki.CreateCertificateRevocationList(
+		intermediateCertificate, intermediateRequest.PrivateKeyPEM,
+		[]pki.RevokedCertificate{{
+			SerialNumber: serverLeafCertificate.SerialNumber,
+			RevocationTime: now.Add(-time.Minute),
+			ReasonCode: 1,
+		}},
+		big.NewInt(2), now.Add(-time.Minute), now.Add(24*time.Hour),
+	)
+	if err != nil { t.Fatal(err) }
+	revokedBrokerConfig := clientConfig
+	revokedBrokerConfig.ReadRevocationMaterial = func() ([]byte, []byte, error) {
+		return intermediateCertificate, revokedBrokerCRL, nil
+	}
+	if rejected, err := ConnectAndProbe(revokedBrokerConfig); err == nil {
+		if rejected != nil { rejected.Close() }
+		t.Fatal("Master accepted a NATS broker certificate revoked by the current CRL")
+	}
+	clientLeafBlock, _ := pem.Decode(clientLeaf)
+	clientLeafCertificate, err := x509.ParseCertificate(clientLeafBlock.Bytes)
+	if err != nil { t.Fatal(err) }
+	revokedMasterCRL, err := pki.CreateCertificateRevocationList(
+		intermediateCertificate, intermediateRequest.PrivateKeyPEM,
+		[]pki.RevokedCertificate{{
+			SerialNumber: clientLeafCertificate.SerialNumber,
+			RevocationTime: now.Add(-time.Minute),
+			ReasonCode: 1,
+		}},
+		big.NewInt(3), now.Add(-time.Minute), now.Add(24*time.Hour),
+	)
+	if err != nil { t.Fatal(err) }
+	revokedMasterConfig := clientConfig
+	revokedMasterConfig.ReadRevocationMaterial = func() ([]byte, []byte, error) {
+		return intermediateCertificate, revokedMasterCRL, nil
+	}
+	if rejected, err := ConnectAndProbe(revokedMasterConfig); err == nil {
+		if rejected != nil { rejected.Close() }
+		t.Fatal("Master used its own client certificate after it was listed as revoked")
 	}
 	defer connection.Close()
 

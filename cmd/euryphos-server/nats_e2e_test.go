@@ -228,6 +228,15 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	waitForNATSListener(t, nativePort, brokerWait, &brokerExited, &brokerOutput)
 	waitForNATSListener(t, websocketPort, brokerWait, &brokerExited, &brokerOutput)
 
+	crlNow := time.Now().UTC()
+	initialDeviceCRL, err := pki.CreateCertificateRevocationList(
+		intermediateCertificate, intermediateRequest.PrivateKeyPEM, nil,
+		big.NewInt(1), crlNow.Add(-time.Minute), crlNow.Add(24*time.Hour),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	masterTLS, err := natsclient.NewTLSConfig(natsclient.Config{
 		DeploymentID: deploymentID,
 		NodeID: nodeID,
@@ -239,6 +248,9 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		ClientCertificatePEM: masterChain,
 		ClientPrivateKeyPEM: masterRequest.PrivateKeyPEM,
 		TrustedRootsPEM: root.CertificatePEM,
+		ReadRevocationMaterial: func() ([]byte, []byte, error) {
+			return intermediateCertificate, initialDeviceCRL, nil
+		},
 	})
 	if err != nil {
 		authIssuer.Wipe()
@@ -281,14 +293,6 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 			return nil, err
 		}
 		return append(append([]byte(nil), leafPEM...), intermediateCertificate...), nil
-	}
-	crlNow := time.Now().UTC()
-	initialDeviceCRL, err := pki.CreateCertificateRevocationList(
-		intermediateCertificate, intermediateRequest.PrivateKeyPEM, nil,
-		big.NewInt(1), crlNow.Add(-time.Minute), crlNow.Add(24*time.Hour),
-	)
-	if err != nil {
-		t.Fatal(err)
 	}
 	server := &Server{
 		db: db,

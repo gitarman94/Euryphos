@@ -44,6 +44,10 @@ type Config struct {
 	ClientCertificatePEM []byte
 	ClientPrivateKeyPEM []byte
 	TrustedRootsPEM []byte
+	// ReadRevocationMaterial returns the currently installed direct issuing
+	// intermediate and signed CRL. It is called on every TLS handshake so a
+	// protected CRL replacement applies to subsequent connections/reconnects.
+	ReadRevocationMaterial func() (issuerCertificatePEM, crlPEM []byte, err error)
 }
 
 // ValidateConnectionSettings validates endpoint and exact broker-identity
@@ -88,6 +92,28 @@ func NewTLSConfig(config Config) (*tls.Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load Master-to-NATS client certificate and key: %w", err)
 	}
+	if config.ReadRevocationMaterial == nil {
+		return nil, errors.New("Master-to-NATS TLS requires a protected current CRL material reader")
+	}
+	issuerPEM, crlPEM, err := config.ReadRevocationMaterial()
+	if err != nil {
+		return nil, fmt.Errorf("read current protected CRL material: %w", err)
+	}
+	if len(certificate.Certificate) < 2 {
+		return nil, errors.New("Master-to-NATS client certificate chain is missing its direct issuing intermediate")
+	}
+	clientLeaf, err := x509.ParseCertificate(certificate.Certificate[0])
+	if err != nil {
+		return nil, fmt.Errorf("parse Master-to-NATS client leaf: %w", err)
+	}
+	clientIssuer, err := x509.ParseCertificate(certificate.Certificate[1])
+	if err != nil {
+		return nil, fmt.Errorf("parse Master-to-NATS client issuer: %w", err)
+	}
+	now := time.Now().UTC()
+	if err := verifyCertificateRevocation(clientLeaf, clientIssuer, issuerPEM, crlPEM, now); err != nil {
+		return nil, fmt.Errorf("Master-to-NATS client certificate failed current CRL validation: %w", err)
+	}
 	allowed := make(map[string]struct{}, len(config.BrokerIdentities))
 	for _, uri := range config.BrokerIdentities {
 		allowed[uri] = struct{}{}
@@ -106,9 +132,53 @@ func NewTLSConfig(config Config) (*tls.Config, error) {
 		// adds the exact broker SPIFFE identity check; it does not replace TLS verification.
 		InsecureSkipVerify: false,
 		VerifyConnection: func(state tls.ConnectionState) error {
-			return verifyBrokerCertificate(state.PeerCertificates, roots, allowed, time.Now().UTC())
+			now := time.Now().UTC()
+			currentIssuerPEM, currentCRLPEM, err := config.ReadRevocationMaterial()
+			if err != nil {
+				return fmt.Errorf("read current protected CRL material for NATS TLS handshake: %w", err)
+			}
+			if err := verifyCertificateRevocation(clientLeaf, clientIssuer, currentIssuerPEM, currentCRLPEM, now); err != nil {
+				return fmt.Errorf("Master-to-NATS client certificate failed current CRL validation: %w", err)
+			}
+			if err := verifyBrokerCertificate(state.PeerCertificates, roots, allowed, now); err != nil {
+				return err
+			}
+			if len(state.PeerCertificates) < 2 {
+				return errors.New("NATS broker certificate chain is missing its direct issuing intermediate")
+			}
+			return verifyCertificateRevocation(state.PeerCertificates[0], state.PeerCertificates[1], currentIssuerPEM, currentCRLPEM, now)
 		},
 	}, nil
+}
+
+
+
+// verifyCertificateRevocation binds a leaf to the currently installed direct
+// issuer and then validates the signed, current CRL for that exact leaf.
+func verifyCertificateRevocation(
+	leaf, chainIssuer *x509.Certificate,
+	installedIssuerPEM, crlPEM []byte,
+	now time.Time,
+) error {
+	if leaf == nil || chainIssuer == nil {
+		return errors.New("certificate or direct issuer is missing for CRL validation")
+	}
+	block, rest := pem.Decode(installedIssuerPEM)
+	if block == nil || block.Type != "CERTIFICATE" || len(bytes.TrimSpace(rest)) != 0 {
+		return errors.New("installed CRL issuer certificate is malformed")
+	}
+	installedIssuer, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return fmt.Errorf("parse installed CRL issuer certificate: %w", err)
+	}
+	if !bytes.Equal(chainIssuer.Raw, installedIssuer.Raw) {
+		return errors.New("certificate chain does not use the currently installed CRL issuer")
+	}
+	leafPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Raw})
+	if _, err := pki.ValidateCertificateRevocation(leafPEM, installedIssuerPEM, crlPEM, now); err != nil {
+		return err
+	}
+	return nil
 }
 
 // ConnectAndProbe establishes a TLS-only NATS connection and proves that the

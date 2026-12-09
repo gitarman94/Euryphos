@@ -80,6 +80,9 @@ func runActivateMasterNATS(args []string) error {
 	}
 	store, err := systemStore()
 	if err != nil { return err }
+	readRevocationMaterial := func() ([]byte, []byte, error) {
+		return store.ReadCurrentRevocationMaterial()
+	}
 	serverKey, err := store.ReadIdentityKey(serverIdentity)
 	if err != nil { return fmt.Errorf("read protected NATS server key: %w", err) }
 	defer zero(serverKey)
@@ -111,6 +114,7 @@ func runActivateMasterNATS(args []string) error {
 		DeploymentID:serverIdentity.DeploymentID, NodeID:serverIdentity.NodeID,
 		BrokerIdentities:[]string{"spiffe://euryphos/" + serverIdentity.DeploymentID + "/" + serverIdentity.NodeID + "/nats"},
 		ClientCertificatePEM:clientCert, ClientPrivateKeyPEM:clientKey, TrustedRootsPEM:trust,
+		ReadRevocationMaterial:readRevocationMaterial,
 	}); err != nil { return fmt.Errorf("validate Master NATS mTLS identity: %w", err) }
 	authIssuerPublicKey, err := loadNATSAuthIssuerPublicKey(store)
 	if err != nil { return fmt.Errorf("read protected NATS auth-callout issuer: %w", err) }
@@ -124,7 +128,7 @@ func runActivateMasterNATS(args []string) error {
 	natsEnabled, natsActive, err := natsSystemdState()
 	if err != nil { return err }
 	if natsEnabled != "enabled" || natsActive != "active" { return fmt.Errorf("NATS broker must be enabled and active before Master activation (enabled=%q active=%q)", natsEnabled, natsActive) }
-	if err := probeNATSUntilReady(serverIdentity, clientCert, clientKey, trust, 2*time.Second); err != nil { return fmt.Errorf("NATS broker's authenticated health probe failed: %w", err) }
+	if err := probeNATSUntilReady(serverIdentity, clientCert, clientKey, trust, readRevocationMaterial, 2*time.Second); err != nil { return fmt.Errorf("NATS broker's authenticated health probe failed: %w", err) }
 
 	previousEnv, err := readProtectedMasterEnvironment()
 	if err != nil { return err }
@@ -172,7 +176,7 @@ func runActivateMasterNATS(args []string) error {
 	if readErr != nil || !bytes.Equal(writtenEnv, enabledEnv) { return rollback(fmt.Errorf("verify enabled Euryphos environment: read=%v exact_match=%t", readErr, bytes.Equal(writtenEnv, enabledEnv))) }
 	if err := runNATSSystemctl("restart", masterNATSActivationService); err != nil { return rollback(fmt.Errorf("restart Euryphos after enabling Master NATS: %w", err)) }
 	if err := waitForMasterHealth("nats-mtls", masterNATSHealthTimeout); err != nil { return rollback(fmt.Errorf("Master API did not report messaging=nats-mtls: %w", err)) }
-	if err := probeNATSUntilReady(serverIdentity, clientCert, clientKey, trust, 5*time.Second); err != nil { return rollback(fmt.Errorf("fresh Master-authorized NATS probe failed after restart: %w", err)) }
+	if err := probeNATSUntilReady(serverIdentity, clientCert, clientKey, trust, readRevocationMaterial, 5*time.Second); err != nil { return rollback(fmt.Errorf("fresh Master-authorized NATS probe failed after restart: %w", err)) }
 	finalUnit, finalActive, err := masterNATSSystemdState()
 	if err != nil || finalUnit != unitState || finalActive != "active" {
 		return rollback(fmt.Errorf("Euryphos service state changed unexpectedly after activation (enabled=%q active=%q err=%v)", finalUnit, finalActive, err))

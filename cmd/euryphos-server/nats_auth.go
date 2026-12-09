@@ -580,6 +580,9 @@ func loadMasterNATSConnection(manifestPath string) (*nats.Conn, error) {
 		DeploymentID: manifest.DeploymentID,
 		NodeID: manifest.MasterNodeID,
 	}
+	readRevocationMaterial := func() ([]byte, []byte, error) {
+		return store.ReadCurrentRevocationMaterial()
+	}
 	privateKey, err := store.ReadIdentityKey(identity)
 	if err != nil {
 		return nil, fmt.Errorf("read protected Master-to-NATS client key: %w", err)
@@ -610,6 +613,7 @@ func loadMasterNATSConnection(manifestPath string) (*nats.Conn, error) {
 		ClientCertificatePEM: certificate,
 		ClientPrivateKeyPEM: privateKey,
 		TrustedRootsPEM: trustRoots,
+		ReadRevocationMaterial: readRevocationMaterial,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("establish and verify Master-to-NATS mTLS connection: %w", err)

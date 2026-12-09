@@ -31,6 +31,15 @@ func TestProtectedStoreStoresAndAtomicallyReplacesCRL(t *testing.T) {
 	got, err := store.ReadCertificateRevocationList()
 	if err != nil { t.Fatal(err) }
 	if !bytes.Equal(got, first) { t.Fatal("stored CRL differs from input") }
+	issuerPEM, currentCRL, err := store.ReadCurrentRevocationMaterial()
+	if err != nil { t.Fatalf("read current issuer/CRL pair: %v", err) }
+	issuer, err := parseSingleCertificate(issuerPEM, "current revocation issuer")
+	if err != nil { t.Fatal(err) }
+	installedIssuer, err := parseSingleCertificate(intermediate, "installed intermediate")
+	if err != nil { t.Fatal(err) }
+	if !bytes.Equal(issuer.Raw, installedIssuer.Raw) || !bytes.Equal(currentCRL, first) {
+		t.Fatal("current revocation material did not return the installed direct issuer and CRL")
+	}
 
 	second, err := CreateCertificateRevocationList(intermediate, intermediateRequest.PrivateKeyPEM,
 		[]RevokedCertificate{{SerialNumber:big.NewInt(123),RevocationTime:now.Add(-time.Minute),ReasonCode:1}},

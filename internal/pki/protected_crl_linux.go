@@ -27,6 +27,33 @@ func (s *ProtectedStore) ReadCertificateRevocationList() ([]byte, error) {
 		s.rootUID, s.rootGID, 0644, MaxCRLBytes)
 }
 
+ 
+// ReadCurrentRevocationMaterial reads the installed direct issuing
+// intermediate and its protected CRL as one runtime snapshot. Callers must
+// still validate the CRL signature, freshness and target certificate before
+// accepting a TLS identity.
+func (s *ProtectedStore) ReadCurrentRevocationMaterial() ([]byte, []byte, error) {
+	if s == nil {
+		return nil, nil, errors.New("PKI store is not configured")
+	}
+	chain, err := s.ReadCAChain()
+	if err != nil {
+		return nil, nil, fmt.Errorf("read installed CA chain for CRL validation: %w", err)
+	}
+	certificates, err := parseCertificates(chain, 2, "installed CA chain")
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(certificates) != 2 {
+		return nil, nil, errors.New("installed CA chain must contain the direct issuing intermediate and root")
+	}
+	crlPEM, err := s.ReadCertificateRevocationList()
+	if err != nil {
+		return nil, nil, fmt.Errorf("read current protected CRL: %w", err)
+	}
+	return pemCertificate(certificates[0]), crlPEM, nil
+}
+
 // StoreCertificateRevocationList validates issuer/signature/freshness and
 // enforces strictly increasing CRL numbers before atomically replacing the
 // public CRL. The containing trust directory is root-owned and non-writable
