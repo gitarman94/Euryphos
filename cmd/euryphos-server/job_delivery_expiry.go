@@ -9,9 +9,7 @@ import (
 	"time"
 )
 
-// expireUnacceptedDeliveryClaims retires only unaccepted deliveries whose
-// Server-issued absolute deadline has elapsed. A durable acceptance always
-// wins over delivery expiry and is never changed by this recovery path.
+// expireUnacceptedDeliveryClaims expires unaccepted deliveries past the Server deadline.
 func expireUnacceptedDeliveryClaims(ctx context.Context, tx *sql.Tx, r *http.Request,
 	deviceID string, now time.Time) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT job_id,COALESCE(claim_id,''),delivery_expires_at
@@ -84,6 +82,7 @@ func expireUnacceptedDeliveryClaims(ctx context.Context, tx *sql.Tx, r *http.Req
 	return jobIDs, nil
 }
 
+// refreshJobAggregatesForExpiredClaims recalculates job status after delivery claims expire.
 func refreshJobAggregatesForExpiredClaims(ctx context.Context, tx *sql.Tx, jobIDs []string) error {
 	for _, jobID := range jobIDs {
 		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET status=CASE
@@ -97,6 +96,7 @@ func refreshJobAggregatesForExpiredClaims(ctx context.Context, tx *sql.Tx, jobID
 	return nil
 }
 
+// parseStoredDeliveryExpiry parses and validates a stored UTC delivery deadline.
 func parseStoredDeliveryExpiry(raw string) (time.Time, error) {
 	if raw == "" {
 		return time.Time{}, errors.New("delivery expiry is empty")
