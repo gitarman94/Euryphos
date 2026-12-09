@@ -157,6 +157,9 @@ func TestCreateJobUsesSharedTargetResolverAndSnapshotsOverlappingGroups(t *testi
 	insertTargetTestDevice(t, db, "unassigned-device", "approved", "")
 	insertTargetTestDevice(t, db, "member-one", "approved", "")
 	insertTargetTestDevice(t, db, "member-two", "approved", "")
+	setTargetTestOSFamily(t, db, "unassigned-device", "linux")
+	setTargetTestOSFamily(t, db, "member-one", "linux")
+	setTargetTestOSFamily(t, db, "member-two", "linux")
 	insertTargetTestDevice(t, db, "pending-device", "pending", "")
 	insertTargetTestDevice(t, db, "merged-device", "merged", "member-one")
 
@@ -275,6 +278,7 @@ func TestDeviceMergePreservesHistoricalJobTargetSources(t *testing.T) {
 	db := newDeviceTargetTestDB(t)
 	insertTargetTestDevice(t, db, "canonical", "approved", "")
 	insertTargetTestDevice(t, db, "duplicate", "approved", "")
+	setTargetTestOSFamily(t, db, "duplicate", "linux")
 	groupID := insertTargetTestGroup(t, db, "Source Membership", "static")
 	addTargetTestMembership(t, db, groupID, "duplicate")
 
