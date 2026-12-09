@@ -114,6 +114,7 @@ export trust_bundle https_port url_host connect_to
 	return "sudo -n sh -c '" + quoted + "'"
 }
 
+// calculateSetupPlanDigest calculates the digest of a validated Setup plan.
 func calculateSetupPlanDigest(plan *setupPlan) (string, error) {
 	payload := setupPlanDigestPayload{
 		ID: plan.ID, CreatedAt: plan.CreatedAt, ExpiresAt: plan.ExpiresAt,
@@ -143,6 +144,7 @@ type setupStatus struct {
 	Handoff         *setupHandoffState `json:"handoff,omitempty"`
 }
 
+// newSetupApp creates the Setup application and its runtime state.
 func newSetupApp(token string) *setupApp {
 	journal, err := openSetupJournalStore()
 	renewalJournal, renewalErr := openSetupPKIRenewalJournalStore()
@@ -156,6 +158,7 @@ func newSetupApp(token string) *setupApp {
 	return app
 }
 
+// page serves a Setup interface page.
 func (a *setupApp) page(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		http.NotFound(w, r)
@@ -173,6 +176,7 @@ func (a *setupApp) page(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(page))
 }
 
+// localOnly requires the request to originate from the local host.
 func (a *setupApp) localOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -194,6 +198,7 @@ func (a *setupApp) localOnly(next http.Handler) http.Handler {
 	})
 }
 
+// requireLocalToken validates the one-time local Setup access token.
 func (a *setupApp) requireLocalToken(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Euryphos-Setup-Token") != a.token {
@@ -204,6 +209,7 @@ func (a *setupApp) requireLocalToken(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// decodeSetupJSON decodes a bounded Setup request without unknown fields.
 func decodeSetupJSON(w http.ResponseWriter, r *http.Request, target any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	decoder := json.NewDecoder(r.Body)
@@ -219,6 +225,7 @@ func decodeSetupJSON(w http.ResponseWriter, r *http.Request, target any) bool {
 	return true
 }
 
+// connect connects to and verifies the remote deployment target.
 func (a *setupApp) connect(w http.ResponseWriter, r *http.Request) {
 	var req connectRequest
 	if !decodeSetupJSON(w, r, &req) {
@@ -242,6 +249,7 @@ func (a *setupApp) connect(w http.ResponseWriter, r *http.Request) {
 	writeSetup(w, http.StatusOK, apiResponse{"status": "connected", "target": state})
 }
 
+// trustHostKey records an explicitly approved SSH host key.
 func (a *setupApp) trustHostKey(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Fingerprint string `json:"fingerprint"`
@@ -259,6 +267,7 @@ func (a *setupApp) trustHostKey(w http.ResponseWriter, r *http.Request) {
 	writeSetup(w, http.StatusOK, apiResponse{"status": "connected", "target": state})
 }
 
+// inspectDeployment collects the current deployment facts from the target.
 func (a *setupApp) inspectDeployment(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	target := a.target
@@ -294,6 +303,7 @@ func (a *setupApp) inspectDeployment(w http.ResponseWriter, r *http.Request) {
 	writeSetup(w, http.StatusOK, apiResponse{"status": "inspected", "read_only": true, "manifest": manifest})
 }
 
+// createExistingDeploymentPlan creates a reviewable plan for an existing deployment.
 func (a *setupApp) createExistingDeploymentPlan(w http.ResponseWriter, r *http.Request) {
 	if a.journal == nil {
 		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable; existing-deployment reviews cannot be persisted safely"})
@@ -370,6 +380,7 @@ func (a *setupApp) createExistingDeploymentPlan(w http.ResponseWriter, r *http.R
 	writeSetup(w, http.StatusOK, apiResponse{"status": "preview_ready", "read_only": true, "journaled": true, "plan": plan})
 }
 
+// createPlan creates a new installation plan from the submitted settings.
 func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Profile string `json:"profile"`
@@ -487,6 +498,7 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 	writeSetup(w, http.StatusOK, apiResponse{"status": "plan_ready", "plan": plan})
 }
 
+// install starts a validated initial installation.
 func (a *setupApp) install(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		PlanID string `json:"plan_id"`
@@ -603,6 +615,7 @@ func (a *setupApp) install(w http.ResponseWriter, r *http.Request) {
 	writeSetup(w, http.StatusAccepted, apiResponse{"status": "install_started", "plan_id": plan.ID, "source_commit": plan.SourceCommit})
 }
 
+// bootstrapAdmin creates the initial administrator after installation checks pass.
 func (a *setupApp) bootstrapAdmin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Username string `json:"username"`
@@ -740,6 +753,7 @@ func (a *setupApp) bootstrapAdmin(w http.ResponseWriter, r *http.Request) {
 	writeSetup(w, http.StatusOK, apiResponse{"status": "admin_created", "username": req.Username})
 }
 
+// runInitialInstall runs the initial installation workflow.
 func (a *setupApp) runInitialInstall(plan *setupPlan) {
 	defer func() {
 		a.mu.Lock()
@@ -798,6 +812,7 @@ func (a *setupApp) runInitialInstall(plan *setupPlan) {
 	a.appendLog("Initial Euryphos Master installation completed. The Master deployment manifest was created on the remote host.")
 }
 
+// executeInitialInstall executes the approved installation steps on the remote target.
 func (a *setupApp) executeInitialInstall(ctx context.Context, plan *setupPlan) error {
 	if plan == nil || plan.targetRef == nil || len(plan.installer) == 0 {
 		return errors.New("approved deployment plan is incomplete")
@@ -913,6 +928,7 @@ func (a *setupApp) executeInitialInstall(ctx context.Context, plan *setupPlan) e
 	return nil
 }
 
+// currentMainSHA returns the current Server main commit identifier.
 func currentMainSHA(ctx context.Context) (string, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/gitarman94/Euryphos/commits/main", nil)
 	if err != nil {
@@ -941,6 +957,7 @@ func currentMainSHA(ctx context.Context) (string, error) {
 	return data.SHA, nil
 }
 
+// downloadInstaller downloads the verified installer artifact.
 func downloadInstaller(ctx context.Context, sha string) ([]byte, error) {
 	if len(sha) != 40 {
 		return nil, errors.New("invalid source commit")
@@ -972,6 +989,7 @@ func downloadInstaller(ctx context.Context, sha string) ([]byte, error) {
 
 type setupLogWriter struct{ app *setupApp }
 
+// Write captures installer output within the configured limit.
 func (w *setupLogWriter) Write(data []byte) (int, error) {
 	for _, line := range strings.Split(string(data), string([]byte{10})) {
 		line = strings.TrimSpace(line)
@@ -982,6 +1000,7 @@ func (w *setupLogWriter) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
+// statusSnapshot returns a consistent snapshot of Setup operation status.
 func (a *setupApp) statusSnapshot() setupStatus {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -1003,10 +1022,12 @@ func (a *setupApp) statusSnapshot() setupStatus {
 	return snapshot
 }
 
+// status returns the current Setup operation status.
 func (a *setupApp) status(w http.ResponseWriter, r *http.Request) {
 	writeSetup(w, http.StatusOK, a.statusSnapshot())
 }
 
+// disconnect closes the current remote Setup connection.
 func (a *setupApp) disconnect(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	if a.installing {
@@ -1024,6 +1045,7 @@ func (a *setupApp) disconnect(w http.ResponseWriter, r *http.Request) {
 	writeSetup(w, http.StatusOK, apiResponse{"status": "disconnected"})
 }
 
+// appendLog appends a message to the Setup operation log.
 func (a *setupApp) appendLog(line string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -1033,12 +1055,14 @@ func (a *setupApp) appendLog(line string) {
 	}
 }
 
+// setError records the current Setup operation error.
 func (a *setupApp) setError(err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.lastError = err.Error()
 }
 
+// close closes Setup resources and remote connections.
 func (a *setupApp) close() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -1049,6 +1073,7 @@ func (a *setupApp) close() {
 	a.pendingKeyHost = ""
 }
 
+// writeSetup writes a JSON response from the Setup interface.
 func writeSetup(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
