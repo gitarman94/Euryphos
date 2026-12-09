@@ -446,13 +446,23 @@ func (a *setupApp) inspectPKIRevocation(w http.ResponseWriter,r *http.Request) {
 	if !setupPKIRenewalTargetMatches(record.Target,state) { writeSetupPKIError(w,http.StatusConflict,errors.New("verified SSH target differs from the reviewed revocation target")); return }
 	inventory,err:=a.fetchRemotePKIInventory(client,useSudo)
 	if err!=nil { writeSetupPKIError(w,http.StatusBadGateway,err); return }
-	certificate,found:=findSetupPKIInventoryCertificate(inventory,record.Slot)
-	if found && certificate.RevocationStatus=="revoked" && strings.EqualFold(certificate.SerialNumber,record.SerialNumber) && strings.EqualFold(certificate.FingerprintSHA256,record.FingerprintSHA256) && inventory.CRLStatus=="current" && decimalGreaterThan(inventory.CRLNumber,record.ExpectedCRLNumber) {
+	confirmed := false
+	if inventory.CRLStatus=="current" && decimalGreaterThan(inventory.CRLNumber,record.ExpectedCRLNumber) {
+		if record.Slot=="endpoint-device" {
+			confirmed = a.retiredDeviceRevocationConfirmed(client,state,record,inventory.CRLNumber)==nil
+		} else {
+			certificate,found:=findSetupPKIInventoryCertificate(inventory,record.Slot)
+			confirmed = found && certificate.RevocationStatus=="revoked" &&
+				strings.EqualFold(certificate.SerialNumber,record.SerialNumber) &&
+				strings.EqualFold(certificate.FingerprintSHA256,record.FingerprintSHA256)
+		}
+	}
+	if confirmed {
 		if record.State=="running" || record.State=="needs_inspection" {
 			completed:=time.Now().UTC()
 			if err:=a.revocationJournal.update(record.OperationID,func(current *setupPKIRevocationRecord)error{
 				current.State="completed"; current.CompletedAt=&completed; current.CentralAuditResultAt=&completed; current.CentralAuditPhase="reconciled"; current.ResultCRLNumber=inventory.CRLNumber
-				current.Detail="Target inspection confirmed that the reviewed serial is revoked in the current signed CRL."
+				current.Detail="Target inspection confirmed that the reviewed certificate is revoked in the current signed CRL."
 				return nil
 			}); err!=nil { writeSetupPKIError(w,http.StatusInternalServerError,err); return }
 			record,_=a.revocationJournal.get(record.OperationID)
