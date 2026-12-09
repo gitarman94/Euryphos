@@ -3,6 +3,7 @@
 package pki
 
 import (
+	"bytes"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -32,6 +33,7 @@ const (
 	masterCSRFile       = "tls.csr"
 	masterCertFile      = "tls.crt"
 	natsAuthAccountSeedFile = "nats-auth-account.seed"
+	natsAuthCurveSeedFile = "nats-auth-xkey.seed"
 	instructionSigningDirectory = "master-instruction-signing"
 )
 
@@ -385,6 +387,72 @@ func (s *ProtectedStore) ReadNATSAuthAccountSeed() ([]byte, error) {
 		return nil, errors.New("stored NATS auth-callout seed is not an account NKey")
 	}
 	return seed, nil
+}
+
+// StoreNATSAuthCurveSeed stores the protected XKey seed used to encrypt NATS auth-callout traffic.
+func (s *ProtectedStore) StoreNATSAuthCurveSeed(seed []byte) error {
+	if len(seed) == 0 || len(seed) > 512 {
+		return errors.New("NATS auth-callout XKey seed is empty or oversized")
+	}
+	keyPair, err := nkeys.FromSeed(seed)
+	if err != nil {
+		return fmt.Errorf("refuse invalid NATS auth-callout XKey seed: %w", err)
+	}
+	defer keyPair.Wipe()
+	if !bytes.HasPrefix(seed, []byte("SX")) {
+		return errors.New("NATS auth-callout XKey seed must use the curve seed prefix")
+	}
+	publicKey, err := keyPair.PublicKey()
+	if err != nil || !strings.HasPrefix(publicKey, "X") {
+		return errors.New("NATS auth-callout XKey seed must produce a public curve key")
+	}
+	if _, err := nkeys.FromPublicKey(publicKey); err != nil {
+		return fmt.Errorf("NATS auth-callout XKey public value is invalid: %w", err)
+	}
+	if err := s.EnsureLayout(); err != nil {
+		return err
+	}
+	return writeNewFile(filepath.Join(s.rootPath, servicesDirectory, masterDirectory, natsAuthCurveSeedFile),
+		seed, s.rootUID, s.serviceGID, 0640)
+}
+
+// ReadNATSAuthCurveSeed reads and validates the protected auth-callout XKey seed.
+func (s *ProtectedStore) ReadNATSAuthCurveSeed() ([]byte, error) {
+	if err := s.verifyServiceLayout(); err != nil {
+		return nil, err
+	}
+	seed, err := readProtectedFile(filepath.Join(s.rootPath, servicesDirectory, masterDirectory, natsAuthCurveSeedFile),
+		s.rootUID, s.serviceGID, 0640, 512)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.HasPrefix(seed, []byte("SX")) {
+		zeroProtectedBytes(seed)
+		return nil, errors.New("stored NATS auth-callout XKey seed has an invalid curve prefix")
+	}
+	keyPair, err := nkeys.FromSeed(seed)
+	if err != nil {
+		zeroProtectedBytes(seed)
+		return nil, fmt.Errorf("stored NATS auth-callout XKey seed is invalid: %w", err)
+	}
+	defer keyPair.Wipe()
+	publicKey, err := keyPair.PublicKey()
+	if err != nil || !strings.HasPrefix(publicKey, "X") {
+		zeroProtectedBytes(seed)
+		return nil, errors.New("stored NATS auth-callout XKey seed does not produce a public curve key")
+	}
+	if _, err := nkeys.FromPublicKey(publicKey); err != nil {
+		zeroProtectedBytes(seed)
+		return nil, fmt.Errorf("stored NATS auth-callout XKey public value is invalid: %w", err)
+	}
+	return seed, nil
+}
+
+// zeroProtectedBytes clears protected private material held in a byte slice.
+func zeroProtectedBytes(value []byte) {
+	for i := range value {
+		value[i] = 0
+	}
 }
 
 // StoreMasterCSR stores the Master certificate request.

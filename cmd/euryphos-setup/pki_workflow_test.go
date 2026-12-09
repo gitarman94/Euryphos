@@ -171,6 +171,17 @@ func TestSetupInternalServiceIdentitySeparatesPurposeAndRequiresDeploymentBindin
 	if masterClient.Service != "master" || masterClient.Purpose != pki.PurposeInternalServiceClient || len(masterClient.DNSNames)+len(masterClient.IPAddresses) != 0 {
 		t.Fatalf("unexpected Master client identity: %#v", masterClient)
 	}
+	authResponder, err := setupInternalServiceIdentity(setupPKIServiceIdentityRequest{
+		Service: "nats-auth", Purpose: pki.PurposeInternalServiceClient,
+		DeploymentID: "deployment-01", NodeID: "master-01",
+	})
+	if err != nil {
+		t.Fatalf("valid NATS auth responder client identity rejected: %v", err)
+	}
+	if authResponder.Service != "nats-auth" || authResponder.Purpose != pki.PurposeInternalServiceClient ||
+		len(authResponder.DNSNames)+len(authResponder.IPAddresses) != 0 {
+		t.Fatalf("unexpected NATS auth responder identity: %#v", authResponder)
+	}
 	natsServer, err := setupInternalServiceIdentity(setupPKIServiceIdentityRequest{
 		Service: "nats", Purpose: pki.PurposeInternalServiceServer,
 		DeploymentID: "deployment-01", NodeID: "master-01",

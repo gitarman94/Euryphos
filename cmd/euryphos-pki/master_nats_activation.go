@@ -105,6 +105,14 @@ func runActivateMasterNATS(args []string) error {
 	defer zero(clientKey)
 	clientCert, err := store.ReadIdentityCertificate(clientIdentity)
 	if err != nil { return fmt.Errorf("read protected Master NATS client certificate: %w", err) }
+	authIdentity := pki.Identity{Purpose:pki.PurposeInternalServiceClient, Service:"nats-auth", DeploymentID:serverIdentity.DeploymentID, NodeID:serverIdentity.NodeID}
+	authKey, err := store.ReadIdentityKey(authIdentity)
+	if err != nil { return fmt.Errorf("read protected NATS auth-callout responder key: %w", err) }
+	defer zero(authKey)
+	authCert, err := store.ReadIdentityCertificate(authIdentity)
+	if err != nil { return fmt.Errorf("read protected NATS auth-callout responder certificate: %w", err) }
+	_, _, err = pki.ValidateIdentityCertificateWithCRL(authCert, authKey, trust, crl, authIdentity, now)
+	if err != nil { return fmt.Errorf("validate NATS auth-callout responder certificate and key: %w", err) }
 	clientMeta, _, err := pki.ValidateIdentityCertificateWithCRL(clientCert, clientKey, trust, crl, clientIdentity, now)
 	if err != nil { return fmt.Errorf("validate Master NATS client certificate and key: %w", err) }
 	if !validMasterNATSFingerprint(request.ConfirmClientFingerprint, clientMeta.FingerprintSHA256) {
@@ -118,8 +126,14 @@ func runActivateMasterNATS(args []string) error {
 	}); err != nil { return fmt.Errorf("validate Master NATS mTLS identity: %w", err) }
 	authIssuerPublicKey, err := loadNATSAuthIssuerPublicKey(store)
 	if err != nil { return fmt.Errorf("read protected NATS auth-callout issuer: %w", err) }
+	authXKeyPublicKey, err := loadNATSAuthEncryptionPublicKey(store)
+	if err != nil { return fmt.Errorf("read protected NATS auth-callout encryption key: %w", err) }
 
-	expectedConfig, err := natsconfig.RenderValidated(serverIdentity.DeploymentID, serverIdentity.NodeID, serverCert, serverKey, clientCert, clientKey, trust, authIssuerPublicKey, time.Now().UTC())
+	expectedConfig, err := natsconfig.RenderValidated(
+		serverIdentity.DeploymentID, serverIdentity.NodeID,
+		serverCert, serverKey, clientCert, clientKey, authCert, authKey,
+		trust, authIssuerPublicKey, authXKeyPublicKey, now,
+	)
 	if err != nil { return fmt.Errorf("revalidate NATS identities and configuration: %w", err) }
 	installedConfig, err := os.ReadFile(natsConfigPath)
 	if err != nil { return fmt.Errorf("read protected NATS configuration: %w", err) }

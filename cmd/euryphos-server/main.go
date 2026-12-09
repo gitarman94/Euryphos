@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -35,8 +36,11 @@ const serverListenNetwork = "tcp4"
 type Server struct {
 	db                      *sql.DB
 	natsConn                *nats.Conn
+	natsAuthConn            *nats.Conn
 	natsReceiptSubscription *nats.Subscription
-	natsAuthIssuerKey          nkeys.KeyPair
+	natsAuthIssuerKey       nkeys.KeyPair
+	natsAuthEncryptionKey   nkeys.KeyPair
+	masterNATSAuthenticator func(context.Context, []*x509.Certificate) error
 	natsAuthSubscription       *nats.Subscription
 	natsBootstrapSubscription  *nats.Subscription
 	natsAuthCalloutWG          sync.WaitGroup
@@ -158,14 +162,8 @@ func run() error {
 		return err
 	}
 	var natsConnection *nats.Conn
-	if natsEnabled {
-		natsConnection, err = loadMasterNATSConnection(defaultDeploymentManifestPath)
-		if err != nil {
-			return fmt.Errorf("EURYPHOS_NATS_ENABLED is true but the Master mTLS connection/probe failed: %w", err)
-		}
-		defer natsConnection.Close()
-		log.Printf("Master NATS connection established with mTLS and authorized health-probe round trip")
-	}
+	var natsAuthConnection *nats.Conn
+	var natsAuthEncryptionKey nkeys.KeyPair
 
 	graceSeconds, err := config.Int(ctx, "devices.online_grace_seconds")
 	if err != nil {
@@ -226,7 +224,17 @@ func run() error {
 	if agentMTLSEnabled && agentMTLSAddr == httpsAddr {
 		return errors.New("EURYPHOS_AGENT_MTLS_LISTEN must use an address separate from the mandatory HTTPS application listener")
 	}
-	s := &Server{db: db, natsConn: natsConnection, dbPath: dbPath,
+	if natsEnabled {
+		// Complete all remaining configuration checks before opening the
+		// responder connection, so an early startup failure cannot leak it.
+		natsAuthConnection, natsAuthEncryptionKey, err = loadNATSAuthResponderConnection(defaultDeploymentManifestPath)
+		if err != nil {
+			return fmt.Errorf("EURYPHOS_NATS_ENABLED is true but the isolated auth responder mTLS connection failed: %w", err)
+		}
+		log.Printf("Dedicated NATS auth responder connected with its own mTLS identity")
+	}
+	s := &Server{db: db, natsConn: nil, natsAuthConn: natsAuthConnection,
+		natsAuthEncryptionKey: natsAuthEncryptionKey, dbPath: dbPath,
 		agentBootstrapTokenHash: func() string { if bootstrapToken == "" { return "" }; return hash(bootstrapToken) }(),
 		backupDir: env("EURYPHOS_BACKUP_DIR", "/var/lib/euryphos/backups"),
 		config: config, onlineGrace: time.Duration(graceSeconds) * time.Second,
@@ -238,9 +246,22 @@ func run() error {
 		startedAt: time.Now().UTC()}
 	defer s.stopNATSAuthCallout()
 
-	if natsConnection != nil {
+	if natsEnabled {
+		// Start and flush the isolated auth responder before the operational
+		// Master client connects. Master authentication is now enforced by
+		// the responder rather than a static NATS auth_users exemption.
 		if err := s.startNATSAuthCallout(); err != nil {
-			return fmt.Errorf("start NATS authorization callout: %w", err)
+			return fmt.Errorf("start isolated NATS authorization responder: %w", err)
+		}
+		natsConnection, err = loadMasterNATSConnection(defaultDeploymentManifestPath)
+		if err != nil {
+			return fmt.Errorf("EURYPHOS_NATS_ENABLED is true but the Master mTLS authorization/probe failed: %w", err)
+		}
+		s.natsConn = natsConnection
+		defer natsConnection.Close()
+		log.Printf("Operational Master NATS connection established with mTLS and callback authorization")
+		if err := s.startNATSBootstrap(); err != nil {
+			return fmt.Errorf("start Master NATS bootstrap enrollment handler: %w", err)
 		}
 		natsDeliveryCtx, cancelNATSDelivery := context.WithCancel(context.Background())
 		defer func() {
@@ -1365,6 +1386,31 @@ func (s *Server) connectionState(lastSeen sql.NullString) string {
 }
 
 // health reports Server liveness and required dependency status.
+// messagingReady reports whether both the operational Master connection and
+// its isolated auth-callout responder are available for safe messaging.
+func (s *Server) messagingReady() bool {
+	if s == nil || s.natsConn == nil || s.natsAuthConn == nil {
+		return false
+	}
+	return natsMessagingComponentsReady(
+		s.natsConn.IsConnected(),
+		s.natsAuthConn.IsConnected(),
+		s.natsAuthSubscription != nil,
+		s.natsBootstrapSubscription != nil,
+		s.natsAuthIssuerKey != nil,
+		s.natsAuthEncryptionKey != nil,
+		s.natsAuthCalloutClosed,
+	)
+}
+
+// natsMessagingComponentsReady keeps the dual-connection readiness predicate
+// pure so each missing trust-boundary component has a regression case.
+func natsMessagingComponentsReady(masterConnected, responderConnected, callbackSubscribed,
+	bootstrapSubscribed, issuerKeyLoaded, encryptionKeyLoaded, callbackClosed bool) bool {
+	return masterConnected && responderConnected && callbackSubscribed && bootstrapSubscribed &&
+		issuerKeyLoaded && encryptionKeyLoaded && !callbackClosed
+}
+
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
@@ -1374,7 +1420,7 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	}
 	messaging := "disabled"
 	if s.natsConn != nil {
-		if !s.natsConn.IsConnected() {
+		if !s.messagingReady() {
 			write(w, http.StatusServiceUnavailable, response{"status": "degraded", "ready": false, "service": "Euryphos", "runtime": "go", "database": "sqlite", "messaging": "disconnected"})
 			return
 		}
@@ -1401,7 +1447,7 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if !s.natsConn.IsConnected() {
+	if !s.messagingReady() {
 		write(w, http.StatusServiceUnavailable, response{
 			"status": "not_ready", "ready": false, "service": "Euryphos",
 			"database": "sqlite", "messaging": "disconnected",

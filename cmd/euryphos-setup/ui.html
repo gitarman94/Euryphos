@@ -149,11 +149,12 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 
 <hr>
 <h2>Internal service identities</h2>
-<p class="help">Provision distinct internal service identities for Master-to-NATS authentication, the NATS server listener, and a future NATS cluster client. Enter the deployment and node IDs exactly as recorded for this deployment. Server identities require DNS/IP SANs; client identities do not use endpoint SANs. Keys are generated and retained on the target Master.</p>
+<p class="help">Provision distinct internal service identities for Master-to-NATS authentication, the NATS auth-callout responder, and the NATS server listener. Enter the deployment and node IDs exactly as recorded for this deployment. Server identities require DNS/IP SANs; client identities do not use endpoint SANs. Keys are generated and retained on the target Master. The Configure NATS action provisions or verifies the dedicated responder identity before writing broker configuration.</p>
 <div class="notice warn">NATS is installed but remains disabled/stopped by default. It is required for a ready deployment. Configure the protected single-node mTLS policy only after both Master client and NATS server identities are installed. Activation is a separate fingerprint-confirmed transaction; failed or interrupted activation is rolled back or blocked until explicit recovery. The cluster client slot is preparatory only; multi-node operation remains unavailable.</div>
 <div class="grid">
 <div class="field full"><label for="pki-service-role">Internal service role</label><select id="pki-service-role">
 <option value="master|internal_service_client">Master → NATS client identity</option>
+<option value="nats-auth|internal_service_client">NATS auth-callout responder identity (required)</option>
 <option value="nats|internal_service_server">NATS server identity</option>
 <option value="nats|internal_service_client">NATS cluster client identity (future cluster)</option>
 <option value="agent|internal_service_server">Dedicated Agent API mTLS server identity</option>
@@ -2078,14 +2079,28 @@ function natsServerActivationIdentity(){
  if(!deploymentId||!nodeId)throw new Error("Enter the deployment ID and Master node ID used by the internal service certificates.");
  return {service:"nats",purpose:"internal_service_server",deployment_id:deploymentId,node_id:nodeId,ip_addresses:["127.0.0.1"]};
 }
+async function ensureNATSAuthResponderIdentity(){
+ const deploymentId=document.getElementById("pki-service-deployment-id").value.trim();
+ const nodeId=document.getElementById("pki-service-node-id").value.trim();
+ if(!deploymentId||!nodeId)throw new Error("Enter the deployment ID and Master node ID in Internal service identities before configuring NATS.");
+ const request={service:"nats-auth",purpose:"internal_service_client",deployment_id:deploymentId,node_id:nodeId};
+ const csrResult=await api("/api/pki/create-service-csr",request);
+ const csr=csrResult.data&&csrResult.data.csr_pem;
+ if(!csr||!csr.includes("BEGIN CERTIFICATE REQUEST"))throw new Error("The target did not return a valid NATS auth-callout responder CSR.");
+ const issued=await api("/api/pki/issue-service-certificate",{...request,csr_pem:csr});
+ const data=issued.data||{};
+ if(!/^[0-9a-f]{64}$/i.test(data.fingerprint_sha256||"")||!data.serial_number||!data.not_after)throw new Error("The target did not verify the NATS auth-callout responder certificate.");
+ return data;
+}
 async function configureNATS(){
  const button=document.getElementById("nats-configure-button");
  const status=document.getElementById("nats-activation-status");
- button.disabled=true;status.className="notice";status.textContent="Validating the installed NATS server and Master client identities, then validating and atomically writing the protected configuration…";status.classList.remove("hidden");
+ button.disabled=true;status.className="notice";status.textContent="Provisioning or verifying the dedicated NATS auth-callout responder identity, then validating and atomically writing the protected broker configuration…";status.classList.remove("hidden");
  try{
+  const responder=await ensureNATSAuthResponderIdentity();
   const result=await api("/api/pki/configure-nats",natsServerActivationIdentity());
   if(!result.data||result.data.ready!==true||result.data.service_started!==false)throw new Error("The target returned an unexpected NATS configuration receipt.");
-  status.className="notice good";status.textContent="Protected NATS configuration is valid and installed. The broker remains disabled/stopped.";
+  status.className="notice good";status.textContent="Protected NATS configuration is valid and installed. The dedicated auth responder certificate is ready (SHA-256: "+responder.fingerprint_sha256+"). The broker remains disabled/stopped.";
  }catch(e){status.className="notice bad";status.textContent=e.message}
  finally{button.disabled=false}
 }

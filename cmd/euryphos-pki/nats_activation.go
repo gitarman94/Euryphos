@@ -123,6 +123,32 @@ func runActivateNATS(args []string) error {
 	if err != nil {
 		return fmt.Errorf("read protected Master-to-NATS client certificate: %w", err)
 	}
+	authIdentity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceClient,
+		Service: "nats-auth",
+		DeploymentID: identity.DeploymentID,
+		NodeID: identity.NodeID,
+	}
+	authKey, err := store.ReadIdentityKey(authIdentity)
+	if err != nil {
+		return fmt.Errorf("read protected NATS auth-callout responder key: %w", err)
+	}
+	defer zero(authKey)
+	authCertificate, err := store.ReadIdentityCertificate(authIdentity)
+	if err != nil {
+		return fmt.Errorf("read protected NATS auth-callout responder certificate: %w", err)
+	}
+	crl, err := store.ReadCertificateRevocationList()
+	if err != nil {
+		return fmt.Errorf("read required internal CA revocation list: %w", err)
+	}
+	now := time.Now().UTC()
+	if _, _, err := pki.ValidateIdentityCertificateWithCRL(serverCertificate, serverKey, trustBundle, crl, identity, now); err != nil {
+		return fmt.Errorf("NATS server identity failed current CRL validation: %w", err)
+	}
+	if _, _, err := pki.ValidateIdentityCertificateWithCRL(authCertificate, authKey, trustBundle, crl, authIdentity, now); err != nil {
+		return fmt.Errorf("NATS auth-callout responder identity failed current CRL validation: %w", err)
+	}
 	if _, err := natsclient.NewTLSConfig(natsclient.Config{
 		DeploymentID: identity.DeploymentID,
 		NodeID: identity.NodeID,
@@ -136,9 +162,14 @@ func runActivateNATS(args []string) error {
 	}
 	authIssuerPublicKey, err := loadNATSAuthIssuerPublicKey(store)
 	if err != nil { return fmt.Errorf("read protected NATS auth-callout issuer: %w", err) }
+	authXKeyPublicKey, err := loadNATSAuthEncryptionPublicKey(store)
+	if err != nil { return fmt.Errorf("read protected NATS auth-callout encryption key: %w", err) }
 	expectedConfig, err := natsconfig.RenderValidated(
-		identity.DeploymentID, identity.NodeID, serverCertificate, serverKey,
-		clientCertificate, clientKey, trustBundle, authIssuerPublicKey, time.Now().UTC(),
+		identity.DeploymentID, identity.NodeID,
+		serverCertificate, serverKey,
+		clientCertificate, clientKey,
+		authCertificate, authKey,
+		trustBundle, authIssuerPublicKey, authXKeyPublicKey, now,
 	)
 	if err != nil {
 		return fmt.Errorf("revalidate NATS identities and expected configuration: %w", err)
