@@ -228,6 +228,7 @@ type existingOperationPayloadReceiptPayload struct {
 	PreparedAt         time.Time
 }
 
+// validateExistingOperationPayloadFiles validates the files included in the deployment payload.
 func validateExistingOperationPayloadFiles(files []existingOperationPayloadFile) error {
 	if len(files) != len(existingOperationPayloadNames) {
 		return errors.New("prepared release payload does not contain exactly four expected files")
@@ -248,6 +249,7 @@ func validateExistingOperationPayloadFiles(files []existingOperationPayloadFile)
 	return nil
 }
 
+// calculateExistingOperationPayloadManifestDigest calculates the digest of the deployment payload manifest.
 func calculateExistingOperationPayloadManifestDigest(files []existingOperationPayloadFile) (string, error) {
 	if err := validateExistingOperationPayloadFiles(files); err != nil {
 		return "", err
@@ -260,6 +262,7 @@ func calculateExistingOperationPayloadManifestDigest(files []existingOperationPa
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// parseExistingOperationPayloadOutput parses and validates the remote payload preparation result.
 func parseExistingOperationPayloadOutput(
 	output string,
 	operation setupOperation,
@@ -324,6 +327,7 @@ func parseExistingOperationPayloadOutput(
 	}, nil
 }
 
+// calculateExistingOperationPayloadReceiptDigest calculates the digest of the verified payload receipt.
 func calculateExistingOperationPayloadReceiptDigest(
 	operation setupOperation,
 	receipt existingOperationPayloadReceipt,
@@ -373,6 +377,7 @@ func calculateExistingOperationPayloadReceiptDigest(
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// recordExistingOperationPayloadReceipt records the verified deployment payload receipt.
 func recordExistingOperationPayloadReceipt(
 	operation *setupOperation,
 	receipt existingOperationPayloadReceipt,
@@ -507,6 +512,7 @@ printf '__EURYPHOS_PAYLOAD_LICENSE_SHA256__=%s\n' "$(sha256sum -- "$payload/LICE
 printf '__EURYPHOS_PAYLOAD_VERSION_SIZE__=%s\n' "$version_size"
 printf '__EURYPHOS_PAYLOAD_VERSION_SHA256__=%s\n' "$(sha256sum -- "$payload/VERSION" | awk '{print $1}')"`
 
+// buildExistingOperationPayloadInspectCommand builds the remote command that inspects a deployment payload.
 func buildExistingOperationPayloadInspectCommand(operation setupOperation, useSudo bool) (string, error) {
 	if operation.Kind != "existing_operation" || operation.ExistingOperation == nil ||
 		!setupPlanIDPattern.MatchString(operation.ID) {
@@ -528,6 +534,7 @@ func buildExistingOperationPayloadInspectCommand(operation setupOperation, useSu
 		existingOperationPayloadInspectScript + "\nEURYPHOS_PAYLOAD_INSPECT", nil
 }
 
+// inspectRemoteExistingOperationPayload inspects the prepared deployment payload on the remote target.
 func inspectRemoteExistingOperationPayload(
 	client *ssh.Client,
 	operation setupOperation,
@@ -573,6 +580,7 @@ func inspectRemoteExistingOperationPayload(
 	}
 }
 
+// buildExistingOperationPayloadPrepareCommand builds the remote command that prepares a deployment payload.
 func buildExistingOperationPayloadPrepareCommand(
 	operation setupOperation,
 	nonce string,
@@ -601,6 +609,7 @@ func buildExistingOperationPayloadPrepareCommand(
 		existingOperationPayloadPrepareScript + "\nEURYPHOS_PAYLOAD_PREPARE", nil
 }
 
+// prepareExistingOperationPayloadOnRemote prepares and verifies the deployment payload on the remote target.
 func prepareExistingOperationPayloadOnRemote(
 	client *ssh.Client,
 	operation setupOperation,
