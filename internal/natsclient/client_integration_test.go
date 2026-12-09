@@ -1,6 +1,8 @@
 package natsclient
 
 import (
+	"errors"
+	"context"
 	"bytes"
 	"crypto/tls"
 	"crypto/x509"
@@ -17,6 +19,7 @@ import (
 	"time"
 
 	"github.com/gitarman94/euryphos/internal/natsconfig"
+	"github.com/gitarman94/euryphos/internal/natsauth"
 	"github.com/nats-io/jwt/v2"
 	"github.com/gitarman94/euryphos/internal/pki"
 	"github.com/nats-io/nats.go"
@@ -93,6 +96,26 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 	}
 	clientChain := append(append([]byte(nil), clientLeaf...), intermediateCertificate...)
 
+	authIdentity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceClient,
+		Service: "nats-auth",
+		DeploymentID: deploymentID,
+		NodeID: nodeID,
+	}
+	authRequest, err := pki.GenerateServiceCSR(authIdentity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zeroTestBytes(authRequest.PrivateKeyPEM)
+	authLeaf, err := pki.IssueServiceCertificate(
+		intermediateCertificate, intermediateRequest.PrivateKeyPEM,
+		authRequest.CSRPEM, authIdentity, now,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authChain := append(append([]byte(nil), authLeaf...), intermediateCertificate...)
+
 	initialCRL, err := pki.CreateCertificateRevocationList(
 		intermediateCertificate, intermediateRequest.PrivateKeyPEM, nil,
 		big.NewInt(1), now.Add(-time.Minute), now.Add(24*time.Hour),
@@ -144,10 +167,20 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	authXKey, err := nkeys.CreateCurveKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer authXKey.Wipe()
+	authXKeyPublic, err := authXKey.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
 	rendered, err := natsconfig.RenderValidated(
 		deploymentID, nodeID, serverChain, serverRequest.PrivateKeyPEM,
-		clientChain, clientRequest.PrivateKeyPEM, root.CertificatePEM,
-		authIssuerPublicKey, now,
+		clientChain, clientRequest.PrivateKeyPEM,
+		authChain, authRequest.PrivateKeyPEM,
+		root.CertificatePEM, authIssuerPublicKey, authXKeyPublic, now,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -242,9 +275,93 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 			return intermediateCertificate, initialCRL, nil
 		},
 	}
+	authTLSConfig, err := NewTLSConfig(Config{
+		DeploymentID: deploymentID,
+		NodeID: nodeID,
+		ClientService: "nats-auth",
+		ServerURL: serverURL,
+		BrokerIdentities: []string{"spiffe://euryphos/" + deploymentID + "/" + nodeID + "/nats"},
+		ClientCertificatePEM: authChain,
+		ClientPrivateKeyPEM: authRequest.PrivateKeyPEM,
+		TrustedRootsPEM: root.CertificatePEM,
+		ReadRevocationMaterial: func() ([]byte, []byte, error) {
+			return intermediateCertificate, initialCRL, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("build dedicated NATS auth responder TLS config: %v", err)
+	}
+	authConnection, err := nats.Connect(
+		serverURL,
+		nats.Secure(authTLSConfig),
+		nats.Timeout(3*time.Second),
+		nats.Name("Euryphos NATS auth responder integration test"),
+	)
+	if err != nil {
+		t.Fatalf("connect dedicated NATS auth responder: %v\n%s", err, serverOutput.String())
+	}
+	defer authConnection.Close()
+
+	masterCertificate, err := x509.ParseCertificate(mustCertificateDER(t, clientLeaf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	intermediateParsed, err := x509.ParseCertificate(mustCertificateDER(t, intermediateCertificate))
+	if err != nil {
+		t.Fatal(err)
+	}
+	authorizer, err := natsauth.New(natsauth.Config{
+		Issuer: authIssuerKey,
+		ExpectedServerID: authConnection.ConnectedServerId(),
+		EncryptionKey: authXKey,
+		BootstrapAuthenticator: func(_ context.Context, token string) error {
+			if token != "Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb1" {
+				return errors.New("invalid integration bootstrap token")
+			}
+			return nil
+		},
+		DeviceAuthenticator: func(context.Context, []*x509.Certificate) (string, error) {
+			return "", errors.New("device authorization is not configured in this integration fixture")
+		},
+		MasterAuthenticator: func(ctx context.Context, chain []*x509.Certificate) error {
+			if ctx == nil || len(chain) < 2 || !bytes.Equal(chain[0].Raw, masterCertificate.Raw) ||
+				!bytes.Equal(chain[1].Raw, intermediateParsed.Raw) {
+				return errors.New("presented certificate is not the exact active Master identity")
+			}
+			leafPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: chain[0].Raw})
+			if _, err := pki.ValidateCertificateRevocation(leafPEM, intermediateCertificate, initialCRL, time.Now().UTC()); err != nil {
+				return fmt.Errorf("Master certificate failed current CRL validation: %w", err)
+			}
+			return ctx.Err()
+		},
+		JWTLifetime: 10 * time.Minute,
+	})
+	if err != nil {
+		t.Fatalf("construct NATS authorizer: %v", err)
+	}
+	calloutSubscription, err := authConnection.Subscribe(natsauth.AuthCalloutSubject, func(message *nats.Msg) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		response, authErr := authorizer.AuthorizeRequest(ctx, message.Data, message.Header.Get("Nats-Server-Xkey"))
+		if authErr != nil {
+			t.Errorf("authorize encrypted NATS callout: %v", authErr)
+			return
+		}
+		if err := message.Respond([]byte(response)); err != nil {
+			t.Errorf("respond to encrypted NATS callout: %v", err)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer calloutSubscription.Unsubscribe()
+	if err := authConnection.FlushTimeout(2 * time.Second); err != nil {
+		t.Fatalf("activate dedicated auth responder subscription: %v", err)
+	}
+
 	connection, err := ConnectAndProbe(clientConfig)
 	if err != nil {
-		t.Fatalf("mTLS health probe failed: %v\nNATS output:\n%s", err, serverOutput.String())
+		t.Fatalf("Master auth callback and mTLS health probe failed: %v\nNATS output:\n%s", err, serverOutput.String())
 	}
 	negotiated, err := connection.TLSConnectionState()
 	if err != nil {
@@ -303,67 +420,7 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 	}
 	defer connection.Close()
 
-	// The Master native-mTLS connection acts as the auth-callout responder
-	// for this integration test. It issues only a one-shot enrollment
-	// permission to the certificate-less Agent WSS client below.
-	testBootstrapToken := "Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb1"
-	inboxPrefix := "_INBOX.EURY.00112233445566778899aabbccddeeff"
-	calloutSub, err := connection.Subscribe("$SYS.REQ.USER.AUTH", func(message *nats.Msg) {
-		request, decodeErr := jwt.DecodeAuthorizationRequestClaims(string(message.Data))
-		if decodeErr != nil {
-			t.Errorf("decode NATS-signed authorization request: %v", decodeErr)
-			return
-		}
-		if request.Subject != authIssuerPublicKey ||
-			request.Audience != "nats-authorization-request" ||
-			request.Issuer != request.Server.ID ||
-			!nkeys.IsValidPublicServerKey(request.Server.ID) {
-			t.Errorf("NATS authorization request mismatch: subject=%q want=%q audience=%q issuer=%q server_id=%q valid_server_id=%t",
-				request.Subject, authIssuerPublicKey, request.Audience, request.Issuer, request.Server.ID,
-				nkeys.IsValidPublicServerKey(request.Server.ID))
-			return
-		}
-		if request.ConnectOptions.Username != "euryphos-bootstrap" ||
-			request.ConnectOptions.Password != testBootstrapToken ||
-			request.ConnectOptions.Name != inboxPrefix ||
-			request.ClientInformation.Name != inboxPrefix ||
-			request.TLS == nil ||
-			len(request.TLS.Certs) != 0 ||
-			len(request.TLS.VerifiedChains) != 0 {
-			t.Errorf("WSS bootstrap request did not contain the expected credential, inbox, and certificate-free TLS state")
-			return
-		}
-
-		userClaims := jwt.NewUserClaims(request.UserNkey)
-		userClaims.Audience = "$G"
-		userClaims.Expires = time.Now().Add(time.Minute).Unix()
-		userClaims.Permissions.Pub.Allow.Add(natsconfig.BootstrapSubject)
-		userClaims.Permissions.Sub.Allow.Add(inboxPrefix + ".*.*")
-		userJWT, encodeErr := userClaims.Encode(authIssuerKey)
-		if encodeErr != nil {
-			t.Errorf("sign scoped bootstrap user JWT: %v", encodeErr)
-			return
-		}
-
-		response := jwt.NewAuthorizationResponseClaims(request.UserNkey)
-		response.Audience = request.Server.ID
-		response.Expires = time.Now().Add(30 * time.Second).Unix()
-		response.Jwt = userJWT
-		responseJWT, encodeErr := response.Encode(authIssuerKey)
-		if encodeErr != nil {
-			t.Errorf("sign NATS authorization response: %v", encodeErr)
-			return
-		}
-		if respondErr := message.Respond([]byte(responseJWT)); respondErr != nil {
-			t.Errorf("respond to NATS authorization request: %v", respondErr)
-		}
-	})
-	if err != nil {
-		t.Fatalf("subscribe Master auth-callout responder: %v", err)
-	}
-	defer calloutSub.Unsubscribe()
-
-	bootstrapSub, err := connection.Subscribe(natsconfig.BootstrapSubject, func(message *nats.Msg) {
+	// Bootstrap enrollment remains an application operation on the authenticated Master connection.\n	bootstrapSub, err := connection.Subscribe(natsconfig.BootstrapSubject, func(message *nats.Msg) {
 		if respondErr := message.Respond([]byte("bootstrap-accepted")); respondErr != nil {
 			t.Errorf("respond to Agent bootstrap request: %v", respondErr)
 		}
@@ -469,6 +526,15 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 	if err == nil {
 		t.Fatal("NATS server accepted a TLS connection without a client certificate")
 	}
+}
+
+func mustCertificateDER(t *testing.T, pemBytes []byte) []byte {
+	t.Helper()
+	block, _ := pem.Decode(pemBytes)
+	if block == nil || block.Type != "CERTIFICATE" {
+		t.Fatal("test certificate PEM is malformed")
+	}
+	return block.Bytes
 }
 
 func zeroTestBytes(value []byte) {
