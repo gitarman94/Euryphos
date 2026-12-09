@@ -666,7 +666,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			ON device_certificate_rotations(device_id) WHERE status = 'staged'`,
 		`CREATE INDEX IF NOT EXISTS idx_device_certificate_rotations_history
 			ON device_certificate_rotations(device_id, created_at DESC)`,
-		`CREATE INDEX IF NOT EXISTS idx_device_certificate_rotations_overlap ON device_certificate_rotations(device_id,status,rollback_deadline)`,
+		
 		`CREATE TABLE IF NOT EXISTS device_duplicate_candidates (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			device_id TEXT NOT NULL REFERENCES devices(id),
@@ -1182,6 +1182,10 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		if err := ensureTableColumn(ctx, tx, "device_certificate_rotations", column.name, column.definition); err != nil {
 			return err
 		}
+	}
+	if _, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_device_certificate_rotations_overlap
+		ON device_certificate_rotations(device_id,status,rollback_deadline)`); err != nil {
+		return err
 	}
 
 	if _, err := tx.ExecContext(ctx, `UPDATE users SET is_primary=1
