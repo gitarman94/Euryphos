@@ -1,8 +1,6 @@
 package main
 
 import (
-	"database/sql"
-	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -125,5 +123,3 @@ func (s *Server) retiredDeviceCertificateInventory(w http.ResponseWriter, r *htt
 	})
 }
 
-var _ = errors.Is
-var _ = sql.ErrNoRows
