@@ -435,6 +435,14 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("GET /api/v1/devices/{id}/inventory/history", s.admin(s.inventoryHistory))
 	mux.HandleFunc("GET /api/v1/actions", s.admin(s.listActions))
 	mux.HandleFunc("GET /api/v1/actions/{id}", s.admin(s.getAction))
+	mux.HandleFunc("GET /api/v1/questions", s.admin(s.listQuestions))
+	mux.HandleFunc("POST /api/v1/questions", s.admin(s.createQuestion))
+	mux.HandleFunc("GET /api/v1/questions/{id}", s.admin(s.getQuestion))
+	mux.HandleFunc("POST /api/v1/questions/{id}/revisions", s.admin(s.createQuestionRevision))
+	mux.HandleFunc("GET /api/v1/tasks", s.admin(s.listTasks))
+	mux.HandleFunc("POST /api/v1/tasks", s.admin(s.createTask))
+	mux.HandleFunc("GET /api/v1/tasks/{id}", s.admin(s.getTask))
+	mux.HandleFunc("POST /api/v1/tasks/{id}/revisions", s.admin(s.createTaskRevision))
 	mux.HandleFunc("GET /api/v1/instructions", s.admin(s.listInstructions))
 	mux.HandleFunc("POST /api/v1/instructions", s.admin(s.createInstruction))
 	mux.HandleFunc("GET /api/v1/instructions/{id}", s.admin(s.getInstruction))
@@ -984,6 +992,56 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			UNIQUE(instruction_id,id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_instruction_revisions_history ON instruction_revisions(instruction_id,revision_number DESC)`,
+		`CREATE TABLE IF NOT EXISTS questions (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			description TEXT NOT NULL DEFAULT '',
+			created_by TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE IF NOT EXISTS question_revisions (
+			id TEXT PRIMARY KEY,
+			question_id TEXT NOT NULL REFERENCES questions(id) ON DELETE RESTRICT,
+			revision_number INTEGER NOT NULL CHECK(revision_number>0),
+			definition_json TEXT NOT NULL DEFAULT '{}',
+			created_by TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			UNIQUE(question_id,revision_number),
+			UNIQUE(question_id,id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_question_revisions_history ON question_revisions(question_id,revision_number DESC)`,
+		`CREATE TABLE IF NOT EXISTS tasks (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			description TEXT NOT NULL DEFAULT '',
+			created_by TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE IF NOT EXISTS task_revisions (
+			id TEXT PRIMARY KEY,
+			task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE RESTRICT,
+			revision_number INTEGER NOT NULL CHECK(revision_number>0),
+			failure_mode TEXT NOT NULL CHECK(failure_mode IN ('stop_on_error','continue_on_failure')),
+			created_by TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			UNIQUE(task_id,revision_number),
+			UNIQUE(task_id,id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_task_revisions_history ON task_revisions(task_id,revision_number DESC)`,
+		`CREATE TABLE IF NOT EXISTS task_revision_steps (
+			task_revision_id TEXT NOT NULL REFERENCES task_revisions(id) ON DELETE RESTRICT,
+			step_number INTEGER NOT NULL CHECK(step_number>0),
+			step_type TEXT NOT NULL CHECK(step_type IN ('question','action')),
+			question_revision_id TEXT REFERENCES question_revisions(id) ON DELETE RESTRICT,
+			action_revision_id TEXT REFERENCES action_revisions(id) ON DELETE RESTRICT,
+			PRIMARY KEY(task_revision_id,step_number),
+			CHECK((step_type='question' AND question_revision_id IS NOT NULL AND action_revision_id IS NULL) OR
+				(step_type='action' AND action_revision_id IS NOT NULL AND question_revision_id IS NULL))
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_task_revision_steps_question ON task_revision_steps(question_revision_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_task_revision_steps_action ON task_revision_steps(action_revision_id)`,
 		`CREATE TABLE IF NOT EXISTS job_targets (
 			job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
 			device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
@@ -1142,6 +1200,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (24)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (25)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (26)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (27)`,
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
