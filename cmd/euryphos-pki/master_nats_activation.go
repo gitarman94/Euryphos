@@ -116,10 +116,19 @@ func runActivateMasterNATS(args []string) error {
 		ClientCertificatePEM:clientCert, ClientPrivateKeyPEM:clientKey, TrustedRootsPEM:trust,
 		ReadRevocationMaterial:readRevocationMaterial,
 	}); err != nil { return fmt.Errorf("validate Master NATS mTLS identity: %w", err) }
+	authCertificate, authKey, authXKeyPublicKey, err := loadNATSAuthResponderMaterial(
+		store, serverIdentity.DeploymentID, serverIdentity.NodeID, trust, crl, now,
+	)
+	if err != nil { return err }
+	defer zero(authKey)
 	authIssuerPublicKey, err := loadNATSAuthIssuerPublicKey(store)
 	if err != nil { return fmt.Errorf("read protected NATS auth-callout issuer: %w", err) }
 
-	expectedConfig, err := natsconfig.RenderValidated(serverIdentity.DeploymentID, serverIdentity.NodeID, serverCert, serverKey, clientCert, clientKey, trust, authIssuerPublicKey, time.Now().UTC())
+	expectedConfig, err := natsconfig.RenderValidated(
+		serverIdentity.DeploymentID, serverIdentity.NodeID,
+		serverCert, serverKey, clientCert, clientKey,
+		authCertificate, authKey, trust, authIssuerPublicKey, authXKeyPublicKey, time.Now().UTC(),
+	)
 	if err != nil { return fmt.Errorf("revalidate NATS identities and configuration: %w", err) }
 	installedConfig, err := os.ReadFile(natsConfigPath)
 	if err != nil { return fmt.Errorf("read protected NATS configuration: %w", err) }
