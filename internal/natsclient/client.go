@@ -190,6 +190,7 @@ func Probe(connection *nats.Conn) error {
 	return nil
 }
 
+// validateEndpoint validates the configured NATS endpoint and transport requirements.
 func validateEndpoint(rawURL, serverName string) (string, string, error) {
 	if rawURL == "" {
 		rawURL = DefaultServerURL
@@ -217,6 +218,7 @@ func validateEndpoint(rawURL, serverName string) (string, string, error) {
 	return parsed.String(), serverName, nil
 }
 
+// validDNSName validates a DNS name used for broker identity verification.
 func validDNSName(value string) bool {
 	if len(value) == 0 || len(value) > 253 || strings.ToLower(value) != value ||
 		strings.HasSuffix(value, ".") || net.ParseIP(value) != nil {
@@ -235,6 +237,7 @@ func validDNSName(value string) bool {
 	return true
 }
 
+// validateBrokerIdentities validates the configured broker names and certificate identities.
 func validateBrokerIdentities(deploymentID string, values []string) error {
 	if len(values) == 0 || len(values) > maxBrokerIdentities {
 		return errors.New("broker SPIFFE identity allowlist must contain between 1 and 4096 identities")
@@ -274,6 +277,7 @@ func validateBrokerIdentities(deploymentID string, values []string) error {
 	return nil
 }
 
+// parseTrustBundle parses the trusted broker CA certificate bundle.
 func parseTrustBundle(bundle []byte) (*x509.CertPool, error) {
 	if len(bundle) == 0 || len(bundle) > maxTrustBundleBytes {
 		return nil, errors.New("NATS trust bundle is empty or exceeds 1 MiB")
@@ -308,6 +312,7 @@ func parseTrustBundle(bundle []byte) (*x509.CertPool, error) {
 	return roots, nil
 }
 
+// verifyBrokerCertificate verifies the broker certificate against the configured CA and identity.
 func verifyBrokerCertificate(peerCertificates []*x509.Certificate, roots *x509.CertPool, allowed map[string]struct{}, now time.Time) error {
 	if len(peerCertificates) == 0 || roots == nil || len(allowed) == 0 {
 		return errors.New("NATS broker certificate verification inputs are incomplete")
