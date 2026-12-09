@@ -124,6 +124,7 @@ type setupExistingOperationRecord struct {
 	FinalRollbackOffHostDestination    string    `json:"final_rollback_offhost_destination,omitempty"`
 }
 
+// newExistingDeploymentOperation creates a durable record for a remote deployment operation.
 func newExistingDeploymentOperation(review setupOperation, artifact setupReleaseVerificationEvidence, now time.Time) (setupOperation, error) {
 	if err := validateSetupOperation(review); err != nil {
 		return setupOperation{}, fmt.Errorf("validate source review: %w", err)
@@ -301,6 +302,7 @@ func (s *setupJournalStore) createExistingDeploymentOperationFromJournal(
 	return operation, nil
 }
 
+// validateSetupReleaseVerificationEvidence validates the release evidence required before deployment.
 func validateSetupReleaseVerificationEvidence(evidence setupReleaseVerificationEvidence, targetArchitecture string) error {
 	if evidence.Repository != euryphosReleaseRepository ||
 		!euryphosRepositoryIDPattern.MatchString(evidence.RepositoryID) ||
@@ -339,6 +341,7 @@ func validateSetupReleaseVerificationEvidence(evidence setupReleaseVerificationE
 	return nil
 }
 
+// releaseAssetArchitecture returns the release asset architecture for the target platform.
 func releaseAssetArchitecture(targetArchitecture string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(targetArchitecture)) {
 	case "amd64", "x86_64":
@@ -350,6 +353,7 @@ func releaseAssetArchitecture(targetArchitecture string) (string, bool) {
 	}
 }
 
+// successfulExistingOperationStep builds a successful deployment operation step record.
 func successfulExistingOperationStep(operation setupOperation, name string) bool {
 	found := false
 	for _, step := range operation.Steps {
@@ -414,6 +418,7 @@ func approveExistingDeploymentOperation(operation *setupOperation, principal, co
 	return nil
 }
 
+// successfulOrFailedExistingOperationStep builds a completed deployment step record with its outcome.
 func successfulOrFailedExistingOperationStep(operation setupOperation, name, outcome string) bool {
 	for _, step := range operation.Steps {
 		if step.Name != name {
@@ -433,6 +438,7 @@ func successfulOrFailedExistingOperationStep(operation setupOperation, name, out
 	return false
 }
 
+// validateExistingOperationRecord validates the stored deployment operation and its state.
 func validateExistingOperationRecord(operation setupOperation) error {
 	record := operation.ExistingOperation
 	if record == nil {
@@ -823,6 +829,7 @@ func validateExistingOperationRecord(operation setupOperation) error {
 	return nil
 }
 
+// pendingExistingOperationApprovalStep builds the pending approval step for a deployment operation.
 func pendingExistingOperationApprovalStep(operation setupOperation) bool {
 	found := false
 	for _, step := range operation.Steps {
@@ -837,6 +844,7 @@ func pendingExistingOperationApprovalStep(operation setupOperation) bool {
 	return found
 }
 
+// blockedExistingOperationExecutionStep builds the blocked step when deployment execution cannot proceed.
 func blockedExistingOperationExecutionStep(operation setupOperation) bool {
 	found := false
 	for _, step := range operation.Steps {
