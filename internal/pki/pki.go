@@ -785,7 +785,7 @@ func exactSANMatch(cert *x509.Certificate, identity Identity) bool {
 
 // validService checks whether a service name is approved for the requested certificate purpose.
 func validService(value string) bool {
-	return value == "master" || value == "nats" || value == "agent"
+	return value == "master" || value == "nats" || value == "nats-auth" || value == "agent"
 }
 
 // validIdentifier validates an identifier used in a certificate identity.
