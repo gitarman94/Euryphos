@@ -10,6 +10,7 @@ import (
 	"time"
 )
 
+// markExistingOperationStageUnknown marks release staging as unknown after an interrupted request.
 func (a *setupApp) markExistingOperationStageUnknown(operationID, reason string) {
 	if a == nil || a.journal == nil {
 		return
@@ -35,6 +36,7 @@ func (a *setupApp) markExistingOperationStageUnknown(operationID, reason string)
 	})
 }
 
+// stageExistingDeploymentOperation stages the approved release artifact on the remote target.
 func (a *setupApp) stageExistingDeploymentOperation(w http.ResponseWriter, r *http.Request) {
 	if a.journal == nil {
 		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable"})
@@ -290,6 +292,7 @@ func (a *setupApp) stageExistingDeploymentOperation(w http.ResponseWriter, r *ht
 	})
 }
 
+// boundedSetupDetail limits the size of a Setup operation detail message.
 func boundedSetupDetail(value string, maximum int) string {
 	value = strings.TrimSpace(value)
 	if maximum < 1 {
