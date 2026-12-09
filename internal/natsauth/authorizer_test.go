@@ -141,6 +141,134 @@ func TestInvalidDeviceIdentityIsDenied(t *testing.T) {
 
 
 
+func TestMasterAuthorizationUsesCRLAwareCallbackAndMasterScopedPermissions(t *testing.T) {
+	issuer, server, user, issuerPublic := testKeys(t)
+	var masterCalled, deviceCalled bool
+	authorizer := testAuthorizerWithMaster(t, issuer, server,
+		func(context.Context, string) error {
+			t.Fatal("Master certificate flow must not call bootstrap authentication")
+			return nil
+		},
+		func(context.Context, []*x509.Certificate) (string, error) {
+			deviceCalled = true
+			return testDeviceID, nil
+		},
+		func(_ context.Context, chain []*x509.Certificate) (bool, error) {
+			masterCalled = true
+			if len(chain) != 2 || len(chain[0].URIs) != 1 ||
+				chain[0].URIs[0].String() != "spiffe://euryphos/deployment-01/master-01/master" {
+				return true, errors.New("Master certificate identity mismatch")
+			}
+			return true, nil
+		})
+		
+	responseToken := authorizeTestRequest(t, authorizer, server, user, issuerPublic, func(request *jwt.AuthorizationRequestClaims) {
+			request.ClientInformation.Name = testInboxPrefix
+			request.ConnectOptions.Name = testInboxPrefix
+			request.TLS = testVerifiedMasterChain(t)
+		})
+	response, claims := decodeTestResponse(t, responseToken)
+	if response.Error != "" || claims == nil || !masterCalled || deviceCalled {
+		t.Fatalf("Master authorization failed: error=%q master=%v device=%v", response.Error, masterCalled, deviceCalled)
+	}
+	wantPublish := jwt.StringList{
+		"euryphos.v1.health.probe",
+		"$SYS._INBOX.>",
+		"_INBOX.EURY.>",
+		"euryphos.v1.devices.*.work.>",
+		"euryphos.v1.devices.*.control",
+	}
+	wantSubscribe := jwt.StringList{
+		"euryphos.v1.health.probe",
+		BootstrapSubject,
+		"euryphos.v1.devices.*.results",
+	}
+	if !equalStrings(claims.Permissions.Pub.Allow, wantPublish) {
+		t.Fatalf("Master publish permissions = %v, want %v", claims.Permissions.Pub.Allow, wantPublish)
+	}
+	if !equalStrings(claims.Permissions.Sub.Allow, wantSubscribe) {
+		t.Fatalf("Master subscribe permissions = %v, want %v", claims.Permissions.Sub.Allow, wantSubscribe)
+	}
+	if contains(strings.Join(claims.Permissions.Pub.Allow, " "), AuthCalloutSubject) ||
+		contains(strings.Join(claims.Permissions.Sub.Allow, " "), AuthCalloutSubject) {
+		t.Fatal("Master application JWT retained direct auth-callout subject access")
+	}
+}
+
+func TestMasterAuthorizationFailsClosedWhenCRLCallbackRejectsCertificate(t *testing.T) {
+	issuer, server, user, issuerPublic := testKeys(t)
+	deviceCalled := false
+	authorizer := testAuthorizerWithMaster(t, issuer, server,
+		func(context.Context, string) error { return nil },
+		func(context.Context, []*x509.Certificate) (string, error) {
+			deviceCalled = true
+			return testDeviceID, nil
+		},
+		func(context.Context, []*x509.Certificate) (bool, error) {
+			return true, errors.New("certificate is revoked")
+		})
+	responseToken := authorizeTestRequest(t, authorizer, server, user, issuerPublic, func(request *jwt.AuthorizationRequestClaims) {
+		request.ClientInformation.Name = testInboxPrefix
+		request.ConnectOptions.Name = testInboxPrefix
+		request.TLS = testVerifiedMasterChain(t)
+	})
+	response, claims := decodeTestResponse(t, responseToken)
+	if response.Error == "" || claims != nil || deviceCalled {
+		t.Fatalf("revoked Master identity was not denied before device authorization: error=%q claims=%v device=%v", response.Error, claims, deviceCalled)
+	}
+}
+
+func testVerifiedMasterChain(t *testing.T) *jwt.ClientTLS {
+	t.Helper()
+	now := time.Now().UTC()
+	rootPublic, rootKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(11),
+		Subject: pkix.Name{CommonName: "Euryphos Test Master Issuer"},
+		NotBefore: now.Add(-time.Hour),
+		NotAfter: now.Add(time.Hour),
+		IsCA: true,
+		BasicConstraintsValid: true,
+		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+	}
+	rootDER, err := x509.CreateCertificate(rand.Reader, rootTemplate, rootTemplate, rootPublic, rootKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := x509.ParseCertificate(rootDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafPublic, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uri, err := urlParse("spiffe://euryphos/deployment-01/master-01/master")
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(12),
+		Subject: pkix.Name{CommonName: "Euryphos master internal_service_client"},
+		NotBefore: now.Add(-time.Minute),
+		NotAfter: now.Add(30 * time.Minute),
+		BasicConstraintsValid: true,
+		KeyUsage: x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		URIs: []*url.URL{uri},
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTemplate, root, leafPublic, rootKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER})
+	rootPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: rootDER})
+	return &jwt.ClientTLS{VerifiedChains: []jwt.StringList{{string(leafPEM), string(rootPEM)}}}
+}
+
 func TestExpectedServerIDRefreshAfterBrokerReconnect(t *testing.T) {
 	issuer, originalServer, user, issuerPublic := testKeys(t)
 	authorizer := testAuthorizer(t, issuer, originalServer,
@@ -265,6 +393,10 @@ func testKeys(t *testing.T) (nkeys.KeyPair, nkeys.KeyPair, nkeys.KeyPair, string
 }
 
 func testAuthorizer(t *testing.T, issuer, server nkeys.KeyPair, bootstrap BootstrapAuthenticator, device DeviceAuthenticator) *Authorizer {
+	return testAuthorizerWithMaster(t, issuer, server, bootstrap, device, nil)
+}
+
+func testAuthorizerWithMaster(t *testing.T, issuer, server nkeys.KeyPair, bootstrap BootstrapAuthenticator, device DeviceAuthenticator, master MasterAuthenticator) *Authorizer {
 	t.Helper()
 	serverPublic, err := server.PublicKey()
 	if err != nil {
@@ -275,6 +407,7 @@ func testAuthorizer(t *testing.T, issuer, server nkeys.KeyPair, bootstrap Bootst
 		ExpectedServerID: serverPublic,
 		BootstrapAuthenticator: bootstrap,
 		DeviceAuthenticator: device,
+		MasterAuthenticator: master,
 		JWTLifetime: 10 * time.Minute,
 	})
 	if err != nil {
