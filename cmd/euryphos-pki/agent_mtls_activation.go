@@ -65,6 +65,7 @@ type agentMTLSRecoveryReceipt struct {
 	State string `json:"state"`
 }
 
+// runActivateAgentMTLS activates the protected Agent API mTLS listener.
 func runActivateAgentMTLS(args []string) error {
 	if os.Geteuid() != 0 { return errors.New("Agent mTLS activation requires root privileges") }
 	if len(args) != 0 { return errors.New("usage: euryphos-pki activate-agent-mtls < helper-request.json") }
@@ -193,6 +194,7 @@ func runActivateAgentMTLS(args []string) error {
 	})
 }
 
+// runRecoverAgentMTLSActivation recovers an interrupted Agent API mTLS activation.
 func runRecoverAgentMTLSActivation(args []string) error {
 	if os.Geteuid() != 0 { return errors.New("Agent mTLS recovery requires root privileges") }
 	preStart := len(args) == 1 && args[0] == "--pre-start"
@@ -233,6 +235,7 @@ func runRecoverAgentMTLSActivation(args []string) error {
 	return json.NewEncoder(os.Stdout).Encode(agentMTLSRecoveryReceipt{Recovered: true, Service: masterNATSActivationService, State: state})
 }
 
+// decodeAgentMTLSActivationRequest decodes and validates an Agent mTLS activation request.
 func decodeAgentMTLSActivationRequest(reader io.Reader, target *agentMTLSActivationRequest) error {
 	data, err := io.ReadAll(io.LimitReader(reader, (16<<10)+1))
 	if err != nil { return fmt.Errorf("read Agent mTLS activation request: %w", err) }
@@ -255,6 +258,7 @@ func decodeAgentMTLSActivationRequest(reader io.Reader, target *agentMTLSActivat
 	return nil
 }
 
+// validateAgentMTLSServerIdentity validates the Server identity used by the Agent API listener.
 func validateAgentMTLSServerIdentity(identity pki.Identity) error {
 	if err := identity.Validate(); err != nil { return fmt.Errorf("validate Agent API server identity: %w", err) }
 	if identity.Purpose != pki.PurposeInternalServiceServer || identity.Service != "agent" ||
@@ -264,6 +268,7 @@ func validateAgentMTLSServerIdentity(identity pki.Identity) error {
 	return nil
 }
 
+// validateAgentMTLSListenAddress validates the local address used by the Agent API listener.
 func validateAgentMTLSListenAddress(raw, httpsAddress string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" { raw = agentMTLSDefaultListenAddress }
@@ -281,6 +286,7 @@ func validateAgentMTLSListenAddress(raw, httpsAddress string) (string, error) {
 	return net.JoinHostPort(host, strconv.Itoa(port)), nil
 }
 
+// validateAgentMTLSEnvironmentBeforeEnable checks the Agent environment before enabling mTLS.
 func validateAgentMTLSEnvironmentBeforeEnable(data []byte, identity pki.Identity, listenAddress, serverName string) error {
 	values := map[string]string{
 		"EURYPHOS_AGENT_MTLS_ENABLED": "false",
@@ -309,6 +315,7 @@ func validateAgentMTLSEnvironmentBeforeEnable(data []byte, identity pki.Identity
 	return nil
 }
 
+// setAgentMTLSEnvironment updates the protected Agent environment settings.
 func setAgentMTLSEnvironment(data []byte, identity pki.Identity, listenAddress string, enabled bool) ([]byte, error) {
 	state := "false"
 	if enabled { state = "true" }
@@ -349,6 +356,7 @@ func setAgentMTLSEnvironment(data []byte, identity pki.Identity, listenAddress s
 	return out, nil
 }
 
+// environmentValueCount counts occurrences of a setting in an environment file.
 func environmentValueCount(data []byte, key string) (string, int) {
 	value, count := "", 0
 	for _, line := range bytes.Split(data, []byte("\n")) {
@@ -361,11 +369,13 @@ func environmentValueCount(data []byte, key string) (string, int) {
 	return value, count
 }
 
+// envValue returns the value assigned to an environment variable.
 func envValue(data []byte, key, fallback string) string {
 	if value, count := environmentValueCount(data, key); count == 1 && value != "" { return value }
 	return fallback
 }
 
+// validAgentMTLSFingerprint validates an Agent mTLS certificate fingerprint.
 func validAgentMTLSFingerprint(got, expected string) bool {
 	got, expected = strings.ToLower(strings.TrimSpace(got)), strings.ToLower(strings.TrimSpace(expected))
 	if len(got) != 64 || got != expected { return false }
@@ -373,6 +383,7 @@ func validAgentMTLSFingerprint(got, expected string) bool {
 	return err == nil && len(decoded) == 32
 }
 
+// writeAgentMTLSActivationJournal writes the durable Agent mTLS activation journal.
 func writeAgentMTLSActivationJournal(journal agentMTLSActivationJournal) error {
 	if err := validateAgentMTLSActivationJournal(journal); err != nil { return err }
 	if err := ensureNoSymlinkPath("/etc/euryphos"); err != nil { return fmt.Errorf("inspect protected Euryphos directory: %w", err) }
@@ -397,6 +408,7 @@ func writeAgentMTLSActivationJournal(journal agentMTLSActivationJournal) error {
 	return dir.Sync()
 }
 
+// readAgentMTLSActivationJournal reads the protected Agent mTLS activation journal.
 func readAgentMTLSActivationJournal() (agentMTLSActivationJournal, error) {
 	var journal agentMTLSActivationJournal
 	if err := ensureNoSymlinkPath("/etc/euryphos"); err != nil { return journal, err }
@@ -411,6 +423,7 @@ func readAgentMTLSActivationJournal() (agentMTLSActivationJournal, error) {
 	return decodeAgentMTLSActivationJournal(data)
 }
 
+// decodeAgentMTLSActivationJournal decodes and validates an Agent mTLS activation journal.
 func decodeAgentMTLSActivationJournal(data []byte) (agentMTLSActivationJournal, error) {
 	var journal agentMTLSActivationJournal
 	if len(data) == 0 || len(data) > maxAgentMTLSJournalBytes { return journal, errors.New("Agent mTLS activation journal is empty or oversized") }
@@ -423,6 +436,7 @@ func decodeAgentMTLSActivationJournal(data []byte) (agentMTLSActivationJournal, 
 	return journal, nil
 }
 
+// validateAgentMTLSActivationJournal validates the state and fields of an Agent mTLS activation journal.
 func validateAgentMTLSActivationJournal(journal agentMTLSActivationJournal) error {
 	identity := pki.Identity{Purpose:pki.PurposeInternalServiceServer, Service:"agent", DeploymentID:journal.DeploymentID, NodeID:journal.NodeID, DNSNames:[]string{journal.ServerName}}
 	if journal.Version != 1 || identity.Validate() != nil || journal.ListenAddress == "" ||
@@ -449,6 +463,7 @@ func validateAgentMTLSActivationJournal(journal agentMTLSActivationJournal) erro
 	return nil
 }
 
+// removeAgentMTLSActivationJournal removes the completed Agent mTLS activation journal.
 func removeAgentMTLSActivationJournal() error {
 	if err := ensureNoSymlinkPath("/etc/euryphos"); err != nil { return err }
 	info, err := os.Lstat(agentMTLSActivationJournalPath)
@@ -463,6 +478,7 @@ func removeAgentMTLSActivationJournal() error {
 	return dir.Sync()
 }
 
+// probeAgentMTLSListener checks the configured Agent API listener over local HTTPS.
 func probeAgentMTLSListener(store *pki.ProtectedStore, listenAddress, serverName string, trust, crl []byte, timeout time.Duration) error {
 	if store == nil || timeout <= 0 || strings.TrimSpace(serverName) == "" {
 		return errors.New("Agent mTLS probe inputs are invalid")
@@ -516,6 +532,7 @@ func probeAgentMTLSListener(store *pki.ProtectedStore, listenAddress, serverName
 	return fmt.Errorf("timed out waiting for the hybrid mTLS listener handshake: %w", lastErr)
 }
 
+// agentMTLSDialAddress returns the network address for the Agent mTLS listener.
 func agentMTLSDialAddress(listenAddress string) (string, error) {
 	host, port, err := net.SplitHostPort(listenAddress)
 	if err != nil { return "", errors.New("Agent mTLS listen address is invalid") }
