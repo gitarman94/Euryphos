@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -287,4 +288,90 @@ func TestDeviceMTLSRoutesExposeOnlyAgentOperations(t *testing.T) {
 	}
 }
 
+func TestAuthenticateNATSDeviceFailsClosedForInvalidCRLMaterial(t *testing.T) {
+	now := time.Now().UTC()
+	const deviceID = "device_nats_crl"
+	cert := newDeviceMTLSTestPKI(t, deviceID, now)
+	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
+	defer cleanup()
+	addDeviceMTLSCertificateRecord(t, server, deviceID, cert, now)
 
+	chain := []*x509.Certificate{cert.leaf, cert.issuer}
+	server.deviceMTLSRevocationMaterial = func() ([]byte, []byte, error) {
+		return cert.issuerPEM, cert.crlPEM, nil
+	}
+	if got, err := server.authenticateNATSDevice(context.Background(), chain); err != nil || got != deviceID {
+		t.Fatalf("current non-revoking CRL did not authorize the active device: device=%q err=%v", got, err)
+	}
+
+	staleCRL, err := pki.CreateCertificateRevocationList(
+		cert.issuerPEM, cert.intermediateKey, nil, big.NewInt(2),
+		now.Add(-2*time.Minute), now.Add(-time.Minute),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revokedCRL, err := pki.CreateCertificateRevocationList(
+		cert.issuerPEM, cert.intermediateKey,
+		[]pki.RevokedCertificate{{
+			SerialNumber: cert.leaf.SerialNumber,
+			RevocationTime: now.Add(-time.Minute),
+			ReasonCode: 1,
+		}},
+		big.NewInt(3), now.Add(-time.Minute), now.Add(24*time.Hour),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherIssuer := newDeviceMTLSTestPKI(t, "device_nats_crl_other", now)
+
+	cases := []struct {
+		name string
+		material func() ([]byte, []byte, error)
+	}{
+		{
+			name: "unavailable",
+			material: func() ([]byte, []byte, error) {
+				return nil, nil, errors.New("protected CRL store unavailable")
+			},
+		},
+		{
+			name: "missing",
+			material: func() ([]byte, []byte, error) {
+				return cert.issuerPEM, nil, nil
+			},
+		},
+		{
+			name: "malformed",
+			material: func() ([]byte, []byte, error) {
+				return cert.issuerPEM, []byte("not a CRL"), nil
+			},
+		},
+		{
+			name: "stale",
+			material: func() ([]byte, []byte, error) {
+				return cert.issuerPEM, staleCRL, nil
+			},
+		},
+		{
+			name: "wrong issuer",
+			material: func() ([]byte, []byte, error) {
+				return otherIssuer.issuerPEM, otherIssuer.crlPEM, nil
+			},
+		},
+		{
+			name: "revoked certificate",
+			material: func() ([]byte, []byte, error) {
+				return cert.issuerPEM, revokedCRL, nil
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server.deviceMTLSRevocationMaterial = tc.material
+			if device, err := server.authenticateNATSDevice(context.Background(), chain); err == nil {
+				t.Fatalf("NATS authentication accepted invalid revocation state for device %q", device)
+			}
+		})
+	}
+}
