@@ -250,6 +250,7 @@ printf '__EURYPHOS_ACTIVATION_TARGET_RELEASE_VERSION__=%s\n' "$expected_release_
 printf '__EURYPHOS_ACTIVATION_TARGET_RELEASE_MANIFEST__=%s\n' "$expected_release_manifest"
 `
 
+// existingOperationActivationInspectCommand builds the remote command that inspects deployment activation state.
 func existingOperationActivationInspectCommand(operation setupOperation, useSudo bool) (string, error) {
 	if operation.Kind != "existing_operation" || operation.ExistingOperation == nil ||
 		operation.Status != setupOperationApproved || operation.RequiresInspection ||
@@ -272,6 +273,7 @@ func existingOperationActivationInspectCommand(operation setupOperation, useSudo
 		existingOperationActivationInspectScript + "\nEURYPHOS_ACTIVATION_INSPECT", nil
 }
 
+// parseExistingOperationActivationInspection parses and validates the remote activation inspection response.
 func parseExistingOperationActivationInspection(output string) (existingOperationActivationInspection, error) {
 	var result existingOperationActivationInspection
 	if len(output) == 0 || len(output) > existingOperationActivationOutputMax {
@@ -371,6 +373,7 @@ func parseExistingOperationActivationInspection(output string) (existingOperatio
 	return result, nil
 }
 
+// calculateExistingOperationActivationBaselineDigest calculates the digest of an approved activation baseline.
 func calculateExistingOperationActivationBaselineDigest(
 	operation setupOperation,
 	baseline existingOperationActivationBaseline,
@@ -421,6 +424,7 @@ func calculateExistingOperationActivationBaselineDigest(
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// buildExistingOperationActivationBaseline builds the immutable baseline for a deployment activation.
 func buildExistingOperationActivationBaseline(
 	operation setupOperation,
 	inspection existingOperationActivationInspection,
@@ -495,6 +499,7 @@ func buildExistingOperationActivationBaseline(
 	return baseline, nil
 }
 
+// recordExistingOperationActivationBaseline stores the verified activation baseline for the operation.
 func recordExistingOperationActivationBaseline(
 	operation *setupOperation,
 	baseline existingOperationActivationBaseline,
@@ -536,6 +541,7 @@ func recordExistingOperationActivationBaseline(
 	return validateSetupOperation(*operation)
 }
 
+// inspectRemoteExistingOperationActivation inspects activation state on the remote deployment target.
 func inspectRemoteExistingOperationActivation(client *ssh.Client, operation setupOperation, useSudo bool) (existingOperationActivationInspection, error) {
 	command, err := existingOperationActivationInspectCommand(operation, useSudo)
 	if err != nil { return existingOperationActivationInspection{}, err }
@@ -545,6 +551,7 @@ func inspectRemoteExistingOperationActivation(client *ssh.Client, operation setu
 }
 
 
+// validateExistingOperationActivationBaseline validates the baseline before deployment activation.
 func validateExistingOperationActivationBaseline(
 	operation setupOperation,
 	baseline existingOperationActivationBaseline,
