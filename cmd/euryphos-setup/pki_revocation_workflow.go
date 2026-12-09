@@ -45,8 +45,10 @@ type setupPKIInventory struct {
 
 type setupPKIRevocationReviewRequest struct {
 	Slot string `json:"slot"`
-	SerialNumber string `json:"serial_number"`
-	FingerprintSHA256 string `json:"fingerprint_sha256"`
+	DeviceID string `json:"device_id,omitempty"`
+	RotationID string `json:"rotation_id,omitempty"`
+	SerialNumber string `json:"serial_number,omitempty"`
+	FingerprintSHA256 string `json:"fingerprint_sha256,omitempty"`
 	ReasonCode int `json:"reason_code"`
 }
 
@@ -63,6 +65,9 @@ type setupPKIRevocationReview struct {
 	OperationID string `json:"operation_id"`
 	Target setupOperationTarget `json:"target"`
 	Slot string `json:"slot"`
+	DeviceID string `json:"device_id,omitempty"`
+	RotationID string `json:"rotation_id,omitempty"`
+	CertificateChainSHA256 string `json:"certificate_chain_sha256,omitempty"`
 	SerialNumber string `json:"serial_number"`
 	FingerprintSHA256 string `json:"fingerprint_sha256"`
 	ExpectedCRLNumber string `json:"expected_crl_number"`
@@ -77,6 +82,8 @@ type setupPKIRevocationReview struct {
 type setupPKIRevocationResult struct {
 	Status string `json:"status"`
 	Slot string `json:"slot"`
+	DeviceID string `json:"device_id,omitempty"`
+	RotationID string `json:"rotation_id,omitempty"`
 	SerialNumber string `json:"serial_number"`
 	FingerprintSHA256 string `json:"fingerprint_sha256"`
 	CRLNumber string `json:"crl_number"`
@@ -88,6 +95,9 @@ type setupPKIRevocationDigestPayload struct {
 	OperationID string `json:"operation_id"`
 	Target setupOperationTarget `json:"target"`
 	Slot string `json:"slot"`
+	DeviceID string `json:"device_id,omitempty"`
+	RotationID string `json:"rotation_id,omitempty"`
+	CertificateChainSHA256 string `json:"certificate_chain_sha256,omitempty"`
 	SerialNumber string `json:"serial_number"`
 	FingerprintSHA256 string `json:"fingerprint_sha256"`
 	ExpectedCRLNumber string `json:"expected_crl_number"`
@@ -130,6 +140,14 @@ func findSetupPKIInventoryCertificate(inventory setupPKIInventory,slot string) (
 func (a *setupApp) createPKIRevocationReview(w http.ResponseWriter,r *http.Request) {
 	var request setupPKIRevocationReviewRequest
 	if err:=decodeSetupPKIJSON(r.Body,&request); err!=nil { writeSetupPKIError(w,http.StatusBadRequest,err); return }
+	if request.Slot == "endpoint-device" {
+		a.createRetiredDevicePKIRevocationReview(w, r, request)
+		return
+	}
+	if request.DeviceID != "" || request.RotationID != "" {
+		writeSetupPKIError(w,http.StatusBadRequest,errors.New("device and rotation IDs are accepted only for retired endpoint certificates"))
+		return
+	}
 	if !validSetupRevocationSlot(request.Slot) { writeSetupPKIError(w,http.StatusBadRequest,errors.New("select a supported installed certificate slot")); return }
 	serial,ok:=new(big.Int).SetString(strings.TrimSpace(request.SerialNumber),16)
 	if !ok || serial.Sign()<=0 || len(serial.Bytes())>20 { writeSetupPKIError(w,http.StatusBadRequest,errors.New("certificate serial number must be positive hexadecimal")); return }
@@ -207,8 +225,9 @@ func (a *setupApp) listPKIRevocationOperations(w http.ResponseWriter,r *http.Req
 		view:=setupPKIRevocationOperationView{setupPKIRevocationRecord:record}
 		if record.State=="approval_pending" && record.ExpiresAt.After(now) {
 			_,phrase,_,err:=setupPKIRevocationApprovalMaterial(setupPKIRevocationDigestPayload{
-				OperationID:record.OperationID,Target:record.Target,Slot:record.Slot,SerialNumber:record.SerialNumber,
-				FingerprintSHA256:record.FingerprintSHA256,ExpectedCRLNumber:record.ExpectedCRLNumber,
+				OperationID:record.OperationID,Target:record.Target,Slot:record.Slot,DeviceID:record.DeviceID,
+				RotationID:record.RotationID,CertificateChainSHA256:record.CertificateChainSHA256,
+				SerialNumber:record.SerialNumber,FingerprintSHA256:record.FingerprintSHA256,ExpectedCRLNumber:record.ExpectedCRLNumber,
 				ReasonCode:record.ReasonCode,ExpiresAt:record.ExpiresAt,
 			})
 			if err==nil { view.ApprovalPhrase=phrase }
