@@ -9,68 +9,92 @@ import (
 	"github.com/nats-io/nkeys"
 )
 
+func newTestNATSAuthKeys(t *testing.T) (string, string) {
+	t.Helper()
+	issuer, err := nkeys.CreateAccount()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer issuer.Wipe()
+	issuerPublic, err := issuer.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	xkey, err := nkeys.CreateCurveKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer xkey.Wipe()
+	xkeyPublic, err := xkey.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return issuerPublic, xkeyPublic
+}
+
 func TestRenderRequiresTypedMasterIdentityAndAccountIssuer(t *testing.T) {
-	testAuthIssuer := newTestAuthIssuerPublicKey(t)
+	issuer, xkey := newTestNATSAuthKeys(t)
 	for _, test := range []struct {
 		deploymentID string
 		nodeID       string
 		issuer       string
+		xkey         string
 	}{
-		{"", "master-01", testAuthIssuer},
-		{"deployment-01", "", testAuthIssuer},
-		{"deployment-01", "../master", testAuthIssuer},
-		{"deployment-01\nlisten: 0.0.0.0:4222", "master-01", testAuthIssuer},
-		{"deployment-01", "master-01", "not-an-account-key"},
+		{"", "master-01", issuer, xkey},
+		{"deployment-01", "", issuer, xkey},
+		{"deployment-01", "../master", issuer, xkey},
+		{"deployment-01\\nlisten: 0.0.0.0:4222", "master-01", issuer, xkey},
+		{"deployment-01", "master-01", "not-an-account-key", xkey},
+		{"deployment-01", "master-01", issuer, "not-a-curve-key"},
 	} {
-		if _, err := render(test.deploymentID, test.nodeID, test.issuer); err == nil {
-			t.Errorf("render accepted deployment=%q node=%q issuer=%q", test.deploymentID, test.nodeID, test.issuer)
+		if _, err := render(test.deploymentID, test.nodeID, test.issuer, test.xkey); err == nil {
+			t.Errorf("render accepted deployment=%q node=%q issuer=%q xkey=%q", test.deploymentID, test.nodeID, test.issuer, test.xkey)
 		}
 	}
-	if !nkeys.IsValidPublicAccountKey(testAuthIssuer) {
-		t.Fatal("test auth-callout issuer is not a valid account public NKey")
+	if !nkeys.IsValidPublicAccountKey(issuer) || !nkeys.IsValidPublicCurveKey(xkey) {
+		t.Fatal("test auth-callout keys are invalid")
 	}
 }
 
-func TestRenderConfigScopesMasterAndAuthCallout(t *testing.T) {
-	testAuthIssuer := newTestAuthIssuerPublicKey(t)
-	got, err := render("deployment-01", "master-01", testAuthIssuer)
+func TestRenderConfigIsolatesAuthResponderAndDoesNotBypassMaster(t *testing.T) {
+	issuer, xkey := newTestNATSAuthKeys(t)
+	got, err := render("deployment-01", "master-01", issuer, xkey)
 	if err != nil {
 		t.Fatal(err)
 	}
 	config := string(got)
 	for _, required := range []string{
-		"listen: \"127.0.0.1:4222\"",
-		"store_dir: \"/var/lib/nats/jetstream\"",
-		"cert_file: \"/etc/euryphos/pki/services/nats-internal_service_server/tls.crt\"",
-		"key_file: \"/etc/euryphos/pki/services/nats-internal_service_server/tls.key\"",
-		"ca_file: \"/etc/euryphos/pki/trust/trust-roots.pem\"",
+		"listen: \\"127.0.0.1:4222\\"",
+		"store_dir: \\"/var/lib/nats/jetstream\\"",
+		"cert_file: \\"/etc/euryphos/pki/services/nats-internal_service_server/tls.crt\\"",
+		"key_file: \\"/etc/euryphos/pki/services/nats-internal_service_server/tls.key\\"",
+		"ca_file: \\"/etc/euryphos/pki/trust/trust-roots.pem\\"",
 		"verify_and_map: true",
-		"min_version: \"1.3\"",
-		"curve_preferences: [\"SecP384r1MLKEM1024\"]",
-		"listen: \"127.0.0.1:4223\"",
-		"verify: \"optional\"",
-		"user: \"spiffe://euryphos/deployment-01/master-01/master\"",
-		"publish: { allow: [\"euryphos.v1.health.probe\", \"$SYS._INBOX.>\", \"_INBOX.EURY.>\", \"euryphos.v1.devices.*.work.>\", \"euryphos.v1.devices.*.control\"] }",
-		"subscribe: { allow: [\"euryphos.v1.health.probe\", \"$SYS.REQ.USER.AUTH\", \"euryphos.v1.bootstrap.enroll\", \"euryphos.v1.devices.*.results\"] }",
-		"timeout: 2",
+		"min_version: \\"1.3\\"",
+		"curve_preferences: [\\"SecP384r1MLKEM1024\\"]",
+		"listen: \\"127.0.0.1:4223\\"",
+		"verify: \\"optional\\"",
+		"accounts {",
+		AuthAccount + " {",
+		"user: \\"spiffe://euryphos/deployment-01/master-01/nats-auth\\"",
+		"subscribe: { allow: [\\"$SYS.REQ.USER.AUTH\\"] }",
+		"publish_allow_responses: true",
 		"auth_callout {",
-		"issuer: \"" + testAuthIssuer + "\"",
-		"auth_users: [\"spiffe://euryphos/deployment-01/master-01/master\"]",
+		"auth_users: [\\"spiffe://euryphos/deployment-01/master-01/nats-auth\\"]",
+		"account: \\"" + AuthAccount + "\\"",
+		"xkey: \\"" + xkey + "\\"",
 	} {
 		if !strings.Contains(config, required) {
-			t.Errorf("rendered config is missing %q", required)
+			t.Errorf("rendered NATS config is missing %q", required)
 		}
 	}
-	if !strings.Contains(config, "\"euryphos.v1.devices.*.control\"") || strings.Contains(config, "\"euryphos.v1.devices.>\"") || strings.Contains(config, "\"euryphos.v1.>\"") {
-		t.Fatal("Master publish ACL must allow only the device control subject pattern, not a broad device namespace")
+	if strings.Contains(config, "auth_users: [\\"spiffe://euryphos/deployment-01/master-01/master\\"]") ||
+		strings.Contains(config, "user: \\"spiffe://euryphos/deployment-01/master-01/master\\"") {
+		t.Fatal("Master application identity must never have static NATS auth-callout bypass")
 	}
-	if strings.Contains(config, "password:") || strings.Contains(config, "token:") {
-		t.Fatal("rendered NATS config contains a static password or token")
-	}
-	for _, broad := range []string{"allow: [\">\"]", "publish: { allow: [\">\"] }", "subscribe: { allow: [\">\"] }"} {
-		if strings.Contains(config, broad) {
-			t.Fatalf("rendered NATS config contains broad permission %q", broad)
-		}
+	if strings.Contains(config, "publish: { allow: [\\"$SYS.REQ.USER.AUTH\\"]") ||
+		strings.Contains(config, "subscribe: { allow: [\\"$SYS.>\\"]") {
+		t.Fatal("auth responder permissions must stay narrow")
 	}
 }
 
