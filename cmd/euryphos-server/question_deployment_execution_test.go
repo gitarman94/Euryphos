@@ -37,7 +37,7 @@ func TestQuestionDeploymentActivationUsesPinnedInventoryDispatch(t *testing.T) {
 		readJSONText(t, activated, "already_started") != "false" {
 		t.Fatalf("Question Deployment activation=%s", activated)
 	}
-	var targetCount, sourceCount, groupCount, outboxCount, answerCount int
+	var targetCount, sourceCount, groupCount, outboxCount int
 	for _, item := range []struct {
 		query string
 		dst   *int
