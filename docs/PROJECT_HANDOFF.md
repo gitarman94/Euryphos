@@ -27,7 +27,7 @@ Euryphos is a self-hosted endpoint/fleet management platform for broad device vi
 - Every enrolled device exists in the fleet independently of group membership. Groups are optional target collections, not an authorization boundary.
 - Installed-software inventory is in scope. OS patch management is in scope where implemented. General application install/uninstall and software distribution are out of scope; Euryphos is not an SCCM replacement.
 - Distinct first-class Questions, Actions, Tasks, persistent Policies, Deployments and Results are the target object model. Generic `jobs/job_targets` is a transitional execution substrate.
-- Current supported deployment profile is Master + local SQLite + optional local NATS. Although component separation is an architectural objective, remote SQL/NATS, clustering, HA and other topology choices stay disabled until Setup supports their full trust, installation, health, upgrade, rollback and recovery lifecycle.
+- Current supported deployment profile is Master + local SQLite + co-located NATS. Controlled broker/Master-mTLS activation is required before a deployment is Ready. Although component separation is an architectural objective, remote SQL/NATS, clustering, HA and other topology choices stay disabled until Setup supports their full trust, installation, health, upgrade, rollback and recovery lifecycle.
 - The scale objective is to grow beyond one million endpoints without arbitrary hard-coded fleet ceilings. This is an objective, not a present capacity claim.
 
 ## Architecture and security invariants
