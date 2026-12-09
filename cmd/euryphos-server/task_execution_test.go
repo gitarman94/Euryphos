@@ -240,33 +240,137 @@ func TestTaskFailureModesControlPerDeviceStepProgression(t *testing.T) {
 	}
 }
 
-func TestTaskActivationFailsClosedWhenActionPayloadIsRequired(t *testing.T) {
-	db:=newDeviceTargetTestDB(t)
-	insertTargetTestDevice(t,db,"task-service-device","approved","")
-	setTargetTestOSFamily(t,db,"task-service-device","linux")
-	handler:=securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
+func TestTaskCreationRejectsMissingOrInvalidServiceControlPayload(t *testing.T) {
+	db := newDeviceTargetTestDB(t)
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
 	var serviceRevision string
-	if err:=db.QueryRow("SELECT id FROM action_revisions WHERE action_id='service.control' AND revision_number=1").Scan(&serviceRevision);err!=nil{t.Fatal(err)}
-	body:=fmt.Sprintf(`{"name":"Service operation","failure_mode":"stop_on_error","steps":[{"type":"action","action_revision_id":%q}]}`,serviceRevision)
-	created:=performRequest(t,handler,http.MethodPost,"/api/v1/tasks","admin-test-token",body,http.StatusCreated)
-	taskID:=readJSONText(t,created,"task_id")
-	plan:=performRequest(t,handler,http.MethodPost,"/api/v1/tasks/"+taskID+"/deployments","admin-test-token",
-		`{"revision_number":1,"device_ids":["task-service-device"]}`,http.StatusCreated)
-	deploymentID:=readJSONText(t,plan,"deployment_id")
-	performRequest(t,handler,http.MethodPost,"/api/v1/deployments/"+deploymentID+"/activate","admin-test-token",
-		`{}`,http.StatusConflict)
-	var runCount,jobCount int
-	if err:=db.QueryRow("SELECT count(*) FROM task_runs").Scan(&runCount);err!=nil{t.Fatal(err)}
-	if err:=db.QueryRow("SELECT count(*) FROM jobs").Scan(&jobCount);err!=nil{t.Fatal(err)}
-	if runCount!=0||jobCount!=0{t.Fatalf("unsupported payload created work: TaskRuns=%d Jobs=%d",runCount,jobCount)}
+	if err := db.QueryRow("SELECT id FROM action_revisions WHERE action_id='service.control' AND revision_number=1").Scan(&serviceRevision); err != nil {
+		t.Fatal(err)
+	}
+	for _, payload := range []string{"", `,"payload":{"service_name":"ssh","operation":"delete"}`,
+		`,"payload":{"service_name":"ssh","operation":"restart","extra":"not-supported"}`} {
+		body := fmt.Sprintf(`{"name":"Service operation","failure_mode":"stop_on_error","steps":[{"type":"action","action_revision_id":%q%s}]}`,
+			serviceRevision, payload)
+		raw := performRequest(t, handler, http.MethodPost, "/api/v1/tasks", "admin-test-token", body, http.StatusBadRequest)
+		if readJSONText(t, raw, "error") != "task_step_payload_invalid" {
+			t.Fatalf("invalid service.control payload error=%s", raw)
+		}
+	}
+	var taskCount, runCount, jobCount int
+	if err := db.QueryRow("SELECT count(*) FROM tasks").Scan(&taskCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT count(*) FROM task_runs").Scan(&runCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT count(*) FROM jobs").Scan(&jobCount); err != nil {
+		t.Fatal(err)
+	}
+	if taskCount != 0 || runCount != 0 || jobCount != 0 {
+		t.Fatalf("invalid Task payload created state: Tasks=%d TaskRuns=%d Jobs=%d", taskCount, runCount, jobCount)
+	}
+}
+
+func TestTaskServiceControlPayloadIsPinnedAndDispatched(t *testing.T) {
+	db := newDeviceTargetTestDB(t)
+	const deviceID, token = "task-service-device", "task-service-device-token"
+	insertTargetTestDevice(t, db, deviceID, "approved", "")
+	setTargetTestOSFamily(t, db, deviceID, "linux")
+	setQuestionTestDeviceToken(t, db, deviceID, token)
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+	var serviceRevision string
+	if err := db.QueryRow("SELECT id FROM action_revisions WHERE action_id='service.control' AND revision_number=1").Scan(&serviceRevision); err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf(`{"name":"Restart SSH","failure_mode":"stop_on_error","steps":[{"type":"action","action_revision_id":%q,"payload":{"service_name":"ssh","operation":"restart"}}]}`, serviceRevision)
+	created := performRequest(t, handler, http.MethodPost, "/api/v1/tasks", "admin-test-token", body, http.StatusCreated)
+	taskID := readJSONText(t, created, "task_id")
+
+	detail := performRequest(t, handler, http.MethodGet, "/api/v1/tasks/"+taskID, "admin-test-token", "", http.StatusOK)
+	var revisions []json.RawMessage
+	if err := json.Unmarshal(readJSONField(t, detail, "revisions"), &revisions); err != nil || len(revisions) != 1 {
+		t.Fatalf("Task detail=%s err=%v", detail, err)
+	}
+	var steps []json.RawMessage
+	if err := json.Unmarshal(readJSONField(t, revisions[0], "steps"), &steps); err != nil || len(steps) != 1 {
+		t.Fatalf("Task revision steps=%s err=%v", detail, err)
+	}
+	payload := readJSONField(t, steps[0], "payload")
+	if readJSONText(t, payload, "service_name") != "ssh" || readJSONText(t, payload, "operation") != "restart" {
+		t.Fatalf("Task revision did not preserve typed Action payload: %s", detail)
+	}
+
+	plan := performRequest(t, handler, http.MethodPost, "/api/v1/tasks/"+taskID+"/deployments", "admin-test-token",
+		`{"revision_number":1,"device_ids":["task-service-device"]}`, http.StatusCreated)
+	deploymentID := readJSONText(t, plan, "deployment_id")
+	activated := performRequest(t, handler, http.MethodPost, "/api/v1/deployments/"+deploymentID+"/activate",
+		"admin-test-token", `{}`, http.StatusAccepted)
+	runID := readJSONText(t, activated, "task_run_id")
+	if runID == "" {
+		t.Fatalf("Task activation response=%s", activated)
+	}
+	var jobID, action, storedPayload string
+	if err := db.QueryRow("SELECT current_job_id FROM task_run_targets WHERE run_id=? AND device_id=?", runID, deviceID).Scan(&jobID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT action,payload FROM jobs WHERE id=?", jobID).Scan(&action, &storedPayload); err != nil {
+		t.Fatal(err)
+	}
+	if action != "service.control" || readJSONText(t, json.RawMessage(storedPayload), "service_name") != "ssh" ||
+		readJSONText(t, json.RawMessage(storedPayload), "operation") != "restart" {
+		t.Fatalf("Task Job payload action=%s payload=%s", action, storedPayload)
+	}
+
+	runDetail := performRequest(t, handler, http.MethodGet, "/api/v1/task-runs/"+runID, "admin-test-token", "", http.StatusOK)
+	var targets []json.RawMessage
+	if err := json.Unmarshal(readJSONField(t, runDetail, "targets"), &targets); err != nil || len(targets) != 1 {
+		t.Fatalf("Task run detail=%s err=%v", runDetail, err)
+	}
+	var runSteps []json.RawMessage
+	if err := json.Unmarshal(readJSONField(t, targets[0], "steps"), &runSteps); err != nil || len(runSteps) != 1 ||
+		readJSONText(t, runSteps[0], "payload") == "" {
+		t.Fatalf("Task run step detail=%s err=%v", runDetail, err)
+	}
+
+	next := performRequest(t, handler, http.MethodGet, "/api/v1/devices/"+deviceID+"/jobs/next", token, "", http.StatusOK)
+	job := readJSONField(t, next, "job")
+	deliveredPayload := readJSONField(t, job, "payload")
+	if readJSONText(t, job, "action") != "service.control" ||
+		readJSONText(t, deliveredPayload, "service_name") != "ssh" ||
+		readJSONText(t, deliveredPayload, "operation") != "restart" {
+		t.Fatalf("Agent delivery did not receive pinned Task payload: %s", next)
+	}
 }
 
 func TestTaskExecutionSchemaVersionAndRepeatableUpgrade(t *testing.T) {
 	db:=newDeviceTargetTestDB(t)
 	if err:=migrate(t.Context(),db);err!=nil{t.Fatalf("repeat schema migration: %v",err)}
 	var version int
-	if err:=db.QueryRow("SELECT max(version) FROM schema_migrations").Scan(&version);err!=nil||version<32{
+	if err:=db.QueryRow("SELECT max(version) FROM schema_migrations").Scan(&version);err!=nil||version<33{
 		t.Fatalf("schema version=%d err=%v",version,err)
+	}
+	var actionPayloadColumn int
+	columnRows, err := db.Query("PRAGMA table_info(task_revision_steps)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for columnRows.Next() {
+		var cid, notNull, primaryKey int
+		var name, dataType string
+		var defaultValue sql.NullString
+		if err := columnRows.Scan(&cid, &name, &dataType, &notNull, &defaultValue, &primaryKey); err != nil {
+			_ = columnRows.Close()
+			t.Fatal(err)
+		}
+		if name == "action_payload_json" && notNull == 1 && defaultValue.Valid && defaultValue.String == "'{}'" {
+			actionPayloadColumn++
+		}
+	}
+	if err := columnRows.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if actionPayloadColumn != 1 {
+		t.Fatalf("Task Action payload column count=%d", actionPayloadColumn)
 	}
 	for _,table:=range []string{"task_runs","task_run_targets","task_run_steps"}{
 		var count int
