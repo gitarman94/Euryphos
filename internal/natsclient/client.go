@@ -38,6 +38,9 @@ const (
 type Config struct {
 	DeploymentID string
 	NodeID string
+	// ClientService selects the protected internal-service identity. Empty
+	// defaults to "master" for existing Master connections.
+	ClientService string
 	ServerURL string
 	ServerName string
 	BrokerIdentities []string
@@ -72,9 +75,16 @@ func NewTLSConfig(config Config) (*tls.Config, error) {
 	if err := validateBrokerIdentities(config.DeploymentID, config.BrokerIdentities); err != nil {
 		return nil, err
 	}
+	service := strings.TrimSpace(config.ClientService)
+	if service == "" {
+		service = "master"
+	}
+	if service != "master" && service != "nats-auth" {
+		return nil, errors.New("NATS client service must be master or nats-auth")
+	}
 	identity := pki.Identity{
 		Purpose: pki.PurposeInternalServiceClient,
-		Service: "master",
+		Service: service,
 		DeploymentID: config.DeploymentID,
 		NodeID: config.NodeID,
 	}
@@ -82,7 +92,7 @@ func NewTLSConfig(config Config) (*tls.Config, error) {
 		config.ClientCertificatePEM, config.ClientPrivateKeyPEM,
 		config.TrustedRootsPEM, identity, time.Now().UTC(),
 	); err != nil {
-		return nil, fmt.Errorf("validate Master-to-NATS client identity: %w", err)
+		return nil, fmt.Errorf("validate %s-to-NATS client identity: %w", service, err)
 	}
 	roots, err := parseTrustBundle(config.TrustedRootsPEM)
 	if err != nil {
@@ -100,19 +110,19 @@ func NewTLSConfig(config Config) (*tls.Config, error) {
 		return nil, fmt.Errorf("read current protected CRL material: %w", err)
 	}
 	if len(certificate.Certificate) < 2 {
-		return nil, errors.New("Master-to-NATS client certificate chain is missing its direct issuing intermediate")
+		return nil, errors.New("NATS client certificate chain is missing its direct issuing intermediate")
 	}
 	clientLeaf, err := x509.ParseCertificate(certificate.Certificate[0])
 	if err != nil {
-		return nil, fmt.Errorf("parse Master-to-NATS client leaf: %w", err)
+		return nil, fmt.Errorf("parse NATS client leaf: %w", err)
 	}
 	clientIssuer, err := x509.ParseCertificate(certificate.Certificate[1])
 	if err != nil {
-		return nil, fmt.Errorf("parse Master-to-NATS client issuer: %w", err)
+		return nil, fmt.Errorf("parse NATS client issuer: %w", err)
 	}
 	now := time.Now().UTC()
 	if err := verifyCertificateRevocation(clientLeaf, clientIssuer, issuerPEM, crlPEM, now); err != nil {
-		return nil, fmt.Errorf("Master-to-NATS client certificate failed current CRL validation: %w", err)
+		return nil, fmt.Errorf("NATS client certificate failed current CRL validation: %w", err)
 	}
 	allowed := make(map[string]struct{}, len(config.BrokerIdentities))
 	for _, uri := range config.BrokerIdentities {
@@ -138,7 +148,7 @@ func NewTLSConfig(config Config) (*tls.Config, error) {
 				return fmt.Errorf("read current protected CRL material for NATS TLS handshake: %w", err)
 			}
 			if err := verifyCertificateRevocation(clientLeaf, clientIssuer, currentIssuerPEM, currentCRLPEM, now); err != nil {
-				return fmt.Errorf("Master-to-NATS client certificate failed current CRL validation: %w", err)
+				return fmt.Errorf("NATS client certificate failed current CRL validation: %w", err)
 			}
 			if err := verifyBrokerCertificate(state.PeerCertificates, roots, allowed, now); err != nil {
 				return err
@@ -181,9 +191,10 @@ func verifyCertificateRevocation(
 	return nil
 }
 
-// ConnectAndProbe establishes a TLS-only NATS connection and proves that the
-// mapped Master identity can publish and subscribe on its health-probe subject.
-func ConnectAndProbe(config Config) (*nats.Conn, error) {
+// Connect establishes a TLS-only NATS connection using a protected internal
+// service identity. It does not perform an application-level subject probe;
+// callers must subscribe only to the subjects assigned to their service role.
+func Connect(config Config) (*nats.Conn, error) {
 	tlsConfig, err := NewTLSConfig(config)
 	if err != nil {
 		return nil, err
@@ -191,6 +202,10 @@ func ConnectAndProbe(config Config) (*nats.Conn, error) {
 	serverURL, _, err := validateEndpoint(config.ServerURL, config.ServerName)
 	if err != nil {
 		return nil, err
+	}
+	service := strings.TrimSpace(config.ClientService)
+	if service == "" {
+		service = "master"
 	}
 	connection, err := nats.Connect(
 		serverURL,
@@ -200,10 +215,23 @@ func ConnectAndProbe(config Config) (*nats.Conn, error) {
 		nats.MaxReconnects(-1),
 		nats.ReconnectWait(time.Second),
 		nats.ReconnectJitter(250*time.Millisecond, 250*time.Millisecond),
-		nats.Name("Euryphos Master"),
+		nats.Name("Euryphos " + service),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("connect to configured NATS broker using mandatory mTLS: %w", err)
+		return nil, fmt.Errorf("connect to configured NATS broker using mandatory %s mTLS: %w", service, err)
+	}
+	return connection, nil
+}
+
+// ConnectAndProbe establishes the Master connection and proves that its
+// application identity can publish and subscribe on the health-probe subject.
+func ConnectAndProbe(config Config) (*nats.Conn, error) {
+	if service := strings.TrimSpace(config.ClientService); service != "" && service != "master" {
+		return nil, errors.New("NATS application probe is available only to the Master identity")
+	}
+	connection, err := Connect(config)
+	if err != nil {
+		return nil, err
 	}
 	if err := Probe(connection); err != nil {
 		connection.Close()
