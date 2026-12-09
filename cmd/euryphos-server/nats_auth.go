@@ -506,9 +506,12 @@ func (s *Server) authenticateNATSMaster(ctx context.Context, chain []*x509.Certi
 	if err := validateMasterNATSCertificateIdentity(chain[0], identity); err != nil {
 		return true, err
 	}
-	issuerPEM, crlPEM, err := s.currentDeviceMTLSRevocationMaterial()
+	// Master authorization is a security-sensitive login boundary. Read the
+	// protected issuer/CRL directly here rather than using the fleet API's
+	// two-second cache so a completed revocation applies to the next login.
+	issuerPEM, crlPEM, err := loadDeviceCertificateRevocationMaterial()
 	if err != nil {
-		return true, fmt.Errorf("load current Master NATS issuer and CRL: %w", err)
+		return true, fmt.Errorf("load current protected Master NATS issuer and CRL: %w", err)
 	}
 	installedIssuer, err := parseSingleCertificate(issuerPEM)
 	if err != nil {
