@@ -38,10 +38,12 @@ type setupGHCommandRunner interface {
 
 type execSetupGHCommandRunner struct{}
 
+// LookPath locates the configured release verification executable.
 func (execSetupGHCommandRunner) LookPath(name string) (string, error) {
 	return exec.LookPath(name)
 }
 
+// Run runs a bounded release verification command.
 func (execSetupGHCommandRunner) Run(ctx context.Context, executable string, args ...string) ([]byte, error) {
 	command := exec.CommandContext(ctx, executable, args...)
 	stdout := &boundedCommandBuffer{limit: setupReleaseMaxVerifierOutputBytes}
@@ -59,6 +61,7 @@ type boundedCommandBuffer struct {
 	limit int
 }
 
+// Write captures verifier output while enforcing the configured size limit.
 func (b *boundedCommandBuffer) Write(p []byte) (int, error) {
 	if len(b.data)+len(p) > b.limit {
 		return 0, errors.New("command output exceeds the configured limit")
@@ -67,6 +70,7 @@ func (b *boundedCommandBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// Bytes returns the captured verifier output.
 func (b *boundedCommandBuffer) Bytes() []byte { return b.data }
 
 type setupReleaseVerifier struct {
@@ -77,6 +81,7 @@ type setupReleaseVerifier struct {
 	now      func() time.Time
 }
 
+// newSetupReleaseVerifier creates the release verifier using the approved trust configuration.
 func newSetupReleaseVerifier() *setupReleaseVerifier {
 	client := &http.Client{
 		Timeout: setupReleaseVerifierTimeout,
@@ -98,6 +103,7 @@ func newSetupReleaseVerifier() *setupReleaseVerifier {
 	}
 }
 
+// allowedGitHubReleaseHost checks whether a release asset URL uses an approved GitHub host.
 func allowedGitHubReleaseHost(host string) bool {
 	host = strings.ToLower(host)
 	return host == "api.github.com" || host == "github.com" ||
@@ -196,6 +202,7 @@ type setupVerifiedReleaseArtifact struct {
 	cleanup    func()
 }
 
+// Close releases resources held by the release verifier.
 func (a *setupVerifiedReleaseArtifact) Close() error {
 	if a == nil || a.cleanup == nil {
 		return nil
@@ -206,6 +213,7 @@ func (a *setupVerifiedReleaseArtifact) Close() error {
 	return nil
 }
 
+// Verify verifies a release manifest, its assets and required attestations.
 func (v *setupReleaseVerifier) Verify(ctx context.Context, versionTag, targetArchitecture string) (setupReleaseVerificationEvidence, error) {
 	artifact, err := v.VerifyRetained(ctx, versionTag, targetArchitecture)
 	if err != nil {
@@ -215,6 +223,7 @@ func (v *setupReleaseVerifier) Verify(ctx context.Context, versionTag, targetArc
 	return artifact.Evidence, nil
 }
 
+// VerifyRetained revalidates release evidence retained by an existing Setup operation.
 func (v *setupReleaseVerifier) VerifyRetained(ctx context.Context, versionTag, targetArchitecture string) (setupVerifiedReleaseArtifact, error) {
 	if v == nil || v.client == nil || v.gh == nil {
 		return setupVerifiedReleaseArtifact{}, errors.New("the workstation release verifier is not configured")
@@ -343,6 +352,7 @@ func (v *setupReleaseVerifier) VerifyRetained(ctx context.Context, versionTag, t
 	}, nil
 }
 
+// checkGitHubCLI checks that the GitHub CLI is available and supported.
 func (v *setupReleaseVerifier) checkGitHubCLI(ctx context.Context, ghPath string) error {
 	versionOutput, err := v.gh.Run(ctx, ghPath, "version")
 	if err != nil {
@@ -362,6 +372,7 @@ func (v *setupReleaseVerifier) checkGitHubCLI(ctx context.Context, ghPath string
 	return nil
 }
 
+// versionAtLeast compares two dotted version strings.
 func versionAtLeast(current, minimum string) bool {
 	parse := func(value string) ([3]int, bool) {
 		var parts [3]int
@@ -394,6 +405,7 @@ func versionAtLeast(current, minimum string) bool {
 	return true
 }
 
+// fetchRepositoryID fetches the stable identifier for a GitHub repository.
 func (v *setupReleaseVerifier) fetchRepositoryID(ctx context.Context) (int64, error) {
 	var repository githubRepositoryResponse
 	if err := v.getJSON(ctx, "/repos/"+euryphosReleaseRepository, &repository); err != nil {
@@ -405,6 +417,7 @@ func (v *setupReleaseVerifier) fetchRepositoryID(ctx context.Context) (int64, er
 	return repository.ID, nil
 }
 
+// fetchRelease fetches a GitHub release by tag.
 func (v *setupReleaseVerifier) fetchRelease(ctx context.Context, versionTag string) (githubReleaseResponse, error) {
 	var release githubReleaseResponse
 	endpoint := "/repos/" + euryphosReleaseRepository + "/releases/tags/" + url.PathEscape(versionTag)
@@ -417,6 +430,7 @@ func (v *setupReleaseVerifier) fetchRelease(ctx context.Context, versionTag stri
 	return release, nil
 }
 
+// uniqueReleaseAsset returns one release asset matching the requested name.
 func uniqueReleaseAsset(release githubReleaseResponse, name string) (githubReleaseResponseAsset, error) {
 	var found *githubReleaseResponseAsset
 	for _, item := range release.Assets {
@@ -442,6 +456,7 @@ type githubReleaseResponseAsset struct {
 	URL  string
 }
 
+// resolveTagCommit resolves a release tag to its commit.
 func (v *setupReleaseVerifier) resolveTagCommit(ctx context.Context, versionTag string) (string, error) {
 	var ref githubGitRefResponse
 	if err := v.getJSON(ctx, "/repos/"+euryphosReleaseRepository+"/git/ref/tags/"+url.PathEscape(versionTag), &ref); err != nil {
@@ -467,6 +482,7 @@ func (v *setupReleaseVerifier) resolveTagCommit(ctx context.Context, versionTag 
 	return "", errors.New("the release tag has too many annotated-tag indirections")
 }
 
+// getJSON fetches and decodes a bounded JSON response.
 func (v *setupReleaseVerifier) getJSON(ctx context.Context, endpoint string, target any) error {
 	base := strings.TrimRight(v.apiBase, "/")
 	parsedBase, err := url.Parse(base)
@@ -501,6 +517,7 @@ func (v *setupReleaseVerifier) getJSON(ctx context.Context, endpoint string, tar
 	return nil
 }
 
+// downloadReleaseAsset downloads a release asset with size and host validation.
 func (v *setupReleaseVerifier) downloadReleaseAsset(ctx context.Context, asset githubReleaseResponseAsset, destination string, maximum int64) (string, error) {
 	parsed, err := url.Parse(asset.URL)
 	expectedAssetPath := fmt.Sprintf("/repos/%s/releases/assets/%d", euryphosReleaseRepository, asset.ID)
@@ -552,6 +569,7 @@ func (v *setupReleaseVerifier) downloadReleaseAsset(ctx context.Context, asset g
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
+// parseReleaseChecksumManifest parses and validates a release checksum manifest.
 func parseReleaseChecksumManifest(pathname, assetName string) (string, error) {
 	data, err := os.ReadFile(pathname)
 	if err != nil {
@@ -584,6 +602,7 @@ func parseReleaseChecksumManifest(pathname, assetName string) (string, error) {
 	return found, nil
 }
 
+// verifyAttestation verifies the release attestation against the approved repository.
 func (v *setupReleaseVerifier) verifyAttestation(
 	ctx context.Context,
 	ghPath, filename, subjectName, subjectSHA256, versionTag, sourceRef, sourceCommit string,
@@ -688,6 +707,7 @@ func (v *setupReleaseVerifier) verifyAttestation(
 	}, nil
 }
 
+// rawJSONScalar returns a normalized scalar value from JSON.
 func rawJSONScalar(data json.RawMessage) string {
 	if len(data) == 0 {
 		return ""
