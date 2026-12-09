@@ -17,6 +17,7 @@ type setupPKICRLMetadata struct {
 	RevokedCount int `json:"revoked_count"`
 }
 
+// inspectPKICRL inspects the current protected CRL on the selected target.
 func (a *setupApp) inspectPKICRL(w http.ResponseWriter,r *http.Request) {
 	client,useSudo,_,err:=a.setupPKITargetSnapshot()
 	if err!=nil { writeSetupPKIError(w,http.StatusConflict,err); return }
@@ -29,6 +30,7 @@ func (a *setupApp) inspectPKICRL(w http.ResponseWriter,r *http.Request) {
 	})
 }
 
+// ensurePKICRL creates or refreshes the protected CRL on the selected target.
 func (a *setupApp) ensurePKICRL(w http.ResponseWriter,r *http.Request) {
 	client,useSudo,state,err:=a.setupPKITargetSnapshot()
 	if err!=nil { writeSetupPKIError(w,http.StatusConflict,err); return }
@@ -94,6 +96,7 @@ func (a *setupApp) ensurePKICRL(w http.ResponseWriter,r *http.Request) {
 		"number":receipt.Number,"next_update":receipt.NextUpdate,"revoked_count":receipt.RevokedCount,"central_audit":"recorded"})
 }
 
+// validateSetupPKICRLRefresh validates the CRL refresh result and issuer binding.
 func validateSetupPKICRLRefresh(before,after setupPKIInventory,receipt setupPKICRLMetadata,now time.Time) error {
 	if now.IsZero() || before.CRLStatus!="stale" && before.CRLStatus!="not_initialized" {
 		return errors.New("CRL preflight state does not permit initialization or refresh")
