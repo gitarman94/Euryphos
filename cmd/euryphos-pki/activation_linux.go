@@ -48,6 +48,7 @@ type systemdMasterLeafActivationRuntime struct {
 	systemctlPath   string
 }
 
+// newSystemdMasterLeafActivationRuntime creates the systemd runtime used for Master leaf activation.
 func newSystemdMasterLeafActivationRuntime() *systemdMasterLeafActivationRuntime {
 	return &systemdMasterLeafActivationRuntime{
 		environmentFile: euryphosEnvironmentFile,
@@ -55,6 +56,7 @@ func newSystemdMasterLeafActivationRuntime() *systemdMasterLeafActivationRuntime
 	}
 }
 
+// Settings returns the service settings required for leaf activation.
 func (r *systemdMasterLeafActivationRuntime) Settings(identity pki.Identity) (masterHTTPSSettings, error) {
 	var settings masterHTTPSSettings
 	if r == nil || r.environmentFile == "" {
@@ -87,6 +89,7 @@ func (r *systemdMasterLeafActivationRuntime) Settings(identity pki.Identity) (ma
 	return settings, nil
 }
 
+// readRootEnvironmentFile reads the protected root environment file.
 func readRootEnvironmentFile(path string) ([]byte, error) {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
@@ -118,6 +121,7 @@ func readRootEnvironmentFile(path string) ([]byte, error) {
 	return data, nil
 }
 
+// parseMasterEnvironment parses the Master service environment settings.
 func parseMasterEnvironment(data []byte) (map[string]string, error) {
 	const (
 		enabledName = "EURYPHOS_HTTPS_ENABLED"
@@ -168,6 +172,7 @@ func parseMasterEnvironment(data []byte) (map[string]string, error) {
 	return values, nil
 }
 
+// identityContainsServerName checks whether a certificate identity contains the required server name.
 func identityContainsServerName(identity pki.Identity, serverName string) bool {
 	if strings.TrimSpace(serverName) != serverName || serverName == "" || strings.ContainsAny(serverName, " \t\r\n") {
 		return false
@@ -185,6 +190,7 @@ func identityContainsServerName(identity pki.Identity, serverName string) bool {
 	return false
 }
 
+// localHTTPSProbeAddress returns the local HTTPS address used for health verification.
 func localHTTPSProbeAddress(listen string) (string, error) {
 	host, port, err := net.SplitHostPort(listen)
 	if err != nil {
@@ -210,6 +216,7 @@ func localHTTPSProbeAddress(listen string) (string, error) {
 	return "https://" + net.JoinHostPort(host, port) + "/api/health", nil
 }
 
+// RestartService restarts the specified systemd service.
 func (r *systemdMasterLeafActivationRuntime) RestartService(ctx context.Context) error {
 	if r == nil || r.systemctlPath == "" {
 		return errors.New("systemd restart runtime is unavailable")
@@ -234,6 +241,7 @@ func (r *systemdMasterLeafActivationRuntime) RestartService(ctx context.Context)
 	return nil
 }
 
+// HealthCheck checks whether the Master HTTPS service is healthy.
 func (r *systemdMasterLeafActivationRuntime) HealthCheck(ctx context.Context, settings masterHTTPSSettings, trustPEM []byte, expectedFingerprint string) error {
 	roots := x509.NewCertPool()
 	if !roots.AppendCertsFromPEM(trustPEM) {
@@ -289,6 +297,7 @@ func (r *systemdMasterLeafActivationRuntime) HealthCheck(ctx context.Context, se
 	return fmt.Errorf("Master HTTPS health check did not verify the approved certificate: %w", lastErr)
 }
 
+// runActivateRenewal activates an approved staged Master certificate renewal.
 func runActivateRenewal(args []string) error {
 	if len(args) != 0 {
 		return errors.New("usage: euryphos-pki activate-renewal < request.json")
@@ -315,6 +324,7 @@ func runActivateRenewal(args []string) error {
 	return json.NewEncoder(os.Stdout).Encode(result)
 }
 
+// runRecoverMasterActivation recovers an interrupted Master certificate activation.
 func runRecoverMasterActivation(args []string) error {
 	if len(args) != 0 {
 		return errors.New("usage: euryphos-pki recover-master-activation")
@@ -326,6 +336,7 @@ func runRecoverMasterActivation(args []string) error {
 	return recoverMasterLeafActivation(store, time.Now().UTC())
 }
 
+// activateLeafRenewal activates the staged leaf certificate after verifying readiness.
 func activateLeafRenewal(store *pki.ProtectedStore, request helperRequest, now time.Time, runtime masterLeafActivationRuntime) (pki.PendingLeafActivation, error) {
 	var empty pki.PendingLeafActivation
 	if store == nil || runtime == nil || !pki.ValidPendingLeafOperationID(request.OperationID) ||
@@ -561,6 +572,7 @@ func activateLeafRenewal(store *pki.ProtectedStore, request helperRequest, now t
 	return activation, nil
 }
 
+// rollbackLeafActivation restores the previous leaf identity after failed activation.
 func rollbackLeafActivation(store *pki.ProtectedStore, activation pki.PendingLeafActivation, settings masterHTTPSSettings, trust []byte, runtime masterLeafActivationRuntime, now time.Time, cause error) (pki.PendingLeafActivation, error) {
 	current, readErr := store.ReadPendingLeafActivation(activation.OperationID)
 	if readErr != nil {
@@ -638,6 +650,7 @@ func rollbackLeafActivation(store *pki.ProtectedStore, activation pki.PendingLea
 	return current, nil
 }
 
+// markLeafActivationRollbackFailed records that leaf activation rollback could not be completed.
 func markLeafActivationRollbackFailed(store *pki.ProtectedStore, activation pki.PendingLeafActivation, cause error) (pki.PendingLeafActivation, error) {
 	current, err := store.ReadPendingLeafActivation(activation.OperationID)
 	if err != nil {
@@ -661,6 +674,7 @@ func markLeafActivationRollbackFailed(store *pki.ProtectedStore, activation pki.
 	return updated, cause
 }
 
+// updateLeafActivationRecord updates the durable leaf activation journal record.
 func updateLeafActivationRecord(store *pki.ProtectedStore, activation pki.PendingLeafActivation, state, detail string, now time.Time) (pki.PendingLeafActivation, error) {
 	if !now.After(activation.UpdatedAt) {
 		now = activation.UpdatedAt.Add(time.Nanosecond)
@@ -674,6 +688,7 @@ func updateLeafActivationRecord(store *pki.ProtectedStore, activation pki.Pendin
 	return activation, nil
 }
 
+// recoverMasterLeafActivation reconciles an interrupted Master leaf activation with the active files and service state.
 func recoverMasterLeafActivation(store *pki.ProtectedStore, now time.Time) error {
 	if store == nil || now.IsZero() {
 		return errors.New("PKI store and recovery time are required")
@@ -762,6 +777,7 @@ func recoverMasterLeafActivation(store *pki.ProtectedStore, now time.Time) error
 	}
 }
 
+// sameRenewalIdentity checks whether two renewal records refer to the same certificate identity.
 func sameRenewalIdentity(left, right pki.Identity) bool {
 	if left.Purpose != right.Purpose || left.Service != right.Service ||
 		left.DeploymentID != right.DeploymentID || left.NodeID != right.NodeID ||
