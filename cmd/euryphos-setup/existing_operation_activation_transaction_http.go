@@ -37,6 +37,7 @@ type existingOperationActivationExecutionPreflightPayload struct {
 	CapturedAt               time.Time
 }
 
+// calculateExistingOperationActivationExecutionPreflightDigest calculates the digest of the activation execution preflight.
 func calculateExistingOperationActivationExecutionPreflightDigest(
 	operation setupOperation,
 	artifact setupReleaseVerificationEvidence,
@@ -102,6 +103,7 @@ func calculateExistingOperationActivationExecutionPreflightDigest(
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// recordExistingOperationActivationExecutionPreflight persists the verified activation execution preflight.
 func recordExistingOperationActivationExecutionPreflight(
 	operation *setupOperation,
 	artifact setupReleaseVerificationEvidence,
@@ -162,6 +164,7 @@ func recordExistingOperationActivationExecutionPreflight(
 	return nil
 }
 
+// recordExistingOperationActivationTransaction records the durable activation transaction state.
 func recordExistingOperationActivationTransaction(
 	operation *setupOperation,
 	receipt existingOperationActivationTransactionReceipt,
@@ -238,6 +241,7 @@ func recordExistingOperationActivationTransaction(
 	return validateSetupOperation(*operation)
 }
 
+// markActivationTransactionUnknown marks an activation transaction unknown after an interrupted result.
 func (a *setupApp) markActivationTransactionUnknown(operationID, reason string) {
 	if a == nil || a.journal == nil {
 		return
@@ -263,6 +267,7 @@ func (a *setupApp) markActivationTransactionUnknown(operationID, reason string) 
 	})
 }
 
+// activationTargetMatches checks whether the inspected target matches the approved activation target.
 func activationTargetMatches(target *targetConnection, operation setupOperation) bool {
 	return target != nil && target.client != nil && target.state.Connected &&
 		target.state.ExistingInstallation &&
@@ -276,6 +281,7 @@ func activationTargetMatches(target *targetConnection, operation setupOperation)
 		target.state.Architecture == operation.Target.Architecture
 }
 
+// executeExistingDeploymentActivation executes the approved deployment activation transaction.
 func (a *setupApp) executeExistingDeploymentActivation(w http.ResponseWriter, r *http.Request) {
 	if a.journal == nil {
 		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable"})
@@ -580,6 +586,7 @@ func (a *setupApp) executeExistingDeploymentActivation(w http.ResponseWriter, r 
 	})
 }
 
+// activationTransactionOutcomeMessage returns an operator-facing message for an activation outcome.
 func activationTransactionOutcomeMessage(state string) string {
 	switch state {
 	case "activated_running":
@@ -720,6 +727,7 @@ type existingOperationActivationTransactionInspection struct {
 	UIHealth       string
 }
 
+// inspectRemoteExistingOperationActivationTransaction inspects the activation transaction on the remote target.
 func inspectRemoteExistingOperationActivationTransaction(
 	client *ssh.Client,
 	operation setupOperation,
@@ -822,6 +830,7 @@ func inspectRemoteExistingOperationActivationTransaction(
 	return result, nil
 }
 
+// classifyExistingOperationActivationTransactionInspection classifies the remote activation transaction inspection result.
 func classifyExistingOperationActivationTransactionInspection(
 	operation setupOperation,
 	inspection existingOperationActivationTransactionInspection,
@@ -877,6 +886,7 @@ func classifyExistingOperationActivationTransactionInspection(
 	return "mixed_or_unknown"
 }
 
+// inspectExistingDeploymentActivationTransaction inspects and records the current deployment activation transaction state.
 func (a *setupApp) inspectExistingDeploymentActivationTransaction(w http.ResponseWriter, r *http.Request) {
 	if a.journal == nil {
 		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable"})
@@ -988,6 +998,7 @@ func (a *setupApp) inspectExistingDeploymentActivationTransaction(w http.Respons
 	})
 }
 
+// activationReceiptFromVerifiedInspection builds a transaction receipt from a verified remote inspection.
 func activationReceiptFromVerifiedInspection(
 	operation setupOperation,
 	state string,
@@ -1057,6 +1068,7 @@ func activationReceiptFromVerifiedInspection(
 	return receipt, nil
 }
 
+// reconcileExistingDeploymentActivation reconciles an interrupted deployment activation with remote state.
 func (a *setupApp) reconcileExistingDeploymentActivation(w http.ResponseWriter, r *http.Request) {
 	if a.journal == nil {
 		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable"})
