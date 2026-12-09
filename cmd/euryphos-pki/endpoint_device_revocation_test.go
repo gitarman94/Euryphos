@@ -20,7 +20,7 @@ func newEndpointRevocationFixture(t *testing.T) (*pki.ProtectedStore, []byte, []
 	store, issuer, issuerKey, _, _, now := newInternalCRLInventoryFixture(t)
 	seedCRL, err := pki.CreateCertificateRevocationList(issuer, issuerKey,
 		[]pki.RevokedCertificate{{SerialNumber:big.NewInt(1), RevocationTime:now, ReasonCode:1}},
-		big.NewInt(1), now.Add(-time.Minute), now.Add(24*time.Hour))
+		big.NewInt(2), now.Add(-time.Minute), now.Add(24*time.Hour))
 	if err != nil { t.Fatal(err) }
 	if err := store.StoreCertificateRevocationList(seedCRL, now); err != nil { t.Fatal(err) }
 	deviceID := "11111111-1111-4111-8111-111111111111"
@@ -40,7 +40,7 @@ func newEndpointRevocationFixture(t *testing.T) (*pki.ProtectedStore, []byte, []
 		DeviceID:deviceID,RotationID:rotationID,CertificateChainPEM:string(chain),
 		SerialNumber:strings.ToUpper(certificates[0].SerialNumber.Text(16)),
 		FingerprintSHA256:strings.ToUpper(hex.EncodeToString(digest[:])),
-		ExpectedCRLNumber:"1",ReasonCode:1,
+		ExpectedCRLNumber:"2",ReasonCode:1,
 	}
 	return store,issuer,issuerKey,request,now
 }
@@ -51,7 +51,7 @@ func TestRevokeEndpointDeviceCertificateValidatesIdentityAndSignsNewCRL(t *testi
 	if err!=nil { t.Fatalf("revoke previous endpoint identity: %v",err) }
 	if result.Status!="revoked" || result.DeviceID!=request.DeviceID || result.RotationID!=request.RotationID ||
 		result.SerialNumber!=request.SerialNumber || result.FingerprintSHA256!=request.FingerprintSHA256 ||
-		result.CRLNumber!="2" || result.RevokedCount!=2 {
+		result.CRLNumber!="3" || result.RevokedCount!=2 {
 		t.Fatalf("unexpected endpoint revocation result: %+v",result)
 	}
 	if _,err:=revokeEndpointDeviceCertificate(store,issuer,key,request,now);err==nil {
