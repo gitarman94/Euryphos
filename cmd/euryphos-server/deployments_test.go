@@ -135,7 +135,7 @@ func TestTaskAndActionDeploymentPinsRevisionsAndFailsClosedForUnsupportedActions
 	insertTargetTestDevice(t, db, "deploy-linux", "approved", "")
 	setTargetTestOSFamily(t, db, "deploy-linux", "linux")
 	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
-	questionID, questionRevisionID := createDeploymentTestQuestion(t, handler)
+	_, questionRevisionID := createDeploymentTestQuestion(t, handler)
 
 	var inventoryRevision, unsupportedRevision string
 	if err := db.QueryRow("SELECT id FROM action_revisions WHERE action_id='inventory.refresh' AND revision_number=1").Scan(&inventoryRevision); err != nil {
