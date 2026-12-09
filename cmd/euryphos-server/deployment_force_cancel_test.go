@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -119,13 +121,11 @@ func TestDeploymentForceCancelWaitsForAgentConfirmationAndIsIdempotent(t *testin
 		DeviceID: deviceID, Outcome: "stopped", Detail: "Agent confirmed process termination.",
 		ReportedAt: time.Now().UTC(),
 	}
-	resultBytes, err := json.Marshal(stopped)
-	if err != nil {
-		t.Fatal(err)
+	confirmationRequest := httptest.NewRequest(http.MethodPost, "/internal/force-cancel-result", nil)
+	confirmationStatus, err := (&Server{db: db}).recordJobForceCancelResult(context.Background(), confirmationRequest, stopped)
+	if err != nil || confirmationStatus != "stopped" {
+		t.Fatalf("record Agent Force Cancel confirmation status=%q err=%v", confirmationStatus, err)
 	}
-	performRequest(t, handler, http.MethodPost,
-		"/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/force-cancel-result",
-		token, string(resultBytes), http.StatusOK)
 	if err := db.QueryRow("SELECT status FROM job_targets WHERE job_id=? AND device_id=?", jobID, deviceID).Scan(&jobTargetStatus); err != nil {
 		t.Fatal(err)
 	}
@@ -201,13 +201,11 @@ func TestTaskDeploymentCancellationFansOutToActiveStepJobs(t *testing.T) {
 		DeviceID: deviceID, Outcome: "stopped", Detail: "Agent confirmed the Task step stopped.",
 		ReportedAt: time.Now().UTC(),
 	}
-	resultBytes, err := json.Marshal(result)
-	if err != nil {
-		t.Fatal(err)
+	confirmationRequest := httptest.NewRequest(http.MethodPost, "/internal/force-cancel-result", nil)
+	confirmationStatus, err := (&Server{db: db}).recordJobForceCancelResult(context.Background(), confirmationRequest, result)
+	if err != nil || confirmationStatus != "stopped" {
+		t.Fatalf("record Agent Task Force Cancel confirmation status=%q err=%v", confirmationStatus, err)
 	}
-	performRequest(t, handler, http.MethodPost,
-		"/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/force-cancel-result",
-		token, string(resultBytes), http.StatusOK)
 	if err := db.QueryRow("SELECT status FROM task_runs WHERE id=?", runID).Scan(&taskStatus); err != nil {
 		t.Fatal(err)
 	}
