@@ -419,7 +419,8 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 	}
 	defer connection.Close()
 
-	// Bootstrap enrollment remains an application operation on the authenticated Master connection.\n	bootstrapSub, err := connection.Subscribe(natsconfig.BootstrapSubject, func(message *nats.Msg) {
+	// Bootstrap enrollment remains an application operation on the authenticated Master connection.
+	bootstrapSub, err := connection.Subscribe(natsconfig.BootstrapSubject, func(message *nats.Msg) {
 		if respondErr := message.Respond([]byte("bootstrap-accepted")); respondErr != nil {
 			t.Errorf("respond to Agent bootstrap request: %v", respondErr)
 		}
