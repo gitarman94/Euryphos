@@ -10,6 +10,7 @@ import (
 	"time"
 )
 
+// markExistingOperationPublishUnknown marks release publication as unknown after an interrupted request.
 func (a *setupApp) markExistingOperationPublishUnknown(operationID, reason string) {
 	if a == nil || a.journal == nil {
 		return
@@ -35,6 +36,7 @@ func (a *setupApp) markExistingOperationPublishUnknown(operationID, reason strin
 	})
 }
 
+// publishExistingDeploymentRelease publishes the approved release to the remote deployment target.
 func (a *setupApp) publishExistingDeploymentRelease(w http.ResponseWriter, r *http.Request) {
 	if a.journal == nil {
 		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable"})
