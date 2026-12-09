@@ -56,12 +56,14 @@ type setupPKIRevocationJournalStore struct {
 	records []setupPKIRevocationRecord
 }
 
+// openSetupPKIRevocationJournalStore opens the persistent Setup certificate revocation journal.
 func openSetupPKIRevocationJournalStore() (*setupPKIRevocationJournalStore,error) {
 	configDir,err:=os.UserConfigDir()
 	if err!=nil { return nil,fmt.Errorf("locate workstation configuration directory for PKI revocation journal: %w",err) }
 	return openSetupPKIRevocationJournalStoreAt(configDir)
 }
 
+// openSetupPKIRevocationJournalStoreAt opens the revocation journal at the specified database path.
 func openSetupPKIRevocationJournalStoreAt(configDir string) (*setupPKIRevocationJournalStore,error) {
 	if strings.TrimSpace(configDir)=="" { return nil,errors.New("workstation configuration directory is empty") }
 	root:=filepath.Join(configDir,"Euryphos")
@@ -110,6 +112,7 @@ func openSetupPKIRevocationJournalStoreAt(configDir string) (*setupPKIRevocation
 	return store,nil
 }
 
+// validateSetupPKIRevocationRecord validates a persisted certificate revocation record.
 func validateSetupPKIRevocationRecord(record setupPKIRevocationRecord) error {
 	if !setupPlanIDPattern.MatchString(record.OperationID) { return errors.New("invalid revocation operation ID") }
 	if strings.TrimSpace(record.Target.Host)=="" || len(record.Target.Host)>253 ||
@@ -155,6 +158,7 @@ func validateSetupPKIRevocationRecord(record setupPKIRevocationRecord) error {
 	return nil
 }
 
+// validSetupRevocationSlot validates the protected PKI slot used for revocation.
 func validSetupRevocationSlot(slot string) bool {
 	switch slot {
 	case "master-browser","master-nats-client","nats-server","nats-cluster-client":
@@ -164,11 +168,13 @@ func validSetupRevocationSlot(slot string) bool {
 	}
 }
 
+// validPositiveDecimal validates a positive decimal value used in revocation metadata.
 func validPositiveDecimal(value string) bool {
 	number,ok:=new(big.Int).SetString(value,10)
 	return ok && number.Sign()>0 && len(number.Bytes())<=20
 }
 
+// cloneSetupPKIRevocationRecords returns independent copies of the revocation records.
 func cloneSetupPKIRevocationRecords(records []setupPKIRevocationRecord) ([]setupPKIRevocationRecord,error) {
 	data,err:=json.Marshal(records); if err!=nil { return nil,err }
 	var clone []setupPKIRevocationRecord
@@ -177,6 +183,7 @@ func cloneSetupPKIRevocationRecords(records []setupPKIRevocationRecord) ([]setup
 	return clone,nil
 }
 
+// upsert creates or replaces a certificate revocation journal record.
 func (s *setupPKIRevocationJournalStore) upsert(record setupPKIRevocationRecord) error {
 	if s==nil { return errors.New("durable PKI revocation journal is unavailable") }
 	if err:=validateSetupPKIRevocationRecord(record); err!=nil { return err }
@@ -193,6 +200,7 @@ func (s *setupPKIRevocationJournalStore) upsert(record setupPKIRevocationRecord)
 	return nil
 }
 
+// get returns one certificate revocation record by identifier.
 func (s *setupPKIRevocationJournalStore) get(id string) (setupPKIRevocationRecord,bool) {
 	if s==nil { return setupPKIRevocationRecord{},false }
 	s.mu.Lock(); defer s.mu.Unlock()
@@ -200,6 +208,7 @@ func (s *setupPKIRevocationJournalStore) get(id string) (setupPKIRevocationRecor
 	return setupPKIRevocationRecord{},false
 }
 
+// list returns certificate revocation records matching the requested filters.
 func (s *setupPKIRevocationJournalStore) list() []setupPKIRevocationRecord {
 	if s==nil { return []setupPKIRevocationRecord{} }
 	s.mu.Lock(); defer s.mu.Unlock()
@@ -208,6 +217,7 @@ func (s *setupPKIRevocationJournalStore) list() []setupPKIRevocationRecord {
 	return records
 }
 
+// update updates a certificate revocation record and persists its state.
 func (s *setupPKIRevocationJournalStore) update(id string,mutate func(*setupPKIRevocationRecord)error) error {
 	if s==nil { return errors.New("durable PKI revocation journal is unavailable") }
 	s.mu.Lock(); defer s.mu.Unlock()
@@ -223,6 +233,7 @@ func (s *setupPKIRevocationJournalStore) update(id string,mutate func(*setupPKIR
 	return nil
 }
 
+// persistLocked persists the revocation journal while its state lock is held.
 func (s *setupPKIRevocationJournalStore) persistLocked(records []setupPKIRevocationRecord) error {
 	data,err:=json.MarshalIndent(setupPKIRevocationJournalDocument{Version:setupPKIRevocationJournalVersion,Records:records},"","  ")
 	if err!=nil { return fmt.Errorf("encode PKI revocation journal: %w",err) }
