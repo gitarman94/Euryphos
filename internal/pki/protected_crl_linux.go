@@ -59,6 +59,7 @@ func (s *ProtectedStore) StoreCertificateRevocationList(crlPEM []byte, now time.
 	return writeNewFile(path, crlPEM, s.rootUID, s.rootGID, 0644)
 }
 
+// pemCertificate encodes a parsed certificate as PEM.
 func pemCertificate(cert *x509.Certificate) []byte {
 	return pem.EncodeToMemory(&pem.Block{Type:"CERTIFICATE", Bytes:cert.Raw})
 }
