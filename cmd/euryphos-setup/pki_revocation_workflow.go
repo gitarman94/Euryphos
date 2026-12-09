@@ -95,6 +95,7 @@ type setupPKIRevocationDigestPayload struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
+// setupPKITargetSnapshot captures the verified PKI identity of the selected target.
 func (a *setupApp) setupPKITargetSnapshot() (*ssh.Client,bool,targetState,error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -107,6 +108,7 @@ func (a *setupApp) setupPKITargetSnapshot() (*ssh.Client,bool,targetState,error)
 	return a.target.client,a.target.useSudo,a.target.state,nil
 }
 
+// fetchRemotePKIInventory fetches and validates the remote protected PKI inventory.
 func (a *setupApp) fetchRemotePKIInventory(client *ssh.Client,useSudo bool) (setupPKIInventory,error) {
 	var inventory setupPKIInventory
 	output,err:=runSetupPKIHelper(client,"inspect-pki-inventory",useSudo,[]byte("{}"),1<<20)
@@ -118,11 +120,13 @@ func (a *setupApp) fetchRemotePKIInventory(client *ssh.Client,useSudo bool) (set
 	return inventory,nil
 }
 
+// findSetupPKIInventoryCertificate finds the requested certificate in the verified PKI inventory.
 func findSetupPKIInventoryCertificate(inventory setupPKIInventory,slot string) (setupPKIInventoryCertificate,bool) {
 	for _,certificate:=range inventory.Certificates { if certificate.Slot==slot { return certificate,true } }
 	return setupPKIInventoryCertificate{},false
 }
 
+// createPKIRevocationReview creates a review record for a planned certificate revocation.
 func (a *setupApp) createPKIRevocationReview(w http.ResponseWriter,r *http.Request) {
 	var request setupPKIRevocationReviewRequest
 	if err:=decodeSetupPKIJSON(r.Body,&request); err!=nil { writeSetupPKIError(w,http.StatusBadRequest,err); return }
@@ -177,6 +181,7 @@ func (a *setupApp) createPKIRevocationReview(w http.ResponseWriter,r *http.Reque
 		Warning:"Certificate revocation is irreversible. Confirm the target, certificate fingerprint, reason and CRL number before approval."})
 }
 
+// setupPKIRevocationApprovalMaterial builds the evidence required to approve a revocation.
 func setupPKIRevocationApprovalMaterial(payload setupPKIRevocationDigestPayload) (digest,phrase,phraseHash string,err error) {
 	encoded,err:=json.Marshal(payload); if err!=nil { return "","","",err }
 	digestBytes:=sha256.Sum256(encoded)
@@ -192,6 +197,7 @@ type setupPKIRevocationOperationView struct {
 	ApprovalPhrase string `json:"approval_phrase,omitempty"`
 }
 
+// listPKIRevocationOperations lists certificate revocation operations.
 func (a *setupApp) listPKIRevocationOperations(w http.ResponseWriter,r *http.Request) {
 	if a.revocationJournal==nil { writeSetupPKIError(w,http.StatusServiceUnavailable,errors.New("private workstation revocation journal is unavailable: "+a.revocationJournalError)); return }
 	records:=a.revocationJournal.list()
@@ -212,6 +218,7 @@ func (a *setupApp) listPKIRevocationOperations(w http.ResponseWriter,r *http.Req
 	writeSetupPKIJSON(w,http.StatusOK,map[string]any{"operations":views,"journal_available":true})
 }
 
+// approvePKIRevocation approves a reviewed certificate revocation operation.
 func (a *setupApp) approvePKIRevocation(w http.ResponseWriter,r *http.Request) {
 	var request setupPKIRevocationApprovalRequest
 	if err:=decodeSetupPKIJSON(r.Body,&request); err!=nil { writeSetupPKIError(w,http.StatusBadRequest,err); return }
@@ -246,6 +253,7 @@ func (a *setupApp) approvePKIRevocation(w http.ResponseWriter,r *http.Request) {
 	writeSetupPKIJSON(w,http.StatusOK,map[string]any{"operation_id":record.OperationID,"state":"approved","approved_at":approved})
 }
 
+// validatePKIRevocationReviewAgainstInventory checks that revocation review evidence matches the current inventory.
 func validatePKIRevocationReviewAgainstInventory(record setupPKIRevocationRecord,inventory setupPKIInventory) error {
 	if inventory.CRLStatus!="current" || inventory.CRLNumber!=record.ExpectedCRLNumber {
 		return errors.New("target CRL changed or is no longer current; create a new revocation review")
@@ -259,6 +267,7 @@ func validatePKIRevocationReviewAgainstInventory(record setupPKIRevocationRecord
 	return nil
 }
 
+// executePKIRevocation executes the approved certificate revocation on the remote target.
 func (a *setupApp) executePKIRevocation(w http.ResponseWriter,r *http.Request) {
 	var request setupPKIRevocationOperationRequest
 	if err:=decodeSetupPKIJSON(r.Body,&request); err!=nil { writeSetupPKIError(w,http.StatusBadRequest,err); return }
@@ -363,6 +372,7 @@ func (a *setupApp) executePKIRevocation(w http.ResponseWriter,r *http.Request) {
 	writeSetupPKIJSON(w,http.StatusOK,map[string]any{"operation_id":record.OperationID,"state":"completed","result":result,"central_audit":"recorded"})
 }
 
+// inspectPKIRevocation inspects the remote certificate revocation state.
 func (a *setupApp) inspectPKIRevocation(w http.ResponseWriter,r *http.Request) {
 	var request setupPKIRevocationOperationRequest
 	if err:=decodeSetupPKIJSON(r.Body,&request); err!=nil { writeSetupPKIError(w,http.StatusBadRequest,err); return }
@@ -419,12 +429,14 @@ func (a *setupApp) inspectPKIRevocation(w http.ResponseWriter,r *http.Request) {
 	writeSetupPKIJSON(w,http.StatusOK,map[string]any{"operation":record,"crl_status":inventory.CRLStatus,"crl_number":inventory.CRLNumber})
 }
 
+// decimalGreaterThan compares two validated positive decimal values.
 func decimalGreaterThan(candidate,baseline string) bool {
 	left,okLeft:=new(big.Int).SetString(candidate,10)
 	right,okRight:=new(big.Int).SetString(baseline,10)
 	return okLeft && okRight && left.Cmp(right)>0
 }
 
+// cancelPKIRevocation cancels a revocation operation that has not been executed.
 func (a *setupApp) cancelPKIRevocation(w http.ResponseWriter,r *http.Request) {
 	var request setupPKIRevocationOperationRequest
 	if err:=decodeSetupPKIJSON(r.Body,&request); err!=nil { writeSetupPKIError(w,http.StatusBadRequest,err); return }
