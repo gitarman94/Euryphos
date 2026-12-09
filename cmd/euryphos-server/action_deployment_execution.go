@@ -64,7 +64,7 @@ func (s *Server) activateDeployment(w http.ResponseWriter, r *http.Request) {
 	case "action":
 		s.activateActionDeployment(w, r)
 	case "question":
-		write(w, http.StatusConflict, response{"error": "question_deployment_activation_not_supported"})
+		s.activateQuestionDeployment(w, r)
 	default:
 		write(w, http.StatusConflict, response{"error": "deployment_object_type_not_supported"})
 	}
