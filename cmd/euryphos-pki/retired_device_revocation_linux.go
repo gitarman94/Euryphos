@@ -27,7 +27,7 @@ import (
 
 const (
 	euryphosEnvironmentFile  = "/etc/euryphos/euryphos.env"
-	euryphosDefaultDatabase  = "/var/lib/euryphos/data/euryphos.db"
+	euryphosDefaultDatabase  = "/var/lib/euryphos/euryphos.db"
 	endpointDeviceCommonName = "Euryphos agent endpoint_device"
 )
 
