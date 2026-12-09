@@ -640,7 +640,7 @@ func (i Identity) Validate() error {
 			return errors.New("browser HTTPS identity must identify Master DNS or IP names only")
 		}
 	case PurposeInternalServiceServer:
-		if !validService(i.Service) || !validIdentifier(i.DeploymentID) || !validIdentifier(i.NodeID) ||
+		if !validService(i.Service) || i.Service == "nats-auth" || !validIdentifier(i.DeploymentID) || !validIdentifier(i.NodeID) ||
 			len(i.DNSNames)+len(i.IPAddresses) == 0 {
 			return errors.New("internal service server identity is incomplete or invalid")
 		}
@@ -785,7 +785,7 @@ func exactSANMatch(cert *x509.Certificate, identity Identity) bool {
 
 // validService checks whether a service name is approved for the requested certificate purpose.
 func validService(value string) bool {
-	return value == "master" || value == "nats" || value == "agent"
+	return value == "master" || value == "nats" || value == "agent" || value == "nats-auth"
 }
 
 // validIdentifier validates an identifier used in a certificate identity.
