@@ -70,30 +70,35 @@ type Server struct {
 
 type response map[string]any
 
+// onlineGraceDuration returns the grace period used to classify device presence.
 func (s *Server) onlineGraceDuration() time.Duration {
 	s.runtimeSettingsMu.RLock()
 	defer s.runtimeSettingsMu.RUnlock()
 	return s.onlineGrace
 }
 
+// setOnlineGraceDuration sets the grace period used to classify device presence.
 func (s *Server) setOnlineGraceDuration(value time.Duration) {
 	s.runtimeSettingsMu.Lock()
 	s.onlineGrace = value
 	s.runtimeSettingsMu.Unlock()
 }
 
+// jobStaleDuration returns the timeout used to identify stale jobs.
 func (s *Server) jobStaleDuration() time.Duration {
 	s.runtimeSettingsMu.RLock()
 	defer s.runtimeSettingsMu.RUnlock()
 	return s.jobStaleAfter
 }
 
+// setJobStaleDuration sets the timeout used to identify stale jobs.
 func (s *Server) setJobStaleDuration(value time.Duration) {
 	s.runtimeSettingsMu.Lock()
 	s.jobStaleAfter = value
 	s.runtimeSettingsMu.Unlock()
 }
 
+// serverNowUTC returns the current Server time in UTC.
 func (s *Server) serverNowUTC() time.Time {
 	if s != nil && s.testNow != nil {
 		return s.testNow().UTC()
@@ -102,6 +107,7 @@ func (s *Server) serverNowUTC() time.Time {
 }
 
 
+// main starts the Euryphos Server process.
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
@@ -118,6 +124,7 @@ func main() {
 	}
 }
 
+// run loads configuration and starts the Server services.
 func run() error {
 	dbPath := env("EURYPHOS_DB_PATH", "./data/euryphos.db")
 	db, err := openDatabase(dbPath)
@@ -340,6 +347,7 @@ func run() error {
 	return nil
 }
 
+// routes builds the top-level HTTP route handler.
 func routes(s *Server) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/api/", apiHandler(s))
@@ -347,6 +355,7 @@ func routes(s *Server) http.Handler {
 	return mux
 }
 
+// uiRoutes registers the browser interface routes.
 func uiRoutes(s *Server) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.root)
@@ -359,6 +368,7 @@ func uiRoutes(s *Server) http.Handler {
 	return mux
 }
 
+// apiRoutes registers the Server API routes.
 func apiRoutes(s *Server) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", s.health)
@@ -429,6 +439,7 @@ func apiRoutes(s *Server) http.Handler {
 	return mux
 }
 
+// apiHandler applies browser security controls to the API handler.
 func apiHandler(s *Server) http.Handler {
 	port := s.uiPort
 	if port == "" {
@@ -437,6 +448,7 @@ func apiHandler(s *Server) http.Handler {
 	return securityHeaders(apiCORS(apiRoutes(s), port))
 }
 
+// listenPort returns the configured port or the supplied fallback.
 func listenPort(address, fallback string) string {
 	_, port, err := net.SplitHostPort(address)
 	if err != nil || port == "" || port == "0" {
@@ -445,6 +457,7 @@ func listenPort(address, fallback string) string {
 	return port
 }
 
+// requestHostname extracts a hostname from a host and port value.
 func requestHostname(hostport string) string {
 	if hostname, _, err := net.SplitHostPort(hostport); err == nil {
 		return strings.Trim(hostname, "[]")
@@ -452,6 +465,7 @@ func requestHostname(hostport string) string {
 	return strings.Trim(hostport, "[]")
 }
 
+// originIsUI checks whether a request origin matches the HTTPS interface.
 func originIsUI(originValue, requestHost string, requestTLS bool, uiPort string) bool {
 	origin, err := url.Parse(originValue)
 	if err != nil || origin.User != nil || origin.RawQuery != "" || origin.Fragment != "" || origin.Path != "" {
@@ -470,6 +484,7 @@ func originIsUI(originValue, requestHost string, requestTLS bool, uiPort string)
 	return port == uiPort
 }
 
+// apiCORS enforces the interface same-origin CORS policy.
 func apiCORS(next http.Handler, uiPort string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := strings.TrimSpace(r.Header.Get("Origin"))
@@ -498,9 +513,7 @@ func apiCORS(next http.Handler, uiPort string) http.Handler {
 	})
 }
 
-// openDatabase uses the pure-Go modernc SQLite driver. SQLite WAL permits concurrent
-// readers while SQLite itself serializes writers. The busy timeout smooths short write
-// bursts; it does not turn SQLite into a multi-writer database server.
+// openDatabase opens a secured SQLite database with bounded WAL connections.
 func openDatabase(path string) (*sql.DB, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -549,6 +562,7 @@ func openDatabase(path string) (*sql.DB, error) {
 	return db, nil
 }
 
+// migrate creates and upgrades the Server SQLite schema in one transaction.
 func migrate(ctx context.Context, db *sql.DB) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -1209,10 +1223,12 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	return tx.Commit()
 }
 
+// ensureDeviceColumn ensures a device table column exists.
 func ensureDeviceColumn(ctx context.Context, tx *sql.Tx, columnName, definition string) error {
 	return ensureTableColumn(ctx, tx, "devices", columnName, definition)
 }
 
+// dropDeliverySignerColumn removes obsolete delivery signer columns from older databases.
 func dropDeliverySignerColumn(ctx context.Context, tx *sql.Tx) error {
 	rows, err := tx.QueryContext(ctx, "PRAGMA table_info(job_targets)")
 	if err != nil { return err }
@@ -1231,6 +1247,7 @@ func dropDeliverySignerColumn(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
+// ensureTableColumn adds a missing column to an existing database table.
 func ensureTableColumn(ctx context.Context, tx *sql.Tx, tableName, columnName, definition string) error {
 	if tableName != "devices" && tableName != "device_network_interfaces" && tableName != "job_targets" && tableName != "admin_sessions" && tableName != "users" {
 		return errors.New("unsupported migration table")
@@ -1252,6 +1269,7 @@ func ensureTableColumn(ctx context.Context, tx *sql.Tx, tableName, columnName, d
 	return err
 }
 
+// connectionState derives device presence from its last-seen timestamp.
 func (s *Server) connectionState(lastSeen sql.NullString) string {
 	if !lastSeen.Valid || lastSeen.String == "" { return "never_connected" }
 	observed, err := time.Parse(time.RFC3339Nano, lastSeen.String)
@@ -1264,6 +1282,7 @@ func (s *Server) connectionState(lastSeen sql.NullString) string {
 	return "offline"
 }
 
+// health reports Server liveness and required dependency status.
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
@@ -1282,8 +1301,7 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusOK, response{"status": "ok", "ready": messaging == "nats-mtls", "service": "Euryphos", "runtime": "go", "database": "sqlite", "messaging": messaging})
 }
 
-// ready is the deployment-readiness endpoint. Liveness remains independent so
-// Setup can inspect, activate or recover NATS while the Master HTTP process is up.
+// ready reports readiness only when the required database and messaging services are healthy.
 func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
@@ -1318,6 +1336,7 @@ type auditExecutor interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
 
+// auditEvent records an auditable event in the current database transaction.
 func auditEvent(ctx context.Context, exec auditExecutor, r *http.Request, actorType, actorID, eventType, outcome, targetType, targetID string, details any) error {
 	payload := "{}"
 	if details != nil {
@@ -1347,6 +1366,7 @@ func auditEvent(ctx context.Context, exec auditExecutor, r *http.Request, actorT
 	return err
 }
 
+// deviceAuth authenticates an Agent request using its device credential.
 func (s *Server) deviceAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var storedHash, status, mergedInto string
@@ -1369,6 +1389,7 @@ func (s *Server) deviceAuth(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// approve approves an enrolled device and records the change.
 func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdmin(w, r) {
 		return
@@ -1387,6 +1408,7 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
 	write(w,http.StatusOK, response{"status": "approved"})
 }
 
+// revoke revokes an enrolled device and records the change.
 func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAdmin(w, r) {
 		return
@@ -1409,6 +1431,7 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusOK, response{"status": "revoked"})
 }
 
+// heartbeat updates device presence from an authenticated heartbeat.
 func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	var in map[string]any
 	if !decode(w, r, &in) {
@@ -1431,6 +1454,7 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusOK, response{"status": "ok", "server_time": time.Now().UTC()})
 }
 
+// inventory validates and stores an Agent inventory report.
 func (s *Server) inventory(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Category   string          `json:"category"`
@@ -1546,6 +1570,7 @@ func (s *Server) inventory(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusAccepted, response{"status": "accepted"})
 }
 
+// devices returns the fleet device list and summary fields.
 func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
 	page := 1
 	pageSize := 50
@@ -1723,8 +1748,7 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// deviceDetail returns typed device columns and the current categorized inventory.
-// The internal API key hashes are never exposed.
+// deviceDetail returns the inventory and connection details for one device.
 func (s *Server) deviceDetail(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.db.QueryContext(r.Context(), "SELECT * FROM devices WHERE id = ?", r.PathValue("id"))
 	if err != nil {
@@ -1885,8 +1909,7 @@ func (s *Server) deviceDetail(w http.ResponseWriter, r *http.Request) {
 		"storage_disks":disks,"storage_volumes":volumes,"services":services})
 }
 
-// inventoryHistory returns append-only inventory observations. The cursor is the
-// previous page's oldest snapshot ID; callers can filter the timeline by category.
+// inventoryHistory returns historical inventory records for one device.
 func (s *Server) inventoryHistory(w http.ResponseWriter, r *http.Request) {
 	limit := 100
 	if raw := r.URL.Query().Get("limit"); raw != "" {
@@ -1960,6 +1983,7 @@ func (s *Server) inventoryHistory(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// auditList returns filtered audit events with cursor pagination.
 func (s *Server) auditList(w http.ResponseWriter, r *http.Request) {
 	queryValues := r.URL.Query()
 	page := 1
@@ -2113,6 +2137,7 @@ func (s *Server) auditList(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusOK, result)
 }
 
+// deviceDuplicates finds device records with matching hardware identity.
 func (s *Server) deviceDuplicates(w http.ResponseWriter, r *http.Request) {
 	currentID := r.PathValue("id")
 	rows, err := s.db.QueryContext(r.Context(), `SELECT c.id,c.matched_on,c.confidence,c.status,
@@ -2165,6 +2190,7 @@ func (s *Server) deviceDuplicates(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusOK, response{"items": items, "count": len(items)})
 }
 
+// mergeTypedDeviceFields fills missing device fields from a duplicate record.
 func mergeTypedDeviceFields(ctx context.Context, tx *sql.Tx, sourceID, canonicalID string) error {
 	textColumns := []string{
 		"hostname","fqdn","os_family","os_version","os_distribution","os_distribution_version",
@@ -2200,6 +2226,7 @@ func mergeTypedDeviceFields(ctx context.Context, tx *sql.Tx, sourceID, canonical
 	return err
 }
 
+// mergeDevice merges a duplicate device into its canonical record.
 func (s *Server) mergeDevice(w http.ResponseWriter, r *http.Request) {
 	sourceID:=r.PathValue("id")
 	var in struct { CanonicalDeviceID string `json:"canonical_device_id"` }
@@ -2311,6 +2338,7 @@ func (s *Server) mergeDevice(w http.ResponseWriter, r *http.Request) {
 	write(w,http.StatusOK,response{"status":"merged","device_id":sourceID,"canonical_device_id":in.CanonicalDeviceID})
 }
 
+// validServiceControlPayload validates a typed service-control job payload.
 func validServiceControlPayload(payload []byte) bool {
 	var request struct {
 		ServiceName string `json:"service_name"`
@@ -2335,6 +2363,7 @@ func validServiceControlPayload(payload []byte) bool {
 	}
 }
 
+// createJob creates a job and its per-device execution targets.
 func (s *Server) createJob(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Action    string          `json:"action"`
@@ -2435,8 +2464,10 @@ func (s *Server) createJob(w http.ResponseWriter, r *http.Request) {
 
 
 type forceCancelHTTPError struct { status int }
+// Error returns the service-control validation error message.
 func (e *forceCancelHTTPError) Error() string { return "Force cancel target conflict" }
 
+// refreshJobForceCancelRequestStatus recalculates the Force Cancel request status from device outcomes.
 func refreshJobForceCancelRequestStatus(ctx context.Context, tx *sql.Tx, requestID string) (string, error) {
 	var total, active, failed int
 	err := tx.QueryRowContext(ctx,
@@ -2451,6 +2482,7 @@ func refreshJobForceCancelRequestStatus(ctx context.Context, tx *sql.Tx, request
 	return status,nil
 }
 
+// forceCancelJob records a Force Cancel request for a job.
 func (s *Server) forceCancelJob(w http.ResponseWriter, r *http.Request) {
 	var in struct { Reason string `json:"reason"` }
 	if !decode(w,r,&in){return}
@@ -2525,6 +2557,7 @@ func (s *Server) forceCancelJob(w http.ResponseWriter, r *http.Request) {
 	write(w,http.StatusAccepted,response{"request_id":requestID,"job_id":jobID,"status":requestStatus,"target_count":len(targets),"message":"Offline devices may continue until reconnect; stopped requires Agent confirmation."})
 }
 
+// deviceForceCancellations returns pending Force Cancel requests for an authenticated device.
 func (s *Server) deviceForceCancellations(w http.ResponseWriter, r *http.Request) {
 	deviceID := r.PathValue("id")
 	rows, err := s.db.QueryContext(r.Context(), `
@@ -2564,6 +2597,7 @@ func (s *Server) deviceForceCancellations(w http.ResponseWriter, r *http.Request
 	write(w, http.StatusOK, response{"items": items, "count": len(items)})
 }
 
+// jobForceCancelResult receives a device's Force Cancel outcome.
 func (s *Server) jobForceCancelResult(w http.ResponseWriter,r *http.Request){
 	var result natsJobForceCancelResultMessage
 	if !decode(w,r,&result){return}
@@ -2578,6 +2612,7 @@ func (s *Server) jobForceCancelResult(w http.ResponseWriter,r *http.Request){
 	write(w,http.StatusOK,response{"status":status,"request_id":result.RequestID,"message_id":result.MessageID})
 }
 
+// recordJobForceCancelResult stores a Force Cancel outcome and updates its job state.
 func recordJobForceCancelResult(ctx context.Context,db *sql.DB,request *http.Request,result natsJobForceCancelResultMessage)(string,error){
 	tx,err:=db.BeginTx(ctx,nil);if err!=nil{return "",err};defer tx.Rollback()
 	var expectedMessage,expectedClaim,targetStatus,currentStatus,currentClaim string
@@ -2638,6 +2673,7 @@ func recordJobForceCancelResult(ctx context.Context,db *sql.DB,request *http.Req
 	return requestStatus,nil
 }
 
+// nextJob claims the next available job for an authenticated device.
 func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 	const receiveLeaseMinutes = 10
 	deviceID := r.PathValue("id")
@@ -2744,6 +2780,7 @@ func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusOK, response{"job": jobResponse})
 }
 
+// jobClaimResolution returns the current state of a device's job claim.
 func (s *Server) jobClaimResolution(w http.ResponseWriter, r *http.Request) {
 	deviceID, jobID, claimID := r.PathValue("id"), r.PathValue("job"), r.PathValue("claim")
 	if len(claimID) != 36 || strings.TrimSpace(claimID) != claimID {
@@ -2791,6 +2828,7 @@ func (s *Server) jobClaimResolution(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// jobProgress records a job progress update from an Agent.
 func (s *Server) jobProgress(w http.ResponseWriter, r *http.Request) {
 	var progress natsJobProgressMessage
 	if !decode(w, r, &progress) {
@@ -2808,6 +2846,7 @@ func (s *Server) jobProgress(w http.ResponseWriter, r *http.Request) {
 	write(w, status, response{"status": result, "sequence": progress.Sequence})
 }
 
+// jobResult records the final result reported by an Agent.
 func (s *Server) jobResult(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ClaimID string          `json:"claim_id"`
@@ -2935,6 +2974,7 @@ func (s *Server) jobResult(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusOK, response{"status": "recorded"})
 }
 
+// jobStaleCutoffModifier returns the cutoff adjustment used for stale-job checks.
 func (s *Server) jobStaleCutoffModifier() string {
 	grace := s.jobStaleDuration()
 	if grace < time.Minute {
@@ -2944,6 +2984,7 @@ func (s *Server) jobStaleCutoffModifier() string {
 }
 
 
+// safeJobRetry classifies whether a job can be safely retried.
 func safeJobRetry(action string, payload []byte) (bool, string) {
 	switch action {
 	case "inventory.refresh":
@@ -2968,6 +3009,7 @@ func safeJobRetry(action string, payload []byte) (bool, string) {
 	}
 }
 
+// syncJobAlerts creates alerts for overdue device job outcomes.
 func (s *Server) syncJobAlerts(ctx context.Context, tx *sql.Tx, r *http.Request) error {
 	type candidate struct {
 		jobID, deviceID, claimID, updatedAt string
@@ -3095,6 +3137,7 @@ func (s *Server) syncJobAlerts(ctx context.Context, tx *sql.Tx, r *http.Request)
 	return nil
 }
 
+// listJobAlerts returns job alerts matching the supplied filters.
 func (s *Server) listJobAlerts(w http.ResponseWriter, r *http.Request) {
 	page, pageSize := 1, 50
 	if raw := r.URL.Query().Get("page"); raw != "" {
@@ -3181,6 +3224,7 @@ func (s *Server) listJobAlerts(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// acknowledgeJobAlert records an operator acknowledgement of a job alert.
 func (s *Server) acknowledgeJobAlert(w http.ResponseWriter, r *http.Request) {
 	alertID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || alertID < 1 {
@@ -3257,6 +3301,7 @@ func (s *Server) acknowledgeJobAlert(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusOK, response{"status":"acknowledged","alert_id":alertID})
 }
 
+// resolveJobAlert records an operator resolution of a job alert.
 func (s *Server) resolveJobAlert(w http.ResponseWriter, r *http.Request) {
 	alertID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || alertID < 1 {
@@ -3408,6 +3453,7 @@ func (s *Server) resolveJobAlert(w http.ResponseWriter, r *http.Request) {
 		"job_id":jobID,"device_id":deviceID})
 }
 
+// listJobs returns jobs matching the supplied filters.
 func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	page, pageSize := 1, 50
 	if raw := r.URL.Query().Get("page"); raw != "" {
@@ -3473,6 +3519,7 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// getJob returns one job with its device execution outcomes.
 func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
 	var action, status string
 	if err := s.db.QueryRowContext(r.Context(), "SELECT action, status FROM jobs WHERE id = ?", r.PathValue("id")).Scan(&action, &status); err != nil {
@@ -3629,6 +3676,7 @@ func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// decode decodes a bounded JSON request body.
 func decode(w http.ResponseWriter, r *http.Request, target any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
 	defer r.Body.Close()
@@ -3639,21 +3687,25 @@ func decode(w http.ResponseWriter, r *http.Request, target any) bool {
 	return true
 }
 
+// write writes a JSON API response.
 func write(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
 }
 
+// bearer extracts a bearer credential from an Authorization header.
 func bearer(r *http.Request, expected string) bool {
 	header := r.Header.Get("Authorization")
 	return strings.HasPrefix(header, "Bearer ") && constantString(strings.TrimPrefix(header, "Bearer "), expected)
 }
 
+// token returns the credential token associated with a request.
 func token(r *http.Request) string {
 	return strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 }
 
+// constantString compares strings without data-dependent timing.
 func constantString(a, b string) bool {
 	if len(a) != len(b) {
 		return false
@@ -3665,15 +3717,18 @@ func constantString(a, b string) bool {
 	return mismatch == 0
 }
 
+// hash returns the SHA-256 digest of a string.
 func hash(secret string) string {
 	sum := sha256.Sum256([]byte(secret))
 	return hex.EncodeToString(sum[:])
 }
 
+// constantHashMatch compares credential hashes without data-dependent timing.
 func constantHashMatch(expected, provided string) bool {
 	return constantString(expected, hash(provided))
 }
 
+// randomToken generates a cryptographically random token.
 func randomToken() string {
 	buffer := make([]byte, 32)
 	if _, err := rand.Read(buffer); err != nil {
@@ -3682,6 +3737,7 @@ func randomToken() string {
 	return hex.EncodeToString(buffer)
 }
 
+// uuid generates a unique UUID.
 func uuid() string {
 	buffer := make([]byte, 16)
 	if _, err := rand.Read(buffer); err != nil {
@@ -3693,11 +3749,13 @@ func uuid() string {
 	return fmt.Sprintf("%s-%s-%s-%s-%s", hexValue[:8], hexValue[8:12], hexValue[12:16], hexValue[16:20], hexValue[20:])
 }
 
+// str returns a string value from a decoded map.
 func str(value any) string {
 	text, _ := value.(string)
 	return text
 }
 
+// env returns an environment value or its fallback.
 func env(key, fallback string) string {
 	if value := os.Getenv(key); value != "" {
 		return value
@@ -3705,6 +3763,7 @@ func env(key, fallback string) string {
 	return fallback
 }
 
+// securityHeaders adds the required browser security headers.
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
