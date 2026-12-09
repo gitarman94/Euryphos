@@ -23,6 +23,7 @@ type crlMutationRequest struct {
 	ReasonCode int `json:"reason_code"`
 }
 
+// runEnsureCRL creates or refreshes the protected certificate revocation list.
 func runEnsureCRL(args []string) error {
 	if len(args)!=0 { return errors.New("usage: euryphos-pki ensure-crl") }
 	store, issuer, key, err := loadCRLIssuer()
@@ -75,6 +76,7 @@ func refreshExpiredCRL(issuer, issuerKey, current []byte, now time.Time) ([]byte
 	return pki.CreateCertificateRevocationList(issuer,issuerKey,entries,number,now.Add(-time.Minute),now.Add(7*24*time.Hour))
 }
 
+// runInspectCRL inspects the current certificate revocation list.
 func runInspectCRL(args []string) error {
 	if len(args)!=0 { return errors.New("usage: euryphos-pki inspect-crl") }
 	store,issuer,key,err:=loadCRLIssuer()
@@ -94,6 +96,7 @@ func runInspectCRL(args []string) error {
 	})
 }
 
+// runRevokeCertificates revokes certificates and updates the protected CRL.
 func runRevokeCertificates(args []string) error {
 	if len(args)!=0 { return errors.New("usage: euryphos-pki revoke-certificates < request.json") }
 	var request crlMutationRequest
@@ -154,6 +157,7 @@ func appendRevocationsToCRL(issuer, issuerKey, current []byte, serialNumbers []s
 	return candidate,nil
 }
 
+// loadCRLIssuer loads and validates the certificate issuer used for CRL signing.
 func loadCRLIssuer() (*pki.ProtectedStore,[]byte,[]byte,error) {
 	store,err:=systemStore()
 	if err!=nil { return nil,nil,nil,err }
@@ -175,6 +179,7 @@ func loadCRLIssuer() (*pki.ProtectedStore,[]byte,[]byte,error) {
 	return store,pem.EncodeToMemory(&pem.Block{Type:"CERTIFICATE",Bytes:issuer.Raw}),key,nil
 }
 
+// decodeCRLMutationRequest decodes and validates a CRL mutation request.
 func decodeCRLMutationRequest(reader io.Reader,target *crlMutationRequest) error {
 	payload,err:=io.ReadAll(io.LimitReader(reader,maxRequestBytes+1))
 	if err!=nil { return err }
