@@ -300,6 +300,7 @@ printf '__EURYPHOS_PUBLISH_LICENSE_SHA256__=%s\\n' "$license_sha"
 printf '__EURYPHOS_PUBLISH_VERSION_SIZE__=%s\\n' "$version_size"
 printf '__EURYPHOS_PUBLISH_VERSION_SHA256__=%s\\n' "$version_sha"`
 
+// existingOperationVersionDirectoryName returns the managed version directory for a published release.
 func existingOperationVersionDirectoryName(versionTag, archiveSHA256 string) string {
 	if !existingOperationVersionTagPattern.MatchString(versionTag) ||
 		!setupPlanDigestPattern.MatchString(archiveSHA256) {
@@ -318,6 +319,7 @@ func existingOperationVersionDirectoryName(versionTag, archiveSHA256 string) str
 	return safe.String() + "-" + archiveSHA256[:12]
 }
 
+// calculateExistingOperationPublishedReleaseReceiptDigest calculates the digest of a published release receipt.
 func calculateExistingOperationPublishedReleaseReceiptDigest(
 	operation setupOperation,
 	receipt existingOperationPublishedReleaseReceipt,
@@ -379,6 +381,7 @@ func calculateExistingOperationPublishedReleaseReceiptDigest(
 	return hex.EncodeToString(digest[:]), nil
 }
 
+// parseExistingOperationPublishedReleaseOutput parses and validates the remote release publication result.
 func parseExistingOperationPublishedReleaseOutput(
 	output string,
 	operation setupOperation,
@@ -448,6 +451,7 @@ func parseExistingOperationPublishedReleaseOutput(
 	}, nil
 }
 
+// recordExistingOperationPublishedRelease records the verified published release receipt.
 func recordExistingOperationPublishedRelease(
 	operation *setupOperation,
 	receipt existingOperationPublishedReleaseReceipt,
@@ -506,6 +510,7 @@ func recordExistingOperationPublishedRelease(
 }
 
 
+// remoteExistingOperationPublishedReleaseOutput reads the published release state from the remote target.
 func remoteExistingOperationPublishedReleaseOutput(
 	client *ssh.Client,
 	operation setupOperation,
@@ -530,6 +535,7 @@ func remoteExistingOperationPublishedReleaseOutput(
 	return receipt, nil
 }
 
+// buildExistingOperationPublishReleaseCommandWithFiles builds the remote command that publishes the verified release files.
 func buildExistingOperationPublishReleaseCommandWithFiles(
 	operation setupOperation,
 	files []existingOperationPayloadFile,
@@ -568,6 +574,7 @@ func buildExistingOperationPublishReleaseCommandWithFiles(
 		existingOperationPublishReleaseScript + "\nEURYPHOS_PUBLISH_RELEASE", nil
 }
 
+// inspectRemoteExistingOperationPublishedRelease inspects the published release on the remote target.
 func inspectRemoteExistingOperationPublishedRelease(
 	client *ssh.Client,
 	operation setupOperation,
@@ -593,6 +600,7 @@ func inspectRemoteExistingOperationPublishedRelease(
 	}
 }
 
+// buildExistingOperationInspectPublishedReleaseCommand builds the remote command that inspects a published release.
 func buildExistingOperationInspectPublishedReleaseCommand(
 	operation setupOperation,
 	files []existingOperationPayloadFile,
@@ -624,6 +632,7 @@ func buildExistingOperationInspectPublishedReleaseCommand(
 		existingOperationInspectPublishedReleaseScript + "\\nEURYPHOS_INSPECT_PUBLISHED_RELEASE", nil
 }
 
+// parsePublishState parses the recorded release publication state.
 func parsePublishState(output string) string {
 	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
 		if strings.HasPrefix(line, "__EURYPHOS_PUBLISH_STATE__=") {
