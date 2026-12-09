@@ -2528,6 +2528,23 @@ func (s *Server) createJob(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusBadRequest, response{"error": "no_approved_targets"})
 		return
 	}
+	actionRevisionID, err := latestActionRevisionID(r.Context(), tx, in.Action)
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "action_revision_lookup_failed"})
+		return
+	}
+	if err := validateActionDispatchTargets(r.Context(), tx, actionRevisionID, in.Action, resolution.DeviceIDs); err != nil {
+		if eligibilityErr, ok := err.(*actionDispatchEligibilityError); ok {
+			write(w, http.StatusConflict, response{
+				"error": eligibilityErr.Code,
+				"action": eligibilityErr.Action,
+				"unsupported_targets": eligibilityErr.Targets,
+			})
+			return
+		}
+		write(w, http.StatusInternalServerError, response{"error": "action_dispatch_validation_failed"})
+		return
+	}
 	if _, err := enqueueNATSWorkAvailableMessages(r.Context(), tx, id, time.Now().UTC()); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "job_outbox_create_failed"})
 		return

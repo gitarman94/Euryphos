@@ -48,7 +48,7 @@ func TestActionCatalogReportsAgentExecutorCoverageAndUnsetApproval(t *testing.T)
 		status    string
 		platforms []string
 	}{
-		"inventory.refresh": {"implemented", []string{"linux", "windows", "darwin"}},
+		"inventory.refresh": {"implemented", []string{"linux", "windows", "macos"}},
 		"patch.scan":        {"platform_limited", []string{"linux"}},
 		"patch.install":     {"platform_limited", []string{"linux"}},
 		"service.control":   {"implemented", []string{"linux", "windows"}},
@@ -197,6 +197,148 @@ func TestActionCatalogAppendsMetadataRevisionAndPreservesInstructionPin(t *testi
 	if stillPinned != originalRevisionID {
 		t.Fatalf("existing Instruction pin changed from %q to %q", originalRevisionID, stillPinned)
 	}
+}
+
+func TestInstructionDispatchRejectsUnimplementedAndUnsupportedActionTargets(t *testing.T) {
+	db := newDeviceTargetTestDB(t)
+	for _, device := range []struct{ id, os string }{
+		{"action-linux", "linux"},
+		{"action-windows", "windows"},
+		{"action-macos", "macos"},
+		{"action-unknown", ""},
+	} {
+		insertTargetTestDevice(t, db, device.id, "approved", "")
+		setTargetTestOSFamily(t, db, device.id, device.os)
+	}
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token", onlineGrace: 60}))
+
+	createInstruction := func(name, action string) string {
+		t.Helper()
+		raw := performRequest(t, handler, http.MethodPost, "/api/v1/instructions", "admin-test-token",
+			`{"name":"`+name+`","action":"`+action+`","payload":{}}`, http.StatusCreated)
+		var result struct {
+			InstructionID string `json:"instruction_id"`
+		}
+		if err := json.Unmarshal(raw, &result); err != nil || result.InstructionID == "" {
+			t.Fatalf("create %s Instruction: id=%q err=%v", action, result.InstructionID, err)
+		}
+		return result.InstructionID
+	}
+	dispatch := func(instructionID string, expectedStatus int, devices ...string) []byte {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{"revision_number": 1, "device_ids": devices})
+		if err != nil { t.Fatal(err) }
+		return performRequest(t, handler, http.MethodPost,
+			"/api/v1/instructions/"+instructionID+"/dispatch", "admin-test-token", string(body), expectedStatus)
+	}
+
+	patchInstruction := createInstruction("Linux patch scan", "patch.scan")
+	unsupported := dispatch(patchInstruction, http.StatusConflict, "action-linux", "action-windows", "action-unknown")
+	var rejected struct {
+		Error   string                   `json:"error"`
+		Action  string                   `json:"action"`
+		Targets []unsupportedActionTarget `json:"unsupported_targets"`
+	}
+	if err := json.Unmarshal(unsupported, &rejected); err != nil { t.Fatal(err) }
+	unsupportedByID := make(map[string]string, len(rejected.Targets))
+	for _, target := range rejected.Targets {
+		unsupportedByID[target.DeviceID] = target.OSFamily
+	}
+	if rejected.Error != "unsupported_target_platforms" || rejected.Action != "patch.scan" ||
+		len(unsupportedByID) != 2 || unsupportedByID["action-windows"] != "windows" {
+		t.Fatalf("unsupported target response = %+v", rejected)
+	}
+	if osFamily, ok := unsupportedByID["action-unknown"]; !ok || osFamily != "" {
+		t.Fatalf("unknown OS family was not rejected: %+v", rejected.Targets)
+	}
+	dispatch(patchInstruction, http.StatusAccepted, "action-linux")
+
+	rebootInstruction := createInstruction("Unsupported reboot", "device.reboot")
+	reboot := dispatch(rebootInstruction, http.StatusConflict, "action-linux")
+	var rebootRejected struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(reboot, &rebootRejected); err != nil { t.Fatal(err) }
+	if rebootRejected.Error != "action_not_implemented" {
+		t.Fatalf("unimplemented reboot response=%+v", rebootRejected)
+	}
+
+	inventoryInstruction := createInstruction("Mac inventory refresh", "inventory.refresh")
+	dispatch(inventoryInstruction, http.StatusAccepted, "action-macos")
+
+	mismatchedInstruction := createInstruction("Mismatched Action pin", "inventory.refresh")
+	if _, err := db.Exec(`UPDATE instruction_revisions SET action_revision_id=(
+		SELECT id FROM action_revisions WHERE action_id='device.reboot' AND revision_number=1
+	) WHERE instruction_id=?`, mismatchedInstruction); err != nil {
+		t.Fatal(err)
+	}
+	mismatched := dispatch(mismatchedInstruction, http.StatusInternalServerError, "action-linux")
+	var mismatchResponse struct { Error string `json:"error"` }
+	if err := json.Unmarshal(mismatched, &mismatchResponse); err != nil { t.Fatal(err) }
+	if mismatchResponse.Error != "action_dispatch_validation_failed" {
+		t.Fatalf("mismatched Action revision response=%+v", mismatchResponse)
+	}
+
+	var jobs int
+	if err := db.QueryRow("SELECT count(*) FROM jobs").Scan(&jobs); err != nil { t.Fatal(err) }
+	if jobs != 2 {
+		t.Fatalf("created execution jobs=%d, want only supported patch and inventory dispatches", jobs)
+	}
+}
+
+func TestGenericJobAPIUsesActionDispatchEligibility(t *testing.T) {
+	db := newDeviceTargetTestDB(t)
+	insertTargetTestDevice(t, db, "legacy-job-linux", "approved", "")
+	insertTargetTestDevice(t, db, "legacy-job-windows", "approved", "")
+	setTargetTestOSFamily(t, db, "legacy-job-linux", "linux")
+	setTargetTestOSFamily(t, db, "legacy-job-windows", "windows")
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+
+	mixed := performRequest(t, handler, http.MethodPost, "/api/v1/jobs", "admin-test-token",
+		`{"action":"patch.scan","device_ids":["legacy-job-linux","legacy-job-windows"],"payload":{}}`,
+		http.StatusConflict)
+	var rejected struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(mixed, &rejected); err != nil { t.Fatal(err) }
+	if rejected.Error != "unsupported_target_platforms" {
+		t.Fatalf("legacy Job mixed-platform response=%+v", rejected)
+	}
+
+	performRequest(t, handler, http.MethodPost, "/api/v1/jobs", "admin-test-token",
+		`{"action":"patch.scan","device_ids":["legacy-job-linux"],"payload":{}}`, http.StatusAccepted)
+	unimplemented := performRequest(t, handler, http.MethodPost, "/api/v1/jobs", "admin-test-token",
+		`{"action":"device.reboot","device_ids":["legacy-job-linux"],"payload":{}}`, http.StatusConflict)
+	if err := json.Unmarshal(unimplemented, &rejected); err != nil { t.Fatal(err) }
+	if rejected.Error != "action_not_implemented" {
+		t.Fatalf("legacy Job unimplemented-action response=%+v", rejected)
+	}
+	var jobs int
+	if err := db.QueryRow("SELECT count(*) FROM jobs").Scan(&jobs); err != nil { t.Fatal(err) }
+	if jobs != 1 {
+		t.Fatalf("legacy Job API persisted %d jobs, want only supported Linux patch scan", jobs)
+	}
+}
+
+func TestLegacyDarwinActionRevisionStillMatchesMacOSEnrollment(t *testing.T) {
+	db := newDeviceTargetTestDB(t)
+	insertTargetTestDevice(t, db, "legacy-macos-device", "approved", "")
+	setTargetTestOSFamily(t, db, "legacy-macos-device", "macos")
+	if _, err := db.Exec(`UPDATE action_revisions SET supported_platforms_json='["linux","windows","darwin"]'
+		WHERE action_id='inventory.refresh' AND revision_number=1`); err != nil {
+		t.Fatal(err)
+	}
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token", onlineGrace: 60}))
+	raw := performRequest(t, handler, http.MethodPost, "/api/v1/instructions", "admin-test-token",
+		`{"name":"Legacy macOS inventory","action":"inventory.refresh","payload":{}}`, http.StatusCreated)
+	var created struct { InstructionID string `json:"instruction_id"` }
+	if err := json.Unmarshal(raw, &created); err != nil || created.InstructionID == "" {
+		t.Fatalf("create legacy pinned Instruction: id=%q err=%v", created.InstructionID, err)
+	}
+	body, err := json.Marshal(map[string]any{"revision_number": 1, "device_ids": []string{"legacy-macos-device"}})
+	if err != nil { t.Fatal(err) }
+	performRequest(t, handler, http.MethodPost, "/api/v1/instructions/"+created.InstructionID+"/dispatch",
+		"admin-test-token", string(body), http.StatusAccepted)
 }
 
 func TestActionCatalogEndpointsRequireAdminAndRejectUnknownActions(t *testing.T) {

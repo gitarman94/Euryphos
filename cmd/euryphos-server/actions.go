@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 )
 
 type builtInActionDescriptor struct {
@@ -23,7 +24,7 @@ var builtInActionDescriptors = []builtInActionDescriptor{
 		Name: "Refresh inventory",
 		Description: "Collect and submit an updated device inventory through the Agent.",
 		ImplementationStatus: "implemented",
-		SupportedPlatforms: []string{"linux", "windows", "darwin"},
+		SupportedPlatforms: []string{"linux", "windows", "macos"},
 	},
 	{
 		ID: "patch.scan",
@@ -154,6 +155,112 @@ func nullableApproval(value sql.NullInt64) any {
 		return nil
 	}
 	return value.Int64 != 0
+}
+
+type unsupportedActionTarget struct {
+	DeviceID string `json:"device_id"`
+	OSFamily string `json:"os_family"`
+}
+
+type actionDispatchEligibilityError struct {
+	Code    string
+	Action  string
+	Targets []unsupportedActionTarget
+}
+
+func (e *actionDispatchEligibilityError) Error() string {
+	return e.Code
+}
+
+// validateActionDispatchTargets uses the Action revision pinned to the
+// Instruction revision, not the catalog's newest descriptor. This preserves
+// the exact capability contract that the operator authored and reviewed.
+// normalizeActionPlatform canonicalizes the historical Go runtime label
+// "darwin" to the Agent enrollment value "macos". Action revision 1 was
+// published with "darwin"; preserve dispatch compatibility for those pins.
+func normalizeActionPlatform(value string) string {
+	platform := strings.ToLower(strings.TrimSpace(value))
+	if platform == "darwin" {
+		return "macos"
+	}
+	return platform
+}
+
+func validateActionDispatchTargets(ctx context.Context, queryer interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, actionRevisionID, expectedAction string, deviceIDs []string) error {
+	if ctx == nil || queryer == nil || strings.TrimSpace(actionRevisionID) == "" || strings.TrimSpace(expectedAction) == "" || len(deviceIDs) == 0 {
+		return errors.New("Action dispatch validation requires a pinned revision and resolved device targets")
+	}
+	var actionID, implementationStatus, platformsJSON string
+	if err := queryer.QueryRowContext(ctx, `SELECT action_id,implementation_status,supported_platforms_json
+		FROM action_revisions WHERE id=?`, actionRevisionID).
+		Scan(&actionID, &implementationStatus, &platformsJSON); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return errors.New("pinned Action revision is missing")
+		}
+		return fmt.Errorf("read pinned Action revision: %w", err)
+	}
+	if actionID != expectedAction {
+		return errors.New("pinned Action revision does not match the Instruction/Job action identifier")
+	}
+	if implementationStatus == "not_implemented" {
+		return &actionDispatchEligibilityError{Code: "action_not_implemented", Action: actionID}
+	}
+	var supportedPlatforms []string
+	if err := json.Unmarshal([]byte(platformsJSON), &supportedPlatforms); err != nil {
+		return fmt.Errorf("decode supported platforms for pinned Action revision: %w", err)
+	}
+	allowed := make(map[string]struct{}, len(supportedPlatforms))
+	for _, platform := range supportedPlatforms {
+		platform = normalizeActionPlatform(platform)
+		if platform != "" {
+			allowed[platform] = struct{}{}
+		}
+	}
+	if len(allowed) == 0 {
+		return &actionDispatchEligibilityError{Code: "action_has_no_supported_platforms", Action: actionID}
+	}
+
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(deviceIDs)), ",")
+	args := make([]any, len(deviceIDs))
+	for i, deviceID := range deviceIDs {
+		args[i] = deviceID
+	}
+	rows, err := queryer.QueryContext(ctx, `SELECT id,COALESCE(os_family,'') FROM devices
+		WHERE id IN (`+placeholders+`) AND status='approved' AND merged_into IS NULL`, args...)
+	if err != nil {
+		return fmt.Errorf("read Action dispatch target platforms: %w", err)
+	}
+	defer rows.Close()
+
+	incompatible := make([]unsupportedActionTarget, 0)
+	seen := make(map[string]struct{}, len(deviceIDs))
+	for rows.Next() {
+		var deviceID, osFamily string
+		if err := rows.Scan(&deviceID, &osFamily); err != nil {
+			return fmt.Errorf("scan Action dispatch target platform: %w", err)
+		}
+		seen[deviceID] = struct{}{}
+		osFamily = normalizeActionPlatform(osFamily)
+		if _, ok := allowed[osFamily]; !ok {
+			incompatible = append(incompatible, unsupportedActionTarget{DeviceID: deviceID, OSFamily: osFamily})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate Action dispatch target platforms: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("close Action dispatch target platform rows: %w", err)
+	}
+	if len(seen) != len(deviceIDs) {
+		return errors.New("resolved Action targets changed before platform validation")
+	}
+	if len(incompatible) != 0 {
+		return &actionDispatchEligibilityError{Code: "unsupported_target_platforms", Action: actionID, Targets: incompatible}
+	}
+	return nil
 }
 
 // listActions returns the built-in Action catalog and each current descriptor.

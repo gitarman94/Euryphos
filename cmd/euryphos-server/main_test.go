@@ -3161,7 +3161,7 @@ func TestJobResultAcceptsIndeterminateCrashRecoveryOutcome(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
-	if _, err := db.Exec("INSERT INTO devices(id,status,token_hash) VALUES('device-indeterminate','approved',?)", hash("device-indeterminate-token")); err != nil { t.Fatal(err) }
+	if _, err := db.Exec("INSERT INTO devices(id,status,token_hash,os_family) VALUES('device-indeterminate','approved',?,'linux')", hash("device-indeterminate-token")); err != nil { t.Fatal(err) }
 	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
 	created := performRequest(t, handler, http.MethodPost, "/api/v1/jobs", "admin-test-token",
 		`{"action":"inventory.refresh","device_ids":["device-indeterminate"]}`, http.StatusAccepted)
