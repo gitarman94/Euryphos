@@ -124,6 +124,189 @@ func TestDeviceAuthorizationIsScopedToCertificateIdentity(t *testing.T) {
 	}
 }
 
+func TestMasterAuthorizationUsesDedicatedMasterAuthenticator(t *testing.T) {
+	issuer, server, user, issuerPublic := testKeys(t)
+	var masterCalled, deviceCalled bool
+	authorizer, err := New(Config{
+		Issuer: issuer,
+		ExpectedServerID: func() string { value, _ := server.PublicKey(); return value }(),
+		BootstrapAuthenticator: func(context.Context, string) error {
+			t.Fatal("Master authorization must not invoke bootstrap authentication")
+			return nil
+		},
+		MasterAuthenticator: func(_ context.Context, chain []*x509.Certificate) error {
+			masterCalled = true
+			if len(chain) < 2 || chain[0].Subject.CommonName != "Euryphos agent endpoint_device" {
+				t.Fatal("Master authenticator did not receive the TLS-verified chain")
+			}
+			return nil
+		},
+		DeviceAuthenticator: func(context.Context, []*x509.Certificate) (string, error) {
+			deviceCalled = true
+			return testDeviceID, nil
+		},
+		JWTLifetime: 10 * time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	responseToken := authorizeTestRequest(t, authorizer, server, user, issuerPublic, func(request *jwt.AuthorizationRequestClaims) {
+		request.ConnectOptions.Username = ""
+		request.ConnectOptions.Password = ""
+		request.ClientInformation.User = ""
+		request.TLS = testVerifiedChain(t)
+	})
+	response, claims := decodeTestResponse(t, responseToken)
+	if response.Error != "" || claims == nil || !masterCalled || deviceCalled {
+		t.Fatalf("Master authorization path failed: error=%q claims=%v master=%t device=%t",
+			response.Error, claims != nil, masterCalled, deviceCalled)
+	}
+	expectedPublish := jwt.StringList{
+		"euryphos.v1.health.probe",
+		"$SYS._INBOX.>",
+		"_INBOX.EURY.>",
+		"euryphos.v1.devices.*.work.>",
+		"euryphos.v1.devices.*.control",
+	}
+	expectedSubscribe := jwt.StringList{
+		"euryphos.v1.health.probe",
+		BootstrapSubject,
+		"euryphos.v1.devices.*.results",
+	}
+	if !equalStrings(claims.Permissions.Pub.Allow, expectedPublish) ||
+		!equalStrings(claims.Permissions.Sub.Allow, expectedSubscribe) {
+		t.Fatalf("Master permissions = pub %v sub %v", claims.Permissions.Pub.Allow, claims.Permissions.Sub.Allow)
+	}
+}
+
+func TestRevokedMasterCertificateIsDenied(t *testing.T) {
+	issuer, server, user, issuerPublic := testKeys(t)
+	authorizer := testAuthorizer(t, issuer, server,
+		func(context.Context, string) error { return errors.New("not bootstrap") },
+		func(context.Context, []*x509.Certificate) (string, error) {
+			return "", errors.New("Master certificate is not a device identity")
+		},
+	)
+	authorizer.masterAuthenticator = func(context.Context, []*x509.Certificate) error {
+		return errors.New("Master certificate revoked by current CRL")
+	}
+	responseToken := authorizeTestRequest(t, authorizer, server, user, issuerPublic, func(request *jwt.AuthorizationRequestClaims) {
+		request.ConnectOptions.Username = ""
+		request.ConnectOptions.Password = ""
+		request.ClientInformation.User = ""
+		request.TLS = testVerifiedChain(t)
+	})
+	response, claims := decodeTestResponse(t, responseToken)
+	if response.Error == "" || claims != nil {
+		t.Fatal("revoked Master certificate received a NATS user JWT")
+	}
+}
+
+func TestAuthCalloutXKeyEncryptsRequestsAndResponses(t *testing.T) {
+	issuer, server, user, issuerPublic := testKeys(t)
+	responderKey, err := nkeys.CreateCurveKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer responderKey.Wipe()
+	serverXKey, err := nkeys.CreateCurveKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer serverXKey.Wipe()
+	serverPublic, _ := server.PublicKey()
+	responderPublic, _ := responderKey.PublicKey()
+	serverXPublic, _ := serverXKey.PublicKey()
+	authorizer, err := New(Config{
+		Issuer: issuer,
+		ExpectedServerID: serverPublic,
+		EncryptionKey: responderKey,
+		BootstrapAuthenticator: func(_ context.Context, token string) error {
+			if token != strings.Repeat("B", 64) {
+				return errors.New("invalid test credential")
+			}
+			return nil
+		},
+		DeviceAuthenticator: func(context.Context, []*x509.Certificate) (string, error) {
+			return "", errors.New("device authorization is not expected")
+		},
+		MasterAuthenticator: func(context.Context, []*x509.Certificate) error {
+			return errors.New("Master authorization is not expected")
+		},
+		JWTLifetime: 10 * time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	request := jwt.NewAuthorizationRequestClaims(issuerPublic)
+	request.Audience = AuthorizationRequestAudience
+	request.UserNkey, err = user.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Server = jwt.ServerID{ID: serverPublic, XKey: serverXPublic}
+	request.Expires = time.Now().Add(30 * time.Second).Unix()
+	request.ConnectOptions.Username = BootstrapUsername
+	request.ConnectOptions.Password = strings.Repeat("B", 64)
+	request.ConnectOptions.Name = testInboxPrefix
+	request.ClientInformation.User = BootstrapUsername
+	request.ClientInformation.Name = testInboxPrefix
+	plain, err := request.Encode(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypted, err := serverXKey.Seal([]byte(plain), responderPublic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	responseBytes, err := authorizer.AuthorizeRequest(context.Background(), encrypted, serverXPublic)
+	if err != nil {
+		t.Fatalf("authorize encrypted callout request: %v", err)
+	}
+	plainResponse, err := serverXKey.Open([]byte(responseBytes), responderPublic)
+	if err != nil {
+		t.Fatalf("decrypt encrypted callout response: %v", err)
+	}
+	response, err := jwt.DecodeAuthorizationResponseClaims(string(plainResponse))
+	if err != nil {
+		t.Fatalf("decode signed callout response: %v", err)
+	}
+	if response.Error != "" || response.Jwt == "" {
+		t.Fatalf("encrypted bootstrap authorization was denied: %+v", response)
+	}
+	userClaims, err := jwt.DecodeUserClaims(response.Jwt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !equalStrings(userClaims.Permissions.Pub.Allow, jwt.StringList{BootstrapSubject}) ||
+		!equalStrings(userClaims.Permissions.Sub.Allow, jwt.StringList{testInboxPrefix + ".*.*"}) {
+		t.Fatalf("encrypted bootstrap permissions are too broad: pub=%v sub=%v",
+			userClaims.Permissions.Pub.Allow, userClaims.Permissions.Sub.Allow)
+	}
+
+	if _, err := authorizer.AuthorizeRequest(context.Background(), encrypted); err == nil {
+		t.Fatal("encrypted request without its server XKey header was accepted")
+	}
+	otherServerKey, err := nkeys.CreateCurveKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer otherServerKey.Wipe()
+	otherServerXPublic, _ := otherServerKey.PublicKey()
+	if _, err := authorizer.AuthorizeRequest(context.Background(), encrypted, otherServerXPublic); err == nil {
+		t.Fatal("encrypted request with a mismatched server XKey was accepted")
+	}
+	if _, err := authorizer.AuthorizeRequest(context.Background(), []byte(plain), serverXPublic); err == nil {
+		t.Fatal("plaintext authorization request bypassed configured XKey encryption")
+	}
+	tampered := append([]byte(nil), encrypted...)
+	tampered[len(tampered)-1] ^= 0x01
+	if _, err := authorizer.AuthorizeRequest(context.Background(), tampered, serverXPublic); err == nil {
+		t.Fatal("tampered encrypted authorization request was accepted")
+	}
+}
+
 func TestInvalidDeviceIdentityIsDenied(t *testing.T) {
 	issuer, server, user, issuerPublic := testKeys(t)
 	authorizer := testAuthorizer(t, issuer, server, func(context.Context, string) error { return nil },
