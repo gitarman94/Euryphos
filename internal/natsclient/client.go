@@ -38,6 +38,8 @@ const (
 type Config struct {
 	DeploymentID string
 	NodeID string
+	// ClientService selects the purpose-bound internal service identity. Empty defaults to "master".
+	ClientService string
 	ServerURL string
 	ServerName string
 	BrokerIdentities []string
@@ -72,9 +74,16 @@ func NewTLSConfig(config Config) (*tls.Config, error) {
 	if err := validateBrokerIdentities(config.DeploymentID, config.BrokerIdentities); err != nil {
 		return nil, err
 	}
+	clientService := strings.TrimSpace(config.ClientService)
+	if clientService == "" {
+		clientService = "master"
+	}
+	if clientService != "master" && clientService != "nats-auth" {
+		return nil, errors.New("NATS client service must be either master or nats-auth")
+	}
 	identity := pki.Identity{
 		Purpose: pki.PurposeInternalServiceClient,
-		Service: "master",
+		Service: clientService,
 		DeploymentID: config.DeploymentID,
 		NodeID: config.NodeID,
 	}
@@ -82,7 +91,7 @@ func NewTLSConfig(config Config) (*tls.Config, error) {
 		config.ClientCertificatePEM, config.ClientPrivateKeyPEM,
 		config.TrustedRootsPEM, identity, time.Now().UTC(),
 	); err != nil {
-		return nil, fmt.Errorf("validate Master-to-NATS client identity: %w", err)
+		return nil, fmt.Errorf("validate %s-to-NATS client identity: %w", clientService, err)
 	}
 	roots, err := parseTrustBundle(config.TrustedRootsPEM)
 	if err != nil {
@@ -90,29 +99,29 @@ func NewTLSConfig(config Config) (*tls.Config, error) {
 	}
 	certificate, err := tls.X509KeyPair(config.ClientCertificatePEM, config.ClientPrivateKeyPEM)
 	if err != nil {
-		return nil, fmt.Errorf("load Master-to-NATS client certificate and key: %w", err)
+		return nil, fmt.Errorf("load %s-to-NATS client certificate and key: %w", clientService, err)
 	}
 	if config.ReadRevocationMaterial == nil {
-		return nil, errors.New("Master-to-NATS TLS requires a protected current CRL material reader")
+		return nil, fmt.Errorf("%s-to-NATS TLS requires a protected current CRL material reader", clientService)
 	}
 	issuerPEM, crlPEM, err := config.ReadRevocationMaterial()
 	if err != nil {
-		return nil, fmt.Errorf("read current protected CRL material: %w", err)
+		return nil, fmt.Errorf("read current protected CRL material for %s-to-NATS TLS: %w", clientService, err)
 	}
 	if len(certificate.Certificate) < 2 {
-		return nil, errors.New("Master-to-NATS client certificate chain is missing its direct issuing intermediate")
+		return nil, fmt.Errorf("%s-to-NATS client certificate chain is missing its direct issuing intermediate", clientService)
 	}
 	clientLeaf, err := x509.ParseCertificate(certificate.Certificate[0])
 	if err != nil {
-		return nil, fmt.Errorf("parse Master-to-NATS client leaf: %w", err)
+		return nil, fmt.Errorf("parse %s-to-NATS client leaf: %w", clientService, err)
 	}
 	clientIssuer, err := x509.ParseCertificate(certificate.Certificate[1])
 	if err != nil {
-		return nil, fmt.Errorf("parse Master-to-NATS client issuer: %w", err)
+		return nil, fmt.Errorf("parse %s-to-NATS client issuer: %w", clientService, err)
 	}
 	now := time.Now().UTC()
 	if err := verifyCertificateRevocation(clientLeaf, clientIssuer, issuerPEM, crlPEM, now); err != nil {
-		return nil, fmt.Errorf("Master-to-NATS client certificate failed current CRL validation: %w", err)
+		return nil, fmt.Errorf("%s-to-NATS client certificate failed current CRL validation: %w", clientService, err)
 	}
 	allowed := make(map[string]struct{}, len(config.BrokerIdentities))
 	for _, uri := range config.BrokerIdentities {
@@ -135,10 +144,10 @@ func NewTLSConfig(config Config) (*tls.Config, error) {
 			now := time.Now().UTC()
 			currentIssuerPEM, currentCRLPEM, err := config.ReadRevocationMaterial()
 			if err != nil {
-				return fmt.Errorf("read current protected CRL material for NATS TLS handshake: %w", err)
+				return fmt.Errorf("read current protected CRL material for %s-to-NATS TLS handshake: %w", clientService, err)
 			}
 			if err := verifyCertificateRevocation(clientLeaf, clientIssuer, currentIssuerPEM, currentCRLPEM, now); err != nil {
-				return fmt.Errorf("Master-to-NATS client certificate failed current CRL validation: %w", err)
+				return fmt.Errorf("%s-to-NATS client certificate failed current CRL validation: %w", clientService, err)
 			}
 			if err := verifyBrokerCertificate(state.PeerCertificates, roots, allowed, now); err != nil {
 				return err
