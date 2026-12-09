@@ -5,6 +5,7 @@ import (
 	"strings"
 )
 
+// inspectFinalRollbackSnapshot inspects the final rollback snapshot on the remote target.
 func (a *setupApp) inspectFinalRollbackSnapshot(w http.ResponseWriter, r *http.Request) {
 	if a.journal == nil {
 		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable"})
