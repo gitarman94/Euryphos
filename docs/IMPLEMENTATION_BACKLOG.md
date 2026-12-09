@@ -2,7 +2,7 @@
 
 **Purpose:** Consolidated inventory of work required to deliver Euryphos. This backlog is both the long-range work inventory and the source of truth for selecting the next dependency-ready milestone. Execution follows the milestone operating model below.
 
-**Status date:** 2026-12-08
+**Status date:** 2026-12-09
 **Server repository:** `gitarman94/Euryphos`
 **Agent repository:** `gitarman94/Euryphos-Agent`
 
@@ -29,14 +29,14 @@
 
 **Backlog authority:** the quick read, P-sections and Current Work Queue define active work. Completed implementation detail belongs in GitHub history, not this file. Never treat a historical status snapshot as a current task.
 
-## Current execution checkpoint — 2026-12-08
+## Current execution checkpoint — 2026-12-09
 
 - **P0.3.1 / #95 — complete.** TTL expiry boundaries and pinned-NATS lost-receipt, restart and replay acceptance are merged.
 - **Reference-host qualification remains:** Debian 13 device identity, instruction code-signing trust and Server-side TTL/acceptance paths are qualified under #22/#53. This is separate from the retired delivery-expiry signer lifecycle.
 - **P0.3.2 / #96 — removed by owner decision.** The separate ML-DSA delivery-expiry signing key, signer registry, Agent trust snapshot and Setup lifecycle have been removed. No offline signer-age policy or signer-host qualification remains; instruction TTL stays a Server-owned timestamp enforced by the Server clock.
 - **#22 / #53 — host qualification open.** NATS-only Linux enrollment and Setup-controlled Master mTLS activation are on main; Debian 13 install, activation and recovery qualification remain.
 - **#107 — policy/host qualification open.** CRL runtime is implemented in Server and Agent; CRL freshness/established-session policy and Debian 13 qualification remain.
-- **P0.4 — in progress.** First-class Instructions with revisions, dispatch history and a Console workspace are on Server main. Actions, Tasks, Policies, Deployments, Results and shared lifecycle work remain.
+- **P0.4 — in progress.** First-class Instructions remain on Server main. Initial Actions catalog support is implemented on `feature/p0-4-first-class-actions`: immutable revisions, allowlisted executor bindings, approval metadata, archive semantics, admin APIs and Console screens. New Instruction revisions pin an exact Action revision; required-approval revisions fail closed at dispatch. Latest UI commit CI is pending. Task, Policy, Deployment, Result and shared lifecycle work remain.
 - **P7.4 — partial.** Direct/group target resolution is implemented for generic Jobs; first-class Questions, Policies and Tasks/Actions still need integration.
 - **Readiness:** early development, not production-ready. Implementation history and CI logs belong in GitHub, not this checkpoint.
 
@@ -74,7 +74,7 @@ The Server remains authoritative for TTL. The Agent persists received work befor
 - Keep `jobs/job_targets/job_alerts` as the transitional execution substrate. First-class objects must link to it until a tested replacement preserves delivery expiry, acceptance, results/progress and Force Cancel.
 - **Implemented:** first-class Instructions with numbered revisions, explicit dispatch, immutable target provenance, audit history and a Console workspace.
 - **Remaining:** Actions catalog, Tasks, Policies, Deployments and Results; durable policy/result lifecycle; shared revisions and device-level history; broader Console restructuring. Policy language/runtime remains owner-deferred.
-- Server schema initialization remains in Go (currently schema v24 after the delivery-signer removal). Preserve the additive upgrade path and existing data; no separate migration SQL file.
+- Server schema initialization remains in Go (currently schema v25 on `feature/p0-4-first-class-actions`). Preserve the additive upgrade path and existing data; no separate migration SQL file.
 
 ### P0.5 — Correct PKI and certificate lifecycle defaults
 
