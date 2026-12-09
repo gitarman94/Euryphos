@@ -2435,7 +2435,7 @@ async function refreshRetiredDeviceCertificateInventory(){
     select.append(option);
    }
    status.className="notice "+(retiredDeviceCertificates.length?"good":"");
-   status.textContent=retiredDeviceCertificates.length+" finalized retired endpoint certificate(s) loaded from the paired Master. Already-revoked or unverifiable entries cannot be selected.";
+   status.textContent=retiredDeviceCertificates.length+" of "+(result.data.total||retiredDeviceCertificates.length)+" finalized retired endpoint certificate(s) loaded from the paired Master."+(result.data.has_more?" This list is paginated; only the first page is shown.":"")+" Already-revoked or unverifiable entries cannot be selected.";
    status.classList.remove("hidden");
    select.disabled=retiredDeviceCertificates.length===0;
   }catch(e){
