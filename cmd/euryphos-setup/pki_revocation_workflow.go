@@ -318,8 +318,25 @@ func (a *setupApp) executePKIRevocation(w http.ResponseWriter,r *http.Request) {
 		writeSetupPKIError(w,http.StatusConflict,errors.New("could not persist the approved revocation start state; no remote revocation was issued"))
 		return
 	}
-	payload,_:=json.Marshal(map[string]any{"slot":record.Slot,"serial_number":record.SerialNumber,
-		"fingerprint_sha256":record.FingerprintSHA256,"expected_crl_number":record.ExpectedCRLNumber,"reason_code":record.ReasonCode})
+	payloadFields:=map[string]any{"slot":record.Slot,"serial_number":record.SerialNumber,
+		"fingerprint_sha256":record.FingerprintSHA256,"expected_crl_number":record.ExpectedCRLNumber,"reason_code":record.ReasonCode}
+	if record.Slot=="endpoint-device" {
+		retired,fetchErr:=a.fetchPairedRetiredDeviceCertificates(client,state,1,100,record.RotationID)
+		if fetchErr!=nil || retired.Count!=1 || len(retired.Items)!=1 {
+			writeSetupPKIError(w,http.StatusConflict,errors.New("could not retrieve the exact reviewed retired endpoint chain; no remote mutation was issued"))
+			return
+		}
+		item:=retired.Items[0]
+		chainDigest:=sha256.Sum256([]byte(item.CertificateChainPEM))
+		if item.DeviceID!=record.DeviceID || item.RotationID!=record.RotationID || hex.EncodeToString(chainDigest[:])!=record.CertificateChainSHA256 {
+			writeSetupPKIError(w,http.StatusConflict,errors.New("retired endpoint chain changed after approval; no remote mutation was issued"))
+			return
+		}
+		payloadFields["device_id"]=record.DeviceID
+		payloadFields["rotation_id"]=record.RotationID
+		payloadFields["certificate_chain_pem"]=[]byte(item.CertificateChainPEM)
+	}
+	payload,_:=json.Marshal(payloadFields)
 	output,runErr:=runSetupPKIHelper(client,"revoke-identity",useSudo,payload,64<<10)
 	if runErr!=nil {
 		completedAt:=time.Now().UTC()
