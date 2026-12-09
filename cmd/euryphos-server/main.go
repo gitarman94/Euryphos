@@ -921,19 +921,18 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		)`,
 		`CREATE TABLE IF NOT EXISTS actions (
 			id TEXT PRIMARY KEY,
-			name TEXT NOT NULL,
-			description TEXT NOT NULL DEFAULT '',
-			implementation_status TEXT NOT NULL CHECK(implementation_status IN ('implemented','platform_limited','not_implemented')),
-			supported_platforms_json TEXT NOT NULL DEFAULT '[]',
 			created_by TEXT NOT NULL DEFAULT 'system',
 			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)`,
-		`CREATE INDEX IF NOT EXISTS idx_actions_status_name ON actions(implementation_status,name)`,
 		`CREATE TABLE IF NOT EXISTS action_revisions (
 			id TEXT PRIMARY KEY,
 			action_id TEXT NOT NULL REFERENCES actions(id) ON DELETE RESTRICT,
 			revision_number INTEGER NOT NULL CHECK(revision_number>0),
+			name TEXT NOT NULL,
+			description TEXT NOT NULL DEFAULT '',
+			implementation_status TEXT NOT NULL CHECK(implementation_status IN ('implemented','platform_limited','not_implemented')),
+			supported_platforms_json TEXT NOT NULL DEFAULT '[]',
 			approval_required INTEGER CHECK(approval_required IN (0,1)),
 			created_by TEXT NOT NULL DEFAULT 'system',
 			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
