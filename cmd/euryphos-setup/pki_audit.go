@@ -7,6 +7,7 @@ import (
 	"time"
 )
 
+// newSetupPKIAuditOperationID generates a unique identifier for a Setup PKI audit operation.
 func newSetupPKIAuditOperationID() (string, error) {
 	id := make([]byte, 16)
 	if _, err := rand.Read(id); err != nil {
@@ -15,6 +16,7 @@ func newSetupPKIAuditOperationID() (string, error) {
 	return hex.EncodeToString(id), nil
 }
 
+// setupPKIRevocationAuditEvent builds an audit event for a PKI identity revocation.
 func setupPKIRevocationAuditEvent(record setupPKIRevocationRecord, phase, outcome string, occurredAt time.Time) setupPKIAuditEvent {
 	event := setupPKIAuditEvent{
 		OperationID: record.OperationID, Phase: phase, Action: "certificate.revocation",
@@ -30,6 +32,7 @@ func setupPKIRevocationAuditEvent(record setupPKIRevocationRecord, phase, outcom
 	return event
 }
 
+// setupPKICRLAuditEvent builds an audit event for a PKI CRL operation.
 func setupPKICRLAuditEvent(operationID, phase, action, targetHost, hostKey, priorNumber, resultNumber, outcome string, occurredAt time.Time) (setupPKIAuditEvent, error) {
 	if operationID == "" || targetHost == "" || hostKey == "" || priorNumber == "" {
 		return setupPKIAuditEvent{}, errors.New("CRL audit event is missing its operation or target binding")
