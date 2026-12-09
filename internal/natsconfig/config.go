@@ -19,14 +19,27 @@ const (
 	AgentWSSListenAddress = "127.0.0.1:4223"
 	HealthProbeSubject    = "euryphos.v1.health.probe"
 	BootstrapSubject      = "euryphos.v1.bootstrap.enroll"
-	serverCertificate    = "/etc/euryphos/pki/services/nats-internal_service_server/tls.crt"
-	serverPrivateKey     = "/etc/euryphos/pki/services/nats-internal_service_server/tls.key"
-	trustedRoots         = "/etc/euryphos/pki/trust/trust-roots.pem"
+	serverCertificate       = "/etc/euryphos/pki/services/nats-internal_service_server/tls.crt"
+	serverPrivateKey        = "/etc/euryphos/pki/services/nats-internal_service_server/tls.key"
+	masterCertificate       = "/etc/euryphos/pki/services/master-internal_service_client/tls.crt"
+	masterPrivateKey        = "/etc/euryphos/pki/services/master-internal_service_client/tls.key"
+	authResponderCertificate = "/etc/euryphos/pki/services/nats-auth-internal_service_client/tls.crt"
+	authResponderPrivateKey  = "/etc/euryphos/pki/services/nats-auth-internal_service_client/tls.key"
+	trustedRoots            = "/etc/euryphos/pki/trust/trust-roots.pem"
+	AuthAccount             = "EURYPHOS_AUTH"
 )
 
-// ValidateMaterials verifies both role-specific leaf chains and key pairs
-// against the installed trust roots. The server identity remains loopback-only.
-func ValidateMaterials(deploymentID, nodeID string, serverCertificatePEM, serverKeyPEM, clientCertificatePEM, clientKeyPEM, trustBundlePEM []byte, now time.Time) error {
+// ValidateMaterials verifies all three TLS roles against the installed trust
+// roots. The broker remains loopback-only, and the responder is a distinct
+// client identity so the Master application principal never needs bypass.
+func ValidateMaterials(
+	deploymentID, nodeID string,
+	serverCertificatePEM, serverKeyPEM []byte,
+	masterCertificatePEM, masterKeyPEM []byte,
+	authResponderCertificatePEM, authResponderKeyPEM []byte,
+	trustBundlePEM []byte,
+	now time.Time,
+) error {
 	serverIdentity := pki.Identity{
 		Purpose: pki.PurposeInternalServiceServer,
 		Service: "nats",
@@ -37,41 +50,76 @@ func ValidateMaterials(deploymentID, nodeID string, serverCertificatePEM, server
 	if _, err := pki.ValidateIdentityCertificate(serverCertificatePEM, serverKeyPEM, trustBundlePEM, serverIdentity, now); err != nil {
 		return fmt.Errorf("validate NATS server identity for loopback TLS: %w", err)
 	}
-	clientIdentity := pki.Identity{
+	masterIdentity := pki.Identity{
 		Purpose: pki.PurposeInternalServiceClient,
 		Service: "master",
 		DeploymentID: deploymentID,
 		NodeID: nodeID,
 	}
-	if _, err := pki.ValidateIdentityCertificate(clientCertificatePEM, clientKeyPEM, trustBundlePEM, clientIdentity, now); err != nil {
-		return fmt.Errorf("validate Master-to-NATS client identity: %w", err)
+	if _, err := pki.ValidateIdentityCertificate(masterCertificatePEM, masterKeyPEM, trustBundlePEM, masterIdentity, now); err != nil {
+		return fmt.Errorf("validate Master application NATS identity: %w", err)
+	}
+	authIdentity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceClient,
+		Service: "nats-auth",
+		DeploymentID: deploymentID,
+		NodeID: nodeID,
+	}
+	if _, err := pki.ValidateIdentityCertificate(authResponderCertificatePEM, authResponderKeyPEM, trustBundlePEM, authIdentity, now); err != nil {
+		return fmt.Errorf("validate NATS auth-callout responder identity: %w", err)
 	}
 	return nil
 }
 
-// RenderValidated returns the broker configuration only when both TLS roles
-// and the dedicated auth-callout account issuer are valid.
-func RenderValidated(deploymentID, nodeID string, serverCertificatePEM, serverKeyPEM, clientCertificatePEM, clientKeyPEM, trustBundlePEM []byte, authIssuerPublicKey string, now time.Time) ([]byte, error) {
-	if err := ValidateMaterials(deploymentID, nodeID, serverCertificatePEM, serverKeyPEM, clientCertificatePEM, clientKeyPEM, trustBundlePEM, now); err != nil {
+// RenderValidated returns the broker configuration only when the NATS server,
+// Master application and isolated auth-callout responder identities are valid.
+func RenderValidated(
+	deploymentID, nodeID string,
+	serverCertificatePEM, serverKeyPEM []byte,
+	masterCertificatePEM, masterKeyPEM []byte,
+	authResponderCertificatePEM, authResponderKeyPEM []byte,
+	trustBundlePEM []byte,
+	authIssuerPublicKey, authXKeyPublicKey string,
+	now time.Time,
+) ([]byte, error) {
+	if err := ValidateMaterials(
+		deploymentID, nodeID,
+		serverCertificatePEM, serverKeyPEM,
+		masterCertificatePEM, masterKeyPEM,
+		authResponderCertificatePEM, authResponderKeyPEM,
+		trustBundlePEM, now,
+	); err != nil {
 		return nil, err
 	}
 	if !nkeys.IsValidPublicAccountKey(authIssuerPublicKey) {
 		return nil, errors.New("NATS auth-callout issuer must be a valid dedicated account public NKey")
 	}
-	return render(deploymentID, nodeID, authIssuerPublicKey)
+	if !nkeys.IsValidPublicCurveKey(authXKeyPublicKey) {
+		return nil, errors.New("NATS auth-callout XKey must be a valid Curve public NKey")
+	}
+	return render(deploymentID, nodeID, authIssuerPublicKey, authXKeyPublicKey)
 }
 
 // render returns the fixed fail-closed configuration after its caller has
 // established the certificate and auth-callout key preconditions.
-func render(deploymentID, nodeID, authIssuerPublicKey string) ([]byte, error) {
+func render(deploymentID, nodeID, authIssuerPublicKey, authXKeyPublicKey string) ([]byte, error) {
 	identity := pki.Identity{
 		Purpose: pki.PurposeInternalServiceClient,
 		Service: "master",
 		DeploymentID: deploymentID,
 		NodeID: nodeID,
 	}
+	authIdentity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceClient,
+		Service: "nats-auth",
+		DeploymentID: deploymentID,
+		NodeID: nodeID,
+	}
 	if err := identity.Validate(); err != nil {
-		return nil, fmt.Errorf("invalid Master-to-NATS client identity: %w", err)
+		return nil, fmt.Errorf("invalid Master application NATS identity: %w", err)
+	}
+	if err := authIdentity.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid NATS auth-callout responder identity: %w", err)
 	}
 	if strings.ContainsAny(deploymentID+nodeID, "\r\n\x00") {
 		return nil, errors.New("NATS identity contains a forbidden control character")
@@ -79,7 +127,8 @@ func render(deploymentID, nodeID, authIssuerPublicKey string) ([]byte, error) {
 	if !nkeys.IsValidPublicAccountKey(authIssuerPublicKey) {
 		return nil, errors.New("NATS auth-callout issuer must be a valid dedicated account public NKey")
 	}
-	user := "spiffe://euryphos/" + deploymentID + "/" + nodeID + "/master"
+	masterUser := "spiffe://euryphos/" + deploymentID + "/" + nodeID + "/master"
+	authUser := "spiffe://euryphos/" + deploymentID + "/" + nodeID + "/nats-auth"
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "listen: %s\n", strconv.Quote(ListenAddress))
@@ -110,20 +159,26 @@ func render(deploymentID, nodeID, authIssuerPublicKey string) ([]byte, error) {
 	b.WriteString("    timeout: 2\n")
 	b.WriteString("  }\n")
 	b.WriteString("}\n")
+	b.WriteString("accounts {\n")
+	b.WriteString("  " + AuthAccount + " {\n")
+	b.WriteString("    users: [\n")
+	b.WriteString("      {\n")
+	fmt.Fprintf(&b, "        user: %s\n", strconv.Quote(authUser))
+	b.WriteString("        permissions: {\n")
+	b.WriteString("          subscribe: { allow: [\"$SYS.REQ.USER.AUTH\"] }\n")
+	b.WriteString("          publish_allow_responses: true\n")
+	b.WriteString("        }\n")
+	b.WriteString("      }\n")
+	b.WriteString("    ]\n")
+	b.WriteString("  }\n")
+	b.WriteString("}\n")
 	b.WriteString("authorization {\n")
 	b.WriteString("  timeout: 2\n")
-	b.WriteString("  users: [\n")
-	b.WriteString("    {\n")
-	fmt.Fprintf(&b, "      user: %s\n", strconv.Quote(user))
-	b.WriteString("      permissions: {\n")
-	b.WriteString("        publish: { allow: [" + strconv.Quote(HealthProbeSubject) + ", \"$SYS._INBOX.>\", \"_INBOX.EURY.>\", \"euryphos.v1.devices.*.work.>\", \"euryphos.v1.devices.*.control\"] }\n")
-	b.WriteString("        subscribe: { allow: [" + strconv.Quote(HealthProbeSubject) + ", \"$SYS.REQ.USER.AUTH\", " + strconv.Quote(BootstrapSubject) + ", \"euryphos.v1.devices.*.results\"] }\n")
-	b.WriteString("      }\n")
-	b.WriteString("    }\n")
-	b.WriteString("  ]\n")
 	b.WriteString("  auth_callout {\n")
 	fmt.Fprintf(&b, "    issuer: %s\n", strconv.Quote(authIssuerPublicKey))
-	b.WriteString("    auth_users: [" + strconv.Quote(user) + "]\n")
+	b.WriteString("    auth_users: [" + strconv.Quote(authUser) + "]\n")
+	fmt.Fprintf(&b, "    account: %s\n", strconv.Quote(AuthAccount))
+	fmt.Fprintf(&b, "    xkey: %s\n", strconv.Quote(authXKeyPublicKey))
 	b.WriteString("  }\n")
 	b.WriteString("}\n")
 	return []byte(b.String()), nil
