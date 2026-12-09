@@ -85,6 +85,7 @@ func DecryptOfflineRootKey(encrypted []byte, passphrase string) ([]byte, error) 
 	return plain, nil
 }
 
+// zeroBytes clears sensitive bytes from memory.
 func zeroBytes(value []byte) {
 	for i := range value {
 		value[i] = 0
