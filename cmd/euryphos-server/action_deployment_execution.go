@@ -133,9 +133,10 @@ func (s *Server) activateActionDeployment(w http.ResponseWriter, r *http.Request
 	}
 
 	var pinnedActionID, implementationStatus string
-	if err := tx.QueryRowContext(ctx, `SELECT action_id,implementation_status
+	var approvalRequired sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT action_id,implementation_status,approval_required
 		FROM action_revisions WHERE id=? AND revision_number=?`, actionRevisionID, revisionNumber).
-		Scan(&pinnedActionID, &implementationStatus); err != nil {
+		Scan(&pinnedActionID, &implementationStatus, &approvalRequired); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			write(w, http.StatusConflict, response{"error": "action_revision_not_found"})
 		} else {
@@ -145,6 +146,10 @@ func (s *Server) activateActionDeployment(w http.ResponseWriter, r *http.Request
 	}
 	if pinnedActionID != actionID {
 		write(w, http.StatusConflict, response{"error": "action_revision_pin_mismatch"})
+		return
+	}
+	if approvalRequired.Valid && approvalRequired.Int64 != 0 {
+		write(w, http.StatusConflict, response{"error": "action_approval_required"})
 		return
 	}
 	if requiredError := actionDeploymentAllowed(actionID); requiredError != "" {
