@@ -44,6 +44,7 @@ func TestProtectedStoreCreatesRestrictedLayout(t *testing.T) {
 		{filepath.Join(root, servicesDirectory, "master-internal_service_client"), 0750},
 		{filepath.Join(root, servicesDirectory, "nats-internal_service_server"), 0755},
 		{filepath.Join(root, servicesDirectory, "nats-internal_service_client"), 0755},
+		{filepath.Join(root, servicesDirectory, "nats-auth-internal_service_client"), 0750},
 	}
 	for _, directory := range directories {
 		info, err := os.Stat(directory.path)
@@ -297,7 +298,11 @@ func TestProtectedStoreKeepsInternalServiceIdentitiesInSeparateSlots(t *testing.
 		DeploymentID: "deployment-01", NodeID: "agent-api",
 		DNSNames: []string{"agent.example.test"},
 	}
-	for _, identity := range []Identity{masterClient, agentServer, natsServer, natsClient} {
+	natsAuthClient := Identity{
+		Purpose: PurposeInternalServiceClient, Service: "nats-auth",
+		DeploymentID: "deployment-01", NodeID: "master-01",
+	}
+	for _, identity := range []Identity{masterClient, agentServer, natsServer, natsClient, natsAuthClient} {
 		request, err := GenerateServiceCSR(identity)
 		if err != nil {
 			t.Fatalf("generate %s/%s CSR: %v", identity.Service, identity.Purpose, err)
@@ -384,6 +389,7 @@ func TestProtectedStoreSelectsDedicatedIdentityGroups(t *testing.T) {
 		{agentServer, masterGID},
 		{natsServer, natsGID},
 		{natsClient, natsGID},
+		{Identity{Purpose: PurposeInternalServiceClient, Service: "nats-auth", DeploymentID: "d1", NodeID: "m1"}, masterGID},
 	} {
 		got, err := store.identityGroup(test.identity)
 		if err != nil {
