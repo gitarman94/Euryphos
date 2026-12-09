@@ -1,6 +1,6 @@
 # Euryphos — Continuation Handoff
 
-**Snapshot:** 2026-12-08  
+**Snapshot:** 2026-12-09  
 **Server:** [gitarman94/Euryphos](https://github.com/gitarman94/Euryphos)  
 **Agent:** [gitarman94/Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent)  
 **Maturity:** early development; not production-ready.
@@ -12,7 +12,7 @@ This is the compact engineering handoff. The [Implementation Backlog](IMPLEMENTA
 - P0.3.1/#95 TTL acceptance and retry/replay coverage is complete. The separate ML-DSA delivery-expiry signer/key system was removed by owner decision; no offline signer-trust policy or signer lifecycle qualification remains. Debian 13 device identity, instruction code-signing trust, Server TTL/acceptance, install and NATS activation qualification remain under #22/#53.
 - Server open issues: [#22](https://github.com/gitarman94/Euryphos/issues/22), [#53](https://github.com/gitarman94/Euryphos/issues/53), [#54](https://github.com/gitarman94/Euryphos/issues/54), [#107](https://github.com/gitarman94/Euryphos/issues/107), [#108](https://github.com/gitarman94/Euryphos/issues/108). #95, #96 and #106 are closed; #96 was closed as not planned.
 - P0.4 Instructions are on Server main: numbered revisions, explicit dispatch, target provenance, audit history and a Console workspace. Actions, Tasks, Policies, Deployments and Results remain open; Jobs remain the transitional execution substrate.
-- Agent #47 staged renewal and #48 indeterminate interrupted outcomes are implemented on main and CI-verified. Proof-of-possession cutover/rollback/revocation remains separate work.
+- Agent #47 staged renewal and #48 indeterminate interrupted outcomes are implemented on main and CI-verified. Paired certificate rotation work is in open [Server PR #124](https://github.com/gitarman94/Euryphos/pull/124) and [Agent PR #58](https://github.com/gitarman94/Euryphos-Agent/pull/58): staged-key mTLS proof-of-possession, persisted 30-minute overlap, rollback/finalize, protected Agent key backups, NATS reauthentication and interrupted-operation recovery. Neither PR is merged. The old endpoint certificate serial still needs privileged signed-CRL revocation through Setup/PKI helper.
 - Both repositories are Go-first. Server uses SQLite for the supported single-host profile. Deployment target is a Debian 13 Proxmox CT; no required Docker Compose or PostgreSQL.
 - Server and privileged Agent remain separate projects. No inbound Agent listener, Agent-to-Agent messaging or arbitrary relay/proxy.
 - Code cleanup: removed the separate delivery-expiry signer; merged six Setup inspection handlers into their matching operation files; consolidated redundant PKI tests and platform stubs. Production Go functions now have brief purpose comments; security tests and audit behavior remain.
@@ -58,7 +58,7 @@ The two remaining cryptographic trust systems are the device certificate for Age
 - **Transport:** WSS event/result/progress/lease paths are implemented. Claim acquisition, start acknowledgement, ordinary presence and inventory still use transitional HTTPS; migrate them in P3.1.1e.
 - **Ingress:** Agent WSS is loopback-only. Public FQDN/DNS SAN, external ingress and Setup routing are not qualified.
 - **Messaging:** NATS Core plus SQL outbox carries current work/results. Do not claim JetStream business consumers or Object Store package delivery.
-- **Endpoint certificates:** staged renewal is implemented; leaf lifetime defaults to 365 days and the configurable renewal window defaults to 90 days. Proof-of-possession cutover/rollback/revocation is separate work.
+- **Endpoint certificates:** staged renewal is implemented; leaf lifetime defaults to 365 days and the configurable renewal window defaults to 90 days. Paired PRs #124/#58 add proof-of-possession activation, persisted overlap, rollback and finalize; privileged CRL insertion of the retired prior serial remains open. Linux protected-file rotation is implemented in the Agent branch; Windows DPAPI rotation and disposable-host qualification remain.
 - **CRL:** protected runtime storage, distribution and TLS enforcement are implemented across Server and Agent. #107 remains open for freshness/established-session policy and Debian 13 qualification.
 - **Targeting:** shared direct/group resolution and immutable provenance are implemented for generic Jobs. First-class Question/Policy targeting and per-operation history remain (#54/P0.4).
 - **Agent recovery:** interrupted execution reports indeterminate; uncertain work is never automatically replayed.
@@ -98,7 +98,7 @@ Passing a lower level does not imply a higher one. Each regression fix must add 
 
 1. **#22 / #53:** complete Debian 13 Master NATS activation, Linux NATS-only installer/package and recovery qualification.
 2. **P0.4:** continue the first-class object model from Instructions to Actions, Tasks, Policies, Deployments and Results; keep Jobs as the execution substrate until replacement semantics are tested.
-3. **Endpoint identity:** implement proof-of-possession activation/cutover, overlap, rollback and old-certificate revocation for the staged device certificate.
+3. **Endpoint identity:** finish review/merge of paired PRs #124/#58, then use the privileged Setup/PKI-helper path to add the previous endpoint certificate serial to the signed CRL and verify CRL propagation. Keep CA private-key access outside the Server application.
 4. **#107:** obtain the CRL freshness/established-session policy decision and complete Debian 13 qualification.
 5. **P3.1.1e / P9:** migrate remaining Agent operations to versioned NATS check-in/policy-sync contracts and maintain the cross-repository regression inventory.
 
