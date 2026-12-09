@@ -136,7 +136,7 @@ func revokeEndpointDeviceCertificate(
 	if leaf.IsCA || leaf.CheckSignatureFrom(installedIssuer) != nil ||
 		leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 || len(leaf.ExtKeyUsage) != 1 ||
 		leaf.ExtKeyUsage[0] != x509.ExtKeyUsageClientAuth ||
-		!now.Before(leaf.NotAfter) || now.Before(leaf.NotBefore) ||
+		now.Before(leaf.NotBefore) ||
 		len(leaf.URIs) != 1 || leaf.URIs[0] == nil ||
 		leaf.URIs[0].String() != "urn:euryphos:device:"+request.DeviceID {
 		return result, errors.New("previous certificate is not a current endpoint-device client identity for the reviewed device")
