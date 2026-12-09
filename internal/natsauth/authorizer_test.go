@@ -162,12 +162,12 @@ func TestMasterAuthorizationUsesCRLAwareCallbackAndMasterScopedPermissions(t *te
 			}
 			return true, nil
 		})
-		
+
 	responseToken := authorizeTestRequest(t, authorizer, server, user, issuerPublic, func(request *jwt.AuthorizationRequestClaims) {
-			request.ClientInformation.Name = testInboxPrefix
-			request.ConnectOptions.Name = testInboxPrefix
-			request.TLS = testVerifiedMasterChain(t)
-		})
+		request.ClientInformation.Name = testInboxPrefix
+		request.ConnectOptions.Name = testInboxPrefix
+		request.TLS = testVerifiedMasterChain(t)
+	})
 	response, claims := decodeTestResponse(t, responseToken)
 	if response.Error != "" || claims == nil || !masterCalled || deviceCalled {
 		t.Fatalf("Master authorization failed: error=%q master=%v device=%v", response.Error, masterCalled, deviceCalled)
@@ -227,13 +227,13 @@ func testVerifiedMasterChain(t *testing.T) *jwt.ClientTLS {
 		t.Fatal(err)
 	}
 	rootTemplate := &x509.Certificate{
-		SerialNumber: big.NewInt(11),
-		Subject: pkix.Name{CommonName: "Euryphos Test Master Issuer"},
-		NotBefore: now.Add(-time.Hour),
-		NotAfter: now.Add(time.Hour),
-		IsCA: true,
+		SerialNumber:          big.NewInt(11),
+		Subject:               pkix.Name{CommonName: "Euryphos Test Master Issuer"},
+		NotBefore:             now.Add(-time.Hour),
+		NotAfter:              now.Add(time.Hour),
+		IsCA:                  true,
 		BasicConstraintsValid: true,
-		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
 	}
 	rootDER, err := x509.CreateCertificate(rand.Reader, rootTemplate, rootTemplate, rootPublic, rootKey)
 	if err != nil {
@@ -253,13 +253,13 @@ func testVerifiedMasterChain(t *testing.T) *jwt.ClientTLS {
 	}
 	leafTemplate := &x509.Certificate{
 		SerialNumber: big.NewInt(12),
-		Subject: pkix.Name{CommonName: "Euryphos master internal_service_client"},
-		NotBefore: now.Add(-time.Minute),
-		NotAfter: now.Add(30 * time.Minute),
+		Subject:      pkix.Name{CommonName: "Euryphos master internal_service_client"},
+		NotBefore:    now.Add(-time.Minute),
+		NotAfter:     now.Add(30 * time.Minute),
 		BasicConstraintsValid: true,
-		KeyUsage: x509.KeyUsageDigitalSignature,
-		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
-		URIs: []*url.URL{uri},
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		URIs:                  []*url.URL{uri},
 	}
 	leafDER, err := x509.CreateCertificate(rand.Reader, leafTemplate, root, leafPublic, rootKey)
 	if err != nil {
