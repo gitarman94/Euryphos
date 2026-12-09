@@ -471,6 +471,66 @@ func TestProtectedStoreMigratesOnlyKnownLegacyDirectoryModes(t *testing.T) {
 	}
 }
 
+func TestProtectedStoreStoresNATSAuthCurveSeedWithoutReplacement(t *testing.T) {
+	store, root := newTestStore(t)
+	curve, err := nkeys.CreateCurveKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer curve.Wipe()
+	seed, err := curve.Seed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zeroProtectedBytes(seed)
+	if err := store.StoreNATSAuthCurveSeed(seed); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, servicesDirectory, masterDirectory, natsAuthCurveSeedFile)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0640 {
+		t.Fatalf("NATS auth XKey seed mode = %04o, want 0640", info.Mode().Perm())
+	}
+	got, err := store.ReadNATSAuthCurveSeed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zeroProtectedBytes(got)
+	if !bytes.Equal(got, seed) {
+		t.Fatal("stored NATS auth XKey seed differs from generated seed")
+	}
+	if err := store.StoreNATSAuthCurveSeed(seed); err == nil {
+		t.Fatal("store replaced an existing NATS auth-callout XKey")
+	}
+}
+
+func TestProtectedStoreRejectsNonCurveNATSAuthSeed(t *testing.T) {
+	store, _ := newTestStore(t)
+	for name, create := range map[string]func() (nkeys.KeyPair, error){
+		"account": nkeys.CreateAccount,
+		"user": nkeys.CreateUser,
+	} {
+		t.Run(name, func(t *testing.T) {
+			key, err := create()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer key.Wipe()
+			seed, err := key.Seed()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer zeroProtectedBytes(seed)
+			if err := store.StoreNATSAuthCurveSeed(seed); err == nil {
+				t.Fatal("NATS auth-callout XKey store accepted a non-curve seed")
+			}
+		})
+	}
+}
+
 func TestProtectedStoreStoresNATSAuthAccountSeedWithoutReplacement(t *testing.T) {
 	store, root := newTestStore(t)
 	issuer, err := nkeys.CreateAccount()
