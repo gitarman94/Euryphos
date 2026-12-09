@@ -53,6 +53,7 @@ type setupPKIRenewalJournalStore struct {
 	records []setupPKIRenewalRecord
 }
 
+// openSetupPKIRenewalJournalStore opens the persistent Setup certificate renewal journal.
 func openSetupPKIRenewalJournalStore() (*setupPKIRenewalJournalStore, error) {
 	configDir, err := os.UserConfigDir()
 	if err != nil {
@@ -61,6 +62,7 @@ func openSetupPKIRenewalJournalStore() (*setupPKIRenewalJournalStore, error) {
 	return openSetupPKIRenewalJournalStoreAt(configDir)
 }
 
+// openSetupPKIRenewalJournalStoreAt opens the renewal journal at the specified database path.
 func openSetupPKIRenewalJournalStoreAt(configDir string) (*setupPKIRenewalJournalStore, error) {
 	if strings.TrimSpace(configDir) == "" {
 		return nil, errors.New("workstation configuration directory is empty")
@@ -124,6 +126,7 @@ func openSetupPKIRenewalJournalStoreAt(configDir string) (*setupPKIRenewalJourna
 	return store, nil
 }
 
+// validateSetupPKIRenewalRecord validates a persisted certificate renewal record.
 func validateSetupPKIRenewalRecord(record setupPKIRenewalRecord) error {
 	if !pki.ValidPendingLeafOperationID(record.OperationID) {
 		return errors.New("invalid pending renewal operation ID")
@@ -234,6 +237,7 @@ func validateSetupPKIRenewalRecord(record setupPKIRenewalRecord) error {
 	return nil
 }
 
+// validSetupCertificateMetadata validates certificate metadata recorded by Setup.
 func validSetupCertificateMetadata(metadata pki.CertificateMetadata) bool {
 	return validSetupFingerprint(metadata.FingerprintSHA256) &&
 		strings.TrimSpace(metadata.SerialNumber) != "" && len(metadata.SerialNumber) <= 128 &&
@@ -241,6 +245,7 @@ func validSetupCertificateMetadata(metadata pki.CertificateMetadata) bool {
 		metadata.NotAfter.After(metadata.NotBefore)
 }
 
+// validSetupFingerprint validates a SHA-256 certificate fingerprint.
 func validSetupFingerprint(value string) bool {
 	if len(value) != 64 {
 		return false
@@ -249,6 +254,7 @@ func validSetupFingerprint(value string) bool {
 	return err == nil && len(decoded) == 32
 }
 
+// cloneSetupPKIRenewalRecords returns independent copies of the renewal records.
 func cloneSetupPKIRenewalRecords(records []setupPKIRenewalRecord) ([]setupPKIRenewalRecord, error) {
 	encoded, err := json.Marshal(records)
 	if err != nil {
@@ -264,6 +270,7 @@ func cloneSetupPKIRenewalRecords(records []setupPKIRenewalRecord) ([]setupPKIRen
 	return cloned, nil
 }
 
+// upsert creates or replaces a certificate renewal journal record.
 func (s *setupPKIRenewalJournalStore) upsert(record setupPKIRenewalRecord) error {
 	if s == nil {
 		return errors.New("durable PKI renewal journal is unavailable")
@@ -298,6 +305,7 @@ func (s *setupPKIRenewalJournalStore) upsert(record setupPKIRenewalRecord) error
 	return nil
 }
 
+// get returns one certificate renewal record by identifier.
 func (s *setupPKIRenewalJournalStore) get(operationID string) (setupPKIRenewalRecord, bool) {
 	if s == nil {
 		return setupPKIRenewalRecord{}, false
@@ -312,6 +320,7 @@ func (s *setupPKIRenewalJournalStore) get(operationID string) (setupPKIRenewalRe
 	return setupPKIRenewalRecord{}, false
 }
 
+// list returns certificate renewal records matching the requested filters.
 func (s *setupPKIRenewalJournalStore) list() []setupPKIRenewalRecord {
 	if s == nil {
 		return []setupPKIRenewalRecord{}
@@ -326,6 +335,7 @@ func (s *setupPKIRenewalJournalStore) list() []setupPKIRenewalRecord {
 	return records
 }
 
+// update updates a certificate renewal record and persists its state.
 func (s *setupPKIRenewalJournalStore) update(operationID string, mutate func(*setupPKIRenewalRecord) error) error {
 	if s == nil {
 		return errors.New("durable PKI renewal journal is unavailable")
@@ -360,6 +370,7 @@ func (s *setupPKIRenewalJournalStore) update(operationID string, mutate func(*se
 	return nil
 }
 
+// persistLocked persists the renewal journal while its state lock is held.
 func (s *setupPKIRenewalJournalStore) persistLocked(records []setupPKIRenewalRecord) error {
 	document := setupPKIRenewalJournalDocument{Version: setupPKIRenewalJournalVersion, Records: records}
 	data, err := json.MarshalIndent(document, "", "  ")
@@ -411,6 +422,7 @@ func (s *setupPKIRenewalJournalStore) persistLocked(records []setupPKIRenewalRec
 	return nil
 }
 
+// setupPKIRenewalTarget returns the verified target associated with a renewal record.
 func setupPKIRenewalTarget(state targetState) setupOperationTarget {
 	return setupOperationTarget{
 		Host: state.Host, Port: state.Port, Username: state.Username,
@@ -419,6 +431,7 @@ func setupPKIRenewalTarget(state targetState) setupOperationTarget {
 	}
 }
 
+// setupPKIRenewalTargetMatches checks whether a renewal target matches its recorded identity.
 func setupPKIRenewalTargetMatches(record setupOperationTarget, state targetState) bool {
 	return record.Host == state.Host && record.Port == state.Port &&
 		record.Username == state.Username && record.Fingerprint != "" &&
