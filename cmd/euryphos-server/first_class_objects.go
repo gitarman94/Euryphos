@@ -215,10 +215,17 @@ func (s *Server) getQuestion(w http.ResponseWriter, r *http.Request) {
 }
 
 type taskStepInput struct {
-	Type               string `json:"type"`
-	QuestionRevisionID string `json:"question_revision_id"`
-	ActionRevisionID   string `json:"action_revision_id"`
+	Type               string          `json:"type"`
+	QuestionRevisionID string          `json:"question_revision_id"`
+	ActionRevisionID   string          `json:"action_revision_id"`
+	Payload            json.RawMessage `json:"payload,omitempty"`
 }
+
+type taskStepValidationError struct {
+	Code string
+}
+
+func (e *taskStepValidationError) Error() string { return e.Code }
 
 type taskInput struct {
 	Name        string          `json:"name"`
@@ -235,11 +242,13 @@ func validTaskRevisionInput(in taskInput) bool {
 	for _, step := range in.Steps {
 		switch step.Type {
 		case "question":
-			if strings.TrimSpace(step.QuestionRevisionID) == "" || strings.TrimSpace(step.ActionRevisionID) != "" {
+			if strings.TrimSpace(step.QuestionRevisionID) == "" || strings.TrimSpace(step.ActionRevisionID) != "" ||
+				len(step.Payload) != 0 {
 				return false
 			}
 		case "action":
-			if strings.TrimSpace(step.ActionRevisionID) == "" || strings.TrimSpace(step.QuestionRevisionID) != "" {
+			if strings.TrimSpace(step.ActionRevisionID) == "" || strings.TrimSpace(step.QuestionRevisionID) != "" ||
+				!validTaskPayloadObject(step.Payload) {
 				return false
 			}
 		default:
@@ -275,16 +284,20 @@ func insertTaskRevision(ctx context.Context, tx *sql.Tx, taskID string, number i
 				return "", index + 1, err
 			}
 		} else {
-			var exists int
-			err := tx.QueryRowContext(ctx, "SELECT 1 FROM action_revisions WHERE id=?", step.ActionRevisionID).Scan(&exists)
+			var actionID string
+			err := tx.QueryRowContext(ctx, "SELECT action_id FROM action_revisions WHERE id=?", step.ActionRevisionID).Scan(&actionID)
 			if errors.Is(err, sql.ErrNoRows) {
 				return "", index + 1, errors.New("action_revision_not_found")
 			}
 			if err != nil {
 				return "", index + 1, err
 			}
-			if _, err := tx.ExecContext(ctx, "INSERT INTO task_revision_steps(task_revision_id,step_number,step_type,action_revision_id) VALUES(?,?,'action',?)",
-				revisionID, index+1, step.ActionRevisionID); err != nil {
+			payload, err := normalizeTaskActionPayload(actionID, step.Payload)
+			if err != nil {
+				return "", index + 1, &taskStepValidationError{Code: "task_step_payload_invalid"}
+			}
+			if _, err := tx.ExecContext(ctx, "INSERT INTO task_revision_steps(task_revision_id,step_number,step_type,action_revision_id,action_payload_json) VALUES(?,?,'action',?,?)",
+				revisionID, index+1, step.ActionRevisionID, string(payload)); err != nil {
 				return "", index + 1, err
 			}
 		}
@@ -318,7 +331,12 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	revisionID, step, err := insertTaskRevision(ctx, tx, id, 1, in, actor)
 	if err != nil {
 		if step > 0 {
-			write(w, http.StatusBadRequest, response{"error": "task_step_revision_not_found", "step_number": step})
+			errorCode := "task_step_revision_not_found"
+			var validationErr *taskStepValidationError
+			if errors.As(err, &validationErr) {
+				errorCode = validationErr.Code
+			}
+			write(w, http.StatusBadRequest, response{"error": errorCode, "step_number": step})
 		} else {
 			write(w, http.StatusInternalServerError, response{"error": "task_revision_create_failed"})
 		}
@@ -374,7 +392,12 @@ func (s *Server) createTaskRevision(w http.ResponseWriter, r *http.Request) {
 	revisionID, step, err := insertTaskRevision(ctx, tx, id, number, in, actor)
 	if err != nil {
 		if step > 0 {
-			write(w, http.StatusBadRequest, response{"error": "task_step_revision_not_found", "step_number": step})
+			errorCode := "task_step_revision_not_found"
+			var validationErr *taskStepValidationError
+			if errors.As(err, &validationErr) {
+				errorCode = validationErr.Code
+			}
+			write(w, http.StatusBadRequest, response{"error": errorCode, "step_number": step})
 		} else {
 			write(w, http.StatusInternalServerError, response{"error": "task_revision_create_failed"})
 		}
@@ -464,15 +487,15 @@ func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = rows.Close()
 	for i := range revisions {
-		stepRows, err := s.db.QueryContext(r.Context(), "SELECT s.step_number,s.step_type,COALESCE(qr.question_id,''),COALESCE(q.name,''),COALESCE(qr.revision_number,0),COALESCE(qr.id,''),COALESCE(ar.action_id,''),COALESCE(ar.name,''),COALESCE(ar.revision_number,0),COALESCE(ar.id,'') FROM task_revision_steps s LEFT JOIN question_revisions qr ON qr.id=s.question_revision_id LEFT JOIN questions q ON q.id=qr.question_id LEFT JOIN action_revisions ar ON ar.id=s.action_revision_id WHERE s.task_revision_id=? ORDER BY s.step_number", revisions[i].ID)
+		stepRows, err := s.db.QueryContext(r.Context(), "SELECT s.step_number,s.step_type,COALESCE(qr.question_id,''),COALESCE(q.name,''),COALESCE(qr.revision_number,0),COALESCE(qr.id,''),COALESCE(ar.action_id,''),COALESCE(ar.name,''),COALESCE(ar.revision_number,0),COALESCE(ar.id,''),COALESCE(s.action_payload_json,'{}') FROM task_revision_steps s LEFT JOIN question_revisions qr ON qr.id=s.question_revision_id LEFT JOIN questions q ON q.id=qr.question_id LEFT JOIN action_revisions ar ON ar.id=s.action_revision_id WHERE s.task_revision_id=? ORDER BY s.step_number", revisions[i].ID)
 		if err != nil {
 			write(w, http.StatusInternalServerError, response{"error": "task_steps_read_failed"})
 			return
 		}
 		for stepRows.Next() {
 			var number, questionNumber, actionNumber int64
-			var kind, questionID, questionName, questionRevisionID, actionID, actionName, actionRevisionID string
-			if err := stepRows.Scan(&number, &kind, &questionID, &questionName, &questionNumber, &questionRevisionID, &actionID, &actionName, &actionNumber, &actionRevisionID); err != nil {
+			var kind, questionID, questionName, questionRevisionID, actionID, actionName, actionRevisionID, actionPayload string
+			if err := stepRows.Scan(&number, &kind, &questionID, &questionName, &questionNumber, &questionRevisionID, &actionID, &actionName, &actionNumber, &actionRevisionID, &actionPayload); err != nil {
 				_ = stepRows.Close()
 				write(w, http.StatusInternalServerError, response{"error": "task_steps_read_failed"})
 				return
@@ -482,6 +505,7 @@ func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {
 				step["question_id"], step["question_name"], step["question_revision"], step["question_revision_id"] = questionID, questionName, questionNumber, questionRevisionID
 			} else {
 				step["action_id"], step["action_name"], step["action_revision"], step["action_revision_id"] = actionID, actionName, actionNumber, actionRevisionID
+				step["payload"] = json.RawMessage(actionPayload)
 			}
 			revisions[i].Steps = append(revisions[i].Steps, step)
 		}
