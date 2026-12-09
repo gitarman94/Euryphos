@@ -161,8 +161,7 @@ func (s *Server) cancelDeployment(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(input.Reason) > maxNATSJobForceCancelReason ||
 		strings.TrimSpace(input.Reason) != input.Reason ||
-		strings.ContainsAny(input.Reason, "
-") {
+		strings.ContainsAny(input.Reason, "\r\n") {
 		write(w, http.StatusBadRequest, response{"error": "invalid_force_cancel_reason"})
 		return
 	}
