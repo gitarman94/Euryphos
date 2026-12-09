@@ -167,8 +167,7 @@ func validateSetupPKIRevocationRecord(record setupPKIRevocationRecord) error {
 // validSetupRevocationSlot validates the protected PKI slot used for revocation.
 func validSetupRevocationSlot(slot string) bool {
 	switch slot {
-	case "master-browser","master-nats-client","nats-server","nats-cluster-client":
-	case "endpoint-device":
+	case "master-browser", "master-nats-client", "nats-server", "nats-cluster-client", "endpoint-device":
 		return true
 	default:
 		return false
