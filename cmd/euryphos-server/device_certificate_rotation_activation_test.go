@@ -151,7 +151,7 @@ func TestDeviceCertificateRotationActivationAndRollback(t *testing.T) {
 
 	differentCSR := newEndpointRenewalCSR(t, deviceID)
 	conflict := sendDeviceCertificateRenewalRequest(t,
-		http.HandlerFunc(server.stageDeviceCertificateRenewal), deviceID, active, differentCSR, true)
+		http.HandlerFunc(server.stageDeviceCertificateRenewal), deviceID, candidate, differentCSR, true)
 	if conflict.Code != http.StatusConflict || !strings.Contains(conflict.Body.String(), "device_certificate_rotation_overlap_pending") {
 		t.Fatalf("overlap did not block another staged renewal: status=%d body=%s", conflict.Code, conflict.Body.String())
 	}
