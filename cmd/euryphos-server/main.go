@@ -1031,6 +1031,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_job_alerts_status_seen ON job_alerts(status, first_seen_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_job_targets_status_updated ON job_targets(status, updated_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_job_targets_job_updated_device ON job_targets(job_id, updated_at DESC, device_id)`,
 		`CREATE TABLE IF NOT EXISTS job_group_targets (
 			job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
 			group_id INTEGER NOT NULL,
