@@ -33,7 +33,7 @@
 
 - **P0.3.1 / #95 — complete.** TTL expiry boundaries and pinned-NATS lost-receipt, restart and replay acceptance are merged.
 - **Reference-host qualification remains:** Debian 13 device identity, instruction code-signing trust and Server-side TTL/acceptance paths are qualified under #22/#53. This is separate from the retired delivery-expiry signer lifecycle.
-- **P0.3.2 / #96 — removed by owner decision.** The separate ML-DSA delivery-expiry signing key, signer registry, Agent trust snapshot and Setup lifecycle are being removed. No offline signer-age policy or signer-host qualification remains; instruction TTL stays a Server-owned timestamp enforced by the Server clock.
+- **P0.3.2 / #96 — removed by owner decision.** The separate ML-DSA delivery-expiry signing key, signer registry, Agent trust snapshot and Setup lifecycle have been removed. No offline signer-age policy or signer-host qualification remains; instruction TTL stays a Server-owned timestamp enforced by the Server clock.
 - **#22 / #53 — host qualification open.** NATS-only Linux enrollment and Setup-controlled Master mTLS activation are on main; Debian 13 install, activation and recovery qualification remain.
 - **#107 — policy/host qualification open.** CRL runtime is implemented in Server and Agent; CRL freshness/established-session policy and Debian 13 qualification remain.
 - **P0.4 — in progress.** First-class Instructions with revisions, dispatch history and a Console workspace are on Server main. Actions, Tasks, Policies, Deployments, Results and shared lifecycle work remain.
