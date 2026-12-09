@@ -266,6 +266,19 @@ func TestInstructionDispatchRejectsUnimplementedAndUnsupportedActionTargets(t *t
 	inventoryInstruction := createInstruction("Mac inventory refresh", "inventory.refresh")
 	dispatch(inventoryInstruction, http.StatusAccepted, "action-macos")
 
+	mismatchedInstruction := createInstruction("Mismatched Action pin", "inventory.refresh")
+	if _, err := db.Exec(`UPDATE instruction_revisions SET action_revision_id=(
+		SELECT id FROM action_revisions WHERE action_id='device.reboot' AND revision_number=1
+	) WHERE instruction_id=?`, mismatchedInstruction); err != nil {
+		t.Fatal(err)
+	}
+	mismatched := dispatch(mismatchedInstruction, http.StatusInternalServerError, "action-linux")
+	var mismatchResponse struct { Error string `json:"error"` }
+	if err := json.Unmarshal(mismatched, &mismatchResponse); err != nil { t.Fatal(err) }
+	if mismatchResponse.Error != "action_dispatch_validation_failed" {
+		t.Fatalf("mismatched Action revision response=%+v", mismatchResponse)
+	}
+
 	var jobs int
 	if err := db.QueryRow("SELECT count(*) FROM jobs").Scan(&jobs); err != nil { t.Fatal(err) }
 	if jobs != 2 {
