@@ -18,6 +18,11 @@ import (
 func newEndpointRevocationFixture(t *testing.T) (*pki.ProtectedStore, []byte, []byte, endpointDeviceRevocationRequest, time.Time) {
 	t.Helper()
 	store, issuer, issuerKey, _, _, now := newInternalCRLInventoryFixture(t)
+	seedCRL, err := pki.CreateCertificateRevocationList(issuer, issuerKey,
+		[]pki.RevokedCertificate{{SerialNumber:big.NewInt(1), RevocationTime:now, ReasonCode:1}},
+		big.NewInt(1), now.Add(-time.Minute), now.Add(24*time.Hour))
+	if err != nil { t.Fatal(err) }
+	if err := store.StoreCertificateRevocationList(seedCRL, now); err != nil { t.Fatal(err) }
 	deviceID := "11111111-1111-4111-8111-111111111111"
 	rotationID := "22222222-2222-4222-8222-222222222222"
 	identity := pki.Identity{Purpose:pki.PurposeEndpointDevice, Service:"agent", NodeID:deviceID}
