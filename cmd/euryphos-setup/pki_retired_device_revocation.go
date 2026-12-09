@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math/big"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,7 +22,16 @@ func (a *setupApp) listRetiredDeviceCertificates(w http.ResponseWriter, r *http.
 		writeSetupPKIError(w, http.StatusConflict, err)
 		return
 	}
-	page, err := a.fetchPairedRetiredDeviceCertificates(client, state, 1, 25, "")
+	pageNumber := 1
+	if raw := strings.TrimSpace(r.URL.Query().Get("page")); raw != "" {
+		parsed, parseErr := strconv.Atoi(raw)
+		if parseErr != nil || parsed < 1 || parsed > 1000000 {
+			writeSetupPKIError(w, http.StatusBadRequest, errors.New("retired certificate page must be between 1 and 1000000"))
+			return
+		}
+		pageNumber = parsed
+	}
+	page, err := a.fetchPairedRetiredDeviceCertificates(client, state, pageNumber, 25, "")
 	if err != nil {
 		writeSetupPKIError(w, http.StatusBadGateway, err)
 		return
