@@ -459,10 +459,13 @@ func (s *Server) startNATSAuthCallout() error {
 	if err != nil {
 		return err
 	}
-	encryptionKey, err := loadNATSAuthCalloutEncryptionKey()
-	if err != nil {
-		issuer.Wipe()
-		return err
+	encryptionKey := s.natsAuthEncryptionKey
+	if encryptionKey == nil {
+		encryptionKey, err = loadNATSAuthCalloutEncryptionKey()
+		if err != nil {
+			issuer.Wipe()
+			return err
+		}
 	}
 	return s.startNATSAuthCalloutWithIssuer(issuer, encryptionKey)
 }
