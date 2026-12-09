@@ -58,6 +58,7 @@ type natsBootstrapResponse struct {
 	Error           string `json:"error,omitempty"`
 }
 
+// natsClientIP extracts the client IP from the authenticated NATS connection.
 func natsClientIP(value string) string {
 	host := strings.TrimSpace(value)
 	if parsed, _, err := net.SplitHostPort(host); err == nil {
@@ -71,6 +72,7 @@ func natsClientIP(value string) string {
 	return ip.String()
 }
 
+// validNATSBootstrapInboxPrefix validates a NATS bootstrap inbox subject prefix.
 func validNATSBootstrapInboxPrefix(value string) bool {
 	const prefix = "_INBOX.EURY."
 	if !strings.HasPrefix(value, prefix) {
@@ -81,6 +83,7 @@ func validNATSBootstrapInboxPrefix(value string) bool {
 	return err == nil && len(decoded) == 16 && len(token) == 32 && token == strings.ToLower(token)
 }
 
+// validNATSBootstrapReplySubject validates a NATS bootstrap reply subject.
 func validNATSBootstrapReplySubject(reply, prefix string) bool {
 	suffix, ok := strings.CutPrefix(reply, prefix+".")
 	if !ok {
@@ -105,6 +108,7 @@ func validNATSBootstrapReplySubject(reply, prefix string) bool {
 	return true
 }
 
+// rememberNATSBootstrapSession stores a short-lived one-time NATS bootstrap session.
 func (s *Server) rememberNATSBootstrapSession(request *jwt.AuthorizationRequestClaims) error {
 	if s == nil || request == nil || request.ConnectOptions.Username != natsauth.BootstrapUsername {
 		return errors.New("NATS bootstrap authorization request is invalid")
@@ -141,6 +145,7 @@ func (s *Server) rememberNATSBootstrapSession(request *jwt.AuthorizationRequestC
 	return nil
 }
 
+// consumeNATSBootstrapSession consumes a one-time NATS bootstrap session.
 func (s *Server) consumeNATSBootstrapSession(reply string) (natsBootstrapSession, error) {
 	if s == nil || reply == "" {
 		return natsBootstrapSession{}, errors.New("NATS bootstrap reply subject is missing")
@@ -161,12 +166,14 @@ func (s *Server) consumeNATSBootstrapSession(reply string) (natsBootstrapSession
 	return natsBootstrapSession{}, errors.New("NATS bootstrap reply subject is not bound to an authorized one-time session")
 }
 
+// natsBootstrapAuditRequest builds the audit context for a NATS bootstrap request.
 func natsBootstrapAuditRequest(sourceIP string) *http.Request {
 	request := &http.Request{RemoteAddr: net.JoinHostPort(sourceIP, "0"), Header: make(http.Header)}
 	request.Header.Set("User-Agent", "Euryphos NATS bootstrap")
 	return request
 }
 
+// auditNATSBootstrapFailure records a failed NATS bootstrap attempt.
 func (s *Server) auditNATSBootstrapFailure(ctx context.Context, sourceIP, reason string) {
 	if s == nil || s.db == nil || natsClientIP(sourceIP) == "" {
 		return
@@ -179,6 +186,7 @@ func (s *Server) auditNATSBootstrapFailure(ctx context.Context, sourceIP, reason
 	}
 }
 
+// processNATSBootstrapRequest validates and processes an Agent bootstrap request.
 func (s *Server) processNATSBootstrapRequest(ctx context.Context, reply string, payload []byte) ([]byte, error) {
 	if ctx == nil || s == nil || s.db == nil {
 		return nil, errors.New("NATS bootstrap service is unavailable")
@@ -241,6 +249,7 @@ func (s *Server) processNATSBootstrapRequest(ctx context.Context, reply string, 
 	})
 }
 
+// handleNATSBootstrapMessage handles an incoming NATS bootstrap message.
 func (s *Server) handleNATSBootstrapMessage(message *nats.Msg) {
 	if message == nil || message.Reply == "" {
 		return
@@ -257,6 +266,7 @@ func (s *Server) handleNATSBootstrapMessage(message *nats.Msg) {
 	}
 }
 
+// beginNATSCallback starts tracking an active NATS authorization callback.
 func (s *Server) beginNATSCallback() bool {
 	if s == nil {
 		return false
@@ -270,6 +280,7 @@ func (s *Server) beginNATSCallback() bool {
 	return true
 }
 
+// loadNATSAuthCalloutIssuer loads the protected issuer used by NATS authentication.
 func loadNATSAuthCalloutIssuer() (nkeys.KeyPair, error) {
 	serviceGroup, err := user.LookupGroup("euryphos")
 	if err != nil {
@@ -314,6 +325,7 @@ func loadNATSAuthCalloutIssuer() (nkeys.KeyPair, error) {
 	return keyPair, nil
 }
 
+// startNATSAuthCallout starts the NATS authorization callout service.
 func (s *Server) startNATSAuthCallout() error {
 	if s == nil || s.natsConn == nil {
 		return errors.New("Master NATS connection is required for the authorization callout")
@@ -432,6 +444,7 @@ func (s *Server) startNATSAuthCalloutWithIssuer(issuer nkeys.KeyPair) error {
 	return nil
 }
 
+// stopNATSAuthCallout stops the NATS authorization callout service.
 func (s *Server) stopNATSAuthCallout() {
 	if s == nil {
 		return
@@ -468,6 +481,7 @@ func (s *Server) stopNATSAuthCallout() {
 	}
 }
 
+// authenticateNATSDevice authenticates a device certificate for NATS access.
 func (s *Server) authenticateNATSDevice(ctx context.Context, chain []*x509.Certificate) (string, error) {
 	if ctx == nil || len(chain) < 2 || chain[0] == nil || chain[1] == nil {
 		return "", errors.New("verified endpoint-device certificate chain is incomplete")
@@ -505,6 +519,7 @@ func (s *Server) authenticateNATSDevice(ctx context.Context, chain []*x509.Certi
 	return deviceID, nil
 }
 
+// natsEnabledFromEnvironment reports whether NATS is enabled by runtime configuration.
 func natsEnabledFromEnvironment() (bool, error) {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("EURYPHOS_NATS_ENABLED"))) {
 	case "", "false", "0", "no":
@@ -516,6 +531,7 @@ func natsEnabledFromEnvironment() (bool, error) {
 	}
 }
 
+// loadMasterNATSConnection opens the configured Master NATS connection.
 func loadMasterNATSConnection(manifestPath string) (*nats.Conn, error) {
 	info, err := os.Lstat(manifestPath)
 	if err != nil {
@@ -601,6 +617,7 @@ func loadMasterNATSConnection(manifestPath string) (*nats.Conn, error) {
 	return connection, nil
 }
 
+// zeroNATSSecret clears a NATS secret from memory.
 func zeroNATSSecret(value []byte) {
 	for i := range value {
 		value[i] = 0
