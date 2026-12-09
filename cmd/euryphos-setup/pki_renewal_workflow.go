@@ -44,6 +44,7 @@ type setupLeafRenewalRequest struct {
 	TrustBundlePEM      string       `json:"trust_bundle_pem,omitempty"`
 }
 
+// setupRenewalIdentity builds the certificate identity approved for renewal.
 func setupRenewalIdentity(identity pki.Identity) error {
 	switch identity.Purpose {
 	case pki.PurposeBrowserHTTPS:
@@ -61,6 +62,7 @@ func setupRenewalIdentity(identity pki.Identity) error {
 	}
 }
 
+// validateMasterIdentityForSetup validates the Master identity before Setup changes its certificate.
 func validateMasterIdentityForSetup(identity pki.Identity) error {
 	if err := identity.Validate(); err != nil {
 		return err
@@ -71,6 +73,7 @@ func validateMasterIdentityForSetup(identity pki.Identity) error {
 	return nil
 }
 
+// newSetupPKIOperationID generates a unique identifier for a Setup PKI operation.
 func newSetupPKIOperationID() (string, error) {
 	var raw [16]byte
 	if _, err := rand.Read(raw[:]); err != nil {
@@ -79,6 +82,7 @@ func newSetupPKIOperationID() (string, error) {
 	return hex.EncodeToString(raw[:]), nil
 }
 
+// createLeafRenewalCSR creates a staged leaf certificate request on the remote target.
 func (a *setupApp) createLeafRenewalCSR(w http.ResponseWriter, r *http.Request) {
 	var request struct { Identity pki.Identity `json:"identity"` }
 	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
@@ -137,6 +141,7 @@ func (a *setupApp) createLeafRenewalCSR(w http.ResponseWriter, r *http.Request) 
 	writeSetupPKIJSON(w, http.StatusOK, result)
 }
 
+// issueLeafRenewalCertificate requests issuance of the staged leaf certificate.
 func (a *setupApp) issueLeafRenewalCertificate(w http.ResponseWriter, r *http.Request) {
 	var request setupLeafRenewalRequest
 	if err := decodeSetupPKIJSON(r.Body, &request); err != nil { writeSetupPKIError(w, http.StatusBadRequest, err); return }
@@ -172,6 +177,7 @@ func (a *setupApp) issueLeafRenewalCertificate(w http.ResponseWriter, r *http.Re
 	writeSetupPKIJSON(w, http.StatusOK, metadata)
 }
 
+// stageLeafRenewalCertificate stages the issued leaf certificate without replacing the active identity.
 func (a *setupApp) stageLeafRenewalCertificate(w http.ResponseWriter, r *http.Request) {
 	var request setupLeafRenewalRequest
 	if err := decodeSetupPKIJSON(r.Body, &request); err != nil { writeSetupPKIError(w, http.StatusBadRequest, err); return }
@@ -215,6 +221,7 @@ func (a *setupApp) stageLeafRenewalCertificate(w http.ResponseWriter, r *http.Re
 
 
  
+// listLeafRenewals lists the staged leaf certificate renewals.
 func (a *setupApp) listLeafRenewals(w http.ResponseWriter, r *http.Request) {
 	if a.renewalJournal == nil {
 		writeSetupPKIJSON(w, http.StatusServiceUnavailable, map[string]any{"journal_available":false,"journal_error":a.renewalJournalError,"records":[]setupPKIRenewalRecord{}})
@@ -223,6 +230,7 @@ func (a *setupApp) listLeafRenewals(w http.ResponseWriter, r *http.Request) {
 	writeSetupPKIJSON(w, http.StatusOK, map[string]any{"journal_available":true,"records":a.renewalJournal.list()})
 }
 
+// currentSetupPKIRenewalTarget returns the currently connected target for a renewal operation.
 func currentSetupPKIRenewalTarget(a *setupApp, client *ssh.Client) (targetState, error) {
 	if a == nil || client == nil { return targetState{}, errors.New("verified SSH target is unavailable") }
 	a.mu.Lock()
@@ -234,6 +242,7 @@ func currentSetupPKIRenewalTarget(a *setupApp, client *ssh.Client) (targetState,
 	return a.target.state, nil
 }
 
+// existingSetupRenewalTarget resolves the target stored in an existing renewal record.
 func (a *setupApp) existingSetupRenewalTarget(operationID string, identity pki.Identity) (setupPKIRenewalRecord, *ssh.Client, bool, error) {
 	var empty setupPKIRenewalRecord
 	if a == nil || a.renewalJournal == nil { return empty,nil,false,errors.New("durable workstation PKI renewal journal is unavailable") }
@@ -251,6 +260,7 @@ func (a *setupApp) existingSetupRenewalTarget(operationID string, identity pki.I
 	return record,client,useSudo,nil
 }
 
+// inspectLeafRenewal inspects and reconciles the remote leaf renewal state.
 func (a *setupApp) inspectLeafRenewal(w http.ResponseWriter,r *http.Request) {
 	var request struct { OperationID string `json:"operation_id"` }
 	if err:=decodeSetupPKIJSON(r.Body,&request);err!=nil{writeSetupPKIError(w,http.StatusBadRequest,err);return}
@@ -276,12 +286,14 @@ func (a *setupApp) inspectLeafRenewal(w http.ResponseWriter,r *http.Request) {
 	writeSetupPKIJSON(w,http.StatusOK,inspection)
 }
 
+// mustHaveRenewalIdentity requires a valid renewal identity from the request.
 func mustHaveRenewalIdentity(a *setupApp,operationID string) pki.Identity {
 	if a==nil||a.renewalJournal==nil{return pki.Identity{}}
 	record,ok:=a.renewalJournal.get(operationID);if !ok{return pki.Identity{}}
 	return record.Identity
 }
 
+// reconcileLeafRenewalRecord reconciles the local renewal journal with the verified remote state.
 func (a *setupApp) reconcileLeafRenewalRecord(operationID string, inspection setupRenewalInspection) error {
 	return a.renewalJournal.update(operationID, func(record *setupPKIRenewalRecord) error {
 		if !pkiIdentityEqualSetup(record.Identity, inspection.Identity) {
@@ -415,6 +427,7 @@ func (a *setupApp) reconcileLeafRenewalRecord(operationID string, inspection set
 	})
 }
 
+// approveLeafRenewal approves the staged leaf certificate renewal.
 func (a *setupApp) approveLeafRenewal(w http.ResponseWriter,r *http.Request) {
 	var request struct {
 		OperationID string `json:"operation_id"`
@@ -475,6 +488,7 @@ func (a *setupApp) approveLeafRenewal(w http.ResponseWriter,r *http.Request) {
 	writeSetupPKIJSON(w,http.StatusOK,approval)
 }
 
+// activateLeafRenewal activates the approved leaf certificate renewal.
 func (a *setupApp) activateLeafRenewal(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		OperationID       string `json:"operation_id"`
@@ -599,6 +613,7 @@ func (a *setupApp) activateLeafRenewal(w http.ResponseWriter, r *http.Request) {
 	writeSetupPKIJSON(w, http.StatusOK, activation)
 }
 
+// pkiIdentityEqualSetup checks whether two Setup PKI identities are equivalent.
 func pkiIdentityEqualSetup(left,right pki.Identity)bool{
 	if left.Purpose!=right.Purpose||left.Service!=right.Service||left.DeploymentID!=right.DeploymentID||left.NodeID!=right.NodeID||
 		len(left.DNSNames)!=len(right.DNSNames)||len(left.IPAddresses)!=len(right.IPAddresses){return false}
