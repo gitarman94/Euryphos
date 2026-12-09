@@ -14,7 +14,7 @@
 | **Core foundations** | Fleet inventory, groups, typed jobs, audit, local SQLite and PKI foundations |
 | **HTTPS** | Mandatory HTTPS-only ingress and first-run TLS are committed to `main`; all Server CI checks passed in run [47198769868](https://github.com/gitarman94/Euryphos/actions/runs/47198769868). Debian 13 clean-install/upgrade and recovery qualification remain |
 | **Agent messaging** | NATS bootstrap/identity, per-device WSS ACLs, durable notifications/results/progress, acceptance, Server-side delivery TTL expiry and Force Cancel are implemented. Agent commit [dc1ae10](https://github.com/gitarman94/Euryphos-Agent/commit/dc1ae10db6fae00c6b2b35b82b1d82b30988ec9b) switches the Linux installer to NATS-only enrollment and provisions root-only broker settings. Installer/package and Debian 13 qualification remain open [#22/#53]; ordinary presence, inventory, claim and start remain HTTPS; check-in/policy sync, XML config, public WSS and remaining Force Cancel host qualification are open |
-| **Device identity** | Reusable shared package bootstrap is owner-approved for enrollment; Server-issued per-device certificates and configurable automatic renewal are required. Credential scope, rotation and abuse controls remain open |
+| **Device identity** | Reusable shared package bootstrap is owner-approved; Server-issued per-device certificates and configurable renewal are implemented. Bootstrap credential scope, privileged CRL retirement and abuse controls remain open |
 | **Agent synchronization** | XML-configured logical check-in reconciles requests, policy revisions, certificate status, device facts and queued results. New policies, information requests and urgent commands are pushed immediately; staggering and rollout pacing are part of the design |
 | **Policy engine** | Owner-approved requirement: server-authored code policies can target individual devices or optional groups and enforce desired state through periodic/event-triggered evaluation; runtime and signing are open |
 | **Administrator access** | Fine-grained per-capability RBAC for individuals and groups is required; Active Directory compatibility is required; exact integration is open |
@@ -218,7 +218,7 @@ Purpose-specific validation covers browser HTTPS, internal service and endpoint/
 
 **Invariants:** private keys stay on destination hosts; the offline root never resides on the Master; the Server process cannot read CA signing keys; mismatched existing identity material is never overwritten; replacement requires explicit approval and health-checked activation.
 
-**Remaining qualification:** Debian 13 filesystem/service ownership, SELinux/RHEL enforcement, interrupted writes, root/intermediate backup recovery, real listener handshakes, endpoint proof-of-possession cutover/rollback and CRL policy/host qualification.
+**Remaining qualification:** Debian 13 filesystem/service ownership, SELinux/RHEL enforcement, interrupted writes, root/intermediate backup recovery, real listener handshakes, endpoint rotation recovery/cutover/rollback on real hosts and CRL policy/host qualification.
 
 ## P1.7 — Cross-distribution Linux server deployment
 
@@ -300,7 +300,7 @@ Purpose-specific validation covers browser HTTPS, internal service and endpoint/
 
 **Approved model:** one install path for manual, Configuration Manager and non-domain deployment; reusable bootstrap credential is bootstrap-only; Server allocates the UUID; Agent creates its private key locally; normal traffic uses a unique device certificate and per-device NATS permissions. Hardware serial is an attribute, not the cryptographic identity.
 
-**Remaining:** Debian 13 installer/Setup qualification (#22/#53); proof-of-possession activation/cutover/overlap/rollback/revocation for staged endpoint identity; CRL freshness/session policy and host qualification (#107); Windows native key protection/mTLS and platform qualification. Staged renewal is implemented; never replace the active identity during staging. macOS remains deferred.
+**Remaining:** Debian 13 installer/Setup qualification (#22/#53); privileged signed-CRL retirement of the previous endpoint identity; CRL freshness/session policy and host qualification (#107); Windows DPAPI key protection/mTLS and platform qualification. Staged renewal and proof-of-possession activation/rollback are implemented; never replace the active identity during staging. macOS remains deferred.
 
 ### P5.2 Encrypted local SQLite state
 - Implement the owner-required local encrypted SQLite database file(s) for Agent policy tables/state and persisted data collected from or exchanged with the Server.
