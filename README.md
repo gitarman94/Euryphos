@@ -41,8 +41,8 @@ This is the current communication model, not a promise that every planned manage
 flowchart TB
     Admin["Administrator"] -->|"HTTPS"| Console["Euryphos Console/API"]
 
-    subgraph Server["Self-hosted Euryphos Server"]
-        Console
+    subgraph Server["Self-hosted Euryphos Master"]
+        Console["Master Server / Console API"]
         DB[("SQLite")]
         Console <--> DB
     end
@@ -56,11 +56,9 @@ flowchart TB
         AgentB["Agent B"]
     end
 
-    Console <-->|"NATS events"| NATS
-    NATS <-->|"WSS/TLS"| AgentA
-    NATS <-->|"WSS/TLS"| AgentB
-    AgentA <-->|"HTTPS API"| Console
-    AgentB <-->|"HTTPS API"| Console
+    Console <-->|"NATS messaging"| NATS
+    NATS <-->|"WSS/TLS over TCP 443"| AgentA
+    NATS <-->|"WSS/TLS over TCP 443"| AgentB
 
     classDef human fill:#e8eefc,stroke:#526da8,color:#182b50,stroke-width:1.5px
     classDef server fill:#e6f4ee,stroke:#43846a,color:#183d30,stroke-width:1.5px
@@ -72,7 +70,7 @@ flowchart TB
     class AgentA,AgentB endpoint
 ```
 
-**What the diagram means:** administrators use the HTTPS Console/API. The Server stores device records, groups, jobs, results and audit activity in SQLite. Each Agent authenticates to NATS with its device-specific identity and opens an outbound WSS/TLS connection over TCP 443; that connection carries work notifications and correlated Agent result messages. Agents also call the Server's authenticated HTTPS API for inventory, heartbeat, job claim and start acknowledgement. Endpoints do not accept inbound Server connections.
+**What the diagram means:** administrators access the Master Console/API over HTTPS. The Master stores device records, groups, jobs, results and audit activity in SQLite and exchanges Agent messages with the NATS broker. Each Agent authenticates to NATS with its device-specific identity and opens an outbound WSS/TLS connection over TCP 443. **All Agent-to-Master and Master-to-Agent communication is relayed through NATS**, including inventory, heartbeat, job lifecycle messages, work notifications and correlated results. There is no direct Agent-to-Master HTTPS/API connection, and endpoints do not accept inbound management connections.
 
 ## What is implemented today
 
