@@ -49,15 +49,19 @@ func supportedInstructionAction(action string) bool {
 }
 
 type instructionDraftInput struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	Action      string          `json:"action"`
-	Payload     json.RawMessage `json:"payload"`
+	Name                 string          `json:"name"`
+	Description          string          `json:"description"`
+	Action               string          `json:"action,omitempty"`
+	ActionID             string          `json:"action_id,omitempty"`
+	ActionRevisionNumber int64           `json:"action_revision_number,omitempty"`
+	Payload              json.RawMessage `json:"payload"`
 }
 
 type instructionRevisionInput struct {
-	Action  string          `json:"action"`
-	Payload json.RawMessage `json:"payload"`
+	Action               string          `json:"action,omitempty"`
+	ActionID             string          `json:"action_id,omitempty"`
+	ActionRevisionNumber int64           `json:"action_revision_number,omitempty"`
+	Payload              json.RawMessage `json:"payload"`
 }
 
 type instructionDispatchInput struct {
@@ -75,8 +79,10 @@ func (s *Server) createInstruction(w http.ResponseWriter, r *http.Request) {
 	in.Name = strings.TrimSpace(in.Name)
 	in.Description = strings.TrimSpace(in.Description)
 	payload, payloadErr := normalizeInstructionPayload(in.Payload)
+	legacyAction := in.ActionID == "" && in.ActionRevisionNumber == 0 && supportedInstructionAction(in.Action)
+	catalogAction := in.ActionID != "" && in.Action == "" && in.ActionRevisionNumber > 0
 	if in.Name == "" || len(in.Name) > 100 || len(in.Description) > 500 ||
-		!supportedInstructionAction(in.Action) || payloadErr != nil ||
+		(!legacyAction && !catalogAction) || payloadErr != nil ||
 		(in.Action == "service.control" && !validServiceControlPayload([]byte(payload))) {
 		write(w, http.StatusBadRequest, response{"error": "invalid_instruction"})
 		return
@@ -90,6 +96,28 @@ func (s *Server) createInstruction(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 
+	action := in.Action
+	var actionBinding *actionRevisionBinding
+	if catalogAction {
+		binding, loadErr := loadActionRevision(ctx, tx, in.ActionID, in.ActionRevisionNumber)
+		if loadErr != nil {
+			if errors.Is(loadErr, sql.ErrNoRows) {
+				write(w, http.StatusNotFound, response{"error": "action_revision_not_found"})
+			} else if errors.Is(loadErr, errActionArchived) {
+				write(w, http.StatusConflict, response{"error": "action_archived"})
+			} else {
+				write(w, http.StatusInternalServerError, response{"error": "action_revision_read_failed"})
+			}
+			return
+		}
+		action = binding.ExecutorAction
+		actionBinding = &binding
+	}
+	if !supportedInstructionAction(action) ||
+		(action == "service.control" && !validServiceControlPayload([]byte(payload))) {
+		write(w, http.StatusBadRequest, response{"error": "invalid_instruction_action_payload"})
+		return
+	}
 	instructionID := uuid()
 	revisionID := uuid()
 	actorID := sessionUserID(r, s.db)
@@ -101,13 +129,23 @@ func (s *Server) createInstruction(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO instruction_revisions(
 		id,instruction_id,revision_number,action,payload_json,created_by)
-		VALUES(?,?,1,?,?,?)`, revisionID, instructionID, in.Action, payload, actorID); err != nil {
+		VALUES(?,?,1,?,?,?)`, revisionID, instructionID, action, payload, actorID); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "instruction_revision_create_failed"})
 		return
 	}
+	if actionBinding != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO instruction_action_bindings(
+			instruction_revision_id,action_id,action_revision_id) VALUES(?,?,?)`,
+			revisionID, actionBinding.ActionID, actionBinding.RevisionID); err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "instruction_action_binding_failed"})
+			return
+		}
+	}
 	if err := auditEvent(ctx, tx, r, "user", actorID, "instruction.created", "success",
 		"instruction", instructionID, map[string]any{
-			"name": in.Name, "revision_number": 1, "action": in.Action,
+			"name": in.Name, "revision_number": 1, "action": action,
+			"action_id": func() string { if actionBinding == nil { return "" }; return actionBinding.ActionID }(),
+			"action_revision_id": func() string { if actionBinding == nil { return "" }; return actionBinding.RevisionID }(),
 		}); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "audit_write_failed"})
 		return
@@ -134,7 +172,9 @@ func (s *Server) createInstructionRevision(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	payload, payloadErr := normalizeInstructionPayload(in.Payload)
-	if !supportedInstructionAction(in.Action) || payloadErr != nil ||
+	legacyAction := in.ActionID == "" && in.ActionRevisionNumber == 0 && supportedInstructionAction(in.Action)
+	catalogAction := in.ActionID != "" && in.Action == "" && in.ActionRevisionNumber > 0
+	if (!legacyAction && !catalogAction) || payloadErr != nil ||
 		(in.Action == "service.control" && !validServiceControlPayload([]byte(payload))) {
 		write(w, http.StatusBadRequest, response{"error": "invalid_instruction_revision"})
 		return
@@ -161,6 +201,28 @@ func (s *Server) createInstructionRevision(w http.ResponseWriter, r *http.Reques
 		write(w, http.StatusConflict, response{"error": "instruction_archived"})
 		return
 	}
+	action := in.Action
+	var actionBinding *actionRevisionBinding
+	if catalogAction {
+		binding, loadErr := loadActionRevision(ctx, tx, in.ActionID, in.ActionRevisionNumber)
+		if loadErr != nil {
+			if errors.Is(loadErr, sql.ErrNoRows) {
+				write(w, http.StatusNotFound, response{"error": "action_revision_not_found"})
+			} else if errors.Is(loadErr, errActionArchived) {
+				write(w, http.StatusConflict, response{"error": "action_archived"})
+			} else {
+				write(w, http.StatusInternalServerError, response{"error": "action_revision_read_failed"})
+			}
+			return
+		}
+		action = binding.ExecutorAction
+		actionBinding = &binding
+	}
+	if !supportedInstructionAction(action) ||
+		(action == "service.control" && !validServiceControlPayload([]byte(payload))) {
+		write(w, http.StatusBadRequest, response{"error": "invalid_instruction_action_payload"})
+		return
+	}
 	var revisionNumber int64
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(revision_number),0)+1
 		FROM instruction_revisions WHERE instruction_id=?`, instructionID).Scan(&revisionNumber); err != nil {
@@ -171,9 +233,17 @@ func (s *Server) createInstructionRevision(w http.ResponseWriter, r *http.Reques
 	actorID := sessionUserID(r, s.db)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO instruction_revisions(
 		id,instruction_id,revision_number,action,payload_json,created_by)
-		VALUES(?,?,?,?,?,?)`, revisionID, instructionID, revisionNumber, in.Action, payload, actorID); err != nil {
+		VALUES(?,?,?,?,?,?)`, revisionID, instructionID, revisionNumber, action, payload, actorID); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "instruction_revision_create_failed"})
 		return
+	}
+	if actionBinding != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO instruction_action_bindings(
+			instruction_revision_id,action_id,action_revision_id) VALUES(?,?,?)`,
+			revisionID, actionBinding.ActionID, actionBinding.RevisionID); err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "instruction_action_binding_failed"})
+			return
+		}
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE instructions SET updated_at=CURRENT_TIMESTAMP WHERE id=?", instructionID); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "instruction_update_failed"})
@@ -181,7 +251,9 @@ func (s *Server) createInstructionRevision(w http.ResponseWriter, r *http.Reques
 	}
 	if err := auditEvent(ctx, tx, r, "user", actorID, "instruction.revision.created", "success",
 		"instruction", instructionID, map[string]any{
-			"revision_id": revisionID, "revision_number": revisionNumber, "action": in.Action,
+			"revision_id": revisionID, "revision_number": revisionNumber, "action": action,
+			"action_id": func() string { if actionBinding == nil { return "" }; return actionBinding.ActionID }(),
+			"action_revision_id": func() string { if actionBinding == nil { return "" }; return actionBinding.RevisionID }(),
 		}); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "audit_write_failed"})
 		return
@@ -235,15 +307,31 @@ func (s *Server) dispatchInstruction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var revisionID, action, payload string
-	if err := tx.QueryRowContext(ctx, `SELECT id,action,payload_json FROM instruction_revisions
-		WHERE instruction_id=? AND revision_number=?`, instructionID, in.RevisionNumber).
-		Scan(&revisionID, &action, &payload); err != nil {
+	var revisionID, action, payload, actionApprovalPolicy, boundActionStatus string
+	if err := tx.QueryRowContext(ctx, `SELECT v.id,v.action,v.payload_json,
+		COALESCE(ar.approval_policy,''),COALESCE(a.status,'')
+		FROM instruction_revisions v
+		LEFT JOIN instruction_action_bindings b ON b.instruction_revision_id=v.id
+		LEFT JOIN action_revisions ar ON ar.action_id=b.action_id AND ar.id=b.action_revision_id
+		LEFT JOIN actions a ON a.id=b.action_id
+		WHERE v.instruction_id=? AND v.revision_number=?`, instructionID, in.RevisionNumber).
+		Scan(&revisionID, &action, &payload, &actionApprovalPolicy, &boundActionStatus); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			write(w, http.StatusNotFound, response{"error": "instruction_revision_not_found"})
 		} else {
 			write(w, http.StatusInternalServerError, response{"error": "instruction_revision_read_failed"})
 		}
+		return
+	}
+	if boundActionStatus == "archived" {
+		write(w, http.StatusConflict, response{"error": "action_archived"})
+		return
+	}
+	if actionApprovalPolicy == actionApprovalRequired {
+		write(w, http.StatusConflict, response{
+			"error": "action_approval_required",
+			"message": "This Action revision requires an approval workflow that is not yet available; dispatch is blocked.",
+		})
 		return
 	}
 
@@ -386,8 +474,14 @@ func (s *Server) getInstruction(w http.ResponseWriter, r *http.Request) {
 		"created_by": createdBy, "created_at": createdAt, "updated_at": updatedAt,
 	}
 
-	revisionRows, err := s.db.QueryContext(r.Context(), `SELECT id,revision_number,action,payload_json,created_by,created_at
-		FROM instruction_revisions WHERE instruction_id=? ORDER BY revision_number`, instructionID)
+	revisionRows, err := s.db.QueryContext(r.Context(), `SELECT v.id,v.revision_number,v.action,v.payload_json,v.created_by,v.created_at,
+		COALESCE(b.action_id,''),COALESCE(b.action_revision_id,''),COALESCE(a.name,''),
+		COALESCE(ar.revision_number,0),COALESCE(ar.approval_policy,'')
+		FROM instruction_revisions v
+		LEFT JOIN instruction_action_bindings b ON b.instruction_revision_id=v.id
+		LEFT JOIN actions a ON a.id=b.action_id
+		LEFT JOIN action_revisions ar ON ar.action_id=b.action_id AND ar.id=b.action_revision_id
+		WHERE v.instruction_id=? ORDER BY v.revision_number`, instructionID)
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "instruction_revision_list_failed"})
 		return
@@ -395,8 +489,10 @@ func (s *Server) getInstruction(w http.ResponseWriter, r *http.Request) {
 	revisions := make([]map[string]any, 0)
 	for revisionRows.Next() {
 		var revisionID, action, payload, author, created string
-		var number int64
-		if err := revisionRows.Scan(&revisionID, &number, &action, &payload, &author, &created); err != nil {
+		var actionID, actionRevisionID, actionName, approvalPolicy string
+		var number, actionRevisionNumber int64
+		if err := revisionRows.Scan(&revisionID, &number, &action, &payload, &author, &created,
+			&actionID, &actionRevisionID, &actionName, &actionRevisionNumber, &approvalPolicy); err != nil {
 			_ = revisionRows.Close()
 			write(w, http.StatusInternalServerError, response{"error": "instruction_revision_list_failed"})
 			return
@@ -407,10 +503,18 @@ func (s *Server) getInstruction(w http.ResponseWriter, r *http.Request) {
 			write(w, http.StatusInternalServerError, response{"error": "instruction_revision_payload_invalid"})
 			return
 		}
-		revisions = append(revisions, map[string]any{
+		revision := map[string]any{
 			"id": revisionID, "revision_number": number, "action": action,
 			"payload": parsedPayload, "created_by": author, "created_at": created,
-		})
+		}
+		if actionID != "" {
+			revision["action_reference"] = map[string]any{
+				"action_id": actionID, "action_revision_id": actionRevisionID,
+				"name": actionName, "revision_number": actionRevisionNumber,
+				"approval_policy": approvalPolicy,
+			}
+		}
+		revisions = append(revisions, revision)
 	}
 	if err := revisionRows.Err(); err != nil {
 		_ = revisionRows.Close()

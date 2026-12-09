@@ -415,6 +415,11 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("GET /api/v1/instructions/{id}", s.admin(s.getInstruction))
 	mux.HandleFunc("POST /api/v1/instructions/{id}/revisions", s.admin(s.createInstructionRevision))
 	mux.HandleFunc("POST /api/v1/instructions/{id}/dispatch", s.admin(s.dispatchInstruction))
+	mux.HandleFunc("GET /api/v1/actions", s.admin(s.listActions))
+	mux.HandleFunc("POST /api/v1/actions", s.admin(s.createAction))
+	mux.HandleFunc("GET /api/v1/actions/{id}", s.admin(s.getAction))
+	mux.HandleFunc("POST /api/v1/actions/{id}/revisions", s.admin(s.createActionRevision))
+	mux.HandleFunc("POST /api/v1/actions/{id}/archive", s.admin(s.archiveAction))
 	mux.HandleFunc("GET /api/v1/jobs", s.admin(s.listJobs))
 	mux.HandleFunc("GET /api/v1/job-alerts", s.admin(s.listJobAlerts))
 	mux.HandleFunc("POST /api/v1/job-alerts/{id}/acknowledge", s.admin(s.acknowledgeJobAlert))
@@ -924,6 +929,36 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			UNIQUE(instruction_id,id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_instruction_revisions_history ON instruction_revisions(instruction_id,revision_number DESC)`,
+		`CREATE TABLE IF NOT EXISTS actions (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+			description TEXT NOT NULL DEFAULT '',
+			status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','archived')),
+			created_by TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_actions_status_updated ON actions(status,updated_at DESC)`,
+		`CREATE TABLE IF NOT EXISTS action_revisions (
+			id TEXT PRIMARY KEY,
+			action_id TEXT NOT NULL REFERENCES actions(id) ON DELETE RESTRICT,
+			revision_number INTEGER NOT NULL CHECK(revision_number>0),
+			executor_action TEXT NOT NULL,
+			approval_policy TEXT NOT NULL DEFAULT 'unspecified' CHECK(approval_policy IN ('unspecified','not_required','required')),
+			created_by TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			UNIQUE(action_id,revision_number),
+			UNIQUE(action_id,id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_action_revisions_history ON action_revisions(action_id,revision_number DESC)`,
+		`CREATE TABLE IF NOT EXISTS instruction_action_bindings (
+			instruction_revision_id TEXT PRIMARY KEY REFERENCES instruction_revisions(id) ON DELETE RESTRICT,
+			action_id TEXT NOT NULL,
+			action_revision_id TEXT NOT NULL,
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			FOREIGN KEY(action_id,action_revision_id) REFERENCES action_revisions(action_id,id) ON DELETE RESTRICT
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_instruction_action_bindings_action ON instruction_action_bindings(action_id,action_revision_id)`,
 		`CREATE TABLE IF NOT EXISTS job_targets (
 			job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
 			device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
@@ -1079,6 +1114,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`DROP TABLE IF EXISTS instruction_signing_keys`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (23)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (24)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (25)`,
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
