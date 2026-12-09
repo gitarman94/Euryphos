@@ -5,6 +5,7 @@ import (
 	"strings"
 )
 
+// inspectExistingDeploymentServiceQuiescence inspects the stopped state of the remote deployment service.
 func (a *setupApp) inspectExistingDeploymentServiceQuiescence(w http.ResponseWriter, r *http.Request) {
 	if a.journal == nil {
 		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable"})
