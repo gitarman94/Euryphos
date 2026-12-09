@@ -88,7 +88,7 @@ func TestDeviceAuthorizationIsScopedToCertificateIdentity(t *testing.T) {
 		return nil
 	}, func(_ context.Context, chain []*x509.Certificate) (string, error) {
 		called = true
-		if len(chain) < 2 || chain[0].Subject.CommonName != "Euryphos agent endpoint_device" {
+		if len(chain) < 2 || !hasMasterServiceIdentity(chain[0]) {
 			t.Fatal("device authenticator did not receive the verified leaf and issuer")
 		}
 		return testDeviceID, nil
