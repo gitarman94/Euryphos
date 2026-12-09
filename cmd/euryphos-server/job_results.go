@@ -50,7 +50,7 @@ func (s *Server) jobResults(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	statusRows, err := s.db.QueryContext(ctx, "SELECT status,COUNT(*),SUM(CASE WHEN result IS NOT NULL THEN 1 ELSE 0 END) FROM job_targets WHERE job_id=? GROUP BY status", jobID)
+	statusRows, err := s.db.QueryContext(ctx, "SELECT status,COUNT(*),SUM(CASE WHEN result IS NOT NULL AND length(trim(result))>0 THEN 1 ELSE 0 END) FROM job_targets WHERE job_id=? GROUP BY status", jobID)
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "job_result_summary_failed"})
 		return
@@ -95,7 +95,8 @@ func (s *Server) jobResults(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var resultValue any
-		if result.Valid && strings.TrimSpace(result.String) != "" {
+		hasResult := result.Valid && strings.TrimSpace(result.String) != ""
+		if hasResult {
 			if !json.Valid([]byte(result.String)) {
 				write(w, http.StatusInternalServerError, response{"error": "stored_job_result_invalid"})
 				return
@@ -107,7 +108,7 @@ func (s *Server) jobResults(w http.ResponseWriter, r *http.Request) {
 			"hostname": hostname,
 			"status": status,
 			"result": resultValue,
-			"has_result": result.Valid,
+			"has_result": hasResult,
 			"error": failure.String,
 			"updated_at": updatedAt,
 		})
