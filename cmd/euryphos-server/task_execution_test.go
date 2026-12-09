@@ -112,6 +112,15 @@ func TestTaskDeploymentActivationRunsPinnedStepsThroughJobs(t *testing.T) {
 	db, handler, deviceID, token, deploymentID := createTaskExecutionFixture(t, "stop_on_error", "patch.scan")
 	runID := activateTaskExecutionFixture(t, handler, deploymentID)
 
+	deploymentRaw := performRequest(t, handler, http.MethodGet, "/api/v1/deployments/"+deploymentID,
+		"admin-test-token", "", http.StatusOK)
+	deploymentView := readJSONField(t, deploymentRaw, "deployment")
+	var executionStarted bool
+	if err := json.Unmarshal(readJSONField(t, deploymentView, "execution_started"), &executionStarted); err != nil ||
+		!executionStarted || readJSONText(t, deploymentView, "task_run_id") != runID {
+		t.Fatalf("Deployment did not expose its active Task run: %s", deploymentRaw)
+	}
+
 	var firstJobID string
 	if err := db.QueryRow("SELECT current_job_id FROM task_run_targets WHERE run_id=? AND device_id=?",
 		runID, deviceID).Scan(&firstJobID); err != nil || firstJobID == "" {
