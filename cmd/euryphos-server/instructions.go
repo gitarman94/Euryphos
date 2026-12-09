@@ -238,10 +238,10 @@ func (s *Server) dispatchInstruction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var revisionID, action, payload string
-	if err := tx.QueryRowContext(ctx, `SELECT id,action,payload_json FROM instruction_revisions
-		WHERE instruction_id=? AND revision_number=?`, instructionID, in.RevisionNumber).
-		Scan(&revisionID, &action, &payload); err != nil {
+	var revisionID, action, payload, actionRevisionID string
+	if err := tx.QueryRowContext(ctx, `SELECT id,action,payload_json,COALESCE(action_revision_id,'')
+		FROM instruction_revisions WHERE instruction_id=? AND revision_number=?`, instructionID, in.RevisionNumber).
+		Scan(&revisionID, &action, &payload, &actionRevisionID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			write(w, http.StatusNotFound, response{"error": "instruction_revision_not_found"})
 		} else {
@@ -268,6 +268,18 @@ func (s *Server) dispatchInstruction(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(resolution.DeviceIDs) == 0 {
 		write(w, http.StatusBadRequest, response{"error": "no_approved_targets"})
+		return
+	}
+	if err := validateActionDispatchTargets(ctx, tx, actionRevisionID, resolution.DeviceIDs); err != nil {
+		if eligibilityErr, ok := err.(*actionDispatchEligibilityError); ok {
+			write(w, http.StatusConflict, response{
+				"error": eligibilityErr.Code,
+				"action": eligibilityErr.Action,
+				"unsupported_targets": eligibilityErr.Targets,
+			})
+			return
+		}
+		write(w, http.StatusInternalServerError, response{"error": "action_dispatch_validation_failed"})
 		return
 	}
 
