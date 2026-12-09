@@ -261,7 +261,7 @@ func (a *setupApp) approvePKIRevocation(w http.ResponseWriter,r *http.Request) {
 	if !setupPKIRenewalTargetMatches(record.Target,state) { writeSetupPKIError(w,http.StatusConflict,errors.New("verified SSH target changed since this review was created")); return }
 	inventory,err:=a.fetchRemotePKIInventory(client,useSudo)
 	if err!=nil { writeSetupPKIError(w,http.StatusBadGateway,err); return }
-	if err:=validatePKIRevocationReviewAgainstInventory(record,inventory); err!=nil { writeSetupPKIError(w,http.StatusConflict,err); return }
+	if err:=a.validatePKIRevocationTarget(client,useSudo,state,record,inventory); err!=nil { writeSetupPKIError(w,http.StatusConflict,err); return }
 	approved:=now
 	if err:=a.revocationJournal.update(record.OperationID,func(current *setupPKIRevocationRecord)error{
 		if current.State!="approval_pending" || !current.ExpiresAt.After(now) { return errors.New("revocation review changed or expired before approval was recorded") }
@@ -299,7 +299,7 @@ func (a *setupApp) executePKIRevocation(w http.ResponseWriter,r *http.Request) {
 	if !setupPKIRenewalTargetMatches(record.Target,state) { writeSetupPKIError(w,http.StatusConflict,errors.New("verified SSH target changed after approval")); return }
 	inventory,err:=a.fetchRemotePKIInventory(client,useSudo)
 	if err!=nil { writeSetupPKIError(w,http.StatusBadGateway,err); return }
-	if err:=validatePKIRevocationReviewAgainstInventory(record,inventory); err!=nil { writeSetupPKIError(w,http.StatusConflict,err); return }
+	if err:=a.validatePKIRevocationTarget(client,useSudo,state,record,inventory); err!=nil { writeSetupPKIError(w,http.StatusConflict,err); return }
 	started:=now
 	startAudit := setupPKIRevocationAuditEvent(record, "started", "started", started)
 	if _, err := a.submitMaintenancePKIAudit(startAudit); err != nil {
