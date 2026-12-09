@@ -95,8 +95,8 @@ func (s *Server) setupEndpointCertificateRetirementEvidence(w http.ResponseWrite
 		COALESCE(r.finalized_at,''),COALESCE(r.rollback_deadline,'')
 		FROM device_certificate_rotations r
 		JOIN devices d ON d.id=r.device_id
-		WHERE r.device_id=? AND r.id=? AND r.status='activated'
-		AND r.finalized_at IS NOT NULL AND r.finalized_at<>''
+		WHERE r.device_id=? AND r.id=? AND d.status='approved' AND COALESCE(d.merged_into,'')=''
+		AND r.status='activated' AND r.finalized_at IS NOT NULL AND r.finalized_at<>''
 		AND r.rolled_back_at IS NULL`, request.DeviceID, request.RotationID).
 		Scan(&evidence.DeviceID, &evidence.RotationID, &evidence.PreviousCertificatePEM,
 			&evidence.PreviousSerialNumber, &evidence.PreviousFingerprint,
