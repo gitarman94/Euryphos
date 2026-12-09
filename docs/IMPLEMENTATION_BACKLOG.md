@@ -73,7 +73,8 @@ The Server remains authoritative for TTL. The Agent persists received work befor
 
 - Keep `jobs/job_targets/job_alerts` as the transitional execution substrate. First-class objects must link to it until a tested replacement preserves delivery expiry, acceptance, results/progress and Force Cancel.
 - **Implemented:** first-class Instructions with numbered revisions, explicit dispatch, immutable target provenance, audit history and a Console workspace.
-- **Remaining:** Actions catalog, Tasks, Policies, Deployments and Results; durable policy/result lifecycle; shared revisions and device-level history; broader Console restructuring. Policy language/runtime remains owner-deferred.
+- **Implemented on `feature/p0-4-first-class-actions` (CI pending):** initial Actions catalog with immutable revisions enforced by SQLite triggers, allowlisted executor definitions, approval metadata, archive semantics, exact Action-revision pins on Instruction revisions, admin APIs and Console screens. Required approval fails closed at dispatch until the approval workflow is defined.
+- **Remaining:** Tasks, Policies, Deployments and Results; durable policy/result lifecycle; shared revisions and device-level history; broader Console restructuring. Policy language/runtime remains owner-deferred.
 - Server schema initialization remains in Go (currently schema v25 on `feature/p0-4-first-class-actions`). Preserve the additive upgrade path and existing data; no separate migration SQL file.
 
 ### P0.5 — Correct PKI and certificate lifecycle defaults

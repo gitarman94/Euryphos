@@ -162,9 +162,26 @@ func TestActionCatalogRevisionPinningAndInstructionDispatch(t *testing.T) {
 		actionDetail.Revisions[1].ApprovalPolicy != "required" {
 		t.Fatalf("Action revision history = %+v", actionDetail.Revisions)
 	}
+	if _, err := db.Exec("UPDATE action_revisions SET executor_action='patch.install' WHERE id=?", created.RevisionID); err == nil {
+		t.Fatal("Action revision update bypassed the immutable revision trigger")
+	}
+	if _, err := db.Exec("DELETE FROM action_revisions WHERE id=?", created.RevisionID); err == nil {
+		t.Fatal("Action revision delete bypassed the immutable revision trigger")
+	}
+	if _, err := db.Exec("UPDATE instruction_action_bindings SET action_revision_id=? WHERE instruction_revision_id=?",
+		revision.RevisionID, draft.RevisionID); err == nil {
+		t.Fatal("Instruction-to-Action revision pin update bypassed the immutable binding trigger")
+	}
+	if _, err := db.Exec("DELETE FROM instruction_action_bindings WHERE instruction_revision_id=?", draft.RevisionID); err == nil {
+		t.Fatal("Instruction-to-Action revision pin deletion bypassed the immutable binding trigger")
+	}
 
 	performRequest(t, handler, http.MethodPost,
 		"/api/v1/actions/"+created.ActionID+"/archive", "admin-test-token", "", http.StatusOK)
+	performRequest(t, handler, http.MethodPost,
+		"/api/v1/actions/"+created.ActionID+"/revisions", "admin-test-token",
+		`{"executor_action":"inventory.refresh","approval_policy":"unspecified"}`,
+		http.StatusConflict)
 	performRequest(t, handler, http.MethodPost, "/api/v1/instructions",
 		"admin-test-token",
 		`{"name":"Cannot use archived Action","description":"","action_id":"`+created.ActionID+`","action_revision_number":1,"payload":{}}`,

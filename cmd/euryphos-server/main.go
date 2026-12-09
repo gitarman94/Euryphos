@@ -959,6 +959,10 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			FOREIGN KEY(action_id,action_revision_id) REFERENCES action_revisions(action_id,id) ON DELETE RESTRICT
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_instruction_action_bindings_action ON instruction_action_bindings(action_id,action_revision_id)`,
+		`CREATE TRIGGER IF NOT EXISTS trg_action_revisions_no_update BEFORE UPDATE ON action_revisions BEGIN SELECT RAISE(ABORT,'Action revisions are immutable'); END`,
+		`CREATE TRIGGER IF NOT EXISTS trg_action_revisions_no_delete BEFORE DELETE ON action_revisions BEGIN SELECT RAISE(ABORT,'Action revisions are immutable'); END`,
+		`CREATE TRIGGER IF NOT EXISTS trg_instruction_action_bindings_no_update BEFORE UPDATE ON instruction_action_bindings BEGIN SELECT RAISE(ABORT,'Instruction Action bindings are immutable'); END`,
+		`CREATE TRIGGER IF NOT EXISTS trg_instruction_action_bindings_no_delete BEFORE DELETE ON instruction_action_bindings BEGIN SELECT RAISE(ABORT,'Instruction Action bindings are immutable'); END`,
 		`CREATE TABLE IF NOT EXISTS job_targets (
 			job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
 			device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
@@ -1115,6 +1119,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (23)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (24)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (25)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (26)`,
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
