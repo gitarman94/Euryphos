@@ -152,8 +152,8 @@ func (s *Server) listQuestions(w http.ResponseWriter, r *http.Request) {
 	items := make([]map[string]any, 0)
 	for rows.Next() {
 		var id, name, description, actor, created, updated string
-		var latest int64
-		if err := rows.Scan(&id, &name, &description, &actor, &created, &updated, &latest); err != nil {
+		var latest, steps int64
+		if err := rows.Scan(&id, &name, &description, &actor, &created, &updated, &latest, &steps); err != nil {
 			write(w, http.StatusInternalServerError, response{"error": "question_list_failed"})
 			return
 		}
@@ -393,7 +393,7 @@ func (s *Server) createTaskRevision(w http.ResponseWriter, r *http.Request) {
 
 // listTasks returns the Task catalog and latest revision/step counts.
 func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.db.QueryContext(r.Context(), "SELECT t.id,t.name,t.description,t.created_by,t.created_at,t.updated_at,COALESCE(MAX(v.revision_number),0) FROM tasks t LEFT JOIN task_revisions v ON v.task_id=t.id GROUP BY t.id ORDER BY t.updated_at DESC,t.id LIMIT 100")
+	rows, err := s.db.QueryContext(r.Context(), "SELECT t.id,t.name,t.description,t.created_by,t.created_at,t.updated_at,COALESCE(MAX(v.revision_number),0),COALESCE((SELECT count(*) FROM task_revision_steps step JOIN task_revisions latest ON latest.id=step.task_revision_id WHERE latest.task_id=t.id AND latest.revision_number=COALESCE((SELECT MAX(v2.revision_number) FROM task_revisions v2 WHERE v2.task_id=t.id),0)),0) FROM tasks t LEFT JOIN task_revisions v ON v.task_id=t.id GROUP BY t.id ORDER BY t.updated_at DESC,t.id LIMIT 100")
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "task_list_failed"})
 		return
@@ -405,11 +405,6 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 		var latest int64
 		if err := rows.Scan(&id, &name, &description, &actor, &created, &updated, &latest); err != nil {
 			write(w, http.StatusInternalServerError, response{"error": "task_list_failed"})
-			return
-		}
-		var steps int64
-		if err := s.db.QueryRowContext(r.Context(), "SELECT count(*) FROM task_revision_steps s JOIN task_revisions v ON v.id=s.task_revision_id WHERE v.task_id=? AND v.revision_number=?", id, latest).Scan(&steps); err != nil {
-			write(w, http.StatusInternalServerError, response{"error": "task_step_count_failed"})
 			return
 		}
 		items = append(items, map[string]any{"id": id, "name": name, "description": description, "created_by": actor, "created_at": created, "updated_at": updated, "latest_revision": latest, "latest_step_count": steps})
