@@ -78,9 +78,11 @@ The Server remains authoritative for TTL. The Agent persists received work befor
 
 ### P0.5 — Correct PKI and certificate lifecycle defaults
 
-**Implemented:** purpose-bound certificate validation, protected CA/key custody, Setup issuance and staged endpoint renewal. Endpoint leaves default to 365 days with a configurable 90-day renewal window; internal service leaf defaults remain separate.
+**Implemented on main:** purpose-bound certificate validation, protected CA/key custody, Setup issuance and staged endpoint renewal. Endpoint leaves default to 365 days with a configurable 90-day renewal window; internal service leaf defaults remain separate.
 
-**Remaining:** proof-of-possession activation/cutover, overlap, rollback and old-identity revocation; CRL freshness/established-session policy and Debian 13 qualification (#107); real-host tests for permissions, interrupted writes and recovery; Windows-native key protection and mTLS qualification.
+**Implemented in paired open PRs:** [Server #124](https://github.com/gitarman94/Euryphos/pull/124) and [Agent #58](https://github.com/gitarman94/Euryphos-Agent/pull/58) add staged-key proof-of-possession activation, a persisted 30-minute previous-identity overlap, atomic Server rollback/finalize transitions, protected Agent backups and journaled local cutover, NATS reauthentication before finalize, and interrupted-operation recovery. The Agent refuses to finalize when NATS readiness is unavailable. These PRs are not merged.
+
+**Remaining:** insert the old endpoint certificate serial into the protected signed CRL through the privileged Setup/PKI-helper workflow after successful cutover; CRL freshness/established-session policy and Debian 13 qualification (#107); real-host tests for permissions, interrupted writes and recovery; Windows-native DPAPI endpoint-key protection and mTLS rotation qualification. The application Server must not gain CA private-key access.
 
 Staging must never replace or revoke the active endpoint identity. Keep endpoint, browser and internal-service certificate profiles separate.
 
