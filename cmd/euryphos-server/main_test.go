@@ -2310,6 +2310,22 @@ func TestReadinessRequiresNATSWhileLivenessRemainsAvailable(t *testing.T) {
 		!strings.Contains(string(ready), `"messaging":"disabled"`) {
 		t.Fatalf("deployment readiness must fail closed while NATS is disabled: %s", ready)
 	}
+	complete := []bool{true, true, true, true, true, true, false}
+	if !natsMessagingComponentsReady(complete[0], complete[1], complete[2], complete[3], complete[4], complete[5], complete[6]) {
+		t.Fatal("complete Master+responder messaging state was not considered ready")
+	}
+	for index, name := range []string{"Master disconnected", "responder disconnected", "auth subscription missing", "bootstrap subscription missing", "account issuer missing", "XKey missing", "responder shutdown"} {
+		state := append([]bool(nil), complete...)
+		if index == 6 {
+			state[index] = true
+		} else {
+			state[index] = false
+		}
+		if natsMessagingComponentsReady(state[0], state[1], state[2], state[3], state[4], state[5], state[6]) {
+			t.Errorf("messaging readiness ignored %s", name)
+		}
+	}
+
 }
 
 func TestMaintenanceDatabaseHealthCheckOptimizeAndBackup(t *testing.T) {
