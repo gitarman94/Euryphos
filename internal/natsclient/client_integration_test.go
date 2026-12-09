@@ -20,7 +20,6 @@ import (
 
 	"github.com/gitarman94/euryphos/internal/natsconfig"
 	"github.com/gitarman94/euryphos/internal/natsauth"
-	"github.com/nats-io/jwt/v2"
 	"github.com/gitarman94/euryphos/internal/pki"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nkeys"
