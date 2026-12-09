@@ -91,7 +91,7 @@ func TestQuestionInventoryDispatchUsesJobsAndCapturesImmutableAnswers(t *testing
 	setTargetTestOSFamily(t, db, "question-device-b", "linux")
 	setQuestionTestDeviceToken(t, db, "question-device-a", "question-device-a-token")
 	setQuestionTestDeviceToken(t, db, "question-device-b", "question-device-b-token")
-	groupID := insertTargetTestGroup(t, db, "Question Fleet", "dynamic")
+	groupID := insertTargetTestGroup(t, db, "Question Fleet", "static")
 	addTargetTestMembership(t, db, groupID, "question-device-a")
 	addTargetTestMembership(t, db, groupID, "question-device-b")
 
