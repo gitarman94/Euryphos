@@ -11,6 +11,7 @@ import (
 	"time"
 )
 
+// markExistingOperationPayloadUnknown marks payload preparation as unknown after an interrupted request.
 func (a *setupApp) markExistingOperationPayloadUnknown(operationID, reason string) {
 	if a == nil || a.journal == nil {
 		return
@@ -36,6 +37,7 @@ func (a *setupApp) markExistingOperationPayloadUnknown(operationID, reason strin
 	})
 }
 
+// prepareExistingDeploymentPayload prepares the approved deployment payload on the remote target.
 func (a *setupApp) prepareExistingDeploymentPayload(w http.ResponseWriter, r *http.Request) {
 	if a.journal == nil {
 		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable"})
@@ -306,6 +308,7 @@ func (a *setupApp) prepareExistingDeploymentPayload(w http.ResponseWriter, r *ht
 	})
 }
 
+// boundedPayloadError limits the size and content of a payload error response.
 func boundedPayloadError(detail string) string {
 	return boundedSetupDetail(fmt.Sprintf("Payload state requires inspection: %s", detail), 240)
 }
