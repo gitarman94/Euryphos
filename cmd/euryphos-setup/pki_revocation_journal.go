@@ -25,6 +25,9 @@ type setupPKIRevocationRecord struct {
 	OperationID string `json:"operation_id"`
 	Target setupOperationTarget `json:"target"`
 	Slot string `json:"slot"`
+	DeviceID string `json:"device_id,omitempty"`
+	RotationID string `json:"rotation_id,omitempty"`
+	CertificateChainSHA256 string `json:"certificate_chain_sha256,omitempty"`
 	SerialNumber string `json:"serial_number"`
 	FingerprintSHA256 string `json:"fingerprint_sha256"`
 	ExpectedCRLNumber string `json:"expected_crl_number"`
@@ -121,6 +124,9 @@ func validateSetupPKIRevocationRecord(record setupPKIRevocationRecord) error {
 		return errors.New("invalid revocation target binding")
 	}
 	if !validSetupRevocationSlot(record.Slot) { return errors.New("unsupported revocation certificate slot") }
+	if record.Slot == "endpoint-device" {
+		if !setupMaintenanceUUIDPattern.MatchString(record.DeviceID) || !setupMaintenanceUUIDPattern.MatchString(record.RotationID) || !validSetupFingerprint(record.CertificateChainSHA256) { return errors.New("retired endpoint revocation record is missing its bound device, rotation or chain fingerprint") }
+	} else if record.DeviceID != "" || record.RotationID != "" || record.CertificateChainSHA256 != "" { return errors.New("fixed-slot revocation record cannot contain retired endpoint identity data") }
 	serial,ok:=new(big.Int).SetString(strings.TrimSpace(record.SerialNumber),16)
 	if !ok || serial.Sign()<=0 || len(serial.Bytes())>20 { return errors.New("invalid revocation certificate serial") }
 	if !validSetupFingerprint(record.FingerprintSHA256) || !validSetupFingerprint(record.ReviewDigestSHA256) ||
@@ -162,6 +168,7 @@ func validateSetupPKIRevocationRecord(record setupPKIRevocationRecord) error {
 func validSetupRevocationSlot(slot string) bool {
 	switch slot {
 	case "master-browser","master-nats-client","nats-server","nats-cluster-client":
+	case "endpoint-device":
 		return true
 	default:
 		return false
