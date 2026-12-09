@@ -86,6 +86,7 @@ type existingOperationPreflightPayload struct {
 	PreflightAt       time.Time
 }
 
+// existingOperationBackupVerifyCommand builds the remote command that verifies the required deployment backup.
 func existingOperationBackupVerifyCommand(operation setupOperation, useSudo bool) (string, error) {
 	if operation.Kind != "existing_operation" || operation.ExistingOperation == nil ||
 		!existingBackupNamePattern.MatchString(operation.BackupName) ||
@@ -102,6 +103,7 @@ func existingOperationBackupVerifyCommand(operation setupOperation, useSudo bool
 		existingOperationBackupVerifyScript + "\nEURYPHOS_EXISTING_BACKUP_VERIFY", nil
 }
 
+// verifyRemoteExistingOperationBackup verifies the deployment backup on the remote target.
 func verifyRemoteExistingOperationBackup(client *ssh.Client, operation setupOperation, useSudo bool) (existingBackupMetadata, error) {
 	command, err := existingOperationBackupVerifyCommand(operation, useSudo)
 	if err != nil {
@@ -208,6 +210,7 @@ func hashExistingOperationOffHostUpload(
 	}, nil
 }
 
+// existingOperationReleaseEvidenceMatches checks whether release evidence matches the approved deployment.
 func existingOperationReleaseEvidenceMatches(
 	approved, current setupReleaseVerificationEvidence,
 ) bool {
@@ -231,6 +234,7 @@ func existingOperationReleaseEvidenceMatches(
 		approved.CertificateSAN == current.CertificateSAN
 }
 
+// calculateExistingOperationPreflightDigest calculates the digest of a deployment preflight result.
 func calculateExistingOperationPreflightDigest(
 	operation setupOperation,
 	artifact setupReleaseVerificationEvidence,
@@ -269,6 +273,7 @@ func calculateExistingOperationPreflightDigest(
 	return hex.EncodeToString(digest[:]), nil
 }
 
+// validateApprovedExistingOperationForPreflight validates approval and state before deployment preflight.
 func validateApprovedExistingOperationForPreflight(operation setupOperation, now time.Time) error {
 	if err := validateSetupOperation(operation); err != nil {
 		return fmt.Errorf("validate approved existing-deployment operation: %w", err)
@@ -290,6 +295,7 @@ func validateApprovedExistingOperationForPreflight(operation setupOperation, now
 	return nil
 }
 
+// validateFreshExistingOperationPreflight validates that the preflight result is current and complete.
 func validateFreshExistingOperationPreflight(operation setupOperation, now time.Time) error {
 	if operation.Kind != "existing_operation" || operation.ExistingOperation == nil ||
 		operation.ExistingOperation.PreflightAt == nil ||
@@ -306,6 +312,7 @@ func validateFreshExistingOperationPreflight(operation setupOperation, now time.
 	return nil
 }
 
+// recordExistingOperationPreflight records the verified deployment preflight result.
 func recordExistingOperationPreflight(
 	operation *setupOperation,
 	artifact setupReleaseVerificationEvidence,
@@ -365,6 +372,7 @@ func recordExistingOperationPreflight(
 }
 
 
+// preflightExistingDeploymentOperation runs the read-only preflight for a deployment operation.
 func (a *setupApp) preflightExistingDeploymentOperation(w http.ResponseWriter, r *http.Request) {
 	if a.journal == nil {
 		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable"})
