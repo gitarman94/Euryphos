@@ -39,12 +39,12 @@ This is the current communication model, not a promise that every planned manage
 
 ```mermaid
 flowchart TB
-    Admin["Administrator"] -->|"HTTPS"| Console["Euryphos Console/API"]
+    Admin["Administrator"] -->|"HTTPS"| Master["Master Server / Console API"]
 
     subgraph Server["Self-hosted Euryphos Master"]
-        Console["Master Server / Console API"]
+        Master
         DB[("SQLite")]
-        Console <--> DB
+        Master <--> DB
     end
 
     subgraph BrokerTier["Messaging tier"]
@@ -56,7 +56,7 @@ flowchart TB
         AgentB["Agent B"]
     end
 
-    Console <-->|"NATS messaging"| NATS
+    Master <-->|"NATS messaging"| NATS
     NATS <-->|"WSS/TLS over TCP 443"| AgentA
     NATS <-->|"WSS/TLS over TCP 443"| AgentB
 
@@ -65,7 +65,7 @@ flowchart TB
     classDef broker fill:#fff1db,stroke:#b47a2c,color:#4a2d08,stroke-width:1.5px
     classDef endpoint fill:#f0eafa,stroke:#8166a8,color:#35234d,stroke-width:1.5px
     class Admin human
-    class Console,DB server
+    class Master,DB server
     class NATS broker
     class AgentA,AgentB endpoint
 ```
