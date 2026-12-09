@@ -451,6 +451,9 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("POST /api/v1/policies", s.admin(s.createPolicy))
 	mux.HandleFunc("GET /api/v1/policies/{id}", s.admin(s.getPolicy))
 	mux.HandleFunc("POST /api/v1/policies/{id}/revisions", s.admin(s.createPolicyRevision))
+	mux.HandleFunc("POST /api/v1/policies/{id}/assignment-plans", s.admin(s.createPolicyAssignmentPlan))
+	mux.HandleFunc("GET /api/v1/policy-assignment-plans", s.admin(s.listPolicyAssignmentPlans))
+	mux.HandleFunc("GET /api/v1/policy-assignment-plans/{id}", s.admin(s.getPolicyAssignmentPlan))
 	mux.HandleFunc("POST /api/v1/tasks/{id}/revisions", s.admin(s.createTaskRevision))
 	mux.HandleFunc("GET /api/v1/instructions", s.admin(s.listInstructions))
 	mux.HandleFunc("POST /api/v1/instructions", s.admin(s.createInstruction))
@@ -1070,6 +1073,70 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			UNIQUE(policy_id,id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_policy_revisions_history ON policy_revisions(policy_id,revision_number DESC)`,
+		`CREATE TABLE IF NOT EXISTS policy_assignment_plans (
+			id TEXT PRIMARY KEY,
+			policy_id TEXT NOT NULL,
+			policy_revision_id TEXT NOT NULL,
+			policy_name TEXT NOT NULL,
+			revision_number INTEGER NOT NULL CHECK(revision_number>0),
+			status TEXT NOT NULL DEFAULT 'planned' CHECK(status='planned'),
+			created_by TEXT NOT NULL DEFAULT '',
+			target_resolved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			FOREIGN KEY(policy_id,policy_revision_id)
+				REFERENCES policy_revisions(policy_id,id) ON DELETE RESTRICT
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_policy_assignment_plans_history
+			ON policy_assignment_plans(policy_id,created_at DESC)`,
+		`CREATE TABLE IF NOT EXISTS policy_assignment_plan_targets (
+			plan_id TEXT NOT NULL REFERENCES policy_assignment_plans(id) ON DELETE RESTRICT,
+			device_id TEXT NOT NULL,
+			PRIMARY KEY(plan_id,device_id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_policy_assignment_plan_targets_device
+			ON policy_assignment_plan_targets(device_id,plan_id)`,
+		`CREATE TABLE IF NOT EXISTS policy_assignment_plan_groups (
+			plan_id TEXT NOT NULL REFERENCES policy_assignment_plans(id) ON DELETE RESTRICT,
+			group_id INTEGER NOT NULL,
+			group_name TEXT NOT NULL,
+			PRIMARY KEY(plan_id,group_id)
+		)`,
+		`CREATE TABLE IF NOT EXISTS policy_assignment_plan_target_sources (
+			plan_id TEXT NOT NULL,
+			device_id TEXT NOT NULL,
+			source_type TEXT NOT NULL CHECK(source_type IN ('direct','group')),
+			source_id TEXT NOT NULL,
+			source_name TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY(plan_id,device_id,source_type,source_id),
+			FOREIGN KEY(plan_id,device_id)
+				REFERENCES policy_assignment_plan_targets(plan_id,device_id) ON DELETE RESTRICT
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_policy_assignment_plan_sources_plan_device
+			ON policy_assignment_plan_target_sources(plan_id,device_id)`,
+		`CREATE TRIGGER IF NOT EXISTS trg_policy_assignment_plans_immutable_update
+			BEFORE UPDATE ON policy_assignment_plans
+			BEGIN SELECT RAISE(ABORT, 'policy assignment plans are immutable'); END`,
+		`CREATE TRIGGER IF NOT EXISTS trg_policy_assignment_plans_immutable_delete
+			BEFORE DELETE ON policy_assignment_plans
+			BEGIN SELECT RAISE(ABORT, 'policy assignment plans are immutable'); END`,
+		`CREATE TRIGGER IF NOT EXISTS trg_policy_assignment_plan_targets_immutable_update
+			BEFORE UPDATE ON policy_assignment_plan_targets
+			BEGIN SELECT RAISE(ABORT, 'policy assignment plan targets are immutable'); END`,
+		`CREATE TRIGGER IF NOT EXISTS trg_policy_assignment_plan_targets_immutable_delete
+			BEFORE DELETE ON policy_assignment_plan_targets
+			BEGIN SELECT RAISE(ABORT, 'policy assignment plan targets are immutable'); END`,
+		`CREATE TRIGGER IF NOT EXISTS trg_policy_assignment_plan_groups_immutable_update
+			BEFORE UPDATE ON policy_assignment_plan_groups
+			BEGIN SELECT RAISE(ABORT, 'policy assignment plan groups are immutable'); END`,
+		`CREATE TRIGGER IF NOT EXISTS trg_policy_assignment_plan_groups_immutable_delete
+			BEFORE DELETE ON policy_assignment_plan_groups
+			BEGIN SELECT RAISE(ABORT, 'policy assignment plan groups are immutable'); END`,
+		`CREATE TRIGGER IF NOT EXISTS trg_policy_assignment_plan_sources_immutable_update
+			BEFORE UPDATE ON policy_assignment_plan_target_sources
+			BEGIN SELECT RAISE(ABORT, 'policy assignment plan provenance is immutable'); END`,
+		`CREATE TRIGGER IF NOT EXISTS trg_policy_assignment_plan_sources_immutable_delete
+			BEFORE DELETE ON policy_assignment_plan_target_sources
+			BEGIN SELECT RAISE(ABORT, 'policy assignment plan provenance is immutable'); END`,
 		`CREATE TABLE IF NOT EXISTS deployments (
 			id TEXT PRIMARY KEY,
 			object_type TEXT NOT NULL CHECK(object_type IN ('question','task','action')),
@@ -1283,6 +1350,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (27)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (28)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (29)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (30)`,
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
