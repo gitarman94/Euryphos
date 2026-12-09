@@ -234,8 +234,8 @@ func TestInstructionDispatchRejectsUnimplementedAndUnsupportedActionTargets(t *t
 	patchInstruction := createInstruction("Linux patch scan", "patch.scan")
 	unsupported := dispatch(patchInstruction, http.StatusConflict, "action-linux", "action-windows")
 	var rejected struct {
-		Error string `json:"error"`
-		Action string `json:"action"`
+		Error   string                   `json:"error"`
+		Action  string                   `json:"action"`
 		Targets []unsupportedActionTarget `json:"unsupported_targets"`
 	}
 	if err := json.Unmarshal(unsupported, &rejected); err != nil { t.Fatal(err) }
@@ -248,7 +248,9 @@ func TestInstructionDispatchRejectsUnimplementedAndUnsupportedActionTargets(t *t
 
 	rebootInstruction := createInstruction("Unsupported reboot", "device.reboot")
 	reboot := dispatch(rebootInstruction, http.StatusConflict, "action-linux")
-	var rebootRejected struct { Error string `json:"error"` }
+	var rebootRejected struct {
+		Error string `json:"error"`
+	}
 	if err := json.Unmarshal(reboot, &rebootRejected); err != nil { t.Fatal(err) }
 	if rebootRejected.Error != "action_not_implemented" {
 		t.Fatalf("unimplemented reboot response=%+v", rebootRejected)
