@@ -248,8 +248,9 @@ func (a *setupApp) approvePKIRevocation(w http.ResponseWriter,r *http.Request) {
 		writeSetupPKIError(w,http.StatusConflict,errors.New("revocation review is no longer pending or has expired")); return
 	}
 	digest,phrase,phraseHash,err:=setupPKIRevocationApprovalMaterial(setupPKIRevocationDigestPayload{
-		OperationID:record.OperationID,Target:record.Target,Slot:record.Slot,SerialNumber:record.SerialNumber,
-		FingerprintSHA256:record.FingerprintSHA256,ExpectedCRLNumber:record.ExpectedCRLNumber,
+		OperationID:record.OperationID,Target:record.Target,Slot:record.Slot,DeviceID:record.DeviceID,
+		RotationID:record.RotationID,CertificateChainSHA256:record.CertificateChainSHA256,
+		SerialNumber:record.SerialNumber,FingerprintSHA256:record.FingerprintSHA256,ExpectedCRLNumber:record.ExpectedCRLNumber,
 		ReasonCode:record.ReasonCode,ExpiresAt:record.ExpiresAt,
 	})
 	if err!=nil { writeSetupPKIError(w,http.StatusInternalServerError,err); return }
