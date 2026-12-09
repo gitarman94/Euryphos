@@ -1385,7 +1385,8 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	}
 	messaging := "disabled"
 	if s.natsConn != nil {
-		if !s.natsConn.IsConnected() {
+		if !s.natsConn.IsConnected() || s.natsAuthConn == nil || !s.natsAuthConn.IsConnected() ||
+			s.natsAuthSubscription == nil || s.natsAuthXKey == nil {
 			write(w, http.StatusServiceUnavailable, response{"status": "degraded", "ready": false, "service": "Euryphos", "runtime": "go", "database": "sqlite", "messaging": "disconnected"})
 			return
 		}
@@ -1412,7 +1413,8 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if !s.natsConn.IsConnected() {
+	if !s.natsConn.IsConnected() || s.natsAuthConn == nil || !s.natsAuthConn.IsConnected() ||
+		s.natsAuthSubscription == nil || s.natsAuthXKey == nil {
 		write(w, http.StatusServiceUnavailable, response{
 			"status": "not_ready", "ready": false, "service": "Euryphos",
 			"database": "sqlite", "messaging": "disconnected",
