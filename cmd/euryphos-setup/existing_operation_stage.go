@@ -213,6 +213,7 @@ type existingOperationStagePayload struct {
 	StagedAt          time.Time
 }
 
+// existingOperationStagedArtifactPath returns the protected remote path for a staged release artifact.
 func existingOperationStagedArtifactPath(operation setupOperation) (string, error) {
 	if operation.Kind != "existing_operation" || operation.ExistingOperation == nil ||
 		!setupPlanIDPattern.MatchString(operation.ID) {
@@ -225,6 +226,7 @@ func existingOperationStagedArtifactPath(operation setupOperation) (string, erro
 	return filepath.ToSlash(filepath.Join(existingOperationStageRoot, operation.ID, evidence.AssetName)), nil
 }
 
+// existingOperationStageArguments builds the validated arguments for the remote staging operation.
 func existingOperationStageArguments(operation setupOperation, evidence setupReleaseVerificationEvidence, size int64, nonce string) ([]string, error) {
 	if operation.Kind != "existing_operation" || operation.ExistingOperation == nil ||
 		operation.Status != setupOperationApproved || operation.RequiresInspection ||
@@ -254,6 +256,7 @@ func existingOperationStageArguments(operation setupOperation, evidence setupRel
 	}, nil
 }
 
+// buildExistingOperationStageInspectionCommand builds the remote command that inspects staged release state.
 func buildExistingOperationStageInspectionCommand(operation setupOperation, useSudo bool) (string, error) {
 	if operation.Kind != "existing_operation" || operation.ExistingOperation == nil ||
 		!setupPlanIDPattern.MatchString(operation.ID) {
@@ -278,6 +281,7 @@ func buildExistingOperationStageInspectionCommand(operation setupOperation, useS
 	return command, nil
 }
 
+// buildExistingOperationStageUploadCommand builds the remote command that uploads a verified release artifact.
 func buildExistingOperationStageUploadCommand(operation setupOperation, evidence setupReleaseVerificationEvidence, size int64, nonce string, useSudo bool) (string, error) {
 	args, err := existingOperationStageArguments(operation, evidence, size, nonce)
 	if err != nil {
@@ -293,6 +297,7 @@ func buildExistingOperationStageUploadCommand(operation setupOperation, evidence
 	return prefix + "bash -c \"$(printf %s " + script + " | base64 -d)\" -- " + strings.Join(args, " "), nil
 }
 
+// remoteInputOutputWithTimeout runs a remote command with bounded input, output and duration.
 func remoteInputOutputWithTimeout(client *ssh.Client, command string, input io.Reader, timeout time.Duration, outputLimit int) (string, error) {
 	if client == nil || input == nil {
 		return "", errors.New("remote staging requires an active SSH client and verified archive")
@@ -361,6 +366,7 @@ func remoteInputOutputWithTimeout(client *ssh.Client, command string, input io.R
 	}
 }
 
+// inspectRemoteExistingOperationStage inspects the staged release on the remote target.
 func inspectRemoteExistingOperationStage(client *ssh.Client, operation setupOperation, useSudo bool) (existingOperationStageReceipt, error) {
 	command, err := buildExistingOperationStageInspectionCommand(operation, useSudo)
 	if err != nil {
@@ -399,6 +405,7 @@ func inspectRemoteExistingOperationStage(client *ssh.Client, operation setupOper
 	}
 }
 
+// parseStageState parses the recorded remote staging state.
 func parseStageState(output string) string {
 	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
 		if strings.HasPrefix(line, "__EURYPHOS_STAGE_STATE__=") {
@@ -408,6 +415,7 @@ func parseStageState(output string) string {
 	return ""
 }
 
+// parseExistingOperationStageOutput parses and validates the remote release staging result.
 func parseExistingOperationStageOutput(
 	output string,
 	operation setupOperation,
@@ -451,6 +459,7 @@ func parseExistingOperationStageOutput(
 	}, nil
 }
 
+// calculateExistingOperationStageReceiptDigest calculates the digest of a release staging receipt.
 func calculateExistingOperationStageReceiptDigest(operation setupOperation, receipt existingOperationStageReceipt) (string, error) {
 	if operation.Kind != "existing_operation" || operation.ExistingOperation == nil || receipt.StagedAt.IsZero() ||
 		receipt.SizeBytes == 0 || !setupPlanDigestPattern.MatchString(receipt.SHA256) ||
@@ -498,6 +507,7 @@ func calculateExistingOperationStageReceiptDigest(operation setupOperation, rece
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// recordExistingOperationStageReceipt records the verified release staging receipt.
 func recordExistingOperationStageReceipt(
 	operation *setupOperation,
 	receipt existingOperationStageReceipt,
@@ -561,6 +571,7 @@ func recordExistingOperationStageReceipt(
 	return nil
 }
 
+// hashAndValidateVerifiedReleaseArchive hashes and validates a verified release archive.
 func hashAndValidateVerifiedReleaseArchive(artifact *setupVerifiedReleaseArtifact) (*os.File, error) {
 	if artifact == nil || artifact.ArchivePath == "" || artifact.SizeBytes <= 0 ||
 		artifact.SizeBytes > setupReleaseMaxArchiveBytes ||
@@ -601,6 +612,7 @@ func hashAndValidateVerifiedReleaseArchive(artifact *setupVerifiedReleaseArtifac
 	return file, nil
 }
 
+// stageVerifiedReleaseArtifactOnRemote stages the verified release artifact on the remote target.
 func stageVerifiedReleaseArtifactOnRemote(
 	client *ssh.Client,
 	operation setupOperation,
