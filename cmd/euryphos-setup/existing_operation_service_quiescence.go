@@ -108,6 +108,7 @@ printf '__EURYPHOS_QUIESCENCE_ACTIVE__=inactive\n'
 printf '__EURYPHOS_QUIESCENCE_PID__=0\n'
 printf '__EURYPHOS_QUIESCENCE_AT__=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)"`
 
+// calculateExistingOperationServiceQuiescenceReceiptDigest calculates the digest of the service quiescence receipt.
 func calculateExistingOperationServiceQuiescenceReceiptDigest(
 	operation setupOperation,
 	receipt existingOperationServiceQuiescenceReceipt,
@@ -163,6 +164,7 @@ func calculateExistingOperationServiceQuiescenceReceiptDigest(
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// recordExistingOperationServiceQuiescence records the verified service quiescence receipt.
 func recordExistingOperationServiceQuiescence(
 	operation *setupOperation,
 	receipt existingOperationServiceQuiescenceReceipt,
@@ -215,6 +217,7 @@ func recordExistingOperationServiceQuiescence(
 	return nil
 }
 
+// buildExistingOperationServiceQuiescenceCommand builds the remote command that quiesces the deployment service.
 func buildExistingOperationServiceQuiescenceCommand(operation setupOperation, useSudo bool) (string, error) {
 	if operation.Kind != "existing_operation" || operation.ExistingOperation == nil ||
 		operation.Status != setupOperationApproved || operation.RequiresInspection ||
@@ -236,6 +239,7 @@ func buildExistingOperationServiceQuiescenceCommand(operation setupOperation, us
 		existingOperationServiceQuiescenceScript + "\nEURYPHOS_SERVICE_QUIESCENCE", nil
 }
 
+// quiesceExistingOperationService quiesces the deployment service and verifies its stopped state.
 func quiesceExistingOperationService(
 	client *ssh.Client,
 	operation setupOperation,
@@ -276,6 +280,7 @@ func quiesceExistingOperationService(
 	}, nil
 }
 
+// readOnlyQuiescedServiceReceipt returns the verified receipt for a stopped deployment service.
 func readOnlyQuiescedServiceReceipt(
 	operation setupOperation,
 	inspection existingOperationActivationInspection,
