@@ -412,6 +412,8 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("GET /api/v1/devices", s.admin(s.devices))
 	mux.HandleFunc("GET /api/v1/devices/{id}", s.admin(s.deviceDetail))
 	mux.HandleFunc("GET /api/v1/devices/{id}/inventory/history", s.admin(s.inventoryHistory))
+	mux.HandleFunc("GET /api/v1/actions", s.admin(s.listActions))
+	mux.HandleFunc("GET /api/v1/actions/{id}", s.admin(s.getAction))
 	mux.HandleFunc("GET /api/v1/instructions", s.admin(s.listInstructions))
 	mux.HandleFunc("POST /api/v1/instructions", s.admin(s.createInstruction))
 	mux.HandleFunc("GET /api/v1/instructions/{id}", s.admin(s.getInstruction))
@@ -917,6 +919,28 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			status TEXT NOT NULL DEFAULT 'queued',
 			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)`,
+		`CREATE TABLE IF NOT EXISTS actions (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			description TEXT NOT NULL DEFAULT '',
+			implementation_status TEXT NOT NULL CHECK(implementation_status IN ('implemented','platform_limited','not_implemented')),
+			supported_platforms_json TEXT NOT NULL DEFAULT '[]',
+			created_by TEXT NOT NULL DEFAULT 'system',
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_actions_status_name ON actions(implementation_status,name)`,
+		`CREATE TABLE IF NOT EXISTS action_revisions (
+			id TEXT PRIMARY KEY,
+			action_id TEXT NOT NULL REFERENCES actions(id) ON DELETE RESTRICT,
+			revision_number INTEGER NOT NULL CHECK(revision_number>0),
+			approval_required INTEGER CHECK(approval_required IN (0,1)),
+			created_by TEXT NOT NULL DEFAULT 'system',
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			UNIQUE(action_id,revision_number),
+			UNIQUE(action_id,id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_action_revisions_history ON action_revisions(action_id,revision_number DESC)`,
 		`CREATE TABLE IF NOT EXISTS instructions (
 			id TEXT PRIMARY KEY,
 			name TEXT NOT NULL,
@@ -931,6 +955,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			id TEXT PRIMARY KEY,
 			instruction_id TEXT NOT NULL REFERENCES instructions(id) ON DELETE RESTRICT,
 			revision_number INTEGER NOT NULL CHECK(revision_number>0),
+			action_revision_id TEXT REFERENCES action_revisions(id) ON DELETE RESTRICT,
 			action TEXT NOT NULL,
 			payload_json TEXT NOT NULL DEFAULT '{}',
 			created_by TEXT NOT NULL DEFAULT '',
@@ -1096,13 +1121,23 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (23)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (24)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (25)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (26)`,
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return err
 		}
 	}
+ 	if err := seedActionCatalog(ctx, tx); err != nil {
+		return err
+	}
 	if err := seedServerConfig(ctx, tx); err != nil {
+		return err
+	}
+ 	if err := ensureTableColumn(ctx, tx, "instruction_revisions", "action_revision_id", "TEXT REFERENCES action_revisions(id) ON DELETE RESTRICT"); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS idx_instruction_revisions_action_revision ON instruction_revisions(action_revision_id)"); err != nil {
 		return err
 	}
 	for _, column := range []struct {
@@ -1287,7 +1322,7 @@ func dropDeliverySignerColumn(ctx context.Context, tx *sql.Tx) error {
 
 // ensureTableColumn adds a missing column to an existing database table.
 func ensureTableColumn(ctx context.Context, tx *sql.Tx, tableName, columnName, definition string) error {
-	if tableName != "devices" && tableName != "device_network_interfaces" && tableName != "job_targets" && tableName != "admin_sessions" && tableName != "users" && tableName != "device_certificate_rotations" {
+	if tableName != "devices" && tableName != "device_network_interfaces" && tableName != "job_targets" && tableName != "admin_sessions" && tableName != "users" && tableName != "device_certificate_rotations" && tableName != "instruction_revisions" {
 		return errors.New("unsupported migration table")
 	}
 	rows, err := tx.QueryContext(ctx, "PRAGMA table_info("+tableName+")")
