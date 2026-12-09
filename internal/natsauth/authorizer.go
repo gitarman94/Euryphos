@@ -157,15 +157,6 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte, serve
 	}
 
 	encrypted := a.encryptionKey != nil
-	if !encrypted && !bytes.HasPrefix(payload, []byte("eyJ")) {
-		return "", errors.New("encrypted NATS authorization request received without a configured XKey")
-	}
-	if encrypted && a.encryptionKey == nil {
-		return "", errors.New("encrypted NATS authorization request received without a configured XKey")
-	}
-	if !encrypted && a.encryptionKey != nil {
-		return "", errors.New("NATS authorization request is not XKey encrypted")
-	}
 	var requestPayload = payload
 	var senderXKey string
 	if encrypted {
@@ -177,7 +168,10 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte, serve
 		if err != nil {
 			return "", fmt.Errorf("decrypt NATS authorization request: %w", err)
 		}
+		defer zeroAuthorizationPayload(decrypted)
 		requestPayload = decrypted
+	} else if !bytes.HasPrefix(payload, []byte("eyJ")) {
+		return "", errors.New("encrypted NATS authorization request received without a configured XKey")
 	}
 	request, err := jwt.DecodeAuthorizationRequestClaims(string(requestPayload))
 	if err != nil {
@@ -246,10 +240,15 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte, serve
 		if chainErr != nil {
 			return a.signedDenial(request, now, encrypted, senderXKey)
 		}
-		if err := a.masterAuthenticator(ctx, chain); err == nil {
+		if hasMasterServiceIdentity(chain[0]) {
+			if err := a.masterAuthenticator(ctx, chain); err != nil {
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return "", ctxErr
+				}
+				return a.signedDenial(request, now, encrypted, senderXKey)
+			}
 			// The Master has fleet-wide authority, but receives only the
-			// fixed operational ACL. It does not get the callback responder's
-			// auth_users bypass and does not need a per-device reply inbox.
+			// fixed operational ACL. It does not get the responder bypass.
 			permissions.Pub.Allow.Add(
 				"euryphos.v1.health.probe",
 				"$SYS._INBOX.>",
@@ -263,11 +262,11 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte, serve
 				"euryphos.v1.devices.*.results",
 			)
 		} else {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return "", ctxErr
-			}
 			deviceID, authErr := a.deviceAuthenticator(ctx, chain)
 			if authErr != nil || !deviceIDPattern.MatchString(deviceID) {
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					return "", ctxErr
+				}
 				return a.signedDenial(request, now, encrypted, senderXKey)
 			}
 			replyPermission, err := inboxPermission(request.ClientInformation.Name)
@@ -334,6 +333,31 @@ func (a *Authorizer) encodeResponse(encoded string, encrypted bool, serverXKey s
 		return "", fmt.Errorf("encrypt NATS authorization response: %w", err)
 	}
 	return string(sealed), nil
+}
+
+// hasMasterServiceIdentity identifies the operational Master certificate
+// before invoking its comparatively expensive protected-PKI validation path.
+func hasMasterServiceIdentity(certificate *x509.Certificate) bool {
+	if certificate == nil || len(certificate.URIs) == 0 {
+		return false
+	}
+	for _, uri := range certificate.URIs {
+		if uri == nil || uri.Scheme != "spiffe" || uri.Host != "euryphos" || uri.RawQuery != "" || uri.Fragment != "" {
+			continue
+		}
+		parts := strings.Split(strings.Trim(uri.Path, "/"), "/")
+		if len(parts) == 3 && parts[0] != "" && parts[1] != "" && parts[2] == "master" {
+			return true
+		}
+	}
+	return false
+}
+
+// zeroAuthorizationPayload clears decrypted callout bytes after validation.
+func zeroAuthorizationPayload(value []byte) {
+	for i := range value {
+		value[i] = 0
+	}
 }
 
 // signedDenial creates a signed authorization denial response.
