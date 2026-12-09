@@ -1,9 +1,11 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -23,9 +25,7 @@ func createInventoryQuestionForDispatchTest(t *testing.T, handler http.Handler, 
 	return created.ID, created.RevisionID
 }
 
-func setQuestionTestDeviceToken(t *testing.T, db interface {
-	Exec(string, ...any) (sql.Result, error)
-}, deviceID, token string) {
+func setQuestionTestDeviceToken(t *testing.T, db *sql.DB, deviceID, token string) {
 	t.Helper()
 	if _, err := db.Exec("UPDATE devices SET token_hash=? WHERE id=?", hash(token), deviceID); err != nil {
 		t.Fatal(err)
@@ -224,12 +224,17 @@ func TestQuestionInventoryDispatchUsesJobsAndCapturesImmutableAnswers(t *testing
 
 	detailRaw := performRequest(t, handler, http.MethodGet,
 		"/api/v1/question-dispatches/"+created.ID, "admin-test-token", "", http.StatusOK)
-	if !json.Valid(detailRaw) || !containsAll(string(detailRaw), []string{created.ID, firstRevisionID, second.RevisionID, created.JobID}) {
+	if !json.Valid(detailRaw) || !strings.Contains(string(detailRaw), created.ID) ||
+		!strings.Contains(string(detailRaw), firstRevisionID) ||
+		!strings.Contains(string(detailRaw), second.RevisionID) ||
+		!strings.Contains(string(detailRaw), created.JobID) {
 		t.Fatalf("Question dispatch detail omitted exact revision/job history: %s", detailRaw)
 	}
 	listRaw := performRequest(t, handler, http.MethodGet,
 		"/api/v1/questions/"+questionID+"/dispatches", "admin-test-token", "", http.StatusOK)
-	if !json.Valid(listRaw) || !containsAll(string(listRaw), []string{created.ID, firstRevisionID, created.JobID}) {
+	if !json.Valid(listRaw) || !strings.Contains(string(listRaw), created.ID) ||
+		!strings.Contains(string(listRaw), firstRevisionID) ||
+		!strings.Contains(string(listRaw), created.JobID) {
 		t.Fatalf("Question dispatch history=%s", listRaw)
 	}
 
