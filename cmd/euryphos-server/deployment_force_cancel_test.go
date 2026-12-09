@@ -271,9 +271,13 @@ func TestQuestionDeploymentCancellationWaitsForAgentConfirmation(t *testing.T) {
 	cancelled := performRequest(t, handler, http.MethodPost,
 		"/api/v1/deployments/"+deploymentID+"/cancel", "admin-test-token",
 		`{"reason":"Stop the Question run."}`, http.StatusAccepted)
-	if readJSONText(t, cancelled, "status") != "cancellation_requested" ||
-		readJSONText(t, cancelled, "job_count") != "1" {
-		t.Fatalf("Question Deployment cancellation=%s", cancelled)
+	var cancellation struct {
+		Status   string `json:"status"`
+		JobCount int    `json:"job_count"`
+	}
+	if err := json.Unmarshal(cancelled, &cancellation); err != nil ||
+		cancellation.Status != "cancellation_requested" || cancellation.JobCount != 1 {
+		t.Fatalf("Question Deployment cancellation=%s err=%v", cancelled, err)
 	}
 
 	var requestID, messageID, targetStatus, jobStatus string
