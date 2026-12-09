@@ -66,6 +66,7 @@ type masterNATSRecoveryReceipt struct {
 	State string `json:"state"`
 }
 
+// runActivateMasterNATS activates the Master NATS connection and service.
 func runActivateMasterNATS(args []string) error {
 	if os.Geteuid() != 0 { return errors.New("Master NATS activation requires root privileges") }
 	if len(args) != 0 { return errors.New("usage: euryphos-pki activate-master-nats < helper-request.json") }
@@ -184,6 +185,7 @@ func runActivateMasterNATS(args []string) error {
 	})
 }
 
+// decodeMasterNATSActivationRequest decodes and validates a Master NATS activation request.
 func decodeMasterNATSActivationRequest(reader io.Reader, target *masterNATSActivationRequest) error {
 	data, err := io.ReadAll(io.LimitReader(reader, 16<<10+1))
 	if err != nil { return fmt.Errorf("read Master NATS activation request: %w", err) }
@@ -196,12 +198,14 @@ func decodeMasterNATSActivationRequest(reader io.Reader, target *masterNATSActiv
 	return nil
 }
 
+// validMasterNATSFingerprint validates the operator-confirmed Master NATS certificate fingerprint.
 func validMasterNATSFingerprint(got, expected string) bool {
 	got=strings.ToLower(strings.TrimSpace(got)); expected=strings.ToLower(strings.TrimSpace(expected))
 	if len(got)!=64 || got!=expected { return false }
 	decoded,err:=hex.DecodeString(got); return err==nil && len(decoded)==32
 }
 
+// readProtectedMasterEnvironment reads the protected Master service environment.
 func readProtectedMasterEnvironment() ([]byte,error) {
 	if err:=ensureNoSymlinkPath("/etc/euryphos");err!=nil{return nil,fmt.Errorf("inspect protected Euryphos configuration directory: %w",err)}
 	dirInfo,err:=os.Lstat("/etc/euryphos")
@@ -219,6 +223,7 @@ func readProtectedMasterEnvironment() ([]byte,error) {
 	return data,nil
 }
 
+// masterNATSSetting returns the current value of a Master NATS setting.
 func masterNATSSetting(data []byte)(string,error){
 	setting:=""
 	count:=0
@@ -236,6 +241,7 @@ func masterNATSSetting(data []byte)(string,error){
 	}
 }
 
+// setMasterNATSSetting updates one protected Master NATS setting.
 func setMasterNATSSetting(data []byte,value string)([]byte,error){
 	if value!="true" && value!="false"{return nil,errors.New("invalid Master NATS setting")}
 	lines:=bytes.SplitAfter(data,[]byte("\n")); out:=make([]byte,0,len(data)+32); replaced:=false
@@ -255,6 +261,7 @@ func setMasterNATSSetting(data []byte,value string)([]byte,error){
 	return out,nil
 }
 
+// writeProtectedMasterEnvironment writes the protected Master service environment.
 func writeProtectedMasterEnvironment(data []byte) error {
 	if len(data)==0 || len(data)>maxMasterNATSEnvBytes{return errors.New("refusing to write empty or oversized Euryphos environment")}
 	dir:="/etc/euryphos"
@@ -274,6 +281,7 @@ func writeProtectedMasterEnvironment(data []byte) error {
 	return d.Sync()
 }
 
+// writeMasterNATSActivationJournal writes the durable Master NATS activation journal.
 func writeMasterNATSActivationJournal(journal masterNATSActivationJournal) error {
 	dir:="/etc/euryphos"
 	if err:=ensureNoSymlinkPath(dir);err!=nil{return err}
@@ -294,6 +302,7 @@ func writeMasterNATSActivationJournal(journal masterNATSActivationJournal) error
 	return d.Sync()
 }
 
+// readMasterNATSActivationJournal reads the protected Master NATS activation journal.
 func readMasterNATSActivationJournal()(masterNATSActivationJournal,error){
 	var journal masterNATSActivationJournal
 	if err:=ensureNoSymlinkPath("/etc/euryphos");err!=nil{return journal,err}
@@ -309,6 +318,7 @@ func readMasterNATSActivationJournal()(masterNATSActivationJournal,error){
 	return journal,nil
 }
 
+// decodeMasterNATSActivationJournal decodes and validates a Master NATS activation journal.
 func decodeMasterNATSActivationJournal(data []byte)(masterNATSActivationJournal,error){
 	var journal masterNATSActivationJournal
 	if len(data)==0 || len(data)>maxMasterNATSJournalBytes{return journal,errors.New("Master NATS activation journal is empty or oversized")}
@@ -319,6 +329,7 @@ func decodeMasterNATSActivationJournal(data []byte)(masterNATSActivationJournal,
 	return journal,nil
 }
 
+// validateMasterNATSActivationJournal validates the state and fields of a Master NATS activation journal.
 func validateMasterNATSActivationJournal(journal masterNATSActivationJournal) error {
 	if journal.Version!=1 || journal.DeploymentID=="" || journal.NodeID=="" || journal.CreatedAt.IsZero() ||
 		len(journal.ServerFingerprint)!=64 || len(journal.ClientFingerprint)!=64 || len(journal.PreviousEnvironment)==0 ||
@@ -331,6 +342,7 @@ func validateMasterNATSActivationJournal(journal masterNATSActivationJournal) er
 	return nil
 }
 
+// removeMasterNATSActivationJournal removes the completed Master NATS activation journal.
 func removeMasterNATSActivationJournal()error{
 	if err:=ensureNoSymlinkPath("/etc/euryphos");err!=nil{return err}
 	info,err:=os.Lstat(masterNATSActivationJournalPath)
@@ -341,6 +353,7 @@ func removeMasterNATSActivationJournal()error{
 	d,err:=os.Open("/etc/euryphos");if err!=nil{return err};defer d.Close();return d.Sync()
 }
 
+// masterNATSSystemdState returns the systemd state of the Master NATS service.
 func masterNATSSystemdState()(string,string,error){
 	unit,err:=natsSystemctlOutput("show",masterNATSActivationService,"--property=UnitFileState","--value");if err!=nil{return "","",err}
 	active,err:=natsSystemctlOutput("show",masterNATSActivationService,"--property=ActiveState","--value");if err!=nil{return "","",err}
@@ -349,6 +362,7 @@ func masterNATSSystemdState()(string,string,error){
 	return strings.TrimSpace(unit),strings.TrimSpace(active),nil
 }
 
+// masterAPIHealthURL returns the local Master health endpoint URL.
 func masterAPIHealthURL(envData []byte)(string,error){
 	listen:="0.0.0.0:80"
 	for _,line:=range bytes.Split(envData,[]byte("\n")){
@@ -358,6 +372,7 @@ func masterAPIHealthURL(envData []byte)(string,error){
 	return "http://127.0.0.1:"+port+"/api/health",nil
 }
 
+// waitForMasterHealth waits until the Master health endpoint reports readiness.
 func waitForMasterHealth(expected string,timeout time.Duration)error{
 	envData,err:=readProtectedMasterEnvironment();if err!=nil{return err}
 	endpoint,err:=masterAPIHealthURL(envData);if err!=nil{return err}
@@ -391,6 +406,7 @@ type masterNATSInspection struct {
 	ClientFingerprint string `json:"client_fingerprint,omitempty"`
 }
 
+// runInspectMasterNATS inspects the current Master NATS activation state.
 func runInspectMasterNATS(args []string) error {
 	if os.Geteuid()!=0 { return errors.New("Master NATS inspection requires root privileges") }
 	if len(args)!=0 { return errors.New("usage: euryphos-pki inspect-master-nats") }
@@ -420,6 +436,7 @@ func runInspectMasterNATS(args []string) error {
 	return json.NewEncoder(os.Stdout).Encode(result)
 }
 
+// runRecoverMasterNATS recovers an interrupted Master NATS activation.
 func runRecoverMasterNATS(args []string)error{
 	if os.Geteuid()!=0{return errors.New("Master NATS recovery requires root privileges")}
 	preStart:=len(args)==1 && args[0]=="--pre-start"
