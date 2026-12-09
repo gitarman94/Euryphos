@@ -225,3 +225,117 @@ func TestTaskDeploymentCancellationFansOutToActiveStepJobs(t *testing.T) {
 			taskStatus, targetStatus, stepStatus)
 	}
 }
+
+
+func TestQuestionDeploymentCancellationWaitsForAgentConfirmation(t *testing.T) {
+	db := newDeviceTargetTestDB(t)
+	const deviceID, token = "question-cancel-device", "question-cancel-device-token"
+	insertTargetTestDevice(t, db, deviceID, "approved", "")
+	setTargetTestOSFamily(t, db, deviceID, "linux")
+	setQuestionTestDeviceToken(t, db, deviceID, token)
+	if _, err := db.Exec("UPDATE devices SET last_seen=? WHERE id=?",
+		time.Now().UTC().Format(time.RFC3339Nano), deviceID); err != nil {
+		t.Fatal(err)
+	}
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+	questionID, _ := createInventoryQuestionForDispatchTest(t, handler,
+		`{"kind":"inventory","fields":["hostname"]}`)
+	planned := performRequest(t, handler, http.MethodPost,
+		"/api/v1/questions/"+questionID+"/deployments", "admin-test-token",
+		fmt.Sprintf(`{"revision_number":1,"device_ids":[%q]}`, deviceID), http.StatusCreated)
+	deploymentID := readJSONText(t, planned, "deployment_id")
+	activated := performRequest(t, handler, http.MethodPost,
+		"/api/v1/deployments/"+deploymentID+"/activate", "admin-test-token", `{}`, http.StatusAccepted)
+	jobID := readJSONText(t, activated, "job_id")
+	if jobID == "" {
+		t.Fatalf("Question Deployment activation=%s", activated)
+	}
+
+	next := performRequest(t, handler, http.MethodGet,
+		"/api/v1/devices/"+deviceID+"/jobs/next", token, "", http.StatusOK)
+	job := readJSONField(t, next, "job")
+	claimID := readJSONText(t, job, "claim_id")
+	if readJSONText(t, job, "id") != jobID || claimID == "" {
+		t.Fatalf("Agent did not claim Question Deployment Job: %s", next)
+	}
+	acceptance, _ := json.Marshal(map[string]any{
+		"claim_id": claimID, "acceptance_id": uuid(),
+		"accepted_at": time.Now().UTC().Format(time.RFC3339Nano),
+	})
+	performRequest(t, handler, http.MethodPost,
+		"/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/accept", token, string(acceptance), http.StatusOK)
+	started, _ := json.Marshal(map[string]any{"claim_id": claimID, "status": "started"})
+	performRequest(t, handler, http.MethodPost,
+		"/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/result", token, string(started), http.StatusOK)
+
+	cancelled := performRequest(t, handler, http.MethodPost,
+		"/api/v1/deployments/"+deploymentID+"/cancel", "admin-test-token",
+		`{"reason":"Stop the Question run."}`, http.StatusAccepted)
+	if readJSONText(t, cancelled, "status") != "cancellation_requested" ||
+		readJSONText(t, cancelled, "job_count") != "1" {
+		t.Fatalf("Question Deployment cancellation=%s", cancelled)
+	}
+
+	var requestID, messageID, targetStatus, jobStatus string
+	if err := db.QueryRow(`SELECT request_id,message_id,status FROM job_force_cancel_targets
+		WHERE job_id=? AND device_id=?`, jobID, deviceID).Scan(&requestID, &messageID, &targetStatus); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT status FROM job_targets WHERE job_id=? AND device_id=?",
+		jobID, deviceID).Scan(&jobStatus); err != nil {
+		t.Fatal(err)
+	}
+	if requestID == "" || messageID == "" || targetStatus != "requested" || jobStatus != "running" {
+		t.Fatalf("Question cancellation changed state before Agent confirmation: request=%q message=%q target=%q job=%q",
+			requestID, messageID, targetStatus, jobStatus)
+	}
+
+	stopped := natsJobForceCancelResultMessage{
+		ProtocolVersion: natsWorkMessageVersion, Type: natsJobForceCancelResultType,
+		MessageID: messageID, RequestID: requestID, JobID: jobID, ClaimID: claimID,
+		DeviceID: deviceID, Outcome: "stopped", Detail: "Agent confirmed the Question Job stopped.",
+		ReportedAt: time.Now().UTC(),
+	}
+	resultBody, err := json.Marshal(stopped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirmed := performRequest(t, handler, http.MethodPost,
+		"/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/force-cancel-result",
+		token, string(resultBody), http.StatusOK)
+	if readJSONText(t, confirmed, "status") != "completed" {
+		t.Fatalf("Question Force Cancel confirmation=%s", confirmed)
+	}
+	if err := db.QueryRow("SELECT status FROM job_targets WHERE job_id=? AND device_id=?",
+		jobID, deviceID).Scan(&jobStatus); err != nil || jobStatus != "cancelled" {
+		t.Fatalf("Question Job target status=%q err=%v", jobStatus, err)
+	}
+	detail := performRequest(t, handler, http.MethodGet,
+		"/api/v1/deployments/"+deploymentID, "admin-test-token", "", http.StatusOK)
+	deployment := readJSONField(t, detail, "deployment")
+	if readJSONText(t, deployment, "job_status") != "completed_with_errors" {
+		t.Fatalf("Question Deployment did not expose confirmed cancellation: %s", detail)
+	}
+}
+
+func TestDeploymentCancellationRejectsPlanWithoutExecutionJobs(t *testing.T) {
+	db := newDeviceTargetTestDB(t)
+	const deviceID = "planned-cancel-device"
+	insertTargetTestDevice(t, db, deviceID, "approved", "")
+	setTargetTestOSFamily(t, db, deviceID, "linux")
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+	planned := performRequest(t, handler, http.MethodPost,
+		"/api/v1/actions/patch.scan/deployments", "admin-test-token",
+		fmt.Sprintf(`{"revision_number":1,"device_ids":[%q]}`, deviceID), http.StatusCreated)
+	deploymentID := readJSONText(t, planned, "deployment_id")
+	performRequest(t, handler, http.MethodPost,
+		"/api/v1/deployments/"+deploymentID+"/cancel", "admin-test-token",
+		`{"reason":"Cancel before activation."}`, http.StatusConflict)
+	var requests int
+	if err := db.QueryRow("SELECT count(*) FROM job_force_cancel_requests").Scan(&requests); err != nil {
+		t.Fatal(err)
+	}
+	if requests != 0 {
+		t.Fatalf("planned Deployment cancellation created %d Force Cancel requests", requests)
+	}
+}
