@@ -525,12 +525,25 @@ func (s *Server) authenticateNATSMaster(ctx context.Context, chain []*x509.Certi
 	if err != nil {
 		return true, fmt.Errorf("read current protected Master NATS application certificate: %w", err)
 	}
-	installedLeaf, err := parseSingleCertificate(installedChainPEM)
-	if err != nil {
-		return true, fmt.Errorf("parse current protected Master NATS application certificate: %w", err)
+	installedLeafBlock, installedRemainder := pem.Decode(installedChainPEM)
+	if installedLeafBlock == nil || installedLeafBlock.Type != "CERTIFICATE" || len(installedLeafBlock.Headers) != 0 {
+		return true, errors.New("current protected Master NATS certificate chain is malformed")
 	}
-	if !bytes.Equal(installedLeaf.Raw, chain[0].Raw) {
-		return true, errors.New("Master NATS certificate does not match the currently installed application identity")
+	installedIssuerBlock, trailing := pem.Decode(installedRemainder)
+	if installedIssuerBlock == nil || installedIssuerBlock.Type != "CERTIFICATE" || len(installedIssuerBlock.Headers) != 0 ||
+		len(bytes.TrimSpace(trailing)) != 0 {
+		return true, errors.New("current protected Master NATS certificate chain must contain one leaf and one direct issuer")
+	}
+	installedLeaf, err := x509.ParseCertificate(installedLeafBlock.Bytes)
+	if err != nil {
+		return true, fmt.Errorf("parse current protected Master NATS leaf: %w", err)
+	}
+	installedIssuer, err := x509.ParseCertificate(installedIssuerBlock.Bytes)
+	if err != nil {
+		return true, fmt.Errorf("parse current protected Master NATS issuer: %w", err)
+	}
+	if !bytes.Equal(installedLeaf.Raw, chain[0].Raw) || !bytes.Equal(installedIssuer.Raw, chain[1].Raw) {
+		return true, errors.New("Master NATS certificate chain does not match the currently installed application identity")
 	}
 	if err := ctx.Err(); err != nil {
 		return true, err
