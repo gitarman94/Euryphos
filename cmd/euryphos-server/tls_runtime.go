@@ -92,6 +92,7 @@ func browserTLSConfigFromMaterial(certPEM, keyPEM, rootsPEM []byte, serverName s
 	}, nil
 }
 
+// validateNoPort80Listener rejects configurations that expose an HTTP listener on port 80.
 func validateNoPort80Listener(address, defaultPort string) error {
 	if listenPort(address, defaultPort) == "80" {
 		return errors.New("TCP port 80 is prohibited for every Euryphos application listener")
