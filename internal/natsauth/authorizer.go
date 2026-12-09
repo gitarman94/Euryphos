@@ -1,6 +1,7 @@
 package natsauth
 
 import (
+	"bytes"
 	"context"
 	"crypto/x509"
 	"encoding/hex"
@@ -39,6 +40,10 @@ type BootstrapAuthenticator func(context.Context, string) error
 // approved, canonical device record and returns that record's immutable UUID.
 type DeviceAuthenticator func(context.Context, []*x509.Certificate) (string, error)
 
+// MasterAuthenticator validates that a TLS-verified certificate is the exact
+// active Master service identity and is not revoked by the current protected CRL.
+type MasterAuthenticator func(context.Context, []*x509.Certificate) error
+
 type Config struct {
 	// Issuer is a dedicated NATS account key used only to sign callout responses.
 	Issuer nkeys.KeyPair
@@ -47,6 +52,10 @@ type Config struct {
 
 	BootstrapAuthenticator BootstrapAuthenticator
 	DeviceAuthenticator    DeviceAuthenticator
+	MasterAuthenticator    MasterAuthenticator
+	// EncryptionKey is the protected Curve25519 key used to decrypt requests
+	// and encrypt responses when NATS auth-callout XKey is enabled.
+	EncryptionKey nkeys.KeyPair
 
 	// JWTLifetime controls the maximum age of an issued NATS user JWT.
 	// Keep this bounded; the auth callout is evaluated again on reconnect.
@@ -61,6 +70,8 @@ type Authorizer struct {
 	issuerPublicKey     string
 	bootstrapAuthenticator BootstrapAuthenticator
 	deviceAuthenticator    DeviceAuthenticator
+	masterAuthenticator    MasterAuthenticator
+	encryptionKey          nkeys.KeyPair
 	jwtLifetime         time.Duration
 	now                 func() time.Time
 }
@@ -77,8 +88,17 @@ func New(config Config) (*Authorizer, error) {
 	if !nkeys.IsValidPublicServerKey(config.ExpectedServerID) {
 		return nil, errors.New("expected local NATS server public NKey is required")
 	}
-	if config.BootstrapAuthenticator == nil || config.DeviceAuthenticator == nil {
-		return nil, errors.New("both bootstrap and device authenticators are required")
+	if config.BootstrapAuthenticator == nil || config.DeviceAuthenticator == nil || config.MasterAuthenticator == nil {
+		return nil, errors.New("bootstrap, device, and Master authenticators are required")
+	}
+	if config.EncryptionKey != nil {
+		seed, err := config.EncryptionKey.Seed()
+		if err != nil || !bytes.HasPrefix(seed, []byte("SX")) {
+			return nil, errors.New("NATS auth-callout encryption key must be a Curve25519 key pair")
+		}
+		for i := range seed {
+			seed[i] = 0
+		}
 	}
 	if config.JWTLifetime <= 0 || config.JWTLifetime > 24*time.Hour {
 		return nil, errors.New("NATS authorization JWT lifetime must be greater than zero and no more than 24 hours")
@@ -93,6 +113,8 @@ func New(config Config) (*Authorizer, error) {
 		expectedServerID: config.ExpectedServerID,
 		bootstrapAuthenticator: config.BootstrapAuthenticator,
 		deviceAuthenticator: config.DeviceAuthenticator,
+		masterAuthenticator: config.MasterAuthenticator,
+		encryptionKey: config.EncryptionKey,
 		jwtLifetime: config.JWTLifetime,
 		now: now,
 	}, nil
@@ -117,9 +139,10 @@ func (a *Authorizer) UpdateExpectedServerID(serverID string) error {
 }
 
  // AuthorizeRequest verifies a NATS-signed authorization request and returns a
-// signed authorization response. Credential failures produce a signed denial;
-// malformed or untrusted callout requests return an error and are not answered.
-func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte) (string, error) {
+// signed authorization response. When the broker requires XKey encryption, the
+// matching Nats-Server-Xkey message header is mandatory and must match the
+// signed Server.XKey claim.
+func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte, serverXKeyHeader ...string) (string, error) {
 	if a == nil || a.issuer == nil {
 		return "", errors.New("NATS authorization service is unavailable")
 	}
@@ -133,9 +156,35 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte) (stri
 		return "", errors.New("NATS authorization request is empty or oversized")
 	}
 
-	request, err := jwt.DecodeAuthorizationRequestClaims(string(payload))
+	encrypted := !bytes.HasPrefix(payload, []byte("eyJ0"))
+	if encrypted && a.encryptionKey == nil {
+		return "", errors.New("encrypted NATS authorization request received without a configured XKey")
+	}
+	if !encrypted && a.encryptionKey != nil {
+		return "", errors.New("NATS authorization request is not XKey encrypted")
+	}
+	var requestPayload = payload
+	var senderXKey string
+	if encrypted {
+		if len(serverXKeyHeader) != 1 || !strings.HasPrefix(serverXKeyHeader[0], "X") {
+			return "", errors.New("encrypted NATS authorization request is missing its server XKey header")
+		}
+		senderXKey = serverXKeyHeader[0]
+		decrypted, err := a.encryptionKey.Open(payload, senderXKey)
+		if err != nil {
+			return "", fmt.Errorf("decrypt NATS authorization request: %w", err)
+		}
+		requestPayload = decrypted
+	}
+	request, err := jwt.DecodeAuthorizationRequestClaims(string(requestPayload))
 	if err != nil {
 		return "", fmt.Errorf("decode NATS-signed authorization request: %w", err)
+	}
+	if encrypted && request.Server.XKey != senderXKey {
+		return "", errors.New("NATS authorization request XKey header does not match its signed Server.XKey claim")
+	}
+	if !encrypted && request.Server.XKey != "" {
+		return "", errors.New("NATS authorization request advertises XKey without an encrypted transport")
 	}
 	validation := jwt.CreateValidationResults()
 	request.Validate(validation)
@@ -162,10 +211,13 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte) (stri
 		request.ConnectOptions.SignedNonce != "" || request.ConnectOptions.Token != "" {
 		return "", errors.New("NATS authorization request contains an unsupported secondary credential")
 	}
-	inboxPermission, err := inboxPermission(request.ClientInformation.Name)
-	if err != nil || request.ConnectOptions.Name != request.ClientInformation.Name {
-		return "", errors.New("NATS authorization request does not contain a valid per-session reply inbox")
+	if request.ConnectOptions.Name == "" || request.ConnectOptions.Name != request.ClientInformation.Name {
+		return "", errors.New("NATS authorization request does not preserve the client name")
 	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -177,41 +229,69 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte) (stri
 		// client certificate, and it cannot authorize a device identity.
 		if request.ConnectOptions.Password == "" || request.ClientInformation.User != BootstrapUsername ||
 			hasPeerCertificate(request.TLS) {
-			return a.signedDenial(request, now)
+			return a.signedDenial(request, now, encrypted, senderXKey)
 		}
 		if validateBootstrapToken(request.ConnectOptions.Password) != nil ||
 			a.bootstrapAuthenticator(ctx, request.ConnectOptions.Password) != nil {
-			return a.signedDenial(request, now)
+			return a.signedDenial(request, now, encrypted, senderXKey)
+		}
+		replyPermission, err := inboxPermission(request.ClientInformation.Name)
+		if err != nil {
+			return a.signedDenial(request, now, encrypted, senderXKey)
 		}
 		permissions.Pub.Allow.Add(BootstrapSubject)
-		permissions.Sub.Allow.Add(inboxPermission)
+		permissions.Sub.Allow.Add(replyPermission)
 
 	case request.ConnectOptions.Username == "" && request.ConnectOptions.Password == "":
 		chain, chainErr := verifiedCertificateChain(request.TLS)
 		if chainErr != nil {
-			return a.signedDenial(request, now)
+			return a.signedDenial(request, now, encrypted, senderXKey)
 		}
-		deviceID, authErr := a.deviceAuthenticator(ctx, chain)
-		if authErr != nil || !deviceIDPattern.MatchString(deviceID) {
-			return a.signedDenial(request, now)
+		if err := a.masterAuthenticator(ctx, chain); err == nil {
+			// The Master has fleet-wide authority, but receives only the
+			// fixed operational ACL. It does not get the callback responder's
+			// auth_users bypass and does not need a per-device reply inbox.
+			permissions.Pub.Allow.Add(
+				"euryphos.v1.health.probe",
+				"$SYS._INBOX.>",
+				"_INBOX.EURY.>",
+				"euryphos.v1.devices.*.work.>",
+				"euryphos.v1.devices.*.control",
+			)
+			permissions.Sub.Allow.Add(
+				"euryphos.v1.health.probe",
+				BootstrapSubject,
+				"euryphos.v1.devices.*.results",
+			)
+		} else {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return "", ctxErr
+			}
+			deviceID, authErr := a.deviceAuthenticator(ctx, chain)
+			if authErr != nil || !deviceIDPattern.MatchString(deviceID) {
+				return a.signedDenial(request, now, encrypted, senderXKey)
+			}
+			replyPermission, err := inboxPermission(request.ClientInformation.Name)
+			if err != nil {
+				return a.signedDenial(request, now, encrypted, senderXKey)
+			}
+			// These are intentionally explicit device-owned subjects. No wildcard
+			// grants cross-device access, Agent-to-Agent traffic, or fleet commands.
+			devicePrefix := "euryphos.v1.devices." + deviceID
+			permissions.Pub.Allow.Add(
+				devicePrefix+".checkin",
+				devicePrefix+".inventory",
+				devicePrefix+".results",
+			)
+			permissions.Sub.Allow.Add(
+				devicePrefix+".work.>",
+				devicePrefix+".control",
+				replyPermission,
+			)
 		}
-
-		// These are intentionally explicit device-owned subjects. No wildcard
-		// grants cross-device access, Agent-to-Agent traffic, or fleet commands.
-		devicePrefix := "euryphos.v1.devices." + deviceID
-		permissions.Pub.Allow.Add(
-			devicePrefix+".checkin",
-			devicePrefix+".inventory",
-			devicePrefix+".results",
-		)
-		permissions.Sub.Allow.Add(
-			devicePrefix+".work.>",
-			devicePrefix+".control",
-			inboxPermission,
-		)
 
 	default:
-		return a.signedDenial(request, now)
+		return a.signedDenial(request, now, encrypted, senderXKey)
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -239,11 +319,26 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte) (stri
 	if err != nil {
 		return "", fmt.Errorf("sign NATS authorization response: %w", err)
 	}
-	return encoded, nil
+	return a.encodeResponse(encoded, encrypted, senderXKey)
+}
+
+// encodeResponse encrypts an encoded response for the NATS server when XKey is enabled.
+func (a *Authorizer) encodeResponse(encoded string, encrypted bool, serverXKey string) (string, error) {
+	if !encrypted {
+		return encoded, nil
+	}
+	if a.encryptionKey == nil || !strings.HasPrefix(serverXKey, "X") {
+		return "", errors.New("NATS auth-callout response encryption is unavailable")
+	}
+	sealed, err := a.encryptionKey.Seal([]byte(encoded), serverXKey)
+	if err != nil {
+		return "", fmt.Errorf("encrypt NATS authorization response: %w", err)
+	}
+	return string(sealed), nil
 }
 
 // signedDenial creates a signed authorization denial response.
-func (a *Authorizer) signedDenial(request *jwt.AuthorizationRequestClaims, now time.Time) (string, error) {
+func (a *Authorizer) signedDenial(request *jwt.AuthorizationRequestClaims, now time.Time, encrypted bool, serverXKey string) (string, error) {
 	response := jwt.NewAuthorizationResponseClaims(request.UserNkey)
 	response.Audience = request.Server.ID
 	response.Expires = now.Add(30 * time.Second).Unix()
@@ -252,7 +347,7 @@ func (a *Authorizer) signedDenial(request *jwt.AuthorizationRequestClaims, now t
 	if err != nil {
 		return "", fmt.Errorf("sign NATS authorization denial: %w", err)
 	}
-	return encoded, nil
+	return a.encodeResponse(encoded, encrypted, serverXKey)
 }
 
 // validateBootstrapToken validates a one-time NATS bootstrap token.
