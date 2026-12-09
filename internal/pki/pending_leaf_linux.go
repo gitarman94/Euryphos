@@ -303,6 +303,7 @@ func (s *ProtectedStore) ReadPendingLeafApproval(operationID string) (PendingLea
 	return approval, nil
 }
 
+// sameIdentity checks whether two staged certificate identities are equivalent.
 func sameIdentity(left, right Identity) bool {
 	if left.Purpose != right.Purpose || left.Service != right.Service ||
 		left.DeploymentID != right.DeploymentID || left.NodeID != right.NodeID ||
@@ -322,6 +323,7 @@ func sameIdentity(left, right Identity) bool {
 	return true
 }
 
+// validSHA256Fingerprint validates a hexadecimal SHA-256 certificate fingerprint.
 func validSHA256Fingerprint(value string) bool {
 	if len(value) != 64 {
 		return false
@@ -330,6 +332,7 @@ func validSHA256Fingerprint(value string) bool {
 	return err == nil && len(decoded) == 32 && value == strings.ToUpper(value)
 }
 
+// createPrivateDirectoryExclusive creates a private directory and rejects an existing path.
 func createPrivateDirectoryExclusive(path string, uid, gid uint32) error {
 	parentFD, leaf, err := openParentDirectory(path)
 	if err != nil {
@@ -364,6 +367,7 @@ func createPrivateDirectoryExclusive(path string, uid, gid uint32) error {
 	return unix.Close(fd)
 }
 
+// ensurePrivateDirectory creates or validates a private directory with the required permissions.
 func ensurePrivateDirectory(path string, uid, gid uint32, create bool) error {
 	parentFD, leaf, err := openParentDirectory(path)
 	if err != nil {
