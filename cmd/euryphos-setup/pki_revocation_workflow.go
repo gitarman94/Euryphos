@@ -204,7 +204,13 @@ func setupPKIRevocationApprovalMaterial(payload setupPKIRevocationDigestPayload)
 	encoded,err:=json.Marshal(payload); if err!=nil { return "","","",err }
 	digestBytes:=sha256.Sum256(encoded)
 	digest=hex.EncodeToString(digestBytes[:])
-	phrase="REVOKE EURYPHOS CERTIFICATE "+payload.SerialNumber+" ON "+payload.Target.Host+" REVIEW "+payload.OperationID
+	if payload.Slot=="endpoint-device" {
+		phrase="REVOKE EURYPHOS ENDPOINT CERTIFICATE "+payload.SerialNumber+
+			" DEVICE "+payload.DeviceID+" ROTATION "+payload.RotationID+
+			" ON "+payload.Target.Host+" REVIEW "+payload.OperationID
+	} else {
+		phrase="REVOKE EURYPHOS CERTIFICATE "+payload.SerialNumber+" ON "+payload.Target.Host+" REVIEW "+payload.OperationID
+	}
 	phraseBytes:=sha256.Sum256([]byte(phrase))
 	phraseHash=hex.EncodeToString(phraseBytes[:])
 	return digest,phrase,phraseHash,nil
