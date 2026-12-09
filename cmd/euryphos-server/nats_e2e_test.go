@@ -35,19 +35,6 @@ import (
 	"github.com/nats-io/nkeys"
 )
 
-func mustParseTestCertificate(t *testing.T, pemBytes []byte) *x509.Certificate {
-	t.Helper()
-	block, _ := pem.Decode(pemBytes)
-	if block == nil || block.Type != "CERTIFICATE" {
-		t.Fatal("test certificate PEM is malformed")
-	}
-	certificate, err := x509.ParseCertificate(block.Bytes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return certificate
-}
-
 type lockedTestBuffer struct {
 	mu sync.Mutex
 	buffer bytes.Buffer
