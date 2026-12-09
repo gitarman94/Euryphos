@@ -291,6 +291,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	currentCRL := initialDeviceCRL
 
 	authTLS, err := natsclient.NewTLSConfig(natsclient.Config{
 		DeploymentID: deploymentID,
@@ -303,7 +304,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		ClientPrivateKeyPEM: authRequest.PrivateKeyPEM,
 		TrustedRootsPEM: root.CertificatePEM,
 		ReadRevocationMaterial: func() ([]byte, []byte, error) {
-			return intermediateCertificate, initialDeviceCRL, nil
+			return intermediateCertificate, currentCRL, nil
 		},
 	})
 	if err != nil {
@@ -363,7 +364,6 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("parse test Master certificate: %v", err)
 	}
 	intermediateTestCertificate := mustParseTestCertificate(t, intermediateCertificate)
-	currentCRL := initialDeviceCRL
 	server := &Server{
 		db: db,
 		natsAuthConn: authConnection,
@@ -905,14 +905,69 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 
 	// Stop dispatcher and auth-callout subscriptions, then close the old
-	// Master connection. SQLite and the Agent's WSS session stay alive.
+	// Master and responder connections. SQLite and the Agent WSS session stay alive.
 	cancelDelivery()
 	server.natsDeliveryWG.Wait()
 	server.stopNATSAuthCallout()
+	masterConnection.Close()
 	server.natsReceiptSubscription = nil
 
-	// Recreate the Master mTLS connection, auth-callout issuer and Server
-	// runtime as a new instance over the same database and same broker issuer.
+	// Restore the isolated responder first. The operational Master must not
+	// connect until the callback listener has been re-established.
+	restartedAuthConnection, err := nats.Connect(
+		serverURL,
+		nats.Secure(authTLS),
+		nats.Timeout(3*time.Second),
+		nats.Name("Euryphos NATS auth responder restart"),
+	)
+	if err != nil {
+		t.Fatalf("reconnect isolated auth responder: %v\\n%s", err, brokerOutput.String())
+	}
+	restartedAuthIssuer, err := nkeys.FromSeed(authIssuerSeed)
+	if err != nil {
+		restartedAuthConnection.Close()
+		t.Fatalf("restore NATS auth-callout signing identity: %v", err)
+	}
+	restartedIssuerPublicKey, err := restartedAuthIssuer.PublicKey()
+	if err != nil || restartedIssuerPublicKey != authIssuerPublicKey {
+		restartedAuthIssuer.Wipe()
+		restartedAuthConnection.Close()
+		t.Fatalf("restored auth-callout issuer differs from broker configuration: public=%q err=%v", restartedIssuerPublicKey, err)
+	}
+	restartedEncryptionKey, err := nkeys.FromSeed(authEncryptionKeySeed)
+	if err != nil {
+		restartedAuthIssuer.Wipe()
+		restartedAuthConnection.Close()
+		t.Fatalf("restore NATS auth-callout encryption identity: %v", err)
+	}
+	server = &Server{
+		db: db,
+		natsAuthConn: restartedAuthConnection,
+		natsAuthEncryptionKey: restartedEncryptionKey,
+		agentBootstrapTokenHash: bootstrapTokenHash,
+		deviceCertificateIssuer: deviceIssuer,
+		masterNATSAuthenticator: func(ctx context.Context, chain []*x509.Certificate) error {
+			if ctx == nil || len(chain) < 2 || chain[0] == nil || chain[1] == nil {
+				return errors.New("Master client certificate chain is incomplete")
+			}
+			if !bytes.Equal(chain[0].Raw, masterLeafCertificate.Raw) ||
+				!bytes.Equal(chain[1].Raw, intermediateTestCertificate.Raw) {
+				return errors.New("presented certificate is not the active test Master identity")
+			}
+			leafPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: chain[0].Raw})
+			if _, err := pki.ValidateCertificateRevocation(leafPEM, intermediateCertificate, currentCRL, time.Now().UTC()); err != nil {
+				return fmt.Errorf("Master test certificate failed CRL validation: %w", err)
+			}
+			return ctx.Err()
+		},
+		deviceMTLSRevocationMaterial: func() ([]byte, []byte, error) {
+			return intermediateCertificate, currentCRL, nil
+		},
+	}
+	if err := server.startNATSAuthCalloutWithIssuer(restartedAuthIssuer, restartedEncryptionKey); err != nil {
+		server.stopNATSAuthCallout()
+		t.Fatalf("restart isolated NATS auth responder: %v", err)
+	}
 	masterConnection, err = nats.Connect(
 		serverURL,
 		nats.Secure(masterTLS),
@@ -920,35 +975,21 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		nats.Name("Euryphos Master Restart"),
 	)
 	if err != nil {
-		t.Fatalf("reconnect Master after NATS runtime restart: %v\\n%s",err,brokerOutput.String())
+		server.stopNATSAuthCallout()
+		t.Fatalf("reconnect Master through restarted auth callback: %v\\n%s", err, brokerOutput.String())
 	}
-	restartedAuthIssuer, err := nkeys.FromSeed(authIssuerSeed)
-	if err != nil {
-		t.Fatalf("restore Master auth-callout signing identity: %v",err)
-	}
-	restartedIssuerPublicKey, err := restartedAuthIssuer.PublicKey()
-	if err != nil || restartedIssuerPublicKey != authIssuerPublicKey {
-		restartedAuthIssuer.Wipe()
-		t.Fatalf("restored auth-callout issuer differs from broker configuration: public=%q err=%v",restartedIssuerPublicKey,err)
-	}
-	server = &Server{
-		db: db,
-		natsConn: masterConnection,
-		agentBootstrapTokenHash: bootstrapTokenHash,
-		deviceCertificateIssuer: deviceIssuer,
-		deviceMTLSRevocationMaterial: func() ([]byte, []byte, error) {
-			return intermediateCertificate, initialDeviceCRL, nil
-		},
-	}
-	if err := server.startNATSAuthCalloutWithIssuer(restartedAuthIssuer); err != nil {
+	server.natsConn = masterConnection
+	if err := server.startNATSBootstrap(); err != nil {
+		server.stopNATSAuthCallout()
 		masterConnection.Close()
-		t.Fatalf("restart Master NATS auth-callout subscriptions: %v",err)
+		t.Fatalf("restart Master bootstrap handler: %v", err)
 	}
 	restartedDeliveryCtx, cancelRestartedDelivery := context.WithCancel(context.Background())
 	defer cancelRestartedDelivery()
 	if err := server.startNATSOutboxDelivery(restartedDeliveryCtx); err != nil {
 		server.stopNATSAuthCallout()
-		t.Fatalf("restart Master NATS receipt/outbox delivery: %v",err)
+		masterConnection.Close()
+		t.Fatalf("restart Master NATS receipt/outbox delivery: %v", err)
 	}
 	waitForNATSOutboxAcknowledgement(t,db,masterRestartJobID,masterRestartMessageID,1,12*time.Second)
 
