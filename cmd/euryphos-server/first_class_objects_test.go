@@ -120,3 +120,32 @@ func TestQuestionTaskSchemaVersionAndTables(t *testing.T) {
 		}
 	}
 }
+
+func TestQuestionCatalogListsLatestRevision(t *testing.T) {
+	db := newDeviceTargetTestDB(t)
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+
+	created := performRequest(t, handler, http.MethodPost, "/api/v1/questions", "admin-test-token",
+		`{"name":"Catalog question","definition":{"kind":"inventory","fields":["hostname"]}}`, http.StatusCreated)
+	var question struct {
+		ID string `json:"question_id"`
+	}
+	if err := json.Unmarshal(created, &question); err != nil || question.ID == "" {
+		t.Fatalf("Question create=%s err=%v", created, err)
+	}
+	performRequest(t, handler, http.MethodPost, "/api/v1/questions/"+question.ID+"/revisions", "admin-test-token",
+		`{"definition":{"kind":"inventory","fields":["hostname","os_version"]}}`, http.StatusCreated)
+
+	raw := performRequest(t, handler, http.MethodGet, "/api/v1/questions", "admin-test-token", "", http.StatusOK)
+	var catalog struct {
+		Count int `json:"count"`
+		Items []struct {
+			ID             string `json:"id"`
+			LatestRevision int64  `json:"latest_revision"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &catalog); err != nil || catalog.Count != 1 || len(catalog.Items) != 1 ||
+		catalog.Items[0].ID != question.ID || catalog.Items[0].LatestRevision != 2 {
+		t.Fatalf("Question catalog=%s err=%v", raw, err)
+	}
+}
