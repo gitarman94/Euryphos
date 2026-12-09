@@ -438,7 +438,7 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("POST /api/v1/actions/{id}/deployments", s.admin(s.createActionDeployment))
 	mux.HandleFunc("POST /api/v1/questions/{id}/deployments", s.admin(s.createQuestionDeployment))
 	mux.HandleFunc("POST /api/v1/tasks/{id}/deployments", s.admin(s.createTaskDeployment))
-	mux.HandleFunc("POST /api/v1/deployments/{id}/activate", s.admin(s.activateTaskDeployment))
+	mux.HandleFunc("POST /api/v1/deployments/{id}/activate", s.admin(s.activateDeployment))
 	mux.HandleFunc("GET /api/v1/task-runs", s.admin(s.listTaskRuns))
 	mux.HandleFunc("GET /api/v1/task-runs/{id}", s.admin(s.getTaskRun))
 	mux.HandleFunc("GET /api/v1/deployments", s.admin(s.listDeployments))
@@ -1407,6 +1407,9 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	if err := migrateTaskActionPayload(ctx, tx); err != nil {
+		return err
+	}
+	if err := migrateActionDeploymentExecution(ctx, tx); err != nil {
 		return err
 	}
  	if err := seedActionCatalog(ctx, tx); err != nil {
