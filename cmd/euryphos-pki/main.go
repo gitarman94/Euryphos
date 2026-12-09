@@ -41,6 +41,7 @@ type helperRequest struct {
 	ExpectedApprovalDigestSHA256 string `json:"expected_approval_digest_sha256,omitempty"`
 }
 
+// main starts the Euryphos PKI utility.
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "euryphos-pki:", err)
@@ -48,6 +49,7 @@ func main() {
 	}
 }
 
+// run dispatches the requested PKI command.
 func run(args []string) error {
 	if len(args) == 0 {
 		return errors.New("usage: euryphos-pki ensure-layout|ensure-master-https-identity|export-master-certificate|root-create|sign-intermediate|init-intermediate|install-intermediate|create-master-csr|issue-master-certificate|install-master-certificate|create-service-csr|issue-service-certificate|install-service-certificate|create-renewal-csr|issue-renewal-certificate|stage-renewal-certificate|inspect-renewal|approve-renewal|activate-renewal|recover-master-activation|configure-nats|activate-nats|recover-nats-activation|activate-master-nats|inspect-master-nats|recover-master-nats|activate-agent-mtls|recover-agent-mtls-activation|ensure-crl|inspect-crl|revoke-certificates|inspect-pki-inventory|revoke-identity")
@@ -140,6 +142,7 @@ func runEnsureLayout(args []string) error {
 	return json.NewEncoder(os.Stdout).Encode(map[string]bool{"ready": true})
 }
 
+// runEnsureMasterHTTPSIdentity creates or verifies the Master HTTPS identity.
 func runEnsureMasterHTTPSIdentity(args []string) error {
 	flags := flag.NewFlagSet("ensure-master-https-identity", flag.ContinueOnError)
 	serverName := flags.String("server-name", "", "exact DNS name or IP address used by the HTTPS listener")
@@ -212,6 +215,7 @@ func runEnsureMasterHTTPSIdentity(args []string) error {
 	})
 }
 
+// runExportMasterCertificate exports the public Master certificate.
 func runExportMasterCertificate(args []string) error {
 	if len(args) != 0 { return errors.New("usage: euryphos-pki export-master-certificate") }
 	store, err := systemStore()
@@ -223,6 +227,7 @@ func runExportMasterCertificate(args []string) error {
 	return err
 }
 
+// runRootCreate creates the offline PKI root certificate and key.
 func runRootCreate(args []string) error {
 	flags := flag.NewFlagSet("root-create", flag.ContinueOnError)
 	outputDir := flags.String("output-dir", "", "new directory for the public root certificate and encrypted private-key export")
@@ -264,6 +269,7 @@ func runRootCreate(args []string) error {
 	return nil
 }
 
+// writeOfflineRootFiles writes offline root files with restrictive permissions.
 func writeOfflineRootFiles(directory string, certificatePEM, encryptedKey []byte) error {
 	absolute, err := filepath.Abs(directory)
 	if err != nil {
@@ -292,6 +298,7 @@ func writeOfflineRootFiles(directory string, certificatePEM, encryptedKey []byte
 	return dir.Sync()
 }
 
+// ensureNoSymlinkPath rejects filesystem paths that traverse symbolic links.
 func ensureNoSymlinkPath(path string) error {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
@@ -314,6 +321,7 @@ func ensureNoSymlinkPath(path string) error {
 	return nil
 }
 
+// writeExclusive creates a file without replacing an existing path.
 func writeExclusive(path string, data []byte, mode os.FileMode) error {
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, mode)
 	if err != nil {
@@ -335,6 +343,7 @@ func writeExclusive(path string, data []byte, mode os.FileMode) error {
 	return nil
 }
 
+// runSignIntermediate signs an intermediate certificate request with the root CA.
 func runSignIntermediate(args []string) error {
 	flags := flag.NewFlagSet("sign-intermediate", flag.ContinueOnError)
 	rootCertPath := flags.String("root-cert", "", "offline root public certificate PEM path")
@@ -377,6 +386,7 @@ func runSignIntermediate(args []string) error {
 	return err
 }
 
+// runInitIntermediate initializes the intermediate CA on the Master host.
 func runInitIntermediate(args []string) error {
 	if len(args) != 0 {
 		return errors.New("usage: euryphos-pki init-intermediate")
@@ -424,6 +434,7 @@ func runInitIntermediate(args []string) error {
 	_, err = os.Stdout.Write(request.CSRPEM)
 	return err
 }
+// runInstallIntermediate installs and verifies the intermediate CA certificate.
 func runInstallIntermediate(args []string) error {
 	if len(args) != 0 {
 		return errors.New("usage: euryphos-pki install-intermediate < intermediate-chain.pem")
@@ -480,6 +491,7 @@ func runInstallIntermediate(args []string) error {
 	return json.NewEncoder(os.Stdout).Encode(map[string]bool{"installed": true})
 }
 
+// runCreateMasterCSR creates a certificate request for the Master identity.
 func runCreateMasterCSR(args []string) error {
 	if len(args) != 0 {
 		return errors.New("usage: euryphos-pki create-master-csr < identity.json")
@@ -537,6 +549,7 @@ func runCreateMasterCSR(args []string) error {
 	return err
 }
 
+// runIssueMasterCertificate issues the Master certificate from a validated request.
 func runIssueMasterCertificate(args []string) error {
 	if len(args) != 0 {
 		return errors.New("usage: euryphos-pki issue-master-certificate < request.json")
@@ -641,6 +654,7 @@ func issueAndStoreMasterCertificate(store *pki.ProtectedStore, request helperReq
 }
 
 
+// validateInternalServiceIdentity validates an internal service certificate identity.
 func validateInternalServiceIdentity(identity pki.Identity) error {
 	if err := identity.Validate(); err != nil {
 		return err
@@ -651,6 +665,7 @@ func validateInternalServiceIdentity(identity pki.Identity) error {
 	return nil
 }
 
+// runCreateServiceCSR creates a certificate request for an internal service.
 func runCreateServiceCSR(args []string) error {
 	if len(args) != 0 {
 		return errors.New("usage: euryphos-pki create-service-csr < identity.json")
@@ -715,6 +730,7 @@ func createOrRetrieveServiceCSR(store *pki.ProtectedStore, identity pki.Identity
 	return request.CSRPEM, nil
 }
 
+// runIssueServiceCertificate issues an internal service certificate.
 func runIssueServiceCertificate(args []string) error {
 	if len(args) != 0 {
 		return errors.New("usage: euryphos-pki issue-service-certificate < request.json")
@@ -734,6 +750,7 @@ func runIssueServiceCertificate(args []string) error {
 	return json.NewEncoder(os.Stdout).Encode(metadata)
 }
 
+// issueAndStoreServiceCertificate issues and stores the internal service certificate.
 func issueAndStoreServiceCertificate(store *pki.ProtectedStore, request helperRequest, now time.Time) (pki.CertificateMetadata, error) {
 	if store == nil {
 		return pki.CertificateMetadata{}, errors.New("PKI store is not configured")
@@ -806,6 +823,7 @@ func issueAndStoreServiceCertificate(store *pki.ProtectedStore, request helperRe
 	return metadata, nil
 }
 
+// runInstallServiceCertificate installs an issued internal service certificate.
 func runInstallServiceCertificate(args []string) error {
 	if len(args) != 0 {
 		return errors.New("usage: euryphos-pki install-service-certificate < request.json")
@@ -825,9 +843,7 @@ func runInstallServiceCertificate(args []string) error {
 	return json.NewEncoder(os.Stdout).Encode(metadata)
 }
 
-// installServiceCertificate imports a customer-signed service leaf. Trust roots
-// and identity certificates are create-once: a matching retry succeeds, while
-// a different pre-existing trust bundle or leaf requires an approved rotation.
+// installServiceCertificate validates and installs the internal service certificate.
 func installServiceCertificate(store *pki.ProtectedStore, request helperRequest, now time.Time) (pki.CertificateMetadata, error) {
 	if store == nil {
 		return pki.CertificateMetadata{}, errors.New("PKI store is not configured")
@@ -902,6 +918,7 @@ func installServiceCertificate(store *pki.ProtectedStore, request helperRequest,
 	return metadata, nil
 }
 
+// runInstallMasterCertificate installs the issued Master HTTPS certificate.
 func runInstallMasterCertificate(args []string) error {
 	if len(args) != 0 {
 		return errors.New("usage: euryphos-pki install-master-certificate < request.json")
@@ -921,6 +938,7 @@ func runInstallMasterCertificate(args []string) error {
 	return json.NewEncoder(os.Stdout).Encode(metadata)
 }
 
+// installMasterCertificate validates and installs the Master HTTPS identity.
 func installMasterCertificate(store *pki.ProtectedStore, request helperRequest, now time.Time) (pki.CertificateMetadata, error) {
 	if store == nil {
 		return pki.CertificateMetadata{}, errors.New("PKI store is not configured")
@@ -999,6 +1017,7 @@ const (
 	maxNATSConfigBytes = 32 << 10
 )
 
+// runConfigureNATS configures the local NATS server identity and settings.
 func runConfigureNATS(args []string) error {
 	if len(args) != 0 {
 		return errors.New("usage: euryphos-pki configure-nats < helper-request.json")
@@ -1083,6 +1102,7 @@ func runConfigureNATS(args []string) error {
 	})
 }
 
+// writeValidatedNATSConfig writes NATS configuration after validating its inputs.
 func writeValidatedNATSConfig(config []byte) error {
 	if len(config) == 0 || len(config) > maxNATSConfigBytes {
 		return errors.New("rendered NATS configuration is empty or exceeds the size limit")
@@ -1120,6 +1140,7 @@ func writeValidatedNATSConfig(config []byte) error {
 	return writeNATSConfigAt(dirFD, natsConfigDirectory, 0, natsGID, config, validateNATSConfigWithPinnedServer)
 }
 
+// writeNATSConfigAt writes the NATS configuration to the requested path.
 func writeNATSConfigAt(dirFD int, directoryPath string, ownerUID, natsGID uint32, config []byte, validate func(string) error) error {
 	if len(config) == 0 || len(config) > maxNATSConfigBytes || validate == nil {
 		return errors.New("NATS configuration is empty, oversized, or missing its validator")
@@ -1186,6 +1207,7 @@ func writeNATSConfigAt(dirFD int, directoryPath string, ownerUID, natsGID uint32
 	return nil
 }
 
+// existingNATSConfigMatches checks whether an existing NATS configuration matches the requested settings.
 func existingNATSConfigMatches(dirFD int, ownerUID, natsGID uint32, expected []byte) (bool, error) {
 	fd, err := unix.Openat(dirFD, "nats.conf", unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if errors.Is(err, unix.ENOENT) {
@@ -1214,6 +1236,7 @@ func existingNATSConfigMatches(dirFD int, ownerUID, natsGID uint32, expected []b
 	return bytes.Equal(content, expected), nil
 }
 
+// validatePinnedNATSServer validates the pinned NATS server binary.
 func validatePinnedNATSServer() error {
 	if err := ensureNoSymlinkPath(filepath.Dir(natsServerBinaryPath)); err != nil {
 		return fmt.Errorf("inspect pinned NATS binary directory path: %w", err)
@@ -1242,6 +1265,7 @@ func validatePinnedNATSServer() error {
 	return nil
 }
 
+// validateNATSConfigWithPinnedServer checks the configuration using the pinned NATS server binary.
 func validateNATSConfigWithPinnedServer(configPath string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -1256,6 +1280,7 @@ func validateNATSConfigWithPinnedServer(configPath string) error {
 	return nil
 }
 
+// systemStore opens the protected system PKI store.
 func systemStore() (*pki.ProtectedStore, error) {
 	if os.Geteuid() != 0 {
 		return nil, errors.New("this operation must be invoked by the verified-SSH Setup workflow through the root-only helper")
@@ -1279,6 +1304,7 @@ func systemStore() (*pki.ProtectedStore, error) {
 	return pki.NewSystemProtectedStoreWithServiceGroups(uint32(gid), uint32(natsGID))
 }
 
+// validateMasterIdentity validates the installed Master certificate identity.
 func validateMasterIdentity(identity pki.Identity) error {
 	if err := identity.Validate(); err != nil {
 		return err
@@ -1289,6 +1315,7 @@ func validateMasterIdentity(identity pki.Identity) error {
 	return nil
 }
 
+// decodeRequest decodes a bounded JSON request without unknown fields.
 func decodeRequest(reader io.Reader) (helperRequest, error) {
 	var request helperRequest
 	payload, err := io.ReadAll(io.LimitReader(reader, maxRequestBytes+1))
@@ -1310,6 +1337,7 @@ func decodeRequest(reader io.Reader) (helperRequest, error) {
 	return request, nil
 }
 
+// readPassphrase reads a passphrase from the configured secure input.
 func readPassphrase(prompt string) (string, error) {
 	if !term.IsTerminal(int(syscall.Stdin)) {
 		return "", errors.New("offline root operations require an interactive terminal for passphrase entry")
@@ -1329,6 +1357,7 @@ func readPassphrase(prompt string) (string, error) {
 	return passphrase, nil
 }
 
+// readBoundedFile reads a file while enforcing the configured size limit.
 func readBoundedFile(path string, maximum int64) ([]byte, error) {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
@@ -1365,6 +1394,7 @@ func isPKIPathMissing(err error) bool {
 	return errors.Is(err, os.ErrNotExist) || errors.Is(err, unix.ENOENT)
 }
 
+// zero clears sensitive bytes from memory.
 func zero(value []byte) {
 	for index := range value {
 		value[index] = 0
