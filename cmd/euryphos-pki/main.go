@@ -121,6 +121,8 @@ func run(args []string) error {
 		return runInspectPKIInventory(args[1:])
 	case "revoke-identity":
 		return runRevokeIdentity(args[1:])
+	case "revoke-endpoint-device":
+		return runRevokeEndpointDevice(args[1:])
 	default:
 		return fmt.Errorf("unsupported operation %q", args[0])
 	}
