@@ -429,6 +429,7 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("GET /api/v1/devices/{id}/force-cancellations", s.deviceAuth(s.deviceForceCancellations))
 	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/force-cancel-result", s.deviceAuth(s.jobForceCancelResult))
 	mux.HandleFunc("GET /api/v1/jobs/{id}", s.admin(s.getJob))
+	mux.HandleFunc("GET /api/v1/jobs/{id}/results", s.admin(s.jobResults))
 	mux.HandleFunc("GET /api/v1/groups", s.admin(s.listGroups))
 	mux.HandleFunc("POST /api/v1/groups", s.admin(s.createGroup))
 	mux.HandleFunc("PUT /api/v1/groups/{id}", s.admin(s.updateGroup))
