@@ -375,12 +375,19 @@ func (a *setupApp) executePKIRevocation(w http.ResponseWriter,r *http.Request) {
 		return
 	}
 	after,inspectErr:=a.fetchRemotePKIInventory(client,useSudo)
-	certificate,found:=findSetupPKIInventoryCertificate(after,record.Slot)
-	if inspectErr!=nil || !found || certificate.RevocationStatus!="revoked" ||
-		!strings.EqualFold(certificate.SerialNumber,record.SerialNumber) ||
-		!strings.EqualFold(certificate.FingerprintSHA256,record.FingerprintSHA256) ||
-		after.CRLNumber!=result.CRLNumber || !decimalGreaterThan(result.CRLNumber,record.ExpectedCRLNumber) ||
-		after.CRLStatus!="current" {
+	verified:=false
+	if inspectErr==nil && after.CRLNumber==result.CRLNumber &&
+		decimalGreaterThan(result.CRLNumber,record.ExpectedCRLNumber) && after.CRLStatus=="current" {
+		if record.Slot=="endpoint-device" {
+			verified=a.retiredDeviceRevocationConfirmed(client,state,record,result.CRLNumber)==nil
+		} else {
+			certificate,found:=findSetupPKIInventoryCertificate(after,record.Slot)
+			verified=found && certificate.RevocationStatus=="revoked" &&
+				strings.EqualFold(certificate.SerialNumber,record.SerialNumber) &&
+				strings.EqualFold(certificate.FingerprintSHA256,record.FingerprintSHA256)
+		}
+	}
+	if !verified {
 		completedAt:=time.Now().UTC()
 		_ = a.revocationJournal.update(record.OperationID,func(current *setupPKIRevocationRecord)error{
 			current.State="needs_inspection"; current.CentralAuditResultAt=&completedAt
