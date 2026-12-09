@@ -222,6 +222,7 @@ func (s *Server) stageDeviceCertificateRenewal(w http.ResponseWriter, r *http.Re
 	})
 }
 
+// validateDeviceCertificateRenewalRequest validates an Agent request to stage device certificate renewal.
 func validateDeviceCertificateRenewalRequest(deviceID string, csrPEM []byte) (string, error) {
 	if len(deviceID) == 0 || len(csrPEM) == 0 || len(csrPEM) > maxEndpointDeviceCSRBytes {
 		return "", errors.New("device certificate renewal request is invalid")
