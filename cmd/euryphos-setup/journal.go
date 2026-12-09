@@ -105,6 +105,7 @@ type setupJournalStore struct {
 	operations []setupOperation
 }
 
+// openSetupJournalStore opens the persistent Setup operation journal.
 func openSetupJournalStore() (*setupJournalStore, error) {
 	configDir, err := os.UserConfigDir()
 	if err != nil {
@@ -113,6 +114,7 @@ func openSetupJournalStore() (*setupJournalStore, error) {
 	return openSetupJournalStoreAt(configDir)
 }
 
+// openSetupJournalStoreAt opens a Setup journal at the specified database path.
 func openSetupJournalStoreAt(configDir string) (*setupJournalStore, error) {
 	if strings.TrimSpace(configDir) == "" {
 		return nil, errors.New("workstation configuration directory is empty")
@@ -240,6 +242,7 @@ func openSetupJournalStoreAt(configDir string) (*setupJournalStore, error) {
 	return store, nil
 }
 
+// newSetupOperationFromPlan creates a journaled Setup operation from an approved plan.
 func newSetupOperationFromPlan(plan *setupPlan) setupOperation {
 	now := time.Now().UTC()
 	target := setupOperationTarget{}
@@ -279,6 +282,7 @@ func newSetupOperationFromPlan(plan *setupPlan) setupOperation {
 	return op
 }
 
+// newExistingReviewOperation creates a review operation for an existing deployment.
 func newExistingReviewOperation(plan existingDeploymentPlan) setupOperation {
 	now := plan.GeneratedAt.UTC()
 	preflightState := "captured"
@@ -316,6 +320,7 @@ func newExistingReviewOperation(plan existingDeploymentPlan) setupOperation {
 	}
 }
 
+// clearExistingReviewOffHostVerification clears stale off-host backup verification from a review operation.
 func clearExistingReviewOffHostVerification(op *setupOperation) {
 	if op == nil {
 		return
@@ -343,6 +348,7 @@ func clearExistingReviewOffHostVerification(op *setupOperation) {
 	}
 }
 
+// validateSetupOperation validates the stored Setup operation and its lifecycle state.
 func validateSetupOperation(op setupOperation) error {
 	if !setupPlanIDPattern.MatchString(op.ID) {
 		return errors.New("invalid operation ID")
@@ -462,6 +468,7 @@ func validateSetupOperation(op setupOperation) error {
 	return nil
 }
 
+// appendSetupOperationEvent appends an immutable event to the Setup operation history.
 func appendSetupOperationEvent(events []setupOperationEvent, at time.Time, message string) []setupOperationEvent {
 	events = append(events, setupOperationEvent{At: at, Message: message})
 	if len(events) > setupJournalMaxEvents {
@@ -470,6 +477,7 @@ func appendSetupOperationEvent(events []setupOperationEvent, at time.Time, messa
 	return events
 }
 
+// cloneSetupOperations returns independent copies of the stored Setup operations.
 func cloneSetupOperations(operations []setupOperation) ([]setupOperation, error) {
 	data, err := json.Marshal(operations)
 	if err != nil {
@@ -485,6 +493,7 @@ func cloneSetupOperations(operations []setupOperation) ([]setupOperation, error)
 	return clone, nil
 }
 
+// upsert creates or replaces a Setup operation record.
 func (s *setupJournalStore) upsert(operation setupOperation) error {
 	if s == nil {
 		return errors.New("Setup journal is unavailable")
@@ -530,6 +539,7 @@ func (s *setupJournalStore) upsert(operation setupOperation) error {
 	return nil
 }
 
+// update updates a Setup operation using the current journal state.
 func (s *setupJournalStore) update(id string, mutate func(*setupOperation) error) error {
 	if s == nil {
 		return errors.New("Setup journal is unavailable")
@@ -565,6 +575,7 @@ func (s *setupJournalStore) update(id string, mutate func(*setupOperation) error
 	return nil
 }
 
+// list returns Setup operations matching the requested filters.
 func (s *setupJournalStore) list() []setupOperation {
 	if s == nil {
 		return []setupOperation{}
@@ -581,6 +592,7 @@ func (s *setupJournalStore) list() []setupOperation {
 	return operations
 }
 
+// persistLocked persists the journal while its state lock is held.
 func (s *setupJournalStore) persistLocked(operations []setupOperation) error {
 	document := setupJournalDocument{Version: setupJournalVersion, Operations: operations}
 	data, err := json.MarshalIndent(document, "", "  ")
@@ -629,6 +641,7 @@ func (s *setupJournalStore) persistLocked(operations []setupOperation) error {
 	return nil
 }
 
+// updateOperation updates one Setup operation and records its state change.
 func (a *setupApp) updateOperation(id string, mutate func(*setupOperation) error) error {
 	if a == nil || a.journal == nil {
 		return errors.New("durable Setup journal is unavailable")
@@ -636,6 +649,7 @@ func (a *setupApp) updateOperation(id string, mutate func(*setupOperation) error
 	return a.journal.update(id, mutate)
 }
 
+// setOperationStep updates one step in a Setup operation.
 func (a *setupApp) setOperationStep(id, name, status, detail string) error {
 	return a.updateOperation(id, func(op *setupOperation) error {
 		now := time.Now().UTC()
