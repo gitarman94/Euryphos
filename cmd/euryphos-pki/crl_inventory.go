@@ -70,6 +70,7 @@ type pkiCertificateSlot struct {
 	browser bool
 }
 
+// pkiCertificateSlots returns the certificate slots available in the protected PKI store.
 func pkiCertificateSlots() []pkiCertificateSlot {
 	return []pkiCertificateSlot{
 		{name:"master-browser",browser:true},
@@ -79,11 +80,13 @@ func pkiCertificateSlots() []pkiCertificateSlot {
 	}
 }
 
+// readPKICertificateSlot reads a certificate chain from a protected PKI slot.
 func readPKICertificateSlot(store *pki.ProtectedStore, slot pkiCertificateSlot) ([]byte,error) {
 	if slot.browser { return store.ReadMasterCertificate() }
 	return store.ReadIdentityCertificate(slot.identity)
 }
 
+// runInspectPKIInventory runs the protected PKI inventory command.
 func runInspectPKIInventory(args []string) error {
 	if len(args)!=0 { return errors.New("usage: euryphos-pki inspect-pki-inventory") }
 	store,err:=systemStore()
@@ -93,6 +96,7 @@ func runInspectPKIInventory(args []string) error {
 	return json.NewEncoder(os.Stdout).Encode(result)
 }
 
+// inspectPKIInventory collects validated certificate metadata from the protected store.
 func inspectPKIInventory(store *pki.ProtectedStore, now time.Time) (pkiInventoryResult,error) {
 	result:=pkiInventoryResult{GeneratedAt:now.UTC(),CRLStatus:"not_initialized",Certificates:make([]pkiInventoryCertificate,0,4),PrivateKeysExposed:false}
 	if store==nil || now.IsZero() { return result,errors.New("protected PKI store and inventory time are required") }
@@ -176,6 +180,7 @@ func inspectPKIInventory(store *pki.ProtectedStore, now time.Time) (pkiInventory
 	return result,nil
 }
 
+// runRevokeIdentity revokes one protected service or device identity.
 func runRevokeIdentity(args []string) error {
 	if len(args)!=0 { return errors.New("usage: euryphos-pki revoke-identity < request.json") }
 	var request revokeIdentityRequest
@@ -188,6 +193,7 @@ func runRevokeIdentity(args []string) error {
 	return json.NewEncoder(os.Stdout).Encode(result)
 }
 
+// revokeIdentityFromStore revokes an identity and updates its certificate status and CRL.
 func revokeIdentityFromStore(store *pki.ProtectedStore, issuer, issuerKey []byte, request revokeIdentityRequest, now time.Time) (revokeIdentityResult,error) {
 	var result revokeIdentityResult
 	slot,ok:=findPKICertificateSlot(request.Slot)
@@ -239,6 +245,7 @@ func revokeIdentityFromStore(store *pki.ProtectedStore, issuer, issuerKey []byte
 	return result,nil
 }
 
+// parsePEMCertificateChain parses and validates a PEM certificate chain.
 func parsePEMCertificateChain(data []byte) ([]*x509.Certificate,error) {
 	if len(data)==0 || len(data)>pki.MaxPEMBytes { return nil,errors.New("certificate chain is empty or oversized") }
 	remaining:=bytes.TrimSpace(data)
@@ -258,11 +265,13 @@ func parsePEMCertificateChain(data []byte) ([]*x509.Certificate,error) {
 	return certificates,nil
 }
 
+// findPKICertificateSlot finds the protected slot for a certificate identity.
 func findPKICertificateSlot(name string) (pkiCertificateSlot,bool) {
 	for _,slot:=range pkiCertificateSlots() { if slot.name==name { return slot,true } }
 	return pkiCertificateSlot{},false
 }
 
+// decodeRevokeIdentityRequest decodes and validates an identity revocation request.
 func decodeRevokeIdentityRequest(reader io.Reader,target *revokeIdentityRequest) error {
 	payload,err:=io.ReadAll(io.LimitReader(reader,maxRequestBytes+1))
 	if err!=nil { return err }
@@ -275,6 +284,7 @@ func decodeRevokeIdentityRequest(reader io.Reader,target *revokeIdentityRequest)
 	return nil
 }
 
+// crlContainsSerial checks whether a certificate serial is present in the CRL.
 func crlContainsSerial(crlPEM []byte, serial *big.Int) bool {
 	block,_:=pem.Decode(crlPEM)
 	if block==nil { return false }
