@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strconv"
 	"testing"
 )
 
@@ -230,5 +229,4 @@ func TestDeploymentSchemaVersionAndSnapshotTriggers(t *testing.T) {
 			t.Fatalf("trigger %q count=%d err=%v", name, count, err)
 		}
 	}
-	var _ = strconv.IntSize
 }
