@@ -54,6 +54,8 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 	}
 
 	const deploymentID, nodeID = "integration-deployment", "master-01"
+	const testBootstrapToken = "Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb1"
+	const inboxPrefix = "_INBOX.EURY.00112233445566778899aabbccddeeff"
 	serverIdentity := pki.Identity{
 		Purpose: pki.PurposeInternalServiceServer,
 		Service: "nats",
@@ -314,7 +316,7 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 		ExpectedServerID: authConnection.ConnectedServerId(),
 		EncryptionKey: authXKey,
 		BootstrapAuthenticator: func(_ context.Context, token string) error {
-			if token != "Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb1" {
+			if token != testBootstrapToken {
 				return errors.New("invalid integration bootstrap token")
 			}
 			return nil
