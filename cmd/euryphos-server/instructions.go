@@ -270,7 +270,7 @@ func (s *Server) dispatchInstruction(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusBadRequest, response{"error": "no_approved_targets"})
 		return
 	}
-	if err := validateActionDispatchTargets(ctx, tx, actionRevisionID, resolution.DeviceIDs); err != nil {
+	if err := validateActionDispatchTargets(ctx, tx, actionRevisionID, action, resolution.DeviceIDs); err != nil {
 		if eligibilityErr, ok := err.(*actionDispatchEligibilityError); ok {
 			write(w, http.StatusConflict, response{
 				"error": eligibilityErr.Code,
