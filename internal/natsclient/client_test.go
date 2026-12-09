@@ -22,6 +22,10 @@ type natsClientTestMaterial struct {
 }
 
 func makeClientMaterial(t *testing.T, deploymentID, nodeID string) natsClientTestMaterial {
+	return makeClientMaterialForService(t, deploymentID, nodeID, "master")
+}
+
+func makeClientMaterialForService(t *testing.T, deploymentID, nodeID, service string) natsClientTestMaterial {
 	t.Helper()
 	now := time.Now().UTC().Truncate(time.Second)
 	root, err := pki.GenerateRootCA(now)
@@ -30,7 +34,7 @@ func makeClientMaterial(t *testing.T, deploymentID, nodeID string) natsClientTes
 	if err != nil { t.Fatal(err) }
 	intermediateCertificate, err := pki.SignIntermediateCSR(root.CertificatePEM, root.PrivateKeyPEM, intermediateRequest.CSRPEM, now)
 	if err != nil { t.Fatal(err) }
-	identity := pki.Identity{Purpose:pki.PurposeInternalServiceClient, Service:"master", DeploymentID:deploymentID, NodeID:nodeID}
+	identity := pki.Identity{Purpose:pki.PurposeInternalServiceClient, Service:service, DeploymentID:deploymentID, NodeID:nodeID}
 	request, err := pki.GenerateServiceCSR(identity)
 	if err != nil { t.Fatal(err) }
 	leaf, err := pki.IssueServiceCertificate(intermediateCertificate, intermediateRequest.PrivateKeyPEM, request.CSRPEM, identity, now)
@@ -89,6 +93,45 @@ func TestNewTLSConfigUsesRoutingSNIAndMandatoryIdentityVerifier(t *testing.T) {
 	if config.InsecureSkipVerify { t.Fatal("private Master-to-NATS TLS must retain standard certificate verification") }
 	if config.VerifyConnection == nil { t.Fatal("mandatory broker identity and CRL verifier is missing") }
 	if config.RootCAs == nil || len(config.Certificates) != 1 { t.Fatal("TLS config is missing trusted roots or Master client certificate") }
+}
+
+func TestNewTLSConfigSupportsDedicatedNATSAuthResponderIdentity(t *testing.T) {
+	material := makeClientMaterialForService(t, "deployment-01", "master-01", "nats-auth")
+	brokerURI := "spiffe://euryphos/deployment-01/nats-01/nats"
+	clientConfig := Config{
+		DeploymentID: "deployment-01",
+		NodeID: "master-01",
+		ClientService: "nats-auth",
+		ServerURL: "tls://192.0.2.10:4222",
+		ServerName: "nats.example.test",
+		BrokerIdentities: []string{brokerURI},
+		ClientCertificatePEM: material.certificate,
+		ClientPrivateKeyPEM: material.privateKey,
+		TrustedRootsPEM: material.roots,
+		ReadRevocationMaterial: func() ([]byte, []byte, error) { return material.issuer, material.crl, nil },
+	}
+	tlsConfig, err := NewTLSConfig(clientConfig)
+	if err != nil {
+		t.Fatalf("valid dedicated NATS auth responder identity rejected: %v", err)
+	}
+	if len(tlsConfig.Certificates) != 1 {
+		t.Fatal("NATS auth responder TLS configuration omitted its client certificate")
+	}
+
+	masterMaterial := makeClientMaterial(t, "deployment-01", "master-01")
+	clientConfig.ClientCertificatePEM = masterMaterial.certificate
+	clientConfig.ClientPrivateKeyPEM = masterMaterial.privateKey
+	clientConfig.TrustedRootsPEM = masterMaterial.roots
+	clientConfig.ReadRevocationMaterial = func() ([]byte, []byte, error) {
+		return masterMaterial.issuer, masterMaterial.crl, nil
+	}
+	if _, err := NewTLSConfig(clientConfig); err == nil {
+		t.Fatal("Master application certificate was accepted as the separate auth responder identity")
+	}
+	clientConfig.ClientService = "unexpected"
+	if _, err := NewTLSConfig(clientConfig); err == nil {
+		t.Fatal("unsupported NATS client service identity was accepted")
+	}
 }
 
 func TestVerifyBrokerCertificateRequiresExactProvisionedSPIFFEIdentity(t *testing.T) {
