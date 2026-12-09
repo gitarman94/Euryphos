@@ -48,7 +48,7 @@ func TestActionCatalogReportsAgentExecutorCoverageAndUnsetApproval(t *testing.T)
 		status    string
 		platforms []string
 	}{
-		"inventory.refresh": {"implemented", []string{"linux", "windows", "darwin"}},
+		"inventory.refresh": {"implemented", []string{"linux", "windows", "macos"}},
 		"patch.scan":        {"platform_limited", []string{"linux"}},
 		"patch.install":     {"platform_limited", []string{"linux"}},
 		"service.control":   {"implemented", []string{"linux", "windows"}},
