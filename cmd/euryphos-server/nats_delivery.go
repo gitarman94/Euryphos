@@ -62,6 +62,7 @@ type natsWorkAvailableMessage struct {
 	CreatedAt       time.Time `json:"created_at"`
 }
 
+// natsJobForceCancelSubject builds the device-scoped NATS Force Cancel subject.
 func natsJobForceCancelSubject(deviceID string) (string, error) {
 	if !natsDeviceSubjectTokenPattern.MatchString(deviceID) {
 		return "", errors.New("NATS Force cancel device ID is not a safe subject token")
@@ -69,6 +70,7 @@ func natsJobForceCancelSubject(deviceID string) (string, error) {
 	return natsDeviceSubjectRoot + deviceID + ".control", nil
 }
 
+// natsWorkAvailableSubject builds the device-scoped NATS work notification subject.
 func natsWorkAvailableSubject(deviceID string) (string, error) {
 	if !natsDeviceSubjectTokenPattern.MatchString(deviceID) {
 		return "", errors.New("NATS work notification device ID is not a safe subject token")
@@ -76,6 +78,7 @@ func natsWorkAvailableSubject(deviceID string) (string, error) {
 	return natsDeviceSubjectRoot + deviceID + ".work.available", nil
 }
 
+// validateNATSWorkAvailableMessage validates a versioned NATS work notification.
 func validateNATSWorkAvailableMessage(message natsWorkAvailableMessage) error {
 	if message.ProtocolVersion != natsWorkMessageVersion {
 		return errors.New("unsupported NATS work message protocol version")
@@ -94,6 +97,7 @@ func validateNATSWorkAvailableMessage(message natsWorkAvailableMessage) error {
 	return nil
 }
 
+// encodeNATSWorkAvailableMessage validates and encodes a NATS work notification.
 func encodeNATSWorkAvailableMessage(message natsWorkAvailableMessage) ([]byte, error) {
 	if err := validateNATSWorkAvailableMessage(message); err != nil {
 		return nil, err
@@ -108,6 +112,7 @@ func encodeNATSWorkAvailableMessage(message natsWorkAvailableMessage) ([]byte, e
 	return payload, nil
 }
 
+// decodeNATSWorkAvailableMessage decodes and validates a NATS work notification.
 func decodeNATSWorkAvailableMessage(payload []byte) (natsWorkAvailableMessage, error) {
 	if len(payload) == 0 || len(payload) > maxNATSWorkMessageSize {
 		return natsWorkAvailableMessage{}, errors.New("NATS work notification is empty or oversized")
@@ -217,6 +222,7 @@ type natsWorkReceipt struct {
 	ReceivedAt      time.Time `json:"received_at"`
 }
 
+// encodeNATSWorkReceipt encodes a receipt for a work notification.
 func encodeNATSWorkReceipt(receipt natsWorkReceipt) ([]byte, error) {
 	if receipt.ProtocolVersion != natsWorkMessageVersion || receipt.Type != natsWorkReceiptType ||
 		!natsMessageUUIDPattern.MatchString(receipt.MessageID) ||
@@ -228,6 +234,7 @@ func encodeNATSWorkReceipt(receipt natsWorkReceipt) ([]byte, error) {
 	return json.Marshal(receipt)
 }
 
+// decodeNATSWorkReceipt decodes and validates a work notification receipt.
 func decodeNATSWorkReceipt(payload []byte) (natsWorkReceipt, error) {
 	if len(payload) == 0 || len(payload) > maxNATSWorkMessageSize {
 		return natsWorkReceipt{}, errors.New("NATS work receipt is empty or oversized")
@@ -364,6 +371,7 @@ type natsJobHeartbeatAck struct {
 	Error           string `json:"error,omitempty"`
 }
 
+// validateNATSJobForceCancelMessage validates a device-scoped NATS Force Cancel message.
 func validateNATSJobForceCancelMessage(message natsJobForceCancelMessage) error {
 	if message.ProtocolVersion != natsWorkMessageVersion || message.Type != natsJobForceCancelType ||
 		!natsMessageUUIDPattern.MatchString(message.MessageID) ||
@@ -380,6 +388,7 @@ func validateNATSJobForceCancelMessage(message natsJobForceCancelMessage) error 
 	return nil
 }
 
+// encodeNATSJobForceCancelMessage validates and encodes a NATS Force Cancel message.
 func encodeNATSJobForceCancelMessage(message natsJobForceCancelMessage) ([]byte, error) {
 	if err := validateNATSJobForceCancelMessage(message); err != nil {
 		return nil, err
@@ -394,6 +403,7 @@ func encodeNATSJobForceCancelMessage(message natsJobForceCancelMessage) ([]byte,
 	return payload, nil
 }
 
+// decodeNATSJobForceCancelMessage decodes and validates a NATS Force Cancel message.
 func decodeNATSJobForceCancelMessage(payload []byte) (natsJobForceCancelMessage, error) {
 	if len(payload) == 0 || len(payload) > maxNATSJobForceCancelBytes {
 		return natsJobForceCancelMessage{}, errors.New("NATS Force cancel message is empty or oversized")
@@ -414,6 +424,7 @@ func decodeNATSJobForceCancelMessage(payload []byte) (natsJobForceCancelMessage,
 	return message, nil
 }
 
+// validateNATSJobForceCancelResult validates a device Force Cancel outcome.
 func validateNATSJobForceCancelResult(result natsJobForceCancelResultMessage) error {
 	if result.ProtocolVersion != natsWorkMessageVersion || result.Type != natsJobForceCancelResultType ||
 		!natsMessageUUIDPattern.MatchString(result.MessageID) ||
@@ -431,6 +442,7 @@ func validateNATSJobForceCancelResult(result natsJobForceCancelResultMessage) er
 	return nil
 }
 
+// encodeNATSJobForceCancelResult encodes a validated device Force Cancel outcome.
 func encodeNATSJobForceCancelResult(result natsJobForceCancelResultMessage) ([]byte, error) {
 	if err := validateNATSJobForceCancelResult(result); err != nil {
 		return nil, err
@@ -445,6 +457,7 @@ func encodeNATSJobForceCancelResult(result natsJobForceCancelResultMessage) ([]b
 	return payload, nil
 }
 
+// decodeNATSJobForceCancelResult decodes and validates a Force Cancel outcome.
 func decodeNATSJobForceCancelResult(payload []byte) (natsJobForceCancelResultMessage, error) {
 	if len(payload) == 0 || len(payload) > maxNATSJobForceCancelBytes {
 		return natsJobForceCancelResultMessage{}, errors.New("NATS Force cancel result is empty or oversized")
@@ -465,6 +478,7 @@ func decodeNATSJobForceCancelResult(payload []byte) (natsJobForceCancelResultMes
 	return result, nil
 }
 
+// encodeNATSJobForceCancelAck encodes the acknowledgement for a Force Cancel outcome.
 func encodeNATSJobForceCancelAck(ack natsJobForceCancelAck) ([]byte, error) {
 	if ack.ProtocolVersion != natsWorkMessageVersion || ack.Type != natsJobForceCancelAckType ||
 		!natsMessageUUIDPattern.MatchString(ack.MessageID) ||
@@ -479,6 +493,7 @@ func encodeNATSJobForceCancelAck(ack natsJobForceCancelAck) ([]byte, error) {
 	return json.Marshal(ack)
 }
 
+// validateNATSOutboxMessage validates a durable message before NATS publication.
 func validateNATSOutboxMessage(subject string, payload []byte) error {
 	var header struct {
 		Type string `json:"type"`
@@ -511,6 +526,7 @@ func validateNATSOutboxMessage(subject string, payload []byte) error {
 	return nil
 }
 
+// validNATSJobProgressStage checks whether a job progress stage is supported.
 func validNATSJobProgressStage(stage string) bool {
 	switch stage {
 	case "preparing", "executing", "reporting":
@@ -520,6 +536,7 @@ func validNATSJobProgressStage(stage string) bool {
 	}
 }
 
+// encodeNATSJobProgress validates and encodes a job progress message.
 func encodeNATSJobProgress(message natsJobProgressMessage) ([]byte, error) {
 	if message.ProtocolVersion != natsWorkMessageVersion || message.Type != natsJobProgressType ||
 		!natsMessageUUIDPattern.MatchString(message.MessageID) ||
@@ -543,6 +560,7 @@ func encodeNATSJobProgress(message natsJobProgressMessage) ([]byte, error) {
 	return payload, nil
 }
 
+// decodeNATSJobProgress decodes and validates a job progress message.
 func decodeNATSJobProgress(payload []byte) (natsJobProgressMessage, error) {
 	if len(payload) == 0 || len(payload) > maxNATSJobProgressBytes {
 		return natsJobProgressMessage{}, errors.New("NATS job progress is empty or oversized")
@@ -563,6 +581,7 @@ func decodeNATSJobProgress(payload []byte) (natsJobProgressMessage, error) {
 	return message, nil
 }
 
+// encodeNATSJobProgressAck encodes the acknowledgement for a job progress message.
 func encodeNATSJobProgressAck(ack natsJobProgressAck) ([]byte, error) {
 	if ack.ProtocolVersion != natsWorkMessageVersion || ack.Type != natsJobProgressAckType ||
 		!natsMessageUUIDPattern.MatchString(ack.MessageID) ||
@@ -577,6 +596,7 @@ func encodeNATSJobProgressAck(ack natsJobProgressAck) ([]byte, error) {
 	return json.Marshal(ack)
 }
 
+// encodeNATSJobHeartbeat validates and encodes a job heartbeat.
 func encodeNATSJobHeartbeat(message natsJobHeartbeatMessage) ([]byte, error) {
 	if message.ProtocolVersion != natsWorkMessageVersion || message.Type != natsJobHeartbeatType ||
 		!natsMessageUUIDPattern.MatchString(message.MessageID) ||
@@ -596,6 +616,7 @@ func encodeNATSJobHeartbeat(message natsJobHeartbeatMessage) ([]byte, error) {
 	return payload, nil
 }
 
+// decodeNATSJobHeartbeat decodes and validates a job heartbeat.
 func decodeNATSJobHeartbeat(payload []byte) (natsJobHeartbeatMessage, error) {
 	if len(payload) == 0 || len(payload) > maxNATSJobHeartbeatBytes {
 		return natsJobHeartbeatMessage{}, errors.New("NATS job heartbeat is empty or oversized")
@@ -616,6 +637,7 @@ func decodeNATSJobHeartbeat(payload []byte) (natsJobHeartbeatMessage, error) {
 	return message, nil
 }
 
+// encodeNATSJobHeartbeatAck encodes the acknowledgement for a job heartbeat.
 func encodeNATSJobHeartbeatAck(ack natsJobHeartbeatAck) ([]byte, error) {
 	if ack.ProtocolVersion != natsWorkMessageVersion || ack.Type != natsJobHeartbeatAckType ||
 		!natsMessageUUIDPattern.MatchString(ack.MessageID) ||
@@ -630,6 +652,7 @@ func encodeNATSJobHeartbeatAck(ack natsJobHeartbeatAck) ([]byte, error) {
 	return json.Marshal(ack)
 }
 
+// decodeNATSJobResult decodes and validates a job result.
 func decodeNATSJobResult(payload []byte) (natsJobResultMessage, error) {
 	if len(payload) == 0 || len(payload) > maxNATSJobResultMessageSize {
 		return natsJobResultMessage{}, errors.New("NATS job result is empty or oversized")
@@ -665,6 +688,7 @@ func decodeNATSJobResult(payload []byte) (natsJobResultMessage, error) {
 	return result, nil
 }
 
+// encodeNATSJobResultAck encodes the acknowledgement for a job result.
 func encodeNATSJobResultAck(ack natsJobResultAck) ([]byte, error) {
 	if ack.ProtocolVersion != natsWorkMessageVersion || ack.Type != natsJobResultAckType ||
 		!natsMessageUUIDPattern.MatchString(ack.MessageID) ||
@@ -678,6 +702,7 @@ func encodeNATSJobResultAck(ack natsJobResultAck) ([]byte, error) {
 	return json.Marshal(ack)
 }
 
+// decodeNATSJobResultAck decodes and validates a job result acknowledgement.
 func decodeNATSJobResultAck(payload []byte) (natsJobResultAck, error) {
 	if len(payload) == 0 || len(payload) > maxNATSWorkMessageSize {
 		return natsJobResultAck{}, errors.New("NATS job result acknowledgement is empty or oversized")
@@ -698,6 +723,7 @@ func decodeNATSJobResultAck(payload []byte) (natsJobResultAck, error) {
 	return ack, nil
 }
 
+// validNATSAgentReplySubject validates the reply subject for an authenticated Agent.
 func validNATSAgentReplySubject(reply string) bool {
 	const prefix = "_INBOX.EURY."
 	rest, ok := strings.CutPrefix(reply, prefix)
@@ -714,6 +740,7 @@ func validNATSAgentReplySubject(reply string) bool {
 }
 
 
+// recordNATSJobHeartbeat records an authenticated Agent job heartbeat.
 func recordNATSJobHeartbeat(ctx context.Context, db *sql.DB, heartbeat natsJobHeartbeatMessage) (int, string, string) {
 	if _, err := encodeNATSJobHeartbeat(heartbeat); err != nil {
 		return http.StatusBadRequest, "", "invalid_job_heartbeat"
@@ -786,6 +813,7 @@ func recordNATSJobHeartbeat(ctx context.Context, db *sql.DB, heartbeat natsJobHe
 	return http.StatusOK, "heartbeat_recorded", ""
 }
 
+// recordNATSJobProgress records a sequenced job progress update.
 func recordNATSJobProgress(ctx context.Context, db *sql.DB, progress natsJobProgressMessage) (int, string, string) {
 	if _, err := encodeNATSJobProgress(progress); err != nil {
 		return http.StatusBadRequest, "", "invalid_job_progress"
@@ -881,6 +909,7 @@ func recordNATSJobProgress(ctx context.Context, db *sql.DB, progress natsJobProg
 	return http.StatusOK, "progress_recorded", ""
 }
 
+// processNATSJobProgress validates and stores an Agent job progress message.
 func (s *Server) processNATSJobProgress(message *nats.Msg, progress natsJobProgressMessage) {
 	if s == nil || s.db == nil || message == nil || message.Reply == "" {
 		return
@@ -913,6 +942,7 @@ func (s *Server) processNATSJobProgress(message *nats.Msg, progress natsJobProgr
 	}
 }
 
+// processNATSJobHeartbeat validates and stores an Agent job heartbeat.
 func (s *Server) processNATSJobHeartbeat(message *nats.Msg, heartbeat natsJobHeartbeatMessage) {
 	if s == nil || s.db == nil || message == nil || message.Reply == "" {
 		return
@@ -1018,6 +1048,7 @@ func (s *Server) processNATSJobResult(message *nats.Msg, result natsJobResultMes
 	}
 }
 
+// processNATSJobForceCancelResult validates and stores an Agent Force Cancel outcome.
 func (s *Server) processNATSJobForceCancelResult(message *nats.Msg, result natsJobForceCancelResultMessage) {
 	if s == nil || message == nil || message.Reply == "" {
 		return
@@ -1075,6 +1106,7 @@ func (s *Server) processNATSJobForceCancelResult(message *nats.Msg, result natsJ
 	}
 }
 
+// startNATSOutboxDelivery starts the durable NATS outbox dispatcher.
 func (s *Server) startNATSOutboxDelivery(ctx context.Context) error {
 	if ctx == nil || s == nil || s.db == nil || s.natsConn == nil {
 		return errors.New("NATS outbox delivery requires context, database, and broker connection")
@@ -1105,6 +1137,7 @@ func (s *Server) startNATSOutboxDelivery(ctx context.Context) error {
 	return nil
 }
 
+// handleNATSWorkReceipt records an Agent receipt for a work notification.
 func (s *Server) handleNATSWorkReceipt(message *nats.Msg) {
 	if s == nil || s.db == nil || message == nil {
 		return
@@ -1199,6 +1232,7 @@ type natsOutboxRecord struct {
 	payload   []byte
 }
 
+// runNATSOutboxDispatcher runs the durable NATS outbox delivery loop.
 func (s *Server) runNATSOutboxDispatcher(ctx context.Context) {
 	if ctx == nil {
 		return
@@ -1217,6 +1251,7 @@ func (s *Server) runNATSOutboxDispatcher(ctx context.Context) {
 	}
 }
 
+// publishNATSOutboxBatch publishes the next batch of pending outbox messages.
 func (s *Server) publishNATSOutboxBatch(ctx context.Context) error {
 	if ctx == nil || s == nil || s.db == nil || s.natsConn == nil {
 		return errors.New("NATS outbox dispatcher is unavailable")
