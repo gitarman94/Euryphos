@@ -266,6 +266,40 @@ func TestInstructionDispatchRejectsUnimplementedAndUnsupportedActionTargets(t *t
 	}
 }
 
+func TestGenericJobAPIUsesActionDispatchEligibility(t *testing.T) {
+	db := newDeviceTargetTestDB(t)
+	insertTargetTestDevice(t, db, "legacy-job-linux", "approved", "")
+	insertTargetTestDevice(t, db, "legacy-job-windows", "approved", "")
+	setTargetTestOSFamily(t, db, "legacy-job-linux", "linux")
+	setTargetTestOSFamily(t, db, "legacy-job-windows", "windows")
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+
+	mixed := performRequest(t, handler, http.MethodPost, "/api/v1/jobs", "admin-test-token",
+		`{"action":"patch.scan","device_ids":["legacy-job-linux","legacy-job-windows"],"payload":{}}`,
+		http.StatusConflict)
+	var rejected struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(mixed, &rejected); err != nil { t.Fatal(err) }
+	if rejected.Error != "unsupported_target_platforms" {
+		t.Fatalf("legacy Job mixed-platform response=%+v", rejected)
+	}
+
+	performRequest(t, handler, http.MethodPost, "/api/v1/jobs", "admin-test-token",
+		`{"action":"patch.scan","device_ids":["legacy-job-linux"],"payload":{}}`, http.StatusAccepted)
+	unimplemented := performRequest(t, handler, http.MethodPost, "/api/v1/jobs", "admin-test-token",
+		`{"action":"device.reboot","device_ids":["legacy-job-linux"],"payload":{}}`, http.StatusConflict)
+	if err := json.Unmarshal(unimplemented, &rejected); err != nil { t.Fatal(err) }
+	if rejected.Error != "action_not_implemented" {
+		t.Fatalf("legacy Job unimplemented-action response=%+v", rejected)
+	}
+	var jobs int
+	if err := db.QueryRow("SELECT count(*) FROM jobs").Scan(&jobs); err != nil { t.Fatal(err) }
+	if jobs != 1 {
+		t.Fatalf("legacy Job API persisted %d jobs, want only supported Linux patch scan", jobs)
+	}
+}
+
 func TestLegacyDarwinActionRevisionStillMatchesMacOSEnrollment(t *testing.T) {
 	db := newDeviceTargetTestDB(t)
 	insertTargetTestDevice(t, db, "legacy-macos-device", "approved", "")
