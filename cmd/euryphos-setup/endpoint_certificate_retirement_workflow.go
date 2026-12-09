@@ -129,6 +129,7 @@ func endpointCertificateRetirementApprovalMaterial(
 	return digest, phrase, phraseHash, nil
 }
 
+// endpointCertificateRetirementDigestPayload selects the immutable fields shown to the operator.
 func endpointCertificateRetirementDigestPayload(record setupPKIRevocationRecord) setupEndpointCertificateRetirementDigestPayload {
 	chainSum := sha256.Sum256([]byte(record.CertificateChainPEM))
 	return setupEndpointCertificateRetirementDigestPayload{
@@ -141,6 +142,7 @@ func endpointCertificateRetirementDigestPayload(record setupPKIRevocationRecord)
 	}
 }
 
+// endpointRetirementEvidenceMatchesRecord ensures Server evidence has not changed since review.
 func endpointRetirementEvidenceMatchesRecord(evidence setupEndpointCertificateRetirementEvidence, record setupPKIRevocationRecord) bool {
 	chainSum := sha256.Sum256([]byte(evidence.PreviousCertificatePEM))
 	return evidence.DeviceID == record.DeviceID && evidence.RotationID == record.RotationID &&
@@ -151,11 +153,13 @@ func endpointRetirementEvidenceMatchesRecord(evidence setupEndpointCertificateRe
 		hex.EncodeToString(chainSum[:]) == hex.EncodeToString(sha256Bytes([]byte(record.CertificateChainPEM)))
 }
 
+// sha256Bytes returns a fresh SHA-256 digest slice for byte-for-byte evidence comparison.
 func sha256Bytes(value []byte) []byte {
 	sum := sha256.Sum256(value)
 	return sum[:]
 }
 
+// decodeEndpointDeviceRevocationHelperResult strictly parses the privileged helper receipt.
 func decodeEndpointDeviceRevocationHelperResult(output []byte) (endpointDeviceRevocationHelperResult, error) {
 	var result endpointDeviceRevocationHelperResult
 	decoder := json.NewDecoder(bytes.NewReader(output))
@@ -174,6 +178,7 @@ func decodeEndpointDeviceRevocationHelperResult(output []byte) (endpointDeviceRe
 	return result, nil
 }
 
+// inspectRemoteEndpointDeviceRevocation reads one serial's status from the protected signed CRL.
 func inspectRemoteEndpointDeviceRevocation(client *ssh.Client, useSudo bool, serialNumber string) (setupEndpointDeviceRevocationInspection, error) {
 	var inspection setupEndpointDeviceRevocationInspection
 	if client == nil {
@@ -304,6 +309,7 @@ func (a *setupApp) createEndpointCertificateRetirementReview(w http.ResponseWrit
 	})
 }
 
+// listEndpointCertificateRetirements returns only endpoint-device records from the private journal.
 func (a *setupApp) listEndpointCertificateRetirements(w http.ResponseWriter, r *http.Request) {
 	_ = r
 	if a.revocationJournal == nil {
@@ -329,6 +335,7 @@ func (a *setupApp) listEndpointCertificateRetirements(w http.ResponseWriter, r *
 	writeSetupPKIJSON(w, http.StatusOK, map[string]any{"operations": views, "journal_available": true})
 }
 
+// getEndpointCertificateRetirementRecord resolves an operation without exposing generic revocation routes.
 func getEndpointCertificateRetirementRecord(store *setupPKIRevocationJournalStore, operationID string) (setupPKIRevocationRecord, error) {
 	if store == nil {
 		return setupPKIRevocationRecord{}, errors.New("private workstation revocation journal is unavailable")
@@ -393,6 +400,7 @@ func (a *setupApp) endpointRetirementPreflight(record setupPKIRevocationRecord) 
 	return client, useSudo, state, nil
 }
 
+// approveEndpointCertificateRetirement persists exact typed approval after a fresh remote preflight.
 func (a *setupApp) approveEndpointCertificateRetirement(w http.ResponseWriter, r *http.Request) {
 	var request setupEndpointCertificateRetirementApprovalRequest
 	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
@@ -440,6 +448,7 @@ func (a *setupApp) approveEndpointCertificateRetirement(w http.ResponseWriter, r
 	writeSetupPKIJSON(w, http.StatusOK, map[string]any{"operation_id": record.OperationID, "state": "approved", "approved_at": approved})
 }
 
+// decodeEndpointDeviceRevocationInspection strictly validates the helper's read-only CRL response.
 func decodeEndpointDeviceRevocationInspection(output []byte) (setupEndpointDeviceRevocationInspection, error) {
 	var inspection setupEndpointDeviceRevocationInspection
 	decoder := json.NewDecoder(bytes.NewReader(output))
@@ -455,6 +464,7 @@ func decodeEndpointDeviceRevocationInspection(output []byte) (setupEndpointDevic
 	return inspection, nil
 }
 
+// markEndpointCertificateRetirementUncertain records an unknown helper result without replaying it.
 func (a *setupApp) markEndpointCertificateRetirementUncertain(record setupPKIRevocationRecord, detail string) {
 	now := time.Now().UTC()
 	_ = a.revocationJournal.update(record.OperationID, func(current *setupPKIRevocationRecord) error {
@@ -476,6 +486,7 @@ func (a *setupApp) markEndpointCertificateRetirementUncertain(record setupPKIRev
 	}
 }
 
+// executeEndpointCertificateRetirement invokes the root-only CRL helper after approval and audit.
 func (a *setupApp) executeEndpointCertificateRetirement(w http.ResponseWriter, r *http.Request) {
 	var request setupEndpointCertificateRetirementOperationRequest
 	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
@@ -578,12 +589,14 @@ func (a *setupApp) executeEndpointCertificateRetirement(w http.ResponseWriter, r
 	})
 }
 
+// decimalAtLeast compares non-negative decimal CRL numbers without integer-width limits.
 func decimalAtLeast(candidate, baseline string) bool {
 	left, okLeft := new(big.Int).SetString(candidate, 10)
 	right, okRight := new(big.Int).SetString(baseline, 10)
 	return okLeft && okRight && left.Cmp(right) >= 0
 }
 
+// completeEndpointCertificateRetirement persists and centrally audits a verified CRL inclusion.
 func (a *setupApp) completeEndpointCertificateRetirement(record setupPKIRevocationRecord, resultCRLNumber, auditPhase string, completed time.Time) error {
 	if !validPositiveDecimal(resultCRLNumber) || !completed.After(record.CreatedAt) ||
 		(auditPhase != "result" && auditPhase != "reconciled") {
@@ -616,6 +629,7 @@ func (a *setupApp) completeEndpointCertificateRetirement(record setupPKIRevocati
 	return nil
 }
 
+// inspectEndpointCertificateRetirement reconciles interrupted execution from the signed CRL state.
 func (a *setupApp) inspectEndpointCertificateRetirement(w http.ResponseWriter, r *http.Request) {
 	var request setupEndpointCertificateRetirementOperationRequest
 	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
@@ -698,6 +712,7 @@ func (a *setupApp) inspectEndpointCertificateRetirement(w http.ResponseWriter, r
 	})
 }
 
+// cancelEndpointCertificateRetirement cancels only an unapproved review.
 func (a *setupApp) cancelEndpointCertificateRetirement(w http.ResponseWriter, r *http.Request) {
 	var request setupEndpointCertificateRetirementOperationRequest
 	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {

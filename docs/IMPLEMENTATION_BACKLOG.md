@@ -2,7 +2,7 @@
 
 **Purpose:** Consolidated inventory of work required to deliver Euryphos. This backlog is both the long-range work inventory and the source of truth for selecting the next dependency-ready milestone. Execution follows the milestone operating model below.
 
-**Status date:** 2026-12-08
+**Status date:** 2026-12-09
 **Server repository:** `gitarman94/Euryphos`
 **Agent repository:** `gitarman94/Euryphos-Agent`
 
@@ -82,7 +82,7 @@ The Server remains authoritative for TTL. The Agent persists received work befor
 
 **Implemented in paired open PRs:** [Server #124](https://github.com/gitarman94/Euryphos/pull/124) and [Agent #58](https://github.com/gitarman94/Euryphos-Agent/pull/58) add staged-key proof-of-possession activation, a persisted 30-minute previous-identity overlap, atomic Server rollback/finalize transitions, protected Agent backups and journaled local cutover, NATS reauthentication before finalize, and interrupted-operation recovery. The Agent refuses to finalize when NATS readiness is unavailable. These PRs are not merged.
 
-**CRL retirement in progress on `feature/endpoint-certificate-crl-retirement`:** the Server now exposes the previous public certificate chain only for a finalized, non-rolled-back rotation through the existing verified-SSH loopback Setup capability. The Linux PKI helper has a dedicated `revoke-endpoint-device` operation that independently checks the direct issuing intermediate, endpoint client-auth EKU, device URI SAN, certificate validity, exact serial/fingerprint, current CRL number and reason code before signing the next CRL. Tests cover the evidence endpoint boundary, certificate binding, monotonic CRL update and preservation of existing revoked serials. Setup's existing typed-approval/journal/audit workflow still needs to be wired to this endpoint and helper; **do not use or merge this partial branch yet**.
+**CRL retirement in progress on `feature/endpoint-certificate-crl-retirement`:** the Server exposes previous public certificate evidence only for a finalized, non-rolled-back rotation through the scoped verified-SSH loopback Setup capability. The Linux PKI helper supports dedicated endpoint revocation and read-only signed-CRL inspection; the mutation helper checks the issuing intermediate, endpoint client-auth usage, device URI SAN, exact serial/fingerprint, current CRL number and reason before signing the next CRL. Setup now has a 15-minute review bound to the host key, device, rotation, old/replacement fingerprints, certificate-chain hash and CRL state; explicit typed approval; protected local journal; a final evidence/target/CRL preflight; central Maintenance start/result receipts; post-update CRL inspection; and non-replaying interrupted-outcome reconciliation. Tests cover expired previous leaves, evidence tampering, approval binding, journal persistence, inspection non-mutation/expiry and Server audit correlation. The latest CI run is still in progress; validate it and then exercise the complete lifecycle against paired rotation PRs #124/#58 before merging. **Do not merge this branch ahead of those rotation contracts or before full CI passes.**
 
 **Remaining after integration:** CRL freshness/established-session policy and Debian 13 qualification (#107); real-host tests for permissions, interrupted writes and recovery; Windows-native DPAPI endpoint-key protection and mTLS rotation qualification. The application Server must not gain CA private-key access.
 

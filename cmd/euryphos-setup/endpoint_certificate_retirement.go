@@ -117,6 +117,7 @@ func validateEndpointCertificateRetirementEvidence(
 	return nil
 }
 
+// parseSetupEndpointCertificateChain parses an exact leaf-plus-issuer PEM chain.
 func parseSetupEndpointCertificateChain(data []byte) ([]*x509.Certificate, error) {
 	remaining := bytes.TrimSpace(data)
 	certificates := make([]*x509.Certificate, 0, 2)
@@ -144,11 +145,13 @@ func parseSetupEndpointCertificateChain(data []byte) ([]*x509.Certificate, error
 	return certificates, nil
 }
 
+// validPositiveHexSerial accepts only positive certificate serials of at most 20 bytes.
 func validPositiveHexSerial(value string) bool {
 	number, ok := new(big.Int).SetString(strings.TrimSpace(value), 16)
 	return ok && number.Sign() > 0 && len(number.Bytes()) <= 20
 }
 
+// validSetupUUID checks the canonical UUID shape used by device and rotation IDs.
 func validSetupUUID(value string) bool {
 	if len(value) != 36 || value[8] != '-' || value[13] != '-' || value[18] != '-' || value[23] != '-' {
 		return false
