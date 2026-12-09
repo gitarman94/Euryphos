@@ -435,6 +435,23 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("GET /api/v1/devices/{id}/inventory/history", s.admin(s.inventoryHistory))
 	mux.HandleFunc("GET /api/v1/actions", s.admin(s.listActions))
 	mux.HandleFunc("GET /api/v1/actions/{id}", s.admin(s.getAction))
+	mux.HandleFunc("POST /api/v1/actions/{id}/deployments", s.admin(s.createActionDeployment))
+	mux.HandleFunc("POST /api/v1/questions/{id}/deployments", s.admin(s.createQuestionDeployment))
+	mux.HandleFunc("POST /api/v1/tasks/{id}/deployments", s.admin(s.createTaskDeployment))
+	mux.HandleFunc("GET /api/v1/deployments", s.admin(s.listDeployments))
+	mux.HandleFunc("GET /api/v1/deployments/{id}", s.admin(s.getDeployment))
+	mux.HandleFunc("GET /api/v1/questions", s.admin(s.listQuestions))
+	mux.HandleFunc("POST /api/v1/questions", s.admin(s.createQuestion))
+	mux.HandleFunc("GET /api/v1/questions/{id}", s.admin(s.getQuestion))
+	mux.HandleFunc("POST /api/v1/questions/{id}/revisions", s.admin(s.createQuestionRevision))
+	mux.HandleFunc("GET /api/v1/tasks", s.admin(s.listTasks))
+	mux.HandleFunc("POST /api/v1/tasks", s.admin(s.createTask))
+	mux.HandleFunc("GET /api/v1/tasks/{id}", s.admin(s.getTask))
+	mux.HandleFunc("GET /api/v1/policies", s.admin(s.listPolicies))
+	mux.HandleFunc("POST /api/v1/policies", s.admin(s.createPolicy))
+	mux.HandleFunc("GET /api/v1/policies/{id}", s.admin(s.getPolicy))
+	mux.HandleFunc("POST /api/v1/policies/{id}/revisions", s.admin(s.createPolicyRevision))
+	mux.HandleFunc("POST /api/v1/tasks/{id}/revisions", s.admin(s.createTaskRevision))
 	mux.HandleFunc("GET /api/v1/instructions", s.admin(s.listInstructions))
 	mux.HandleFunc("POST /api/v1/instructions", s.admin(s.createInstruction))
 	mux.HandleFunc("GET /api/v1/instructions/{id}", s.admin(s.getInstruction))
@@ -984,6 +1001,127 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			UNIQUE(instruction_id,id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_instruction_revisions_history ON instruction_revisions(instruction_id,revision_number DESC)`,
+		`CREATE TABLE IF NOT EXISTS questions (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			description TEXT NOT NULL DEFAULT '',
+			created_by TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE IF NOT EXISTS question_revisions (
+			id TEXT PRIMARY KEY,
+			question_id TEXT NOT NULL REFERENCES questions(id) ON DELETE RESTRICT,
+			revision_number INTEGER NOT NULL CHECK(revision_number>0),
+			definition_json TEXT NOT NULL DEFAULT '{}',
+			created_by TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			UNIQUE(question_id,revision_number),
+			UNIQUE(question_id,id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_question_revisions_history ON question_revisions(question_id,revision_number DESC)`,
+		`CREATE TABLE IF NOT EXISTS tasks (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			description TEXT NOT NULL DEFAULT '',
+			created_by TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE IF NOT EXISTS task_revisions (
+			id TEXT PRIMARY KEY,
+			task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE RESTRICT,
+			revision_number INTEGER NOT NULL CHECK(revision_number>0),
+			failure_mode TEXT NOT NULL CHECK(failure_mode IN ('stop_on_error','continue_on_failure')),
+			created_by TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			UNIQUE(task_id,revision_number),
+			UNIQUE(task_id,id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_task_revisions_history ON task_revisions(task_id,revision_number DESC)`,
+		`CREATE TABLE IF NOT EXISTS task_revision_steps (
+			task_revision_id TEXT NOT NULL REFERENCES task_revisions(id) ON DELETE RESTRICT,
+			step_number INTEGER NOT NULL CHECK(step_number>0),
+			step_type TEXT NOT NULL CHECK(step_type IN ('question','action')),
+			question_revision_id TEXT REFERENCES question_revisions(id) ON DELETE RESTRICT,
+			action_revision_id TEXT REFERENCES action_revisions(id) ON DELETE RESTRICT,
+			PRIMARY KEY(task_revision_id,step_number),
+			CHECK((step_type='question' AND question_revision_id IS NOT NULL AND action_revision_id IS NULL) OR
+				(step_type='action' AND action_revision_id IS NOT NULL AND question_revision_id IS NULL))
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_task_revision_steps_question ON task_revision_steps(question_revision_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_task_revision_steps_action ON task_revision_steps(action_revision_id)`,
+		`CREATE TABLE IF NOT EXISTS policies (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			description TEXT NOT NULL DEFAULT '',
+			created_by TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE IF NOT EXISTS policy_revisions (
+			id TEXT PRIMARY KEY,
+			policy_id TEXT NOT NULL REFERENCES policies(id) ON DELETE RESTRICT,
+			revision_number INTEGER NOT NULL CHECK(revision_number>0),
+			definition_json TEXT NOT NULL DEFAULT '{}',
+			created_by TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			UNIQUE(policy_id,revision_number),
+			UNIQUE(policy_id,id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_policy_revisions_history ON policy_revisions(policy_id,revision_number DESC)`,
+		`CREATE TABLE IF NOT EXISTS deployments (
+			id TEXT PRIMARY KEY,
+			object_type TEXT NOT NULL CHECK(object_type IN ('question','task','action')),
+			object_id TEXT NOT NULL,
+			object_name TEXT NOT NULL,
+			object_revision_id TEXT NOT NULL,
+			revision_number INTEGER NOT NULL CHECK(revision_number>0),
+			status TEXT NOT NULL DEFAULT 'planned' CHECK(status='planned'),
+			created_by TEXT NOT NULL DEFAULT '',
+			target_resolved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			question_id TEXT,
+			question_revision_id TEXT,
+			task_id TEXT,
+			task_revision_id TEXT,
+			action_id TEXT,
+			action_revision_id TEXT,
+			CHECK((object_type='question' AND question_id=object_id AND question_revision_id=object_revision_id AND task_id IS NULL AND task_revision_id IS NULL AND action_id IS NULL AND action_revision_id IS NULL) OR
+				(object_type='task' AND task_id=object_id AND task_revision_id=object_revision_id AND question_id IS NULL AND question_revision_id IS NULL AND action_id IS NULL AND action_revision_id IS NULL) OR
+				(object_type='action' AND action_id=object_id AND action_revision_id=object_revision_id AND question_id IS NULL AND question_revision_id IS NULL AND task_id IS NULL AND task_revision_id IS NULL)),
+			FOREIGN KEY(question_id,question_revision_id) REFERENCES question_revisions(question_id,id) ON DELETE RESTRICT,
+			FOREIGN KEY(task_id,task_revision_id) REFERENCES task_revisions(task_id,id) ON DELETE RESTRICT,
+			FOREIGN KEY(action_id,action_revision_id) REFERENCES action_revisions(action_id,id) ON DELETE RESTRICT
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_deployments_object_history ON deployments(object_type,object_id,created_at DESC)`,
+		`CREATE TABLE IF NOT EXISTS deployment_targets (
+			deployment_id TEXT NOT NULL REFERENCES deployments(id) ON DELETE RESTRICT,
+			device_id TEXT NOT NULL,
+			PRIMARY KEY(deployment_id,device_id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_deployment_targets_device ON deployment_targets(device_id, deployment_id)`,
+		`CREATE TABLE IF NOT EXISTS deployment_group_targets (
+			deployment_id TEXT NOT NULL REFERENCES deployments(id) ON DELETE RESTRICT,
+			group_id INTEGER NOT NULL,
+			group_name TEXT NOT NULL,
+			PRIMARY KEY(deployment_id,group_id)
+		)`,
+		`CREATE TABLE IF NOT EXISTS deployment_target_sources (
+			deployment_id TEXT NOT NULL,
+			device_id TEXT NOT NULL,
+			source_type TEXT NOT NULL CHECK(source_type IN ('direct','group')),
+			source_id TEXT NOT NULL,
+			source_name TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY(deployment_id,device_id,source_type,source_id),
+			FOREIGN KEY(deployment_id,device_id) REFERENCES deployment_targets(deployment_id,device_id) ON DELETE RESTRICT
+		)`,
+		`CREATE TRIGGER IF NOT EXISTS trg_deployment_targets_immutable_update BEFORE UPDATE ON deployment_targets BEGIN SELECT RAISE(ABORT, 'deployment target snapshots are immutable'); END`,
+		`CREATE TRIGGER IF NOT EXISTS trg_deployment_targets_immutable_delete BEFORE DELETE ON deployment_targets BEGIN SELECT RAISE(ABORT, 'deployment target snapshots are immutable'); END`,
+		`CREATE TRIGGER IF NOT EXISTS trg_deployment_groups_immutable_update BEFORE UPDATE ON deployment_group_targets BEGIN SELECT RAISE(ABORT, 'deployment group snapshots are immutable'); END`,
+		`CREATE TRIGGER IF NOT EXISTS trg_deployment_groups_immutable_delete BEFORE DELETE ON deployment_group_targets BEGIN SELECT RAISE(ABORT, 'deployment group snapshots are immutable'); END`,
+		`CREATE TRIGGER IF NOT EXISTS trg_deployment_sources_immutable_update BEFORE UPDATE ON deployment_target_sources BEGIN SELECT RAISE(ABORT, 'deployment target provenance is immutable'); END`,
+		`CREATE TRIGGER IF NOT EXISTS trg_deployment_sources_immutable_delete BEFORE DELETE ON deployment_target_sources BEGIN SELECT RAISE(ABORT, 'deployment target provenance is immutable'); END`,
 		`CREATE TABLE IF NOT EXISTS job_targets (
 			job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
 			device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
@@ -1142,6 +1280,9 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (24)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (25)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (26)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (27)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (28)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (29)`,
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
