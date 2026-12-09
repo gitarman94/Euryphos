@@ -125,8 +125,8 @@ func TestDeploymentForceCancelWaitsForAgentConfirmationAndIsIdempotent(t *testin
 	confirmationRequest.SetPathValue("id", deviceID)
 	confirmationRequest.SetPathValue("job", jobID)
 	confirmationStatus, err := (&Server{db: db}).recordJobForceCancelResult(context.Background(), confirmationRequest, stopped)
-	if err != nil || confirmationStatus != "stopped" {
-		t.Fatalf("record Agent Force Cancel confirmation status=%q err=%v", confirmationStatus, err)
+	if err != nil || confirmationStatus != "completed" {
+		t.Fatalf("Force Cancel request status after Agent confirmation=%q err=%v", confirmationStatus, err)
 	}
 	if err := db.QueryRow("SELECT status FROM job_targets WHERE job_id=? AND device_id=?", jobID, deviceID).Scan(&jobTargetStatus); err != nil {
 		t.Fatal(err)
@@ -207,8 +207,8 @@ func TestTaskDeploymentCancellationFansOutToActiveStepJobs(t *testing.T) {
 	confirmationRequest.SetPathValue("id", deviceID)
 	confirmationRequest.SetPathValue("job", jobID)
 	confirmationStatus, err := (&Server{db: db}).recordJobForceCancelResult(context.Background(), confirmationRequest, result)
-	if err != nil || confirmationStatus != "stopped" {
-		t.Fatalf("record Agent Task Force Cancel confirmation status=%q err=%v", confirmationStatus, err)
+	if err != nil || confirmationStatus != "completed" {
+		t.Fatalf("Task Force Cancel request status after Agent confirmation=%q err=%v", confirmationStatus, err)
 	}
 	if err := db.QueryRow("SELECT status FROM task_runs WHERE id=?", runID).Scan(&taskStatus); err != nil {
 		t.Fatal(err)
