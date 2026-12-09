@@ -11,6 +11,7 @@ import (
 	"strings"
 )
 
+// validateActiveDeviceCertificateChain validates the active device certificate chain against its registered identity.
 func validateActiveDeviceCertificateChain(chainPEM []byte, expectedFingerprint string) error {
 	leaf, err := parseDeviceCertificateChainLeaf(chainPEM)
 	if err != nil {
@@ -23,6 +24,7 @@ func validateActiveDeviceCertificateChain(chainPEM []byte, expectedFingerprint s
 	return nil
 }
 
+// validateDeviceCertificateRenewalUsesNewKey checks that a renewal request uses a new device private key.
 func validateDeviceCertificateRenewalUsesNewKey(csrPEM, activeChainPEM []byte) error {
 	csr, err := parseDeviceRenewalCSR(csrPEM)
 	if err != nil {
@@ -42,6 +44,7 @@ func validateDeviceCertificateRenewalUsesNewKey(csrPEM, activeChainPEM []byte) e
 	return nil
 }
 
+// validateIssuedDeviceCertificateMatchesCSR checks that the issued certificate matches the approved CSR.
 func validateIssuedDeviceCertificateMatchesCSR(csrPEM, issuedChainPEM []byte) error {
 	csr, err := parseDeviceRenewalCSR(csrPEM)
 	if err != nil {
@@ -61,6 +64,7 @@ func validateIssuedDeviceCertificateMatchesCSR(csrPEM, issuedChainPEM []byte) er
 	return nil
 }
 
+// parseDeviceRenewalCSR parses and validates a staged device renewal CSR.
 func parseDeviceRenewalCSR(csrPEM []byte) (*x509.CertificateRequest, error) {
 	block, _ := pem.Decode(csrPEM)
 	if block == nil || block.Type != "CERTIFICATE REQUEST" {
@@ -76,6 +80,7 @@ func parseDeviceRenewalCSR(csrPEM []byte) (*x509.CertificateRequest, error) {
 	return csr, nil
 }
 
+// parseDeviceCertificateChainLeaf parses the leaf certificate from a device certificate chain.
 func parseDeviceCertificateChainLeaf(chainPEM []byte) (*x509.Certificate, error) {
 	block, _ := pem.Decode(chainPEM)
 	if block == nil || block.Type != "CERTIFICATE" {
@@ -88,6 +93,7 @@ func parseDeviceCertificateChainLeaf(chainPEM []byte) (*x509.Certificate, error)
 	return leaf, nil
 }
 
+// equalCertificatePublicKeys checks whether two certificates contain the same public key.
 func equalCertificatePublicKeys(left, right any) (bool, error) {
 	leftDER, err := x509.MarshalPKIXPublicKey(left)
 	if err != nil {
