@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -15,6 +16,7 @@ type taskExecutionStep struct {
 	Type               string
 	QuestionRevisionID sql.NullString
 	ActionRevisionID   sql.NullString
+	ActionPayload      string
 }
 
 type taskExecutionValidationError struct {
@@ -23,6 +25,69 @@ type taskExecutionValidationError struct {
 }
 
 func (e *taskExecutionValidationError) Error() string { return e.Code }
+
+// validTaskPayloadObject accepts an omitted payload or a JSON object.
+func validTaskPayloadObject(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return true
+	}
+	if !json.Valid(raw) {
+		return false
+	}
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return false
+	}
+	return payload != nil
+}
+
+// normalizeTaskActionPayload reuses the Job payload contract and refuses
+// parameters for Actions that do not yet define a typed payload.
+func normalizeTaskActionPayload(actionID string, raw json.RawMessage) ([]byte, error) {
+	if len(raw) == 0 {
+		raw = json.RawMessage(`{}`)
+	}
+	if !validTaskPayloadObject(raw) {
+		return nil, errors.New("Task Action payload must be a JSON object")
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	if actionID != "service.control" {
+		if len(fields) != 0 {
+			return nil, errors.New("Task Action does not accept parameters")
+		}
+		return []byte(`{}`), nil
+	}
+	var request struct {
+		ServiceName string `json:"service_name"`
+		Operation   string `json:"operation"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil || !validServiceControlPayload(raw) {
+		return nil, errors.New("invalid service.control payload")
+	}
+	normalized, err := json.Marshal(request)
+	if err != nil {
+		return nil, err
+	}
+	return normalized, nil
+}
+
+// migrateTaskActionPayload upgrades existing Task step rows with the default
+// empty payload while preserving every immutable Task revision.
+func migrateTaskActionPayload(ctx context.Context, tx *sql.Tx) error {
+	if err := ensureTableColumn(ctx, tx, "task_revision_steps", "action_payload_json",
+		`TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(action_payload_json))`); err != nil {
+		return fmt.Errorf("add Task Action payload column: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO schema_migrations(version) VALUES (33)"); err != nil {
+		return fmt.Errorf("record Task Action payload schema version: %w", err)
+	}
+	return nil
+}
 
 type taskExecutionQueryer interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
@@ -91,8 +156,9 @@ func migrateTaskExecution(ctx context.Context, tx *sql.Tx) error {
 }
 
 func loadTaskExecutionSteps(ctx context.Context, queryer taskExecutionQueryer, revisionID string) ([]taskExecutionStep, error) {
-	rows, err := queryer.QueryContext(ctx, `SELECT step_number,step_type,question_revision_id,action_revision_id
-		FROM task_revision_steps WHERE task_revision_id=? ORDER BY step_number`, revisionID)
+	rows, err := queryer.QueryContext(ctx, `SELECT step_number,step_type,question_revision_id,action_revision_id,
+		COALESCE(action_payload_json,'{}') FROM task_revision_steps
+		WHERE task_revision_id=? ORDER BY step_number`, revisionID)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +166,7 @@ func loadTaskExecutionSteps(ctx context.Context, queryer taskExecutionQueryer, r
 	steps := make([]taskExecutionStep, 0)
 	for rows.Next() {
 		var step taskExecutionStep
-		if err := rows.Scan(&step.Number, &step.Type, &step.QuestionRevisionID, &step.ActionRevisionID); err != nil {
+		if err := rows.Scan(&step.Number, &step.Type, &step.QuestionRevisionID, &step.ActionRevisionID, &step.ActionPayload); err != nil {
 			return nil, err
 		}
 		steps = append(steps, step)
@@ -171,11 +237,11 @@ func validateTaskExecutionSteps(ctx context.Context, tx *sql.Tx, steps []taskExe
 				step.ActionRevisionID.String).Scan(&actionID); err != nil {
 				return fmt.Errorf("read pinned Task Action revision: %w", err)
 			}
-			if actionID == "service.control" {
-				return &taskExecutionValidationError{Code: "task_action_payload_required", Reason: "service.control requires operation and service parameters; Task steps do not yet define an Action payload"}
-			}
 			if !supportedInstructionAction(actionID) {
 				return &taskExecutionValidationError{Code: "task_action_not_supported", Reason: "Task Action is not in the supported built-in Action set"}
+			}
+			if _, err := normalizeTaskActionPayload(actionID, json.RawMessage(step.ActionPayload)); err != nil {
+				return &taskExecutionValidationError{Code: "task_action_payload_invalid", Reason: err.Error()}
 			}
 			if err := validateActionDispatchTargets(ctx, tx, step.ActionRevisionID.String, actionID, deviceIDs); err != nil {
 				return err
@@ -329,7 +395,8 @@ func (s *Server) startTaskRunStep(ctx context.Context, tx *sql.Tx, r *http.Reque
 		Scan(&deploymentID, &actorID); err != nil {
 		return fmt.Errorf("read Task run identity: %w", err)
 	}
-	var jobAction, questionID, questionRevisionID, refreshActionRevisionID, fieldsJSON string
+	var jobAction, jobPayload, questionID, questionRevisionID, refreshActionRevisionID, fieldsJSON string
+	jobPayload = `{}`
 	var questionRevisionNumber int64
 	var actionRevisionID string
 	switch step.Type {
@@ -366,15 +433,19 @@ func (s *Server) startTaskRunStep(ctx context.Context, tx *sql.Tx, r *http.Reque
 		if err := tx.QueryRowContext(ctx, "SELECT action_id FROM action_revisions WHERE id=?", actionRevisionID).Scan(&jobAction); err != nil {
 			return fmt.Errorf("read Task Action revision: %w", err)
 		}
-		if jobAction == "service.control" {
-			return errors.New("Task Action requires a payload not represented by the Task step schema")
+		var err error
+		var normalized []byte
+		normalized, err = normalizeTaskActionPayload(jobAction, json.RawMessage(step.ActionPayload))
+		if err != nil {
+			return fmt.Errorf("validate Task Action payload: %w", err)
 		}
+		jobPayload = string(normalized)
 	default:
 		return errors.New("unsupported Task step type")
 	}
 
 	jobID := uuid()
-	if _, err := tx.ExecContext(ctx, "INSERT INTO jobs(id,action,payload) VALUES(?,?,'{}')", jobID, jobAction); err != nil {
+	if _, err := tx.ExecContext(ctx, "INSERT INTO jobs(id,action,payload) VALUES(?,?,?)", jobID, jobAction, jobPayload); err != nil {
 		return fmt.Errorf("create Task step Job: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO job_targets(job_id,device_id) VALUES(?,?)", jobID, deviceID); err != nil {
@@ -508,9 +579,10 @@ func (s *Server) advanceTaskRunForJob(ctx context.Context, tx *sql.Tx, r *http.R
 		}
 	}
 	var next taskExecutionStep
-	err = tx.QueryRowContext(ctx, `SELECT step_number,step_type,question_revision_id,action_revision_id
-		FROM task_revision_steps WHERE task_revision_id=? AND step_number=?`, taskRevisionID, stepNumber+1).
-		Scan(&next.Number, &next.Type, &next.QuestionRevisionID, &next.ActionRevisionID)
+	err = tx.QueryRowContext(ctx, `SELECT step_number,step_type,question_revision_id,action_revision_id,
+		COALESCE(action_payload_json,'{}') FROM task_revision_steps
+		WHERE task_revision_id=? AND step_number=?`, taskRevisionID, stepNumber+1).
+		Scan(&next.Number, &next.Type, &next.QuestionRevisionID, &next.ActionRevisionID, &next.ActionPayload)
 	if errors.Is(err, sql.ErrNoRows) {
 		var hadError int
 		if err := tx.QueryRowContext(ctx, "SELECT had_error FROM task_run_targets WHERE run_id=? AND device_id=?",
@@ -663,8 +735,11 @@ func (s *Server) getTaskRun(w http.ResponseWriter, r *http.Request) {
 		stepRows, err := s.db.QueryContext(r.Context(), `SELECT st.step_number,st.step_type,
 			COALESCE(st.question_revision_id,''),COALESCE(st.action_revision_id,''),COALESCE(st.job_id,''),
 			st.status,st.error,st.created_at,st.updated_at,COALESCE(st.finished_at,''),
-			COALESCE(qd.id,''),COALESCE(j.status,'')
-			FROM task_run_steps st LEFT JOIN question_dispatches qd ON qd.job_id=st.job_id
+			COALESCE(qd.id,''),COALESCE(j.status,''),COALESCE(rs.action_payload_json,'{}')
+			FROM task_run_steps st
+			JOIN task_runs tr ON tr.id=st.run_id
+			LEFT JOIN task_revision_steps rs ON rs.task_revision_id=tr.task_revision_id AND rs.step_number=st.step_number
+			LEFT JOIN question_dispatches qd ON qd.job_id=st.job_id
 			LEFT JOIN jobs j ON j.id=st.job_id
 			WHERE st.run_id=? AND st.device_id=? ORDER BY st.step_number`,runID,deviceID)
 		if err != nil {
@@ -675,9 +750,9 @@ func (s *Server) getTaskRun(w http.ResponseWriter, r *http.Request) {
 		steps := make([]map[string]any,0)
 		for stepRows.Next() {
 			var number int64
-			var kind, questionRevisionID, actionRevisionID, jobID, stepStatus, failure, stepCreated, stepUpdated, stepFinished, questionDispatchID, jobStatus string
+			var kind, questionRevisionID, actionRevisionID, jobID, stepStatus, failure, stepCreated, stepUpdated, stepFinished, questionDispatchID, jobStatus, actionPayload string
 			if err := stepRows.Scan(&number,&kind,&questionRevisionID,&actionRevisionID,&jobID,&stepStatus,
-				&failure,&stepCreated,&stepUpdated,&stepFinished,&questionDispatchID,&jobStatus); err != nil {
+				&failure,&stepCreated,&stepUpdated,&stepFinished,&questionDispatchID,&jobStatus,&actionPayload); err != nil {
 				_ = stepRows.Close(); _ = rows.Close()
 				write(w, http.StatusInternalServerError, response{"error": "task_run_steps_read_failed"})
 				return
@@ -685,7 +760,7 @@ func (s *Server) getTaskRun(w http.ResponseWriter, r *http.Request) {
 			steps = append(steps,map[string]any{"step_number":number,"type":kind,
 				"question_revision_id":questionRevisionID,"action_revision_id":actionRevisionID,"job_id":jobID,
 				"status":stepStatus,"job_status":jobStatus,"error":failure,"created_at":stepCreated,
-				"updated_at":stepUpdated,"finished_at":stepFinished,"question_dispatch_id":questionDispatchID})
+				"updated_at":stepUpdated,"finished_at":stepFinished,"question_dispatch_id":questionDispatchID,"payload":json.RawMessage(actionPayload)})
 		}
 		if err := stepRows.Err(); err != nil {
 			_ = stepRows.Close(); _ = rows.Close()
