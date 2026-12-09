@@ -126,7 +126,7 @@ func validMaintenancePKIAuditSerial(value string) bool {
 // validMaintenancePKIAuditSlot validates a protected certificate slot name.
 func validMaintenancePKIAuditSlot(value string) bool {
 	switch value {
-	case "master-browser", "master-nats-client", "nats-server", "nats-cluster-client":
+	case "master-browser", "master-nats-client", "nats-server", "nats-cluster-client", "endpoint-device":
 		return true
 	default:
 		return false
