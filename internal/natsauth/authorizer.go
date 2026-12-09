@@ -39,6 +39,12 @@ type BootstrapAuthenticator func(context.Context, string) error
 // approved, canonical device record and returns that record's immutable UUID.
 type DeviceAuthenticator func(context.Context, []*x509.Certificate) (string, error)
 
+// MasterAuthenticator reports whether a verified certificate is a Master
+// application identity. A matching Master identity is accepted only when the
+// callback returns true with no error; false delegates to device authentication.
+// Implementations must validate the exact deployment/node identity and current CRL.
+type MasterAuthenticator func(context.Context, []*x509.Certificate) (bool, error)
+
 type Config struct {
 	// Issuer is a dedicated NATS account key used only to sign callout responses.
 	Issuer nkeys.KeyPair
@@ -47,6 +53,7 @@ type Config struct {
 
 	BootstrapAuthenticator BootstrapAuthenticator
 	DeviceAuthenticator    DeviceAuthenticator
+	MasterAuthenticator    MasterAuthenticator
 
 	// JWTLifetime controls the maximum age of an issued NATS user JWT.
 	// Keep this bounded; the auth callout is evaluated again on reconnect.
@@ -61,6 +68,7 @@ type Authorizer struct {
 	issuerPublicKey     string
 	bootstrapAuthenticator BootstrapAuthenticator
 	deviceAuthenticator    DeviceAuthenticator
+	masterAuthenticator    MasterAuthenticator
 	jwtLifetime         time.Duration
 	now                 func() time.Time
 }
@@ -93,6 +101,7 @@ func New(config Config) (*Authorizer, error) {
 		expectedServerID: config.ExpectedServerID,
 		bootstrapAuthenticator: config.BootstrapAuthenticator,
 		deviceAuthenticator: config.DeviceAuthenticator,
+		masterAuthenticator: config.MasterAuthenticator,
 		jwtLifetime: config.JWTLifetime,
 		now: now,
 	}, nil
@@ -191,24 +200,50 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte) (stri
 		if chainErr != nil {
 			return a.signedDenial(request, now)
 		}
-		deviceID, authErr := a.deviceAuthenticator(ctx, chain)
-		if authErr != nil || !deviceIDPattern.MatchString(deviceID) {
-			return a.signedDenial(request, now)
+		isMaster := false
+		if a.masterAuthenticator != nil {
+			var masterErr error
+			isMaster, masterErr = a.masterAuthenticator(ctx, chain)
+			if masterErr != nil {
+				return a.signedDenial(request, now)
+			}
 		}
+		if isMaster {
+			// The Master application principal is deliberately authorized through
+			// this callout instead of the static auth_users bypass. It does not
+			// receive the auth-service subject or another device's identity.
+			permissions.Pub.Allow.Add(
+				"euryphos.v1.health.probe",
+				"$SYS._INBOX.>",
+				"_INBOX.EURY.>",
+				"euryphos.v1.devices.*.work.>",
+				"euryphos.v1.devices.*.control",
+			)
+			permissions.Sub.Allow.Add(
+				"euryphos.v1.health.probe",
+				BootstrapSubject,
+				"euryphos.v1.devices.*.results",
+			)
+		} else {
+			deviceID, authErr := a.deviceAuthenticator(ctx, chain)
+			if authErr != nil || !deviceIDPattern.MatchString(deviceID) {
+				return a.signedDenial(request, now)
+			}
 
-		// These are intentionally explicit device-owned subjects. No wildcard
-		// grants cross-device access, Agent-to-Agent traffic, or fleet commands.
-		devicePrefix := "euryphos.v1.devices." + deviceID
-		permissions.Pub.Allow.Add(
-			devicePrefix+".checkin",
-			devicePrefix+".inventory",
-			devicePrefix+".results",
-		)
-		permissions.Sub.Allow.Add(
-			devicePrefix+".work.>",
-			devicePrefix+".control",
-			inboxPermission,
-		)
+			// These are intentionally explicit device-owned subjects. No wildcard
+			// grants cross-device access, Agent-to-Agent traffic, or fleet commands.
+			devicePrefix := "euryphos.v1.devices." + deviceID
+			permissions.Pub.Allow.Add(
+				devicePrefix+".checkin",
+				devicePrefix+".inventory",
+				devicePrefix+".results",
+			)
+			permissions.Sub.Allow.Add(
+				devicePrefix+".work.>",
+				devicePrefix+".control",
+				inboxPermission,
+			)
+		}
 
 	default:
 		return a.signedDenial(request, now)
