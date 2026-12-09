@@ -19,6 +19,7 @@ const maintenanceSetupAuditTTL = 8 * time.Hour
 
 var maintenanceSetupHandoffCodePattern = regexp.MustCompile("^[a-f0-9]{64}$")
 
+// readManifestForSetupHandoff reads and validates the manifest required for a Setup handoff.
 func readManifestForSetupHandoff(path string) (deploymentManifest, error) {
 	path = strings.TrimSpace(path)
 	if path == "" {
@@ -46,6 +47,7 @@ func readManifestForSetupHandoff(path string) (deploymentManifest, error) {
 	return manifest, nil
 }
 
+// newMaintenanceSetupHandoffCode generates a short-lived one-time Setup handoff code.
 func newMaintenanceSetupHandoffCode() (string, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
@@ -54,6 +56,7 @@ func newMaintenanceSetupHandoffCode() (string, error) {
 	return hex.EncodeToString(raw), nil
 }
 
+// createMaintenanceSetupHandoff creates a one-time handoff for local Setup access.
 func (s *Server) createMaintenanceSetupHandoff(w http.ResponseWriter, r *http.Request) {
 	manifest, err := readManifestForSetupHandoff(s.deploymentManifestPath)
 	if err != nil {
@@ -110,6 +113,7 @@ func (s *Server) createMaintenanceSetupHandoff(w http.ResponseWriter, r *http.Re
 	})
 }
 
+// loopbackRequest checks whether a request originated from the local host.
 func loopbackRequest(r *http.Request) bool {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -119,6 +123,7 @@ func loopbackRequest(r *http.Request) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// redeemMaintenanceSetupHandoff validates and consumes a one-time Setup handoff code.
 func (s *Server) redeemMaintenanceSetupHandoff(w http.ResponseWriter, r *http.Request) {
 	// Setup reaches this endpoint through an authenticated HTTPS request over
 	// the verified SSH channel, connected to the local 127.0.0.1 HTTPS listener.
