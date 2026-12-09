@@ -156,7 +156,10 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte, serve
 		return "", errors.New("NATS authorization request is empty or oversized")
 	}
 
-	encrypted := !bytes.HasPrefix(payload, []byte("eyJ0"))
+	encrypted := a.encryptionKey != nil
+	if !encrypted && !bytes.HasPrefix(payload, []byte("eyJ")) {
+		return "", errors.New("encrypted NATS authorization request received without a configured XKey")
+	}
 	if encrypted && a.encryptionKey == nil {
 		return "", errors.New("encrypted NATS authorization request received without a configured XKey")
 	}
@@ -214,10 +217,6 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte, serve
 	if request.ConnectOptions.Name == "" || request.ConnectOptions.Name != request.ClientInformation.Name {
 		return "", errors.New("NATS authorization request does not preserve the client name")
 	}
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
