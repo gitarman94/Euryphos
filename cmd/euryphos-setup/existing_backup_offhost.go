@@ -17,6 +17,7 @@ import (
 const existingOffHostCopyRequestOverhead int64 = 1 << 20
 const existingOffHostCopyTransferTimeout = 30 * time.Minute
 
+// validOffHostDestinationLabel validates the label for an off-host backup destination.
 func validOffHostDestinationLabel(value string) bool {
 	value = strings.TrimSpace(value)
 	if len(value) < 3 || len(value) > 128 || !utf8.ValidString(value) {
@@ -30,6 +31,7 @@ func validOffHostDestinationLabel(value string) bool {
 	return true
 }
 
+// confirmExistingBackupOffHostCopy records and verifies an off-host copy of the deployment backup.
 func (a *setupApp) confirmExistingBackupOffHostCopy(w http.ResponseWriter, r *http.Request) {
 	if a.journal == nil {
 		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable; off-host verification cannot be recorded safely"})
