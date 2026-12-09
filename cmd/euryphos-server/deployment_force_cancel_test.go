@@ -92,10 +92,12 @@ func TestDeploymentForceCancelWaitsForAgentConfirmationAndIsIdempotent(t *testin
 		jobID, deviceID, natsJobForceCancelType).Scan(&messageID, &payload); err != nil {
 		t.Fatal(err)
 	}
-	control, err := decodeNATSJobForceCancelMessage([]byte(payload))
-	if err != nil || control.RequestID != requestID || control.JobID != jobID ||
-		control.DeviceID != deviceID || control.ClaimID != claimID || control.MessageID != messageID {
-		t.Fatalf("invalid persisted Force Cancel outbox message: %+v err=%v", control, err)
+	if readJSONText(t, json.RawMessage(payload), "request_id") != requestID ||
+		readJSONText(t, json.RawMessage(payload), "job_id") != jobID ||
+		readJSONText(t, json.RawMessage(payload), "device_id") != deviceID ||
+		readJSONText(t, json.RawMessage(payload), "claim_id") != claimID ||
+		readJSONText(t, json.RawMessage(payload), "message_id") != messageID {
+		t.Fatalf("invalid persisted Force Cancel outbox message: %s", payload)
 	}
 
 	replayed := performRequest(t, handler, http.MethodPost,
@@ -117,7 +119,7 @@ func TestDeploymentForceCancelWaitsForAgentConfirmationAndIsIdempotent(t *testin
 		DeviceID: deviceID, Outcome: "stopped", Detail: "Agent confirmed process termination.",
 		ReportedAt: time.Now().UTC(),
 	}
-	resultBytes, err := encodeNATSJobForceCancelResult(stopped)
+	resultBytes, err := json.Marshal(stopped)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +201,7 @@ func TestTaskDeploymentCancellationFansOutToActiveStepJobs(t *testing.T) {
 		DeviceID: deviceID, Outcome: "stopped", Detail: "Agent confirmed the Task step stopped.",
 		ReportedAt: time.Now().UTC(),
 	}
-	resultBytes, err := encodeNATSJobForceCancelResult(result)
+	resultBytes, err := json.Marshal(result)
 	if err != nil {
 		t.Fatal(err)
 	}
