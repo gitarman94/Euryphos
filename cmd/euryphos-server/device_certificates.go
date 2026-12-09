@@ -38,10 +38,12 @@ type deviceCertificateMetadata struct {
 	RevokedAt         *time.Time `json:"revoked_at,omitempty"`
 }
 
+// deviceCertificate registers the device certificate API routes.
 func (s *Server) deviceCertificate(auth func(http.HandlerFunc) http.HandlerFunc) http.HandlerFunc {
 	return auth(s.submitDeviceCertificateCSR)
 }
 
+// submitDeviceCertificateCSR accepts and validates an enrolled device certificate request.
 func (s *Server) submitDeviceCertificateCSR(w http.ResponseWriter, r *http.Request) {
 	deviceID := r.PathValue("id")
 	var in struct {
@@ -160,6 +162,7 @@ func (s *Server) submitDeviceCertificateCSR(w http.ResponseWriter, r *http.Reque
 	})
 }
 
+// deviceCertificateStatus returns the current certificate status for one device.
 func (s *Server) deviceCertificateStatus(w http.ResponseWriter, r *http.Request) {
 	deviceID := r.PathValue("id")
 	var metadata deviceCertificateMetadata
@@ -203,10 +206,12 @@ func (s *Server) deviceCertificateStatus(w http.ResponseWriter, r *http.Request)
 	write(w, http.StatusOK, metadata)
 }
 
+// issueEndpointDeviceCertificate issues a device certificate using the configured lifetime.
 func issueEndpointDeviceCertificate(deviceID string, csrPEM []byte, now time.Time) ([]byte, error) {
 	return issueEndpointDeviceCertificateWithLifetime(deviceID, csrPEM, now, defaultEndpointDeviceCertificateLifetime)
 }
 
+// issueEndpointDeviceCertificateWithLifetime issues a device certificate for the requested lifetime.
 func issueEndpointDeviceCertificateWithLifetime(deviceID string, csrPEM []byte, now time.Time, lifetime time.Duration) ([]byte, error) {
 	identity := pki.Identity{Purpose: pki.PurposeEndpointDevice, Service: "agent", NodeID: deviceID}
 	if err := identity.Validate(); err != nil {
@@ -246,6 +251,7 @@ func issueEndpointDeviceCertificateWithLifetime(deviceID string, csrPEM []byte, 
 	return chain, nil
 }
 
+// inspectIssuedEndpointCertificate validates an issued endpoint certificate and its identity.
 func inspectIssuedEndpointCertificate(deviceID string, chainPEM []byte) (deviceCertificateMetadata, error) {
 	metadata := deviceCertificateMetadata{DeviceID: deviceID, Status: "issued"}
 	if len(chainPEM) == 0 || len(chainPEM) > pki.MaxPEMBytes {
@@ -304,6 +310,7 @@ func (s *Server) endpointDeviceCertificateIssuer(ctx context.Context) (deviceCer
 	}, nil
 }
 
+// endpointDeviceCertificateLifetime returns the configured endpoint certificate lifetime.
 func (s *Server) endpointDeviceCertificateLifetime(ctx context.Context) (time.Duration, error) {
 	lifetime := defaultEndpointDeviceCertificateLifetime
 	if s.config != nil {
@@ -314,6 +321,7 @@ func (s *Server) endpointDeviceCertificateLifetime(ctx context.Context) (time.Du
 	return lifetime, nil
 }
 
+// endpointDeviceCertificateRenewalWindow returns the configured endpoint certificate renewal window.
 func (s *Server) endpointDeviceCertificateRenewalWindow(ctx context.Context) (time.Duration, error) {
 	window := defaultDeviceCertificateRenewalWindow
 	if s.config != nil {
