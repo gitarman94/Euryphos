@@ -73,7 +73,8 @@ The Server remains authoritative for TTL. The Agent persists received work befor
 
 - Keep `jobs/job_targets/job_alerts` as the transitional execution substrate. First-class objects must link to it until a tested replacement preserves delivery expiry, acceptance, results/progress and Force Cancel.
 - **Implemented:** first-class Instructions with numbered revisions, explicit dispatch, immutable target provenance, audit history and a Console workspace.
-- **Remaining:** Actions catalog, Tasks, Policies, Deployments and Results; durable policy/result lifecycle; shared revisions and device-level history; broader Console restructuring. Policy language/runtime remains owner-deferred.
+- **Partially advanced:** Per-device execution results are now exposed through an administrator-only paginated API and Console view, backed by the existing `job_targets` records. This is transitional visibility, not a separate first-class Results lifecycle.
+- **Remaining:** Actions catalog, Tasks, Policies, Deployments, first-class Results with durable history, shared revisions and device-level history, and broader Console restructuring. Policy language/runtime remains owner-deferred.
 - Server schema initialization remains in Go (currently schema v24 after the delivery-signer removal). Preserve the additive upgrade path and existing data; no separate migration SQL file.
 
 ### P0.5 — Correct PKI and certificate lifecycle defaults
