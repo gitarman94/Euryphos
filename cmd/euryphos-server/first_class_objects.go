@@ -153,8 +153,8 @@ func (s *Server) listQuestions(w http.ResponseWriter, r *http.Request) {
 	items := make([]map[string]any, 0)
 	for rows.Next() {
 		var id, name, description, actor, created, updated string
-		var latest, steps int64
-		if err := rows.Scan(&id, &name, &description, &actor, &created, &updated, &latest, &steps); err != nil {
+		var latest int64
+		if err := rows.Scan(&id, &name, &description, &actor, &created, &updated, &latest); err != nil {
 			write(w, http.StatusInternalServerError, response{"error": "question_list_failed"})
 			return
 		}
