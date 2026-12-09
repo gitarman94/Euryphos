@@ -114,6 +114,7 @@ func loadAgentAPIMTLSConfigFromStoreWithHandshakeRefresh(store *pki.ProtectedSto
 	return config, nil
 }
 
+// loadMasterBrowserTLSConfig loads the protected Master HTTPS certificate and key.
 func loadMasterBrowserTLSConfig(serverName string, now time.Time) (*tls.Config, error) {
 	store, err := newProtectedServicePKIStore()
 	if err != nil {
@@ -229,12 +230,14 @@ func validateBrowserRevocationIfInternal(store *pki.ProtectedStore, certPEM, key
 	return nil
 }
 
+// wipeTLSMaterial clears sensitive TLS material from the supplied byte slice.
 func wipeTLSMaterial(value []byte) {
 	for i := range value {
 		value[i] = 0
 	}
 }
 
+// loadDeviceCertificateRevocationMaterial loads the protected device certificate issuer and CRL.
 func loadDeviceCertificateRevocationMaterial() ([]byte, []byte, error) {
 	store, err := newProtectedServicePKIStore()
 	if err != nil {
