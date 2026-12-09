@@ -119,3 +119,40 @@ Keep these choices open until the owner decides:
 - Formal assurance target, numeric performance/availability SLOs and supported remote topology.
 
 Do not infer approval from implementation, proposed text or an assistant recommendation. Continue work that does not depend on an open decision; do not invent defaults.
+
+
+---
+
+## Incremental development and GitHub checkpointing
+
+**Effective 2026-12-09: GitHub is the durable work record.** Code or implementation status must not exist only in a conversation or temporary working environment.
+
+For each issue or coherent workstream:
+
+1. Start from the latest `main` and create a dedicated branch. Use names such as `fix/issue-123-short-description`, `feature/issue-123-short-description` or `chore/short-description`.
+2. Commit and push each coherent implementation increment to that branch. Do not wait until the full issue is complete; checkpoint before changing workstreams or ending a session.
+3. Keep tests and relevant documentation with the increment. Never report code as retained until its commit is present on GitHub.
+4. Update the GitHub issue after each checkpoint with the commit SHA/link, delivered scope, validation performed and result, known gaps/blockers, and the exact next step.
+5. Open or update a draft PR once a coherent increment can be reviewed. Keep incomplete work in the draft PR/branch; do not merge it merely to preserve it.
+6. When Server and Agent both change, use separate branches and PRs in their respective repositories, with reciprocal links and a shared issue/progress record.
+7. Do not delete or overwrite an unfinished checkpoint branch. Avoid rewriting pushed history. If work is superseded, record why and where its replacement lives.
+8. Complete the acceptance criteria and required validation before merging. After the merge is verified on `main`, close the completed issue and delete the temporary work branch. Retain unresolved branches and issues until completion or an explicit decision to abandon them.
+
+A useful checkpoint is independently resumable: it identifies what changed, what is tested, what remains, what must not be assumed, and the next concrete action. `main` remains the integration baseline; branches and draft PRs preserve work in progress.
+
+## Initial FOSS component assessment
+
+This is a first-pass review of the Server and Agent source trees on 2026-12-09, not approval to replace components. Preserve Euryphos's Go-first implementation, NATS device-control path, SQLite persistence and security boundaries unless a measured prototype proves a safer/simpler alternative.
+
+| Area | Candidate | Fit and disposition |
+|---|---|---|
+| Host metrics and basic inventory | [gopsutil](https://github.com/shirou/gopsutil) (BSD-3-Clause) | **Good pilot candidate.** It is a Go library with cross-platform CPU, memory, disk, host, process and network APIs. It may reduce platform-specific code for common metrics. It does not replace all Euryphos facts: BIOS, SMBIOS identity, chassis, directory/OU, DHCP lease detail and other vendor/OS-specific facts still require native sources or separate validation. Compare field coverage and errors before replacing collectors. |
+| Rich cross-platform instrumentation | [osquery](https://github.com/osquery/osquery) (Apache-2.0 OR GPL-2.0-only) | **Strongest inventory candidate.** It exposes OS data through SQL tables on Windows, macOS and Linux, including processes, hardware, kernel and network information. It could eliminate or reduce a meaningful portion of custom collection code. It is a separate runtime/daemon with packaging, service, resource, update and extension considerations, so treat it as an optional measured pilot—not an automatic dependency or a replacement for Euryphos identity and transport. |
+| Full fleet-management platform | [Fleet](https://github.com/fleetdm/fleet) | **Reference product, not an embedded component.** Fleet's free version is MIT-licensed and its broader project is open-core; it is built on osquery. It already covers substantial device inventory and query management, but adopting it as the control plane would duplicate or replace the Euryphos Console, API, device identity, authorization, NATS workflows and data model. Do not bolt it onto Euryphos as a second management server. |
+| Internal certificate authority | [Smallstep step-ca](https://smallstep.com/docs/step-ca/) | **Not a drop-in for the current PKI/revocation design.** Its own documentation describes passive revocation as the normal model and its CRL support as experimental/limited. Euryphos requires protected CRL lifecycle/distribution and fail-closed validation at each relevant TLS boundary. A future issuer-only evaluation is possible, but it must not weaken runtime revocation enforcement or the required certificate identity/purpose checks. |
+| Remote execution/configuration management | [Salt](https://docs.saltproject.io/salt/user-guide/en/latest/topics/overview.html) | **Poor fit.** Salt is a Python-based master/minion remote-execution and configuration-management system with its own communications model. Replacing Euryphos's Agent/NATS workflows with it would conflict with the Go-first and outbound-only per-device NATS architecture rather than simplify one isolated component. |
+
+NATS, SQLite and the existing Go libraries for NATS credentials/messaging and age encryption are already mature FOSS building blocks. They are not candidates for replacement merely to reduce line count. Euryphos-specific authorization, audit semantics, durable work acceptance, exact rollback/recovery and device identity remain application requirements; a generic deployment or fleet tool does not provide an equivalent drop-in implementation.
+
+**First evaluation:** issue [#137](https://github.com/gitarman94/Euryphos/issues/137) compares gopsutil and osquery against the existing Agent inventory contract. No runtime dependency or collector replacement is approved until field parity, resource/package cost, error semantics, supported-platform behavior and license obligations are measured. Keep native fallback behavior during any prototype.
+
