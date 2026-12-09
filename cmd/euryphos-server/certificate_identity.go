@@ -48,6 +48,7 @@ const (
 	maxTrustedRoots        = 16
 )
 
+// profileForCertificatePurpose returns the certificate profile required for the requested purpose.
 func profileForCertificatePurpose(purpose certificatePurpose) (certificatePurposeProfile, error) {
 	switch purpose {
 	case certificatePurposeBrowserHTTPS:
@@ -165,6 +166,7 @@ func validateCertificateForPurpose(certPEM, keyPEM, rootsPEM []byte, purpose cer
 	return leaf, nil
 }
 
+// parseCertificatePEM parses a PEM value containing exactly one certificate.
 func parseCertificatePEM(data []byte, limit int, label string) ([]*x509.Certificate, error) {
 	if len(data) == 0 || len(data) > maxCertificatePEMBytes {
 		return nil, fmt.Errorf("%s is empty or exceeds the size limit", label)
@@ -196,6 +198,7 @@ func parseCertificatePEM(data []byte, limit int, label string) ([]*x509.Certific
 	return certificates, nil
 }
 
+// certificateHasExactURISAN checks whether a certificate contains the exact expected URI SAN.
 func certificateHasExactURISAN(cert *x509.Certificate, expected string) bool {
 	for _, uri := range cert.URIs {
 		if uri != nil && uri.String() == expected {
@@ -205,6 +208,7 @@ func certificateHasExactURISAN(cert *x509.Certificate, expected string) bool {
 	return false
 }
 
+// validateCertificatePrivateKeyStrength validates certificate key compatibility and minimum strength.
 func validateCertificatePrivateKeyStrength(privateKey any) error {
 	switch key := privateKey.(type) {
 	case *rsa.PrivateKey:
