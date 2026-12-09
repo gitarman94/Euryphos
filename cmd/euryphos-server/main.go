@@ -442,6 +442,10 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("GET /api/v1/tasks", s.admin(s.listTasks))
 	mux.HandleFunc("POST /api/v1/tasks", s.admin(s.createTask))
 	mux.HandleFunc("GET /api/v1/tasks/{id}", s.admin(s.getTask))
+	mux.HandleFunc("GET /api/v1/policies", s.admin(s.listPolicies))
+	mux.HandleFunc("POST /api/v1/policies", s.admin(s.createPolicy))
+	mux.HandleFunc("GET /api/v1/policies/{id}", s.admin(s.getPolicy))
+	mux.HandleFunc("POST /api/v1/policies/{id}/revisions", s.admin(s.createPolicyRevision))
 	mux.HandleFunc("POST /api/v1/tasks/{id}/revisions", s.admin(s.createTaskRevision))
 	mux.HandleFunc("GET /api/v1/instructions", s.admin(s.listInstructions))
 	mux.HandleFunc("POST /api/v1/instructions", s.admin(s.createInstruction))
@@ -1042,6 +1046,25 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_task_revision_steps_question ON task_revision_steps(question_revision_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_task_revision_steps_action ON task_revision_steps(action_revision_id)`,
+		`CREATE TABLE IF NOT EXISTS policies (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			description TEXT NOT NULL DEFAULT '',
+			created_by TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE TABLE IF NOT EXISTS policy_revisions (
+			id TEXT PRIMARY KEY,
+			policy_id TEXT NOT NULL REFERENCES policies(id) ON DELETE RESTRICT,
+			revision_number INTEGER NOT NULL CHECK(revision_number>0),
+			definition_json TEXT NOT NULL DEFAULT '{}',
+			created_by TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			UNIQUE(policy_id,revision_number),
+			UNIQUE(policy_id,id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_policy_revisions_history ON policy_revisions(policy_id,revision_number DESC)`,
 		`CREATE TABLE IF NOT EXISTS job_targets (
 			job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
 			device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
@@ -1201,6 +1224,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (25)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (26)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (27)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (28)`,
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
