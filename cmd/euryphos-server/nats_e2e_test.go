@@ -361,6 +361,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		authIssuer.Wipe()
 		t.Fatalf("parse test Master certificate: %v", err)
 	}
+	intermediateTestCertificate := mustParseTestCertificate(t, intermediateCertificate)
 	currentCRL := initialDeviceCRL
 	server := &Server{
 		db: db,
@@ -372,7 +373,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 			if ctx == nil || len(chain) < 2 || chain[0] == nil || chain[1] == nil {
 				return errors.New("Master client certificate chain is incomplete")
 			}
-			if !bytes.Equal(chain[0].Raw, masterLeafCertificate.Raw) || !bytes.Equal(chain[1].Raw, mustParseTestCertificate(t, intermediateCertificate).Raw) {
+			if !bytes.Equal(chain[0].Raw, masterLeafCertificate.Raw) || !bytes.Equal(chain[1].Raw, intermediateTestCertificate.Raw) {
 				return errors.New("presented certificate is not the active test Master identity")
 			}
 			leafPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: chain[0].Raw})
