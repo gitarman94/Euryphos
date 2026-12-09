@@ -78,6 +78,7 @@ type connectRequest struct {
 	KeyPassphrase  string `json:"key_passphrase"`
 }
 
+// validSSHUsername validates the SSH username for a Setup target.
 func validSSHUsername(username string) bool {
 	if len(username) < 1 || len(username) > 128 || strings.HasPrefix(username, "-") {
 		return false
@@ -91,6 +92,7 @@ func validSSHUsername(username string) bool {
 	return true
 }
 
+// connectTarget connects to a remote Setup target using verified SSH.
 func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 	a.mu.Lock()
 	if a.installing {
@@ -170,6 +172,7 @@ func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 	return state, nil
 }
 
+// buildAuthMethods builds the configured SSH authentication methods.
 func buildAuthMethods(req connectRequest) ([]ssh.AuthMethod, io.Closer, error) {
 	switch req.AuthMethod {
 	case "password":
@@ -221,6 +224,7 @@ func buildAuthMethods(req connectRequest) ([]ssh.AuthMethod, io.Closer, error) {
 	}
 }
 
+// dialSSH opens an SSH connection to the target.
 func dialSSH(address string, config *ssh.ClientConfig) (*ssh.Client, error) {
 	conn, err := net.DialTimeout("tcp", address, 10*time.Second)
 	if err != nil {
@@ -236,6 +240,7 @@ func dialSSH(address string, config *ssh.ClientConfig) (*ssh.Client, error) {
 	return ssh.NewClient(clientConn, chans, reqs), nil
 }
 
+// knownHostCallback verifies the target host key against the known-hosts store.
 func (a *setupApp) knownHostCallback() (ssh.HostKeyCallback, *string) {
 	var verifiedFingerprint string
 	callback, err := knownhosts.New(a.knownHostsPath)
@@ -262,6 +267,7 @@ func (a *setupApp) knownHostCallback() (ssh.HostKeyCallback, *string) {
 	}, &verifiedFingerprint
 }
 
+// approvePendingHostKey records an explicitly approved target host key.
 func (a *setupApp) approvePendingHostKey(fingerprint string) error {
 	a.mu.Lock()
 	pending := a.pending
@@ -327,6 +333,7 @@ func (a *setupApp) approvePendingHostKey(fingerprint string) error {
 	a.mu.Unlock()
 	return nil
 }
+// classifySetupTarget classifies the remote host for supported Setup operations.
 func classifySetupTarget(id, version string, hasSystemd, hasAPT, hasDNF bool, selinuxMode string) (osName, packageManager string, err error) {
 	id = strings.ToLower(strings.TrimSpace(id))
 	version = strings.TrimSpace(version)
@@ -368,6 +375,7 @@ func classifySetupTarget(id, version string, hasSystemd, hasAPT, hasDNF bool, se
 	}
 }
 
+// inspectTarget collects the remote host facts required by Setup.
 func inspectTarget(client *ssh.Client, host string, port int, username string) (targetState, bool, error) {
 	command := "set -eu; " +
 		"printf '__EURYPHOS_UID__='; id -u; " +
@@ -577,6 +585,7 @@ fi
 printf '__EURYPHOS_PACKAGE_MANAGER__=%s\n' "$package_manager"
 printf '__EURYPHOS_PACKAGE_MIRRORS__=%s\n' "$package_mirrors"
 printf '__EURYPHOS_PACKAGE_DETAIL__=%s\n' "$package_detail"`
+// inspectTargetPreflight runs the read-only preflight checks for a Setup target.
 func inspectTargetPreflight(client *ssh.Client, state *targetState, useSudo, verifyMirrors bool, sourceSHA string) error {
 	prefix := ""
 	if useSudo {
@@ -597,6 +606,7 @@ func inspectTargetPreflight(client *ssh.Client, state *targetState, useSudo, ver
 	return parseTargetPreflight(output, state)
 }
 
+// parseTargetPreflight parses and validates the remote preflight response.
 func parseTargetPreflight(output string, state *targetState) error {
 	parseInt := func(marker string) (int, error) {
 		value := captureValue(output, marker)
@@ -647,6 +657,7 @@ func parseTargetPreflight(output string, state *targetState) error {
 	return nil
 }
 
+// validateBasicInstallTarget checks whether a target meets the basic installation requirements.
 func validateBasicInstallTarget(state targetState) error {
 	if !state.HTTPSPortAvailable {
 		return fmt.Errorf("configured Euryphos HTTPS port %d is already in use on the target; stop the conflicting listener or configure a different HTTPS port", state.HTTPSPort)
@@ -664,6 +675,7 @@ func validateBasicInstallTarget(state targetState) error {
 	return nil
 }
 
+// captureValue extracts one named value from captured command output.
 func captureValue(output, marker string) string {
 	for _, line := range strings.Split(output, string([]byte{10})) {
 		if strings.HasPrefix(line, marker) {
@@ -673,6 +685,7 @@ func captureValue(output, marker string) string {
 	return ""
 }
 
+// remoteOutput returns normalized output from a remote command.
 func remoteOutput(client *ssh.Client, command string) (string, error) {
 	session, err := client.NewSession()
 	if err != nil {
@@ -691,6 +704,7 @@ func remoteOutput(client *ssh.Client, command string) (string, error) {
 	return stdout.String(), nil
 }
 
+// closeTargetLocked closes the target SSH connection while holding its state lock.
 func (a *setupApp) closeTargetLocked() {
 	a.plan = nil
 	a.handoff = nil
@@ -701,6 +715,7 @@ func (a *setupApp) closeTargetLocked() {
 	}
 }
 
+// wipe clears sensitive bytes from memory.
 func wipe(value []byte) {
 	for i := range value {
 		value[i] = 0
