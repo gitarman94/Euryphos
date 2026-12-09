@@ -1092,6 +1092,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			step_type TEXT NOT NULL CHECK(step_type IN ('question','action')),
 			question_revision_id TEXT REFERENCES question_revisions(id) ON DELETE RESTRICT,
 			action_revision_id TEXT REFERENCES action_revisions(id) ON DELETE RESTRICT,
+			action_payload_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(action_payload_json)),
 			PRIMARY KEY(task_revision_id,step_number),
 			CHECK((step_type='question' AND question_revision_id IS NOT NULL AND action_revision_id IS NULL) OR
 				(step_type='action' AND action_revision_id IS NOT NULL AND question_revision_id IS NULL))
@@ -1405,6 +1406,9 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if err := migrateTaskExecution(ctx, tx); err != nil {
 		return err
 	}
+	if err := migrateTaskActionPayload(ctx, tx); err != nil {
+		return err
+	}
  	if err := seedActionCatalog(ctx, tx); err != nil {
 		return err
 	}
@@ -1609,7 +1613,7 @@ func dropDeliverySignerColumn(ctx context.Context, tx *sql.Tx) error {
 
 // ensureTableColumn adds a missing column to an existing database table.
 func ensureTableColumn(ctx context.Context, tx *sql.Tx, tableName, columnName, definition string) error {
-	if tableName != "devices" && tableName != "device_network_interfaces" && tableName != "job_targets" && tableName != "admin_sessions" && tableName != "users" && tableName != "device_certificate_rotations" && tableName != "instruction_revisions" {
+	if tableName != "devices" && tableName != "device_network_interfaces" && tableName != "job_targets" && tableName != "admin_sessions" && tableName != "users" && tableName != "device_certificate_rotations" && tableName != "instruction_revisions" && tableName != "task_revision_steps" {
 		return errors.New("unsupported migration table")
 	}
 	rows, err := tx.QueryContext(ctx, "PRAGMA table_info("+tableName+")")
