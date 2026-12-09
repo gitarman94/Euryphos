@@ -72,6 +72,9 @@ type setupPKIAuditEvent struct {
 	TargetHost string `json:"target_host"`
 	HostKeyFingerprint string `json:"host_key_fingerprint"`
 	Slot string `json:"slot,omitempty"`
+	DeviceID string `json:"device_id,omitempty"`
+	RotationID string `json:"rotation_id,omitempty"`
+	ReplacementFingerprintSHA256 string `json:"replacement_fingerprint_sha256,omitempty"`
 	SerialNumber string `json:"serial_number,omitempty"`
 	FingerprintSHA256 string `json:"fingerprint_sha256,omitempty"`
 	ReasonCode int `json:"reason_code,omitempty"`

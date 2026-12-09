@@ -204,6 +204,7 @@ func (a *setupApp) listPKIRevocationOperations(w http.ResponseWriter,r *http.Req
 	views:=make([]setupPKIRevocationOperationView,0,len(records))
 	now:=time.Now().UTC()
 	for _,record:=range records {
+		if record.Slot == "endpoint-device" { continue }
 		view:=setupPKIRevocationOperationView{setupPKIRevocationRecord:record}
 		if record.State=="approval_pending" && record.ExpiresAt.After(now) {
 			_,phrase,_,err:=setupPKIRevocationApprovalMaterial(setupPKIRevocationDigestPayload{
@@ -224,6 +225,7 @@ func (a *setupApp) approvePKIRevocation(w http.ResponseWriter,r *http.Request) {
 	if err:=decodeSetupPKIJSON(r.Body,&request); err!=nil { writeSetupPKIError(w,http.StatusBadRequest,err); return }
 	record,ok:=a.revocationJournal.get(request.OperationID)
 	if !ok { writeSetupPKIError(w,http.StatusNotFound,errors.New("revocation review was not found")); return }
+	if record.Slot == "endpoint-device" { writeSetupPKIError(w,http.StatusConflict,errors.New("use the endpoint certificate retirement workflow for this operation")); return }
 	now:=time.Now().UTC()
 	if record.State!="approval_pending" || !record.ExpiresAt.After(now) {
 		writeSetupPKIError(w,http.StatusConflict,errors.New("revocation review is no longer pending or has expired")); return
@@ -272,6 +274,7 @@ func (a *setupApp) executePKIRevocation(w http.ResponseWriter,r *http.Request) {
 	var request setupPKIRevocationOperationRequest
 	if err:=decodeSetupPKIJSON(r.Body,&request); err!=nil { writeSetupPKIError(w,http.StatusBadRequest,err); return }
 	record,ok:=a.revocationJournal.get(request.OperationID)
+	if ok && record.Slot == "endpoint-device" { writeSetupPKIError(w,http.StatusConflict,errors.New("use the endpoint certificate retirement workflow for this operation")); return }
 	if !ok || record.State!="approved" { writeSetupPKIError(w,http.StatusConflict,errors.New("an explicitly approved revocation operation is required")); return }
 	now:=time.Now().UTC()
 	if !record.ExpiresAt.After(now) { writeSetupPKIError(w,http.StatusConflict,errors.New("approved revocation review expired; create a new review")); return }
@@ -378,6 +381,7 @@ func (a *setupApp) inspectPKIRevocation(w http.ResponseWriter,r *http.Request) {
 	if err:=decodeSetupPKIJSON(r.Body,&request); err!=nil { writeSetupPKIError(w,http.StatusBadRequest,err); return }
 	record,ok:=a.revocationJournal.get(request.OperationID)
 	if !ok { writeSetupPKIError(w,http.StatusNotFound,errors.New("revocation operation was not found")); return }
+	if record.Slot == "endpoint-device" { writeSetupPKIError(w,http.StatusConflict,errors.New("use the endpoint certificate retirement workflow for this operation")); return }
 	if record.State=="cancelled" { writeSetupPKIJSON(w,http.StatusOK,record); return }
 	if record.State=="completed" {
 		if record.CentralAuditPhase == "" {
@@ -440,6 +444,10 @@ func decimalGreaterThan(candidate,baseline string) bool {
 func (a *setupApp) cancelPKIRevocation(w http.ResponseWriter,r *http.Request) {
 	var request setupPKIRevocationOperationRequest
 	if err:=decodeSetupPKIJSON(r.Body,&request); err!=nil { writeSetupPKIError(w,http.StatusBadRequest,err); return }
+	if existing, ok := a.revocationJournal.get(request.OperationID); ok && existing.Slot == "endpoint-device" {
+		writeSetupPKIError(w,http.StatusConflict,errors.New("use the endpoint certificate retirement workflow for this operation"))
+		return
+	}
 	if err:=a.revocationJournal.update(request.OperationID,func(record *setupPKIRevocationRecord)error{
 		if record.State!="approval_pending" { return errors.New("only a pending revocation review can be cancelled") }
 		record.State="cancelled"; record.Detail="The operator cancelled this review before approval; no remote mutation occurred."

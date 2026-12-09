@@ -25,6 +25,11 @@ func setupPKIRevocationAuditEvent(record setupPKIRevocationRecord, phase, outcom
 		ReasonCode: record.ReasonCode, PriorCRLNumber: record.ExpectedCRLNumber,
 		OccurredAt: occurredAt.UTC().Format(time.RFC3339Nano), Outcome: outcome,
 	}
+	if record.Slot == "endpoint-device" {
+		event.DeviceID = record.DeviceID
+		event.RotationID = record.RotationID
+		event.ReplacementFingerprintSHA256 = record.ReplacementFingerprint
+	}
 	if outcome == "success" {
 		event.ResultCRLNumber = record.ResultCRLNumber
 	}

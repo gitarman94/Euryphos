@@ -17,7 +17,7 @@ import (
 
 const (
 	setupPKIRevocationJournalVersion = 1
-	setupPKIRevocationJournalMaxBytes = 256 << 10
+	setupPKIRevocationJournalMaxBytes = 1 << 20
 	setupPKIRevocationJournalMaxRecords = 40
 )
 
@@ -25,9 +25,16 @@ type setupPKIRevocationRecord struct {
 	OperationID string `json:"operation_id"`
 	Target setupOperationTarget `json:"target"`
 	Slot string `json:"slot"`
+	DeviceID string `json:"device_id,omitempty"`
+	RotationID string `json:"rotation_id,omitempty"`
+	CertificateChainPEM string `json:"certificate_chain_pem,omitempty"`
+	ReplacementFingerprint string `json:"replacement_fingerprint_sha256,omitempty"`
+	FinalizedAt string `json:"finalized_at,omitempty"`
+	RollbackDeadline string `json:"rollback_deadline,omitempty"`
 	SerialNumber string `json:"serial_number"`
 	FingerprintSHA256 string `json:"fingerprint_sha256"`
 	ExpectedCRLNumber string `json:"expected_crl_number"`
+	ExpectedRevokedCount int `json:"expected_revoked_count,omitempty"`
 	ReasonCode int `json:"reason_code"`
 	ReviewDigestSHA256 string `json:"review_digest_sha256"`
 	ApprovalPhraseSHA256 string `json:"approval_phrase_sha256"`
@@ -121,6 +128,29 @@ func validateSetupPKIRevocationRecord(record setupPKIRevocationRecord) error {
 		return errors.New("invalid revocation target binding")
 	}
 	if !validSetupRevocationSlot(record.Slot) { return errors.New("unsupported revocation certificate slot") }
+	if record.Slot == "endpoint-device" {
+		if !validSetupUUID(record.DeviceID) || !validSetupUUID(record.RotationID) ||
+			len(record.CertificateChainPEM) == 0 || len(record.CertificateChainPEM) > 64<<10 ||
+			!validSetupFingerprint(record.ReplacementFingerprint) ||
+			strings.EqualFold(record.FingerprintSHA256, record.ReplacementFingerprint) ||
+			record.FinalizedAt == "" || record.RollbackDeadline == "" ||
+			record.ExpectedRevokedCount < 0 || record.ExpectedRevokedCount > 1000000 {
+			return errors.New("endpoint retirement record is missing its finalized public certificate evidence")
+		}
+		evidence := setupEndpointCertificateRetirementEvidence{
+			Status: "eligible", DeviceID: record.DeviceID, RotationID: record.RotationID,
+			PreviousCertificatePEM: record.CertificateChainPEM, PreviousSerialNumber: record.SerialNumber,
+			PreviousFingerprint: record.FingerprintSHA256, ReplacementFingerprint: record.ReplacementFingerprint,
+			FinalizedAt: record.FinalizedAt, RollbackDeadline: record.RollbackDeadline,
+		}
+		if err := validateEndpointCertificateRetirementEvidence(evidence, record.DeviceID, record.RotationID, time.Now().UTC()); err != nil {
+			return fmt.Errorf("invalid endpoint retirement evidence: %w", err)
+		}
+	} else if record.DeviceID != "" || record.RotationID != "" || record.CertificateChainPEM != "" ||
+		record.ReplacementFingerprint != "" || record.FinalizedAt != "" || record.RollbackDeadline != "" ||
+		record.ExpectedRevokedCount != 0 {
+		return errors.New("non-endpoint revocation record contains endpoint retirement metadata")
+	}
 	serial,ok:=new(big.Int).SetString(strings.TrimSpace(record.SerialNumber),16)
 	if !ok || serial.Sign()<=0 || len(serial.Bytes())>20 { return errors.New("invalid revocation certificate serial") }
 	if !validSetupFingerprint(record.FingerprintSHA256) || !validSetupFingerprint(record.ReviewDigestSHA256) ||
@@ -161,7 +191,7 @@ func validateSetupPKIRevocationRecord(record setupPKIRevocationRecord) error {
 // validSetupRevocationSlot validates the protected PKI slot used for revocation.
 func validSetupRevocationSlot(slot string) bool {
 	switch slot {
-	case "master-browser","master-nats-client","nats-server","nats-cluster-client":
+	case "master-browser","master-nats-client","nats-server","nats-cluster-client","endpoint-device":
 		return true
 	default:
 		return false

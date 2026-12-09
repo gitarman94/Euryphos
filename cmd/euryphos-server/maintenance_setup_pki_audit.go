@@ -18,7 +18,8 @@ import (
 var (
 	maintenancePKIAuditOperationPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 	maintenancePKIAuditFingerprintPattern = regexp.MustCompile(`^[a-fA-F0-9]{64}$`)
-	maintenancePKIAuditSerialPattern = regexp.MustCompile(`^[a-fA-F0-9]{1,40}$`)
+	maintenancePKIAuditSerialPattern = regexp.MustCompile("^[a-fA-F0-9]{1,40}$")
+	maintenancePKIAuditUUIDPattern = regexp.MustCompile("^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$")
 )
 
 type maintenancePKIAuditEvent struct {
@@ -29,6 +30,9 @@ type maintenancePKIAuditEvent struct {
 	TargetHost         string `json:"target_host"`
 	HostKeyFingerprint string `json:"host_key_fingerprint"`
 	Slot               string `json:"slot,omitempty"`
+	DeviceID           string `json:"device_id,omitempty"`
+	RotationID         string `json:"rotation_id,omitempty"`
+	ReplacementFingerprintSHA256 string `json:"replacement_fingerprint_sha256,omitempty"`
 	SerialNumber       string `json:"serial_number,omitempty"`
 	FingerprintSHA256  string `json:"fingerprint_sha256,omitempty"`
 	ReasonCode         int    `json:"reason_code,omitempty"`
@@ -82,6 +86,16 @@ func validateMaintenancePKIAuditEvent(event maintenancePKIAuditEvent) error {
 			!validMaintenancePKIAuditPositiveDecimal(event.PriorCRLNumber, false) {
 			return errors.New("invalid certificate revocation audit metadata")
 		}
+		if event.Slot == "endpoint-device" {
+			if !maintenancePKIAuditUUIDPattern.MatchString(event.DeviceID) ||
+				!maintenancePKIAuditUUIDPattern.MatchString(event.RotationID) ||
+				!maintenancePKIAuditFingerprintPattern.MatchString(event.ReplacementFingerprintSHA256) ||
+				strings.EqualFold(event.FingerprintSHA256, event.ReplacementFingerprintSHA256) {
+				return errors.New("endpoint certificate retirement audit metadata is incomplete")
+			}
+		} else if event.DeviceID != "" || event.RotationID != "" || event.ReplacementFingerprintSHA256 != "" {
+			return errors.New("non-endpoint certificate audit contains endpoint retirement metadata")
+		}
 	case "crl.initialization":
 		if event.Slot != "" || event.SerialNumber != "" || event.FingerprintSHA256 != "" ||
 			event.ReasonCode != 0 || event.PriorCRLNumber != "0" {
@@ -126,7 +140,7 @@ func validMaintenancePKIAuditSerial(value string) bool {
 // validMaintenancePKIAuditSlot validates a protected certificate slot name.
 func validMaintenancePKIAuditSlot(value string) bool {
 	switch value {
-	case "master-browser", "master-nats-client", "nats-server", "nats-cluster-client":
+	case "master-browser", "master-nats-client", "nats-server", "nats-cluster-client", "endpoint-device":
 		return true
 	default:
 		return false
@@ -150,6 +164,9 @@ func sameMaintenancePKIAuditOperation(start maintenancePKIAuditEvent, next maint
 		start.TargetHost == next.TargetHost &&
 		start.HostKeyFingerprint == next.HostKeyFingerprint &&
 		start.Slot == next.Slot &&
+		start.DeviceID == next.DeviceID &&
+		start.RotationID == next.RotationID &&
+		strings.EqualFold(start.ReplacementFingerprintSHA256, next.ReplacementFingerprintSHA256) &&
 		strings.EqualFold(start.SerialNumber, next.SerialNumber) &&
 		strings.EqualFold(start.FingerprintSHA256, next.FingerprintSHA256) &&
 		start.ReasonCode == next.ReasonCode &&
@@ -317,6 +334,8 @@ func (s *Server) submitMaintenancePKIAudit(w http.ResponseWriter, r *http.Reques
 		"master_node_id": masterNodeID, "target_host": event.TargetHost,
 		"host_key_fingerprint": event.HostKeyFingerprint, "slot": event.Slot,
 		"serial_number": strings.ToUpper(event.SerialNumber), "fingerprint_sha256": strings.ToUpper(event.FingerprintSHA256),
+		"device_id": event.DeviceID, "rotation_id": event.RotationID,
+		"replacement_fingerprint_sha256": strings.ToUpper(event.ReplacementFingerprintSHA256),
 		"reason_code": event.ReasonCode, "prior_crl_number": event.PriorCRLNumber,
 		"result_crl_number": event.ResultCRLNumber, "occurred_at": event.OccurredAt,
 	}

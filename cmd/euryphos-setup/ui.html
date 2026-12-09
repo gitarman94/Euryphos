@@ -300,6 +300,28 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 </div>
 <div id="pki-revocation-operation-status" class="notice hidden"></div>
 <div id="pki-revocation-operations" class="notice">No revocation operations loaded.</div>
+<hr>
+<h2>Endpoint certificate retirement</h2>
+<p class="help">Retire the previous Agent device certificate only after the Server reports the rotation finalized. Setup retrieves the original certificate chain over the verified SSH connection and rechecks that same Server evidence, the target and CRL before approval and execution.</p>
+<div class="notice warn">This permanently adds the previous device certificate serial to the signed internal CRL. It does not replace or alter the Agent's active certificate/private key, and it does not terminate established TLS or NATS sessions.</div>
+<div class="grid">
+ <div class="field"><label for="pki-endpoint-retirement-device-id">Device ID</label><input id="pki-endpoint-retirement-device-id" maxlength="36" autocomplete="off" spellcheck="false" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></div>
+ <div class="field"><label for="pki-endpoint-retirement-rotation-id">Finalized rotation ID</label><input id="pki-endpoint-retirement-rotation-id" maxlength="36" autocomplete="off" spellcheck="false" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></div>
+ <div class="field"><label for="pki-endpoint-retirement-reason">Revocation reason</label><select id="pki-endpoint-retirement-reason"><option value="4">Superseded</option><option value="1">Key compromise</option><option value="3">Affiliation changed</option><option value="5">Cessation of operation</option><option value="9">Privilege withdrawn</option><option value="0">Unspecified</option></select></div>
+</div>
+<div class="actions"><button id="pki-endpoint-retirement-review-button" onclick="createEndpointCertificateRetirementReview()">Create finalized-rotation review</button><button class="secondary" onclick="refreshEndpointCertificateRetirements()">Refresh saved retirements</button></div>
+<div id="pki-endpoint-retirement-review-status" class="notice hidden"></div>
+<div id="pki-endpoint-retirement-review" class="notice hidden"></div>
+<div class="field"><label for="pki-endpoint-retirement-operation-id">Retirement operation ID</label><input id="pki-endpoint-retirement-operation-id" readonly spellcheck="false"></div>
+<div class="field"><label for="pki-endpoint-retirement-approval-phrase">Type the exact approval phrase shown in the review</label><input id="pki-endpoint-retirement-approval-phrase" autocomplete="off" spellcheck="false" maxlength="512"></div>
+<div class="actions">
+ <button id="pki-endpoint-retirement-approve-button" onclick="approveEndpointCertificateRetirement()" disabled>Record explicit approval</button>
+ <button id="pki-endpoint-retirement-execute-button" onclick="executeEndpointCertificateRetirement()" disabled>Revoke old endpoint certificate</button>
+ <button class="secondary" id="pki-endpoint-retirement-inspect-button" onclick="inspectEndpointCertificateRetirement()" disabled>Inspect remote outcome</button>
+ <button class="secondary" id="pki-endpoint-retirement-cancel-button" onclick="cancelEndpointCertificateRetirement()" disabled>Cancel pending review</button>
+</div>
+<div id="pki-endpoint-retirement-operation-status" class="notice hidden"></div>
+<div id="pki-endpoint-retirement-operations" class="notice">No endpoint retirement operations loaded.</div>
 </div>
 </section>
 </main>
@@ -312,6 +334,7 @@ let operationHistoryItems=[];
 let pollHandle=null;
 let activeRenewalOperationID="";
 let activeRevocationOperationID="";
+let activeEndpointRetirementOperationID="";
 let activeInstructionSigning={keyId:"",fingerprint:"",keyStatus:""};
 async function api(path,body){
  const response=await fetch(path,{method:body===undefined?"GET":"POST",headers:{"Content-Type":"application/json","X-Euryphos-Setup-Token":setupToken},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store"});
@@ -434,6 +457,7 @@ function connected(){
  if(targetState.existing_installation){
   refreshPKIRenewals();
   refreshPKIRevocations();
+  refreshEndpointCertificateRetirements();
   box.className="notice warn";box.replaceChildren();
   const message=document.createElement("p");
   message.textContent="An Euryphos installation already exists on "+targetState.host+". The clean-install path will not overwrite it.";
@@ -2513,6 +2537,131 @@ async function cancelPKIRevocation(){
   setRevocationOperationMessage("Pending review cancelled. No remote mutation occurred.","good");
   await refreshPKIRevocations();
  }catch(e){setRevocationOperationMessage(e.message,"bad")}
+ finally{button.disabled=false}
+}
+
+async function refreshEndpointCertificateRetirements(){
+ const container=document.getElementById("pki-endpoint-retirement-operations");
+ if(!container)return;
+ try{
+  const result=await api("/api/pki/endpoint-retirements");
+  container.replaceChildren();
+  const records=result.data.operations||[];
+  if(!records.length){container.textContent="No saved endpoint certificate retirements.";return}
+  for(const record of records){
+   const row=document.createElement("div");row.className="operation-row";
+   const title=document.createElement("strong");
+   title.textContent=record.device_id+" · serial "+record.serial_number+" · "+record.state;
+   const detail=document.createElement("p");detail.className="tiny muted";
+   detail.textContent="Rotation "+record.rotation_id+" · CRL "+record.expected_crl_number+" · "+record.target.host+" · expires "+new Date(record.expires_at).toLocaleString();
+   row.append(title,detail);
+   const select=document.createElement("button");select.type="button";select.className="secondary";select.textContent="Select operation";
+   select.onclick=()=>{
+    activeEndpointRetirementOperationID=record.operation_id;
+    document.getElementById("pki-endpoint-retirement-operation-id").value=record.operation_id;
+    setEndpointRetirementOperationState(record.state);
+    const review=document.getElementById("pki-endpoint-retirement-review");
+    review.replaceChildren();review.className="notice "+(record.state==="approval_pending"?"warn":"");
+    const summary=document.createElement("p");
+    summary.textContent=record.device_id+" · rotation "+record.rotation_id+" · serial "+record.serial_number+" · fingerprint "+record.fingerprint_sha256+" · replacement "+record.replacement_fingerprint_sha256+" · CRL "+record.expected_crl_number+" · "+record.state;
+    review.append(summary);
+    if(record.approval_phrase){const phrase=document.createElement("p");phrase.className="mono";phrase.textContent="Type exactly: "+record.approval_phrase;review.append(phrase)}
+    review.classList.remove("hidden");
+   };
+   row.append(select);
+   if(record.state==="needs_inspection"||record.state==="running"){
+    const inspect=document.createElement("button");inspect.type="button";inspect.className="secondary";inspect.textContent="Inspect target";
+    inspect.onclick=async()=>{activeEndpointRetirementOperationID=record.operation_id;document.getElementById("pki-endpoint-retirement-operation-id").value=record.operation_id;await inspectEndpointCertificateRetirement()};
+    row.append(inspect);
+   }
+   container.append(row);
+  }
+ }catch(e){container.textContent="Could not load endpoint retirement journal: "+e.message}
+}
+function setEndpointRetirementOperationState(state){
+ document.getElementById("pki-endpoint-retirement-approve-button").disabled=state!=="approval_pending";
+ document.getElementById("pki-endpoint-retirement-execute-button").disabled=state!=="approved";
+ document.getElementById("pki-endpoint-retirement-inspect-button").disabled=state!=="needs_inspection"&&state!=="running"&&state!=="completed";
+ document.getElementById("pki-endpoint-retirement-cancel-button").disabled=state!=="approval_pending";
+}
+function setEndpointRetirementOperationMessage(message,kind){
+ const box=document.getElementById("pki-endpoint-retirement-operation-status");
+ box.className="notice "+(kind||"");box.textContent=message;box.classList.remove("hidden");
+}
+function renderEndpointCertificateRetirementReview(review){
+ const box=document.getElementById("pki-endpoint-retirement-review");box.replaceChildren();box.className="notice warn";
+ const title=document.createElement("strong");title.textContent="Review expires "+new Date(review.expires_at).toLocaleString();
+ const summary=document.createElement("p");
+ summary.textContent=review.target.host+" · device "+review.device_id+" · rotation "+review.rotation_id+" · previous serial "+review.serial_number+" · previous fingerprint "+review.fingerprint_sha256+" · replacement fingerprint "+review.replacement_fingerprint_sha256+" · CRL "+review.expected_crl_number+" ("+review.expected_revoked_count+" entries)";
+ const digest=document.createElement("p");digest.className="mono tiny";digest.textContent="Review digest: "+review.review_digest_sha256;
+ const impact=document.createElement("ul");for(const item of review.impact||[]){const li=document.createElement("li");li.textContent=item;impact.append(li)}
+ const warning=document.createElement("p");warning.textContent=review.warning;
+ const phrase=document.createElement("p");phrase.className="mono";phrase.textContent="Type exactly: "+review.approval_phrase;
+ box.append(title,summary,digest,impact,warning,phrase);box.classList.remove("hidden");
+ document.getElementById("pki-endpoint-retirement-operation-id").value=review.operation_id;
+ document.getElementById("pki-endpoint-retirement-approval-phrase").value="";
+ activeEndpointRetirementOperationID=review.operation_id;
+ setEndpointRetirementOperationState("approval_pending");
+}
+async function createEndpointCertificateRetirementReview(){
+ const button=document.getElementById("pki-endpoint-retirement-review-button");button.disabled=true;
+ setEndpointRetirementOperationMessage("Retrieving finalized rotation evidence and checking the exact previous certificate serial against the current signed CRL…","");
+ try{
+  const result=await api("/api/pki/review-endpoint-retirement",{
+   device_id:document.getElementById("pki-endpoint-retirement-device-id").value.trim(),
+   rotation_id:document.getElementById("pki-endpoint-retirement-rotation-id").value.trim(),
+   reason_code:Number(document.getElementById("pki-endpoint-retirement-reason").value)
+  });
+  renderEndpointCertificateRetirementReview(result.data);
+  setEndpointRetirementOperationMessage("Finalized-rotation review saved locally. No remote CRL mutation has occurred.","good");
+  await refreshEndpointCertificateRetirements();
+ }catch(e){setEndpointRetirementOperationMessage(e.message,"bad")}
+ finally{button.disabled=false}
+}
+async function approveEndpointCertificateRetirement(){
+ const button=document.getElementById("pki-endpoint-retirement-approve-button");button.disabled=true;
+ try{
+  const result=await api("/api/pki/approve-endpoint-retirement",{
+   operation_id:activeEndpointRetirementOperationID,
+   approval_phrase:document.getElementById("pki-endpoint-retirement-approval-phrase").value
+  });
+  setEndpointRetirementOperationState(result.data.state);
+  setEndpointRetirementOperationMessage("Explicit approval recorded after rechecking the Server rotation evidence, target and CRL. The old certificate has not yet been revoked.","good");
+  await refreshEndpointCertificateRetirements();
+ }catch(e){setEndpointRetirementOperationMessage(e.message,"bad")}
+ finally{button.disabled=false}
+}
+async function executeEndpointCertificateRetirement(){
+ const button=document.getElementById("pki-endpoint-retirement-execute-button");button.disabled=true;
+ setEndpointRetirementOperationMessage("Rechecking approval and finalized rotation evidence, then updating the protected signed CRL…","");
+ try{
+  const result=await api("/api/pki/execute-endpoint-retirement",{operation_id:activeEndpointRetirementOperationID});
+  setEndpointRetirementOperationState(result.data.state);
+  setEndpointRetirementOperationMessage("Previous endpoint certificate serial "+result.data.serial_number+" is confirmed revoked in CRL "+result.data.crl_number+" ("+result.data.revoked_count+" entries). Existing sessions were not terminated.","good");
+  await refreshEndpointCertificateRetirements();
+ }catch(e){setEndpointRetirementOperationState("needs_inspection");setEndpointRetirementOperationMessage(e.message+" Do not repeat the operation; inspect the signed CRL first.","bad");await refreshEndpointCertificateRetirements()}
+ finally{button.disabled=false}
+}
+async function inspectEndpointCertificateRetirement(){
+ const button=document.getElementById("pki-endpoint-retirement-inspect-button");button.disabled=true;
+ try{
+  const result=await api("/api/pki/inspect-endpoint-retirement",{operation_id:activeEndpointRetirementOperationID});
+  const operation=result.data.operation;
+  setEndpointRetirementOperationState(operation.state);
+  setEndpointRetirementOperationMessage("Target inspection: "+operation.state+" · serial "+(result.data.serial_status||"verified")+
+   " · CRL "+(result.data.crl_number||operation.result_crl_number||"unknown")+". "+(operation.detail||""),operation.state==="completed"?"good":"warn");
+  await refreshEndpointCertificateRetirements();
+ }catch(e){setEndpointRetirementOperationMessage(e.message,"bad")}
+ finally{button.disabled=false}
+}
+async function cancelEndpointCertificateRetirement(){
+ const button=document.getElementById("pki-endpoint-retirement-cancel-button");button.disabled=true;
+ try{
+  const result=await api("/api/pki/cancel-endpoint-retirement",{operation_id:activeEndpointRetirementOperationID});
+  setEndpointRetirementOperationState(result.data.state);
+  setEndpointRetirementOperationMessage("Pending endpoint retirement review cancelled. No remote mutation occurred.","good");
+  await refreshEndpointCertificateRetirements();
+ }catch(e){setEndpointRetirementOperationMessage(e.message,"bad")}
  finally{button.disabled=false}
 }
 

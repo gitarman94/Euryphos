@@ -2,7 +2,7 @@
 
 package main
 
-import (
+import (\n\t"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -102,5 +102,51 @@ func TestEndpointDeviceRevocationPreservesExistingCRLSerials(t *testing.T) {
 	if err!=nil { t.Fatal(err) }
 	if !crlContainsSerial(crl,new(big.Int).SetInt64(1)) {
 		t.Fatal("existing revoked serial was removed from the CRL")
+	}
+}
+
+
+func TestInspectEndpointDeviceRevocationReadsCurrentSignedCRLWithoutMutation(t *testing.T) {
+	store, issuer, key, request, now := newEndpointRevocationFixture(t)
+
+	before, err := inspectEndpointDeviceRevocation(store, issuer, request.SerialNumber, now)
+	if err != nil {
+		t.Fatalf("inspect current CRL: %v", err)
+	}
+	if before.Status != "not_revoked" || before.CRLNumber != "2" || before.RevokedCount != 1 {
+		t.Fatalf("unexpected initial endpoint serial inspection: %+v", before)
+	}
+
+	afterRead, err := store.ReadCertificateRevocationList()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inspectEndpointDeviceRevocation(store, issuer, request.SerialNumber, now); err != nil {
+		t.Fatal(err)
+	}
+	afterSecondRead, err := store.ReadCertificateRevocationList()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(afterRead, afterSecondRead) {
+		t.Fatal("read-only CRL inspection changed the protected CRL")
+	}
+
+	if _, err := revokeEndpointDeviceCertificate(store, issuer, key, request, now); err != nil {
+		t.Fatal(err)
+	}
+	revoked, err := inspectEndpointDeviceRevocation(store, issuer, request.SerialNumber, now)
+	if err != nil {
+		t.Fatalf("inspect updated CRL: %v", err)
+	}
+	if revoked.Status != "revoked" || revoked.CRLNumber != "3" || revoked.RevokedCount != 2 {
+		t.Fatalf("updated endpoint revocation was not detected: %+v", revoked)
+	}
+}
+
+func TestInspectEndpointDeviceRevocationRejectsExpiredCRL(t *testing.T) {
+	store, issuer, _, request, now := newEndpointRevocationFixture(t)
+	if _, err := inspectEndpointDeviceRevocation(store, issuer, request.SerialNumber, now.Add(48*time.Hour)); err == nil {
+		t.Fatal("expired signed CRL was accepted for endpoint inspection")
 	}
 }
