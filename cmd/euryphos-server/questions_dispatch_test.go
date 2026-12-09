@@ -205,7 +205,7 @@ func TestQuestionInventoryDispatchUsesJobsAndCapturesImmutableAnswers(t *testing
 			}
 		}
 		if item.DeviceID == "question-device-b" {
-			foundPending = item.Status == "queued" && len(item.Answer) == 0
+			foundPending = item.Status == "queued" && string(item.Answer) == "null"
 		}
 	}
 	if !foundAnswer || !foundPending {
