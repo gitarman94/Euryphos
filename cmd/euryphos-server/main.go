@@ -444,6 +444,10 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("POST /api/v1/questions", s.admin(s.createQuestion))
 	mux.HandleFunc("GET /api/v1/questions/{id}", s.admin(s.getQuestion))
 	mux.HandleFunc("POST /api/v1/questions/{id}/revisions", s.admin(s.createQuestionRevision))
+	mux.HandleFunc("POST /api/v1/questions/{id}/dispatch", s.admin(s.createQuestionDispatch))
+	mux.HandleFunc("GET /api/v1/questions/{id}/dispatches", s.admin(s.listQuestionDispatches))
+	mux.HandleFunc("GET /api/v1/question-dispatches/{id}", s.admin(s.getQuestionDispatch))
+	mux.HandleFunc("GET /api/v1/question-dispatches/{id}/results", s.admin(s.getQuestionDispatchResults))
 	mux.HandleFunc("GET /api/v1/tasks", s.admin(s.listTasks))
 	mux.HandleFunc("POST /api/v1/tasks", s.admin(s.createTask))
 	mux.HandleFunc("GET /api/v1/tasks/{id}", s.admin(s.getTask))
@@ -1023,6 +1027,43 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			UNIQUE(question_id,id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_question_revisions_history ON question_revisions(question_id,revision_number DESC)`,
+		`CREATE TABLE IF NOT EXISTS question_dispatches (
+			id TEXT PRIMARY KEY,
+			question_id TEXT NOT NULL,
+			question_revision_id TEXT NOT NULL,
+			revision_number INTEGER NOT NULL CHECK(revision_number>0),
+			refresh_action_revision_id TEXT NOT NULL REFERENCES action_revisions(id) ON DELETE RESTRICT,
+			job_id TEXT NOT NULL UNIQUE REFERENCES jobs(id) ON DELETE RESTRICT,
+			fields_json TEXT NOT NULL,
+			created_by TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			FOREIGN KEY(question_id,question_revision_id)
+				REFERENCES question_revisions(question_id,id) ON DELETE RESTRICT
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_question_dispatches_history
+			ON question_dispatches(question_id,created_at DESC)`,
+		`CREATE TABLE IF NOT EXISTS question_dispatch_answers (
+			dispatch_id TEXT NOT NULL REFERENCES question_dispatches(id) ON DELETE RESTRICT,
+			device_id TEXT NOT NULL,
+			result_json TEXT NOT NULL,
+			observed_at TEXT NOT NULL,
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			PRIMARY KEY(dispatch_id,device_id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_question_dispatch_answers_device
+			ON question_dispatch_answers(device_id,dispatch_id)`,
+		`CREATE TRIGGER IF NOT EXISTS trg_question_dispatches_immutable_update
+			BEFORE UPDATE ON question_dispatches
+			BEGIN SELECT RAISE(ABORT, 'question dispatches are immutable'); END`,
+		`CREATE TRIGGER IF NOT EXISTS trg_question_dispatches_immutable_delete
+			BEFORE DELETE ON question_dispatches
+			BEGIN SELECT RAISE(ABORT, 'question dispatches are immutable'); END`,
+		`CREATE TRIGGER IF NOT EXISTS trg_question_dispatch_answers_immutable_update
+			BEFORE UPDATE ON question_dispatch_answers
+			BEGIN SELECT RAISE(ABORT, 'question dispatch answers are immutable'); END`,
+		`CREATE TRIGGER IF NOT EXISTS trg_question_dispatch_answers_immutable_delete
+			BEFORE DELETE ON question_dispatch_answers
+			BEGIN SELECT RAISE(ABORT, 'question dispatch answers are immutable'); END`,
 		`CREATE TABLE IF NOT EXISTS tasks (
 			id TEXT PRIMARY KEY,
 			name TEXT NOT NULL,
@@ -1351,6 +1392,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (28)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (29)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (30)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (31)`,
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
@@ -3305,6 +3347,12 @@ func (s *Server) jobResult(w http.ResponseWriter, r *http.Request) {
 	if count == 0 {
 		write(w, http.StatusConflict, response{"error": "job_target_changed"})
 		return
+	}
+	if state == "succeeded" {
+		if err := captureQuestionDispatchAnswer(r.Context(), tx, r.PathValue("job"), r.PathValue("id")); err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "question_answer_capture_failed"})
+			return
+		}
 	}
 	_, err = tx.ExecContext(r.Context(), `UPDATE jobs SET status = CASE
 		WHEN EXISTS (SELECT 1 FROM job_targets WHERE job_id = ? AND status IN ('queued', 'received', 'running')) THEN
