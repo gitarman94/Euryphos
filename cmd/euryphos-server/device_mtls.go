@@ -38,6 +38,9 @@ func deviceMTLSRoutes(s *Server) http.Handler {
 	mux.HandleFunc("POST /api/v1/devices/{id}/inventory", s.deviceMTLSAuth(s.inventory))
 	mux.HandleFunc("GET /api/v1/devices/{id}/identity/revocation-list", s.deviceMTLSAuth(s.deviceCertificateRevocationList))
 	mux.HandleFunc("POST /api/v1/devices/{id}/identity/certificate/renewal", s.deviceMTLSAuth(s.stageDeviceCertificateRenewal))
+	mux.HandleFunc("POST /api/v1/devices/{id}/identity/certificate/activation", s.deviceMTLSRotationAuth(s.activateDeviceCertificateRotation))
+	mux.HandleFunc("POST /api/v1/devices/{id}/identity/certificate/rollback", s.deviceMTLSRotationAuth(s.rollbackDeviceCertificateRotation))
+	mux.HandleFunc("POST /api/v1/devices/{id}/identity/certificate/finalize", s.deviceMTLSAuth(s.finalizeDeviceCertificateRotation))
 	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", s.deviceMTLSAuth(s.nextJob))
 	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/accept", s.deviceMTLSAuth(s.acceptJob))
 	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/{job}/claims/{claim}", s.deviceMTLSAuth(s.jobClaimResolution))
@@ -200,18 +203,45 @@ func (s *Server) validateDeviceMTLSRecordContext(ctx context.Context, deviceID s
 	if err != nil {
 		return err
 	}
-	if (status != "pending" && status != "approved") || mergedInto != "" || revokedAt != "" ||
-		!strings.EqualFold(storedFingerprint, fingerprint) ||
-		!strings.EqualFold(storedSerial, serial) {
+	if (status != "pending" && status != "approved") || mergedInto != "" || revokedAt != "" {
 		return sql.ErrNoRows
 	}
-	expiry, err := time.Parse(time.RFC3339Nano, expiresAt)
-	if err != nil {
-		return fmt.Errorf("stored device certificate expiry is invalid: %w", err)
+	now := s.serverNowUTC()
+	if strings.EqualFold(storedFingerprint, fingerprint) && strings.EqualFold(storedSerial, serial) {
+		expiry, err := time.Parse(time.RFC3339Nano, expiresAt)
+		if err != nil {
+			return fmt.Errorf("stored device certificate expiry is invalid: %w", err)
+		}
+		if !now.Before(expiry) || !now.Before(leaf.NotAfter) || now.Before(leaf.NotBefore) ||
+			!expiry.Equal(leaf.NotAfter.UTC()) {
+			return sql.ErrNoRows
+		}
+		return nil
 	}
-	now := time.Now().UTC()
-	if !now.Before(expiry) || !now.Before(leaf.NotAfter) || now.Before(leaf.NotBefore) ||
-		!expiry.Equal(leaf.NotAfter.UTC()) {
+
+	// The previous certificate is accepted only during the persisted overlap,
+	// for its exact serial/fingerprint and only until finalization or deadline.
+	var previousFingerprint, previousSerial, previousExpiry, rollbackDeadline string
+	err = s.db.QueryRowContext(ctx, "SELECT previous_fingerprint_sha256,previous_serial_number,previous_expires_at,rollback_deadline FROM device_certificate_rotations WHERE device_id=? AND status='activated' AND finalized_at IS NULL AND rolled_back_at IS NULL ORDER BY created_at DESC LIMIT 1", deviceID).Scan(&previousFingerprint, &previousSerial, &previousExpiry, &rollbackDeadline)
+	if errors.Is(err, sql.ErrNoRows) {
+		return sql.ErrNoRows
+	}
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(previousFingerprint, fingerprint) || !strings.EqualFold(previousSerial, serial) {
+		return sql.ErrNoRows
+	}
+	expiry, err := time.Parse(time.RFC3339Nano, previousExpiry)
+	if err != nil {
+		return fmt.Errorf("previous device certificate expiry is invalid: %w", err)
+	}
+	deadline, err := time.Parse(time.RFC3339Nano, rollbackDeadline)
+	if err != nil {
+		return fmt.Errorf("device certificate rollback deadline is invalid: %w", err)
+	}
+	if !now.Before(deadline) || !now.Before(expiry) || !now.Before(leaf.NotAfter) ||
+		now.Before(leaf.NotBefore) || !expiry.Equal(leaf.NotAfter.UTC()) {
 		return sql.ErrNoRows
 	}
 	return nil

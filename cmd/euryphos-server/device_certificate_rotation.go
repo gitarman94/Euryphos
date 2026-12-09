@@ -103,6 +103,23 @@ func (s *Server) stageDeviceCertificateRenewal(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	var pendingRotationID string
+	pendingErr := tx.QueryRowContext(r.Context(), `SELECT id FROM device_certificate_rotations
+		WHERE device_id=? AND status='activated' AND finalized_at IS NULL AND rolled_back_at IS NULL
+		ORDER BY created_at DESC LIMIT 1`, deviceID).Scan(&pendingRotationID)
+	if pendingErr == nil {
+		write(w, http.StatusConflict, response{
+			"error": "device_certificate_rotation_overlap_pending",
+			"message": "The previous device certificate rotation must be finalized or rolled back before another renewal can be staged.",
+			"rotation_id": pendingRotationID,
+		})
+		return
+	}
+	if !errors.Is(pendingErr, sql.ErrNoRows) {
+		write(w, http.StatusInternalServerError, response{"error": "device_certificate_rotation_lookup_failed"})
+		return
+	}
+
 	var rotationID, storedCSRHash, storedChain, storedFingerprint, storedSerial string
 	var storedPreviousFingerprint, issuedAt, expiresAt string
 	err = tx.QueryRowContext(r.Context(), `SELECT id, csr_sha256, certificate_chain_pem,

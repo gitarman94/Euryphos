@@ -1167,6 +1167,27 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if err := ensureTableColumn(ctx, tx, "users", "is_primary", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
+	for _, column := range []struct {
+		name       string
+		definition string
+	}{
+		{name: "previous_csr_sha256", definition: "TEXT NOT NULL DEFAULT ''"},
+		{name: "previous_certificate_chain_pem", definition: "TEXT NOT NULL DEFAULT ''"},
+		{name: "previous_serial_number", definition: "TEXT NOT NULL DEFAULT ''"},
+		{name: "previous_issued_at", definition: "TEXT NOT NULL DEFAULT ''"},
+		{name: "previous_expires_at", definition: "TEXT NOT NULL DEFAULT ''"},
+		{name: "rollback_deadline", definition: "TEXT"},
+		{name: "finalized_at", definition: "TEXT"},
+		{name: "rolled_back_at", definition: "TEXT"},
+	} {
+		if err := ensureTableColumn(ctx, tx, "device_certificate_rotations", column.name, column.definition); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_device_certificate_rotations_overlap
+		ON device_certificate_rotations(device_id,status,rollback_deadline)`); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE users SET is_primary=1
 		WHERE id=(SELECT id FROM users WHERE role='admin' ORDER BY created_at ASC, rowid ASC LIMIT 1)
 		AND NOT EXISTS (SELECT 1 FROM users WHERE is_primary=1)`); err != nil {
@@ -1251,7 +1272,7 @@ func dropDeliverySignerColumn(ctx context.Context, tx *sql.Tx) error {
 
 // ensureTableColumn adds a missing column to an existing database table.
 func ensureTableColumn(ctx context.Context, tx *sql.Tx, tableName, columnName, definition string) error {
-	if tableName != "devices" && tableName != "device_network_interfaces" && tableName != "job_targets" && tableName != "admin_sessions" && tableName != "users" {
+	if tableName != "devices" && tableName != "device_network_interfaces" && tableName != "job_targets" && tableName != "admin_sessions" && tableName != "users" && tableName != "device_certificate_rotations" {
 		return errors.New("unsupported migration table")
 	}
 	rows, err := tx.QueryContext(ctx, "PRAGMA table_info("+tableName+")")

@@ -2,7 +2,7 @@
 
 **Purpose:** Consolidated inventory of work required to deliver Euryphos. This backlog is both the long-range work inventory and the source of truth for selecting the next dependency-ready milestone. Execution follows the milestone operating model below.
 
-**Status date:** 2026-12-08
+**Status date:** 2026-12-09
 **Server repository:** `gitarman94/Euryphos`
 **Agent repository:** `gitarman94/Euryphos-Agent`
 
@@ -23,13 +23,13 @@
 | **Endpoint platforms** | Windows 10+, Windows Server 2016+, Debian/Arch/Fedora families and derivatives; macOS deferred |
 | **Scale** | Small co-located deployments through more than one million endpoints; measurable capacity and latency targets still require testing |
 | **Deployment topology** | Master, SQL and NATS are independent components and may be co-located or separated in any supported combination; optional external SNI-aware L4 load balancing uses NATS TLS passthrough. Current Setup still supports Master + local SQLite + optional local NATS only |
-| **Next major engineering outcome** | Complete the NATS-only Linux installer/package and Debian 13 Setup broker qualification (#22/#53). Server #106 policy, Agent #47 staged renewal and Agent #48 indeterminate outcomes are implemented and CI-verified. Next: staged device-identity proof-of-possession/cutover/rollback/revocation, P3.1.1e check-in/policy sync and P3.1.1f scale/failure qualification. Shared group-target resolution (#54) is in progress: the generic job path now uses the common selector; first-class operation integration remains. CRL runtime code (#107) is implemented across Server and Agent; freshness/session policy and Debian 13 qualification remain. Continue regression inventory/readiness under [P9.0 / issue #108](https://github.com/gitarman94/Euryphos/issues/108). Product tuning follows repeatable regression baselines and platform qualification. |
+| **Next major engineering outcome** | Complete NATS-only Linux installer/package and Debian 13 Setup broker qualification (#22/#53), privileged CRL retirement of the previous endpoint certificate serial, P0.4 first-class object work, and P3.1.1e check-in/policy sync. Agent #47 staged renewal, #48 indeterminate outcomes and paired Server/Agent proof-of-possession activation, rollback and finalize are implemented. Shared group-target resolution (#54) is implemented for generic Jobs; first-class operation integration remains. CRL freshness/session policy and Debian 13 qualification (#107) remain. Continue regression inventory/readiness under [P9.0 / issue #108](https://github.com/gitarman94/Euryphos/issues/108). Product tuning follows repeatable regression baselines and platform qualification. |
 
 **How to use this backlog:** the checkpoint and P-sections define status, scope, dependencies and acceptance. GitHub PRs/commits hold implementation history; the [Project Handoff](PROJECT_HANDOFF.md) holds only current source-level boundaries and continuation notes.
 
 **Backlog authority:** the quick read, P-sections and Current Work Queue define active work. Completed implementation detail belongs in GitHub history, not this file. Never treat a historical status snapshot as a current task.
 
-## Current execution checkpoint — 2026-12-08
+## Current execution checkpoint — 2026-12-09
 
 - **P0.3.1 / #95 — complete.** TTL expiry boundaries and pinned-NATS lost-receipt, restart and replay acceptance are merged.
 - **Reference-host qualification remains:** Debian 13 device identity, instruction code-signing trust and Server-side TTL/acceptance paths are qualified under #22/#53. This is separate from the retired delivery-expiry signer lifecycle.
@@ -81,7 +81,9 @@ The Server remains authoritative for TTL. The Agent persists received work befor
 
 **Implemented:** purpose-bound certificate validation, protected CA/key custody, Setup issuance and staged endpoint renewal. Endpoint leaves default to 365 days with a configurable 90-day renewal window; internal service leaf defaults remain separate.
 
-**Remaining:** proof-of-possession activation/cutover, overlap, rollback and old-identity revocation; CRL freshness/established-session policy and Debian 13 qualification (#107); real-host tests for permissions, interrupted writes and recovery; Windows-native key protection and mTLS qualification.
+**Implemented:** staged-key proof-of-possession activation, persisted 30-minute previous-identity overlap, Server rollback/finalize transitions, protected Agent key backups, local cutover, replacement-identity NATS reauthentication and interrupted-operation recovery. The Agent does not finalize until the replacement NATS session is ready.
+
+**Remaining:** insert the retired previous endpoint certificate serial into the protected signed CRL through the privileged Setup/PKI-helper workflow; CRL freshness/established-session policy and Debian 13 qualification (#107); real-host tests for permissions, interrupted writes and recovery; Windows-native DPAPI key protection and mTLS qualification. The Server application must not gain CA private-key access.
 
 Staging must never replace or revoke the active endpoint identity. Keep endpoint, browser and internal-service certificate profiles separate.
 
