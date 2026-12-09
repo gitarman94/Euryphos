@@ -24,6 +24,7 @@ func InspectCertificateRevocationListForUpdate(issuerCertificatePEM, crlPEM []by
 	return inspectCertificateRevocationList(issuerCertificatePEM, crlPEM, now, false)
 }
 
+// inspectCertificateRevocationList validates a CRL signature, issuer, number and validity interval.
 func inspectCertificateRevocationList(issuerCertificatePEM, crlPEM []byte, now time.Time, requireCurrent bool) (RevocationListMetadata, error) {
 	var metadata RevocationListMetadata
 	if now.IsZero() || len(crlPEM) == 0 || len(crlPEM) > MaxCRLBytes {
