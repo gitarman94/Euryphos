@@ -313,8 +313,9 @@ func TestTaskServiceControlPayloadIsPinnedAndDispatched(t *testing.T) {
 	revisionTwo := performRequest(t, handler, http.MethodPost, "/api/v1/tasks/"+taskID+"/revisions", "admin-test-token",
 		fmt.Sprintf(`{"failure_mode":"stop_on_error","steps":[{"type":"action","action_revision_id":%q,"payload":{"service_name":"ssh","operation":"stop"}}]}`, serviceRevision),
 		http.StatusCreated)
-	if readJSONText(t, revisionTwo, "revision_number") != "2" {
-		t.Fatalf("Task revision 2 response=%s", revisionTwo)
+	var revisionNumber int64
+	if err := json.Unmarshal(readJSONField(t, revisionTwo, "revision_number"), &revisionNumber); err != nil || revisionNumber != 2 {
+		t.Fatalf("Task revision 2 response=%s err=%v", revisionTwo, err)
 	}
 	detail = performRequest(t, handler, http.MethodGet, "/api/v1/tasks/"+taskID, "admin-test-token", "", http.StatusOK)
 	if err := json.Unmarshal(readJSONField(t, detail, "revisions"), &revisions); err != nil || len(revisions) != 2 {
