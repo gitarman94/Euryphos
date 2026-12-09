@@ -399,6 +399,33 @@ func TestAgentInternalServiceIdentityIsPurposeBound(t *testing.T) {
 	}
 }
 
+func TestNATSAuthResponderIdentityIsPurposeBound(t *testing.T) {
+	identity := Identity{
+		Purpose: PurposeInternalServiceClient,
+		Service: "nats-auth",
+		DeploymentID: "deployment-01",
+		NodeID: "master-01",
+	}
+	if err := identity.Validate(); err != nil {
+		t.Fatalf("valid NATS auth responder identity rejected: %v", err)
+	}
+	if got := identity.uriSAN(); got != "spiffe://euryphos/deployment-01/master-01/nats-auth" {
+		t.Fatalf("NATS auth responder URI = %q", got)
+	}
+
+	serverIdentity := identity
+	serverIdentity.Purpose = PurposeInternalServiceServer
+	serverIdentity.IPAddresses = []string{"127.0.0.1"}
+	if err := serverIdentity.Validate(); err == nil {
+		t.Fatal("NATS auth responder was accepted as a server identity")
+	}
+	invalid := identity
+	invalid.Service = "arbitrary"
+	if err := invalid.Validate(); err == nil {
+		t.Fatal("unapproved NATS service identity accepted")
+	}
+}
+
 // TestValidateEndpointDeviceCSRUsesServerAssignedDeviceIdentity prevents CSR identity substitution.
 func TestValidateEndpointDeviceCSRUsesServerAssignedDeviceIdentity(t *testing.T) {
 	identity := Identity{Purpose: PurposeEndpointDevice, Service: "agent", NodeID: "device_123-abc"}
