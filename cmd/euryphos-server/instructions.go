@@ -12,17 +12,6 @@ import (
 
 const maxInstructionPayloadBytes = 64 * 1024
 
-var supportedInstructionActions = map[string]struct{}{
-	"inventory.refresh": {},
-	"patch.scan": {},
-	"patch.install": {},
-	"configuration.apply": {},
-	"service.control": {},
-	"device.reboot": {},
-	"device.shutdown": {},
-	"agent.update": {},
-}
-
 // normalizeInstructionPayload validates and normalizes an instruction payload.
 func normalizeInstructionPayload(raw json.RawMessage) (string, error) {
 	if len(raw) == 0 {
@@ -44,8 +33,12 @@ func normalizeInstructionPayload(raw json.RawMessage) (string, error) {
 
 // supportedInstructionAction checks whether an instruction action is supported.
 func supportedInstructionAction(action string) bool {
-	_, ok := supportedInstructionActions[action]
-	return ok
+	for _, descriptor := range builtInActionDescriptors {
+		if descriptor.ID == action {
+			return true
+		}
+	}
+	return false
 }
 
 type instructionDraftInput struct {
