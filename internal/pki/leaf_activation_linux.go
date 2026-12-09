@@ -360,6 +360,7 @@ func (s *ProtectedStore) StorePendingLeafActivation(operationID string, activati
 	return writeNewFile(path, encoded, s.rootUID, s.rootGID, 0600)
 }
 
+// PendingLeafActivationIDs returns the identifiers of staged leaf certificate activations.
 func (s *ProtectedStore) PendingLeafActivationIDs() ([]string, error) {
 	if s == nil {
 		return nil, errors.New("PKI store is not configured")
@@ -413,6 +414,7 @@ func (s *ProtectedStore) PendingLeafActivationIDs() ([]string, error) {
 	return ids, nil
 }
 
+// validatePendingLeafActivation validates the metadata and files for a staged leaf activation.
 func validatePendingLeafActivation(operationID string, activation PendingLeafActivation) error {
 	if activation.Version != pendingLeafActivationVersion || activation.OperationID != operationID ||
 		!ValidPendingLeafOperationID(activation.OperationID) ||
@@ -435,6 +437,7 @@ func validatePendingLeafActivation(operationID string, activation PendingLeafAct
 	}
 }
 
+// samePendingLeafActivationBinding checks whether two activation records refer to the same identity and key.
 func samePendingLeafActivationBinding(left, right PendingLeafActivation) bool {
 	return left.Version == right.Version && left.OperationID == right.OperationID &&
 		sameIdentity(left.Identity, right.Identity) &&
@@ -444,6 +447,7 @@ func samePendingLeafActivationBinding(left, right PendingLeafActivation) bool {
 		left.CreatedAt.Equal(right.CreatedAt)
 }
 
+// allowedPendingLeafActivationTransition checks whether a certificate activation state transition is permitted.
 func allowedPendingLeafActivationTransition(from, to string) bool {
 	if from == to {
 		return true
@@ -466,6 +470,7 @@ func allowedPendingLeafActivationTransition(from, to string) bool {
 	}
 }
 
+// createActivationDirectory creates a private directory for a staged certificate activation.
 func createActivationDirectory(path string, uid, gid uint32) error {
 	parentFD, leaf, err := openParentDirectory(path)
 	if err != nil {
@@ -500,6 +505,7 @@ func createActivationDirectory(path string, uid, gid uint32) error {
 	return unix.Close(fd)
 }
 
+// verifyActivationDirectory validates the ownership and permissions of an activation directory.
 func verifyActivationDirectory(path string, uid, gid uint32) error {
 	parentFD, leaf, err := openParentDirectory(path)
 	if err != nil {
@@ -521,6 +527,7 @@ func verifyActivationDirectory(path string, uid, gid uint32) error {
 	return nil
 }
 
+// verifyDirectoryContents checks that an activation directory contains only expected files.
 func verifyDirectoryContents(path string) error {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if err != nil {
@@ -553,6 +560,7 @@ func verifyDirectoryContents(path string) error {
 	return nil
 }
 
+// syncActivationDirectory flushes staged activation files and directory metadata to storage.
 func syncActivationDirectory(path string) error {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if err != nil {
@@ -562,6 +570,7 @@ func syncActivationDirectory(path string) error {
 	return unix.Fsync(fd)
 }
 
+// replaceProtectedFile atomically replaces a protected file after validating its destination.
 func replaceProtectedFile(path string, data []byte, uid, gid, mode uint32) error {
 	if len(data) == 0 || len(data) > MaxPEMBytes {
 		return errors.New("activation journal content is empty or oversized")
