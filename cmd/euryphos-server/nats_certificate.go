@@ -28,6 +28,7 @@ type natsBootstrapCertificateResponse struct {
 	Error            string `json:"error,omitempty"`
 }
 
+// validNATSBootstrapDeviceToken validates the one-time credential used for NATS device bootstrap.
 func validNATSBootstrapDeviceToken(value string) bool {
 	if len(value) != 64 {
 		return false
