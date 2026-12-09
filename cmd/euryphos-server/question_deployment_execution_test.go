@@ -30,11 +30,14 @@ func TestQuestionDeploymentActivationUsesPinnedInventoryDispatch(t *testing.T) {
 	activated := performRequest(t, handler, http.MethodPost, "/api/v1/deployments/"+deploymentID+"/activate",
 		"admin-test-token", `{}`, http.StatusAccepted)
 	dispatchID, jobID := readJSONText(t, activated, "question_dispatch_id"), readJSONText(t, activated, "job_id")
-	if dispatchID == "" || jobID == "" ||
+	var alreadyStarted bool
+	if err := json.Unmarshal(readJSONField(t, activated, "already_started"), &alreadyStarted); err != nil {
+		t.Fatalf("Question Deployment activation response=%s err=%v", activated, err)
+	}
+	if dispatchID == "" || jobID == "" || alreadyStarted ||
 		readJSONText(t, activated, "question_id") != questionID ||
 		readJSONText(t, activated, "question_revision_id") != questionRevisionID ||
-		readJSONText(t, activated, "job_status") != "queued" ||
-		readJSONText(t, activated, "already_started") != "false" {
+		readJSONText(t, activated, "job_status") != "queued" {
 		t.Fatalf("Question Deployment activation=%s", activated)
 	}
 	var targetCount, sourceCount, groupCount, outboxCount int
