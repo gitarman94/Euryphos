@@ -227,10 +227,8 @@ type taskInput struct {
 	Steps       []taskStepInput `json:"steps"`
 }
 
-func validTaskInput(in taskInput) bool {
-	if strings.TrimSpace(in.Name) == "" || len(strings.TrimSpace(in.Name)) > 100 ||
-		len(strings.TrimSpace(in.Description)) > 500 ||
-		(in.FailureMode != "stop_on_error" && in.FailureMode != "continue_on_failure") ||
+func validTaskRevisionInput(in taskInput) bool {
+	if (in.FailureMode != "stop_on_error" && in.FailureMode != "continue_on_failure") ||
 		len(in.Steps) == 0 || len(in.Steps) > maxTaskSteps {
 		return false
 	}
@@ -249,6 +247,11 @@ func validTaskInput(in taskInput) bool {
 		}
 	}
 	return true
+}
+
+func validTaskInput(in taskInput) bool {
+	return strings.TrimSpace(in.Name) != "" && len(strings.TrimSpace(in.Name)) <= 100 &&
+		len(strings.TrimSpace(in.Description)) <= 500 && validTaskRevisionInput(in)
 }
 
 func insertTaskRevision(ctx context.Context, tx *sql.Tx, taskID string, number int64, in taskInput, actor string) (string, int, error) {
@@ -342,7 +345,7 @@ func (s *Server) createTaskRevision(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if !validTaskInput(in) {
+	if !validTaskRevisionInput(in) {
 		write(w, http.StatusBadRequest, response{"error": "invalid_task_revision"})
 		return
 	}
