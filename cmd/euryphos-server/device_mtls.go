@@ -31,6 +31,7 @@ type deviceCertificateRevocationListResponse struct {
 	RevokedCount          int       `json:"revoked_count"`
 }
 
+// deviceMTLSRoutes registers the authenticated Agent mTLS endpoints.
 func deviceMTLSRoutes(s *Server) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v1/devices/{id}/heartbeat", s.deviceMTLSAuth(s.heartbeat))
@@ -44,10 +45,7 @@ func deviceMTLSRoutes(s *Server) http.Handler {
 	return securityHeaders(mux)
 }
 
-// deviceCertificateRevocationList distributes only the public CRL and its
-// direct issuing certificate to an already authenticated endpoint. The
-// response is not an authority by itself: Agents verify the CRL signature,
-// issuer binding, freshness and monotonically increasing number locally.
+// deviceCertificateRevocationList provides the current signed CRL to an authenticated device.
 func (s *Server) deviceCertificateRevocationList(w http.ResponseWriter, r *http.Request) {
 	issuerPEM, crlPEM, err := s.currentDeviceMTLSRevocationMaterial()
 	if err != nil {
@@ -74,10 +72,7 @@ func (s *Server) deviceCertificateRevocationList(w http.ResponseWriter, r *http.
 	})
 }
 
-// deviceMTLSAuth is deliberately independent of deviceAuth: it never accepts
-// a bearer token. The TLS listener first validates the certificate chain and
-// client-auth EKU; this middleware then binds that verified certificate to the
-// exact canonical device row and current revocation state on every request.
+// currentDeviceMTLSRevocationMaterial returns the cached issuer certificate and current CRL.
 func (s *Server) currentDeviceMTLSRevocationMaterial() ([]byte, []byte, error) {
 	if s.deviceMTLSRevocationMaterial != nil {
 		return s.deviceMTLSRevocationMaterial()
@@ -102,6 +97,7 @@ func (s *Server) currentDeviceMTLSRevocationMaterial() ([]byte, []byte, error) {
 	return append([]byte(nil), issuerPEM...), append([]byte(nil), crlPEM...), nil
 }
 
+// deviceMTLSAuth authenticates each request against the verified device certificate and current revocation state.
 func (s *Server) deviceMTLSAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 || len(r.TLS.VerifiedChains) == 0 ||
@@ -155,6 +151,7 @@ func (s *Server) deviceMTLSAuth(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// endpointDeviceIDFromCertificate validates a device certificate and extracts its device identifier.
 func endpointDeviceIDFromCertificate(leaf *x509.Certificate) (string, error) {
 	if leaf == nil || leaf.IsCA || !leaf.BasicConstraintsValid ||
 		leaf.KeyUsage != x509.KeyUsageDigitalSignature ||
@@ -178,6 +175,7 @@ func endpointDeviceIDFromCertificate(leaf *x509.Certificate) (string, error) {
 	return deviceID, nil
 }
 
+// validateDeviceMTLSRecord checks the certificate against the registered device record.
 func (s *Server) validateDeviceMTLSRecord(r *http.Request, deviceID string, leaf *x509.Certificate) error {
 	if r == nil {
 		return errors.New("device request context is unavailable")
@@ -185,6 +183,7 @@ func (s *Server) validateDeviceMTLSRecord(r *http.Request, deviceID string, leaf
 	return s.validateDeviceMTLSRecordContext(r.Context(), deviceID, leaf)
 }
 
+// validateDeviceMTLSRecordContext checks device certificate identity and status in the database.
 func (s *Server) validateDeviceMTLSRecordContext(ctx context.Context, deviceID string, leaf *x509.Certificate) error {
 	if s == nil || s.db == nil || leaf == nil || ctx == nil {
 		return errors.New("device identity database, request context, or certificate is unavailable")
@@ -218,6 +217,7 @@ func (s *Server) validateDeviceMTLSRecordContext(ctx context.Context, deviceID s
 	return nil
 }
 
+// parseSingleCertificate parses a PEM value containing exactly one certificate.
 func parseSingleCertificate(certPEM []byte) (*x509.Certificate, error) {
 	if len(certPEM) == 0 || len(certPEM) > pki.MaxPEMBytes {
 		return nil, errors.New("certificate is empty or oversized")
@@ -229,6 +229,7 @@ func parseSingleCertificate(certPEM []byte) (*x509.Certificate, error) {
 	return x509.ParseCertificate(block.Bytes)
 }
 
+// parseFirstCertificate parses the first certificate in a PEM chain.
 func parseFirstCertificate(chainPEM []byte) (*x509.Certificate, error) {
 	if len(chainPEM) == 0 || len(chainPEM) > pki.MaxPEMBytes {
 		return nil, errors.New("certificate chain is empty or oversized")
