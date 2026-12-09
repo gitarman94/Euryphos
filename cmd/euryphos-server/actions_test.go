@@ -205,6 +205,7 @@ func TestInstructionDispatchRejectsUnimplementedAndUnsupportedActionTargets(t *t
 		{"action-linux", "linux"},
 		{"action-windows", "windows"},
 		{"action-macos", "macos"},
+		{"action-unknown", ""},
 	} {
 		insertTargetTestDevice(t, db, device.id, "approved", "")
 		setTargetTestOSFamily(t, db, device.id, device.os)
@@ -232,17 +233,23 @@ func TestInstructionDispatchRejectsUnimplementedAndUnsupportedActionTargets(t *t
 	}
 
 	patchInstruction := createInstruction("Linux patch scan", "patch.scan")
-	unsupported := dispatch(patchInstruction, http.StatusConflict, "action-linux", "action-windows")
+	unsupported := dispatch(patchInstruction, http.StatusConflict, "action-linux", "action-windows", "action-unknown")
 	var rejected struct {
 		Error   string                   `json:"error"`
 		Action  string                   `json:"action"`
 		Targets []unsupportedActionTarget `json:"unsupported_targets"`
 	}
 	if err := json.Unmarshal(unsupported, &rejected); err != nil { t.Fatal(err) }
+	unsupportedByID := make(map[string]string, len(rejected.Targets))
+	for _, target := range rejected.Targets {
+		unsupportedByID[target.DeviceID] = target.OSFamily
+	}
 	if rejected.Error != "unsupported_target_platforms" || rejected.Action != "patch.scan" ||
-		len(rejected.Targets) != 1 || rejected.Targets[0].DeviceID != "action-windows" ||
-		rejected.Targets[0].OSFamily != "windows" {
+		len(unsupportedByID) != 2 || unsupportedByID["action-windows"] != "windows" {
 		t.Fatalf("unsupported target response = %+v", rejected)
+	}
+	if osFamily, ok := unsupportedByID["action-unknown"]; !ok || osFamily != "" {
+		t.Fatalf("unknown OS family was not rejected: %+v", rejected.Targets)
 	}
 	dispatch(patchInstruction, http.StatusAccepted, "action-linux")
 
