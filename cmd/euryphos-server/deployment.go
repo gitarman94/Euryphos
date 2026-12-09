@@ -66,6 +66,7 @@ type deploymentComponent struct {
 	Placement string `json:"placement,omitempty"`
 }
 
+// validate validates the deployment configuration and its required components.
 func (m deploymentManifest) validate() error {
 	if m.SchemaVersion != 1 {
 		return errors.New("unsupported deployment manifest schema version")
@@ -106,6 +107,7 @@ func (m deploymentManifest) validate() error {
 	return nil
 }
 
+// deploymentManifest builds the deployment manifest for Setup.
 func (s *Server) deploymentManifest(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimSpace(s.deploymentManifestPath)
 	if path == "" {
