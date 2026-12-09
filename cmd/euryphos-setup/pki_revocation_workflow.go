@@ -357,6 +357,7 @@ func (a *setupApp) executePKIRevocation(w http.ResponseWriter,r *http.Request) {
 	decoder:=json.NewDecoder(bytes.NewReader(output)); decoder.DisallowUnknownFields()
 	if err:=decoder.Decode(&result); err!=nil || decoder.Decode(new(any))!=io.EOF ||
 		result.Status!="revoked" || result.Slot!=record.Slot ||
+		(record.Slot=="endpoint-device" && (result.DeviceID!=record.DeviceID || result.RotationID!=record.RotationID)) ||
 		!strings.EqualFold(result.SerialNumber,record.SerialNumber) ||
 		!strings.EqualFold(result.FingerprintSHA256,record.FingerprintSHA256) ||
 		!validPositiveDecimal(result.CRLNumber) {
