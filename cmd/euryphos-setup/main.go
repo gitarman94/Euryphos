@@ -29,12 +29,14 @@ import (
 	"time"
 )
 
+// main starts the Euryphos Setup utility.
 func main() {
 	if err := run(); err != nil {
 		log.Fatal(err)
 	}
 }
 
+// run dispatches a Setup command or starts the local Setup interface.
 func run() error {
 	listenAddr := flag.String("listen", "127.0.0.1:0", "local browser UI listen address (loopback only)")
 	noBrowser := flag.Bool("no-browser", false, "do not open the local Setup UI in the default browser")
@@ -185,6 +187,7 @@ mux.HandleFunc("POST /api/bootstrap-admin", app.requireLocalToken(app.bootstrapA
 	return nil
 }
 
+// validateSetupListenAddress validates the address used by the local Setup listener.
 func validateSetupListenAddress(listenAddr string) error {
 	host, portText, err := net.SplitHostPort(listenAddr)
 	if err != nil { return fmt.Errorf("invalid listen address: %w", err) }
@@ -202,6 +205,7 @@ func validateSetupListenAddress(listenAddr string) error {
 	return nil
 }
 
+// requireHTTPS ensures Setup requests use HTTPS.
 func requireHTTPS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil {
@@ -212,6 +216,7 @@ func requireHTTPS(next http.Handler) http.Handler {
 	})
 }
 
+// generateSetupHTTPSIdentity creates the temporary HTTPS identity used by Setup.
 func generateSetupHTTPSIdentity(loopbackHost string, now time.Time) (*tls.Config, []byte, string, error) {
 	if now.IsZero() { return nil, nil, "", errors.New("certificate generation time is required") }
 	host := strings.Trim(strings.TrimSpace(loopbackHost), "[]")
@@ -252,6 +257,7 @@ func generateSetupHTTPSIdentity(loopbackHost string, now time.Time) (*tls.Config
 	return config,certificatePEM,hex.EncodeToString(fingerprint[:]),nil
 }
 
+// writeTemporarySetupCertificate writes the temporary Setup certificate securely.
 func writeTemporarySetupCertificate(certificatePEM []byte) (string,error) {
 	if len(certificatePEM)==0 { return "",errors.New("local Setup public certificate is empty") }
 	file,err:=os.CreateTemp("", "euryphos-setup-https-*.pem")
@@ -263,6 +269,7 @@ func writeTemporarySetupCertificate(certificatePEM []byte) (string,error) {
 	return path,nil
 }
 
+// openSetupBrowser opens the local Setup interface in the default browser.
 func openSetupBrowser(url string) error {
 	var command *exec.Cmd
 	switch runtime.GOOS {
@@ -280,6 +287,7 @@ func openSetupBrowser(url string) error {
 	return nil
 }
 
+// localKnownHostsPath returns the local SSH known-hosts file path.
 func localKnownHostsPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
