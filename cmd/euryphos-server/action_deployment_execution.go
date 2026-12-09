@@ -9,6 +9,7 @@ import (
 	"strings"
 )
 
+// migrateActionDeploymentExecution creates durable Action Deployment-to-Job records.
 func migrateActionDeploymentExecution(ctx context.Context, tx *sql.Tx) error {
 	statements := []string{
 		`CREATE TABLE IF NOT EXISTS action_deployment_dispatches (
@@ -69,6 +70,7 @@ func (s *Server) activateDeployment(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// actionDeploymentAllowed limits the first Action Deployment executor to read-only, parameter-free operations.
 func actionDeploymentAllowed(actionID string) string {
 	switch actionID {
 	case "inventory.refresh", "patch.scan":
@@ -225,6 +227,7 @@ func (s *Server) activateActionDeployment(w http.ResponseWriter, r *http.Request
 	s.writeActionDeploymentAccepted(w, http.StatusAccepted, dispatchID, jobID, false)
 }
 
+// writeActionDeploymentAccepted returns the immutable dispatch pin and current Job progress.
 func (s *Server) writeActionDeploymentAccepted(w http.ResponseWriter, status int, dispatchID, jobID string, alreadyStarted bool) {
 	var deploymentID, actionID, actionRevisionID, jobStatus string
 	var revisionNumber, targetCount, completedCount int64
