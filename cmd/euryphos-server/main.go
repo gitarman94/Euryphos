@@ -391,6 +391,7 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("POST /api/v1/maintenance/setup-handoff", s.admin(s.createMaintenanceSetupHandoff))
 	mux.HandleFunc("POST /api/v1/setup/handoff/redeem", s.redeemMaintenanceSetupHandoff)
 	mux.HandleFunc("POST /api/v1/setup/pki-audit/receipt", s.submitMaintenancePKIAudit)
+	mux.HandleFunc("POST /api/v1/setup/device-certificate-rotation/retirement-evidence", s.setupEndpointCertificateRetirementEvidence)
 	mux.HandleFunc("PUT /api/v1/settings/{key}", s.admin(s.updateServerSetting))
 	mux.HandleFunc("GET /api/v1/users", s.admin(s.listUsers))
 	mux.HandleFunc("POST /api/v1/users", s.admin(s.createUser))
