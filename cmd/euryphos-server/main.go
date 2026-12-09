@@ -1412,6 +1412,9 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if err := migrateActionDeploymentExecution(ctx, tx); err != nil {
 		return err
 	}
+	if err := migrateQuestionDeploymentExecution(ctx, tx); err != nil {
+		return err
+	}
  	if err := seedActionCatalog(ctx, tx); err != nil {
 		return err
 	}
