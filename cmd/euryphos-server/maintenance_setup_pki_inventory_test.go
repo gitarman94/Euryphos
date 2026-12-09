@@ -12,8 +12,8 @@ func TestMaintenanceSetupRetiredDeviceInventoryRequiresScopedReadOnlyCapability(
 	capability := newSetupPKIAuditTestCapability(t)
 	defer capability.DB.Close()
 	for _, statement := range []string{
-		"CREATE TABLE devices (id TEXT PRIMARY KEY, hostname TEXT NOT NULL DEFAULT '')",
-		"CREATE TABLE device_certificate_rotations (id TEXT, device_id TEXT, status TEXT, finalized_at TEXT, rolled_back_at TEXT, previous_certificate_chain_pem TEXT, previous_serial_number TEXT, previous_fingerprint_sha256 TEXT, previous_issued_at TEXT, previous_expires_at TEXT)",
+		"CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, hostname TEXT NOT NULL DEFAULT '')",
+		"CREATE TABLE IF NOT EXISTS device_certificate_rotations (id TEXT, device_id TEXT, status TEXT, finalized_at TEXT, rolled_back_at TEXT, previous_certificate_chain_pem TEXT, previous_serial_number TEXT, previous_fingerprint_sha256 TEXT, previous_issued_at TEXT, previous_expires_at TEXT)",
 	} {
 		if _, err := capability.DB.Exec(statement); err != nil { t.Fatal(err) }
 	}
