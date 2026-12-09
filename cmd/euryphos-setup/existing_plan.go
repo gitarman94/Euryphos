@@ -92,6 +92,7 @@ type existingDeploymentPlanDigestPayload struct {
 	LiveInspection     existingLiveInspection `json:"live_inspection"`
 }
 
+// buildExistingDeploymentPlan builds the deployment plan from the verified target and release manifest.
 func buildExistingDeploymentPlan(manifest setupDeploymentManifest, target targetState, operation string, now time.Time, live ...existingLiveInspection) (existingDeploymentPlan, error) {
 	if err := manifest.validate(); err != nil {
 		return existingDeploymentPlan{}, fmt.Errorf("deployment manifest is invalid: %w", err)
@@ -323,6 +324,7 @@ func buildExistingDeploymentPlan(manifest setupDeploymentManifest, target target
 	return plan, nil
 }
 
+// calculateDeploymentManifestFingerprint calculates the stable fingerprint of a deployment manifest.
 func calculateDeploymentManifestFingerprint(manifest setupDeploymentManifest) string {
 	encoded, err := json.Marshal(manifest)
 	if err != nil {
@@ -332,6 +334,7 @@ func calculateDeploymentManifestFingerprint(manifest setupDeploymentManifest) st
 	return hex.EncodeToString(digest[:])
 }
 
+// calculateExistingDeploymentPlanDigest calculates the digest of the approved deployment plan.
 func calculateExistingDeploymentPlanDigest(plan existingDeploymentPlan) (string, error) {
 	payload := existingDeploymentPlanDigestPayload{
 		ID: plan.ID, GeneratedAt: plan.GeneratedAt,
@@ -355,6 +358,7 @@ func calculateExistingDeploymentPlanDigest(plan existingDeploymentPlan) (string,
 	return hex.EncodeToString(digest[:]), nil
 }
 
+// setupManifestMasterNode returns the Master node record from a Setup manifest.
 func setupManifestMasterNode(manifest setupDeploymentManifest) (setupDeploymentNode, bool) {
 	for _, node := range manifest.Nodes {
 		if node.ID == manifest.MasterNodeID {
@@ -364,6 +368,7 @@ func setupManifestMasterNode(manifest setupDeploymentManifest) (setupDeploymentN
 	return setupDeploymentNode{}, false
 }
 
+// setupManifestTargetMatches checks whether the manifest target matches the selected host.
 func setupManifestTargetMatches(master setupDeploymentNode, host string) bool {
 	host = strings.TrimSpace(host)
 	if host == "" {
@@ -382,6 +387,7 @@ func setupManifestTargetMatches(master setupDeploymentNode, host string) bool {
 	return false
 }
 
+// setupManifestComponent returns the manifest entry for one deployment component.
 func setupManifestComponent(node setupDeploymentNode, name string) (setupDeploymentComponent, bool) {
 	for _, component := range node.Components {
 		if component.Name == name {
@@ -391,6 +397,7 @@ func setupManifestComponent(node setupDeploymentNode, name string) (setupDeploym
 	return setupDeploymentComponent{}, false
 }
 
+// containsExactString checks whether a string slice contains an exact value.
 func containsExactString(values []string, expected string) bool {
 	for _, value := range values {
 		if value == expected {
@@ -400,6 +407,7 @@ func containsExactString(values []string, expected string) bool {
 	return false
 }
 
+// existingPlanImpact summarizes the changes required by the deployment plan.
 func existingPlanImpact(operation string) []string {
 	switch operation {
 	case existingPlanUpgrade:
@@ -419,6 +427,7 @@ func existingPlanImpact(operation string) []string {
 	}
 }
 
+// existingPlanRequiredChecks returns the mandatory checks for the deployment plan.
 func existingPlanRequiredChecks(operation string, manifest setupDeploymentManifest) []existingPlanStep {
 	common := []existingPlanStep{
 		{Number: 1, Title: "Refresh remote deployment facts", Requirement: "Re-read the manifest and independently inspect service state, installed binary version, platform and free storage immediately before any future operation.", Status: "required"},
