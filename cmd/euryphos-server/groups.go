@@ -40,6 +40,7 @@ var groupFields = map[string]bool{
 	"agent_version":true,"timezone":true,"cpu_model":true,"cpu_vendor":true,
 }
 
+// validGroupRules validates the rule set for a dynamic device group.
 func validGroupRules(rules []groupRule) bool {
 	if len(rules)==0 || len(rules)>20 { return false }
 	for _, rule := range rules {
@@ -49,6 +50,7 @@ func validGroupRules(rules []groupRule) bool {
 	return true
 }
 
+// compileGroupRules compiles dynamic group rules into a device selector.
 func compileGroupRules(operator string, rules []groupRule) (string, []any, error) {
 	if (operator != "all" && operator != "any") || !validGroupRules(rules) {
 		return "", nil, errors.New("invalid dynamic group rules")
@@ -101,6 +103,7 @@ func (s *Server) refreshOneDynamicMembership(ctx context.Context, tx *sql.Tx, gr
 	return err
 }
 
+// refreshAllDynamicMemberships refreshes membership for all dynamic groups.
 func (s *Server) refreshAllDynamicMemberships(ctx context.Context, tx *sql.Tx, groupID int64, operator string, rules []groupRule) error {
 	where,args,err:=compileGroupRules(operator,rules)
 	if err!=nil { return err }
@@ -110,6 +113,7 @@ func (s *Server) refreshAllDynamicMemberships(ctx context.Context, tx *sql.Tx, g
 	return err
 }
 
+// refreshDynamicMemberships recalculates membership for one dynamic group.
 func (s *Server) refreshDynamicMemberships(ctx context.Context, tx *sql.Tx, deviceID string) error {
 	rows,err:=tx.QueryContext(ctx,"SELECT id,match_operator,rules_json FROM machine_groups WHERE group_type='dynamic'")
 	if err!=nil { return err }
@@ -130,6 +134,7 @@ func (s *Server) refreshDynamicMemberships(ctx context.Context, tx *sql.Tx, devi
 	return nil
 }
 
+// listGroups returns device groups matching the supplied filters.
 func (s *Server) listGroups(w http.ResponseWriter, r *http.Request) {
 	rows,err:=s.db.QueryContext(r.Context(),`SELECT g.id,g.name,g.description,g.group_type,g.match_operator,g.rules_json,
 		g.created_at,g.updated_at,count(d.id)
@@ -153,6 +158,7 @@ func (s *Server) listGroups(w http.ResponseWriter, r *http.Request) {
 	write(w,http.StatusOK,response{"items":items,"count":len(items)})
 }
 
+// createGroup creates a static or dynamic device group.
 func (s *Server) createGroup(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Name string `json:"name"`
@@ -203,6 +209,7 @@ func (s *Server) createGroup(w http.ResponseWriter, r *http.Request) {
 	write(w,http.StatusCreated,response{"id":id,"name":in.Name,"group_type":in.Type})
 }
 
+// updateGroup updates a device group and its membership rules.
 func (s *Server) updateGroup(w http.ResponseWriter, r *http.Request) {
 	id, err := groupID(r)
 	if err != nil {
@@ -286,6 +293,7 @@ func (s *Server) updateGroup(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusOK, response{"id": id, "name": in.Name, "group_type": in.Type, "status": "updated"})
 }
 
+// deleteGroup deletes a device group and its memberships.
 func (s *Server) deleteGroup(w http.ResponseWriter, r *http.Request) {
 	id, err := groupID(r)
 	if err != nil {
@@ -319,6 +327,7 @@ func (s *Server) deleteGroup(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusOK, response{"id": id, "status": "deleted"})
 }
 
+// sortedGroupFields returns group fields in stable display order.
 func sortedGroupFields() []string {
 	fields:=make([]string,0,len(groupFields))
 	for field:=range groupFields { fields=append(fields,field) }
@@ -326,12 +335,14 @@ func sortedGroupFields() []string {
 	return fields
 }
 
+// groupID validates a device group identifier.
 func groupID(r *http.Request) (int64,error) {
 	id,err:=strconv.ParseInt(r.PathValue("id"),10,64)
 	if err!=nil || id<1 { return 0,errors.New("invalid group id") }
 	return id,nil
 }
 
+// groupMembers returns the current members of a device group.
 func (s *Server) groupMembers(w http.ResponseWriter, r *http.Request) {
 	id,err:=groupID(r)
 	if err!=nil { write(w,http.StatusBadRequest,response{"error":"invalid_group_id"});return }
@@ -356,6 +367,7 @@ func (s *Server) groupMembers(w http.ResponseWriter, r *http.Request) {
 	write(w,http.StatusOK,response{"items":items,"count":len(items)})
 }
 
+// addGroupMembers adds devices to a static group.
 func (s *Server) addGroupMembers(w http.ResponseWriter, r *http.Request) {
 	id,err:=groupID(r)
 	if err!=nil { write(w,http.StatusBadRequest,response{"error":"invalid_group_id"});return }
@@ -386,6 +398,7 @@ func (s *Server) addGroupMembers(w http.ResponseWriter, r *http.Request) {
 	write(w,http.StatusOK,response{"added":added})
 }
 
+// removeGroupMember removes a device from a static group.
 func (s *Server) removeGroupMember(w http.ResponseWriter, r *http.Request) {
 	id,err:=groupID(r)
 	if err!=nil { write(w,http.StatusBadRequest,response{"error":"invalid_group_id"});return }
