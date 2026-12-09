@@ -78,6 +78,7 @@ func NewProtectedStoreWithServiceGroups(rootPath string, rootUID, rootGID, servi
 	}, nil
 }
 
+// NewSystemProtectedStore opens the system protected PKI store using platform ownership rules.
 func NewSystemProtectedStore(serviceGID uint32) (*ProtectedStore, error) {
 	return NewSystemProtectedStoreWithServiceGroups(serviceGID, serviceGID)
 }
@@ -91,6 +92,7 @@ func NewSystemProtectedStoreWithServiceGroups(serviceGID, natsGID uint32) (*Prot
 	return NewProtectedStoreWithServiceGroups(SystemPKIRoot, 0, 0, serviceGID, natsGID)
 }
 
+// EnsureLayout creates and validates the protected PKI directory layout.
 func (s *ProtectedStore) EnsureLayout() error {
 	if s == nil {
 		return errors.New("PKI store is not configured")
@@ -204,6 +206,7 @@ func (s *ProtectedStore) verifyServiceLayout() error {
 	return nil
 }
 
+// StoreIntermediateKey stores the intermediate CA private key without replacement.
 func (s *ProtectedStore) StoreIntermediateKey(keyPEM []byte) error {
 	if _, err := parsePrivateKey(keyPEM); err != nil {
 		return fmt.Errorf("refuse invalid intermediate key: %w", err)
@@ -215,6 +218,7 @@ func (s *ProtectedStore) StoreIntermediateKey(keyPEM []byte) error {
 		keyPEM, s.rootUID, s.rootGID, 0600)
 }
 
+// StoreIntermediateCSR stores the intermediate CA certificate request.
 func (s *ProtectedStore) StoreIntermediateCSR(csrPEM []byte) error {
 	if len(csrPEM) == 0 || len(csrPEM) > MaxCSRBytes {
 		return errors.New("intermediate CSR is empty or exceeds the size limit")
@@ -237,6 +241,7 @@ func (s *ProtectedStore) StoreIntermediateCSR(csrPEM []byte) error {
 		csrPEM, s.rootUID, s.rootGID, 0644)
 }
 
+// ReadIntermediateCSR reads the protected intermediate CA certificate request.
 func (s *ProtectedStore) ReadIntermediateCSR() ([]byte, error) {
 	if err := s.verifyServiceLayout(); err != nil {
 		return nil, err
@@ -245,6 +250,7 @@ func (s *ProtectedStore) ReadIntermediateCSR() ([]byte, error) {
 		s.rootUID, s.rootGID, 0644, MaxCSRBytes)
 }
 
+// ReadIntermediateKey reads the protected intermediate CA private key.
 func (s *ProtectedStore) ReadIntermediateKey() ([]byte, error) {
 	if s == nil || (s.rootPath == SystemPKIRoot && os.Geteuid() != 0) {
 		return nil, errors.New("reading the online intermediate key requires root privileges")
@@ -256,6 +262,7 @@ func (s *ProtectedStore) ReadIntermediateKey() ([]byte, error) {
 		s.rootUID, s.rootGID, 0600, MaxPEMBytes)
 }
 
+// StoreCAChain stores a validated CA certificate chain.
 func (s *ProtectedStore) StoreCAChain(chainPEM, intermediateKeyPEM []byte, now time.Time) error {
 	if now.IsZero() {
 		return errors.New("CA chain validation time is required")
@@ -270,6 +277,7 @@ func (s *ProtectedStore) StoreCAChain(chainPEM, intermediateKeyPEM []byte, now t
 		chainPEM, s.rootUID, s.rootGID, 0644)
 }
 
+// StoreTrustedRoots stores the trusted root certificate bundle.
 func (s *ProtectedStore) StoreTrustedRoots(bundlePEM []byte, now time.Time) error {
 	if now.IsZero() {
 		return errors.New("trusted-root validation time is required")
@@ -295,6 +303,7 @@ func (s *ProtectedStore) StoreTrustedRoots(bundlePEM []byte, now time.Time) erro
 		bundlePEM, s.rootUID, s.rootGID, 0644)
 }
 
+// ReadTrustedRoots reads the protected trusted root certificate bundle.
 func (s *ProtectedStore) ReadTrustedRoots() ([]byte, error) {
 	if err := s.verifyServiceLayout(); err != nil {
 		return nil, err
@@ -303,6 +312,7 @@ func (s *ProtectedStore) ReadTrustedRoots() ([]byte, error) {
 		s.rootUID, s.rootGID, 0644, MaxPEMBytes)
 }
 
+// ReadCAChain reads the protected CA certificate chain.
 func (s *ProtectedStore) ReadCAChain() ([]byte, error) {
 	if err := s.verifyServiceLayout(); err != nil {
 		return nil, err
@@ -311,6 +321,7 @@ func (s *ProtectedStore) ReadCAChain() ([]byte, error) {
 		s.rootUID, s.rootGID, 0644, MaxPEMBytes)
 }
 
+// StoreMasterKey stores the Master private key without replacement.
 func (s *ProtectedStore) StoreMasterKey(keyPEM []byte) error {
 	if _, err := parsePrivateKey(keyPEM); err != nil {
 		return fmt.Errorf("refuse invalid Master service key: %w", err)
@@ -322,6 +333,7 @@ func (s *ProtectedStore) StoreMasterKey(keyPEM []byte) error {
 		keyPEM, s.rootUID, s.serviceGID, 0640)
 }
 
+// ReadMasterKey reads the protected Master private key.
 func (s *ProtectedStore) ReadMasterKey() ([]byte, error) {
 	if err := s.verifyServiceLayout(); err != nil {
 		return nil, err
@@ -330,6 +342,7 @@ func (s *ProtectedStore) ReadMasterKey() ([]byte, error) {
 		s.rootUID, s.serviceGID, 0640, MaxPEMBytes)
 }
 
+// StoreNATSAuthAccountSeed stores the protected NATS authorization account seed.
 func (s *ProtectedStore) StoreNATSAuthAccountSeed(seed []byte) error {
 	if len(seed) == 0 || len(seed) > 512 {
 		return errors.New("NATS auth-callout account seed is empty or oversized")
@@ -350,6 +363,7 @@ func (s *ProtectedStore) StoreNATSAuthAccountSeed(seed []byte) error {
 		seed, s.rootUID, s.serviceGID, 0640)
 }
 
+// ReadNATSAuthAccountSeed reads the protected NATS authorization account seed.
 func (s *ProtectedStore) ReadNATSAuthAccountSeed() ([]byte, error) {
 	if err := s.verifyServiceLayout(); err != nil {
 		return nil, err
@@ -373,6 +387,7 @@ func (s *ProtectedStore) ReadNATSAuthAccountSeed() ([]byte, error) {
 	return seed, nil
 }
 
+// StoreMasterCSR stores the Master certificate request.
 func (s *ProtectedStore) StoreMasterCSR(csrPEM []byte) error {
 	if len(csrPEM) == 0 || len(csrPEM) > MaxCSRBytes {
 		return errors.New("Master CSR is empty or exceeds the size limit")
@@ -391,6 +406,7 @@ func (s *ProtectedStore) StoreMasterCSR(csrPEM []byte) error {
 		csrPEM, s.rootUID, s.serviceGID, 0640)
 }
 
+// ReadMasterCSR reads the protected Master certificate request.
 func (s *ProtectedStore) ReadMasterCSR() ([]byte, error) {
 	if err := s.verifyServiceLayout(); err != nil {
 		return nil, err
@@ -399,6 +415,7 @@ func (s *ProtectedStore) ReadMasterCSR() ([]byte, error) {
 		s.rootUID, s.serviceGID, 0640, MaxCSRBytes)
 }
 
+// StoreMasterCertificate stores the issued Master certificate chain.
 func (s *ProtectedStore) StoreMasterCertificate(certChainPEM []byte) error {
 	if len(certChainPEM) == 0 || len(certChainPEM) > MaxPEMBytes {
 		return errors.New("Master certificate chain is empty or exceeds the size limit")
@@ -413,6 +430,7 @@ func (s *ProtectedStore) StoreMasterCertificate(certChainPEM []byte) error {
 		certChainPEM, s.rootUID, s.serviceGID, 0640)
 }
 
+// ReadMasterCertificate reads the protected Master certificate chain.
 func (s *ProtectedStore) ReadMasterCertificate() ([]byte, error) {
 	if err := s.verifyServiceLayout(); err != nil {
 		return nil, err
@@ -435,6 +453,7 @@ func identityDirectoryName(identity Identity) (string, error) {
 	return identity.Service + "-" + string(identity.Purpose), nil
 }
 
+// identityPublicFileMode returns the public certificate file mode for the protected identity.
 func (s *ProtectedStore) identityPublicFileMode(identity Identity) (uint32, error) {
 	if err := identity.Validate(); err != nil {
 		return 0, err
@@ -448,6 +467,7 @@ func (s *ProtectedStore) identityPublicFileMode(identity Identity) (uint32, erro
 	return 0, errors.New("unknown internal service identity")
 }
 
+// identityGroup returns the required group for protected identity files.
 func (s *ProtectedStore) identityGroup(identity Identity) (uint32, error) {
 	if err := identity.Validate(); err != nil {
 		return 0, err
@@ -461,6 +481,7 @@ func (s *ProtectedStore) identityGroup(identity Identity) (uint32, error) {
 	return 0, errors.New("unknown internal service identity")
 }
 
+// identityDirectory returns the protected directory for an identity purpose.
 func (s *ProtectedStore) identityDirectory(identity Identity) (string, error) {
 	name, err := identityDirectoryName(identity)
 	if err != nil {
@@ -489,6 +510,7 @@ func (s *ProtectedStore) StoreIdentityKey(identity Identity, keyPEM []byte) erro
 	return writeNewFile(filepath.Join(directory, masterKeyFile), keyPEM, s.rootUID, gid, 0640)
 }
 
+// ReadIdentityKey reads a protected identity private key.
 func (s *ProtectedStore) ReadIdentityKey(identity Identity) ([]byte, error) {
 	if _, err := identityDirectoryName(identity); err != nil {
 		return nil, err
@@ -501,6 +523,7 @@ func (s *ProtectedStore) ReadIdentityKey(identity Identity) ([]byte, error) {
 	return readProtectedFile(filepath.Join(directory, masterKeyFile), s.rootUID, gid, 0640, MaxPEMBytes)
 }
 
+// StoreIdentityCSR stores an identity certificate request.
 func (s *ProtectedStore) StoreIdentityCSR(identity Identity, csrPEM []byte) error {
 	if len(csrPEM) == 0 || len(csrPEM) > MaxCSRBytes {
 		return errors.New("service identity CSR is empty or exceeds the size limit")
@@ -522,6 +545,7 @@ func (s *ProtectedStore) StoreIdentityCSR(identity Identity, csrPEM []byte) erro
 	return writeNewFile(filepath.Join(directory, masterCSRFile), csrPEM, s.rootUID, gid, mode)
 }
 
+// ReadIdentityCSR reads a protected identity certificate request.
 func (s *ProtectedStore) ReadIdentityCSR(identity Identity) ([]byte, error) {
 	if _, err := identityDirectoryName(identity); err != nil {
 		return nil, err
@@ -535,6 +559,7 @@ func (s *ProtectedStore) ReadIdentityCSR(identity Identity) ([]byte, error) {
 	return readProtectedFile(filepath.Join(directory, masterCSRFile), s.rootUID, gid, mode, MaxCSRBytes)
 }
 
+// StoreIdentityCertificate stores an issued identity certificate chain.
 func (s *ProtectedStore) StoreIdentityCertificate(identity Identity, chainPEM []byte) error {
 	if len(chainPEM) == 0 || len(chainPEM) > MaxPEMBytes {
 		return errors.New("service identity certificate chain is empty or exceeds the size limit")
@@ -554,6 +579,7 @@ func (s *ProtectedStore) StoreIdentityCertificate(identity Identity, chainPEM []
 	return writeNewFile(filepath.Join(directory, masterCertFile), chainPEM, s.rootUID, gid, mode)
 }
 
+// ReadIdentityCertificate reads a protected identity certificate chain.
 func (s *ProtectedStore) ReadIdentityCertificate(identity Identity) ([]byte, error) {
 	if _, err := identityDirectoryName(identity); err != nil {
 		return nil, err
@@ -606,6 +632,7 @@ func ensureDirectoryWithLegacy(path string, uid, gid, mode, legacyGID, legacyMod
 	return nil
 }
 
+// migrateProtectedFileGroup updates ownership of an existing protected file to the required group.
 func migrateProtectedFileGroup(path string, uid, oldGID, newGID, mode uint32, maxBytes int) error {
 	parentFD, leaf, err := openParentDirectory(path)
 	if err != nil {
@@ -645,6 +672,7 @@ func migrateProtectedFileGroup(path string, uid, oldGID, newGID, mode uint32, ma
 	return unix.Fsync(parentFD)
 }
 
+// ensureDirectory creates or validates a protected directory.
 func ensureDirectory(path string, uid, gid, mode uint32) error {
 	parentFD, leaf, err := openParentDirectory(path)
 	if err != nil {
@@ -696,6 +724,7 @@ func ensureDirectory(path string, uid, gid, mode uint32) error {
 	return nil
 }
 
+// writeNewFile creates a protected file without replacing an existing file.
 func writeNewFile(path string, data []byte, uid, gid, mode uint32) error {
 	if len(data) == 0 || len(data) > MaxPEMBytes {
 		return errors.New("PKI file content is empty or exceeds the size limit")
@@ -773,6 +802,7 @@ func writeNewFile(path string, data []byte, uid, gid, mode uint32) error {
 	return nil
 }
 
+// readProtectedFile reads a protected file after validating its ownership and permissions.
 func readProtectedFile(path string, uid, gid, mode uint32, maxBytes int) ([]byte, error) {
 	parentFD, leaf, err := openParentDirectory(path)
 	if err != nil {
@@ -810,6 +840,7 @@ func readProtectedFile(path string, uid, gid, mode uint32, maxBytes int) ([]byte
 	return data, nil
 }
 
+// openParentDirectory opens and validates the parent directory for a protected file operation.
 func openParentDirectory(path string) (int, string, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return -1, "", errors.New("PKI file path must be clean and absolute")
@@ -840,6 +871,7 @@ func openParentDirectory(path string) (int, string, error) {
 	return fd, parts[len(parts)-1], nil
 }
 
+// randomTemporaryName generates a unique temporary filename for protected writes.
 func randomTemporaryName() (string, error) {
 	var random [16]byte
 	if _, err := unix.Getrandom(random[:], 0); err != nil {
