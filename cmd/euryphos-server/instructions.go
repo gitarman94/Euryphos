@@ -23,6 +23,7 @@ var supportedInstructionActions = map[string]struct{}{
 	"agent.update": {},
 }
 
+// normalizeInstructionPayload validates and normalizes an instruction payload.
 func normalizeInstructionPayload(raw json.RawMessage) (string, error) {
 	if len(raw) == 0 {
 		return "{}", nil
@@ -41,6 +42,7 @@ func normalizeInstructionPayload(raw json.RawMessage) (string, error) {
 	return compact.String(), nil
 }
 
+// supportedInstructionAction checks whether an instruction action is supported.
 func supportedInstructionAction(action string) bool {
 	_, ok := supportedInstructionActions[action]
 	return ok
@@ -64,6 +66,7 @@ type instructionDispatchInput struct {
 	GroupIDs       []int64  `json:"group_ids"`
 }
 
+// createInstruction creates an instruction and its initial revision.
 func (s *Server) createInstruction(w http.ResponseWriter, r *http.Request) {
 	var in instructionDraftInput
 	if !decode(w, r, &in) {
@@ -119,6 +122,7 @@ func (s *Server) createInstruction(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// createInstructionRevision creates a numbered revision of an instruction.
 func (s *Server) createInstructionRevision(w http.ResponseWriter, r *http.Request) {
 	instructionID := strings.TrimSpace(r.PathValue("id"))
 	if instructionID == "" {
@@ -192,6 +196,7 @@ func (s *Server) createInstructionRevision(w http.ResponseWriter, r *http.Reques
 	})
 }
 
+// dispatchInstruction dispatches an instruction to its selected device targets.
 func (s *Server) dispatchInstruction(w http.ResponseWriter, r *http.Request) {
 	instructionID := strings.TrimSpace(r.PathValue("id"))
 	var in instructionDispatchInput
@@ -327,6 +332,7 @@ func (s *Server) dispatchInstruction(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// listInstructions returns instructions matching the requested filters.
 func (s *Server) listInstructions(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.db.QueryContext(r.Context(), `SELECT i.id,i.name,i.description,i.status,i.created_by,
 		i.created_at,i.updated_at,COALESCE(MAX(v.revision_number),0),
@@ -360,6 +366,7 @@ func (s *Server) listInstructions(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusOK, response{"items": items, "count": len(items), "limit": 100})
 }
 
+// getInstruction returns one instruction with its revision and dispatch details.
 func (s *Server) getInstruction(w http.ResponseWriter, r *http.Request) {
 	instructionID := strings.TrimSpace(r.PathValue("id"))
 	var instruction map[string]any
@@ -455,6 +462,7 @@ func (s *Server) getInstruction(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// loadInstructionDispatchSummary returns aggregated dispatch outcomes for an instruction.
 func loadInstructionDispatchSummary(ctx context.Context, queryer interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, jobID string) (map[string]any, error) {
