@@ -280,8 +280,8 @@ func (s *Server) beginNATSCallback() bool {
 	return true
 }
 
-// loadNATSAuthCalloutIssuer loads the protected issuer used by NATS authentication.
-func loadNATSAuthCalloutIssuer() (nkeys.KeyPair, error) {
+// loadNATSAuthStore opens the protected store with the service-group ownership rules.
+func loadNATSAuthStore() (*pki.ProtectedStore, error) {
 	serviceGroup, err := user.LookupGroup("euryphos")
 	if err != nil {
 		return nil, fmt.Errorf("look up Euryphos service group for NATS authorization: %w", err)
@@ -304,15 +304,21 @@ func loadNATSAuthCalloutIssuer() (nkeys.KeyPair, error) {
 	if err != nil {
 		return nil, fmt.Errorf("configure protected PKI store for NATS authorization: %w", err)
 	}
+	return store, nil
+}
+
+// loadNATSAuthCalloutIssuer loads the protected account key used to sign
+// callout authorization responses.
+func loadNATSAuthCalloutIssuer() (nkeys.KeyPair, error) {
+	store, err := loadNATSAuthStore()
+	if err != nil {
+		return nil, err
+	}
 	seed, err := store.ReadNATSAuthAccountSeed()
 	if err != nil {
 		return nil, fmt.Errorf("read protected NATS auth-callout account seed: %w", err)
 	}
-	defer func() {
-		for i := range seed {
-			seed[i] = 0
-		}
-	}()
+	defer zeroNATSSecret(seed)
 	keyPair, err := nkeys.FromSeed(seed)
 	if err != nil {
 		return nil, fmt.Errorf("load NATS auth-callout account signing key: %w", err)
@@ -325,37 +331,164 @@ func loadNATSAuthCalloutIssuer() (nkeys.KeyPair, error) {
 	return keyPair, nil
 }
 
-// startNATSAuthCallout starts the NATS authorization callout service.
+// loadNATSAuthCalloutEncryptionKey loads the protected Curve25519 key used
+// to decrypt NATS authorization requests and encrypt the responses.
+func loadNATSAuthCalloutEncryptionKey() (nkeys.KeyPair, error) {
+	store, err := loadNATSAuthStore()
+	if err != nil {
+		return nil, err
+	}
+	seed, err := store.ReadNATSAuthCurveSeed()
+	if err != nil {
+		return nil, fmt.Errorf("read protected NATS auth-callout XKey seed: %w", err)
+	}
+	defer zeroNATSSecret(seed)
+	keyPair, err := nkeys.FromSeed(seed)
+	if err != nil {
+		return nil, fmt.Errorf("load NATS auth-callout XKey: %w", err)
+	}
+	publicKey, err := keyPair.PublicKey()
+	if err != nil || !strings.HasPrefix(publicKey, "X") {
+		keyPair.Wipe()
+		return nil, errors.New("protected NATS auth-callout XKey is invalid")
+	}
+	return keyPair, nil
+}
+
+// loadNATSAuthResponderConnection connects the dedicated auth responder before
+// the operational Master client. It deliberately does not use the Master health
+// probe because the responder has only callback and private-inbox permissions.
+func loadNATSAuthResponderConnection(manifestPath string) (*nats.Conn, nkeys.KeyPair, error) {
+	info, err := os.Lstat(manifestPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("inspect deployment manifest for NATS auth responder: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() <= 0 || info.Size() > 1<<20 {
+		return nil, nil, errors.New("deployment manifest is not a protected regular file")
+	}
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read deployment manifest for NATS auth responder: %w", err)
+	}
+	var manifest deploymentManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return nil, nil, fmt.Errorf("decode deployment manifest for NATS auth responder: %w", err)
+	}
+	if err := manifest.validate(); err != nil {
+		return nil, nil, fmt.Errorf("validate deployment manifest for NATS auth responder: %w", err)
+	}
+	store, err := loadNATSAuthStore()
+	if err != nil {
+		return nil, nil, err
+	}
+	identity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceClient,
+		Service: "nats-auth",
+		DeploymentID: manifest.DeploymentID,
+		NodeID: manifest.MasterNodeID,
+	}
+	privateKey, err := store.ReadIdentityKey(identity)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read protected NATS auth responder private key: %w", err)
+	}
+	defer zeroNATSSecret(privateKey)
+	certificate, err := store.ReadIdentityCertificate(identity)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read protected NATS auth responder certificate: %w", err)
+	}
+	trustRoots, err := store.ReadTrustedRoots()
+	if err != nil {
+		return nil, nil, fmt.Errorf("read trusted roots for NATS auth responder: %w", err)
+	}
+	readRevocationMaterial := func() ([]byte, []byte, error) {
+		return store.ReadCurrentRevocationMaterial()
+	}
+	serverURL := natsclient.DefaultServerURL
+	serverName := ""
+	brokerIdentities := []string{"spiffe://euryphos/" + manifest.DeploymentID + "/" + manifest.MasterNodeID + "/nats"}
+	if manifest.NATS != nil {
+		serverURL = manifest.NATS.Endpoint
+		serverName = manifest.NATS.ServerName
+		brokerIdentities = append([]string(nil), manifest.NATS.BrokerIdentities...)
+	}
+	tlsConfig, err := natsclient.NewTLSConfig(natsclient.Config{
+		DeploymentID: manifest.DeploymentID,
+		NodeID: manifest.MasterNodeID,
+		ClientService: "nats-auth",
+		ServerURL: serverURL,
+		ServerName: serverName,
+		BrokerIdentities: brokerIdentities,
+		ClientCertificatePEM: certificate,
+		ClientPrivateKeyPEM: privateKey,
+		TrustedRootsPEM: trustRoots,
+		ReadRevocationMaterial: readRevocationMaterial,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("validate NATS auth responder TLS identity: %w", err)
+	}
+	connection, err := nats.Connect(
+		serverURL,
+		nats.Secure(tlsConfig),
+		nats.Timeout(3*time.Second),
+		nats.MaxReconnects(-1),
+		nats.ReconnectWait(time.Second),
+		nats.ReconnectJitter(250*time.Millisecond, 250*time.Millisecond),
+		nats.Name("Euryphos NATS auth responder"),
+	)
+	if err != nil {
+		return nil, nil, fmt.Errorf("connect isolated NATS auth responder using mandatory mTLS: %w", err)
+	}
+	if !nkeys.IsValidPublicServerKey(connection.ConnectedServerId()) {
+		connection.Close()
+		return nil, nil, errors.New("NATS auth responder did not observe a valid broker identity")
+	}
+	encryptionKey, err := loadNATSAuthCalloutEncryptionKey()
+	if err != nil {
+		connection.Close()
+		return nil, nil, err
+	}
+	return connection, encryptionKey, nil
+}
+
+// startNATSAuthCallout starts the isolated NATS authorization responder.
 func (s *Server) startNATSAuthCallout() error {
-	if s == nil || s.natsConn == nil {
-		return errors.New("Master NATS connection is required for the authorization callout")
+	if s == nil || s.natsAuthConn == nil {
+		return errors.New("dedicated NATS auth responder connection is required")
 	}
 	issuer, err := loadNATSAuthCalloutIssuer()
 	if err != nil {
 		return err
 	}
-	return s.startNATSAuthCalloutWithIssuer(issuer)
+	encryptionKey, err := loadNATSAuthCalloutEncryptionKey()
+	if err != nil {
+		issuer.Wipe()
+		return err
+	}
+	return s.startNATSAuthCalloutWithIssuer(issuer, encryptionKey)
 }
 
-// startNATSAuthCalloutWithIssuer starts the same production authorization
-// and enrollment handlers with an already-loaded signing key. The exported
-// startup path always loads that key from the protected PKI store; this narrow
-// seam lets the live-broker integration test use an ephemeral test key.
-func (s *Server) startNATSAuthCalloutWithIssuer(issuer nkeys.KeyPair) error {
-	if s == nil || s.natsConn == nil || issuer == nil {
+// startNATSAuthCalloutWithIssuer starts the auth responder using supplied,
+// already-loaded protected keys. The live-broker test injects disposable keys.
+func (s *Server) startNATSAuthCalloutWithIssuer(issuer, encryptionKey nkeys.KeyPair) error {
+	if s == nil || s.natsAuthConn == nil || issuer == nil || encryptionKey == nil {
 		if issuer != nil {
 			issuer.Wipe()
 		}
-		return errors.New("Master NATS connection and auth-callout account issuer are required")
+		if encryptionKey != nil {
+			encryptionKey.Wipe()
+		}
+		return errors.New("dedicated auth responder connection, account issuer and XKey are required")
 	}
-	expectedServerID := s.natsConn.ConnectedServerId()
+	expectedServerID := s.natsAuthConn.ConnectedServerId()
 	if !nkeys.IsValidPublicServerKey(expectedServerID) {
 		issuer.Wipe()
-		return errors.New("connected NATS broker did not expose a valid server identity")
+		encryptionKey.Wipe()
+		return errors.New("NATS auth responder did not observe a valid broker identity")
 	}
 	authorizer, err := natsauth.New(natsauth.Config{
 		Issuer: issuer,
 		ExpectedServerID: expectedServerID,
+		EncryptionKey: encryptionKey,
 		JWTLifetime: 10 * time.Minute,
 		BootstrapAuthenticator: func(ctx context.Context, token string) error {
 			if err := ctx.Err(); err != nil {
@@ -368,14 +501,17 @@ func (s *Server) startNATSAuthCalloutWithIssuer(issuer nkeys.KeyPair) error {
 			return nil
 		},
 		DeviceAuthenticator: s.authenticateNATSDevice,
+		MasterAuthenticator: s.authenticateNATSMaster,
 	})
 	if err != nil {
 		issuer.Wipe()
-		return fmt.Errorf("initialize NATS device authorization: %w", err)
+		encryptionKey.Wipe()
+		return fmt.Errorf("initialize isolated NATS authorization responder: %w", err)
 	}
 	s.natsAuthIssuerKey = issuer
+	s.natsAuthEncryptionKey = encryptionKey
 
-	subscription, err := s.natsConn.Subscribe(natsauth.AuthCalloutSubject, func(message *nats.Msg) {
+	subscription, err := s.natsAuthConn.Subscribe(natsauth.AuthCalloutSubject, func(message *nats.Msg) {
 		if !s.beginNATSCallback() {
 			return
 		}
@@ -384,26 +520,23 @@ func (s *Server) startNATSAuthCalloutWithIssuer(issuer nkeys.KeyPair) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 
-		// ConnectedServerId is refreshed by the NATS client after a broker
-		// restart/reconnect. Update the auth-callout pin from this active
-		// Master connection before validating its newly signed request.
-		if s.natsConn == nil {
-			log.Printf("NATS authorization request rejected: Master broker connection is unavailable")
+		if s.natsAuthConn == nil {
+			log.Printf("NATS authorization request rejected: isolated responder connection is unavailable")
 			return
 		}
-		if err := authorizer.UpdateExpectedServerID(s.natsConn.ConnectedServerId()); err != nil {
+		if err := authorizer.UpdateExpectedServerID(s.natsAuthConn.ConnectedServerId()); err != nil {
 			log.Printf("NATS authorization request rejected: current broker identity is unavailable: %v", err)
 			return
 		}
-		response, authErr := authorizer.AuthorizeRequest(ctx, message.Data)
+		serverXKey := message.Header.Get("Nats-Server-Xkey")
+		response, authErr := authorizer.AuthorizeRequest(ctx, message.Data, serverXKey)
 		if authErr != nil {
-			// Do not log credentials, JWT contents, or certificate material.
 			log.Printf("NATS authorization request rejected: %v", authErr)
 			return
 		}
-		request, decodeErr := jwt.DecodeAuthorizationRequestClaims(string(message.Data))
-		if decodeErr == nil && request.ConnectOptions.Username == natsauth.BootstrapUsername {
-			responseClaims, responseErr := jwt.DecodeAuthorizationResponseClaims(response)
+		request, requestErr := s.decodeNATSAuthRequest(message.Data, serverXKey)
+		if requestErr == nil && request.ConnectOptions.Username == natsauth.BootstrapUsername {
+			responseClaims, responseErr := s.decodeNATSAuthResponse(response, request.Server.XKey)
 			if responseErr == nil && responseClaims.Error != "" {
 				s.auditNATSBootstrapFailure(ctx, request.ClientInformation.Host, "invalid_bootstrap_credential")
 			} else if responseErr == nil {
@@ -419,10 +552,26 @@ func (s *Server) startNATSAuthCalloutWithIssuer(issuer nkeys.KeyPair) error {
 	})
 	if err != nil {
 		issuer.Wipe()
+		encryptionKey.Wipe()
 		s.natsAuthIssuerKey = nil
-		return fmt.Errorf("subscribe to NATS authorization callouts: %w", err)
+		s.natsAuthEncryptionKey = nil
+		return fmt.Errorf("subscribe isolated responder to NATS authorization callouts: %w", err)
 	}
-	bootstrapSubscription, err := s.natsConn.Subscribe(natsauth.BootstrapSubject, func(message *nats.Msg) {
+	s.natsAuthSubscription = subscription
+	if err := s.natsAuthConn.FlushTimeout(2 * time.Second); err != nil {
+		s.stopNATSAuthCallout()
+		return fmt.Errorf("activate isolated NATS authorization responder: %w", err)
+	}
+	return nil
+}
+
+// startNATSBootstrap subscribes the enrollment handler on the application
+// Master connection, not in the isolated auth-callout account.
+func (s *Server) startNATSBootstrap() error {
+	if s == nil || s.natsConn == nil {
+		return errors.New("operational Master NATS connection is required for bootstrap enrollment")
+	}
+	subscription, err := s.natsConn.Subscribe(natsauth.BootstrapSubject, func(message *nats.Msg) {
 		if !s.beginNATSCallback() {
 			return
 		}
@@ -430,27 +579,61 @@ func (s *Server) startNATSAuthCalloutWithIssuer(issuer nkeys.KeyPair) error {
 		s.handleNATSBootstrapMessage(message)
 	})
 	if err != nil {
-		_ = subscription.Unsubscribe()
-		issuer.Wipe()
-		s.natsAuthIssuerKey = nil
-		return fmt.Errorf("subscribe to NATS bootstrap enrollment subject: %w", err)
+		return fmt.Errorf("subscribe Master NATS connection to bootstrap enrollment: %w", err)
 	}
-	s.natsAuthSubscription = subscription
-	s.natsBootstrapSubscription = bootstrapSubscription
+	s.natsBootstrapSubscription = subscription
 	if err := s.natsConn.FlushTimeout(2 * time.Second); err != nil {
-		s.stopNATSAuthCallout()
-		return fmt.Errorf("activate NATS authorization and bootstrap subscriptions: %w", err)
+		_ = subscription.Unsubscribe()
+		s.natsBootstrapSubscription = nil
+		return fmt.Errorf("activate Master bootstrap enrollment subscription: %w", err)
 	}
 	return nil
 }
 
-// stopNATSAuthCallout stops the NATS authorization callout service.
+// decodeNATSAuthRequest decrypts a callback request using the server XKey and
+// verifies that the signed claim advertises that same key.
+func (s *Server) decodeNATSAuthRequest(payload []byte, serverXKey string) (*jwt.AuthorizationRequestClaims, error) {
+	if s == nil || s.natsAuthEncryptionKey == nil || !strings.HasPrefix(serverXKey, "X") {
+		return nil, errors.New("NATS auth-callout encryption context is unavailable")
+	}
+	decoded, err := s.natsAuthEncryptionKey.Open(payload, serverXKey)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt NATS auth-callout request: %w", err)
+	}
+	defer zeroNATSSecret(decoded)
+	request, err := jwt.DecodeAuthorizationRequestClaims(string(decoded))
+	if err != nil {
+		return nil, fmt.Errorf("decode decrypted NATS auth-callout request: %w", err)
+	}
+	if request.Server.XKey != serverXKey {
+		return nil, errors.New("auth-callout request server XKey does not match the NATS header")
+	}
+	return request, nil
+}
+
+// decodeNATSAuthResponse decrypts the signed auth response for bootstrap audit
+// inspection. The broker independently decrypts the same response for the client.
+func (s *Server) decodeNATSAuthResponse(payload string, serverXKey string) (*jwt.AuthorizationResponseClaims, error) {
+	if s == nil || s.natsAuthEncryptionKey == nil {
+		return nil, errors.New("NATS auth-callout encryption context is unavailable")
+	}
+	decoded, err := s.natsAuthEncryptionKey.Open([]byte(payload), serverXKey)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt NATS auth-callout response: %w", err)
+	}
+	defer zeroNATSSecret(decoded)
+	response, err := jwt.DecodeAuthorizationResponseClaims(string(decoded))
+	if err != nil {
+		return nil, fmt.Errorf("decode decrypted NATS auth-callout response: %w", err)
+	}
+	return response, nil
+}
+
+// stopNATSAuthCallout drains both NATS callback surfaces and wipes responder keys.
 func (s *Server) stopNATSAuthCallout() {
 	if s == nil {
 		return
 	}
-	// Stop new callback work before waiting. A callback already in flight has
-	// incremented the WaitGroup while holding this same mutex.
 	s.natsAuthCalloutMu.Lock()
 	s.natsAuthCalloutClosed = true
 	authSubscription := s.natsAuthSubscription
@@ -472,13 +655,107 @@ func (s *Server) stopNATSAuthCallout() {
 	s.natsBootstrapSessionsMu.Lock()
 	clear(s.natsBootstrapSessions)
 	s.natsBootstrapSessionsMu.Unlock()
-	if s.natsConn != nil {
-		s.natsConn.Close()
+	if s.natsAuthConn != nil {
+		s.natsAuthConn.Close()
+		s.natsAuthConn = nil
 	}
 	if s.natsAuthIssuerKey != nil {
 		s.natsAuthIssuerKey.Wipe()
 		s.natsAuthIssuerKey = nil
 	}
+	if s.natsAuthEncryptionKey != nil {
+		s.natsAuthEncryptionKey.Wipe()
+		s.natsAuthEncryptionKey = nil
+	}
+}
+
+// authenticateNATSMaster validates the presented Master certificate against
+// the exact currently installed Master identity and the protected current CRL.
+func (s *Server) authenticateNATSMaster(ctx context.Context, chain []*x509.Certificate) error {
+	if s != nil && s.masterNATSAuthenticator != nil {
+		return s.masterNATSAuthenticator(ctx, chain)
+	}
+	if ctx == nil || len(chain) < 2 || chain[0] == nil || chain[1] == nil {
+		return errors.New("verified Master certificate chain is incomplete")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	manifestPath := defaultDeploymentManifestPath
+	if s != nil && s.deploymentManifestPath != "" {
+		manifestPath = s.deploymentManifestPath
+	}
+	info, err := os.Lstat(manifestPath)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() <= 0 || info.Size() > 1<<20 {
+		return errors.New("protected deployment manifest is unavailable for Master NATS authorization")
+	}
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return fmt.Errorf("read protected deployment manifest for Master NATS authorization: %w", err)
+	}
+	var manifest deploymentManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return fmt.Errorf("decode deployment manifest for Master NATS authorization: %w", err)
+	}
+	if err := manifest.validate(); err != nil {
+		return fmt.Errorf("validate deployment manifest for Master NATS authorization: %w", err)
+	}
+	store, err := loadNATSAuthStore()
+	if err != nil {
+		return err
+	}
+	identity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceClient,
+		Service: "master",
+		DeploymentID: manifest.DeploymentID,
+		NodeID: manifest.MasterNodeID,
+	}
+	certificate, err := store.ReadIdentityCertificate(identity)
+	if err != nil {
+		return fmt.Errorf("read current protected Master NATS certificate: %w", err)
+	}
+	privateKey, err := store.ReadIdentityKey(identity)
+	if err != nil {
+		return fmt.Errorf("read current protected Master NATS key: %w", err)
+	}
+	defer zeroNATSSecret(privateKey)
+	trustRoots, err := store.ReadTrustedRoots()
+	if err != nil {
+		return fmt.Errorf("read current protected Master NATS trust roots: %w", err)
+	}
+	issuerPEM, crlPEM, err := store.ReadCurrentRevocationMaterial()
+	if err != nil {
+		return fmt.Errorf("read current protected Master NATS revocation material: %w", err)
+	}
+	if _, _, err := pki.ValidateIdentityCertificateWithCRL(
+		certificate, privateKey, trustRoots, crlPEM, identity, time.Now().UTC(),
+	); err != nil {
+		return fmt.Errorf("active Master certificate failed current CRL validation: %w", err)
+	}
+	block, _ := pem.Decode(certificate)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return errors.New("protected Master NATS certificate chain is malformed")
+	}
+	activeLeaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return fmt.Errorf("parse active Master NATS leaf: %w", err)
+	}
+	issuerBlock, rest := pem.Decode(issuerPEM)
+	if issuerBlock == nil || issuerBlock.Type != "CERTIFICATE" {
+		return errors.New("current Master NATS issuing intermediate is malformed")
+	}
+	if len(chain) < 2 || !bytes.Equal(chain[0].Raw, activeLeaf.Raw) {
+		return errors.New("presented Master NATS certificate is not the exact active protected identity")
+	}
+	if !bytes.Equal(chain[1].Raw, issuerBlock.Bytes) {
+		return errors.New("presented Master NATS chain does not use the current direct issuer")
+	}
+	leafPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: chain[0].Raw})
+	if _, err := pki.ValidateCertificateRevocation(leafPEM, issuerPEM, crlPEM, time.Now().UTC()); err != nil {
+		return fmt.Errorf("presented Master NATS certificate failed current CRL validation: %w", err)
+	}
+	_ = rest
+	return ctx.Err()
 }
 
 // authenticateNATSDevice authenticates a device certificate for NATS access.
