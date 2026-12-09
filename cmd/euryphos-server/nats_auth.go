@@ -371,10 +371,36 @@ func (s *Server) startNATSBootstrapSubscription() error {
 	return nil
 }
 
+// newProtectedNATSServicePKIStore opens only the service-readable PKI
+// portion required for TLS identities and the auth-callout Curve key.
+func newProtectedNATSServicePKIStore() (*pki.ProtectedStore, error) {
+	serviceGroup, err := user.LookupGroup("euryphos")
+	if err != nil {
+		return nil, fmt.Errorf("look up Euryphos service group for protected PKI access: %w", err)
+	}
+	serviceGID, err := strconv.ParseUint(serviceGroup.Gid, 10, 32)
+	if err != nil {
+		return nil, errors.New("Euryphos service group has an invalid numeric ID")
+	}
+	natsGroup, err := user.LookupGroup("nats")
+	if err != nil {
+		return nil, fmt.Errorf("look up NATS service group for protected PKI access: %w", err)
+	}
+	natsGID, err := strconv.ParseUint(natsGroup.Gid, 10, 32)
+	if err != nil {
+		return nil, errors.New("NATS service group has an invalid numeric ID")
+	}
+	store, err := pki.NewProtectedStoreWithServiceGroups(pki.SystemPKIRoot, 0, 0, uint32(serviceGID), uint32(natsGID))
+	if err != nil {
+		return nil, fmt.Errorf("configure protected service PKI store: %w", err)
+	}
+	return store, nil
+}
+
 // loadNATSAuthCalloutXKey loads the protected Curve NKey used only for
 // decrypting authorization requests and encrypting responses.
 func loadNATSAuthCalloutXKey() (nkeys.KeyPair, error) {
-	store, err := newProtectedServicePKIStore()
+	store, err := newProtectedNATSServicePKIStore()
 	if err != nil {
 		return nil, fmt.Errorf("open protected PKI store for NATS auth-callout XKey: %w", err)
 	}
@@ -438,7 +464,8 @@ func (s *Server) startNATSAuthCalloutWithKeys(issuer, xkey nkeys.KeyPair) error 
 	})
 	if err != nil {
 		issuer.Wipe()
-		return fmt.Errorf("initialize NATS device authorization: %w", err)
+		xkey.Wipe()
+		return fmt.Errorf("initialize NATS authorization service: %w", err)
 	}
 	s.natsAuthIssuerKey = issuer
 
@@ -509,7 +536,9 @@ func (s *Server) startNATSAuthCalloutWithKeys(issuer, xkey nkeys.KeyPair) error 
 	})
 	if err != nil {
 		issuer.Wipe()
+		xkey.Wipe()
 		s.natsAuthIssuerKey = nil
+		s.natsAuthXKey = nil
 		return fmt.Errorf("subscribe to NATS authorization callouts: %w", err)
 	}
 	s.natsAuthSubscription = subscription
