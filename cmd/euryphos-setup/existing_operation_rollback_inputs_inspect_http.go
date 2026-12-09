@@ -5,6 +5,7 @@ import (
 	"strings"
 )
 
+// inspectExistingDeploymentRollbackInputs inspects the captured rollback inputs on the remote target.
 func (a *setupApp) inspectExistingDeploymentRollbackInputs(w http.ResponseWriter, r *http.Request) {
 	if a.journal == nil {
 		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable"})
