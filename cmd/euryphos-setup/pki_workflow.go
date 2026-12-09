@@ -60,6 +60,7 @@ type boundedSetupPKIBuffer struct {
 	limit  int
 }
 
+// Write writes bounded output from the remote PKI helper.
 func (b *boundedSetupPKIBuffer) Write(value []byte) (int, error) {
 	if b.limit < 0 || len(value) > b.limit-b.buffer.Len() {
 		return 0, errors.New("remote PKI helper output exceeded the size limit")
@@ -67,6 +68,7 @@ func (b *boundedSetupPKIBuffer) Write(value []byte) (int, error) {
 	return b.buffer.Write(value)
 }
 
+// decodeSetupPKIJSON decodes a bounded PKI request without unknown fields.
 func decodeSetupPKIJSON(reader io.Reader, target any) error {
 	payload, err := io.ReadAll(io.LimitReader(reader, setupPKIRequestMaxBytes+1))
 	if err != nil {
@@ -88,6 +90,7 @@ func decodeSetupPKIJSON(reader io.Reader, target any) error {
 	return nil
 }
 
+// setupMasterBrowserIdentity builds the expected Master browser certificate identity.
 func setupMasterBrowserIdentity(dnsNames, ipAddresses []string) (pki.Identity, error) {
 	identity := pki.Identity{
 		Purpose:     pki.PurposeBrowserHTTPS,
@@ -101,6 +104,7 @@ func setupMasterBrowserIdentity(dnsNames, ipAddresses []string) (pki.Identity, e
 	return identity, nil
 }
 
+// cleanSetupPKIStrings trims and removes empty values from a string list.
 func cleanSetupPKIStrings(values []string) []string {
 	cleaned := make([]string, 0, len(values))
 	for _, value := range values {
@@ -112,6 +116,7 @@ func cleanSetupPKIStrings(values []string) []string {
 	return cleaned
 }
 
+// validateSetupPKIPublicMaterial validates the public certificate chain and trust material.
 func validateSetupPKIPublicMaterial(chainText, trustText string) ([]byte, []byte, error) {
 	chain := []byte(strings.TrimSpace(chainText))
 	trust := []byte(strings.TrimSpace(trustText))
@@ -135,6 +140,7 @@ func validateSetupPKIPublicMaterial(chainText, trustText string) ([]byte, []byte
 	return chain, trust, nil
 }
 
+// setupPKIHelperCommand builds the approved remote PKI helper command.
 func setupPKIHelperCommand(operation string, useSudo bool) (string, error) {
 	switch operation {
 	case "create-master-csr", "install-master-certificate", "issue-master-certificate", "init-intermediate", "install-intermediate",
@@ -150,6 +156,7 @@ func setupPKIHelperCommand(operation string, useSudo bool) (string, error) {
 	return command, nil
 }
 
+// runSetupPKIHelper runs an approved PKI operation over the verified SSH connection.
 func runSetupPKIHelper(client *ssh.Client, operation string, useSudo bool, input []byte, outputLimit int) ([]byte, error) {
 	if client == nil {
 		return nil, errors.New("no verified SSH connection is available")
@@ -183,6 +190,7 @@ func runSetupPKIHelper(client *ssh.Client, operation string, useSudo bool, input
 	return append([]byte(nil), stdout.buffer.Bytes()...), nil
 }
 
+// setupPKITarget returns the verified SSH target for a PKI operation.
 func (a *setupApp) setupPKITarget() (*ssh.Client, bool, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -201,6 +209,7 @@ func (a *setupApp) setupPKITarget() (*ssh.Client, bool, error) {
 	return a.target.client, a.target.useSudo, nil
 }
 
+// createMasterPKICSR creates a certificate signing request for the Master browser identity.
 func (a *setupApp) createMasterPKICSR(w http.ResponseWriter, r *http.Request) {
 	var request setupPKICSRRequest
 	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
@@ -242,6 +251,7 @@ type setupPKIIssueMasterRequest struct {
 	CSRPEM      string   `json:"csr_pem"`
 }
 
+// issueMasterPKICertificate requests issuance of the Master browser certificate.
 func (a *setupApp) issueMasterPKICertificate(w http.ResponseWriter, r *http.Request) {
 	var request setupPKIIssueMasterRequest
 	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
@@ -293,6 +303,7 @@ func (a *setupApp) issueMasterPKICertificate(w http.ResponseWriter, r *http.Requ
 	writeSetupPKIJSON(w, http.StatusOK, metadata)
 }
 
+// importMasterPKICertificate validates and imports the issued Master browser certificate.
 func (a *setupApp) importMasterPKICertificate(w http.ResponseWriter, r *http.Request) {
 	var request setupPKIImportRequest
 	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
@@ -340,6 +351,7 @@ func (a *setupApp) importMasterPKICertificate(w http.ResponseWriter, r *http.Req
 }
 
 
+// setupInternalServiceIdentity builds a validated internal service certificate identity.
 func setupInternalServiceIdentity(request setupPKIServiceIdentityRequest) (pki.Identity, error) {
 	identity := pki.Identity{
 		Purpose: request.Purpose, Service: strings.TrimSpace(request.Service),
@@ -355,6 +367,7 @@ func setupInternalServiceIdentity(request setupPKIServiceIdentityRequest) (pki.I
 	return identity, nil
 }
 
+// createInternalServicePKICSR creates a certificate request for an internal service.
 func (a *setupApp) createInternalServicePKICSR(w http.ResponseWriter, r *http.Request) {
 	var request setupPKIServiceIdentityRequest
 	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
@@ -390,6 +403,7 @@ func (a *setupApp) createInternalServicePKICSR(w http.ResponseWriter, r *http.Re
 	writeSetupPKIJSON(w, http.StatusOK, setupPKIOutput{CSRPEM: string(csr)})
 }
 
+// issueInternalServicePKICertificate requests issuance of an internal service certificate.
 func (a *setupApp) issueInternalServicePKICertificate(w http.ResponseWriter, r *http.Request) {
 	var request setupPKIServiceIdentityRequest
 	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
@@ -453,6 +467,7 @@ type setupNATSActivationRemoteRequest struct {
 	ConfirmFingerprint string `json:"confirm_fingerprint"`
 }
 
+// setupNATSActivationIdentity builds the certificate identity used for NATS activation.
 func setupNATSActivationIdentity(request setupPKIServiceIdentityRequest) (pki.Identity, error) {
 	identity, err := setupInternalServiceIdentity(request)
 	if err != nil {
@@ -465,6 +480,7 @@ func setupNATSActivationIdentity(request setupPKIServiceIdentityRequest) (pki.Id
 	return identity, nil
 }
 
+// validateNATSActivationFingerprint validates the operator-confirmed NATS certificate fingerprint.
 func validateNATSActivationFingerprint(raw string) (string, error) {
 	fingerprint := strings.ToLower(strings.TrimSpace(raw))
 	if len(fingerprint) != 64 {
@@ -476,6 +492,7 @@ func validateNATSActivationFingerprint(raw string) (string, error) {
 	return fingerprint, nil
 }
 
+// activateNATS activates NATS using the verified service identity.
 func (a *setupApp) activateNATS(w http.ResponseWriter, r *http.Request) {
 	var request setupNATSActivationRequest
 	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
@@ -532,6 +549,7 @@ func (a *setupApp) activateNATS(w http.ResponseWriter, r *http.Request) {
 	writeSetupPKIJSON(w, http.StatusOK, result)
 }
 
+// recoverNATSActivation recovers an interrupted NATS activation.
 func (a *setupApp) recoverNATSActivation(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength > 0 {
 		var request struct{}
@@ -585,6 +603,7 @@ type setupMasterNATSActivationRemoteRequest struct {
 	ConfirmClientFingerprint string `json:"confirm_client_fingerprint"`
 }
 
+// activateMasterNATS activates the Master NATS connection and service.
 func (a *setupApp) activateMasterNATS(w http.ResponseWriter, r *http.Request) {
 	var request setupMasterNATSActivationRequest
 	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
@@ -661,6 +680,7 @@ type setupMasterNATSInspection struct {
 	ClientFingerprint  string `json:"client_fingerprint"`
 }
 
+// ready reports whether the Master NATS activation is complete.
 func (inspection setupMasterNATSInspection) ready() bool {
 	return !inspection.JournalPending &&
 		inspection.EnvironmentEnabled &&
@@ -670,6 +690,7 @@ func (inspection setupMasterNATSInspection) ready() bool {
 		inspection.Messaging == "nats-mtls"
 }
 
+// readSetupMasterNATSInspection reads the verified Master NATS activation state.
 func readSetupMasterNATSInspection(client *ssh.Client, useSudo bool) (setupMasterNATSInspection, error) {
 	var result setupMasterNATSInspection
 	output, err := runSetupPKIHelper(client, "inspect-master-nats", useSudo, []byte("{}"), 8<<10)
@@ -687,6 +708,7 @@ func readSetupMasterNATSInspection(client *ssh.Client, useSudo bool) (setupMaste
 	return result, nil
 }
 
+// validSetupPKIFingerprint validates a SHA-256 certificate fingerprint.
 func validSetupPKIFingerprint(value string) bool {
 	if len(value) != 64 {
 		return false
@@ -695,6 +717,7 @@ func validSetupPKIFingerprint(value string) bool {
 	return err == nil && len(decoded) == 32
 }
 
+// inspectMasterNATS returns the current Master NATS activation state.
 func (a *setupApp) inspectMasterNATS(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength > 0 {
 		var request struct{}
@@ -716,6 +739,7 @@ func (a *setupApp) inspectMasterNATS(w http.ResponseWriter, r *http.Request) {
 	writeSetupPKIJSON(w, http.StatusOK, result)
 }
 
+// recoverMasterNATS recovers an interrupted Master NATS activation.
 func (a *setupApp) recoverMasterNATS(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength > 0 {
 		var request struct{}
@@ -752,6 +776,7 @@ func (a *setupApp) recoverMasterNATS(w http.ResponseWriter, r *http.Request) {
 	writeSetupPKIJSON(w, http.StatusOK, result)
 }
 
+// configureNATS configures the NATS service identity and connection.
 func (a *setupApp) configureNATS(w http.ResponseWriter, r *http.Request) {
 	var request setupPKIServiceIdentityRequest
 	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
@@ -804,6 +829,7 @@ func (a *setupApp) configureNATS(w http.ResponseWriter, r *http.Request) {
 	writeSetupPKIJSON(w, http.StatusOK, result)
 }
 
+// importInternalServicePKICertificate validates and imports an internal service certificate.
 func (a *setupApp) importInternalServicePKICertificate(w http.ResponseWriter, r *http.Request) {
 	var request setupPKIServiceIdentityRequest
 	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
@@ -850,10 +876,12 @@ func (a *setupApp) importInternalServicePKICertificate(w http.ResponseWriter, r 
 	writeSetupPKIJSON(w, http.StatusOK, metadata)
 }
 
+// writeSetupPKIError writes a structured PKI error response.
 func writeSetupPKIError(w http.ResponseWriter, status int, err error) {
 	writeSetupPKIJSON(w, status, map[string]string{"error": err.Error()})
 }
 
+// writeSetupPKIJSON writes a no-cache JSON response for a PKI operation.
 func writeSetupPKIJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
