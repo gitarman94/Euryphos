@@ -38,6 +38,7 @@ type setupAgentMTLSReceipt struct {
 	Probe string `json:"probe"`
 }
 
+// activateAgentMTLS activates the protected Agent API mTLS listener on the selected target.
 func (a *setupApp) activateAgentMTLS(w http.ResponseWriter, r *http.Request) {
 	var request setupAgentMTLSActivationRequest
 	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
@@ -95,6 +96,7 @@ func (a *setupApp) activateAgentMTLS(w http.ResponseWriter, r *http.Request) {
 	writeSetupPKIJSON(w, http.StatusOK, receipt)
 }
 
+// recoverAgentMTLSActivation recovers an interrupted Agent API mTLS activation.
 func (a *setupApp) recoverAgentMTLSActivation(w http.ResponseWriter, r *http.Request) {
 	var request struct{}
 	if err := decodeSetupPKIJSON(r.Body, &request); err != nil {
