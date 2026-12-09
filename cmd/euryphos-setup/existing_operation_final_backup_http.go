@@ -7,6 +7,7 @@ import (
 	"time"
 )
 
+// markFinalRollbackBackupUnknown marks the final rollback backup as unknown after an interrupted request.
 func (a *setupApp) markFinalRollbackBackupUnknown(operationID, reason string) {
 	if a == nil || a.journal == nil {
 		return
@@ -32,6 +33,7 @@ func (a *setupApp) markFinalRollbackBackupUnknown(operationID, reason string) {
 	})
 }
 
+// validateFinalRollbackSnapshotInspection validates the remote rollback snapshot inspection result.
 func validateFinalRollbackSnapshotInspection(
 	operation setupOperation,
 	current existingOperationActivationInspection,
@@ -70,6 +72,7 @@ func validateFinalRollbackSnapshotInspection(
 	return nil
 }
 
+// createFinalRollbackSnapshot creates and verifies the final rollback snapshot.
 func (a *setupApp) createFinalRollbackSnapshot(w http.ResponseWriter, r *http.Request) {
 	if a.journal == nil {
 		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable"})
@@ -258,6 +261,7 @@ func (a *setupApp) createFinalRollbackSnapshot(w http.ResponseWriter, r *http.Re
 	})
 }
 
+// verifyFinalRollbackSnapshotOffHost verifies that the rollback snapshot exists off the deployment host.
 func (a *setupApp) verifyFinalRollbackSnapshotOffHost(w http.ResponseWriter, r *http.Request) {
 	if a.journal == nil {
 		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable"})
