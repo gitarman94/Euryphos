@@ -1063,6 +1063,21 @@ func runConfigureNATS(args []string) error {
 	if err != nil {
 		return fmt.Errorf("read protected Master-to-NATS client certificate: %w", err)
 	}
+	authIdentity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceClient,
+		Service: "nats-auth",
+		DeploymentID: identity.DeploymentID,
+		NodeID: identity.NodeID,
+	}
+	authKey, err := store.ReadIdentityKey(authIdentity)
+	if err != nil {
+		return fmt.Errorf("read protected NATS auth-callout responder private key: %w", err)
+	}
+	defer zero(authKey)
+	authCertificate, err := store.ReadIdentityCertificate(authIdentity)
+	if err != nil {
+		return fmt.Errorf("read protected NATS auth-callout responder certificate: %w", err)
+	}
 	trustBundle, err := store.ReadTrustedRoots()
 	if err != nil {
 		return fmt.Errorf("read installed trusted CA roots: %w", err)
@@ -1071,6 +1086,8 @@ func runConfigureNATS(args []string) error {
 	if err != nil { return fmt.Errorf("read required internal CA revocation list: %w", err) }
 	authIssuerPublicKey, err := loadOrCreateNATSAuthIssuerPublicKey(store)
 	if err != nil { return fmt.Errorf("prepare protected NATS auth-callout issuer: %w", err) }
+	authXKeyPublicKey, err := loadOrCreateNATSAuthEncryptionPublicKey(store)
+	if err != nil { return fmt.Errorf("prepare protected NATS auth-callout encryption key: %w", err) }
 	now := time.Now().UTC()
 	if _, _, err := pki.ValidateIdentityCertificateWithCRL(serverCertificate, serverKey, trustBundle, crl, identity, now); err != nil {
 		return fmt.Errorf("NATS server identity failed revocation-aware validation: %w", err)
@@ -1078,10 +1095,15 @@ func runConfigureNATS(args []string) error {
 	if _, _, err := pki.ValidateIdentityCertificateWithCRL(clientCertificate, clientKey, trustBundle, crl, clientIdentity, now); err != nil {
 		return fmt.Errorf("Master NATS client identity failed revocation-aware validation: %w", err)
 	}
+	if _, _, err := pki.ValidateIdentityCertificateWithCRL(authCertificate, authKey, trustBundle, crl, authIdentity, now); err != nil {
+		return fmt.Errorf("NATS auth-callout responder identity failed revocation-aware validation: %w", err)
+	}
 	config, err := natsconfig.RenderValidated(
 		identity.DeploymentID, identity.NodeID,
-		serverCertificate, serverKey, clientCertificate, clientKey,
-		trustBundle, authIssuerPublicKey, time.Now().UTC(),
+		serverCertificate, serverKey,
+		clientCertificate, clientKey,
+		authCertificate, authKey,
+		trustBundle, authIssuerPublicKey, authXKeyPublicKey, now,
 	)
 	if err != nil {
 		return fmt.Errorf("validate NATS identities and render protected configuration: %w", err)
