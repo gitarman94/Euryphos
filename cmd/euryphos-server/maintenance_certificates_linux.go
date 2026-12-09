@@ -72,6 +72,7 @@ type maintenanceCertificateExpirySummary struct {
 	MissingCACount            int `json:"missing_ca_count"`
 }
 
+// maintenanceCertificateSlots returns the protected certificate slots exposed by maintenance.
 func maintenanceCertificateSlots() []maintenanceCertificateSlot {
 	return []maintenanceCertificateSlot{
 		{ID: "master-browser", Label: "Master browser HTTPS", Purpose: pki.PurposeBrowserHTTPS, Service: "master", Browser: true},
@@ -82,6 +83,7 @@ func maintenanceCertificateSlots() []maintenanceCertificateSlot {
 	}
 }
 
+// maintenanceCertificateInventory returns metadata for the installed protected certificates.
 func (s *Server) maintenanceCertificateInventory(w http.ResponseWriter, r *http.Request) {
 	store, err := newProtectedServicePKIStore()
 	if err != nil {
@@ -125,6 +127,7 @@ func (s *Server) maintenanceCertificateInventory(w http.ResponseWriter, r *http.
 	})
 }
 
+// inspectMaintenanceCertificate validates and describes an installed certificate.
 func inspectMaintenanceCertificate(store *pki.ProtectedStore, slot maintenanceCertificateSlot, trustPEM []byte, trustErr error, httpsEnabled bool, serverName string, agentMTLSEnabled bool, agentMTLSServerName string, now time.Time) maintenanceCertificateItem {
 	item := maintenanceCertificateItem{
 		Slot: slot.ID, Label: slot.Label, Purpose: slot.Purpose,
@@ -256,6 +259,7 @@ func inspectMaintenanceCertificate(store *pki.ProtectedStore, slot maintenanceCe
 	return item
 }
 
+// maintenanceIdentityForCertificate returns the expected service identity for a certificate slot.
 func maintenanceIdentityForCertificate(slot maintenanceCertificateSlot, certificate *x509.Certificate) (pki.Identity, error) {
 	if certificate == nil {
 		return pki.Identity{}, errors.New("certificate is unavailable")
@@ -286,6 +290,7 @@ func maintenanceIdentityForCertificate(slot maintenanceCertificateSlot, certific
 	return identity, identity.Validate()
 }
 
+// internalServiceIdentityFromURI parses an internal service identity from its URI SAN.
 func internalServiceIdentityFromURI(uri *url.URL, slot maintenanceCertificateSlot) (pki.Identity, error) {
 	if uri == nil || uri.Scheme != "spiffe" || uri.Host != "euryphos" ||
 		uri.User != nil || uri.RawQuery != "" || uri.Fragment != "" || uri.ForceQuery {
@@ -306,6 +311,7 @@ func internalServiceIdentityFromURI(uri *url.URL, slot maintenanceCertificateSlo
 	return identity, nil
 }
 
+// maintenancePublicCertificateMetadata returns safe public metadata for a certificate.
 func maintenancePublicCertificateMetadata(leaf *x509.Certificate) pki.CertificateMetadata {
 	digest := sha256.Sum256(leaf.Raw)
 	metadata := pki.CertificateMetadata{
@@ -331,10 +337,12 @@ func maintenancePublicCertificateMetadata(leaf *x509.Certificate) pki.Certificat
 	return metadata
 }
 
+// intPointer returns a pointer to an integer value.
 func intPointer(value int) *int {
 	return &value
 }
 
+// inspectMaintenanceCRL validates and describes an installed certificate revocation list.
 func inspectMaintenanceCRL(store *pki.ProtectedStore, now time.Time) maintenanceCRLStatus {
 	status := maintenanceCRLStatus{Status: "unavailable"}
 	if store == nil || now.IsZero() {
@@ -389,6 +397,7 @@ func inspectMaintenanceCRL(store *pki.ProtectedStore, now time.Time) maintenance
 	return status
 }
 
+// inspectMaintenanceCACertificates returns metadata for installed CA certificates.
 func inspectMaintenanceCACertificates(store *pki.ProtectedStore, now time.Time) []maintenanceCACertificateItem {
 	items := make([]maintenanceCACertificateItem, 0, 2)
 	if store == nil {
@@ -512,6 +521,7 @@ func inspectMaintenanceCACertificates(store *pki.ProtectedStore, now time.Time) 
 	return items
 }
 
+// inspectMaintenanceCACertificate validates and describes one CA certificate.
 func inspectMaintenanceCACertificate(slot, label string, certificate *x509.Certificate, chainLength int, now time.Time) maintenanceCACertificateItem {
 	item := maintenanceCACertificateItem{
 		Slot: slot, Label: label, ChainLength: chainLength,
@@ -541,6 +551,7 @@ func inspectMaintenanceCACertificate(slot, label string, certificate *x509.Certi
 	return item
 }
 
+// maintenanceCAExpiryStatus classifies a CA certificate by its expiry window.
 func maintenanceCAExpiryStatus(remaining time.Duration) string {
 	switch {
 	case remaining <= 0:
@@ -554,6 +565,7 @@ func maintenanceCAExpiryStatus(remaining time.Duration) string {
 	}
 }
 
+// countInstalledMaintenanceCACertificates counts installed CA certificates in the protected store.
 func countInstalledMaintenanceCACertificates(items []maintenanceCACertificateItem) int {
 	count := 0
 	for _, item := range items {
@@ -564,6 +576,7 @@ func countInstalledMaintenanceCACertificates(items []maintenanceCACertificateIte
 	return count
 }
 
+// summarizeMaintenanceCertificateExpiry summarizes certificate expiry status for maintenance.
 func summarizeMaintenanceCertificateExpiry(leaves []maintenanceCertificateItem, caCertificates []maintenanceCACertificateItem) maintenanceCertificateExpirySummary {
 	summary := maintenanceCertificateExpirySummary{}
 	record := func(status string, installed bool, ca bool) {
