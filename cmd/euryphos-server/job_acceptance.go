@@ -9,9 +9,7 @@ import (
 	"time"
 )
 
-// acceptJob records that the authenticated Agent has durably persisted this
-// exact claim in its encrypted local state store. A notification receipt or
-// Server-side claim is not sufficient evidence of durable Agent acceptance.
+// acceptJob records durable Agent acceptance before the Server deadline.
 func (s *Server) acceptJob(w http.ResponseWriter, r *http.Request) {
 	if s == nil || s.db == nil || r == nil {
 		write(w, http.StatusInternalServerError, response{"error": "job_acceptance_unavailable"})
@@ -166,6 +164,7 @@ func (s *Server) acceptJob(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// decodeJobAcceptance decodes one bounded acceptance request without trailing JSON.
 func decodeJobAcceptance(w http.ResponseWriter, r *http.Request, target any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	defer r.Body.Close()
