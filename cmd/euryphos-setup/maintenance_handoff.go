@@ -39,6 +39,7 @@ type setupHandoffRedemption struct {
 	AuditExpiresAt string `json:"audit_expires_at"`
 }
 
+// redeemMaintenanceSetupHandoffOverSSH redeems a one-time maintenance handoff over the verified SSH connection.
 func redeemMaintenanceSetupHandoffOverSSH(client *ssh.Client, code string) (setupHandoffRedemption, int, error) {
 	if client == nil || !setupMaintenanceHandoffCodePattern.MatchString(code) {
 		return setupHandoffRedemption{}, 0, errors.New("a connected verified SSH session and valid handoff code are required")
@@ -88,11 +89,13 @@ type setupPKIAuditReceipt struct {
 	RecordedAt string `json:"recorded_at"`
 }
 
+// setupPKIAuditEventID returns the stable identifier for a Setup PKI audit event.
 func setupPKIAuditEventID(operationID, phase string) string {
 	sum := sha256.Sum256([]byte(operationID + "\x00" + phase))
 	return hex.EncodeToString(sum[:16])
 }
 
+// postMaintenancePKIAuditOverSSH submits a PKI audit record to the Server over verified SSH.
 func postMaintenancePKIAuditOverSSH(client *ssh.Client, token string, event setupPKIAuditEvent) (setupPKIAuditReceipt, error) {
 	if client == nil || !setupMaintenanceHandoffCodePattern.MatchString(token) ||
 		event.EventID != setupPKIAuditEventID(event.OperationID, event.Phase) {
@@ -118,6 +121,7 @@ func postMaintenancePKIAuditOverSSH(client *ssh.Client, token string, event setu
 	return receipt, nil
 }
 
+// remoteMasterHTTPSRequestOverSSH sends a verified request to the Master HTTPS API through SSH.
 func remoteMasterHTTPSRequestOverSSH(client *ssh.Client, command string, payload []byte, maxOutput int) ([]byte, error) {
 	if client == nil { return nil, errors.New("verified SSH client is required") }
 	if maxOutput < 1 || maxOutput > 1<<20 { return nil, errors.New("HTTPS response limit is invalid") }
@@ -152,6 +156,7 @@ func remoteMasterHTTPSRequestOverSSH(client *ssh.Client, command string, payload
 	return append([]byte(nil), stdout.buffer.Bytes()...), nil
 }
 
+// submitMaintenancePKIAudit submits a validated maintenance PKI audit record.
 func (a *setupApp) submitMaintenancePKIAudit(event setupPKIAuditEvent) (setupPKIAuditReceipt, error) {
 	a.mu.Lock()
 	target, handoff := a.target, a.handoff
@@ -173,6 +178,7 @@ func (a *setupApp) submitMaintenancePKIAudit(event setupPKIAuditEvent) (setupPKI
 	return postMaintenancePKIAuditOverSSH(client, token, event)
 }
 
+// redeemMaintenanceSetupHandoff redeems the one-time maintenance handoff code.
 func (a *setupApp) redeemMaintenanceSetupHandoff(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Code string `json:"code"`
