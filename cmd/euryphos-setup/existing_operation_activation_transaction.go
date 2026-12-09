@@ -494,6 +494,7 @@ type existingOperationActivationTransactionReceiptPayload struct {
 	PublishedAt           time.Time
 }
 
+// calculateExistingOperationActivationTransactionReceiptDigest calculates the digest of a verified activation transaction receipt.
 func calculateExistingOperationActivationTransactionReceiptDigest(
 	operation setupOperation,
 	receipt existingOperationActivationTransactionReceipt,
@@ -593,6 +594,7 @@ if receipt.State == "not_activated" && (receipt.CurrentReleasePath != record.Act
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// parseExistingOperationActivationTransactionOutput parses and validates the remote activation transaction output.
 func parseExistingOperationActivationTransactionOutput(
 	output string,
 	operation setupOperation,
@@ -658,6 +660,7 @@ func parseExistingOperationActivationTransactionOutput(
 	return receipt, nil
 }
 
+// buildExistingOperationActivationTransactionCommand builds the remote command for the activation transaction.
 func buildExistingOperationActivationTransactionCommand(
 	operation setupOperation,
 	files []existingOperationPayloadFile,
@@ -740,6 +743,7 @@ func buildExistingOperationActivationTransactionCommand(
 		existingOperationActivationTransactionScript + "\nEURYPHOS_ACTIVATION_TRANSACTION", nil
 }
 
+// runExistingOperationActivationTransaction executes the remote deployment activation transaction.
 func runExistingOperationActivationTransaction(
 	client *ssh.Client,
 	operation setupOperation,
