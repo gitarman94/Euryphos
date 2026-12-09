@@ -35,8 +35,10 @@ const serverListenNetwork = "tcp4"
 type Server struct {
 	db                      *sql.DB
 	natsConn                *nats.Conn
+	natsAuthConn            *nats.Conn
 	natsReceiptSubscription *nats.Subscription
-	natsAuthIssuerKey          nkeys.KeyPair
+	natsAuthIssuerKey       nkeys.KeyPair
+	natsAuthXKey            nkeys.KeyPair
 	natsAuthSubscription       *nats.Subscription
 	natsBootstrapSubscription  *nats.Subscription
 	natsAuthCalloutWG          sync.WaitGroup
@@ -158,14 +160,6 @@ func run() error {
 		return err
 	}
 	var natsConnection *nats.Conn
-	if natsEnabled {
-		natsConnection, err = loadMasterNATSConnection(defaultDeploymentManifestPath)
-		if err != nil {
-			return fmt.Errorf("EURYPHOS_NATS_ENABLED is true but the Master mTLS connection/probe failed: %w", err)
-		}
-		defer natsConnection.Close()
-		log.Printf("Master NATS connection established with mTLS and authorized health-probe round trip")
-	}
 
 	graceSeconds, err := config.Int(ctx, "devices.online_grace_seconds")
 	if err != nil {
@@ -226,7 +220,7 @@ func run() error {
 	if agentMTLSEnabled && agentMTLSAddr == httpsAddr {
 		return errors.New("EURYPHOS_AGENT_MTLS_LISTEN must use an address separate from the mandatory HTTPS application listener")
 	}
-	s := &Server{db: db, natsConn: natsConnection, dbPath: dbPath,
+	s := &Server{db: db, dbPath: dbPath,
 		agentBootstrapTokenHash: func() string { if bootstrapToken == "" { return "" }; return hash(bootstrapToken) }(),
 		backupDir: env("EURYPHOS_BACKUP_DIR", "/var/lib/euryphos/backups"),
 		config: config, onlineGrace: time.Duration(graceSeconds) * time.Second,
@@ -238,10 +232,27 @@ func run() error {
 		startedAt: time.Now().UTC()}
 	defer s.stopNATSAuthCallout()
 
-	if natsConnection != nil {
-		if err := s.startNATSAuthCallout(); err != nil {
-			return fmt.Errorf("start NATS authorization callout: %w", err)
+	if natsEnabled {
+		// The dedicated responder must connect and subscribe before the Master
+		// application identity attempts its first login, otherwise the broker
+		// cannot complete the Master auth-callout.
+		s.natsAuthConn, err = loadNATSAuthResponderConnection(defaultDeploymentManifestPath)
+		if err != nil {
+			return fmt.Errorf("required NATS auth responder mTLS connection failed: %w", err)
 		}
+		if err := s.startNATSAuthCallout(); err != nil {
+			return fmt.Errorf("start dedicated NATS authorization responder: %w", err)
+		}
+		natsConnection, err = loadMasterNATSConnection(defaultDeploymentManifestPath)
+		if err != nil {
+			return fmt.Errorf("EURYPHOS_NATS_ENABLED is true but the Master mTLS connection/probe failed: %w", err)
+		}
+		s.natsConn = natsConnection
+		defer natsConnection.Close()
+		if err := s.startNATSBootstrapSubscription(); err != nil {
+			return fmt.Errorf("start NATS bootstrap enrollment subscription: %w", err)
+		}
+		log.Printf("Master NATS connection established with mTLS and authorized health-probe round trip")
 		natsDeliveryCtx, cancelNATSDelivery := context.WithCancel(context.Background())
 		defer func() {
 			cancelNATSDelivery()
