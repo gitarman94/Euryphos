@@ -61,6 +61,7 @@ type setupDeploymentComponent struct {
 	Placement string `json:"placement,omitempty"`
 }
 
+// validate validates the deployment manifest and its required fields.
 func (m setupDeploymentManifest) validate() error {
 	if m.SchemaVersion != 1 {
 		return errors.New("unsupported deployment manifest schema version")
@@ -136,6 +137,7 @@ func (m setupDeploymentManifest) validate() error {
 	return nil
 }
 
+// setupManifestReadCommand builds the read-only remote command that reads the deployment manifest.
 func setupManifestReadCommand(useSudo bool) string {
 	script := `set -eu
 for directory in /var/lib/euryphos /var/lib/euryphos/deployment; do
@@ -159,10 +161,12 @@ head -c 1048577 -- "$manifest"
 	return "sh -c " + quoteSetupShellArgument(script)
 }
 
+// quoteSetupShellArgument quotes one argument for a remote shell command.
 func quoteSetupShellArgument(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
+// parseSetupManifestOutput parses and validates the remote deployment manifest.
 func parseSetupManifestOutput(output string) (setupDeploymentManifest, error) {
 	var manifest setupDeploymentManifest
 	lineEnd := strings.IndexByte(output, '\n')
@@ -195,6 +199,7 @@ func parseSetupManifestOutput(output string) (setupDeploymentManifest, error) {
 	return manifest, nil
 }
 
+// inspectRemoteDeploymentManifest reads the deployment manifest from the verified remote target.
 func inspectRemoteDeploymentManifest(client *ssh.Client, useSudo bool) (setupDeploymentManifest, error) {
 	if client == nil {
 		return setupDeploymentManifest{}, errors.New("remote SSH session is not connected")
