@@ -197,14 +197,14 @@ func (s *Server) listDeployments(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var id, objectType, objectID, objectName, revisionID, status, createdBy, createdAt, resolvedAt, taskRunID string
 		var revisionNumber, targetCount, groupCount int64
-		var executionStarted bool
+		var executionStarted int
 		if err := rows.Scan(&id, &objectType, &objectID, &objectName, &revisionID, &revisionNumber, &status, &createdBy, &createdAt, &resolvedAt, &targetCount, &groupCount, &taskRunID, &executionStarted); err != nil {
 			write(w, http.StatusInternalServerError, response{"error": "deployment_list_failed"}); return
 		}
 		items = append(items, map[string]any{"id": id, "object_type": objectType, "object_id": objectID, "object_name": objectName,
 			"object_revision_id": revisionID, "revision_number": revisionNumber, "status": status, "created_by": createdBy,
 			"created_at": createdAt, "target_resolved_at": resolvedAt, "target_count": targetCount, "group_count": groupCount,
-			"execution_started": executionStarted, "task_run_id": taskRunID})
+			"execution_started": executionStarted != 0, "task_run_id": taskRunID})
 	}
 	if err := rows.Err(); err != nil { write(w, http.StatusInternalServerError, response{"error": "deployment_list_failed"}); return }
 	write(w, http.StatusOK, response{"items": items, "count": len(items), "limit": 100})
