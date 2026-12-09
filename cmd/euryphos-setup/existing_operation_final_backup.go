@@ -247,6 +247,7 @@ printf '__EURYPHOS_BACKUP_SIZE__=%s\\n' "$size"
 printf '__EURYPHOS_BACKUP_SHA256__=%s\\n' "$checksum"
 `
 
+// existingOperationFinalBackupInspectCommand builds the remote command that inspects the final rollback backup.
 func existingOperationFinalBackupInspectCommand(operation setupOperation, useSudo bool) (string, error) {
 	record := operation.ExistingOperation
 	if operation.Kind != "existing_operation" || record == nil ||
@@ -267,6 +268,7 @@ type existingOperationFinalBackupInspection struct {
 	Metadata existingBackupMetadata
 }
 
+// inspectRemoteExistingOperationFinalBackup inspects the final rollback backup on the remote target.
 func inspectRemoteExistingOperationFinalBackup(
 	client *ssh.Client,
 	operation setupOperation,
@@ -306,6 +308,7 @@ func inspectRemoteExistingOperationFinalBackup(
 	}
 }
 
+// existingOperationFinalBackupName returns the managed filename for a final rollback backup.
 func existingOperationFinalBackupName(operation setupOperation, at time.Time) (string, error) {
 	if !setupPlanIDPattern.MatchString(operation.ID) || at.IsZero() {
 		return "", errors.New("final recovery snapshot identity or timestamp is invalid")
@@ -317,10 +320,12 @@ func existingOperationFinalBackupName(operation setupOperation, at time.Time) (s
 	return name, nil
 }
 
+// existingOperationShellQuote quotes one value for use in a remote shell command.
 func existingOperationShellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
+// existingOperationFinalBackupCommand builds the remote command that creates the final rollback backup.
 func existingOperationFinalBackupCommand(operation setupOperation, name string, useSudo bool) (string, error) {
 	record := operation.ExistingOperation
 	if operation.Kind != "existing_operation" || record == nil ||
@@ -352,6 +357,7 @@ func existingOperationFinalBackupCommand(operation setupOperation, name string, 
 		existingOperationFinalBackupScript + "\nEURYPHOS_FINAL_ROLLBACK_BACKUP", nil
 }
 
+// parseExistingOperationFinalBackupOutput parses and validates the final rollback backup result.
 func parseExistingOperationFinalBackupOutput(
 	output string,
 	operation setupOperation,
@@ -415,6 +421,7 @@ func parseExistingOperationFinalBackupOutput(
 	return result, nil
 }
 
+// calculateExistingOperationFinalBackupReceiptDigest calculates the digest of the final rollback backup receipt.
 func calculateExistingOperationFinalBackupReceiptDigest(
 	operation setupOperation,
 	receipt existingOperationFinalBackupReceipt,
@@ -453,6 +460,7 @@ func calculateExistingOperationFinalBackupReceiptDigest(
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// recordExistingOperationFinalBackup records the verified final rollback backup receipt.
 func recordExistingOperationFinalBackup(
 	operation *setupOperation,
 	receipt existingOperationFinalBackupReceipt,
@@ -499,6 +507,7 @@ func recordExistingOperationFinalBackup(
 	return validateSetupOperation(*operation)
 }
 
+// createRemoteExistingOperationFinalBackup creates and verifies the final rollback backup remotely.
 func createRemoteExistingOperationFinalBackup(
 	client *ssh.Client,
 	operation setupOperation,
@@ -512,6 +521,7 @@ func createRemoteExistingOperationFinalBackup(
 	return parseExistingOperationFinalBackupOutput(output,operation,name,time.Now().UTC())
 }
 
+// newFinalRollbackOffHostOperation creates a new off-host final rollback operation.
 func newFinalRollbackOffHostOperation(operation setupOperation) (setupOperation,error) {
 	if operation.ExistingOperation==nil || operation.ExistingOperation.FinalRollbackBackupAt==nil ||
 		operation.ExistingOperation.FinalRollbackBackupName=="" ||
