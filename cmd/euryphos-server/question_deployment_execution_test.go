@@ -123,9 +123,9 @@ func TestQuestionDeploymentActivationUsesPinnedInventoryDispatch(t *testing.T) {
 	// Replaying activation returns the same Question dispatch and Job.
 	replayed := performRequest(t, handler, http.MethodPost, "/api/v1/deployments/"+deploymentID+"/activate",
 		"admin-test-token", `{}`, http.StatusOK)
-	var alreadyStarted bool
-	if err := json.Unmarshal(readJSONField(t, replayed, "already_started"), &alreadyStarted); err != nil ||
-		!alreadyStarted || readJSONText(t, replayed, "question_dispatch_id") != dispatchID ||
+	var replayAlreadyStarted bool
+	if err := json.Unmarshal(readJSONField(t, replayed, "already_started"), &replayAlreadyStarted); err != nil ||
+		!replayAlreadyStarted || readJSONText(t, replayed, "question_dispatch_id") != dispatchID ||
 		readJSONText(t, replayed, "job_id") != jobID {
 		t.Fatalf("Question Deployment activation replay=%s", replayed)
 	}
