@@ -175,6 +175,17 @@ func (e *actionDispatchEligibilityError) Error() string {
 // validateActionDispatchTargets uses the Action revision pinned to the
 // Instruction revision, not the catalog's newest descriptor. This preserves
 // the exact capability contract that the operator authored and reviewed.
+// normalizeActionPlatform canonicalizes the historical Go runtime label
+// "darwin" to the Agent enrollment value "macos". Action revision 1 was
+// published with "darwin"; preserve dispatch compatibility for those pins.
+func normalizeActionPlatform(value string) string {
+	platform := strings.ToLower(strings.TrimSpace(value))
+	if platform == "darwin" {
+		return "macos"
+	}
+	return platform
+}
+
 func validateActionDispatchTargets(ctx context.Context, queryer interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
@@ -200,7 +211,7 @@ func validateActionDispatchTargets(ctx context.Context, queryer interface {
 	}
 	allowed := make(map[string]struct{}, len(supportedPlatforms))
 	for _, platform := range supportedPlatforms {
-		platform = strings.ToLower(strings.TrimSpace(platform))
+		platform = normalizeActionPlatform(platform)
 		if platform != "" {
 			allowed[platform] = struct{}{}
 		}
@@ -229,7 +240,7 @@ func validateActionDispatchTargets(ctx context.Context, queryer interface {
 			return fmt.Errorf("scan Action dispatch target platform: %w", err)
 		}
 		seen[deviceID] = struct{}{}
-		osFamily = strings.ToLower(strings.TrimSpace(osFamily))
+		osFamily = normalizeActionPlatform(osFamily)
 		if _, ok := allowed[osFamily]; !ok {
 			incompatible = append(incompatible, unsupportedActionTarget{DeviceID: deviceID, OSFamily: osFamily})
 		}
