@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"testing"
 )
@@ -197,6 +199,108 @@ func TestActionCatalogAppendsMetadataRevisionAndPreservesInstructionPin(t *testi
 	if stillPinned != originalRevisionID {
 		t.Fatalf("existing Instruction pin changed from %q to %q", originalRevisionID, stillPinned)
 	}
+}
+
+func TestInstructionDispatchRejectsUnimplementedAndUnsupportedActionTargets(t *testing.T) {
+	db := newDeviceTargetTestDB(t)
+	for _, device := range []struct{ id, os string }{
+		{"action-linux", "linux"},
+		{"action-windows", "windows"},
+		{"action-macos", "macos"},
+	} {
+		insertTargetTestDevice(t, db, device.id, "approved", "")
+		setTargetTestOSFamily(t, db, device.id, device.os)
+	}
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token", onlineGrace: 60}))
+
+	createInstruction := func(name, action string) string {
+		t.Helper()
+		raw := performRequest(t, handler, http.MethodPost, "/api/v1/instructions", "admin-test-token",
+			`{"name":"`+name+`","action":"`+action+`","payload":{}}`, http.StatusCreated)
+		var result struct {
+			InstructionID string `json:"instruction_id"`
+		}
+		if err := json.Unmarshal(raw, &result); err != nil || result.InstructionID == "" {
+			t.Fatalf("create %s Instruction: id=%q err=%v", action, result.InstructionID, err)
+		}
+		return result.InstructionID
+	}
+	dispatch := func(instructionID string, devices ...string) *httptest.ResponseRecorder {
+		t.Helper()
+		ids, err := json.Marshal(map[string]any{"revision_number": 1, "device_ids": devices})
+		if err != nil { t.Fatal(err) }
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/instructions/"+instructionID+"/dispatch", bytes.NewReader(ids))
+		request.Header.Set("Authorization", "Bearer admin-test-token")
+		request.Header.Set("X-Euryphos-CSRF", "test-csrf")
+		handler.ServeHTTP(recorder, request)
+		return recorder
+	}
+
+	patchInstruction := createInstruction("Linux patch scan", "patch.scan")
+	unsupported := dispatch(patchInstruction, "action-linux", "action-windows")
+	if unsupported.Code != http.StatusConflict {
+		t.Fatalf("mixed-platform patch dispatch status=%d body=%s, want conflict", unsupported.Code, unsupported.Body.String())
+	}
+	var rejected struct {
+		Error string `json:"error"`
+		Action string `json:"action"`
+		Targets []unsupportedActionTarget `json:"unsupported_targets"`
+	}
+	if err := json.Unmarshal(unsupported.Body.Bytes(), &rejected); err != nil { t.Fatal(err) }
+	if rejected.Error != "unsupported_target_platforms" || rejected.Action != "patch.scan" ||
+		len(rejected.Targets) != 1 || rejected.Targets[0].DeviceID != "action-windows" ||
+		rejected.Targets[0].OSFamily != "windows" {
+		t.Fatalf("unsupported target response = %+v", rejected)
+	}
+	accepted := dispatch(patchInstruction, "action-linux")
+	if accepted.Code != http.StatusAccepted {
+		t.Fatalf("Linux patch dispatch status=%d body=%s, want accepted", accepted.Code, accepted.Body.String())
+	}
+
+	rebootInstruction := createInstruction("Unsupported reboot", "device.reboot")
+	reboot := dispatch(rebootInstruction, "action-linux")
+	if reboot.Code != http.StatusConflict {
+		t.Fatalf("unimplemented reboot dispatch status=%d body=%s, want conflict", reboot.Code, reboot.Body.String())
+	}
+	var rebootRejected struct { Error string `json:"error"` }
+	if err := json.Unmarshal(reboot.Body.Bytes(), &rebootRejected); err != nil { t.Fatal(err) }
+	if rebootRejected.Error != "action_not_implemented" {
+		t.Fatalf("unimplemented reboot response=%+v", rebootRejected)
+	}
+
+	inventoryInstruction := createInstruction("Mac inventory refresh", "inventory.refresh")
+	mac := dispatch(inventoryInstruction, "action-macos")
+	if mac.Code != http.StatusAccepted {
+		t.Fatalf("macOS inventory dispatch status=%d body=%s, want accepted", mac.Code, mac.Body.String())
+	}
+
+	var jobs int
+	if err := db.QueryRow("SELECT count(*) FROM jobs").Scan(&jobs); err != nil { t.Fatal(err) }
+	if jobs != 2 {
+		t.Fatalf("created execution jobs=%d, want only supported patch and inventory dispatches", jobs)
+	}
+}
+
+func TestLegacyDarwinActionRevisionStillMatchesMacOSEnrollment(t *testing.T) {
+	db := newDeviceTargetTestDB(t)
+	insertTargetTestDevice(t, db, "legacy-macos-device", "approved", "")
+	setTargetTestOSFamily(t, db, "legacy-macos-device", "macos")
+	if _, err := db.Exec(`UPDATE action_revisions SET supported_platforms_json='["linux","windows","darwin"]'
+		WHERE action_id='inventory.refresh' AND revision_number=1`); err != nil {
+		t.Fatal(err)
+	}
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token", onlineGrace: 60}))
+	raw := performRequest(t, handler, http.MethodPost, "/api/v1/instructions", "admin-test-token",
+		`{"name":"Legacy macOS inventory","action":"inventory.refresh","payload":{}}`, http.StatusCreated)
+	var created struct { InstructionID string `json:"instruction_id"` }
+	if err := json.Unmarshal(raw, &created); err != nil || created.InstructionID == "" {
+		t.Fatalf("create legacy pinned Instruction: id=%q err=%v", created.InstructionID, err)
+	}
+	body, err := json.Marshal(map[string]any{"revision_number": 1, "device_ids": []string{"legacy-macos-device"}})
+	if err != nil { t.Fatal(err) }
+	performRequest(t, handler, http.MethodPost, "/api/v1/instructions/"+created.InstructionID+"/dispatch",
+		"admin-test-token", string(body), http.StatusAccepted)
 }
 
 func TestActionCatalogEndpointsRequireAdminAndRejectUnknownActions(t *testing.T) {
