@@ -59,6 +59,7 @@ type natsRecoveryReceipt struct {
 	State     string
 }
 
+// runActivateNATS activates the local NATS service with the protected identity.
 func runActivateNATS(args []string) error {
 	if len(args) != 0 {
 		return errors.New("usage: euryphos-pki activate-nats < helper-request.json")
@@ -216,6 +217,7 @@ func runActivateNATS(args []string) error {
 	})
 }
 
+// decodeNATSActivationRequest decodes and validates a NATS activation request.
 func decodeNATSActivationRequest(reader io.Reader, target *natsActivationRequest) error {
 	data, err := io.ReadAll(io.LimitReader(reader, (16<<10)+1))
 	if err != nil {
@@ -259,6 +261,7 @@ func decodeNATSActivationRequest(reader io.Reader, target *natsActivationRequest
 	return nil
 }
 
+// validateNATSActivationPrerequisites checks the host and certificate prerequisites for NATS activation.
 func validateNATSActivationPrerequisites() error {
 	info, err := os.Lstat(natsConfigPath)
 	if err != nil {
@@ -303,6 +306,7 @@ func validateNATSActivationPrerequisites() error {
 	return nil
 }
 
+// validateNATSUnitFile validates the installed NATS systemd unit file.
 func validateNATSUnitFile() error {
 	const unitPath = "/etc/systemd/system/euryphos-nats.service"
 	info, err := os.Lstat(unitPath)
@@ -338,6 +342,7 @@ func validateNATSUnitFile() error {
 	return nil
 }
 
+// natsSystemdState returns the current systemd state of the NATS service.
 func natsSystemdState() (string, string, error) {
 	enabled, err := natsSystemctlOutput("show", natsActivationService, "--property=UnitFileState", "--value")
 	if err != nil {
@@ -350,6 +355,7 @@ func natsSystemdState() (string, string, error) {
 	return strings.TrimSpace(enabled), strings.TrimSpace(active), nil
 }
 
+// natsSystemctlOutput returns normalized output from a systemctl query.
 func natsSystemctlOutput(args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -362,11 +368,13 @@ func natsSystemctlOutput(args ...string) (string, error) {
 	return output.String(), nil
 }
 
+// runNATSSystemctl runs a bounded systemctl operation for NATS.
 func runNATSSystemctl(args ...string) error {
 	_, err := natsSystemctlOutput(args...)
 	return err
 }
 
+// probeNATSUntilReady waits until the NATS listener accepts the expected TLS identity.
 func probeNATSUntilReady(identity pki.Identity, clientCertificate, clientKey, trustBundle []byte, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	var lastErr error
@@ -392,6 +400,7 @@ func probeNATSUntilReady(identity pki.Identity, clientCertificate, clientKey, tr
 	return fmt.Errorf("timed out waiting for the authorized NATS probe: %w", lastErr)
 }
 
+// writeNATSActivationJournal writes the durable NATS activation journal.
 func writeNATSActivationJournal(journal natsActivationJournal) error {
 	dir, gid, err := openNATSActivationDirectory()
 	if err != nil {
@@ -439,6 +448,7 @@ func writeNATSActivationJournal(journal natsActivationJournal) error {
 	return nil
 }
 
+// openNATSActivationDirectory opens and validates the protected NATS activation directory.
 func openNATSActivationDirectory() (*os.File, uint32, error) {
 	if err := ensureNoSymlinkPath(natsConfigDirectory); err != nil {
 		return nil, 0, fmt.Errorf("inspect NATS activation directory path: %w", err)
@@ -468,6 +478,7 @@ func openNATSActivationDirectory() (*os.File, uint32, error) {
 	return os.NewFile(uintptr(fd), natsConfigDirectory), gid, nil
 }
 
+// readNATSActivationJournal reads the protected NATS activation journal.
 func readNATSActivationJournal() ([]byte, error) {
 	dir, gid, err := openNATSActivationDirectory()
 	if err != nil {
@@ -502,6 +513,7 @@ func readNATSActivationJournal() ([]byte, error) {
 	return io.ReadAll(io.LimitReader(file, (16<<10)+1))
 }
 
+// removeNATSActivationJournal removes the completed NATS activation journal.
 func removeNATSActivationJournal() error {
 	dir, gid, err := openNATSActivationDirectory()
 	if err != nil {
@@ -525,6 +537,7 @@ func removeNATSActivationJournal() error {
 	return dir.Sync()
 }
 
+// validateNATSActivationJournal validates the state and fields of a NATS activation journal.
 func validateNATSActivationJournal(journal natsActivationJournal) error {
 	if journal.Version != 1 || journal.PreviousEnabled != "disabled" || journal.PreviousActive != "inactive" {
 		return errors.New("unsupported version or unexpected pre-activation systemd state")
@@ -539,6 +552,7 @@ func validateNATSActivationJournal(journal natsActivationJournal) error {
 	return nil
 }
 
+// runRecoverNATSActivation recovers an interrupted NATS activation.
 func runRecoverNATSActivation(args []string) error {
 	if os.Geteuid() != 0 {
 		return errors.New("NATS activation recovery requires root privileges")
