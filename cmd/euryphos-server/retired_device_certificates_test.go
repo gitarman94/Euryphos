@@ -71,7 +71,7 @@ func TestRetiredDeviceCertificateInventoryOnlyListsFinalizedNonRolledBackIdentit
 		item.SerialNumber != strings.ToUpper(active.leaf.SerialNumber.Text(16)) ||
 		!strings.EqualFold(item.FingerprintSHA256, deviceCertificateFingerprint(active.leaf)) ||
 		item.CertificateChainPEM != string(active.chainPEM) ||
-		item.PrivateKeyIncluded || item.RetirementState != "eligible_for_privileged_crl_review" {
+		item.PrivateKeyIncluded || item.RetirementState != "retired_previous_identity" {
 		t.Fatalf("retired certificate metadata did not match the previous public identity: %#v", item)
 	}
 	if strings.Contains(item.CertificateChainPEM, "PRIVATE KEY") {
