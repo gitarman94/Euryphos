@@ -193,6 +193,20 @@ func (s *Server) redeemMaintenanceSetupHandoff(w http.ResponseWriter, r *http.Re
 		write(w, http.StatusInternalServerError, response{"error": "setup_audit_capability_create_failed"})
 		return
 	}
+	inventoryToken, err := newMaintenanceSetupHandoffCode()
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "setup_inventory_capability_generation_failed"})
+		return
+	}
+	inventoryExpires := now.Add(maintenanceSetupAuditTTL)
+	if _, err := tx.ExecContext(r.Context(), `INSERT INTO setup_pki_inventory_capabilities
+		(id,token_hash,handoff_id,created_by,deployment_id,master_node_id,created_at,expires_at)
+		VALUES(?,?,?,?,?,?,?,?)`,
+		uuid(), hash(inventoryToken), handoffID, actorID, deploymentID, masterNodeID,
+		nowText, inventoryExpires.Format(time.RFC3339Nano)); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "setup_inventory_capability_create_failed"})
+		return
+	}
 	if err := auditEvent(r.Context(), tx, r, "user", actorID,
 		"maintenance.setup_handoff.redeemed", "success", "deployment", deploymentID,
 		map[string]any{"master_node_id": masterNodeID, "handoff_id": handoffID, "transport": "verified_ssh_loopback"}); err != nil {
@@ -209,5 +223,6 @@ func (s *Server) redeemMaintenanceSetupHandoff(w http.ResponseWriter, r *http.Re
 		"status": "redeemed", "deployment_id": deploymentID, "master_node_id": masterNodeID,
 		"issued_by": actorID, "redeemed_at": nowText,
 		"audit_token": auditToken, "audit_expires_at": auditExpires.Format(time.RFC3339Nano),
+		"inventory_token": inventoryToken, "inventory_expires_at": inventoryExpires.Format(time.RFC3339Nano),
 	})
 }
