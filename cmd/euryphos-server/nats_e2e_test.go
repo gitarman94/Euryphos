@@ -213,13 +213,14 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer authEncryptionKey.Wipe()
-	authEncryptionKeySeed, err := authEncryptionKey.Seed()
+	authEncryptionKeySeedRaw, err := authEncryptionKey.Seed()
 	if err != nil {
 		authIssuer.Wipe()
 		authEncryptionKey.Wipe()
 		t.Fatal(err)
 	}
-	authEncryptionKeySeed = append([]byte(nil), authEncryptionKeySeed...)
+	defer zeroTestBytes(authEncryptionKeySeedRaw)
+	authEncryptionKeySeed := append([]byte(nil), authEncryptionKeySeedRaw...)
 	defer zeroTestBytes(authEncryptionKeySeed)
 	authXKeyPublicKey, err := authEncryptionKey.PublicKey()
 	if err != nil {
