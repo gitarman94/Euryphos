@@ -9,6 +9,8 @@ import (
 const (
 	defaultRetiredDeviceCertificatePageSize = 25
 	maxRetiredDeviceCertificatePageSize     = 100
+	maxRetiredDeviceCertificateChainBytes   = 32 << 10
+	maxRetiredDeviceCertificatePageBytes    = 2 << 20
 )
 
 type retiredDeviceCertificateItem struct {
@@ -76,6 +78,7 @@ func (s *Server) retiredDeviceCertificateInventory(w http.ResponseWriter, r *htt
 	defer rows.Close()
 
 	items := make([]retiredDeviceCertificateItem, 0, pageSize)
+	totalChainBytes := 0
 	for rows.Next() {
 		var item retiredDeviceCertificateItem
 		var issuedAtText, expiresAtText, finalizedAtText string
@@ -86,6 +89,15 @@ func (s *Server) retiredDeviceCertificateInventory(w http.ResponseWriter, r *htt
 			return
 		}
 
+		if len(item.CertificateChainPEM) == 0 || len(item.CertificateChainPEM) > maxRetiredDeviceCertificateChainBytes {
+			write(w, http.StatusInternalServerError, response{"error": "retired_device_certificate_chain_invalid"})
+			return
+		}
+		totalChainBytes += len(item.CertificateChainPEM)
+		if totalChainBytes > maxRetiredDeviceCertificatePageBytes {
+			write(w, http.StatusInternalServerError, response{"error": "retired_device_certificate_page_oversized"})
+			return
+		}
 		metadata, validationErr := inspectIssuedEndpointCertificate(item.DeviceID, []byte(item.CertificateChainPEM))
 		issuedAt, issuedErr := time.Parse(time.RFC3339Nano, issuedAtText)
 		expiresAt, expiresErr := time.Parse(time.RFC3339Nano, expiresAtText)
@@ -101,7 +113,7 @@ func (s *Server) retiredDeviceCertificateInventory(w http.ResponseWriter, r *htt
 		item.ExpiresAt = expiresAt.UTC()
 		item.FinalizedAt = finalizedAt.UTC()
 		item.PrivateKeyIncluded = false
-		item.RetirementState = "eligible_for_privileged_crl_review"
+		item.RetirementState = "retired_previous_identity"
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
