@@ -1411,18 +1411,28 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("open Agent journal after Force Cancel acknowledgement: %v", err)
 	}
 	var forceTombstones int
-	if err := forceAgentStateDB.QueryRowContext(dbCtx,
-		"SELECT count(*) FROM encrypted_state WHERE state_key=?",
-		"force_cancel:"+forceCancelRequestID,
-	).Scan(&forceTombstones); err != nil {
-		_ = forceAgentStateDB.Close()
-		t.Fatalf("inspect acknowledged Force Cancel tombstone: %v", err)
+	// The Server commits its acknowledgement before the Agent receives the
+	// response and deletes its local tombstone. Poll the Agent journal rather
+	// than racing the two independent SQLite databases with a single read.
+	tombstoneDeadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(tombstoneDeadline) {
+		if err := forceAgentStateDB.QueryRowContext(dbCtx,
+			"SELECT count(*) FROM encrypted_state WHERE state_key=?",
+			"force_cancel:"+forceCancelRequestID,
+		).Scan(&forceTombstones); err != nil {
+			_ = forceAgentStateDB.Close()
+			t.Fatalf("inspect acknowledged Force Cancel tombstone: %v", err)
+		}
+		if forceTombstones == 0 {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
 	if err := forceAgentStateDB.Close(); err != nil {
 		t.Fatalf("close Agent journal after Force Cancel verification: %v", err)
 	}
 	if forceTombstones != 0 {
-		t.Fatalf("Agent retained %d Force Cancel tombstones after the Server acknowledgement; want 0", forceTombstones)
+		t.Fatalf("Agent retained %d Force Cancel tombstones after acknowledgement propagation; want 0", forceTombstones)
 	}
 
 	// Earlier outbox/restart fixtures deliberately remain queued so they can
