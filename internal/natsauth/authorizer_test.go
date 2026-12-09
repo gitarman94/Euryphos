@@ -88,8 +88,9 @@ func TestDeviceAuthorizationIsScopedToCertificateIdentity(t *testing.T) {
 		return nil
 	}, func(_ context.Context, chain []*x509.Certificate) (string, error) {
 		called = true
-		if len(chain) < 2 || !hasMasterServiceIdentity(chain[0]) {
-			t.Fatal("device authenticator did not receive the verified leaf and issuer")
+		if len(chain) < 2 || chain[0].Subject.CommonName != "Euryphos agent endpoint_device" ||
+			hasMasterServiceIdentity(chain[0]) {
+			t.Fatal("device authenticator did not receive the verified endpoint-device certificate chain")
 		}
 		return testDeviceID, nil
 	})
@@ -137,8 +138,8 @@ func TestMasterAuthorizationUsesDedicatedMasterAuthenticator(t *testing.T) {
 		},
 		MasterAuthenticator: func(_ context.Context, chain []*x509.Certificate) error {
 			masterCalled = true
-			if len(chain) < 2 || chain[0].Subject.CommonName != "Euryphos agent endpoint_device" {
-				t.Fatal("Master authenticator did not receive the TLS-verified chain")
+			if len(chain) < 2 || !hasMasterServiceIdentity(chain[0]) {
+				t.Fatal("Master authenticator did not receive the TLS-verified Master identity")
 			}
 			return nil
 		},
@@ -155,6 +156,8 @@ func TestMasterAuthorizationUsesDedicatedMasterAuthenticator(t *testing.T) {
 		request.ConnectOptions.Username = ""
 		request.ConnectOptions.Password = ""
 		request.ClientInformation.User = ""
+		request.ClientInformation.Name = "Euryphos Master"
+		request.ConnectOptions.Name = "Euryphos Master"
 		request.TLS = testVerifiedMasterChain(t)
 	})
 	response, claims := decodeTestResponse(t, responseToken)
