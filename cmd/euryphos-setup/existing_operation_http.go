@@ -18,6 +18,7 @@ type approveExistingDeploymentOperationRequest struct {
 	Confirmation string `json:"confirmation"`
 }
 
+// createExistingDeploymentOperation creates a deployment operation from a validated request.
 func (a *setupApp) createExistingDeploymentOperation(w http.ResponseWriter, r *http.Request) {
 	if a.journal == nil {
 		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable"})
@@ -158,6 +159,7 @@ func (a *setupApp) createExistingDeploymentOperation(w http.ResponseWriter, r *h
 	})
 }
 
+// approveExistingDeploymentOperation records approval for a deployment operation.
 func (a *setupApp) approveExistingDeploymentOperation(w http.ResponseWriter, r *http.Request) {
 	if a.journal == nil {
 		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable"})
