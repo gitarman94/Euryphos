@@ -212,6 +212,7 @@ func ValidateIntermediateCSR(csrPEM, privateKeyPEM []byte) error {
 	return nil
 }
 
+// SignIntermediateCSR signs a validated intermediate certificate request with the offline root CA.
 func SignIntermediateCSR(rootCertPEM, rootKeyPEM, csrPEM []byte, now time.Time) ([]byte, error) {
 	if now.IsZero() {
 		return nil, errors.New("signing time is required")
@@ -630,6 +631,7 @@ func ValidateIdentityCertificate(certChainPEM, privateKeyPEM, trustBundlePEM []b
 	return meta, nil
 }
 
+// Validate validates an identity against its certificate purpose and naming rules.
 func (i Identity) Validate() error {
 	switch i.Purpose {
 	case PurposeBrowserHTTPS:
@@ -674,6 +676,7 @@ func (i Identity) Validate() error {
 	return nil
 }
 
+// uriSAN returns the SPIFFE URI SAN for the identity.
 func (i Identity) uriSAN() string {
 	switch i.Purpose {
 	case PurposeInternalServiceServer, PurposeInternalServiceClient:
@@ -685,10 +688,12 @@ func (i Identity) uriSAN() string {
 	}
 }
 
+// commonName returns the required certificate common name for the identity.
 func (i Identity) commonName() string {
 	return "Euryphos " + i.Service + " " + string(i.Purpose)
 }
 
+// extKeyUsage returns the permitted extended key usages for the identity purpose.
 func (i Identity) extKeyUsage() x509.ExtKeyUsage {
 	switch i.Purpose {
 	case PurposeInternalServiceClient, PurposeEndpointDevice:
@@ -698,6 +703,7 @@ func (i Identity) extKeyUsage() x509.ExtKeyUsage {
 	}
 }
 
+// parsedIPs parses and normalizes the configured IP address SANs.
 func (i Identity) parsedIPs() []net.IP {
 	out := make([]net.IP, 0, len(i.IPAddresses))
 	for _, value := range i.IPAddresses {
@@ -708,6 +714,7 @@ func (i Identity) parsedIPs() []net.IP {
 	return out
 }
 
+// validateCSRIdentity checks that a certificate request matches the requested identity.
 func validateCSRIdentity(csr *x509.CertificateRequest, identity Identity) error {
 	if err := csr.CheckSignature(); err != nil {
 		return fmt.Errorf("CSR signature is invalid: %w", err)
@@ -729,6 +736,7 @@ func validateCSRIdentity(csr *x509.CertificateRequest, identity Identity) error 
 	return nil
 }
 
+// validCSRAttributes checks that a certificate request contains only approved attributes.
 func validCSRAttributes(attributes []pkix.AttributeTypeAndValueSET) bool {
 	if len(attributes) > 1 {
 		return false
@@ -743,6 +751,7 @@ func validCSRAttributes(attributes []pkix.AttributeTypeAndValueSET) bool {
 	return true
 }
 
+// exactCSRSANMatch checks that CSR subject alternative names exactly match the requested identity.
 func exactCSRSANMatch(csr *x509.CertificateRequest, identity Identity) bool {
 	if len(csr.EmailAddresses) != 0 {
 		return false
@@ -758,6 +767,7 @@ func exactCSRSANMatch(csr *x509.CertificateRequest, identity Identity) bool {
 	return len(csr.URIs) == 1 && csr.URIs[0] != nil && csr.URIs[0].String() == expectedURI
 }
 
+// exactSANMatch checks that certificate subject alternative names exactly match the requested identity.
 func exactSANMatch(cert *x509.Certificate, identity Identity) bool {
 	if len(cert.EmailAddresses) != 0 {
 		return false
@@ -773,10 +783,12 @@ func exactSANMatch(cert *x509.Certificate, identity Identity) bool {
 	return len(cert.URIs) == 1 && cert.URIs[0] != nil && cert.URIs[0].String() == expectedURI
 }
 
+// validService checks whether a service name is approved for the requested certificate purpose.
 func validService(value string) bool {
 	return value == "master" || value == "nats" || value == "agent"
 }
 
+// validIdentifier validates an identifier used in a certificate identity.
 func validIdentifier(value string) bool {
 	if len(value) == 0 || len(value) > 128 {
 		return false
@@ -790,6 +802,7 @@ func validIdentifier(value string) bool {
 	return !strings.Contains(value, "..")
 }
 
+// validDNSName validates a DNS name used in a certificate identity.
 func validDNSName(value string) bool {
 	if len(value) == 0 || len(value) > 253 || strings.ToLower(value) != value ||
 		strings.HasSuffix(value, ".") || net.ParseIP(value) != nil {
@@ -808,6 +821,7 @@ func validDNSName(value string) bool {
 	return true
 }
 
+// subjectOnlyCommonName checks whether the certificate subject contains only the expected common name.
 func subjectOnlyCommonName(subject pkix.Name) bool {
 	if subject.CommonName == "" || len(subject.Country) != 0 || len(subject.Organization) != 0 ||
 		len(subject.OrganizationalUnit) != 0 || len(subject.Locality) != 0 ||
@@ -825,6 +839,7 @@ func subjectOnlyCommonName(subject pkix.Name) bool {
 		subject.Names[0].Value == subject.CommonName
 }
 
+// parseSingleCertificate parses a PEM value containing exactly one certificate.
 func parseSingleCertificate(data []byte, label string) (*x509.Certificate, error) {
 	certs, err := parseCertificates(data, 1, label)
 	if err != nil {
@@ -836,6 +851,7 @@ func parseSingleCertificate(data []byte, label string) (*x509.Certificate, error
 	return certs[0], nil
 }
 
+// parseCertificates parses a PEM certificate chain.
 func parseCertificates(data []byte, limit int, label string) ([]*x509.Certificate, error) {
 	if len(data) == 0 || len(data) > MaxPEMBytes {
 		return nil, fmt.Errorf("%s is empty or exceeds the size limit", label)
@@ -867,6 +883,7 @@ func parseCertificates(data []byte, limit int, label string) ([]*x509.Certificat
 	return certs, nil
 }
 
+// parseCSR parses and verifies a certificate signing request.
 func parseCSR(data []byte) (*x509.CertificateRequest, error) {
 	if len(data) == 0 || len(data) > MaxCSRBytes {
 		return nil, errors.New("CSR is empty or exceeds the size limit")
@@ -887,6 +904,7 @@ func parseCSR(data []byte) (*x509.CertificateRequest, error) {
 	return csr, nil
 }
 
+// parsePrivateKey parses a supported private key from PEM.
 func parsePrivateKey(data []byte) (crypto.Signer, error) {
 	if len(data) == 0 || len(data) > MaxPEMBytes {
 		return nil, errors.New("private key is empty or exceeds the size limit")
@@ -914,6 +932,7 @@ func parsePrivateKey(data []byte) (crypto.Signer, error) {
 	return signer, nil
 }
 
+// marshalPrivateKey encodes a private key as PKCS#8 PEM.
 func marshalPrivateKey(key crypto.Signer) ([]byte, error) {
 	der, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
@@ -922,6 +941,7 @@ func marshalPrivateKey(key crypto.Signer) ([]byte, error) {
 	return pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), nil
 }
 
+// validateSigningCA validates that a CA certificate and key can sign the requested certificates.
 func validateSigningCA(cert *x509.Certificate, key crypto.Signer, now time.Time) error {
 	if cert == nil || !cert.IsCA || !cert.BasicConstraintsValid ||
 		cert.KeyUsage&x509.KeyUsageCertSign == 0 ||
@@ -937,6 +957,7 @@ func validateSigningCA(cert *x509.Certificate, key crypto.Signer, now time.Time)
 	return nil
 }
 
+// validatePrivateKeyStrength validates the private key algorithm and minimum key strength.
 func validatePrivateKeyStrength(key crypto.Signer) error {
 	switch k := key.(type) {
 	case *rsa.PrivateKey:
@@ -957,6 +978,7 @@ func validatePrivateKeyStrength(key crypto.Signer) error {
 	return nil
 }
 
+// validatePublicKeyStrength validates the public key algorithm and minimum key strength.
 func validatePublicKeyStrength(key any) error {
 	switch k := key.(type) {
 	case *rsa.PublicKey:
@@ -977,6 +999,7 @@ func validatePublicKeyStrength(key any) error {
 	return nil
 }
 
+// publicKeysEqual checks whether two public keys represent the same key.
 func publicKeysEqual(a, b any) bool {
 	left, err := x509.MarshalPKIXPublicKey(a)
 	if err != nil {
@@ -986,10 +1009,12 @@ func publicKeysEqual(a, b any) bool {
 	return err == nil && bytes.Equal(left, right)
 }
 
+// rootCheckSelfSigned verifies that the root certificate is correctly self-signed.
 func rootCheckSelfSigned(root *x509.Certificate) bool {
 	return root.CheckSignatureFrom(root) == nil
 }
 
+// randomSerial generates a cryptographically random certificate serial number.
 func randomSerial() (*big.Int, error) {
 	limit := new(big.Int).Lsh(big.NewInt(1), 159)
 	serial, err := rand.Int(rand.Reader, limit)
@@ -1002,12 +1027,14 @@ func randomSerial() (*big.Int, error) {
 	return serial, nil
 }
 
+// sorted returns a copy of strings in stable sorted order.
 func sorted(values []string) []string {
 	out := append([]string(nil), values...)
 	sort.Strings(out)
 	return out
 }
 
+// sortedIPs returns IP addresses in stable sorted order.
 func sortedIPs(values []net.IP) []string {
 	out := make([]string, 0, len(values))
 	for _, value := range values {
@@ -1017,6 +1044,7 @@ func sortedIPs(values []net.IP) []string {
 	return out
 }
 
+// equalStrings compares two string slices for exact equality.
 func equalStrings(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
@@ -1029,6 +1057,7 @@ func equalStrings(a, b []string) bool {
 	return true
 }
 
+// hasDuplicates reports whether a string slice contains duplicate values.
 func hasDuplicates(values []string) bool {
 	seen := make(map[string]struct{}, len(values))
 	for _, value := range values {
