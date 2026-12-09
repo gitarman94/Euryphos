@@ -282,12 +282,14 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <p class="help">Select an installed Euryphos-issued certificate by its exact slot, serial and SHA-256 fingerprint. Setup rechecks the target and current CRL before approval and again before execution. Revocation is irreversible.</p>
 <div class="notice warn">Publishing a CRL affects new TLS handshakes. It does not terminate already-established NATS or HTTPS sessions. This workflow does not automatically replace certificates or restart services.</div>
 <div class="grid">
- <div class="field"><label for="pki-revocation-slot">Certificate slot</label><select id="pki-revocation-slot"><option value="master-browser">Master browser HTTPS</option><option value="master-nats-client">Master → NATS client</option><option value="nats-server">NATS server</option><option value="nats-cluster-client">NATS cluster client</option></select></div>
+ <div class="field"><label for="pki-revocation-slot">Certificate slot</label><select id="pki-revocation-slot" onchange="updatePKIRevocationTargetMode()"><option value="master-browser">Master browser HTTPS</option><option value="master-nats-client">Master → NATS client</option><option value="nats-server">NATS server</option><option value="nats-cluster-client">NATS cluster client</option><option value="endpoint-device">Retired endpoint device certificate</option></select></div>
  <div class="field"><label for="pki-revocation-reason">Revocation reason</label><select id="pki-revocation-reason"><option value="1">Key compromise</option><option value="2">CA compromise</option><option value="3">Affiliation changed</option><option value="4">Superseded</option><option value="5">Cessation of operation</option><option value="6">Certificate hold</option><option value="9">Privilege withdrawn</option><option value="10">Attribute authority compromise</option><option value="0">Unspecified</option></select></div>
- <div class="field"><label for="pki-revocation-serial">Certificate serial (hexadecimal)</label><input id="pki-revocation-serial" maxlength="40" autocomplete="off" spellcheck="false" placeholder="Copy from Maintenance → Certificates"></div>
- <div class="field"><label for="pki-revocation-fingerprint">Certificate SHA-256 fingerprint</label><input id="pki-revocation-fingerprint" maxlength="64" autocomplete="off" spellcheck="false" placeholder="64 hexadecimal characters"></div>
+ <div class="field" id="pki-revocation-retired-field" hidden><label for="pki-revocation-retired-identity">Finalized retired endpoint identity</label><select id="pki-revocation-retired-identity"><option value="">Refresh retired certificate inventory first</option></select></div>
+ <div class="field" id="pki-revocation-serial-field"><label for="pki-revocation-serial">Certificate serial (hexadecimal)</label><input id="pki-revocation-serial" maxlength="40" autocomplete="off" spellcheck="false" placeholder="Copy from Maintenance → Certificates"></div>
+ <div class="field" id="pki-revocation-fingerprint-field"><label for="pki-revocation-fingerprint">Certificate SHA-256 fingerprint</label><input id="pki-revocation-fingerprint" maxlength="64" autocomplete="off" spellcheck="false" placeholder="64 hexadecimal characters"></div>
 </div>
-<div class="actions"><button id="pki-revocation-review-button" onclick="createPKIRevocationReview()">Create bound revocation review</button><button class="secondary" onclick="refreshPKIRevocations()">Refresh saved revocation operations</button></div>
+<div class="actions"><button class="secondary" onclick="refreshRetiredDeviceCertificateInventory(1)">Refresh retired endpoint inventory</button><button class="secondary" id="pki-retired-prev" onclick="refreshRetiredDeviceCertificateInventory(retiredDevicePage-1)" disabled>Previous page</button><button class="secondary" id="pki-retired-next" onclick="refreshRetiredDeviceCertificateInventory(retiredDevicePage+1)" disabled>Next page</button><button id="pki-revocation-review-button" onclick="createPKIRevocationReview()">Create bound revocation review</button><button class="secondary" onclick="refreshPKIRevocations()">Refresh saved revocation operations</button></div>
+<div id="pki-revocation-retired-status" class="notice hidden"></div>
 <div id="pki-revocation-review-status" class="notice hidden"></div>
 <div id="pki-revocation-review" class="notice hidden"></div>
 <div class="field"><label for="pki-revocation-operation-id">Revocation operation ID</label><input id="pki-revocation-operation-id" readonly spellcheck="false"></div>
@@ -312,6 +314,10 @@ let operationHistoryItems=[];
 let pollHandle=null;
 let activeRenewalOperationID="";
 let activeRevocationOperationID="";
+let retiredDeviceCertificates=[];
+let retiredDevicePage=1;
+let retiredDeviceHasMore=false;
+let retiredDeviceTotal=0;
 let activeInstructionSigning={keyId:"",fingerprint:"",keyStatus:""};
 async function api(path,body){
  const response=await fetch(path,{method:body===undefined?"GET":"POST",headers:{"Content-Type":"application/json","X-Euryphos-Setup-Token":setupToken},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store"});
@@ -2405,6 +2411,54 @@ async function ensurePKICRL(){
  }catch(e){box.textContent=e.message;box.className="notice bad"}
  finally{button.disabled=false}
 }
+function updatePKIRevocationTargetMode(){
+  const endpoint=document.getElementById("pki-revocation-slot").value==="endpoint-device";
+  document.getElementById("pki-revocation-retired-field").hidden=!endpoint;
+  document.getElementById("pki-revocation-serial-field").hidden=endpoint;
+  document.getElementById("pki-revocation-fingerprint-field").hidden=endpoint;
+  document.getElementById("pki-revocation-serial").disabled=endpoint;
+  document.getElementById("pki-revocation-fingerprint").disabled=endpoint;
+}
+async function refreshRetiredDeviceCertificateInventory(page){
+  if(Number.isInteger(page)&&page>=1)retiredDevicePage=page;
+  const select=document.getElementById("pki-revocation-retired-identity");
+  const status=document.getElementById("pki-revocation-retired-status");
+  const button=document.querySelector('button[onclick="refreshRetiredDeviceCertificateInventory(1)"]');
+  const previous=document.getElementById("pki-retired-prev");
+  const next=document.getElementById("pki-retired-next");
+  if(button)button.disabled=true;
+  if(previous)previous.disabled=true;
+  if(next)next.disabled=true;
+  try{
+   const result=await api("/api/pki/retired-device-certificates?page="+retiredDevicePage);
+   retiredDeviceCertificates=result.data.items||[];
+   retiredDeviceHasMore=!!result.data.has_more;
+   retiredDeviceTotal=Number(result.data.total)||0;
+   select.replaceChildren();
+   const placeholder=document.createElement("option");placeholder.value="";
+   placeholder.textContent=retiredDeviceCertificates.length?"Select a finalized retired certificate":"No finalized retired endpoint certificates on this page";
+   select.append(placeholder);
+   for(const item of retiredDeviceCertificates){
+    const option=document.createElement("option");option.value=item.rotation_id;
+    option.textContent=(item.hostname||item.device_id)+" · "+item.serial_number+" · "+item.revocation_status+" · expires "+new Date(item.expires_at).toLocaleDateString();
+    option.disabled=item.revocation_status!=="not_revoked";
+    select.append(option);
+   }
+   const pages=Math.max(1,Math.ceil(retiredDeviceTotal/25));
+   status.className="notice "+(retiredDeviceCertificates.length?"good":"");
+   status.textContent="Page "+retiredDevicePage+" of "+pages+" · "+retiredDeviceTotal+" finalized retired endpoint certificate(s). Already-revoked or unverifiable entries cannot be selected.";
+   status.classList.remove("hidden");
+   select.disabled=retiredDeviceCertificates.length===0;
+   if(previous)previous.disabled=retiredDevicePage<=1;
+   if(next)next.disabled=!retiredDeviceHasMore;
+  }catch(e){
+   retiredDeviceCertificates=[];select.replaceChildren();
+   const option=document.createElement("option");option.value="";option.textContent="Inventory unavailable — pair Setup with Maintenance and retry";select.append(option);
+   select.disabled=true;status.className="notice warn";status.textContent=e.message;status.classList.remove("hidden");
+  }finally{
+   if(button)button.disabled=false;
+  }
+}
 async function refreshPKIRevocations(){
  const container=document.getElementById("pki-revocation-operations");
  if(!container)return;
@@ -2416,12 +2470,12 @@ async function refreshPKIRevocations(){
   for(const record of records){
    const row=document.createElement("div");row.className="operation-row";
    const title=document.createElement("strong");
-   title.textContent=record.slot+" · serial "+record.serial_number+" · "+record.state;
+   title.textContent=record.slot==="endpoint-device"?"Endpoint "+record.device_id+" · serial "+record.serial_number+" · "+record.state:record.slot+" · serial "+record.serial_number+" · "+record.state;
    const detail=document.createElement("p");detail.className="tiny muted";
-   detail.textContent="CRL "+record.expected_crl_number+" · "+record.target.host+" · expires "+new Date(record.expires_at).toLocaleString();
+   detail.textContent=(record.slot==="endpoint-device"?"Rotation "+record.rotation_id+" · ":"")+"CRL "+record.expected_crl_number+" · "+record.target.host+" · expires "+new Date(record.expires_at).toLocaleString();
    row.append(title,detail);
    const select=document.createElement("button");select.type="button";select.className="secondary";select.textContent="Select operation";
-   select.onclick=()=>{activeRevocationOperationID=record.operation_id;document.getElementById("pki-revocation-operation-id").value=record.operation_id;setRevocationOperationState(record.state);if(record.state==="approval_pending"&&Date.parse(record.expires_at)<=Date.now())document.getElementById("pki-revocation-approve-button").disabled=true;const review=document.getElementById("pki-revocation-review");review.replaceChildren();review.className="notice "+(record.state==="approval_pending"?"warn":"");const detail=document.createElement("p");detail.textContent=record.slot+" · serial "+record.serial_number+" · fingerprint "+record.fingerprint_sha256+" · CRL "+record.expected_crl_number+" · "+record.state;review.append(detail);if(record.approval_phrase){const phrase=document.createElement("p");phrase.className="mono";phrase.textContent="Type exactly: "+record.approval_phrase;review.append(phrase)}review.classList.remove("hidden")};
+   select.onclick=()=>{activeRevocationOperationID=record.operation_id;document.getElementById("pki-revocation-operation-id").value=record.operation_id;setRevocationOperationState(record.state);if(record.state==="approval_pending"&&Date.parse(record.expires_at)<=Date.now())document.getElementById("pki-revocation-approve-button").disabled=true;const review=document.getElementById("pki-revocation-review");review.replaceChildren();review.className="notice "+(record.state==="approval_pending"?"warn":"");const detail=document.createElement("p");detail.textContent=record.slot+" · "+(record.slot==="endpoint-device"?"device "+record.device_id+" · rotation "+record.rotation_id+" · ":"")+"serial "+record.serial_number+" · fingerprint "+record.fingerprint_sha256+" · CRL "+record.expected_crl_number+" · "+record.state;review.append(detail);if(record.approval_phrase){const phrase=document.createElement("p");phrase.className="mono";phrase.textContent="Type exactly: "+record.approval_phrase;review.append(phrase)}review.classList.remove("hidden")};
    row.append(select);
    if(record.state==="needs_inspection"||record.state==="running"){
     const inspect=document.createElement("button");inspect.type="button";inspect.className="secondary";inspect.textContent="Inspect target";inspect.onclick=async()=>{activeRevocationOperationID=record.operation_id;document.getElementById("pki-revocation-operation-id").value=record.operation_id;await inspectPKIRevocation()};row.append(inspect);
@@ -2439,7 +2493,7 @@ function setRevocationOperationState(state){
 function renderPKIRevocationReview(review){
  const box=document.getElementById("pki-revocation-review");box.replaceChildren();box.className="notice warn";
  const title=document.createElement("strong");title.textContent="Review expires "+new Date(review.expires_at).toLocaleString();
- const summary=document.createElement("p");summary.textContent=review.target.host+" · "+review.slot+" · serial "+review.serial_number+" · fingerprint "+review.fingerprint_sha256+" · CRL "+review.expected_crl_number+" · reason code "+review.reason_code;
+ const summary=document.createElement("p");summary.textContent=review.target.host+" · "+review.slot+" · "+(review.slot==="endpoint-device"?"device "+review.device_id+" · rotation "+review.rotation_id+" · chain "+review.certificate_chain_sha256+" · ":"")+"serial "+review.serial_number+" · fingerprint "+review.fingerprint_sha256+" · CRL "+review.expected_crl_number+" · reason code "+review.reason_code;
  const digest=document.createElement("p");digest.className="mono tiny";digest.textContent="Review digest: "+review.review_digest_sha256;
  const impact=document.createElement("ul");for(const item of review.impact||[]){const li=document.createElement("li");li.textContent=item;impact.append(li)}
  const warning=document.createElement("p");warning.textContent=review.warning;
@@ -2458,12 +2512,17 @@ async function createPKIRevocationReview(){
  const button=document.getElementById("pki-revocation-review-button");
  button.disabled=true;setRevocationOperationMessage("Inspecting the protected certificate slots and current CRL on the verified target…","");
  try{
-  const result=await api("/api/pki/review-revocation",{
-   slot:document.getElementById("pki-revocation-slot").value,
-   serial_number:document.getElementById("pki-revocation-serial").value.trim(),
-   fingerprint_sha256:document.getElementById("pki-revocation-fingerprint").value.trim(),
-   reason_code:Number(document.getElementById("pki-revocation-reason").value)
-  });
+  const slot=document.getElementById("pki-revocation-slot").value;
+  const payload={slot,reason_code:Number(document.getElementById("pki-revocation-reason").value)};
+  if(slot==="endpoint-device"){
+   const item=retiredDeviceCertificates.find(x=>x.rotation_id===document.getElementById("pki-revocation-retired-identity").value);
+   if(!item||item.revocation_status!=="not_revoked")throw new Error("Select a verified, non-revoked retired endpoint certificate from the paired Master inventory.");
+   payload.device_id=item.device_id;payload.rotation_id=item.rotation_id;
+  }else{
+   payload.serial_number=document.getElementById("pki-revocation-serial").value.trim();
+   payload.fingerprint_sha256=document.getElementById("pki-revocation-fingerprint").value.trim();
+  }
+  const result=await api("/api/pki/review-revocation",payload);
   renderPKIRevocationReview(result.data);
   setRevocationOperationMessage("Review created and saved locally. No remote mutation has occurred.","good");
   await refreshPKIRevocations();

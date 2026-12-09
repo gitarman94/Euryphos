@@ -48,6 +48,9 @@ type pkiInventoryResult struct {
 
 type revokeIdentityRequest struct {
 	Slot string `json:"slot"`
+	DeviceID string `json:"device_id,omitempty"`
+	RotationID string `json:"rotation_id,omitempty"`
+	CertificateChainPEM []byte `json:"certificate_chain_pem,omitempty"`
 	SerialNumber string `json:"serial_number"`
 	FingerprintSHA256 string `json:"fingerprint_sha256"`
 	ExpectedCRLNumber string `json:"expected_crl_number"`
@@ -57,6 +60,8 @@ type revokeIdentityRequest struct {
 type revokeIdentityResult struct {
 	Status string `json:"status"`
 	Slot string `json:"slot"`
+	DeviceID string `json:"device_id,omitempty"`
+	RotationID string `json:"rotation_id,omitempty"`
 	SerialNumber string `json:"serial_number"`
 	FingerprintSHA256 string `json:"fingerprint_sha256"`
 	CRLNumber string `json:"crl_number"`
@@ -188,8 +193,16 @@ func runRevokeIdentity(args []string) error {
 	store,issuer,key,err:=loadCRLIssuer()
 	if err!=nil { return err }
 	defer zero(key)
-	result,err:=revokeIdentityFromStore(store,issuer,key,request,time.Now().UTC())
-	if err!=nil { return err }
+	var result revokeIdentityResult
+	if request.Slot == "endpoint-device" {
+		result, err = revokeRetiredEndpointIdentityFromSystem(store, issuer, key, request, time.Now().UTC())
+	} else {
+		if request.DeviceID != "" || request.RotationID != "" || len(request.CertificateChainPEM) != 0 {
+			return errors.New("fixed-slot revocation cannot include endpoint-device certificate material")
+		}
+		result, err = revokeIdentityFromStore(store, issuer, key, request, time.Now().UTC())
+	}
+	if err != nil { return err }
 	return json.NewEncoder(os.Stdout).Encode(result)
 }
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -55,4 +56,17 @@ func TestDecimalGreaterThanRequiresStrictlyIncreasingPositiveValues(t *testing.T
 			t.Errorf("decimalGreaterThan(%q,%q)=%v, want %v",tc.candidate,tc.baseline,got,tc.want)
 		}
 	}
+}
+
+func TestSetupPKIRevocationApprovalMaterialBindsRetiredEndpointIdentity(t *testing.T) {
+	now:=time.Date(2026,12,1,12,0,0,0,time.UTC)
+	payload:=setupPKIRevocationDigestPayload{OperationID:"0123456789abcdef0123456789abcdef",Target:setupOperationTarget{Host:"master.example.test",Port:22,Username:"admin",Fingerprint:"SHA256:host-key"},Slot:"endpoint-device",DeviceID:"12345678-1234-4234-8234-123456789abc",RotationID:"abcdef01-2345-4678-9abc-def012345678",CertificateChainSHA256:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",SerialNumber:"ABCD",FingerprintSHA256:"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",ExpectedCRLNumber:"9",ReasonCode:1,ExpiresAt:now.Add(15*time.Minute)}
+	digest,phrase,_,err:=setupPKIRevocationApprovalMaterial(payload); if err!=nil { t.Fatal(err) }
+	if !strings.Contains(phrase,payload.DeviceID) || !strings.Contains(phrase,payload.RotationID) { t.Fatal("typed approval phrase must name the exact endpoint and rotation UUIDs") }
+	changed:=payload; changed.DeviceID="12345678-1234-4234-8234-123456789abd"
+	changedDigest,_,_,err:=setupPKIRevocationApprovalMaterial(changed); if err!=nil { t.Fatal(err) }; if changedDigest==digest { t.Fatal("review digest did not bind device UUID") }
+	changed=payload; changed.RotationID="abcdef01-2345-4678-9abc-def012345679"
+	changedDigest,_,_,err=setupPKIRevocationApprovalMaterial(changed); if err!=nil { t.Fatal(err) }; if changedDigest==digest { t.Fatal("review digest did not bind rotation UUID") }
+	changed=payload; changed.CertificateChainSHA256="cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	changedDigest,_,_,err=setupPKIRevocationApprovalMaterial(changed); if err!=nil { t.Fatal(err) }; if changedDigest==digest { t.Fatal("review digest did not bind the certificate chain") }
 }

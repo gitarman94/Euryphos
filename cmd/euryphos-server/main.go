@@ -392,6 +392,7 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("POST /api/v1/maintenance/setup-handoff", s.admin(s.createMaintenanceSetupHandoff))
 	mux.HandleFunc("POST /api/v1/setup/handoff/redeem", s.redeemMaintenanceSetupHandoff)
 	mux.HandleFunc("POST /api/v1/setup/pki-audit/receipt", s.submitMaintenancePKIAudit)
+	mux.HandleFunc("GET /api/v1/setup/pki-inventory/retired-device-certificates", s.listMaintenanceSetupRetiredDeviceCertificates)
 	mux.HandleFunc("PUT /api/v1/settings/{key}", s.admin(s.updateServerSetting))
 	mux.HandleFunc("GET /api/v1/users", s.admin(s.listUsers))
 	mux.HandleFunc("POST /api/v1/users", s.admin(s.createUser))
@@ -718,6 +719,18 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			revoked_at TEXT
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_setup_pki_audit_capabilities_expiry ON setup_pki_audit_capabilities(expires_at)`,
+		`CREATE TABLE IF NOT EXISTS setup_pki_inventory_capabilities (
+			id TEXT PRIMARY KEY,
+			token_hash TEXT NOT NULL UNIQUE,
+			handoff_id TEXT NOT NULL UNIQUE REFERENCES setup_handoffs(id) ON DELETE CASCADE,
+			created_by TEXT NOT NULL,
+			deployment_id TEXT NOT NULL,
+			master_node_id TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			expires_at TEXT NOT NULL,
+			revoked_at TEXT
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_setup_pki_inventory_capabilities_expiry ON setup_pki_inventory_capabilities(expires_at)`,
 		`CREATE TABLE IF NOT EXISTS setup_pki_audit_receipts (
 			event_id TEXT PRIMARY KEY,
 			operation_id TEXT NOT NULL,
@@ -1082,6 +1095,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`DROP TABLE IF EXISTS instruction_signing_keys`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (23)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (24)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (25)`,
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {

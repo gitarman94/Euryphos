@@ -96,6 +96,7 @@ func run() error {
 	mux.HandleFunc("POST /api/pki/inspect-renewal", app.requireLocalToken(app.inspectLeafRenewal))
 	mux.HandleFunc("POST /api/pki/approve-renewal", app.requireLocalToken(app.approveLeafRenewal))
 	mux.HandleFunc("POST /api/pki/activate-renewal", app.requireLocalToken(app.activateLeafRenewal))
+	mux.HandleFunc("GET /api/pki/retired-device-certificates", app.requireLocalToken(app.listRetiredDeviceCertificates))
 	mux.HandleFunc("POST /api/pki/review-revocation", app.requireLocalToken(app.createPKIRevocationReview))
 	mux.HandleFunc("GET /api/pki/revocations", app.requireLocalToken(app.listPKIRevocationOperations))
 	mux.HandleFunc("POST /api/pki/approve-revocation", app.requireLocalToken(app.approvePKIRevocation))

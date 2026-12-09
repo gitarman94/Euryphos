@@ -13,6 +13,7 @@ import (
 
 type setupPKIAuditTestCapability struct {
 	Token string
+	InventoryToken string
 	ManifestPath string
 	Handler http.Handler
 	DB *sql.DB
@@ -35,11 +36,16 @@ func newSetupPKIAuditTestCapability(t *testing.T) setupPKIAuditTestCapability {
 	var redeemed map[string]any
 	if err := json.Unmarshal(response.Body.Bytes(), &redeemed); err != nil { t.Fatal(err) }
 	token, _ := redeemed["audit_token"].(string)
+	inventoryToken, _ := redeemed["inventory_token"].(string)
 	if !maintenanceSetupHandoffCodePattern.MatchString(token) { t.Fatal("redemption did not issue a valid scoped audit capability") }
+	if !maintenanceSetupHandoffCodePattern.MatchString(inventoryToken) || inventoryToken == token { t.Fatal("redemption did not issue a separate read-only inventory capability") }
 	var storedCapabilityHash string
 	if err:=db.QueryRow("SELECT token_hash FROM setup_pki_audit_capabilities").Scan(&storedCapabilityHash); err!=nil { t.Fatal(err) }
 	if storedCapabilityHash!=hash(token) || storedCapabilityHash==token { t.Fatal("raw Setup audit capability must never be stored") }
-	return setupPKIAuditTestCapability{Token:token,ManifestPath:server.deploymentManifestPath,Handler:handler,DB:db}
+	var inventoryCapabilityHash string
+	if err:=db.QueryRow("SELECT token_hash FROM setup_pki_inventory_capabilities").Scan(&inventoryCapabilityHash); err!=nil { t.Fatal(err) }
+	if inventoryCapabilityHash != hash(inventoryToken) || inventoryCapabilityHash == inventoryToken || inventoryCapabilityHash == storedCapabilityHash { t.Fatal("read-only inventory capability must be hashed separately from the audit-write capability") }
+	return setupPKIAuditTestCapability{Token:token,InventoryToken:inventoryToken,ManifestPath:server.deploymentManifestPath,Handler:handler,DB:db}
 }
 
 func newTestMaintenancePKIAuditEvent(operationID, phase, outcome string) maintenancePKIAuditEvent {
@@ -162,4 +168,10 @@ func TestMaintenancePKIAuditRejectsCrossDeploymentAndWritesAtomically(t *testing
 	event:=newTestMaintenancePKIAuditEvent("0123456789abcdef0123456789abcdef","started","started")
 	response:=submitTestMaintenancePKIAudit(capability.Handler,capability.Token,event)
 	if response.Code!=http.StatusConflict { t.Fatalf("cross-deployment receipt status=%d want=409",response.Code) }
+}
+
+func TestMaintenancePKIAuditAcceptsRetiredEndpointCertificateSlot(t *testing.T) {
+	event:=newTestMaintenancePKIAuditEvent("0123456789abcdef0123456789abcdef","started","started")
+	event.Slot="endpoint-device"
+	if err:=validateMaintenancePKIAuditEvent(event); err!=nil { t.Fatalf("retired endpoint audit event rejected: %v",err) }
 }

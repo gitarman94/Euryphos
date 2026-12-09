@@ -17,6 +17,7 @@ import (
 )
 
 var setupMaintenanceHandoffCodePattern = regexp.MustCompile("^[a-f0-9]{64}$")
+var setupMaintenanceUUIDPattern = regexp.MustCompile("^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$")
 
 type setupHandoffState struct {
 	DeploymentID string `json:"deployment_id"`
@@ -27,6 +28,8 @@ type setupHandoffState struct {
 	HostKey       string    `json:"host_key_fingerprint"`
 	AuditExpiresAt time.Time `json:"audit_expires_at"`
 	AuditToken    string    `json:"-"`
+	InventoryExpiresAt time.Time `json:"inventory_expires_at"`
+	InventoryToken string `json:"-"`
 }
 
 type setupHandoffRedemption struct {
@@ -37,6 +40,8 @@ type setupHandoffRedemption struct {
 	RedeemedAt   string `json:"redeemed_at"`
 	AuditToken   string `json:"audit_token"`
 	AuditExpiresAt string `json:"audit_expires_at"`
+	InventoryToken string `json:"inventory_token"`
+	InventoryExpiresAt string `json:"inventory_expires_at"`
 }
 
 // redeemMaintenanceSetupHandoffOverSSH redeems a one-time maintenance handoff over the verified SSH connection.
@@ -62,6 +67,96 @@ func redeemMaintenanceSetupHandoffOverSSH(client *ssh.Client, code string) (setu
 		return setupHandoffRedemption{}, http.StatusBadGateway, errors.New("Master returned an incomplete handoff response")
 	}
 	return result, http.StatusOK, nil
+}
+
+type setupRetiredDeviceCertificate struct {
+	RotationID string `json:"rotation_id"`
+	DeviceID string `json:"device_id"`
+	Hostname string `json:"hostname,omitempty"`
+	SerialNumber string `json:"serial_number"`
+	FingerprintSHA256 string `json:"fingerprint_sha256"`
+	IssuedAt time.Time `json:"issued_at"`
+	ExpiresAt time.Time `json:"expires_at"`
+	FinalizedAt time.Time `json:"finalized_at"`
+	CertificateChainPEM string `json:"certificate_chain_pem"`
+	PrivateKeyIncluded bool `json:"private_key_included"`
+	RetirementState string `json:"retirement_state"`
+	RevocationStatus string `json:"revocation_status"`
+}
+
+type setupRetiredDeviceCertificatePage struct {
+	Items []setupRetiredDeviceCertificate `json:"items"`
+	Count int `json:"count"`
+	Total int `json:"total"`
+	Page int `json:"page"`
+	PageSize int `json:"page_size"`
+	HasMore bool `json:"has_more"`
+}
+
+// fetchMaintenanceRetiredDeviceCertificatesOverSSH reads only the scoped
+// retired-device inventory over the paired, host-key-verified SSH tunnel.
+func fetchMaintenanceRetiredDeviceCertificatesOverSSH(client *ssh.Client, token string, page, pageSize int, rotationID string) (setupRetiredDeviceCertificatePage, error) {
+	var result setupRetiredDeviceCertificatePage
+	if client == nil || !setupMaintenanceHandoffCodePattern.MatchString(token) ||
+		page < 1 || page > 1000000 || pageSize < 1 || pageSize > 100 {
+		return result, errors.New("a verified SSH session, inventory capability and valid page are required")
+	}
+	query := fmt.Sprintf("?page=%d&page_size=%d", page, pageSize)
+	if rotationID != "" {
+		if !setupMaintenanceUUIDPattern.MatchString(rotationID) {
+			return result, errors.New("retired certificate rotation ID is invalid")
+		}
+		query += "&rotation_id=" + rotationID
+	}
+	curl := "curl --silent --show-error --fail --noproxy \"*\" --cacert \"$trust_bundle\" --connect-to \"$connect_to\" --connect-timeout 3 --max-time 15 " +
+		"--header \"Authorization: Bearer " + token + "\" --header \"Accept: application/json\" " +
+		"\"https://$url_host:$https_port/api/v1/setup/pki-inventory/retired-device-certificates" + query + "\""
+	body, err := remoteMasterHTTPSRequestOverSSH(client, remoteMasterHTTPSCommand(curl), nil, 1<<20)
+	if err != nil {
+		return result, fmt.Errorf("fetch retired endpoint certificate inventory over verified HTTPS: %w", err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&result); err != nil || decoder.Decode(new(any)) != io.EOF {
+		return setupRetiredDeviceCertificatePage{}, errors.New("Master returned an invalid retired endpoint certificate inventory")
+	}
+	if result.Page != page || result.PageSize != pageSize || result.Count != len(result.Items) ||
+		result.Count > pageSize || result.Total < result.Count {
+		return setupRetiredDeviceCertificatePage{}, errors.New("Master returned inconsistent retired endpoint certificate pagination")
+	}
+	for _, item := range result.Items {
+		if !setupMaintenanceUUIDPattern.MatchString(item.RotationID) ||
+			!setupMaintenanceUUIDPattern.MatchString(item.DeviceID) ||
+			len(item.CertificateChainPEM) == 0 || len(item.CertificateChainPEM) > 32<<10 ||
+			len(item.SerialNumber) == 0 || len(item.SerialNumber) > 40 ||
+			len(item.FingerprintSHA256) != 64 || item.PrivateKeyIncluded ||
+			item.RetirementState != "retired_previous_identity" ||
+			(item.RevocationStatus != "not_revoked" && item.RevocationStatus != "revoked" &&
+				item.RevocationStatus != "unavailable" && item.RevocationStatus != "invalid") {
+			return setupRetiredDeviceCertificatePage{}, errors.New("Master returned invalid or private retired endpoint certificate material")
+		}
+		if rotationID != "" && item.RotationID != rotationID {
+			return setupRetiredDeviceCertificatePage{}, errors.New("Master returned a different rotation than the requested retired identity")
+		}
+	}
+	return result, nil
+}
+
+// fetchPairedRetiredDeviceCertificates requires the inventory capability to
+// belong to the currently verified SSH target and remain within its expiry.
+func (a *setupApp) fetchPairedRetiredDeviceCertificates(client *ssh.Client, state targetState, page, pageSize int, rotationID string) (setupRetiredDeviceCertificatePage, error) {
+	var empty setupRetiredDeviceCertificatePage
+	a.mu.Lock()
+	handoff := a.handoff
+	if handoff == nil || handoff.TargetHost != state.Host || handoff.HostKey != state.Fingerprint ||
+		!setupMaintenanceHandoffCodePattern.MatchString(handoff.InventoryToken) ||
+		!handoff.InventoryExpiresAt.After(time.Now().UTC()) {
+		a.mu.Unlock()
+		return empty, errors.New("pair Setup with Maintenance again to obtain a current retired-certificate inventory capability")
+	}
+	token := handoff.InventoryToken
+	a.mu.Unlock()
+	return fetchMaintenanceRetiredDeviceCertificatesOverSSH(client, token, page, pageSize, rotationID)
 }
 
 type setupPKIAuditEvent struct {
@@ -232,6 +327,12 @@ func (a *setupApp) redeemMaintenanceSetupHandoff(w http.ResponseWriter, r *http.
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "Master returned an invalid or expired central audit capability"})
 		return
 	}
+	inventoryExpiresAt, err := time.Parse(time.RFC3339Nano, redeemed.InventoryExpiresAt)
+	if err != nil || !inventoryExpiresAt.After(time.Now().UTC()) ||
+		!setupMaintenanceHandoffCodePattern.MatchString(redeemed.InventoryToken) {
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "Master returned an invalid or expired retired-certificate inventory capability"})
+		return
+	}
 	a.mu.Lock()
 	if a.target != target || target.client != client || !target.state.Connected ||
 		target.state.Fingerprint != targetSnapshot.Fingerprint {
@@ -244,6 +345,7 @@ func (a *setupApp) redeemMaintenanceSetupHandoff(w http.ResponseWriter, r *http.
 		IssuedBy: redeemed.IssuedBy, RedeemedAt: redeemedAt.UTC(),
 		TargetHost: targetSnapshot.Host, HostKey: targetSnapshot.Fingerprint,
 		AuditExpiresAt: auditExpiresAt.UTC(), AuditToken: redeemed.AuditToken,
+		InventoryExpiresAt: inventoryExpiresAt.UTC(), InventoryToken: redeemed.InventoryToken,
 	}
 	a.handoff = state
 	a.mu.Unlock()

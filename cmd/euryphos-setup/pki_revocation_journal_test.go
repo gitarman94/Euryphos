@@ -78,6 +78,23 @@ func TestSetupPKIRevocationJournalRejectsInvalidReviewBindings(t *testing.T) {
 	}
 }
 
+func TestSetupPKIRevocationJournalAcceptsOnlyBoundRetiredEndpointIdentity(t *testing.T) {
+	now:=time.Date(2026,12,1,12,0,0,0,time.UTC)
+	record:=validTestPKIRevocationRecord(now)
+	record.Slot="endpoint-device"
+	record.DeviceID="12345678-1234-4234-8234-123456789abc"
+	record.RotationID="abcdef01-2345-4678-9abc-def012345678"
+	record.CertificateChainSHA256="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	if err:=validateSetupPKIRevocationRecord(record); err!=nil { t.Fatalf("complete retired endpoint record rejected: %v",err) }
+	for name,mutate:=range map[string]func(*setupPKIRevocationRecord){
+		"missing device":func(r *setupPKIRevocationRecord){r.DeviceID=""},
+		"bad rotation":func(r *setupPKIRevocationRecord){r.RotationID="not-a-uuid"},
+		"missing chain digest":func(r *setupPKIRevocationRecord){r.CertificateChainSHA256=""},
+	} {
+		t.Run(name,func(t *testing.T){candidate:=record; mutate(&candidate); if err:=validateSetupPKIRevocationRecord(candidate); err==nil { t.Fatal("unbound retired endpoint record accepted") }})
+	}
+}
+
 func TestSetupPKIRevocationJournalRejectsSymlinkedJournal(t *testing.T) {
 	root:=t.TempDir()
 	base:=filepath.Join(root,"Euryphos")

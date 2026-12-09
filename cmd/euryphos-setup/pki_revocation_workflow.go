@@ -45,8 +45,10 @@ type setupPKIInventory struct {
 
 type setupPKIRevocationReviewRequest struct {
 	Slot string `json:"slot"`
-	SerialNumber string `json:"serial_number"`
-	FingerprintSHA256 string `json:"fingerprint_sha256"`
+	DeviceID string `json:"device_id,omitempty"`
+	RotationID string `json:"rotation_id,omitempty"`
+	SerialNumber string `json:"serial_number,omitempty"`
+	FingerprintSHA256 string `json:"fingerprint_sha256,omitempty"`
 	ReasonCode int `json:"reason_code"`
 }
 
@@ -63,6 +65,9 @@ type setupPKIRevocationReview struct {
 	OperationID string `json:"operation_id"`
 	Target setupOperationTarget `json:"target"`
 	Slot string `json:"slot"`
+	DeviceID string `json:"device_id,omitempty"`
+	RotationID string `json:"rotation_id,omitempty"`
+	CertificateChainSHA256 string `json:"certificate_chain_sha256,omitempty"`
 	SerialNumber string `json:"serial_number"`
 	FingerprintSHA256 string `json:"fingerprint_sha256"`
 	ExpectedCRLNumber string `json:"expected_crl_number"`
@@ -77,6 +82,8 @@ type setupPKIRevocationReview struct {
 type setupPKIRevocationResult struct {
 	Status string `json:"status"`
 	Slot string `json:"slot"`
+	DeviceID string `json:"device_id,omitempty"`
+	RotationID string `json:"rotation_id,omitempty"`
 	SerialNumber string `json:"serial_number"`
 	FingerprintSHA256 string `json:"fingerprint_sha256"`
 	CRLNumber string `json:"crl_number"`
@@ -88,6 +95,9 @@ type setupPKIRevocationDigestPayload struct {
 	OperationID string `json:"operation_id"`
 	Target setupOperationTarget `json:"target"`
 	Slot string `json:"slot"`
+	DeviceID string `json:"device_id,omitempty"`
+	RotationID string `json:"rotation_id,omitempty"`
+	CertificateChainSHA256 string `json:"certificate_chain_sha256,omitempty"`
 	SerialNumber string `json:"serial_number"`
 	FingerprintSHA256 string `json:"fingerprint_sha256"`
 	ExpectedCRLNumber string `json:"expected_crl_number"`
@@ -130,6 +140,14 @@ func findSetupPKIInventoryCertificate(inventory setupPKIInventory,slot string) (
 func (a *setupApp) createPKIRevocationReview(w http.ResponseWriter,r *http.Request) {
 	var request setupPKIRevocationReviewRequest
 	if err:=decodeSetupPKIJSON(r.Body,&request); err!=nil { writeSetupPKIError(w,http.StatusBadRequest,err); return }
+	if request.Slot == "endpoint-device" {
+		a.createRetiredDevicePKIRevocationReview(w, r, request)
+		return
+	}
+	if request.DeviceID != "" || request.RotationID != "" {
+		writeSetupPKIError(w,http.StatusBadRequest,errors.New("device and rotation IDs are accepted only for retired endpoint certificates"))
+		return
+	}
 	if !validSetupRevocationSlot(request.Slot) { writeSetupPKIError(w,http.StatusBadRequest,errors.New("select a supported installed certificate slot")); return }
 	serial,ok:=new(big.Int).SetString(strings.TrimSpace(request.SerialNumber),16)
 	if !ok || serial.Sign()<=0 || len(serial.Bytes())>20 { writeSetupPKIError(w,http.StatusBadRequest,errors.New("certificate serial number must be positive hexadecimal")); return }
@@ -186,7 +204,13 @@ func setupPKIRevocationApprovalMaterial(payload setupPKIRevocationDigestPayload)
 	encoded,err:=json.Marshal(payload); if err!=nil { return "","","",err }
 	digestBytes:=sha256.Sum256(encoded)
 	digest=hex.EncodeToString(digestBytes[:])
-	phrase="REVOKE EURYPHOS CERTIFICATE "+payload.SerialNumber+" ON "+payload.Target.Host+" REVIEW "+payload.OperationID
+	if payload.Slot=="endpoint-device" {
+		phrase="REVOKE EURYPHOS ENDPOINT CERTIFICATE "+payload.SerialNumber+
+			" DEVICE "+payload.DeviceID+" ROTATION "+payload.RotationID+
+			" ON "+payload.Target.Host+" REVIEW "+payload.OperationID
+	} else {
+		phrase="REVOKE EURYPHOS CERTIFICATE "+payload.SerialNumber+" ON "+payload.Target.Host+" REVIEW "+payload.OperationID
+	}
 	phraseBytes:=sha256.Sum256([]byte(phrase))
 	phraseHash=hex.EncodeToString(phraseBytes[:])
 	return digest,phrase,phraseHash,nil
@@ -207,8 +231,9 @@ func (a *setupApp) listPKIRevocationOperations(w http.ResponseWriter,r *http.Req
 		view:=setupPKIRevocationOperationView{setupPKIRevocationRecord:record}
 		if record.State=="approval_pending" && record.ExpiresAt.After(now) {
 			_,phrase,_,err:=setupPKIRevocationApprovalMaterial(setupPKIRevocationDigestPayload{
-				OperationID:record.OperationID,Target:record.Target,Slot:record.Slot,SerialNumber:record.SerialNumber,
-				FingerprintSHA256:record.FingerprintSHA256,ExpectedCRLNumber:record.ExpectedCRLNumber,
+				OperationID:record.OperationID,Target:record.Target,Slot:record.Slot,DeviceID:record.DeviceID,
+				RotationID:record.RotationID,CertificateChainSHA256:record.CertificateChainSHA256,
+				SerialNumber:record.SerialNumber,FingerprintSHA256:record.FingerprintSHA256,ExpectedCRLNumber:record.ExpectedCRLNumber,
 				ReasonCode:record.ReasonCode,ExpiresAt:record.ExpiresAt,
 			})
 			if err==nil { view.ApprovalPhrase=phrase }
@@ -229,8 +254,9 @@ func (a *setupApp) approvePKIRevocation(w http.ResponseWriter,r *http.Request) {
 		writeSetupPKIError(w,http.StatusConflict,errors.New("revocation review is no longer pending or has expired")); return
 	}
 	digest,phrase,phraseHash,err:=setupPKIRevocationApprovalMaterial(setupPKIRevocationDigestPayload{
-		OperationID:record.OperationID,Target:record.Target,Slot:record.Slot,SerialNumber:record.SerialNumber,
-		FingerprintSHA256:record.FingerprintSHA256,ExpectedCRLNumber:record.ExpectedCRLNumber,
+		OperationID:record.OperationID,Target:record.Target,Slot:record.Slot,DeviceID:record.DeviceID,
+		RotationID:record.RotationID,CertificateChainSHA256:record.CertificateChainSHA256,
+		SerialNumber:record.SerialNumber,FingerprintSHA256:record.FingerprintSHA256,ExpectedCRLNumber:record.ExpectedCRLNumber,
 		ReasonCode:record.ReasonCode,ExpiresAt:record.ExpiresAt,
 	})
 	if err!=nil { writeSetupPKIError(w,http.StatusInternalServerError,err); return }
@@ -242,7 +268,7 @@ func (a *setupApp) approvePKIRevocation(w http.ResponseWriter,r *http.Request) {
 	if !setupPKIRenewalTargetMatches(record.Target,state) { writeSetupPKIError(w,http.StatusConflict,errors.New("verified SSH target changed since this review was created")); return }
 	inventory,err:=a.fetchRemotePKIInventory(client,useSudo)
 	if err!=nil { writeSetupPKIError(w,http.StatusBadGateway,err); return }
-	if err:=validatePKIRevocationReviewAgainstInventory(record,inventory); err!=nil { writeSetupPKIError(w,http.StatusConflict,err); return }
+	if err:=a.validatePKIRevocationTarget(client,useSudo,state,record,inventory); err!=nil { writeSetupPKIError(w,http.StatusConflict,err); return }
 	approved:=now
 	if err:=a.revocationJournal.update(record.OperationID,func(current *setupPKIRevocationRecord)error{
 		if current.State!="approval_pending" || !current.ExpiresAt.After(now) { return errors.New("revocation review changed or expired before approval was recorded") }
@@ -280,7 +306,26 @@ func (a *setupApp) executePKIRevocation(w http.ResponseWriter,r *http.Request) {
 	if !setupPKIRenewalTargetMatches(record.Target,state) { writeSetupPKIError(w,http.StatusConflict,errors.New("verified SSH target changed after approval")); return }
 	inventory,err:=a.fetchRemotePKIInventory(client,useSudo)
 	if err!=nil { writeSetupPKIError(w,http.StatusBadGateway,err); return }
-	if err:=validatePKIRevocationReviewAgainstInventory(record,inventory); err!=nil { writeSetupPKIError(w,http.StatusConflict,err); return }
+	if err:=a.validatePKIRevocationTarget(client,useSudo,state,record,inventory); err!=nil { writeSetupPKIError(w,http.StatusConflict,err); return }
+	payloadFields:=map[string]any{"slot":record.Slot,"serial_number":record.SerialNumber,
+		"fingerprint_sha256":record.FingerprintSHA256,"expected_crl_number":record.ExpectedCRLNumber,"reason_code":record.ReasonCode}
+	if record.Slot=="endpoint-device" {
+		retired,fetchErr:=a.fetchPairedRetiredDeviceCertificates(client,state,1,100,record.RotationID)
+		if fetchErr!=nil || retired.Count!=1 || len(retired.Items)!=1 {
+			writeSetupPKIError(w,http.StatusConflict,errors.New("could not retrieve the exact reviewed retired endpoint chain; no remote mutation was issued"))
+			return
+		}
+		item:=retired.Items[0]
+		chainDigest:=sha256.Sum256([]byte(item.CertificateChainPEM))
+		if item.DeviceID!=record.DeviceID || item.RotationID!=record.RotationID || hex.EncodeToString(chainDigest[:])!=record.CertificateChainSHA256 {
+			writeSetupPKIError(w,http.StatusConflict,errors.New("retired endpoint chain changed after approval; no remote mutation was issued"))
+			return
+		}
+		payloadFields["device_id"]=record.DeviceID
+		payloadFields["rotation_id"]=record.RotationID
+		payloadFields["certificate_chain_pem"]=[]byte(item.CertificateChainPEM)
+	}
+	payload,_:=json.Marshal(payloadFields)
 	started:=now
 	startAudit := setupPKIRevocationAuditEvent(record, "started", "started", started)
 	if _, err := a.submitMaintenancePKIAudit(startAudit); err != nil {
@@ -299,8 +344,6 @@ func (a *setupApp) executePKIRevocation(w http.ResponseWriter,r *http.Request) {
 		writeSetupPKIError(w,http.StatusConflict,errors.New("could not persist the approved revocation start state; no remote revocation was issued"))
 		return
 	}
-	payload,_:=json.Marshal(map[string]any{"slot":record.Slot,"serial_number":record.SerialNumber,
-		"fingerprint_sha256":record.FingerprintSHA256,"expected_crl_number":record.ExpectedCRLNumber,"reason_code":record.ReasonCode})
 	output,runErr:=runSetupPKIHelper(client,"revoke-identity",useSudo,payload,64<<10)
 	if runErr!=nil {
 		completedAt:=time.Now().UTC()
@@ -321,6 +364,7 @@ func (a *setupApp) executePKIRevocation(w http.ResponseWriter,r *http.Request) {
 	decoder:=json.NewDecoder(bytes.NewReader(output)); decoder.DisallowUnknownFields()
 	if err:=decoder.Decode(&result); err!=nil || decoder.Decode(new(any))!=io.EOF ||
 		result.Status!="revoked" || result.Slot!=record.Slot ||
+		(record.Slot=="endpoint-device" && (result.DeviceID!=record.DeviceID || result.RotationID!=record.RotationID)) ||
 		!strings.EqualFold(result.SerialNumber,record.SerialNumber) ||
 		!strings.EqualFold(result.FingerprintSHA256,record.FingerprintSHA256) ||
 		!validPositiveDecimal(result.CRLNumber) {
@@ -338,12 +382,19 @@ func (a *setupApp) executePKIRevocation(w http.ResponseWriter,r *http.Request) {
 		return
 	}
 	after,inspectErr:=a.fetchRemotePKIInventory(client,useSudo)
-	certificate,found:=findSetupPKIInventoryCertificate(after,record.Slot)
-	if inspectErr!=nil || !found || certificate.RevocationStatus!="revoked" ||
-		!strings.EqualFold(certificate.SerialNumber,record.SerialNumber) ||
-		!strings.EqualFold(certificate.FingerprintSHA256,record.FingerprintSHA256) ||
-		after.CRLNumber!=result.CRLNumber || !decimalGreaterThan(result.CRLNumber,record.ExpectedCRLNumber) ||
-		after.CRLStatus!="current" {
+	verified:=false
+	if inspectErr==nil && after.CRLNumber==result.CRLNumber &&
+		decimalGreaterThan(result.CRLNumber,record.ExpectedCRLNumber) && after.CRLStatus=="current" {
+		if record.Slot=="endpoint-device" {
+			verified=a.retiredDeviceRevocationConfirmed(client,state,record,result.CRLNumber)==nil
+		} else {
+			certificate,found:=findSetupPKIInventoryCertificate(after,record.Slot)
+			verified=found && certificate.RevocationStatus=="revoked" &&
+				strings.EqualFold(certificate.SerialNumber,record.SerialNumber) &&
+				strings.EqualFold(certificate.FingerprintSHA256,record.FingerprintSHA256)
+		}
+	}
+	if !verified {
 		completedAt:=time.Now().UTC()
 		_ = a.revocationJournal.update(record.OperationID,func(current *setupPKIRevocationRecord)error{
 			current.State="needs_inspection"; current.CentralAuditResultAt=&completedAt
@@ -401,13 +452,23 @@ func (a *setupApp) inspectPKIRevocation(w http.ResponseWriter,r *http.Request) {
 	if !setupPKIRenewalTargetMatches(record.Target,state) { writeSetupPKIError(w,http.StatusConflict,errors.New("verified SSH target differs from the reviewed revocation target")); return }
 	inventory,err:=a.fetchRemotePKIInventory(client,useSudo)
 	if err!=nil { writeSetupPKIError(w,http.StatusBadGateway,err); return }
-	certificate,found:=findSetupPKIInventoryCertificate(inventory,record.Slot)
-	if found && certificate.RevocationStatus=="revoked" && strings.EqualFold(certificate.SerialNumber,record.SerialNumber) && strings.EqualFold(certificate.FingerprintSHA256,record.FingerprintSHA256) && inventory.CRLStatus=="current" && decimalGreaterThan(inventory.CRLNumber,record.ExpectedCRLNumber) {
+	confirmed := false
+	if inventory.CRLStatus=="current" && decimalGreaterThan(inventory.CRLNumber,record.ExpectedCRLNumber) {
+		if record.Slot=="endpoint-device" {
+			confirmed = a.retiredDeviceRevocationConfirmed(client,state,record,inventory.CRLNumber)==nil
+		} else {
+			certificate,found:=findSetupPKIInventoryCertificate(inventory,record.Slot)
+			confirmed = found && certificate.RevocationStatus=="revoked" &&
+				strings.EqualFold(certificate.SerialNumber,record.SerialNumber) &&
+				strings.EqualFold(certificate.FingerprintSHA256,record.FingerprintSHA256)
+		}
+	}
+	if confirmed {
 		if record.State=="running" || record.State=="needs_inspection" {
 			completed:=time.Now().UTC()
 			if err:=a.revocationJournal.update(record.OperationID,func(current *setupPKIRevocationRecord)error{
 				current.State="completed"; current.CompletedAt=&completed; current.CentralAuditResultAt=&completed; current.CentralAuditPhase="reconciled"; current.ResultCRLNumber=inventory.CRLNumber
-				current.Detail="Target inspection confirmed that the reviewed serial is revoked in the current signed CRL."
+				current.Detail="Target inspection confirmed that the reviewed certificate is revoked in the current signed CRL."
 				return nil
 			}); err!=nil { writeSetupPKIError(w,http.StatusInternalServerError,err); return }
 			record,_=a.revocationJournal.get(record.OperationID)

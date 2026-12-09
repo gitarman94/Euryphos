@@ -1,9 +1,12 @@
 package main
 
 import (
+	"encoding/pem"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/gitarman94/euryphos/internal/pki"
 )
 
 const (
@@ -25,6 +28,7 @@ type retiredDeviceCertificateItem struct {
 	CertificateChainPEM         string    `json:"certificate_chain_pem"`
 	PrivateKeyIncluded          bool      `json:"private_key_included"`
 	RetirementState             string    `json:"retirement_state"`
+	RevocationStatus            string    `json:"revocation_status"`
 }
 
 // retiredDeviceCertificateInventory lists previous endpoint identities that
@@ -55,10 +59,21 @@ func (s *Server) retiredDeviceCertificateInventory(w http.ResponseWriter, r *htt
 		AND r.previous_certificate_chain_pem<>''
 		AND r.previous_serial_number<>''
 		AND r.previous_fingerprint_sha256<>''`
+	where := eligible
+	countArgs := make([]any, 0, 1)
+	rotationID := strings.TrimSpace(r.URL.Query().Get("rotation_id"))
+	if rotationID != "" {
+		if !validRetiredCertificateRotationID(rotationID) {
+			write(w, http.StatusBadRequest, response{"error": "invalid_rotation_id"})
+			return
+		}
+		where += " AND r.id=?"
+		countArgs = append(countArgs, rotationID)
+	}
 
 	var total int
 	if err := s.db.QueryRowContext(r.Context(),
-		"SELECT count(*) FROM device_certificate_rotations r WHERE "+eligible,
+		"SELECT count(*) FROM device_certificate_rotations r WHERE "+where, countArgs...,
 	).Scan(&total); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "retired_device_certificate_count_failed"})
 		return
@@ -69,14 +84,20 @@ func (s *Server) retiredDeviceCertificateInventory(w http.ResponseWriter, r *htt
 		r.previous_expires_at,r.finalized_at,r.previous_certificate_chain_pem
 		FROM device_certificate_rotations r
 		JOIN devices d ON d.id=r.device_id
-		WHERE `+eligible+`
-		ORDER BY r.finalized_at DESC,r.id DESC LIMIT ? OFFSET ?`, pageSize, offset)
+		WHERE `+where+`
+		ORDER BY r.finalized_at DESC,r.id DESC LIMIT ? OFFSET ?`, append(countArgs, pageSize, offset)...)
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "retired_device_certificate_read_failed"})
 		return
 	}
 	defer rows.Close()
 
+	issuerPEM, crlPEM, crlErr := loadDeviceCertificateRevocationMaterial()
+	crlCurrent := false
+	if crlErr == nil {
+		_, crlErr = pki.InspectCertificateRevocationList(issuerPEM, crlPEM, time.Now().UTC())
+		crlCurrent = crlErr == nil
+	}
 	items := make([]retiredDeviceCertificateItem, 0, pageSize)
 	totalChainBytes := 0
 	for rows.Next() {
@@ -114,6 +135,23 @@ func (s *Server) retiredDeviceCertificateInventory(w http.ResponseWriter, r *htt
 		item.FinalizedAt = finalizedAt.UTC()
 		item.PrivateKeyIncluded = false
 		item.RetirementState = "retired_previous_identity"
+		item.RevocationStatus = "unavailable"
+		if crlCurrent {
+			if leaf, leafErr := parseFirstCertificate([]byte(item.CertificateChainPEM)); leafErr == nil {
+				leafPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Raw})
+				if _, revocationErr := pki.ValidateCertificateRevocation(leafPEM, issuerPEM, crlPEM, time.Now().UTC()); revocationErr == nil {
+					item.RevocationStatus = "not_revoked"
+				} else if strings.Contains(strings.ToLower(revocationErr.Error()), "revoked") {
+					item.RevocationStatus = "revoked"
+				} else {
+					item.RevocationStatus = "invalid"
+				}
+			} else {
+				item.RevocationStatus = "invalid"
+			}
+		} else if crlErr != nil {
+			item.RevocationStatus = "unavailable"
+		}
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
@@ -135,3 +173,20 @@ func (s *Server) retiredDeviceCertificateInventory(w http.ResponseWriter, r *htt
 	})
 }
 
+
+
+// validRetiredCertificateRotationID validates a canonical UUID rotation identifier.
+func validRetiredCertificateRotationID(value string) bool {
+	if len(value) != 36 || value[8] != '-' || value[13] != '-' || value[18] != '-' || value[23] != '-' {
+		return false
+	}
+	for i, ch := range value {
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			continue
+		}
+		if !(ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'f') {
+			return false
+		}
+	}
+	return true
+}
