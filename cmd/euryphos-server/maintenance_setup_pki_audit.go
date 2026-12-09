@@ -38,16 +38,19 @@ type maintenancePKIAuditEvent struct {
 	Outcome            string `json:"outcome"`
 }
 
+// maintenancePKIAuditEventID returns the stable identifier for a PKI audit event.
 func maintenancePKIAuditEventID(operationID, phase string) string {
 	sum := sha256.Sum256([]byte(operationID + "\x00" + phase))
 	return hex.EncodeToString(sum[:16])
 }
 
+// validMaintenancePKIAuditPositiveDecimal validates a positive decimal audit field.
 func validMaintenancePKIAuditPositiveDecimal(value string, allowZero bool) bool {
 	number, ok := new(big.Int).SetString(value, 10)
 	return ok && (number.Sign() > 0 || allowZero && number.Sign() == 0) && len(number.Bytes()) <= 20
 }
 
+// validateMaintenancePKIAuditEvent validates a protected PKI audit event before submission.
 func validateMaintenancePKIAuditEvent(event maintenancePKIAuditEvent) error {
 	if !maintenancePKIAuditOperationPattern.MatchString(event.OperationID) ||
 		!maintenancePKIAuditOperationPattern.MatchString(event.EventID) ||
@@ -111,6 +114,7 @@ func validateMaintenancePKIAuditEvent(event maintenancePKIAuditEvent) error {
 	return nil
 }
 
+// validMaintenancePKIAuditSerial validates a certificate serial number in audit data.
 func validMaintenancePKIAuditSerial(value string) bool {
 	if !maintenancePKIAuditSerialPattern.MatchString(value) {
 		return false
@@ -119,6 +123,7 @@ func validMaintenancePKIAuditSerial(value string) bool {
 	return ok && number.Sign() > 0 && len(number.Bytes()) <= 20
 }
 
+// validMaintenancePKIAuditSlot validates a protected certificate slot name.
 func validMaintenancePKIAuditSlot(value string) bool {
 	switch value {
 	case "master-browser", "master-nats-client", "nats-server", "nats-cluster-client":
@@ -128,6 +133,7 @@ func validMaintenancePKIAuditSlot(value string) bool {
 	}
 }
 
+// maintenancePKIAuditCRLResultValid checks whether a recorded CRL operation result is valid.
 func maintenancePKIAuditCRLResultValid(action, prior, result string) bool {
 	if action == "crl.initialization" {
 		return result == "1"
@@ -137,6 +143,7 @@ func maintenancePKIAuditCRLResultValid(action, prior, result string) bool {
 	return okBefore && okAfter && after.Cmp(before) > 0
 }
 
+// sameMaintenancePKIAuditOperation checks whether two audit records describe the same operation.
 func sameMaintenancePKIAuditOperation(start maintenancePKIAuditEvent, next maintenancePKIAuditEvent) bool {
 	return start.OperationID == next.OperationID &&
 		start.Action == next.Action &&
@@ -149,6 +156,7 @@ func sameMaintenancePKIAuditOperation(start maintenancePKIAuditEvent, next maint
 		start.PriorCRLNumber == next.PriorCRLNumber
 }
 
+// submitMaintenancePKIAudit submits a validated PKI audit record to the Server.
 func (s *Server) submitMaintenancePKIAudit(w http.ResponseWriter, r *http.Request) {
 	if !loopbackRequest(r) {
 		write(w, http.StatusForbidden, response{"error": "setup_pki_audit_requires_verified_ssh_loopback"})
@@ -326,6 +334,7 @@ func (s *Server) submitMaintenancePKIAudit(w http.ResponseWriter, r *http.Reques
 		"receipt_id": event.EventID, "duplicate": false, "recorded_at": recordedAt})
 }
 
+// timeParseWithinAuditCapability parses a timestamp within the allowed audit time window.
 func timeParseWithinAuditCapability(value string, created, now time.Time) bool {
 	occurred, err := time.Parse(time.RFC3339Nano, value)
 	if err != nil || occurred.Before(created.Add(-5*time.Minute)) || occurred.After(now.Add(5*time.Minute)) {
