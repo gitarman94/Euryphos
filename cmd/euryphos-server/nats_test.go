@@ -2,14 +2,91 @@ package main
 
 import (
 	"context"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"net"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gitarman94/euryphos/internal/pki"
 	"github.com/nats-io/jwt/v2"
 )
+
+func TestMasterNATSCertificateCandidateAndIdentityProfile(t *testing.T) {
+	identity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceClient,
+		Service: "master",
+		DeploymentID: "deployment-01",
+		NodeID: "master-01",
+	}
+	uri, err := url.Parse("spiffe://euryphos/deployment-01/master-01/master")
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid := &x509.Certificate{
+		Subject: pkix.Name{CommonName: "Euryphos master internal_service_client"},
+		BasicConstraintsValid: true,
+		KeyUsage: x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		URIs: []*url.URL{uri},
+	}
+	if !masterNATSCertificateCandidate(valid) {
+		t.Fatal("valid Master SPIFFE identity was not classified as a Master candidate")
+	}
+	if err := validateMasterNATSCertificateIdentity(valid, identity); err != nil {
+		t.Fatalf("valid Master NATS certificate profile rejected: %v", err)
+	}
+
+	mutations := []struct {
+		name string
+		mutate func(*x509.Certificate)
+	}{
+		{"wrong deployment", func(c *x509.Certificate) { c.URIs[0], _ = url.Parse("spiffe://euryphos/other/master-01/master") }},
+		{"wrong node", func(c *x509.Certificate) { c.URIs[0], _ = url.Parse("spiffe://euryphos/deployment-01/other/master") }},
+		{"wrong service", func(c *x509.Certificate) { c.URIs[0], _ = url.Parse("spiffe://euryphos/deployment-01/master-01/agent") }},
+		{"wrong common name", func(c *x509.Certificate) { c.Subject.CommonName = "Euryphos agent endpoint_device" }},
+		{"CA certificate", func(c *x509.Certificate) { c.IsCA = true }},
+		{"server EKU", func(c *x509.Certificate) { c.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth} }},
+		{"extra URI", func(c *x509.Certificate) { extra, _ := url.Parse("urn:euryphos:unexpected"); c.URIs = append(c.URIs, extra) }},
+		{"DNS SAN", func(c *x509.Certificate) { c.DNSNames = []string{"master.example.test"} }},
+		{"IP SAN", func(c *x509.Certificate) { c.IPAddresses = []net.IP{net.ParseIP("127.0.0.1")} }},
+		{"wrong key usage", func(c *x509.Certificate) { c.KeyUsage = x509.KeyUsageKeyEncipherment }},
+	}
+	for _, test := range mutations {
+		t.Run(test.name, func(t *testing.T) {
+			candidate := *valid
+			candidate.URIs = append([]*url.URL(nil), valid.URIs...)
+			candidate.ExtKeyUsage = append([]x509.ExtKeyUsage(nil), valid.ExtKeyUsage...)
+			candidate.DNSNames = append([]string(nil), valid.DNSNames...)
+			candidate.IPAddresses = append([]net.IP(nil), valid.IPAddresses...)
+			test.mutate(&candidate)
+			if err := validateMasterNATSCertificateIdentity(&candidate, identity); err == nil {
+				t.Fatal("invalid Master certificate profile was accepted")
+			}
+		})
+	}
+}
+
+func TestMasterNATSCertificateCandidateDoesNotClaimDeviceCertificates(t *testing.T) {
+	deviceURI, err := url.Parse("urn:euryphos:device:3d2f1e5a-4b6c-4d8e-9f10-112233445566")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if masterNATSCertificateCandidate(&x509.Certificate{URIs: []*url.URL{deviceURI}}) {
+		t.Fatal("endpoint device certificate was classified as a Master identity")
+	}
+	otherSPIFFE, err := url.Parse("spiffe://other.example/deployment-01/master-01/master")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if masterNATSCertificateCandidate(&x509.Certificate{URIs: []*url.URL{otherSPIFFE}}) {
+		t.Fatal("foreign SPIFFE authority was classified as a Master identity")
+	}
+}
 
 func TestNATSEnabledFromEnvironment(t *testing.T) {
 	cases := []struct {
