@@ -144,6 +144,61 @@ func TestActionDetailAndInstructionRevisionPinCatalogRevision(t *testing.T) {
 	}
 }
 
+func TestActionCatalogAppendsMetadataRevisionAndPreservesInstructionPin(t *testing.T) {
+	db := newDeviceTargetTestDB(t)
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token", onlineGrace: 60}))
+	createdRaw := performRequest(t, handler, http.MethodPost, "/api/v1/instructions", "admin-test-token",
+		`{"name":"Legacy patch scan","action":"patch.scan","payload":{}}`, http.StatusCreated)
+	var created struct {
+		InstructionID string `json:"instruction_id"`
+	}
+	if err := json.Unmarshal(createdRaw, &created); err != nil || created.InstructionID == "" {
+		t.Fatalf("decode created Instruction: id=%q err=%v", created.InstructionID, err)
+	}
+	var originalRevisionID string
+	if err := db.QueryRow("SELECT action_revision_id FROM instruction_revisions WHERE instruction_id=?", created.InstructionID).Scan(&originalRevisionID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE action_revisions SET name='Legacy patch scan descriptor',approval_required=1
+		WHERE action_id='patch.scan' AND revision_number=1`); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(context.Background(), db); err != nil {
+		t.Fatalf("sync changed Agent descriptor: %v", err)
+	}
+
+	var revisionCount int
+	if err := db.QueryRow("SELECT count(*) FROM action_revisions WHERE action_id='patch.scan'").Scan(&revisionCount); err != nil {
+		t.Fatal(err)
+	}
+	if revisionCount != 2 {
+		t.Fatalf("Action metadata revisions=%d, want old and new immutable versions", revisionCount)
+	}
+	var oldName, newName string
+	var oldApproval, newApproval int
+	var oldRevisionID string
+	if err := db.QueryRow(`SELECT id,name,approval_required FROM action_revisions
+		WHERE action_id='patch.scan' AND revision_number=1`).Scan(&oldRevisionID, &oldName, &oldApproval); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT name,approval_required FROM action_revisions
+		WHERE action_id='patch.scan' AND revision_number=2`).Scan(&newName, &newApproval); err != nil {
+		t.Fatal(err)
+	}
+	if oldRevisionID != originalRevisionID || oldName != "Legacy patch scan descriptor" ||
+		newName != "Scan for operating-system updates" || oldApproval != 1 || newApproval != 1 {
+		t.Fatalf("Action revision history old=%q/%d new=%q/%d old_id_preserved=%t",
+			oldName, oldApproval, newName, newApproval, oldRevisionID == originalRevisionID)
+	}
+	var stillPinned string
+	if err := db.QueryRow("SELECT action_revision_id FROM instruction_revisions WHERE instruction_id=?", created.InstructionID).Scan(&stillPinned); err != nil {
+		t.Fatal(err)
+	}
+	if stillPinned != originalRevisionID {
+		t.Fatalf("existing Instruction pin changed from %q to %q", originalRevisionID, stillPinned)
+	}
+}
+
 func TestActionCatalogEndpointsRequireAdminAndRejectUnknownActions(t *testing.T) {
 	db := newDeviceTargetTestDB(t)
 	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
