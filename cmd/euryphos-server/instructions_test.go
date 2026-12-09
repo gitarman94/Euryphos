@@ -16,6 +16,8 @@ func TestInstructionRevisionDispatchLifecyclePreservesJobExecutionContract(t *te
 	insertTargetTestDevice(t, db, "instruction-device-a", "approved", "")
 	insertTargetTestDevice(t, db, "instruction-device-b", "approved", "")
 	insertTargetTestDevice(t, db, "instruction-device-pending", "pending", "")
+	setTargetTestOSFamily(t, db, "instruction-device-a", "linux")
+	setTargetTestOSFamily(t, db, "instruction-device-b", "linux")
 	groupID := insertTargetTestGroup(t, db, "Instruction Fleet", "dynamic")
 	addTargetTestMembership(t, db, groupID, "instruction-device-a")
 	addTargetTestMembership(t, db, groupID, "instruction-device-b")
