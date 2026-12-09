@@ -415,6 +415,41 @@ func TestTaskExecutionSchemaVersionAndRepeatableUpgrade(t *testing.T) {
 			t.Fatalf("table %s count=%d err=%v",table,count,err)
 		}
 	}
+
+	// Simulate a v32 database and confirm the v33 additive upgrade restores
+	// the new column with the safe empty-object default.
+	if _, err := db.Exec("ALTER TABLE task_revision_steps DROP COLUMN action_payload_json"); err != nil {
+		t.Fatalf("simulate pre-v33 Task schema: %v", err)
+	}
+	if _, err := db.Exec("DELETE FROM schema_migrations WHERE version=33"); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(t.Context(), db); err != nil {
+		t.Fatalf("upgrade existing Task schema to v33: %v", err)
+	}
+	var migratedColumn int
+	columnRows, err = db.Query("PRAGMA table_info(task_revision_steps)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for columnRows.Next() {
+		var cid, notNull, primaryKey int
+		var name, dataType string
+		var defaultValue sql.NullString
+		if err := columnRows.Scan(&cid, &name, &dataType, &notNull, &defaultValue, &primaryKey); err != nil {
+			_ = columnRows.Close()
+			t.Fatal(err)
+		}
+		if name == "action_payload_json" && notNull == 1 && defaultValue.Valid && defaultValue.String == "'{}'" {
+			migratedColumn++
+		}
+	}
+	if err := columnRows.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if migratedColumn != 1 {
+		t.Fatalf("v33 additive upgrade column count=%d", migratedColumn)
+	}
 }
 
 
