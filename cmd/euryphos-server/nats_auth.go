@@ -538,11 +538,11 @@ func (s *Server) authenticateNATSMaster(ctx context.Context, chain []*x509.Certi
 	if err != nil {
 		return true, fmt.Errorf("parse current protected Master NATS leaf: %w", err)
 	}
-	installedIssuer, err := x509.ParseCertificate(installedIssuerBlock.Bytes)
+	storedIssuer, err := x509.ParseCertificate(installedIssuerBlock.Bytes)
 	if err != nil {
 		return true, fmt.Errorf("parse current protected Master NATS issuer: %w", err)
 	}
-	if !bytes.Equal(installedLeaf.Raw, chain[0].Raw) || !bytes.Equal(installedIssuer.Raw, chain[1].Raw) {
+	if !bytes.Equal(installedLeaf.Raw, chain[0].Raw) || !bytes.Equal(storedIssuer.Raw, chain[1].Raw) {
 		return true, errors.New("Master NATS certificate chain does not match the currently installed application identity")
 	}
 	if err := ctx.Err(); err != nil {
