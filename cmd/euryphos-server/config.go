@@ -74,6 +74,7 @@ type ConfigManager struct {
 	refreshAge  time.Duration
 }
 
+// seedServerConfig inserts default Server settings when they are missing.
 func seedServerConfig(ctx context.Context, exec configExecutor) error {
 	for _, def := range serverSettingDefaults {
 		if _, err := exec.ExecContext(ctx, `INSERT OR IGNORE INTO server_config
@@ -85,6 +86,7 @@ func seedServerConfig(ctx context.Context, exec configExecutor) error {
 	return nil
 }
 
+// NewConfigManager creates a cached manager for persisted Server settings.
 func NewConfigManager(ctx context.Context, db *sql.DB) (*ConfigManager, error) {
 	manager := &ConfigManager{
 		db: db, values: make(map[string]string), updatedAt: make(map[string]string),
@@ -96,6 +98,7 @@ func NewConfigManager(ctx context.Context, db *sql.DB) (*ConfigManager, error) {
 	return manager, nil
 }
 
+// Reload reloads Server settings from the database.
 func (m *ConfigManager) Reload(ctx context.Context) error {
 	rows, err := m.db.QueryContext(ctx, `SELECT setting_key, setting_value, updated_at, updated_by
 		FROM server_config`)
@@ -122,6 +125,7 @@ func (m *ConfigManager) Reload(ctx context.Context) error {
 	return nil
 }
 
+// refreshIfStale reloads settings when the cache has expired.
 func (m *ConfigManager) refreshIfStale(ctx context.Context) error {
 	m.mu.RLock()
 	stale := m.loadedAt.IsZero() || time.Since(m.loadedAt) >= m.refreshAge
@@ -132,6 +136,7 @@ func (m *ConfigManager) refreshIfStale(ctx context.Context) error {
 	return nil
 }
 
+// settingDefinitionFor returns the definition for a supported Server setting.
 func settingDefinitionFor(key string) (settingDefinition, bool) {
 	for _, def := range serverSettingDefaults {
 		if def.Key == key {
@@ -141,6 +146,7 @@ func settingDefinitionFor(key string) (settingDefinition, bool) {
 	return settingDefinition{}, false
 }
 
+// normalizeSettingValue validates and normalizes a setting value.
 func normalizeSettingValue(def settingDefinition, value any) (string, error) {
 	switch def.ValueType {
 	case "integer":
@@ -191,6 +197,7 @@ func normalizeSettingValue(def settingDefinition, value any) (string, error) {
 	}
 }
 
+// settingJSONValue converts a stored setting into its API representation.
 func settingJSONValue(valueType, raw string) any {
 	switch valueType {
 	case "integer":
@@ -203,6 +210,7 @@ func settingJSONValue(valueType, raw string) any {
 	return raw
 }
 
+// Set validates and persists a Server setting update.
 func (m *ConfigManager) Set(ctx context.Context, key string, value any, actor string) (ServerSetting, error) {
 	def, ok := settingDefinitionFor(key)
 	if !ok {
@@ -226,6 +234,7 @@ func (m *ConfigManager) Set(ctx context.Context, key string, value any, actor st
 	return ServerSetting{}, errors.New("updated server setting could not be reloaded")
 }
 
+// List returns the current Server settings.
 func (m *ConfigManager) List(ctx context.Context) ([]ServerSetting, error) {
 	if err := m.refreshIfStale(ctx); err != nil { return nil, err }
 	m.mu.RLock()
@@ -255,6 +264,7 @@ func (m *ConfigManager) List(ctx context.Context) ([]ServerSetting, error) {
 	return items, nil
 }
 
+// Int returns a setting as an integer.
 func (m *ConfigManager) Int(ctx context.Context, key string) (int, error) {
 	def, ok := settingDefinitionFor(key)
 	if !ok || def.ValueType != "integer" { return 0, errors.New("integer setting is not defined") }
@@ -271,6 +281,7 @@ func (m *ConfigManager) Int(ctx context.Context, key string) (int, error) {
 	return value, nil
 }
 
+// String returns a setting as a string.
 func (m *ConfigManager) String(ctx context.Context, key string) (string, error) {
 	def, ok := settingDefinitionFor(key)
 	if !ok || def.ValueType != "string" {
@@ -298,6 +309,7 @@ func (m *ConfigManager) String(ctx context.Context, key string) (string, error) 
 	return raw, nil
 }
 
+// parseDeliveryTTLSeconds validates a configured delivery TTL value.
 func parseDeliveryTTLSeconds(raw string) (int64, error) {
 	if raw == "" {
 		return 0, nil
@@ -316,6 +328,7 @@ func parseDeliveryTTLSeconds(raw string) (int64, error) {
 	return seconds, nil
 }
 
+// jobDeliveryTTL returns the configured job delivery TTL.
 func (s *Server) jobDeliveryTTL(ctx context.Context) (time.Duration, error) {
 	if s == nil || s.config == nil {
 		// Tests and pre-configuration bootstrap handlers remain in legacy mode.
@@ -333,6 +346,7 @@ func (s *Server) jobDeliveryTTL(ctx context.Context) (time.Duration, error) {
 	return time.Duration(seconds) * time.Second, nil
 }
 
+// Bool returns a setting as a boolean.
 func (m *ConfigManager) Bool(ctx context.Context, key string) (bool, error) {
 	def, ok := settingDefinitionFor(key)
 	if !ok || def.ValueType != "boolean" { return false, errors.New("boolean setting is not defined") }
@@ -346,6 +360,7 @@ func (m *ConfigManager) Bool(ctx context.Context, key string) (bool, error) {
 	return value, nil
 }
 
+// listServerSettings returns the Server settings available to an administrator.
 func (s *Server) listServerSettings(w http.ResponseWriter, r *http.Request) {
 	if s.config == nil {
 		write(w, http.StatusServiceUnavailable, response{"error": "server_configuration_unavailable"})
@@ -369,6 +384,7 @@ func (s *Server) listServerSettings(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusOK, response{"items": items})
 }
 
+// updateServerSetting validates and stores an administrator setting update.
 func (s *Server) updateServerSetting(w http.ResponseWriter, r *http.Request) {
 	if s.config == nil {
 		write(w, http.StatusServiceUnavailable, response{"error": "server_configuration_unavailable"})
