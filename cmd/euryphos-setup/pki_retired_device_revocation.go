@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -86,7 +87,7 @@ func (a *setupApp) createRetiredDevicePKIRevocationReview(w http.ResponseWriter,
 	chainFingerprint := hex.EncodeToString(chainDigest[:])
 	now := time.Now().UTC()
 	idBytes := make([]byte, 16)
-	if _, err := randRead(idBytes); err != nil {
+	if _, err := rand.Read(idBytes); err != nil {
 		writeSetupPKIError(w, http.StatusInternalServerError, err)
 		return
 	}
@@ -136,10 +137,6 @@ func (a *setupApp) createRetiredDevicePKIRevocationReview(w http.ResponseWriter,
 	})
 }
 
-// randRead is a small indirection to keep random generation failure testable.
-var randRead = func(dst []byte) (int, error) {
-	return cryptoRandRead(dst)
-}
 
 // validatePKIRevocationTarget validates a reviewed identity against the
 // current CRL and authoritative fixed-slot or retired-device inventory.
