@@ -208,9 +208,6 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte, serve
 		request.ConnectOptions.SignedNonce != "" || request.ConnectOptions.Token != "" {
 		return "", errors.New("NATS authorization request contains an unsupported secondary credential")
 	}
-	if request.ConnectOptions.Name == "" || request.ConnectOptions.Name != request.ClientInformation.Name {
-		return "", errors.New("NATS authorization request does not preserve the client name")
-	}
 	var verifiedChain []*x509.Certificate
 	isMaster := false
 	if request.ConnectOptions.Username == "" && request.ConnectOptions.Password == "" {
@@ -220,6 +217,12 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte, serve
 		}
 	}
 	if !isMaster {
+		// Bootstrap and endpoint sessions require a client-name-bound reply
+		// inbox. The operational Master has no per-session inbox permission;
+		// its fixed ACL is granted only after exact certificate/CRL validation.
+		if request.ConnectOptions.Name == "" || request.ConnectOptions.Name != request.ClientInformation.Name {
+			return "", errors.New("NATS authorization request does not preserve the client name")
+		}
 		if _, err := inboxPermission(request.ClientInformation.Name); err != nil {
 			return "", err
 		}
