@@ -274,3 +274,73 @@ func TestTaskExecutionSchemaVersionAndRepeatableUpgrade(t *testing.T) {
 		}
 	}
 }
+
+
+func TestTaskExecutionHonorsFailureModeWhenUnacceptedStepExpires(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		mode              string
+		wantStepCount     int
+		wantRunStatus     string
+		wantNextJobAction string
+	}{
+		{name: "stop_on_error", mode: "stop_on_error", wantStepCount: 1, wantRunStatus: "completed_with_errors"},
+		{name: "continue_on_failure", mode: "continue_on_failure", wantStepCount: 2, wantRunStatus: "running", wantNextJobAction: "patch.scan"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, handler, deviceID, token, deploymentID := createTaskExecutionFixture(t, tc.mode, "patch.scan")
+			runID := activateTaskExecutionFixture(t, handler, deploymentID)
+			var firstJobID string
+			if err := db.QueryRow("SELECT current_job_id FROM task_run_targets WHERE run_id=? AND device_id=?",
+				runID, deviceID).Scan(&firstJobID); err != nil {
+				t.Fatal(err)
+			}
+			const claimID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+			expiredAt := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano)
+			if _, err := db.Exec(`UPDATE job_targets SET status='received',claim_id=?,attempt_count=1,
+				delivery_expires_at=? WHERE job_id=? AND device_id=?`, claimID, expiredAt, firstJobID, deviceID); err != nil {
+				t.Fatal(err)
+			}
+
+			next := performRequest(t, handler, http.MethodGet,
+				"/api/v1/devices/"+deviceID+"/jobs/next", token, "", http.StatusOK)
+			nextJob := readJSONField(t, next, "job")
+			if tc.wantNextJobAction == "" {
+				if string(nextJob) != "null" {
+					t.Fatalf("stop_on_error reissued work after delivery expiry: %s", next)
+				}
+			} else {
+				if string(nextJob) == "null" || readJSONText(t, nextJob, "action") != tc.wantNextJobAction {
+					t.Fatalf("continue_on_failure did not dispatch the next Task step: %s", next)
+				}
+			}
+
+			var targetStatus, runStatus, firstStepStatus string
+			if err := db.QueryRow("SELECT status FROM task_run_targets WHERE run_id=? AND device_id=?",
+				runID, deviceID).Scan(&targetStatus); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.QueryRow("SELECT status FROM task_runs WHERE id=?", runID).Scan(&runStatus); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.QueryRow("SELECT status FROM task_run_steps WHERE run_id=? AND device_id=? AND step_number=1",
+				runID, deviceID).Scan(&firstStepStatus); err != nil {
+				t.Fatal(err)
+			}
+			var stepCount int
+			if err := db.QueryRow("SELECT count(*) FROM task_run_steps WHERE run_id=?", runID).Scan(&stepCount); err != nil {
+				t.Fatal(err)
+			}
+			if stepCount != tc.wantStepCount || runStatus != tc.wantRunStatus || firstStepStatus != "expired" {
+				t.Fatalf("expiry progression: step_count=%d run=%s target=%s first_step=%s",
+					stepCount, runStatus, targetStatus, firstStepStatus)
+			}
+			if tc.mode == "stop_on_error" && targetStatus != "completed_with_errors" {
+				t.Fatalf("stop_on_error target status=%s", targetStatus)
+			}
+			if tc.mode == "continue_on_failure" && targetStatus != "queued" {
+				t.Fatalf("continue_on_failure target status=%s", targetStatus)
+			}
+		})
+	}
+}
