@@ -205,6 +205,7 @@ emit 'DATABASE_SIZE_BYTES' "$database_size"
 var existingLiveHashPattern = regexp.MustCompile(`^[a-fA-F0-9]{64}$`)
 var existingLiveVersionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+:-]{0,127}$`)
 
+// existingLiveInspectionCommand builds the read-only remote command for live deployment inspection.
 func existingLiveInspectionCommand(useSudo, useSQLite bool) string {
 	prefix := ""
 	if useSudo {
@@ -217,6 +218,7 @@ func existingLiveInspectionCommand(useSudo, useSQLite bool) string {
 	return prefix + "bash -s -- " + databaseMode + " <<'EURYPHOS_LIVE_INSPECTION'\n" + existingLiveInspectionScript + "\nEURYPHOS_LIVE_INSPECTION"
 }
 
+// inspectRemoteExistingDeployment collects live deployment state from the remote target.
 func inspectRemoteExistingDeployment(client *ssh.Client, useSudo, useSQLite bool) (existingLiveInspection, error) {
 	if client == nil {
 		return existingLiveInspection{}, errors.New("remote SSH session is not connected")
@@ -228,6 +230,7 @@ func inspectRemoteExistingDeployment(client *ssh.Client, useSudo, useSQLite bool
 	return parseExistingLiveInspectionOutput(output, time.Now().UTC())
 }
 
+// parseExistingLiveInspectionOutput parses and validates the live inspection response.
 func parseExistingLiveInspectionOutput(output string, inspectedAt time.Time) (existingLiveInspection, error) {
 	var inspection existingLiveInspection
 	if len(output) == 0 || len(output) > existingLiveInspectionOutputLimit {
@@ -349,6 +352,7 @@ func parseExistingLiveInspectionOutput(output string, inspectedAt time.Time) (ex
 	return inspection, nil
 }
 
+// calculateExistingLiveIdentityFingerprint calculates a fingerprint for the inspected deployment identity.
 func calculateExistingLiveIdentityFingerprint(inspection existingLiveInspection) string {
 	if inspection.InstalledRelease.Status != "passed" ||
 		!existingLiveVersionPattern.MatchString(inspection.InstalledRelease.Value) ||
@@ -373,6 +377,7 @@ func calculateExistingLiveIdentityFingerprint(inspection existingLiveInspection)
 	return hex.EncodeToString(digest[:])
 }
 
+// mapLiveHealth maps live service state to a normalized health status.
 func mapLiveHealth(value, healthyValue, healthyDetail, failedDetail string) existingLiveCheck {
 	switch value {
 	case healthyValue:
@@ -384,6 +389,7 @@ func mapLiveHealth(value, healthyValue, healthyDetail, failedDetail string) exis
 	}
 }
 
+// parseExistingLiveStorage parses and validates the inspected storage facts.
 func parseExistingLiveStorage(path, raw string) (existingLiveStorage, error) {
 	parts := strings.Split(raw, "|")
 	if len(parts) != 4 || parts[0] == "" || len(parts[0]) > 256 {
@@ -413,6 +419,7 @@ type boundedOutputBuffer struct {
 	exceeded bool
 }
 
+// Write captures remote inspection output while enforcing the size limit.
 func (b *boundedOutputBuffer) Write(data []byte) (int, error) {
 	original := len(data)
 	remaining := b.limit - b.buffer.Len()
@@ -429,6 +436,7 @@ func (b *boundedOutputBuffer) Write(data []byte) (int, error) {
 	return original, nil
 }
 
+// remoteOutputWithTimeout runs a read-only remote command with a bounded timeout.
 func remoteOutputWithTimeout(client *ssh.Client, command string, timeout time.Duration, outputLimit int) (string, error) {
 	if client == nil {
 		return "", errors.New("remote SSH session is not connected")
