@@ -1608,19 +1608,29 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open Agent journal after active Force Cancel: %v", err)
 	}
+	// The Server commits its completed status before the request/reply reaches
+	// the Agent. The Agent retires its durable tombstone only after it receives
+	// that acknowledgement, so allow this final round trip to finish.
 	var activeForceTombstones int
-	if err := activeAgentStateDB.QueryRowContext(dbCtx,
-		"SELECT count(*) FROM encrypted_state WHERE state_key=?",
-		"force_cancel:"+activeRequestID,
-	).Scan(&activeForceTombstones); err != nil {
-		_ = activeAgentStateDB.Close()
-		t.Fatalf("inspect active Force Cancel tombstone: %v", err)
+	forceCancelRetirementDeadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(forceCancelRetirementDeadline) {
+		if err := activeAgentStateDB.QueryRowContext(dbCtx,
+			"SELECT count(*) FROM encrypted_state WHERE state_key=?",
+			"force_cancel:"+activeRequestID,
+			).Scan(&activeForceTombstones); err != nil {
+			_ = activeAgentStateDB.Close()
+			t.Fatalf("inspect active Force Cancel tombstone: %v", err)
+		}
+		if activeForceTombstones == 0 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	if err := activeAgentStateDB.Close(); err != nil {
 		t.Fatalf("close Agent journal after active Force Cancel: %v", err)
 	}
 	if activeForceTombstones != 0 {
-		t.Fatalf("Agent retained %d active Force Cancel tombstones after Server acknowledgement; want 0", activeForceTombstones)
+		t.Fatalf("Agent retained %d active Force Cancel tombstones after acknowledgement round trip; want 0", activeForceTombstones)
 	}
 
 	if err := agentRuntimeCommand.Process.Signal(os.Interrupt); err != nil {
