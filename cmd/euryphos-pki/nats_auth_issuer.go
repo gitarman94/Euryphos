@@ -10,6 +10,7 @@ import (
 	"github.com/nats-io/nkeys"
 )
 
+// loadOrCreateNATSAuthIssuerPublicKey loads or securely creates the public key for NATS authorization signing.
 func loadOrCreateNATSAuthIssuerPublicKey(store *pki.ProtectedStore) (string, error) {
 	if store == nil {
 		return "", errors.New("protected PKI store is required for the NATS auth-callout issuer")
@@ -47,6 +48,7 @@ func loadOrCreateNATSAuthIssuerPublicKey(store *pki.ProtectedStore) (string, err
 	return publicKey, nil
 }
 
+// loadNATSAuthIssuerPublicKey loads and validates the stored NATS authorization public key.
 func loadNATSAuthIssuerPublicKey(store *pki.ProtectedStore) (string, error) {
 	if store == nil {
 		return "", errors.New("protected PKI store is required for the NATS auth-callout issuer")
