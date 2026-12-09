@@ -1,6 +1,6 @@
 package main
 
-import (
+import (\n\t"errors"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -32,6 +32,19 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nkeys"
 )
+
+func mustParseTestCertificate(t *testing.T, pemBytes []byte) *x509.Certificate {
+	t.Helper()
+	block, _ := pem.Decode(pemBytes)
+	if block == nil || block.Type != "CERTIFICATE" {
+		t.Fatal("test certificate PEM is malformed")
+	}
+	certificate, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return certificate
+}
 
 type lockedTestBuffer struct {
 	mu sync.Mutex
@@ -278,16 +291,15 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	masterTLS, err := natsclient.NewTLSConfig(natsclient.Config{
+	authTLS, err := natsclient.NewTLSConfig(natsclient.Config{
 		DeploymentID: deploymentID,
 		NodeID: nodeID,
+		ClientService: "nats-auth",
 		ServerURL: serverURL,
 		ServerName: "127.0.0.1",
-		BrokerIdentities: []string{
-			"spiffe://euryphos/" + deploymentID + "/" + nodeID + "/nats",
-		},
-		ClientCertificatePEM: masterChain,
-		ClientPrivateKeyPEM: masterRequest.PrivateKeyPEM,
+		BrokerIdentities: []string{"spiffe://euryphos/" + deploymentID + "/" + nodeID + "/nats"},
+		ClientCertificatePEM: authChain,
+		ClientPrivateKeyPEM: authRequest.PrivateKeyPEM,
 		TrustedRootsPEM: root.CertificatePEM,
 		ReadRevocationMaterial: func() ([]byte, []byte, error) {
 			return intermediateCertificate, initialDeviceCRL, nil
@@ -295,29 +307,29 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	})
 	if err != nil {
 		authIssuer.Wipe()
-		t.Fatalf("construct Master TLS identity: %v", err)
+		t.Fatalf("construct NATS auth responder TLS identity: %v", err)
 	}
-	masterConnection, err := nats.Connect(
+	authConnection, err := nats.Connect(
 		serverURL,
-		nats.Secure(masterTLS),
+		nats.Secure(authTLS),
 		nats.Timeout(3*time.Second),
-		nats.Name("Euryphos Master"),
+		nats.Name("Euryphos NATS auth responder"),
 	)
 	if err != nil {
 		authIssuer.Wipe()
-		t.Fatalf("connect Master mTLS client to pinned NATS: %v\n%s", err, brokerOutput.String())
+		t.Fatalf("connect isolated auth responder to pinned NATS: %v\n%s", err, brokerOutput.String())
 	}
 
 	db, err := openDatabase(filepath.Join(dir, "euryphos.db"))
 	if err != nil {
-		masterConnection.Close()
+		authConnection.Close()
 		authIssuer.Wipe()
 		t.Fatal(err)
 	}
 	dbCtx, cancelDB := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancelDB()
 	if err := migrate(dbCtx, db); err != nil {
-		masterConnection.Close()
+		authConnection.Close()
 		_ = db.Close()
 		authIssuer.Wipe()
 		t.Fatal(err)
@@ -335,19 +347,85 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		}
 		return append(append([]byte(nil), leafPEM...), intermediateCertificate...), nil
 	}
+	masterLeafBlock, _ := pem.Decode(masterChain)
+	if masterLeafBlock == nil || masterLeafBlock.Type != "CERTIFICATE" {
+		authConnection.Close()
+		_ = db.Close()
+		authIssuer.Wipe()
+		t.Fatal("test Master certificate chain is malformed")
+	}
+	masterLeafCertificate, err := x509.ParseCertificate(masterLeafBlock.Bytes)
+	if err != nil {
+		authConnection.Close()
+		_ = db.Close()
+		authIssuer.Wipe()
+		t.Fatalf("parse test Master certificate: %v", err)
+	}
+	currentCRL := initialDeviceCRL
 	server := &Server{
 		db: db,
-		natsConn: masterConnection,
+		natsAuthConn: authConnection,
+		natsAuthEncryptionKey: authEncryptionKey,
 		agentBootstrapTokenHash: bootstrapTokenHash,
 		deviceCertificateIssuer: deviceIssuer,
+		masterNATSAuthenticator: func(ctx context.Context, chain []*x509.Certificate) error {
+			if ctx == nil || len(chain) < 2 || chain[0] == nil || chain[1] == nil {
+				return errors.New("Master client certificate chain is incomplete")
+			}
+			if !bytes.Equal(chain[0].Raw, masterLeafCertificate.Raw) || !bytes.Equal(chain[1].Raw, mustParseTestCertificate(t, intermediateCertificate).Raw) {
+				return errors.New("presented certificate is not the active test Master identity")
+			}
+			leafPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: chain[0].Raw})
+			if _, err := pki.ValidateCertificateRevocation(leafPEM, intermediateCertificate, currentCRL, time.Now().UTC()); err != nil {
+				return fmt.Errorf("Master test certificate failed CRL validation: %w", err)
+			}
+			return ctx.Err()
+		},
 		deviceMTLSRevocationMaterial: func() ([]byte, []byte, error) {
-			return intermediateCertificate, initialDeviceCRL, nil
+			return intermediateCertificate, currentCRL, nil
 		},
 	}
-	if err := server.startNATSAuthCalloutWithIssuer(authIssuer); err != nil {
+	if err := server.startNATSAuthCalloutWithIssuer(authIssuer, authEncryptionKey); err != nil {
+		authConnection.Close()
+		_ = db.Close()
+		t.Fatalf("start isolated encrypted NATS auth responder: %v", err)
+	}
+
+	masterTLS, err := natsclient.NewTLSConfig(natsclient.Config{
+		DeploymentID: deploymentID,
+		NodeID: nodeID,
+		ServerURL: serverURL,
+		ServerName: "127.0.0.1",
+		BrokerIdentities: []string{"spiffe://euryphos/" + deploymentID + "/" + nodeID + "/nats"},
+		ClientCertificatePEM: masterChain,
+		ClientPrivateKeyPEM: masterRequest.PrivateKeyPEM,
+		TrustedRootsPEM: root.CertificatePEM,
+		ReadRevocationMaterial: func() ([]byte, []byte, error) {
+			return intermediateCertificate, currentCRL, nil
+		},
+	})
+	if err != nil {
+		server.stopNATSAuthCallout()
+		_ = db.Close()
+		t.Fatalf("construct Master TLS identity: %v", err)
+	}
+	masterConnection, err := nats.Connect(
+		serverURL,
+		nats.Secure(masterTLS),
+		nats.Timeout(3*time.Second),
+		nats.Name("Euryphos Master"),
+	)
+	if err != nil {
+		server.stopNATSAuthCallout()
+		_ = db.Close()
+		t.Fatalf("connect Master through the isolated auth callback: %v\n%s", err, brokerOutput.String())
+	}
+	server.natsConn = masterConnection
+	if err := server.startNATSBootstrap(); err != nil {
+		server.stopNATSAuthCallout()
 		masterConnection.Close()
 		_ = db.Close()
-		t.Fatalf("start production NATS auth callout and bootstrap handler: %v", err)
+		t.Fatalf("start bootstrap handler on operational Master connection: %v", err)
 	}
 	deliveryCtx, cancelDelivery := context.WithCancel(context.Background())
 	if err := server.startNATSOutboxDelivery(deliveryCtx); err != nil {
