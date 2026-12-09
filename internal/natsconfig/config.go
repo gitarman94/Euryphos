@@ -23,8 +23,6 @@ const (
 	serverCertificate         = "/etc/euryphos/pki/services/nats-internal_service_server/tls.crt"
 	serverPrivateKey          = "/etc/euryphos/pki/services/nats-internal_service_server/tls.key"
 	trustedRoots              = "/etc/euryphos/pki/trust/trust-roots.pem"
-	authResponderCertificate  = "/etc/euryphos/pki/services/nats-auth-internal_service_client/tls.crt"
-	authResponderPrivateKey   = "/etc/euryphos/pki/services/nats-auth-internal_service_client/tls.key"
 )
 
 // ValidateMaterials validates the broker, operational Master, and isolated
