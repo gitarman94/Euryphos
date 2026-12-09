@@ -275,6 +275,9 @@ func testAuthorizer(t *testing.T, issuer, server nkeys.KeyPair, bootstrap Bootst
 		ExpectedServerID: serverPublic,
 		BootstrapAuthenticator: bootstrap,
 		DeviceAuthenticator: device,
+		MasterAuthenticator: func(context.Context, []*x509.Certificate) error {
+			return context.DeadlineExceeded
+		},
 		JWTLifetime: 10 * time.Minute,
 	})
 	if err != nil {
