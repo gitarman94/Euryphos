@@ -122,6 +122,8 @@ func TestDeploymentForceCancelWaitsForAgentConfirmationAndIsIdempotent(t *testin
 		ReportedAt: time.Now().UTC(),
 	}
 	confirmationRequest := httptest.NewRequest(http.MethodPost, "/internal/force-cancel-result", nil)
+	confirmationRequest.SetPathValue("id", deviceID)
+	confirmationRequest.SetPathValue("job", jobID)
 	confirmationStatus, err := (&Server{db: db}).recordJobForceCancelResult(context.Background(), confirmationRequest, stopped)
 	if err != nil || confirmationStatus != "stopped" {
 		t.Fatalf("record Agent Force Cancel confirmation status=%q err=%v", confirmationStatus, err)
@@ -202,6 +204,8 @@ func TestTaskDeploymentCancellationFansOutToActiveStepJobs(t *testing.T) {
 		ReportedAt: time.Now().UTC(),
 	}
 	confirmationRequest := httptest.NewRequest(http.MethodPost, "/internal/force-cancel-result", nil)
+	confirmationRequest.SetPathValue("id", deviceID)
+	confirmationRequest.SetPathValue("job", jobID)
 	confirmationStatus, err := (&Server{db: db}).recordJobForceCancelResult(context.Background(), confirmationRequest, result)
 	if err != nil || confirmationStatus != "stopped" {
 		t.Fatalf("record Agent Task Force Cancel confirmation status=%q err=%v", confirmationStatus, err)
