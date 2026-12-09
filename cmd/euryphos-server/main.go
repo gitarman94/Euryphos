@@ -2533,7 +2533,7 @@ func (s *Server) createJob(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusInternalServerError, response{"error": "action_revision_lookup_failed"})
 		return
 	}
-	if err := validateActionDispatchTargets(r.Context(), tx, actionRevisionID, resolution.DeviceIDs); err != nil {
+	if err := validateActionDispatchTargets(r.Context(), tx, actionRevisionID, in.Action, resolution.DeviceIDs); err != nil {
 		if eligibilityErr, ok := err.(*actionDispatchEligibilityError); ok {
 			write(w, http.StatusConflict, response{
 				"error": eligibilityErr.Code,
