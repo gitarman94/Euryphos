@@ -1137,6 +1137,16 @@ func migrate(ctx context.Context, db *sql.DB) error {
  	if err := ensureTableColumn(ctx, tx, "instruction_revisions", "action_revision_id", "TEXT REFERENCES action_revisions(id) ON DELETE RESTRICT"); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `UPDATE instruction_revisions
+		SET action_revision_id=(
+			SELECT ar.id FROM action_revisions ar
+			WHERE ar.action_id=instruction_revisions.action
+			ORDER BY ar.revision_number DESC LIMIT 1
+		)
+		WHERE action_revision_id IS NULL
+		AND EXISTS (SELECT 1 FROM action_revisions ar WHERE ar.action_id=instruction_revisions.action)`); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS idx_instruction_revisions_action_revision ON instruction_revisions(action_revision_id)"); err != nil {
 		return err
 	}
