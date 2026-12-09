@@ -48,6 +48,13 @@ func insertTargetTestDevice(t *testing.T, db *sql.DB, id, status, mergedInto str
 	}
 }
 
+func setTargetTestOSFamily(t *testing.T, db *sql.DB, deviceID, osFamily string) {
+	t.Helper()
+	if _, err := db.Exec("UPDATE devices SET os_family=? WHERE id=?", osFamily, deviceID); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func addTargetTestMembership(t *testing.T, db *sql.DB, groupID int64, deviceID string) {
 	t.Helper()
 	if _, err := db.Exec(
