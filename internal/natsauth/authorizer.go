@@ -211,6 +211,19 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte, serve
 	if request.ConnectOptions.Name == "" || request.ConnectOptions.Name != request.ClientInformation.Name {
 		return "", errors.New("NATS authorization request does not preserve the client name")
 	}
+	var verifiedChain []*x509.Certificate
+	isMaster := false
+	if request.ConnectOptions.Username == "" && request.ConnectOptions.Password == "" {
+		if chain, chainErr := verifiedCertificateChain(request.TLS); chainErr == nil {
+			verifiedChain = chain
+			isMaster = hasMasterServiceIdentity(chain[0])
+		}
+	}
+	if !isMaster {
+		if _, err := inboxPermission(request.ClientInformation.Name); err != nil {
+			return "", err
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -236,11 +249,11 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte, serve
 		permissions.Sub.Allow.Add(replyPermission)
 
 	case request.ConnectOptions.Username == "" && request.ConnectOptions.Password == "":
-		chain, chainErr := verifiedCertificateChain(request.TLS)
-		if chainErr != nil {
+		chain := verifiedChain
+		if len(chain) == 0 {
 			return a.signedDenial(request, now, encrypted, senderXKey)
 		}
-		if hasMasterServiceIdentity(chain[0]) {
+		if isMaster {
 			if err := a.masterAuthenticator(ctx, chain); err != nil {
 				if ctxErr := ctx.Err(); ctxErr != nil {
 					return "", ctxErr
