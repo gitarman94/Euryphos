@@ -41,6 +41,7 @@ type deviceTargetSelectionError struct {
 	groupID int64
 }
 
+// Error returns the device target validation error message.
 func (e *deviceTargetSelectionError) Error() string {
 	return e.code
 }
