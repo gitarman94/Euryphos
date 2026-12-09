@@ -122,6 +122,7 @@ printf '__EURYPHOS_BACKUP_SHA256__=%s\n' "$checksum"
 
 const existingBackupMinimumHeadroomBytes uint64 = 64 << 20
 
+// existingBackupRequiredFreeBytes returns the required free space for a deployment backup.
 func existingBackupRequiredFreeBytes(databaseSize uint64) (uint64, bool) {
 	if databaseSize == 0 {
 		return 0, false
@@ -136,6 +137,7 @@ func existingBackupRequiredFreeBytes(databaseSize uint64) (uint64, bool) {
 	return databaseSize + headroom, true
 }
 
+// existingBackupHasHeadroom checks whether the remote target has enough backup space.
 func existingBackupHasHeadroom(inspection existingLiveInspection) bool {
 	required, ok := existingBackupRequiredFreeBytes(inspection.DatabaseSizeBytes)
 	if !ok {
@@ -149,6 +151,7 @@ func existingBackupHasHeadroom(inspection existingLiveInspection) bool {
 	return false
 }
 
+// existingDatabaseBackupName returns the managed filename for a database backup.
 func existingDatabaseBackupName(operation setupOperation) (string, error) {
 	if !setupPlanIDPattern.MatchString(operation.ID) {
 		return "", errors.New("existing-deployment review ID is invalid")
@@ -160,6 +163,7 @@ func existingDatabaseBackupName(operation setupOperation) (string, error) {
 	return name, nil
 }
 
+// existingDatabaseBackupCommand builds the remote command that creates a database backup.
 func existingDatabaseBackupCommand(name string, useSudo bool) (string, error) {
 	if !existingBackupNamePattern.MatchString(name) {
 		return "", errors.New("invalid recovery backup name")
@@ -171,6 +175,7 @@ func existingDatabaseBackupCommand(name string, useSudo bool) (string, error) {
 	return prefix + "bash -s -- " + name + " <<'EURYPHOS_EXISTING_BACKUP'\n" + existingBackupScript + "\nEURYPHOS_EXISTING_BACKUP", nil
 }
 
+// createRemoteExistingDatabaseBackup creates and verifies a database backup on the remote target.
 func createRemoteExistingDatabaseBackup(client *ssh.Client, name string, useSudo bool) (existingBackupMetadata, error) {
 	command, err := existingDatabaseBackupCommand(name, useSudo)
 	if err != nil {
@@ -183,6 +188,7 @@ func createRemoteExistingDatabaseBackup(client *ssh.Client, name string, useSudo
 	return parseExistingBackupOutput(output, name)
 }
 
+// parseExistingBackupOutput parses and validates the remote backup result.
 func parseExistingBackupOutput(output, expectedName string) (existingBackupMetadata, error) {
 	var metadata existingBackupMetadata
 	if len(output) == 0 || len(output) > existingBackupOutputLimit || !existingBackupNamePattern.MatchString(expectedName) {
