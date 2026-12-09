@@ -70,27 +70,27 @@ func redeemMaintenanceSetupHandoffOverSSH(client *ssh.Client, code string) (setu
 }
 
 type setupRetiredDeviceCertificate struct {
-	RotationID string \`json:"rotation_id"\`
-	DeviceID string \`json:"device_id"\`
-	Hostname string \`json:"hostname,omitempty"\`
-	SerialNumber string \`json:"serial_number"\`
-	FingerprintSHA256 string \`json:"fingerprint_sha256"\`
-	IssuedAt time.Time \`json:"issued_at"\`
-	ExpiresAt time.Time \`json:"expires_at"\`
-	FinalizedAt time.Time \`json:"finalized_at"\`
-	CertificateChainPEM string \`json:"certificate_chain_pem"\`
-	PrivateKeyIncluded bool \`json:"private_key_included"\`
-	RetirementState string \`json:"retirement_state"\`
-	RevocationStatus string \`json:"revocation_status"\`
+	RotationID string `json:"rotation_id"`
+	DeviceID string `json:"device_id"`
+	Hostname string `json:"hostname,omitempty"`
+	SerialNumber string `json:"serial_number"`
+	FingerprintSHA256 string `json:"fingerprint_sha256"`
+	IssuedAt time.Time `json:"issued_at"`
+	ExpiresAt time.Time `json:"expires_at"`
+	FinalizedAt time.Time `json:"finalized_at"`
+	CertificateChainPEM string `json:"certificate_chain_pem"`
+	PrivateKeyIncluded bool `json:"private_key_included"`
+	RetirementState string `json:"retirement_state"`
+	RevocationStatus string `json:"revocation_status"`
 }
 
 type setupRetiredDeviceCertificatePage struct {
-	Items []setupRetiredDeviceCertificate \`json:"items"\`
-	Count int \`json:"count"\`
-	Total int \`json:"total"\`
-	Page int \`json:"page"\`
-	PageSize int \`json:"page_size"\`
-	HasMore bool \`json:"has_more"\`
+	Items []setupRetiredDeviceCertificate `json:"items"`
+	Count int `json:"count"`
+	Total int `json:"total"`
+	Page int `json:"page"`
+	PageSize int `json:"page_size"`
+	HasMore bool `json:"has_more"`
 }
 
 // fetchMaintenanceRetiredDeviceCertificatesOverSSH reads only the scoped
