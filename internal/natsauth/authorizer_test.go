@@ -155,7 +155,7 @@ func TestMasterAuthorizationUsesDedicatedMasterAuthenticator(t *testing.T) {
 		request.ConnectOptions.Username = ""
 		request.ConnectOptions.Password = ""
 		request.ClientInformation.User = ""
-		request.TLS = testVerifiedChain(t)
+		request.TLS = testVerifiedMasterChain(t)
 	})
 	response, claims := decodeTestResponse(t, responseToken)
 	if response.Error != "" || claims == nil || !masterCalled || deviceCalled {
@@ -188,6 +188,11 @@ func TestRevokedMasterCertificateIsDenied(t *testing.T) {
 			return "", errors.New("Master certificate is not a device identity")
 		},
 	)
+	deviceCalled := false
+	authorizer.deviceAuthenticator = func(context.Context, []*x509.Certificate) (string, error) {
+		deviceCalled = true
+		return testDeviceID, nil
+	}
 	authorizer.masterAuthenticator = func(context.Context, []*x509.Certificate) error {
 		return errors.New("Master certificate revoked by current CRL")
 	}
@@ -195,11 +200,14 @@ func TestRevokedMasterCertificateIsDenied(t *testing.T) {
 		request.ConnectOptions.Username = ""
 		request.ConnectOptions.Password = ""
 		request.ClientInformation.User = ""
-		request.TLS = testVerifiedChain(t)
+		request.TLS = testVerifiedMasterChain(t)
 	})
 	response, claims := decodeTestResponse(t, responseToken)
 	if response.Error == "" || claims != nil {
 		t.Fatal("revoked Master certificate received a NATS user JWT")
+	}
+	if deviceCalled {
+		t.Fatal("revoked Master certificate fell through to device authorization")
 	}
 }
 
@@ -557,6 +565,59 @@ func testVerifiedChain(t *testing.T) *jwt.ClientTLS {
 	leafTemplate := &x509.Certificate{
 		SerialNumber: big.NewInt(2),
 		Subject: pkix.Name{CommonName: "Euryphos agent endpoint_device"},
+		NotBefore: now.Add(-time.Minute),
+		NotAfter: now.Add(30 * time.Minute),
+		BasicConstraintsValid: true,
+		KeyUsage: x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		URIs: []*url.URL{uri},
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTemplate, root, leafPublic, rootKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER})
+	rootPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: rootDER})
+	return &jwt.ClientTLS{
+		VerifiedChains: []jwt.StringList{{string(leafPEM), string(rootPEM)}},
+	}
+}
+
+func testVerifiedMasterChain(t *testing.T) *jwt.ClientTLS {
+	t.Helper()
+	now := time.Now().UTC()
+	rootPublic, rootKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(11),
+		Subject: pkix.Name{CommonName: "Euryphos Master Test Issuer"},
+		NotBefore: now.Add(-time.Hour),
+		NotAfter: now.Add(time.Hour),
+		IsCA: true,
+		BasicConstraintsValid: true,
+		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+	}
+	rootDER, err := x509.CreateCertificate(rand.Reader, rootTemplate, rootTemplate, rootPublic, rootKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := x509.ParseCertificate(rootDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafPublic, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uri, err := urlParse("spiffe://euryphos/deployment-01/master-01/master")
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(12),
+		Subject: pkix.Name{CommonName: "Euryphos master internal_service_client"},
 		NotBefore: now.Add(-time.Minute),
 		NotAfter: now.Add(30 * time.Minute),
 		BasicConstraintsValid: true,
