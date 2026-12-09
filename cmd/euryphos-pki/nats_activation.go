@@ -134,11 +134,22 @@ func runActivateNATS(args []string) error {
 	}); err != nil {
 		return fmt.Errorf("validate Master-to-NATS client identity: %w", err)
 	}
+	_, currentCRL, err := store.ReadCurrentRevocationMaterial()
+	if err != nil { return fmt.Errorf("read current CRL for NATS auth responder validation: %w", err) }
+	now := time.Now().UTC()
+	authCertificate, authKey, authXKeyPublicKey, err := loadNATSAuthResponderMaterial(
+		store, identity.DeploymentID, identity.NodeID, trustBundle, currentCRL, now,
+	)
+	if err != nil { return err }
+	defer zero(authKey)
 	authIssuerPublicKey, err := loadNATSAuthIssuerPublicKey(store)
 	if err != nil { return fmt.Errorf("read protected NATS auth-callout issuer: %w", err) }
 	expectedConfig, err := natsconfig.RenderValidated(
-		identity.DeploymentID, identity.NodeID, serverCertificate, serverKey,
-		clientCertificate, clientKey, trustBundle, authIssuerPublicKey, time.Now().UTC(),
+		identity.DeploymentID, identity.NodeID,
+		serverCertificate, serverKey,
+		clientCertificate, clientKey,
+		authCertificate, authKey,
+		trustBundle, authIssuerPublicKey, authXKeyPublicKey, now,
 	)
 	if err != nil {
 		return fmt.Errorf("revalidate NATS identities and expected configuration: %w", err)
