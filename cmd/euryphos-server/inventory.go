@@ -12,6 +12,7 @@ import (
 	"strings"
 )
 
+// inventoryHistoryFingerprint returns the stable fingerprint used to deduplicate inventory history.
 func inventoryHistoryFingerprint(category string, payload []byte) []byte {
 	if category != "system" {
 		return payload
@@ -49,17 +50,20 @@ func inventoryHistoryFingerprint(category string, payload []byte) []byte {
 	return canonical
 }
 
+// mapValue returns a map value when the input has the expected type.
 func mapValue(value any) map[string]any {
 	result, _ := value.(map[string]any)
 	if result == nil { return map[string]any{} }
 	return result
 }
 
+// textValue returns a normalized text value from an inventory field.
 func textValue(value any) string {
 	if value == nil { return "" }
 	return strings.TrimSpace(fmt.Sprint(value))
 }
 
+// integerValue converts a supported inventory value to an integer.
 func integerValue(value any) any {
 	switch number := value.(type) {
 	case float64:
@@ -76,6 +80,7 @@ func integerValue(value any) any {
 	return nil
 }
 
+// floatValue converts a supported inventory value to a floating-point number.
 func floatValue(value any) any {
 	switch number := value.(type) {
 	case float64:
@@ -91,6 +96,7 @@ func floatValue(value any) any {
 	return nil
 }
 
+// applySystemInventory updates the device record from system inventory facts.
 func (s *Server) applySystemInventory(ctx context.Context, tx *sql.Tx, deviceID string, payload []byte, observedAt string) error {
 	var data map[string]any
 	decoder := json.NewDecoder(bytes.NewReader(payload))
@@ -168,6 +174,7 @@ func (s *Server) applySystemInventory(ctx context.Context, tx *sql.Tx, deviceID 
 	return nil
 }
 
+// applyServicesInventory stores the device service inventory.
 func (s *Server) applyServicesInventory(ctx context.Context, tx *sql.Tx, deviceID string, payload []byte, observedAt string) error {
 	var data map[string]any
 	decoder:=json.NewDecoder(bytes.NewReader(payload))
@@ -212,16 +219,19 @@ func (s *Server) applyServicesInventory(ctx context.Context, tx *sql.Tx, deviceI
 	return err
 }
 
+// nullableInt converts an optional integer value to a database argument.
 func nullableInt(value sql.NullInt64) any {
 	if !value.Valid { return nil }
 	return value.Int64
 }
 
+// nullableBool converts an optional boolean value to a database argument.
 func nullableBool(value sql.NullInt64) any {
 	if !value.Valid { return nil }
 	return value.Int64 != 0
 }
 
+// applyStorageInventory stores normalized storage inventory for a device.
 func (s *Server) applyStorageInventory(ctx context.Context, tx *sql.Tx, deviceID string, payload []byte, observedAt string) error {
 	var data map[string]any
 	decoder := json.NewDecoder(bytes.NewReader(payload))
@@ -283,11 +293,13 @@ func (s *Server) applyStorageInventory(ctx context.Context, tx *sql.Tx, deviceID
 	return err
 }
 
+// nullableBoolArgument converts an optional boolean field to a database argument.
 func nullableBoolArgument(value any) any {
 	if value==nil{return nil}
 	return boolInt(value)
 }
 
+// boolInt converts a boolean value to its SQLite integer representation.
 func boolInt(value any) int {
 	switch v := value.(type) {
 	case bool:
@@ -302,6 +314,7 @@ func boolInt(value any) int {
 	return 0
 }
 
+// applyNetworkInventory stores normalized network interface inventory.
 func (s *Server) applyNetworkInventory(ctx context.Context, tx *sql.Tx, deviceID string, payload []byte, observedAt string) error {
 	var data map[string]any
 	if err := json.Unmarshal(payload, &data); err != nil { return err }
@@ -368,6 +381,7 @@ func (s *Server) applyNetworkInventory(ctx context.Context, tx *sql.Tx, deviceID
 	return err
 }
 
+// applySoftwareInventory stores the installed-software inventory.
 func (s *Server) applySoftwareInventory(ctx context.Context, tx *sql.Tx, deviceID string, payload []byte, observedAt string) error {
 	var items []map[string]any
 	if err := json.Unmarshal(payload, &items); err != nil { return err }
@@ -391,11 +405,13 @@ func (s *Server) applySoftwareInventory(ctx context.Context, tx *sql.Tx, deviceI
 	return err
 }
 
+// normalizeIdentity normalizes a hardware identity value for comparison.
 func normalizeIdentity(value string) string {
 	value = strings.ToLower(strings.TrimSpace(value))
 	return strings.NewReplacer("-", "", "{", "", "}", "", " ", "").Replace(value)
 }
 
+// usableIdentity checks whether a hardware identity value is suitable for matching.
 func usableIdentity(value string) string {
 	value = strings.ToLower(strings.TrimSpace(value))
 	switch value {
@@ -408,6 +424,7 @@ func usableIdentity(value string) string {
 	}
 }
 
+// recordDuplicateCandidates records potential duplicate device identities.
 func (s *Server) recordDuplicateCandidates(ctx context.Context, tx *sql.Tx, deviceID string) error {
 	var serial, uuidValue, manufacturer, model string
 	if err := tx.QueryRowContext(ctx, "SELECT serial_number,smbios_uuid,manufacturer,model FROM devices WHERE id=?", deviceID).
