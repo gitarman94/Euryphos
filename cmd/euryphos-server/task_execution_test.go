@@ -269,6 +269,16 @@ func TestTaskCreationRejectsMissingOrInvalidServiceControlPayload(t *testing.T) 
 	if taskCount != 0 || runCount != 0 || jobCount != 0 {
 		t.Fatalf("invalid Task payload created state: Tasks=%d TaskRuns=%d Jobs=%d", taskCount, runCount, jobCount)
 	}
+
+	var patchRevision string
+	if err := db.QueryRow("SELECT id FROM action_revisions WHERE action_id='patch.scan' AND revision_number=1").Scan(&patchRevision); err != nil {
+		t.Fatal(err)
+	}
+	unsupported := fmt.Sprintf(`{"name":"Unexpected parameters","failure_mode":"stop_on_error","steps":[{"type":"action","action_revision_id":%q,"payload":{"package_manager":"apt"}}]}`, patchRevision)
+	raw := performRequest(t, handler, http.MethodPost, "/api/v1/tasks", "admin-test-token", unsupported, http.StatusBadRequest)
+	if readJSONText(t, raw, "error") != "task_step_payload_invalid" {
+		t.Fatalf("unsupported Action parameters were not rejected: %s", raw)
+	}
 }
 
 func TestTaskServiceControlPayloadIsPinnedAndDispatched(t *testing.T) {
@@ -300,6 +310,28 @@ func TestTaskServiceControlPayloadIsPinnedAndDispatched(t *testing.T) {
 		t.Fatalf("Task revision did not preserve typed Action payload: %s", detail)
 	}
 
+	revisionTwo := performRequest(t, handler, http.MethodPost, "/api/v1/tasks/"+taskID+"/revisions", "admin-test-token",
+		fmt.Sprintf(`{"failure_mode":"stop_on_error","steps":[{"type":"action","action_revision_id":%q,"payload":{"service_name":"ssh","operation":"stop"}}]}`, serviceRevision),
+		http.StatusCreated)
+	if readJSONText(t, revisionTwo, "revision_number") != "2" {
+		t.Fatalf("Task revision 2 response=%s", revisionTwo)
+	}
+	detail = performRequest(t, handler, http.MethodGet, "/api/v1/tasks/"+taskID, "admin-test-token", "", http.StatusOK)
+	if err := json.Unmarshal(readJSONField(t, detail, "revisions"), &revisions); err != nil || len(revisions) != 2 {
+		t.Fatalf("Task revision history=%s err=%v", detail, err)
+	}
+	var firstRevisionSteps, secondRevisionSteps []json.RawMessage
+	if err := json.Unmarshal(readJSONField(t, revisions[0], "steps"), &firstRevisionSteps); err != nil || len(firstRevisionSteps) != 1 {
+		t.Fatalf("Task revision 1 steps=%s err=%v", detail, err)
+	}
+	if err := json.Unmarshal(readJSONField(t, revisions[1], "steps"), &secondRevisionSteps); err != nil || len(secondRevisionSteps) != 1 {
+		t.Fatalf("Task revision 2 steps=%s err=%v", detail, err)
+	}
+	if readJSONText(t, readJSONField(t, firstRevisionSteps[0], "payload"), "operation") != "restart" ||
+		readJSONText(t, readJSONField(t, secondRevisionSteps[0], "payload"), "operation") != "stop" {
+		t.Fatalf("Task Action payload revision history mutated: %s", detail)
+	}
+
 	plan := performRequest(t, handler, http.MethodPost, "/api/v1/tasks/"+taskID+"/deployments", "admin-test-token",
 		`{"revision_number":1,"device_ids":["task-service-device"]}`, http.StatusCreated)
 	deploymentID := readJSONText(t, plan, "deployment_id")
@@ -327,9 +359,13 @@ func TestTaskServiceControlPayloadIsPinnedAndDispatched(t *testing.T) {
 		t.Fatalf("Task run detail=%s err=%v", runDetail, err)
 	}
 	var runSteps []json.RawMessage
-	if err := json.Unmarshal(readJSONField(t, targets[0], "steps"), &runSteps); err != nil || len(runSteps) != 1 ||
-		readJSONText(t, runSteps[0], "payload") == "" {
+	if err := json.Unmarshal(readJSONField(t, targets[0], "steps"), &runSteps); err != nil || len(runSteps) != 1 {
 		t.Fatalf("Task run step detail=%s err=%v", runDetail, err)
+	}
+	runStepPayload := readJSONField(t, runSteps[0], "payload")
+	if readJSONText(t, runStepPayload, "service_name") != "ssh" ||
+		readJSONText(t, runStepPayload, "operation") != "restart" {
+		t.Fatalf("Task run did not preserve the deployment-pinned payload: %s", runDetail)
 	}
 
 	next := performRequest(t, handler, http.MethodGet, "/api/v1/devices/"+deviceID+"/jobs/next", token, "", http.StatusOK)
