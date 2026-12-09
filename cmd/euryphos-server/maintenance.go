@@ -23,13 +23,16 @@ import (
 
 var maintenanceBackupName = regexpMustCompile("^euryphos-(?:backup|pre-restore)-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}\\.sqlite$")
 
+// regexpMustCompile compiles a required regular expression or stops startup.
 func regexpMustCompile(pattern string) *regexp.Regexp { return regexp.MustCompile(pattern) }
 
+// maintenanceBackupDir returns the directory used for Server backups.
 func (s *Server) maintenanceBackupDir() string {
 	if strings.TrimSpace(s.backupDir) != "" { return s.backupDir }
 	return "/var/lib/euryphos/backups"
 }
 
+// maintenanceDatabasePath returns the configured SQLite database path.
 func (s *Server) maintenanceDatabasePath() string {
 	if strings.TrimSpace(s.dbPath) != "" { return s.dbPath }
 	var path string
@@ -37,6 +40,7 @@ func (s *Server) maintenanceDatabasePath() string {
 	return path
 }
 
+// maintenanceDatabaseStatus reports the current database health and file status.
 func (s *Server) maintenanceDatabaseStatus(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
@@ -99,6 +103,7 @@ type managedMaintenanceBackup struct {
 	SHA256 string
 }
 
+// maintenanceBackupCreatedAt parses the creation time recorded in a backup filename.
 func maintenanceBackupCreatedAt(name string) (time.Time, error) {
 	const prefix = "euryphos-backup-"
 	if !strings.HasPrefix(name, prefix) {
@@ -109,6 +114,7 @@ func maintenanceBackupCreatedAt(name string) (time.Time, error) {
 	return time.Parse("20060102T150405Z", timestamp)
 }
 
+// managedMaintenanceBackupFile validates that a backup path belongs to the managed backup directory.
 func managedMaintenanceBackupFile(name, path string) (managedMaintenanceBackup, error) {
 	if !maintenanceBackupName.MatchString(name) || filepath.Base(name) != name ||
 		!strings.HasPrefix(name, "euryphos-backup-") {
@@ -134,6 +140,7 @@ func managedMaintenanceBackupFile(name, path string) (managedMaintenanceBackup, 
 	return managedMaintenanceBackup{Name:name, Path:path, CreatedAt:createdAt, SizeBytes:info.Size()}, nil
 }
 
+// maintenanceBackupCleanupReason returns why a backup is eligible or ineligible for cleanup.
 func maintenanceBackupCleanupReason(backup managedMaintenanceBackup, latestName string, now time.Time) string {
 	if backup.Name == latestName {
 		return "Newest verified server backup is protected."
@@ -144,6 +151,7 @@ func maintenanceBackupCleanupReason(backup managedMaintenanceBackup, latestName 
 	return ""
 }
 
+// listMaintenanceBackupFiles lists valid backup files in the managed backup directory.
 func (s *Server) listMaintenanceBackupFiles() ([]maintenanceBackup, error) {
 	dir := s.maintenanceBackupDir()
 	if err := os.MkdirAll(dir, 0700); err != nil { return nil, err }
@@ -203,18 +211,21 @@ func (s *Server) listMaintenanceBackupFiles() ([]maintenanceBackup, error) {
 	return items, nil
 }
 
+// countMaintenanceBackups counts the valid Server backup files.
 func (s *Server) countMaintenanceBackups() int {
 	items, err := s.listMaintenanceBackupFiles()
 	if err != nil { return 0 }
 	return len(items)
 }
 
+// listMaintenanceBackups returns the available Server backups.
 func (s *Server) listMaintenanceBackups(w http.ResponseWriter, r *http.Request) {
 	items, err := s.listMaintenanceBackupFiles()
 	if err != nil { write(w, http.StatusInternalServerError, response{"error": "backup_list_failed"}); return }
 	write(w, http.StatusOK, response{"items": items, "count": len(items)})
 }
 
+// deleteMaintenanceBackup deletes a verified backup from the managed directory.
 func (s *Server) deleteMaintenanceBackup(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if !maintenanceBackupName.MatchString(name) || filepath.Base(name) != name ||
@@ -335,6 +346,7 @@ func (s *Server) deleteMaintenanceBackup(w http.ResponseWriter, r *http.Request)
 	})
 }
 
+// downloadMaintenanceBackup streams a verified backup to an authorized administrator.
 func (s *Server) downloadMaintenanceBackup(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if !maintenanceBackupName.MatchString(name) || filepath.Base(name) != name {
@@ -358,6 +370,7 @@ func (s *Server) downloadMaintenanceBackup(w http.ResponseWriter, r *http.Reques
 	http.ServeContent(w, r, name, info.ModTime(), file)
 }
 
+// privateDirectory creates or validates a private directory.
 func privateDirectory(path string) error {
 	if err := os.MkdirAll(path, 0700); err != nil { return err }
 	info, err := os.Lstat(path)
@@ -369,6 +382,7 @@ func privateDirectory(path string) error {
 	return nil
 }
 
+// sqliteSnapshot creates a consistent SQLite snapshot.
 func sqliteSnapshot(ctx context.Context, db *sql.DB, destination string) error {
 	if _, err := os.Lstat(destination); err == nil { return errors.New("backup destination already exists") } else if !errors.Is(err, os.ErrNotExist) { return err }
 	quoted := strings.ReplaceAll(destination, "'", "''")
@@ -377,6 +391,7 @@ func sqliteSnapshot(ctx context.Context, db *sql.DB, destination string) error {
 	return nil
 }
 
+// openSQLiteReadOnly opens a SQLite database without write access.
 func openSQLiteReadOnly(path string) (*sql.DB, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil { return nil, err }
@@ -392,6 +407,7 @@ func openSQLiteReadOnly(path string) (*sql.DB, error) {
 	return db, nil
 }
 
+// verifySQLiteBackup checks the integrity of a SQLite backup.
 func verifySQLiteBackup(path string) error {
 	info, err := os.Lstat(path)
 	if err != nil { return err }
@@ -427,6 +443,7 @@ func verifySQLiteBackup(path string) error {
 	return nil
 }
 
+// hashFile returns the SHA-256 digest of a file.
 func hashFile(path string) (string, error) {
 	file, err := os.Open(path)
 	if err != nil { return "", err }
@@ -436,6 +453,7 @@ func hashFile(path string) (string, error) {
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
+// createMaintenanceBackup creates and verifies a Server database backup.
 func (s *Server) createMaintenanceBackup(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
@@ -461,6 +479,7 @@ func (s *Server) createMaintenanceBackup(w http.ResponseWriter, r *http.Request)
 	write(w, http.StatusCreated, response{"backup": maintenanceBackup{Name: name, SizeBytes: info.Size(), Modified: info.ModTime().UTC().Format(time.RFC3339Nano), SHA256: checksum}})
 }
 
+// maintenanceDatabaseCheck runs the SQLite integrity check.
 func (s *Server) maintenanceDatabaseCheck(w http.ResponseWriter, r *http.Request) {
 	var input struct { Mode string `json:"mode"` }
 	if !decode(w, r, &input) { return }
@@ -508,6 +527,7 @@ func (s *Server) maintenanceDatabaseCheck(w http.ResponseWriter, r *http.Request
 	write(w, status, response{"status": outcome, "mode": input.Mode, "results": checks, "foreign_key_violations": fkViolations})
 }
 
+// optimizeMaintenanceDatabase runs SQLite maintenance and optimization.
 func (s *Server) optimizeMaintenanceDatabase(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
@@ -530,6 +550,7 @@ func (s *Server) optimizeMaintenanceDatabase(w http.ResponseWriter, r *http.Requ
 	write(w, http.StatusOK, response{"status": outcome, "busy": busy, "log_pages": logPages, "checkpointed_pages": checkpointedPages})
 }
 
+// runRestoreDatabaseCLI runs the local database restore command.
 func runRestoreDatabaseCLI(args []string) error {
 	if os.Geteuid() != 0 { return errors.New("restore-database must be run as root through the Euryphos host installer") }
 	if len(args) != 1 { return errors.New("usage: euryphos-server restore-database <backup-file-name>") }
@@ -548,6 +569,7 @@ func runRestoreDatabaseCLI(args []string) error {
 	return nil
 }
 
+// validateSQLiteSidecars validates SQLite sidecar paths before database access.
 func validateSQLiteSidecars(dbPath string) error {
 	for _, suffix := range []string{"-wal", "-shm"} {
 		sidecar := dbPath + suffix
@@ -565,6 +587,7 @@ func validateSQLiteSidecars(dbPath string) error {
 	return nil
 }
 
+// restoreSQLiteDatabase validates and restores a backup while preserving rollback state.
 func restoreSQLiteDatabase(dbPath, backupDir, name string) (string, error) {
 	if !maintenanceBackupName.MatchString(name) || filepath.Base(name) != name { return "", errors.New("invalid backup file name") }
 	if err := privateDirectory(backupDir); err != nil { return "", fmt.Errorf("secure backup directory: %w", err) }
