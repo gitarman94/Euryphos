@@ -189,8 +189,8 @@ func normalizeActionPlatform(value string) string {
 func validateActionDispatchTargets(ctx context.Context, queryer interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}, actionRevisionID string, deviceIDs []string) error {
-	if ctx == nil || queryer == nil || strings.TrimSpace(actionRevisionID) == "" || len(deviceIDs) == 0 {
+}, actionRevisionID, expectedAction string, deviceIDs []string) error {
+	if ctx == nil || queryer == nil || strings.TrimSpace(actionRevisionID) == "" || strings.TrimSpace(expectedAction) == "" || len(deviceIDs) == 0 {
 		return errors.New("Action dispatch validation requires a pinned revision and resolved device targets")
 	}
 	var actionID, implementationStatus, platformsJSON string
@@ -201,6 +201,9 @@ func validateActionDispatchTargets(ctx context.Context, queryer interface {
 			return errors.New("pinned Action revision is missing")
 		}
 		return fmt.Errorf("read pinned Action revision: %w", err)
+	}
+	if actionID != expectedAction {
+		return errors.New("pinned Action revision does not match the Instruction/Job action identifier")
 	}
 	if implementationStatus == "not_implemented" {
 		return &actionDispatchEligibilityError{Code: "action_not_implemented", Action: actionID}
