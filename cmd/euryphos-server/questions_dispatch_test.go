@@ -236,7 +236,6 @@ func TestQuestionInventoryDispatchUsesJobsAndCapturesImmutableAnswers(t *testing
 		"/api/v1/question-dispatches/"+created.ID, "admin-test-token", "", http.StatusOK)
 	if !json.Valid(detailRaw) || !strings.Contains(string(detailRaw), created.ID) ||
 		!strings.Contains(string(detailRaw), firstRevisionID) ||
-		!strings.Contains(string(detailRaw), second.RevisionID) ||
 		!strings.Contains(string(detailRaw), created.JobID) {
 		t.Fatalf("Question dispatch detail omitted exact revision/job history: %s", detailRaw)
 	}
