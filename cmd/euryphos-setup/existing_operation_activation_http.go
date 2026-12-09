@@ -8,6 +8,7 @@ import (
 	"time"
 )
 
+// failExistingOperationActivationPreflight records and returns a failed activation preflight.
 func (a *setupApp) failExistingOperationActivationPreflight(operationID, reason string) {
 	if a == nil || a.journal == nil {
 		return
@@ -30,6 +31,7 @@ func (a *setupApp) failExistingOperationActivationPreflight(operationID, reason 
 	})
 }
 
+// preflightExistingDeploymentActivation runs the read-only preflight for deployment activation.
 func (a *setupApp) preflightExistingDeploymentActivation(w http.ResponseWriter, r *http.Request) {
 	if a.journal == nil {
 		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable"})
