@@ -129,6 +129,26 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 	masterChain := append(append([]byte(nil), masterLeaf...), intermediateCertificate...)
 
+	authIdentity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceClient,
+		Service: "nats-auth",
+		DeploymentID: deploymentID,
+		NodeID: nodeID,
+	}
+	authRequest, err := pki.GenerateServiceCSR(authIdentity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zeroTestBytes(authRequest.PrivateKeyPEM)
+	authLeaf, err := pki.IssueServiceCertificate(
+		intermediateCertificate, intermediateRequest.PrivateKeyPEM,
+		authRequest.CSRPEM, authIdentity, now,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authChain := append(append([]byte(nil), authLeaf...), intermediateCertificate...)
+
 	dir := t.TempDir()
 	serverCertPath := filepath.Join(dir, "nats-server-chain.pem")
 	serverKeyPath := filepath.Join(dir, "nats-server-key.pem")
@@ -173,11 +193,32 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		authIssuer.Wipe()
 		t.Fatal(err)
 	}
+	authEncryptionKey, err := nkeys.CreateCurveKeys()
+	if err != nil {
+		authIssuer.Wipe()
+		t.Fatal(err)
+	}
+	defer authEncryptionKey.Wipe()
+	authEncryptionKeySeed, err := authEncryptionKey.Seed()
+	if err != nil {
+		authIssuer.Wipe()
+		authEncryptionKey.Wipe()
+		t.Fatal(err)
+	}
+	authEncryptionKeySeed = append([]byte(nil), authEncryptionKeySeed...)
+	defer zeroTestBytes(authEncryptionKeySeed)
+	authXKeyPublicKey, err := authEncryptionKey.PublicKey()
+	if err != nil {
+		authIssuer.Wipe()
+		authEncryptionKey.Wipe()
+		t.Fatal(err)
+	}
 	rendered, err := natsconfig.RenderValidated(
 		deploymentID, nodeID,
 		serverChain, serverRequest.PrivateKeyPEM,
 		masterChain, masterRequest.PrivateKeyPEM,
-		root.CertificatePEM, authIssuerPublicKey, now,
+		authChain, authRequest.PrivateKeyPEM,
+		root.CertificatePEM, authIssuerPublicKey, authXKeyPublicKey, now,
 	)
 	if err != nil {
 		authIssuer.Wipe()
