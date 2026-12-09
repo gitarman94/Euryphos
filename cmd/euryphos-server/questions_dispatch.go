@@ -418,7 +418,15 @@ func (s *Server) listQuestionDispatches(w http.ResponseWriter, r *http.Request) 
 		}
 		return
 	}
-	rows, err := s.db.QueryContext(r.Context(), "SELECT id FROM question_dispatches WHERE question_id=? ORDER BY created_at DESC,id LIMIT 100", questionID)
+	rows, err := s.db.QueryContext(r.Context(), `SELECT qd.id,qd.question_id,qd.question_revision_id,
+		qd.revision_number,qd.refresh_action_revision_id,qd.job_id,j.status,qd.created_by,qd.created_at,
+		qd.fields_json,
+		(SELECT COUNT(*) FROM job_targets t WHERE t.job_id=qd.job_id),
+		(SELECT COUNT(*) FROM job_targets t WHERE t.job_id=qd.job_id
+			AND t.status IN ('succeeded','failed','cancelled','indeterminate','expired')),
+		(SELECT COUNT(*) FROM question_dispatch_answers a WHERE a.dispatch_id=qd.id)
+		FROM question_dispatches qd JOIN jobs j ON j.id=qd.job_id
+		WHERE qd.question_id=? ORDER BY qd.created_at DESC,qd.id LIMIT 100`, questionID)
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "question_dispatch_list_failed"})
 		return
@@ -426,13 +434,17 @@ func (s *Server) listQuestionDispatches(w http.ResponseWriter, r *http.Request) 
 	defer rows.Close()
 	items := make([]map[string]any, 0)
 	for rows.Next() {
-		var dispatchID string
-		if err := rows.Scan(&dispatchID); err != nil {
+		var summary questionDispatchSummary
+		var fieldsJSON string
+		if err := rows.Scan(
+			&summary.ID, &summary.QuestionID, &summary.QuestionRevisionID, &summary.RevisionNumber,
+			&summary.RefreshActionRevision, &summary.JobID, &summary.JobStatus, &summary.CreatedBy,
+			&summary.CreatedAt, &fieldsJSON, &summary.TargetCount, &summary.CompletedCount, &summary.AnswerCount,
+		); err != nil {
 			write(w, http.StatusInternalServerError, response{"error": "question_dispatch_list_failed"})
 			return
 		}
-		summary, err := loadQuestionDispatchSummary(r.Context(), s.db, dispatchID)
-		if err != nil {
+		if err := json.Unmarshal([]byte(fieldsJSON), &summary.Fields); err != nil {
 			write(w, http.StatusInternalServerError, response{"error": "question_dispatch_list_failed"})
 			return
 		}
