@@ -301,24 +301,6 @@ func (a *setupApp) executePKIRevocation(w http.ResponseWriter,r *http.Request) {
 	inventory,err:=a.fetchRemotePKIInventory(client,useSudo)
 	if err!=nil { writeSetupPKIError(w,http.StatusBadGateway,err); return }
 	if err:=a.validatePKIRevocationTarget(client,useSudo,state,record,inventory); err!=nil { writeSetupPKIError(w,http.StatusConflict,err); return }
-	started:=now
-	startAudit := setupPKIRevocationAuditEvent(record, "started", "started", started)
-	if _, err := a.submitMaintenancePKIAudit(startAudit); err != nil {
-		writeSetupPKIError(w,http.StatusServiceUnavailable,errors.New("central Maintenance audit did not accept the start receipt; certificate revocation was not started"))
-		return
-	}
-	if err:=a.revocationJournal.update(record.OperationID,func(current *setupPKIRevocationRecord)error{
-		if current.State!="approved" || !current.ExpiresAt.After(now) { return errors.New("revocation approval changed or expired before execution") }
-		current.State="running"; current.StartedAt=&started
-		current.CentralAuditPhase="started"
-		current.Detail="Central Maintenance accepted the operation start receipt. Remote revocation is running; an interrupted result requires inspection."
-		return nil
-	}); err!=nil {
-		failedAt:=time.Now().UTC()
-		_,_ = a.submitMaintenancePKIAudit(setupPKIRevocationAuditEvent(record,"result","failed",failedAt))
-		writeSetupPKIError(w,http.StatusConflict,errors.New("could not persist the approved revocation start state; no remote revocation was issued"))
-		return
-	}
 	payloadFields:=map[string]any{"slot":record.Slot,"serial_number":record.SerialNumber,
 		"fingerprint_sha256":record.FingerprintSHA256,"expected_crl_number":record.ExpectedCRLNumber,"reason_code":record.ReasonCode}
 	if record.Slot=="endpoint-device" {
@@ -338,6 +320,24 @@ func (a *setupApp) executePKIRevocation(w http.ResponseWriter,r *http.Request) {
 		payloadFields["certificate_chain_pem"]=[]byte(item.CertificateChainPEM)
 	}
 	payload,_:=json.Marshal(payloadFields)
+	started:=now
+	startAudit := setupPKIRevocationAuditEvent(record, "started", "started", started)
+	if _, err := a.submitMaintenancePKIAudit(startAudit); err != nil {
+		writeSetupPKIError(w,http.StatusServiceUnavailable,errors.New("central Maintenance audit did not accept the start receipt; certificate revocation was not started"))
+		return
+	}
+	if err:=a.revocationJournal.update(record.OperationID,func(current *setupPKIRevocationRecord)error{
+		if current.State!="approved" || !current.ExpiresAt.After(now) { return errors.New("revocation approval changed or expired before execution") }
+		current.State="running"; current.StartedAt=&started
+		current.CentralAuditPhase="started"
+		current.Detail="Central Maintenance accepted the operation start receipt. Remote revocation is running; an interrupted result requires inspection."
+		return nil
+	}); err!=nil {
+		failedAt:=time.Now().UTC()
+		_,_ = a.submitMaintenancePKIAudit(setupPKIRevocationAuditEvent(record,"result","failed",failedAt))
+		writeSetupPKIError(w,http.StatusConflict,errors.New("could not persist the approved revocation start state; no remote revocation was issued"))
+		return
+	}
 	output,runErr:=runSetupPKIHelper(client,"revoke-identity",useSudo,payload,64<<10)
 	if runErr!=nil {
 		completedAt:=time.Now().UTC()
