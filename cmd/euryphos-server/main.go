@@ -1386,6 +1386,31 @@ func (s *Server) connectionState(lastSeen sql.NullString) string {
 }
 
 // health reports Server liveness and required dependency status.
+// messagingReady reports whether both the operational Master connection and
+// its isolated auth-callout responder are available for safe messaging.
+func (s *Server) messagingReady() bool {
+	if s == nil || s.natsConn == nil || s.natsAuthConn == nil {
+		return false
+	}
+	return natsMessagingComponentsReady(
+		s.natsConn.IsConnected(),
+		s.natsAuthConn.IsConnected(),
+		s.natsAuthSubscription != nil,
+		s.natsBootstrapSubscription != nil,
+		s.natsAuthIssuerKey != nil,
+		s.natsAuthEncryptionKey != nil,
+		s.natsAuthCalloutClosed,
+	)
+}
+
+// natsMessagingComponentsReady keeps the dual-connection readiness predicate
+// pure so each missing trust-boundary component has a regression case.
+func natsMessagingComponentsReady(masterConnected, responderConnected, callbackSubscribed,
+	bootstrapSubscribed, issuerKeyLoaded, encryptionKeyLoaded, callbackClosed bool) bool {
+	return masterConnected && responderConnected && callbackSubscribed && bootstrapSubscribed &&
+		issuerKeyLoaded && encryptionKeyLoaded && !callbackClosed
+}
+
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
@@ -1395,7 +1420,7 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	}
 	messaging := "disabled"
 	if s.natsConn != nil {
-		if !s.natsConn.IsConnected() {
+		if !s.messagingReady() {
 			write(w, http.StatusServiceUnavailable, response{"status": "degraded", "ready": false, "service": "Euryphos", "runtime": "go", "database": "sqlite", "messaging": "disconnected"})
 			return
 		}
@@ -1422,7 +1447,7 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if !s.natsConn.IsConnected() {
+	if !s.messagingReady() {
 		write(w, http.StatusServiceUnavailable, response{
 			"status": "not_ready", "ready": false, "service": "Euryphos",
 			"database": "sqlite", "messaging": "disconnected",
