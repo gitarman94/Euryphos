@@ -164,13 +164,6 @@ func run() error {
 	var natsConnection *nats.Conn
 	var natsAuthConnection *nats.Conn
 	var natsAuthEncryptionKey nkeys.KeyPair
-	if natsEnabled {
-		natsAuthConnection, natsAuthEncryptionKey, err = loadNATSAuthResponderConnection(defaultDeploymentManifestPath)
-		if err != nil {
-			return fmt.Errorf("EURYPHOS_NATS_ENABLED is true but the isolated auth responder mTLS connection failed: %w", err)
-		}
-		log.Printf("Dedicated NATS auth responder connected with its own mTLS identity")
-	}
 
 	graceSeconds, err := config.Int(ctx, "devices.online_grace_seconds")
 	if err != nil {
@@ -230,6 +223,15 @@ func run() error {
 	}
 	if agentMTLSEnabled && agentMTLSAddr == httpsAddr {
 		return errors.New("EURYPHOS_AGENT_MTLS_LISTEN must use an address separate from the mandatory HTTPS application listener")
+	}
+	if natsEnabled {
+		// Complete all remaining configuration checks before opening the
+		// responder connection, so an early startup failure cannot leak it.
+		natsAuthConnection, natsAuthEncryptionKey, err = loadNATSAuthResponderConnection(defaultDeploymentManifestPath)
+		if err != nil {
+			return fmt.Errorf("EURYPHOS_NATS_ENABLED is true but the isolated auth responder mTLS connection failed: %w", err)
+		}
+		log.Printf("Dedicated NATS auth responder connected with its own mTLS identity")
 	}
 	s := &Server{db: db, natsConn: nil, natsAuthConn: natsAuthConnection,
 		natsAuthEncryptionKey: natsAuthEncryptionKey, dbPath: dbPath,
