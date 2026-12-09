@@ -9,6 +9,7 @@ import (
 	"time"
 )
 
+// markRollbackInputsUnknown marks rollback input capture as unknown after an interrupted request.
 func (a *setupApp) markRollbackInputsUnknown(operationID, reason string) {
 	if a == nil || a.journal == nil {
 		return
@@ -34,6 +35,7 @@ func (a *setupApp) markRollbackInputsUnknown(operationID, reason string) {
 	})
 }
 
+// validateRollbackInputsBaseline validates the baseline required for rollback input capture.
 func validateRollbackInputsBaseline(operation setupOperation, inspection existingOperationActivationInspection) error {
 	record := operation.ExistingOperation
 	if record == nil || record.ActivationBaseline == nil || record.ServiceQuiescedAt == nil {
@@ -52,6 +54,7 @@ func validateRollbackInputsBaseline(operation setupOperation, inspection existin
 	return nil
 }
 
+// captureExistingDeploymentRollbackInputs captures rollback inputs for the approved deployment.
 func (a *setupApp) captureExistingDeploymentRollbackInputs(w http.ResponseWriter, r *http.Request) {
 	if a.journal == nil {
 		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable"})
