@@ -103,6 +103,23 @@ func TestActionDetailAndInstructionRevisionPinCatalogRevision(t *testing.T) {
 		t.Fatalf("Instruction revision pinned action=%q revision=%d id=%q", actionID, actionRevisionNumber, actionRevisionID)
 	}
 
+	instructionRaw := performRequest(t, handler, http.MethodGet,
+		"/api/v1/instructions/"+created.InstructionID, "admin-test-token", "", http.StatusOK)
+	var instructionDetail struct {
+		Revisions []struct {
+			ActionRevisionID string `json:"action_revision_id"`
+			ApprovalRequired *bool `json:"approval_required"`
+		} `json:"revisions"`
+	}
+	if err := json.Unmarshal(instructionRaw, &instructionDetail); err != nil {
+		t.Fatalf("decode Instruction Action revision link: %v", err)
+	}
+	if len(instructionDetail.Revisions) != 1 ||
+		instructionDetail.Revisions[0].ActionRevisionID != actionRevisionID ||
+		instructionDetail.Revisions[0].ApprovalRequired != nil {
+		t.Fatalf("Instruction detail Action revision metadata = %+v", instructionDetail.Revisions)
+	}
+
 	detailRaw := performRequest(t, handler, http.MethodGet, "/api/v1/actions/patch.scan", "admin-test-token", "", http.StatusOK)
 	var detail struct {
 		Action struct {
