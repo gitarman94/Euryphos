@@ -44,6 +44,7 @@ type authUser struct {
 	Disabled     bool
 }
 
+// runResetPasswordCLI runs the local primary administrator password reset command.
 func runResetPasswordCLI() error {
 	passwordBytes, err := io.ReadAll(io.LimitReader(os.Stdin, 1026))
 	if err != nil {
@@ -68,6 +69,7 @@ func runResetPasswordCLI() error {
 	return resetPrimaryAdminPassword(ctx, db, password)
 }
 
+// resetPrimaryAdminPassword resets the primary administrator password and revokes active sessions.
 func resetPrimaryAdminPassword(ctx context.Context, db *sql.DB, password string) error {
 	if err := validatePassword(password); err != nil {
 		return err
@@ -109,6 +111,7 @@ func resetPrimaryAdminPassword(ctx context.Context, db *sql.DB, password string)
 	return nil
 }
 
+// validUsername validates an administrator username.
 func validUsername(username string) bool {
 	if len(username) < 3 || len(username) > 64 {
 		return false
@@ -123,6 +126,7 @@ func validUsername(username string) bool {
 	return true
 }
 
+// validatePassword validates a password against the current password policy.
 func validatePassword(password string) error {
 	if utf8.RuneCountInString(password) < 15 {
 		return errors.New("password must contain at least 15 characters")
@@ -151,6 +155,7 @@ func hashPassword(password string) (string, error) {
 		base64.RawStdEncoding.EncodeToString(derived)), nil
 }
 
+// parseArgon2idHash parses a stored Argon2id password hash.
 func parseArgon2idHash(encoded string) (salt, expected []byte, memoryKiB, timeCost uint32, threads uint8, ok bool) {
 	parts := strings.Split(encoded, "$")
 	if len(parts) != 6 || parts[0] != "" || parts[1] != "argon2id" ||
@@ -188,6 +193,7 @@ func parseArgon2idHash(encoded string) (salt, expected []byte, memoryKiB, timeCo
 	return salt, expected, uint32(memory), uint32(iterations), uint8(parallelism), true
 }
 
+// verifyPassword verifies a password against its stored hash.
 func verifyPassword(encoded, password string) bool {
 	if strings.HasPrefix(encoded, "$argon2id$") {
 		salt, expected, memoryKiB, timeCost, threads, ok := parseArgon2idHash(encoded)
@@ -220,6 +226,7 @@ func verifyPassword(encoded, password string) bool {
 	return subtle.ConstantTimeCompare(actual, expected) == 1
 }
 
+// passwordHashNeedsUpgrade reports whether a password hash needs the current parameters.
 func passwordHashNeedsUpgrade(encoded string) bool {
 	if !strings.HasPrefix(encoded, "$argon2id$") {
 		return true
@@ -251,6 +258,7 @@ func verifyAndUpgradePassword(ctx context.Context, db *sql.DB, userID, encoded, 
 	return true, nil
 }
 
+// pbkdf2SHA256 derives a legacy PBKDF2 password hash for migration.
 func pbkdf2SHA256(password, salt []byte, iterations, keyLength int) []byte {
 	const hashLength = sha256.Size
 	blocks := (keyLength + hashLength - 1) / hashLength
@@ -276,6 +284,7 @@ func pbkdf2SHA256(password, salt []byte, iterations, keyLength int) []byte {
 	return out[:keyLength]
 }
 
+// loginFailures returns recent failed login attempts for a username and address.
 func loginFailures(ctx context.Context, db *sql.DB, r *http.Request, event string) (int, error) {
 	sourceIP := r.RemoteAddr
 	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
@@ -289,6 +298,7 @@ func loginFailures(ctx context.Context, db *sql.DB, r *http.Request, event strin
 	return count, err
 }
 
+// loadUserByUsername loads an administrator account by username.
 func loadUserByUsername(ctx context.Context, db *sql.DB, username string) (authUser, error) {
 	var user authUser
 	var disabled int
@@ -324,6 +334,7 @@ func confirmAuthenticatedUser(ctx context.Context, tx *sql.Tx, userID, passwordH
 	return nil
 }
 
+// setupRequired reports whether the initial administrator setup is still required.
 func setupRequired(ctx context.Context, db *sql.DB) (bool, error) {
 	var users int
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM users").Scan(&users); err != nil {
@@ -331,6 +342,7 @@ func setupRequired(ctx context.Context, db *sql.DB) (bool, error) {
 	}
 	return users == 0, nil
 }
+// completeSetup creates the first administrator and closes initial setup.
 func (s *Server) completeSetup(w http.ResponseWriter, r *http.Request) {
 	remoteHost, _, splitErr := net.SplitHostPort(r.RemoteAddr)
 	remoteIP := net.ParseIP(remoteHost)
@@ -415,6 +427,7 @@ func (s *Server) completeSetup(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusOK, response{"status": "account_created", "next": "sign_in"})
 }
 
+// authSession authenticates a browser session cookie.
 func (s *Server) authSession(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Username string `json:"username"`
@@ -513,6 +526,7 @@ func (s *Server) authSession(w http.ResponseWriter, r *http.Request) {
 }
 
 
+// changeOwnPassword changes the signed-in administrator password and revokes old sessions.
 func (s *Server) changeOwnPassword(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		CurrentPassword string `json:"current_password"`
@@ -605,6 +619,7 @@ func (s *Server) changeOwnPassword(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusOK, response{"status": "password_changed", "sessions_revoked": true})
 }
 
+// setSessionCookies sets the authenticated browser session cookies.
 func (s *Server) setSessionCookies(w http.ResponseWriter, sessionToken, csrfToken string, expires time.Time) {
 	maxAge := int(time.Until(expires).Seconds())
 	if maxAge < 0 {
@@ -618,6 +633,7 @@ func (s *Server) setSessionCookies(w http.ResponseWriter, sessionToken, csrfToke
 	}
 }
 
+// clearSessionCookies clears the browser session cookies.
 func (s *Server) clearSessionCookies(w http.ResponseWriter) {
 	for _, cookie := range []*http.Cookie{
 		{Name: "euryphos_admin_session", Value: "", Path: "/", HttpOnly: true, Secure: s.cookieSecure, SameSite: http.SameSiteStrictMode, MaxAge: -1},
@@ -627,6 +643,7 @@ func (s *Server) clearSessionCookies(w http.ResponseWriter) {
 	}
 }
 
+// adminAuthorization checks whether the session has the required administrator role.
 func (s *Server) adminAuthorization(r *http.Request) (bool, bool) {
 	if s.testAdminToken != "" && bearer(r, s.testAdminToken) {
 		return true, false
@@ -660,6 +677,7 @@ func (s *Server) adminAuthorization(r *http.Request) (bool, bool) {
 	return true, false
 }
 
+// logoutSession revokes the current administrator session.
 func (s *Server) logoutSession(w http.ResponseWriter, r *http.Request) {
 	if sessionCookie, err := r.Cookie("euryphos_admin_session"); err == nil && sessionCookie.Value != "" {
 		userID := sessionUserID(r, s.db)
@@ -686,6 +704,7 @@ func (s *Server) logoutSession(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusOK, response{"status": "logged_out"})
 }
 
+// admin wraps a handler with administrator authentication.
 func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		authorized, csrfFailure := s.adminAuthorization(r)
@@ -703,6 +722,7 @@ func (s *Server) admin(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// requireAdmin requires a valid administrator session for the request.
 func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
 	authorized, csrfFailure := s.adminAuthorization(r)
 	if !authorized {
@@ -718,6 +738,7 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+// listUsers returns administrator accounts with their current status and roles.
 func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.db.QueryContext(r.Context(), `SELECT id,username,display_name,role,disabled,created_at,last_login_at,is_primary
 		FROM users ORDER BY is_primary DESC, username COLLATE NOCASE`)
@@ -748,6 +769,7 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusOK, response{"items": items, "count": len(items)})
 }
 
+// createUser creates an administrator account.
 func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Username    string `json:"username"`
@@ -811,6 +833,7 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusCreated, response{"id": id, "username": in.Username, "display_name": in.DisplayName, "role": in.Role})
 }
 
+// resetUserPassword resets an administrator password and revokes its sessions.
 func (s *Server) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 	targetID := r.PathValue("id")
 	var in struct {
@@ -898,6 +921,7 @@ func (s *Server) resetUserPassword(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusOK, response{"status": "password_reset", "sessions_revoked": true})
 }
 
+// disableUser disables an administrator account and revokes its sessions.
 func (s *Server) disableUser(w http.ResponseWriter, r *http.Request) {
 	targetID := r.PathValue("id")
 	tx, err := s.db.BeginTx(r.Context(), nil)
@@ -973,6 +997,7 @@ func (s *Server) disableUser(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusOK, response{"status": "disabled"})
 }
 
+// updateUserRole updates an administrator role.
 func (s *Server) updateUserRole(w http.ResponseWriter, r *http.Request) {
 	targetID := r.PathValue("id")
 	var in struct {
@@ -1083,6 +1108,7 @@ func (s *Server) updateUserRole(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusOK, response{"status": "role_updated", "role": in.Role, "sessions_revoked": true})
 }
 
+// enableUser enables a disabled administrator account.
 func (s *Server) enableUser(w http.ResponseWriter, r *http.Request) {
 	targetID := r.PathValue("id")
 	tx, err := s.db.BeginTx(r.Context(), nil)
@@ -1145,6 +1171,7 @@ func (s *Server) enableUser(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusOK, response{"status": "enabled"})
 }
 
+// sessionUserID returns the user identifier associated with an authenticated session.
 func sessionUserID(r *http.Request, db *sql.DB) string {
 	cookie, err := r.Cookie("euryphos_admin_session")
 	if err != nil || cookie.Value == "" {
@@ -1161,6 +1188,7 @@ type enrollmentFacts struct {
 	OSVersion string `json:"os_version"`
 }
 
+// normalizeEnrollmentFacts normalizes Agent enrollment facts before storing them.
 func normalizeEnrollmentFacts(in *enrollmentFacts) error {
 	if in == nil {
 		return errors.New("enrollment facts are required")
@@ -1213,6 +1241,7 @@ func (s *Server) createEnrolledDevice(
 	return deviceID, deviceToken, "", nil
 }
 
+// enroll enrolls a new device and issues its device identity.
 func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
 	var in enrollmentFacts
 	if !decode(w, r, &in) {
