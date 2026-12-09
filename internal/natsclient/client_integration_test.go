@@ -98,7 +98,6 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 		big.NewInt(1), now.Add(-time.Minute), now.Add(24*time.Hour),
 	)
 	if err != nil { t.Fatal(err) }
-	currentCRL := initialCRL
 
 	dir := t.TempDir()
 	serverCertPath := filepath.Join(dir, "server.crt")
@@ -240,7 +239,7 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 		ClientPrivateKeyPEM: clientRequest.PrivateKeyPEM,
 		TrustedRootsPEM: root.CertificatePEM,
 		ReadRevocationMaterial: func() ([]byte, []byte, error) {
-			return intermediateCertificate, currentCRL, nil
+			return intermediateCertificate, initialCRL, nil
 		},
 	}
 	connection, err := ConnectAndProbe(clientConfig)
@@ -273,13 +272,14 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 		big.NewInt(2), now.Add(-time.Minute), now.Add(24*time.Hour),
 	)
 	if err != nil { t.Fatal(err) }
-	currentCRL = revokedBrokerCRL
-	if rejected, err := ConnectAndProbe(clientConfig); err == nil {
+	revokedBrokerConfig := clientConfig
+	revokedBrokerConfig.ReadRevocationMaterial = func() ([]byte, []byte, error) {
+		return intermediateCertificate, revokedBrokerCRL, nil
+	}
+	if rejected, err := ConnectAndProbe(revokedBrokerConfig); err == nil {
 		if rejected != nil { rejected.Close() }
 		t.Fatal("Master accepted a NATS broker certificate revoked by the current CRL")
 	}
-	currentCRL = initialCRL
-
 	clientLeafBlock, _ := pem.Decode(clientLeaf)
 	clientLeafCertificate, err := x509.ParseCertificate(clientLeafBlock.Bytes)
 	if err != nil { t.Fatal(err) }
@@ -293,12 +293,14 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 		big.NewInt(3), now.Add(-time.Minute), now.Add(24*time.Hour),
 	)
 	if err != nil { t.Fatal(err) }
-	currentCRL = revokedMasterCRL
-	if rejected, err := ConnectAndProbe(clientConfig); err == nil {
+	revokedMasterConfig := clientConfig
+	revokedMasterConfig.ReadRevocationMaterial = func() ([]byte, []byte, error) {
+		return intermediateCertificate, revokedMasterCRL, nil
+	}
+	if rejected, err := ConnectAndProbe(revokedMasterConfig); err == nil {
 		if rejected != nil { rejected.Close() }
 		t.Fatal("Master used its own client certificate after it was listed as revoked")
 	}
-	currentCRL = initialCRL
 	defer connection.Close()
 
 	// The Master native-mTLS connection acts as the auth-callout responder
