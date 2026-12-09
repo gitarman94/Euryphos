@@ -169,7 +169,6 @@ func TestActionCatalogMigrationIsIdempotent(t *testing.T) {
 	if actions != len(builtInActionDescriptors) || revisions != len(builtInActionDescriptors) || schemaVersion < 26 {
 		t.Fatalf("repeat migration actions=%d revisions=%d schema=%d; want %d/%d/at least 26", actions, revisions, schemaVersion, len(builtInActionDescriptors), len(builtInActionDescriptors))
 	}
-	var linkedColumn sql.NullString
 	rows, err := db.Query("PRAGMA table_info(instruction_revisions)")
 	if err != nil { t.Fatal(err) }
 	found := false
@@ -186,6 +185,6 @@ func TestActionCatalogMigrationIsIdempotent(t *testing.T) {
 	if err := rows.Err(); err != nil { rows.Close(); t.Fatal(err) }
 	if err := rows.Close(); err != nil { t.Fatal(err) }
 	if !found {
-		t.Fatalf("instruction_revisions.action_revision_id is absent (placeholder=%v)", linkedColumn.Valid)
+		t.Fatal("instruction_revisions.action_revision_id is absent")
 	}
 }
