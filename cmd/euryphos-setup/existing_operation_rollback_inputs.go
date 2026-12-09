@@ -114,6 +114,7 @@ printf '__EURYPHOS_ROLLBACK_INPUTS_CONFIG_SIZE__=%s\n' "$config_size"
 printf '__EURYPHOS_ROLLBACK_INPUTS_CONFIG_SHA256__=%s\n' "$config_actual_sha"
 printf '__EURYPHOS_ROLLBACK_INPUTS_AT__=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)"`
 
+// calculateExistingOperationRollbackInputsReceiptDigest calculates the digest of the captured rollback inputs.
 func calculateExistingOperationRollbackInputsReceiptDigest(
 	operation setupOperation,
 	receipt existingOperationRollbackInputsReceipt,
@@ -152,6 +153,7 @@ func calculateExistingOperationRollbackInputsReceiptDigest(
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// recordExistingOperationRollbackInputs records the verified rollback input receipt.
 func recordExistingOperationRollbackInputs(
 	operation *setupOperation,
 	receipt existingOperationRollbackInputsReceipt,
@@ -257,6 +259,7 @@ printf '__EURYPHOS_ROLLBACK_INPUTS_UNIT_SHA256__=%s\\n' "$unit_actual_sha"
 printf '__EURYPHOS_ROLLBACK_INPUTS_CONFIG_SIZE__=%s\\n' "$config_size"
 printf '__EURYPHOS_ROLLBACK_INPUTS_CONFIG_SHA256__=%s\\n' "$config_actual_sha"`
 
+// buildExistingOperationRollbackInputsInspectCommand builds the remote command that inspects rollback inputs.
 func buildExistingOperationRollbackInputsInspectCommand(operation setupOperation, useSudo bool) (string, error) {
 	if operation.Kind != "existing_operation" || operation.ExistingOperation == nil ||
 		operation.ExistingOperation.ActivationBaseline == nil ||
@@ -276,6 +279,7 @@ func buildExistingOperationRollbackInputsInspectCommand(operation setupOperation
 		existingOperationRollbackInputsInspectScript + "\\nEURYPHOS_ROLLBACK_INPUTS_INSPECT", nil
 }
 
+// inspectRemoteExistingOperationRollbackInputs inspects rollback inputs on the remote target.
 func inspectRemoteExistingOperationRollbackInputs(
 	client *ssh.Client,
 	operation setupOperation,
@@ -332,6 +336,7 @@ func inspectRemoteExistingOperationRollbackInputs(
 	return receipt, nil
 }
 
+// buildExistingOperationRollbackInputsCommand builds the remote command that captures rollback inputs.
 func buildExistingOperationRollbackInputsCommand(operation setupOperation, nonce string, useSudo bool) (string, error) {
 	if operation.Kind != "existing_operation" || operation.ExistingOperation == nil ||
 		operation.Status != setupOperationApproved || operation.RequiresInspection ||
@@ -355,6 +360,7 @@ func buildExistingOperationRollbackInputsCommand(operation setupOperation, nonce
 		existingOperationRollbackInputsScript + "\nEURYPHOS_ROLLBACK_INPUTS", nil
 }
 
+// captureExistingOperationRollbackInputs captures and verifies rollback inputs on the remote target.
 func captureExistingOperationRollbackInputs(
 	client *ssh.Client,
 	operation setupOperation,
