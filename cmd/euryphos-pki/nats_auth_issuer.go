@@ -5,6 +5,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/gitarman94/euryphos/internal/pki"
 	"github.com/nats-io/nkeys"
@@ -100,6 +101,50 @@ func loadOrCreateNATSAuthXKeyPublicKey(store *pki.ProtectedStore) (string, error
 		return "", fmt.Errorf("store dedicated NATS auth-callout XKey seed: %w", err)
 	}
 	return publicKey, nil
+}
+
+// loadNATSAuthResponderMaterial validates and loads the distinct static
+// auth-callout responder identity. Its private key is never the Master
+// application key and is stored in its own protected service slot.
+func loadNATSAuthResponderMaterial(
+	store *pki.ProtectedStore,
+	deploymentID, nodeID string,
+	trustBundlePEM, crlPEM []byte,
+	now time.Time,
+) (certificatePEM, privateKeyPEM []byte, xkeyPublicKey string, err error) {
+	if store == nil {
+		return nil, nil, "", errors.New("protected PKI store is required for the NATS auth-callout responder")
+	}
+	if now.IsZero() {
+		return nil, nil, "", errors.New("NATS auth-callout responder validation time is required")
+	}
+	identity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceClient,
+		Service: "nats-auth",
+		DeploymentID: deploymentID,
+		NodeID: nodeID,
+	}
+	privateKeyPEM, err = store.ReadIdentityKey(identity)
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("read protected NATS auth-callout responder key: %w", err)
+	}
+	certificatePEM, err = store.ReadIdentityCertificate(identity)
+	if err != nil {
+		zero(privateKeyPEM)
+		return nil, nil, "", fmt.Errorf("read protected NATS auth-callout responder certificate: %w", err)
+	}
+	if _, _, err := pki.ValidateIdentityCertificateWithCRL(
+		certificatePEM, privateKeyPEM, trustBundlePEM, crlPEM, identity, now,
+	); err != nil {
+		zero(privateKeyPEM)
+		return nil, nil, "", fmt.Errorf("validate NATS auth-callout responder certificate and key: %w", err)
+	}
+	xkeyPublicKey, err = loadOrCreateNATSAuthXKeyPublicKey(store)
+	if err != nil {
+		zero(privateKeyPEM)
+		return nil, nil, "", fmt.Errorf("load protected NATS auth-callout XKey: %w", err)
+	}
+	return certificatePEM, privateKeyPEM, xkeyPublicKey, nil
 }
 
 // loadNATSAuthXKey loads the protected NATS auth-callout Curve KeyPair for
