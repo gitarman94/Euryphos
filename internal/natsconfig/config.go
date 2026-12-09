@@ -127,7 +127,6 @@ func render(deploymentID, nodeID, authIssuerPublicKey, authXKeyPublicKey string)
 	if !nkeys.IsValidPublicAccountKey(authIssuerPublicKey) {
 		return nil, errors.New("NATS auth-callout issuer must be a valid dedicated account public NKey")
 	}
-	masterUser := "spiffe://euryphos/" + deploymentID + "/" + nodeID + "/master"
 	authUser := "spiffe://euryphos/" + deploymentID + "/" + nodeID + "/nats-auth"
 
 	var b strings.Builder
