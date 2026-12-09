@@ -42,6 +42,7 @@ type intermediateInstallOutput struct {
 	Installed bool `json:"installed"`
 }
 
+// createOfflineRoot creates the offline root CA material for the deployment.
 func (a *setupApp) createOfflineRoot(w http.ResponseWriter, r *http.Request) {
 	var request createOfflineRootRequest
 	defer func() { request.Passphrase = ""; request.ConfirmPassphrase = "" }()
@@ -75,6 +76,7 @@ func (a *setupApp) createOfflineRoot(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// signOfflineIntermediate signs the intermediate CA request using the offline root.
 func (a *setupApp) signOfflineIntermediate(w http.ResponseWriter, r *http.Request) {
 	var request signIntermediateRequest
 	defer func() { request.Passphrase = "" }()
@@ -133,6 +135,7 @@ func (a *setupApp) signOfflineIntermediate(w http.ResponseWriter, r *http.Reques
 	})
 }
 
+// createIntermediatePKICSR creates a certificate request for the intermediate CA.
 func (a *setupApp) createIntermediatePKICSR(w http.ResponseWriter, r *http.Request) {
 	var empty struct{}
 	if err := decodeSetupPKIJSON(r.Body, &empty); err != nil {
@@ -158,6 +161,7 @@ func (a *setupApp) createIntermediatePKICSR(w http.ResponseWriter, r *http.Reque
 	writeSetupPKIJSON(w, http.StatusOK, intermediateCSROutput{CSRPEM: string(csr)})
 }
 
+// installIntermediatePKI installs and verifies the intermediate CA on the target.
 func (a *setupApp) installIntermediatePKI(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		CAChainPEM string `json:"ca_chain_pem"`
