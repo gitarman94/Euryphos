@@ -146,6 +146,25 @@ func TestActionDeploymentActivationFailsClosedForPayloadAndApprovalRequirements(
 			}
 		})
 	}
+	// An explicitly configured Action approval requirement is honored even for
+	// an otherwise read-only Action Deployment.
+	var inventoryRevision string
+	if err := db.QueryRow("SELECT id FROM action_revisions WHERE action_id='inventory.refresh' AND revision_number=1").Scan(&inventoryRevision); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE action_revisions SET approval_required=1 WHERE id=?", inventoryRevision); err != nil {
+		t.Fatal(err)
+	}
+	planned := performRequest(t, handler, http.MethodPost,
+		"/api/v1/actions/inventory.refresh/deployments", "admin-test-token",
+		"{\"revision_number\":1,\"device_ids\":[\"action-deployment-gated\"]}", http.StatusCreated)
+	deploymentID := readJSONText(t, planned, "deployment_id")
+	raw := performRequest(t, handler, http.MethodPost,
+		"/api/v1/deployments/"+deploymentID+"/activate", "admin-test-token", "{}", http.StatusConflict)
+	if readJSONText(t, raw, "error") != "action_approval_required" {
+		t.Fatalf("explicit Action approval requirement was ignored: %s", raw)
+	}
+
 	var jobCount, dispatchCount int
 	if err := db.QueryRow("SELECT count(*) FROM jobs").Scan(&jobCount); err != nil {
 		t.Fatal(err)
