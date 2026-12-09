@@ -98,7 +98,7 @@ func TestNewTLSConfigUsesRoutingSNIAndMandatoryIdentityVerifier(t *testing.T) {
 func TestNewTLSConfigSupportsDedicatedNATSAuthResponderIdentity(t *testing.T) {
 	material := makeClientMaterialForService(t, "deployment-01", "master-01", "nats-auth")
 	brokerURI := "spiffe://euryphos/deployment-01/nats-01/nats"
-	config, err := NewTLSConfig(Config{
+	clientConfig := Config{
 		DeploymentID: "deployment-01",
 		NodeID: "master-01",
 		ClientService: "nats-auth",
@@ -109,26 +109,27 @@ func TestNewTLSConfigSupportsDedicatedNATSAuthResponderIdentity(t *testing.T) {
 		ClientPrivateKeyPEM: material.privateKey,
 		TrustedRootsPEM: material.roots,
 		ReadRevocationMaterial: func() ([]byte, []byte, error) { return material.issuer, material.crl, nil },
-	})
+	}
+	tlsConfig, err := NewTLSConfig(clientConfig)
 	if err != nil {
 		t.Fatalf("valid dedicated NATS auth responder identity rejected: %v", err)
 	}
-	if len(config.Certificates) != 1 {
+	if len(tlsConfig.Certificates) != 1 {
 		t.Fatal("NATS auth responder TLS configuration omitted its client certificate")
 	}
 
 	masterMaterial := makeClientMaterial(t, "deployment-01", "master-01")
-	config.ClientCertificatePEM = masterMaterial.certificate
-	config.ClientPrivateKeyPEM = masterMaterial.privateKey
-	config.TrustedRootsPEM = masterMaterial.roots
-	config.ReadRevocationMaterial = func() ([]byte, []byte, error) {
+	clientConfig.ClientCertificatePEM = masterMaterial.certificate
+	clientConfig.ClientPrivateKeyPEM = masterMaterial.privateKey
+	clientConfig.TrustedRootsPEM = masterMaterial.roots
+	clientConfig.ReadRevocationMaterial = func() ([]byte, []byte, error) {
 		return masterMaterial.issuer, masterMaterial.crl, nil
 	}
-	if _, err := NewTLSConfig(config); err == nil {
+	if _, err := NewTLSConfig(clientConfig); err == nil {
 		t.Fatal("Master application certificate was accepted as the separate auth responder identity")
 	}
-	config.ClientService = "unexpected"
-	if _, err := NewTLSConfig(config); err == nil {
+	clientConfig.ClientService = "unexpected"
+	if _, err := NewTLSConfig(clientConfig); err == nil {
 		t.Fatal("unsupported NATS client service identity was accepted")
 	}
 }
