@@ -368,6 +368,7 @@ func (s *Server) startNATSAuthCalloutWithIssuer(issuer nkeys.KeyPair) error {
 			return nil
 		},
 		DeviceAuthenticator: s.authenticateNATSDevice,
+		MasterAuthenticator: s.authenticateNATSMaster,
 	})
 	if err != nil {
 		issuer.Wipe()
@@ -479,6 +480,159 @@ func (s *Server) stopNATSAuthCallout() {
 		s.natsAuthIssuerKey.Wipe()
 		s.natsAuthIssuerKey = nil
 	}
+}
+
+// authenticateNATSMaster identifies and authorizes the Master application
+// certificate through the callout. Non-Master device certificates return
+// (false, nil) so they continue through the separately scoped device path.
+func (s *Server) authenticateNATSMaster(ctx context.Context, chain []*x509.Certificate) (bool, error) {
+	if len(chain) == 0 || chain[0] == nil || !masterNATSCertificateCandidate(chain[0]) {
+		return false, nil
+	}
+	if ctx == nil {
+		return true, errors.New("Master NATS authorization context is required")
+	}
+	if err := ctx.Err(); err != nil {
+		return true, err
+	}
+	if len(chain) != 2 || chain[1] == nil {
+		return true, errors.New("Master NATS certificate chain must contain exactly one leaf and its direct issuer")
+	}
+
+	identity, err := s.masterNATSIdentityFromManifest()
+	if err != nil {
+		return true, fmt.Errorf("load expected Master NATS identity: %w", err)
+	}
+	if err := validateMasterNATSCertificateIdentity(chain[0], identity); err != nil {
+		return true, err
+	}
+	issuerPEM, crlPEM, err := s.currentDeviceMTLSRevocationMaterial()
+	if err != nil {
+		return true, fmt.Errorf("load current Master NATS issuer and CRL: %w", err)
+	}
+	installedIssuer, err := parseSingleCertificate(issuerPEM)
+	if err != nil {
+		return true, fmt.Errorf("parse installed Master NATS CRL issuer: %w", err)
+	}
+	if !bytes.Equal(installedIssuer.Raw, chain[1].Raw) {
+		return true, errors.New("Master NATS certificate chain does not use the currently installed direct issuer")
+	}
+	leafPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: chain[0].Raw})
+	if _, err := pki.ValidateCertificateRevocation(leafPEM, issuerPEM, crlPEM, time.Now().UTC()); err != nil {
+		return true, fmt.Errorf("Master NATS application certificate failed current CRL validation: %w", err)
+	}
+	installedChainPEM, err := s.readInstalledMasterNATSCertificate(identity)
+	if err != nil {
+		return true, fmt.Errorf("read current protected Master NATS application certificate: %w", err)
+	}
+	installedLeaf, err := parseSingleCertificate(installedChainPEM)
+	if err != nil {
+		return true, fmt.Errorf("parse current protected Master NATS application certificate: %w", err)
+	}
+	if !bytes.Equal(installedLeaf.Raw, chain[0].Raw) {
+		return true, errors.New("Master NATS certificate does not match the currently installed application identity")
+	}
+	if err := ctx.Err(); err != nil {
+		return true, err
+	}
+	return true, nil
+}
+
+// masterNATSCertificateCandidate reserves the Master SPIFFE URI namespace for
+// the Master callback. A mismatched deployment/node value remains a Master
+// candidate and is denied instead of being reinterpreted as a device.
+func masterNATSCertificateCandidate(leaf *x509.Certificate) bool {
+	if leaf == nil || len(leaf.URIs) != 1 || leaf.URIs[0] == nil {
+		return false
+	}
+	uri := leaf.URIs[0]
+	return uri.Scheme == "spiffe" && uri.Host == "euryphos" && strings.HasSuffix(uri.Path, "/master")
+}
+
+// validateMasterNATSCertificateIdentity enforces the exact internal-service
+// certificate profile and the deployment/node-bound Master SPIFFE identity.
+func validateMasterNATSCertificateIdentity(leaf *x509.Certificate, identity pki.Identity) error {
+	if leaf == nil {
+		return errors.New("Master NATS certificate leaf is required")
+	}
+	if err := identity.Validate(); err != nil {
+		return fmt.Errorf("expected Master NATS identity is invalid: %w", err)
+	}
+	if identity.Purpose != pki.PurposeInternalServiceClient || identity.Service != "master" {
+		return errors.New("expected identity is not the Master internal-service client profile")
+	}
+	expectedURI := "spiffe://euryphos/" + identity.DeploymentID + "/" + identity.NodeID + "/master"
+	if leaf.Subject.CommonName != "Euryphos master internal_service_client" ||
+		leaf.IsCA || !leaf.BasicConstraintsValid ||
+		leaf.KeyUsage != x509.KeyUsageDigitalSignature ||
+		len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != x509.ExtKeyUsageClientAuth ||
+		len(leaf.DNSNames) != 0 || len(leaf.IPAddresses) != 0 ||
+		len(leaf.URIs) != 1 || leaf.URIs[0] == nil || leaf.URIs[0].String() != expectedURI {
+		return errors.New("Master NATS certificate does not match the required client identity profile")
+	}
+	return nil
+}
+
+// masterNATSIdentityFromManifest reads and validates the protected deployment
+// manifest before deriving the expected Master service identity.
+func (s *Server) masterNATSIdentityFromManifest() (pki.Identity, error) {
+	path := defaultDeploymentManifestPath
+	if s != nil && strings.TrimSpace(s.deploymentManifestPath) != "" {
+		path = strings.TrimSpace(s.deploymentManifestPath)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return pki.Identity{}, fmt.Errorf("inspect deployment manifest: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() <= 0 || info.Size() > 1<<20 {
+		return pki.Identity{}, errors.New("deployment manifest is not a protected regular file")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return pki.Identity{}, fmt.Errorf("read deployment manifest: %w", err)
+	}
+	var manifest deploymentManifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return pki.Identity{}, fmt.Errorf("decode deployment manifest: %w", err)
+	}
+	if err := manifest.validate(); err != nil {
+		return pki.Identity{}, fmt.Errorf("validate deployment manifest: %w", err)
+	}
+	return pki.Identity{
+		Purpose: pki.PurposeInternalServiceClient,
+		Service: "master",
+		DeploymentID: manifest.DeploymentID,
+		NodeID: manifest.MasterNodeID,
+	}, nil
+}
+
+// readInstalledMasterNATSCertificate reads only the public certificate chain
+// from the protected Master service slot. The server process never reads its
+// private key as part of auth-callout authorization.
+func (s *Server) readInstalledMasterNATSCertificate(identity pki.Identity) ([]byte, error) {
+	serviceGroup, err := user.LookupGroup("euryphos")
+	if err != nil {
+		return nil, fmt.Errorf("look up Euryphos service group for Master NATS identity: %w", err)
+	}
+	serviceGID, err := strconv.ParseUint(serviceGroup.Gid, 10, 32)
+	if err != nil {
+		return nil, errors.New("Euryphos service group has an invalid numeric ID")
+	}
+	natsGroup, err := user.LookupGroup("nats")
+	if err != nil {
+		return nil, fmt.Errorf("look up NATS service group for protected PKI access: %w", err)
+	}
+	natsGID, err := strconv.ParseUint(natsGroup.Gid, 10, 32)
+	if err != nil {
+		return nil, errors.New("NATS service group has an invalid numeric ID")
+	}
+	store, err := pki.NewProtectedStoreWithServiceGroups(
+		pki.SystemPKIRoot, 0, 0, uint32(serviceGID), uint32(natsGID),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("configure protected PKI store for Master NATS authorization: %w", err)
+	}
+	return store.ReadIdentityCertificate(identity)
 }
 
 // authenticateNATSDevice authenticates a device certificate for NATS access.
