@@ -7,6 +7,7 @@ import (
 	"time"
 )
 
+// validateActivationInspectionBeforeQuiescence validates activation state before stopping the deployment service.
 func validateActivationInspectionBeforeQuiescence(
 	operation setupOperation,
 	inspection existingOperationActivationInspection,
@@ -46,6 +47,7 @@ func validateActivationInspectionBeforeQuiescence(
 	return nil
 }
 
+// markServiceQuiescenceUnknown marks service quiescence as unknown after an interrupted request.
 func (a *setupApp) markServiceQuiescenceUnknown(operationID, reason string) {
 	if a == nil || a.journal == nil {
 		return
@@ -71,6 +73,7 @@ func (a *setupApp) markServiceQuiescenceUnknown(operationID, reason string) {
 	})
 }
 
+// quiesceExistingDeploymentService quiesces the approved deployment service.
 func (a *setupApp) quiesceExistingDeploymentService(w http.ResponseWriter, r *http.Request) {
 	if a.journal == nil {
 		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable"})
