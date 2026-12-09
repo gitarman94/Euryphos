@@ -3,6 +3,7 @@ package natsauth
 import (
 	"context"
 	"crypto/ed25519"
+	"errors"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
