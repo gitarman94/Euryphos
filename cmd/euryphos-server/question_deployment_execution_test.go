@@ -49,8 +49,7 @@ func TestQuestionDeploymentActivationUsesPinnedInventoryDispatch(t *testing.T) {
 		{"SELECT count(*) FROM job_target_sources WHERE job_id=?", &sourceCount},
 		{"SELECT count(*) FROM job_group_targets WHERE job_id=?", &groupCount},
 		{"SELECT count(*) FROM nats_message_outbox WHERE job_id=?", &outboxCount},
-		{"SELECT count(*) FROM question_dispatch_answers WHERE dispatch_id=?", &answerCount},
-	}[:4] {
+	} {
 		if err := db.QueryRow(item.query, jobID).Scan(item.dst); err != nil {
 			t.Fatal(err)
 		}
