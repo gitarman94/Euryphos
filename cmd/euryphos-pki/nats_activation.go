@@ -81,6 +81,9 @@ func runActivateNATS(args []string) error {
 	if err != nil {
 		return err
 	}
+	readRevocationMaterial := func() ([]byte, []byte, error) {
+		return store.ReadCurrentRevocationMaterial()
+	}
 	serverKey, err := store.ReadIdentityKey(identity)
 	if err != nil {
 		return fmt.Errorf("read protected NATS server key: %w", err)
@@ -127,6 +130,7 @@ func runActivateNATS(args []string) error {
 		ClientCertificatePEM: clientCertificate,
 		ClientPrivateKeyPEM: clientKey,
 		TrustedRootsPEM: trustBundle,
+		ReadRevocationMaterial: readRevocationMaterial,
 	}); err != nil {
 		return fmt.Errorf("validate Master-to-NATS client identity: %w", err)
 	}
@@ -159,7 +163,7 @@ func runActivateNATS(args []string) error {
 		return fmt.Errorf("inspect NATS activation journal: %w", err)
 	}
 	if enabled == "enabled" && active == "active" {
-		if err := probeNATSUntilReady(identity, clientCertificate, clientKey, trustBundle, 2*time.Second); err != nil {
+		if err := probeNATSUntilReady(identity, clientCertificate, clientKey, trustBundle, readRevocationMaterial, 2*time.Second); err != nil {
 			return fmt.Errorf("NATS is already enabled and active but its authenticated probe failed: %w", err)
 		}
 		return json.NewEncoder(os.Stdout).Encode(natsActivationReceipt{
@@ -198,7 +202,7 @@ func runActivateNATS(args []string) error {
 	if err := runNATSSystemctl("start", natsActivationService); err != nil {
 		return rollback(fmt.Errorf("start NATS service: %w", err))
 	}
-	if err := probeNATSUntilReady(identity, clientCertificate, clientKey, trustBundle, natsActivationTimeout); err != nil {
+	if err := probeNATSUntilReady(identity, clientCertificate, clientKey, trustBundle, readRevocationMaterial, natsActivationTimeout); err != nil {
 		return rollback(fmt.Errorf("NATS did not pass its authenticated mTLS/authorization probe: %w", err))
 	}
 	if err := runNATSSystemctl("enable", natsActivationService); err != nil {
@@ -375,7 +379,7 @@ func runNATSSystemctl(args ...string) error {
 }
 
 // probeNATSUntilReady waits until the NATS listener accepts the expected TLS identity.
-func probeNATSUntilReady(identity pki.Identity, clientCertificate, clientKey, trustBundle []byte, timeout time.Duration) error {
+func probeNATSUntilReady(identity pki.Identity, clientCertificate, clientKey, trustBundle []byte, readRevocationMaterial func() ([]byte, []byte, error), timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	var lastErr error
 	for {
@@ -386,6 +390,7 @@ func probeNATSUntilReady(identity pki.Identity, clientCertificate, clientKey, tr
 			ClientCertificatePEM: clientCertificate,
 			ClientPrivateKeyPEM: clientKey,
 			TrustedRootsPEM: trustBundle,
+			ReadRevocationMaterial: readRevocationMaterial,
 		})
 		if err == nil {
 			connection.Close()
