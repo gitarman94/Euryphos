@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"encoding/pem"
 	"crypto/x509"
+	"math/big"
 	"net/url"
 	"testing"
 	"time"
@@ -11,7 +12,16 @@ import (
 	"github.com/gitarman94/euryphos/internal/pki"
 )
 
-func makeClientMaterial(t *testing.T, deploymentID, nodeID string) ([]byte, []byte, []byte) {
+type natsClientTestMaterial struct {
+	certificate []byte
+	privateKey  []byte
+	roots       []byte
+	issuer      []byte
+	issuerKey   []byte
+	crl         []byte
+}
+
+func makeClientMaterial(t *testing.T, deploymentID, nodeID string) natsClientTestMaterial {
 	t.Helper()
 	now := time.Now().UTC().Truncate(time.Second)
 	root, err := pki.GenerateRootCA(now)
@@ -26,17 +36,47 @@ func makeClientMaterial(t *testing.T, deploymentID, nodeID string) ([]byte, []by
 	leaf, err := pki.IssueServiceCertificate(intermediateCertificate, intermediateRequest.PrivateKeyPEM, request.CSRPEM, identity, now)
 	if err != nil { t.Fatal(err) }
 	chain := append(append([]byte(nil), leaf...), intermediateCertificate...)
-	return chain, request.PrivateKeyPEM, root.CertificatePEM
+	crl, err := pki.CreateCertificateRevocationList(
+		intermediateCertificate, intermediateRequest.PrivateKeyPEM, nil,
+		big.NewInt(1), now.Add(-time.Minute), now.Add(24*time.Hour),
+	)
+	if err != nil { t.Fatal(err) }
+	return natsClientTestMaterial{
+		certificate: chain, privateKey: request.PrivateKeyPEM,
+		roots: root.CertificatePEM, issuer: intermediateCertificate,
+		issuerKey: intermediateRequest.PrivateKeyPEM, crl: crl,
+	}
+}
+
+func makeBrokerChainFromIssuer(t *testing.T, deploymentID, nodeID string, issuerPEM, issuerKey []byte, now time.Time) []*x509.Certificate {
+	t.Helper()
+	identity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceServer, Service: "nats",
+		DeploymentID: deploymentID, NodeID: nodeID,
+		DNSNames: []string{"nats.example.test"},
+	}
+	request, err := pki.GenerateServiceCSR(identity)
+	if err != nil { t.Fatal(err) }
+	leafPEM, err := pki.IssueServiceCertificate(issuerPEM, issuerKey, request.CSRPEM, identity, now)
+	if err != nil { t.Fatal(err) }
+	leafBlock, _ := pem.Decode(leafPEM)
+	leaf, err := x509.ParseCertificate(leafBlock.Bytes)
+	if err != nil { t.Fatal(err) }
+	issuerBlock, _ := pem.Decode(issuerPEM)
+	issuer, err := x509.ParseCertificate(issuerBlock.Bytes)
+	if err != nil { t.Fatal(err) }
+	return []*x509.Certificate{leaf, issuer}
 }
 
 func TestNewTLSConfigUsesRoutingSNIAndMandatoryIdentityVerifier(t *testing.T) {
-	certificate, key, roots := makeClientMaterial(t, "deployment-01", "master-01")
+	material := makeClientMaterial(t, "deployment-01", "master-01")
 	brokerURI := "spiffe://euryphos/deployment-01/nats-01/nats"
 	config, err := NewTLSConfig(Config{
 		DeploymentID:"deployment-01", NodeID:"master-01",
 		ServerURL:"tls://192.0.2.10:4222", ServerName:"nats.example.test",
 		BrokerIdentities:[]string{brokerURI},
-		ClientCertificatePEM:certificate, ClientPrivateKeyPEM:key, TrustedRootsPEM:roots,
+		ClientCertificatePEM:material.certificate, ClientPrivateKeyPEM:material.privateKey, TrustedRootsPEM:material.roots,
+		ReadRevocationMaterial: func() ([]byte, []byte, error) { return material.issuer, material.crl, nil },
 	})
 	if err != nil { t.Fatal(err) }
 	if config.MinVersion != tls.VersionTLS13 || config.MaxVersion != tls.VersionTLS13 {
@@ -47,7 +87,7 @@ func TestNewTLSConfigUsesRoutingSNIAndMandatoryIdentityVerifier(t *testing.T) {
 	}
 	if config.ServerName != "nats.example.test" { t.Fatalf("TLS SNI = %q", config.ServerName) }
 	if config.InsecureSkipVerify { t.Fatal("private Master-to-NATS TLS must retain standard certificate verification") }
-	if config.VerifyConnection == nil { t.Fatal("mandatory broker identity verifier is missing") }
+	if config.VerifyConnection == nil { t.Fatal("mandatory broker identity and CRL verifier is missing") }
 	if config.RootCAs == nil || len(config.Certificates) != 1 { t.Fatal("TLS config is missing trusted roots or Master client certificate") }
 }
 
@@ -108,8 +148,8 @@ func TestValidateEndpointSupportsPrivateRemoteNATSEndpoints(t *testing.T) {
 }
 
 func TestParseTrustBundleRejectsGarbage(t *testing.T) {
-	_, _, roots := makeClientMaterial(t, "deployment-01", "master-01")
-	if _, err := parseTrustBundle(append(append([]byte(nil), roots...), []byte("garbage")...)); err == nil { t.Fatal("garbage appended to trust bundle was accepted") }
+	material := makeClientMaterial(t, "deployment-01", "master-01")
+	if _, err := parseTrustBundle(append(append([]byte(nil), material.roots...), []byte("garbage")...)); err == nil { t.Fatal("garbage appended to trust bundle was accepted") }
 	if _, err := parseTrustBundle([]byte("not a certificate")); err == nil { t.Fatal("invalid trust bundle accepted") }
 }
 
@@ -142,3 +182,95 @@ func TestEndpointURLRoundTrips(t *testing.T) {
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Hostname() != "nats.example.test" { t.Fatalf("endpoint did not round-trip: %q %v", raw, err) }
 }
+
+func TestNewTLSConfigRequiresCurrentCRLAndRejectsRevokedMasterIdentity(t *testing.T) {
+	material := makeClientMaterial(t, "deployment-01", "master-01")
+	base := Config{
+		DeploymentID: "deployment-01", NodeID: "master-01",
+		ServerURL: "tls://192.0.2.10:4222", ServerName: "nats.example.test",
+		BrokerIdentities: []string{"spiffe://euryphos/deployment-01/nats-01/nats"},
+		ClientCertificatePEM: material.certificate,
+		ClientPrivateKeyPEM: material.privateKey,
+		TrustedRootsPEM: material.roots,
+	}
+	if _, err := NewTLSConfig(base); err == nil {
+		t.Fatal("Master NATS TLS config accepted a missing CRL reader")
+	}
+
+	base.ReadRevocationMaterial = func() ([]byte, []byte, error) {
+		return material.issuer, []byte("not a CRL"), nil
+	}
+	if _, err := NewTLSConfig(base); err == nil {
+		t.Fatal("Master NATS TLS config accepted a malformed CRL")
+	}
+
+	now := time.Now().UTC()
+	staleCRL, err := pki.CreateCertificateRevocationList(
+		material.issuer, material.issuerKey, nil, big.NewInt(2),
+		now.Add(-2*time.Minute), now.Add(-time.Minute),
+	)
+	if err != nil { t.Fatal(err) }
+	base.ReadRevocationMaterial = func() ([]byte, []byte, error) {
+		return material.issuer, staleCRL, nil
+	}
+	if _, err := NewTLSConfig(base); err == nil {
+		t.Fatal("Master NATS TLS config accepted a stale CRL")
+	}
+
+	leafBlock, _ := pem.Decode(material.certificate)
+	leaf, err := x509.ParseCertificate(leafBlock.Bytes)
+	if err != nil { t.Fatal(err) }
+	revokedCRL, err := pki.CreateCertificateRevocationList(
+		material.issuer, material.issuerKey,
+		[]pki.RevokedCertificate{{SerialNumber: leaf.SerialNumber, RevocationTime: now.Add(-time.Minute), ReasonCode: 1}},
+		big.NewInt(3), now.Add(-time.Minute), now.Add(24*time.Hour),
+	)
+	if err != nil { t.Fatal(err) }
+	base.ReadRevocationMaterial = func() ([]byte, []byte, error) {
+		return material.issuer, revokedCRL, nil
+	}
+	if _, err := NewTLSConfig(base); err == nil {
+		t.Fatal("revoked Master NATS client certificate was accepted")
+	}
+}
+
+func TestNewTLSConfigRechecksBrokerCRLOnEveryHandshake(t *testing.T) {
+	material := makeClientMaterial(t, "deployment-01", "master-01")
+	now := time.Now().UTC().Truncate(time.Second)
+	chain := makeBrokerChainFromIssuer(t, "deployment-01", "nats-01", material.issuer, material.issuerKey, now)
+	currentCRL := append([]byte(nil), material.crl...)
+	config, err := NewTLSConfig(Config{
+		DeploymentID: "deployment-01", NodeID: "master-01",
+		ServerURL: "tls://192.0.2.10:4222", ServerName: "nats.example.test",
+		BrokerIdentities: []string{"spiffe://euryphos/deployment-01/nats-01/nats"},
+		ClientCertificatePEM: material.certificate,
+		ClientPrivateKeyPEM: material.privateKey,
+		TrustedRootsPEM: material.roots,
+		ReadRevocationMaterial: func() ([]byte, []byte, error) {
+			return material.issuer, currentCRL, nil
+		},
+	})
+	if err != nil { t.Fatal(err) }
+	state := tls.ConnectionState{PeerCertificates: chain}
+	if err := config.VerifyConnection(state); err != nil {
+		t.Fatalf("valid broker certificate and CRL rejected: %v", err)
+	}
+
+	revokedCRL, err := pki.CreateCertificateRevocationList(
+		material.issuer, material.issuerKey,
+		[]pki.RevokedCertificate{{SerialNumber: chain[0].SerialNumber, RevocationTime: now.Add(-time.Minute), ReasonCode: 1}},
+		big.NewInt(2), now.Add(-time.Minute), now.Add(24*time.Hour),
+	)
+	if err != nil { t.Fatal(err) }
+	currentCRL = revokedCRL
+	if err := config.VerifyConnection(state); err == nil {
+		t.Fatal("broker certificate revoked after TLS config creation was accepted on a later handshake")
+	}
+
+	other := makeClientMaterial(t, "deployment-02", "master-02")
+	currentCRL = other.crl
+	if err := config.VerifyConnection(state); err == nil {
+		t.Fatal("CRL issued by a different intermediate was accepted")
+	}
+}
+
