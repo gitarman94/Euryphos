@@ -226,7 +226,7 @@ func (s *Server) writeActionDeploymentAccepted(w http.ResponseWriter, status int
 	err := s.db.QueryRow(`SELECT ad.deployment_id,ad.action_id,ad.action_revision_id,ad.revision_number,j.status,
 		(SELECT COUNT(*) FROM job_targets jt WHERE jt.job_id=ad.job_id),
 		(SELECT COUNT(*) FROM job_targets jt WHERE jt.job_id=ad.job_id AND jt.status IN
-			('completed','failed','cancelled','indeterminate','expired'))
+			('succeeded','completed','failed','cancelled','indeterminate','expired'))
 		FROM action_deployment_dispatches ad JOIN jobs j ON j.id=ad.job_id WHERE ad.id=? AND ad.job_id=?`,
 		dispatchID, jobID).Scan(&deploymentID, &actionID, &actionRevisionID, &revisionNumber,
 		&jobStatus, &targetCount, &completedCount)
