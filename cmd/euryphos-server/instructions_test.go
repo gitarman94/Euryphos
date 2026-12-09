@@ -263,8 +263,8 @@ func TestInstructionEndpointsRejectInvalidInputAndUnauthenticatedAccess(t *testi
 	if err := db.QueryRow("SELECT max(version) FROM schema_migrations").Scan(&schemaVersion); err != nil {
 		t.Fatal(err)
 	}
-	if schemaVersion < 23 {
-		t.Fatalf("schema version = %d, want at least 23", schemaVersion)
+	if schemaVersion < 26 {
+		t.Fatalf("schema version = %d, want at least 26", schemaVersion)
 	}
 
 	// The migration must retain valid FK metadata for revision-to-instruction and

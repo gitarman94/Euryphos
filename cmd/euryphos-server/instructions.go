@@ -12,17 +12,6 @@ import (
 
 const maxInstructionPayloadBytes = 64 * 1024
 
-var supportedInstructionActions = map[string]struct{}{
-	"inventory.refresh": {},
-	"patch.scan": {},
-	"patch.install": {},
-	"configuration.apply": {},
-	"service.control": {},
-	"device.reboot": {},
-	"device.shutdown": {},
-	"agent.update": {},
-}
-
 // normalizeInstructionPayload validates and normalizes an instruction payload.
 func normalizeInstructionPayload(raw json.RawMessage) (string, error) {
 	if len(raw) == 0 {
@@ -44,8 +33,12 @@ func normalizeInstructionPayload(raw json.RawMessage) (string, error) {
 
 // supportedInstructionAction checks whether an instruction action is supported.
 func supportedInstructionAction(action string) bool {
-	_, ok := supportedInstructionActions[action]
-	return ok
+	for _, descriptor := range builtInActionDescriptors {
+		if descriptor.ID == action {
+			return true
+		}
+	}
+	return false
 }
 
 type instructionDraftInput struct {
@@ -90,6 +83,11 @@ func (s *Server) createInstruction(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 
+	actionRevisionID, err := latestActionRevisionID(ctx, tx, in.Action)
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "action_revision_lookup_failed"})
+		return
+	}
 	instructionID := uuid()
 	revisionID := uuid()
 	actorID := sessionUserID(r, s.db)
@@ -100,8 +98,8 @@ func (s *Server) createInstruction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO instruction_revisions(
-		id,instruction_id,revision_number,action,payload_json,created_by)
-		VALUES(?,?,1,?,?,?)`, revisionID, instructionID, in.Action, payload, actorID); err != nil {
+		id,instruction_id,revision_number,action_revision_id,action,payload_json,created_by)
+		VALUES(?,?,1,?,?,?,?)`, revisionID, instructionID, actionRevisionID, in.Action, payload, actorID); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "instruction_revision_create_failed"})
 		return
 	}
@@ -148,6 +146,11 @@ func (s *Server) createInstructionRevision(w http.ResponseWriter, r *http.Reques
 	}
 	defer tx.Rollback()
 
+	actionRevisionID, err := latestActionRevisionID(ctx, tx, in.Action)
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "action_revision_lookup_failed"})
+		return
+	}
 	var status string
 	if err := tx.QueryRowContext(ctx, "SELECT status FROM instructions WHERE id=?", instructionID).Scan(&status); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -170,8 +173,8 @@ func (s *Server) createInstructionRevision(w http.ResponseWriter, r *http.Reques
 	revisionID := uuid()
 	actorID := sessionUserID(r, s.db)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO instruction_revisions(
-		id,instruction_id,revision_number,action,payload_json,created_by)
-		VALUES(?,?,?,?,?,?)`, revisionID, instructionID, revisionNumber, in.Action, payload, actorID); err != nil {
+		id,instruction_id,revision_number,action_revision_id,action,payload_json,created_by)
+		VALUES(?,?,?,?,?,?,?)`, revisionID, instructionID, revisionNumber, actionRevisionID, in.Action, payload, actorID); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "instruction_revision_create_failed"})
 		return
 	}
@@ -386,8 +389,10 @@ func (s *Server) getInstruction(w http.ResponseWriter, r *http.Request) {
 		"created_by": createdBy, "created_at": createdAt, "updated_at": updatedAt,
 	}
 
-	revisionRows, err := s.db.QueryContext(r.Context(), `SELECT id,revision_number,action,payload_json,created_by,created_at
-		FROM instruction_revisions WHERE instruction_id=? ORDER BY revision_number`, instructionID)
+	revisionRows, err := s.db.QueryContext(r.Context(), `SELECT ir.id,ir.revision_number,ir.action,ir.payload_json,
+		ir.created_by,ir.created_at,ir.action_revision_id,ar.approval_required
+		FROM instruction_revisions ir LEFT JOIN action_revisions ar ON ar.id=ir.action_revision_id
+		WHERE ir.instruction_id=? ORDER BY ir.revision_number`, instructionID)
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "instruction_revision_list_failed"})
 		return
@@ -395,8 +400,11 @@ func (s *Server) getInstruction(w http.ResponseWriter, r *http.Request) {
 	revisions := make([]map[string]any, 0)
 	for revisionRows.Next() {
 		var revisionID, action, payload, author, created string
+		var actionRevisionID sql.NullString
+		var approvalRequired sql.NullInt64
 		var number int64
-		if err := revisionRows.Scan(&revisionID, &number, &action, &payload, &author, &created); err != nil {
+		if err := revisionRows.Scan(&revisionID, &number, &action, &payload, &author, &created,
+			&actionRevisionID, &approvalRequired); err != nil {
 			_ = revisionRows.Close()
 			write(w, http.StatusInternalServerError, response{"error": "instruction_revision_list_failed"})
 			return
@@ -407,8 +415,14 @@ func (s *Server) getInstruction(w http.ResponseWriter, r *http.Request) {
 			write(w, http.StatusInternalServerError, response{"error": "instruction_revision_payload_invalid"})
 			return
 		}
+		var linkedActionRevision any
+		if actionRevisionID.Valid {
+			linkedActionRevision = actionRevisionID.String
+		}
 		revisions = append(revisions, map[string]any{
 			"id": revisionID, "revision_number": number, "action": action,
+			"action_revision_id": linkedActionRevision,
+			"approval_required": nullableApproval(approvalRequired),
 			"payload": parsedPayload, "created_by": author, "created_at": created,
 		})
 	}
@@ -466,13 +480,14 @@ func (s *Server) getInstruction(w http.ResponseWriter, r *http.Request) {
 func loadInstructionDispatchSummary(ctx context.Context, queryer interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, jobID string) (map[string]any, error) {
-	var instructionID, name, revisionID, action string
+	var instructionID, name, revisionID, action, actionRevisionID string
 	var revisionNumber int64
-	err := queryer.QueryRowContext(ctx, `SELECT i.id,i.name,v.id,v.revision_number,v.action
+	err := queryer.QueryRowContext(ctx, `SELECT i.id,i.name,v.id,v.revision_number,v.action,
+		COALESCE(v.action_revision_id,'')
 		FROM instruction_dispatches d
 		JOIN instructions i ON i.id=d.instruction_id
 		JOIN instruction_revisions v ON v.id=d.revision_id
-		WHERE d.job_id=?`, jobID).Scan(&instructionID, &name, &revisionID, &revisionNumber, &action)
+		WHERE d.job_id=?`, jobID).Scan(&instructionID, &name, &revisionID, &revisionNumber, &action, &actionRevisionID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -482,5 +497,6 @@ func loadInstructionDispatchSummary(ctx context.Context, queryer interface {
 	return map[string]any{
 		"id": instructionID, "name": name, "revision_id": revisionID,
 		"revision_number": revisionNumber, "action": action,
+		"action_revision_id": actionRevisionID,
 	}, nil
 }

@@ -3016,6 +3016,11 @@ func TestMainConsoleSeparatesMaintenanceFromFleetNavigation(t *testing.T) {
 	if !strings.Contains(consoleHTML, `data-nav="maintenance"`) || !strings.Contains(consoleHTML, "SERVER MAINTENANCE") {
 		t.Fatal("Main Server must expose a separate Maintenance navigation area")
 	}
+	if !strings.Contains(consoleHTML, `data-nav="actions"`) ||
+		!strings.Contains(consoleJS, "function actionsView()") ||
+		!strings.Contains(consoleJS, "function actionDetail(id)") {
+		t.Fatal("Main Console must expose the built-in Actions catalog")
+	}
 	if !strings.Contains(consoleJS, "function maintenanceView()") ||
 		!strings.Contains(consoleJS, "function accessView()") ||
 		!strings.Contains(consoleJS, "/api/v1/users/") {
