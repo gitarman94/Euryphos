@@ -163,3 +163,9 @@ func TestMaintenancePKIAuditRejectsCrossDeploymentAndWritesAtomically(t *testing
 	response:=submitTestMaintenancePKIAudit(capability.Handler,capability.Token,event)
 	if response.Code!=http.StatusConflict { t.Fatalf("cross-deployment receipt status=%d want=409",response.Code) }
 }
+
+func TestMaintenancePKIAuditAcceptsRetiredEndpointCertificateSlot(t *testing.T) {
+	event:=newTestMaintenancePKIAuditEvent("0123456789abcdef0123456789abcdef","started","started")
+	event.Slot="endpoint-device"
+	if err:=validateMaintenancePKIAuditEvent(event); err!=nil { t.Fatalf("retired endpoint audit event rejected: %v",err) }
+}
