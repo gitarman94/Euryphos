@@ -65,6 +65,7 @@ type Authorizer struct {
 	now                 func() time.Time
 }
 
+// New creates a NATS authorization callout from the configured trust and access rules.
 func New(config Config) (*Authorizer, error) {
 	if config.Issuer == nil {
 		return nil, errors.New("NATS auth-callout account issuer key is required")
@@ -241,6 +242,7 @@ func (a *Authorizer) AuthorizeRequest(ctx context.Context, payload []byte) (stri
 	return encoded, nil
 }
 
+// signedDenial creates a signed authorization denial response.
 func (a *Authorizer) signedDenial(request *jwt.AuthorizationRequestClaims, now time.Time) (string, error) {
 	response := jwt.NewAuthorizationResponseClaims(request.UserNkey)
 	response.Audience = request.Server.ID
@@ -253,6 +255,7 @@ func (a *Authorizer) signedDenial(request *jwt.AuthorizationRequestClaims, now t
 	return encoded, nil
 }
 
+// validateBootstrapToken validates a one-time NATS bootstrap token.
 func validateBootstrapToken(token string) error {
 	if len(token) < 32 || len(token) > 256 {
 		return errors.New("invalid bootstrap credential length")
@@ -265,10 +268,12 @@ func validateBootstrapToken(token string) error {
 	return nil
 }
 
+// hasPeerCertificate checks whether the NATS request has a verified peer certificate.
 func hasPeerCertificate(tlsInfo *jwt.ClientTLS) bool {
 	return tlsInfo != nil && (len(tlsInfo.Certs) != 0 || len(tlsInfo.VerifiedChains) != 0)
 }
 
+// inboxPermission returns the per-device permission for a NATS inbox subject.
 func inboxPermission(name string) (string, error) {
 	const prefix = "_INBOX.EURY."
 	if !strings.HasPrefix(name, prefix) {
@@ -282,6 +287,7 @@ func inboxPermission(name string) (string, error) {
 	return name + ".*.*", nil
 }
 
+// verifiedCertificateChain returns the verified certificate chain from the authorization request.
 func verifiedCertificateChain(tlsInfo *jwt.ClientTLS) ([]*x509.Certificate, error) {
 	if tlsInfo == nil || len(tlsInfo.Certs) != 0 || len(tlsInfo.VerifiedChains) != 1 {
 		return nil, errors.New("exactly one TLS-verified client certificate chain is required")
