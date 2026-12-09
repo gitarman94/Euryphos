@@ -77,7 +77,7 @@ func (s *Server) activateQuestionDeployment(w http.ResponseWriter, r *http.Reque
 		deploymentID).Scan(&existingDispatchID)
 	if err == nil {
 		_ = tx.Rollback()
-		s.writeQuestionDeploymentAccepted(w, http.StatusOK, deploymentID, existingDispatchID, true)
+		s.writeQuestionDeploymentAccepted(r.Context(), w, http.StatusOK, deploymentID, existingDispatchID, true)
 		return
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
@@ -89,13 +89,13 @@ func (s *Server) activateQuestionDeployment(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	var questionName, pinnedRevisionID, definitionJSON string
+	var pinnedRevisionID, definitionJSON string
 	var pinnedRevisionNumber int64
-	err = tx.QueryRowContext(ctx, `SELECT q.name,qr.id,qr.revision_number,qr.definition_json
+	err = tx.QueryRowContext(ctx, `SELECT qr.id,qr.revision_number,qr.definition_json
 		FROM questions q JOIN question_revisions qr ON qr.question_id=q.id
 		WHERE q.id=? AND qr.id=? AND qr.revision_number=?`,
 		questionID, questionRevisionID, revisionNumber).
-		Scan(&questionName, &pinnedRevisionID, &pinnedRevisionNumber, &definitionJSON)
+		Scan(&pinnedRevisionID, &pinnedRevisionNumber, &definitionJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		write(w, http.StatusConflict, response{"error": "question_revision_not_found"})
 		return
@@ -190,13 +190,12 @@ func (s *Server) activateQuestionDeployment(w http.ResponseWriter, r *http.Reque
 		write(w, http.StatusInternalServerError, response{"error": "question_deployment_activation_commit_failed"})
 		return
 	}
-	s.writeQuestionDeploymentAccepted(w, http.StatusAccepted, deploymentID, questionDispatchID, false)
-	_ = questionName
+	s.writeQuestionDeploymentAccepted(r.Context(), w, http.StatusAccepted, deploymentID, questionDispatchID, false)
 }
 
-func (s *Server) writeQuestionDeploymentAccepted(w http.ResponseWriter, status int,
+func (s *Server) writeQuestionDeploymentAccepted(ctx context.Context, w http.ResponseWriter, status int,
 	deploymentID, questionDispatchID string, alreadyStarted bool) {
-	summary, err := loadQuestionDispatchSummary(context.Background(), s.db, questionDispatchID)
+	summary, err := loadQuestionDispatchSummary(ctx, s.db, questionDispatchID)
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "question_dispatch_read_failed"})
 		return
