@@ -21,7 +21,7 @@ func (a *setupApp) listRetiredDeviceCertificates(w http.ResponseWriter, r *http.
 		writeSetupPKIError(w, http.StatusConflict, err)
 		return
 	}
-	page, err := a.fetchPairedRetiredDeviceCertificates(client, state, 1, 100, "")
+	page, err := a.fetchPairedRetiredDeviceCertificates(client, state, 1, 25, "")
 	if err != nil {
 		writeSetupPKIError(w, http.StatusBadGateway, err)
 		return
