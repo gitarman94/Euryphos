@@ -1,12 +1,10 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"testing"
 )
@@ -225,55 +223,39 @@ func TestInstructionDispatchRejectsUnimplementedAndUnsupportedActionTargets(t *t
 		}
 		return result.InstructionID
 	}
-	dispatch := func(instructionID string, devices ...string) *httptest.ResponseRecorder {
+	dispatch := func(instructionID string, expectedStatus int, devices ...string) []byte {
 		t.Helper()
-		ids, err := json.Marshal(map[string]any{"revision_number": 1, "device_ids": devices})
+		body, err := json.Marshal(map[string]any{"revision_number": 1, "device_ids": devices})
 		if err != nil { t.Fatal(err) }
-		recorder := httptest.NewRecorder()
-		request := httptest.NewRequest(http.MethodPost, "/api/v1/instructions/"+instructionID+"/dispatch", bytes.NewReader(ids))
-		request.Header.Set("Authorization", "Bearer admin-test-token")
-		request.Header.Set("X-Euryphos-CSRF", "test-csrf")
-		handler.ServeHTTP(recorder, request)
-		return recorder
+		return performRequest(t, handler, http.MethodPost,
+			"/api/v1/instructions/"+instructionID+"/dispatch", "admin-test-token", string(body), expectedStatus)
 	}
 
 	patchInstruction := createInstruction("Linux patch scan", "patch.scan")
-	unsupported := dispatch(patchInstruction, "action-linux", "action-windows")
-	if unsupported.Code != http.StatusConflict {
-		t.Fatalf("mixed-platform patch dispatch status=%d body=%s, want conflict", unsupported.Code, unsupported.Body.String())
-	}
+	unsupported := dispatch(patchInstruction, http.StatusConflict, "action-linux", "action-windows")
 	var rejected struct {
 		Error string `json:"error"`
 		Action string `json:"action"`
 		Targets []unsupportedActionTarget `json:"unsupported_targets"`
 	}
-	if err := json.Unmarshal(unsupported.Body.Bytes(), &rejected); err != nil { t.Fatal(err) }
+	if err := json.Unmarshal(unsupported, &rejected); err != nil { t.Fatal(err) }
 	if rejected.Error != "unsupported_target_platforms" || rejected.Action != "patch.scan" ||
 		len(rejected.Targets) != 1 || rejected.Targets[0].DeviceID != "action-windows" ||
 		rejected.Targets[0].OSFamily != "windows" {
 		t.Fatalf("unsupported target response = %+v", rejected)
 	}
-	accepted := dispatch(patchInstruction, "action-linux")
-	if accepted.Code != http.StatusAccepted {
-		t.Fatalf("Linux patch dispatch status=%d body=%s, want accepted", accepted.Code, accepted.Body.String())
-	}
+	dispatch(patchInstruction, http.StatusAccepted, "action-linux")
 
 	rebootInstruction := createInstruction("Unsupported reboot", "device.reboot")
-	reboot := dispatch(rebootInstruction, "action-linux")
-	if reboot.Code != http.StatusConflict {
-		t.Fatalf("unimplemented reboot dispatch status=%d body=%s, want conflict", reboot.Code, reboot.Body.String())
-	}
+	reboot := dispatch(rebootInstruction, http.StatusConflict, "action-linux")
 	var rebootRejected struct { Error string `json:"error"` }
-	if err := json.Unmarshal(reboot.Body.Bytes(), &rebootRejected); err != nil { t.Fatal(err) }
+	if err := json.Unmarshal(reboot, &rebootRejected); err != nil { t.Fatal(err) }
 	if rebootRejected.Error != "action_not_implemented" {
 		t.Fatalf("unimplemented reboot response=%+v", rebootRejected)
 	}
 
 	inventoryInstruction := createInstruction("Mac inventory refresh", "inventory.refresh")
-	mac := dispatch(inventoryInstruction, "action-macos")
-	if mac.Code != http.StatusAccepted {
-		t.Fatalf("macOS inventory dispatch status=%d body=%s, want accepted", mac.Code, mac.Body.String())
-	}
+	dispatch(inventoryInstruction, http.StatusAccepted, "action-macos")
 
 	var jobs int
 	if err := db.QueryRow("SELECT count(*) FROM jobs").Scan(&jobs); err != nil { t.Fatal(err) }
