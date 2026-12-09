@@ -13,6 +13,7 @@ type existingBackupRequest struct {
 	Digest   string `json:"digest"`
 }
 
+// createExistingDeploymentBackup creates a verified backup of the existing remote deployment.
 func (a *setupApp) createExistingDeploymentBackup(w http.ResponseWriter, r *http.Request) {
 	if a.journal == nil {
 		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the private workstation operation journal is unavailable; a recovery backup cannot be recorded safely"})
