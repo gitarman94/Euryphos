@@ -38,7 +38,7 @@ func (s *Server) listMaintenanceSetupRetiredDeviceCertificates(w http.ResponseWr
 	now := time.Now().UTC()
 	createdAt, createdErr := time.Parse(time.RFC3339Nano, createdAtText)
 	expiresAt, expiresErr := time.Parse(time.RFC3339Nano, expiresAtText)
-	if createdErr != nil || expiresErr != nil || !now.Before(expiresAt) || !createdAt.Before(expiresAt) {
+	if createdErr != nil || expiresErr != nil || createdAt.After(now) || !now.Before(expiresAt) || !createdAt.Before(expiresAt) || expiresAt.Sub(createdAt) > maintenanceSetupAuditTTL || now.Sub(createdAt) > maintenanceSetupAuditTTL {
 		write(w, http.StatusUnauthorized, response{"error": "setup_pki_inventory_unavailable"})
 		return
 	}
