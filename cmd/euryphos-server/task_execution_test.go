@@ -344,3 +344,68 @@ func TestTaskExecutionHonorsFailureModeWhenUnacceptedStepExpires(t *testing.T) {
 		})
 	}
 }
+
+
+func TestTaskExecutionTerminatesWhenAdministratorMarksJobIndeterminate(t *testing.T) {
+	db, handler, deviceID, token, deploymentID := createTaskExecutionFixture(t, "continue_on_failure", "patch.scan")
+	runID := activateTaskExecutionFixture(t, handler, deploymentID)
+	next := performRequest(t, handler, http.MethodGet,
+		"/api/v1/devices/"+deviceID+"/jobs/next", token, "", http.StatusOK)
+	job := readJSONField(t, next, "job")
+	jobID := readJSONText(t, job, "id")
+	claimID := readJSONText(t, job, "claim_id")
+	if jobID == "" || claimID == "" {
+		t.Fatalf("Task step Job was not claimed: %s", next)
+	}
+	accepted, _ := json.Marshal(map[string]any{
+		"claim_id": claimID, "acceptance_id": uuid(),
+		"accepted_at": time.Now().UTC().Format(time.RFC3339Nano),
+	})
+	performRequest(t, handler, http.MethodPost,
+		"/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/accept", token, string(accepted), http.StatusOK)
+	started, _ := json.Marshal(map[string]any{"claim_id": claimID, "status": "started"})
+	performRequest(t, handler, http.MethodPost,
+		"/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/result", token, string(started), http.StatusOK)
+	if _, err := db.Exec("UPDATE job_targets SET updated_at=datetime('now','-5 minutes') WHERE job_id=? AND device_id=?",
+		jobID, deviceID); err != nil {
+		t.Fatal(err)
+	}
+
+	alertHandler := securityHeaders(routes(&Server{
+		db: db, testAdminToken: "admin-test-token", jobStaleAfter: time.Minute,
+	}))
+	alertID, alertClaimID, _ := requestJobAlertQueue(t, alertHandler)
+	if alertClaimID != claimID {
+		t.Fatalf("stale Job alert claim=%q, want %q", alertClaimID, claimID)
+	}
+	body := fmt.Sprintf(`{"decision":"mark_indeterminate","expected_claim_id":%q,"reason":"Execution could not be verified.","confirm":true}`, claimID)
+	performRequest(t, alertHandler, http.MethodPost,
+		"/api/v1/job-alerts/"+strconv.FormatInt(alertID, 10)+"/resolve",
+		"admin-test-token", body, http.StatusOK)
+
+	var runStatus, targetStatus, stepStatus string
+	if err := db.QueryRow("SELECT status FROM task_runs WHERE id=?", runID).Scan(&runStatus); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT status FROM task_run_targets WHERE run_id=? AND device_id=?",
+		runID, deviceID).Scan(&targetStatus); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT status FROM task_run_steps WHERE run_id=? AND device_id=? AND step_number=1",
+		runID, deviceID).Scan(&stepStatus); err != nil {
+		t.Fatal(err)
+	}
+	if runStatus != "indeterminate" || targetStatus != "indeterminate" || stepStatus != "indeterminate" {
+		t.Fatalf("administrator decision did not terminate Task state: run=%s target=%s step=%s",
+			runStatus, targetStatus, stepStatus)
+	}
+	next = performRequest(t, handler, http.MethodGet,
+		"/api/v1/devices/"+deviceID+"/jobs/next", token, "", http.StatusOK)
+	if string(readJSONField(t, next, "job")) != "null" {
+		t.Fatalf("Task dispatched another step after indeterminate resolution: %s", next)
+	}
+	var stepCount int
+	if err := db.QueryRow("SELECT count(*) FROM task_run_steps WHERE run_id=?", runID).Scan(&stepCount); err != nil || stepCount != 1 {
+		t.Fatalf("indeterminate Task created later steps: count=%d err=%v", stepCount, err)
+	}
+}
