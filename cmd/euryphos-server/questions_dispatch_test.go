@@ -71,7 +71,7 @@ func performQuestionInventoryRefreshResult(t *testing.T, handler http.Handler, d
 			"root_filesystem":{"total_bytes":100000,"free_bytes":5555,"available_bytes":5000}
 		}}`
 		performRequest(t, handler, http.MethodPost,
-			"/api/v1/devices/"+deviceID+"/inventory", token, inventory, http.StatusOK)
+			"/api/v1/devices/"+deviceID+"/inventory", token, inventory, http.StatusAccepted)
 	}
 
 	terminal, _ := json.Marshal(map[string]any{
@@ -210,6 +210,16 @@ func TestQuestionInventoryDispatchUsesJobsAndCapturesImmutableAnswers(t *testing
 	}
 	if !foundAnswer || !foundPending {
 		t.Fatalf("Question target outcomes missing: %+v", results.Items)
+	}
+
+	// A failed device Job completes without creating a Question answer.
+	performQuestionInventoryRefreshResult(t, handler, "question-device-b", "question-device-b-token", created.JobID, "failed", false)
+	if err := db.QueryRow("SELECT count(*) FROM question_dispatch_answers WHERE dispatch_id=?", created.ID).Scan(&answerCount); err != nil || answerCount != 1 {
+		t.Fatalf("failed target unexpectedly created an answer: count=%d err=%v", answerCount, err)
+	}
+	var finalJobStatus string
+	if err := db.QueryRow("SELECT status FROM jobs WHERE id=?", created.JobID).Scan(&finalJobStatus); err != nil || finalJobStatus != "completed_with_errors" {
+		t.Fatalf("Question Job final status=%q err=%v", finalJobStatus, err)
 	}
 
 	// Answer values are snapshots: later device inventory changes must not alter them.
