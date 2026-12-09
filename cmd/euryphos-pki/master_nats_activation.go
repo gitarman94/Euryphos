@@ -111,7 +111,7 @@ func runActivateMasterNATS(args []string) error {
 	defer zero(authKey)
 	authCert, err := store.ReadIdentityCertificate(authIdentity)
 	if err != nil { return fmt.Errorf("read protected NATS auth-callout responder certificate: %w", err) }
-	authMeta, _, err := pki.ValidateIdentityCertificateWithCRL(authCert, authKey, trust, crl, authIdentity, now)
+	_, _, err := pki.ValidateIdentityCertificateWithCRL(authCert, authKey, trust, crl, authIdentity, now)
 	if err != nil { return fmt.Errorf("validate NATS auth-callout responder certificate and key: %w", err) }
 	clientMeta, _, err := pki.ValidateIdentityCertificateWithCRL(clientCert, clientKey, trust, crl, clientIdentity, now)
 	if err != nil { return fmt.Errorf("validate Master NATS client certificate and key: %w", err) }
