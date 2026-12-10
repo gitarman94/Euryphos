@@ -140,6 +140,9 @@ run_case() {
     start_status=0
   else
     start_status=$?
+    log "$label: systemd start failed; collecting bounded unit diagnostics"
+    systemctl status "$unit_name" --no-pager --full >&2 || true
+    journalctl --no-pager --unit="$unit_name" --lines=60 >&2 || true
   fi
 
   if [[ $expect_failure == true ]]; then
