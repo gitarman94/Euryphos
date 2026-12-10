@@ -295,6 +295,14 @@ func TestDeviceMergePreservesHistoricalJobTargetSources(t *testing.T) {
 	if err := json.Unmarshal(raw, &created); err != nil || created.JobID == "" {
 		t.Fatalf("decode source-attributed job response: %s (%v)", raw, err)
 	}
+	// A merge must not move a queued delivery while its outbox can still address
+	// the duplicate identity. Complete the target before exercising history merge.
+	if _, err := db.Exec("UPDATE job_targets SET status='succeeded' WHERE job_id=?", created.JobID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE jobs SET status='completed' WHERE id=?", created.JobID); err != nil {
+		t.Fatal(err)
+	}
 
 	performRequest(t, handler, http.MethodPost, "/api/v1/devices/duplicate/merge",
 		"admin-test-token", `{"canonical_device_id":"canonical"}`, http.StatusOK)
@@ -345,5 +353,50 @@ func TestDeviceMergePreservesHistoricalJobTargetSources(t *testing.T) {
 	if !reflect.DeepEqual(result.Executions[0].Sources, want) {
 		t.Fatalf("merged target source history = %+v, want %+v", result.Executions[0].Sources, want)
 	}
+	var canonicalMembership, duplicateMembership int
+	if err := db.QueryRow("SELECT count(*) FROM device_group_memberships WHERE group_id=? AND device_id='canonical'", groupID).Scan(&canonicalMembership); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT count(*) FROM device_group_memberships WHERE group_id=? AND device_id='duplicate'", groupID).Scan(&duplicateMembership); err != nil {
+		t.Fatal(err)
+	}
+	if canonicalMembership != 1 || duplicateMembership != 0 {
+		t.Fatalf("merge group membership canonical/duplicate=%d/%d", canonicalMembership, duplicateMembership)
+	}
 }
 
+
+
+func TestDeviceMergeRejectsOutstandingJobAndTaskExecution(t *testing.T) {
+	db := newDeviceTargetTestDB(t)
+	insertTargetTestDevice(t, db, "merge-active-source", "approved", "")
+	insertTargetTestDevice(t, db, "merge-active-canonical", "approved", "")
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+
+	created := performRequest(t, handler, http.MethodPost, "/api/v1/jobs", "admin-test-token",
+		`{"action":"inventory.refresh","device_ids":["merge-active-source"]}`, http.StatusAccepted)
+	jobID := readJSONText(t, created, "job_id")
+	if jobID == "" {
+		t.Fatalf("active Job creation=%s", created)
+	}
+	raw := performRequest(t, handler, http.MethodPost, "/api/v1/devices/merge-active-source/merge",
+		"admin-test-token", `{"canonical_device_id":"merge-active-canonical"}`, http.StatusConflict)
+	if !strings.Contains(string(raw), "device_merge_active_execution_conflict") {
+		t.Fatalf("merge did not reject a queued Job target: %s", raw)
+	}
+	var sourceStatus, mergedInto string
+	if err := db.QueryRow("SELECT status,COALESCE(merged_into,'') FROM devices WHERE id='merge-active-source'").
+		Scan(&sourceStatus, &mergedInto); err != nil {
+		t.Fatal(err)
+	}
+	if sourceStatus != "approved" || mergedInto != "" {
+		t.Fatalf("rejected merge changed source device: status=%q merged_into=%q", sourceStatus, mergedInto)
+	}
+	var pendingOutbox int
+	if err := db.QueryRow("SELECT count(*) FROM nats_message_outbox WHERE job_id=? AND status='pending'", jobID).Scan(&pendingOutbox); err != nil {
+		t.Fatal(err)
+	}
+	if pendingOutbox == 0 {
+		t.Fatal("rejected merge did not preserve the original pending outbox")
+	}
+}
