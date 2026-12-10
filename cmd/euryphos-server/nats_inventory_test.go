@@ -27,7 +27,11 @@ func validNATSInventoryFixture(deviceID, messageID string, observedAt time.Time,
 	if err != nil {
 		return natsInventoryUploadMessage{}, nil, err
 	}
-	return decodeNATSInventoryUpload(encoded)
+	decoded, _, err := decodeNATSInventoryUpload(encoded)
+	if err != nil {
+		return natsInventoryUploadMessage{}, nil, err
+	}
+	return decoded, encoded, nil
 }
 
 func newNATSInventoryTestServer(t *testing.T) (*Server, string, func()) {
