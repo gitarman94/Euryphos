@@ -421,7 +421,6 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("POST /api/v1/users/{id}/password", s.admin(s.resetUserPassword))
 	mux.HandleFunc("POST /api/v1/users/{id}/disable", s.admin(s.disableUser))
 	mux.HandleFunc("POST /api/v1/users/{id}/enable", s.admin(s.enableUser))
-	mux.HandleFunc("POST /api/v1/enrollment", s.enroll)
 	mux.HandleFunc("POST /api/v1/devices/{id}/approve", s.approve)
 	mux.HandleFunc("POST /api/v1/devices/{id}/revoke", s.revoke)
 	mux.HandleFunc("POST /api/v1/devices/{id}/identity/certificate", s.deviceCertificate(s.deviceAuth))
