@@ -351,3 +351,49 @@ func TestDeploymentRecoveryReportsPartialPlanAndAllOriginalTargets(t *testing.T)
 		t.Fatalf("failed target state=%+v", got)
 	}
 }
+
+
+func TestDeploymentRecoveryResolvesTaskTargetMergedBeforeActivation(t *testing.T) {
+	db, handler, sourceID, _, deploymentID := createTaskExecutionFixture(t, "stop_on_error", "inventory.refresh")
+	defer db.Close()
+
+	const canonicalID = "task-recovery-pre-activation-canonical"
+	insertTargetTestDevice(t, db, canonicalID, "approved", "")
+	setTargetTestOSFamily(t, db, canonicalID, "linux")
+	mergeBody := fmt.Sprintf(`{"canonical_device_id":%q}`, canonicalID)
+	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+sourceID+"/merge",
+		"admin-test-token", mergeBody, http.StatusOK)
+
+	runID := activateTaskExecutionFixture(t, handler, deploymentID)
+	var currentJobID string
+	if err := db.QueryRow("SELECT current_job_id FROM task_run_targets WHERE run_id=? AND device_id=?",
+		runID, canonicalID).Scan(&currentJobID); err != nil || currentJobID == "" {
+		t.Fatalf("read canonical Task target Job=%q err=%v", currentJobID, err)
+	}
+
+	raw := performRequest(t, handler, http.MethodGet,
+		"/api/v1/deployments/"+deploymentID+"/recovery", "admin-test-token", "", http.StatusOK)
+	var report struct {
+		PlanTargets []struct {
+			DeviceID          string `json:"device_id"`
+			CanonicalDeviceID string `json:"canonical_device_id"`
+			ExecutionState    string `json:"execution_state"`
+			CurrentJobID      string `json:"current_job_id"`
+			RecoveryAction    string `json:"recovery_action"`
+			StepHistory       []struct {
+				StepNumber int    `json:"step_number"`
+				JobID      string `json:"job_id"`
+			} `json:"step_history"`
+		} `json:"plan_targets"`
+	}
+	if err := json.Unmarshal(raw, &report); err != nil || len(report.PlanTargets) != 1 {
+		t.Fatalf("pre-activation-merge Task recovery=%s err=%v", raw, err)
+	}
+	target := report.PlanTargets[0]
+	if target.DeviceID != sourceID || target.CanonicalDeviceID != canonicalID ||
+		target.ExecutionState != "queued" || target.CurrentJobID != currentJobID ||
+		target.RecoveryAction != "wait_for_reconnect" || len(target.StepHistory) != 1 ||
+		target.StepHistory[0].StepNumber != 1 || target.StepHistory[0].JobID != currentJobID {
+		t.Fatalf("canonical Task recovery target lost active execution context: %+v", target)
+	}
+}
