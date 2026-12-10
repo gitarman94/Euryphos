@@ -171,6 +171,10 @@ func (s *Server) assignPolicyAssignmentPlan(w http.ResponseWriter, r *http.Reque
 		write(w, http.StatusInternalServerError, response{"error": "policy_assignment_target_snapshot_failed"})
 		return
 	}
+	if _, err := enqueueNATSPolicySyncWakeMessages(ctx, tx, assignmentID, "assigned", s.serverNowUTC()); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "policy_assignment_nats_wake_failed"})
+		return
+	}
 	if err := auditEvent(ctx, tx, r, "user", actorID, "policy.assignment.assigned", "success",
 		"policy_assignment", assignmentID, map[string]any{
 			"plan_id": planID, "policy_id": policyID, "policy_revision_id": revisionID,
@@ -421,6 +425,10 @@ func (s *Server) withdrawPolicyAssignment(w http.ResponseWriter, r *http.Request
 		SET status='withdrawn',withdrawn_at=CURRENT_TIMESTAMP
 		WHERE assignment_id=? AND status='assigned'`, assignmentID); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "policy_assignment_target_withdrawal_failed"})
+		return
+	}
+	if _, err := enqueueNATSPolicySyncWakeMessages(ctx, tx, assignmentID, "withdrawn", s.serverNowUTC()); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "policy_assignment_withdrawal_nats_wake_failed"})
 		return
 	}
 	if err := auditEvent(ctx, tx, r, "user", actorID, "policy.assignment.withdrawn", "success",
