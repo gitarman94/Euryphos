@@ -248,6 +248,14 @@ func (s *Server) createQuestionDispatch(w http.ResponseWriter, r *http.Request) 
 		write(w, http.StatusInternalServerError, response{"error": "question_dispatch_create_failed"})
 		return
 	}
+	if err := recordInstructionExecutionTargets(ctx, tx, instructionExecutionRecord{
+		SourceType: "question", SourceID: questionID, SourceRevisionID: revisionID,
+		SourceRevisionNumber: revisionNumber, JobID: jobID, DeviceIDs: resolution.DeviceIDs,
+		ActionID: refreshAction, ActionRevisionID: actionRevisionID, CreatedBy: actorID,
+	}); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "question_execution_record_create_failed"})
+		return
+	}
 	if _, err := enqueueNATSWorkAvailableMessages(ctx, tx, jobID, s.serverNowUTC()); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "question_job_outbox_create_failed"})
 		return
