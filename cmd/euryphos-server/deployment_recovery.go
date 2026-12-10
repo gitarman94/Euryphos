@@ -214,11 +214,15 @@ func (s *Server) deploymentRecovery(w http.ResponseWriter, r *http.Request) {
 
 	stepHistory := make(map[string][]map[string]any)
 	if objectType == "task" {
-		stepRows, err := s.db.QueryContext(r.Context(), `SELECT st.device_id,st.step_number,st.step_type,
+		stepRows, err := s.db.QueryContext(r.Context(), `SELECT dt.device_id,st.step_number,st.step_type,
 			st.status,COALESCE(st.job_id,''),COALESCE(j.action,''),st.error
 			FROM task_run_steps st JOIN task_runs tr ON tr.id=st.run_id
+			JOIN deployment_targets dt ON dt.deployment_id=tr.deployment_id
+			JOIN devices plan_device ON plan_device.id=dt.device_id
 			LEFT JOIN jobs j ON j.id=st.job_id
-			WHERE tr.deployment_id=? ORDER BY st.device_id,st.step_number`, deploymentID)
+			WHERE tr.deployment_id=? AND
+				st.device_id IN (dt.device_id,COALESCE(NULLIF(plan_device.merged_into,''),dt.device_id))
+			ORDER BY dt.device_id,st.step_number`, deploymentID)
 		if err != nil {
 			write(w, http.StatusInternalServerError, response{"error": "deployment_recovery_steps_read_failed"})
 			return
@@ -253,9 +257,10 @@ func (s *Server) deploymentRecovery(w http.ResponseWriter, r *http.Request) {
 		COALESCE((SELECT COUNT(*) FROM task_revision_steps rs
 			WHERE rs.task_revision_id=tr.task_revision_id),0),
 		COALESCE((SELECT COUNT(*) FROM task_run_steps st
-			WHERE st.run_id=tr.id AND st.device_id=dt.device_id AND st.status='succeeded'),0),
+			WHERE st.run_id=tr.id AND st.device_id IN (dt.device_id,COALESCE(NULLIF(d.merged_into,''),dt.device_id))
+				AND st.status='succeeded'),0),
 		COALESCE((SELECT COUNT(*) FROM task_run_steps st
-			WHERE st.run_id=tr.id AND st.device_id=dt.device_id
+			WHERE st.run_id=tr.id AND st.device_id IN (dt.device_id,COALESCE(NULLIF(d.merged_into,''),dt.device_id))
 				AND st.status IN ('succeeded','failed','cancelled','indeterminate','expired')),0),
 		COALESCE((SELECT ad.job_id FROM action_deployment_dispatches ad
 			WHERE ad.deployment_id=dt.deployment_id LIMIT 1),''),
@@ -266,7 +271,9 @@ func (s *Server) deploymentRecovery(w http.ResponseWriter, r *http.Request) {
 		LEFT JOIN devices d ON d.id=dt.device_id
 		LEFT JOIN devices cd ON cd.id=COALESCE(NULLIF(d.merged_into,''),d.id)
 		LEFT JOIN task_runs tr ON tr.deployment_id=dt.deployment_id
-		LEFT JOIN task_run_targets trt ON trt.run_id=tr.id AND trt.device_id=dt.device_id
+		LEFT JOIN task_run_targets trt ON trt.run_id=tr.id AND
+			(trt.device_id=dt.device_id OR
+				trt.device_id=COALESCE(NULLIF(d.merged_into,''),dt.device_id))
 		WHERE dt.deployment_id=? ORDER BY dt.device_id`, deploymentID)
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "deployment_recovery_plan_targets_read_failed"})
