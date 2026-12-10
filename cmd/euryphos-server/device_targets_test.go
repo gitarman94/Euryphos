@@ -71,6 +71,7 @@ func TestResolveDeviceTargetsDeduplicatesAndFiltersDevices(t *testing.T) {
 	insertTargetTestDevice(t, db, "target-b", "approved", "")
 	insertTargetTestDevice(t, db, "target-c", "approved", "")
 	insertTargetTestDevice(t, db, "target-pending", "pending", "")
+	insertTargetTestDevice(t, db, "target-revoked", "revoked", "")
 	insertTargetTestDevice(t, db, "target-merged", "merged", "target-a")
 
 	staticGroup := insertTargetTestGroup(t, db, "Static Fleet", "static")
@@ -80,6 +81,7 @@ func TestResolveDeviceTargetsDeduplicatesAndFiltersDevices(t *testing.T) {
 	addTargetTestMembership(t, db, staticGroup, "target-c")
 	addTargetTestMembership(t, db, dynamicGroup, "target-b")
 	addTargetTestMembership(t, db, dynamicGroup, "target-pending")
+	addTargetTestMembership(t, db, dynamicGroup, "target-revoked")
 	addTargetTestMembership(t, db, dynamicGroup, "target-merged")
 
 	first, err := resolveDeviceTargets(context.Background(), db,
@@ -400,3 +402,50 @@ func TestDeviceMergeRejectsOutstandingJobAndTaskExecution(t *testing.T) {
 		t.Fatal("rejected merge did not preserve the original pending outbox")
 	}
 }
+
+
+func TestDeploymentPlannedBeforeDeviceMergeActivatesCanonicalTarget(t *testing.T) {
+	db := newDeviceTargetTestDB(t)
+	insertTargetTestDevice(t, db, "planned-merge-source", "approved", "")
+	insertTargetTestDevice(t, db, "planned-merge-canonical", "approved", "")
+	setTargetTestOSFamily(t, db, "planned-merge-source", "linux")
+	setTargetTestOSFamily(t, db, "planned-merge-canonical", "linux")
+	groupID := insertTargetTestGroup(t, db, "Merge Before Activation", "static")
+	addTargetTestMembership(t, db, groupID, "planned-merge-source")
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+
+	planned := performRequest(t, handler, http.MethodPost, "/api/v1/actions/inventory.refresh/deployments",
+		"admin-test-token", `{"revision_number":1,"group_ids":[`+strconv.FormatInt(groupID,10)+`]}`, http.StatusCreated)
+	deploymentID := readJSONText(t, planned, "deployment_id")
+	if deploymentID == "" {
+		t.Fatalf("Deployment plan=%s", planned)
+	}
+	performRequest(t, handler, http.MethodPost, "/api/v1/devices/planned-merge-source/merge",
+		"admin-test-token", `{"canonical_device_id":"planned-merge-canonical"}`, http.StatusOK)
+
+	activated := performRequest(t, handler, http.MethodPost,
+		"/api/v1/deployments/"+deploymentID+"/activate", "admin-test-token", "{}", http.StatusAccepted)
+	jobID := readJSONText(t, activated, "job_id")
+	if jobID == "" {
+		t.Fatalf("Deployment activation=%s", activated)
+	}
+	var targetCount int
+	if err := db.QueryRow("SELECT count(*) FROM job_targets WHERE job_id=? AND device_id='planned-merge-canonical'", jobID).Scan(&targetCount); err != nil || targetCount != 1 {
+		t.Fatalf("execution target did not canonicalize: count=%d err=%v", targetCount, err)
+	}
+	var sourceDevice, sourceType, sourceID string
+	if err := db.QueryRow("SELECT device_id,source_type,source_id FROM job_target_sources WHERE job_id=?", jobID).
+		Scan(&sourceDevice, &sourceType, &sourceID); err != nil {
+		t.Fatal(err)
+	}
+	if sourceDevice != "planned-merge-canonical" || sourceType != "group" || sourceID != strconv.FormatInt(groupID,10) {
+		t.Fatalf("execution provenance = %q/%q/%q", sourceDevice, sourceType, sourceID)
+	}
+	// The administrator's original targeting decision remains immutable and
+	// continues to identify the duplicate record chosen at plan time.
+	var snapshotCount int
+	if err := db.QueryRow("SELECT count(*) FROM deployment_targets WHERE deployment_id=? AND device_id='planned-merge-source'", deploymentID).Scan(&snapshotCount); err != nil || snapshotCount != 1 {
+		t.Fatalf("Deployment history was rewritten by merge: count=%d err=%v", snapshotCount, err)
+	}
+}
+
