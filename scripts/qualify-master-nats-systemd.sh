@@ -25,10 +25,20 @@ else
 fi
 [[ $(ps -p 1 -o comm= | tr -d ' ') == systemd ]] || die "systemd must be PID 1"
 [[ -d "$UNIT_DIR" ]] || die "systemd runtime unit directory is missing: $UNIT_DIR"
-systemctl is-system-running >/dev/null 2>&1 || {
-  state=$(systemctl is-system-running 2>/dev/null || true)
-  [[ $state == degraded ]] || die "systemd is not operational (state=${state:-unknown})"
-}
+systemd_state=$(systemctl is-system-running 2>/dev/null || true)
+case "$systemd_state" in
+  running|degraded)
+    ;;
+  starting)
+    [[ ${EURYPHOS_SYSTEMD_QUALIFICATION_ALLOW_NON_DEBIAN:-0} == 1 ]] ||
+      die "systemd is still starting; wait for a stable Debian 13 host before qualification"
+    log "CI-only: systemd manager reports starting; verifying its control interface and isolated unit operations"
+    ;;
+  *)
+    die "systemd is not operational (state=${systemd_state:-unknown})"
+    ;;
+esac
+systemctl show --property=Version >/dev/null 2>&1 || die "systemd manager control interface is not responding"
 
 tmp_root=$(mktemp -d /run/euryphos-master-nats-qualification.XXXXXX)
 chmod 0700 "$tmp_root"
