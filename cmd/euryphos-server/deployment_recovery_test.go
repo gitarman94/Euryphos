@@ -374,6 +374,14 @@ func TestDeploymentRecoveryResolvesTaskTargetMergedBeforeActivation(t *testing.T
 	raw := performRequest(t, handler, http.MethodGet,
 		"/api/v1/deployments/"+deploymentID+"/recovery", "admin-test-token", "", http.StatusOK)
 	var report struct {
+		Recovery struct {
+			PlanTargetCount int `json:"plan_target_count"`
+		} `json:"recovery"`
+		Targets []struct {
+			JobID string `json:"job_id"`
+			DeviceID string `json:"device_id"`
+			TargetStatus string `json:"target_status"`
+		} `json:"targets"`
 		PlanTargets []struct {
 			DeviceID          string `json:"device_id"`
 			CanonicalDeviceID string `json:"canonical_device_id"`
@@ -386,7 +394,10 @@ func TestDeploymentRecoveryResolvesTaskTargetMergedBeforeActivation(t *testing.T
 			} `json:"step_history"`
 		} `json:"plan_targets"`
 	}
-	if err := json.Unmarshal(raw, &report); err != nil || len(report.PlanTargets) != 1 {
+	if err := json.Unmarshal(raw, &report); err != nil || len(report.PlanTargets) != 1 ||
+		report.Recovery.PlanTargetCount != 1 || len(report.Targets) != 1 ||
+		report.Targets[0].DeviceID != canonicalID || report.Targets[0].JobID != currentJobID ||
+		report.Targets[0].TargetStatus != "queued" {
 		t.Fatalf("pre-activation-merge Task recovery=%s err=%v", raw, err)
 	}
 	target := report.PlanTargets[0]
