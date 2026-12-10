@@ -1,0 +1,227 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+func createRecoveryActionDeployment(t *testing.T, db *sql.DB, handler http.Handler, actionID string, deviceIDs ...string) (string, string) {
+	t.Helper()
+	for _, deviceID := range deviceIDs {
+		insertTargetTestDevice(t, db, deviceID, "approved", "")
+		setTargetTestOSFamily(t, db, deviceID, "linux")
+	}
+	body, err := json.Marshal(map[string]any{
+		"revision_number": 1,
+		"device_ids": deviceIDs,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	planned := performRequest(t, handler, http.MethodPost, "/api/v1/actions/"+actionID+"/deployments",
+		"admin-test-token", string(body), http.StatusCreated)
+	deploymentID := readJSONText(t, planned, "deployment_id")
+	if deploymentID == "" {
+		t.Fatalf("Action Deployment plan=%s", planned)
+	}
+	activated := performRequest(t, handler, http.MethodPost, "/api/v1/deployments/"+deploymentID+"/activate",
+		"admin-test-token", "{}", http.StatusAccepted)
+	jobID := readJSONText(t, activated, "job_id")
+	if jobID == "" {
+		t.Fatalf("Action Deployment activation=%s", activated)
+	}
+	return deploymentID, jobID
+}
+
+func TestDeploymentRecoveryReportsOfflineAndSafeRetryTargets(t *testing.T) {
+	db := newDeviceTargetTestDB(t)
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token", onlineGrace: time.Minute}))
+	deploymentID, jobID := createRecoveryActionDeployment(t, db, handler,
+		"inventory.refresh", "recovery-offline", "recovery-indeterminate")
+	claimID := "11111111-2222-3333-4444-555555555555"
+	oldSeen := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339Nano)
+	recentSeen := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err := db.Exec("UPDATE devices SET last_seen=? WHERE id='recovery-offline'", oldSeen); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE devices SET last_seen=? WHERE id='recovery-indeterminate'", recentSeen); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE job_targets SET status='indeterminate',claim_id=?,attempt_count=1 WHERE job_id=? AND device_id='recovery-indeterminate'",
+		claimID, jobID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE jobs SET status='completed_with_errors' WHERE id=?", jobID); err != nil {
+		t.Fatal(err)
+	}
+
+	raw := performRequest(t, handler, http.MethodGet, "/api/v1/deployments/"+deploymentID+"/recovery",
+		"admin-test-token", "", http.StatusOK)
+	var result struct {
+		Deployment struct {
+			ID                string `json:"id"`
+			TargetCount       int    `json:"target_count"`
+			ExecutionStarted  bool   `json:"execution_started"`
+		} `json:"deployment"`
+		Recovery struct {
+			Status        string         `json:"status"`
+			JobCount      int            `json:"job_count"`
+			TargetCount   int            `json:"job_target_count"`
+			AutomaticReplay bool         `json:"automatic_replay"`
+			Counts        map[string]int `json:"counts"`
+		} `json:"recovery"`
+		Targets []struct {
+			DeviceID         string `json:"device_id"`
+			TargetStatus     string `json:"target_status"`
+			ConnectionState  string `json:"connection_state"`
+			PendingOutbox    bool   `json:"pending_outbox"`
+			RecoveryAction   string `json:"recovery_action"`
+			RetryAllowed     bool   `json:"retry_allowed"`
+			RetryReason      string `json:"retry_reason"`
+			RetryURL         string `json:"retry_url"`
+			ClaimID          string `json:"claim_id"`
+		} `json:"targets"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil ||
+		result.Deployment.ID != deploymentID || result.Deployment.TargetCount != 2 ||
+		!result.Deployment.ExecutionStarted || result.Recovery.JobCount != 1 ||
+		result.Recovery.TargetCount != 2 || result.Recovery.AutomaticReplay ||
+		len(result.Targets) != 2 {
+		t.Fatalf("Deployment recovery response=%s err=%v", raw, err)
+	}
+	if result.Recovery.Counts["waiting_for_reconnect"] != 1 ||
+		result.Recovery.Counts["retryable"] != 1 ||
+		result.Recovery.Counts["pending_outbox"] != 2 {
+		t.Fatalf("unexpected recovery counts: %+v", result.Recovery.Counts)
+	}
+	targetByID := map[string]struct {
+		status string
+		connection string
+		pending bool
+		action string
+		retry bool
+		reason string
+		url string
+		claim string
+	}{}
+	for _, target := range result.Targets {
+		targetByID[target.DeviceID] = struct {
+			status string
+			connection string
+			pending bool
+			action string
+			retry bool
+			reason string
+			url string
+			claim string
+		}{target.TargetStatus, target.ConnectionState, target.PendingOutbox,
+			target.RecoveryAction, target.RetryAllowed, target.RetryReason, target.RetryURL, target.ClaimID}
+	}
+	offline := targetByID["recovery-offline"]
+	if offline.status != "queued" || offline.connection != "offline" || !offline.pending ||
+		offline.action != "wait_for_reconnect" || offline.retry {
+		t.Fatalf("offline target must wait for existing durable delivery: %+v", offline)
+	}
+	indeterminate := targetByID["recovery-indeterminate"]
+	if indeterminate.status != "indeterminate" || indeterminate.connection != "online" ||
+		!indeterminate.retry || indeterminate.action != "retry_requires_admin_confirmation" ||
+		!strings.Contains(indeterminate.url, "/api/v1/jobs/"+jobID+"/targets/recovery-indeterminate/retry") ||
+		indeterminate.claim != claimID || !strings.Contains(indeterminate.reason, "confirmed stopped") {
+		t.Fatalf("safe indeterminate target was not made actionable: %+v", indeterminate)
+	}
+
+	// The report links to the existing per-target retry contract. That endpoint
+	// still requires the exact previous claim and explicit stopped confirmation.
+	retryBody := fmt.Sprintf(`{"expected_claim_id":%q,"reason":"Administrator checked the interrupted read-only inventory operation.","confirm":true,"confirm_previous_execution_stopped":true}`, claimID)
+	performRequest(t, handler, http.MethodPost,
+		"/api/v1/jobs/"+jobID+"/targets/recovery-indeterminate/retry",
+		"admin-test-token", retryBody, http.StatusAccepted)
+	var offlineStatus, retryStatus string
+	if err := db.QueryRow("SELECT status FROM job_targets WHERE job_id=? AND device_id='recovery-offline'", jobID).Scan(&offlineStatus); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT status FROM job_targets WHERE job_id=? AND device_id='recovery-indeterminate'", jobID).Scan(&retryStatus); err != nil {
+		t.Fatal(err)
+	}
+	if offlineStatus != "queued" || retryStatus != "queued" {
+		t.Fatalf("targeted retry changed unrelated state: offline=%q retry=%q", offlineStatus, retryStatus)
+	}
+}
+
+func TestDeploymentRecoveryRequiresAdminAndReportsUnstartedPlan(t *testing.T) {
+	db := newDeviceTargetTestDB(t)
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+	insertTargetTestDevice(t, db, "recovery-planned", "approved", "")
+	setTargetTestOSFamily(t, db, "recovery-planned", "linux")
+	planned := performRequest(t, handler, http.MethodPost, "/api/v1/actions/inventory.refresh/deployments",
+		"admin-test-token", `{"revision_number":1,"device_ids":["recovery-planned"]}`, http.StatusCreated)
+	deploymentID := readJSONText(t, planned, "deployment_id")
+	performRequest(t, handler, http.MethodGet, "/api/v1/deployments/"+deploymentID+"/recovery",
+		"", "", http.StatusUnauthorized)
+	raw := performRequest(t, handler, http.MethodGet, "/api/v1/deployments/"+deploymentID+"/recovery",
+		"admin-test-token", "", http.StatusOK)
+	var responseBody struct {
+		Recovery struct {
+			Status string `json:"status"`
+			JobCount int `json:"job_count"`
+			TargetCount int `json:"job_target_count"`
+			AutomaticReplay bool `json:"automatic_replay"`
+		} `json:"recovery"`
+		Targets []json.RawMessage `json:"targets"`
+	}
+	if err := json.Unmarshal(raw, &responseBody); err != nil ||
+		responseBody.Recovery.Status != "not_started" || responseBody.Recovery.JobCount != 0 ||
+		responseBody.Recovery.TargetCount != 0 || responseBody.Recovery.AutomaticReplay ||
+		len(responseBody.Targets) != 0 {
+		t.Fatalf("unstarted Deployment recovery=%s err=%v", raw, err)
+	}
+	performRequest(t, handler, http.MethodGet, "/api/v1/deployments/missing/recovery",
+		"admin-test-token", "", http.StatusNotFound)
+	var jobs int
+	if err := db.QueryRow("SELECT count(*) FROM jobs").Scan(&jobs); err != nil || jobs != 0 {
+		t.Fatalf("recovery inspection created Jobs=%d err=%v", jobs, err)
+	}
+}
+
+func TestDeploymentRecoveryMarksUnsafeIndeterminateOperationForManualReview(t *testing.T) {
+	db := newDeviceTargetTestDB(t)
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+	deploymentID, jobID := createRecoveryActionDeployment(t, db, handler,
+		"inventory.refresh", "recovery-unsafe")
+	claimID := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	if _, err := db.Exec("UPDATE jobs SET action='device.reboot',status='completed_with_errors' WHERE id=?", jobID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE job_targets SET status='indeterminate',claim_id=? WHERE job_id=?", claimID, jobID); err != nil {
+		t.Fatal(err)
+	}
+	raw := performRequest(t, handler, http.MethodGet, "/api/v1/deployments/"+deploymentID+"/recovery",
+		"admin-test-token", "", http.StatusOK)
+	var body struct {
+		Targets []struct {
+			RecoveryAction string `json:"recovery_action"`
+			RetryAllowed bool `json:"retry_allowed"`
+			RetryURL string `json:"retry_url"`
+			RetryReason string `json:"retry_reason"`
+		} `json:"targets"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil || len(body.Targets) != 1 {
+		t.Fatalf("unsafe recovery report=%s err=%v", raw, err)
+	}
+	target := body.Targets[0]
+	if target.RecoveryAction != "manual_review" || target.RetryAllowed || target.RetryURL != "" ||
+		!strings.Contains(target.RetryReason, "no approved retry classification") {
+		t.Fatalf("unsafe action was marked retryable: %+v", target)
+	}
+}
+
+func TestSafeJobRetryAllowsReadOnlyPatchScan(t *testing.T) {
+	allowed, reason := safeJobRetry("patch.scan", []byte("{}"))
+	if !allowed || !strings.Contains(reason, "patch availability scans") {
+		t.Fatalf("read-only patch.scan retry classification=%t reason=%q", allowed, reason)
+	}
+}
