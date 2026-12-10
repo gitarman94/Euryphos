@@ -7,7 +7,8 @@ import (
 	"strings"
 )
 
-// deploymentRecovery reports execution state against the immutable target plan.
+// deploymentRecovery reports execution state against the immutable target plan,
+// retaining original plan identity when execution uses a merged canonical device.
 // It does not mutate Jobs, re-resolve groups, or replay work.
 func (s *Server) deploymentRecovery(w http.ResponseWriter, r *http.Request) {
 	deploymentID := strings.TrimSpace(r.PathValue("id"))
