@@ -261,3 +261,53 @@ func TestNATSJobClaimRejectsSubjectAndReplyInboxMismatch(t *testing.T) {
 		})
 	}
 }
+
+
+func TestNATSJobClaimRequestLedgerSurvivesJobDeletion(t *testing.T) {
+	server, deviceID, cleanup := newNATSJobClaimTestServer(t)
+	defer cleanup()
+	const firstJobID = "33333333-3333-4333-8333-333333333333"
+	insertNATSJobClaimTestJob(t, server.db, deviceID, firstJobID)
+	request := validNATSJobClaimFixture(deviceID, "11111111-1111-4111-8111-111111111111")
+	first, err := natsJobClaimResponse(server, natsClaimRequestMessage(request), request)
+	if err != nil || first.Job == nil {
+		t.Fatalf("first NATS claim = %+v, err=%v", first, err)
+	}
+
+	// Deleting a completed/cancelled Job removes its target rows. The
+	// idempotency ledger must not cascade with them: a delayed replay of the
+	// old request ID must never claim the next Job for this device.
+	if _, err := server.db.Exec("DELETE FROM jobs WHERE id=?", firstJobID); err != nil {
+		t.Fatalf("delete previously claimed Job: %v", err)
+	}
+	const secondJobID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	insertNATSJobClaimTestJob(t, server.db, deviceID, secondJobID)
+	replay, err := natsJobClaimResponse(server, natsClaimRequestMessage(request), request)
+	if err != nil {
+		t.Fatalf("resolve request replay after Job deletion: %v", err)
+	}
+	if replay.Accepted || replay.HTTPStatus != http.StatusConflict || replay.Error != "claim_request_expired" {
+		t.Fatalf("deleted-job claim replay acknowledgement = %+v", replay)
+	}
+	var secondTargetStatus string
+	var secondAttempt int
+	if err := server.db.QueryRow(
+		"SELECT status,attempt_count FROM job_targets WHERE job_id=? AND device_id=?",
+		secondJobID, deviceID,
+	).Scan(&secondTargetStatus, &secondAttempt); err != nil {
+		t.Fatal(err)
+	}
+	if secondTargetStatus != "queued" || secondAttempt != 0 {
+		t.Fatalf("delayed old request claimed a different Job: status=%q attempts=%d", secondTargetStatus, secondAttempt)
+	}
+	var ledgerStatus string
+	if err := server.db.QueryRow(
+		"SELECT status FROM job_claim_requests WHERE device_id=? AND request_id=?",
+		deviceID, request.MessageID,
+	).Scan(&ledgerStatus); err != nil {
+		t.Fatal(err)
+	}
+	if ledgerStatus != "expired" {
+		t.Fatalf("deleted-job request ledger status=%q, want expired", ledgerStatus)
+	}
+}
