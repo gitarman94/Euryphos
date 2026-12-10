@@ -109,7 +109,7 @@ RemainAfterExit=yes
 EnvironmentFile=$config_dir/euryphos.env
 BindPaths=$config_dir:/etc/euryphos
 ExecStartPre=$HELPER recover-master-nats --pre-start
-ExecStart=/bin/sh -c 'echo "\$\$EURYPHOS_NATS_ENABLED" > /etc/euryphos/observed'
+ExecStart=/bin/sh -c 'echo "${EURYPHOS_NATS_ENABLED}" > /etc/euryphos/observed'
 UNIT
   chmod 0644 "$unit_file"
   created_units+=("$unit_name")
