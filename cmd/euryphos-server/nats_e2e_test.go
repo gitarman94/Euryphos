@@ -748,6 +748,98 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("live NATS claim request ledger has %d rows, want exactly one", claimRequestCount)
 	}
 
+	// Exercise compressed inventory upload on the authenticated device
+	// session. The reply can be lost and replayed without duplicating history.
+	inventoryObservedAt := time.Now().UTC()
+	inventoryPayload := []byte(`{"collection_status":"unavailable","services":[],"source":"nats-e2e"}`)
+	inventoryRequest := natsInventoryUploadMessage{
+		ProtocolVersion: natsWorkMessageVersion,
+		Type: natsInventoryUploadType,
+		MessageID: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+		DeviceID: saved.DeviceID,
+		Category: "services",
+		ObservedAt: inventoryObservedAt,
+	}
+	inventoryWire, err := encodeNATSInventoryUpload(inventoryRequest, inventoryPayload)
+	if err != nil {
+		t.Fatalf("encode live NATS inventory upload: %v", err)
+	}
+	inventorySubject := natsDeviceSubjectRoot + saved.DeviceID + ".results"
+	inventoryReply, err := deviceNATSConnection.Request(inventorySubject, inventoryWire, 5*time.Second)
+	if err != nil {
+		t.Fatalf("upload inventory over authenticated NATS: %v", err)
+	}
+	inventoryAck, err := decodeNATSInventoryUploadAck(inventoryReply.Data)
+	if err != nil {
+		t.Fatalf("decode live NATS inventory acknowledgement: %v", err)
+	}
+	if !inventoryAck.Accepted || inventoryAck.Status != "recorded" ||
+		inventoryAck.MessageID != inventoryRequest.MessageID ||
+		inventoryAck.DeviceID != saved.DeviceID || inventoryAck.Category != inventoryRequest.Category ||
+		inventoryAck.PayloadSHA256 != natsInventoryPayloadSHA256(inventoryPayload) {
+		t.Fatalf("unexpected live NATS inventory acknowledgement: %+v", inventoryAck)
+	}
+	inventoryRetryReply, err := deviceNATSConnection.Request(inventorySubject, inventoryWire, 5*time.Second)
+	if err != nil {
+		t.Fatalf("retry live NATS inventory after simulated lost reply: %v", err)
+	}
+	inventoryRetryAck, err := decodeNATSInventoryUploadAck(inventoryRetryReply.Data)
+	if err != nil {
+		t.Fatalf("decode idempotent live NATS inventory acknowledgement: %v", err)
+	}
+	if !inventoryRetryAck.Accepted || inventoryRetryAck.Status != "duplicate_ignored" ||
+		inventoryRetryAck.MessageID != inventoryRequest.MessageID {
+		t.Fatalf("unexpected duplicate NATS inventory acknowledgement: %+v", inventoryRetryAck)
+	}
+	var inventoryHistoryCount, inventoryReceiptCount int
+	if err := db.QueryRowContext(dbCtx,
+		"SELECT count(*) FROM device_inventory_history WHERE device_id=? AND category='services'",
+		saved.DeviceID,
+	).Scan(&inventoryHistoryCount); err != nil {
+		t.Fatalf("read live NATS inventory history: %v", err)
+	}
+	if inventoryHistoryCount != 1 {
+		t.Fatalf("duplicate live NATS inventory created %d history rows, want one", inventoryHistoryCount)
+	}
+	if err := db.QueryRowContext(dbCtx,
+		"SELECT count(*) FROM nats_inventory_receipts WHERE device_id=? AND message_id=?",
+		saved.DeviceID, inventoryRequest.MessageID,
+	).Scan(&inventoryReceiptCount); err != nil {
+		t.Fatalf("read live NATS inventory receipt: %v", err)
+	}
+	if inventoryReceiptCount != 1 {
+		t.Fatalf("live NATS inventory receipt count=%d, want one", inventoryReceiptCount)
+	}
+	staleRequest := inventoryRequest
+	staleRequest.MessageID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+	staleRequest.ObservedAt = inventoryObservedAt.Add(-time.Minute)
+	stalePayload := []byte(`{"collection_status":"unavailable","services":[],"source":"stale-nats-e2e"}`)
+	staleWire, err := encodeNATSInventoryUpload(staleRequest, stalePayload)
+	if err != nil {
+		t.Fatalf("encode stale live NATS inventory upload: %v", err)
+	}
+	staleReply, err := deviceNATSConnection.Request(inventorySubject, staleWire, 5*time.Second)
+	if err != nil {
+		t.Fatalf("send stale live NATS inventory upload: %v", err)
+	}
+	staleAck, err := decodeNATSInventoryUploadAck(staleReply.Data)
+	if err != nil {
+		t.Fatalf("decode terminal stale inventory acknowledgement: %v", err)
+	}
+	if !staleAck.Accepted || staleAck.Status != "stale_ignored" {
+		t.Fatalf("stale live NATS inventory was not safely retired: %+v", staleAck)
+	}
+	var storedInventory string
+	if err := db.QueryRowContext(dbCtx,
+		"SELECT payload FROM device_inventory WHERE device_id=? AND category='services'",
+		saved.DeviceID,
+	).Scan(&storedInventory); err != nil {
+		t.Fatalf("read current live NATS inventory: %v", err)
+	}
+	if storedInventory != string(inventoryPayload) {
+		t.Fatalf("stale inventory replaced current snapshot: %s", storedInventory)
+	}
+
 	const acceptanceJobID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 	const acceptanceClaimID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
 	const acceptanceID = "ffffffff-ffff-4fff-8fff-ffffffffffff"
