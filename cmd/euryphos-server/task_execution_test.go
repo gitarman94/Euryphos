@@ -638,7 +638,7 @@ func TestDeploymentRecoveryRetainsTaskStepHistoryAfterCompletedDeviceMerge(t *te
 		Scan(&firstJobID); err != nil || firstJobID == "" {
 		t.Fatalf("read first Task step Job=%q err=%v", firstJobID, err)
 	}
-	performQuestionInventoryRefreshResult(t, handler, sourceID, token, firstJobID, "succeeded", false)
+	performQuestionInventoryRefreshResult(t, handler, sourceID, token, firstJobID, "succeeded", true)
 	var secondJobID string
 	if err := db.QueryRow("SELECT current_job_id FROM task_run_targets WHERE run_id=? AND device_id=?", runID, sourceID).
 		Scan(&secondJobID); err != nil || secondJobID == "" || secondJobID == firstJobID {
