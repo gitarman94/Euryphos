@@ -25,7 +25,8 @@ const (
 	natsInventoryUploadAckType    = "inventory_upload_ack"
 	maxNATSInventoryUploadBytes   = 240 << 10
 	maxNATSInventoryPayloadBytes  = 7 << 20
-	inventoryHistoryRetentionPerCategory = 100
+	inventoryHistoryRetentionPerCategory = 1000
+	natsInventoryReceiptRetentionPerDevice = 1000
 	natsInventoryRequestTimeout   = 5 * time.Second
 )
 
