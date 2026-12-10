@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -449,3 +450,42 @@ func TestDeploymentPlannedBeforeDeviceMergeActivatesCanonicalTarget(t *testing.T
 	}
 }
 
+
+
+func TestDeviceMergeBlocksQueuedTaskRunEvenWhenStepJobIsTerminal(t *testing.T) {
+	db, handler, sourceID, _, deploymentID := createTaskExecutionFixture(t, "stop_on_error", "inventory.refresh")
+	canonicalID := "merge-task-active-canonical"
+	insertTargetTestDevice(t, db, canonicalID, "approved", "")
+	runID := activateTaskExecutionFixture(t, handler, deploymentID)
+	var currentJobID string
+	if err := db.QueryRow("SELECT current_job_id FROM task_run_targets WHERE run_id=? AND device_id=?", runID, sourceID).
+		Scan(&currentJobID); err != nil || currentJobID == "" {
+		t.Fatalf("read active Task Job id=%q err=%v", currentJobID, err)
+	}
+	// A terminal Job row alone must not make an unfinished Task target safe to
+	// merge. The Task run remains queued and still owns an active workflow step.
+	if _, err := db.Exec("UPDATE job_targets SET status='succeeded' WHERE job_id=? AND device_id=?", currentJobID, sourceID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE jobs SET status='completed' WHERE id=?", currentJobID); err != nil {
+		t.Fatal(err)
+	}
+	raw := performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+sourceID+"/merge",
+		"admin-test-token", "{\"canonical_device_id\":\""+canonicalID+"\"}", http.StatusConflict)
+	var body struct {
+		Error string `json:"error"`
+		OutstandingJobs int `json:"outstanding_job_targets"`
+		OutstandingTaskTargets int `json:"outstanding_task_targets"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil || body.Error != "device_merge_active_execution_conflict" ||
+		body.OutstandingJobs != 0 || body.OutstandingTaskTargets != 1 {
+		t.Fatalf("Task-specific merge guard=%s err=%v", raw, err)
+	}
+	var status, mergedInto string
+	if err := db.QueryRow("SELECT status,COALESCE(merged_into,'') FROM devices WHERE id=?", sourceID).Scan(&status, &mergedInto); err != nil {
+		t.Fatal(err)
+	}
+	if status != "approved" || mergedInto != "" {
+		t.Fatalf("Task-conflicted merge changed source device: %q/%q", status, mergedInto)
+	}
+}
