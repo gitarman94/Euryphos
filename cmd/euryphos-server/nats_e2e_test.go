@@ -1369,6 +1369,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 
 	var allowJobClaims atomic.Bool
+	var allowForceCancelPoll atomic.Bool
 	configManager, err := NewConfigManager(dbCtx, db)
 	if err != nil { t.Fatalf("initialize integration Server settings: %v", err) }
 	server.config = configManager
@@ -1376,7 +1377,13 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	apiMux.HandleFunc("POST /api/v1/devices/{id}/heartbeat", server.deviceMTLSAuth(server.heartbeat))
 	apiMux.HandleFunc("POST /api/v1/devices/{id}/inventory", server.deviceMTLSAuth(server.inventory))
 	apiMux.HandleFunc("GET /api/v1/devices/{id}/identity/revocation-list", server.deviceMTLSAuth(server.deviceCertificateRevocationList))
-	apiMux.HandleFunc("GET /api/v1/devices/{id}/force-cancellations", server.deviceMTLSAuth(server.deviceForceCancellations))
+	apiMux.HandleFunc("GET /api/v1/devices/{id}/force-cancellations", server.deviceMTLSAuth(func(w http.ResponseWriter, r *http.Request) {
+		if !allowForceCancelPoll.Load() {
+			write(w, http.StatusOK, response{"items": []any{}})
+			return
+		}
+		server.deviceForceCancellations(w, r)
+	}))
 	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/force-cancel-result", server.deviceMTLSAuth(server.jobForceCancelResult))
 	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/result", server.deviceMTLSAuth(server.jobResult))
 	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/progress", server.deviceMTLSAuth(server.jobProgress))
@@ -1465,6 +1472,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		[]string{"device certificate session connected"}, agentRuntimeWait, 15*time.Second)
 
 	allowJobClaims.Store(false)
+	allowForceCancelPoll.Store(true)
 
 	// Exercise the paired Force Cancel path against the actual Agent process,
 	// authenticated per-device NATS session, durable Server outbox and
@@ -1589,6 +1597,9 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	if forceTombstones != 0 {
 		t.Fatalf("Agent retained %d Force Cancel tombstones after acknowledgement propagation; want 0", forceTombstones)
 	}
+	// The following active-process cancellation must be driven by its NATS
+	// control message, not the HTTPS reconciliation fallback.
+	allowForceCancelPoll.Store(false)
 
 	// Earlier outbox/restart fixtures deliberately remain queued so they can
 	// exercise broker behavior. Retire only those per-device queued fixtures
@@ -1658,6 +1669,29 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("controlled child process %d was not alive before Force Cancel: %v", activeChildPID, err)
 	}
 
+	// Disconnect the broker while the Agent still owns the active process
+	// tree. Persist the Force Cancel request while both the Agent and Master
+	// are disconnected; its SQL outbox row must remain pending until NATS
+	// reconnects. Force Cancel polling is disabled above, so only the replayed
+	// device-scoped NATS control message can stop this active process.
+	if err := command.Process.Kill(); err != nil {
+		t.Fatalf("stop NATS broker with active Agent process: %v", err)
+	}
+	select {
+	case <-brokerWait:
+		brokerExited = true
+	case <-time.After(5 * time.Second):
+		t.Fatal("NATS broker did not stop for Force Cancel replay qualification")
+	}
+	waitForAgentOutput(t, &agentRuntimeOutput, "connection lost; reconnecting", agentRuntimeWait, 10*time.Second)
+	masterDisconnectDeadline := time.Now().Add(10 * time.Second)
+	for masterConnection.IsConnected() && time.Now().Before(masterDisconnectDeadline) {
+		time.Sleep(25 * time.Millisecond)
+	}
+	if masterConnection.IsConnected() {
+		t.Fatal("Master NATS connection did not disconnect before persisting Force Cancel replay fixture")
+	}
+
 	activeCancelNow := time.Now().UTC()
 	activeCancel := natsJobForceCancelMessage{
 		ProtocolVersion: natsWorkMessageVersion,
@@ -1703,8 +1737,39 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("persist active Force Cancel outbox row: %v", err)
 	}
 	if err := activeForceCancelTx.Commit(); err != nil {
-		t.Fatalf("commit active Force Cancel request: %v", err)
+		t.Fatalf("commit active Force Cancel request while NATS is unavailable: %v", err)
 	}
+	var offlineOutboxStatus string
+	var offlinePublishAttempts int
+	if err := db.QueryRowContext(dbCtx,
+		"SELECT status,publish_attempts FROM nats_message_outbox WHERE message_id=?",
+		activeMessageID,
+	).Scan(&offlineOutboxStatus, &offlinePublishAttempts); err != nil {
+		t.Fatalf("inspect Force Cancel outbox while broker is offline: %v", err)
+	}
+	if offlineOutboxStatus != "pending" || offlinePublishAttempts != 0 {
+		t.Fatalf("Force Cancel outbox changed while Master was disconnected: status=%q attempts=%d",
+			offlineOutboxStatus, offlinePublishAttempts)
+	}
+
+	// Recreate the broker. Once the existing Agent session reconnects, the
+	// Master dispatcher must publish the same stable control message from the
+	// previously pending SQL outbox row.
+	forceCancelReconnectOffset := len(agentRuntimeOutput.String())
+	command = exec.Command(natsBinary, "-c", configPath)
+	command.Stdout = &brokerOutput
+	command.Stderr = &brokerOutput
+	if err := command.Start(); err != nil {
+		t.Fatalf("restart NATS broker for Force Cancel outbox replay: %v", err)
+	}
+	brokerWait = make(chan error, 1)
+	go func() { brokerWait <- command.Wait() }()
+	brokerExited = false
+	waitForNATSListener(t, nativePort, brokerWait, &brokerExited, &brokerOutput)
+	waitForNATSListener(t, websocketPort, brokerWait, &brokerExited, &brokerOutput)
+	waitForAgentOutputAfter(t, &agentRuntimeOutput, forceCancelReconnectOffset,
+		[]string{"device certificate session reconnected", "device certificate session connected"},
+		agentRuntimeWait, 20*time.Second)
 
 	activeCancelDeadline := time.Now().Add(25 * time.Second)
 	var activeForceTargetStatus, activeJobTargetStatus, activeJobTargetError, activeRequestStatus, activeOutboxStatus string
