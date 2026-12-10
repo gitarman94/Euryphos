@@ -1387,6 +1387,15 @@ func (s *Server) handleNATSWorkReceipt(message *nats.Msg) {
 		s.processNATSDeviceHeartbeat(message, heartbeat)
 		return
 	}
+	if header.Type == natsJobAcceptanceType {
+		acceptance, err := decodeNATSJobAcceptance(message.Data)
+		if err != nil {
+			log.Printf("reject malformed Agent NATS Job acceptance: %v", err)
+			return
+		}
+		s.processNATSJobAcceptance(message, acceptance)
+		return
+	}
 	if header.Type == natsJobResultType {
 		result, err := decodeNATSJobResult(message.Data)
 		if err != nil {
