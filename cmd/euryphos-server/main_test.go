@@ -967,13 +967,13 @@ func TestGroupsUseDirectoryAndLinuxCompatibleAttributes(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
-	_, err = db.Exec("INSERT INTO devices(id,hostname,os_family,os_version,os_distribution,directory_type,directory_domain,organizational_unit) VALUES(?,?,?,?,?,?,?,?)",
-		"group-device","linux-workstation","linux","Debian 13","debian","active_directory","corp.example","Engineering/Linux")
+	_, err = db.Exec("INSERT INTO devices(id,hostname,os_family,os_version,os_distribution,directory_type,directory_domain,organizational_unit,directory_site) VALUES(?,?,?,?,?,?,?,?,?)",
+		"group-device","linux-workstation","linux","Debian 13","debian","active_directory","corp.example","Engineering/Linux","HQ")
 	if err != nil { t.Fatal(err) }
 	server := &Server{db:db,testAdminToken:"admin-test-token",onlineGrace:time.Minute}
 	handler := securityHeaders(routes(server))
 	raw := performRequest(t,handler,http.MethodPost,"/api/v1/groups","admin-test-token",
-		"{\"name\":\"Linux Directory Fleet\",\"group_type\":\"dynamic\",\"match_operator\":\"all\",\"rules\":[{\"field\":\"os_family\",\"operator\":\"eq\",\"value\":\"linux\"},{\"field\":\"directory_domain\",\"operator\":\"eq\",\"value\":\"corp.example\"},{\"field\":\"organizational_unit\",\"operator\":\"contains\",\"value\":\"Engineering\"}]}",
+		"{\"name\":\"Linux Directory Fleet\",\"group_type\":\"dynamic\",\"match_operator\":\"all\",\"rules\":[{\"field\":\"os_family\",\"operator\":\"eq\",\"value\":\"linux\"},{\"field\":\"directory_domain\",\"operator\":\"eq\",\"value\":\"corp.example\"},{\"field\":\"organizational_unit\",\"operator\":\"contains\",\"value\":\"Engineering\"},{\"field\":\"directory_site\",\"operator\":\"eq\",\"value\":\"HQ\"}]}",
 		http.StatusCreated)
 	var group map[string]any
 	if err:=json.Unmarshal(raw,&group);err!=nil { t.Fatal(err) }
