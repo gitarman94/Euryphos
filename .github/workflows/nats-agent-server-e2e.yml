@@ -14,7 +14,11 @@ on:
       - cmd/euryphos-server/nats_job_acceptance.go
       - cmd/euryphos-server/nats_job_acceptance_test.go
       - cmd/euryphos-server/nats_delivery_test.go
+      - cmd/euryphos-server/nats_policy_wake.go
+      - cmd/euryphos-server/nats_policy_wake_test.go
       - cmd/euryphos-server/nats_e2e_test.go
+      - cmd/euryphos-server/policy_assignments.go
+      - cmd/euryphos-server/policy_assignments_test.go
       - internal/natsconfig/config.go
       - internal/natsconfig/config_test.go
       - .github/workflows/nats-agent-server-e2e.yml
