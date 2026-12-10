@@ -398,9 +398,10 @@ func (s *Server) startTaskRunStep(ctx context.Context, tx *sql.Tx, r *http.Reque
 		return fmt.Errorf("read Task run identity: %w", err)
 	}
 	var jobAction, jobPayload, questionID, questionRevisionID, refreshActionRevisionID, fieldsJSON string
-	jobPayload = `{}`
-	var questionRevisionNumber int64
+	var sourceID, sourceRevisionID string
+	var sourceRevisionNumber int64
 	var actionRevisionID string
+	jobPayload = `{}`
 	switch step.Type {
 	case "question":
 		if !step.QuestionRevisionID.Valid {
@@ -413,6 +414,7 @@ func (s *Server) startTaskRunStep(ctx context.Context, tx *sql.Tx, r *http.Reque
 			Scan(&questionID, &questionRevisionNumber, &definitionJSON); err != nil {
 			return fmt.Errorf("read Task Question revision: %w", err)
 		}
+		sourceID, sourceRevisionID, sourceRevisionNumber = questionID, questionRevisionID, questionRevisionNumber
 		definition, err := parseInventoryQuestionDefinition(definitionJSON)
 		if err != nil {
 			return fmt.Errorf("parse Task Question revision: %w", err)
@@ -432,9 +434,11 @@ func (s *Server) startTaskRunStep(ctx context.Context, tx *sql.Tx, r *http.Reque
 			return errors.New("Task Action step has no pinned revision")
 		}
 		actionRevisionID = step.ActionRevisionID.String
-		if err := tx.QueryRowContext(ctx, "SELECT action_id FROM action_revisions WHERE id=?", actionRevisionID).Scan(&jobAction); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT action_id,revision_number FROM action_revisions WHERE id=?", actionRevisionID).
+			Scan(&jobAction, &sourceRevisionNumber); err != nil {
 			return fmt.Errorf("read Task Action revision: %w", err)
 		}
+		sourceID, sourceRevisionID = jobAction, actionRevisionID
 		var err error
 		var normalized []byte
 		normalized, err = normalizeTaskActionPayload(jobAction, json.RawMessage(step.ActionPayload))
@@ -485,6 +489,19 @@ func (s *Server) startTaskRunStep(ctx context.Context, tx *sql.Tx, r *http.Reque
 		run_id,device_id,step_number,step_type,question_revision_id,action_revision_id,job_id,status
 	) VALUES(?,?,?,?,?,?,?,'queued')`, runID, deviceID, step.Number, step.Type, questionPin, actionPin, jobID); err != nil {
 		return fmt.Errorf("record Task run step: %w", err)
+	}
+	executionActionRevisionID := actionRevisionID
+	if step.Type == "question" {
+		executionActionRevisionID = refreshActionRevisionID
+	}
+	if err := recordInstructionExecutionTargets(ctx, tx, instructionExecutionRecord{
+		SourceType: step.Type, SourceID: sourceID, SourceRevisionID: sourceRevisionID,
+		SourceRevisionNumber: sourceRevisionNumber, DeploymentID: deploymentID,
+		TaskRunID: runID, TaskStepNumber: step.Number, JobID: jobID,
+		DeviceIDs: []string{deviceID}, ActionID: jobAction,
+		ActionRevisionID: executionActionRevisionID, CreatedBy: actorID,
+	}); err != nil {
+		return fmt.Errorf("record Task instruction execution: %w", err)
 	}
 	result, err := tx.ExecContext(ctx, `UPDATE task_run_targets
 		SET current_step_number=?,current_job_id=?,status='queued',updated_at=CURRENT_TIMESTAMP
