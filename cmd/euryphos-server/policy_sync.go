@@ -221,9 +221,15 @@ func decodeNATSPolicySyncSnapshot(payload []byte) (natsPolicySyncSnapshot, error
 func buildNATSPolicySyncSnapshot(ctx context.Context, db *sql.DB, request natsPolicySyncRequest) (natsPolicySyncSnapshot, int, string) {
 	if ctx == nil || db == nil || validateNATSPolicySyncRequest(request) != nil {
 		return natsPolicySyncSnapshot{}, http.StatusBadRequest, "invalid_policy_sync_request"
+	// Keep device eligibility and assignments in one SQLite read snapshot.
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return natsPolicySyncSnapshot{}, http.StatusInternalServerError, "policy_sync_transaction_failed"
+	}
+	defer tx.Rollback()
 	}
 	var status, mergedInto string
-	if err := db.QueryRowContext(ctx, "SELECT status,COALESCE(merged_into,'') FROM devices WHERE id=?", request.DeviceID).
+	if err := tx.QueryRowContext(ctx, "SELECT status,COALESCE(merged_into,'') FROM devices WHERE id=?", request.DeviceID).
 		Scan(&status, &mergedInto); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return natsPolicySyncSnapshot{}, http.StatusNotFound, "device_not_found"
@@ -234,7 +240,7 @@ func buildNATSPolicySyncSnapshot(ctx context.Context, db *sql.DB, request natsPo
 		return natsPolicySyncSnapshot{}, http.StatusForbidden, "device_not_eligible"
 	}
 
-	rows, err := db.QueryContext(ctx, "SELECT a.id,a.policy_id,a.policy_revision_id,a.revision_number,a.policy_name,r.definition_json "+
+	rows, err := tx.QueryContext(ctx, "SELECT a.id,a.policy_id,a.policy_revision_id,a.revision_number,a.policy_name,r.definition_json "+
 		"FROM policy_assignments a "+
 		"JOIN policy_assignment_targets t ON t.assignment_id=a.id "+
 		"JOIN policy_revisions r ON r.policy_id=a.policy_id AND r.id=a.policy_revision_id "+
@@ -259,6 +265,12 @@ func buildNATSPolicySyncSnapshot(ctx context.Context, db *sql.DB, request natsPo
 		policies = append(policies, policy)
 	}
 	if err := rows.Err(); err != nil {
+		return natsPolicySyncSnapshot{}, http.StatusInternalServerError, "policy_sync_assignment_read_failed"
+	}
+	if err := rows.Close(); err != nil {
+	if err := tx.Commit(); err != nil {
+		return natsPolicySyncSnapshot{}, http.StatusInternalServerError, "policy_sync_transaction_commit_failed"
+	}
 		return natsPolicySyncSnapshot{}, http.StatusInternalServerError, "policy_sync_assignment_read_failed"
 	}
 	digest, err := policySyncDigest(policies)
