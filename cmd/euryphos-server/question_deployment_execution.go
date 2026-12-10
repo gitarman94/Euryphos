@@ -171,6 +171,15 @@ func (s *Server) activateQuestionDeployment(w http.ResponseWriter, r *http.Reque
 		write(w, http.StatusInternalServerError, response{"error": "question_deployment_dispatch_create_failed"})
 		return
 	}
+	if err := recordInstructionExecutionTargets(ctx, tx, instructionExecutionRecord{
+		SourceType: "question", SourceID: questionID, SourceRevisionID: pinnedRevisionID,
+		SourceRevisionNumber: pinnedRevisionNumber, DeploymentID: deploymentID,
+		JobID: jobID, DeviceIDs: deviceIDs, ActionID: refreshAction,
+		ActionRevisionID: refreshActionRevisionID, CreatedBy: actorID,
+	}); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "question_execution_record_create_failed"})
+		return
+	}
 	if _, err := enqueueNATSWorkAvailableMessages(ctx, tx, jobID, s.serverNowUTC()); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "question_job_outbox_create_failed"})
 		return
