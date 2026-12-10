@@ -1428,7 +1428,8 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		if !allowJobClaims.Load() { write(w, http.StatusOK, response{"job": nil}); return }
 		server.nextJob(w, r)
 	}))
-	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/accept", server.deviceMTLSAuth(server.acceptJob))
+	// Deliberately omit the HTTPS acceptance route: the real Agent must send its
+	// persisted acceptance receipt through the authenticated NATS request/reply path.
 	apiCertificate, err := tls.X509KeyPair(serverChain, serverRequest.PrivateKeyPEM)
 	if err != nil {
 		t.Fatalf("load test HTTPS API certificate: %v", err)
