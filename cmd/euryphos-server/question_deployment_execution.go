@@ -142,10 +142,11 @@ func (s *Server) activateQuestionDeployment(w http.ResponseWriter, r *http.Reque
 		write(w, http.StatusInternalServerError, response{"error": "question_job_create_failed"})
 		return
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO job_targets(job_id,device_id)
-		SELECT ?,device_id FROM deployment_targets WHERE deployment_id=? ORDER BY device_id`, jobID, deploymentID); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "question_job_target_failed"})
-		return
+	for _, deviceID := range deviceIDs {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO job_targets(job_id,device_id) VALUES(?,?)", jobID, deviceID); err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "question_job_target_failed"})
+			return
+		}
 	}
 	if err := insertDeploymentJobTargetSources(ctx, tx, jobID, deploymentID, ""); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "question_job_source_snapshot_failed"})
