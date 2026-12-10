@@ -49,8 +49,9 @@ func materializeInstructionJob(ctx context.Context, tx *sql.Tx, spec instruction
 	if spec.Resolution == nil && strings.TrimSpace(spec.DeploymentID) == "" {
 		return "", errors.New("instruction materialization requires resolved targets or a Deployment snapshot")
 	}
-	if spec.CanonicalDeviceID != "" && (spec.DeploymentID == "" || len(spec.DeviceIDs) != 1) {
-		return "", errors.New("canonical target mapping is only valid for a single Deployment target")
+	if spec.CanonicalDeviceID != "" &&
+		(spec.DeploymentID == "" || len(spec.DeviceIDs) != 1 || spec.DeviceIDs[0] != spec.CanonicalDeviceID) {
+		return "", errors.New("canonical target mapping must match the single Deployment execution target")
 	}
 
 	jobID := strings.TrimSpace(spec.JobID)
