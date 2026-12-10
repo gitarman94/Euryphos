@@ -221,13 +221,15 @@ func decodeNATSPolicySyncSnapshot(payload []byte) (natsPolicySyncSnapshot, error
 func buildNATSPolicySyncSnapshot(ctx context.Context, db *sql.DB, request natsPolicySyncRequest) (natsPolicySyncSnapshot, int, string) {
 	if ctx == nil || db == nil || validateNATSPolicySyncRequest(request) != nil {
 		return natsPolicySyncSnapshot{}, http.StatusBadRequest, "invalid_policy_sync_request"
-	// Keep device eligibility and assignments in one SQLite read snapshot.
+	}
+
+	// Keep device eligibility and assignment rows in one SQLite read snapshot.
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return natsPolicySyncSnapshot{}, http.StatusInternalServerError, "policy_sync_transaction_failed"
 	}
 	defer tx.Rollback()
-	}
+
 	var status, mergedInto string
 	if err := tx.QueryRowContext(ctx, "SELECT status,COALESCE(merged_into,'') FROM devices WHERE id=?", request.DeviceID).
 		Scan(&status, &mergedInto); err != nil {
@@ -250,6 +252,7 @@ func buildNATSPolicySyncSnapshot(ctx context.Context, db *sql.DB, request natsPo
 		return natsPolicySyncSnapshot{}, http.StatusInternalServerError, "policy_sync_assignment_read_failed"
 	}
 	defer rows.Close()
+
 	policies := make([]natsPolicySyncPolicy, 0)
 	for rows.Next() {
 		var policy natsPolicySyncPolicy
@@ -268,14 +271,15 @@ func buildNATSPolicySyncSnapshot(ctx context.Context, db *sql.DB, request natsPo
 		return natsPolicySyncSnapshot{}, http.StatusInternalServerError, "policy_sync_assignment_read_failed"
 	}
 	if err := rows.Close(); err != nil {
-	if err := tx.Commit(); err != nil {
-		return natsPolicySyncSnapshot{}, http.StatusInternalServerError, "policy_sync_transaction_commit_failed"
-	}
 		return natsPolicySyncSnapshot{}, http.StatusInternalServerError, "policy_sync_assignment_read_failed"
 	}
+
 	digest, err := policySyncDigest(policies)
 	if err != nil {
 		return natsPolicySyncSnapshot{}, http.StatusInternalServerError, "policy_sync_digest_failed"
+	}
+	if err := tx.Commit(); err != nil {
+		return natsPolicySyncSnapshot{}, http.StatusInternalServerError, "policy_sync_transaction_commit_failed"
 	}
 	return natsPolicySyncSnapshot{
 		ProtocolVersion: natsWorkMessageVersion,
@@ -290,7 +294,6 @@ func buildNATSPolicySyncSnapshot(ctx context.Context, db *sql.DB, request natsPo
 		Policies:        policies,
 	}, http.StatusOK, ""
 }
-
 // processNATSPolicySyncRequest responds with a device-scoped, revision-pinned
 // Policy snapshot. The Agent caches opaque definitions; this path never evaluates
 // or enforces them.
