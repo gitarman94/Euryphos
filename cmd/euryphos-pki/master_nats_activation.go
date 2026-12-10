@@ -162,45 +162,126 @@ func runActivateMasterNATS(args []string) error {
 		ServerFingerprint:serverMeta.FingerprintSHA256, ClientFingerprint:clientMeta.FingerprintSHA256,
 		PreviousEnvironment:previousEnv, PreviousUnitFileState:unitState, PreviousActiveState:activeState, CreatedAt:time.Now().UTC(),
 	}
-	if err := writeMasterNATSActivationJournal(journal); err != nil { return err }
+	enabledEnv, err := setMasterNATSSetting(previousEnv, "true")
+	if err != nil {
+		return err
+	}
+	ops := masterNATSActivationTransactionOps{
+		writeJournal: writeMasterNATSActivationJournal,
+		writeEnvironment: writeProtectedMasterEnvironment,
+		readEnvironment: readProtectedMasterEnvironment,
+		restartService: func() error { return runNATSSystemctl("restart", masterNATSActivationService) },
+		waitForHealth: waitForMasterHealth,
+		systemdState: masterNATSSystemdState,
+		removeJournal: removeMasterNATSActivationJournal,
+	}
+	probe := func() error {
+		return probeNATSUntilReady(serverIdentity, clientCert, clientKey, trust, readRevocationMaterial, 5*time.Second)
+	}
+	if err := runMasterNATSActivationTransaction(
+		ops, journal, previousEnv, enabledEnv, unitState, activeState, probe,
+	); err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(masterNATSActivationReceipt{
+		Activated: true, Service: masterNATSActivationService, Enabled: unitState == "enabled", Active: true,
+		ServerFingerprint: serverMeta.FingerprintSHA256, ClientFingerprint: clientMeta.FingerprintSHA256,
+		Messaging: "nats-mtls", Probe: "mTLS_authorized_publish_subscribe",
+	})
+}
+
+// masterNATSActivationTransactionOps contains the host effects used after all
+// identity, CRL, configuration, broker and fingerprint preflight checks pass.
+// Keeping the transaction effects injectable makes failure compensation
+// deterministic to test without touching systemd, /etc or a live broker.
+type masterNATSActivationTransactionOps struct {
+	writeJournal     func(masterNATSActivationJournal) error
+	writeEnvironment func([]byte) error
+	readEnvironment  func() ([]byte, error)
+	restartService   func() error
+	waitForHealth    func(string, time.Duration) error
+	systemdState     func() (string, string, error)
+	removeJournal    func() error
+}
+
+// runMasterNATSActivationTransaction journals the exact previous state before
+// mutation, verifies every activation postcondition, and only removes the
+// journal after either successful activation or a fully verified rollback.
+func runMasterNATSActivationTransaction(
+	ops masterNATSActivationTransactionOps,
+	journal masterNATSActivationJournal,
+	previousEnv, enabledEnv []byte,
+	previousUnitState, previousActiveState string,
+	probe func() error,
+) error {
+	if ops.writeJournal == nil || ops.writeEnvironment == nil || ops.readEnvironment == nil ||
+		ops.restartService == nil || ops.waitForHealth == nil || ops.systemdState == nil ||
+		ops.removeJournal == nil || probe == nil {
+		return errors.New("Master NATS activation transaction effects are incomplete")
+	}
+	if previousActiveState != "active" || (previousUnitState != "enabled" && previousUnitState != "disabled") {
+		return errors.New("Master NATS activation transaction has an invalid prior service state")
+	}
+	if len(previousEnv) == 0 || len(enabledEnv) == 0 || bytes.Equal(previousEnv, enabledEnv) {
+		return errors.New("Master NATS activation transaction requires distinct prior and enabled environments")
+	}
+	if err := ops.writeJournal(journal); err != nil {
+		return fmt.Errorf("persist Master NATS activation journal: %w", err)
+	}
+
 	rollback := func(cause error) error {
-		restoreErr := writeProtectedMasterEnvironment(previousEnv)
+		restoreErr := ops.writeEnvironment(previousEnv)
 		var restartErr, healthErr, stateErr error
 		if restoreErr == nil {
-			restartErr = runNATSSystemctl("restart", masterNATSActivationService)
-			if restartErr == nil { healthErr = waitForMasterHealth("disabled", 15*time.Second) }
+			restartErr = ops.restartService()
+			if restartErr == nil {
+				healthErr = ops.waitForHealth("disabled", 15*time.Second)
+			}
 			if restartErr == nil && healthErr == nil {
-				restoredUnit, restoredActive, checkErr := masterNATSSystemdState()
-				if checkErr != nil || restoredUnit != unitState || restoredActive != activeState {
-					stateErr = fmt.Errorf("restored service state differs (enabled=%q active=%q err=%v)", restoredUnit, restoredActive, checkErr)
+				restoredUnit, restoredActive, checkErr := ops.systemdState()
+				if checkErr != nil || restoredUnit != previousUnitState || restoredActive != previousActiveState {
+					stateErr = fmt.Errorf("restored service state differs (enabled=%q active=%q err=%v)",
+						restoredUnit, restoredActive, checkErr)
 				}
 			}
 		}
 		if restoreErr == nil && restartErr == nil && healthErr == nil && stateErr == nil {
-			removeErr := removeMasterNATSActivationJournal()
-			if removeErr == nil { return cause }
-			return fmt.Errorf("%w; rollback verified but journal cleanup failed: %v", cause, removeErr)
+			if removeErr := ops.removeJournal(); removeErr == nil {
+				return cause
+			} else {
+				return fmt.Errorf("%w; rollback verified but journal cleanup failed: %v", cause, removeErr)
+			}
 		}
-		return fmt.Errorf("%w; rollback incomplete (restore environment: %v; restart: %v; health: %v; service state: %v); journal retained and systemd pre-start recovery will block unsafe startup", cause, restoreErr, restartErr, healthErr, stateErr)
+		return fmt.Errorf("%w; rollback incomplete (restore environment: %v; restart: %v; health: %v; service state: %v); journal retained and systemd pre-start recovery will block unsafe startup",
+			cause, restoreErr, restartErr, healthErr, stateErr)
 	}
-	enabledEnv, err := setMasterNATSSetting(previousEnv, "true")
-	if err != nil { return rollback(fmt.Errorf("prepare Master NATS environment: %w", err)) }
-	if err := writeProtectedMasterEnvironment(enabledEnv); err != nil { return rollback(fmt.Errorf("enable Master NATS product setting: %w", err)) }
-	writtenEnv, readErr := readProtectedMasterEnvironment()
-	if readErr != nil || !bytes.Equal(writtenEnv, enabledEnv) { return rollback(fmt.Errorf("verify enabled Euryphos environment: read=%v exact_match=%t", readErr, bytes.Equal(writtenEnv, enabledEnv))) }
-	if err := runNATSSystemctl("restart", masterNATSActivationService); err != nil { return rollback(fmt.Errorf("restart Euryphos after enabling Master NATS: %w", err)) }
-	if err := waitForMasterHealth("nats-mtls", masterNATSHealthTimeout); err != nil { return rollback(fmt.Errorf("Master API did not report messaging=nats-mtls: %w", err)) }
-	if err := probeNATSUntilReady(serverIdentity, clientCert, clientKey, trust, readRevocationMaterial, 5*time.Second); err != nil { return rollback(fmt.Errorf("fresh Master-authorized NATS probe failed after restart: %w", err)) }
-	finalUnit, finalActive, err := masterNATSSystemdState()
-	if err != nil || finalUnit != unitState || finalActive != "active" {
-		return rollback(fmt.Errorf("Euryphos service state changed unexpectedly after activation (enabled=%q active=%q err=%v)", finalUnit, finalActive, err))
+
+	if err := ops.writeEnvironment(enabledEnv); err != nil {
+		return rollback(fmt.Errorf("enable Master NATS product setting: %w", err))
 	}
-	if err := removeMasterNATSActivationJournal(); err != nil { return rollback(fmt.Errorf("finalize Master NATS activation: %w", err)) }
-	return json.NewEncoder(os.Stdout).Encode(masterNATSActivationReceipt{
-		Activated:true, Service:masterNATSActivationService, Enabled:finalUnit=="enabled", Active:true,
-		ServerFingerprint:serverMeta.FingerprintSHA256, ClientFingerprint:clientMeta.FingerprintSHA256,
-		Messaging:"nats-mtls", Probe:"mTLS_authorized_publish_subscribe",
-	})
+	writtenEnv, readErr := ops.readEnvironment()
+	if readErr != nil || !bytes.Equal(writtenEnv, enabledEnv) {
+		return rollback(fmt.Errorf("verify enabled Euryphos environment: read=%v exact_match=%t",
+			readErr, bytes.Equal(writtenEnv, enabledEnv)))
+	}
+	if err := ops.restartService(); err != nil {
+		return rollback(fmt.Errorf("restart Euryphos after enabling Master NATS: %w", err))
+	}
+	if err := ops.waitForHealth("nats-mtls", masterNATSHealthTimeout); err != nil {
+		return rollback(fmt.Errorf("Master API did not report messaging=nats-mtls: %w", err))
+	}
+	if err := probe(); err != nil {
+		return rollback(fmt.Errorf("fresh Master-authorized NATS probe failed after restart: %w", err))
+	}
+	finalUnit, finalActive, err := ops.systemdState()
+	if err != nil || finalUnit != previousUnitState || finalActive != "active" {
+		return rollback(fmt.Errorf("Euryphos service state changed unexpectedly after activation (enabled=%q active=%q err=%v)",
+			finalUnit, finalActive, err))
+	}
+	if err := ops.removeJournal(); err != nil {
+		return rollback(fmt.Errorf("finalize Master NATS activation: %w", err))
+	}
+	return nil
 }
 
 // decodeMasterNATSActivationRequest decodes and validates a Master NATS activation request.
