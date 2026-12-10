@@ -594,7 +594,6 @@ func TestTaskDeploymentPlannedBeforeDeviceMergeActivatesCanonicalTarget(t *testi
 	const canonicalID = "task-merge-canonical"
 	insertTargetTestDevice(t, db, canonicalID, "approved", "")
 	setTargetTestOSFamily(t, db, canonicalID, "linux")
-	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+sourceID+"/merge",
 	mergeBody, err := json.Marshal(map[string]string{"canonical_device_id": canonicalID})
 	if err != nil {
 		t.Fatal(err)
