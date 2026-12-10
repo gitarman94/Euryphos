@@ -51,13 +51,17 @@ This backlog is the canonical active to-do list across the Server and Agent repo
 - **P7.4 — complete; Server issue #54 closed.** The shared direct/group resolver and immutable inclusion provenance cover generic Jobs and supported Question, Task and Action Deployments. PR #141 applies the same resolution to Policy assignment plans, pinning exact Policy revisions and snapshotting deduplicated device targets, inclusion sources and group names. Server PR #153 adds idempotent revision-pinned Policy assignments and audited one-way withdrawal (schema v36); Server PR #155 and Agent PR #63 add versioned per-device NATS snapshot sync with strict identity/digest checks and encrypted Agent caching. Merged PR #156 defines active assignment membership semantics: targets remain frozen; group membership changes affect future plans only; changing an active target set requires audited withdrawal and a newly resolved plan. PR #156 also completes plan-level recovery inspection across original/canonical device identities and the focused authorization, membership-change, device merge/removal and cross-device regression coverage. AD/LDAP and Linux-compatible directory-derived attributes are implemented by Server PR #152 and Agent PR #62. Policy language/evaluation/execution remains owner-deferred and is separate from the completed group-targeting contract.
 - **Readiness:** early development, not production-ready. Implementation history and CI logs belong in GitHub, not this checkpoint.
 
+## Deployment strategy direction — owner confirmed 2026-12-10
+
+Proxmox LXC is a supported compact option, not the primary product deployment target. Full Debian 13 systemd VM/bare-metal installation is the primary reference and qualification target; customer-controlled AWS/Azure Debian VMs use the same base profile with provider-specific network, DNS, security-group/firewall, storage and recovery checks. Distributed enterprise scale-out is a strategic requirement, not a current implementation or capacity claim. Server issue [#171](https://github.com/gitarman94/Euryphos/issues/171) owns the profile matrix, shared database/NATS architecture, multi-node coordination and scale/recovery acceptance. Keep SQLite as the single-node default; no external DB vendor, cloud-managed dependency or container orchestrator is selected by this direction.
+
 ## Active work queue — 2026-12-10
 
 Use this as the short, ordered to-do list. Detailed acceptance criteria and subsystem requirements remain in their owning P-sections; closed issues and merged implementations are not active tasks.
 
-1. **#22 → #53: disposable Debian 13 qualification.** Merged PR #168 adds deterministic injected-effect tests for Master activation success ordering, verified rollback on restart/readiness/probe/readback failures, and journal retention when rollback is incomplete. Now qualify the full installed all-in-one Master/NATS activation, mTLS/ACL readiness, failure/rollback, Setup/SSH interruption, reboot/pre-start recovery, and the NATS-only Linux installer/package first-install/retry/interruption/no-HTTPS-fallback on a disposable Debian 13/systemd CT. Keep #22 open until host evidence is recorded; #53 depends on it.
+1. **#22 → #53: full-system Debian 13 qualification.** Merged PR #168 adds deterministic injected-effect tests for Master activation success ordering, verified rollback on restart/readiness/probe/readback failures, and journal retention when rollback is incomplete. Now qualify the full installed all-in-one Master/NATS activation, mTLS/ACL readiness, failure/rollback, Setup/SSH interruption, reboot/pre-start recovery, and the NATS-only Linux installer/package first-install/retry/interruption/no-HTTPS-fallback on a disposable full Debian 13/systemd VM or bare-metal host. Keep #22 open until primary full-system evidence is recorded; qualify Proxmox LXC separately as a compact profile; add AWS/Azure provider-specific network, DNS, firewall/security-group, storage and recovery checks for customer-controlled Debian VMs. #53 depends on #22.
 2. **P3.1.1e: remaining HTTPS-to-NATS migrations.** Execution-start acknowledgement is merged on both mains (Server PR #159, commit `bbd4069`; Agent PR #64, commit `d71da83`): strict correlated per-device NATS request/reply, stable Agent retry ID persisted in the encrypted Agent journal, bounded 5-second reply wait, no HTTPS fallback, and live pinned-NATS SQL/idempotency coverage. PR-head validation passed; post-merge checks are being finalized. Job claim acquisition is merged in paired Server PR #160 (`2d44a851`) and Agent PR #65 (`cab86f5`): stable Agent request identity, transactional SQL request-to-claim ledger, exact-claim retry, stale-request retirement, deleted-Job replay protection and live-broker retry coverage. **Inventory upload/history is complete** in paired Server PR #161 (`6438235`) / Agent PR #66 (`f227688`). The Agent journals exact category snapshots and stable IDs in encrypted SQLite before NATS publish, retries after restart, and deletes only after a correlated positive acknowledgement. The Server verifies bounded gzip+base64 payloads and SHA-256, commits the receipt with inventory/history, deduplicates replays, rejects stale snapshots and retains 1,000 recent history rows per device/category plus 1,000 receipt IDs per device. PR-head Go/vet/build, supply-chain and live pinned-NATS integration checks passed; post-merge main checks are running. Next: selected cancellation/tombstone and PKI/renewal control migrations plus any genuine device-originated event contracts. Administrator Questions/queries already use the shared Job/NATS path where implemented; broader evaluators belong to P0.4.
-3. **#107: CRL lifecycle policy and qualification.** Obtain owner decisions for stale-CRL freshness and already-established-session behavior, complete the Server/Agent TLS/NATS auth-consumer inventory, and qualify CRL replacement/distribution/restart/reboot/recovery on disposable Debian 13.
+3. **#107: CRL lifecycle policy and qualification.** Obtain owner decisions for stale-CRL freshness and already-established-session behavior, complete the Server/Agent TLS/NATS auth-consumer inventory, and qualify CRL replacement/distribution/restart/reboot/recovery on a full Debian 13 VM or bare-metal system as the primary target. Qualify Proxmox LXC separately and cloud VM provider-specific networking/storage/recovery as additional targets.
 4. **P0.4 lifecycle breadth.** Broaden typed Question evaluators and Console authoring/results; add further Action payloads only with approved parameters and per-operation safety policy. Policy language/evaluator/execution remains owner-deferred.
 5. **#108.** Maintain the single cross-repository regression/readiness inventory as increments merge.
 6. **Release evidence.** Complete native Windows installer/service/DPAPI qualification, Debian/Arch/Fedora derivative runtime qualification and repeatable fleet-load/failure baselines. Cross-compilation and hosted CI do not close host-level gates.
@@ -219,13 +223,27 @@ Current source-level boundaries and code navigation are maintained in [PROJECT_H
 
 ## P1 — Separate Setup, Maintenance and fleet management
 
-### P1.2 Additional topology and deployment-profile support
-- Current executable profile: one Master with embedded SQLite and co-located NATS. Controlled broker/Master-mTLS activation is required before a deployment is Ready; dedicated remote SQL/NATS placement is not yet supported and must not be advertised as selectable in Setup.
-- Keep Custom and all unimplemented component-placement choices disabled. Enable a choice only after its installer, runtime integration, certificate/trust handling, health checks, update path and rollback behavior are implemented and tested together.
-- With local NATS runtime already implemented, add dedicated remote broker placement and a supported external database backend only after their identities, trust, installers, health checks and recovery paths exist.
-- Complete multi-node validation for DNS, package-repository and inter-node connectivity, resource capacity, certificate trust and component/version compatibility before any host is mutated.
-- Do not silently SSH to remote hosts, copy their private keys or provision them without a separately approved remote-host workflow.
-- Acceptance: every selectable deployment profile and component placement has an end-to-end installation, verification and rollback test; unsupported combinations remain disabled or are rejected before mutation.
+### P1.2 Full-system and distributed deployment profiles — active under [#171](https://github.com/gitarman94/Euryphos/issues/171)
+
+**Owner direction (2026-12-10):** Proxmox LXC is a useful compact deployment option for small businesses and home users, but it must not define the product's reference architecture. The primary installation and qualification target is a full Debian 13 systemd VM or bare-metal system. The same full-system profile should run on-premises or on customer-controlled AWS/Azure Debian VMs, with provider-specific network, DNS, firewall/security-group, persistent-storage and recovery qualification. The strategic product target is a fully scalable distributed enterprise deployment.
+
+**Current implementation:** one Master with local SQLite and co-located NATS. This is a single-node profile; no external shared DB, multi-Master, clustered NATS, public WSS ingress or distributed HA is implied.
+
+**Deployment profiles:**
+
+1. **Full-system single-node — primary reference.** Full Debian 13 VM/bare metal, including real packages, service users, systemd, protected files, local SQLite and NATS. The initial full-system install/upgrade/backup/restore/interruption/reboot/recovery qualification must run here. Customer-controlled cloud VMs use the same baseline with added provider-specific checks.
+2. **Proxmox LXC — secondary compact profile.** Keep compatibility for smaller installations. Test LXC systemd/cgroup/filesystem/privilege constraints separately; CT results never substitute for full-system results.
+3. **Distributed enterprise scale-out — target, unavailable until implemented.** Multiple Master/application nodes behind supported TLS ingress/load balancing; shared transactional database backend; NATS cluster with JetStream durable instruction/ack/result streams and Object Store package content; shared/replicated durable artifacts; per-node/service PKI; readiness/health; leader/lease and scheduler coordination; split-brain prevention; upgrades/rollback; backup/restore and disaster recovery.
+
+**Requirements and gates:**
+- Keep SQLite as the single-node zero-setup default. Do not use SQLite on NFS or as a multi-writer shared database.
+- Select no external database product or cloud-managed dependency without an explicit owner decision. Build a deliberate dialect-aware data layer and backend conformance suite first (P3.2).
+- Keep remote NATS, public Agent WSS ingress, cluster/gateway/leaf roles and multi-Master deployment disabled in Setup until their installer, identity/trust, DNS/SAN, network, health/readiness, lifecycle, upgrade, rollback and recovery paths are integrated (P3.1/P3.3). Current NATS WSS is loopback-only; a full-system VM qualification does not imply remote enrollment reachability.
+- Do not require Proxmox, Docker Compose, Kubernetes or any specific cloud provider for the full-system profile.
+- Do not silently SSH to remote hosts, copy private keys or provision them without a separately approved remote-host workflow.
+- Measure the target topology before making capacity claims. Include reconnect storms, fan-out, p95/p99 latency, DB/NATS/Object Store pressure, failover and component-loss recovery.
+
+**Acceptance:** every enabled profile has end-to-end install, verification, backup/restore, upgrade, rollback and recovery evidence on its real target class. Full Debian system qualification is primary; CT and provider-specific cloud VM checks are distinct. Unsupported topologies are hidden or rejected before Setup mutates any host.
 
 ### P1.4 Main Server → Maintenance
 
@@ -235,7 +253,7 @@ Current source-level boundaries and code navigation are maintained in [PROJECT_H
 
 ### P1.5 Manifest-driven reconfiguration and update orchestration
 
-**Remaining:** disposable Debian 13 product-update/rollback/backup-restore/reboot/uninstall drill; publish and consume an approved tagged release; complete RHEL-family/SELinux host qualification; add multi-node orchestration only after each role has a tested installer, identity, health, upgrade, rollback and recovery contract.
+**Remaining:** full-system Debian 13 VM/bare-metal product-update, rollback, backup/restore, interruption, reboot and uninstall drill as the primary reference; Proxmox LXC compact-profile compatibility as a separate test; customer-controlled AWS/Azure Debian VM network/storage/recovery qualification; publish and consume an approved tagged release; complete RHEL-family/SELinux host qualification; add multi-node orchestration only under #171 after each role has a tested installer, identity, health, upgrade, rollback and recovery contract.
 
 **Guardrails:** no OS package upgrade or host reboot as part of an Euryphos app update; use verified SSH host keys; keep private credentials out of manifests/journals; reject unsupported platforms/topologies before mutation.
 
@@ -259,7 +277,7 @@ Purpose-specific validation covers browser HTTPS, internal service and endpoint/
 
 **Implemented:** Debian APT and RHEL-family DNF/RPM packaging, OS support gating, signed artifact/provenance checks and SELinux policy packaging.
 
-**Remaining:** qualify Debian 13 install/upgrade/rollback/backup-restore/reboot/recovery/uninstall; qualify RHEL 9 with enforcing SELinux; then qualify RHEL 10, Rocky 9/10 and AlmaLinux 9/10 separately. Record exact image, architecture, policy version and AVC evidence. Never use permissive mode or broad host upgrades to pass.
+**Remaining:** qualify Debian 13 install/upgrade/rollback/backup-restore/interruption/reboot/recovery/uninstall on a full VM or bare-metal system as the primary reference; qualify Proxmox LXC separately as a compact compatibility target; qualify a customer-controlled AWS/Azure Debian VM with provider-specific networking, DNS, security-group/firewall, persistent-volume and recovery checks. Then qualify RHEL 9 with enforcing SELinux; RHEL 10, Rocky 9/10 and AlmaLinux 9/10 remain separate targets. Record exact image, architecture, policy version and AVC evidence. Never use permissive mode or broad host upgrades to pass.
 
 ## P3 — Modular server deployment and persistent messaging
 
@@ -295,20 +313,24 @@ Purpose-specific validation covers browser HTTPS, internal service and endpoint/
 **Topology:** current supported setup remains Master + local SQLite + local NATS. Remote SQL, remote brokers, cluster/gateway/leaf topology and HA require full Setup trust, health, upgrade, rollback and recovery.
 
 ### P3.2 Database abstraction and external backend
-- Keep SQLite as the zero-setup all-in-one default.
+- Keep SQLite as the zero-setup database for the full-system single-node profile. SQLite is not a multi-node shared database and must not be placed on NFS/network filesystems.
+- A shared external transactional database is a prerequisite for distributed multi-Master operation. The external backend is not yet selected; do not assume a vendor or expose it in Setup before owner approval.
 - Introduce a deliberate dialect-aware data-access/schema layer; the current SQLite-specific schema/query implementation cannot be switched to another driver by changing a DSN.
-- No external SQL vendor/backend has been selected. Evaluate candidate backends only after an explicit owner decision; define supported versions, Go driver, licensing/provenance, dialect/schema strategy, query semantics, transaction behavior, locking and backup/restore before implementation.
+- Define supported versions, Go driver, licensing/provenance, dialect/schema strategy, query semantics, transaction isolation/locking, migrations and backup/restore before implementation.
 - Customer installs, secures, operates and licenses its database engine; Euryphos provides connection/configuration and schema operations only.
 - Keep DB endpoint, credentials and TLS trust in protected bootstrap configuration/secret storage.
-- Add integration tests against actual supported SQL Server versions and ensure SQLite remains covered.
-- Acceptance: the same application workflows pass the backend conformance suite against SQLite and the supported external backend; unsupported engines are rejected before deployment mutation.
+- Add integration and failure/recovery tests against every approved backend while keeping SQLite covered.
+- Acceptance: the same application workflows pass a backend conformance suite against SQLite and each approved shared backend; multi-node correctness, concurrent writes, failover and backup/restore are proven. Unsupported engines are rejected before deployment mutation.
 
 ### P3.3 Distributed Master and high availability
-- Define shared state/session requirements, leader/lease ownership for scheduler and maintenance tasks, distributed locks, idempotency and split-brain prevention.
-- Support multiple Master instances only with an external shared database and tested coordination.
-- Define NATS cluster membership, routing, client reconnect, load-balancer behavior and failure domains.
-- Add deployment health and recovery procedures; distinguish broker availability from Master/database availability.
-- Acceptance: documented and tested failure scenarios demonstrate which operations continue, pause or recover; no zero-downtime claim without evidence.
+- This is required to deliver the distributed enterprise profile in [#171](https://github.com/gitarman94/Euryphos/issues/171); a larger single VM is not a substitute for horizontal scale, redundancy or failure-domain separation.
+- Define shared state/session and distributed-cache requirements, leader/lease ownership for schedulers and maintenance tasks, distributed locks, idempotency, fencing and split-brain prevention.
+- Support multiple Master/application instances only with an approved external shared transactional database and tested coordination.
+- Define NATS cluster membership, JetStream stream/consumer ownership, routing, client reconnect, load-balancer behavior, object-store durability, placement and failure domains.
+- Define supported TLS ingress/load-balancing and public Agent WSS DNS/SAN design; keep Agents outbound-only and per-device authorized.
+- Add role-aware health/readiness, node/service identity, installation and secret custody, metrics/alerts, upgrade ordering, rollback, backup/restore and disaster-recovery procedures. Distinguish broker, database, object-store, ingress and Master availability.
+- Test individual node, broker, DB, storage and network loss; duplicate delivery, reconnect storms, in-flight work recovery, failover, degraded modes and operator repair.
+- Acceptance: documented and repeatable failure tests demonstrate which operations continue, pause or recover; multi-node consistency and no split-brain are proven. No zero-downtime, capacity or HA claim without measured evidence.
 
 ## P4 — Durable data, retention and database operations
 
@@ -434,8 +456,10 @@ Purpose-specific validation covers browser HTTPS, internal service and endpoint/
 - Add dependency and release provenance checks, FOSS SBOM generation and license/Go-vulnerability gates (Syft, Grant, govulncheck), SPDX/CycloneDX artifacts, signed artifacts and supported upgrade paths. Add Grype only after its enabled vulnerability-feed licenses are approved for commercial use.
 - Conduct threat modeling and independent security review before production claims.
 - Load test incrementally (for example 10k, 50k, 100k, 300k, 500k and 1M+ simulated connected Agents where test infrastructure permits) and measure memory/client, file descriptors, TLS/WSS CPU and overhead, throughput, reconnect storms, p95/p99 dispatch latency, SQLite and Server write/worker contention, JetStream storage/consumer load and failover.
-- Validate backups, restores, certificate rotation, CA loss, broker loss, Master loss, DB loss and disaster recovery.
-- Acceptance: documented security, reliability, scale and recovery gates pass on the exact supported release topology.
+- Validate backups, restores, certificate rotation, CA loss, broker loss, Master loss, DB loss and disaster recovery on each supported topology.
+- Qualify the full Debian 13 systemd VM/bare-metal reference profile first; retain Proxmox LXC as a separate compact-profile test; qualify AWS/Azure Debian VMs with provider-specific network, DNS, security-group, persistent-storage and restore checks.
+- For the distributed profile, measure DB/NATS/JetStream/Object Store and ingress pressure, fan-out, reconnect storms, workload mix, p95/p99 dispatch latency, node failure and recovery, and define reproducible scale test environments. The >1M objective is not capacity evidence.
+- Acceptance: documented security, reliability, scale and recovery gates pass on the exact supported release topology; evidence level is recorded by profile and provider.
 
 ## P9 — Regression testing and product tuning readiness
 
@@ -463,8 +487,9 @@ This is a dependency-oriented order, not a final sprint plan:
 3. **Persistent Maintenance foundation:** distinct navigation/API authorization, account lifecycle/recovery and operational audit.
 4. **PKI foundation:** local key/CSR generation, CA import/generation, certificate validation and atomic activation; then runtime TLS enforcement and renewal.
 5. **Reliability foundations:** job safety, agent durable state and real end-to-end Linux/Windows qualification.
-6. **Messaging and database scale:** NATS integration and external database adapter, each with conformance/failure tests.
-7. **Lifecycle automation:** supported reinstall/repair, expansion, topology changes and component upgrades after each managed component has a reliable installer/health contract.
+6. **Full-system baseline:** qualify the full Debian 13 VM/bare-metal single-node profile (Master + SQLite + NATS) before treating Proxmox LXC as a separately qualified compact option; then qualify the same Debian system profile on selected AWS/Azure VM images with provider-specific networking/storage/recovery.
+7. **Distributed scale:** under #171, select and implement the shared DB adapter, NATS cluster/JetStream/Object Store, ingress/load balancing, node identity, distributed coordination, backup/restore, failover, upgrade/rollback and reproducible load/failure suite. Keep the topology disabled in Setup until end-to-end qualification passes.
+8. **Lifecycle automation:** supported reinstall/repair, expansion, topology changes and component upgrades after each managed component has a reliable installer/health contract.
 8. **Operations and product depth:** database maintenance/retention/archive, telemetry, patching, software/configuration management and richer fleet UX.
 9. **Enterprise release gates:** RBAC/MFA/SSO, security review, scale, HA and disaster recovery.
 

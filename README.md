@@ -70,7 +70,21 @@ flowchart TB
     class AgentA,AgentB endpoint
 ```
 
-**What the diagram means:** administrators access the Master Console/API over HTTPS. The Master stores device records, groups, jobs, results and audit activity in SQLite and exchanges Agent messages with the NATS broker. Each Agent authenticates to NATS with its device-specific identity and opens an outbound WSS/TLS connection over TCP 443. **All Agent-to-Master and Master-to-Agent communication is relayed through NATS**, including inventory, heartbeat, job lifecycle messages, work notifications and correlated results. There is no direct Agent-to-Master HTTPS/API connection, and endpoints do not accept inbound management connections.
+**What the diagram means:** this depicts the currently implemented single-node topology, not the final scale-out design. Administrators access the Master Console/API over HTTPS. The current Master stores device records, groups, jobs, results and audit activity in local SQLite and exchanges Agent messages with its co-located NATS broker. Each Agent authenticates to NATS with its device-specific identity and opens an outbound WSS/TLS connection over TCP 443. **All Agent-to-Master and Master-to-Agent communication is relayed through NATS**, including inventory, heartbeat, job lifecycle messages, work notifications and correlated results. There is no direct Agent-to-Master HTTPS/API connection, and endpoints do not accept inbound management connections.
+
+### Deployment profiles and scale
+
+The product is intended to scale from a compact self-hosted installation to distributed enterprise infrastructure. The current implementation and intended deployment profiles must not be confused:
+
+| Profile | Intended use | Current status |
+|---|---|---|
+| **Full-system single node** | Primary reference: full Debian 13 systemd VM or bare-metal host. The same host profile can run on-premises or as a customer-controlled AWS/Azure Debian VM. | Current single-node Master + local SQLite + NATS implementation; full-system host qualification is the priority and remains open. |
+| **Proxmox LXC** | Compact option for home and small-business deployments. | Compatibility target, qualified separately. It is not the primary reference architecture and CT tests do not replace full-system tests. |
+| **Distributed enterprise** | Multiple application nodes, shared transactional data, clustered NATS/JetStream, supported ingress/load balancing and shared durable object content. | Strategic scale-out target, not yet a supported selectable Setup profile. |
+
+Cloud hosting is an infrastructure choice, not a different application architecture: an AWS or Azure VM running the supported full Debian system profile uses the same application services, identities and NATS contracts. Provider-specific networking, DNS, firewall/security groups, persistent storage, backups and recovery still require their own qualification. **Important current limitation:** the NATS Agent WSS listener is presently loopback-only, and public DNS/SAN/external WSS ingress is not qualified. Installing the Server on a full cloud VM therefore does not by itself enable remote Agent enrollment. Public WSS ingress/proxying, certificate identity, network exposure, health and recovery are separate acceptance gates tracked by #171.
+
+The current local SQLite deployment is a single-node profile. Multi-node Master operation requires a deliberate shared database backend and coordination model; SQLite must not be placed on NFS or treated as a shared multi-writer database. No external database vendor, Kubernetes requirement or cloud-managed dependency is selected by this profile definition. Distributed mode must remain unavailable in Setup until its data, NATS, ingress, identity, health, upgrade, rollback, failover and recovery contracts are implemented and tested. The >1M endpoint objective remains an engineering target, not a capacity claim.
 
 ## What is implemented today
 
@@ -92,8 +106,8 @@ Euryphos is an active development project. The current implementation should not
 - **Cancellation and expiry:** durable Force Cancel control delivery, per-device outcomes and Agent process-tree termination are merged. Linux active-process end-to-end, native Windows process-tree and local natural-exit race tests pass; end-to-end natural-completion races, Agent restart/offline-reconnect and full Windows cross-repository qualification remain. **Durable claim acceptance is implemented**: the Agent persists the exact payload and stable receipt in encrypted SQLite before calling Server; Server audits it idempotently and protects accepted work from receive-lease requeue ([Server PR #97](https://github.com/gitarman94/Euryphos/pull/97), [Agent PR #40](https://github.com/gitarman94/Euryphos-Agent/pull/40)). Optional instruction delivery TTL is a plain Server-owned deadline configured with `jobs.delivery_ttl_seconds`. The Server persists the deadline with the claim and uses its own clock to reject first acceptance after expiry. An acceptance already recorded before the deadline remains valid and idempotent after expiry. No delivery-expiry signature or additional trust key is used.
 - **Agent synchronization:** NATS device-presence check-in, revision-pinned Policy snapshot synchronization and assignment/withdrawal wake notifications are implemented. Broader device-fact and queued-result reconciliation, Policy evaluation/event-triggered enforcement, final XML Agent configuration and remaining selected control/device-event contracts are still in progress.
 - **Platform qualification:** Linux and Windows Agent foundations exist, but installer, service lifecycle and runtime behavior must be validated on actual supported operating-system versions. Linux patch execution is currently implemented; Windows patch execution is not. macOS is deferred.
-- **Deployment qualification:** disposable Debian 13 install, upgrade, backup/restore, interruption and rollback drills remain necessary. Source-level support for other Linux families is not the same as target qualification.
-- **Scale and distributed deployment:** the current reference deployment is a single Master with local SQLite and an optional local NATS broker. Remote SQL, full multi-node orchestration, broker clustering and measured large-fleet capacity are not complete.
+- **Deployment qualification:** the primary reference host is a full Debian 13 systemd VM or bare-metal system. First-install, broker activation, upgrade, backup/restore, interruption, rollback and reboot recovery must be qualified there. Proxmox LXC is a separate secondary compatibility target; AWS/Azure VM qualification adds provider-specific networking, DNS, storage and recovery checks. CI or CT qualification does not replace full-system evidence.
+- **Scale and distributed deployment:** the current implemented topology is one Master with local SQLite and co-located NATS. A shared external database backend, multi-Master coordination, clustered NATS/JetStream, load balancing, shared object storage, HA and measured large-fleet capacity remain unimplemented. The scale-out target is tracked in [Server issue #171](https://github.com/gitarman94/Euryphos/issues/171); unsupported topologies must not appear as selectable Setup options.
 
 **Do not use the current development build to manage production systems.** Passing Go tests, static checks or cross-builds does not replace live endpoint, recovery and security qualification.
 
@@ -114,7 +128,7 @@ go build -o bin/euryphos-server ./cmd/euryphos-server
 
 ### Try a disposable Server installation
 
-**Reference environment:** Debian 13 with systemd. The installer performs a resource pre-flight; its starting baseline is 2 vCPU, 2 GiB RAM, 10 GB disk and 5 GB free. More capacity is recommended as device count and retained inventory grow.
+**Primary reference environment:** a full Debian 13 systemd VM or bare-metal host. A customer-controlled AWS/Azure Debian VM follows the same full-system profile, with provider-specific network, DNS, firewall/security-group, persistent-volume and backup checks. Proxmox LXC remains a secondary compact option and is qualified separately. The installer performs a resource pre-flight; its starting baseline is 2 vCPU, 2 GiB RAM, 10 GB disk and 5 GB free. This is an installation floor, not a scale recommendation; size larger deployments from measured workload and retention.
 
 The following source-build path is for development and disposable testing only. It is not a production installation method:
 
