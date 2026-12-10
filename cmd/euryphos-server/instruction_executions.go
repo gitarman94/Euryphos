@@ -135,9 +135,9 @@ func migrateInstructionExecutions(ctx context.Context, tx *sql.Tx) error {
 		JOIN jobs j ON j.id=d.job_id
 		JOIN job_targets jt ON jt.job_id=d.job_id
 		WHERE ir.action_revision_id IS NOT NULL`,
-		-- Legacy direct Jobs predate a first-class Action/Deployment link. Recover
-		-- the most recent catalog revision available for the Job's registered
-		-- action; explicit typed dispatches above take precedence via NOT EXISTS.
+		// Legacy direct Jobs predate a first-class Action/Deployment link. Recover
+		// the most recent catalog revision available for the Job's registered
+		// action; explicit typed dispatches above take precedence via NOT EXISTS.
 		`INSERT OR IGNORE INTO instruction_executions(
 			id,source_type,source_id,source_revision_id,source_revision_number,
 			job_id,device_id,action_id,action_revision_id,created_by,created_at
