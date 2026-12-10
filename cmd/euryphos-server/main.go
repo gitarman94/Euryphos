@@ -473,6 +473,8 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("GET /api/v1/instructions/{id}", s.admin(s.getInstruction))
 	mux.HandleFunc("POST /api/v1/instructions/{id}/revisions", s.admin(s.createInstructionRevision))
 	mux.HandleFunc("POST /api/v1/instructions/{id}/dispatch", s.admin(s.dispatchInstruction))
+	mux.HandleFunc("GET /api/v1/instruction-executions", s.admin(s.listInstructionExecutions))
+	mux.HandleFunc("GET /api/v1/instruction-executions/{id}", s.admin(s.getInstructionExecution))
 	mux.HandleFunc("GET /api/v1/jobs", s.admin(s.listJobs))
 	mux.HandleFunc("GET /api/v1/job-alerts", s.admin(s.listJobAlerts))
 	mux.HandleFunc("POST /api/v1/job-alerts/{id}/acknowledge", s.admin(s.acknowledgeJobAlert))
@@ -1471,6 +1473,9 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS idx_instruction_revisions_action_revision ON instruction_revisions(action_revision_id)"); err != nil {
+		return err
+	}
+	if err := migrateInstructionExecutions(ctx, tx); err != nil {
 		return err
 	}
 	for _, column := range []struct {
