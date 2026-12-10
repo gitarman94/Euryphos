@@ -52,6 +52,15 @@ jobs:
           bash -n scripts/test-selinux-labels.sh
           bash -n scripts/package-rpm-payload.sh
           bash -n scripts/extract-rpm-payload.sh
+      - name: Qualify Master NATS systemd pre-start recovery in isolated fixtures
+        shell: bash
+        run: |
+          go build -o "$RUNNER_TEMP/euryphos-pki" ./cmd/euryphos-pki
+          sudo env \
+            EURYPHOS_PKI_HELPER="$RUNNER_TEMP/euryphos-pki" \
+            EURYPHOS_SYSTEMD_QUALIFICATION_ALLOW_NON_DEBIAN=1 \
+            bash scripts/qualify-master-nats-systemd.sh
+
       - name: Test distribution detection contract
         run: bash scripts/test-platform.sh
 
