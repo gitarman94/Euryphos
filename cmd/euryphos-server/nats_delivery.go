@@ -1351,6 +1351,15 @@ func (s *Server) handleNATSWorkReceipt(message *nats.Msg) {
 		log.Printf("reject malformed Agent NATS results message: %v", err)
 		return
 	}
+	if header.Type == natsPolicySyncWakeReceiptType {
+		receipt, err := decodeNATSPolicySyncWakeReceipt(message.Data)
+		if err != nil {
+			log.Printf("reject malformed Agent NATS Policy-sync wake receipt: %v", err)
+			return
+		}
+		s.processNATSPolicySyncWakeReceipt(message, receipt)
+		return
+	}
 	if header.Type == natsJobProgressType {
 		progress, err := decodeNATSJobProgress(message.Data)
 		if err != nil {
@@ -1498,6 +1507,9 @@ func (s *Server) runNATSOutboxDispatcher(ctx context.Context) {
 	for {
 		if err := s.publishNATSOutboxBatch(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("NATS outbox dispatch pass failed: %v", err)
+		}
+		if err := s.publishNATSPolicySyncWakeOutboxBatch(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("NATS Policy-sync wake dispatch pass failed: %v", err)
 		}
 		select {
 		case <-ctx.Done():
