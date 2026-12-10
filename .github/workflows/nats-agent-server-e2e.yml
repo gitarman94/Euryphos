@@ -14,7 +14,11 @@ on:
       - cmd/euryphos-server/nats_job_acceptance.go
       - cmd/euryphos-server/nats_job_acceptance_test.go
       - cmd/euryphos-server/nats_delivery_test.go
+      - cmd/euryphos-server/nats_policy_wake.go
+      - cmd/euryphos-server/nats_policy_wake_test.go
       - cmd/euryphos-server/nats_e2e_test.go
+      - cmd/euryphos-server/policy_assignments.go
+      - cmd/euryphos-server/policy_assignments_test.go
       - internal/natsconfig/config.go
       - internal/natsconfig/config_test.go
       - .github/workflows/nats-agent-server-e2e.yml
@@ -40,7 +44,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: gitarman94/Euryphos-Agent
-          ref: ef2273e1f05dcf4f06d8e93b59d42263a54e7240
+          ref: bcbec41fe46dc252db537f42ef626873431b8b08
           path: agent-source
 
       - name: Build Euryphos Agent

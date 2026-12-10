@@ -11,26 +11,26 @@ import (
 
 func TestP74AdministrativeOperationsRejectUnauthenticatedRequests(t *testing.T) {
 	db := newDeviceTargetTestDB(t)
-	insertTargetTestDevice(t, db, "p74-auth-a", "approved", "")
-	insertTargetTestDevice(t, db, "p74-auth-b", "approved", "")
-	setTargetTestOSFamily(t, db, "p74-auth-a", "linux")
-	setTargetTestOSFamily(t, db, "p74-auth-b", "linux")
+	insertTargetTestDevice(t, db, "55555555-5555-4555-8555-555555555555", "approved", "")
+	insertTargetTestDevice(t, db, "66666666-6666-4666-8666-666666666666", "approved", "")
+	setTargetTestOSFamily(t, db, "55555555-5555-4555-8555-555555555555", "linux")
+	setTargetTestOSFamily(t, db, "66666666-6666-4666-8666-666666666666", "linux")
 	groupID := insertTargetTestGroup(t, db, "P7.4 Authorization Fleet", "static")
-	addTargetTestMembership(t, db, groupID, "p74-auth-a")
+	addTargetTestMembership(t, db, groupID, "55555555-5555-4555-8555-555555555555")
 
 	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
 	policyID, _ := createPolicyAssignmentPlanTestPolicy(t, handler)
-	planID := createPolicyAssignmentPlanForLifecycleTest(t, handler, policyID, groupID, "p74-auth-a")
+	planID := createPolicyAssignmentPlanForLifecycleTest(t, handler, policyID, groupID, "55555555-5555-4555-8555-555555555555")
 	assigned := performRequest(t, handler, http.MethodPost,
 		"/api/v1/policy-assignment-plans/"+planID+"/assign", "admin-test-token", "{}", http.StatusCreated)
 	assignmentID := readJSONText(t, assigned, "assignment_id")
 
 	deployment := performRequest(t, handler, http.MethodPost,
 		"/api/v1/actions/inventory.refresh/deployments", "admin-test-token",
-		"{\"revision_number\":1,\"device_ids\":[\"p74-auth-a\"]}", http.StatusCreated)
+		"{\"revision_number\":1,\"device_ids\":[\"55555555-5555-4555-8555-555555555555\"]}", http.StatusCreated)
 	deploymentID := readJSONText(t, deployment, "deployment_id")
 	job := performRequest(t, handler, http.MethodPost, "/api/v1/jobs", "admin-test-token",
-		"{\"action\":\"inventory.refresh\",\"device_ids\":[\"p74-auth-b\"]}", http.StatusAccepted)
+		"{\"action\":\"inventory.refresh\",\"device_ids\":[\"66666666-6666-4666-8666-666666666666\"]}", http.StatusAccepted)
 	jobID := readJSONText(t, job, "job_id")
 	if deploymentID == "" || jobID == "" || assignmentID == "" {
 		t.Fatalf("authorization fixtures deployment=%s job=%s assignment=%s", deployment, job, assigned)
@@ -46,17 +46,17 @@ func TestP74AdministrativeOperationsRejectUnauthenticatedRequests(t *testing.T) 
 		{http.MethodPut, "/api/v1/groups/" + strconv.FormatInt(groupID, 10), "{\"name\":\"No Auth\",\"group_type\":\"static\"}"},
 		{http.MethodDelete, "/api/v1/groups/" + strconv.FormatInt(groupID, 10), ""},
 		{http.MethodGet, "/api/v1/groups/" + strconv.FormatInt(groupID, 10) + "/members", ""},
-		{http.MethodPost, "/api/v1/groups/" + strconv.FormatInt(groupID, 10) + "/members", "{\"device_ids\":[\"p74-auth-b\"]}"},
-		{http.MethodDelete, "/api/v1/groups/" + strconv.FormatInt(groupID, 10) + "/members/p74-auth-a", ""},
-		{http.MethodPost, "/api/v1/devices/p74-auth-a/merge", "{\"canonical_device_id\":\"p74-auth-b\"}"},
-		{http.MethodPost, "/api/v1/devices/p74-auth-a/revoke", "{}"},
-		{http.MethodPost, "/api/v1/actions/inventory.refresh/deployments", "{\"revision_number\":1,\"device_ids\":[\"p74-auth-a\"]}"},
+		{http.MethodPost, "/api/v1/groups/" + strconv.FormatInt(groupID, 10) + "/members", "{\"device_ids\":[\"66666666-6666-4666-8666-666666666666\"]}"},
+		{http.MethodDelete, "/api/v1/groups/" + strconv.FormatInt(groupID, 10) + "/members/55555555-5555-4555-8555-555555555555", ""},
+		{http.MethodPost, "/api/v1/devices/55555555-5555-4555-8555-555555555555/merge", "{\"canonical_device_id\":\"66666666-6666-4666-8666-666666666666\"}"},
+		{http.MethodPost, "/api/v1/devices/55555555-5555-4555-8555-555555555555/revoke", "{}"},
+		{http.MethodPost, "/api/v1/actions/inventory.refresh/deployments", "{\"revision_number\":1,\"device_ids\":[\"55555555-5555-4555-8555-555555555555\"]}"},
 		{http.MethodPost, "/api/v1/deployments/" + deploymentID + "/activate", "{}"},
 		{http.MethodPost, "/api/v1/deployments/" + deploymentID + "/cancel", "{\"reason\":\"Unauthenticated cancellation attempt.\"}"},
 		{http.MethodGet, "/api/v1/deployments/" + deploymentID + "/recovery", ""},
 		{http.MethodGet, "/api/v1/deployments/" + deploymentID, ""},
 		{http.MethodGet, "/api/v1/policies", ""},
-		{http.MethodPost, "/api/v1/policies/" + policyID + "/assignment-plans", "{\"revision_number\":1,\"device_ids\":[\"p74-auth-a\"]}"},
+		{http.MethodPost, "/api/v1/policies/" + policyID + "/assignment-plans", "{\"revision_number\":1,\"device_ids\":[\"55555555-5555-4555-8555-555555555555\"]}"},
 		{http.MethodGet, "/api/v1/policy-assignment-plans", ""},
 		{http.MethodGet, "/api/v1/policy-assignment-plans/" + planID, ""},
 		{http.MethodPost, "/api/v1/policy-assignment-plans/" + planID + "/assign", "{}"},
@@ -64,7 +64,7 @@ func TestP74AdministrativeOperationsRejectUnauthenticatedRequests(t *testing.T) 
 		{http.MethodGet, "/api/v1/policy-assignments/" + assignmentID, ""},
 		{http.MethodPost, "/api/v1/policy-assignments/" + assignmentID + "/withdraw", "{\"reason\":\"Unauthenticated withdrawal attempt.\"}"},
 		{http.MethodPost, "/api/v1/jobs/" + jobID + "/force-cancel", "{\"reason\":\"Unauthenticated cancellation attempt.\"}"},
-		{http.MethodPost, "/api/v1/jobs/" + jobID + "/targets/p74-auth-b/retry", "{\"expected_claim_id\":\"11111111-1111-4111-8111-111111111111\",\"reason\":\"Unauthenticated retry attempt.\",\"confirm\":true,\"confirm_previous_execution_stopped\":true}"},
+		{http.MethodPost, "/api/v1/jobs/" + jobID + "/targets/66666666-6666-4666-8666-666666666666/retry", "{\"expected_claim_id\":\"11111111-1111-4111-8111-111111111111\",\"reason\":\"Unauthenticated retry attempt.\",\"confirm\":true,\"confirm_previous_execution_stopped\":true}"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {

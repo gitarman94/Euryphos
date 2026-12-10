@@ -1190,6 +1190,62 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("close Agent state database after replay check: %v", err)
 	}
 
+	// Exercise the paired Policy assignment-change wake over the real pinned
+	// broker and enrolled Agent. A receipt proves the Agent first persisted the
+	// wake in its encrypted inbox, then signalled its existing sync cycle.
+	policyWake := natsPolicySyncWakeMessage{
+		ProtocolVersion: natsWorkMessageVersion,
+		Type:            natsPolicySyncWakeType,
+		MessageID:       uuid(),
+		AssignmentID:    uuid(),
+		DeviceID:        saved.DeviceID,
+		Change:          "assigned",
+		CreatedAt:       time.Now().UTC(),
+	}
+	policyWakePayload, err := encodeNATSPolicySyncWakeMessage(policyWake)
+	if err != nil {
+		t.Fatalf("encode live Policy-sync wake: %v", err)
+	}
+	policyWakeSubject, err := natsWorkAvailableSubject(saved.DeviceID)
+	if err != nil {
+		t.Fatalf("build live Policy-sync wake subject: %v", err)
+	}
+	policyWakeTime := policyWake.CreatedAt.Format(time.RFC3339Nano)
+	if _, err := db.ExecContext(dbCtx, `INSERT INTO nats_policy_wake_outbox(
+		message_id,assignment_id,device_id,change_type,subject,payload_json,status,created_at,updated_at
+	) VALUES(?,?,?,?,?,?,'pending',?,?)`,
+		policyWake.MessageID, policyWake.AssignmentID, policyWake.DeviceID, policyWake.Change,
+		policyWakeSubject, string(policyWakePayload), policyWakeTime, policyWakeTime,
+	); err != nil {
+		t.Fatalf("persist live Policy-sync wake outbox event: %v", err)
+	}
+	waitForAgentNATSInboxEntry(t, agentStateDBPath, "nats_inbox:"+policyWake.MessageID, 12*time.Second)
+	policyWakeDeadline := time.Now().Add(12 * time.Second)
+	for time.Now().Before(policyWakeDeadline) {
+		var wakeStatus string
+		if err := db.QueryRowContext(dbCtx,
+			"SELECT status FROM nats_policy_wake_outbox WHERE message_id=?",
+			policyWake.MessageID,
+		).Scan(&wakeStatus); err != nil {
+			t.Fatalf("read live Policy-sync wake outbox state: %v", err)
+		}
+		if wakeStatus == "acknowledged" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	var policyWakeStatus string
+	if err := db.QueryRowContext(dbCtx,
+		"SELECT status FROM nats_policy_wake_outbox WHERE message_id=?",
+		policyWake.MessageID,
+	).Scan(&policyWakeStatus); err != nil {
+		t.Fatalf("read final live Policy-sync wake acknowledgement: %v", err)
+	}
+	if policyWakeStatus != "acknowledged" {
+		t.Fatalf("live Policy-sync wake was not acknowledged after encrypted inbox persistence: status=%q Agent output=%s NATS output=%s",
+			policyWakeStatus, agentRuntimeOutput.String(), brokerOutput.String())
+	}
+
 	if err := command.Process.Kill(); err != nil {
 		t.Fatalf("stop NATS broker to exercise Agent reconnect: %v", err)
 	}

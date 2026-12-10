@@ -75,7 +75,24 @@ func migratePolicyAssignmentLifecycle(ctx context.Context, tx *sql.Tx) error {
 		`CREATE TRIGGER IF NOT EXISTS trg_policy_assignment_targets_immutable_delete
 			BEFORE DELETE ON policy_assignment_targets
 			BEGIN SELECT RAISE(ABORT, 'Policy assignment target history is immutable'); END`,
-		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (36)`,
+		`CREATE TABLE IF NOT EXISTS nats_policy_wake_outbox (
+			message_id TEXT PRIMARY KEY,
+			assignment_id TEXT NOT NULL,
+			device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+			change_type TEXT NOT NULL CHECK(change_type IN ('assigned','withdrawn')),
+			subject TEXT NOT NULL,
+			payload_json TEXT NOT NULL,
+			status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','published','acknowledged','retired')),
+			publish_attempts INTEGER NOT NULL DEFAULT 0,
+			last_published_at TEXT,
+			acknowledged_at TEXT,
+			last_error TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_nats_policy_wake_dispatch ON nats_policy_wake_outbox(status, updated_at, created_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_nats_policy_wake_device ON nats_policy_wake_outbox(device_id, status, created_at)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (37)`,
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
@@ -169,6 +186,10 @@ func (s *Server) assignPolicyAssignmentPlan(w http.ResponseWriter, r *http.Reque
 		SELECT ?,device_id FROM policy_assignment_plan_targets WHERE plan_id=? ORDER BY device_id`,
 		assignmentID, planID); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "policy_assignment_target_snapshot_failed"})
+		return
+	}
+	if _, err := enqueueNATSPolicySyncWakeMessages(ctx, tx, assignmentID, "assigned", s.serverNowUTC()); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "policy_assignment_nats_wake_failed"})
 		return
 	}
 	if err := auditEvent(ctx, tx, r, "user", actorID, "policy.assignment.assigned", "success",
@@ -421,6 +442,10 @@ func (s *Server) withdrawPolicyAssignment(w http.ResponseWriter, r *http.Request
 		SET status='withdrawn',withdrawn_at=CURRENT_TIMESTAMP
 		WHERE assignment_id=? AND status='assigned'`, assignmentID); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "policy_assignment_target_withdrawal_failed"})
+		return
+	}
+	if _, err := enqueueNATSPolicySyncWakeMessages(ctx, tx, assignmentID, "withdrawn", s.serverNowUTC()); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "policy_assignment_withdrawal_nats_wake_failed"})
 		return
 	}
 	if err := auditEvent(ctx, tx, r, "user", actorID, "policy.assignment.withdrawn", "success",
