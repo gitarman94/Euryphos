@@ -11,6 +11,8 @@ on:
       - cmd/euryphos-server/nats_auth.go
       - cmd/euryphos-server/nats_certificate.go
       - cmd/euryphos-server/nats_delivery.go
+      - cmd/euryphos-server/nats_job_acceptance.go
+      - cmd/euryphos-server/nats_job_acceptance_test.go
       - cmd/euryphos-server/nats_delivery_test.go
       - cmd/euryphos-server/nats_e2e_test.go
       - internal/natsconfig/config.go
@@ -38,7 +40,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: gitarman94/Euryphos-Agent
-          ref: 1d673d32daec582d7f287fc72008d82200abc38d
+          ref: ef2273e1f05dcf4f06d8e93b59d42263a54e7240
           path: agent-source
 
       - name: Build Euryphos Agent
