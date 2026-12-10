@@ -2388,6 +2388,54 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	if output, err := crlRevokedCommand.CombinedOutput(); err == nil {
 		t.Fatalf("CRL-revoked device certificate was accepted by NATS: %s", output)
 	}
+
+	// A newly connecting Master must pass the broker auth-callout's current
+	// CRL check, even when the client-side TLS verifier still trusts its prior
+	// CRL. This deliberately tests new-session denial only; established-session
+	// termination remains an owner policy decision.
+	masterRevocationNow := time.Now().UTC()
+	masterRevokedCRL, err := pki.CreateCertificateRevocationList(
+		intermediateCertificate, intermediateRequest.PrivateKeyPEM,
+		[]pki.RevokedCertificate{{
+			SerialNumber: masterLeafCertificate.SerialNumber,
+			RevocationTime: masterRevocationNow.Add(-time.Minute),
+			ReasonCode: 1,
+		}},
+		big.NewInt(3), masterRevocationNow.Add(-time.Minute), masterRevocationNow.Add(24*time.Hour),
+	)
+	if err != nil {
+		t.Fatalf("create Master-revoking CRL: %v", err)
+	}
+	masterClientTLS, err := natsclient.NewTLSConfig(natsclient.Config{
+		DeploymentID: deploymentID,
+		NodeID: nodeID,
+		ServerURL: serverURL,
+		ServerName: "127.0.0.1",
+		BrokerIdentities: []string{"spiffe://euryphos/" + deploymentID + "/" + nodeID + "/nats"},
+		ClientCertificatePEM: masterChain,
+		ClientPrivateKeyPEM: masterRequest.PrivateKeyPEM,
+		TrustedRootsPEM: root.CertificatePEM,
+		// Keep the local client verifier on its prior CRL so rejection must
+		// come from the broker's independent authorization callback.
+		ReadRevocationMaterial: func() ([]byte, []byte, error) {
+			return intermediateCertificate, initialDeviceCRL, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("construct Master client with prior CRL view: %v", err)
+	}
+	currentCRL = masterRevokedCRL
+	revokedMasterConnection, err := nats.Connect(
+		serverURL,
+		nats.Secure(masterClientTLS),
+		nats.Timeout(3*time.Second),
+		nats.MaxReconnects(0),
+		nats.Name("Euryphos revoked Master"),
+	)
+	if err == nil {
+		revokedMasterConnection.Close()
+		t.Fatal("NATS auth-callout accepted a revoked Master certificate on a new session")
+	}
 }
 
 
