@@ -99,7 +99,7 @@ func TestProtectedStoreRejectsInvalidAndSymlinkedCRL(t *testing.T) {
 }
 
 func TestProtectedStoreSerializesConcurrentCRLReplacement(t *testing.T) {
-	store, _ := newTestStore(t)
+	store, rootPath := newTestStore(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	root, err := GenerateRootCA(now)
 	if err != nil { t.Fatal(err) }
@@ -149,6 +149,10 @@ func TestProtectedStoreSerializesConcurrentCRLReplacement(t *testing.T) {
 	if metadata.Number != "96" {
 		t.Fatalf("concurrent CRL updates left sequence %s, want highest sequence 96", metadata.Number)
 	}
-	lockPath := filepath.Join(filepath.Dir(filepath.Dir(filepath.Join(t.TempDir(), "unused"))), "unused")
-	_ = lockPath
+	lockPath := filepath.Join(rootPath, trustDirectory, intermediateCRLLockFile)
+	lockInfo, err := os.Stat(lockPath)
+	if err != nil { t.Fatalf("stat protected CRL lock file: %v", err) }
+	if lockInfo.Mode().Perm() != 0600 {
+		t.Fatalf("protected CRL lock mode = %04o, want 0600", lockInfo.Mode().Perm())
+	}
 }
