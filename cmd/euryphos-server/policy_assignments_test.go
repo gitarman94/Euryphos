@@ -43,22 +43,22 @@ func createPolicyAssignmentPlanForLifecycleTest(t *testing.T, handler http.Handl
 
 func TestPolicyAssignmentLifecyclePreservesPlanSnapshotAndWithdrawsOnce(t *testing.T) {
 	db := newDeviceTargetTestDB(t)
-	insertTargetTestDevice(t, db, "policy-target-a", "approved", "")
-	insertTargetTestDevice(t, db, "policy-target-b", "approved", "")
-	insertTargetTestDevice(t, db, "policy-target-c", "approved", "")
+	insertTargetTestDevice(t, db, "11111111-1111-4111-8111-111111111111", "approved", "")
+	insertTargetTestDevice(t, db, "22222222-2222-4222-8222-222222222222", "approved", "")
+	insertTargetTestDevice(t, db, "33333333-3333-4333-8333-333333333333", "approved", "")
 	groupID := insertTargetTestGroup(t, db, "Policy Fleet Snapshot", "static")
-	addTargetTestMembership(t, db, groupID, "policy-target-a")
-	addTargetTestMembership(t, db, groupID, "policy-target-b")
+	addTargetTestMembership(t, db, groupID, "11111111-1111-4111-8111-111111111111")
+	addTargetTestMembership(t, db, groupID, "22222222-2222-4222-8222-222222222222")
 
 	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
 	policyID, revisionID := createPolicyAssignmentPlanTestPolicy(t, handler)
-	planID := createPolicyAssignmentPlanForLifecycleTest(t, handler, policyID, groupID, "policy-target-a")
+	planID := createPolicyAssignmentPlanForLifecycleTest(t, handler, policyID, groupID, "11111111-1111-4111-8111-111111111111")
 
 	// The assignment must use the original plan snapshot, not current group membership.
 	if _, err := db.Exec("DELETE FROM device_group_memberships WHERE group_id=?", groupID); err != nil {
 		t.Fatal(err)
 	}
-	addTargetTestMembership(t, db, groupID, "policy-target-c")
+	addTargetTestMembership(t, db, groupID, "33333333-3333-4333-8333-333333333333")
 	if _, err := db.Exec("UPDATE machine_groups SET name='Renamed Fleet' WHERE id=?", groupID); err != nil {
 		t.Fatal(err)
 	}
@@ -137,11 +137,11 @@ func TestPolicyAssignmentLifecyclePreservesPlanSnapshotAndWithdrawsOnce(t *testi
 			t.Fatalf("new assignment target status=%q", target.Status)
 		}
 		switch target.DeviceID {
-		case "policy-target-a":
+		case "11111111-1111-4111-8111-111111111111":
 			foundA = len(target.Sources) == 2
-		case "policy-target-b":
+		case "22222222-2222-4222-8222-222222222222":
 			foundB = len(target.Sources) == 1 && target.Sources[0].Type == "group"
-		case "policy-target-c":
+		case "33333333-3333-4333-8333-333333333333":
 			foundC = true
 		}
 	}
@@ -164,8 +164,8 @@ func TestPolicyAssignmentLifecyclePreservesPlanSnapshotAndWithdrawsOnce(t *testi
 	if err := db.QueryRow("SELECT device_id FROM policy_assignment_targets WHERE assignment_id=?", next.ID).Scan(&nextTarget); err != nil {
 		t.Fatal(err)
 	}
-	if nextTarget != "policy-target-c" {
-		t.Fatalf("new plan selected %q; want changed member policy-target-c", nextTarget)
+	if nextTarget != "33333333-3333-4333-8333-333333333333" {
+		t.Fatalf("new plan selected %q; want changed member 33333333-3333-4333-8333-333333333333", nextTarget)
 	}
 
 	// Withdrawal is explicit, audited and one-way for both assignment and targets.
@@ -218,10 +218,10 @@ func TestPolicyAssignmentLifecyclePreservesPlanSnapshotAndWithdrawsOnce(t *testi
 
 func TestPolicyAssignmentLifecycleAuthorizationAndValidation(t *testing.T) {
 	db := newDeviceTargetTestDB(t)
-	insertTargetTestDevice(t, db, "policy-auth-target", "approved", "")
+	insertTargetTestDevice(t, db, "44444444-4444-4444-8444-444444444444", "approved", "")
 	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
 	policyID, _ := createPolicyAssignmentPlanTestPolicy(t, handler)
-	planID := createPolicyAssignmentPlanForLifecycleTest(t, handler, policyID, 0, "policy-auth-target")
+	planID := createPolicyAssignmentPlanForLifecycleTest(t, handler, policyID, 0, "44444444-4444-4444-8444-444444444444")
 
 	performRequest(t, handler, http.MethodPost, "/api/v1/policy-assignment-plans/"+planID+"/assign", "", "{}", http.StatusUnauthorized)
 	performRequest(t, handler, http.MethodGet, "/api/v1/policy-assignments", "", "", http.StatusUnauthorized)
