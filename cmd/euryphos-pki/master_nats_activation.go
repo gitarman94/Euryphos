@@ -171,7 +171,16 @@ func runActivateMasterNATS(args []string) error {
 		writeEnvironment: writeProtectedMasterEnvironment,
 		readEnvironment: readProtectedMasterEnvironment,
 		restartService: func() error { return runNATSSystemctl("restart", masterNATSActivationService) },
-		waitForHealth: waitForMasterHealth,
+		waitForHealth: func(state string, timeout time.Duration) error {
+			switch state {
+			case "nats-mtls":
+				return waitForMasterHealth("nats-mtls", timeout)
+			case "disabled":
+				return waitForMasterHealth("disabled", timeout)
+			default:
+				return fmt.Errorf("unsupported Master NATS activation health state %q", state)
+			}
+		},
 		systemdState: masterNATSSystemdState,
 		removeJournal: removeMasterNATSActivationJournal,
 	}
