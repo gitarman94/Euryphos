@@ -143,6 +143,30 @@ func TestPolicyAssignmentAndWithdrawalQueueDeviceScopedNATSWake(t *testing.T) {
 		t.Fatalf("valid/replayed receipt left outbox status %q", acknowledged)
 	}
 
+	wrongSubjectReceipt := natsPolicySyncWakeReceipt{
+		ProtocolVersion: natsWorkMessageVersion,
+		Type:            natsPolicySyncWakeReceiptType,
+		MessageID:       assignedEvents[1].MessageID,
+		DeviceID:        assignedEvents[1].DeviceID,
+		ReceivedAt:      time.Now().UTC(),
+	}
+	wrongSubjectPayload, err := json.Marshal(wrongSubjectReceipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.handleNATSWorkReceipt(&nats.Msg{
+		Subject: natsDeviceSubjectRoot + assignedEvents[0].DeviceID + ".results",
+		Data:    wrongSubjectPayload,
+	})
+	var wrongSubjectStatus string
+	if err := db.QueryRow("SELECT status FROM nats_policy_wake_outbox WHERE message_id=?",
+		wrongSubjectReceipt.MessageID).Scan(&wrongSubjectStatus); err != nil {
+		t.Fatal(err)
+	}
+	if wrongSubjectStatus != "pending" {
+		t.Fatalf("wrong-subject Policy-sync receipt changed outbox status to %q", wrongSubjectStatus)
+	}
+
 	performRequest(t, handler, http.MethodPost,
 		"/api/v1/policy-assignments/"+assigned.ID+"/withdraw", "admin-test-token",
 		`{"reason":"Operator withdrew the assigned policy revision."}`, http.StatusOK)
