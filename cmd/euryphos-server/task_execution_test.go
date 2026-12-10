@@ -686,6 +686,24 @@ func TestDeploymentRecoveryRetainsTaskStepHistoryAfterCompletedDeviceMerge(t *te
 	}
 	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+sourceID+"/merge",
 		"admin-test-token", string(recoveryMergeBody), http.StatusOK)
+	var commonExecutions int
+	if err := db.QueryRow("SELECT count(*) FROM instruction_executions WHERE task_run_id=?", runID).
+		Scan(&commonExecutions); err != nil || commonExecutions != 2 {
+		t.Fatalf("device merge removed immutable common execution history: count=%d err=%v", commonExecutions, err)
+	}
+	commonRaw := performRequest(t, handler, http.MethodGet,
+		"/api/v1/instruction-executions?task_run_id="+runID+"&page=1&page_size=10",
+		"admin-test-token", "", http.StatusOK)
+	var commonItems []json.RawMessage
+	if err := json.Unmarshal(readJSONField(t, commonRaw, "items"), &commonItems); err != nil || len(commonItems) != 2 {
+		t.Fatalf("common execution history after merge=%s err=%v", commonRaw, err)
+	}
+	for _, item := range commonItems {
+		if readJSONText(t, item, "device_id") != sourceID ||
+			readJSONText(t, item, "canonical_device_id") != canonicalID {
+			t.Fatalf("common execution merge identities=%s", item)
+		}
+	}
 	recovery := performRequest(t, handler, http.MethodGet,
 		"/api/v1/deployments/"+deploymentID+"/recovery", "admin-test-token", "", http.StatusOK)
 	var report struct {
