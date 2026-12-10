@@ -104,7 +104,9 @@ After=local-fs.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-EnvironmentFile=/etc/euryphos/euryphos.env
+# systemd reads EnvironmentFile in the manager namespace; use the host fixture path.
+# The helper sees that same fixture at its production /etc/euryphos paths via BindPaths.
+EnvironmentFile=$config_dir/euryphos.env
 BindPaths=$config_dir:/etc/euryphos
 ExecStartPre=$HELPER recover-master-nats --pre-start
 ExecStart=/bin/sh -c 'echo "\$\$EURYPHOS_NATS_ENABLED" > /etc/euryphos/observed'
