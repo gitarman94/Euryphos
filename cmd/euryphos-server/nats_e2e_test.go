@@ -671,9 +671,9 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 	defer deviceNATSConnection.Close()
 
-	const acceptanceJobID = "88888888-8888-4888-8888-888888888888"
-	const acceptanceClaimID = "99999999-9999-4999-8999-999999999999"
-	const acceptanceID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	const acceptanceJobID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+	const acceptanceClaimID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+	const acceptanceID = "ffffffff-ffff-4fff-8fff-ffffffffffff"
 	if _, err := db.ExecContext(dbCtx,
 		"INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'queued')",
 		acceptanceJobID, "inventory.refresh", "{}",
@@ -690,7 +690,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	acceptanceMessage := natsJobAcceptanceMessage{
 		ProtocolVersion: natsWorkMessageVersion,
 		Type:            natsJobAcceptanceType,
-		MessageID:       "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+		MessageID:       "12345678-1234-4234-8234-123456789abc",
 		DeviceID:        saved.DeviceID,
 		JobID:           acceptanceJobID,
 		ClaimID:         acceptanceClaimID,
@@ -717,7 +717,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 
 	// A lost ACK/restart retry uses a fresh message ID but the same durable
 	// receipt. The Server must return already_recorded without a second audit.
-	acceptanceMessage.MessageID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	acceptanceMessage.MessageID = "87654321-4321-4321-8321-cba987654321"
 	retryPayload, err := encodeNATSJobAcceptance(acceptanceMessage)
 	if err != nil {
 		t.Fatalf("encode idempotent NATS acceptance retry: %v", err)
