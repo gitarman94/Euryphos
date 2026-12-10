@@ -625,6 +625,136 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("Agent did not confirm device-scoped NATS permissions: %s", deviceAuthOutput)
 	}
 
+	// Exercise the Server durable-acceptance handler through the real WSS broker
+	// using the device certificate issued during this Agent enrollment.
+	devicePrivateKeyPEM, err := os.ReadFile(saved.DevicePrivateKeyFile)
+	if err != nil {
+		t.Fatalf("read enrolled Agent private key for acceptance test: %v", err)
+	}
+	deviceTLSIdentity, err := tls.X509KeyPair(certificateChain, devicePrivateKeyPEM)
+	if err != nil {
+		t.Fatalf("load enrolled Agent certificate for acceptance test: %v", err)
+	}
+	deviceBrokerRoots := x509.NewCertPool()
+	if !deviceBrokerRoots.AppendCertsFromPEM(root.CertificatePEM) {
+		t.Fatal("load broker CA for device acceptance test")
+	}
+	deviceNATSTLS := &tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		MaxVersion:   tls.VersionTLS13,
+		RootCAs:      deviceBrokerRoots,
+		ServerName:   "127.0.0.1",
+		Certificates: []tls.Certificate{deviceTLSIdentity},
+		VerifyConnection: func(state tls.ConnectionState) error {
+			if len(state.PeerCertificates) == 0 {
+				return errors.New("NATS broker did not present a certificate")
+			}
+			leaf := state.PeerCertificates[0]
+			if len(leaf.URIs) != 1 ||
+				leaf.URIs[0].String() != "spiffe://euryphos/"+deploymentID+"/"+nodeID+"/nats" {
+				return errors.New("NATS broker certificate did not match the exact deployment identity")
+			}
+			return nil
+		},
+	}
+	deviceInboxPrefix := "_INBOX.EURY." + strings.Repeat("c", 32)
+	deviceNATSConnection, err := nats.Connect(
+		websocketURL,
+		nats.Secure(deviceNATSTLS),
+		nats.Timeout(3*time.Second),
+		nats.Name(deviceInboxPrefix),
+		nats.CustomInboxPrefix(deviceInboxPrefix),
+		nats.MaxReconnects(0),
+	)
+	if err != nil {
+		t.Fatalf("connect enrolled device to NATS for durable acceptance: %v", err)
+	}
+	defer deviceNATSConnection.Close()
+
+	const acceptanceJobID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+	const acceptanceClaimID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+	const acceptanceID = "ffffffff-ffff-4fff-8fff-ffffffffffff"
+	if _, err := db.ExecContext(dbCtx,
+		"INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'queued')",
+		acceptanceJobID, "inventory.refresh", "{}",
+	); err != nil {
+		t.Fatalf("seed Job for live NATS durable acceptance: %v", err)
+	}
+	if _, err := db.ExecContext(dbCtx,
+		"INSERT INTO job_targets(job_id,device_id,status,claim_id,attempt_count,updated_at) VALUES(?,?,'received',?,1,CURRENT_TIMESTAMP)",
+		acceptanceJobID, saved.DeviceID, acceptanceClaimID,
+	); err != nil {
+		t.Fatalf("seed received target for live NATS durable acceptance: %v", err)
+	}
+	acceptedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	acceptanceMessage := natsJobAcceptanceMessage{
+		ProtocolVersion: natsWorkMessageVersion,
+		Type:            natsJobAcceptanceType,
+		MessageID:       "12345678-1234-4234-8234-123456789abc",
+		DeviceID:        saved.DeviceID,
+		JobID:           acceptanceJobID,
+		ClaimID:         acceptanceClaimID,
+		AcceptanceID:    acceptanceID,
+		AcceptedAt:      acceptedAt,
+	}
+	acceptancePayload, err := encodeNATSJobAcceptance(acceptanceMessage)
+	if err != nil {
+		t.Fatalf("encode live NATS durable acceptance: %v", err)
+	}
+	acceptanceSubject := natsDeviceSubjectRoot + saved.DeviceID + ".results"
+	acceptanceReply, err := deviceNATSConnection.Request(acceptanceSubject, acceptancePayload, 5*time.Second)
+	if err != nil {
+		t.Fatalf("request durable Job acceptance over authenticated NATS: %v", err)
+	}
+	acceptanceAck, err := decodeNATSJobAcceptanceAck(acceptanceReply.Data)
+	if err != nil {
+		t.Fatalf("decode Server durable NATS acceptance acknowledgement: %v", err)
+	}
+	if !acceptanceAck.Accepted || acceptanceAck.Status != "accepted" ||
+		acceptanceAck.AcceptanceID != acceptanceID || acceptanceAck.AcceptedAt != acceptedAt {
+		t.Fatalf("unexpected first durable NATS acceptance acknowledgement: %+v", acceptanceAck)
+	}
+
+	// A lost ACK/restart retry uses a fresh message ID but the same durable
+	// receipt. The Server must return already_recorded without a second audit.
+	acceptanceMessage.MessageID = "87654321-4321-4321-8321-cba987654321"
+	retryPayload, err := encodeNATSJobAcceptance(acceptanceMessage)
+	if err != nil {
+		t.Fatalf("encode idempotent NATS acceptance retry: %v", err)
+	}
+	retryReply, err := deviceNATSConnection.Request(acceptanceSubject, retryPayload, 5*time.Second)
+	if err != nil {
+		t.Fatalf("request idempotent NATS acceptance retry: %v", err)
+	}
+	retryAck, err := decodeNATSJobAcceptanceAck(retryReply.Data)
+	if err != nil {
+		t.Fatalf("decode idempotent NATS acceptance acknowledgement: %v", err)
+	}
+	if !retryAck.Accepted || retryAck.Status != "already_recorded" ||
+		retryAck.MessageID != acceptanceMessage.MessageID {
+		t.Fatalf("unexpected idempotent NATS acceptance acknowledgement: %+v", retryAck)
+	}
+	var storedAcceptedAt, storedAcceptanceID string
+	if err := db.QueryRowContext(dbCtx,
+		"SELECT accepted_at,acceptance_id FROM job_targets WHERE job_id=? AND device_id=?",
+		acceptanceJobID, saved.DeviceID,
+	).Scan(&storedAcceptedAt, &storedAcceptanceID); err != nil {
+		t.Fatalf("read persisted live NATS durable acceptance: %v", err)
+	}
+	if storedAcceptedAt != acceptedAt || storedAcceptanceID != acceptanceID {
+		t.Fatalf("persisted NATS acceptance changed: accepted_at=%q acceptance_id=%q", storedAcceptedAt, storedAcceptanceID)
+	}
+	var acceptanceAuditCount int
+	if err := db.QueryRowContext(dbCtx,
+		"SELECT count(*) FROM audit_log WHERE event_type='job.execution.accepted' AND target_id=?",
+		acceptanceJobID,
+	).Scan(&acceptanceAuditCount); err != nil {
+		t.Fatalf("read live NATS acceptance audit: %v", err)
+	}
+	if acceptanceAuditCount != 1 {
+		t.Fatalf("live NATS durable acceptance audit rows=%d, want 1", acceptanceAuditCount)
+	}
+
 	// The normal Agent service now owns a persistent certificate-authenticated
 	// connection. Run its explicit lifecycle check to verify startup readiness
 	// and graceful drain/shutdown without changing the HTTP business loop.
