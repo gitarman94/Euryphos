@@ -94,7 +94,10 @@ func (f *fakeMasterNATSActivationTransaction) ops() masterNATSActivationTransact
 		},
 		waitForHealth: func(messaging string, _ time.Duration) error {
 			f.events = append(f.events, "health:"+messaging)
-			return popActivationError(&f.healthErrors[messaging])
+			pending := f.healthErrors[messaging]
+			err := popActivationError(&pending)
+			f.healthErrors[messaging] = pending
+			return err
 		},
 		systemdState: func() (string, string, error) {
 			f.events = append(f.events, "systemd-state")
