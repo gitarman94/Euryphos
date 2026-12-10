@@ -181,7 +181,9 @@ func loadTaskExecutionSteps(ctx context.Context, queryer taskExecutionQueryer, r
 }
 
 func loadDeploymentTargetIDs(ctx context.Context, queryer taskExecutionQueryer, deploymentID string) ([]string, error) {
-	rows, err := queryer.QueryContext(ctx, "SELECT device_id FROM deployment_targets WHERE deployment_id=? ORDER BY device_id", deploymentID)
+	rows, err := queryer.QueryContext(ctx, `SELECT DISTINCT COALESCE(NULLIF(d.merged_into,''),d.id)
+		FROM deployment_targets dt JOIN devices d ON d.id=dt.device_id
+		WHERE dt.deployment_id=? ORDER BY 1`, deploymentID)
 	if err != nil {
 		return nil, err
 	}
