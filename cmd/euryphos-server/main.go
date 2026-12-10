@@ -939,6 +939,16 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			observed_at TEXT NOT NULL,
 			received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)`,
+		`CREATE TABLE IF NOT EXISTS nats_inventory_receipts (
+			message_id TEXT PRIMARY KEY,
+			device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+			category TEXT NOT NULL,
+			payload_sha256 TEXT NOT NULL,
+			observed_at TEXT NOT NULL,
+			received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_nats_inventory_receipts_device_category
+			ON nats_inventory_receipts(device_id,category,received_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_inventory_history_device_category_id
 			ON device_inventory_history(device_id, category, id DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_inventory_history_device_received
@@ -1419,6 +1429,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (30)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (31)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (32)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (33)`,
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
@@ -1891,6 +1902,15 @@ func (s *Server) inventory(w http.ResponseWriter, r *http.Request) {
 	if in.ObservedAt.IsZero() {
 		in.ObservedAt = time.Now().UTC()
 	}
+	messageID, _ := r.Context().Value(natsInventoryMessageIDContextKey{}).(string)
+	payloadSHA256 := ""
+	if messageID != "" {
+		if !natsMessageUUIDPattern.MatchString(messageID) {
+			write(w, http.StatusBadRequest, response{"error": "invalid_inventory_message_id"})
+			return
+		}
+		payloadSHA256 = natsInventoryPayloadSHA256(in.Payload)
+	}
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "database_error"})
@@ -1898,6 +1918,29 @@ func (s *Server) inventory(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	observedAt := in.ObservedAt.UTC().Format(time.RFC3339Nano)
+	if messageID != "" {
+		var previousDevice, previousCategory, previousDigest, previousAt string
+		receiptErr := tx.QueryRowContext(r.Context(), `SELECT device_id,category,payload_sha256,observed_at
+			FROM nats_inventory_receipts WHERE message_id=?`, messageID).
+			Scan(&previousDevice, &previousCategory, &previousDigest, &previousAt)
+		if receiptErr == nil {
+			if previousDevice == r.PathValue("id") && previousCategory == in.Category &&
+				previousDigest == payloadSHA256 && previousAt == observedAt {
+				if err := tx.Commit(); err != nil {
+					write(w, http.StatusInternalServerError, response{"error": "inventory_commit_failed"})
+					return
+				}
+				write(w, http.StatusOK, response{"status": "duplicate_ignored"})
+				return
+			}
+			write(w, http.StatusConflict, response{"error": "inventory_message_id_reused"})
+			return
+		}
+		if !errors.Is(receiptErr, sql.ErrNoRows) {
+			write(w, http.StatusInternalServerError, response{"error": "inventory_receipt_lookup_failed"})
+			return
+		}
+	}
 	var previousPayload, previousObservedAt string
 	previousErr := tx.QueryRowContext(r.Context(), "SELECT payload,observed_at FROM device_inventory WHERE device_id=? AND category=?",
 		r.PathValue("id"), in.Category).Scan(&previousPayload, &previousObservedAt)
@@ -1924,6 +1967,14 @@ func (s *Server) inventory(w http.ResponseWriter, r *http.Request) {
 		if _, err := tx.ExecContext(r.Context(), `INSERT INTO device_inventory_history(device_id, category, payload, observed_at)
 			VALUES (?, ?, ?, ?)`, r.PathValue("id"), in.Category, string(in.Payload), observedAt); err != nil {
 			write(w, http.StatusInternalServerError, response{"error": "inventory_history_write_failed"})
+			return
+		}
+		if _, err := tx.ExecContext(r.Context(), `DELETE FROM device_inventory_history
+			WHERE device_id=? AND category=? AND id NOT IN (
+				SELECT id FROM device_inventory_history
+				WHERE device_id=? AND category=? ORDER BY id DESC LIMIT ?
+			)`, r.PathValue("id"), in.Category, r.PathValue("id"), in.Category, inventoryHistoryRetentionPerCategory); err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "inventory_history_retention_failed"})
 			return
 		}
 	}
@@ -1982,6 +2033,22 @@ func (s *Server) inventory(w http.ResponseWriter, r *http.Request) {
 		WHERE id = ?`, receivedAt, receivedAt, receivedAt, receivedAt, r.PathValue("id")); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "device_last_seen_update_failed"})
 		return
+	}
+	if messageID != "" {
+		if _, err := tx.ExecContext(r.Context(), `INSERT INTO nats_inventory_receipts
+			(message_id,device_id,category,payload_sha256,observed_at)
+			VALUES(?,?,?,?,?)`, messageID, r.PathValue("id"), in.Category, payloadSHA256, observedAt); err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "inventory_receipt_write_failed"})
+			return
+		}
+		if _, err := tx.ExecContext(r.Context(), `DELETE FROM nats_inventory_receipts
+			WHERE device_id=? AND rowid NOT IN (
+				SELECT rowid FROM nats_inventory_receipts
+				WHERE device_id=? ORDER BY rowid DESC LIMIT ?
+			)`, r.PathValue("id"), r.PathValue("id"), natsInventoryReceiptRetentionPerDevice); err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "inventory_receipt_retention_failed"})
+			return
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "inventory_commit_failed"})
