@@ -82,7 +82,7 @@ This is not a full-rewrite authorization and is no longer a hard gate in front o
 
 **Implemented foundations:** HTTPS-only Server ingress; protected Master/NATS identity and controlled activation/recovery; restricted NATS enrollment; UUID-bound device certificates; outbound device-mTLS WSS and per-device ACLs; durable SQL outbox/encrypted Agent inbox; acceptance, Server-enforced TTL, results/progress and Force Cancel.
 
-**Remaining:** Debian 13 Setup and installer qualification (#22/#53); migrate claim/start/presence/inventory to versioned NATS flows (P3.1.1e); qualify public WSS only after Setup provisions DNS/SAN, trust and ingress; complete supported Windows and Linux distribution qualification. The supported reference profile remains Master + local SQLite + local NATS.
+**Remaining:** Debian 13 Setup and installer qualification (#22/#53); finish paired durable Job acceptance transport (Agent #61 / Server #158, currently in PR); migrate Job claim acquisition/execution-start acknowledgement, inventory and selected control paths to versioned NATS flows (P3.1.1e); qualify public WSS only after Setup provisions DNS/SAN, trust and ingress; complete supported Windows and Linux distribution qualification. The supported reference profile remains Master + local SQLite + local NATS.
 
 ### P0.3 — Plain Server-owned instruction TTL and durable acceptance
 
