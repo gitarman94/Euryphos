@@ -26,36 +26,36 @@ const (
 )
 
 type natsPolicySyncRequest struct {
-	ProtocolVersion int       \`json:"protocol_version"\`
-	Type            string    \`json:"type"\`
-	MessageID       string    \`json:"message_id"\`
-	DeviceID        string    \`json:"device_id"\`
-	KnownDigest     string    \`json:"known_digest,omitempty"\`
-	RequestedAt     time.Time \`json:"requested_at"\`
+	ProtocolVersion int       `json:"protocol_version"`
+	Type            string    `json:"type"`
+	MessageID       string    `json:"message_id"`
+	DeviceID        string    `json:"device_id"`
+	KnownDigest     string    `json:"known_digest,omitempty"`
+	RequestedAt     time.Time `json:"requested_at"`
 }
 
 type natsPolicySyncPolicy struct {
-	AssignmentID     string          \`json:"assignment_id"\`
-	PolicyID         string          \`json:"policy_id"\`
-	PolicyRevisionID string          \`json:"policy_revision_id"\`
-	RevisionNumber   int64           \`json:"revision_number"\`
-	PolicyName       string          \`json:"policy_name"\`
-	Definition       json.RawMessage \`json:"definition"\`
+	AssignmentID     string          `json:"assignment_id"`
+	PolicyID         string          `json:"policy_id"`
+	PolicyRevisionID string          `json:"policy_revision_id"`
+	RevisionNumber   int64           `json:"revision_number"`
+	PolicyName       string          `json:"policy_name"`
+	Definition       json.RawMessage `json:"definition"`
 }
 
 type natsPolicySyncSnapshot struct {
-	ProtocolVersion int                   \`json:"protocol_version"\`
-	Type            string                \`json:"type"\`
-	MessageID       string                \`json:"message_id"\`
-	DeviceID        string                \`json:"device_id"\`
-	Accepted        bool                  \`json:"accepted"\`
-	HTTPStatus      int                   \`json:"http_status"\`
-	Status          string                \`json:"status"\`
-	Error           string                \`json:"error,omitempty"\`
-	Digest          string                \`json:"digest,omitempty"\`
-	Unchanged       bool                  \`json:"unchanged,omitempty"\`
-	GeneratedAt     time.Time             \`json:"generated_at"\`
-	Policies        []natsPolicySyncPolicy \`json:"policies,omitempty"\`
+	ProtocolVersion int                   `json:"protocol_version"`
+	Type            string                `json:"type"`
+	MessageID       string                `json:"message_id"`
+	DeviceID        string                `json:"device_id"`
+	Accepted        bool                  `json:"accepted"`
+	HTTPStatus      int                   `json:"http_status"`
+	Status          string                `json:"status"`
+	Error           string                `json:"error,omitempty"`
+	Digest          string                `json:"digest,omitempty"`
+	Unchanged       bool                  `json:"unchanged,omitempty"`
+	GeneratedAt     time.Time             `json:"generated_at"`
+	Policies        []natsPolicySyncPolicy `json:"policies,omitempty"`
 }
 
 func validateNATSPolicySyncRequest(request natsPolicySyncRequest) error {
