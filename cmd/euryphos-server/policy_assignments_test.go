@@ -416,4 +416,11 @@ func TestActivePolicyAssignmentKeepsFrozenTargetsAfterDynamicMembershipChanges(t
 		assigned.ID, deviceB).Scan(&preserved); err != nil || preserved != 1 {
 		t.Fatalf("revocation rewrote historical Policy assignment target: count=%d err=%v", preserved, err)
 	}
+	resolution, err := resolveDeviceTargets(context.Background(), db, nil, []int64{group.ID})
+	if err != nil {
+		t.Fatalf("resolve dynamic group after device revocation: %v", err)
+	}
+	if !reflect.DeepEqual(resolution.DeviceIDs, []string{deviceC}) {
+		t.Fatalf("revoked device remained eligible for future dynamic-group targeting: %v", resolution.DeviceIDs)
+	}
 }
