@@ -1204,8 +1204,8 @@ func normalizeEnrollmentFacts(in *enrollmentFacts) error {
 	return nil
 }
 
-// createEnrolledDevice is the single transactional device-creation path shared
-// by HTTPS and NATS bootstrap. The device row and its audit event commit together.
+// createEnrolledDevice is the single transactional device-creation path used
+// by NATS bootstrap. The device row and its audit event commit together.
 func (s *Server) createEnrolledDevice(
 	ctx context.Context,
 	r *http.Request,
