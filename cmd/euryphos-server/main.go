@@ -474,6 +474,7 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("POST /api/v1/job-alerts/{id}/resolve", s.admin(s.resolveJobAlert))
 	mux.HandleFunc("POST /api/v1/jobs", s.admin(s.createJob))
 	mux.HandleFunc("POST /api/v1/jobs/{id}/force-cancel", s.admin(s.forceCancelJob))
+	mux.HandleFunc("POST /api/v1/jobs/{job}/targets/{device}/retry", s.admin(s.retryIndeterminateJobTarget))
 	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", s.deviceAuth(s.nextJob))
 	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/accept", s.deviceAuth(s.acceptJob))
 	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/{job}/claims/{claim}", s.deviceAuth(s.jobClaimResolution))
@@ -3206,16 +3207,53 @@ func (s *Server) jobClaimResolution(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A targeted retry of an indeterminate claim records an explicit
+	// administrator authorization in the audit log. That durable evidence is
+	// needed when an Agent asks whether it may retire the previous local
+	// journal; clearing the active claim alone is intentionally insufficient.
+	rows, err := s.db.QueryContext(r.Context(), `SELECT details_json FROM audit_log
+		WHERE event_type='job.target.retry_authorized' AND target_id=?`, jobID+"/"+deviceID)
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "job_claim_resolution_read_failed"})
+		return
+	}
+	retirementAuthorized := false
+	for rows.Next() {
+		var detailsJSON string
+		if err := rows.Scan(&detailsJSON); err != nil {
+			_ = rows.Close()
+			write(w, http.StatusInternalServerError, response{"error": "job_claim_resolution_read_failed"})
+			return
+		}
+		var details map[string]any
+		if json.Unmarshal([]byte(detailsJSON), &details) == nil &&
+			details["previous_claim_id"] == claimID &&
+			details["previous_execution_confirmed_stopped"] == true {
+			retirementAuthorized = true
+			break
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		write(w, http.StatusInternalServerError, response{"error": "job_claim_resolution_read_failed"})
+		return
+	}
+	if err := rows.Close(); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "job_claim_resolution_read_failed"})
+		return
+	}
+
 	journalAction := "retain"
 	switch {
+	case retirementAuthorized:
+		journalAction = "retire"
 	case alertStatus == "resolved" && (resolution == "retry" || resolution == "mark_indeterminate"):
-		// An administrator explicitly resolved this exact claim. The audit row
-		// for that decision is the authorization for the agent to retire only
-		// this stale local journal; it is never authorization to replay it.
+		// A stale-job alert explicitly resolved this exact claim. The Agent
+		// may retire its old journal, but must never replay that claim.
 		journalAction = "retire"
 	case currentClaim != claimID && acceptedAt == "" && (targetStatus == "queued" || targetStatus == "received"):
 		// An unstarted received delivery can be reclaimed after its receive
-		// lease expires. The agent's received/starting phase is the only phase
+		// lease expires. The Agent's received/starting phase is the only phase
 		// allowed to use this response to retire a journal without an alert.
 		journalAction = "retire_if_not_started"
 	}
