@@ -1267,7 +1267,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			status TEXT NOT NULL DEFAULT 'issued' CHECK(status IN ('issued','expired')),
 			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			PRIMARY KEY(device_id,request_id),
+			PRIMARY KEY(device_id,request_id)
 			-- Keep request IDs after a Job/target is deleted so a delayed retry
 			-- is rejected rather than being mistaken for a new claim request.
 		)`,
