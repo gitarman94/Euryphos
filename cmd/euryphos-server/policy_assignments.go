@@ -75,7 +75,24 @@ func migratePolicyAssignmentLifecycle(ctx context.Context, tx *sql.Tx) error {
 		`CREATE TRIGGER IF NOT EXISTS trg_policy_assignment_targets_immutable_delete
 			BEFORE DELETE ON policy_assignment_targets
 			BEGIN SELECT RAISE(ABORT, 'Policy assignment target history is immutable'); END`,
-		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (36)`,
+		`CREATE TABLE IF NOT EXISTS nats_policy_wake_outbox (
+			message_id TEXT PRIMARY KEY,
+			assignment_id TEXT NOT NULL,
+			device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+			change_type TEXT NOT NULL CHECK(change_type IN ('assigned','withdrawn')),
+			subject TEXT NOT NULL,
+			payload_json TEXT NOT NULL,
+			status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','published','acknowledged','retired')),
+			publish_attempts INTEGER NOT NULL DEFAULT 0,
+			last_published_at TEXT,
+			acknowledged_at TEXT,
+			last_error TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_nats_policy_wake_dispatch ON nats_policy_wake_outbox(status, updated_at, created_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_nats_policy_wake_device ON nats_policy_wake_outbox(device_id, status, created_at)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (37)`,
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
