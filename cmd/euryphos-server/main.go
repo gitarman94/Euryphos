@@ -444,6 +444,7 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("GET /api/v1/task-runs/{id}", s.admin(s.getTaskRun))
 	mux.HandleFunc("GET /api/v1/deployments", s.admin(s.listDeployments))
 	mux.HandleFunc("GET /api/v1/deployments/{id}", s.admin(s.getDeployment))
+	mux.HandleFunc("GET /api/v1/deployments/{id}/recovery", s.admin(s.deploymentRecovery))
 	mux.HandleFunc("GET /api/v1/questions", s.admin(s.listQuestions))
 	mux.HandleFunc("POST /api/v1/questions", s.admin(s.createQuestion))
 	mux.HandleFunc("GET /api/v1/questions/{id}", s.admin(s.getQuestion))
@@ -3441,8 +3442,8 @@ func (s *Server) jobStaleCutoffModifier() string {
 // safeJobRetry classifies whether a job can be safely retried.
 func safeJobRetry(action string, payload []byte) (bool, string) {
 	switch action {
-	case "inventory.refresh":
-		return true, "Read-only inventory collection can be repeated after the previous execution is confirmed stopped."
+	case "inventory.refresh", "patch.scan":
+		return true, "Read-only inventory collection and patch availability scans can be repeated after the previous execution is confirmed stopped."
 	case "service.control":
 		var request struct {
 			Operation string `json:"operation"`
