@@ -1369,6 +1369,15 @@ func (s *Server) handleNATSWorkReceipt(message *nats.Msg) {
 		s.processNATSJobHeartbeat(message, heartbeat)
 		return
 	}
+	if header.Type == natsPolicySyncRequestType {
+		request, err := decodeNATSPolicySyncRequest(message.Data)
+		if err != nil {
+			log.Printf("reject malformed Agent NATS Policy sync request: %v", err)
+			return
+		}
+		s.processNATSPolicySyncRequest(message, request)
+		return
+	}
 	if header.Type == natsDeviceHeartbeatType {
 		heartbeat, err := decodeNATSDeviceHeartbeat(message.Data)
 		if err != nil {
