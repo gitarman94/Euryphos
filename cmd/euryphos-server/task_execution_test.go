@@ -595,7 +595,12 @@ func TestTaskDeploymentPlannedBeforeDeviceMergeActivatesCanonicalTarget(t *testi
 	insertTargetTestDevice(t, db, canonicalID, "approved", "")
 	setTargetTestOSFamily(t, db, canonicalID, "linux")
 	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+sourceID+"/merge",
-		"admin-test-token", fmt.Sprintf(`{"canonical_device_id":%q}`, canonicalID), http.StatusOK)
+	mergeBody, err := json.Marshal(map[string]string{"canonical_device_id": canonicalID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+sourceID+"/merge",
+		"admin-test-token", string(mergeBody), http.StatusOK)
 
 	runID := activateTaskExecutionFixture(t, handler, deploymentID)
 	var taskDevice, currentJobID string
