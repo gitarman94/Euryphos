@@ -2041,6 +2041,14 @@ func (s *Server) inventory(w http.ResponseWriter, r *http.Request) {
 			write(w, http.StatusInternalServerError, response{"error": "inventory_receipt_write_failed"})
 			return
 		}
+		if _, err := tx.ExecContext(r.Context(), `DELETE FROM nats_inventory_receipts
+			WHERE device_id=? AND rowid NOT IN (
+				SELECT rowid FROM nats_inventory_receipts
+				WHERE device_id=? ORDER BY rowid DESC LIMIT ?
+			)`, r.PathValue("id"), r.PathValue("id"), natsInventoryReceiptRetentionPerDevice); err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "inventory_receipt_retention_failed"})
+			return
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "inventory_commit_failed"})
