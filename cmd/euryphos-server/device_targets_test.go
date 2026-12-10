@@ -374,6 +374,8 @@ func TestDeviceMergeRejectsOutstandingJobAndTaskExecution(t *testing.T) {
 	db := newDeviceTargetTestDB(t)
 	insertTargetTestDevice(t, db, "merge-active-source", "approved", "")
 	insertTargetTestDevice(t, db, "merge-active-canonical", "approved", "")
+	setTargetTestOSFamily(t, db, "merge-active-source", "linux")
+	setTargetTestOSFamily(t, db, "merge-active-canonical", "linux")
 	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
 
 	created := performRequest(t, handler, http.MethodPost, "/api/v1/jobs", "admin-test-token",
