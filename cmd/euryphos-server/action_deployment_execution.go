@@ -178,30 +178,18 @@ func (s *Server) activateActionDeployment(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	jobID := uuid()
 	dispatchID := uuid()
 	actorID := sessionUserID(r, s.db)
-	if _, err := tx.ExecContext(ctx, "INSERT INTO jobs(id,action,payload) VALUES(?,?,'{}')", jobID, actionID); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "action_job_create_failed"})
-		return
-	}
-	for _, deviceID := range deviceIDs {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO job_targets(job_id,device_id) VALUES(?,?)", jobID, deviceID); err != nil {
-			write(w, http.StatusInternalServerError, response{"error": "action_job_target_create_failed"})
-			return
-		}
-	}
-	if err := insertDeploymentJobTargetSources(ctx, tx, jobID, deploymentID, ""); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "action_job_source_snapshot_failed"})
-		return
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO job_group_targets(job_id,group_id,group_name)
-		SELECT ?,group_id,group_name FROM deployment_group_targets WHERE deployment_id=?`, jobID, deploymentID); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "action_job_group_snapshot_failed"})
-		return
-	}
-	if _, err := enqueueNATSWorkAvailableMessages(ctx, tx, jobID, s.serverNowUTC()); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "action_job_outbox_create_failed"})
+	jobID, err := materializeInstructionJob(ctx, tx, instructionJobMaterialization{
+		ActionID: actionID, Payload: `{}`, DeviceIDs: deviceIDs, DeploymentID: deploymentID,
+		Execution: instructionExecutionRecord{
+			SourceType: "action", SourceID: actionID, SourceRevisionID: actionRevisionID,
+			SourceRevisionNumber: revisionNumber, DeploymentID: deploymentID,
+			ActionRevisionID: actionRevisionID, CreatedBy: actorID,
+		},
+	})
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "action_materialization_failed"})
 		return
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO action_deployment_dispatches(
@@ -210,13 +198,8 @@ func (s *Server) activateActionDeployment(w http.ResponseWriter, r *http.Request
 		write(w, http.StatusInternalServerError, response{"error": "action_dispatch_record_create_failed"})
 		return
 	}
-	if err := recordInstructionExecutionTargets(ctx, tx, instructionExecutionRecord{
-		SourceType: "action", SourceID: actionID, SourceRevisionID: actionRevisionID,
-		SourceRevisionNumber: revisionNumber, DeploymentID: deploymentID,
-		JobID: jobID, DeviceIDs: deviceIDs, ActionID: actionID,
-		ActionRevisionID: actionRevisionID, CreatedBy: actorID,
-	}); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "action_execution_record_create_failed"})
+	if _, err := enqueueNATSWorkAvailableMessages(ctx, tx, jobID, s.serverNowUTC()); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "action_job_outbox_create_failed"})
 		return
 	}
 	if err := auditEvent(ctx, tx, r, "user", actorID, "action.deployment.activated", "success",
