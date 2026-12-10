@@ -399,7 +399,7 @@ func (s *Server) startTaskRunStep(ctx context.Context, tx *sql.Tx, r *http.Reque
 	}
 	var jobAction, jobPayload, questionID, questionRevisionID, refreshActionRevisionID, fieldsJSON string
 	var sourceID, sourceRevisionID string
-	var sourceRevisionNumber int64
+	var questionRevisionNumber, sourceRevisionNumber int64
 	var actionRevisionID string
 	jobPayload = `{}`
 	switch step.Type {
