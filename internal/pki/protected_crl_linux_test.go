@@ -6,9 +6,9 @@ import (
 	"bytes"
 	"errors"
 	"math/big"
-	"sync"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
