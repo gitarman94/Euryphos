@@ -283,47 +283,23 @@ func (s *Server) dispatchInstruction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	jobID := uuid()
 	dispatchID := uuid()
 	actorID := sessionUserID(r, s.db)
-	if _, err := tx.ExecContext(ctx, "INSERT INTO jobs(id,action,payload) VALUES(?,?,?)",
-		jobID, action, payload); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "instruction_job_create_failed"})
+	jobID, err := materializeInstructionJob(ctx, tx, instructionJobMaterialization{
+		ActionID: action, Payload: payload, Resolution: &resolution,
+		Execution: instructionExecutionRecord{
+			SourceType: "instruction", SourceID: instructionID, SourceRevisionID: revisionID,
+			SourceRevisionNumber: in.RevisionNumber, ActionRevisionID: actionRevisionID, CreatedBy: actorID,
+		},
+	})
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "instruction_materialization_failed"})
 		return
-	}
-	for _, group := range resolution.Groups {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO job_group_targets(job_id,group_id,group_name)
-			VALUES(?,?,?)`, jobID, group.ID, group.Name); err != nil {
-			write(w, http.StatusInternalServerError, response{"error": "job_group_target_failed"})
-			return
-		}
-	}
-	for _, deviceID := range resolution.DeviceIDs {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO job_targets(job_id,device_id) VALUES(?,?)", jobID, deviceID); err != nil {
-			write(w, http.StatusInternalServerError, response{"error": "job_target_failed"})
-			return
-		}
-		for _, source := range resolution.Sources[deviceID] {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO job_target_sources(
-				job_id,device_id,source_type,source_id,source_name) VALUES(?,?,?,?,?)`,
-				jobID, deviceID, source.Type, source.ID, source.Name); err != nil {
-				write(w, http.StatusInternalServerError, response{"error": "job_target_source_failed"})
-				return
-			}
-		}
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO instruction_dispatches(
 		id,instruction_id,revision_id,job_id,created_by) VALUES(?,?,?,?,?)`,
 		dispatchID, instructionID, revisionID, jobID, actorID); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "instruction_dispatch_create_failed"})
-		return
-	}
-	if err := recordInstructionExecutionTargets(ctx, tx, instructionExecutionRecord{
-		SourceType: "instruction", SourceID: instructionID, SourceRevisionID: revisionID,
-		SourceRevisionNumber: in.RevisionNumber, JobID: jobID, DeviceIDs: resolution.DeviceIDs,
-		ActionID: action, ActionRevisionID: actionRevisionID, CreatedBy: actorID,
-	}); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "instruction_execution_record_create_failed"})
 		return
 	}
 	if _, err := enqueueNATSWorkAvailableMessages(ctx, tx, jobID, s.serverNowUTC()); err != nil {
