@@ -18,7 +18,7 @@ import (
 const (
 	natsJobClaimRequestType = "job_claim_request"
 	natsJobClaimAckType = "job_claim_ack"
-	maxNATSJobClaimBytes = 64 << 10
+	maxNATSJobClaimBytes = 256 << 10
 	natsJobClaimRequestTimeout = 5 * time.Second
 )
 
