@@ -54,7 +54,6 @@ func migrateInstructionExecutions(ctx context.Context, tx *sql.Tx) error {
 			created_by TEXT NOT NULL DEFAULT '',
 			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			UNIQUE(job_id,device_id),
-			FOREIGN KEY(job_id,device_id) REFERENCES job_targets(job_id,device_id) ON DELETE RESTRICT,
 			CHECK((task_run_id IS NULL AND task_step_number IS NULL) OR
 				(task_run_id IS NOT NULL AND task_step_number IS NOT NULL))
 		)`,
@@ -199,11 +198,14 @@ const instructionExecutionSelect = `SELECT
 	ie.deployment_id,ie.task_run_id,ie.task_step_number,
 	tr.task_id,tr.task_revision_id,tr.revision_number,
 	ie.job_id,j.action,ie.action_revision_id,ie.device_id,COALESCE(d.hostname,''),
-	jt.status,j.status,jt.result,jt.error,ie.created_at,jt.updated_at,qda.result_json
+	COALESCE(NULLIF(d.merged_into,''),ie.device_id),COALESCE(jt.status,cjt.status,'merged'),j.status,
+	COALESCE(jt.result,cjt.result),COALESCE(jt.error,cjt.error),ie.created_at,COALESCE(jt.updated_at,cjt.updated_at,ie.created_at),qda.result_json
 	FROM instruction_executions ie
 	JOIN jobs j ON j.id=ie.job_id
-	JOIN job_targets jt ON jt.job_id=ie.job_id AND jt.device_id=ie.device_id
+	LEFT JOIN job_targets jt ON jt.job_id=ie.job_id AND jt.device_id=ie.device_id
 	JOIN devices d ON d.id=ie.device_id
+	LEFT JOIN devices cd ON cd.id=COALESCE(NULLIF(d.merged_into,''),d.id)
+	LEFT JOIN job_targets cjt ON cjt.job_id=ie.job_id AND cjt.device_id=cd.id
 	LEFT JOIN instructions i ON ie.source_type='instruction' AND i.id=ie.source_id
 	LEFT JOIN questions q ON ie.source_type='question' AND q.id=ie.source_id
 	LEFT JOIN action_revisions ar ON ie.source_type='action' AND ar.id=ie.source_revision_id
@@ -231,14 +233,14 @@ func readInstructionExecutionRows(ctx context.Context, db *sql.DB, where string,
 		var taskStepNumber sql.NullInt64
 		var taskID, taskRevisionID sql.NullString
 		var taskRevisionNumber sql.NullInt64
-		var jobID, actionID, actionRevisionID, deviceID, hostname string
+		var jobID, actionID, actionRevisionID, deviceID, hostname, canonicalDeviceID string
 		var targetStatus, jobStatus, createdAt, updatedAt string
 		var resultJSON, errorText, questionAnswer sql.NullString
 		if err := rows.Scan(
 			&id, &sourceType, &sourceID, &sourceName, &sourceRevisionID, &sourceRevisionNumber,
 			&deploymentID, &taskRunID, &taskStepNumber,
 			&taskID, &taskRevisionID, &taskRevisionNumber,
-			&jobID, &actionID, &actionRevisionID, &deviceID, &hostname,
+			&jobID, &actionID, &actionRevisionID, &deviceID, &hostname, &canonicalDeviceID,
 			&targetStatus, &jobStatus, &resultJSON, &errorText, &createdAt, &updatedAt, &questionAnswer,
 		); err != nil {
 			return nil, err
@@ -262,7 +264,7 @@ func readInstructionExecutionRows(ctx context.Context, db *sql.DB, where string,
 			"source_revision_id": sourceRevisionID, "source_revision_number": sourceRevisionNumber,
 			"deployment_id": nil, "task_run_id": nil, "task_step_number": nil,
 			"job_id": jobID, "action": actionID, "action_revision_id": actionRevisionID,
-			"device_id": deviceID, "hostname": hostname, "status": targetStatus,
+			"device_id": deviceID, "canonical_device_id": canonicalDeviceID, "hostname": hostname, "status": targetStatus,
 			"job_status": jobStatus, "result": resultValue, "has_result": hasResult,
 			"question_answer": answerValue, "error": errorText.String,
 			"created_at": createdAt, "updated_at": updatedAt,
