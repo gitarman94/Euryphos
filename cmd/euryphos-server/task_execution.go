@@ -450,22 +450,22 @@ func (s *Server) startTaskRunStep(ctx context.Context, tx *sql.Tx, r *http.Reque
 		return errors.New("unsupported Task step type")
 	}
 
-	jobID := uuid()
-	if _, err := tx.ExecContext(ctx, "INSERT INTO jobs(id,action,payload) VALUES(?,?,?)", jobID, jobAction, jobPayload); err != nil {
-		return fmt.Errorf("create Task step Job: %w", err)
+	executionActionRevisionID := actionRevisionID
+	if step.Type == "question" {
+		executionActionRevisionID = refreshActionRevisionID
 	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO job_targets(job_id,device_id) VALUES(?,?)", jobID, deviceID); err != nil {
-		return fmt.Errorf("create Task step Job target: %w", err)
-	}
-	if err := insertDeploymentJobTargetSources(ctx, tx, jobID, deploymentID, deviceID); err != nil {
-		return fmt.Errorf("copy Task step target provenance: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO job_group_targets(job_id,group_id,group_name)
-		SELECT ?,CAST(s.source_id AS INTEGER),s.source_name
-		FROM deployment_target_sources s JOIN devices d ON d.id=s.device_id
-		WHERE s.deployment_id=? AND COALESCE(NULLIF(d.merged_into,''),d.id)=?
-			AND s.source_type='group'`, jobID, deploymentID, deviceID); err != nil {
-		return fmt.Errorf("copy Task step group snapshot: %w", err)
+	jobID, err := materializeInstructionJob(ctx, tx, instructionJobMaterialization{
+		ActionID: jobAction, Payload: jobPayload, DeviceIDs: []string{deviceID},
+		DeploymentID: deploymentID, CanonicalDeviceID: deviceID,
+		Execution: instructionExecutionRecord{
+			SourceType: step.Type, SourceID: sourceID, SourceRevisionID: sourceRevisionID,
+			SourceRevisionNumber: sourceRevisionNumber, DeploymentID: deploymentID,
+			TaskRunID: runID, TaskStepNumber: step.Number,
+			ActionRevisionID: executionActionRevisionID, CreatedBy: actorID,
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("materialize Task step Job: %w", err)
 	}
 	if step.Type == "question" {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO question_dispatches(
@@ -475,9 +475,6 @@ func (s *Server) startTaskRunStep(ctx context.Context, tx *sql.Tx, r *http.Reque
 			refreshActionRevisionID, jobID, fieldsJSON, actorID); err != nil {
 			return fmt.Errorf("record Task Question dispatch: %w", err)
 		}
-	}
-	if _, err := enqueueNATSWorkAvailableMessages(ctx, tx, jobID, s.serverNowUTC()); err != nil {
-		return fmt.Errorf("enqueue Task step Job notification: %w", err)
 	}
 	var questionPin, actionPin any
 	if step.Type == "question" {
@@ -490,18 +487,8 @@ func (s *Server) startTaskRunStep(ctx context.Context, tx *sql.Tx, r *http.Reque
 	) VALUES(?,?,?,?,?,?,?,'queued')`, runID, deviceID, step.Number, step.Type, questionPin, actionPin, jobID); err != nil {
 		return fmt.Errorf("record Task run step: %w", err)
 	}
-	executionActionRevisionID := actionRevisionID
-	if step.Type == "question" {
-		executionActionRevisionID = refreshActionRevisionID
-	}
-	if err := recordInstructionExecutionTargets(ctx, tx, instructionExecutionRecord{
-		SourceType: step.Type, SourceID: sourceID, SourceRevisionID: sourceRevisionID,
-		SourceRevisionNumber: sourceRevisionNumber, DeploymentID: deploymentID,
-		TaskRunID: runID, TaskStepNumber: step.Number, JobID: jobID,
-		DeviceIDs: []string{deviceID}, ActionID: jobAction,
-		ActionRevisionID: executionActionRevisionID, CreatedBy: actorID,
-	}); err != nil {
-		return fmt.Errorf("record Task instruction execution: %w", err)
+	if _, err := enqueueNATSWorkAvailableMessages(ctx, tx, jobID, s.serverNowUTC()); err != nil {
+		return fmt.Errorf("enqueue Task step Job notification: %w", err)
 	}
 	result, err := tx.ExecContext(ctx, `UPDATE task_run_targets
 		SET current_step_number=?,current_job_id=?,status='queued',updated_at=CURRENT_TIMESTAMP
