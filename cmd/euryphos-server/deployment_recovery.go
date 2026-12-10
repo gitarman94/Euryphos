@@ -195,6 +195,10 @@ func (s *Server) deploymentRecovery(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusInternalServerError, response{"error": "deployment_recovery_targets_read_failed"})
 		return
 	}
+	if err := rows.Close(); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "deployment_recovery_targets_read_failed"})
+		return
+	}
 
 	// Preserve a plan-level view for every originally selected device, including
 	// targets with no Job yet. Job-target rows alone cannot describe partial
@@ -249,6 +253,8 @@ func (s *Server) deploymentRecovery(w http.ResponseWriter, r *http.Request) {
 		COALESCE((SELECT COUNT(*) FROM task_revision_steps rs
 			WHERE rs.task_revision_id=tr.task_revision_id),0),
 		COALESCE((SELECT COUNT(*) FROM task_run_steps st
+			WHERE st.run_id=tr.id AND st.device_id=dt.device_id AND st.status='succeeded'),0),
+		COALESCE((SELECT COUNT(*) FROM task_run_steps st
 			WHERE st.run_id=tr.id AND st.device_id=dt.device_id
 				AND st.status IN ('succeeded','failed','cancelled','indeterminate','expired')),0),
 		COALESCE((SELECT ad.job_id FROM action_deployment_dispatches ad
@@ -274,11 +280,11 @@ func (s *Server) deploymentRecovery(w http.ResponseWriter, r *http.Request) {
 	for planRows.Next() {
 		var originalID, mergedInto, originalStatus, canonicalStatus string
 		var taskTargetStatus, taskJobID, actionJobID, questionJobID string
-		var currentStep, stepCount, completedStepCount int
+		var currentStep, stepCount, succeededStepCount, terminalStepCount int
 		var lastSeen sql.NullString
 		if err := planRows.Scan(&originalID, &mergedInto, &originalStatus, &canonicalStatus,
 			&lastSeen, &taskTargetStatus, &taskJobID, &currentStep, &stepCount,
-			&completedStepCount, &actionJobID, &questionJobID); err != nil {
+			&succeededStepCount, &terminalStepCount, &actionJobID, &questionJobID); err != nil {
 			_ = planRows.Close()
 			write(w, http.StatusInternalServerError, response{"error": "deployment_recovery_plan_targets_read_failed"})
 			return
@@ -374,7 +380,8 @@ func (s *Server) deploymentRecovery(w http.ResponseWriter, r *http.Request) {
 			"current_job_id": currentJobID,
 			"current_step_number": currentStep,
 			"step_count": stepCount,
-			"completed_step_count": completedStepCount,
+			"succeeded_step_count": succeededStepCount,
+			"terminal_step_count": terminalStepCount,
 			"step_history": stepHistory[originalID],
 			"recovery_action": recoveryAction,
 		})
@@ -392,7 +399,7 @@ func (s *Server) deploymentRecovery(w http.ResponseWriter, r *http.Request) {
 	if planCounts["completed"] > 0 &&
 		(planCounts["not_started"]+planCounts["waiting_for_reconnect"]+
 			planCounts["waiting_for_delivery"]+planCounts["in_progress"]+
-			planCounts["manual_review"]+planCounts["unavailable"] > 0) {
+			planCounts["cancelled"]+planCounts["manual_review"]+planCounts["unavailable"] > 0) {
 		planCounts["partially_completed"] = 1
 	}
 
