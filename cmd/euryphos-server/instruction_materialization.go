@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -60,11 +61,9 @@ func materializeInstructionJob(ctx context.Context, tx *sql.Tx, spec instruction
 	if strings.TrimSpace(payload) == "" {
 		payload = `{}`
 	}
-	if len(payload) > maxInstructionPayloadBytes {
-		return "", errors.New("instruction materialization payload exceeds size limit")
+	if !json.Valid([]byte(payload)) {
+		return "", errors.New("instruction materialization payload is invalid JSON")
 	}
-	var payloadObject map[string]jsonRawMessage
-	_ = payloadObject
 
 	deviceIDs := append([]string(nil), spec.DeviceIDs...)
 	if spec.Resolution != nil {
