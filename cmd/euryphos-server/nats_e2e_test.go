@@ -813,8 +813,8 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	staleRequest := inventoryRequest
 	staleRequest.MessageID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
 	staleRequest.ObservedAt = inventoryObservedAt.Add(-time.Minute)
-	stalePayload := []byte(`{"collection_status":"unavailable","services":[],"source":"stale-nats-e2e"}`)
-	staleWire, err := encodeNATSInventoryUpload(staleRequest, stalePayload)
+	inventoryStalePayload := []byte(`{"collection_status":"unavailable","services":[],"source":"stale-nats-e2e"}`)
+	staleWire, err := encodeNATSInventoryUpload(staleRequest, inventoryStalePayload)
 	if err != nil {
 		t.Fatalf("encode stale live NATS inventory upload: %v", err)
 	}
