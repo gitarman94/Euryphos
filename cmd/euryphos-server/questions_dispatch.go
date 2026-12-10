@@ -208,32 +208,18 @@ func (s *Server) createQuestionDispatch(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	jobID, dispatchID := uuid(), uuid()
+	dispatchID := uuid()
 	actorID := sessionUserID(r, s.db)
-	if _, err := tx.ExecContext(ctx, "INSERT INTO jobs(id,action,payload) VALUES(?,?, '{}')", jobID, refreshAction); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "question_job_create_failed"})
+	jobID, err := materializeInstructionJob(ctx, tx, instructionJobMaterialization{
+		ActionID: refreshAction, Payload: `{}`, Resolution: &resolution,
+		Execution: instructionExecutionRecord{
+			SourceType: "question", SourceID: questionID, SourceRevisionID: revisionID,
+			SourceRevisionNumber: revisionNumber, ActionRevisionID: actionRevisionID, CreatedBy: actorID,
+		},
+	})
+	if err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "question_materialization_failed"})
 		return
-	}
-	for _, group := range resolution.Groups {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO job_group_targets(job_id,group_id,group_name)
-			VALUES(?,?,?)`, jobID, group.ID, group.Name); err != nil {
-			write(w, http.StatusInternalServerError, response{"error": "question_job_group_target_failed"})
-			return
-		}
-	}
-	for _, deviceID := range resolution.DeviceIDs {
-		if _, err := tx.ExecContext(ctx, "INSERT INTO job_targets(job_id,device_id) VALUES(?,?)", jobID, deviceID); err != nil {
-			write(w, http.StatusInternalServerError, response{"error": "question_job_target_failed"})
-			return
-		}
-		for _, source := range resolution.Sources[deviceID] {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO job_target_sources(
-				job_id,device_id,source_type,source_id,source_name
-			) VALUES(?,?,?,?,?)`, jobID, deviceID, source.Type, source.ID, source.Name); err != nil {
-				write(w, http.StatusInternalServerError, response{"error": "question_job_target_source_failed"})
-				return
-			}
-		}
 	}
 	fieldsJSON, err := json.Marshal(definition.Fields)
 	if err != nil {
@@ -246,14 +232,6 @@ func (s *Server) createQuestionDispatch(w http.ResponseWriter, r *http.Request) 
 	) VALUES(?,?,?,?,?,?,?,?)`,
 		dispatchID, questionID, revisionID, revisionNumber, actionRevisionID, jobID, string(fieldsJSON), actorID); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "question_dispatch_create_failed"})
-		return
-	}
-	if err := recordInstructionExecutionTargets(ctx, tx, instructionExecutionRecord{
-		SourceType: "question", SourceID: questionID, SourceRevisionID: revisionID,
-		SourceRevisionNumber: revisionNumber, JobID: jobID, DeviceIDs: resolution.DeviceIDs,
-		ActionID: refreshAction, ActionRevisionID: actionRevisionID, CreatedBy: actorID,
-	}); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "question_execution_record_create_failed"})
 		return
 	}
 	if _, err := enqueueNATSWorkAvailableMessages(ctx, tx, jobID, s.serverNowUTC()); err != nil {
