@@ -275,7 +275,7 @@ func TestNATSInventoryHistoryIsBoundedPerDeviceCategory(t *testing.T) {
 	if err := server.db.QueryRow("SELECT count(*) FROM nats_inventory_receipts WHERE device_id=?", deviceID).Scan(&receiptCount); err != nil {
 		t.Fatal(err)
 	}
-	if receiptCount != inventoryHistoryRetentionPerCategory+23 {
-		t.Fatalf("NATS inventory receipt ledger contains %d rows, want %d", receiptCount, inventoryHistoryRetentionPerCategory+23)
+	if receiptCount != natsInventoryReceiptRetentionPerDevice {
+		t.Fatalf("NATS inventory receipt ledger contains %d rows, want bounded at %d", receiptCount, natsInventoryReceiptRetentionPerDevice)
 	}
 }
