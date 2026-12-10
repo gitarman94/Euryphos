@@ -1,10 +1,14 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"reflect"
+	"sort"
 	"net/http"
 	"strconv"
 	"testing"
+	"time"
 )
 
 func createPolicyAssignmentPlanForLifecycleTest(t *testing.T, handler http.Handler, policyID string, groupID int64, directIDs ...string) string {
@@ -284,5 +288,140 @@ func TestPolicyAssignmentLifecycleSchemaAndOneWayTriggers(t *testing.T) {
 		if err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name=?", name).Scan(&count); err != nil || count != 1 {
 			t.Fatalf("trigger %q count=%d err=%v", name, count, err)
 		}
+	}
+}
+
+
+func TestActivePolicyAssignmentKeepsFrozenTargetsAfterDynamicMembershipChanges(t *testing.T) {
+	db := newDeviceTargetTestDB(t)
+	const deviceA = "11111111-1111-4111-8111-111111111111"
+	const deviceB = "22222222-2222-4222-8222-222222222222"
+	const deviceC = "33333333-3333-4333-8333-333333333333"
+	for _, id := range []string{deviceA, deviceB, deviceC} {
+		insertTargetTestDevice(t, db, id, "approved", "")
+	}
+	setTargetTestOSFamily(t, db, deviceA, "linux")
+	setTargetTestOSFamily(t, db, deviceB, "linux")
+	setTargetTestOSFamily(t, db, deviceC, "windows")
+
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+	groupRaw := performRequest(t, handler, http.MethodPost, "/api/v1/groups", "admin-test-token",
+		"{\"name\":\"Dynamic Policy Fleet\",\"group_type\":\"dynamic\",\"match_operator\":\"all\",\"rules\":[{\"field\":\"os_family\",\"operator\":\"eq\",\"value\":\"linux\"}]}",
+		http.StatusCreated)
+	var group struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(groupRaw, &group); err != nil || group.ID < 1 {
+		t.Fatalf("dynamic group create=%s err=%v", groupRaw, err)
+	}
+
+	policyID, revisionID := createPolicyAssignmentPlanTestPolicy(t, handler)
+	planID := createPolicyAssignmentPlanForLifecycleTest(t, handler, policyID, group.ID)
+	assignedRaw := performRequest(t, handler, http.MethodPost,
+		"/api/v1/policy-assignment-plans/"+planID+"/assign", "admin-test-token", "{}", http.StatusCreated)
+	var assigned struct {
+		ID string `json:"assignment_id"`
+	}
+	if err := json.Unmarshal(assignedRaw, &assigned); err != nil || assigned.ID == "" {
+		t.Fatalf("Policy assignment=%s err=%v", assignedRaw, err)
+	}
+
+	assertSnapshot := func(deviceID string, wantAssignmentIDs ...string) {
+		t.Helper()
+		request := natsPolicySyncRequest{
+			ProtocolVersion: natsWorkMessageVersion,
+			Type:            natsPolicySyncRequestType,
+			MessageID:       uuid(),
+			DeviceID:        deviceID,
+			RequestedAt:     time.Now().UTC(),
+		}
+		snapshot, status, code := buildNATSPolicySyncSnapshot(context.Background(), db, request)
+		if status != http.StatusOK || code != "" {
+			t.Fatalf("Policy sync snapshot for %s status=%d code=%q", deviceID, status, code)
+		}
+		got := make([]string, 0, len(snapshot.Policies))
+		for _, item := range snapshot.Policies {
+			got = append(got, item.AssignmentID)
+			if item.PolicyRevisionID != revisionID || item.PolicyID != policyID {
+				t.Errorf("device %s received an unpinned Policy revision: %+v", deviceID, item)
+			}
+		}
+		want := make([]string, len(wantAssignmentIDs))
+		copy(want, wantAssignmentIDs)
+		sort.Strings(got)
+		sort.Strings(want)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("device %s Policy assignments=%v, want %v", deviceID, got, want)
+		}
+	}
+
+	// Membership edits after assignment do not transfer an active assignment.
+	if _, err := db.Exec("UPDATE devices SET os_family='windows' WHERE id=?", deviceA); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE devices SET os_family='linux' WHERE id=?", deviceC); err != nil {
+		t.Fatal(err)
+	}
+	server := &Server{db: db}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.refreshDynamicMemberships(context.Background(), tx, deviceA); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("refresh removed dynamic membership: %v", err)
+	}
+	if err := server.refreshDynamicMemberships(context.Background(), tx, deviceC); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("refresh added dynamic membership: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	assertSnapshot(deviceA, assigned.ID)
+	assertSnapshot(deviceB, assigned.ID)
+	assertSnapshot(deviceC)
+
+	// A later plan sees B/C as current members. The earlier assignment remains
+	// bound to A/B and is not reconciled to the new group state.
+	nextPlanID := createPolicyAssignmentPlanForLifecycleTest(t, handler, policyID, group.ID)
+	nextRaw := performRequest(t, handler, http.MethodPost,
+		"/api/v1/policy-assignment-plans/"+nextPlanID+"/assign", "admin-test-token", "{}", http.StatusCreated)
+	var next struct {
+		ID string `json:"assignment_id"`
+	}
+	if err := json.Unmarshal(nextRaw, &next); err != nil || next.ID == "" || next.ID == assigned.ID {
+		t.Fatalf("new assignment=%s", nextRaw)
+	}
+	assertSnapshot(deviceA, assigned.ID)
+	assertSnapshot(deviceB, assigned.ID, next.ID)
+	assertSnapshot(deviceC, next.ID)
+
+	// Revocation prevents future synchronization but does not erase assignment
+	// target history. A future plan will also exclude the revoked device.
+	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+deviceB+"/revoke",
+		"admin-test-token", "{}", http.StatusOK)
+	request := natsPolicySyncRequest{
+		ProtocolVersion: natsWorkMessageVersion,
+		Type:            natsPolicySyncRequestType,
+		MessageID:       uuid(),
+		DeviceID:        deviceB,
+		RequestedAt:     time.Now().UTC(),
+	}
+	if _, status, code := buildNATSPolicySyncSnapshot(context.Background(), db, request); status != http.StatusForbidden || code != "device_not_eligible" {
+		t.Fatalf("revoked device Policy sync status/code=%d/%q", status, code)
+	}
+	var preserved int
+	if err := db.QueryRow("SELECT count(*) FROM policy_assignment_targets WHERE assignment_id=? AND device_id=? AND status='assigned'",
+		assigned.ID, deviceB).Scan(&preserved); err != nil || preserved != 1 {
+		t.Fatalf("revocation rewrote historical Policy assignment target: count=%d err=%v", preserved, err)
+	}
+	resolution, err := resolveDeviceTargets(context.Background(), db, nil, []int64{group.ID})
+	if err != nil {
+		t.Fatalf("resolve dynamic group after device revocation: %v", err)
+	}
+	if !reflect.DeepEqual(resolution.DeviceIDs, []string{deviceC}) {
+		t.Fatalf("revoked device remained eligible for future dynamic-group targeting: %v", resolution.DeviceIDs)
 	}
 }

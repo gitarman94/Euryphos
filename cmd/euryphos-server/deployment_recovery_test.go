@@ -173,11 +173,17 @@ func TestDeploymentRecoveryRequiresAdminAndReportsUnstartedPlan(t *testing.T) {
 			AutomaticReplay bool `json:"automatic_replay"`
 		} `json:"recovery"`
 		Targets []json.RawMessage `json:"targets"`
+		PlanTargets []struct {
+			DeviceID string `json:"device_id"`
+			RecoveryAction string `json:"recovery_action"`
+		} `json:"plan_targets"`
 	}
 	if err := json.Unmarshal(raw, &responseBody); err != nil ||
 		responseBody.Recovery.Status != "not_started" || responseBody.Recovery.JobCount != 0 ||
 		responseBody.Recovery.TargetCount != 0 || responseBody.Recovery.AutomaticReplay ||
-		len(responseBody.Targets) != 0 {
+		len(responseBody.Targets) != 0 || len(responseBody.PlanTargets) != 1 ||
+		responseBody.PlanTargets[0].DeviceID != "recovery-planned" ||
+		responseBody.PlanTargets[0].RecoveryAction != "not_started" {
 		t.Fatalf("unstarted Deployment recovery=%s err=%v", raw, err)
 	}
 	performRequest(t, handler, http.MethodGet, "/api/v1/deployments/missing/recovery",
@@ -208,6 +214,7 @@ func TestDeploymentRecoveryMarksUnsafeIndeterminateOperationForManualReview(t *t
 			RetryAllowed bool `json:"retry_allowed"`
 			RetryURL string `json:"retry_url"`
 			RetryReason string `json:"retry_reason"`
+			ManualReviewCode string `json:"manual_review_code"`
 		} `json:"targets"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil || len(body.Targets) != 1 {
@@ -215,7 +222,8 @@ func TestDeploymentRecoveryMarksUnsafeIndeterminateOperationForManualReview(t *t
 	}
 	target := body.Targets[0]
 	if target.RecoveryAction != "manual_review" || target.RetryAllowed || target.RetryURL != "" ||
-		!strings.Contains(target.RetryReason, "no approved retry classification") {
+		!strings.Contains(target.RetryReason, "no approved retry classification") ||
+		target.ManualReviewCode != "operation_not_in_retry_allowlist" {
 		t.Fatalf("unsafe action was marked retryable: %+v", target)
 	}
 }
@@ -264,5 +272,139 @@ func TestDeploymentRecoveryBlocksRetryWhenForceCancelExists(t *testing.T) {
 	if target.RecoveryAction != "manual_review" || target.RetryAllowed ||
 		target.ForceCancelStatus == "" || !strings.Contains(target.RetryReason, "Force Cancel request exists") {
 		t.Fatalf("recovery allowed retry despite Force Cancel: %+v", target)
+	}
+}
+
+
+func TestDeploymentRecoveryReportsPartialPlanAndAllOriginalTargets(t *testing.T) {
+	db := newDeviceTargetTestDB(t)
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token", onlineGrace: time.Minute}))
+	deploymentID, jobID := createRecoveryActionDeployment(t, db, handler,
+		"inventory.refresh", "partial-completed", "partial-offline", "partial-failed")
+	recentSeen := time.Now().UTC().Format(time.RFC3339Nano)
+	oldSeen := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339Nano)
+	for deviceID, seen := range map[string]string{
+		"partial-completed": recentSeen,
+		"partial-offline": oldSeen,
+		"partial-failed": recentSeen,
+	} {
+		if _, err := db.Exec("UPDATE devices SET last_seen=? WHERE id=?", seen, deviceID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec("UPDATE job_targets SET status='succeeded',updated_at=CURRENT_TIMESTAMP WHERE job_id=? AND device_id='partial-completed'", jobID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE job_targets SET status='failed',error='operation failed',updated_at=CURRENT_TIMESTAMP WHERE job_id=? AND device_id='partial-failed'", jobID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE jobs SET status='completed_with_errors' WHERE id=?", jobID); err != nil {
+		t.Fatal(err)
+	}
+
+	raw := performRequest(t, handler, http.MethodGet,
+		"/api/v1/deployments/"+deploymentID+"/recovery", "admin-test-token", "", http.StatusOK)
+	var report struct {
+		Recovery struct {
+			Status string `json:"status"`
+			PlanTargetCount int `json:"plan_target_count"`
+			PlanCounts map[string]int `json:"plan_counts"`
+		} `json:"recovery"`
+		PlanTargets []struct {
+			DeviceID string `json:"device_id"`
+			CanonicalDeviceID string `json:"canonical_device_id"`
+			ExecutionState string `json:"execution_state"`
+			ConnectionState string `json:"connection_state"`
+			RecoveryAction string `json:"recovery_action"`
+		} `json:"plan_targets"`
+	}
+	if err := json.Unmarshal(raw, &report); err != nil || len(report.PlanTargets) != 3 ||
+		report.Recovery.PlanTargetCount != 3 || report.Recovery.Status != "partially_completed" ||
+		report.Recovery.PlanCounts["completed"] != 1 ||
+		report.Recovery.PlanCounts["waiting_for_reconnect"] != 1 ||
+		report.Recovery.PlanCounts["manual_review"] != 1 ||
+		report.Recovery.PlanCounts["partially_completed"] != 1 {
+		t.Fatalf("partial Deployment recovery=%s err=%v", raw, err)
+	}
+	byDevice := make(map[string]struct {
+		canonical string
+		state string
+		connection string
+		action string
+	})
+	for _, target := range report.PlanTargets {
+		byDevice[target.DeviceID] = struct {
+			canonical string
+			state string
+			connection string
+			action string
+		}{target.CanonicalDeviceID, target.ExecutionState, target.ConnectionState, target.RecoveryAction}
+	}
+	if got := byDevice["partial-completed"]; got.state != "succeeded" || got.action != "completed" {
+		t.Fatalf("completed peer state=%+v", got)
+	}
+	if got := byDevice["partial-offline"]; got.state != "queued" || got.connection != "offline" ||
+		got.action != "wait_for_reconnect" {
+		t.Fatalf("offline peer state=%+v", got)
+	}
+	if got := byDevice["partial-failed"]; got.state != "failed" || got.action != "manual_review" {
+		t.Fatalf("failed target state=%+v", got)
+	}
+}
+
+
+func TestDeploymentRecoveryResolvesTaskTargetMergedBeforeActivation(t *testing.T) {
+	db, handler, sourceID, _, deploymentID := createTaskExecutionFixture(t, "stop_on_error", "inventory.refresh")
+	defer db.Close()
+
+	const canonicalID = "task-recovery-pre-activation-canonical"
+	insertTargetTestDevice(t, db, canonicalID, "approved", "")
+	setTargetTestOSFamily(t, db, canonicalID, "linux")
+	mergeBody := fmt.Sprintf(`{"canonical_device_id":%q}`, canonicalID)
+	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+sourceID+"/merge",
+		"admin-test-token", mergeBody, http.StatusOK)
+
+	runID := activateTaskExecutionFixture(t, handler, deploymentID)
+	var currentJobID string
+	if err := db.QueryRow("SELECT current_job_id FROM task_run_targets WHERE run_id=? AND device_id=?",
+		runID, canonicalID).Scan(&currentJobID); err != nil || currentJobID == "" {
+		t.Fatalf("read canonical Task target Job=%q err=%v", currentJobID, err)
+	}
+
+	raw := performRequest(t, handler, http.MethodGet,
+		"/api/v1/deployments/"+deploymentID+"/recovery", "admin-test-token", "", http.StatusOK)
+	var report struct {
+		Recovery struct {
+			PlanTargetCount int `json:"plan_target_count"`
+		} `json:"recovery"`
+		Targets []struct {
+			JobID string `json:"job_id"`
+			DeviceID string `json:"device_id"`
+			TargetStatus string `json:"target_status"`
+		} `json:"targets"`
+		PlanTargets []struct {
+			DeviceID          string `json:"device_id"`
+			CanonicalDeviceID string `json:"canonical_device_id"`
+			ExecutionState    string `json:"execution_state"`
+			CurrentJobID      string `json:"current_job_id"`
+			RecoveryAction    string `json:"recovery_action"`
+			StepHistory       []struct {
+				StepNumber int    `json:"step_number"`
+				JobID      string `json:"job_id"`
+			} `json:"step_history"`
+		} `json:"plan_targets"`
+	}
+	if err := json.Unmarshal(raw, &report); err != nil || len(report.PlanTargets) != 1 ||
+		report.Recovery.PlanTargetCount != 1 || len(report.Targets) != 1 ||
+		report.Targets[0].DeviceID != canonicalID || report.Targets[0].JobID != currentJobID ||
+		report.Targets[0].TargetStatus != "queued" {
+		t.Fatalf("pre-activation-merge Task recovery=%s err=%v", raw, err)
+	}
+	target := report.PlanTargets[0]
+	if target.DeviceID != sourceID || target.CanonicalDeviceID != canonicalID ||
+		target.ExecutionState != "queued" || target.CurrentJobID != currentJobID ||
+		target.RecoveryAction != "wait_for_reconnect" || len(target.StepHistory) != 1 ||
+		target.StepHistory[0].StepNumber != 1 || target.StepHistory[0].JobID != currentJobID {
+		t.Fatalf("canonical Task recovery target lost active execution context: %+v", target)
 	}
 }

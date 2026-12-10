@@ -2653,6 +2653,24 @@ func (s *Server) mergeDevice(w http.ResponseWriter, r *http.Request) {
 	if sourceMerged!="" || canonicalMerged!="" || sourceStatus=="merged" || canonicalStatus!="approved" {
 		write(w,http.StatusConflict,response{"error":"invalid_merge_state"});return
 	}
+	var outstandingJobs, outstandingTaskTargets int
+	if err := tx.QueryRowContext(r.Context(), `SELECT count(*) FROM job_targets
+		WHERE device_id=? AND status IN ('queued','received','running','indeterminate')`, sourceID).Scan(&outstandingJobs); err != nil {
+		write(w,http.StatusInternalServerError,response{"error":"device_merge_execution_state_read_failed"});return
+	}
+	if err := tx.QueryRowContext(r.Context(), `SELECT count(*) FROM task_run_targets
+		WHERE device_id=? AND status IN ('queued','running','indeterminate')`, sourceID).Scan(&outstandingTaskTargets); err != nil {
+		write(w,http.StatusInternalServerError,response{"error":"device_merge_execution_state_read_failed"});return
+	}
+	if outstandingJobs > 0 || outstandingTaskTargets > 0 {
+		write(w,http.StatusConflict,response{
+			"error":"device_merge_active_execution_conflict",
+			"outstanding_job_targets":outstandingJobs,
+			"outstanding_task_targets":outstandingTaskTargets,
+			"detail":"Resolve queued, active or indeterminate work before merging this device. Device merge does not retarget live execution or outbox messages.",
+		})
+		return
+	}
 	mergeStatements:=[]string{
 		`INSERT INTO device_inventory(device_id,category,payload,observed_at,received_at)
 			SELECT ?,category,payload,observed_at,received_at FROM device_inventory WHERE device_id=?

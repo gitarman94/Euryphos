@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -71,6 +72,7 @@ func TestResolveDeviceTargetsDeduplicatesAndFiltersDevices(t *testing.T) {
 	insertTargetTestDevice(t, db, "target-b", "approved", "")
 	insertTargetTestDevice(t, db, "target-c", "approved", "")
 	insertTargetTestDevice(t, db, "target-pending", "pending", "")
+	insertTargetTestDevice(t, db, "target-revoked", "revoked", "")
 	insertTargetTestDevice(t, db, "target-merged", "merged", "target-a")
 
 	staticGroup := insertTargetTestGroup(t, db, "Static Fleet", "static")
@@ -80,6 +82,7 @@ func TestResolveDeviceTargetsDeduplicatesAndFiltersDevices(t *testing.T) {
 	addTargetTestMembership(t, db, staticGroup, "target-c")
 	addTargetTestMembership(t, db, dynamicGroup, "target-b")
 	addTargetTestMembership(t, db, dynamicGroup, "target-pending")
+	addTargetTestMembership(t, db, dynamicGroup, "target-revoked")
 	addTargetTestMembership(t, db, dynamicGroup, "target-merged")
 
 	first, err := resolveDeviceTargets(context.Background(), db,
@@ -295,6 +298,14 @@ func TestDeviceMergePreservesHistoricalJobTargetSources(t *testing.T) {
 	if err := json.Unmarshal(raw, &created); err != nil || created.JobID == "" {
 		t.Fatalf("decode source-attributed job response: %s (%v)", raw, err)
 	}
+	// A merge must not move a queued delivery while its outbox can still address
+	// the duplicate identity. Complete the target before exercising history merge.
+	if _, err := db.Exec("UPDATE job_targets SET status='succeeded' WHERE job_id=?", created.JobID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE jobs SET status='completed' WHERE id=?", created.JobID); err != nil {
+		t.Fatal(err)
+	}
 
 	performRequest(t, handler, http.MethodPost, "/api/v1/devices/duplicate/merge",
 		"admin-test-token", `{"canonical_device_id":"canonical"}`, http.StatusOK)
@@ -345,5 +356,138 @@ func TestDeviceMergePreservesHistoricalJobTargetSources(t *testing.T) {
 	if !reflect.DeepEqual(result.Executions[0].Sources, want) {
 		t.Fatalf("merged target source history = %+v, want %+v", result.Executions[0].Sources, want)
 	}
+	var canonicalMembership, duplicateMembership int
+	if err := db.QueryRow("SELECT count(*) FROM device_group_memberships WHERE group_id=? AND device_id='canonical'", groupID).Scan(&canonicalMembership); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT count(*) FROM device_group_memberships WHERE group_id=? AND device_id='duplicate'", groupID).Scan(&duplicateMembership); err != nil {
+		t.Fatal(err)
+	}
+	if canonicalMembership != 1 || duplicateMembership != 0 {
+		t.Fatalf("merge group membership canonical/duplicate=%d/%d", canonicalMembership, duplicateMembership)
+	}
 }
 
+
+
+func TestDeviceMergeRejectsOutstandingJobAndTaskExecution(t *testing.T) {
+	db := newDeviceTargetTestDB(t)
+	insertTargetTestDevice(t, db, "merge-active-source", "approved", "")
+	insertTargetTestDevice(t, db, "merge-active-canonical", "approved", "")
+	setTargetTestOSFamily(t, db, "merge-active-source", "linux")
+	setTargetTestOSFamily(t, db, "merge-active-canonical", "linux")
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+
+	created := performRequest(t, handler, http.MethodPost, "/api/v1/jobs", "admin-test-token",
+		`{"action":"inventory.refresh","device_ids":["merge-active-source"]}`, http.StatusAccepted)
+	jobID := readJSONText(t, created, "job_id")
+	if jobID == "" {
+		t.Fatalf("active Job creation=%s", created)
+	}
+	raw := performRequest(t, handler, http.MethodPost, "/api/v1/devices/merge-active-source/merge",
+		"admin-test-token", `{"canonical_device_id":"merge-active-canonical"}`, http.StatusConflict)
+	if !strings.Contains(string(raw), "device_merge_active_execution_conflict") {
+		t.Fatalf("merge did not reject a queued Job target: %s", raw)
+	}
+	var sourceStatus, mergedInto string
+	if err := db.QueryRow("SELECT status,COALESCE(merged_into,'') FROM devices WHERE id='merge-active-source'").
+		Scan(&sourceStatus, &mergedInto); err != nil {
+		t.Fatal(err)
+	}
+	if sourceStatus != "approved" || mergedInto != "" {
+		t.Fatalf("rejected merge changed source device: status=%q merged_into=%q", sourceStatus, mergedInto)
+	}
+	var pendingOutbox int
+	if err := db.QueryRow("SELECT count(*) FROM nats_message_outbox WHERE job_id=? AND status='pending'", jobID).Scan(&pendingOutbox); err != nil {
+		t.Fatal(err)
+	}
+	if pendingOutbox == 0 {
+		t.Fatal("rejected merge did not preserve the original pending outbox")
+	}
+}
+
+
+func TestDeploymentPlannedBeforeDeviceMergeActivatesCanonicalTarget(t *testing.T) {
+	db := newDeviceTargetTestDB(t)
+	insertTargetTestDevice(t, db, "planned-merge-source", "approved", "")
+	insertTargetTestDevice(t, db, "planned-merge-canonical", "approved", "")
+	setTargetTestOSFamily(t, db, "planned-merge-source", "linux")
+	setTargetTestOSFamily(t, db, "planned-merge-canonical", "linux")
+	groupID := insertTargetTestGroup(t, db, "Merge Before Activation", "static")
+	addTargetTestMembership(t, db, groupID, "planned-merge-source")
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+
+	planned := performRequest(t, handler, http.MethodPost, "/api/v1/actions/inventory.refresh/deployments",
+		"admin-test-token", `{"revision_number":1,"group_ids":[`+strconv.FormatInt(groupID,10)+`]}`, http.StatusCreated)
+	deploymentID := readJSONText(t, planned, "deployment_id")
+	if deploymentID == "" {
+		t.Fatalf("Deployment plan=%s", planned)
+	}
+	performRequest(t, handler, http.MethodPost, "/api/v1/devices/planned-merge-source/merge",
+		"admin-test-token", `{"canonical_device_id":"planned-merge-canonical"}`, http.StatusOK)
+
+	activated := performRequest(t, handler, http.MethodPost,
+		"/api/v1/deployments/"+deploymentID+"/activate", "admin-test-token", "{}", http.StatusAccepted)
+	jobID := readJSONText(t, activated, "job_id")
+	if jobID == "" {
+		t.Fatalf("Deployment activation=%s", activated)
+	}
+	var targetCount int
+	if err := db.QueryRow("SELECT count(*) FROM job_targets WHERE job_id=? AND device_id='planned-merge-canonical'", jobID).Scan(&targetCount); err != nil || targetCount != 1 {
+		t.Fatalf("execution target did not canonicalize: count=%d err=%v", targetCount, err)
+	}
+	var sourceDevice, sourceType, sourceID string
+	if err := db.QueryRow("SELECT device_id,source_type,source_id FROM job_target_sources WHERE job_id=?", jobID).
+		Scan(&sourceDevice, &sourceType, &sourceID); err != nil {
+		t.Fatal(err)
+	}
+	if sourceDevice != "planned-merge-canonical" || sourceType != "group" || sourceID != strconv.FormatInt(groupID,10) {
+		t.Fatalf("execution provenance = %q/%q/%q", sourceDevice, sourceType, sourceID)
+	}
+	// The administrator's original targeting decision remains immutable and
+	// continues to identify the duplicate record chosen at plan time.
+	var snapshotCount int
+	if err := db.QueryRow("SELECT count(*) FROM deployment_targets WHERE deployment_id=? AND device_id='planned-merge-source'", deploymentID).Scan(&snapshotCount); err != nil || snapshotCount != 1 {
+		t.Fatalf("Deployment history was rewritten by merge: count=%d err=%v", snapshotCount, err)
+	}
+}
+
+
+
+func TestDeviceMergeBlocksQueuedTaskRunEvenWhenStepJobIsTerminal(t *testing.T) {
+	db, handler, sourceID, _, deploymentID := createTaskExecutionFixture(t, "stop_on_error", "inventory.refresh")
+	canonicalID := "merge-task-active-canonical"
+	insertTargetTestDevice(t, db, canonicalID, "approved", "")
+	runID := activateTaskExecutionFixture(t, handler, deploymentID)
+	var currentJobID string
+	if err := db.QueryRow("SELECT current_job_id FROM task_run_targets WHERE run_id=? AND device_id=?", runID, sourceID).
+		Scan(&currentJobID); err != nil || currentJobID == "" {
+		t.Fatalf("read active Task Job id=%q err=%v", currentJobID, err)
+	}
+	// A terminal Job row alone must not make an unfinished Task target safe to
+	// merge. The Task run remains queued and still owns an active workflow step.
+	if _, err := db.Exec("UPDATE job_targets SET status='succeeded' WHERE job_id=? AND device_id=?", currentJobID, sourceID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE jobs SET status='completed' WHERE id=?", currentJobID); err != nil {
+		t.Fatal(err)
+	}
+	raw := performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+sourceID+"/merge",
+		"admin-test-token", "{\"canonical_device_id\":\""+canonicalID+"\"}", http.StatusConflict)
+	var body struct {
+		Error string `json:"error"`
+		OutstandingJobs int `json:"outstanding_job_targets"`
+		OutstandingTaskTargets int `json:"outstanding_task_targets"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil || body.Error != "device_merge_active_execution_conflict" ||
+		body.OutstandingJobs != 0 || body.OutstandingTaskTargets != 1 {
+		t.Fatalf("Task-specific merge guard=%s err=%v", raw, err)
+	}
+	var status, mergedInto string
+	if err := db.QueryRow("SELECT status,COALESCE(merged_into,'') FROM devices WHERE id=?", sourceID).Scan(&status, &mergedInto); err != nil {
+		t.Fatal(err)
+	}
+	if status != "approved" || mergedInto != "" {
+		t.Fatalf("Task-conflicted merge changed source device: %q/%q", status, mergedInto)
+	}
+}

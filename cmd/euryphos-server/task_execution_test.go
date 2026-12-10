@@ -586,3 +586,117 @@ func TestTaskExecutionTerminatesWhenAdministratorMarksJobIndeterminate(t *testin
 		t.Fatalf("indeterminate Task created later steps: count=%d err=%v", stepCount, err)
 	}
 }
+
+
+func TestTaskDeploymentPlannedBeforeDeviceMergeActivatesCanonicalTarget(t *testing.T) {
+	db, handler, sourceID, _, deploymentID := createTaskExecutionFixture(t, "stop_on_error", "inventory.refresh")
+	defer db.Close()
+	const canonicalID = "task-merge-canonical"
+	insertTargetTestDevice(t, db, canonicalID, "approved", "")
+	setTargetTestOSFamily(t, db, canonicalID, "linux")
+	mergeBody, err := json.Marshal(map[string]string{"canonical_device_id": canonicalID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+sourceID+"/merge",
+		"admin-test-token", string(mergeBody), http.StatusOK)
+
+	runID := activateTaskExecutionFixture(t, handler, deploymentID)
+	var taskDevice, currentJobID string
+	if err := db.QueryRow("SELECT device_id,current_job_id FROM task_run_targets WHERE run_id=?", runID).
+		Scan(&taskDevice, &currentJobID); err != nil {
+		t.Fatal(err)
+	}
+	if taskDevice != canonicalID || currentJobID == "" {
+		t.Fatalf("Task run target identity/job=%q/%q, want canonical device and an active Job", taskDevice, currentJobID)
+	}
+	var jobTargetCount int
+	if err := db.QueryRow("SELECT count(*) FROM job_targets WHERE job_id=? AND device_id=?", currentJobID, canonicalID).Scan(&jobTargetCount); err != nil || jobTargetCount != 1 {
+		t.Fatalf("Task step Job target did not canonicalize: count=%d err=%v", jobTargetCount, err)
+	}
+	var sourceCount int
+	if err := db.QueryRow("SELECT count(*) FROM job_target_sources WHERE job_id=? AND device_id=? AND source_type='group'",
+		currentJobID, canonicalID).Scan(&sourceCount); err != nil || sourceCount != 1 {
+		t.Fatalf("Task step group provenance was not mapped to canonical identity: count=%d err=%v", sourceCount, err)
+	}
+	var originalSnapshot int
+	if err := db.QueryRow("SELECT count(*) FROM deployment_targets WHERE deployment_id=? AND device_id=?", deploymentID, sourceID).Scan(&originalSnapshot); err != nil || originalSnapshot != 1 {
+		t.Fatalf("Task Deployment snapshot was rewritten by merge: count=%d err=%v", originalSnapshot, err)
+	}
+}
+
+
+func TestDeploymentRecoveryRetainsTaskStepHistoryAfterCompletedDeviceMerge(t *testing.T) {
+	db, handler, sourceID, token, deploymentID := createTaskExecutionFixture(t, "stop_on_error", "inventory.refresh")
+	canonicalID := "task-recovery-canonical"
+	insertTargetTestDevice(t, db, canonicalID, "approved", "")
+	setTargetTestOSFamily(t, db, canonicalID, "linux")
+
+	runID := activateTaskExecutionFixture(t, handler, deploymentID)
+	var firstJobID string
+	if err := db.QueryRow("SELECT current_job_id FROM task_run_targets WHERE run_id=? AND device_id=?", runID, sourceID).
+		Scan(&firstJobID); err != nil || firstJobID == "" {
+		t.Fatalf("read first Task step Job=%q err=%v", firstJobID, err)
+	}
+	performQuestionInventoryRefreshResult(t, handler, sourceID, token, firstJobID, "succeeded", true)
+	var secondJobID string
+	if err := db.QueryRow("SELECT current_job_id FROM task_run_targets WHERE run_id=? AND device_id=?", runID, sourceID).
+		Scan(&secondJobID); err != nil || secondJobID == "" || secondJobID == firstJobID {
+		t.Fatalf("read second Task step Job=%q err=%v", secondJobID, err)
+	}
+	if got := performTaskActionResult(t, handler, sourceID, token, "inventory.refresh", "succeeded"); got != secondJobID {
+		t.Fatalf("completed Task step Job=%q, want %q", got, secondJobID)
+	}
+
+	recoveryMergeBody, err := json.Marshal(map[string]string{"canonical_device_id": canonicalID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+sourceID+"/merge",
+		"admin-test-token", string(recoveryMergeBody), http.StatusOK)
+	recovery := performRequest(t, handler, http.MethodGet,
+		"/api/v1/deployments/"+deploymentID+"/recovery", "admin-test-token", "", http.StatusOK)
+	var report struct {
+		Recovery struct {
+			Status string `json:"status"`
+			PlanTargetCount int `json:"plan_target_count"`
+		} `json:"recovery"`
+		Targets []struct {
+			DeviceID string `json:"device_id"`
+			StepNumber int `json:"task_step_number"`
+			StepStatus string `json:"task_step_status"`
+		} `json:"targets"`
+		PlanTargets []struct {
+			DeviceID string `json:"device_id"`
+			CanonicalDeviceID string `json:"canonical_device_id"`
+			Merged bool `json:"merged"`
+			RecoveryAction string `json:"recovery_action"`
+			StepHistory []struct {
+				StepNumber int `json:"step_number"`
+				Status string `json:"status"`
+				JobID string `json:"job_id"`
+			} `json:"step_history"`
+		} `json:"plan_targets"`
+	}
+	if err := json.Unmarshal(recovery, &report); err != nil || report.Recovery.Status != "completed" ||
+		report.Recovery.PlanTargetCount != 1 || len(report.PlanTargets) != 1 ||
+		len(report.Targets) != 2 {
+		t.Fatalf("merged Task recovery=%s err=%v", recovery, err)
+	}
+	planTarget := report.PlanTargets[0]
+	if planTarget.DeviceID != sourceID || planTarget.CanonicalDeviceID != canonicalID ||
+		!planTarget.Merged || planTarget.RecoveryAction != "completed" || len(planTarget.StepHistory) != 2 {
+		t.Fatalf("merged Task plan target lost original/canonical context or steps: %+v", planTarget)
+	}
+	if planTarget.StepHistory[0].StepNumber != 1 || planTarget.StepHistory[0].Status != "succeeded" ||
+		planTarget.StepHistory[0].JobID != firstJobID ||
+		planTarget.StepHistory[1].StepNumber != 2 || planTarget.StepHistory[1].Status != "succeeded" ||
+		planTarget.StepHistory[1].JobID != secondJobID {
+		t.Fatalf("merged Task step history=%+v", planTarget.StepHistory)
+	}
+	for _, target := range report.Targets {
+		if target.DeviceID != canonicalID || target.StepNumber < 1 || target.StepStatus != "succeeded" {
+			t.Fatalf("merged execution target lost Task-step link: %+v", target)
+		}
+	}
+}

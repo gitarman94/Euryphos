@@ -191,10 +191,7 @@ func (s *Server) activateActionDeployment(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO job_target_sources(
-		job_id,device_id,source_type,source_id,source_name)
-		SELECT ?,device_id,source_type,source_id,source_name
-		FROM deployment_target_sources WHERE deployment_id=?`, jobID, deploymentID); err != nil {
+	if err := insertDeploymentJobTargetSources(ctx, tx, jobID, deploymentID, ""); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "action_job_source_snapshot_failed"})
 		return
 	}

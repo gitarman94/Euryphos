@@ -181,7 +181,9 @@ func loadTaskExecutionSteps(ctx context.Context, queryer taskExecutionQueryer, r
 }
 
 func loadDeploymentTargetIDs(ctx context.Context, queryer taskExecutionQueryer, deploymentID string) ([]string, error) {
-	rows, err := queryer.QueryContext(ctx, "SELECT device_id FROM deployment_targets WHERE deployment_id=? ORDER BY device_id", deploymentID)
+	rows, err := queryer.QueryContext(ctx, `SELECT DISTINCT COALESCE(NULLIF(d.merged_into,''),d.id)
+		FROM deployment_targets dt JOIN devices d ON d.id=dt.device_id
+		WHERE dt.deployment_id=? ORDER BY 1`, deploymentID)
 	if err != nil {
 		return nil, err
 	}
@@ -451,14 +453,14 @@ func (s *Server) startTaskRunStep(ctx context.Context, tx *sql.Tx, r *http.Reque
 	if _, err := tx.ExecContext(ctx, "INSERT INTO job_targets(job_id,device_id) VALUES(?,?)", jobID, deviceID); err != nil {
 		return fmt.Errorf("create Task step Job target: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO job_target_sources(job_id,device_id,source_type,source_id,source_name)
-		SELECT ?,device_id,source_type,source_id,source_name FROM deployment_target_sources
-		WHERE deployment_id=? AND device_id=?`, jobID, deploymentID, deviceID); err != nil {
+	if err := insertDeploymentJobTargetSources(ctx, tx, jobID, deploymentID, deviceID); err != nil {
 		return fmt.Errorf("copy Task step target provenance: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO job_group_targets(job_id,group_id,group_name)
-		SELECT ?,CAST(source_id AS INTEGER),source_name FROM deployment_target_sources
-		WHERE deployment_id=? AND device_id=? AND source_type='group'`, jobID, deploymentID, deviceID); err != nil {
+		SELECT ?,CAST(s.source_id AS INTEGER),s.source_name
+		FROM deployment_target_sources s JOIN devices d ON d.id=s.device_id
+		WHERE s.deployment_id=? AND COALESCE(NULLIF(d.merged_into,''),d.id)=?
+			AND s.source_type='group'`, jobID, deploymentID, deviceID); err != nil {
 		return fmt.Errorf("copy Task step group snapshot: %w", err)
 	}
 	if step.Type == "question" {

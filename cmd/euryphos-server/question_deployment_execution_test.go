@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"net/http"
 	"testing"
 )
@@ -198,5 +199,49 @@ func TestQuestionDeploymentExecutionSchemaV35AndRepeatableUpgrade(t *testing.T) 
 	var count int
 	if err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='question_deployment_dispatches'").Scan(&count); err != nil || count != 1 {
 		t.Fatalf("Question Deployment dispatch table after upgrade=%d err=%v", count, err)
+	}
+}
+
+
+func TestQuestionDeploymentPlannedBeforeDeviceMergeActivatesCanonicalTarget(t *testing.T) {
+	db := newDeviceTargetTestDB(t)
+	const sourceID = "question-merge-source"
+	const canonicalID = "question-merge-canonical"
+	insertTargetTestDevice(t, db, sourceID, "approved", "")
+	insertTargetTestDevice(t, db, canonicalID, "approved", "")
+	setTargetTestOSFamily(t, db, sourceID, "linux")
+	setTargetTestOSFamily(t, db, canonicalID, "linux")
+	groupID := insertTargetTestGroup(t, db, "Question Merge Fleet", "static")
+	addTargetTestMembership(t, db, groupID, sourceID)
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+	questionID, _ := createInventoryQuestionForDispatchTest(t, handler,
+		`{"kind":"inventory","fields":["hostname","manufacturer"]}`)
+	body := fmt.Sprintf(`{"revision_number":1,"device_ids":[%q],"group_ids":[%d]}`, sourceID, groupID)
+	planned := performRequest(t, handler, http.MethodPost,
+		"/api/v1/questions/"+questionID+"/deployments", "admin-test-token", body, http.StatusCreated)
+	deploymentID := readJSONText(t, planned, "deployment_id")
+	if deploymentID == "" {
+		t.Fatalf("Question Deployment plan=%s", planned)
+	}
+	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+sourceID+"/merge",
+		"admin-test-token", fmt.Sprintf(`{"canonical_device_id":%q}`, canonicalID), http.StatusOK)
+
+	activated := performRequest(t, handler, http.MethodPost,
+		"/api/v1/deployments/"+deploymentID+"/activate", "admin-test-token", "{}", http.StatusAccepted)
+	jobID := readJSONText(t, activated, "job_id")
+	if jobID == "" {
+		t.Fatalf("Question Deployment activation=%s", activated)
+	}
+	var targets, sources int
+	if err := db.QueryRow("SELECT count(*) FROM job_targets WHERE job_id=? AND device_id=?", jobID, canonicalID).Scan(&targets); err != nil || targets != 1 {
+		t.Fatalf("Question execution target did not canonicalize: count=%d err=%v", targets, err)
+	}
+	if err := db.QueryRow("SELECT count(*) FROM job_target_sources WHERE job_id=? AND device_id=? AND source_type='group' AND source_id=?",
+		jobID, canonicalID, strconv.FormatInt(groupID, 10)).Scan(&sources); err != nil || sources != 1 {
+		t.Fatalf("Question execution provenance did not map to canonical identity: count=%d err=%v", sources, err)
+	}
+	var originalSnapshot int
+	if err := db.QueryRow("SELECT count(*) FROM deployment_targets WHERE deployment_id=? AND device_id=?", deploymentID, sourceID).Scan(&originalSnapshot); err != nil || originalSnapshot != 1 {
+		t.Fatalf("Question Deployment plan history changed after merge: count=%d err=%v", originalSnapshot, err)
 	}
 }
