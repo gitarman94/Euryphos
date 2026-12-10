@@ -2909,10 +2909,6 @@ func (s *Server) createJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(r.Context(), "INSERT INTO jobs(id, action, payload) VALUES (?, ?, ?)", id, in.Action, string(payload)); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "job_create_failed"})
-		return
-	}
 	resolution, err := resolveDeviceTargets(r.Context(), tx, in.DeviceIDs, in.GroupIDs)
 	if err != nil {
 		if selectionErr, ok := err.(*deviceTargetSelectionError); ok {
@@ -2928,28 +2924,6 @@ func (s *Server) createJob(w http.ResponseWriter, r *http.Request) {
 		}
 		write(w, http.StatusInternalServerError, response{"error": "job_target_resolution_failed"})
 		return
-	}
-	for _, group := range resolution.Groups {
-		if _, err := tx.ExecContext(r.Context(), `INSERT INTO job_group_targets(job_id,group_id,group_name) VALUES(?,?,?)`,
-			id, group.ID, group.Name); err != nil {
-			write(w, http.StatusInternalServerError, response{"error": "job_group_target_failed"})
-			return
-		}
-	}
-	for _, deviceID := range resolution.DeviceIDs {
-		if _, err := tx.ExecContext(r.Context(), `INSERT OR IGNORE INTO job_targets(job_id,device_id) VALUES(?,?)`,
-			id, deviceID); err != nil {
-			write(w, http.StatusInternalServerError, response{"error": "job_target_failed"})
-			return
-		}
-		for _, source := range resolution.Sources[deviceID] {
-			if _, err := tx.ExecContext(r.Context(), `INSERT OR IGNORE INTO job_target_sources(
-				job_id,device_id,source_type,source_id,source_name) VALUES(?,?,?,?,?)`,
-				id, deviceID, source.Type, source.ID, source.Name); err != nil {
-				write(w, http.StatusInternalServerError, response{"error": "job_target_source_failed"})
-				return
-			}
-		}
 	}
 	count := len(resolution.DeviceIDs)
 	if count == 0 {
@@ -2978,13 +2952,15 @@ func (s *Server) createJob(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusInternalServerError, response{"error": "action_dispatch_validation_failed"})
 		return
 	}
-	if err := recordInstructionExecutionTargets(r.Context(), tx, instructionExecutionRecord{
-		SourceType: "action", SourceID: in.Action, SourceRevisionID: actionRevisionID,
-		SourceRevisionNumber: actionRevisionNumber, JobID: id, DeviceIDs: resolution.DeviceIDs,
-		ActionID: in.Action, ActionRevisionID: actionRevisionID,
-		CreatedBy: sessionUserID(r, s.db),
+	if _, err := materializeInstructionJob(r.Context(), tx, instructionJobMaterialization{
+		JobID: id, ActionID: in.Action, Payload: string(payload), Resolution: &resolution,
+		Execution: instructionExecutionRecord{
+			SourceType: "action", SourceID: in.Action, SourceRevisionID: actionRevisionID,
+			SourceRevisionNumber: actionRevisionNumber, ActionRevisionID: actionRevisionID,
+			CreatedBy: sessionUserID(r, s.db),
+		},
 	}); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "job_execution_record_create_failed"})
+		write(w, http.StatusInternalServerError, response{"error": "job_materialization_failed"})
 		return
 	}
 	if _, err := enqueueNATSWorkAvailableMessages(r.Context(), tx, id, time.Now().UTC()); err != nil {
