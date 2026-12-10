@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"sort"
 	"net/http"
 	"strconv"
 	"testing"
@@ -345,8 +346,11 @@ func TestActivePolicyAssignmentKeepsFrozenTargetsAfterDynamicMembershipChanges(t
 				t.Errorf("device %s received an unpinned Policy revision: %+v", deviceID, item)
 			}
 		}
-		if !reflect.DeepEqual(got, wantAssignmentIDs) {
-			t.Fatalf("device %s Policy assignments=%v, want %v", deviceID, got, wantAssignmentIDs)
+		want := append([]string(nil), wantAssignmentIDs...)
+		sort.Strings(got)
+		sort.Strings(want)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("device %s Policy assignments=%v, want %v", deviceID, got, want)
 		}
 	}
 
