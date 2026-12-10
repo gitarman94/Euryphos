@@ -55,6 +55,22 @@ func TestActionDeploymentActivationDispatchesPinnedReadOnlyAction(t *testing.T) 
 	if targetCount != 1 || sourceCount != 2 || groupCount != 1 || outboxCount != 1 {
 		t.Fatalf("Action Job target/provenance/outbox counts=%d/%d/%d/%d", targetCount, sourceCount, groupCount, outboxCount)
 	}
+	var commonExecutionCount int
+	if err := db.QueryRow(`SELECT count(*) FROM instruction_executions
+		WHERE source_type='action' AND source_id='patch.scan' AND source_revision_id=?
+			AND deployment_id=? AND job_id=? AND device_id=?`,
+		actionRevisionID, deploymentID, jobID, deviceID).Scan(&commonExecutionCount); err != nil || commonExecutionCount != 1 {
+		t.Fatalf("Action Deployment common execution count=%d err=%v", commonExecutionCount, err)
+	}
+	commonResults := performRequest(t, handler, http.MethodGet,
+		"/api/v1/instruction-executions?deployment_id="+deploymentID,
+		"admin-test-token", "", http.StatusOK)
+	var commonItems []json.RawMessage
+	if err := json.Unmarshal(readJSONField(t, commonResults, "items"), &commonItems); err != nil ||
+		len(commonItems) != 1 || readJSONText(t, commonItems[0], "source_type") != "action" ||
+		readJSONText(t, commonItems[0], "action_revision_id") != actionRevisionID {
+		t.Fatalf("Action Deployment common Results=%s err=%v", commonResults, err)
+	}
 	var storedAction, storedRevision, storedPayload string
 	var storedRevisionNumber int64
 	if err := db.QueryRow("SELECT action_id,action_revision_id,revision_number FROM action_deployment_dispatches WHERE id=?", dispatchID).
