@@ -193,7 +193,7 @@ const instructionExecutionSelect = `SELECT
 	COALESCE(CASE ie.source_type
 		WHEN 'instruction' THEN i.name
 		WHEN 'question' THEN q.name
-		WHEN 'action' THEN a.name
+		WHEN 'action' THEN ar.name
 	END,''),
 	ie.source_revision_id,ie.source_revision_number,
 	ie.deployment_id,ie.task_run_id,ie.task_step_number,
@@ -206,7 +206,7 @@ const instructionExecutionSelect = `SELECT
 	JOIN devices d ON d.id=ie.device_id
 	LEFT JOIN instructions i ON ie.source_type='instruction' AND i.id=ie.source_id
 	LEFT JOIN questions q ON ie.source_type='question' AND q.id=ie.source_id
-	LEFT JOIN actions a ON ie.source_type='action' AND a.id=ie.source_id
+	LEFT JOIN action_revisions ar ON ie.source_type='action' AND ar.id=ie.source_revision_id
 	LEFT JOIN task_runs tr ON tr.id=ie.task_run_id
 	LEFT JOIN question_dispatches qd ON ie.source_type='question' AND qd.job_id=ie.job_id
 	LEFT JOIN question_dispatch_answers qda ON qda.dispatch_id=qd.id AND qda.device_id=ie.device_id`
