@@ -136,6 +136,48 @@ func decodeNATSWorkAvailableMessage(payload []byte) (natsWorkAvailableMessage, e
 // enqueueNATSWorkAvailableMessages writes one stable notification per target
 // inside the job-creation transaction. Delivery can be retried later without
 // losing the event, while SQL jobs/job_targets remain the source of truth.
+func enqueueNATSWorkAvailableMessage(
+	ctx context.Context,
+	tx *sql.Tx,
+	jobID, deviceID string,
+	createdAt time.Time,
+) (string, error) {
+	if ctx == nil || tx == nil {
+		return "", errors.New("NATS outbox transaction and context are required")
+	}
+	if !natsMessageUUIDPattern.MatchString(jobID) {
+		return "", errors.New("NATS outbox job ID is not a canonical UUID")
+	}
+	if deviceID == "" {
+		return "", errors.New("NATS outbox device ID is required")
+	}
+	if createdAt.IsZero() {
+		return "", errors.New("NATS outbox creation time is required")
+	}
+	subject, err := natsWorkAvailableSubject(deviceID)
+	if err != nil {
+		return "", fmt.Errorf("build NATS work subject for device %q: %w", deviceID, err)
+	}
+	message := natsWorkAvailableMessage{
+		ProtocolVersion: natsWorkMessageVersion,
+		Type: natsWorkAvailableType,
+		MessageID: uuid(),
+		JobID: jobID,
+		DeviceID: deviceID,
+		CreatedAt: createdAt.UTC(),
+	}
+	payload, err := encodeNATSWorkAvailableMessage(message)
+	if err != nil {
+		return "", fmt.Errorf("encode NATS work notification for device %q: %w", deviceID, err)
+	}
+	created := createdAt.UTC().Format(time.RFC3339Nano)
+	if _, err := tx.ExecContext(ctx, "INSERT INTO nats_message_outbox(message_id,job_id,device_id,message_type,subject,payload_json,status,created_at,updated_at) VALUES(?,?,?,?,?,?,'pending',?,?)",
+		message.MessageID, jobID, deviceID, message.Type, subject, string(payload), created, created); err != nil {
+		return "", fmt.Errorf("persist NATS work notification for device %q: %w", deviceID, err)
+	}
+	return message.MessageID, nil
+}
+
 func enqueueNATSWorkAvailableMessages(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -176,26 +218,8 @@ func enqueueNATSWorkAvailableMessages(
 	}
 	count := 0
 	for _, deviceID := range deviceIDs {
-		subject, err := natsWorkAvailableSubject(deviceID)
-		if err != nil {
-			return 0, fmt.Errorf("build NATS work subject for device %q: %w", deviceID, err)
-		}
-		message := natsWorkAvailableMessage{
-			ProtocolVersion: natsWorkMessageVersion,
-			Type: natsWorkAvailableType,
-			MessageID: uuid(),
-			JobID: jobID,
-			DeviceID: deviceID,
-			CreatedAt: createdAt.UTC(),
-		}
-		payload, err := encodeNATSWorkAvailableMessage(message)
-		if err != nil {
-			return 0, fmt.Errorf("encode NATS work notification for device %q: %w", deviceID, err)
-		}
-		created := createdAt.UTC().Format(time.RFC3339Nano)
-		if _, err := tx.ExecContext(ctx, "INSERT INTO nats_message_outbox(message_id,job_id,device_id,message_type,subject,payload_json,status,created_at,updated_at) VALUES(?,?,?,?,?,?,'pending',?,?)",
-			message.MessageID, jobID, deviceID, message.Type, subject, string(payload), created, created); err != nil {
-			return 0, fmt.Errorf("persist NATS work notification for device %q: %w", deviceID, err)
+		if _, err := enqueueNATSWorkAvailableMessage(ctx, tx, jobID, deviceID, createdAt); err != nil {
+			return count, err
 		}
 		count++
 	}
