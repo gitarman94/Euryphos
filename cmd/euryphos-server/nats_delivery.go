@@ -31,6 +31,12 @@ const (
 	natsJobForceCancelType      = "job_force_cancel"
 	natsJobForceCancelResultType = "job_force_cancel_result"
 	natsJobForceCancelAckType   = "job_force_cancel_ack"
+	natsDeviceHeartbeatType     = "device_heartbeat"
+	natsDeviceHeartbeatAckType  = "device_heartbeat_ack"
+	maxNATSDeviceHeartbeatBytes = 16 << 10
+	maxNATSDeviceHostnameBytes  = 255
+	maxNATSDeviceOSFamilyBytes  = 32
+	maxNATSDeviceOSVersionBytes = 512
 	maxNATSJobForceCancelBytes  = 16 << 10
 	maxNATSJobForceCancelReason = 512
 	maxNATSJobForceCancelDetail = 512
@@ -393,6 +399,118 @@ type natsJobHeartbeatAck struct {
 	HTTPStatus      int    `json:"http_status"`
 	Status          string `json:"status,omitempty"`
 	Error           string `json:"error,omitempty"`
+}
+
+type natsDeviceHeartbeatMessage struct {
+	ProtocolVersion int       `json:"protocol_version"`
+	Type            string    `json:"type"`
+	MessageID       string    `json:"message_id"`
+	DeviceID        string    `json:"device_id"`
+	Hostname        string    `json:"hostname"`
+	OSFamily        string    `json:"os_family"`
+	OSVersion       string    `json:"os_version"`
+	ReportedAt      time.Time `json:"reported_at"`
+}
+
+type natsDeviceHeartbeatAck struct {
+	ProtocolVersion int       `json:"protocol_version"`
+	Type            string    `json:"type"`
+	MessageID       string    `json:"message_id"`
+	DeviceID        string    `json:"device_id"`
+	Accepted        bool      `json:"accepted"`
+	HTTPStatus      int       `json:"http_status"`
+	Status          string    `json:"status,omitempty"`
+	Error           string    `json:"error,omitempty"`
+	ServerTime      time.Time `json:"server_time"`
+}
+
+// validateNATSDeviceHeartbeat validates a versioned device check-in message.
+func validateNATSDeviceHeartbeat(message natsDeviceHeartbeatMessage) error {
+	if message.ProtocolVersion != natsWorkMessageVersion || message.Type != natsDeviceHeartbeatType ||
+		!natsMessageUUIDPattern.MatchString(message.MessageID) ||
+		!natsDeviceSubjectTokenPattern.MatchString(message.DeviceID) ||
+		len(message.Hostname) > maxNATSDeviceHostnameBytes ||
+		strings.TrimSpace(message.Hostname) != message.Hostname ||
+		strings.ContainsAny(message.Hostname, "\r\n") ||
+		len(message.OSFamily) == 0 || len(message.OSFamily) > maxNATSDeviceOSFamilyBytes ||
+		!natsDeviceSubjectTokenPattern.MatchString(message.OSFamily) ||
+		len(message.OSVersion) > maxNATSDeviceOSVersionBytes ||
+		strings.TrimSpace(message.OSVersion) != message.OSVersion ||
+		strings.ContainsAny(message.OSVersion, "\r\n") ||
+		message.ReportedAt.IsZero() {
+		return errors.New("NATS device heartbeat has an unsupported version or invalid identity/platform fields")
+	}
+	return nil
+}
+
+// encodeNATSDeviceHeartbeat validates and encodes a versioned device check-in.
+func encodeNATSDeviceHeartbeat(message natsDeviceHeartbeatMessage) ([]byte, error) {
+	if err := validateNATSDeviceHeartbeat(message); err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(message)
+	if err != nil {
+		return nil, fmt.Errorf("encode NATS device heartbeat: %w", err)
+	}
+	if len(payload) == 0 || len(payload) > maxNATSDeviceHeartbeatBytes {
+		return nil, errors.New("NATS device heartbeat is empty or oversized")
+	}
+	return payload, nil
+}
+
+// decodeNATSDeviceHeartbeat decodes a strict versioned device check-in.
+func decodeNATSDeviceHeartbeat(payload []byte) (natsDeviceHeartbeatMessage, error) {
+	if len(payload) == 0 || len(payload) > maxNATSDeviceHeartbeatBytes {
+		return natsDeviceHeartbeatMessage{}, errors.New("NATS device heartbeat is empty or oversized")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	var message natsDeviceHeartbeatMessage
+	if err := decoder.Decode(&message); err != nil {
+		return natsDeviceHeartbeatMessage{}, errors.New("NATS device heartbeat is malformed")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return natsDeviceHeartbeatMessage{}, errors.New("NATS device heartbeat contains trailing JSON")
+	}
+	if err := validateNATSDeviceHeartbeat(message); err != nil {
+		return natsDeviceHeartbeatMessage{}, err
+	}
+	return message, nil
+}
+
+// encodeNATSDeviceHeartbeatAck validates and encodes a device check-in acknowledgement.
+func encodeNATSDeviceHeartbeatAck(ack natsDeviceHeartbeatAck) ([]byte, error) {
+	if ack.ProtocolVersion != natsWorkMessageVersion || ack.Type != natsDeviceHeartbeatAckType ||
+		!natsMessageUUIDPattern.MatchString(ack.MessageID) ||
+		!natsDeviceSubjectTokenPattern.MatchString(ack.DeviceID) ||
+		ack.HTTPStatus < 100 || ack.HTTPStatus > 599 ||
+		ack.Accepted != (ack.HTTPStatus >= 200 && ack.HTTPStatus < 300) ||
+		ack.ServerTime.IsZero() {
+		return nil, errors.New("NATS device heartbeat acknowledgement is invalid")
+	}
+	return json.Marshal(ack)
+}
+
+// decodeNATSDeviceHeartbeatAck decodes a strict device check-in acknowledgement.
+func decodeNATSDeviceHeartbeatAck(payload []byte) (natsDeviceHeartbeatAck, error) {
+	if len(payload) == 0 || len(payload) > maxNATSDeviceHeartbeatBytes {
+		return natsDeviceHeartbeatAck{}, errors.New("NATS device heartbeat acknowledgement is empty or oversized")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	var ack natsDeviceHeartbeatAck
+	if err := decoder.Decode(&ack); err != nil {
+		return natsDeviceHeartbeatAck{}, errors.New("NATS device heartbeat acknowledgement is malformed")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return natsDeviceHeartbeatAck{}, errors.New("NATS device heartbeat acknowledgement contains trailing JSON")
+	}
+	if _, err := encodeNATSDeviceHeartbeatAck(ack); err != nil {
+		return natsDeviceHeartbeatAck{}, err
+	}
+	return ack, nil
 }
 
 // validateNATSJobForceCancelMessage validates a device-scoped NATS Force Cancel message.
@@ -966,6 +1084,66 @@ func (s *Server) processNATSJobProgress(message *nats.Msg, progress natsJobProgr
 	}
 }
 
+// processNATSDeviceHeartbeat records device presence through the same Server handler
+// used by the temporary HTTPS compatibility route, then replies only after the
+// database update has completed.
+func (s *Server) processNATSDeviceHeartbeat(message *nats.Msg, heartbeat natsDeviceHeartbeatMessage) {
+	if s == nil || s.db == nil || message == nil || message.Reply == "" {
+		return
+	}
+	if !validNATSAgentReplySubject(message.Reply) {
+		log.Printf("reject NATS device heartbeat with non-session reply subject %q", message.Reply)
+		return
+	}
+	expectedSubject := natsDeviceSubjectRoot + heartbeat.DeviceID + ".results"
+	if message.Subject != expectedSubject {
+		log.Printf("reject NATS device heartbeat on mismatched subject %q", message.Subject)
+		return
+	}
+	body, err := json.Marshal(map[string]string{
+		"hostname": heartbeat.Hostname,
+		"os_family": heartbeat.OSFamily,
+		"os_version": heartbeat.OSVersion,
+	})
+	if err != nil {
+		log.Printf("encode NATS device heartbeat %s for Server handler: %v", heartbeat.MessageID, err)
+		return
+	}
+	request := httptest.NewRequest(http.MethodPost,
+		"/api/v1/devices/"+heartbeat.DeviceID+"/heartbeat", bytes.NewReader(body))
+	request.SetPathValue("id", heartbeat.DeviceID)
+	recorder := httptest.NewRecorder()
+	s.heartbeat(recorder, request)
+	var responseBody struct {
+		Status string `json:"status"`
+		Error string `json:"error"`
+		ServerTime time.Time `json:"server_time"`
+	}
+	_ = json.Unmarshal(recorder.Body.Bytes(), &responseBody)
+	serverTime := responseBody.ServerTime
+	if serverTime.IsZero() {
+		serverTime = time.Now().UTC()
+	}
+	ack, err := encodeNATSDeviceHeartbeatAck(natsDeviceHeartbeatAck{
+		ProtocolVersion: natsWorkMessageVersion,
+		Type: natsDeviceHeartbeatAckType,
+		MessageID: heartbeat.MessageID,
+		DeviceID: heartbeat.DeviceID,
+		Accepted: recorder.Code >= 200 && recorder.Code < 300,
+		HTTPStatus: recorder.Code,
+		Status: responseBody.Status,
+		Error: responseBody.Error,
+		ServerTime: serverTime,
+	})
+	if err != nil {
+		log.Printf("encode NATS device heartbeat acknowledgement %s: %v", heartbeat.MessageID, err)
+		return
+	}
+	if err := message.Respond(ack); err != nil {
+		log.Printf("reply to NATS device heartbeat %s: %v", heartbeat.MessageID, err)
+	}
+}
+
 // processNATSJobHeartbeat validates and stores an Agent job heartbeat.
 func (s *Server) processNATSJobHeartbeat(message *nats.Msg, heartbeat natsJobHeartbeatMessage) {
 	if s == nil || s.db == nil || message == nil || message.Reply == "" {
@@ -1189,6 +1367,15 @@ func (s *Server) handleNATSWorkReceipt(message *nats.Msg) {
 			return
 		}
 		s.processNATSJobHeartbeat(message, heartbeat)
+		return
+	}
+	if header.Type == natsDeviceHeartbeatType {
+		heartbeat, err := decodeNATSDeviceHeartbeat(message.Data)
+		if err != nil {
+			log.Printf("reject malformed Agent NATS device heartbeat: %v", err)
+			return
+		}
+		s.processNATSDeviceHeartbeat(message, heartbeat)
 		return
 	}
 	if header.Type == natsJobResultType {

@@ -638,6 +638,17 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("Agent did not confirm persistent NATS readiness and graceful shutdown: %s", runtimeOutput)
 	}
 
+	// Record the initial presence values before the normal Agent cycle starts.
+	// The following check-in must update them over NATS while no HTTPS Agent API
+	// listener is running.
+	var initialLastSeen, initialFirstConnected, initialLastConnected sql.NullString
+	if err := db.QueryRowContext(dbCtx,
+		"SELECT last_seen,first_connected_at,last_connected_at FROM devices WHERE id=?",
+		saved.DeviceID,
+	).Scan(&initialLastSeen, &initialFirstConnected, &initialLastConnected); err != nil {
+		t.Fatalf("read initial device presence before NATS heartbeat: %v", err)
+	}
+
 	// Exercise the normal long-running Agent process, not only the diagnostic.
 	// It must retain the certificate-authenticated session, recover after a
 	// broker restart, and drain when the service receives SIGINT.
@@ -652,6 +663,31 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	agentRuntimeWait := make(chan error, 1)
 	go func() { agentRuntimeWait <- agentRuntimeCommand.Wait() }()
 	waitForAgentOutput(t, &agentRuntimeOutput, "device certificate session connected", agentRuntimeWait, 15*time.Second)
+
+	presenceDeadline := time.Now().Add(15 * time.Second)
+	var natsLastSeen, natsFirstConnected, natsLastConnected sql.NullString
+	for time.Now().Before(presenceDeadline) {
+		err := db.QueryRowContext(dbCtx,
+			"SELECT last_seen,first_connected_at,last_connected_at FROM devices WHERE id=?",
+			saved.DeviceID,
+		).Scan(&natsLastSeen, &natsFirstConnected, &natsLastConnected)
+		if err != nil {
+			t.Fatalf("read device presence after NATS session connection: %v", err)
+		}
+		if natsLastSeen.Valid &&
+			(!initialLastSeen.Valid || natsLastSeen.String != initialLastSeen.String) &&
+			natsFirstConnected.Valid && natsLastConnected.Valid {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !natsLastSeen.Valid ||
+		(initialLastSeen.Valid && natsLastSeen.String == initialLastSeen.String) ||
+		!natsFirstConnected.Valid || !natsLastConnected.Valid {
+		t.Fatalf("NATS device heartbeat did not update presence while HTTPS heartbeat was unavailable: initial=(%#v,%#v,%#v) current=(%#v,%#v,%#v) Agent output=%s",
+			initialLastSeen, initialFirstConnected, initialLastConnected,
+			natsLastSeen, natsFirstConnected, natsLastConnected, agentRuntimeOutput.String())
+	}
 
 	// Remove the Master receipt consumer before dispatch. The Agent's receipt
 	// publish will therefore be lost by Core NATS after its encrypted inbox
@@ -1374,7 +1410,8 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	if err != nil { t.Fatalf("initialize integration Server settings: %v", err) }
 	server.config = configManager
 	apiMux := http.NewServeMux()
-	apiMux.HandleFunc("POST /api/v1/devices/{id}/heartbeat", server.deviceMTLSAuth(server.heartbeat))
+	// Deliberately do not register the HTTPS device-heartbeat route. The
+	// real Agent must use its versioned NATS check-in for ongoing presence.
 	apiMux.HandleFunc("POST /api/v1/devices/{id}/inventory", server.deviceMTLSAuth(server.inventory))
 	apiMux.HandleFunc("GET /api/v1/devices/{id}/identity/revocation-list", server.deviceMTLSAuth(server.deviceCertificateRevocationList))
 	apiMux.HandleFunc("GET /api/v1/devices/{id}/force-cancellations", server.deviceMTLSAuth(func(w http.ResponseWriter, r *http.Request) {

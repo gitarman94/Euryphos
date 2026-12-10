@@ -914,3 +914,94 @@ func TestNATSJobForceCancelEnvelopesAndOutboxSubjectAreStrict(t *testing.T) {
 		t.Fatalf("Force cancel acknowledgement correlation mismatch: %+v",decodedAck)
 	}
 }
+
+
+func TestNATSDeviceHeartbeatEnvelopeAndAcknowledgementAreStrictAndVersioned(t *testing.T) {
+	now := time.Date(2026, 12, 9, 22, 0, 0, 0, time.UTC)
+	message := natsDeviceHeartbeatMessage{
+		ProtocolVersion: natsWorkMessageVersion,
+		Type: natsDeviceHeartbeatType,
+		MessageID: "11111111-1111-4111-8111-111111111111",
+		DeviceID: "33333333-3333-4333-8333-333333333333",
+		Hostname: "managed-linux-01",
+		OSFamily: "linux",
+		OSVersion: "Debian GNU/Linux 13 (trixie)",
+		ReportedAt: now,
+	}
+	payload, err := encodeNATSDeviceHeartbeat(message)
+	if err != nil {
+		t.Fatalf("encode valid NATS device heartbeat: %v", err)
+	}
+	decoded, err := decodeNATSDeviceHeartbeat(payload)
+	if err != nil {
+		t.Fatalf("decode valid NATS device heartbeat: %v", err)
+	}
+	if decoded.ProtocolVersion != message.ProtocolVersion || decoded.Type != message.Type ||
+		decoded.MessageID != message.MessageID || decoded.DeviceID != message.DeviceID ||
+		decoded.Hostname != message.Hostname || decoded.OSFamily != message.OSFamily ||
+		decoded.OSVersion != message.OSVersion || !decoded.ReportedAt.Equal(now) {
+		t.Fatalf("decoded device heartbeat = %+v, want %+v", decoded, message)
+	}
+
+	unknown := strings.TrimSuffix(string(payload), "}") + `,"unexpected":true}`
+	if _, err := decodeNATSDeviceHeartbeat([]byte(unknown)); err == nil {
+		t.Fatal("unknown NATS device heartbeat field was accepted")
+	}
+	if _, err := decodeNATSDeviceHeartbeat(append(payload, []byte("{}")...)); err == nil {
+		t.Fatal("trailing NATS device heartbeat JSON was accepted")
+	}
+	invalid := message
+	invalid.ProtocolVersion++
+	if _, err := encodeNATSDeviceHeartbeat(invalid); err == nil {
+		t.Fatal("unsupported NATS device heartbeat version was accepted")
+	}
+	invalid = message
+	invalid.OSFamily = "linux.*"
+	if _, err := encodeNATSDeviceHeartbeat(invalid); err == nil {
+		t.Fatal("NATS device heartbeat accepted subject metacharacters in OS family")
+	}
+	invalid = message
+	invalid.Hostname = strings.Repeat("h", maxNATSDeviceHostnameBytes+1)
+	if _, err := encodeNATSDeviceHeartbeat(invalid); err == nil {
+		t.Fatal("oversized NATS device hostname was accepted")
+	}
+
+	ack := natsDeviceHeartbeatAck{
+		ProtocolVersion: natsWorkMessageVersion,
+		Type: natsDeviceHeartbeatAckType,
+		MessageID: message.MessageID,
+		DeviceID: message.DeviceID,
+		Accepted: true,
+		HTTPStatus: http.StatusOK,
+		Status: "ok",
+		ServerTime: now.Add(time.Second),
+	}
+	ackPayload, err := encodeNATSDeviceHeartbeatAck(ack)
+	if err != nil {
+		t.Fatalf("encode valid NATS device heartbeat acknowledgement: %v", err)
+	}
+	decodedAck, err := decodeNATSDeviceHeartbeatAck(ackPayload)
+	if err != nil {
+		t.Fatalf("decode valid NATS device heartbeat acknowledgement: %v", err)
+	}
+	if decodedAck.MessageID != ack.MessageID || decodedAck.DeviceID != ack.DeviceID ||
+		!decodedAck.Accepted || decodedAck.Status != "ok" || !decodedAck.ServerTime.Equal(ack.ServerTime) {
+		t.Fatalf("decoded device heartbeat ACK = %+v, want %+v", decodedAck, ack)
+	}
+	ackUnknown := strings.TrimSuffix(string(ackPayload), "}") + `,"unexpected":true}`
+	if _, err := decodeNATSDeviceHeartbeatAck([]byte(ackUnknown)); err == nil {
+		t.Fatal("unknown NATS device heartbeat acknowledgement field was accepted")
+	}
+	if _, err := decodeNATSDeviceHeartbeatAck(append(ackPayload, []byte("{}")...)); err == nil {
+		t.Fatal("trailing NATS device heartbeat acknowledgement JSON was accepted")
+	}
+	ack.Accepted = false
+	ack.HTTPStatus = http.StatusServiceUnavailable
+	if _, err := encodeNATSDeviceHeartbeatAck(ack); err != nil {
+		t.Fatalf("encode consistent rejected heartbeat acknowledgement: %v", err)
+	}
+	ack.HTTPStatus = http.StatusOK
+	if _, err := encodeNATSDeviceHeartbeatAck(ack); err == nil {
+		t.Fatal("accepted flag inconsistent with HTTP status was accepted")
+	}
+}
