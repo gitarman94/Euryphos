@@ -83,9 +83,9 @@ write_valid_journal() {
 }
 
 create_qualification_unit() {
-  local label=$1
-  local config_dir=$2
-  local unit_name="${UNIT_PREFIX}-${label}-${run_id}.service"
+  local unit_name=$1
+  local label=$2
+  local config_dir=$3
   local unit_file="$UNIT_DIR/$unit_name"
 
   [[ ! -e "$unit_file" ]] || die "refusing to overwrite existing unit: $unit_file"
@@ -108,7 +108,6 @@ UNIT
   chmod 0644 "$unit_file"
   created_units+=("$unit_name")
   systemctl daemon-reload
-  printf '%s\n' "$unit_name"
 }
 
 run_case() {
@@ -118,7 +117,8 @@ run_case() {
   local expected_setting=$4
   local expected_environment=$5
   local unit_name start_status=0
-  unit_name=$(create_qualification_unit "$label")
+  unit_name="${UNIT_PREFIX}-${label}-${run_id}.service"
+  create_qualification_unit "$unit_name" "$label" "$config_dir"
 
   if systemctl start "$unit_name"; then
     start_status=0
