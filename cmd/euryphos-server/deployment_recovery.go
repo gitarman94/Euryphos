@@ -136,6 +136,9 @@ func (s *Server) deploymentRecovery(w http.ResponseWriter, r *http.Request) {
 			}
 		case "indeterminate":
 			retryAllowed, retryReason = safeJobRetry(action, payload)
+			if !retryAllowed {
+				manualReviewCode = "operation_not_in_retry_allowlist"
+			}
 			if forceCancelStatus != "" {
 				retryAllowed = false
 				manualReviewCode = "force_cancel_conflict"
