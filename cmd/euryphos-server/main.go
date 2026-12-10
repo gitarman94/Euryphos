@@ -2961,6 +2961,11 @@ func (s *Server) createJob(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusInternalServerError, response{"error": "action_revision_lookup_failed"})
 		return
 	}
+	var actionRevisionNumber int64
+	if err := tx.QueryRowContext(r.Context(), "SELECT revision_number FROM action_revisions WHERE id=?", actionRevisionID).Scan(&actionRevisionNumber); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "action_revision_lookup_failed"})
+		return
+	}
 	if err := validateActionDispatchTargets(r.Context(), tx, actionRevisionID, in.Action, resolution.DeviceIDs); err != nil {
 		if eligibilityErr, ok := err.(*actionDispatchEligibilityError); ok {
 			write(w, http.StatusConflict, response{
@@ -2971,6 +2976,15 @@ func (s *Server) createJob(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		write(w, http.StatusInternalServerError, response{"error": "action_dispatch_validation_failed"})
+		return
+	}
+	if err := recordInstructionExecutionTargets(r.Context(), tx, instructionExecutionRecord{
+		SourceType: "action", SourceID: in.Action, SourceRevisionID: actionRevisionID,
+		SourceRevisionNumber: actionRevisionNumber, JobID: id, DeviceIDs: resolution.DeviceIDs,
+		ActionID: in.Action, ActionRevisionID: actionRevisionID,
+		CreatedBy: sessionUserID(r, s.db),
+	}); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "job_execution_record_create_failed"})
 		return
 	}
 	if _, err := enqueueNATSWorkAvailableMessages(r.Context(), tx, id, time.Now().UTC()); err != nil {
