@@ -1268,7 +1268,8 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			PRIMARY KEY(device_id,request_id),
-			FOREIGN KEY(job_id,device_id) REFERENCES job_targets(job_id,device_id) ON DELETE CASCADE
+			-- Keep request IDs after a Job/target is deleted so a delayed retry
+			-- is rejected rather than being mistaken for a new claim request.
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_job_claim_requests_job_device ON job_claim_requests(job_id,device_id,status)`,
 		`CREATE TABLE IF NOT EXISTS instruction_dispatches (
