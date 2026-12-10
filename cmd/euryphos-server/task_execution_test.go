@@ -648,8 +648,12 @@ func TestDeploymentRecoveryRetainsTaskStepHistoryAfterCompletedDeviceMerge(t *te
 		t.Fatalf("completed Task step Job=%q, want %q", got, secondJobID)
 	}
 
+	recoveryMergeBody, err := json.Marshal(map[string]string{"canonical_device_id": canonicalID})
+	if err != nil {
+		t.Fatal(err)
+	}
 	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+sourceID+"/merge",
-		"admin-test-token", fmt.Sprintf(\`{"canonical_device_id":%q}\`, canonicalID), http.StatusOK)
+		"admin-test-token", string(recoveryMergeBody), http.StatusOK)
 	recovery := performRequest(t, handler, http.MethodGet,
 		"/api/v1/deployments/"+deploymentID+"/recovery", "admin-test-token", "", http.StatusOK)
 	var report struct {
