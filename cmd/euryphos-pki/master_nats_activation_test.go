@@ -5,10 +5,43 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
+
+func TestMasterNATSPathOwnedByRootUsesUnixLstat(t *testing.T) {
+	paths := []string{"/etc/os-release"}
+	tempPath := t.TempDir() + "/fixture"
+	if err := os.WriteFile(tempPath, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	paths = append(paths, tempPath)
+
+	checkedRootOwnedPath := false
+	for _, path := range paths {
+		var stat unix.Stat_t
+		if err := unix.Lstat(path, &stat); err != nil {
+			if path == "/etc/os-release" {
+				t.Skipf("standard root-owned Linux file unavailable: %v", err)
+			}
+			t.Fatal(err)
+		}
+		want := stat.Uid == 0 && stat.Gid == 0
+		if want {
+			checkedRootOwnedPath = true
+		}
+		if got := masterNATSPathOwnedByRoot(path); got != want {
+			t.Errorf("masterNATSPathOwnedByRoot(%q) = %t, want %t (uid=%d gid=%d)", path, got, want, stat.Uid, stat.Gid)
+		}
+	}
+	if !checkedRootOwnedPath {
+		t.Skip("test environment has no accessible root-owned path")
+	}
+}
 
 func TestMasterNATSSettingDefaultsDisabledAndRejectsDuplicates(t *testing.T) {
 	for _, input := range [][]byte{

@@ -52,6 +52,15 @@ jobs:
           bash -n scripts/test-selinux-labels.sh
           bash -n scripts/package-rpm-payload.sh
           bash -n scripts/extract-rpm-payload.sh
+      - name: Qualify Master NATS systemd pre-start recovery in isolated fixtures
+        shell: bash
+        run: |
+          go build -o "$RUNNER_TEMP/euryphos-pki" ./cmd/euryphos-pki
+          sudo env \
+            EURYPHOS_PKI_HELPER="$RUNNER_TEMP/euryphos-pki" \
+            EURYPHOS_SYSTEMD_QUALIFICATION_ALLOW_NON_DEBIAN=1 \
+            bash scripts/qualify-master-nats-systemd.sh
+
       - name: Test distribution detection contract
         run: bash scripts/test-platform.sh
 
@@ -318,8 +327,12 @@ jobs:
           grep -Fq 'function recoverMasterNATS()' cmd/euryphos-setup/ui.html
           grep -Fq 'recover-master-nats --pre-start' deploy/euryphos.service
           grep -Fq 'ExecStartPre=$HELPER recover-master-nats --pre-start' scripts/qualify-master-nats-systemd.sh
-          grep -Fq 'cmp -s "$ENV_FILE" "$backup_dir/prior.env"' scripts/qualify-master-nats-systemd.sh
-          grep -Fq 'euryphos.service was not restarted or stopped' scripts/qualify-master-nats-systemd.sh
+          grep -Fq 'EnvironmentFile=$config_dir/euryphos.env' scripts/qualify-master-nats-systemd.sh
+          grep -Fq 'BindPaths=$config_dir:/etc/euryphos' scripts/qualify-master-nats-systemd.sh
+          grep -Fq 'masterNATSPathOwnedByRoot' cmd/euryphos-pki/master_nats_activation.go
+          grep -Fq 'unix.Lstat(path, &stat)' cmd/euryphos-pki/master_nats_activation.go
+          ! grep -Fq 'Sys().(*unix.Stat_t)' cmd/euryphos-pki/master_nats_activation.go
+          ! grep -Fq 'readonly ENV_FILE=/etc/euryphos/euryphos.env' scripts/qualify-master-nats-systemd.sh
           grep -Fq 'case "activate-agent-mtls"' cmd/euryphos-pki/main.go
           grep -Fq 'case "recover-agent-mtls-activation"' cmd/euryphos-pki/main.go
           grep -Fq 'validateAgentMTLSActivationJournal' cmd/euryphos-pki/agent_mtls_activation.go
