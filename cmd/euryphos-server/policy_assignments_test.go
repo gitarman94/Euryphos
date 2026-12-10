@@ -346,7 +346,8 @@ func TestActivePolicyAssignmentKeepsFrozenTargetsAfterDynamicMembershipChanges(t
 				t.Errorf("device %s received an unpinned Policy revision: %+v", deviceID, item)
 			}
 		}
-		want := append([]string(nil), wantAssignmentIDs...)
+		want := make([]string, len(wantAssignmentIDs))
+		copy(want, wantAssignmentIDs)
 		sort.Strings(got)
 		sort.Strings(want)
 		if !reflect.DeepEqual(got, want) {
