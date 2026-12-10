@@ -431,12 +431,12 @@ func validateNATSDeviceHeartbeat(message natsDeviceHeartbeatMessage) error {
 		!natsDeviceSubjectTokenPattern.MatchString(message.DeviceID) ||
 		len(message.Hostname) > maxNATSDeviceHostnameBytes ||
 		strings.TrimSpace(message.Hostname) != message.Hostname ||
-		strings.ContainsAny(message.Hostname, "\\r\\n") ||
+		strings.ContainsAny(message.Hostname, "\r\n") ||
 		len(message.OSFamily) == 0 || len(message.OSFamily) > maxNATSDeviceOSFamilyBytes ||
 		!natsDeviceSubjectTokenPattern.MatchString(message.OSFamily) ||
 		len(message.OSVersion) > maxNATSDeviceOSVersionBytes ||
 		strings.TrimSpace(message.OSVersion) != message.OSVersion ||
-		strings.ContainsAny(message.OSVersion, "\\r\\n") ||
+		strings.ContainsAny(message.OSVersion, "\r\n") ||
 		message.ReportedAt.IsZero() {
 		return errors.New("NATS device heartbeat has an unsupported version or invalid identity/platform fields")
 	}
