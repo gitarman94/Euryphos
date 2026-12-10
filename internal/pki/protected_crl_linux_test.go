@@ -4,7 +4,9 @@ package pki
 
 import (
 	"bytes"
+	"errors"
 	"math/big"
+	"sync"
 	"os"
 	"path/filepath"
 	"testing"
@@ -94,4 +96,59 @@ func TestProtectedStoreRejectsInvalidAndSymlinkedCRL(t *testing.T) {
 	if err := store.StoreCertificateRevocationList(valid, now); err == nil {
 		t.Fatal("symlinked CRL path was followed or replaced")
 	}
+}
+
+func TestProtectedStoreSerializesConcurrentCRLReplacement(t *testing.T) {
+	store, _ := newTestStore(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	root, err := GenerateRootCA(now)
+	if err != nil { t.Fatal(err) }
+	request, err := GenerateIntermediateCSR()
+	if err != nil { t.Fatal(err) }
+	intermediate, err := SignIntermediateCSR(root.CertificatePEM, root.PrivateKeyPEM, request.CSRPEM, now)
+	if err != nil { t.Fatal(err) }
+	chain := append(append([]byte(nil), intermediate...), root.CertificatePEM...)
+	if err := store.StoreCAChain(chain, request.PrivateKeyPEM, now); err != nil { t.Fatal(err) }
+
+	const highest = 96
+	candidates := make([][]byte, highest+1)
+	for number := 1; number <= highest; number++ {
+		candidates[number], err = CreateCertificateRevocationList(
+			intermediate, request.PrivateKeyPEM, nil, big.NewInt(int64(number)),
+			now.Add(-time.Minute), now.Add(24*time.Hour),
+		)
+		if err != nil { t.Fatalf("create CRL %d: %v", number, err) }
+	}
+	if err := store.StoreCertificateRevocationList(candidates[1], now); err != nil { t.Fatal(err) }
+
+	start := make(chan struct{})
+	var writers sync.WaitGroup
+	errorsFound := make(chan error, highest-1)
+	for number := 2; number <= highest; number++ {
+		writers.Add(1)
+		go func(candidate []byte) {
+			defer writers.Done()
+			<-start
+			if err := store.StoreCertificateRevocationList(candidate, now); err != nil &&
+				!errors.Is(err, errCRLNumberNotIncreasing) {
+				errorsFound <- err
+			}
+		}(candidates[number])
+	}
+	close(start)
+	writers.Wait()
+	close(errorsFound)
+	for err := range errorsFound {
+		t.Errorf("concurrent CRL update failed unexpectedly: %v", err)
+	}
+
+	stored, err := store.ReadCertificateRevocationList()
+	if err != nil { t.Fatal(err) }
+	metadata, err := InspectCertificateRevocationList(intermediate, stored, now)
+	if err != nil { t.Fatalf("inspect final CRL: %v", err) }
+	if metadata.Number != "96" {
+		t.Fatalf("concurrent CRL updates left sequence %s, want highest sequence 96", metadata.Number)
+	}
+	lockPath := filepath.Join(filepath.Dir(filepath.Dir(filepath.Join(t.TempDir(), "unused"))), "unused")
+	_ = lockPath
 }
