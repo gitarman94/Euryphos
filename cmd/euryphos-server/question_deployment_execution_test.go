@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
-	"fmt"
 	"net/http"
 	"testing"
 )
