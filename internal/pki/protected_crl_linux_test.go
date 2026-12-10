@@ -156,3 +156,35 @@ func TestProtectedStoreSerializesConcurrentCRLReplacement(t *testing.T) {
 		t.Fatalf("protected CRL lock mode = %04o, want 0600", lockInfo.Mode().Perm())
 	}
 }
+
+func TestProtectedStoreRejectsSymlinkedCRLLockFile(t *testing.T) {
+	store, rootPath := newTestStore(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	root, err := GenerateRootCA(now)
+	if err != nil { t.Fatal(err) }
+	request, err := GenerateIntermediateCSR()
+	if err != nil { t.Fatal(err) }
+	intermediate, err := SignIntermediateCSR(root.CertificatePEM, root.PrivateKeyPEM, request.CSRPEM, now)
+	if err != nil { t.Fatal(err) }
+	chain := append(append([]byte(nil), intermediate...), root.CertificatePEM...)
+	if err := store.StoreCAChain(chain, request.PrivateKeyPEM, now); err != nil { t.Fatal(err) }
+	if err := store.EnsureLayout(); err != nil { t.Fatal(err) }
+
+	lockPath := filepath.Join(rootPath, trustDirectory, intermediateCRLLockFile)
+	target := filepath.Join(t.TempDir(), "lock-target")
+	if err := os.WriteFile(target, []byte("do-not-touch"), 0600); err != nil { t.Fatal(err) }
+	if err := os.Symlink(target, lockPath); err != nil { t.Fatal(err) }
+	candidate, err := CreateCertificateRevocationList(
+		intermediate, request.PrivateKeyPEM, nil, big.NewInt(1),
+		now.Add(-time.Minute), now.Add(time.Hour),
+	)
+	if err != nil { t.Fatal(err) }
+	if err := store.StoreCertificateRevocationList(candidate, now); err == nil {
+		t.Fatal("symlinked CRL lock file was followed")
+	}
+	got, err := os.ReadFile(target)
+	if err != nil { t.Fatal(err) }
+	if string(got) != "do-not-touch" {
+		t.Fatalf("symlink target was modified: %q", got)
+	}
+}
