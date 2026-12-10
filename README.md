@@ -142,7 +142,7 @@ The license is source-available and is **not an OSI-approved open-source license
 
 | Document | Purpose |
 |---|---|
-| [Project Handoff](PROJECT_HANDOFF.md) | Consolidated product manual, operating model, implementation context and decisions |
+| [Project Handoff](docs/PROJECT_HANDOFF.md) | Consolidated product manual, operating model, implementation context and decisions |
 | [Implementation Backlog](docs/IMPLEMENTATION_BACKLOG.md) | Prioritized engineering work, acceptance criteria and current checkpoint |
 | [Server source](https://github.com/gitarman94/Euryphos) | Master application, Console, API, Setup and Maintenance |
 | [Agent source](https://github.com/gitarman94/Euryphos-Agent) | Endpoint service, inventory providers, execution and device communication |
