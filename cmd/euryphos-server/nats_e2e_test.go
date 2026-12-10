@@ -631,7 +631,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read enrolled Agent private key for acceptance test: %v", err)
 	}
-	deviceCertificate, err := tls.X509KeyPair(certificateChain, devicePrivateKeyPEM)
+	deviceTLSIdentity, err := tls.X509KeyPair(certificateChain, devicePrivateKeyPEM)
 	if err != nil {
 		t.Fatalf("load enrolled Agent certificate for acceptance test: %v", err)
 	}
@@ -644,7 +644,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		MaxVersion:   tls.VersionTLS13,
 		RootCAs:      deviceBrokerRoots,
 		ServerName:   "127.0.0.1",
-		Certificates: []tls.Certificate{deviceCertificate},
+		Certificates: []tls.Certificate{deviceTLSIdentity},
 		VerifyConnection: func(state tls.ConnectionState) error {
 			if len(state.PeerCertificates) == 0 {
 				return errors.New("NATS broker did not present a certificate")
@@ -706,7 +706,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("request durable Job acceptance over authenticated NATS: %v", err)
 	}
-	acceptanceAck, err := decodeNATSJobAcceptanceAck(acceptanceReply)
+	acceptanceAck, err := decodeNATSJobAcceptanceAck(acceptanceReply.Data)
 	if err != nil {
 		t.Fatalf("decode Server durable NATS acceptance acknowledgement: %v", err)
 	}
@@ -726,7 +726,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("request idempotent NATS acceptance retry: %v", err)
 	}
-	retryAck, err := decodeNATSJobAcceptanceAck(retryReply)
+	retryAck, err := decodeNATSJobAcceptanceAck(retryReply.Data)
 	if err != nil {
 		t.Fatalf("decode idempotent NATS acceptance acknowledgement: %v", err)
 	}
