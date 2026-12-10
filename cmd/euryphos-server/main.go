@@ -462,6 +462,10 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("POST /api/v1/policies/{id}/assignment-plans", s.admin(s.createPolicyAssignmentPlan))
 	mux.HandleFunc("GET /api/v1/policy-assignment-plans", s.admin(s.listPolicyAssignmentPlans))
 	mux.HandleFunc("GET /api/v1/policy-assignment-plans/{id}", s.admin(s.getPolicyAssignmentPlan))
+	mux.HandleFunc("POST /api/v1/policy-assignment-plans/{id}/assign", s.admin(s.assignPolicyAssignmentPlan))
+	mux.HandleFunc("GET /api/v1/policy-assignments", s.admin(s.listPolicyAssignments))
+	mux.HandleFunc("GET /api/v1/policy-assignments/{id}", s.admin(s.getPolicyAssignment))
+	mux.HandleFunc("POST /api/v1/policy-assignments/{id}/withdraw", s.admin(s.withdrawPolicyAssignment))
 	mux.HandleFunc("POST /api/v1/tasks/{id}/revisions", s.admin(s.createTaskRevision))
 	mux.HandleFunc("GET /api/v1/instructions", s.admin(s.listInstructions))
 	mux.HandleFunc("POST /api/v1/instructions", s.admin(s.createInstruction))
@@ -1415,6 +1419,9 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	if err := migrateQuestionDeploymentExecution(ctx, tx); err != nil {
+		return err
+	}
+	if err := migratePolicyAssignmentLifecycle(ctx, tx); err != nil {
 		return err
 	}
  	if err := seedActionCatalog(ctx, tx); err != nil {
