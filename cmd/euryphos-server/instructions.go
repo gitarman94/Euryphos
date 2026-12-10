@@ -318,6 +318,14 @@ func (s *Server) dispatchInstruction(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusInternalServerError, response{"error": "instruction_dispatch_create_failed"})
 		return
 	}
+	if err := recordInstructionExecutionTargets(ctx, tx, instructionExecutionRecord{
+		SourceType: "instruction", SourceID: instructionID, SourceRevisionID: revisionID,
+		SourceRevisionNumber: in.RevisionNumber, JobID: jobID, DeviceIDs: resolution.DeviceIDs,
+		ActionID: action, ActionRevisionID: actionRevisionID, CreatedBy: actorID,
+	}); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "instruction_execution_record_create_failed"})
+		return
+	}
 	if _, err := enqueueNATSWorkAvailableMessages(ctx, tx, jobID, s.serverNowUTC()); err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "job_outbox_create_failed"})
 		return

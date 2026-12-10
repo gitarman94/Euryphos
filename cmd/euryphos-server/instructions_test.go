@@ -98,6 +98,41 @@ func TestInstructionRevisionDispatchLifecyclePreservesJobExecutionContract(t *te
 	if targets != 2 {
 		t.Fatalf("resolved job targets = %d, want 2 approved distinct devices", targets)
 	}
+	executionRaw := performRequest(t, handler, http.MethodGet,
+		"/api/v1/instruction-executions?source_type=instruction&source_id="+created.InstructionID+"&page=1&page_size=10",
+		"admin-test-token", "", http.StatusOK)
+	var executions struct {
+		Total int `json:"total"`
+		Items []struct {
+			ID string `json:"id"`
+			SourceType string `json:"source_type"`
+			SourceID string `json:"source_id"`
+			RevisionID string `json:"source_revision_id"`
+			RevisionNumber int64 `json:"source_revision_number"`
+			JobID string `json:"job_id"`
+			DeviceID string `json:"device_id"`
+			Action string `json:"action"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(executionRaw, &executions); err != nil ||
+		executions.Total != 2 || len(executions.Items) != 2 {
+		t.Fatalf("common Instruction executions=%s err=%v", executionRaw, err)
+	}
+	for _, execution := range executions.Items {
+		if execution.ID == "" || execution.SourceType != "instruction" ||
+			execution.SourceID != created.InstructionID || execution.RevisionID != created.RevisionID ||
+			execution.RevisionNumber != 1 || execution.JobID != dispatched.JobID ||
+			(execution.DeviceID != "instruction-device-a" && execution.DeviceID != "instruction-device-b") ||
+			execution.Action != "inventory.refresh" {
+			t.Fatalf("common Instruction execution record=%+v", execution)
+		}
+	}
+	executionDetail := performRequest(t, handler, http.MethodGet,
+		"/api/v1/instruction-executions/"+executions.Items[0].ID,
+		"admin-test-token", "", http.StatusOK)
+	if readJSONText(t, readJSONField(t, executionDetail, "execution"), "source_id") != created.InstructionID {
+		t.Fatalf("common Instruction execution detail=%s", executionDetail)
+	}
 	var pendingTargets int
 	if err := db.QueryRow("SELECT count(*) FROM job_targets WHERE job_id=? AND device_id='instruction-device-pending'",
 		dispatched.JobID).Scan(&pendingTargets); err != nil {

@@ -210,6 +210,15 @@ func (s *Server) activateActionDeployment(w http.ResponseWriter, r *http.Request
 		write(w, http.StatusInternalServerError, response{"error": "action_dispatch_record_create_failed"})
 		return
 	}
+	if err := recordInstructionExecutionTargets(ctx, tx, instructionExecutionRecord{
+		SourceType: "action", SourceID: actionID, SourceRevisionID: actionRevisionID,
+		SourceRevisionNumber: revisionNumber, DeploymentID: deploymentID,
+		JobID: jobID, DeviceIDs: deviceIDs, ActionID: actionID,
+		ActionRevisionID: actionRevisionID, CreatedBy: actorID,
+	}); err != nil {
+		write(w, http.StatusInternalServerError, response{"error": "action_execution_record_create_failed"})
+		return
+	}
 	if err := auditEvent(ctx, tx, r, "user", actorID, "action.deployment.activated", "success",
 		"deployment", deploymentID, map[string]any{"action_id": actionID,
 			"action_revision_id": actionRevisionID, "revision_number": revisionNumber,

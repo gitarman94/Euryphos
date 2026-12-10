@@ -58,6 +58,21 @@ func TestQuestionDeploymentActivationUsesPinnedInventoryDispatch(t *testing.T) {
 	if targetCount != 1 || sourceCount != 2 || groupCount != 1 || outboxCount != 1 {
 		t.Fatalf("Question Job target/provenance/outbox counts=%d/%d/%d/%d", targetCount, sourceCount, groupCount, outboxCount)
 	}
+	var commonExecutionCount int
+	if err := db.QueryRow(`SELECT count(*) FROM instruction_executions
+		WHERE source_type='question' AND source_id=? AND source_revision_id=?
+			AND deployment_id=? AND job_id=? AND device_id=?`,
+		questionID, questionRevisionID, deploymentID, jobID, deviceID).Scan(&commonExecutionCount); err != nil || commonExecutionCount != 1 {
+		t.Fatalf("Question Deployment common execution count=%d err=%v", commonExecutionCount, err)
+	}
+	var commonResults []json.RawMessage
+	commonRaw := performRequest(t, handler, http.MethodGet,
+		"/api/v1/instruction-executions?deployment_id="+deploymentID,
+		"admin-test-token", "", http.StatusOK)
+	if err := json.Unmarshal(readJSONField(t, commonRaw, "items"), &commonResults); err != nil ||
+		len(commonResults) != 1 || readJSONText(t, commonResults[0], "source_type") != "question" {
+		t.Fatalf("Question Deployment common Results=%s err=%v", commonRaw, err)
+	}
 	var storedQuestionID, storedRevisionID, storedActionRevisionID, fieldsJSON string
 	var storedRevisionNumber int64
 	if err := db.QueryRow(`SELECT question_id,question_revision_id,revision_number,refresh_action_revision_id,fields_json

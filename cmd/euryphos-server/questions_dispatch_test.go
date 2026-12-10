@@ -168,6 +168,37 @@ func TestQuestionInventoryDispatchUsesJobsAndCapturesImmutableAnswers(t *testing
 		t.Fatalf("Question answer count=%d err=%v", answerCount, err)
 	}
 
+	executionRaw := performRequest(t, handler, http.MethodGet,
+		"/api/v1/instruction-executions?source_type=question&source_id="+questionID+"&page=1&page_size=10",
+		"admin-test-token", "", http.StatusOK)
+	var commonResults struct {
+		Total int `json:"total"`
+		Items []struct {
+			SourceRevisionID string `json:"source_revision_id"`
+			SourceRevisionNumber int64 `json:"source_revision_number"`
+			JobID string `json:"job_id"`
+			DeviceID string `json:"device_id"`
+			QuestionAnswer json.RawMessage `json:"question_answer"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(executionRaw, &commonResults); err != nil ||
+		commonResults.Total != 2 || len(commonResults.Items) != 2 {
+		t.Fatalf("common Question execution results=%s err=%v", executionRaw, err)
+	}
+	foundCommonAnswer := false
+	for _, item := range commonResults.Items {
+		if item.SourceRevisionID != firstRevisionID || item.SourceRevisionNumber != 1 ||
+			item.JobID != created.JobID {
+			t.Fatalf("common Question execution revision/job pin=%+v", item)
+		}
+		if item.DeviceID == "question-device-a" && len(item.QuestionAnswer) > 0 && string(item.QuestionAnswer) != "null" {
+			foundCommonAnswer = true
+		}
+	}
+	if !foundCommonAnswer {
+		t.Fatalf("common Question Results API omitted immutable Question answer: %s", executionRaw)
+	}
+
 	resultsRaw := performRequest(t, handler, http.MethodGet,
 		"/api/v1/question-dispatches/"+created.ID+"/results?page=1&page_size=10",
 		"admin-test-token", "", http.StatusOK)

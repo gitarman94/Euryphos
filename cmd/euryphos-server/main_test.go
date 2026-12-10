@@ -304,6 +304,15 @@ func TestSQLiteServerAgentProtocol(t *testing.T) {
 	if err := json.Unmarshal(jobResponse, &jobCreated); err != nil || jobCreated.JobID == "" {
 		t.Fatalf("invalid job creation response: %s (error: %v)", jobResponse, err)
 	}
+	commonExecution := performRequest(t, handler, http.MethodGet,
+		"/api/v1/instruction-executions?source_type=action&source_id=inventory.refresh&device_id="+enrollment.DeviceID,
+		"admin-test-token", "", http.StatusOK)
+	var commonItems []json.RawMessage
+	if err := json.Unmarshal(readJSONField(t, commonExecution, "items"), &commonItems); err != nil ||
+		len(commonItems) != 1 || readJSONText(t, commonItems[0], "job_id") != jobCreated.JobID ||
+		readJSONText(t, commonItems[0], "action_revision_id") == "" {
+		t.Fatalf("direct Job invocation is absent from common execution index: %s err=%v", commonExecution, err)
+	}
 
 	nextJob := performRequest(t, handler, http.MethodGet, "/api/v1/devices/"+enrollment.DeviceID+"/jobs/next", enrollment.DeviceToken, "", http.StatusOK)
 	var claimed struct {
@@ -338,6 +347,14 @@ func TestSQLiteServerAgentProtocol(t *testing.T) {
 	jobStatus := performRequest(t, handler, http.MethodGet, "/api/v1/jobs/"+jobCreated.JobID, "admin-test-token", "", http.StatusOK)
 	if !strings.Contains(string(jobStatus), `"status":"completed"`) {
 		t.Fatalf("job did not reach completed state: %s", jobStatus)
+	}
+	commonResults := performRequest(t, handler, http.MethodGet,
+		"/api/v1/instruction-executions?source_type=action&source_id=inventory.refresh&device_id="+enrollment.DeviceID,
+		"admin-test-token", "", http.StatusOK)
+	commonItems = nil
+	if err := json.Unmarshal(readJSONField(t, commonResults, "items"), &commonItems); err != nil ||
+		len(commonItems) != 1 || readJSONText(t, commonItems[0], "status") != "succeeded" {
+		t.Fatalf("common Results API did not reflect direct Job outcome: %s err=%v", commonResults, err)
 	}
 	var jobAuditRows int
 	if err := db.QueryRow("SELECT count(*) FROM audit_log WHERE event_type='job.execution.result' AND target_id=?", jobCreated.JobID).Scan(&jobAuditRows); err != nil || jobAuditRows != 1 {
