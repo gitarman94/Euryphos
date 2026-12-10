@@ -43,7 +43,7 @@ func validateNATSPolicySyncWakeMessage(message natsPolicySyncWakeMessage) error 
 		message.Type != natsPolicySyncWakeType ||
 		!natsMessageUUIDPattern.MatchString(message.MessageID) ||
 		!natsMessageUUIDPattern.MatchString(message.AssignmentID) ||
-		!natsDeviceSubjectTokenPattern.MatchString(message.DeviceID) ||
+		!natsMessageUUIDPattern.MatchString(message.DeviceID) ||
 		(message.Change != "assigned" && message.Change != "withdrawn") ||
 		message.CreatedAt.IsZero() {
 		return errors.New("NATS Policy-sync wake notification has an unsupported version or invalid identity, change, or timestamp")
@@ -89,7 +89,7 @@ func validateNATSPolicySyncWakeReceipt(receipt natsPolicySyncWakeReceipt) error 
 	if receipt.ProtocolVersion != natsWorkMessageVersion ||
 		receipt.Type != natsPolicySyncWakeReceiptType ||
 		!natsMessageUUIDPattern.MatchString(receipt.MessageID) ||
-		!natsDeviceSubjectTokenPattern.MatchString(receipt.DeviceID) ||
+		!natsMessageUUIDPattern.MatchString(receipt.DeviceID) ||
 		receipt.ReceivedAt.IsZero() {
 		return errors.New("NATS Policy-sync wake receipt has an unsupported version or invalid identity or timestamp")
 	}
