@@ -138,7 +138,7 @@ func (s *Server) retryIndeterminateJobTarget(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if hasTaskStep {
-		if taskRunStatus == "cancelled" || taskTargetStatus != "indeterminate" ||
+		if (taskRunStatus != "indeterminate" && taskRunStatus != "running") || taskTargetStatus != "indeterminate" ||
 			currentJobID != "" || currentStepNumber != stepNumber ||
 			stepStatus != "indeterminate" || laterStepCount != 0 {
 			write(w, http.StatusConflict, response{"error": "task_step_not_recoverable"})
