@@ -254,6 +254,10 @@ func (s *Server) publishNATSPolicySyncWakeOutboxBatch(ctx context.Context) error
 		return fmt.Errorf("read pending NATS Policy-sync wake events: %w", err)
 	}
 	var batch []natsPolicyWakeOutboxRecord
+	var invalid []struct {
+		messageID string
+		reason    string
+	}
 	for rows.Next() {
 		var record natsPolicyWakeOutboxRecord
 		var payload string
@@ -267,16 +271,16 @@ func (s *Server) publishNATSPolicySyncWakeOutboxBatch(ctx context.Context) error
 		if decodeErr != nil || subjectErr != nil || record.subject != expectedSubject ||
 			message.MessageID != record.messageID || message.AssignmentID != record.assignmentID ||
 			message.DeviceID != record.deviceID || message.Change != record.change {
-			updatedAt := s.serverNowUTC().Format(time.RFC3339Nano)
 			reason := "stored NATS Policy-sync wake event failed contract validation"
 			if decodeErr != nil {
 				reason = decodeErr.Error()
+			} else if subjectErr != nil {
+				reason = subjectErr.Error()
 			}
-			_, _ = s.db.ExecContext(ctx,
-				"UPDATE nats_policy_wake_outbox SET status='retired',last_error=?,updated_at=? WHERE message_id=? AND status IN ('pending','published')",
-				reason, updatedAt, record.messageID,
-			)
-			log.Printf("retired invalid NATS Policy-sync wake event %s: %s", record.messageID, reason)
+			invalid = append(invalid, struct {
+				messageID string
+				reason    string
+			}{messageID: record.messageID, reason: reason})
 			continue
 		}
 		batch = append(batch, record)
@@ -287,6 +291,14 @@ func (s *Server) publishNATSPolicySyncWakeOutboxBatch(ctx context.Context) error
 	}
 	if err := rows.Close(); err != nil {
 		return fmt.Errorf("close NATS Policy-sync wake query: %w", err)
+	}
+	for _, record := range invalid {
+		updatedAt := s.serverNowUTC().Format(time.RFC3339Nano)
+		_, _ = s.db.ExecContext(ctx,
+			"UPDATE nats_policy_wake_outbox SET status='retired',last_error=?,updated_at=? WHERE message_id=? AND status IN ('pending','published')",
+			record.reason, updatedAt, record.messageID,
+		)
+		log.Printf("retired invalid NATS Policy-sync wake event %s: %s", record.messageID, record.reason)
 	}
 	if len(batch) == 0 {
 		return nil
