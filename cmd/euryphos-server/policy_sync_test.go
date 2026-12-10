@@ -21,7 +21,7 @@ func TestNATSPolicySyncSnapshotUsesOnlyFrozenDeviceAssignments(t *testing.T) {
 	assignedA := performRequest(t, handler, http.MethodPost,
 		"/api/v1/policy-assignment-plans/"+planA+"/assign", "admin-test-token", "{}", http.StatusCreated)
 	var assignmentA struct {
-		ID string \`json:"assignment_id"\`
+		ID string `json:"assignment_id"`
 	}
 	if err := json.Unmarshal(assignedA, &assignmentA); err != nil || assignmentA.ID == "" {
 		t.Fatalf("decode assignment A: %s err=%v", assignedA, err)
@@ -32,7 +32,7 @@ func TestNATSPolicySyncSnapshotUsesOnlyFrozenDeviceAssignments(t *testing.T) {
 	assignedB := performRequest(t, handler, http.MethodPost,
 		"/api/v1/policy-assignment-plans/"+planB+"/assign", "admin-test-token", "{}", http.StatusCreated)
 	var assignmentB struct {
-		ID string \`json:"assignment_id"\`
+		ID string `json:"assignment_id"`
 	}
 	if err := json.Unmarshal(assignedB, &assignmentB); err != nil || assignmentB.ID == "" {
 		t.Fatalf("decode assignment B: %s err=%v", assignedB, err)
