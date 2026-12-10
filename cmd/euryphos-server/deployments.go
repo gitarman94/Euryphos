@@ -95,6 +95,25 @@ func insertDeploymentTargetSnapshot(ctx context.Context, tx *sql.Tx, deploymentI
 
 // createObjectDeployment records a revision-pinned, immutable target plan.
 // It does not enqueue or execute work; Jobs remain the delivery substrate.
+
+// insertDeploymentJobTargetSources copies immutable provenance from the original
+// Deployment plan while resolving merged source devices to their current canonical
+// device IDs for execution. It never edits the Deployment's historical snapshot.
+func insertDeploymentJobTargetSources(ctx context.Context, tx *sql.Tx, jobID, deploymentID string, canonicalDeviceID string) error {
+	query := `INSERT OR IGNORE INTO job_target_sources(job_id,device_id,source_type,source_id,source_name)
+		SELECT ?,COALESCE(NULLIF(d.merged_into,''),d.id),s.source_type,s.source_id,s.source_name
+		FROM deployment_target_sources s
+		JOIN devices d ON d.id=s.device_id
+		WHERE s.deployment_id=?`
+	args := []any{jobID, deploymentID}
+	if canonicalDeviceID != "" {
+		query += " AND COALESCE(NULLIF(d.merged_into,''),d.id)=?"
+		args = append(args, canonicalDeviceID)
+	}
+	_, err := tx.ExecContext(ctx, query, args...)
+	return err
+}
+
 func (s *Server) createObjectDeployment(w http.ResponseWriter, r *http.Request, objectType string) {
 	objectID := strings.TrimSpace(r.PathValue("id"))
 	if objectID == "" {
