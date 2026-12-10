@@ -755,6 +755,71 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("live NATS durable acceptance audit rows=%d, want 1", acceptanceAuditCount)
 	}
 
+	// The same authenticated device session now reports the execution-start
+	// receipt. The Server must apply its claim-bound SQL transition and reply
+	// on the private per-session inbox, then treat a lost-reply retry as an
+	// idempotent heartbeat without creating a second audit event.
+	startedMessage := natsJobStartedMessage{
+		ProtocolVersion: natsWorkMessageVersion,
+		Type:            natsJobStartedType,
+		MessageID:       "99999999-9999-4999-8999-999999999999",
+		DeviceID:        saved.DeviceID,
+		JobID:           acceptanceJobID,
+		ClaimID:         acceptanceClaimID,
+		StartedAt:       time.Now().UTC(),
+	}
+	startedPayload, err := encodeNATSJobStarted(startedMessage)
+	if err != nil {
+		t.Fatalf("encode live NATS Job-start receipt: %v", err)
+	}
+	startedReply, err := deviceNATSConnection.Request(acceptanceSubject, startedPayload, 5*time.Second)
+	if err != nil {
+		t.Fatalf("request Job-start acknowledgement over authenticated NATS: %v", err)
+	}
+	startedAck, err := decodeNATSJobStartedAck(startedReply.Data)
+	if err != nil {
+		t.Fatalf("decode live NATS Job-start acknowledgement: %v", err)
+	}
+	if !startedAck.Accepted || startedAck.Status != "recorded" ||
+		startedAck.MessageID != startedMessage.MessageID ||
+		startedAck.JobID != startedMessage.JobID ||
+		startedAck.ClaimID != startedMessage.ClaimID ||
+		startedAck.DeviceID != startedMessage.DeviceID {
+		t.Fatalf("unexpected live NATS Job-start acknowledgement: %+v", startedAck)
+	}
+	retryStartedReply, err := deviceNATSConnection.Request(acceptanceSubject, startedPayload, 5*time.Second)
+	if err != nil {
+		t.Fatalf("request idempotent NATS Job-start retry: %v", err)
+	}
+	retryStartedAck, err := decodeNATSJobStartedAck(retryStartedReply.Data)
+	if err != nil {
+		t.Fatalf("decode idempotent NATS Job-start acknowledgement: %v", err)
+	}
+	if !retryStartedAck.Accepted || retryStartedAck.Status != "heartbeat_recorded" ||
+		retryStartedAck.MessageID != startedMessage.MessageID {
+		t.Fatalf("unexpected idempotent NATS Job-start acknowledgement: %+v", retryStartedAck)
+	}
+	var startedTargetStatus string
+	if err := db.QueryRowContext(dbCtx,
+		"SELECT status FROM job_targets WHERE job_id=? AND device_id=?",
+		acceptanceJobID, saved.DeviceID,
+	).Scan(&startedTargetStatus); err != nil {
+		t.Fatalf("read live NATS Job-start target state: %v", err)
+	}
+	if startedTargetStatus != "running" {
+		t.Fatalf("live NATS Job-start target state=%q, want running", startedTargetStatus)
+	}
+	var startedAuditCount int
+	if err := db.QueryRowContext(dbCtx,
+		"SELECT count(*) FROM audit_log WHERE event_type='job.execution.result' AND target_id=?",
+		acceptanceJobID,
+	).Scan(&startedAuditCount); err != nil {
+		t.Fatalf("read live NATS Job-start audit: %v", err)
+	}
+	if startedAuditCount != 1 {
+		t.Fatalf("live NATS Job-start retries created %d audit rows, want exactly one", startedAuditCount)
+	}
+
 	// The normal Agent service now owns a persistent certificate-authenticated
 	// connection. Run its explicit lifecycle check to verify startup readiness
 	// and graceful drain/shutdown without changing the HTTP business loop.
