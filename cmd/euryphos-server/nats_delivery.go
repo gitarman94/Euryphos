@@ -1397,12 +1397,12 @@ func (s *Server) handleNATSWorkReceipt(message *nats.Msg) {
 		return
 	}
 	if header.Type == natsInventoryUploadType {
-		upload, err := decodeNATSInventoryUpload(message.Data)
+		upload, rawPayload, err := decodeNATSInventoryUpload(message.Data)
 		if err != nil {
 			log.Printf("reject malformed Agent NATS inventory upload: %v", err)
 			return
 		}
-		s.processNATSInventoryUpload(message, upload)
+		s.processNATSInventoryUpload(message, upload, rawPayload)
 		return
 	}
 	if header.Type == natsJobClaimRequestType {
