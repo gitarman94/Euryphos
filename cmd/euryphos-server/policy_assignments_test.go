@@ -268,10 +268,10 @@ func TestPolicyAssignmentLifecycleSchemaAndOneWayTriggers(t *testing.T) {
 		t.Fatalf("repeat schema migration: %v", err)
 	}
 	var version int64
-	if err := db.QueryRow("SELECT max(version) FROM schema_migrations").Scan(&version); err != nil || version < 36 {
+	if err := db.QueryRow("SELECT max(version) FROM schema_migrations").Scan(&version); err != nil || version < 37 {
 		t.Fatalf("schema version=%d err=%v", version, err)
 	}
-	for _, name := range []string{"policy_assignments", "policy_assignment_targets"} {
+	for _, name := range []string{"policy_assignments", "policy_assignment_targets", "nats_policy_wake_outbox"} {
 		var count int
 		if err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?", name).Scan(&count); err != nil || count != 1 {
 			t.Fatalf("table %q count=%d err=%v", name, count, err)
