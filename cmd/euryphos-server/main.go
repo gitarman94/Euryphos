@@ -1258,6 +1258,19 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			PRIMARY KEY(job_id, device_id)
 		)`,
+		`CREATE TABLE IF NOT EXISTS job_claim_requests (
+			device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+			request_id TEXT NOT NULL,
+			job_id TEXT NOT NULL,
+			claim_id TEXT NOT NULL,
+			attempt INTEGER NOT NULL CHECK(attempt > 0),
+			status TEXT NOT NULL DEFAULT 'issued' CHECK(status IN ('issued','expired')),
+			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			PRIMARY KEY(device_id,request_id),
+			FOREIGN KEY(job_id,device_id) REFERENCES job_targets(job_id,device_id) ON DELETE CASCADE
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_job_claim_requests_job_device ON job_claim_requests(job_id,device_id,status)`,
 		`CREATE TABLE IF NOT EXISTS instruction_dispatches (
 			id TEXT PRIMARY KEY,
 			instruction_id TEXT NOT NULL REFERENCES instructions(id) ON DELETE RESTRICT,
@@ -1404,6 +1417,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (29)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (30)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (31)`,
+		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (32)`,
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
@@ -3152,7 +3166,88 @@ func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	var jobID string
+	requestID, _ := r.Context().Value(natsJobClaimRequestIDContextKey{}).(string)
+	if requestID != "" {
+		if !natsMessageUUIDPattern.MatchString(requestID) {
+			write(w, http.StatusBadRequest, response{"error": "invalid_claim_request_id"})
+			return
+		}
+		var previousJobID, previousClaimID, previousStatus string
+		var previousAttempt int
+		lookupErr := tx.QueryRowContext(r.Context(), `SELECT job_id,claim_id,attempt,status
+			FROM job_claim_requests WHERE device_id=? AND request_id=?`, deviceID, requestID).
+			Scan(&previousJobID, &previousClaimID, &previousAttempt, &previousStatus)
+		if lookupErr == nil {
+			var action, payloadText, targetStatus, currentClaim, acceptedAt string
+			var targetAttempt int
+			targetErr := tx.QueryRowContext(r.Context(), `SELECT j.action,j.payload,t.status,
+				COALESCE(t.claim_id,''),COALESCE(t.accepted_at,''),t.attempt_count
+				FROM job_targets t JOIN jobs j ON j.id=t.job_id
+				WHERE t.job_id=? AND t.device_id=? AND t.claim_id=?`, previousJobID, deviceID, previousClaimID).
+				Scan(&action, &payloadText, &targetStatus, &currentClaim, &acceptedAt, &targetAttempt)
+			live := targetErr == nil && previousStatus == "issued" &&
+				targetStatus == "received" && currentClaim == previousClaimID &&
+				acceptedAt == "" && targetAttempt == previousAttempt
+			if live {
+				var expiresText sql.NullString
+				var updatedAt sql.NullString
+				if err := tx.QueryRowContext(r.Context(), `SELECT delivery_expires_at,updated_at
+					FROM job_targets WHERE job_id=? AND device_id=?`, previousJobID, deviceID).
+					Scan(&expiresText, &updatedAt); err != nil {
+					write(w, http.StatusInternalServerError, response{"error": "job_claim_retry_lookup_failed"})
+					return
+				}
+				receiveLeaseLive := false
+				if updatedAt.Valid {
+					var fresh int
+					if err := tx.QueryRowContext(r.Context(), `SELECT CASE WHEN ? >= datetime('now','-10 minutes') THEN 1 ELSE 0 END`,
+						updatedAt.String).Scan(&fresh); err == nil {
+						receiveLeaseLive = fresh == 1
+					}
+				}
+				deliveryLive := true
+				if expiresText.Valid && expiresText.String != "" {
+					expiresAt, parseErr := parseStoredDeliveryExpiry(expiresText.String)
+					deliveryLive = parseErr == nil && now.Before(expiresAt)
+				}
+				live = receiveLeaseLive && deliveryLive
+			}
+			if live {
+				if _, err := tx.ExecContext(r.Context(), `UPDATE job_targets SET updated_at=CURRENT_TIMESTAMP
+					WHERE job_id=? AND device_id=? AND claim_id=? AND status='received' AND accepted_at IS NULL`,
+					previousJobID, deviceID, previousClaimID); err != nil {
+					write(w, http.StatusInternalServerError, response{"error": "job_claim_retry_refresh_failed"})
+					return
+				}
+				jobResponse := response{
+					"id": previousJobID, "action": action, "payload": json.RawMessage(payloadText),
+					"claim_id": previousClaimID, "attempt": previousAttempt,
+				}
+				if err := tx.Commit(); err != nil {
+					write(w, http.StatusInternalServerError, response{"error": "job_claim_commit_failed"})
+					return
+				}
+				write(w, http.StatusOK, response{"job": jobResponse})
+				return
+			}
+			if _, err := tx.ExecContext(r.Context(), `UPDATE job_claim_requests SET status='expired',updated_at=CURRENT_TIMESTAMP
+				WHERE device_id=? AND request_id=? AND status='issued'`, deviceID, requestID); err != nil {
+				write(w, http.StatusInternalServerError, response{"error": "job_claim_request_expire_failed"})
+				return
+			}
+			if err := tx.Commit(); err != nil {
+				write(w, http.StatusInternalServerError, response{"error": "job_claim_commit_failed"})
+				return
+			}
+			write(w, http.StatusConflict, response{"error": "claim_request_expired"})
+			return
+		}
+		if !errors.Is(lookupErr, sql.ErrNoRows) {
+			write(w, http.StatusInternalServerError, response{"error": "job_claim_request_lookup_failed"})
+			return
+		}
+	}
+		var jobID string
 	var attempt int
 	claimID := uuid()
 	// Each delivery attempt receives a unique claim ID. A response from a timed-out
@@ -3187,6 +3282,14 @@ func (s *Server) nextJob(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		write(w, http.StatusInternalServerError, response{"error": "job_claim_failed"})
 		return
+	}
+	if requestID != "" {
+		if _, err := tx.ExecContext(r.Context(), `INSERT INTO job_claim_requests
+			(device_id,request_id,job_id,claim_id,attempt,status)
+			VALUES(?,?,?,?,?,'issued')`, deviceID, requestID, jobID, claimID, attempt); err != nil {
+			write(w, http.StatusInternalServerError, response{"error": "job_claim_request_record_failed"})
+			return
+		}
 	}
 	var action string
 	var payload []byte
