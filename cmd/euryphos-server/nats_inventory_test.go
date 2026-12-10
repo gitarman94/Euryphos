@@ -97,7 +97,7 @@ func TestNATSInventoryUploadContractIsStrictAndBounded(t *testing.T) {
 	if _, _, err := decodeNATSInventoryUpload(badPayload); err == nil {
 		t.Fatal("inventory payload digest mismatch was accepted")
 	}
-	if _, _, err := encodeNATSInventoryUpload(message, bytes.Repeat([]byte("x"), maxNATSInventoryPayloadBytes+1)); err == nil {
+	if _, err := encodeNATSInventoryUpload(message, bytes.Repeat([]byte("x"), maxNATSInventoryPayloadBytes+1)); err == nil {
 		t.Fatal("oversized uncompressed inventory snapshot was accepted")
 	}
 }
