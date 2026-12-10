@@ -671,6 +671,83 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 	defer deviceNATSConnection.Close()
 
+	// Exercise authoritative Job claim acquisition through the authenticated
+	// device connection. The request ID is deliberately reused to simulate a
+	// lost reply; the Server must return the original claim and attempt number.
+	const claimJobID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	if _, err := db.ExecContext(dbCtx,
+		"INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'queued')",
+		claimJobID, "inventory.refresh", `{"categories":["os"]}`,
+	); err != nil {
+		t.Fatalf("seed Job for live NATS claim: %v", err)
+	}
+	if _, err := db.ExecContext(dbCtx,
+		"INSERT INTO job_targets(job_id,device_id,status) VALUES(?,?,'queued')",
+		claimJobID, saved.DeviceID,
+	); err != nil {
+		t.Fatalf("seed target for live NATS claim: %v", err)
+	}
+	claimRequest := natsJobClaimRequestMessage{
+		ProtocolVersion: natsWorkMessageVersion,
+		Type: natsJobClaimRequestType,
+		MessageID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+		DeviceID: saved.DeviceID,
+		RequestedAt: time.Now().UTC(),
+	}
+	claimPayload, err := encodeNATSJobClaimRequest(claimRequest)
+	if err != nil {
+		t.Fatalf("encode live NATS Job claim request: %v", err)
+	}
+	claimSubject := natsDeviceSubjectRoot + saved.DeviceID + ".results"
+	claimReply, err := deviceNATSConnection.Request(claimSubject, claimPayload, 5*time.Second)
+	if err != nil {
+		t.Fatalf("request Job claim over authenticated NATS: %v", err)
+	}
+	claimAck, err := decodeNATSJobClaimAck(claimReply.Data)
+	if err != nil {
+		t.Fatalf("decode live NATS Job claim acknowledgement: %v", err)
+	}
+	if !claimAck.Accepted || claimAck.Status != "claimed" || claimAck.Job == nil ||
+		claimAck.MessageID != claimRequest.MessageID || claimAck.DeviceID != saved.DeviceID ||
+		claimAck.Job.ID != claimJobID || claimAck.Job.Attempt != 1 ||
+		claimAck.Job.ClaimID == "" {
+		t.Fatalf("unexpected live NATS Job claim acknowledgement: %+v", claimAck)
+	}
+	retryClaimReply, err := deviceNATSConnection.Request(claimSubject, claimPayload, 5*time.Second)
+	if err != nil {
+		t.Fatalf("retry NATS Job claim after simulated lost reply: %v", err)
+	}
+	retryClaimAck, err := decodeNATSJobClaimAck(retryClaimReply.Data)
+	if err != nil {
+		t.Fatalf("decode idempotent NATS Job claim acknowledgement: %v", err)
+	}
+	if !retryClaimAck.Accepted || retryClaimAck.Job == nil ||
+		retryClaimAck.Job.ID != claimAck.Job.ID ||
+		retryClaimAck.Job.ClaimID != claimAck.Job.ClaimID ||
+		retryClaimAck.Job.Attempt != claimAck.Job.Attempt ||
+		retryClaimAck.MessageID != claimRequest.MessageID {
+		t.Fatalf("duplicate NATS claim allocated a different claim: first=%+v retry=%+v", claimAck, retryClaimAck)
+	}
+	var claimAttemptCount, claimRequestCount int
+	if err := db.QueryRowContext(dbCtx,
+		"SELECT attempt_count FROM job_targets WHERE job_id=? AND device_id=?",
+		claimJobID, saved.DeviceID,
+	).Scan(&claimAttemptCount); err != nil {
+		t.Fatalf("read live NATS claim attempt count: %v", err)
+	}
+	if claimAttemptCount != 1 {
+		t.Fatalf("duplicate NATS claim incremented attempt count to %d, want 1", claimAttemptCount)
+	}
+	if err := db.QueryRowContext(dbCtx,
+		"SELECT count(*) FROM job_claim_requests WHERE device_id=? AND request_id=? AND status='issued'",
+		saved.DeviceID, claimRequest.MessageID,
+	).Scan(&claimRequestCount); err != nil {
+		t.Fatalf("read live NATS claim request ledger: %v", err)
+	}
+	if claimRequestCount != 1 {
+		t.Fatalf("live NATS claim request ledger has %d rows, want exactly one", claimRequestCount)
+	}
+
 	const acceptanceJobID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 	const acceptanceClaimID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
 	const acceptanceID = "ffffffff-ffff-4fff-8fff-ffffffffffff"
