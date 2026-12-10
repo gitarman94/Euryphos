@@ -390,7 +390,7 @@ func TestActivePolicyAssignmentKeepsFrozenTargetsAfterDynamicMembershipChanges(t
 	var next struct {
 		ID string `json:"assignment_id"`
 	}
-	if err := json.Unmarshal(nextRaw, &next) != nil || next.ID == "" || next.ID == assigned.ID {
+	if err := json.Unmarshal(nextRaw, &next); err != nil || next.ID == "" || next.ID == assigned.ID {
 		t.Fatalf("new assignment=%s", nextRaw)
 	}
 	assertSnapshot(deviceA, assigned.ID)
