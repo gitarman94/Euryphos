@@ -135,6 +135,27 @@ func migrateInstructionExecutions(ctx context.Context, tx *sql.Tx) error {
 		JOIN jobs j ON j.id=d.job_id
 		JOIN job_targets jt ON jt.job_id=d.job_id
 		WHERE ir.action_revision_id IS NOT NULL`,
+		-- Legacy direct Jobs predate a first-class Action/Deployment link. Recover
+		-- the most recent catalog revision available for the Job's registered
+		-- action; explicit typed dispatches above take precedence via NOT EXISTS.
+		`INSERT OR IGNORE INTO instruction_executions(
+			id,source_type,source_id,source_revision_id,source_revision_number,
+			job_id,device_id,action_id,action_revision_id,created_by,created_at
+		)
+		SELECT 'legacy-'||j.id||'-'||replace(jt.device_id,'-',''),
+			'action',j.action,ar.id,ar.revision_number,
+			j.id,jt.device_id,j.action,ar.id,'',j.created_at
+		FROM jobs j
+		JOIN job_targets jt ON jt.job_id=j.id
+		JOIN action_revisions ar ON ar.id=(
+			SELECT candidate.id FROM action_revisions candidate
+			WHERE candidate.action_id=j.action
+			ORDER BY candidate.revision_number DESC LIMIT 1
+		)
+		WHERE NOT EXISTS(
+			SELECT 1 FROM instruction_executions ie
+			WHERE ie.job_id=j.id AND ie.device_id=jt.device_id
+		)`,
 		`INSERT OR IGNORE INTO schema_migrations(version) VALUES (38)`,
 	}
 	for _, statement := range statements {
