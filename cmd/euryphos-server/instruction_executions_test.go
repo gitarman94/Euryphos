@@ -22,6 +22,12 @@ func TestInstructionExecutionMigrationBackfillsHistoricalDispatchesAndIsIdempote
 		"/api/v1/instructions/"+instructionID+"/dispatch", "admin-test-token",
 		`{"revision_number":1,"device_ids":["execution-backfill-device"]}`, http.StatusAccepted)
 	jobID := readJSONText(t, dispatched, "job_id")
+	directJob := performRequest(t, handler, http.MethodPost, "/api/v1/jobs",
+		"admin-test-token", `{"action":"patch.scan","device_ids":["execution-backfill-device"]}`, http.StatusAccepted)
+	directJobID := readJSONText(t, directJob, "job_id")
+	if directJobID == "" {
+		t.Fatalf("create legacy direct Job fixture: %s", directJob)
+	}
 
 	if _, err := db.Exec("DROP TABLE instruction_executions"); err != nil {
 		t.Fatalf("drop schema-v38 registry to simulate a pre-migration database: %v", err)
@@ -36,11 +42,11 @@ func TestInstructionExecutionMigrationBackfillsHistoricalDispatchesAndIsIdempote
 	var count int
 	var sourceType, sourceID, sourceRevisionID, storedJobID, storedDeviceID string
 	var revisionNumber int64
-	if err := db.QueryRow(`SELECT count(*) FROM instruction_executions`).Scan(&count); err != nil || count != 1 {
-		t.Fatalf("backfilled execution count=%d err=%v", count, err)
+	if err := db.QueryRow(`SELECT count(*) FROM instruction_executions`).Scan(&count); err != nil || count != 2 {
+		t.Fatalf("backfilled execution count=%d, want Instruction plus direct Job; err=%v", count, err)
 	}
 	if err := db.QueryRow(`SELECT source_type,source_id,source_revision_id,source_revision_number,
-		job_id,device_id FROM instruction_executions`).Scan(
+		job_id,device_id FROM instruction_executions WHERE source_type='instruction'`).Scan(
 		&sourceType, &sourceID, &sourceRevisionID, &revisionNumber, &storedJobID, &storedDeviceID); err != nil {
 		t.Fatal(err)
 	}
@@ -59,8 +65,14 @@ func TestInstructionExecutionMigrationBackfillsHistoricalDispatchesAndIsIdempote
 	if err := migrate(context.Background(), db); err != nil {
 		t.Fatalf("idempotent second migration: %v", err)
 	}
-	if err := db.QueryRow("SELECT count(*) FROM instruction_executions").Scan(&count); err != nil || count != 1 {
+	if err := db.QueryRow("SELECT count(*) FROM instruction_executions").Scan(&count); err != nil || count != 2 {
 		t.Fatalf("second migration duplicated historical execution: count=%d err=%v", count, err)
+	}
+	var directActionRevision string
+	if err := db.QueryRow(`SELECT action_revision_id FROM instruction_executions
+		WHERE source_type='action' AND source_id='patch.scan' AND job_id=? AND device_id=?`,
+		directJobID, "execution-backfill-device").Scan(&directActionRevision); err != nil || directActionRevision == "" {
+		t.Fatalf("legacy direct Job Action revision was not backfilled: revision=%q err=%v", directActionRevision, err)
 	}
 
 	list := performRequest(t, handler, http.MethodGet,
@@ -81,6 +93,17 @@ func TestInstructionExecutionMigrationBackfillsHistoricalDispatchesAndIsIdempote
 		page.Items[0].RevisionID != revisionID || page.Items[0].RevisionNumber != 1 ||
 		page.Items[0].DeviceID != "execution-backfill-device" {
 		t.Fatalf("backfilled common Results API=%s err=%v", list, err)
+	}
+	directResults := performRequest(t, handler, http.MethodGet,
+		"/api/v1/instruction-executions?source_type=action&source_id=patch.scan&device_id=execution-backfill-device",
+		"admin-test-token", "", http.StatusOK)
+	var directPage struct {
+		Total int `json:"total"`
+		Items []json.RawMessage `json:"items"`
+	}
+	if err := json.Unmarshal(directResults, &directPage); err != nil || directPage.Total != 1 ||
+		len(directPage.Items) != 1 || readJSONText(t, directPage.Items[0], "job_id") != directJobID {
+		t.Fatalf("backfilled direct Job common Results=%s err=%v", directResults, err)
 	}
 
 	performRequest(t, handler, http.MethodGet, "/api/v1/instruction-executions",
