@@ -238,7 +238,7 @@ Current source-level boundaries and code navigation are maintained in [PROJECT_H
 **Requirements and gates:**
 - Keep SQLite as the single-node zero-setup default. Do not use SQLite on NFS or as a multi-writer shared database.
 - Select no external database product or cloud-managed dependency without an explicit owner decision. Build a deliberate dialect-aware data layer and backend conformance suite first (P3.2).
-- Keep remote NATS, cluster/gateway/leaf roles and multi-Master deployment disabled in Setup until their installer, identity/trust, network, health/readiness, lifecycle, upgrade, rollback and recovery paths are integrated (P3.1/P3.3).
+- Keep remote NATS, public Agent WSS ingress, cluster/gateway/leaf roles and multi-Master deployment disabled in Setup until their installer, identity/trust, DNS/SAN, network, health/readiness, lifecycle, upgrade, rollback and recovery paths are integrated (P3.1/P3.3). Current NATS WSS is loopback-only; a full-system VM qualification does not imply remote enrollment reachability.
 - Do not require Proxmox, Docker Compose, Kubernetes or any specific cloud provider for the full-system profile.
 - Do not silently SSH to remote hosts, copy private keys or provision them without a separately approved remote-host workflow.
 - Measure the target topology before making capacity claims. Include reconnect storms, fan-out, p95/p99 latency, DB/NATS/Object Store pressure, failover and component-loss recovery.
