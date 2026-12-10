@@ -28,7 +28,7 @@ func migratePolicyAssignmentLifecycle(ctx context.Context, tx *sql.Tx) error {
 			FOREIGN KEY(policy_id,policy_revision_id)
 				REFERENCES policy_revisions(policy_id,id) ON DELETE RESTRICT,
 			CHECK((status='assigned' AND withdrawn_by='' AND withdrawn_at IS NULL) OR
-				(status='withdrawn' AND length(trim(withdrawn_by))>0 AND withdrawn_at IS NOT NULL))
+				(status='withdrawn' AND withdrawn_at IS NOT NULL))
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_policy_assignments_policy_history
 			ON policy_assignments(policy_id,created_at DESC,id)`,
@@ -58,8 +58,7 @@ func migratePolicyAssignmentLifecycle(ctx context.Context, tx *sql.Tx) error {
 		`CREATE TRIGGER IF NOT EXISTS trg_policy_assignments_one_way_withdrawal
 			BEFORE UPDATE ON policy_assignments
 			WHEN NOT (OLD.status='assigned' AND NEW.status='withdrawn' AND
-				OLD.withdrawn_by='' AND OLD.withdrawn_at IS NULL AND
-				length(trim(NEW.withdrawn_by))>0 AND NEW.withdrawn_at IS NOT NULL)
+				OLD.withdrawn_by='' AND OLD.withdrawn_at IS NULL AND NEW.withdrawn_at IS NOT NULL)
 			BEGIN SELECT RAISE(ABORT, 'Policy assignments can only transition once from assigned to withdrawn'); END`,
 		`CREATE TRIGGER IF NOT EXISTS trg_policy_assignments_immutable_delete
 			BEFORE DELETE ON policy_assignments
