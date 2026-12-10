@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -315,7 +316,7 @@ func TestRetryIndeterminateJobTargetRequiresStoppedConfirmationAndSafeAction(t *
 		"admin-test-token",
 		fmt.Sprintf(`{"expected_claim_id":%q,"reason":"Administrator confirmed previous execution stopped.","confirm":true,"confirm_previous_execution_stopped":true}`, claimID),
 		http.StatusConflict)
-	if !json.Valid(unsafe) || !containsJSONText(unsafe, "retry_not_safe") {
+	if !json.Valid(unsafe) || !strings.Contains(string(unsafe), `"error":"retry_not_safe"`) {
 		t.Fatalf("unsafe action retry was not blocked: %s", unsafe)
 	}
 	var targetStatus string
@@ -334,7 +335,7 @@ func TestRetryIndeterminateJobTargetCannotOverrideForceCancel(t *testing.T) {
 		"admin-test-token",
 		fmt.Sprintf(`{"expected_claim_id":%q,"reason":"Administrator confirmed previous execution stopped.","confirm":true,"confirm_previous_execution_stopped":true}`, claimID),
 		http.StatusConflict)
-	if !containsJSONText(raw, "force_cancel_prevents_retry") {
+	if !strings.Contains(string(raw), `"error":"force_cancel_prevents_retry"`) {
 		t.Fatalf("retry did not respect existing Force Cancel request: %s", raw)
 	}
 	var targetStatus string
