@@ -18,7 +18,11 @@ log() { printf '==> %s\n' "$*"; }
 [[ -r /etc/os-release ]] || die "cannot identify operating system"
 # shellcheck disable=SC1091
 . /etc/os-release
-[[ ${ID:-} == debian && ${VERSION_ID:-} == 13 ]] || die "requires Debian 13; found ${PRETTY_NAME:-unknown}"
+if [[ ${EURYPHOS_SYSTEMD_QUALIFICATION_ALLOW_NON_DEBIAN:-0} == 1 ]]; then
+  log "Non-Debian opt-in: validating isolated systemd semantics only, not Debian 13 host qualification"
+else
+  [[ ${ID:-} == debian && ${VERSION_ID:-} == 13 ]] || die "requires Debian 13; found ${PRETTY_NAME:-unknown}"
+fi
 [[ $(ps -p 1 -o comm= | tr -d ' ') == systemd ]] || die "systemd must be PID 1"
 [[ -d "$UNIT_DIR" ]] || die "systemd runtime unit directory is missing: $UNIT_DIR"
 systemctl is-system-running >/dev/null 2>&1 || {
