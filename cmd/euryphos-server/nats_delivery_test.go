@@ -1005,3 +1005,95 @@ func TestNATSDeviceHeartbeatEnvelopeAndAcknowledgementAreStrictAndVersioned(t *t
 		t.Fatal("accepted flag inconsistent with HTTP status was accepted")
 	}
 }
+
+
+func TestNATSJobAcceptanceEnvelopeAndAcknowledgementAreStrictAndVersioned(t *testing.T) {
+	acceptedAt := time.Date(2026, 12, 10, 1, 0, 0, 123000000, time.UTC).Format(time.RFC3339Nano)
+	message := natsJobAcceptanceMessage{
+		ProtocolVersion: natsWorkMessageVersion,
+		Type: natsJobAcceptanceType,
+		MessageID: "11111111-1111-4111-8111-111111111111",
+		DeviceID: "22222222-2222-4222-8222-222222222222",
+		JobID: "33333333-3333-4333-8333-333333333333",
+		ClaimID: "44444444-4444-4444-8444-444444444444",
+		AcceptanceID: "55555555-5555-4555-8555-555555555555",
+		AcceptedAt: acceptedAt,
+	}
+	payload, err := encodeNATSJobAcceptance(message)
+	if err != nil {
+		t.Fatalf("encode valid NATS Job acceptance: %v", err)
+	}
+	decoded, err := decodeNATSJobAcceptance(payload)
+	if err != nil {
+		t.Fatalf("decode valid NATS Job acceptance: %v", err)
+	}
+	if decoded.ProtocolVersion != message.ProtocolVersion || decoded.Type != message.Type ||
+		decoded.MessageID != message.MessageID || decoded.DeviceID != message.DeviceID ||
+		decoded.JobID != message.JobID || decoded.ClaimID != message.ClaimID ||
+		decoded.AcceptanceID != message.AcceptanceID || decoded.AcceptedAt != message.AcceptedAt {
+		t.Fatalf("decoded NATS Job acceptance = %+v, want %+v", decoded, message)
+	}
+
+	unknown := strings.TrimSuffix(string(payload), "}") + `,"unexpected":true}`
+	if _, err := decodeNATSJobAcceptance([]byte(unknown)); err == nil {
+		t.Fatal("unknown NATS Job acceptance field was accepted")
+	}
+	if _, err := decodeNATSJobAcceptance(append(payload, []byte("{}")...)); err == nil {
+		t.Fatal("trailing NATS Job acceptance JSON was accepted")
+	}
+	invalid := message
+	invalid.ProtocolVersion++
+	if _, err := encodeNATSJobAcceptance(invalid); err == nil {
+		t.Fatal("unsupported NATS Job acceptance version was accepted")
+	}
+	invalid = message
+	invalid.AcceptedAt = "2026-12-10T01:00:00+00:00"
+	if _, err := encodeNATSJobAcceptance(invalid); err == nil {
+		t.Fatal("non-canonical NATS acceptance timestamp was accepted")
+	}
+
+	ack := natsJobAcceptanceAck{
+		ProtocolVersion: natsWorkMessageVersion,
+		Type: natsJobAcceptanceAckType,
+		MessageID: message.MessageID,
+		DeviceID: message.DeviceID,
+		JobID: message.JobID,
+		ClaimID: message.ClaimID,
+		AcceptanceID: message.AcceptanceID,
+		AcceptedAt: message.AcceptedAt,
+		Accepted: true,
+		HTTPStatus: http.StatusOK,
+		Status: "already_recorded",
+	}
+	ackPayload, err := encodeNATSJobAcceptanceAck(ack)
+	if err != nil {
+		t.Fatalf("encode valid NATS Job acceptance acknowledgement: %v", err)
+	}
+	decodedAck, err := decodeNATSJobAcceptanceAck(ackPayload)
+	if err != nil {
+		t.Fatalf("decode valid NATS Job acceptance acknowledgement: %v", err)
+	}
+	if decodedAck.MessageID != message.MessageID || decodedAck.DeviceID != message.DeviceID ||
+		decodedAck.JobID != message.JobID || decodedAck.ClaimID != message.ClaimID ||
+		decodedAck.AcceptanceID != message.AcceptanceID || decodedAck.AcceptedAt != message.AcceptedAt ||
+		!decodedAck.Accepted || decodedAck.Status != "already_recorded" {
+		t.Fatalf("decoded NATS acceptance ACK = %+v, want %+v", decodedAck, ack)
+	}
+	ackUnknown := strings.TrimSuffix(string(ackPayload), "}") + `,"unexpected":true}`
+	if _, err := decodeNATSJobAcceptanceAck([]byte(ackUnknown)); err == nil {
+		t.Fatal("unknown NATS Job acceptance acknowledgement field was accepted")
+	}
+	if _, err := decodeNATSJobAcceptanceAck(append(ackPayload, []byte("{}")...)); err == nil {
+		t.Fatal("trailing NATS Job acceptance acknowledgement JSON was accepted")
+	}
+	ack.Accepted = false
+	ack.HTTPStatus = http.StatusGone
+	ack.Error = "delivery_expired"
+	if _, err := encodeNATSJobAcceptanceAck(ack); err != nil {
+		t.Fatalf("encode rejected delivery-expired ACK: %v", err)
+	}
+	ack.HTTPStatus = http.StatusOK
+	if _, err := encodeNATSJobAcceptanceAck(ack); err == nil {
+		t.Fatal("acceptance ACK accepted flag inconsistent with HTTP status")
+	}
+}
