@@ -107,7 +107,12 @@ func lockProtectedCRLWrite(crlPath string, uid, gid uint32) (int, error) {
 	defer unix.Close(parentFD)
 
 	lockFD, err := unix.Openat(parentFD, intermediateCRLLockFile,
-		unix.O_RDWR|unix.O_CREAT|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0600)
+		unix.O_RDWR|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0600)
+	created := err == nil
+	if err == unix.EEXIST {
+		lockFD, err = unix.Openat(parentFD, intermediateCRLLockFile,
+			unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	}
 	if err != nil { return -1, fmt.Errorf("open protected CRL lock file: %w", err) }
 	closeOnError := func(err error) (int, error) {
 		_ = unix.Close(lockFD)
@@ -123,13 +128,17 @@ func lockProtectedCRLWrite(crlPath string, uid, gid uint32) (int, error) {
 	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Uid != uid || stat.Nlink != 1 || stat.Size != 0 {
 		return closeOnError(errors.New("protected CRL lock file type, owner, link count or size is unsafe"))
 	}
-	if stat.Gid != gid || stat.Mode&07777 != 0600 {
+	if stat.Gid != gid {
 		if err := unix.Fchown(lockFD, int(uid), int(gid)); err != nil {
 			return closeOnError(fmt.Errorf("set protected CRL lock ownership: %w", err))
 		}
+	}
+	if created || stat.Mode&07777 != 0600 {
 		if err := unix.Fchmod(lockFD, 0600); err != nil {
 			return closeOnError(fmt.Errorf("set protected CRL lock permissions: %w", err))
 		}
+	}
+	if created || stat.Gid != gid || stat.Mode&07777 != 0600 {
 		if err := unix.Fsync(lockFD); err != nil {
 			return closeOnError(fmt.Errorf("sync protected CRL lock file: %w", err))
 		}
