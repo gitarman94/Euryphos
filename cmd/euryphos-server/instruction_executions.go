@@ -227,7 +227,8 @@ func readInstructionExecutionRows(ctx context.Context, db *sql.DB, where string,
 	for rows.Next() {
 		var id, sourceType, sourceID, sourceName, sourceRevisionID string
 		var sourceRevisionNumber int64
-		var deploymentID, taskRunID, taskStepNumber sql.NullString
+		var deploymentID, taskRunID sql.NullString
+		var taskStepNumber sql.NullInt64
 		var taskID, taskRevisionID sql.NullString
 		var taskRevisionNumber sql.NullInt64
 		var jobID, actionID, actionRevisionID, deviceID, hostname string
@@ -277,7 +278,7 @@ func readInstructionExecutionRows(ctx context.Context, db *sql.DB, where string,
 			}
 		}
 		if taskStepNumber.Valid {
-			item["task_step_number"] = taskStepNumber.String
+			item["task_step_number"] = taskStepNumber.Int64
 		}
 		items = append(items, item)
 	}
