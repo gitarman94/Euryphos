@@ -226,3 +226,43 @@ func TestSafeJobRetryAllowsReadOnlyPatchScan(t *testing.T) {
 		t.Fatalf("read-only patch.scan retry classification=%t reason=%q", allowed, reason)
 	}
 }
+
+
+func TestDeploymentRecoveryBlocksRetryWhenForceCancelExists(t *testing.T) {
+	db := newDeviceTargetTestDB(t)
+	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token", onlineGrace: time.Minute}))
+	deploymentID, jobID := createRecoveryActionDeployment(t, db, handler, "inventory.refresh", "recovery-cancel-conflict")
+	claimID := "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"
+	if _, err := db.Exec("UPDATE devices SET last_seen=? WHERE id='recovery-cancel-conflict'",
+		time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE job_targets SET status='indeterminate',claim_id=? WHERE job_id=?",
+		claimID, jobID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE jobs SET status='completed_with_errors' WHERE id=?", jobID); err != nil {
+		t.Fatal(err)
+	}
+	performRequest(t, handler, http.MethodPost, "/api/v1/jobs/"+jobID+"/force-cancel",
+		"admin-test-token", `{"reason":"Stop this job rather than retrying the interrupted target."}`, http.StatusAccepted)
+
+	raw := performRequest(t, handler, http.MethodGet,
+		"/api/v1/deployments/"+deploymentID+"/recovery", "admin-test-token", "", http.StatusOK)
+	var report struct {
+		Targets []struct {
+			RecoveryAction string `json:"recovery_action"`
+			RetryAllowed bool `json:"retry_allowed"`
+			RetryReason string `json:"retry_reason"`
+			ForceCancelStatus string `json:"force_cancel_status"`
+		} `json:"targets"`
+	}
+	if err := json.Unmarshal(raw, &report); err != nil || len(report.Targets) != 1 {
+		t.Fatalf("Force Cancel recovery report=%s err=%v", raw, err)
+	}
+	target := report.Targets[0]
+	if target.RecoveryAction != "manual_review" || target.RetryAllowed ||
+		target.ForceCancelStatus == "" || !strings.Contains(target.RetryReason, "Force Cancel request exists") {
+		t.Fatalf("recovery allowed retry despite Force Cancel: %+v", target)
+	}
+}
