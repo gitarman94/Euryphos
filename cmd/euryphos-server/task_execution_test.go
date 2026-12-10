@@ -586,3 +586,37 @@ func TestTaskExecutionTerminatesWhenAdministratorMarksJobIndeterminate(t *testin
 		t.Fatalf("indeterminate Task created later steps: count=%d err=%v", stepCount, err)
 	}
 }
+
+
+func TestTaskDeploymentPlannedBeforeDeviceMergeActivatesCanonicalTarget(t *testing.T) {
+	db, handler, sourceID, _, deploymentID := createTaskExecutionFixture(t, "stop_on_error", "inventory.refresh")
+	defer db.Close()
+	const canonicalID = "task-merge-canonical"
+	insertTargetTestDevice(t, db, canonicalID, "approved", "")
+	setTargetTestOSFamily(t, db, canonicalID, "linux")
+	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+sourceID+"/merge",
+		"admin-test-token", fmt.Sprintf(`{"canonical_device_id":%q}`, canonicalID), http.StatusOK)
+
+	runID := activateTaskExecutionFixture(t, handler, deploymentID)
+	var taskDevice, currentJobID string
+	if err := db.QueryRow("SELECT device_id,current_job_id FROM task_run_targets WHERE run_id=?", runID).
+		Scan(&taskDevice, &currentJobID); err != nil {
+		t.Fatal(err)
+	}
+	if taskDevice != canonicalID || currentJobID == "" {
+		t.Fatalf("Task run target identity/job=%q/%q, want canonical device and an active Job", taskDevice, currentJobID)
+	}
+	var jobTargetCount int
+	if err := db.QueryRow("SELECT count(*) FROM job_targets WHERE job_id=? AND device_id=?", currentJobID, canonicalID).Scan(&jobTargetCount); err != nil || jobTargetCount != 1 {
+		t.Fatalf("Task step Job target did not canonicalize: count=%d err=%v", jobTargetCount, err)
+	}
+	var sourceCount int
+	if err := db.QueryRow("SELECT count(*) FROM job_target_sources WHERE job_id=? AND device_id=? AND source_type='group'",
+		currentJobID, canonicalID).Scan(&sourceCount); err != nil || sourceCount != 1 {
+		t.Fatalf("Task step group provenance was not mapped to canonical identity: count=%d err=%v", sourceCount, err)
+	}
+	var originalSnapshot int
+	if err := db.QueryRow("SELECT count(*) FROM deployment_targets WHERE deployment_id=? AND device_id=?", deploymentID, sourceID).Scan(&originalSnapshot); err != nil || originalSnapshot != 1 {
+		t.Fatalf("Task Deployment snapshot was rewritten by merge: count=%d err=%v", originalSnapshot, err)
+	}
+}
