@@ -104,7 +104,6 @@ func TestP74DeviceCredentialsCannotCrossDeviceBoundaries(t *testing.T) {
 		{http.MethodPost, "/api/v1/devices/" + deviceB + "/heartbeat", "{\"hostname\":\"forged-host\"}"},
 		{http.MethodPost, "/api/v1/devices/" + deviceB + "/inventory", "{\"category\":\"system\",\"payload\":{\"hostname\":\"forged-host\"}}"},
 		{http.MethodPost, "/api/v1/devices/" + deviceB + "/jobs/" + jobID + "/accept", "{\"claim_id\":\"" + claimID + "\",\"acceptance_id\":\"22222222-2222-4222-8222-222222222222\",\"accepted_at\":\"2026-12-10T00:00:00Z\"}"},
-		{http.MethodGet, "/api/v1/devices/" + deviceB + "/jobs/" + jobID + "/claims/" + claimID, ""},
 		{http.MethodPost, "/api/v1/devices/" + deviceB + "/jobs/" + jobID + "/result", "{\"claim_id\":\"" + claimID + "\",\"status\":\"succeeded\"}"},
 		{http.MethodPost, "/api/v1/devices/" + deviceB + "/jobs/" + jobID + "/progress", "{\"claim_id\":\"" + claimID + "\",\"sequence\":1,\"stage\":\"running\"}"},
 	}
@@ -113,6 +112,12 @@ func TestP74DeviceCredentialsCannotCrossDeviceBoundaries(t *testing.T) {
 			performRequest(t, handler, tc.method, tc.path, tokenA, tc.body, http.StatusUnauthorized)
 		})
 	}
+
+	// Claim retirement decisions are available only on authenticated NATS
+	// request/reply; the former Agent device-mTLS route must remain absent.
+	performRequest(t, handler, http.MethodGet,
+		"/api/v1/devices/"+deviceB+"/jobs/"+jobID+"/claims/"+claimID,
+		tokenA, "", http.StatusNotFound)
 
 	// Agent Force Cancel queue and result operations are NATS-only now. Their
 	// former HTTPS routes must be absent rather than device-authenticated.
