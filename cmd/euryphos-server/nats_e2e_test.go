@@ -601,6 +601,9 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	if err := json.Unmarshal(originalAgentConfig, &crlDiagnosticConfig); err != nil {
 		t.Fatalf("decode Agent config before CRL diagnostic: %v", err)
 	}
+	if agentAPIURL, ok := crlDiagnosticConfig["agent_api_url"].(string); ok && agentAPIURL != "" {
+		t.Fatalf("baseline Agent config is not NATS-only: agent_api_url=%q", agentAPIURL)
+	}
 	crlDiagnosticConfig["agent_api_url"] = crlServer.URL
 	crlDiagnosticConfig["server_ca_file"] = rootsPath
 	crlDiagnosticConfig["server_url"] = crlServer.URL
@@ -2619,6 +2622,9 @@ func environmentWithOverrides(overrides map[string]string) []string {
 			values[key] = value
 		}
 	}
+	// The NATS integration must not inherit an operator/runner mTLS API URL.
+	// The CRL diagnostic opts in explicitly through its temporary config file.
+	delete(values, "EURYPHOS_AGENT_API_URL")
 	for key, value := range overrides {
 		values[key] = value
 	}
