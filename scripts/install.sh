@@ -257,22 +257,24 @@ show_web_access() {
   fi
   printf '  Service:  systemctl status %s\n' "$SERVICE"
   printf '  Logs:     journalctl -u %s -f\n' "$SERVICE"
-  printf '  Console:  %s/login\n' "$url"
-  printf '  Agent API: %s\n' "$url"
+  printf '  Console:   %s/login\n' "$url"
+  printf '  Admin API: %s\n' "$url"
   printf '  Setup API: %s\n' "$url"
-  printf '  HTTPS:    mandatory; TCP port 80 is not used by Euryphos.\n'
+  printf '  HTTPS:     mandatory for human-facing Console, administrator and Setup access; TCP port 80 is not used.\n'
   if [[ "$HTTPS_CERTIFICATE_TYPE" == "self_signed" ]]; then
     printf '\n'
     ui_warn "A standalone self-signed HTTPS server certificate is active."
-    ui_warn "Establish trust for this exact certificate on administrator browsers and each Agent; never bypass certificate warnings."
+    ui_warn "Establish trust for this exact certificate on administrator browsers and Setup workstations; never bypass certificate warnings."
     printf '  Export public certificate: sudo %s/current/euryphos-pki export-master-certificate\n' "$INSTALL_ROOT"
-    printf '  Agent install option:      --server-ca-file <copied-server-certificate.pem>\n'
+    printf '  Temporary Agent HTTPS trust (PKI/CRL only): --server-ca-file <copied-server-certificate.pem>\n'
     printf '  Certificate fingerprint:  %s\n' "${HTTPS_CERT_FINGERPRINT:-inspect in Maintenance → Certificates}"
   else
-    ui_ok "A CA-issued HTTPS server certificate is active; clients must retain normal chain and hostname validation."
+    ui_ok "A CA-issued HTTPS server certificate is active; browsers and Setup must retain normal chain and hostname validation."
   fi
   printf '\n'
-  ui_info "Use the exact HTTPS name above when enrolling Agents; it must match the server certificate SAN."
+  ui_info "Agent enrollment uses restricted NATS bootstrap over its assigned broker WSS/TLS endpoint; this HTTPS origin is not used for Agent bootstrap."
+  ui_info "Complete Setup broker configuration and Master mTLS activation before enrolling Agents."
+  ui_warn "Selected non-enrollment Agent certificate/CRL operations still use transitional device-mTLS HTTPS in this development build; this is a release blocker under Server issue #173."
   printf '  CT address: ip -4 -brief address\n'
 }
 

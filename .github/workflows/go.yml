@@ -364,12 +364,18 @@ jobs:
           extract_line="$(grep -n 'tar --no-same-owner --no-same-permissions -xzf "${TMP_DIR}/${ARCHIVE}" -C "$STAGE_DIR"' scripts/install.sh | head -n 1 | cut -d: -f1)"
           [[ -n "$attest_line" && -n "$extract_line" && "$attest_line" -lt "$extract_line" ]]
 
-      - name: Enforce NATS-only HTTP enrollment boundary
+      - name: Enforce NATS-only HTTP enrollment boundary and installer guidance
         shell: bash
         run: |
           ! grep -Fq 'POST /api/v1/enrollment' cmd/euryphos-server/main.go
           ! grep -Fq 'func (s *Server) enroll(' cmd/euryphos-server/auth.go
           grep -Fq 'TestAgentEnrollmentHTTPRouteRemoved' cmd/euryphos-server/main_test.go
+          ! grep -Fq 'Agent API:' scripts/install.sh
+          ! grep -Fq 'Use the exact HTTPS name above when enrolling Agents' scripts/install.sh
+          grep -Fq 'Agent enrollment uses restricted NATS bootstrap' scripts/install.sh
+          grep -Fq 'this HTTPS origin is not used for Agent bootstrap' scripts/install.sh
+          grep -Fq 'Temporary Agent HTTPS trust (PKI/CRL only)' scripts/install.sh
+          grep -Fq 'transitional device-mTLS HTTPS' scripts/install.sh
       - name: Verify release provenance permissions and action pin
         run: |
           grep -Fq "id-token: write" .github/workflows/release.yml
