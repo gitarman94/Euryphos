@@ -27,6 +27,16 @@ func (s *Server) stageDeviceCertificateRenewal(w http.ResponseWriter, r *http.Re
 		return
 	}
 	csrPEM := []byte(in.CSRPEM)
+	s.stageDeviceCertificateRenewalAuthenticated(w, r, deviceID, csrPEM, false)
+}
+
+// stageDeviceCertificateRenewalAuthenticated performs the shared transactional
+// renewal stage after either device-mTLS authentication or an authenticated
+// per-device NATS session. NATS identity is established by the authorization
+// callout and the exact device-owned subject, not by a payload-supplied ID.
+func (s *Server) stageDeviceCertificateRenewalAuthenticated(
+	w http.ResponseWriter, r *http.Request, deviceID string, csrPEM []byte, authenticatedByNATS bool,
+) {
 	csrHash, validationErr := validateDeviceCertificateRenewalRequest(deviceID, csrPEM)
 	if validationErr != nil {
 		write(w, http.StatusBadRequest, response{"error": "invalid_device_csr"})
@@ -63,14 +73,16 @@ func (s *Server) stageDeviceCertificateRenewal(w http.ResponseWriter, r *http.Re
 		write(w, http.StatusInternalServerError, response{"error": "stored_device_certificate_invalid"})
 		return
 	}
-	if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 || len(r.TLS.VerifiedChains) == 0 {
-		write(w, http.StatusUnauthorized, response{"error": "current_device_certificate_required"})
-		return
-	}
-	presentedDigest := sha256.Sum256(r.TLS.PeerCertificates[0].Raw)
-	if !strings.EqualFold(hex.EncodeToString(presentedDigest[:]), previousFingerprint) {
-		write(w, http.StatusUnauthorized, response{"error": "current_device_certificate_changed"})
-		return
+	if !authenticatedByNATS {
+		if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 || len(r.TLS.VerifiedChains) == 0 {
+			write(w, http.StatusUnauthorized, response{"error": "current_device_certificate_required"})
+			return
+		}
+		presentedDigest := sha256.Sum256(r.TLS.PeerCertificates[0].Raw)
+		if !strings.EqualFold(hex.EncodeToString(presentedDigest[:]), previousFingerprint) {
+			write(w, http.StatusUnauthorized, response{"error": "current_device_certificate_changed"})
+			return
+		}
 	}
 	if err := validateDeviceCertificateRenewalUsesNewKey(csrPEM, []byte(currentChain)); err != nil {
 		write(w, http.StatusBadRequest, response{"error": "device_certificate_renewal_key_not_rotated"})
@@ -210,9 +222,14 @@ func (s *Server) stageDeviceCertificateRenewal(w http.ResponseWriter, r *http.Re
 		write(w, http.StatusConflict, response{"error": "device_certificate_rotation_registration_conflict"})
 		return
 	}
+	transport := "device_mtls"
+	if authenticatedByNATS {
+		transport = "nats"
+	}
 	if err := auditEvent(r.Context(), tx, r, "device", deviceID,
 		"device.certificate.renewal.staged", "success",
 		"device_certificate_rotation", rotationID, map[string]any{
+			"transport": transport,
 			"previous_fingerprint_sha256": previousFingerprint,
 			"fingerprint_sha256": metadata.FingerprintSHA256,
 			"serial_number": metadata.SerialNumber,
