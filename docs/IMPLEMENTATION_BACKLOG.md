@@ -670,3 +670,11 @@ Classify work as **FIX**, **COMPLETE**, **VALIDATE**, **DEVELOP** or **DECISION*
 
 Implement a separate administrator-directed state for lost, stolen or compromised endpoints. It is not Certificate Recovery Safe Mode and must not be triggered merely by certificate expiry/revocation. Design restricted, network-containment and full-lockdown levels; allow only explicitly configured Euryphos endpoints where network containment is enabled; persist containment across restart/reboot; require separately authorized release; audit actor, reason, scope and result. Preserve a restricted recovery channel by default unless an authorized operator explicitly disables it. OS firewall, user-session and firmware/BIOS controls are platform-qualified capabilities, not universal guarantees; define safe rollback and recovery before enabling them.
 
+## P0 — PQC-first implementation gate (owner decision)
+
+PQC is the default architectural target for all new Euryphos cryptographic capabilities. Do not defer PQC to a later modernization phase. Implement standardized FIPS 203 ML-KEM for key establishment and FIPS 204 ML-DSA / FIPS 205 SLH-DSA signatures where the actual protocol, certificate ecosystem, implementation and platform support them. Design all TLS/NATS, device/recovery PKI, enrollment, renewal, revocation, signing, updates and data-key interfaces for PQC from the outset.
+
+Classical RSA/ECC use is an explicit, time-bounded compatibility exception only. Every exception must identify the dependency, risk owner, compensating controls and retirement milestone. No silent downgrade or classical-only fallback. Use standards-based hybrid key establishment only as a downgrade-resistant migration bridge. PQ signature deployment blockers must be tracked individually; do not claim support merely because an algorithm exists as a standard.
+
+Acceptance requires supported-platform interoperability, protocol downgrade rejection, key/certificate lifecycle and emergency rotation tests, signed update verification, measured performance, validated cryptographic module evidence where required, and a complete exception register. The release profile must separately identify NIST/FIPS requirements and CNSA 2.0 requirements where applicable. PQC-first does not itself establish FIPS validation or government authorization.
+
