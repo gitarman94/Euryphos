@@ -150,3 +150,11 @@ The license is source-available and is **not an OSI-approved open-source license
 ---
 
 **Euryphos is guided by a simple standard: know the endpoint, know the intended change, and know what actually happened.**
+
+## Certificate Recovery Safe Mode
+
+Certificate failure must not permanently orphan an otherwise enrolled endpoint. An Agent whose device certificate is expired, confirmed revoked, or otherwise unusable for normal authentication must be denied normal management authority but retain a narrowly scoped, independently authenticated recovery path.
+
+In **Certificate Recovery Safe Mode**, the Agent may report identity and health, submit certificate/client diagnostics, receive and install replacement identity material, and perform explicitly authorized fixed-purpose recovery operations. It must not receive normal policies or instructions, run jobs, execute scripts or arbitrary commands, use ordinary device subjects, or access other devices. The Server must expose the device's Safe Mode reason, certificate identity/status, last check-in, recovery attempts, automated remediation outcome and administrator-remediation state.
+
+Recovery authentication must not rely solely on the failed/revoked certificate. Recovery operations are separately authorized, bounded, replay-resistant and audited. A revoked certificate is never reinstated. Normal privileges return only after the Server verifies successful replacement identity and a fresh normal authenticated session. Safe Mode does not claim to control an endpoint whose OS or Agent runtime is fully compromised; it limits the authority granted by Euryphos.
