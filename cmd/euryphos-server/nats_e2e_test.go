@@ -1158,6 +1158,20 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 	server.natsReceiptSubscription = receiptSubscription
 
+	// Confirm the restored wildcard results consumer is active before allowing
+	// the outbox to replay the stable work notification. Reuse the exact
+	// idempotent Job-start receipt above so this probe changes no target state.
+	receiptConsumerProbe, err := deviceNATSConnection.Request(acceptanceSubject, startedPayload, 5*time.Second)
+	if err != nil {
+		t.Fatalf("restored Master results subscription did not answer a device NATS request: %v", err)
+	}
+	receiptConsumerProbeAck, err := decodeNATSJobStartedAck(receiptConsumerProbe.Data)
+	if err != nil || !receiptConsumerProbeAck.Accepted ||
+		receiptConsumerProbeAck.Status != "heartbeat_recorded" ||
+		receiptConsumerProbeAck.MessageID != startedMessage.MessageID {
+		t.Fatalf("restored Master results subscription returned an invalid idempotent ACK: ack=%+v err=%v", receiptConsumerProbeAck, err)
+	}
+
 	// The Server-side row is deliberately returned to its pre-receipt state
 	// only after the restarted Agent is subscribed. This represents a lost
 	// application receipt while preserving the stable event ID and encrypted
