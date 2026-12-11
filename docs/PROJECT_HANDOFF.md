@@ -12,9 +12,54 @@ This is the compact engineering handoff. The [Implementation Backlog](IMPLEMENTA
 **The next development increment must begin with mandatory PQC Gate 0, then proceed directly to Gate 1. Do not select a lower-priority feature first.**
 
 1. Re-read Server issue [#183](https://github.com/gitarman94/Euryphos/issues/183) and the canonical [Implementation Backlog](IMPLEMENTATION_BACKLOG.md).
-2. Complete Gate 0: inspect both repositories and enumerate all TLS endpoints/terminators, crypto consumers, certificate/signature formats, key stores, trust anchors, CRL signing/validation, package/update signing and NATS identity. Record exact NATS Server binary/version/build toolchain, nats.go version and TLS termination topology. Define the versioned PQC-required profile and downgrade-negative tests.
+2. Gate 0 source inventory is underway and the initial evidence is recorded below. Close the remaining topology, runtime, exception-register and negative-test items before declaring Gate 0 complete; do not skip directly to Gate 1.
 3. Then implement the Gate 1 disposable pinned-NATS proof: hybrid ML-KEM TLS 1.3 on Agent-to-NATS WSS/TCP 443, observable negotiated group, explicit PQC-required fail-closed behavior, downgrade rejection, reconnect/restart/rotation/renewal/CRL regressions and Linux/Windows performance evidence.
 4. Update #183, both handoffs and the backlog with evidence, blockers and the exact next step. Do not change live certificate hierarchies or NATS identity formats before interoperability and rollback are proven.
+
+
+### Gate 0 initial cross-repository inventory — 2026-12-11
+
+**Status: IN PROGRESS.** This is a source-level inventory, not a live-host qualification or a claim that PQC is fully active.
+
+**Toolchains and broker**
+- Server and Agent both declare Go 1.27.0 / toolchain 1.27.4. Both use nats.go v1.48.0, nkeys v0.4.17 and jwt/v2 v2.8.3. Server additionally uses filippo.io/age v1.2.1 and golang.org/x/crypto v0.52.0.
+- The managed NATS systemd unit launches /opt/euryphos/components/nats/v2.15.3/nats-server. The pinned integration workflow downloads NATS Server v2.15.3 Linux/amd64 and verifies SHA-256 32e18c1e78d7ef4f86e483070eef3abb2647c3d4d67e29668077c7ad81da0797. The upstream v2.15.3 release identifies Go 1.27.4 as its build toolchain. This identifies the repository-pinned broker, but does not prove an installed deployment matches it.
+- Reference: [NATS Server v2.15.3 release](https://github.com/nats-io/nats-server/releases/tag/v2.15.3); [RFC 10024 — hybrid ML-KEM key agreement for TLS 1.3](https://www.rfc-editor.org/rfc/rfc10024.html).
+
+**TLS endpoints and current termination points**
+- Server browser/admin/API HTTPS: mandatory Go HTTPS listener, default TCP 443, wrapped directly in Go TLS. TLS 1.3; configured hybrid group X25519MLKEM768.
+- NATS native TCP: broker listener 127.0.0.1:4222; TLS 1.3 and SecP384r1MLKEM1024. Master and isolated NATS auth responder connect with mTLS and certificate/CRL validation.
+- NATS Agent WSS: broker WebSocket TLS listener 127.0.0.1:4223; TLS 1.3 and SecP384r1MLKEM1024. Agent connects through Go crypto/tls and nats.go, verifies broker chain/identity and current CRL, and presents its device certificate after enrollment.
+- Transitional Agent API mTLS: optional Server HTTPS listener (default TCP 8443) and Agent HTTP client remain in source while issue #173 retires the remaining legacy routes/callers. They are configured for TLS 1.3 and SecP384r1MLKEM1024; they are not an approved alternate Agent management transport.
+- Local Setup UI: loopback-only ephemeral HTTPS listener on a dynamic port; it generates a temporary ECDSA P-256 self-signed server certificate and prints its SHA-256 fingerprint for explicit browser trust. This is a local bootstrap/admin surface, not the Agent fleet data plane.
+- **Unresolved terminator:** repository configuration binds NATS WSS to loopback port 4223. The external Agent WSS/TCP 443 route (DNS, reverse proxy/load balancer, port mapping and the component that actually terminates TLS) is not defined by the repository files inspected. Record the deployed topology and verify there is no classical-only TLS termination hop before Gate 0 closes. WSS remains loopback-only pending Setup/DNS/ingress qualification.
+
+**Crypto consumers, identity formats and key material**
+- Device and service PKI: current key-generation paths create ECDSA P-256 keys and X.509 CSRs/certificates. The offline root signs the online intermediate; the intermediate signs service/device certificates and CRLs. Server and Agent validate chains and CRL signatures. Validators can parse additional RSA-3072+, ECDSA-256-bit+ and Ed25519 public-key forms, but current issuance is ECDSA P-256. These signatures are not post-quantum.
+- NATS authorization: NKEY account identity/callout signing and JWT signing are Ed25519-based; NATS auth-callout request/response encryption uses a Curve25519 XKey. These are separate from TLS key establishment and remain classical dependencies.
+- TLS key establishment is already configured as hybrid, not PQ-signature identity: SecP384r1MLKEM1024 is the only configured group on Agent↔NATS, Master/auth-responder↔NATS and transitional Agent mTLS paths; browser HTTPS selects X25519MLKEM768. RFC 10024 standardizes these groups. Configuration alone does not prove the negotiated group.
+- Agent local state: encrypted SQLite journal uses AES-256-GCM with a random 32-byte state key. Unix stores the key in an owner-only file; Windows protects the state key with DPAPI. Agent device identity is ECDSA P-256 in protected identity files; Windows protection of that separate identity key still needs explicit verification.
+- Server administrator passwords use Argon2id with random salts. Offline root export uses age passphrase encryption with scrypt. SHA-256 is used for certificate fingerprints and CSR/content digests. These are recorded separately from public-key signatures.
+- Server PKI material is held under the protected root-owned /etc/euryphos/pki hierarchy. The offline root private key is exported for administrator-controlled offline signing rather than kept by the Master application. NATS auth account and XKey seeds use the protected PKI store. No code-level encryption of the Server operational SQLite database was identified in this pass; deployment storage/volume protection needs separate assessment.
+
+**Package, update and code signing**
+- Server release workflow produces tar.gz/RPM assets and SHA256SUMS, then creates and verifies GitHub artifact attestations before publishing. The source inspected does not show an Euryphos-owned ML-DSA (or other PQ) package/update signature and verification lifecycle. GitHub build provenance is not the same as an Agent-enforced PQ signature on update payloads.
+- Instruction code-signing trust remains a separate P0.4 requirement; do not treat it as implemented or assume it is covered by transport TLS. Product-owned update/package/code signing remains an open design item.
+
+**Proposed versioned transport profile for Gate 0 review**
+- Profile identifier: euryphos-pqc-v1; minimum TLS version: TLS 1.3.
+- Required hybrid key establishment per endpoint: SecP384r1MLKEM1024 on Agent↔NATS WSS and Server↔NATS TCP (and the transitional Agent mTLS path while present); X25519MLKEM768 on browser HTTPS as currently configured. Each endpoint must permit only its explicitly approved hybrid group(s); classical-only negotiation and automatic classical fallback are forbidden.
+- This profile covers TLS key establishment only. It does not classify ECDSA P-256 X.509/CRL signatures, Ed25519 NKEY/JWT signatures or Curve25519 XKeys as PQ. Track these as explicit compatibility exceptions with dependency, owner, compensating controls and Gate 2 replacement/retirement criteria. Gate 2 evaluates FIPS 204 ML-DSA and, where justified, FIPS 205 SLH-DSA for actual certificate/signing protocol interoperability. Standards: [NIST PQC standards](https://csrc.nist.gov/projects/post-quantum-cryptography).
+- Retain AES-256 for symmetric data protection pending the applicable security-profile review. Do not claim FIPS 140-3 validation, government authorization or production PQC qualification from algorithm availability/configuration.
+
+**Gate 0 closure items still outstanding**
+1. Capture the real deployed Agent WSS TCP 443 route, DNS/SANs, every proxy/load-balancer hop and exact TLS termination point; verify the profile end-to-end.
+2. On a disposable supported host, verify the installed NATS binary version and checksum against the pinned v2.15.3 artifact; capture its reported version/build information and effective runtime configuration.
+3. Finish the cryptographic asset/exception register, including Server SQLite at-rest protection, Agent Windows device-identity key protection, external signing/attestation dependencies and any deployment-specific TLS termination.
+4. Approve the versioned profile as a contract and document how required/negotiated group and policy failure are surfaced operationally.
+5. Add and run fixtures/negative tests proving a classical-only peer cannot satisfy the PQC-required profile. Existing config restrictions and normal pinned-broker integration are not a downgrade-negative result.
+
+**Gate 0 is not complete until these items are evidenced and recorded.** Do not migrate existing live CA/device certificates, NATS NKEY/JWT identities, XKey material or stored-key formats during this inventory. After Gate 0 closes, move to Gate 1's disposable pinned-NATS live handshake proof, negotiated-group observation, classical-only peer rejection, reconnect/restart/renewal/rotation/CRL regressions and Linux/Windows performance measurements.
 
 Gate 2 (ML-DSA identity/signatures, PKI/recovery and NATS identity compatibility) follows the transport proof. Gate 3 is required before production. Independent non-cryptographic work may continue only if it does not add classical-only dependencies. PQC is mandatory now; this is not an optional future production task.
 
