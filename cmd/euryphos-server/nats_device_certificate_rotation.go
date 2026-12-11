@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -176,6 +177,14 @@ func decodeNATSDeviceCertificateRotationControlRequest(payload []byte) (natsDevi
 	return request, nil
 }
 
+func validNATSRotationFingerprint(value string) bool {
+	if len(value) != 64 {
+		return false
+	}
+	decoded, err := hex.DecodeString(value)
+	return err == nil && len(decoded) == 32
+}
+
 func validateNATSDeviceCertificateRotationControlAck(ack natsDeviceCertificateRotationControlAck) error {
 	if ack.ProtocolVersion != natsWorkMessageVersion ||
 		ack.Type != natsDeviceCertificateRotationControlAckType ||
@@ -203,7 +212,7 @@ func validateNATSDeviceCertificateRotationControlAck(ack natsDeviceCertificateRo
 			return errors.New("positive NATS device-certificate rotation acknowledgement is incomplete")
 		}
 		if ack.Operation == "activation" {
-			if !validNATSDeviceCertificateFingerprint(ack.Response.FingerprintSHA256) {
+			if !validNATSRotationFingerprint(ack.Response.FingerprintSHA256) {
 				return errors.New("NATS device-certificate activation acknowledgement has an invalid fingerprint")
 			}
 			deadline, err := time.Parse(time.RFC3339Nano, ack.Response.RollbackDeadline)
