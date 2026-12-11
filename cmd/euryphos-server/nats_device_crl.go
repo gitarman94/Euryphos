@@ -99,8 +99,8 @@ func decodeNATSDeviceCRLRefreshRequest(payload []byte) (natsDeviceCRLRefreshRequ
 func validateNATSDeviceCRLRefreshMaterial(material natsDeviceCRLRefreshMaterial, deviceID string) error {
 	if material.ProtocolVersion != 1 || material.Status != "current" ||
 		material.DeviceID != deviceID ||
-		len(material.IssuerCertificatePEM) == 0 || len(material.IssuerCertificatePEM) > pki.MaxPEMBytes ||
-		len(material.CRLPEM) == 0 || len(material.CRLPEM) > pki.MaxPEMBytes ||
+		len(material.IssuerCertificatePEM) == 0 || len(material.IssuerCertificatePEM) > (1<<20) ||
+		len(material.CRLPEM) == 0 || len(material.CRLPEM) > (1<<20) ||
 		material.Number == "" || len(material.Number) > 128 ||
 		material.ThisUpdate.IsZero() || material.NextUpdate.IsZero() ||
 		!material.NextUpdate.After(material.ThisUpdate) || material.RevokedCount < 0 {
