@@ -20,7 +20,7 @@ func TestDeploymentForceCancelWaitsForAgentConfirmationAndIsIdempotent(t *testin
 		time.Now().UTC().Format(time.RFC3339Nano), deviceID); err != nil {
 		t.Fatal(err)
 	}
-	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+	handler := securityHeaders(legacyAgentJobTestRoutes(&Server{db: db, testAdminToken: "admin-test-token"}))
 
 	var actionRevisionID string
 	if err := db.QueryRow("SELECT id FROM action_revisions WHERE action_id='patch.scan' AND revision_number=1").
