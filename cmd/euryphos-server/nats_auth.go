@@ -740,7 +740,25 @@ func (s *Server) authenticateNATSMaster(ctx context.Context, chain []*x509.Certi
 	); err != nil {
 		return fmt.Errorf("active Master certificate failed current CRL validation: %w", err)
 	}
-	block, _ := pem.Decode(certificate)
+	if err := validatePresentedNATSMasterCertificate(chain, certificate, issuerPEM, crlPEM, time.Now().UTC()); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
+// validatePresentedNATSMasterCertificate enforces the exact active Master
+// identity and its direct-issuer CRL at the broker authorization boundary.
+// It is kept separate so the full negative-regression matrix exercises the
+// same validation used by the production auth-callout.
+func validatePresentedNATSMasterCertificate(
+	chain []*x509.Certificate,
+	activeCertificatePEM, issuerPEM, crlPEM []byte,
+	now time.Time,
+) error {
+	if len(chain) < 2 || chain[0] == nil || chain[1] == nil {
+		return errors.New("verified Master certificate chain is incomplete")
+	}
+	block, _ := pem.Decode(activeCertificatePEM)
 	if block == nil || block.Type != "CERTIFICATE" {
 		return errors.New("protected Master NATS certificate chain is malformed")
 	}
@@ -748,22 +766,21 @@ func (s *Server) authenticateNATSMaster(ctx context.Context, chain []*x509.Certi
 	if err != nil {
 		return fmt.Errorf("parse active Master NATS leaf: %w", err)
 	}
-	issuerBlock, rest := pem.Decode(issuerPEM)
+	issuerBlock, _ := pem.Decode(issuerPEM)
 	if issuerBlock == nil || issuerBlock.Type != "CERTIFICATE" {
 		return errors.New("current Master NATS issuing intermediate is malformed")
 	}
-	if len(chain) < 2 || !bytes.Equal(chain[0].Raw, activeLeaf.Raw) {
+	if !bytes.Equal(chain[0].Raw, activeLeaf.Raw) {
 		return errors.New("presented Master NATS certificate is not the exact active protected identity")
 	}
 	if !bytes.Equal(chain[1].Raw, issuerBlock.Bytes) {
 		return errors.New("presented Master NATS chain does not use the current direct issuer")
 	}
 	leafPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: chain[0].Raw})
-	if _, err := pki.ValidateCertificateRevocation(leafPEM, issuerPEM, crlPEM, time.Now().UTC()); err != nil {
+	if _, err := pki.ValidateCertificateRevocation(leafPEM, issuerPEM, crlPEM, now); err != nil {
 		return fmt.Errorf("presented Master NATS certificate failed current CRL validation: %w", err)
 	}
-	_ = rest
-	return ctx.Err()
+	return nil
 }
 
 // authenticateNATSDevice authenticates a device certificate for NATS access.
