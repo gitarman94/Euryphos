@@ -17,7 +17,7 @@ This is the compact engineering handoff. The [Implementation Backlog](IMPLEMENTA
 4. Update #183, both handoffs and the backlog with evidence, blockers and the exact next step. Do not change live certificate hierarchies or NATS identity formats before interoperability and rollback are proven.
 
 
-### Gate 0 initial cross-repository inventory — 2026-12-11
+### Gate 0 initial cross-repository inventory 2026-12-11
 
 **Status: IN PROGRESS.** This is a source-level inventory, not a live-host qualification or a claim that PQC is fully active.
 
