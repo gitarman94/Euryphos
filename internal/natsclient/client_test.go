@@ -317,3 +317,82 @@ func TestNewTLSConfigRechecksBrokerCRLOnEveryHandshake(t *testing.T) {
 	}
 }
 
+
+
+// TestNewTLSConfigFailsClosedForInvalidCRLAtEveryNATSCaller proves that both
+// the operational Master and the dedicated auth responder re-read protected
+// revocation material on each TLS handshake and reject missing, future-dated
+// and signature-invalid lists.
+func TestNewTLSConfigFailsClosedForInvalidCRLAtEveryNATSCaller(t *testing.T) {
+	for _, service := range []string{"master", "nats-auth"} {
+		t.Run(service, func(t *testing.T) {
+			material := makeClientMaterialForService(t, "deployment-01", "master-01", service)
+			now := time.Now().UTC().Truncate(time.Second)
+			brokerChain := makeBrokerChainFromIssuer(
+				t, "deployment-01", "nats-01", material.issuer, material.issuerKey, now,
+			)
+			currentCRL := append([]byte(nil), material.crl...)
+			clientService := ""
+			if service != "master" {
+				clientService = service
+			}
+			tlsConfig, err := NewTLSConfig(Config{
+				DeploymentID: "deployment-01",
+				NodeID: "master-01",
+				ClientService: clientService,
+				ServerURL: "tls://192.0.2.10:4222",
+				ServerName: "nats.example.test",
+				BrokerIdentities: []string{"spiffe://euryphos/deployment-01/nats-01/nats"},
+				ClientCertificatePEM: material.certificate,
+				ClientPrivateKeyPEM: material.privateKey,
+				TrustedRootsPEM: material.roots,
+				ReadRevocationMaterial: func() ([]byte, []byte, error) {
+					return material.issuer, currentCRL, nil
+				},
+			})
+			if err != nil {
+				t.Fatalf("construct %s NATS TLS config with valid CRL: %v", service, err)
+			}
+			state := tls.ConnectionState{PeerCertificates: brokerChain}
+			if err := tlsConfig.VerifyConnection(state); err != nil {
+				t.Fatalf("valid %s NATS TLS identity and CRL were rejected: %v", service, err)
+			}
+
+			futureCRL, err := pki.CreateCertificateRevocationList(
+				material.issuer, material.issuerKey, nil, big.NewInt(2),
+				now.Add(10*time.Minute), now.Add(24*time.Hour),
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			invalidSignatureCRL := tamperNATSClientCRLSignature(t, material.crl)
+			cases := []struct {
+				name string
+				crl []byte
+			}{
+				{name: "missing", crl: nil},
+				{name: "future dated", crl: futureCRL},
+				{name: "invalid signature", crl: invalidSignatureCRL},
+			}
+			for _, tc := range cases {
+				t.Run(tc.name, func(t *testing.T) {
+					currentCRL = tc.crl
+					if err := tlsConfig.VerifyConnection(state); err == nil {
+						t.Fatalf("%s NATS TLS accepted %s CRL material", service, tc.name)
+					}
+				})
+			}
+		})
+	}
+}
+
+func tamperNATSClientCRLSignature(t *testing.T, crlPEM []byte) []byte {
+	t.Helper()
+	block, rest := pem.Decode(crlPEM)
+	if block == nil || block.Type != "X509 CRL" || len(block.Bytes) == 0 || len(rest) != 0 {
+		t.Fatal("test CRL PEM is not a single X509 CRL block")
+	}
+	der := append([]byte(nil), block.Bytes...)
+	der[len(der)-1] ^= 0x01
+	return pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: der})
+}
