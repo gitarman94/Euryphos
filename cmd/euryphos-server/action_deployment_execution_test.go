@@ -15,7 +15,7 @@ func TestActionDeploymentActivationDispatchesPinnedReadOnlyAction(t *testing.T) 
 	setQuestionTestDeviceToken(t, db, deviceID, token)
 	groupID := insertTargetTestGroup(t, db, "Action Deployment Fleet", "static")
 	addTargetTestMembership(t, db, groupID, deviceID)
-	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+	handler := securityHeaders(legacyAgentJobTestRoutes(&Server{db: db, testAdminToken: "admin-test-token"}))
 
 	var actionRevisionID string
 	if err := db.QueryRow("SELECT id FROM action_revisions WHERE action_id='patch.scan' AND revision_number=1").Scan(&actionRevisionID); err != nil {

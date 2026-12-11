@@ -21,6 +21,42 @@ import (
 	"time"
 )
 
+// legacyAgentJobTestRoutes exposes retired device Job HTTP handlers only to
+// tests that still exercise their shared SQL logic. Production routes do not
+// register these endpoints; Agents use authenticated per-device NATS instead.
+func legacyAgentJobTestRoutes(s *Server) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/", routes(s))
+	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", s.deviceAuth(s.nextJob))
+	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/accept", s.deviceAuth(s.acceptJob))
+	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/result", s.deviceAuth(s.jobResult))
+	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/progress", s.deviceAuth(s.jobProgress))
+	return mux
+}
+
+// recordNATSForceCancelResultForTest exercises the shared transactional result
+// recorder used by the authenticated NATS result handler without restoring an
+// Agent-facing HTTPS route.
+func recordNATSForceCancelResultForTest(t *testing.T, server *Server, result natsJobForceCancelResultMessage) (string, error) {
+	t.Helper()
+	if server == nil {
+		return "", errors.New("NATS Force Cancel result test requires a Server")
+	}
+	payload, err := json.Marshal(result)
+	if err != nil {
+		return "", err
+	}
+	request := httptest.NewRequest(http.MethodPost,
+		"http://nats.local/api/v1/devices/"+result.DeviceID+"/jobs/"+result.JobID+"/force-cancel-result",
+		bytes.NewReader(payload))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("User-Agent", "Euryphos Agent NATS Force Cancel test")
+	request.RemoteAddr = "127.0.0.1:4223"
+	request.SetPathValue("id", result.DeviceID)
+	request.SetPathValue("job", result.JobID)
+	return server.recordJobForceCancelResult(request.Context(), request, result)
+}
+
 func TestSystemInventoryPreservesLargeIntegerFacts(t *testing.T) {
 	db, err := openDatabase(filepath.Join(t.TempDir(), "numbers.db"))
 	if err != nil { t.Fatal(err) }
@@ -186,7 +222,7 @@ func TestSQLiteServerAgentProtocol(t *testing.T) {
 	}
 
 	server := &Server{db: db, testAdminToken: "admin-test-token", agentBootstrapTokenHash: hash("test-agent-bootstrap-token-0123456789")}
-	handler := securityHeaders(routes(server))
+	handler := securityHeaders(legacyAgentJobTestRoutes(server))
 		setupBody := `{"username":"test-admin","password":"correct-horse-battery"}`
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusConflict)
@@ -217,6 +253,12 @@ func TestSQLiteServerAgentProtocol(t *testing.T) {
 			`{"hostname":"blocked","os_family":"linux"}`, http.StatusNotFound)
 	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+enrollment.DeviceID+"/heartbeat", enrollment.DeviceToken,
 		`{"hostname":"test-linux","os_family":"linux","os_version":"Debian 13"}`, http.StatusOK)
+
+	// Agent Force Cancel control and outcome are NATS-only. These former
+	// device-authenticated HTTPS endpoints must remain absent.
+	performRequest(t, handler, http.MethodGet, "/api/v1/devices/"+enrollment.DeviceID+"/force-cancellations", enrollment.DeviceToken, "", http.StatusNotFound)
+	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+enrollment.DeviceID+"/jobs/33333333-3333-4333-8333-333333333333/force-cancel-result", enrollment.DeviceToken,
+		`{"claim_id":"44444444-4444-4444-8444-444444444444","status":"stopped"}`, http.StatusNotFound)
 	if _, err := db.Exec(`UPDATE devices SET local_ip='192.0.2.44', serial_number='SN-TEST-44', manufacturer='Example', model='Test VM', last_boot='2026-12-01T08:30:00Z' WHERE id=?`, enrollment.DeviceID); err != nil { t.Fatal(err) }
 	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+enrollment.DeviceID+"/inventory", enrollment.DeviceToken,
 		`{"category":"system","payload":{"cpu":"test-cpu","memory_bytes":8192},"observed_at":"2026-11-24T12:00:00Z"}`, http.StatusAccepted)
@@ -416,26 +458,24 @@ func TestJobClaimResolutionOnlyRetiresReclaimedUnstartedClaims(t *testing.T) {
 	defer cancel()
 	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
 
-	const jobID = "job-claim-resolution"
-	const deviceID = "device-claim-resolution"
+	const jobID = "55555555-5555-4555-8555-555555555555"
+	const deviceID = "22222222-2222-4222-8222-222222222222"
 	const claimID = "66666666-6666-4666-8666-666666666666"
 	const deviceToken = "claim-resolution-device-token"
 	seedOverdueJobAlertFixture(t, db, jobID, deviceID, "inventory.refresh", "{}", claimID, deviceToken)
 	if _, err := db.ExecContext(ctx, "UPDATE job_targets SET status='queued',claim_id=NULL,updated_at=CURRENT_TIMESTAMP WHERE job_id=? AND device_id=?", jobID, deviceID); err != nil {
 		t.Fatal(err)
 	}
-	handler := securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
-	path := "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/claims/"+claimID
-	unauthorized := performRequest(t, handler, http.MethodGet, path, "", "", http.StatusUnauthorized)
-	if strings.Contains(string(unauthorized), `"journal_action"`) {
-		t.Fatalf("claim-resolution route exposed device state without authentication: %s", unauthorized)
+	ack := resolveNATSJobClaimForTest(t, db, deviceID, jobID, claimID)
+	if !ack.Accepted || ack.JournalAction != "retire_if_not_started" {
+		t.Fatalf("reclaimed unstarted claim did not return restricted NATS retirement instruction: %+v", ack)
 	}
-	body := performRequest(t, handler, http.MethodGet, path, deviceToken, "", http.StatusOK)
-	if !strings.Contains(string(body), `"journal_action":"retire_if_not_started"`) {
-		t.Fatalf("reclaimed unstarted claim did not return restricted retirement instruction: %s", body)
+	var currentClaim sql.NullString
+	if err := db.QueryRowContext(ctx, "SELECT claim_id FROM job_targets WHERE job_id=? AND device_id=?", jobID, deviceID).Scan(&currentClaim); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(string(body), `"current_claim_id":""`) {
-		t.Fatalf("reclaimed claim response did not report the empty active claim: %s", body)
+	if currentClaim.Valid && currentClaim.String != "" {
+		t.Fatalf("reclaimed target retained active claim %q", currentClaim.String)
 	}
 }
 
@@ -451,7 +491,7 @@ func TestJobAlertQueueAcknowledgementAndHeartbeatRecovery(t *testing.T) {
 	const deviceID = "device-alert-ack"
 	const claimID = "22222222-2222-4222-8222-222222222222"
 	seedOverdueJobAlertFixture(t, db, jobID, deviceID, "inventory.refresh", "{}", claimID, "alert-token")
-	handler := securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token",jobStaleAfter:time.Minute}))
+	handler := securityHeaders(legacyAgentJobTestRoutes(&Server{db:db,testAdminToken:"admin-test-token",jobStaleAfter:time.Minute}))
 	alertID, gotClaimID, queue := requestJobAlertQueue(t, handler)
 	if gotClaimID != claimID || !strings.Contains(queue, "\"retry_allowed\":true") {
 		t.Fatalf("queue did not expose the active claim and safe retry classification: %s", queue)
@@ -476,7 +516,7 @@ func TestJobAlertQueueAcknowledgementAndHeartbeatRecovery(t *testing.T) {
 	}
 	// A new handler instance simulates a server process restart while SQLite
 	// retains the outstanding alert record.
-	restartedHandler := securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token",jobStaleAfter:time.Minute}))
+	restartedHandler := securityHeaders(legacyAgentJobTestRoutes(&Server{db:db,testAdminToken:"admin-test-token",jobStaleAfter:time.Minute}))
 	raw := performRequest(t, restartedHandler, http.MethodGet, "/api/v1/job-alerts?page=1&page_size=20",
 		"admin-test-token", "", http.StatusOK)
 	if !strings.Contains(string(raw), "\"total\":0") {
@@ -502,12 +542,12 @@ func TestJobAlertResolutionMarksOutcomeIndeterminateAndRejectsLateResult(t *test
 	defer cancel()
 	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
 
-	const jobID = "job-alert-indeterminate"
-	const deviceID = "device-alert-indeterminate"
+	const jobID = "77777777-7777-4777-8777-777777777777"
+	const deviceID = "88888888-8888-4888-8888-888888888888"
 	const claimID = "33333333-3333-4333-8333-333333333333"
 	const deviceToken = "indeterminate-device-token"
 	seedOverdueJobAlertFixture(t, db, jobID, deviceID, "inventory.refresh", "{}", claimID, deviceToken)
-	handler := securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token",jobStaleAfter:time.Minute}))
+	handler := securityHeaders(legacyAgentJobTestRoutes(&Server{db:db,testAdminToken:"admin-test-token",jobStaleAfter:time.Minute}))
 	alertID, _, _ := requestJobAlertQueue(t, handler)
 	body := "{\"decision\":\"mark_indeterminate\",\"expected_claim_id\":\"33333333-3333-4333-8333-333333333333\",\"reason\":\"Endpoint could not be reached; execution outcome cannot be verified.\",\"confirm\":true}"
 	performRequest(t, handler, http.MethodPost,
@@ -523,10 +563,9 @@ func TestJobAlertResolutionMarksOutcomeIndeterminateAndRejectsLateResult(t *test
 	lateResult := "{\"claim_id\":\"33333333-3333-4333-8333-333333333333\",\"status\":\"succeeded\",\"result\":{\"message\":\"late success\"}}"
 	performRequest(t, handler, http.MethodPost,
 		"/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/result", deviceToken, lateResult, http.StatusConflict)
-	resolution := performRequest(t, handler, http.MethodGet,
-		"/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/claims/"+claimID, deviceToken, "", http.StatusOK)
-	if !strings.Contains(string(resolution), "\"journal_action\":\"retire\"") {
-		t.Fatalf("explicit indeterminate decision did not authorize journal retirement: %s", resolution)
+	resolution := resolveNATSJobClaimForTest(t, db, deviceID, jobID, claimID)
+	if !resolution.Accepted || resolution.JournalAction != "retire" {
+		t.Fatalf("explicit indeterminate decision did not authorize NATS journal retirement: %+v", resolution)
 	}
 	var eventCount int
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM audit_log WHERE event_type='job.target.marked_indeterminate' AND target_id=?", jobID+"/"+deviceID).Scan(&eventCount); err != nil || eventCount != 1 {
@@ -545,12 +584,12 @@ func TestJobAlertRetryRequiresSafeActionAndStoppedConfirmation(t *testing.T) {
 	defer cancel()
 	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
 
-	const jobID = "job-alert-retry"
-	const deviceID = "device-alert-retry"
+	const jobID = "99999999-9999-4999-8999-999999999999"
+	const deviceID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	const claimID = "44444444-4444-4444-8444-444444444444"
 	const deviceToken = "retry-device-token"
 	seedOverdueJobAlertFixture(t, db, jobID, deviceID, "inventory.refresh", "{}", claimID, deviceToken)
-	handler := securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token",jobStaleAfter:time.Minute}))
+	handler := securityHeaders(legacyAgentJobTestRoutes(&Server{db:db,testAdminToken:"admin-test-token",jobStaleAfter:time.Minute}))
 	alertID, _, _ := requestJobAlertQueue(t, handler)
 	base := "{\"decision\":\"retry\",\"expected_claim_id\":\"44444444-4444-4444-8444-444444444444\",\"reason\":\"Confirmed the old worker process is no longer running.\"}"
 	performRequest(t, handler, http.MethodPost,
@@ -572,10 +611,9 @@ func TestJobAlertRetryRequiresSafeActionAndStoppedConfirmation(t *testing.T) {
 	lateResult := "{\"claim_id\":\"44444444-4444-4444-8444-444444444444\",\"status\":\"succeeded\",\"result\":{\"message\":\"late old result\"}}"
 	performRequest(t, handler, http.MethodPost,
 		"/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/result", deviceToken, lateResult, http.StatusConflict)
-	resolution := performRequest(t, handler, http.MethodGet,
-		"/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/claims/"+claimID, deviceToken, "", http.StatusOK)
-	if !strings.Contains(string(resolution), "\"journal_action\":\"retire\"") {
-		t.Fatalf("explicit retry decision did not authorize old journal retirement: %s", resolution)
+	resolution := resolveNATSJobClaimForTest(t, db, deviceID, jobID, claimID)
+	if !resolution.Accepted || resolution.JournalAction != "retire" {
+		t.Fatalf("explicit retry decision did not authorize old NATS journal retirement: %+v", resolution)
 	}
 	next := performRequest(t, handler, http.MethodGet,
 		"/api/v1/devices/"+deviceID+"/jobs/next", deviceToken, "", http.StatusOK)
@@ -607,7 +645,7 @@ func TestJobAlertRetryRejectsNonIdempotentActions(t *testing.T) {
 	const deviceID = "device-alert-no-retry"
 	const claimID = "55555555-5555-4555-8555-555555555555"
 	seedOverdueJobAlertFixture(t, db, jobID, deviceID, "device.reboot", "{}", claimID, "no-retry-device-token")
-	handler := securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token",jobStaleAfter:time.Minute}))
+	handler := securityHeaders(legacyAgentJobTestRoutes(&Server{db:db,testAdminToken:"admin-test-token",jobStaleAfter:time.Minute}))
 	alertID, _, queue := requestJobAlertQueue(t, handler)
 	if !strings.Contains(queue, "\"retry_allowed\":false") {
 		t.Fatalf("non-idempotent action was exposed as retryable: %s", queue)
@@ -640,7 +678,7 @@ func TestCreateJobRejectsOutOfScopeSoftwareDistribution(t *testing.T) {
 		"device-software-scope", "test-endpoint", "linux", "test", "approved"); err != nil {
 		t.Fatal(err)
 	}
-	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+	handler := securityHeaders(legacyAgentJobTestRoutes(&Server{db: db, testAdminToken: "admin-test-token"}))
 	for _, action := range []string{"software.install", "software.uninstall"} {
 		body := fmt.Sprintf(`{"action":%q,"device_ids":["device-software-scope"],"payload":{}}`, action)
 		raw := performRequest(t, handler, http.MethodPost, "/api/v1/jobs", "admin-test-token", body, http.StatusBadRequest)
@@ -706,7 +744,7 @@ func TestJobAPIReportsOverdueRunningTargetsWithoutChangingExecutionState(t *test
 		t.Fatalf("insert job targets: %v", err)
 	}
 
-	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token", jobStaleAfter: time.Minute}))
+	handler := securityHeaders(legacyAgentJobTestRoutes(&Server{db: db, testAdminToken: "admin-test-token", jobStaleAfter: time.Minute}))
 	list := performRequest(t, handler, http.MethodGet, "/api/v1/jobs?page=1&page_size=10", "admin-test-token", "", http.StatusOK)
 	if !strings.Contains(string(list), `"stale_running":1`) {
 		t.Fatalf("job list did not report exactly one overdue running target: %s", list)
@@ -758,7 +796,7 @@ func TestJobClaimsRejectStaleResultsAndAcceptDuplicateTerminalResults(t *testing
 		t.Fatalf("insert expired delivery claim: %v", err)
 	}
 
-	handler := securityHeaders(routes(&Server{db: db}))
+	handler := securityHeaders(legacyAgentJobTestRoutes(&Server{db: db}))
 	claimedBody := performRequest(t, handler, http.MethodGet,
 		"/api/v1/devices/"+deviceID+"/jobs/next", token, "", http.StatusOK)
 	var claimed struct {
@@ -934,7 +972,7 @@ func TestNextJobReclaimsExpiredReceiveAndDispatchesRunningJobs(t *testing.T) {
 		}
 	}
 
-	handler := securityHeaders(routes(&Server{db: db}))
+	handler := securityHeaders(legacyAgentJobTestRoutes(&Server{db: db}))
 	var expiredResponse struct {
 		Job *struct {
 			ID string `json:"id"`
@@ -996,7 +1034,7 @@ func TestGroupsUseDirectoryAndLinuxCompatibleAttributes(t *testing.T) {
 		"group-device","linux-workstation","linux","Debian 13","debian","active_directory","corp.example","Engineering/Linux","HQ")
 	if err != nil { t.Fatal(err) }
 	server := &Server{db:db,testAdminToken:"admin-test-token",onlineGrace:time.Minute}
-	handler := securityHeaders(routes(server))
+	handler := securityHeaders(legacyAgentJobTestRoutes(server))
 	raw := performRequest(t,handler,http.MethodPost,"/api/v1/groups","admin-test-token",
 		"{\"name\":\"Linux Directory Fleet\",\"group_type\":\"dynamic\",\"match_operator\":\"all\",\"rules\":[{\"field\":\"os_family\",\"operator\":\"eq\",\"value\":\"linux\"},{\"field\":\"directory_domain\",\"operator\":\"eq\",\"value\":\"corp.example\"},{\"field\":\"organizational_unit\",\"operator\":\"contains\",\"value\":\"Engineering\"},{\"field\":\"directory_site\",\"operator\":\"eq\",\"value\":\"HQ\"}]}",
 		http.StatusCreated)
@@ -1047,7 +1085,7 @@ func TestDuplicateMergePreservesAgentCredential(t *testing.T) {
 	if err:=(&Server{db:db}).recordDuplicateCandidates(ctx,tx,source);err!=nil { tx.Rollback();t.Fatal(err) }
 	if err:=tx.Commit();err!=nil { t.Fatal(err) }
 	server:=&Server{db:db,testAdminToken:"admin-test-token",onlineGrace:time.Minute}
-	handler:=securityHeaders(routes(server))
+	handler:=securityHeaders(legacyAgentJobTestRoutes(server))
 	candidates:=performRequest(t,handler,http.MethodGet,"/api/v1/devices/"+source+"/duplicates","admin-test-token","",http.StatusOK)
 	if !strings.Contains(string(candidates),canonical) { t.Fatalf("duplicate candidate not returned: %s",candidates) }
 	performRequest(t,handler,http.MethodPost,"/api/v1/devices/"+source+"/merge","admin-test-token",
@@ -1125,7 +1163,7 @@ func TestDuplicateDetectionFallsBackToSerialManufacturerModel(t *testing.T) {
 		t.Fatalf("serial fallback candidate not found: %v", err)
 	}
 	if matchedOn != "serial_manufacturer_model" { t.Fatalf("unexpected duplicate match reason: %q", matchedOn) }
-	handler := securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
+	handler := securityHeaders(legacyAgentJobTestRoutes(&Server{db:db,testAdminToken:"admin-test-token"}))
 	sourceView := performRequest(t,handler,http.MethodGet,"/api/v1/devices/serial-duplicate/duplicates","admin-test-token","",http.StatusOK)
 	if !strings.Contains(string(sourceView), `"merge_source_id":"serial-duplicate"`) ||
 		!strings.Contains(string(sourceView), `"merge_canonical_id":"serial-canonical"`) ||
@@ -1151,7 +1189,7 @@ func TestAdminSessionAuditSuccessAndFailure(t *testing.T) {
 	ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second)
 	defer cancel()
 	if err:=migrate(ctx,db);err!=nil { t.Fatal(err) }
-	handler:=securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
+	handler:=securityHeaders(legacyAgentJobTestRoutes(&Server{db:db,testAdminToken:"admin-test-token"}))
 		setupBody := `{"username":"audit-admin","password":"correct-horse-battery"}`
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
 	performRequest(t,handler,http.MethodPost,"/api/v1/auth/session","bad-token",`{"username":"audit-admin","password":"incorrect-password"}`,http.StatusUnauthorized)
@@ -1181,7 +1219,7 @@ func TestDynamicGroupMembershipRemovesWhenAttributeIsCleared(t *testing.T) {
 	}
 
 	server := &Server{db: db, testAdminToken: "admin-test-token"}
-	handler := securityHeaders(routes(server))
+	handler := securityHeaders(legacyAgentJobTestRoutes(server))
 	raw := performRequest(t, handler, http.MethodPost, "/api/v1/groups", "admin-test-token",
 		`{"name":"Linux Devices","group_type":"dynamic","match_operator":"all","rules":[{"field":"os_family","operator":"eq","value":"linux"}]}`,
 		http.StatusCreated)
@@ -1256,7 +1294,7 @@ func TestDynamicGroupUpdateAndGroupTargetedJobs(t *testing.T) {
 		('linux-1','linux-one','linux','approved'),
 		('windows-1','windows-one','windows','approved')`)
 	if err != nil { t.Fatal(err) }
-	handler := securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token",onlineGrace:time.Minute}))
+	handler := securityHeaders(legacyAgentJobTestRoutes(&Server{db:db,testAdminToken:"admin-test-token",onlineGrace:time.Minute}))
 
 	performRequest(t, handler, http.MethodPost, "/api/v1/groups", "admin-test-token",
 		`{"name":"Invalid Blank Rule","group_type":"dynamic","match_operator":"all","rules":[{"field":"os_family","operator":"eq","value":"   "}]}`,
@@ -1336,7 +1374,7 @@ func TestBrowserSessionRequiresCSRFAndSupportsConsole(t *testing.T) {
 	defer cancel()
 	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
 	server := &Server{db:db,testAdminToken:"admin-test-token",cookieSecure:false}
-	handler := securityHeaders(routes(server))
+	handler := securityHeaders(legacyAgentJobTestRoutes(server))
 
 	rootResponse := httptest.NewRecorder()
 	handler.ServeHTTP(rootResponse, httptest.NewRequest(http.MethodGet, "/", nil))
@@ -1492,7 +1530,7 @@ func TestAdminSessionPersistsAcrossDatabaseReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	handler := securityHeaders(routes(&Server{db: db, cookieSecure: false}))
+	handler := securityHeaders(legacyAgentJobTestRoutes(&Server{db: db, cookieSecure: false}))
 		setupBody := `{"username":"restart-admin","password":"restart-test-password"}`
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
 
@@ -1530,7 +1568,7 @@ func TestAdminSessionPersistsAcrossDatabaseReopen(t *testing.T) {
 	if err := migrate(ctx, restartedDB); err != nil {
 		t.Fatal(err)
 	}
-	restartedHandler := securityHeaders(routes(&Server{db: restartedDB, cookieSecure: false}))
+	restartedHandler := securityHeaders(legacyAgentJobTestRoutes(&Server{db: restartedDB, cookieSecure: false}))
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/groups", nil)
 	request.AddCookie(sessionCookie)
 	response := httptest.NewRecorder()
@@ -1551,7 +1589,7 @@ func TestStaticGroupMembershipAddAndRemove(t *testing.T) {
 		('device-a','workstation-a','windows','approved'),
 		('device-b','workstation-b','linux','approved')`)
 	if err != nil { t.Fatal(err) }
-	handler := securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
+	handler := securityHeaders(legacyAgentJobTestRoutes(&Server{db:db,testAdminToken:"admin-test-token"}))
 	raw := performRequest(t, handler, http.MethodPost, "/api/v1/groups", "admin-test-token",
 		`{"name":"Manually Selected","group_type":"static"}`, http.StatusCreated)
 	var group struct { ID int64 `json:"id"` }
@@ -1660,7 +1698,7 @@ func TestNetworkInventoryNormalizesDHCPAndDeviceDetailReturnsIt(t *testing.T) {
 		t.Fatalf("normalized network data mismatch: dhcp=%d server=%q lease=%q gateway=%q dns=%q",
 			dhcpEnabled,dhcpServer,lease,gateway,dns)
 	}
-	handler := securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
+	handler := securityHeaders(legacyAgentJobTestRoutes(&Server{db:db,testAdminToken:"admin-test-token"}))
 	detail := performRequest(t,handler,http.MethodGet,"/api/v1/devices/dhcp-device","admin-test-token","",http.StatusOK)
 	for _, expected := range []string{`"network_interfaces"`,`"dhcp_enabled":true`,`"dhcp_server":"192.168.50.1"`,`"dhcp_lease_expires":"2026-11-25T12:00:00Z"`,`"dhcp_lease_expiry_estimated":true`} {
 		if !strings.Contains(string(detail),expected) { t.Fatalf("device detail missing %s: %s",expected,detail) }
@@ -1752,7 +1790,7 @@ func TestStorageInventoryNormalizationDetailAndUnavailablePreservation(t *testin
 	if err:=db.QueryRow("SELECT count(*) FROM device_storage_volumes WHERE device_id='storage-device'").Scan(&volumeCount);err!=nil { t.Fatal(err) }
 	if diskCount!=1 || volumeCount!=2 { t.Fatalf("unavailable collection erased known storage: disks=%d volumes=%d",diskCount,volumeCount) }
 
-	handler:=securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
+	handler:=securityHeaders(legacyAgentJobTestRoutes(&Server{db:db,testAdminToken:"admin-test-token"}))
 	detail:=performRequest(t,handler,http.MethodGet,"/api/v1/devices/storage-device","admin-test-token","",http.StatusOK)
 	for _,expected:=range []string{`"storage_disks"`,`"storage_volumes"`,`"model":"Example NVMe"`,`"mount_point":"/data"`,`"is_read_only":true`} {
 		if !strings.Contains(string(detail),expected) { t.Fatalf("device detail missing %s: %s",expected,detail) }
@@ -1812,7 +1850,7 @@ func TestServicesInventoryNormalizationAndUnavailablePreservation(t *testing.T) 
 	var count int
 	if err:=db.QueryRow("SELECT count(*) FROM device_services WHERE device_id='service-device'").Scan(&count);err!=nil { t.Fatal(err) }
 	if count!=2 { t.Fatalf("unavailable collection erased known services: count=%d",count) }
-	handler:=securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
+	handler:=securityHeaders(legacyAgentJobTestRoutes(&Server{db:db,testAdminToken:"admin-test-token"}))
 	detail:=performRequest(t,handler,http.MethodGet,"/api/v1/devices/service-device","admin-test-token","",http.StatusOK)
 	for _,expected:=range []string{`"services"`,`"ssh.service"`,`"OpenSSH server"`,`"start_type":"disabled"`} {
 		if !strings.Contains(string(detail),expected) { t.Fatalf("device detail missing %s: %s",expected,detail) }
@@ -2109,7 +2147,7 @@ func TestAdministratorCanResetAnotherAdministratorsPassword(t *testing.T) {
 	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
 
 		server := &Server{db: db, testAdminToken: "test-admin-token"}
-	handler := securityHeaders(routes(server))
+	handler := securityHeaders(legacyAgentJobTestRoutes(server))
 	setupBody := `{"username":"first-admin","password":"first-admin-password"}`
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
 
@@ -2156,7 +2194,7 @@ func TestMaintenanceAccountRoleAndEnableLifecycle(t *testing.T) {
 	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
 
 	server := &Server{db: db, testAdminToken: "maintenance-admin-token"}
-	handler := securityHeaders(routes(server))
+	handler := securityHeaders(legacyAgentJobTestRoutes(server))
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "",
 		`{"username":"primary-maintainer","password":"primary-maintainer-password"}`, http.StatusOK)
 
@@ -3185,7 +3223,7 @@ func TestAgentEnrollmentHTTPRouteRemoved(t *testing.T) {
 	defer cancel()
 	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
 
-	handler := securityHeaders(routes(&Server{db: db}))
+	handler := securityHeaders(legacyAgentJobTestRoutes(&Server{db: db}))
 	performRequest(t, handler, http.MethodPost, "/api/v1/enrollment",
 		"test-agent-bootstrap-token-0123456789",
 		`{"hostname":"blocked-host","os_family":"linux","os_version":"Debian 13"}`,
@@ -3203,7 +3241,7 @@ func TestJobResultAcceptsIndeterminateCrashRecoveryOutcome(t *testing.T) {
 	defer cancel()
 	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
 	if _, err := db.Exec("INSERT INTO devices(id,status,token_hash,os_family) VALUES('device-indeterminate','approved',?,'linux')", hash("device-indeterminate-token")); err != nil { t.Fatal(err) }
-	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+	handler := securityHeaders(legacyAgentJobTestRoutes(&Server{db: db, testAdminToken: "admin-test-token"}))
 	created := performRequest(t, handler, http.MethodPost, "/api/v1/jobs", "admin-test-token",
 		`{"action":"inventory.refresh","device_ids":["device-indeterminate"]}`, http.StatusAccepted)
 	var job struct { JobID string `json:"job_id"` }
@@ -3264,7 +3302,7 @@ func TestJobResultRejectsDelayedResultFromPreviousClaimAfterRetry(t *testing.T) 
 		jobID, deviceID, currentClaim); err != nil {
 		t.Fatal(err)
 	}
-	handler := securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
+	handler := securityHeaders(legacyAgentJobTestRoutes(&Server{db:db,testAdminToken:"admin-test-token"}))
 	path := "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/result"
 	late := `{"claim_id":"`+oldClaim+`","status":"succeeded","result":{"message":"late attempt one"}}`
 	body := performRequest(t, handler, http.MethodPost, path, deviceToken, late, http.StatusConflict)
@@ -3328,7 +3366,8 @@ func TestJobForceCancelPersistsOutboxAndWaitsForAgentConfirmation(t *testing.T) 
 	if _,err:=db.ExecContext(ctx,"INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'running')",jobID,"patch.install","{}");err!=nil{t.Fatal(err)}
 	if _,err:=db.ExecContext(ctx,"INSERT INTO job_targets(job_id,device_id,status,claim_id) VALUES(?,?,'running',?)",jobID,onlineID,onlineClaim);err!=nil{t.Fatal(err)}
 	if _,err:=db.ExecContext(ctx,"INSERT INTO job_targets(job_id,device_id,status) VALUES(?,?,'queued')",jobID,offlineID);err!=nil{t.Fatal(err)}
-	handler:=securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token",onlineGrace:time.Minute}))
+	server:=&Server{db:db,testAdminToken:"admin-test-token",onlineGrace:time.Minute}
+	handler:=securityHeaders(legacyAgentJobTestRoutes(server))
 	created:=performRequest(t,handler,http.MethodPost,"/api/v1/jobs/"+jobID+"/force-cancel","admin-test-token",`{"reason":"Operator requested cancellation during incident response."}`,http.StatusAccepted)
 	var responseBody struct{RequestID string `json:"request_id"`;Status string `json:"status"`;TargetCount int `json:"target_count"`}
 	if err:=json.Unmarshal(created,&responseBody);err!=nil{t.Fatal(err)}
@@ -3345,43 +3384,34 @@ func TestJobForceCancelPersistsOutboxAndWaitsForAgentConfirmation(t *testing.T) 
 	var outboxCount int
 	if err:=db.QueryRowContext(ctx,"SELECT count(*) FROM nats_message_outbox WHERE job_id=? AND message_type=?",jobID,natsJobForceCancelType).Scan(&outboxCount);err!=nil{t.Fatal(err)}
 	if outboxCount!=2{t.Fatalf("Force cancel outbox rows=%d, want 2 (including offline retry)",outboxCount)}
-	queue := performRequest(t, handler, http.MethodGet, "/api/v1/devices/"+offlineID+"/force-cancellations", offlineToken, "", http.StatusOK)
-	var reconnectQueue struct {
-		Items []natsJobForceCancelMessage `json:"items"`
-		Count int                        `json:"count"`
-	}
-	if err := json.Unmarshal(queue, &reconnectQueue); err != nil {
-		t.Fatalf("decode offline Force cancel reconnect queue: %v; body=%s", err, queue)
-	}
-	if reconnectQueue.Count != 1 || len(reconnectQueue.Items) != 1 {
-		t.Fatalf("offline Force cancel was not retained for reconnect: %s", queue)
-	}
-	offlineControl := reconnectQueue.Items[0]
-	if err := validateNATSJobForceCancelMessage(offlineControl); err != nil {
-		t.Fatalf("offline reconnect queue returned an invalid control envelope: %v", err)
-	}
-	if offlineControl.ProtocolVersion != natsWorkMessageVersion ||
-		offlineControl.Type != natsJobForceCancelType ||
-		offlineControl.RequestID != responseBody.RequestID ||
-		offlineControl.JobID != jobID ||
-		offlineControl.DeviceID != offlineID ||
-		offlineControl.ClaimID != "" {
-		t.Fatalf("offline Force cancel reconnect envelope has incorrect identity: %+v", offlineControl)
-	}
-	var offlineOutboxPayload string
+	var offlineOutboxPayload, offlineOutboxSubject, offlineOutboxStatus string
+	var offlinePublishAttempts int
 	if err := db.QueryRowContext(ctx,
-		"SELECT payload_json FROM nats_message_outbox WHERE job_id=? AND device_id=? AND message_type=?",
+		"SELECT payload_json,subject,status,publish_attempts FROM nats_message_outbox WHERE job_id=? AND device_id=? AND message_type=?",
 		jobID, offlineID, natsJobForceCancelType,
-	).Scan(&offlineOutboxPayload); err != nil {
-		t.Fatalf("load offline Force cancel outbox payload: %v", err)
+	).Scan(&offlineOutboxPayload, &offlineOutboxSubject, &offlineOutboxStatus, &offlinePublishAttempts); err != nil {
+		t.Fatalf("load offline NATS Force Cancel outbox row: %v", err)
 	}
-	expectedOfflineControl, err := decodeNATSJobForceCancelMessage([]byte(offlineOutboxPayload))
+	expectedOfflineSubject, err := natsJobForceCancelSubject(offlineID)
 	if err != nil {
-		t.Fatalf("decode offline Force cancel outbox payload: %v", err)
+		t.Fatal(err)
 	}
-	if offlineControl != expectedOfflineControl {
-		t.Fatalf("HTTPS reconnect payload differs from canonical NATS outbox payload: got=%+v want=%+v", offlineControl, expectedOfflineControl)
+	offlineControl, err := decodeNATSJobForceCancelMessage([]byte(offlineOutboxPayload))
+	if err != nil {
+		t.Fatalf("decode offline NATS Force Cancel outbox payload: %v", err)
 	}
+	if err := validateNATSJobForceCancelMessage(offlineControl); err != nil {
+		t.Fatalf("offline NATS outbox returned an invalid control envelope: %v", err)
+	}
+	if offlineOutboxStatus != "pending" || offlinePublishAttempts != 0 ||
+		offlineOutboxSubject != expectedOfflineSubject ||
+		offlineControl.RequestID != responseBody.RequestID ||
+		offlineControl.JobID != jobID || offlineControl.DeviceID != offlineID ||
+		offlineControl.ClaimID != "" {
+		t.Fatalf("offline Force Cancel NATS outbox row does not preserve the reconnect control: status=%q attempts=%d subject=%q control=%+v",
+			offlineOutboxStatus, offlinePublishAttempts, offlineOutboxSubject, offlineControl)
+	}
+	performRequest(t, handler, http.MethodGet, "/api/v1/devices/"+offlineID+"/force-cancellations", offlineToken, "", http.StatusNotFound)
 	next:=performRequest(t,handler,http.MethodGet,"/api/v1/devices/"+offlineID+"/jobs/next",offlineToken,"",http.StatusOK)
 	if !strings.Contains(string(next),`"job":null`){t.Fatalf("Agent claimed ordinary work while Force cancel was outstanding: %s",next)}
 	duplicate:=performRequest(t,handler,http.MethodPost,"/api/v1/jobs/"+jobID+"/force-cancel","admin-test-token",`{"reason":"A different retry reason must not replace the original request."}`,http.StatusOK)
@@ -3392,10 +3422,8 @@ func TestJobForceCancelPersistsOutboxAndWaitsForAgentConfirmation(t *testing.T) 
 		MessageID:messageID,RequestID:responseBody.RequestID,JobID:jobID,ClaimID:onlineClaim,
 		DeviceID:onlineID,Outcome:"stopped",Detail:"The managed process group was terminated.",ReportedAt:time.Now().UTC(),
 	}
-	resultBytes,err:=encodeNATSJobForceCancelResult(result);if err!=nil{t.Fatal(err)}
-	path:="/api/v1/devices/"+onlineID+"/jobs/"+jobID+"/force-cancel-result"
-	accepted:=performRequest(t,handler,http.MethodPost,path,onlineToken,string(resultBytes),http.StatusOK)
-	if !strings.Contains(string(accepted),`"status":"requested"`){t.Fatalf("request must remain open while offline device is pending: %s",accepted)}
+	acceptedStatus,err:=recordNATSForceCancelResultForTest(t,server,result)
+	if err!=nil||acceptedStatus!="requested"{t.Fatalf("request must remain open while offline device is pending: status=%q err=%v",acceptedStatus,err)}
 	var jobTargetStatus,jobTargetError,forceStatus string
 	if err:=db.QueryRowContext(ctx,"SELECT status,error FROM job_targets WHERE job_id=? AND device_id=?",jobID,onlineID).Scan(&jobTargetStatus,&jobTargetError);err!=nil{t.Fatal(err)}
 	if jobTargetStatus!="cancelled"||jobTargetError!="force_cancelled"{t.Fatalf("Agent-confirmed stop not applied: %q/%q",jobTargetStatus,jobTargetError)}
@@ -3404,11 +3432,15 @@ func TestJobForceCancelPersistsOutboxAndWaitsForAgentConfirmation(t *testing.T) 
 	var outboxStatus string
 	if err:=db.QueryRowContext(ctx,"SELECT status FROM nats_message_outbox WHERE message_id=?",messageID).Scan(&outboxStatus);err!=nil{t.Fatal(err)}
 	if outboxStatus!="acknowledged"{t.Fatalf("control outbox status=%q, want acknowledged",outboxStatus)}
-	duplicateResult:=performRequest(t,handler,http.MethodPost,path,onlineToken,string(resultBytes),http.StatusOK)
-	if !strings.Contains(string(duplicateResult),`"status":"already_recorded"`){t.Fatalf("duplicate outcome was not idempotent: %s",duplicateResult)}
+	duplicateStatus,err:=recordNATSForceCancelResultForTest(t,server,result)
+	if err!=nil||duplicateStatus!="already_recorded"{t.Fatalf("duplicate outcome was not idempotent: status=%q err=%v",duplicateStatus,err)}
 	stale:=result;stale.MessageID="66666666-6666-4666-8666-666666666666";stale.ClaimID="77777777-7777-4777-8777-777777777777"
-	staleBytes,err:=encodeNATSJobForceCancelResult(stale);if err!=nil{t.Fatal(err)}
-	performRequest(t,handler,http.MethodPost,path,onlineToken,string(staleBytes),http.StatusConflict)
+	if _,err:=recordNATSForceCancelResultForTest(t,server,stale);err==nil {
+		t.Fatal("stale Force Cancel result was accepted")
+	}else{
+		var conflict *forceCancelHTTPError
+		if !errors.As(err,&conflict)||conflict.status!=http.StatusConflict{t.Fatalf("stale Force Cancel result error=%v, want claim-conflict",err)}
+	}
 }
 
 func TestJobForceCancelRejectsAlreadyCompletedInstruction(t *testing.T) {
@@ -3421,7 +3453,7 @@ func TestJobForceCancelRejectsAlreadyCompletedInstruction(t *testing.T) {
 	if _,err:=db.ExecContext(ctx,"INSERT INTO devices(id,status,token_hash,hostname,last_seen) VALUES(?,'approved',?,?,'')",deviceID,hash("terminal-force-token"),"terminal-host");err!=nil{t.Fatal(err)}
 	if _,err:=db.ExecContext(ctx,"INSERT INTO jobs(id,action,payload,status) VALUES(?,?,?,'completed')",jobID,"inventory.refresh","{}");err!=nil{t.Fatal(err)}
 	if _,err:=db.ExecContext(ctx,"INSERT INTO job_targets(job_id,device_id,status,claim_id) VALUES(?,?,'succeeded',?)",jobID,deviceID,"44444444-4444-4444-8444-444444444444");err!=nil{t.Fatal(err)}
-	handler:=securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
+	handler:=securityHeaders(legacyAgentJobTestRoutes(&Server{db:db,testAdminToken:"admin-test-token"}))
 	performRequest(t,handler,http.MethodPost,"/api/v1/jobs/"+jobID+"/force-cancel","admin-test-token",`{"reason":"Too late"}`,http.StatusConflict)
 	var requests int
 	if err:=db.QueryRowContext(ctx,"SELECT count(*) FROM job_force_cancel_requests WHERE job_id=?",jobID).Scan(&requests);err!=nil{t.Fatal(err)}
@@ -3435,7 +3467,7 @@ func TestJobForceCancelIndeterminateRequiresConfirmedStop(t *testing.T) {
 	defer db.Close()
 	ctx,cancel:=context.WithTimeout(context.Background(),15*time.Second);defer cancel()
 	if err:=migrate(ctx,db);err!=nil{t.Fatal(err)}
-	handler:=securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
+	server:=&Server{db:db}
 	cases:=[]struct{
 		jobID,deviceID,requestID,messageID,claimID,token string
 		outcome,wantTarget,wantForce,wantRequest string
@@ -3463,9 +3495,7 @@ func TestJobForceCancelIndeterminateRequiresConfirmedStop(t *testing.T) {
 			ClaimID:item.claimID,DeviceID:item.deviceID,Outcome:item.outcome,
 			Detail:"Test Force cancel outcome",ReportedAt:time.Now().UTC(),
 		}
-		resultBytes,err:=encodeNATSJobForceCancelResult(result);if err!=nil{t.Fatal(err)}
-		path:="/api/v1/devices/"+item.deviceID+"/jobs/"+item.jobID+"/force-cancel-result"
-		performRequest(t,handler,http.MethodPost,path,item.token,string(resultBytes),http.StatusOK)
+		if _,err:=recordNATSForceCancelResultForTest(t,server,result);err!=nil{t.Fatalf("record NATS Force Cancel outcome %q: %v",item.outcome,err)}
 		var targetStatus,forceStatus,requestStatus,outboxStatus string
 		if err:=db.QueryRowContext(ctx,"SELECT status FROM job_targets WHERE job_id=? AND device_id=?",item.jobID,item.deviceID).Scan(&targetStatus);err!=nil{t.Fatal(err)}
 		if err:=db.QueryRowContext(ctx,"SELECT status FROM job_force_cancel_targets WHERE request_id=? AND device_id=?",item.requestID,item.deviceID).Scan(&forceStatus);err!=nil{t.Fatal(err)}
@@ -3477,3 +3507,38 @@ func TestJobForceCancelIndeterminateRequiresConfirmedStop(t *testing.T) {
 		}
 	}
 }
+
+
+// TestAgentJobHTTPRoutesRemoved ensures device Job transport is NATS-only.
+// The legacy handlers remain callable internally by NATS request processors,
+// but no Agent-facing HTTP route may expose claim, acceptance, result or progress.
+func TestAgentJobHTTPRoutesRemoved(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "agent-job-http-routes-disabled.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+
+	handler := securityHeaders(routes(&Server{db: db}))
+	const deviceID = "22222222-2222-4222-8222-222222222222"
+	const jobID = "33333333-3333-4333-8333-333333333333"
+	const claimID = "44444444-4444-4444-8444-444444444444"
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/api/v1/devices/" + deviceID + "/jobs/next"},
+		{http.MethodPost, "/api/v1/devices/" + deviceID + "/jobs/" + jobID + "/accept"},
+		{http.MethodPost, "/api/v1/devices/" + deviceID + "/jobs/" + jobID + "/result"},
+		{http.MethodPost, "/api/v1/devices/" + deviceID + "/jobs/" + jobID + "/progress"},
+		{http.MethodGet, "/api/v1/devices/" + deviceID + "/jobs/" + jobID + "/claims/" + claimID},
+	} {
+		performRequest(t, handler, tc.method, tc.path, "retired-agent-token", "", http.StatusNotFound)
+	}
+}
+

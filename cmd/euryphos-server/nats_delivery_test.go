@@ -153,6 +153,32 @@ func TestEnqueueNATSWorkAvailableMessagesIsAtomicWithJobTargets(t *testing.T) {
 }
 
 
+func TestNATSWorkReceiptAckContractIsStrictAndCorrelated(t *testing.T) {
+	ack := natsWorkReceiptAck{
+		ProtocolVersion: natsWorkMessageVersion, Type: natsWorkReceiptAckType,
+		MessageID: "11111111-1111-4111-8111-111111111111",
+		JobID: "22222222-2222-4222-8222-222222222222",
+		DeviceID: "33333333-3333-4333-8333-333333333333",
+		Accepted: true, Status: "acknowledged",
+	}
+	payload, err := encodeNATSWorkReceiptAck(ack)
+	if err != nil {
+		t.Fatalf("encode valid NATS work receipt acknowledgement: %v", err)
+	}
+	var decoded natsWorkReceiptAck
+	if err := json.Unmarshal(payload, &decoded); err != nil || decoded != ack {
+		t.Fatalf("decoded work receipt acknowledgement = %+v err=%v", decoded, err)
+	}
+	ack.Status = "already_acknowledged"
+	if _, err := encodeNATSWorkReceiptAck(ack); err != nil {
+		t.Fatalf("encode idempotent work receipt acknowledgement: %v", err)
+	}
+	ack.Accepted = false
+	if _, err := encodeNATSWorkReceiptAck(ack); err == nil {
+		t.Fatal("negative work receipt acknowledgement was encoded as success")
+	}
+}
+
 func TestNATSWorkReceiptAcknowledgesOnlyMatchingOutboxMessage(t *testing.T) {
 	db, err := openDatabase(filepath.Join(t.TempDir(), "nats-receipts.db"))
 	if err != nil { t.Fatal(err) }
@@ -192,6 +218,11 @@ func TestNATSWorkReceiptAcknowledgesOnlyMatchingOutboxMessage(t *testing.T) {
 	server.handleNATSWorkReceipt(&nats.Msg{Subject: wrongSubject, Data: payload})
 	if err := db.QueryRowContext(ctx, "SELECT status FROM nats_message_outbox WHERE message_id=?", messageID).Scan(&status); err != nil { t.Fatal(err) }
 	if status != "pending" { t.Fatalf("wrong-subject receipt changed status to %q", status) }
+
+	if _, err := db.ExecContext(ctx, "UPDATE nats_message_outbox SET status='pending',acknowledged_at=NULL WHERE message_id=?", messageID); err != nil { t.Fatal(err) }
+	server.handleNATSWorkReceipt(&nats.Msg{Subject: expectedSubject, Reply: "_INBOX.invalid.reply", Data: payload})
+	if err := db.QueryRowContext(ctx, "SELECT status FROM nats_message_outbox WHERE message_id=?", messageID).Scan(&status); err != nil { t.Fatal(err) }
+	if status != "pending" { t.Fatalf("invalid reply subject receipt changed status to %q", status) }
 }
 
 

@@ -330,8 +330,9 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	bootstrapTokenHash := hash(bootstrapToken)
 	deviceIssuer := func(deviceID string, csrPEM []byte, issuedAt time.Time) ([]byte, error) {
 		identity := pki.Identity{Purpose: pki.PurposeEndpointDevice, Service: "agent", NodeID: deviceID}
-		leafPEM, err := pki.IssueServiceCertificate(
-			intermediateCertificate, intermediateRequest.PrivateKeyPEM, csrPEM, identity, issuedAt,
+		leafPEM, err := pki.IssueServiceCertificateWithLifetime(
+			intermediateCertificate, intermediateRequest.PrivateKeyPEM, csrPEM, identity,
+			issuedAt, defaultEndpointDeviceCertificateLifetime,
 		)
 		if err != nil {
 			return nil, err
@@ -572,9 +573,11 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("successful Agent enrollment left %d unconsumed bootstrap sessions", remainingSessions)
 	}
 
-	// The NATS authorization diagnostic also refreshes the signed device
-	// CRL. Give it a short-lived, independently CA-verified mTLS endpoint,
-	// then restore the original NATS-only Agent config before normal runtime.
+	// The authorization diagnostic refreshes the signed device CRL through
+	// the existing mTLS endpoint. Keep that endpoint available to this runtime
+	// test: NATS CRL distribution remains a tracked #173 migration gap. The
+	// test issuer below uses the production 365-day endpoint certificate
+	// lifetime so automatic renewal cannot interrupt the NATS receipt exercise.
 	crlServer := httptest.NewUnstartedServer(deviceMTLSRoutes(server))
 	crlServerCertificate, err := tls.X509KeyPair(serverChain, serverRequest.PrivateKeyPEM)
 	if err != nil {
@@ -600,6 +603,9 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	var crlDiagnosticConfig map[string]any
 	if err := json.Unmarshal(originalAgentConfig, &crlDiagnosticConfig); err != nil {
 		t.Fatalf("decode Agent config before CRL diagnostic: %v", err)
+	}
+	if agentAPIURL, ok := crlDiagnosticConfig["agent_api_url"].(string); ok && agentAPIURL != "" {
+		t.Fatalf("baseline Agent config is not NATS-only: agent_api_url=%q", agentAPIURL)
 	}
 	crlDiagnosticConfig["agent_api_url"] = crlServer.URL
 	crlDiagnosticConfig["server_ca_file"] = rootsPath
@@ -1053,17 +1059,19 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 			natsLastSeen, natsFirstConnected, natsLastConnected, agentRuntimeOutput.String())
 	}
 
-	// Remove the Master receipt consumer before dispatch. The Agent's receipt
-	// publish will therefore be lost by Core NATS after its encrypted inbox
-	// commit; the SQL outbox must remain unacknowledged until the Agent restarts.
+	// Keep the complete Agent results consumer active. Only suppress the
+	// work-receipt reply after its SQL commit, modelling a lost response without
+	// disabling device heartbeat, Policy sync, Job claims or other result ACKs.
 	if server.natsReceiptSubscription == nil {
-		t.Fatal("Master receipt subscription handle was not retained")
+		t.Fatal("Master results subscription handle was not retained")
 	}
-	if err := server.natsReceiptSubscription.Unsubscribe(); err != nil {
-		t.Fatalf("disable Master work-receipt consumption: %v", err)
-	}
-	if err := masterConnection.FlushTimeout(2 * time.Second); err != nil {
-		t.Fatalf("confirm Master receipt consumer is disabled: %v", err)
+	var dropWorkReceiptReply atomic.Bool
+	dropWorkReceiptReply.Store(true)
+	server.natsWorkReceiptReplyOverride = func(message *nats.Msg, payload []byte) error {
+		if dropWorkReceiptReply.Load() {
+			return nil // SQL is committed; deliberately lose this one reply.
+		}
+		return message.Respond(payload)
 	}
 
 	// Persist a per-device notification in the same SQL transaction as its job.
@@ -1094,12 +1102,14 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 	agentStateDBPath := filepath.Join(agentDir, "agent-state.db")
-	waitForNATSOutboxPublished(t, db, outboxJobID, outboxMessageID, 1, 12*time.Second)
-	waitForAgentNATSInboxEntry(t, agentStateDBPath, "nats_inbox:"+outboxMessageID, 12*time.Second)
+	waitForNATSOutboxPublishedOrAcknowledged(t, db, outboxJobID, outboxMessageID, 1, 12*time.Second)
+	waitForAgentNATSInboxEntry(t, agentStateDBPath, "nats_inbox:"+outboxMessageID, natsOutboxRetryDelay+10*time.Second, &agentRuntimeOutput, &brokerOutput)
+	waitForNATSOutboxAcknowledgement(t, db, outboxJobID, outboxMessageID, 1, 12*time.Second)
+	waitForAgentOutput(t, &agentRuntimeOutput, "work receipt retry deferred", agentRuntimeWait, 8*time.Second)
 
-	// The application receipt was dropped because the Master consumer was
-	// disabled. The same outbox row stays published, and its encrypted Agent
-	// inbox entry must survive a real process shutdown and restart.
+	// The Server has committed the receipt but its response was deliberately
+	// dropped. The Agent must retain the encrypted entry across process restart
+	// and recover it with an idempotent already_acknowledged ACK.
 	if err := agentRuntimeCommand.Process.Signal(os.Interrupt); err != nil {
 		t.Fatalf("signal Agent process before lost-receipt restart: %v", err)
 	}
@@ -1132,6 +1142,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("close Agent state database inspection handle: %v", err)
 	}
 
+	dropWorkReceiptReply.Store(false)
 	processRestartOutputOffset := len(agentRuntimeOutput.String())
 	agentRuntimeCommand = exec.Command(agentBinary, "--config", agentConfigPath)
 	agentRuntimeCommand.Env = environmentWithOverrides(natsEnvironment)
@@ -1145,33 +1156,15 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	waitForAgentOutputAfter(t, &agentRuntimeOutput, processRestartOutputOffset,
 		[]string{"device certificate session connected"}, agentRuntimeWait, 15*time.Second)
 
-	// Restore application receipt handling only after the restarted Agent has
-	// subscribed. Requeue the same stable outbox message so the Agent's
-	// PutJSONIfAbsent path detects the prior encrypted inbox event and re-acks.
-	receiptSubscription, err := masterConnection.Subscribe(natsDeviceSubjectRoot+"*.results", server.handleNATSWorkReceipt)
-	if err != nil {
-		t.Fatalf("restore Master NATS receipt subscription: %v", err)
-	}
-	if err := masterConnection.FlushTimeout(2 * time.Second); err != nil {
-		_ = receiptSubscription.Unsubscribe()
-		t.Fatalf("confirm Master receipt subscription is restored: %v", err)
-	}
-	server.natsReceiptSubscription = receiptSubscription
-
-	// The Server-side row is deliberately returned to its pre-receipt state
-	// only after the restarted Agent is subscribed. This represents a lost
-	// application receipt while preserving the stable event ID and encrypted
-	// inbox record from the prior process.
-	if _, err := db.ExecContext(dbCtx, `UPDATE nats_message_outbox
-		SET status='pending',last_published_at=NULL,acknowledged_at=NULL,
-			updated_at=datetime('now','-20 seconds')
-		WHERE message_id=?`, outboxMessageID); err != nil {
-		t.Fatalf("simulate unpersisted NATS work receipt: %v", err)
-	}
-	waitForNATSOutboxAcknowledgement(t, db, outboxJobID, outboxMessageID, 2, 12*time.Second)
+	// The results subscription never went offline. Once the restarted Agent
+	// has its own certificate-authenticated session, it retries the retained
+	// receipt; the Server returns already_acknowledged for the committed row.
+	waitForNATSOutboxAcknowledgement(t, db, outboxJobID, outboxMessageID, 1, 12*time.Second)
+	waitForAgentNATSInboxAbsence(t, agentStateDBPath, inboxStateKey, 12*time.Second)
 
 	// The replay used the existing encrypted inbox row rather than inserting
-	// another entry. The duplicate is acknowledged after restart.
+	// another entry. The Agent retires that row only after the Server's
+	// correlated request/reply confirms the SQL outbox receipt commit.
 	agentStateDB, err = sql.Open("sqlite", agentStateDBPath)
 	if err != nil {
 		t.Fatalf("reopen Agent inbox database after replay: %v", err)
@@ -1182,9 +1175,9 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		_ = agentStateDB.Close()
 		t.Fatalf("verify deduplicated inbox entry after Agent restart: %v", err)
 	}
-	if inboxEntries != 1 {
+	if inboxEntries != 0 {
 		_ = agentStateDB.Close()
-		t.Fatalf("Agent inbox entry count after replay=%d, want exactly 1", inboxEntries)
+		t.Fatalf("Agent inbox entry count after Server receipt ACK=%d, want 0", inboxEntries)
 	}
 	if err := agentStateDB.Close(); err != nil {
 		t.Fatalf("close Agent state database after replay check: %v", err)
@@ -1219,7 +1212,11 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	); err != nil {
 		t.Fatalf("persist live Policy-sync wake outbox event: %v", err)
 	}
-	waitForAgentNATSInboxEntry(t, agentStateDBPath, "nats_inbox:"+policyWake.MessageID, 12*time.Second)
+	// The Agent's ordinary cycle may sync and retire a Policy wake entry
+	// before the test can observe it in SQLite. The correlated wake receipt is
+	// emitted only after the Agent has persisted the event in its encrypted
+	// inbox, so the durable Server outbox acknowledgement is the race-free
+	// proof of the persist-before-ack contract.
 	policyWakeDeadline := time.Now().Add(12 * time.Second)
 	for time.Now().Before(policyWakeDeadline) {
 		var wakeStatus string
@@ -1449,13 +1446,14 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	// A fast application receipt can win the race against the dispatcher's
 	// post-flush SQL update. In that case the row is already acknowledged and
 	// publish_attempts may remain zero; the stable identity and terminal
-	// acknowledgement are the authoritative recovery evidence.
+	// acknowledgement are the authoritative recovery evidence. The Agent
+	// retires its encrypted work inbox only after this committed receipt ACK.
 	if replayMessageID != masterRestartMessageID || replaySubject != masterRestartSubject ||
 		replayPayload != masterRestartPayload || replayStatus != "acknowledged" || replayAttempts > 1 {
 		t.Fatalf("Master restart outbox replay changed identity/state: id=%q subject=%q status=%q attempts=%d",
 			replayMessageID,replaySubject,replayStatus,replayAttempts)
 	}
-	waitForAgentNATSInboxEntry(t,agentStateDBPath,"nats_inbox:"+masterRestartMessageID,2*time.Second)
+	waitForAgentNATSInboxAbsence(t,agentStateDBPath,"nats_inbox:"+masterRestartMessageID,5*time.Second)
 
 	// Exercise the terminal-result request/reply with the enrolled endpoint's
 	// actual device certificate. The Server routes it through jobResult, so
@@ -1808,24 +1806,23 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 
 	// The earlier replay and broker-restart checks deliberately run without a
-	// functioning HTTPS API. Now restart the Agent once with a valid, CA-verified
-	// test API so the Force Cancel test can exercise its normal heartbeat and
-	// reconciliation cycle without changing those prior test expectations.
+	// functioning HTTPS API. Now restart the Agent once with the minimal CA-verified
+	// test API required by inventory, CRL and the still-transitional ordinary Job
+	// result/progress paths. Force Cancel itself is delivered and acknowledged by NATS.
 	if err := agentRuntimeCommand.Process.Signal(os.Interrupt); err != nil {
-		t.Fatalf("stop Agent before enabling Force Cancel API: %v", err)
+		t.Fatalf("stop Agent before enabling the remaining test API: %v", err)
 	}
 	select {
 	case err := <-agentRuntimeWait:
 		if err != nil {
-			t.Fatalf("Agent did not stop before Force Cancel API setup: %v\\n%s", err, agentRuntimeOutput.String())
+			t.Fatalf("Agent did not stop before test API setup: %v\\n%s", err, agentRuntimeOutput.String())
 		}
 	case <-time.After(10 * time.Second):
 		_ = agentRuntimeCommand.Process.Kill()
-		t.Fatal("Agent did not stop before Force Cancel API setup")
+		t.Fatal("Agent did not stop before test API setup")
 	}
 
 	var allowJobClaims atomic.Bool
-	var allowForceCancelPoll atomic.Bool
 	configManager, err := NewConfigManager(dbCtx, db)
 	if err != nil { t.Fatalf("initialize integration Server settings: %v", err) }
 	server.config = configManager
@@ -1834,14 +1831,6 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	// real Agent must use its versioned NATS check-in for ongoing presence.
 	apiMux.HandleFunc("POST /api/v1/devices/{id}/inventory", server.deviceMTLSAuth(server.inventory))
 	apiMux.HandleFunc("GET /api/v1/devices/{id}/identity/revocation-list", server.deviceMTLSAuth(server.deviceCertificateRevocationList))
-	apiMux.HandleFunc("GET /api/v1/devices/{id}/force-cancellations", server.deviceMTLSAuth(func(w http.ResponseWriter, r *http.Request) {
-		if !allowForceCancelPoll.Load() {
-			write(w, http.StatusOK, response{"items": []any{}})
-			return
-		}
-		server.deviceForceCancellations(w, r)
-	}))
-	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/force-cancel-result", server.deviceMTLSAuth(server.jobForceCancelResult))
 	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/result", server.deviceMTLSAuth(server.jobResult))
 	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/progress", server.deviceMTLSAuth(server.jobProgress))
 	apiMux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", server.deviceMTLSAuth(func(w http.ResponseWriter, r *http.Request) {
@@ -1921,7 +1910,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	agentRuntimeCommand.Stdout = &agentRuntimeOutput
 	agentRuntimeCommand.Stderr = &agentRuntimeOutput
 	if err := agentRuntimeCommand.Start(); err != nil {
-		t.Fatalf("restart Agent with authenticated Force Cancel API: %v", err)
+		t.Fatalf("restart Agent with authenticated test API: %v", err)
 	}
 	agentRuntimeWait = make(chan error, 1)
 	go func() { agentRuntimeWait <- agentRuntimeCommand.Wait() }()
@@ -1929,7 +1918,6 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		[]string{"device certificate session connected"}, agentRuntimeWait, 15*time.Second)
 
 	allowJobClaims.Store(false)
-	allowForceCancelPoll.Store(true)
 
 	// Exercise the paired Force Cancel path against the actual Agent process,
 	// authenticated per-device NATS session, durable Server outbox and
@@ -2056,7 +2044,6 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 	// The following active-process cancellation must be driven by its NATS
 	// control message, not the HTTPS reconciliation fallback.
-	allowForceCancelPoll.Store(false)
 
 	// Earlier outbox/restart fixtures deliberately remain queued so they can
 	// exercise broker behavior. Retire only those per-device queued fixtures
@@ -2129,8 +2116,8 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	// Disconnect the broker while the Agent still owns the active process
 	// tree. Persist the Force Cancel request while both the Agent and Master
 	// are disconnected; its SQL outbox row must remain pending until NATS
-	// reconnects. Force Cancel polling is disabled above, so only the replayed
-	// device-scoped NATS control message can stop this active process.
+	// reconnects. No Agent-facing Force Cancel HTTPS route is registered, so only
+	// the replayed device-scoped NATS control message can stop this active process.
 	if err := command.Process.Kill(); err != nil {
 		t.Fatalf("stop NATS broker with active Agent process: %v", err)
 	}
@@ -2392,7 +2379,29 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 
 
 
-func waitForAgentNATSInboxEntry(t *testing.T, databasePath, stateKey string, timeout time.Duration) {
+func waitForAgentNATSInboxAbsence(t *testing.T, databasePath, stateKey string, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		db, err := sql.Open("sqlite", databasePath)
+		if err != nil {
+			t.Fatalf("open Agent inbox database while waiting for receipt ACK cleanup: %v", err)
+		}
+		var count int
+		err = db.QueryRow("SELECT count(*) FROM encrypted_state WHERE state_key=?", stateKey).Scan(&count)
+		_ = db.Close()
+		if err != nil {
+			t.Fatalf("inspect Agent inbox while waiting for receipt ACK cleanup: %v", err)
+		}
+		if count == 0 {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatalf("Agent encrypted inbox entry %q remained after the Server receipt ACK", stateKey)
+}
+
+func waitForAgentNATSInboxEntry(t *testing.T, databasePath, stateKey string, timeout time.Duration, diagnostics ...*lockedTestBuffer) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	var lastErr error
@@ -2423,10 +2432,23 @@ func waitForAgentNATSInboxEntry(t *testing.T, databasePath, stateKey string, tim
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	if len(diagnostics) > 0 {
+		var output strings.Builder
+		for index, diagnostic := range diagnostics {
+			if diagnostic == nil {
+				continue
+			}
+			if index > 0 {
+				output.WriteString("\\n---\\n")
+			}
+			output.WriteString(diagnostic.String())
+		}
+		t.Fatalf("Agent did not durably store encrypted inbox entry %q in %s: %v\\nDiagnostics:\\n%s", stateKey, databasePath, lastErr, output.String())
+	}
 	t.Fatalf("Agent did not durably store encrypted inbox entry %q in %s: %v", stateKey, databasePath, lastErr)
 }
 
-func waitForNATSOutboxPublished(t *testing.T, db *sql.DB, jobID, messageID string, minimumAttempts int, timeout time.Duration) {
+func waitForNATSOutboxPublishedOrAcknowledged(t *testing.T, db *sql.DB, jobID, messageID string, minimumAttempts int, timeout time.Duration) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
@@ -2436,11 +2458,15 @@ func waitForNATSOutboxPublished(t *testing.T, db *sql.DB, jobID, messageID strin
 			"SELECT status,publish_attempts FROM nats_message_outbox WHERE message_id=? AND job_id=?",
 			messageID, jobID,
 		).Scan(&status, &attempts)
-		if err == nil && status == "published" && attempts >= minimumAttempts {
+		// A fast Agent can persist the inbox event and commit its correlated
+		// receipt before the dispatcher's post-flush UPDATE marks the outbox
+		// row published. In that valid ordering the row goes directly from
+		// pending to acknowledged and publish_attempts can remain zero.
+		if err == nil && status == "acknowledged" {
 			return
 		}
-		if err == nil && status == "acknowledged" {
-			t.Fatalf("outbox message %s was acknowledged while the Master receipt consumer was disabled", messageID)
+		if err == nil && status == "published" && attempts >= minimumAttempts {
+			return
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -2450,7 +2476,7 @@ func waitForNATSOutboxPublished(t *testing.T, db *sql.DB, jobID, messageID strin
 		"SELECT status,publish_attempts FROM nats_message_outbox WHERE message_id=? AND job_id=?",
 		messageID, jobID,
 	).Scan(&status, &attempts)
-	t.Fatalf("outbox did not remain published without a receipt: status=%q attempts=%d err=%v", status, attempts, err)
+	t.Fatalf("NATS outbox message was neither published nor application-acknowledged: status=%q attempts=%d err=%v", status, attempts, err)
 }
 
 func waitForNATSOutboxAcknowledgement(
@@ -2459,6 +2485,7 @@ func waitForNATSOutboxAcknowledgement(
 	jobID, messageID string,
 	minimumAttempts int,
 	timeout time.Duration,
+	diagnostics ...*lockedTestBuffer,
 ) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
@@ -2484,6 +2511,19 @@ func waitForNATSOutboxAcknowledgement(
 		"SELECT status,publish_attempts FROM nats_message_outbox WHERE message_id=? AND job_id=?",
 		messageID, jobID,
 	).Scan(&status, &attempts)
+	if len(diagnostics) > 0 {
+		var output strings.Builder
+		for index, diagnostic := range diagnostics {
+			if diagnostic == nil {
+				continue
+			}
+			if index > 0 {
+				output.WriteString("\\n---\\n")
+			}
+			output.WriteString(diagnostic.String())
+		}
+		t.Fatalf("NATS outbox message was not application-acknowledged: status=%q attempts=%d err=%v\\nDiagnostics:\\n%s", status, attempts, err, output.String())
+	}
 	t.Fatalf("NATS outbox message was not application-acknowledged: status=%q attempts=%d err=%v", status, attempts, err)
 }
 
@@ -2577,6 +2617,9 @@ func environmentWithOverrides(overrides map[string]string) []string {
 			values[key] = value
 		}
 	}
+	// The NATS integration must not inherit an operator/runner mTLS API URL.
+	// The CRL diagnostic opts in explicitly through its temporary config file.
+	delete(values, "EURYPHOS_AGENT_API_URL")
 	for key, value := range overrides {
 		values[key] = value
 	}

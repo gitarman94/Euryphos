@@ -22,6 +22,7 @@ const (
 	natsWorkMessageVersion      = 1
 	natsWorkAvailableType       = "work_available"
 	natsWorkReceiptType         = "work_received"
+	natsWorkReceiptAckType      = "work_received_ack"
 	natsJobResultType           = "job_result"
 	natsJobResultAckType        = "job_result_ack"
 	natsJobHeartbeatType        = "job_heartbeat"
@@ -250,6 +251,30 @@ type natsWorkReceipt struct {
 	JobID           string    `json:"job_id"`
 	DeviceID        string    `json:"device_id"`
 	ReceivedAt      time.Time `json:"received_at"`
+}
+
+type natsWorkReceiptAck struct {
+	ProtocolVersion int    `json:"protocol_version"`
+	Type            string `json:"type"`
+	MessageID       string `json:"message_id"`
+	JobID           string `json:"job_id"`
+	DeviceID        string `json:"device_id"`
+	Accepted        bool   `json:"accepted"`
+	Status          string `json:"status"`
+}
+
+// encodeNATSWorkReceiptAck builds the correlated acknowledgement sent only
+// after the Server commits the durable outbox receipt.
+func encodeNATSWorkReceiptAck(ack natsWorkReceiptAck) ([]byte, error) {
+	if ack.ProtocolVersion != natsWorkMessageVersion || ack.Type != natsWorkReceiptAckType ||
+		!natsMessageUUIDPattern.MatchString(ack.MessageID) ||
+		!natsMessageUUIDPattern.MatchString(ack.JobID) ||
+		!natsDeviceSubjectTokenPattern.MatchString(ack.DeviceID) ||
+		!ack.Accepted ||
+		(ack.Status != "acknowledged" && ack.Status != "already_acknowledged") {
+		return nil, errors.New("NATS work receipt acknowledgement is invalid")
+	}
+	return json.Marshal(ack)
 }
 
 // encodeNATSWorkReceipt encodes a receipt for a work notification.
@@ -1423,6 +1448,15 @@ func (s *Server) handleNATSWorkReceipt(message *nats.Msg) {
 		s.processNATSJobClaimRequest(message, request)
 		return
 	}
+	if header.Type == natsJobClaimResolutionRequestType {
+		request, err := decodeNATSJobClaimResolutionRequest(message.Data)
+		if err != nil {
+			log.Printf("reject malformed Agent NATS Job claim-resolution request: %v", err)
+			return
+		}
+		s.processNATSJobClaimResolutionRequest(message, request)
+		return
+	}
 	if header.Type == natsJobStartedType {
 		started, err := decodeNATSJobStarted(message.Data)
 		if err != nil {
@@ -1464,6 +1498,10 @@ func (s *Server) handleNATSWorkReceipt(message *nats.Msg) {
 		log.Printf("reject Agent NATS work receipt on mismatched subject %q", message.Subject)
 		return
 	}
+ 	if message.Reply != "" && !validNATSAgentReplySubject(message.Reply) {
+		log.Printf("reject Agent NATS work receipt with an invalid reply subject %q", message.Reply)
+		return
+	}
 	updatedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	result, err := s.db.Exec(
 		"UPDATE nats_message_outbox SET status='acknowledged',acknowledged_at=?,updated_at=?,last_error='' WHERE message_id=? AND job_id=? AND device_id=? AND message_type=? AND status IN ('pending','published')",
@@ -1478,16 +1516,45 @@ func (s *Server) handleNATSWorkReceipt(message *nats.Msg) {
 		log.Printf("inspect Agent NATS work receipt %s update: %v", receipt.MessageID, err)
 		return
 	}
+	ackStatus := "acknowledged"
 	if rows == 0 {
 		var status string
 		if err := s.db.QueryRow(
 			"SELECT status FROM nats_message_outbox WHERE message_id=? AND job_id=? AND device_id=? AND message_type=?",
 			receipt.MessageID, receipt.JobID, receipt.DeviceID, natsWorkAvailableType,
 		).Scan(&status); err == nil && status == "acknowledged" {
-			return // idempotent duplicate receipt
+			ackStatus = "already_acknowledged"
+		} else {
+			log.Printf("ignore unmatched Agent NATS work receipt %s for device %s", receipt.MessageID, receipt.DeviceID)
+			return
 		}
-		log.Printf("ignore unmatched Agent NATS work receipt %s for device %s", receipt.MessageID, receipt.DeviceID)
-		return
+	}
+	// Legacy NATS-only Agents publish receipts without a reply subject. Continue
+	// recording those receipts during a rolling upgrade; newer Agents use
+	// request/reply and retire their encrypted inbox only after this response.
+	if message.Reply != "" {
+		ackPayload, err := encodeNATSWorkReceiptAck(natsWorkReceiptAck{
+			ProtocolVersion: natsWorkMessageVersion,
+			Type: natsWorkReceiptAckType,
+			MessageID: receipt.MessageID,
+			JobID: receipt.JobID,
+			DeviceID: receipt.DeviceID,
+			Accepted: true,
+			Status: ackStatus,
+		})
+		if err != nil {
+			log.Printf("encode Agent NATS work receipt acknowledgement %s: %v", receipt.MessageID, err)
+			return
+		}
+		if s.natsWorkReceiptReplyOverride != nil {
+			if err := s.natsWorkReceiptReplyOverride(message, ackPayload); err != nil {
+				log.Printf("test work-receipt reply override for %s: %v", receipt.MessageID, err)
+			}
+			return
+		}
+		if err := message.Respond(ackPayload); err != nil {
+			log.Printf("respond to Agent NATS work receipt %s: %v", receipt.MessageID, err)
+		}
 	}
 }
 

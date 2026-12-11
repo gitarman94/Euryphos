@@ -77,7 +77,7 @@ func prepareIndeterminateRetryTarget(t *testing.T, action string) (*sql.DB, http
 	insertTargetTestDevice(t, db, deviceID, "approved", "")
 	setTargetTestOSFamily(t, db, deviceID, "linux")
 	setQuestionTestDeviceToken(t, db, deviceID, deviceToken)
-	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+	handler := securityHeaders(legacyAgentJobTestRoutes(&Server{db: db, testAdminToken: "admin-test-token"}))
 	jobID := createRetryTestJob(t, handler, action, deviceID)
 	claimID := claimRetryTestJob(t, handler, deviceID, deviceToken, jobID)
 	reportRetryTestJobResult(t, handler, deviceID, deviceToken, jobID, claimID, "indeterminate")
@@ -109,7 +109,7 @@ func TestRetryIndeterminateJobTargetIsTargetedAndUsesFreshClaim(t *testing.T) {
 		setTargetTestOSFamily(t, db, device.id, "linux")
 		setQuestionTestDeviceToken(t, db, device.id, device.token)
 	}
-	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+	handler := securityHeaders(legacyAgentJobTestRoutes(&Server{db: db, testAdminToken: "admin-test-token"}))
 	jobID := createRetryTestJob(t, handler, "inventory.refresh", deviceA, deviceB)
 	oldClaimA := claimRetryTestJob(t, handler, deviceA, tokenA, jobID)
 	oldClaimB := claimRetryTestJob(t, handler, deviceB, tokenB, jobID)
@@ -167,11 +167,9 @@ func TestRetryIndeterminateJobTargetIsTargetedAndUsesFreshClaim(t *testing.T) {
 			notificationCount, peerNotificationCount, notificationStatus, notificationType)
 	}
 
-	oldClaimResolution := performRequest(t, handler, http.MethodGet,
-		"/api/v1/devices/"+deviceA+"/jobs/"+jobID+"/claims/"+oldClaimA,
-		tokenA, "", http.StatusOK)
-	if !strings.Contains(string(oldClaimResolution), `"journal_action":"retire"`) {
-		t.Fatalf("old indeterminate claim was not retired: %s", oldClaimResolution)
+	oldClaimResolution := resolveNATSJobClaimForTest(t, db, deviceA, jobID, oldClaimA)
+	if !oldClaimResolution.Accepted || oldClaimResolution.JournalAction != "retire" {
+		t.Fatalf("old indeterminate claim was not retired over NATS: %+v", oldClaimResolution)
 	}
 	next := performRequest(t, handler, http.MethodGet,
 		"/api/v1/devices/"+deviceA+"/jobs/next", tokenA, "", http.StatusOK)

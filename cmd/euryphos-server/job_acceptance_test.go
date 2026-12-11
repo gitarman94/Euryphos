@@ -46,7 +46,7 @@ func newJobAcceptanceTestDB(t *testing.T) (*sql.DB, http.Handler) {
 		db.Close()
 		t.Fatalf("migrate job-acceptance database: %v", err)
 	}
-	return db, securityHeaders(routes(&Server{db: db}))
+	return db, securityHeaders(legacyAgentJobTestRoutes(&Server{db: db}))
 }
 
 func TestJobAcceptanceIsClaimBoundDurableAndIdempotent(t *testing.T) {

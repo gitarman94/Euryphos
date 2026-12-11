@@ -100,21 +100,38 @@ func TestP74DeviceCredentialsCannotCrossDeviceBoundaries(t *testing.T) {
 		path   string
 		body   string
 	}{
-		{http.MethodGet, "/api/v1/devices/" + deviceB + "/jobs/next", ""},
 		{http.MethodPost, "/api/v1/devices/" + deviceB + "/heartbeat", "{\"hostname\":\"forged-host\"}"},
 		{http.MethodPost, "/api/v1/devices/" + deviceB + "/inventory", "{\"category\":\"system\",\"payload\":{\"hostname\":\"forged-host\"}}"},
-		{http.MethodPost, "/api/v1/devices/" + deviceB + "/jobs/" + jobID + "/accept", "{\"claim_id\":\"" + claimID + "\",\"acceptance_id\":\"22222222-2222-4222-8222-222222222222\",\"accepted_at\":\"2026-12-10T00:00:00Z\"}"},
-		{http.MethodGet, "/api/v1/devices/" + deviceB + "/jobs/" + jobID + "/claims/" + claimID, ""},
-		{http.MethodPost, "/api/v1/devices/" + deviceB + "/jobs/" + jobID + "/result", "{\"claim_id\":\"" + claimID + "\",\"status\":\"succeeded\"}"},
-		{http.MethodPost, "/api/v1/devices/" + deviceB + "/jobs/" + jobID + "/progress", "{\"claim_id\":\"" + claimID + "\",\"sequence\":1,\"stage\":\"running\"}"},
-		{http.MethodGet, "/api/v1/devices/" + deviceB + "/force-cancellations", ""},
-		{http.MethodPost, "/api/v1/devices/" + deviceB + "/jobs/" + jobID + "/force-cancel-result", "{\"protocol_version\":1}"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
 			performRequest(t, handler, tc.method, tc.path, tokenA, tc.body, http.StatusUnauthorized)
 		})
 	}
+
+	// Agent Job claim, acceptance, progress and result are NATS-only. The
+	// retired device-authenticated HTTP endpoints must not remain registered.
+	for _, retiredPath := range []string{
+		"/api/v1/devices/" + deviceB + "/jobs/next",
+		"/api/v1/devices/" + deviceB + "/jobs/" + jobID + "/accept",
+		"/api/v1/devices/" + deviceB + "/jobs/" + jobID + "/result",
+		"/api/v1/devices/" + deviceB + "/jobs/" + jobID + "/progress",
+	} {
+		performRequest(t, handler, http.MethodGet, retiredPath, tokenA, "", http.StatusNotFound)
+	}
+	// Claim retirement decisions are available only on authenticated NATS
+	// request/reply; the former Agent device-mTLS route must remain absent.
+	performRequest(t, handler, http.MethodGet,
+		"/api/v1/devices/"+deviceB+"/jobs/"+jobID+"/claims/"+claimID,
+		tokenA, "", http.StatusNotFound)
+
+	// Agent Force Cancel queue and result operations are NATS-only now. Their
+	// former HTTPS routes must be absent rather than device-authenticated.
+	performRequest(t, handler, http.MethodGet,
+		"/api/v1/devices/"+deviceB+"/force-cancellations", tokenA, "", http.StatusNotFound)
+	performRequest(t, handler, http.MethodPost,
+		"/api/v1/devices/"+deviceB+"/jobs/"+jobID+"/force-cancel-result",
+		tokenA, `{"protocol_version":1}`, http.StatusNotFound)
 
 	var status string
 	var attempts int

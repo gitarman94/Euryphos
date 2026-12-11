@@ -16,7 +16,7 @@ func TestQuestionDeploymentActivationUsesPinnedInventoryDispatch(t *testing.T) {
 	setQuestionTestDeviceToken(t, db, deviceID, token)
 	groupID := insertTargetTestGroup(t, db, "Question Deployment Fleet", "static")
 	addTargetTestMembership(t, db, groupID, deviceID)
-	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+	handler := securityHeaders(legacyAgentJobTestRoutes(&Server{db: db, testAdminToken: "admin-test-token"}))
 
 	questionID, questionRevisionID := createInventoryQuestionForDispatchTest(t, handler,
 		`{"kind":"inventory","fields":["hostname","manufacturer","free_bytes"]}`)
