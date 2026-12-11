@@ -206,16 +206,22 @@ jobs:
             test -s euryphos-linux-arm64.tar.gz
             test -s euryphos-linux-amd64.rpm
             test -s euryphos-linux-arm64.rpm
-            rpm -qp --qf '%{NAME} %{ARCH}\n' euryphos-linux-amd64.rpm | grep -Fxq 'euryphos x86_64'
-            rpm -qp --qf '%{NAME} %{ARCH}\n' euryphos-linux-arm64.rpm | grep -Fxq 'euryphos aarch64'
+            rpm -qp --qf '%{NAME} %{ARCH}\n' euryphos-linux-amd64.rpm > amd64-rpm-identity.txt
+            rpm -qp --qf '%{NAME} %{ARCH}\n' euryphos-linux-arm64.rpm > arm64-rpm-identity.txt
+            grep -Fx 'euryphos x86_64' amd64-rpm-identity.txt >/dev/null
+            grep -Fx 'euryphos aarch64' arm64-rpm-identity.txt >/dev/null
             test -z "$(rpm -qp --scripts euryphos-linux-amd64.rpm)"
             test -z "$(rpm -qp --triggerscripts euryphos-linux-amd64.rpm)"
-            tar -tzf euryphos-linux-amd64.tar.gz | grep -Fxq './euryphos-pki'
-            tar -tzf euryphos-linux-arm64.tar.gz | grep -Fxq './euryphos-pki'
-            tar -tzf euryphos-linux-amd64.tar.gz | grep -Fxq './euryphos-nats.service'
-            tar -tzf euryphos-linux-arm64.tar.gz | grep -Fxq './euryphos-nats.service'
-            rpm -qlp euryphos-linux-amd64.rpm | grep -Fxq '/usr/share/euryphos/selinux/euryphos.pp'
-            rpm -qlp euryphos-linux-arm64.rpm | grep -Fxq '/usr/share/euryphos/selinux/euryphos.pp'
+            tar -tzf euryphos-linux-amd64.tar.gz > amd64-archive-list.txt
+            tar -tzf euryphos-linux-arm64.tar.gz > arm64-archive-list.txt
+            grep -Fx './euryphos-pki' amd64-archive-list.txt >/dev/null
+            grep -Fx './euryphos-pki' arm64-archive-list.txt >/dev/null
+            grep -Fx './euryphos-nats.service' amd64-archive-list.txt >/dev/null
+            grep -Fx './euryphos-nats.service' arm64-archive-list.txt >/dev/null
+            rpm -qlp euryphos-linux-amd64.rpm > amd64-rpm-files.txt
+            rpm -qlp euryphos-linux-arm64.rpm > arm64-rpm-files.txt
+            grep -Fx '/usr/share/euryphos/selinux/euryphos.pp' amd64-rpm-files.txt >/dev/null
+            grep -Fx '/usr/share/euryphos/selinux/euryphos.pp' arm64-rpm-files.txt >/dev/null
             test "$(tar -xOzf euryphos-linux-amd64.tar.gz ./euryphos-selinux.pp | wc -c)" -gt 0
             test "$(tar -xOzf euryphos-linux-arm64.tar.gz ./euryphos-selinux.pp | wc -c)" -gt 0
           )
