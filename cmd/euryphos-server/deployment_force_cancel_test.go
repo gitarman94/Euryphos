@@ -315,10 +315,6 @@ func TestQuestionDeploymentCancellationWaitsForAgentConfirmation(t *testing.T) {
 		DeviceID: deviceID, Outcome: "stopped", Detail: "Agent confirmed the Question Job stopped.",
 		ReportedAt: time.Now().UTC(),
 	}
-	resultBody, err := json.Marshal(stopped)
-	if err != nil {
-		t.Fatal(err)
-	}
 	confirmedStatus, err := recordNATSForceCancelResultForTest(t, server, stopped)
 	if err != nil || confirmedStatus != "completed" {
 		t.Fatalf("Question NATS Force Cancel confirmation status=%q err=%v", confirmedStatus, err)
