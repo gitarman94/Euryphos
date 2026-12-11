@@ -258,6 +258,7 @@ func (s *Server) activateDeviceCertificateRotation(w http.ResponseWriter, r *htt
 		"fingerprint_sha256": candidateFingerprint,
 		"serial_number": candidateSerial,
 		"rollback_deadline": deadline,
+		"transport": deviceCertificateRotationAuditTransport(r),
 	}); err != nil {
 		rotationAPIError(w, http.StatusInternalServerError, "audit_write_failed")
 		return
@@ -356,6 +357,7 @@ func (s *Server) rollbackDeviceCertificateRotation(w http.ResponseWriter, r *htt
 		"previous_fingerprint_sha256": previousFingerprint,
 		"fingerprint_sha256": candidateFingerprint,
 		"reason": reason,
+		"transport": deviceCertificateRotationAuditTransport(r),
 	}); err != nil {
 		rotationAPIError(w, http.StatusInternalServerError, "audit_write_failed")
 		return
@@ -368,7 +370,7 @@ func (s *Server) rollbackDeviceCertificateRotation(w http.ResponseWriter, r *htt
 }
 
 // finalizeDeviceCertificateRotation closes the overlap after the Agent has
-// verified both its new HTTPS and NATS identities. CA-signed CRL mutation is
+// verified its replacement device identity over NATS. CA-signed CRL mutation is
 // deliberately separate and remains owned by the privileged PKI workflow.
 func (s *Server) finalizeDeviceCertificateRotation(w http.ResponseWriter, r *http.Request) {
 	rotationID, _, ok := decodeDeviceCertificateRotationRequest(w, r)
@@ -422,6 +424,7 @@ func (s *Server) finalizeDeviceCertificateRotation(w http.ResponseWriter, r *htt
 	if err := auditEvent(r.Context(), tx, r, "device", deviceID, "device.certificate.renewal.finalized", "success", "device_certificate_rotation", rotationID, map[string]any{
 		"fingerprint_sha256": candidateFingerprint,
 		"finalized_at": now,
+		"transport": deviceCertificateRotationAuditTransport(r),
 	}); err != nil {
 		rotationAPIError(w, http.StatusInternalServerError, "audit_write_failed")
 		return
