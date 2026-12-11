@@ -230,3 +230,14 @@ The authoritative standards register must be reviewed at each release. Initial r
 
 **Threat context:** AI-assisted cryptanalysis and quantum computing increase the urgency to migrate, but public claims about an immediately practical break of deployed RSA/ECC or standardized PQC must be evaluated against independently reviewed evidence. NIST's 2026 statement reports confidence in its PQC standards while calling for accelerated migration and continued reassessment. The architecture must be adaptable as evidence and standards evolve.
 
+
+
+## PQC implementation sequence — P0 / Server issue #183
+
+The owner-approved PQC-first direction is now an active, phased engineering work item: [Server #183](https://github.com/gitarman94/Euryphos/issues/183). Both Server and Agent declare Go 1.27.0 with toolchain 1.27.4. Go's standard library now provides hybrid ML-KEM TLS key exchanges and ML-DSA support in X.509/TLS, so a first transport proof is feasible without immediately introducing a separate cryptography library.
+
+**First increment: hybrid TLS key establishment.** Inventory every TLS endpoint and confirm the actual NATS broker version, build Go toolchain and TLS termination path. Prove TLS 1.3 hybrid ML-KEM negotiation across the Agent's WSS/TCP 443 connection to the broker, with observable negotiated-group evidence, explicit PQ-required policy, downgrade rejection, reconnect/restart/certificate-rotation/CRL regression tests and Linux/Windows resource measurements. The NATS broker runtime is a separate dependency from the Go toolchain used to build the Server and Agent; do not assume it inherits their crypto/tls capabilities.
+
+**Second increment: PQ signatures and identity.** Evaluate ML-DSA X.509 issuance, validation, CRL signing/verification, renewal/rollback, recovery trust and update/package signing. Separately resolve NATS NKEY/JWT's Ed25519-based identity-signature dependency. Hybrid TLS key exchange protects negotiated session keys but does not convert device certificate signatures or NATS NKEY/JWT signatures to PQ signatures.
+
+This is a P0 security architecture and production-readiness gate, not a blocker for independent inventory, dashboard, group, typed-instruction or patching development. Any change to TLS, PKI, identity, trust, signing or persisted key formats must respect #183. Do not migrate live certificate hierarchies or replace NATS identity mechanisms until interoperability, rollback and recovery have been demonstrated. No compliance or FIPS validation is implied by Go API availability.
