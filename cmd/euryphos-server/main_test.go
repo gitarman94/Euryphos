@@ -217,6 +217,12 @@ func TestSQLiteServerAgentProtocol(t *testing.T) {
 			`{"hostname":"blocked","os_family":"linux"}`, http.StatusNotFound)
 	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+enrollment.DeviceID+"/heartbeat", enrollment.DeviceToken,
 		`{"hostname":"test-linux","os_family":"linux","os_version":"Debian 13"}`, http.StatusOK)
+
+	// Agent Force Cancel control and outcome are NATS-only. These former
+	// device-authenticated HTTPS endpoints must remain absent.
+	performRequest(t, handler, http.MethodGet, "/api/v1/devices/"+enrollment.DeviceID+"/force-cancellations", enrollment.DeviceToken, "", http.StatusNotFound)
+	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+enrollment.DeviceID+"/jobs/33333333-3333-4333-8333-333333333333/force-cancel-result", enrollment.DeviceToken,
+		`{"claim_id":"44444444-4444-4444-8444-444444444444","status":"stopped"}`, http.StatusNotFound)
 	if _, err := db.Exec(`UPDATE devices SET local_ip='192.0.2.44', serial_number='SN-TEST-44', manufacturer='Example', model='Test VM', last_boot='2026-12-01T08:30:00Z' WHERE id=?`, enrollment.DeviceID); err != nil { t.Fatal(err) }
 	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+enrollment.DeviceID+"/inventory", enrollment.DeviceToken,
 		`{"category":"system","payload":{"cpu":"test-cpu","memory_bytes":8192},"observed_at":"2026-11-24T12:00:00Z"}`, http.StatusAccepted)
