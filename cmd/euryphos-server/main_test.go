@@ -445,8 +445,8 @@ func TestJobClaimResolutionOnlyRetiresReclaimedUnstartedClaims(t *testing.T) {
 	defer cancel()
 	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
 
-	const jobID = "job-claim-resolution"
-	const deviceID = "device-claim-resolution"
+	const jobID = "55555555-5555-4555-8555-555555555555"
+	const deviceID = "22222222-2222-4222-8222-222222222222"
 	const claimID = "66666666-6666-4666-8666-666666666666"
 	const deviceToken = "claim-resolution-device-token"
 	seedOverdueJobAlertFixture(t, db, jobID, deviceID, "inventory.refresh", "{}", claimID, deviceToken)
@@ -529,8 +529,8 @@ func TestJobAlertResolutionMarksOutcomeIndeterminateAndRejectsLateResult(t *test
 	defer cancel()
 	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
 
-	const jobID = "job-alert-indeterminate"
-	const deviceID = "device-alert-indeterminate"
+	const jobID = "77777777-7777-4777-8777-777777777777"
+	const deviceID = "88888888-8888-4888-8888-888888888888"
 	const claimID = "33333333-3333-4333-8333-333333333333"
 	const deviceToken = "indeterminate-device-token"
 	seedOverdueJobAlertFixture(t, db, jobID, deviceID, "inventory.refresh", "{}", claimID, deviceToken)
@@ -571,8 +571,8 @@ func TestJobAlertRetryRequiresSafeActionAndStoppedConfirmation(t *testing.T) {
 	defer cancel()
 	if err := migrate(ctx, db); err != nil { t.Fatal(err) }
 
-	const jobID = "job-alert-retry"
-	const deviceID = "device-alert-retry"
+	const jobID = "99999999-9999-4999-8999-999999999999"
+	const deviceID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	const claimID = "44444444-4444-4444-8444-444444444444"
 	const deviceToken = "retry-device-token"
 	seedOverdueJobAlertFixture(t, db, jobID, deviceID, "inventory.refresh", "{}", claimID, deviceToken)
