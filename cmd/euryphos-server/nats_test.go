@@ -206,6 +206,10 @@ func TestNATSBootstrapCertificateRequestIsDeviceBoundAndIdempotent(t *testing.T)
 	}
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", deviceToken, countingIssuer)
 	defer cleanup()
+	crlFixture := newDeviceMTLSTestPKI(t, deviceID, now)
+	server.deviceMTLSRevocationMaterial = func() ([]byte, []byte, error) {
+		return crlFixture.issuerPEM, crlFixture.crlPEM, nil
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	csr := newCSR(deviceID)

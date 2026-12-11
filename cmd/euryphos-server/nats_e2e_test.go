@@ -1933,7 +1933,6 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	// Deliberately do not register the HTTPS device-heartbeat route. The
 	// real Agent must use its versioned NATS check-in for ongoing presence.
 	apiMux.HandleFunc("POST /api/v1/devices/{id}/inventory", server.deviceMTLSAuth(server.inventory))
-	apiMux.HandleFunc("GET /api/v1/devices/{id}/identity/revocation-list", server.deviceMTLSAuth(server.deviceCertificateRevocationList))
 	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/result", server.deviceMTLSAuth(server.jobResult))
 	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/progress", server.deviceMTLSAuth(server.jobProgress))
 	apiMux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", server.deviceMTLSAuth(func(w http.ResponseWriter, r *http.Request) {
