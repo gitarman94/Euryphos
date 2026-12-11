@@ -29,6 +29,7 @@ import (
 
 const (
 	maxNATSBootstrapPayloadBytes = 64 << 10
+	maxNATSBootstrapResponseBytes = 2 << 20
 	maxNATSBootstrapSessions     = 4096
 	natsBootstrapSessionLifetime = 2 * time.Minute
 	natsBootstrapProtocolVersion = 1
@@ -259,6 +260,10 @@ func (s *Server) handleNATSBootstrapMessage(message *nats.Msg) {
 	response, err := s.processNATSBootstrapRequest(ctx, message.Reply, message.Data)
 	if err != nil {
 		log.Printf("NATS bootstrap request failed: %v", err)
+		return
+	}
+	if len(response) == 0 || len(response) > maxNATSBootstrapResponseBytes {
+		log.Printf("reject oversized NATS bootstrap response (%d bytes)", len(response))
 		return
 	}
 	if err := message.Respond(response); err != nil {
