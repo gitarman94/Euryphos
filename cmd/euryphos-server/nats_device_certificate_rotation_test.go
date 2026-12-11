@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/rand"
 	"crypto/sha256"
@@ -288,7 +289,7 @@ func TestNATSDeviceCertificateRotationControlActivationAndFinalize(t *testing.T)
 	if finalizedAt == "" {
 		t.Fatal("NATS finalization timestamp was not persisted")
 	}
-	if err := server.validateDeviceMTLSRecordContext(t.Context(), deviceID, active.leaf); err == nil {
+	if err := server.validateDeviceMTLSRecordContext(context.Background(), deviceID, active.leaf); err == nil {
 		t.Fatal("previous device certificate remained authorized after NATS finalization")
 	}
 	if err := server.validateDeviceMTLSRecordContext(t.Context(), deviceID, candidate.leaf); err != nil {
@@ -360,7 +361,7 @@ func TestNATSDeviceCertificateRotationControlRejectsMismatchedProofOfPossession(
 		RotationID: staged.RotationID,
 		RequestedAt: now,
 	}
-	request = signNATSDeviceCertificateRotationControlTestRequest(t, request, candidate.chainPEM, active.leafKeyPEM)
+	request = signNATSDeviceCertificateRotationControlTestRequest(t, request, active.chainPEM, active.leafKeyPEM)
 	message := &nats.Msg{
 		Subject: natsDeviceSubjectRoot + deviceID + ".results",
 		Reply: validNATSJobAcceptanceReplySubject(),
