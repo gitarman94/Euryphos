@@ -251,7 +251,8 @@ func TestQuestionDeploymentCancellationWaitsForAgentConfirmation(t *testing.T) {
 		time.Now().UTC().Format(time.RFC3339Nano), deviceID); err != nil {
 		t.Fatal(err)
 	}
-	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+	server := &Server{db: db, testAdminToken: "admin-test-token"}
+	handler := securityHeaders(routes(server))
 	questionID, _ := createInventoryQuestionForDispatchTest(t, handler,
 		`{"kind":"inventory","fields":["hostname"]}`)
 	planned := performRequest(t, handler, http.MethodPost,
@@ -318,11 +319,9 @@ func TestQuestionDeploymentCancellationWaitsForAgentConfirmation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	confirmed := performRequest(t, handler, http.MethodPost,
-		"/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/force-cancel-result",
-		token, string(resultBody), http.StatusOK)
-	if readJSONText(t, confirmed, "status") != "completed" {
-		t.Fatalf("Question Force Cancel confirmation=%s", confirmed)
+	confirmedStatus, err := recordNATSForceCancelResultForTest(t, server, stopped)
+	if err != nil || confirmedStatus != "completed" {
+		t.Fatalf("Question NATS Force Cancel confirmation status=%q err=%v", confirmedStatus, err)
 	}
 	if err := db.QueryRow("SELECT status FROM job_targets WHERE job_id=? AND device_id=?",
 		jobID, deviceID).Scan(&jobStatus); err != nil || jobStatus != "cancelled" {
