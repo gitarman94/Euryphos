@@ -7,6 +7,17 @@
 
 This is the compact engineering handoff. The [Implementation Backlog](IMPLEMENTATION_BACKLOG.md) is the active task list; GitHub PRs/commits are implementation history. Keep completed PR narratives and CI logs out of project docs.
 
+## NEXT DEVELOPMENT PRIORITY — PQC FOUNDATION (P0.0; START HERE)
+
+**The next development increment must begin with mandatory PQC Gate 0, then proceed directly to Gate 1. Do not select a lower-priority feature first.**
+
+1. Re-read Server issue [#183](https://github.com/gitarman94/Euryphos/issues/183) and the canonical [Implementation Backlog](IMPLEMENTATION_BACKLOG.md).
+2. Complete Gate 0: inspect both repositories and enumerate all TLS endpoints/terminators, crypto consumers, certificate/signature formats, key stores, trust anchors, CRL signing/validation, package/update signing and NATS identity. Record exact NATS Server binary/version/build toolchain, nats.go version and TLS termination topology. Define the versioned PQC-required profile and downgrade-negative tests.
+3. Then implement the Gate 1 disposable pinned-NATS proof: hybrid ML-KEM TLS 1.3 on Agent-to-NATS WSS/TCP 443, observable negotiated group, explicit PQC-required fail-closed behavior, downgrade rejection, reconnect/restart/rotation/renewal/CRL regressions and Linux/Windows performance evidence.
+4. Update #183, both handoffs and the backlog with evidence, blockers and the exact next step. Do not change live certificate hierarchies or NATS identity formats before interoperability and rollback are proven.
+
+Gate 2 (ML-DSA identity/signatures, PKI/recovery and NATS identity compatibility) follows the transport proof. Gate 3 is required before production. Independent non-cryptographic work may continue only if it does not add classical-only dependencies. PQC is mandatory now; this is not an optional future production task.
+
 ## Current state
 
 - P0.3.1/#95 TTL acceptance and retry/replay coverage is complete. The separate ML-DSA delivery-expiry signer/key system was removed by owner decision; no offline signer-trust policy or signer lifecycle qualification remains. Debian 13 device identity, instruction code-signing trust, Server TTL/acceptance, install and NATS activation qualification remain under #22/#53.
