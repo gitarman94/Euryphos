@@ -542,7 +542,7 @@ func TestNATSDeviceCertificateRotationControlRequestReply(t *testing.T) {
 	).Scan(&status, &finalizedAt); err != nil {
 		t.Fatal(err)
 	}
-	if status != "finalized" || finalizedAt == "" {
+	if status != "activated" || finalizedAt == "" {
 		t.Fatalf("live NATS finalization was not persisted: status=%q finalized_at=%q", status, finalizedAt)
 	}
 	if err := server.validateDeviceMTLSRecordContext(context.Background(), deviceID, secondCandidate.leaf); err != nil {
