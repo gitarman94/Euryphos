@@ -1168,7 +1168,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		WHERE message_id=?`, outboxMessageID); err != nil {
 		t.Fatalf("simulate unpersisted NATS work receipt: %v", err)
 	}
-	waitForNATSOutboxAcknowledgement(t, db, outboxJobID, outboxMessageID, 2, 12*time.Second)
+	waitForNATSOutboxAcknowledgement(t, db, outboxJobID, outboxMessageID, 2, 12*time.Second, &agentRuntimeOutput, &brokerOutput)
 	waitForAgentNATSInboxAbsence(t, agentStateDBPath, inboxStateKey, 5*time.Second)
 
 	// The replay used the existing encrypted inbox row rather than inserting
@@ -2486,6 +2486,7 @@ func waitForNATSOutboxAcknowledgement(
 	jobID, messageID string,
 	minimumAttempts int,
 	timeout time.Duration,
+	diagnostics ...*lockedTestBuffer,
 ) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
@@ -2511,6 +2512,19 @@ func waitForNATSOutboxAcknowledgement(
 		"SELECT status,publish_attempts FROM nats_message_outbox WHERE message_id=? AND job_id=?",
 		messageID, jobID,
 	).Scan(&status, &attempts)
+	if len(diagnostics) > 0 {
+		var output strings.Builder
+		for index, diagnostic := range diagnostics {
+			if diagnostic == nil {
+				continue
+			}
+			if index > 0 {
+				output.WriteString("\\n---\\n")
+			}
+			output.WriteString(diagnostic.String())
+		}
+		t.Fatalf("NATS outbox message was not application-acknowledged: status=%q attempts=%d err=%v\\nDiagnostics:\\n%s", status, attempts, err, output.String())
+	}
 	t.Fatalf("NATS outbox message was not application-acknowledged: status=%q attempts=%d err=%v", status, attempts, err)
 }
 
