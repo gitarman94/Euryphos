@@ -203,7 +203,9 @@ func natsDeviceCertificateRenewalStageResponse(
 		bytes.NewReader(body))
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set("User-Agent", "Euryphos Agent NATS certificate renewal")
-	httpRequest.RemoteAddr = "127.0.0.1:4223"
+	// NATS Msg does not expose the publishing peer's remote address here.
+	// Leave source_ip empty rather than falsely recording the Server loopback.
+	httpRequest.RemoteAddr = ""
 	httpRequest.SetPathValue("id", request.DeviceID)
 	ctx, cancel := context.WithTimeout(httpRequest.Context(), natsDeviceCertificateRenewalStageTimeout)
 	defer cancel()

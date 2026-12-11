@@ -749,15 +749,21 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("NATS renewal-stage retry did not return the original staged certificate: first=%+v retry=%+v",
 			renewalAck, renewalRetryAck)
 	}
-	var renewalAuditDetails string
+	var renewalAuditDetails, renewalAuditSourceIP, renewalAuditUserAgent string
 	if err := db.QueryRowContext(dbCtx,
-		"SELECT details_json FROM audit_log WHERE event_type='device.certificate.renewal.staged' AND target_type='device_certificate_rotation' AND target_id=? ORDER BY occurred_at DESC LIMIT 1",
+		"SELECT details_json,source_ip,user_agent FROM audit_log WHERE event_type='device.certificate.renewal.staged' AND target_type='device_certificate_rotation' AND target_id=? ORDER BY occurred_at DESC LIMIT 1",
 		renewalAck.Response.RotationID,
-	).Scan(&renewalAuditDetails); err != nil {
+	).Scan(&renewalAuditDetails, &renewalAuditSourceIP, &renewalAuditUserAgent); err != nil {
 		t.Fatalf("read NATS renewal-stage audit record: %v", err)
 	}
 	if !strings.Contains(renewalAuditDetails, `"transport":"nats"`) {
 		t.Fatalf("renewal-stage audit did not record the authenticated NATS transport: %s", renewalAuditDetails)
+	}
+	if renewalAuditSourceIP != "" {
+		t.Fatalf("NATS renewal audit falsely attributed Server-side source IP %q to the Agent", renewalAuditSourceIP)
+	}
+	if renewalAuditUserAgent != "Euryphos Agent NATS certificate renewal" {
+		t.Fatalf("NATS renewal audit user agent=%q, want NATS renewal marker", renewalAuditUserAgent)
 	}
 	// Keep this integration test isolated from the later Agent runtime: the
 	// following tests exercise the active certificate, not the staged candidate.
