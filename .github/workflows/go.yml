@@ -172,13 +172,29 @@ jobs:
           grep -Fq 'EURYPHOS_CONFIRM_UPGRADE=1' scripts/cluster-update.sh
 
       - name: Test Linux release packaging
+        shell: bash
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends rpm cpio
-          docker run --rm \
+
+          # Docker Hub occasionally returns transient 5xx responses from its
+          # token service. Pull explicitly with bounded backoff so a registry
+          # hiccup does not invalidate the package qualification result.
+          image="almalinux:9"
+          pull_attempt=1
+          until docker pull "$image"; do
+            if [[ "$pull_attempt" -ge 5 ]]; then
+              echo "Unable to pull $image after $pull_attempt attempts" >&2
+              exit 1
+            fi
+            sleep "$((pull_attempt * 10))"
+            pull_attempt=$((pull_attempt + 1))
+          done
+
+          docker run --pull=never --rm \
             --volume "$GITHUB_WORKSPACE:/src:ro" \
             --volume "$RUNNER_TEMP:/out" \
-            almalinux:9 bash -lc '
+            "$image" bash -lc '
               dnf install -y selinux-policy-devel make
               bash /src/scripts/build-selinux-policy.sh /out/euryphos-selinux.pp
             '
