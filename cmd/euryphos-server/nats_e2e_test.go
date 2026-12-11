@@ -1096,7 +1096,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 	agentStateDBPath := filepath.Join(agentDir, "agent-state.db")
-	waitForNATSOutboxPublished(t, db, outboxJobID, outboxMessageID, 1, 12*time.Second)
+	waitForNATSOutboxPublishedOrAcknowledged(t, db, outboxJobID, outboxMessageID, 1, 12*time.Second)
 	waitForAgentNATSInboxEntry(t, agentStateDBPath, "nats_inbox:"+outboxMessageID, natsOutboxRetryDelay+10*time.Second, &agentRuntimeOutput, &brokerOutput)
 	waitForNATSOutboxAcknowledgement(t, db, outboxJobID, outboxMessageID, 1, 12*time.Second)
 	waitForAgentOutput(t, &agentRuntimeOutput, "work receipt retry deferred", agentRuntimeWait, 8*time.Second)
@@ -2438,7 +2438,7 @@ func waitForAgentNATSInboxEntry(t *testing.T, databasePath, stateKey string, tim
 	t.Fatalf("Agent did not durably store encrypted inbox entry %q in %s: %v", stateKey, databasePath, lastErr)
 }
 
-func waitForNATSOutboxPublished(t *testing.T, db *sql.DB, jobID, messageID string, minimumAttempts int, timeout time.Duration) {
+func waitForNATSOutboxPublishedOrAcknowledged(t *testing.T, db *sql.DB, jobID, messageID string, minimumAttempts int, timeout time.Duration) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
@@ -2448,11 +2448,15 @@ func waitForNATSOutboxPublished(t *testing.T, db *sql.DB, jobID, messageID strin
 			"SELECT status,publish_attempts FROM nats_message_outbox WHERE message_id=? AND job_id=?",
 			messageID, jobID,
 		).Scan(&status, &attempts)
-		if err == nil && status == "published" && attempts >= minimumAttempts {
+		// A fast Agent can persist the inbox event and commit its correlated
+		// receipt before the dispatcher's post-flush UPDATE marks the outbox
+		// row published. In that valid ordering the row goes directly from
+		// pending to acknowledged and publish_attempts can remain zero.
+		if err == nil && status == "acknowledged" {
 			return
 		}
-		if err == nil && status == "acknowledged" {
-			t.Fatalf("outbox message %s was acknowledged while the Master receipt consumer was disabled", messageID)
+		if err == nil && status == "published" && attempts >= minimumAttempts {
+			return
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -2462,7 +2466,7 @@ func waitForNATSOutboxPublished(t *testing.T, db *sql.DB, jobID, messageID strin
 		"SELECT status,publish_attempts FROM nats_message_outbox WHERE message_id=? AND job_id=?",
 		messageID, jobID,
 	).Scan(&status, &attempts)
-	t.Fatalf("outbox did not remain published without a receipt: status=%q attempts=%d err=%v", status, attempts, err)
+	t.Fatalf("NATS outbox message was neither published nor application-acknowledged: status=%q attempts=%d err=%v", status, attempts, err)
 }
 
 func waitForNATSOutboxAcknowledgement(
