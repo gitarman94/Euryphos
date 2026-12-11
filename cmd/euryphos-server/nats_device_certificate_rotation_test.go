@@ -147,7 +147,7 @@ func TestNATSDeviceCertificateRotationControlContractIsStrict(t *testing.T) {
 	if err != nil || decoded != request {
 		t.Fatalf("decoded request=%+v err=%v", decoded, err)
 	}
-	unknown := strings.TrimSuffix(string(payload), "}") + `,\"unexpected\":true}`
+	unknown := strings.TrimSuffix(string(payload), "}") + `,"unexpected":true}`
 	if _, err := decodeNATSDeviceCertificateRotationControlRequest([]byte(unknown)); err == nil {
 		t.Fatal("unknown request field was accepted")
 	}
