@@ -241,3 +241,15 @@ The owner-approved PQC-first direction is now an active, phased engineering work
 **Second increment: PQ signatures and identity.** Evaluate ML-DSA X.509 issuance, validation, CRL signing/verification, renewal/rollback, recovery trust and update/package signing. Separately resolve NATS NKEY/JWT's Ed25519-based identity-signature dependency. Hybrid TLS key exchange protects negotiated session keys but does not convert device certificate signatures or NATS NKEY/JWT signatures to PQ signatures.
 
 This is a P0 security architecture and production-readiness gate, not a blocker for independent inventory, dashboard, group, typed-instruction or patching development. Any change to TLS, PKI, identity, trust, signing or persisted key formats must respect #183. Do not migrate live certificate hierarchies or replace NATS identity mechanisms until interoperability, rollback and recovery have been demonstrated. No compliance or FIPS validation is implied by Go API availability.
+
+
+## Mandatory PQC development gates — owner requirement / Server #183
+
+PQC is a mandatory development requirement now, not merely a future production gate. Follow the ordered implementation gates in [Server issue #183](https://github.com/gitarman94/Euryphos/issues/183):
+
+1. **Gate 0:** complete the cross-repository crypto dependency inventory, verify the actual NATS broker crypto runtime, define versioned PQC-required profiles, explicit transition exceptions and downgrade-negative tests.
+2. **Gate 1:** make standards-based hybrid ML-KEM TLS 1.3 required and fail-closed on the Agent-to-NATS WSS/TCP 443 data plane. Prove negotiation, downgrade resistance, reconnect, restart/rotation, renewal/CRL behavior and Linux/Windows performance. This is the prerequisite for further Agent transport/NATS security expansion.
+3. **Gate 2:** implement/evaluate ML-DSA device/Server/recovery identity certificates and signatures, CRL and update/package signing; resolve NATS NKEY/JWT Ed25519 compatibility using a supported design. Complete this before expanding PKI, identity, recovery, trust or signing capabilities.
+4. **Gate 3:** complete end-to-end platform, lifecycle, rollback, recovery, performance and applicable validation evidence before production.
+
+New crypto-sensitive work must follow the applicable completed gate and must not add classical-only dependencies. Independent non-cryptographic features may continue. No silent downgrade or unowned indefinite classical exception. Existing live certificates and NATS identity formats are not to be migrated until the relevant compatibility and rollback proof passes.
