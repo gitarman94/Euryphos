@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"net/http"
 	"strings"
@@ -209,10 +210,16 @@ func TestNATSDeviceCertificateActivationRequiresOwnedSubjectAndPrivateReply(t *t
 func TestNATSDeviceCertificateActivationVerifiesStagedKeyAndIsIdempotent(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	const deviceID = "22222222-2222-4222-8222-222222222222"
-	active := shortLivedDeviceMTLSTestPKI(t, deviceID, now)
+	active := newDeviceMTLSTestPKI(t, deviceID, now)
 	server, cleanup := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
 	defer cleanup()
 	addDeviceMTLSCertificateRecord(t, server, deviceID, active, now)
+	if _, err := server.db.Exec(
+		"UPDATE device_certificate_identities SET expires_at=? WHERE device_id=?",
+		now.Add(10*24*time.Hour).Format(time.RFC3339Nano), deviceID,
+	); err != nil {
+		t.Fatal(err)
+	}
 
 	candidate, staged, candidatePrivateKey := stageNATSActivationCandidate(t, server, deviceID, active, now)
 	request := validNATSDeviceCertificateActivationRequest(
