@@ -77,7 +77,7 @@ func prepareIndeterminateRetryTarget(t *testing.T, action string) (*sql.DB, http
 	insertTargetTestDevice(t, db, deviceID, "approved", "")
 	setTargetTestOSFamily(t, db, deviceID, "linux")
 	setQuestionTestDeviceToken(t, db, deviceID, deviceToken)
-	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+	handler := securityHeaders(legacyAgentJobTestRoutes(&Server{db: db, testAdminToken: "admin-test-token"}))
 	jobID := createRetryTestJob(t, handler, action, deviceID)
 	claimID := claimRetryTestJob(t, handler, deviceID, deviceToken, jobID)
 	reportRetryTestJobResult(t, handler, deviceID, deviceToken, jobID, claimID, "indeterminate")
