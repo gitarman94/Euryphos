@@ -17,6 +17,13 @@ import (
 
 type natsBootstrapCertificateResponse struct {
 	ProtocolVersion  int    `json:"protocol_version"`
+	ServerCRLProtocolVersion int `json:"server_crl_protocol_version,omitempty"`
+	ServerCRLIssuerCertificatePEM string `json:"server_crl_issuer_certificate_pem,omitempty"`
+	ServerCRLPEM string `json:"server_crl_pem,omitempty"`
+	ServerCRLNumber string `json:"server_crl_number,omitempty"`
+	ServerCRLThisUpdate time.Time `json:"server_crl_this_update,omitempty"`
+	ServerCRLNextUpdate time.Time `json:"server_crl_next_update,omitempty"`
+	ServerCRLRevokedCount int `json:"server_crl_revoked_count,omitempty"`
 	Status           string `json:"status,omitempty"`
 	DeviceID         string `json:"device_id,omitempty"`
 	CertificateChain string `json:"certificate_chain_pem,omitempty"`
@@ -127,7 +134,7 @@ func (s *Server) processNATSBootstrapCertificateRequest(
 		if err := tx.Commit(); err != nil {
 			return nil, fmt.Errorf("commit idempotent NATS certificate lookup: %w", err)
 		}
-		return json.Marshal(natsBootstrapCertificateResponse{
+		return s.encodeNATSBootstrapCertificateResponse(natsBootstrapCertificateResponse{
 			ProtocolVersion: natsBootstrapProtocolVersion,
 			Status: "issued",
 			DeviceID: input.DeviceID,
@@ -175,7 +182,7 @@ func (s *Server) processNATSBootstrapCertificateRequest(
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit NATS device certificate issuance: %w", err)
 	}
-	return json.Marshal(natsBootstrapCertificateResponse{
+	return s.encodeNATSBootstrapCertificateResponse(natsBootstrapCertificateResponse{
 		ProtocolVersion: natsBootstrapProtocolVersion,
 		Status: "issued",
 		DeviceID: input.DeviceID,
@@ -186,4 +193,34 @@ func (s *Server) processNATSBootstrapCertificateRequest(
 		ExpiresAt: metadata.ExpiresAt.Format(time.RFC3339Nano),
 		Idempotent: false,
 	})
+}
+
+
+// encodeNATSBootstrapCertificateResponse attaches the public, signed Server
+// revocation state to both new and idempotent certificate responses. The
+// application receives no CA private key and does not create or mutate CRLs.
+func (s *Server) encodeNATSBootstrapCertificateResponse(response natsBootstrapCertificateResponse) ([]byte, error) {
+	issuerPEM, crlPEM, err := s.currentDeviceMTLSRevocationMaterial()
+	if err != nil {
+		return nil, fmt.Errorf("load protected Server CRL for NATS bootstrap: %w", err)
+	}
+	crlMetadata, err := pki.InspectCertificateRevocationList(issuerPEM, crlPEM, time.Now().UTC())
+	if err != nil {
+		return nil, fmt.Errorf("validate protected Server CRL for NATS bootstrap: %w", err)
+	}
+	response.ServerCRLProtocolVersion = 1
+	response.ServerCRLIssuerCertificatePEM = string(issuerPEM)
+	response.ServerCRLPEM = string(crlPEM)
+	response.ServerCRLNumber = crlMetadata.Number
+	response.ServerCRLThisUpdate = crlMetadata.ThisUpdate
+	response.ServerCRLNextUpdate = crlMetadata.NextUpdate
+	response.ServerCRLRevokedCount = crlMetadata.RevokedCount
+	payload, err := json.Marshal(response)
+	if err != nil {
+		return nil, fmt.Errorf("encode NATS device certificate and Server CRL response: %w", err)
+	}
+	if len(payload) == 0 || len(payload) > maxNATSBootstrapResponseBytes {
+		return nil, errors.New("NATS device certificate and Server CRL response is empty or oversized")
+	}
+	return payload, nil
 }
