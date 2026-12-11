@@ -95,7 +95,7 @@ func TestQuestionInventoryDispatchUsesJobsAndCapturesImmutableAnswers(t *testing
 	addTargetTestMembership(t, db, groupID, "question-device-a")
 	addTargetTestMembership(t, db, groupID, "question-device-b")
 
-	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+	handler := securityHeaders(legacyAgentJobTestRoutes(&Server{db: db, testAdminToken: "admin-test-token"}))
 	questionID, firstRevisionID := createInventoryQuestionForDispatchTest(t, handler,
 		`{"kind":"inventory","fields":["hostname","os_version","free_bytes"]}`)
 	secondRevision := performRequest(t, handler, http.MethodPost,
