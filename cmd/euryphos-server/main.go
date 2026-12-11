@@ -484,7 +484,6 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("POST /api/v1/jobs/{job}/targets/{device}/retry", s.admin(s.retryIndeterminateJobTarget))
 	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", s.deviceAuth(s.nextJob))
 	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/accept", s.deviceAuth(s.acceptJob))
-	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/{job}/claims/{claim}", s.deviceAuth(s.jobClaimResolution))
 	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/result", s.deviceAuth(s.jobResult))
 	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/progress", s.deviceAuth(s.jobProgress))
 	mux.HandleFunc("GET /api/v1/jobs/{id}", s.admin(s.getJob))
