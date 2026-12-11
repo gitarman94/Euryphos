@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +12,68 @@ import (
 
 	"github.com/gitarman94/euryphos/internal/pki"
 )
+
+func TestBrowserTLSServerRejectsClassicalOnlyClient(t *testing.T) {
+	fixture := newCertificateFixture(t,
+		[]x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		[]string{"console.example.test"}, nil,
+		fixtureDefaultNotBefore(), fixtureDefaultNotAfter(),
+	)
+	serverTLS, err := browserTLSConfigFromMaterial(
+		fixture.certPEM, fixture.keyPEM, fixture.rootPEM,
+		"console.example.test", fixture.now,
+	)
+	if err != nil {
+		t.Fatalf("construct browser TLS config: %v", err)
+	}
+
+	clientRoots := x509.NewCertPool()
+	if !clientRoots.AppendCertsFromPEM(fixture.rootPEM) {
+		t.Fatal("test root certificate could not be loaded")
+	}
+	// This client offers only classical X25519. The browser server is
+	// restricted to X25519MLKEM768 and must reject the handshake.
+	classicalClientTLS := &tls.Config{
+		MinVersion:       tls.VersionTLS13,
+		MaxVersion:       tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.X25519},
+		RootCAs:          clientRoots,
+		ServerName:       "console.example.test",
+	}
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	accepted := make(chan error, 1)
+	go func() {
+		connection, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			accepted <- acceptErr
+			return
+		}
+		defer connection.Close()
+		_ = connection.SetDeadline(time.Now().Add(3 * time.Second))
+		accepted <- tls.Server(connection, serverTLS).Handshake()
+	}()
+
+	raw, err := net.DialTimeout("tcp", listener.Addr().String(), 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = raw.SetDeadline(time.Now().Add(3 * time.Second))
+	client := tls.Client(raw, classicalClientTLS)
+	clientErr := client.Handshake()
+	_ = client.Close()
+	if clientErr == nil {
+		t.Fatal("browser HTTPS server accepted a classical-only client; PQC-required TLS must fail closed")
+	}
+	if serverErr := <-accepted; serverErr == nil {
+		t.Fatal("classical-only client unexpectedly completed a TLS handshake")
+	}
+}
 
 func TestParseOptionalBoolean(t *testing.T) {
 	tests := []struct { raw string; want bool; wantErr bool }{
