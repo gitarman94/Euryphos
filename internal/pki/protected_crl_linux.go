@@ -6,9 +6,9 @@ import (
 	"bytes"
 	"crypto/x509"
 	"encoding/pem"
-	"math/big"
 	"errors"
 	"fmt"
+	"math/big"
 	"path/filepath"
 	"time"
 
@@ -16,8 +16,11 @@ import (
 )
 
 const (
-	intermediateCRLFile = "intermediate.crl.pem"
+	intermediateCRLFile     = "intermediate.crl.pem"
+	intermediateCRLLockFile = ".intermediate.crl.lock"
 )
+
+var errCRLNumberNotIncreasing = errors.New("candidate CRL number must be strictly greater than the stored CRL number")
 
 // ReadCertificateRevocationList reads only the fixed root-owned CRL path. The
 // caller must validate its signature and freshness before relying on it.
@@ -70,6 +73,15 @@ func (s *ProtectedStore) StoreCertificateRevocationList(crlPEM []byte, now time.
 	metadata, err := InspectCertificateRevocationList(issuerPEM, crlPEM, now)
 	if err != nil { return fmt.Errorf("validate candidate CRL: %w", err) }
 	path := filepath.Join(s.rootPath, trustDirectory, intermediateCRLFile)
+
+	// Use a separate root-only lock inode. Locking the CRL itself would not
+	// serialize writers after atomic replacement changes the CRL inode.
+	lockFD, err := lockProtectedCRLWrite(path, s.rootUID, s.rootGID)
+	if err != nil { return fmt.Errorf("lock protected CRL update: %w", err) }
+	defer unix.Close(lockFD)
+
+	// The lock spans the read/compare/publish sequence so a stale concurrent
+	// writer cannot replace a CRL with a lower sequence number.
 	existing, readErr := readProtectedFile(path, s.rootUID, s.rootGID, 0644, MaxCRLBytes)
 	if readErr == nil {
 		old, inspectErr := InspectCertificateRevocationListForUpdate(issuerPEM, existing, now)
@@ -78,12 +90,63 @@ func (s *ProtectedStore) StoreCertificateRevocationList(crlPEM []byte, now time.
 		oldNumber, okOld := new(big.Int).SetString(old.Number, 10)
 		newNumber, okNew := new(big.Int).SetString(metadata.Number, 10)
 		if !okOld || !okNew || newNumber.Cmp(oldNumber) <= 0 {
-			return errors.New("candidate CRL number must be strictly greater than the stored CRL number")
+			return errCRLNumberNotIncreasing
 		}
 		return atomicReplaceProtectedFile(path, crlPEM, s.rootUID, s.rootGID, 0644)
 	}
 	if !errors.Is(readErr, unix.ENOENT) { return fmt.Errorf("inspect stored CRL: %w", readErr) }
 	return writeNewFile(path, crlPEM, s.rootUID, s.rootGID, 0644)
+}
+
+// lockProtectedCRLWrite acquires an exclusive lock on a root-only sidecar file.
+// The protected trust directory is service-readable, so locking its directory
+// would let an unprivileged local process deny CRL updates.
+func lockProtectedCRLWrite(crlPath string, uid, gid uint32) (int, error) {
+	parentFD, _, err := openParentDirectory(crlPath)
+	if err != nil { return -1, err }
+	defer unix.Close(parentFD)
+
+	lockFD, err := unix.Openat(parentFD, intermediateCRLLockFile,
+		unix.O_RDWR|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0600)
+	created := err == nil
+	if err == unix.EEXIST {
+		lockFD, err = unix.Openat(parentFD, intermediateCRLLockFile,
+			unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	}
+	if err != nil { return -1, fmt.Errorf("open protected CRL lock file: %w", err) }
+	closeOnError := func(err error) (int, error) {
+		_ = unix.Close(lockFD)
+		return -1, err
+	}
+	if err := unix.Flock(lockFD, unix.LOCK_EX); err != nil {
+		return closeOnError(fmt.Errorf("acquire protected CRL lock: %w", err))
+	}
+	var stat unix.Stat_t
+	if err := unix.Fstat(lockFD, &stat); err != nil {
+		return closeOnError(fmt.Errorf("inspect protected CRL lock: %w", err))
+	}
+	if stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Uid != uid || stat.Nlink != 1 || stat.Size != 0 {
+		return closeOnError(errors.New("protected CRL lock file type, owner, link count or size is unsafe"))
+	}
+	if stat.Gid != gid {
+		if err := unix.Fchown(lockFD, int(uid), int(gid)); err != nil {
+			return closeOnError(fmt.Errorf("set protected CRL lock ownership: %w", err))
+		}
+	}
+	if created || stat.Mode&07777 != 0600 {
+		if err := unix.Fchmod(lockFD, 0600); err != nil {
+			return closeOnError(fmt.Errorf("set protected CRL lock permissions: %w", err))
+		}
+	}
+	if created || stat.Gid != gid || stat.Mode&07777 != 0600 {
+		if err := unix.Fsync(lockFD); err != nil {
+			return closeOnError(fmt.Errorf("sync protected CRL lock file: %w", err))
+		}
+		if err := unix.Fsync(parentFD); err != nil {
+			return closeOnError(fmt.Errorf("sync protected CRL lock directory: %w", err))
+		}
+	}
+	return lockFD, nil
 }
 
 // pemCertificate encodes a parsed certificate as PEM.
