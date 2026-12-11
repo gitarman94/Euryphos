@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"net/http"
 	"testing"
 	"time"
@@ -93,6 +94,15 @@ func TestNATSJobClaimResolutionUsesServerRetirementRules(t *testing.T) {
 	if !active.Accepted || active.JournalAction != "retain" {
 		t.Fatalf("active claim was not retained: %+v", active)
 	}
+}
+
+
+func resolveNATSJobClaimForTest(t *testing.T, db *sql.DB, deviceID, jobID, claimID string) natsJobClaimResolutionAck {
+	t.Helper()
+	request := validNATSJobClaimResolutionFixture(deviceID, jobID, claimID, "11111111-1111-4111-8111-111111111111")
+	ack, err := natsJobClaimResolutionResponse(&Server{db: db}, natsClaimResolutionMessage(deviceID), request)
+	if err != nil { t.Fatalf("resolve Job claim through NATS: %v", err) }
+	return ack
 }
 
 func TestNATSJobClaimResolutionRejectsSubjectAndReplyMismatch(t *testing.T) {
