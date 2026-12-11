@@ -762,7 +762,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	// Keep this integration test isolated from the later Agent runtime: the
 	// following tests exercise the active certificate, not the staged candidate.
 	if _, err := db.ExecContext(dbCtx,
-		"UPDATE device_certificate_rotations SET status='rolled_back',rolled_back_at=? WHERE id=? AND status='staged'",
+		"UPDATE device_certificate_rotations SET status='cancelled',cancelled_at=? WHERE id=? AND status='staged'",
 		time.Now().UTC().Format(time.RFC3339Nano), renewalAck.Response.RotationID,
 	); err != nil {
 		t.Fatalf("close the staged test rotation before subsequent runtime tests: %v", err)
