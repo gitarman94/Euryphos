@@ -3413,7 +3413,6 @@ func TestJobForceCancelPersistsOutboxAndWaitsForAgentConfirmation(t *testing.T) 
 		MessageID:messageID,RequestID:responseBody.RequestID,JobID:jobID,ClaimID:onlineClaim,
 		DeviceID:onlineID,Outcome:"stopped",Detail:"The managed process group was terminated.",ReportedAt:time.Now().UTC(),
 	}
-	resultBytes,err:=encodeNATSJobForceCancelResult(result);if err!=nil{t.Fatal(err)}
 	acceptedStatus,err:=recordNATSForceCancelResultForTest(t,server,result)
 	if err!=nil||acceptedStatus!="requested"{t.Fatalf("request must remain open while offline device is pending: status=%q err=%v",acceptedStatus,err)}
 	var jobTargetStatus,jobTargetError,forceStatus string
@@ -3487,7 +3486,6 @@ func TestJobForceCancelIndeterminateRequiresConfirmedStop(t *testing.T) {
 			ClaimID:item.claimID,DeviceID:item.deviceID,Outcome:item.outcome,
 			Detail:"Test Force cancel outcome",ReportedAt:time.Now().UTC(),
 		}
-		resultBytes,err:=encodeNATSJobForceCancelResult(result);if err!=nil{t.Fatal(err)}
 		if _,err:=recordNATSForceCancelResultForTest(t,server,result);err!=nil{t.Fatalf("record NATS Force Cancel outcome %q: %v",item.outcome,err)}
 		var targetStatus,forceStatus,requestStatus,outboxStatus string
 		if err:=db.QueryRowContext(ctx,"SELECT status FROM job_targets WHERE job_id=? AND device_id=?",item.jobID,item.deviceID).Scan(&targetStatus);err!=nil{t.Fatal(err)}
