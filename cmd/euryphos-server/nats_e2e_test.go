@@ -1451,13 +1451,14 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	// A fast application receipt can win the race against the dispatcher's
 	// post-flush SQL update. In that case the row is already acknowledged and
 	// publish_attempts may remain zero; the stable identity and terminal
-	// acknowledgement are the authoritative recovery evidence.
+	// acknowledgement are the authoritative recovery evidence. The Agent
+	// retires its encrypted work inbox only after this committed receipt ACK.
 	if replayMessageID != masterRestartMessageID || replaySubject != masterRestartSubject ||
 		replayPayload != masterRestartPayload || replayStatus != "acknowledged" || replayAttempts > 1 {
 		t.Fatalf("Master restart outbox replay changed identity/state: id=%q subject=%q status=%q attempts=%d",
 			replayMessageID,replaySubject,replayStatus,replayAttempts)
 	}
-	waitForAgentNATSInboxEntry(t,agentStateDBPath,"nats_inbox:"+masterRestartMessageID,2*time.Second)
+	waitForAgentNATSInboxAbsence(t,agentStateDBPath,"nats_inbox:"+masterRestartMessageID,5*time.Second)
 
 	// Exercise the terminal-result request/reply with the enrolled endpoint's
 	// actual device certificate. The Server routes it through jobResult, so
