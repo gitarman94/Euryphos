@@ -20,61 +20,6 @@ import (
 
 const endpointDeviceCertificateCommonName = "Euryphos agent endpoint_device"
 
-type deviceCertificateRevocationListResponse struct {
-	ProtocolVersion       int       `json:"protocol_version"`
-	Status                string    `json:"status"`
-	IssuerCertificatePEM  string    `json:"issuer_certificate_pem"`
-	CRLPEM                string    `json:"crl_pem"`
-	Number                string    `json:"number"`
-	ThisUpdate            time.Time `json:"this_update"`
-	NextUpdate            time.Time `json:"next_update"`
-	RevokedCount          int       `json:"revoked_count"`
-}
-
-// deviceMTLSRoutes registers the authenticated Agent mTLS endpoints.
-func deviceMTLSRoutes(s *Server) http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/v1/devices/{id}/heartbeat", s.deviceMTLSAuth(s.heartbeat))
-	mux.HandleFunc("POST /api/v1/devices/{id}/inventory", s.deviceMTLSAuth(s.inventory))
-	mux.HandleFunc("GET /api/v1/devices/{id}/identity/revocation-list", s.deviceMTLSAuth(s.deviceCertificateRevocationList))
-	mux.HandleFunc("POST /api/v1/devices/{id}/identity/certificate/renewal", s.deviceMTLSAuth(s.stageDeviceCertificateRenewal))
-	mux.HandleFunc("POST /api/v1/devices/{id}/identity/certificate/activation", s.deviceMTLSRotationAuth(s.activateDeviceCertificateRotation))
-	mux.HandleFunc("POST /api/v1/devices/{id}/identity/certificate/rollback", s.deviceMTLSRotationAuth(s.rollbackDeviceCertificateRotation))
-	mux.HandleFunc("POST /api/v1/devices/{id}/identity/certificate/finalize", s.deviceMTLSAuth(s.finalizeDeviceCertificateRotation))
-	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", s.deviceMTLSAuth(s.nextJob))
-	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/accept", s.deviceMTLSAuth(s.acceptJob))
-	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/{job}/claims/{claim}", s.deviceMTLSAuth(s.jobClaimResolution))
-	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/result", s.deviceMTLSAuth(s.jobResult))
-	return securityHeaders(mux)
-}
-
-// deviceCertificateRevocationList provides the current signed CRL to an authenticated device.
-func (s *Server) deviceCertificateRevocationList(w http.ResponseWriter, r *http.Request) {
-	issuerPEM, crlPEM, err := s.currentDeviceMTLSRevocationMaterial()
-	if err != nil {
-		log.Printf("device mTLS CRL distribution unavailable: %v", err)
-		write(w, http.StatusServiceUnavailable, response{"error": "device_certificate_revocation_unavailable"})
-		return
-	}
-	now := time.Now().UTC()
-	metadata, err := pki.InspectCertificateRevocationList(issuerPEM, crlPEM, now)
-	if err != nil {
-		log.Printf("device mTLS CRL distribution rejected invalid or stale material: %v", err)
-		write(w, http.StatusServiceUnavailable, response{"error": "device_certificate_revocation_unavailable"})
-		return
-	}
-	write(w, http.StatusOK, deviceCertificateRevocationListResponse{
-		ProtocolVersion: 1,
-		Status: "current",
-		IssuerCertificatePEM: string(issuerPEM),
-		CRLPEM: string(crlPEM),
-		Number: metadata.Number,
-		ThisUpdate: metadata.ThisUpdate,
-		NextUpdate: metadata.NextUpdate,
-		RevokedCount: metadata.RevokedCount,
-	})
-}
-
 // currentDeviceMTLSRevocationMaterial returns the cached issuer certificate and current CRL.
 func (s *Server) currentDeviceMTLSRevocationMaterial() ([]byte, []byte, error) {
 	if s.deviceMTLSRevocationMaterial != nil {
