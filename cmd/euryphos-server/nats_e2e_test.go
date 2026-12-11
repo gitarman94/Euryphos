@@ -1053,17 +1053,19 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 			natsLastSeen, natsFirstConnected, natsLastConnected, agentRuntimeOutput.String())
 	}
 
-	// Remove the Master receipt consumer before dispatch. The Agent's receipt
-	// publish will therefore be lost by Core NATS after its encrypted inbox
-	// commit; the SQL outbox must remain unacknowledged until the Agent restarts.
+	// Keep the complete Agent results consumer active. Only suppress the
+	// work-receipt reply after its SQL commit, modelling a lost response without
+	// disabling device heartbeat, Policy sync, Job claims or other result ACKs.
 	if server.natsReceiptSubscription == nil {
-		t.Fatal("Master receipt subscription handle was not retained")
+		t.Fatal("Master results subscription handle was not retained")
 	}
-	if err := server.natsReceiptSubscription.Unsubscribe(); err != nil {
-		t.Fatalf("disable Master work-receipt consumption: %v", err)
-	}
-	if err := masterConnection.FlushTimeout(2 * time.Second); err != nil {
-		t.Fatalf("confirm Master receipt consumer is disabled: %v", err)
+	var dropWorkReceiptReply atomic.Bool
+	dropWorkReceiptReply.Store(true)
+	server.natsWorkReceiptReplyOverride = func(message *nats.Msg, payload []byte) error {
+		if dropWorkReceiptReply.Load() {
+			return nil // SQL is committed; deliberately lose this one reply.
+		}
+		return message.Respond(payload)
 	}
 
 	// Persist a per-device notification in the same SQL transaction as its job.
@@ -1096,10 +1098,12 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	agentStateDBPath := filepath.Join(agentDir, "agent-state.db")
 	waitForNATSOutboxPublished(t, db, outboxJobID, outboxMessageID, 1, 12*time.Second)
 	waitForAgentNATSInboxEntry(t, agentStateDBPath, "nats_inbox:"+outboxMessageID, 12*time.Second, &agentRuntimeOutput, &brokerOutput)
+	waitForNATSOutboxAcknowledgement(t, db, outboxJobID, outboxMessageID, 1, 12*time.Second)
+	waitForAgentOutput(t, &agentRuntimeOutput, "work receipt retry deferred", agentRuntimeWait, 8*time.Second)
 
-	// The application receipt was dropped because the Master consumer was
-	// disabled. The same outbox row stays published, and its encrypted Agent
-	// inbox entry must survive a real process shutdown and restart.
+	// The Server has committed the receipt but its response was deliberately
+	// dropped. The Agent must retain the encrypted entry across process restart
+	// and recover it with an idempotent already_acknowledged ACK.
 	if err := agentRuntimeCommand.Process.Signal(os.Interrupt); err != nil {
 		t.Fatalf("signal Agent process before lost-receipt restart: %v", err)
 	}
@@ -1132,6 +1136,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("close Agent state database inspection handle: %v", err)
 	}
 
+	dropWorkReceiptReply.Store(false)
 	processRestartOutputOffset := len(agentRuntimeOutput.String())
 	agentRuntimeCommand = exec.Command(agentBinary, "--config", agentConfigPath)
 	agentRuntimeCommand.Env = environmentWithOverrides(natsEnvironment)
@@ -1145,45 +1150,11 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	waitForAgentOutputAfter(t, &agentRuntimeOutput, processRestartOutputOffset,
 		[]string{"device certificate session connected"}, agentRuntimeWait, 15*time.Second)
 
-	// Restore application receipt handling only after the restarted Agent has
-	// subscribed. Requeue the same stable outbox message so the Agent's
-	// PutJSONIfAbsent path detects the prior encrypted inbox event and re-acks.
-	receiptSubscription, err := masterConnection.Subscribe(natsDeviceSubjectRoot+"*.results", server.handleNATSWorkReceipt)
-	if err != nil {
-		t.Fatalf("restore Master NATS receipt subscription: %v", err)
-	}
-	if err := masterConnection.FlushTimeout(2 * time.Second); err != nil {
-		_ = receiptSubscription.Unsubscribe()
-		t.Fatalf("confirm Master receipt subscription is restored: %v", err)
-	}
-	server.natsReceiptSubscription = receiptSubscription
-
-	// Confirm the restored wildcard results consumer is active before allowing
-	// the outbox to replay the stable work notification. Reuse the exact
-	// idempotent Job-start receipt above so this probe changes no target state.
-	receiptConsumerProbe, err := deviceNATSConnection.Request(acceptanceSubject, startedPayload, 5*time.Second)
-	if err != nil {
-		t.Fatalf("restored Master results subscription did not answer a device NATS request: %v", err)
-	}
-	receiptConsumerProbeAck, err := decodeNATSJobStartedAck(receiptConsumerProbe.Data)
-	if err != nil || !receiptConsumerProbeAck.Accepted ||
-		receiptConsumerProbeAck.Status != "heartbeat_recorded" ||
-		receiptConsumerProbeAck.MessageID != startedMessage.MessageID {
-		t.Fatalf("restored Master results subscription returned an invalid idempotent ACK: ack=%+v err=%v", receiptConsumerProbeAck, err)
-	}
-
-	// The Server-side row is deliberately returned to its pre-receipt state
-	// only after the restarted Agent is subscribed. This represents a lost
-	// application receipt while preserving the stable event ID and encrypted
-	// inbox record from the prior process.
-	if _, err := db.ExecContext(dbCtx, `UPDATE nats_message_outbox
-		SET status='pending',last_published_at=NULL,acknowledged_at=NULL,
-			updated_at=datetime('now','-20 seconds')
-		WHERE message_id=?`, outboxMessageID); err != nil {
-		t.Fatalf("simulate unpersisted NATS work receipt: %v", err)
-	}
-	waitForNATSOutboxAcknowledgement(t, db, outboxJobID, outboxMessageID, 2, 12*time.Second, &agentRuntimeOutput, &brokerOutput)
-	waitForAgentNATSInboxAbsence(t, agentStateDBPath, inboxStateKey, 5*time.Second)
+	// The results subscription never went offline. Once the restarted Agent
+	// has its own certificate-authenticated session, it retries the retained
+	// receipt; the Server returns already_acknowledged for the committed row.
+	waitForNATSOutboxAcknowledgement(t, db, outboxJobID, outboxMessageID, 1, 12*time.Second)
+	waitForAgentNATSInboxAbsence(t, agentStateDBPath, inboxStateKey, 12*time.Second)
 
 	// The replay used the existing encrypted inbox row rather than inserting
 	// another entry. The Agent retires that row only after the Server's
