@@ -1097,7 +1097,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 	agentStateDBPath := filepath.Join(agentDir, "agent-state.db")
 	waitForNATSOutboxPublished(t, db, outboxJobID, outboxMessageID, 1, 12*time.Second)
-	waitForAgentNATSInboxEntry(t, agentStateDBPath, "nats_inbox:"+outboxMessageID, 12*time.Second, &agentRuntimeOutput, &brokerOutput)
+	waitForAgentNATSInboxEntry(t, agentStateDBPath, "nats_inbox:"+outboxMessageID, natsOutboxRetryDelay+10*time.Second, &agentRuntimeOutput, &brokerOutput)
 	waitForNATSOutboxAcknowledgement(t, db, outboxJobID, outboxMessageID, 1, 12*time.Second)
 	waitForAgentOutput(t, &agentRuntimeOutput, "work receipt retry deferred", agentRuntimeWait, 8*time.Second)
 
