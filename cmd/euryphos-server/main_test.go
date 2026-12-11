@@ -453,18 +453,16 @@ func TestJobClaimResolutionOnlyRetiresReclaimedUnstartedClaims(t *testing.T) {
 	if _, err := db.ExecContext(ctx, "UPDATE job_targets SET status='queued',claim_id=NULL,updated_at=CURRENT_TIMESTAMP WHERE job_id=? AND device_id=?", jobID, deviceID); err != nil {
 		t.Fatal(err)
 	}
-	handler := securityHeaders(routes(&Server{db:db,testAdminToken:"admin-test-token"}))
-	path := "/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/claims/"+claimID
-	unauthorized := performRequest(t, handler, http.MethodGet, path, "", "", http.StatusUnauthorized)
-	if strings.Contains(string(unauthorized), `"journal_action"`) {
-		t.Fatalf("claim-resolution route exposed device state without authentication: %s", unauthorized)
+	ack := resolveNATSJobClaimForTest(t, db, deviceID, jobID, claimID)
+	if !ack.Accepted || ack.JournalAction != "retire_if_not_started" {
+		t.Fatalf("reclaimed unstarted claim did not return restricted NATS retirement instruction: %+v", ack)
 	}
-	body := performRequest(t, handler, http.MethodGet, path, deviceToken, "", http.StatusOK)
-	if !strings.Contains(string(body), `"journal_action":"retire_if_not_started"`) {
-		t.Fatalf("reclaimed unstarted claim did not return restricted retirement instruction: %s", body)
+	var currentClaim sql.NullString
+	if err := db.QueryRowContext(ctx, "SELECT claim_id FROM job_targets WHERE job_id=? AND device_id=?", jobID, deviceID).Scan(&currentClaim); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(string(body), `"current_claim_id":""`) {
-		t.Fatalf("reclaimed claim response did not report the empty active claim: %s", body)
+	if currentClaim.Valid && currentClaim.String != "" {
+		t.Fatalf("reclaimed target retained active claim %q", currentClaim.String)
 	}
 }
 
@@ -552,10 +550,9 @@ func TestJobAlertResolutionMarksOutcomeIndeterminateAndRejectsLateResult(t *test
 	lateResult := "{\"claim_id\":\"33333333-3333-4333-8333-333333333333\",\"status\":\"succeeded\",\"result\":{\"message\":\"late success\"}}"
 	performRequest(t, handler, http.MethodPost,
 		"/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/result", deviceToken, lateResult, http.StatusConflict)
-	resolution := performRequest(t, handler, http.MethodGet,
-		"/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/claims/"+claimID, deviceToken, "", http.StatusOK)
-	if !strings.Contains(string(resolution), "\"journal_action\":\"retire\"") {
-		t.Fatalf("explicit indeterminate decision did not authorize journal retirement: %s", resolution)
+	resolution := resolveNATSJobClaimForTest(t, db, deviceID, jobID, claimID)
+	if !resolution.Accepted || resolution.JournalAction != "retire" {
+		t.Fatalf("explicit indeterminate decision did not authorize NATS journal retirement: %+v", resolution)
 	}
 	var eventCount int
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM audit_log WHERE event_type='job.target.marked_indeterminate' AND target_id=?", jobID+"/"+deviceID).Scan(&eventCount); err != nil || eventCount != 1 {
@@ -601,10 +598,9 @@ func TestJobAlertRetryRequiresSafeActionAndStoppedConfirmation(t *testing.T) {
 	lateResult := "{\"claim_id\":\"44444444-4444-4444-8444-444444444444\",\"status\":\"succeeded\",\"result\":{\"message\":\"late old result\"}}"
 	performRequest(t, handler, http.MethodPost,
 		"/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/result", deviceToken, lateResult, http.StatusConflict)
-	resolution := performRequest(t, handler, http.MethodGet,
-		"/api/v1/devices/"+deviceID+"/jobs/"+jobID+"/claims/"+claimID, deviceToken, "", http.StatusOK)
-	if !strings.Contains(string(resolution), "\"journal_action\":\"retire\"") {
-		t.Fatalf("explicit retry decision did not authorize old journal retirement: %s", resolution)
+	resolution := resolveNATSJobClaimForTest(t, db, deviceID, jobID, claimID)
+	if !resolution.Accepted || resolution.JournalAction != "retire" {
+		t.Fatalf("explicit retry decision did not authorize old NATS journal retirement: %+v", resolution)
 	}
 	next := performRequest(t, handler, http.MethodGet,
 		"/api/v1/devices/"+deviceID+"/jobs/next", deviceToken, "", http.StatusOK)
