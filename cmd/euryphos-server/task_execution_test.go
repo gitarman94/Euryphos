@@ -36,14 +36,14 @@ func createTaskExecutionFixture(t *testing.T, failureMode, actionID string) (*sq
 	setTargetTestOSFamily(t, db, deviceID, "linux")
 	setQuestionTestDeviceToken(t, db, deviceID, token)
 	_, questionRevisionID := createDeploymentTestQuestion(t,
-		securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"})))
+		securityHeaders(legacyAgentJobTestRoutes(&Server{db: db, testAdminToken: "admin-test-token"})))
 
 	var actionRevisionID string
 	if err := db.QueryRow("SELECT id FROM action_revisions WHERE action_id=? AND revision_number=1", actionID).
 		Scan(&actionRevisionID); err != nil {
 		t.Fatalf("load %s Action revision: %v", actionID, err)
 	}
-	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+	handler := securityHeaders(legacyAgentJobTestRoutes(&Server{db: db, testAdminToken: "admin-test-token"}))
 	taskBody := fmt.Sprintf(
 		`{"name":"Task run fixture","description":"exercise Task execution","failure_mode":%q,"steps":[{"type":"question","question_revision_id":%q},{"type":"action","action_revision_id":%q}]}`,
 		failureMode, questionRevisionID, actionRevisionID)
@@ -274,7 +274,7 @@ func TestTaskFailureModesControlPerDeviceStepProgression(t *testing.T) {
 
 func TestTaskCreationRejectsMissingOrInvalidServiceControlPayload(t *testing.T) {
 	db := newDeviceTargetTestDB(t)
-	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+	handler := securityHeaders(legacyAgentJobTestRoutes(&Server{db: db, testAdminToken: "admin-test-token"}))
 	var serviceRevision string
 	if err := db.QueryRow("SELECT id FROM action_revisions WHERE action_id='service.control' AND revision_number=1").Scan(&serviceRevision); err != nil {
 		t.Fatal(err)
@@ -319,7 +319,7 @@ func TestTaskServiceControlPayloadIsPinnedAndDispatched(t *testing.T) {
 	insertTargetTestDevice(t, db, deviceID, "approved", "")
 	setTargetTestOSFamily(t, db, deviceID, "linux")
 	setQuestionTestDeviceToken(t, db, deviceID, token)
-	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+	handler := securityHeaders(legacyAgentJobTestRoutes(&Server{db: db, testAdminToken: "admin-test-token"}))
 	var serviceRevision string
 	if err := db.QueryRow("SELECT id FROM action_revisions WHERE action_id='service.control' AND revision_number=1").Scan(&serviceRevision); err != nil {
 		t.Fatal(err)
@@ -580,7 +580,7 @@ func TestTaskExecutionTerminatesWhenAdministratorMarksJobIndeterminate(t *testin
 		t.Fatal(err)
 	}
 
-	alertHandler := securityHeaders(routes(&Server{
+	alertHandler := securityHeaders(legacyAgentJobTestRoutes(&Server{
 		db: db, testAdminToken: "admin-test-token", jobStaleAfter: time.Minute,
 	}))
 	alertID, alertClaimID, _ := requestJobAlertQueue(t, alertHandler)
