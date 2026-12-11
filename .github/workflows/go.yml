@@ -374,6 +374,7 @@ jobs:
           ! grep -Fq 'Use the exact HTTPS name above when enrolling Agents' scripts/install.sh
           grep -Fq 'Agent enrollment uses restricted NATS bootstrap' scripts/install.sh
           grep -Fq 'this HTTPS origin is not used for Agent bootstrap' scripts/install.sh
+          grep -Fq 'Temporary Agent HTTPS trust (PKI/CRL only)' scripts/install.sh
           grep -Fq 'transitional device-mTLS HTTPS' scripts/install.sh
       - name: Verify release provenance permissions and action pin
         run: |

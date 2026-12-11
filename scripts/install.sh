@@ -266,6 +266,7 @@ show_web_access() {
     ui_warn "A standalone self-signed HTTPS server certificate is active."
     ui_warn "Establish trust for this exact certificate on administrator browsers and Setup workstations; never bypass certificate warnings."
     printf '  Export public certificate: sudo %s/current/euryphos-pki export-master-certificate\n' "$INSTALL_ROOT"
+    printf '  Temporary Agent HTTPS trust (PKI/CRL only): --server-ca-file <copied-server-certificate.pem>\n'
     printf '  Certificate fingerprint:  %s\n' "${HTTPS_CERT_FINGERPRINT:-inspect in Maintenance → Certificates}"
   else
     ui_ok "A CA-issued HTTPS server certificate is active; browsers and Setup must retain normal chain and hostname validation."
