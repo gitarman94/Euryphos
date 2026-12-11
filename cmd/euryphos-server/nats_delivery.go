@@ -1537,6 +1537,12 @@ func (s *Server) handleNATSWorkReceipt(message *nats.Msg) {
 			log.Printf("encode Agent NATS work receipt acknowledgement %s: %v", receipt.MessageID, err)
 			return
 		}
+		if s.natsWorkReceiptReplyOverride != nil {
+			if err := s.natsWorkReceiptReplyOverride(message, ackPayload); err != nil {
+				log.Printf("test work-receipt reply override for %s: %v", receipt.MessageID, err)
+			}
+			return
+		}
 		if err := message.Respond(ackPayload); err != nil {
 			log.Printf("respond to Agent NATS work receipt %s: %v", receipt.MessageID, err)
 		}
