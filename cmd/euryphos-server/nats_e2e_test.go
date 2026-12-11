@@ -751,8 +751,8 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 	var renewalAuditDetails string
 	if err := db.QueryRowContext(dbCtx,
-		"SELECT details_json FROM audit_log WHERE event_type='device.certificate.renewal.staged' AND target_id=? ORDER BY occurred_at DESC LIMIT 1",
-		saved.DeviceID,
+		"SELECT details_json FROM audit_log WHERE event_type='device.certificate.renewal.staged' AND target_type='device_certificate_rotation' AND target_id=? ORDER BY occurred_at DESC LIMIT 1",
+		renewalAck.Response.RotationID,
 	).Scan(&renewalAuditDetails); err != nil {
 		t.Fatalf("read NATS renewal-stage audit record: %v", err)
 	}
