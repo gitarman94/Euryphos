@@ -486,8 +486,6 @@ func apiRoutes(s *Server) http.Handler {
 	mux.HandleFunc("GET /api/v1/devices/{id}/jobs/{job}/claims/{claim}", s.deviceAuth(s.jobClaimResolution))
 	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/result", s.deviceAuth(s.jobResult))
 	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/progress", s.deviceAuth(s.jobProgress))
-	mux.HandleFunc("GET /api/v1/devices/{id}/force-cancellations", s.deviceAuth(s.deviceForceCancellations))
-	mux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/force-cancel-result", s.deviceAuth(s.jobForceCancelResult))
 	mux.HandleFunc("GET /api/v1/jobs/{id}", s.admin(s.getJob))
 	mux.HandleFunc("GET /api/v1/jobs/{id}/results", s.admin(s.jobResults))
 	mux.HandleFunc("GET /api/v1/groups", s.admin(s.listGroups))
@@ -3051,45 +3049,6 @@ func (s *Server) forceCancelJob(w http.ResponseWriter, r *http.Request) {
 }
 
 // deviceForceCancellations returns pending Force Cancel requests for an authenticated device.
-func (s *Server) deviceForceCancellations(w http.ResponseWriter, r *http.Request) {
-	deviceID := r.PathValue("id")
-	rows, err := s.db.QueryContext(r.Context(), `
-		SELECT t.message_id,t.request_id,t.job_id,t.claim_id,t.device_id,o.payload_json
-		FROM job_force_cancel_targets t
-		JOIN job_force_cancel_requests q ON q.id=t.request_id
-		JOIN nats_message_outbox o ON o.message_id=t.message_id AND o.device_id=t.device_id
-		WHERE t.device_id=? AND t.status IN ('requested','pending_reconnect')
-		ORDER BY q.created_at,t.request_id
-	`, deviceID)
-	if err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "force_cancel_queue_read_failed"})
-		return
-	}
-	defer rows.Close()
-
-	items := []json.RawMessage{}
-	for rows.Next() {
-		var messageID, requestID, jobID, claimID, targetDeviceID, payload string
-		if err := rows.Scan(&messageID, &requestID, &jobID, &claimID, &targetDeviceID, &payload); err != nil {
-			write(w, http.StatusInternalServerError, response{"error": "force_cancel_queue_read_failed"})
-			return
-		}
-		control, err := decodeNATSJobForceCancelMessage([]byte(payload))
-		if err != nil || control.MessageID != messageID || control.RequestID != requestID ||
-			control.JobID != jobID || control.ClaimID != claimID || control.DeviceID != targetDeviceID ||
-			targetDeviceID != deviceID {
-			write(w, http.StatusInternalServerError, response{"error": "force_cancel_queue_payload_invalid"})
-			return
-		}
-		items = append(items, json.RawMessage(payload))
-	}
-	if err := rows.Err(); err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "force_cancel_queue_read_failed"})
-		return
-	}
-	write(w, http.StatusOK, response{"items": items, "count": len(items)})
-}
-
 // jobForceCancelResult receives a device's Force Cancel outcome.
 func (s *Server) jobForceCancelResult(w http.ResponseWriter,r *http.Request){
 	var result natsJobForceCancelResultMessage
