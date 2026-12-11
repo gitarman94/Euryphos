@@ -126,6 +126,7 @@ func render(deploymentID, nodeID, authIssuerPublicKey, authXKeyPublicKey string)
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "listen: %s\n", strconv.Quote(ListenAddress))
+	b.WriteString("max_payload: 2MB\\n")
 	b.WriteString("jetstream {\n")
 	b.WriteString("  store_dir: \"/var/lib/nats/jetstream\"\n")
 	b.WriteString("}\n")
