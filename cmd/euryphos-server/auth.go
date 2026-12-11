@@ -1204,8 +1204,8 @@ func normalizeEnrollmentFacts(in *enrollmentFacts) error {
 	return nil
 }
 
-// createEnrolledDevice is the single transactional device-creation path shared
-// by HTTPS and NATS bootstrap. The device row and its audit event commit together.
+// createEnrolledDevice is the single transactional device-creation path used
+// by NATS bootstrap. The device row and its audit event commit together.
 func (s *Server) createEnrolledDevice(
 	ctx context.Context,
 	r *http.Request,
@@ -1242,40 +1242,3 @@ func (s *Server) createEnrolledDevice(
 }
 
 // enroll enrolls a new device and issues its device identity.
-func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
-	var in enrollmentFacts
-	if !decode(w, r, &in) {
-		return
-	}
-	bootstrap := token(r)
-	if s.agentBootstrapTokenHash == "" {
-		write(w, http.StatusServiceUnavailable, response{"error": "agent_bootstrap_not_configured"})
-		return
-	}
-	failures, err := loginFailures(r.Context(), s.db, r, "auth.enrollment.failure")
-	if err != nil {
-		write(w, http.StatusInternalServerError, response{"error": "enrollment_check_failed"})
-		return
-	}
-	if failures >= maxLoginFailures {
-		write(w, http.StatusTooManyRequests, response{"error": "enrollment_rate_limited"})
-		return
-	}
-	if !constantHashMatch(s.agentBootstrapTokenHash, bootstrap) {
-		_ = auditEvent(r.Context(), s.db, r, "bootstrap", "", "auth.enrollment.failure", "denied", "enrollment", "", map[string]any{"reason": "invalid_bootstrap_credential"})
-		write(w, http.StatusUnauthorized, response{"error": "invalid_bootstrap_credential"})
-		return
-	}
-	if err := normalizeEnrollmentFacts(&in); err != nil {
-		write(w, http.StatusBadRequest, response{"error": "invalid_device_facts"})
-		return
-	}
-
-	id, secret, errorCode, err := s.createEnrolledDevice(r.Context(), r, in, "https")
-	if err != nil {
-		log.Printf("HTTPS bootstrap enrollment failed (%s): %v", errorCode, err)
-		write(w, http.StatusInternalServerError, response{"error": errorCode})
-		return
-	}
-	write(w, http.StatusCreated, response{"device_id": id, "device_token": secret, "status": "approved"})
-}

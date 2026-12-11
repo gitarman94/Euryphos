@@ -191,22 +191,30 @@ func TestSQLiteServerAgentProtocol(t *testing.T) {
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusOK)
 	performRequest(t, handler, http.MethodPost, "/api/v1/auth/setup", "", setupBody, http.StatusConflict)
 
-	// Restricted bootstrap creates an approved device identity without an administrator sign-in or approval queue.
-	enrollResponse := performRequest(t, handler, http.MethodPost, "/api/v1/enrollment", "test-agent-bootstrap-token-0123456789", `{"hostname":"test-linux","os_family":"linux","os_version":"Debian 13"}`, http.StatusCreated)
-	var enrollment struct {
-		DeviceID    string `json:"device_id"`
-		DeviceToken string `json:"device_token"`
-		Status      string `json:"status"`
+	// The same transactional device-creation helper is used only by the NATS
+	// bootstrap handler. HTTP Agent enrollment is deliberately not registered.
+	facts := enrollmentFacts{Hostname: "test-linux", OSFamily: "linux", OSVersion: "Debian 13"}
+	if err := normalizeEnrollmentFacts(&facts); err != nil {
+		t.Fatalf("normalize NATS enrollment facts: %v", err)
 	}
-	if err := json.Unmarshal(enrollResponse, &enrollment); err != nil {
-		t.Fatalf("decode enrollment response: %v", err)
+	enrollmentRequest := httptest.NewRequest(http.MethodPost, "/nats/bootstrap/enroll", nil)
+	deviceID, deviceToken, errorCode, err := server.createEnrolledDevice(ctx, enrollmentRequest, facts, "nats")
+	if err != nil || errorCode != "" {
+		t.Fatalf("create device through NATS bootstrap transaction: code=%s error=%v", errorCode, err)
 	}
+	enrollment := struct {
+		DeviceID    string
+		DeviceToken string
+		Status      string
+	}{DeviceID: deviceID, DeviceToken: deviceToken, Status: "approved"}
 	if enrollment.DeviceID == "" || enrollment.DeviceToken == "" || enrollment.Status != "approved" {
-		t.Fatalf("unexpected enrollment response: %s", enrollResponse)
+		t.Fatalf("unexpected NATS enrollment identity: %+v", enrollment)
 	}
 
-	// The issued per-device credential is independent of the shared bootstrap secret.
-	performRequest(t, handler, http.MethodPost, "/api/v1/enrollment", "wrong-bootstrap-token", `{"hostname":"blocked","os_family":"linux"}`, http.StatusUnauthorized)
+	// The former HTTPS enrollment endpoint is absent, regardless of the shared
+	// bootstrap credential supplied by a client.
+	performRequest(t, handler, http.MethodPost, "/api/v1/enrollment", "wrong-bootstrap-token",
+			`{"hostname":"blocked","os_family":"linux"}`, http.StatusNotFound)
 	performRequest(t, handler, http.MethodPost, "/api/v1/devices/"+enrollment.DeviceID+"/heartbeat", enrollment.DeviceToken,
 		`{"hostname":"test-linux","os_family":"linux","os_version":"Debian 13"}`, http.StatusOK)
 	if _, err := db.Exec(`UPDATE devices SET local_ip='192.0.2.44', serial_number='SN-TEST-44', manufacturer='Example', model='Test VM', last_boot='2026-12-01T08:30:00Z' WHERE id=?`, enrollment.DeviceID); err != nil { t.Fatal(err) }
@@ -3169,8 +3177,8 @@ func TestAuditCursorPaginationAndFilters(t *testing.T) {
 	performRequest(t, handler, http.MethodGet, "/api/v1/audit?from=not-a-time", "audit-cursor-token", "", http.StatusBadRequest)
 }
 
-func TestAgentEnrollmentFailsClosedWithoutBootstrapConfiguration(t *testing.T) {
-	db, err := openDatabase(filepath.Join(t.TempDir(), "bootstrap-disabled.db"))
+func TestAgentEnrollmentHTTPRouteRemoved(t *testing.T) {
+	db, err := openDatabase(filepath.Join(t.TempDir(), "http-enrollment-disabled.db"))
 	if err != nil { t.Fatal(err) }
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -3181,10 +3189,10 @@ func TestAgentEnrollmentFailsClosedWithoutBootstrapConfiguration(t *testing.T) {
 	performRequest(t, handler, http.MethodPost, "/api/v1/enrollment",
 		"test-agent-bootstrap-token-0123456789",
 		`{"hostname":"blocked-host","os_family":"linux","os_version":"Debian 13"}`,
-		http.StatusServiceUnavailable)
+		http.StatusNotFound)
 	var count int
 	if err := db.QueryRow("SELECT count(*) FROM devices").Scan(&count); err != nil { t.Fatal(err) }
-	if count != 0 { t.Fatalf("enrollment created %d devices while bootstrap is disabled", count) }
+	if count != 0 { t.Fatalf("removed HTTP enrollment route created %d devices", count) }
 }
 
 func TestJobResultAcceptsIndeterminateCrashRecoveryOutcome(t *testing.T) {
