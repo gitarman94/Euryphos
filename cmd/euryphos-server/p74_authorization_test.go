@@ -107,14 +107,20 @@ func TestP74DeviceCredentialsCannotCrossDeviceBoundaries(t *testing.T) {
 		{http.MethodGet, "/api/v1/devices/" + deviceB + "/jobs/" + jobID + "/claims/" + claimID, ""},
 		{http.MethodPost, "/api/v1/devices/" + deviceB + "/jobs/" + jobID + "/result", "{\"claim_id\":\"" + claimID + "\",\"status\":\"succeeded\"}"},
 		{http.MethodPost, "/api/v1/devices/" + deviceB + "/jobs/" + jobID + "/progress", "{\"claim_id\":\"" + claimID + "\",\"sequence\":1,\"stage\":\"running\"}"},
-		{http.MethodGet, "/api/v1/devices/" + deviceB + "/force-cancellations", ""},
-		{http.MethodPost, "/api/v1/devices/" + deviceB + "/jobs/" + jobID + "/force-cancel-result", "{\"protocol_version\":1}"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
 			performRequest(t, handler, tc.method, tc.path, tokenA, tc.body, http.StatusUnauthorized)
 		})
 	}
+
+	// Agent Force Cancel queue and result operations are NATS-only now. Their
+	// former HTTPS routes must be absent rather than device-authenticated.
+	performRequest(t, handler, http.MethodGet,
+		"/api/v1/devices/"+deviceB+"/force-cancellations", tokenA, "", http.StatusNotFound)
+	performRequest(t, handler, http.MethodPost,
+		"/api/v1/devices/"+deviceB+"/jobs/"+jobID+"/force-cancel-result",
+		tokenA, `{"protocol_version":1}`, http.StatusNotFound)
 
 	var status string
 	var attempts int
