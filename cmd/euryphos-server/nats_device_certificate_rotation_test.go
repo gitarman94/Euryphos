@@ -351,7 +351,7 @@ func TestNATSDeviceCertificateRotationControlRejectsMismatchedProofOfPossession(
 	server.testNow = func() time.Time { return now }
 	addDeviceMTLSCertificateRecord(t, server, deviceID, active, now)
 
-	candidate, staged := stageNATSDeviceCertificateRotationTest(t, server, deviceID, active, now)
+	_, staged := stageNATSDeviceCertificateRotationTest(t, server, deviceID, active, now)
 	request := natsDeviceCertificateRotationControlRequest{
 		ProtocolVersion: natsWorkMessageVersion,
 		Type: natsDeviceCertificateRotationControlRequestType,
