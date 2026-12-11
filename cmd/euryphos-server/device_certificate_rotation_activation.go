@@ -152,15 +152,31 @@ func (s *Server) validateDeviceCertificateRotationPeer(ctx context.Context, devi
 	return nil
 }
 
-// activateDeviceCertificateRotation promotes a staged certificate only after
-// the replacement key has completed a verified client-auth TLS handshake.
+// activateDeviceCertificateRotation handles the transitional device-mTLS
+// activation route. The paired NATS path calls the same transactional core
+// after independently verifying proof of possession of the staged key.
 func (s *Server) activateDeviceCertificateRotation(w http.ResponseWriter, r *http.Request) {
 	rotationID, _, ok := decodeDeviceCertificateRotationRequest(w, r)
 	if !ok {
 		return
 	}
-	deviceID, leaf, now := r.PathValue("id"), r.TLS.PeerCertificates[0], s.serverNowUTC()
-	presentedFingerprint := deviceCertificateFingerprint(leaf)
+	if r.TLS == nil || len(r.TLS.PeerCertificates) == 0 || r.TLS.PeerCertificates[0] == nil {
+		rotationAPIError(w, http.StatusUnauthorized, "device_client_certificate_required")
+		return
+	}
+	leaf := r.TLS.PeerCertificates[0]
+	s.activateDeviceCertificateRotationAuthenticated(
+		w, r, r.PathValue("id"), rotationID,
+		deviceCertificateFingerprint(leaf), leaf.SerialNumber.Text(16),
+		nil, nil, "device_mtls",
+	)
+}
+
+func (s *Server) activateDeviceCertificateRotationAuthenticated(
+	w http.ResponseWriter, r *http.Request, deviceID, rotationID string,
+	presentedFingerprint, presentedSerial string, proofMessage, proofSignature []byte, transport string,
+) {
+	now := s.serverNowUTC()
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil {
 		rotationAPIError(w, http.StatusInternalServerError, "certificate_rotation_begin_failed")
@@ -187,10 +203,6 @@ func (s *Server) activateDeviceCertificateRotation(w http.ResponseWriter, r *htt
 		rotationAPIError(w, http.StatusInternalServerError, "device_certificate_rotation_lookup_failed")
 		return
 	}
-	if !strings.EqualFold(presentedFingerprint, candidateFingerprint) || !strings.EqualFold(leaf.SerialNumber.Text(16), candidateSerial) {
-		rotationAPIError(w, http.StatusUnauthorized, "replacement_certificate_proof_of_possession_required")
-		return
-	}
 	metadata, validationErr := inspectIssuedEndpointCertificate(deviceID, []byte(candidateChain))
 	candidateExpiryTime, expiryErr := time.Parse(time.RFC3339Nano, candidateExpiry)
 	candidateIssuedTime, issuedErr := time.Parse(time.RFC3339Nano, candidateIssued)
@@ -200,6 +212,29 @@ func (s *Server) activateDeviceCertificateRotation(w http.ResponseWriter, r *htt
 		!metadata.ExpiresAt.Equal(candidateExpiryTime) || !metadata.IssuedAt.Equal(candidateIssuedTime) ||
 		!now.Before(candidateExpiryTime) {
 		rotationAPIError(w, http.StatusInternalServerError, "staged_device_certificate_invalid")
+		return
+	}
+	switch transport {
+	case "device_mtls":
+		if !strings.EqualFold(presentedFingerprint, candidateFingerprint) ||
+			!strings.EqualFold(presentedSerial, candidateSerial) {
+			rotationAPIError(w, http.StatusUnauthorized, "replacement_certificate_proof_of_possession_required")
+			return
+		}
+	case "nats":
+		candidateLeaf, parseErr := parseDeviceCertificateChainLeaf([]byte(candidateChain))
+		if parseErr != nil ||
+			!strings.EqualFold(deviceCertificateFingerprint(candidateLeaf), candidateFingerprint) ||
+			!strings.EqualFold(candidateLeaf.SerialNumber.Text(16), candidateSerial) {
+			rotationAPIError(w, http.StatusInternalServerError, "staged_device_certificate_invalid")
+			return
+		}
+		if err := verifyNATSDeviceCertificateActivationProof(candidateLeaf, proofMessage, proofSignature); err != nil {
+			rotationAPIError(w, http.StatusUnauthorized, "replacement_certificate_proof_of_possession_required")
+			return
+		}
+	default:
+		rotationAPIError(w, http.StatusUnauthorized, "certificate_activation_transport_invalid")
 		return
 	}
 	if rotationStatus == "activated" && strings.EqualFold(currentFingerprint, candidateFingerprint) {
@@ -254,6 +289,7 @@ func (s *Server) activateDeviceCertificateRotation(w http.ResponseWriter, r *htt
 		return
 	}
 	if err := auditEvent(r.Context(), tx, r, "device", deviceID, "device.certificate.renewal.activated", "success", "device_certificate_rotation", rotationID, map[string]any{
+		"transport": transport,
 		"previous_fingerprint_sha256": currentFingerprint,
 		"fingerprint_sha256": candidateFingerprint,
 		"serial_number": candidateSerial,
