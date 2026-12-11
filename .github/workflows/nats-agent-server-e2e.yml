@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - feature/nats-agent-server-e2e
+      - feature/nats-device-certificate-rotation-control
   pull_request:
     paths:
       - cmd/euryphos-server/main.go
