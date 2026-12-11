@@ -1095,7 +1095,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 	agentStateDBPath := filepath.Join(agentDir, "agent-state.db")
 	waitForNATSOutboxPublished(t, db, outboxJobID, outboxMessageID, 1, 12*time.Second)
-	waitForAgentNATSInboxEntry(t, agentStateDBPath, "nats_inbox:"+outboxMessageID, 12*time.Second)
+	waitForAgentNATSInboxEntry(t, agentStateDBPath, "nats_inbox:"+outboxMessageID, 12*time.Second, agentRuntimeOutput.String(), brokerOutput.String())
 
 	// The application receipt was dropped because the Master consumer was
 	// disabled. The same outbox row stays published, and its encrypted Agent
@@ -2406,7 +2406,7 @@ func waitForAgentNATSInboxAbsence(t *testing.T, databasePath, stateKey string, t
 	t.Fatalf("Agent encrypted inbox entry %q remained after the Server receipt ACK", stateKey)
 }
 
-func waitForAgentNATSInboxEntry(t *testing.T, databasePath, stateKey string, timeout time.Duration) {
+func waitForAgentNATSInboxEntry(t *testing.T, databasePath, stateKey string, timeout time.Duration, diagnostics ...string) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	var lastErr error
@@ -2436,6 +2436,9 @@ func waitForAgentNATSInboxEntry(t *testing.T, databasePath, stateKey string, tim
 			lastErr = err
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+	if len(diagnostics) > 0 {
+		t.Fatalf("Agent did not durably store encrypted inbox entry %q in %s: %v\\nDiagnostics:\\n%s", stateKey, databasePath, lastErr, strings.Join(diagnostics, "\\n---\\n"))
 	}
 	t.Fatalf("Agent did not durably store encrypted inbox entry %q in %s: %v", stateKey, databasePath, lastErr)
 }
