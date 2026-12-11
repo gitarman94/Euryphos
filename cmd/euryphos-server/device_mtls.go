@@ -36,34 +36,6 @@ func deviceMTLSRoutes(s *Server) http.Handler {
 	return securityHeaders(mux)
 }
 
-// deviceCertificateRevocationList provides the current signed CRL to an authenticated device.
-func (s *Server) deviceCertificateRevocationList(w http.ResponseWriter, r *http.Request) {
-	issuerPEM, crlPEM, err := s.currentDeviceMTLSRevocationMaterial()
-	if err != nil {
-		log.Printf("device mTLS CRL distribution unavailable: %v", err)
-		write(w, http.StatusServiceUnavailable, response{"error": "device_certificate_revocation_unavailable"})
-		return
-	}
-	now := time.Now().UTC()
-	metadata, err := pki.InspectCertificateRevocationList(issuerPEM, crlPEM, now)
-	if err != nil {
-		log.Printf("device mTLS CRL distribution rejected invalid or stale material: %v", err)
-		write(w, http.StatusServiceUnavailable, response{"error": "device_certificate_revocation_unavailable"})
-		return
-	}
-	write(w, http.StatusOK, deviceCertificateRevocationListResponse{
-		ProtocolVersion: 1,
-		Status: "current",
-		IssuerCertificatePEM: string(issuerPEM),
-		CRLPEM: string(crlPEM),
-		Number: metadata.Number,
-		ThisUpdate: metadata.ThisUpdate,
-		NextUpdate: metadata.NextUpdate,
-		RevokedCount: metadata.RevokedCount,
-	})
-}
-
-
 // currentDeviceMTLSRevocationMaterial returns the cached issuer certificate and current CRL.
 func (s *Server) currentDeviceMTLSRevocationMaterial() ([]byte, []byte, error) {
 	if s.deviceMTLSRevocationMaterial != nil {
