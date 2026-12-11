@@ -330,8 +330,9 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	bootstrapTokenHash := hash(bootstrapToken)
 	deviceIssuer := func(deviceID string, csrPEM []byte, issuedAt time.Time) ([]byte, error) {
 		identity := pki.Identity{Purpose: pki.PurposeEndpointDevice, Service: "agent", NodeID: deviceID}
-		leafPEM, err := pki.IssueServiceCertificate(
-			intermediateCertificate, intermediateRequest.PrivateKeyPEM, csrPEM, identity, issuedAt,
+		leafPEM, err := pki.IssueServiceCertificateWithLifetime(
+			intermediateCertificate, intermediateRequest.PrivateKeyPEM, csrPEM, identity,
+			issuedAt, defaultEndpointDeviceCertificateLifetime,
 		)
 		if err != nil {
 			return nil, err
@@ -572,9 +573,11 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("successful Agent enrollment left %d unconsumed bootstrap sessions", remainingSessions)
 	}
 
-	// The NATS authorization diagnostic also refreshes the signed device
-	// CRL. Give it a short-lived, independently CA-verified mTLS endpoint,
-	// then restore the original NATS-only Agent config before normal runtime.
+	// The authorization diagnostic refreshes the signed device CRL through
+	// the existing mTLS endpoint. Keep that endpoint available to this runtime
+	// test: NATS CRL distribution remains a tracked #173 migration gap. The
+	// test issuer below uses the production 365-day endpoint certificate
+	// lifetime so automatic renewal cannot interrupt the NATS receipt exercise.
 	crlServer := httptest.NewUnstartedServer(deviceMTLSRoutes(server))
 	crlServerCertificate, err := tls.X509KeyPair(serverChain, serverRequest.PrivateKeyPEM)
 	if err != nil {
@@ -626,14 +629,6 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 	if !strings.Contains(string(deviceAuthOutput), "own-device NATS permissions verified") {
 		t.Fatalf("Agent did not confirm device-scoped NATS permissions: %s", deviceAuthOutput)
-	}
-
-	// The temporary mTLS endpoint above is only for the authorization/CRL
-	// diagnostic. Restore the original NATS-only configuration before starting
-	// the normal Agent process so certificate rotation and legacy HTTP paths do
-	// not run inside the NATS delivery/reconnect qualification.
-	if err := os.WriteFile(agentConfigPath, originalAgentConfig, 0600); err != nil {
-		t.Fatalf("restore NATS-only Agent config after CRL diagnostic: %v", err)
 	}
 
 	// Exercise the Server durable-acceptance handler through the real WSS broker
