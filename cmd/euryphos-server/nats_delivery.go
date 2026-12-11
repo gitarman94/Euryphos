@@ -1457,6 +1457,15 @@ func (s *Server) handleNATSWorkReceipt(message *nats.Msg) {
 		s.processNATSJobClaimResolutionRequest(message, request)
 		return
 	}
+	if header.Type == natsDeviceCertificateRenewalStageRequestType {
+		request, err := decodeNATSDeviceCertificateRenewalStageRequest(message.Data)
+		if err != nil {
+			log.Printf("reject malformed Agent NATS device-certificate renewal stage request: %v", err)
+			return
+		}
+		s.processNATSDeviceCertificateRenewalStageRequest(message, request)
+		return
+	}
 	if header.Type == natsJobStartedType {
 		started, err := decodeNATSJobStarted(message.Data)
 		if err != nil {

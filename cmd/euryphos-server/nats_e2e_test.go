@@ -677,6 +677,109 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 	defer deviceNATSConnection.Close()
 
+	// Exercise certificate-renewal staging through the real pinned NATS
+	// broker using the Agent certificate and its per-device subject ACL. This
+	// covers the authenticated NATS dispatcher and SQL transaction, not only
+	// the unit-level envelope/handler contract.
+	renewalWindow, err := server.endpointDeviceCertificateRenewalWindow(dbCtx)
+	if err != nil {
+		t.Fatalf("read Server endpoint certificate renewal window: %v", err)
+	}
+	var originalCertificateExpiry string
+	if err := db.QueryRowContext(dbCtx,
+		"SELECT expires_at FROM device_certificate_identities WHERE device_id=?",
+		saved.DeviceID,
+	).Scan(&originalCertificateExpiry); err != nil {
+		t.Fatalf("read enrolled device certificate expiry before renewal test: %v", err)
+	}
+	testCertificateExpiry := time.Now().UTC().Add(renewalWindow / 2).Format(time.RFC3339Nano)
+	if _, err := db.ExecContext(dbCtx,
+		"UPDATE device_certificate_identities SET expires_at=? WHERE device_id=?",
+		testCertificateExpiry, saved.DeviceID,
+	); err != nil {
+		t.Fatalf("move test device certificate into the renewal window: %v", err)
+	}
+	renewalCSR := newEndpointRenewalCSR(t, saved.DeviceID)
+	renewalRequest := natsDeviceCertificateRenewalStageRequest{
+		ProtocolVersion: natsWorkMessageVersion,
+		Type: natsDeviceCertificateRenewalStageRequestType,
+		MessageID: "77777777-7777-4777-8777-777777777777",
+		DeviceID: saved.DeviceID,
+		CSRPEM: string(renewalCSR),
+		RequestedAt: time.Now().UTC(),
+	}
+	renewalPayload, err := encodeNATSDeviceCertificateRenewalStageRequest(renewalRequest)
+	if err != nil {
+		t.Fatalf("encode live NATS endpoint certificate renewal: %v", err)
+	}
+	renewalSubject := natsDeviceSubjectRoot + saved.DeviceID + ".results"
+	renewalReply, err := deviceNATSConnection.Request(renewalSubject, renewalPayload, 5*time.Second)
+	if err != nil {
+		t.Fatalf("stage endpoint certificate renewal over authenticated NATS: %v", err)
+	}
+	renewalAck, err := decodeNATSDeviceCertificateRenewalStageAck(renewalReply.Data)
+	if err != nil {
+		t.Fatalf("decode live NATS endpoint certificate renewal acknowledgement: %v", err)
+	}
+	if !renewalAck.Accepted || renewalAck.HTTPStatus != http.StatusCreated ||
+		renewalAck.MessageID != renewalRequest.MessageID || renewalAck.DeviceID != saved.DeviceID ||
+		renewalAck.Response == nil || renewalAck.Response.Status != "staged" ||
+		renewalAck.Response.DeviceID != saved.DeviceID || renewalAck.Response.Idempotent {
+		t.Fatalf("unexpected live NATS renewal-stage acknowledgement: %+v", renewalAck)
+	}
+	renewalRetry := renewalRequest
+	renewalRetry.MessageID = "88888888-8888-4888-8888-888888888888"
+	renewalRetryPayload, err := encodeNATSDeviceCertificateRenewalStageRequest(renewalRetry)
+	if err != nil {
+		t.Fatalf("encode idempotent NATS renewal-stage retry: %v", err)
+	}
+	renewalRetryReply, err := deviceNATSConnection.Request(renewalSubject, renewalRetryPayload, 5*time.Second)
+	if err != nil {
+		t.Fatalf("retry endpoint certificate renewal over authenticated NATS: %v", err)
+	}
+	renewalRetryAck, err := decodeNATSDeviceCertificateRenewalStageAck(renewalRetryReply.Data)
+	if err != nil {
+		t.Fatalf("decode idempotent NATS renewal-stage acknowledgement: %v", err)
+	}
+	if !renewalRetryAck.Accepted || renewalRetryAck.HTTPStatus != http.StatusOK ||
+		renewalRetryAck.MessageID != renewalRetry.MessageID ||
+		renewalRetryAck.Response == nil || !renewalRetryAck.Response.Idempotent ||
+		renewalRetryAck.Response.RotationID != renewalAck.Response.RotationID ||
+		renewalRetryAck.Response.CertificateChainPEM != renewalAck.Response.CertificateChainPEM {
+		t.Fatalf("NATS renewal-stage retry did not return the original staged certificate: first=%+v retry=%+v",
+			renewalAck, renewalRetryAck)
+	}
+	var renewalAuditDetails, renewalAuditSourceIP, renewalAuditUserAgent string
+	if err := db.QueryRowContext(dbCtx,
+		"SELECT details_json,source_ip,user_agent FROM audit_log WHERE event_type='device.certificate.renewal.staged' AND target_type='device_certificate_rotation' AND target_id=? ORDER BY occurred_at DESC LIMIT 1",
+		renewalAck.Response.RotationID,
+	).Scan(&renewalAuditDetails, &renewalAuditSourceIP, &renewalAuditUserAgent); err != nil {
+		t.Fatalf("read NATS renewal-stage audit record: %v", err)
+	}
+	if !strings.Contains(renewalAuditDetails, `"transport":"nats"`) {
+		t.Fatalf("renewal-stage audit did not record the authenticated NATS transport: %s", renewalAuditDetails)
+	}
+	if renewalAuditSourceIP != "" {
+		t.Fatalf("NATS renewal audit falsely attributed Server-side source IP %q to the Agent", renewalAuditSourceIP)
+	}
+	if renewalAuditUserAgent != "Euryphos Agent NATS certificate renewal" {
+		t.Fatalf("NATS renewal audit user agent=%q, want NATS renewal marker", renewalAuditUserAgent)
+	}
+	// Keep this integration test isolated from the later Agent runtime: the
+	// following tests exercise the active certificate, not the staged candidate.
+	if _, err := db.ExecContext(dbCtx,
+		"UPDATE device_certificate_rotations SET status='cancelled',cancelled_at=? WHERE id=? AND status='staged'",
+		time.Now().UTC().Format(time.RFC3339Nano), renewalAck.Response.RotationID,
+	); err != nil {
+		t.Fatalf("close the staged test rotation before subsequent runtime tests: %v", err)
+	}
+	if _, err := db.ExecContext(dbCtx,
+		"UPDATE device_certificate_identities SET expires_at=? WHERE device_id=?",
+		originalCertificateExpiry, saved.DeviceID,
+	); err != nil {
+		t.Fatalf("restore enrolled device certificate expiry after renewal test: %v", err)
+	}
+
 	// Exercise authoritative Job claim acquisition through the authenticated
 	// device connection. The request ID is deliberately reused to simulate a
 	// lost reply; the Server must return the original claim and attempt number.
