@@ -2,6 +2,10 @@ package main
 
 import (
 	"context"
+	"strconv"
+	"os/exec"
+	"os"
+	"fmt"
 	"crypto/ecdsa"
 	"crypto/rand"
 	"crypto/sha256"
@@ -379,5 +383,172 @@ func TestNATSDeviceCertificateRotationControlRejectsMismatchedProofOfPossession(
 	}
 	if status != "staged" {
 		t.Fatalf("invalid proof mutated rotation state to %q", status)
+	}
+}
+
+
+// TestNATSDeviceCertificateRotationControlRequestReply exercises the real
+// pinned NATS broker, the production Agent-results dispatcher, and lifecycle
+// handlers. It deliberately uses a private Agent reply inbox and the exact
+// device-owned .results subject; the proof key is independently checked by
+// the Server before any lifecycle transition is committed.
+func TestNATSDeviceCertificateRotationControlRequestReply(t *testing.T) {
+	natsBinary := os.Getenv("EURYPHOS_NATS_SERVER_BIN")
+	if natsBinary == "" {
+		t.Skip("EURYPHOS_NATS_SERVER_BIN is required for the pinned-broker rotation test")
+	}
+	info, err := os.Stat(natsBinary)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+		t.Fatalf("pinned NATS server binary is unavailable or not executable: %q (%v)", natsBinary, err)
+	}
+
+	port := freeLoopbackTCPPort(t)
+	brokerOutput := &lockedTestBuffer{}
+	broker := exec.Command(natsBinary, "-a", "127.0.0.1", "-p", strconv.Itoa(port))
+	broker.Stdout = brokerOutput
+	broker.Stderr = brokerOutput
+	if err := broker.Start(); err != nil {
+		t.Fatalf("start pinned NATS broker: %v", err)
+	}
+	brokerExited := false
+	brokerExit := make(chan error, 1)
+	go func() { brokerExit <- broker.Wait() }()
+	t.Cleanup(func() {
+		if !brokerExited && broker.Process != nil {
+			_ = broker.Process.Kill()
+			<-brokerExit
+		}
+	})
+	waitForNATSListener(t, port, brokerExit, &brokerExited, brokerOutput)
+
+	brokerURL := fmt.Sprintf("nats://127.0.0.1:%d", port)
+	serverConnection, err := nats.Connect(
+		brokerURL,
+		nats.Name("euryphos-rotation-server-test"),
+		nats.MaxReconnects(0),
+		nats.Timeout(3*time.Second),
+	)
+	if err != nil {
+		t.Fatalf("connect Server test subscriber to pinned NATS: %v", err)
+	}
+	defer serverConnection.Close()
+
+	const deviceID = "22222222-2222-4222-8222-222222222222"
+	subject := natsDeviceSubjectRoot + deviceID + ".results"
+	now := time.Now().UTC().Truncate(time.Second)
+	active := shortLivedDeviceMTLSTestPKI(t, deviceID, now)
+	server, cleanupServer := newDeviceCertificateTestServer(t, deviceID, "approved", "legacy-bearer", nil)
+	defer cleanupServer()
+	server.testNow = func() time.Time { return now }
+	addDeviceMTLSCertificateRecord(t, server, deviceID, active, now)
+
+	subscription, err := serverConnection.Subscribe(subject, server.handleNATSWorkReceipt)
+	if err != nil {
+		t.Fatalf("subscribe production Agent-results dispatcher: %v", err)
+	}
+	defer subscription.Unsubscribe()
+	if err := serverConnection.FlushTimeout(3 * time.Second); err != nil {
+		t.Fatalf("flush Server NATS results subscription: %v", err)
+	}
+
+	inboxPrefix := "_INBOX.EURY." + strings.Repeat("a", 32)
+	agentConnection, err := nats.Connect(
+		brokerURL,
+		nats.Name("euryphos-rotation-agent-test"),
+		nats.CustomInboxPrefix(inboxPrefix),
+		nats.MaxReconnects(0),
+		nats.Timeout(3*time.Second),
+	)
+	if err != nil {
+		t.Fatalf("connect Agent test client to pinned NATS: %v", err)
+	}
+	defer agentConnection.Close()
+
+	sendOperation := func(operation, reason, rotationID, messageID string, proofChain, proofKey []byte) natsDeviceCertificateRotationControlAck {
+		t.Helper()
+		request := natsDeviceCertificateRotationControlRequest{
+			ProtocolVersion: natsWorkMessageVersion,
+			Type: natsDeviceCertificateRotationControlRequestType,
+			MessageID: messageID,
+			DeviceID: deviceID,
+			Operation: operation,
+			RotationID: rotationID,
+			Reason: reason,
+			RequestedAt: time.Now().UTC(),
+		}
+		request = signNATSDeviceCertificateRotationControlTestRequest(t, request, proofChain, proofKey)
+		payload, err := encodeNATSDeviceCertificateRotationControlRequest(request)
+		if err != nil {
+			t.Fatalf("encode live NATS %s rotation request: %v", operation, err)
+		}
+		reply, err := agentConnection.Request(subject, payload, 5*time.Second)
+		if err != nil {
+			t.Fatalf("send live NATS %s rotation request through production dispatcher: %v; broker output: %s", operation, err, brokerOutput.String())
+		}
+		ack, err := decodeNATSDeviceCertificateRotationControlAck(reply.Data)
+		if err != nil {
+			t.Fatalf("decode live NATS %s rotation acknowledgement: %v", operation, err)
+		}
+		if ack.MessageID != messageID || ack.DeviceID != deviceID || ack.Operation != operation || !ack.Accepted {
+			t.Fatalf("live NATS %s acknowledgement does not correlate or was rejected: %+v", operation, ack)
+		}
+		return ack
+	}
+
+	// Exercise activation followed by rollback using the staged replacement
+	// proof for activation and the exact previous identity proof for rollback.
+	firstCandidate, firstStage := stageNATSDeviceCertificateRotationTest(t, server, deviceID, active, now)
+	firstActivation := sendOperation(
+		"activation", "", firstStage.RotationID,
+		"11111111-1111-4111-8111-111111111111",
+		firstCandidate.chainPEM, firstCandidate.leafKeyPEM,
+	)
+	if firstActivation.Response == nil || firstActivation.Response.Status != "activated" {
+		t.Fatalf("live NATS activation returned an unexpected response: %+v", firstActivation)
+	}
+	firstRollback := sendOperation(
+		"rollback", "live broker rollback verification",
+		firstStage.RotationID, "22222222-2222-4222-8222-222222222222",
+		active.chainPEM, active.leafKeyPEM,
+	)
+	if firstRollback.Response == nil || firstRollback.Response.Status != "rolled_back" {
+		t.Fatalf("live NATS rollback returned an unexpected response: %+v", firstRollback)
+	}
+
+	// Use a second independently issued CSR to exercise activation and
+	// finalization over the same real broker request/reply path.
+	secondCandidate, secondStage := stageNATSDeviceCertificateRotationTest(t, server, deviceID, active, now)
+	secondActivation := sendOperation(
+		"activation", "", secondStage.RotationID,
+		"33333333-3333-4333-8333-333333333333",
+		secondCandidate.chainPEM, secondCandidate.leafKeyPEM,
+	)
+	if secondActivation.Response == nil || secondActivation.Response.Status != "activated" {
+		t.Fatalf("second live NATS activation returned an unexpected response: %+v", secondActivation)
+	}
+	finalization := sendOperation(
+		"finalize", "", secondStage.RotationID,
+		"44444444-4444-4444-8444-444444444444",
+		secondCandidate.chainPEM, secondCandidate.leafKeyPEM,
+	)
+	if finalization.Response == nil || finalization.Response.Status != "finalized" {
+		t.Fatalf("live NATS finalization returned an unexpected response: %+v", finalization)
+	}
+
+	var status, finalizedAt string
+	if err := server.db.QueryRow(
+		"SELECT status,finalized_at FROM device_certificate_rotations WHERE id=?",
+		secondStage.RotationID,
+	).Scan(&status, &finalizedAt); err != nil {
+		t.Fatal(err)
+	}
+	if status != "finalized" || finalizedAt == "" {
+		t.Fatalf("live NATS finalization was not persisted: status=%q finalized_at=%q", status, finalizedAt)
+	}
+	if err := server.validateDeviceMTLSRecordContext(context.Background(), deviceID, secondCandidate.leaf); err != nil {
+		t.Fatalf("replacement certificate not authorized after live NATS finalization: %v", err)
+	}
+	if err := server.validateDeviceMTLSRecordContext(context.Background(), deviceID, active.leaf); err == nil {
+		t.Fatal("previous certificate remained authorized after live NATS finalization")
 	}
 }
