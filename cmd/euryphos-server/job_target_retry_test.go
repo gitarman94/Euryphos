@@ -167,11 +167,9 @@ func TestRetryIndeterminateJobTargetIsTargetedAndUsesFreshClaim(t *testing.T) {
 			notificationCount, peerNotificationCount, notificationStatus, notificationType)
 	}
 
-	oldClaimResolution := performRequest(t, handler, http.MethodGet,
-		"/api/v1/devices/"+deviceA+"/jobs/"+jobID+"/claims/"+oldClaimA,
-		tokenA, "", http.StatusOK)
-	if !strings.Contains(string(oldClaimResolution), `"journal_action":"retire"`) {
-		t.Fatalf("old indeterminate claim was not retired: %s", oldClaimResolution)
+	oldClaimResolution := resolveNATSJobClaimForTest(t, db, deviceA, jobID, oldClaimA)
+	if !oldClaimResolution.Accepted || oldClaimResolution.JournalAction != "retire" {
+		t.Fatalf("old indeterminate claim was not retired over NATS: %+v", oldClaimResolution)
 	}
 	next := performRequest(t, handler, http.MethodGet,
 		"/api/v1/devices/"+deviceA+"/jobs/next", tokenA, "", http.StatusOK)
