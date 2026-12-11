@@ -242,6 +242,14 @@ func TestAuthenticateNATSDeviceFailsClosedForInvalidCRLMaterial(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	futureCRL, err := pki.CreateCertificateRevocationList(
+		cert.issuerPEM, cert.intermediateKey, nil, big.NewInt(4),
+		now.Add(10*time.Minute), now.Add(24*time.Hour),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalidSignatureCRL := tamperNATSTestCRLSignature(t, cert.crlPEM)
 	otherIssuer := newDeviceMTLSTestPKI(t, "device_nats_crl_other", now)
 
 	cases := []struct {
@@ -270,6 +278,18 @@ func TestAuthenticateNATSDeviceFailsClosedForInvalidCRLMaterial(t *testing.T) {
 			name: "stale",
 			material: func() ([]byte, []byte, error) {
 				return cert.issuerPEM, staleCRL, nil
+			},
+		},
+		{
+			name: "future dated",
+			material: func() ([]byte, []byte, error) {
+				return cert.issuerPEM, futureCRL, nil
+			},
+		},
+		{
+			name: "invalid signature",
+			material: func() ([]byte, []byte, error) {
+				return cert.issuerPEM, invalidSignatureCRL, nil
 			},
 		},
 		{
