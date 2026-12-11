@@ -102,6 +102,14 @@ func TestDeploymentForceCancelWaitsForAgentConfirmationAndIsIdempotent(t *testin
 		t.Fatalf("invalid persisted Force Cancel outbox message: %s", payload)
 	}
 
+	var forceOutboxStatus string
+	if err := db.QueryRow("SELECT status FROM nats_message_outbox WHERE message_id=?", messageID).Scan(&forceOutboxStatus); err != nil {
+		t.Fatal(err)
+	}
+	if forceOutboxStatus != "pending" {
+		t.Fatalf("Force Cancel control outbox status before Agent result ACK=%q, want pending", forceOutboxStatus)
+	}
+
 	replayed := performRequest(t, handler, http.MethodPost,
 		"/api/v1/deployments/"+deploymentID+"/cancel", "admin-test-token", cancelBody, http.StatusOK)
 	var replay struct {
@@ -127,6 +135,12 @@ func TestDeploymentForceCancelWaitsForAgentConfirmationAndIsIdempotent(t *testin
 	confirmationStatus, err := (&Server{db: db}).recordJobForceCancelResult(context.Background(), confirmationRequest, stopped)
 	if err != nil || confirmationStatus != "completed" {
 		t.Fatalf("Force Cancel request status after Agent confirmation=%q err=%v", confirmationStatus, err)
+	}
+	if err := db.QueryRow("SELECT status FROM nats_message_outbox WHERE message_id=?", messageID).Scan(&forceOutboxStatus); err != nil {
+		t.Fatal(err)
+	}
+	if forceOutboxStatus != "acknowledged" {
+		t.Fatalf("Force Cancel control outbox status after Agent result ACK=%q, want acknowledged", forceOutboxStatus)
 	}
 	if err := db.QueryRow("SELECT status FROM job_targets WHERE job_id=? AND device_id=?", jobID, deviceID).Scan(&jobTargetStatus); err != nil {
 		t.Fatal(err)
