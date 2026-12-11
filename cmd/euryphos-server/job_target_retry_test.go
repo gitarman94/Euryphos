@@ -109,7 +109,7 @@ func TestRetryIndeterminateJobTargetIsTargetedAndUsesFreshClaim(t *testing.T) {
 		setTargetTestOSFamily(t, db, device.id, "linux")
 		setQuestionTestDeviceToken(t, db, device.id, device.token)
 	}
-	handler := securityHeaders(routes(&Server{db: db, testAdminToken: "admin-test-token"}))
+	handler := securityHeaders(legacyAgentJobTestRoutes(&Server{db: db, testAdminToken: "admin-test-token"}))
 	jobID := createRetryTestJob(t, handler, "inventory.refresh", deviceA, deviceB)
 	oldClaimA := claimRetryTestJob(t, handler, deviceA, tokenA, jobID)
 	oldClaimB := claimRetryTestJob(t, handler, deviceB, tokenB, jobID)
