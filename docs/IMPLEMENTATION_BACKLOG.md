@@ -40,7 +40,7 @@ This backlog is the canonical active to-do list across the Server and Agent repo
 5. Before ending each work increment, update the related GitHub issue with changed scope, PR/commit links, validation results, open gaps and the next concrete task. Update the regression inventory (#108) when a new regression boundary is added.
 6. Keep docs/PROJECT_HANDOFF.md limited to current architecture boundaries, actual main/PR state and the next work order. The backlog owns the long-running to-do list; do not create competing TODO documents.
 
-## Current execution checkpoint — 2026-12-10
+## Current execution checkpoint — 2026-12-11
 
 - **P0.3.1 / #95 — complete.** TTL expiry boundaries and pinned-NATS lost-receipt, restart and replay acceptance are merged.
 - **Reference-host qualification remains:** Debian 13 device identity, instruction code-signing trust and Server-side TTL/acceptance paths are qualified under #22/#53. This is separate from the retired delivery-expiry signer lifecycle.
