@@ -1169,9 +1169,11 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		t.Fatalf("simulate unpersisted NATS work receipt: %v", err)
 	}
 	waitForNATSOutboxAcknowledgement(t, db, outboxJobID, outboxMessageID, 2, 12*time.Second)
+	waitForAgentNATSInboxAbsence(t, agentStateDBPath, inboxStateKey, 5*time.Second)
 
 	// The replay used the existing encrypted inbox row rather than inserting
-	// another entry. The duplicate is acknowledged after restart.
+	// another entry. The Agent retires that row only after the Server's
+	// correlated request/reply confirms the SQL outbox receipt commit.
 	agentStateDB, err = sql.Open("sqlite", agentStateDBPath)
 	if err != nil {
 		t.Fatalf("reopen Agent inbox database after replay: %v", err)
@@ -1182,9 +1184,9 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		_ = agentStateDB.Close()
 		t.Fatalf("verify deduplicated inbox entry after Agent restart: %v", err)
 	}
-	if inboxEntries != 1 {
+	if inboxEntries != 0 {
 		_ = agentStateDB.Close()
-		t.Fatalf("Agent inbox entry count after replay=%d, want exactly 1", inboxEntries)
+		t.Fatalf("Agent inbox entry count after Server receipt ACK=%d, want 0", inboxEntries)
 	}
 	if err := agentStateDB.Close(); err != nil {
 		t.Fatalf("close Agent state database after replay check: %v", err)
@@ -2380,6 +2382,28 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 }
 
 
+
+func waitForAgentNATSInboxAbsence(t *testing.T, databasePath, stateKey string, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		db, err := sql.Open("sqlite", databasePath)
+		if err != nil {
+			t.Fatalf("open Agent inbox database while waiting for receipt ACK cleanup: %v", err)
+		}
+		var count int
+		err = db.QueryRow("SELECT count(*) FROM encrypted_state WHERE state_key=?", stateKey).Scan(&count)
+		_ = db.Close()
+		if err != nil {
+			t.Fatalf("inspect Agent inbox while waiting for receipt ACK cleanup: %v", err)
+		}
+		if count == 0 {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatalf("Agent encrypted inbox entry %q remained after the Server receipt ACK", stateKey)
+}
 
 func waitForAgentNATSInboxEntry(t *testing.T, databasePath, stateKey string, timeout time.Duration) {
 	t.Helper()
