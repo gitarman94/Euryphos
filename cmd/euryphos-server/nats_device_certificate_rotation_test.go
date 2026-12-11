@@ -292,7 +292,7 @@ func TestNATSDeviceCertificateRotationControlActivationAndFinalize(t *testing.T)
 	if err := server.validateDeviceMTLSRecordContext(context.Background(), deviceID, active.leaf); err == nil {
 		t.Fatal("previous device certificate remained authorized after NATS finalization")
 	}
-	if err := server.validateDeviceMTLSRecordContext(t.Context(), deviceID, candidate.leaf); err != nil {
+	if err := server.validateDeviceMTLSRecordContext(context.Background(), deviceID, candidate.leaf); err != nil {
 		t.Fatalf("replacement certificate was not authorized after NATS finalization: %v", err)
 	}
 	retry := sendNATSDeviceCertificateRotationControlTestRequest(
@@ -323,7 +323,7 @@ func TestNATSDeviceCertificateRotationControlRollbackUsesPreviousProof(t *testin
 	if activation.Response == nil || activation.Response.Status != "activated" {
 		t.Fatalf("NATS activation failed: %+v", activation)
 	}
-	if err := server.validateDeviceMTLSRecordContext(t.Context(), deviceID, active.leaf); err != nil {
+	if err := server.validateDeviceMTLSRecordContext(context.Background(), deviceID, active.leaf); err != nil {
 		t.Fatalf("previous identity was not authorized during rollback overlap: %v", err)
 	}
 	rollback := sendNATSDeviceCertificateRotationControlTestRequest(
@@ -334,10 +334,10 @@ func TestNATSDeviceCertificateRotationControlRollbackUsesPreviousProof(t *testin
 	if rollback.Response == nil || rollback.Response.Status != "rolled_back" {
 		t.Fatalf("NATS rollback failed: %+v", rollback)
 	}
-	if err := server.validateDeviceMTLSRecordContext(t.Context(), deviceID, active.leaf); err != nil {
+	if err := server.validateDeviceMTLSRecordContext(context.Background(), deviceID, active.leaf); err != nil {
 		t.Fatalf("previous certificate was not restored after NATS rollback: %v", err)
 	}
-	if err := server.validateDeviceMTLSRecordContext(t.Context(), deviceID, candidate.leaf); err == nil {
+	if err := server.validateDeviceMTLSRecordContext(context.Background(), deviceID, candidate.leaf); err == nil {
 		t.Fatal("rolled-back candidate certificate remained authorized")
 	}
 }
