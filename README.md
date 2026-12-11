@@ -35,7 +35,7 @@ Euryphos is being built around that complete management loop:
 
 ## How the system fits together
 
-This is the current communication model, not a promise that every planned management feature is already complete.
+The diagram shows the approved target communication model. The current implementation is not yet fully NATS-only; transitional Agent device-mTLS paths are identified immediately below and tracked as release-blocking work in Server issue #173.
 
 ```mermaid
 flowchart TB
@@ -70,7 +70,7 @@ flowchart TB
     class AgentA,AgentB endpoint
 ```
 
-**What the diagram means:** administrators access the Master Console/API over HTTPS. The Master stores device records, groups, jobs, results and audit activity in SQLite and exchanges Agent messages with the NATS broker. Each Agent authenticates to NATS with its device-specific identity and opens an outbound WSS/TLS connection over TCP 443. **All Agent-to-Master and Master-to-Agent communication is relayed through NATS**, including inventory, heartbeat, job lifecycle messages, work notifications and correlated results. There is no direct Agent-to-Master HTTPS/API connection, and endpoints do not accept inbound management connections.
+**What the diagram means:** administrators access the Master Console/API over HTTPS. The Master stores device records, groups, jobs, results and audit activity in SQLite and exchanges Agent messages with the NATS broker. Each Agent authenticates to NATS with its device-specific identity and opens an outbound WSS/TLS connection over TCP 443. **Approved target:** every Agent-to-Master management operation uses authenticated NATS; Agent HTTPS is not an allowed primary, compatibility or fallback transport. **Current implementation:** NATS already carries enrollment, device presence, work notifications and receipts, Job claim/acceptance/start, inventory upload/history, implemented progress/result paths, Force Cancel, and Policy snapshot/wake operations. However, old-claim/tombstone recovery, some Job progress/result retry paths, endpoint certificate lifecycle and signed CRL refresh/distribution still use transitional device-mTLS HTTPS calls. These are release-blocking migration gaps under [Server issue #173](https://github.com/gitarman94/Euryphos/issues/173), not an approved second control plane. When NATS is unavailable, Agent-originated state must be journaled and retried over NATS; it must never fall back to HTTPS. HTTPS remains for browser, administrator API and Setup ingress. Endpoints do not accept inbound management connections.
 
 ## What is implemented today
 
