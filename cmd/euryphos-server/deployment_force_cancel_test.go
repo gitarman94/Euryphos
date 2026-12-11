@@ -252,7 +252,7 @@ func TestQuestionDeploymentCancellationWaitsForAgentConfirmation(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := &Server{db: db, testAdminToken: "admin-test-token"}
-	handler := securityHeaders(routes(server))
+	handler := securityHeaders(legacyAgentJobTestRoutes(server))
 	questionID, _ := createInventoryQuestionForDispatchTest(t, handler,
 		`{"kind":"inventory","fields":["hostname"]}`)
 	planned := performRequest(t, handler, http.MethodPost,
