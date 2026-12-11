@@ -1808,24 +1808,23 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 
 	// The earlier replay and broker-restart checks deliberately run without a
-	// functioning HTTPS API. Now restart the Agent once with a valid, CA-verified
-	// test API so the Force Cancel test can exercise its normal heartbeat and
-	// reconciliation cycle without changing those prior test expectations.
+	// functioning HTTPS API. Now restart the Agent once with the minimal CA-verified
+	// test API required by inventory, CRL and the still-transitional ordinary Job
+	// result/progress paths. Force Cancel itself is delivered and acknowledged by NATS.
 	if err := agentRuntimeCommand.Process.Signal(os.Interrupt); err != nil {
-		t.Fatalf("stop Agent before enabling Force Cancel API: %v", err)
+		t.Fatalf("stop Agent before enabling the remaining test API: %v", err)
 	}
 	select {
 	case err := <-agentRuntimeWait:
 		if err != nil {
-			t.Fatalf("Agent did not stop before Force Cancel API setup: %v\\n%s", err, agentRuntimeOutput.String())
+			t.Fatalf("Agent did not stop before test API setup: %v\\n%s", err, agentRuntimeOutput.String())
 		}
 	case <-time.After(10 * time.Second):
 		_ = agentRuntimeCommand.Process.Kill()
-		t.Fatal("Agent did not stop before Force Cancel API setup")
+		t.Fatal("Agent did not stop before test API setup")
 	}
 
 	var allowJobClaims atomic.Bool
-	var allowForceCancelPoll atomic.Bool
 	configManager, err := NewConfigManager(dbCtx, db)
 	if err != nil { t.Fatalf("initialize integration Server settings: %v", err) }
 	server.config = configManager
@@ -1834,14 +1833,6 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	// real Agent must use its versioned NATS check-in for ongoing presence.
 	apiMux.HandleFunc("POST /api/v1/devices/{id}/inventory", server.deviceMTLSAuth(server.inventory))
 	apiMux.HandleFunc("GET /api/v1/devices/{id}/identity/revocation-list", server.deviceMTLSAuth(server.deviceCertificateRevocationList))
-	apiMux.HandleFunc("GET /api/v1/devices/{id}/force-cancellations", server.deviceMTLSAuth(func(w http.ResponseWriter, r *http.Request) {
-		if !allowForceCancelPoll.Load() {
-			write(w, http.StatusOK, response{"items": []any{}})
-			return
-		}
-		server.deviceForceCancellations(w, r)
-	}))
-	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/force-cancel-result", server.deviceMTLSAuth(server.jobForceCancelResult))
 	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/result", server.deviceMTLSAuth(server.jobResult))
 	apiMux.HandleFunc("POST /api/v1/devices/{id}/jobs/{job}/progress", server.deviceMTLSAuth(server.jobProgress))
 	apiMux.HandleFunc("GET /api/v1/devices/{id}/jobs/next", server.deviceMTLSAuth(func(w http.ResponseWriter, r *http.Request) {
@@ -1921,7 +1912,7 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	agentRuntimeCommand.Stdout = &agentRuntimeOutput
 	agentRuntimeCommand.Stderr = &agentRuntimeOutput
 	if err := agentRuntimeCommand.Start(); err != nil {
-		t.Fatalf("restart Agent with authenticated Force Cancel API: %v", err)
+		t.Fatalf("restart Agent with authenticated test API: %v", err)
 	}
 	agentRuntimeWait = make(chan error, 1)
 	go func() { agentRuntimeWait <- agentRuntimeCommand.Wait() }()
@@ -1929,7 +1920,6 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 		[]string{"device certificate session connected"}, agentRuntimeWait, 15*time.Second)
 
 	allowJobClaims.Store(false)
-	allowForceCancelPoll.Store(true)
 
 	// Exercise the paired Force Cancel path against the actual Agent process,
 	// authenticated per-device NATS session, durable Server outbox and
@@ -2056,7 +2046,6 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	}
 	// The following active-process cancellation must be driven by its NATS
 	// control message, not the HTTPS reconciliation fallback.
-	allowForceCancelPoll.Store(false)
 
 	// Earlier outbox/restart fixtures deliberately remain queued so they can
 	// exercise broker behavior. Retire only those per-device queued fixtures
@@ -2129,8 +2118,8 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	// Disconnect the broker while the Agent still owns the active process
 	// tree. Persist the Force Cancel request while both the Agent and Master
 	// are disconnected; its SQL outbox row must remain pending until NATS
-	// reconnects. Force Cancel polling is disabled above, so only the replayed
-	// device-scoped NATS control message can stop this active process.
+	// reconnects. No Agent-facing Force Cancel HTTPS route is registered, so only
+	// the replayed device-scoped NATS control message can stop this active process.
 	if err := command.Process.Kill(); err != nil {
 		t.Fatalf("stop NATS broker with active Agent process: %v", err)
 	}
