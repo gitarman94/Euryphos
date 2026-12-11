@@ -1206,7 +1206,11 @@ func TestNATSBootstrapEndToEndWithAgentBinary(t *testing.T) {
 	); err != nil {
 		t.Fatalf("persist live Policy-sync wake outbox event: %v", err)
 	}
-	waitForAgentNATSInboxEntry(t, agentStateDBPath, "nats_inbox:"+policyWake.MessageID, 12*time.Second)
+	// The Agent's ordinary cycle may sync and retire a Policy wake entry
+	// before the test can observe it in SQLite. The correlated wake receipt is
+	// emitted only after the Agent has persisted the event in its encrypted
+	// inbox, so the durable Server outbox acknowledgement is the race-free
+	// proof of the persist-before-ack contract.
 	policyWakeDeadline := time.Now().Add(12 * time.Second)
 	for time.Now().Before(policyWakeDeadline) {
 		var wakeStatus string
