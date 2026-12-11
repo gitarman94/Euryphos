@@ -12,6 +12,8 @@ on:
       - cmd/euryphos-server/nats_auth.go
       - cmd/euryphos-server/nats_certificate.go
       - cmd/euryphos-server/nats_delivery.go
+      - cmd/euryphos-server/nats_device_crl.go
+      - cmd/euryphos-server/device_mtls.go
       - cmd/euryphos-server/nats_device_certificate_rotation_test.go
       - cmd/euryphos-server/nats_device_certificate_rotation.go
       - cmd/euryphos-server/device_certificate_rotation_activation.go
@@ -50,7 +52,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: gitarman94/Euryphos-Agent
-          ref: 970fb7a371e7224a50300498d80a2057c9e02d7f
+          ref: 43013384b5261ebc3164a5fb6e5d48049c935694
           path: agent-source
 
       - name: Build Euryphos Agent
