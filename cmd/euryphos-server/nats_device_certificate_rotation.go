@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gitarman94/euryphos/internal/pki"
 	"github.com/nats-io/nats.go"
 )
 
@@ -273,7 +274,7 @@ func deviceCertificateRotationProofChain(ctx context.Context, s *Server, deviceI
 	if err := s.db.QueryRowContext(ctx, query, rotationID, deviceID).Scan(&chain); err != nil {
 		return nil, fmt.Errorf("load device-certificate rotation proof identity: %w", err)
 	}
-	if strings.TrimSpace(chain) == "" || len(chain) > maxEndpointDeviceCertificateBytes {
+	if strings.TrimSpace(chain) == "" || len(chain) > pki.MaxPEMBytes {
 		return nil, errors.New("stored device-certificate rotation proof chain is unavailable or oversized")
 	}
 	return []byte(chain), nil
