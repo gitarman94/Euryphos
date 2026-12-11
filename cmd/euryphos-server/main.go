@@ -38,6 +38,7 @@ type Server struct {
 	natsConn                *nats.Conn
 	natsAuthConn            *nats.Conn
 	natsReceiptSubscription *nats.Subscription
+	natsWorkReceiptReplyOverride func(*nats.Msg, []byte) error // Test-only response seam; production leaves nil.
 	natsAuthIssuerKey       nkeys.KeyPair
 	natsAuthEncryptionKey   nkeys.KeyPair
 	masterNATSAuthenticator func(context.Context, []*x509.Certificate) error
