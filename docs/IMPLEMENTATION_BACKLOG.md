@@ -625,3 +625,15 @@ Classify work as **FIX**, **COMPLETE**, **VALIDATE**, **DEVELOP** or **DECISION*
 - Urgent work uses the persistent NATS connection and must not wait for periodic check-in.
 - Test fleet-wide reconnect distribution and recovery; do not infer scale from broker vendor connection claims.
 
+
+
+## Current paired NATS transport status — 2026-12-11
+
+- **Merged:** Server PR #175 / Agent PR #72 moved Force Cancel, durable work receipts, ordinary Job progress/results, running-claim heartbeats, and old-claim/tombstone resolution to authenticated per-device NATS.
+- **Merged:** Server PR #177 / Agent PR #74 moved endpoint certificate-renewal staging to authenticated per-device NATS. The existing SQL transaction, eligibility checks, idempotency, protected Agent CSR/key recovery, and audit behavior are retained.
+- **In review; activation only:** Server PR #178 / Agent PR #75 add staged-key proof-of-possession activation over the existing authenticated device NATS session. The Agent keeps the old NATS session until the Server accepts the candidate-key signature, then installs and verifies the replacement identity. These PRs do not migrate rollback or finalization.
+- **Still outstanding for Server #173:** NATS rollback/finalization migration with restart and disconnected-candidate recovery tests; signed Server CRL retrieval/refresh migration; final Agent HTTPS/device-mTLS source audit and removal only after every caller is migrated.
+- **Owner-gated:** CRL freshness guarantees and behavior for already-established NATS sessions after revocation remain unresolved under Server #107. Do not infer or weaken these policies.
+- **Release qualification:** Debian 13 full-systemd host qualification remains a separate release gate. CI and pinned-NATS tests do not replace disposable-host qualification; Proxmox LXC is a separate secondary target.
+
+The activation PRs remain draft until a real pinned-NATS Agent/Server activation integration test covers proof-of-possession, the active-identity transition, and recovery/replay. Unit tests and compile/CI checks alone are not sufficient to claim activation transport qualification.
