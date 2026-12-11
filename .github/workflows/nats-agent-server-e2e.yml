@@ -1,16 +1,20 @@
-name: NATS Agent bootstrap integration
+name: NATS Agent and certificate lifecycle integration
 
 on:
   push:
     branches:
       - main
       - feature/nats-agent-server-e2e
+      - feature/nats-device-certificate-rotation-control
   pull_request:
     paths:
       - cmd/euryphos-server/main.go
       - cmd/euryphos-server/nats_auth.go
       - cmd/euryphos-server/nats_certificate.go
       - cmd/euryphos-server/nats_delivery.go
+      - cmd/euryphos-server/nats_device_certificate_rotation_test.go
+      - cmd/euryphos-server/nats_device_certificate_rotation.go
+      - cmd/euryphos-server/device_certificate_rotation_activation.go
       - cmd/euryphos-server/nats_job_acceptance.go
       - cmd/euryphos-server/nats_job_claim_resolution_test.go
       - cmd/euryphos-server/nats_job_claim_resolution.go
@@ -29,7 +33,7 @@ permissions:
   contents: read
 
 jobs:
-  live-enrollment:
+  live-nats-integration:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -70,8 +74,8 @@ jobs:
           chmod 0755 "$nats_bin"
           echo "EURYPHOS_NATS_SERVER_BIN=$nats_bin" >> "$GITHUB_ENV"
 
-      - name: Run real Agent-to-Server NATS enrollment
+      - name: Run pinned-broker Agent and certificate lifecycle integration
         shell: bash
         run: |
           EURYPHOS_AGENT_BIN="${RUNNER_TEMP}/euryphos-agent" \
-            go test ./cmd/euryphos-server -run TestNATSBootstrapEndToEndWithAgentBinary -count=1 -v
+            go test ./cmd/euryphos-server -run 'TestNATSBootstrapEndToEndWithAgentBinary|TestNATSDeviceCertificateRotationControlRequestReply' -count=1 -v
