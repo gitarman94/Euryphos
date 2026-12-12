@@ -39,7 +39,7 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
-trap 'status=$?; printf "OpenSSH PQC qualification failed at line %s (exit %s): %s\\n" "$LINENO" "$status" "$BASH_COMMAND" >&2; exit "$status"' ERR
+trap 'status=$?; printf "OpenSSH PQC qualification failed at line %s (exit %s): %s\n" "$LINENO" "$status" "$BASH_COMMAND" >&2; exit "$status"' ERR
 
 if [[ "$(id -u)" -eq 0 ]]; then
   echo "Run this qualification as an unprivileged CI user with passwordless sudo." >&2
@@ -87,7 +87,7 @@ sudo install -d -o root -g root -m 0755 /var/empty /run/sshd
 # password is never used for SSH; a non-locked account is required to test
 # composite public-key authentication instead of being rejected pre-auth.
 while getent passwd "${ssh_user}" >/dev/null 2>&1; do
-  ssh_user="euryphos-pqc-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \\n')"
+  ssh_user="euryphos-pqc-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 done
 test_password_hash="$(openssl rand -hex 32 | openssl passwd -6 -stdin)"
 if [[ -z "${test_password_hash}" ]]; then
@@ -148,7 +148,7 @@ effective_algorithm_value() {
 actual_kex="$(effective_algorithm_value kexalgorithms)" || {
   echo "OpenSSH did not report its effective KEX policy; relevant output follows:" >&2
   grep -iE '^(kexalgorithms|hostkeyalgorithms|pubkeyacceptedalgorithms) ' <<< "$effective_config" >&2 || true
-  printf 'sshd -T output line count: %s\\n' "$(wc -l <<< "$effective_config")" >&2
+  printf 'sshd -T output line count: %s\n' "$(wc -l <<< "$effective_config")" >&2
   sed -n '1,35p' <<< "$effective_config" >&2
   exit 1
 }
@@ -162,9 +162,9 @@ actual_user_signatures="$(effective_algorithm_value pubkeyacceptedalgorithms)" |
   grep -iE '^(kexalgorithms|hostkeyalgorithms|pubkeyacceptedalgorithms) ' <<< "$effective_config" >&2 || true
   exit 1
 }
-printf 'OpenSSH effective KEX policy: %s\\n' "$actual_kex"
-printf 'OpenSSH effective host-key signature policy: %s\\n' "$actual_host_keys"
-printf 'OpenSSH effective user-key signature policy: %s\\n' "$actual_user_signatures"
+printf 'OpenSSH effective KEX policy: %s\n' "$actual_kex"
+printf 'OpenSSH effective host-key signature policy: %s\n' "$actual_host_keys"
+printf 'OpenSSH effective user-key signature policy: %s\n' "$actual_user_signatures"
 [[ "$actual_kex" == "mlkem768x25519-sha256" ]] || {
   echo "OpenSSH effective KEX policy is not exactly the approved hybrid algorithm; classical KEX is not permitted." >&2
   exit 1

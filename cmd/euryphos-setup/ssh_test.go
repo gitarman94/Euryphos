@@ -281,6 +281,13 @@ func TestOpenSSH10PQCInterop(t *testing.T) {
 	if negotiated.HostKey != ssh.KeyAlgoMLDSA44Ed25519 {
 		t.Fatalf("OpenSSH negotiated host signature = %q, want %q", negotiated.HostKey, ssh.KeyAlgoMLDSA44Ed25519)
 	}
+	if negotiated.Write.Cipher == "" || negotiated.Read.Cipher == "" {
+		t.Fatalf("OpenSSH negotiated an empty cipher: client-to-server=%q server-to-client=%q", negotiated.Write.Cipher, negotiated.Read.Cipher)
+	}
+	t.Logf("negotiated SSH transport: kex=%s host_signature=%s client_to_server_cipher=%s client_to_server_mac=%q server_to_client_cipher=%s server_to_client_mac=%q",
+		negotiated.KeyExchange, negotiated.HostKey,
+		negotiated.Write.Cipher, negotiated.Write.MAC,
+		negotiated.Read.Cipher, negotiated.Read.MAC)
 
 	session, err := client.NewSession()
 	if err != nil {
@@ -290,6 +297,7 @@ func TestOpenSSH10PQCInterop(t *testing.T) {
 	if err := session.Run("true"); err != nil {
 		t.Fatalf("run authenticated OpenSSH command: %v", err)
 	}
+	t.Logf("OpenSSH accepted public-key authentication: signature_algorithm=%s; authenticated command=true", signer.PublicKey().Type())
 }
 
 func writeSSHPrivateKeyFixture(t *testing.T, key any) string {
