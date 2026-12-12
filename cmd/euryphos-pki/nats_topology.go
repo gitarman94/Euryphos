@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strconv"
 	"strings"
 
 	"github.com/gitarman94/euryphos/internal/natsconfig"
@@ -51,8 +52,8 @@ func validateNATSIngressPlacement(identity pki.Identity) (string, error) {
 	if managementIP == nil || managementIP.IsUnspecified() {
 		return "", errors.New("EURYPHOS_HTTPS_LISTEN must use an explicit, non-wildcard management IP address")
 	}
-	if ingressIP.Equal(managementIP) && ingressPort == managementPort {
-		return "", errors.New("Master HTTPS and NATS Agent WSS cannot bind the same IP address and TCP port; select a different ingress IP or move Master HTTPS to another port")
+	if err := validateNATSListenerSeparation(listenAddress, managementAddress); err != nil {
+		return "", err
 	}
 	return listenAddress, nil
 }
@@ -80,7 +81,32 @@ func masterHTTPSListenAddress(environment []byte) (string, error) {
 	if ip == nil || ip.IsUnspecified() || ip.IsMulticast() {
 		return "", errors.New("EURYPHOS_HTTPS_LISTEN must use a specific unicast IP address; wildcard and DNS binds are not permitted")
 	}
+	portNumber, err := strconv.Atoi(port)
+	if err != nil || portNumber < 1 || portNumber > 65535 || portNumber == 80 {
+		return "", errors.New("EURYPHOS_HTTPS_LISTEN must use a valid TCP port from 1 to 65535 other than port 80")
+	}
 	return net.JoinHostPort(ip.String(), port), nil
+}
+
+// validateNATSListenerSeparation prevents two independent processes from
+// claiming the same local destination IP and TCP port.
+func validateNATSListenerSeparation(ingressAddress, managementAddress string) error {
+	ingressHost, ingressPort, err := net.SplitHostPort(ingressAddress)
+	if err != nil {
+		return fmt.Errorf("parse NATS Agent ingress listener: %w", err)
+	}
+	managementHost, managementPort, err := net.SplitHostPort(managementAddress)
+	if err != nil {
+		return fmt.Errorf("parse Master HTTPS listener: %w", err)
+	}
+	ingressIP, managementIP := net.ParseIP(ingressHost), net.ParseIP(managementHost)
+	if ingressIP == nil || managementIP == nil {
+		return errors.New("NATS and Master listeners must both use explicit IP addresses")
+	}
+	if ingressIP.Equal(managementIP) && ingressPort == managementPort {
+		return errors.New("Master HTTPS and NATS Agent WSS cannot bind the same IP address and TCP port; select a different ingress IP or move Master HTTPS to another port")
+	}
+	return nil
 }
 
 func localInterfaceHasIP(want net.IP) (bool, error) {
