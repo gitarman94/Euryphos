@@ -115,7 +115,7 @@ effective_config="$("${sshd}" -T -f "${work}/sshd_config")"
 effective_algorithm_value() {
   local name="$1"
   awk -v expected_name="$name" '
-    $1 == expected_name {
+    tolower($1) == expected_name {
       sub(/^[^[:space:]]+[[:space:]]+/, "")
       print
       found = 1
@@ -125,17 +125,19 @@ effective_algorithm_value() {
 }
 actual_kex="$(effective_algorithm_value kexalgorithms)" || {
   echo "OpenSSH did not report its effective KEX policy; relevant output follows:" >&2
-  grep -E '^(kexalgorithms|hostkeyalgorithms|pubkeyacceptedalgorithms) ' <<< "$effective_config" >&2 || true
+  grep -iE '^(kexalgorithms|hostkeyalgorithms|pubkeyacceptedalgorithms) ' <<< "$effective_config" >&2 || true
+  printf 'sshd -T output line count: %s\\n' "$(wc -l <<< "$effective_config")" >&2
+  sed -n '1,35p' <<< "$effective_config" >&2
   exit 1
 }
 actual_host_keys="$(effective_algorithm_value hostkeyalgorithms)" || {
   echo "OpenSSH did not report its effective host-key signature policy." >&2
-  grep -E '^(kexalgorithms|hostkeyalgorithms|pubkeyacceptedalgorithms) ' <<< "$effective_config" >&2 || true
+  grep -iE '^(kexalgorithms|hostkeyalgorithms|pubkeyacceptedalgorithms) ' <<< "$effective_config" >&2 || true
   exit 1
 }
 actual_user_signatures="$(effective_algorithm_value pubkeyacceptedalgorithms)" || {
   echo "OpenSSH did not report its effective public-key authentication signature policy." >&2
-  grep -E '^(kexalgorithms|hostkeyalgorithms|pubkeyacceptedalgorithms) ' <<< "$effective_config" >&2 || true
+  grep -iE '^(kexalgorithms|hostkeyalgorithms|pubkeyacceptedalgorithms) ' <<< "$effective_config" >&2 || true
   exit 1
 }
 printf 'OpenSSH effective KEX policy: %s\\n' "$actual_kex"
