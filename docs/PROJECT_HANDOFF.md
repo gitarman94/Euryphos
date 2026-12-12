@@ -391,3 +391,16 @@ Key design:
 - No fixed 8443 requirement, no mandatory second IP/NIC, no TLS-terminating proxy, and no cryptographic downgrade.
 
 **Next development order:** implement the role-based endpoint configuration and collision validator; prove the single-IP TCP 443 passthrough profile and the one-NIC/multiple-IP direct-bind profile on disposable Debian 13; then qualify multi-NIC routing/isolation and NATS cluster links. Gate 0 remains open until the runtime, TLS/PQC, identity, SELinux, systemd, firewall and rollback evidence in the decision record is captured. No production identities or keys are to be migrated for this work.
+
+
+### Installer application — owner-approved deployment orchestration requirement
+
+The installer is to become the Euryphos deployment orchestrator, not a single-host setup wizard. The authoritative component-placement, workflow, security and implementation requirements are in section 6 of [PQC_GATE0_TOPOLOGY_DECISION.md](PQC_GATE0_TOPOLOGY_DECISION.md), with actionable tasks in [IMPLEMENTATION_BACKLOG.md](IMPLEMENTATION_BACKLOG.md).
+
+Required deployment shapes: all-in-one Master + local SQLite + NATS; Master + local SQLite on one host with NATS on another; Master + local SQLite with a multi-node NATS cluster; dedicated NIC/VLAN traffic separation; and eventually multiple independent NATS clusters with explicit broker assignment. One versioned topology manifest and one installer application must plan, preflight, install, configure, verify, upgrade and recover the selected node/role layout.
+
+**SQLite constraint:** SQLite remains a local file-backed store on the Master host. It must not be separated onto another host via NFS/SMB/shared filesystem and treated as a remote database. Keep one active Master with the current SQLite backend; multiple active Masters require a separately approved shared-datastore/consistency design. Do not silently introduce PostgreSQL or another database.
+
+NATS may be separated and clustered across multiple nodes, with unique node identities, private cluster links, per-node storage, and tested JetStream replication/quorum. Multiple independent NATS clusters are not the same thing as a single cluster and require explicit Master/Agent broker assignment and cross-cluster authorization/isolation support before Setup can apply them.
+
+The installer must preview changes, preflight every node, use an authenticated least-privilege management channel, provision node-specific identities, apply in dependency order, verify negotiated TLS/PQC and service health, and provide per-node rollback/recovery. Unsupported topologies must be blocked rather than partially deployed. These are approved requirements, not claims that remote orchestration, cluster installation, multi-cluster routing or HA are already implemented.
