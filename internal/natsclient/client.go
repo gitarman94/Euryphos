@@ -161,7 +161,6 @@ func NewTLSConfig(config Config) (*tls.Config, error) {
 	}, nil
 }
 
-
 // natsTLSNegotiation contains non-secret negotiated transport diagnostics.
 type natsTLSNegotiation struct {
 	TLSVersion   string
@@ -227,12 +226,10 @@ func inspectNATSNegotiatedTLSConnection(connection *nats.Conn, allowedIdentities
 
 func logNATSNegotiation(event string, negotiation natsTLSNegotiation) {
 	log.Printf(
-		"Euryphos Master NATS: transport_security event=%s tls_version=%s key_exchange=%s cipher_suite=%s peer_identity=%s",
+		"Euryphos Master NATS: transport_security event=%s tls_version=%s key_exchange=%s cipher_suite=%s peer_identity=%q",
 		event, negotiation.TLSVersion, negotiation.KeyExchange, negotiation.CipherSuite, negotiation.PeerIdentity,
 	)
 }
-
-
 
 
 // verifyCertificateRevocation binds a leaf to the currently installed direct
