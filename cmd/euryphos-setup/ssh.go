@@ -307,7 +307,7 @@ func dialSSH(address string, config *ssh.ClientConfig) (*ssh.Client, ssh.Negotia
 	clientConn, chans, reqs, err := ssh.NewClientConn(conn, address, strictConfig)
 	if err != nil {
 		_ = conn.Close()
-		return nil, ssh.NegotiatedAlgorithms{}, err
+		return nil, ssh.NegotiatedAlgorithms{}, sshCompatibilityError(err)
 	}
 	metadata, ok := clientConn.(ssh.AlgorithmsConnMetadata)
 	if !ok {
@@ -325,6 +325,18 @@ func dialSSH(address string, config *ssh.ClientConfig) (*ssh.Client, ssh.Negotia
 	}
 	_ = conn.SetDeadline(time.Time{})
 	return ssh.NewClient(clientConn, chans, reqs), negotiated, nil
+}
+
+// sshCompatibilityError turns a strict-algorithm negotiation failure into
+// an actionable deployment diagnostic. It never retries with weaker algorithms.
+func sshCompatibilityError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if strings.Contains(strings.ToLower(err.Error()), "no common algorithm") {
+		return fmt.Errorf("SSH target does not support the required hybrid ML-KEM-768/X25519 key exchange and ML-DSA-44/Ed25519 composite host signature; OpenSSH 10.6+ or a compatible implementation is required. Classical fallback is disabled: %w", err)
+	}
+	return err
 }
 
 // applySSHNegotiatedAlgorithms records only public algorithm identifiers from
