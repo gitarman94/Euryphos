@@ -65,6 +65,7 @@ type setupPlan struct {
 	Profile         string      `json:"profile"`
 	SourceCommit    string      `json:"source_commit"`
 	InstallerSHA256 string      `json:"installer_sha256"`
+	ManagementHTTPSListen string `json:"management_https_listen"`
 	Target          targetState `json:"target"`
 	Actions         []string    `json:"actions"`
 	targetRef       *targetConnection
@@ -94,7 +95,8 @@ read_setting() {
 }
 server_name="$(read_setting EURYPHOS_HTTPS_SERVER_NAME)"
 listen_addr="$(read_setting EURYPHOS_HTTPS_LISTEN)"
-listen_addr="${listen_addr:-0.0.0.0:443}"
+ [ -n "$listen_addr" ] || { echo "Configured Master HTTPS bind address is missing" >&2; exit 40; }
+bind_host="${listen_addr%:*}"
 https_port="${listen_addr##*:}"
 case "$server_name" in ""|*[!A-Za-z0-9.:-]*) echo "Invalid configured HTTPS server name" >&2; exit 41 ;; esac
 case "$https_port" in ""|*[!0-9]*) echo "Invalid configured HTTPS listener port" >&2; exit 42 ;; esac
@@ -107,7 +109,7 @@ trap 'rm -f "$trust_bundle"' EXIT HUP INT TERM
 [ -s "$trust_bundle" ] || { echo "Master HTTPS trust material is unavailable" >&2; exit 44; }
 chmod 0600 "$trust_bundle"
 case "$server_name" in *:*) url_host="[$server_name]" ;; *) url_host="$server_name" ;; esac
-connect_to="$url_host:$https_port:127.0.0.1:$https_port"
+connect_to="$url_host:$https_port:$bind_host:$https_port"
 export trust_bundle https_port url_host connect_to
 ` + curlCommand
 	quoted := strings.ReplaceAll(script, "'", "'\\''")
@@ -119,7 +121,7 @@ func calculateSetupPlanDigest(plan *setupPlan) (string, error) {
 	payload := setupPlanDigestPayload{
 		ID: plan.ID, CreatedAt: plan.CreatedAt, ExpiresAt: plan.ExpiresAt,
 		Profile: plan.Profile, SourceCommit: plan.SourceCommit,
-		InstallerSHA256: plan.InstallerSHA256, Target: plan.Target,
+		InstallerSHA256: plan.InstallerSHA256, ManagementHTTPSListen: plan.ManagementHTTPSListen, Target: plan.Target,
 		Actions: plan.Actions,
 	}
 	encoded, err := json.Marshal(payload)
@@ -384,8 +386,14 @@ func (a *setupApp) createExistingDeploymentPlan(w http.ResponseWriter, r *http.R
 func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Profile string `json:"profile"`
+		ManagementHTTPSListen string `json:"management_https_listen"`
 	}
 	if !decodeSetupJSON(w, r, &req) {
+		return
+	}
+	managementHTTPSListen, managementPort, err := normalizeManagementHTTPSListenAddress(req.ManagementHTTPSListen)
+	if err != nil {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": err.Error()})
 		return
 	}
 	if req.Profile != "basic" {
@@ -439,6 +447,13 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
 		return
 	}
+	if err := validateTargetManagementHTTPSBind(target.client, target.useSudo, managementHTTPSListen); err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
+		return
+	}
+	refreshed.HTTPSPort = managementPort
+	refreshed.HTTPSPortAvailable = true
 	if err := validateBasicInstallTarget(refreshed); err != nil {
 		a.setError(err)
 		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
@@ -459,13 +474,14 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 		Profile: "basic",
 		SourceCommit: sha,
 		InstallerSHA256: hex.EncodeToString(installerHash[:]),
+		ManagementHTTPSListen: managementHTTPSListen,
 		Target: refreshed,
 		Actions: []string{
 			"Use the already verified SSH host identity and the connected root/non-interactive-sudo account.",
 			"Verify all configured Debian APT mirrors by downloading signed repository indexes into a temporary isolated index/cache directory, then remove that temporary state.",
 			"During installation, refresh the system package indexes and install ca-certificates, curl, jq, sqlite3, util-linux and the Debian Go toolchain using the configured APT sources.",
 			"Download the Euryphos source archive at commit "+sha+" and build the Linux "+refreshed.Architecture+" Master binary.",
-			"Install the Euryphos systemd service and protected server configuration on this host.",
+			"Bind Master HTTPS to "+managementHTTPSListen+" and install the systemd service with protected server configuration on this host.",
 			"Initialize or preserve the local SQLite database and create/preserve the Master deployment manifest.",
 			"Start or restart the Master service and verify the local API health endpoint over certificate-verified HTTPS on its configured server name and port.",
 			"Return to Setup to create the first primary administrator through the SSH-protected localhost bootstrap endpoint.",
@@ -564,6 +580,17 @@ func (a *setupApp) install(w http.ResponseWriter, r *http.Request) {
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
 		return
 	}
+	if err := validateTargetManagementHTTPSBind(target.client, target.useSudo, plan.ManagementHTTPSListen); err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
+		return
+	}
+	_, managementPort, err := normalizeManagementHTTPSListenAddress(plan.ManagementHTTPSListen)
+	if err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the stored plan contains an invalid Master HTTPS bind address"})
+		return
+	}
+	refreshed.HTTPSPort = managementPort
+	refreshed.HTTPSPortAvailable = true
 	if err := validateBasicInstallTarget(refreshed); err != nil {
 		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
 		return
@@ -878,7 +905,7 @@ func (a *setupApp) executeInitialInstall(ctx context.Context, plan *setupPlan) e
 	}
 
 	command := "chmod 700 " + tempName + " && "
-	prefix := "env EURYPHOS_SOURCE_BUILD=1 EURYPHOS_SOURCE_SHA=" + sha + " bash " + tempName + " install"
+	prefix := "env EURYPHOS_SOURCE_BUILD=1 EURYPHOS_SOURCE_SHA=" + sha + " EURYPHOS_HTTPS_LISTEN=" + plan.ManagementHTTPSListen + " bash " + tempName + " install"
 	if useSudo {
 		command += "sudo -n " + prefix
 	} else {
