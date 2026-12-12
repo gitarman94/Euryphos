@@ -48,6 +48,29 @@ func TestNormalizeManagementHTTPSListenAddress(t *testing.T) {
 	}
 }
 
+func TestRemoteMasterHTTPSCommandUsesExplicitBindAddress(t *testing.T) {
+	command := remoteMasterHTTPSCommand("printf probe")
+	if !strings.Contains(command, `bind_host="${listen_addr%:*}"`) ||
+		!strings.Contains(command, `connect_to="$url_host:$https_port:$bind_host:$https_port"`) {
+		t.Fatalf("health command does not target the configured management bind: %s", command)
+	}
+	if strings.Contains(command, `listen_addr="${listen_addr:-0.0.0.0:443}"`) ||
+		strings.Contains(command, "127.0.0.1:$https_port") {
+		t.Fatalf("health command retains wildcard/loopback bind assumptions: %s", command)
+	}
+}
+
+func TestSetupPlanDigestIncludesManagementHTTPSBind(t *testing.T) {
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	plan := &setupPlan{ID: strings.Repeat("a", 32), CreatedAt: now, ExpiresAt: now.Add(15*time.Minute), Profile: "basic", SourceCommit: strings.Repeat("b", 40), InstallerSHA256: strings.Repeat("c", 64), ManagementHTTPSListen: "192.0.2.10:443"}
+	first, err := calculateSetupPlanDigest(plan)
+	if err != nil { t.Fatal(err) }
+	plan.ManagementHTTPSListen = "192.0.2.11:443"
+	second, err := calculateSetupPlanDigest(plan)
+	if err != nil { t.Fatal(err) }
+	if first == second { t.Fatal("changing the management HTTPS bind must change the approved plan digest") }
+}
+
 func TestSetupListenAddressRejectsPort80AndNonLoopback(t *testing.T) {
 	for _, address := range []string{"127.0.0.1:80","[::1]:80","0.0.0.0:443","192.0.2.1:443","localhost:443"} {
 		if err:=validateSetupListenAddress(address);err==nil {
