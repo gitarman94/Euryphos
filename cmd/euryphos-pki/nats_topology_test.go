@@ -14,7 +14,7 @@ func TestMasterHTTPSListenAddressRequiresExplicitUnicastIPPort(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "IPv4 management listener", environment: "EURYPHOS_HTTPS_LISTEN=192.0.2.10:443\n", want: "192.0.2.10:443"},
-		{name: "IPv6 management listener", environment: "EURYPHOS_HTTPS_LISTEN=[2001:db8::10]:8443\n", want: "[2001:db8::10]:8443"},
+		{name: "IPv6 management listener rejected for TCP4", environment: "EURYPHOS_HTTPS_LISTEN=[2001:db8::10]:8443\n", wantErr: true},
 		{name: "wildcard IPv4", environment: "EURYPHOS_HTTPS_LISTEN=0.0.0.0:443\n", wantErr: true},
 		{name: "wildcard IPv6", environment: "EURYPHOS_HTTPS_LISTEN=[::]:443\n", wantErr: true},
 		{name: "broadcast", environment: "EURYPHOS_HTTPS_LISTEN=255.255.255.255:443\n", wantErr: true},
