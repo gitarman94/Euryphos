@@ -21,6 +21,7 @@ Default mode does not change service state or host configuration.
 --restart explicitly restarts only euryphos-nats.service and verifies it returns.
 Set EURYPHOS_NATS_INGRESS_IP to the expected dedicated listener address.
 Set EURYPHOS_NATS_DNS to the certificate DNS SAN for a TLS probe.
+Set EURYPHOS_NATS_CA_FILE to the PEM CA bundle used to verify that endpoint.
 Set EURYPHOS_QUALIFICATION_OUT to choose the evidence directory.
 HELP
       exit 0 ;;
@@ -96,16 +97,19 @@ else note "ausearch unavailable; AVC evidence not collected"; fi
 if [[ -n "${EURYPHOS_NATS_DNS:-}" ]]; then
   require_cmd getent || true
   capture dns-resolution getent ahosts "$EURYPHOS_NATS_DNS" || true
-  if command -v timeout >/dev/null 2>&1; then
+  if [[ -z "${EURYPHOS_NATS_CA_FILE:-}" || ! -r "${EURYPHOS_NATS_CA_FILE}" ]]; then
+    fail "EURYPHOS_NATS_CA_FILE must name a readable PEM trust bundle; refusing an unverified TLS probe"
+  elif command -v timeout >/dev/null 2>&1; then
+    tls_verify_args=(-verify_return_error -verify_hostname "$EURYPHOS_NATS_DNS" -CAfile "$EURYPHOS_NATS_CA_FILE" -purpose sslserver)
     if openssl list -tls1_3 -tls-groups 2>&1 | grep -qi "SecP384r1MLKEM1024"; then
-      if timeout 12 openssl s_client -connect "${EURYPHOS_NATS_DNS}:443" -servername "$EURYPHOS_NATS_DNS" -tls1_3 -groups SecP384r1MLKEM1024 -brief </dev/null >"$OUT/tls13-probe.txt" 2>&1; then
-        if grep -qi "SecP384r1MLKEM1024" "$OUT/tls13-probe.txt"; then
-          pass "TLS 1.3 negotiated the required SecP384r1MLKEM1024 group"
+      if timeout 12 openssl s_client -connect "${EURYPHOS_NATS_DNS}:443" -servername "$EURYPHOS_NATS_DNS" -tls1_3 -groups SecP384r1MLKEM1024 "${tls_verify_args[@]}" -brief </dev/null >"$OUT/tls13-probe.txt" 2>&1; then
+        if grep -qi "Negotiated TLS1.3 group: SecP384r1MLKEM1024" "$OUT/tls13-probe.txt" && grep -q "Verification: OK" "$OUT/tls13-probe.txt"; then
+          pass "TLS 1.3 negotiated SecP384r1MLKEM1024 and verified the certificate chain and DNS identity"
         else
-          fail "TLS 1.3 connected without evidence of the required SecP384r1MLKEM1024 group (see tls13-probe.txt)"
+          fail "TLS connected but exact hybrid-group or peer-identity verification evidence is missing (see tls13-probe.txt)"
         fi
       else
-        fail "TLS 1.3 hybrid SecP384r1MLKEM1024 probe failed (see tls13-probe.txt)"
+        fail "TLS 1.3 hybrid SecP384r1MLKEM1024 probe or certificate/DNS verification failed (see tls13-probe.txt)"
       fi
     else
       fail "local OpenSSL does not advertise the required SecP384r1MLKEM1024 TLS 1.3 group"
@@ -113,15 +117,16 @@ if [[ -n "${EURYPHOS_NATS_DNS:-}" ]]; then
       openssl list -tls1_3 -tls-groups >>"$OUT/tls13-probe.txt" 2>&1 || true
     fi
 
-    # Test the classical P-384 component specifically. This must fail after
-    # the positive hybrid-only probe succeeds; X25519 is not the downgrade
-    # counterpart of the approved SecP384r1MLKEM1024 group.
-    if timeout 12 openssl s_client -connect "${EURYPHOS_NATS_DNS}:443" -servername "$EURYPHOS_NATS_DNS" -tls1_3 -groups secp384r1 -brief </dev/null >"$OUT/classical-only-probe.txt" 2>&1; then
+    # Test the classical P-384 component specifically, with the same peer
+    # identity checks. This must fail after the positive hybrid-only probe.
+    if timeout 12 openssl s_client -connect "${EURYPHOS_NATS_DNS}:443" -servername "$EURYPHOS_NATS_DNS" -tls1_3 -groups secp384r1 "${tls_verify_args[@]}" -brief </dev/null >"$OUT/classical-only-probe.txt" 2>&1; then
       fail "endpoint accepted classical-only secp384r1; hybrid-only TLS policy is not enforced"
     else
       pass "classical-only secp384r1 handshake rejected"
     fi
-  else note "timeout unavailable; remote TLS probes skipped"; fi
+  else
+    fail "timeout unavailable; external TLS qualification could not run"
+  fi
 else note "EURYPHOS_NATS_DNS not set; external DNS/TLS probes skipped"; fi
 
 if (( RESTART )); then
