@@ -74,9 +74,9 @@ func runActivateMasterNATS(args []string) error {
 	if err := decodeMasterNATSActivationRequest(os.Stdin, &request); err != nil { return err }
 	serverIdentity := request.Identity
 	if err := serverIdentity.Validate(); err != nil { return fmt.Errorf("validate NATS server identity: %w", err) }
-	if serverIdentity.Purpose != pki.PurposeInternalServiceServer || serverIdentity.Service != "nats" ||
-		len(serverIdentity.DNSNames) != 0 || len(serverIdentity.IPAddresses) != 1 || serverIdentity.IPAddresses[0] != "127.0.0.1" {
-		return errors.New("Master NATS activation requires the loopback-only NATS server identity")
+	websocketListenAddress, err := validateNATSIngressPlacement(serverIdentity)
+	if err != nil {
+		return fmt.Errorf("validate direct NATS Agent ingress placement: %w", err)
 	}
 	store, err := systemStore()
 	if err != nil { return err }
@@ -129,8 +129,8 @@ func runActivateMasterNATS(args []string) error {
 	authXKeyPublicKey, err := loadNATSAuthEncryptionPublicKey(store)
 	if err != nil { return fmt.Errorf("read protected NATS auth-callout encryption key: %w", err) }
 
-	expectedConfig, err := natsconfig.RenderValidated(
-		serverIdentity.DeploymentID, serverIdentity.NodeID,
+	expectedConfig, err := natsconfig.RenderValidatedForIngress(
+		serverIdentity,
 		serverCert, serverKey, clientCert, clientKey, authCert, authKey,
 		trust, authIssuerPublicKey, authXKeyPublicKey, now,
 	)
