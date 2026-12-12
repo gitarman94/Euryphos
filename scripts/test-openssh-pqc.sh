@@ -8,7 +8,8 @@ readonly archive="openssh-${version}.tar.gz"
 readonly expected_sha256="a9dc9565dffe8640f64d863cd29a32bc4a3dbdec0566a7fc44c5d6ee767d5f39"
 readonly source_url="https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/${archive}"
 readonly work="$(mktemp -d)"
-readonly ssh_user="$(id -un)"
+ssh_user="euryphos-pqc-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \\n')"
+ssh_user_created=0
 sshd_launcher_pid=""
 sshd_child_pid=""
 
@@ -30,6 +31,9 @@ cleanup() {
   if [[ -n "${sshd_launcher_pid}" ]]; then
     kill "${sshd_launcher_pid}" >/dev/null 2>&1 || true
     wait "${sshd_launcher_pid}" >/dev/null 2>&1 || true
+  fi
+  if [[ "${ssh_user_created}" == "1" ]]; then
+    sudo userdel --remove "${ssh_user}" >/dev/null 2>&1 || true
   fi
   rm -rf "${work}"
   exit "$status"
@@ -79,9 +83,27 @@ if ! id sshd >/dev/null 2>&1; then
 fi
 sudo install -d -o root -g root -m 0755 /var/empty /run/sshd
 
+# Use a disposable local account with an unlocked random password hash. The
+# password is never used for SSH; a non-locked account is required to test
+# composite public-key authentication instead of being rejected pre-auth.
+while getent passwd "${ssh_user}" >/dev/null 2>&1; do
+  ssh_user="euryphos-pqc-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \\n')"
+done
+test_password_hash="$(openssl rand -hex 32 | openssl passwd -6 -stdin)"
+if [[ -z "${test_password_hash}" ]]; then
+  echo "Unable to generate an ephemeral SSH test-account password hash." >&2
+  exit 1
+fi
+sudo useradd --user-group --create-home --shell /bin/bash "${ssh_user}"
+ssh_user_created=1
+printf '%s:%s\\n' "${ssh_user}" "${test_password_hash}" | sudo chpasswd --encrypted
+unset test_password_hash
+sudo install -d -o "${ssh_user}" -g "${ssh_user}" -m 0700 "/home/${ssh_user}/.ssh"
+
 "${ssh_keygen}" -q -t mldsa44-ed25519 -N "" -f "${work}/host_key"
 "${ssh_keygen}" -q -t mldsa44-ed25519 -N "" -f "${work}/user_key"
-install -m 0644 "${work}/user_key.pub" "${work}/authorized_keys"
+sudo install -o "${ssh_user}" -g "${ssh_user}" -m 0600 "${work}/user_key.pub" "/home/${ssh_user}/.ssh/authorized_keys"
+sudo -u "${ssh_user}" test -r "/home/${ssh_user}/.ssh/authorized_keys"
 # Choose a high, ephemeral TCP port and let sshd bind only to loopback.
 port="$(shuf -i 22000-59000 -n 1)"
 cat > "${work}/sshd_config" <<EOF
@@ -98,7 +120,7 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin yes
 AllowUsers ${ssh_user}
-AuthorizedKeysFile ${work}/authorized_keys
+AuthorizedKeysFile .ssh/authorized_keys
 StrictModes no
 AllowTcpForwarding no
 AllowAgentForwarding no
