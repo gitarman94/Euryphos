@@ -53,6 +53,7 @@ jobs:
           bash -n scripts/test-selinux-labels.sh
           bash -n scripts/package-rpm-payload.sh
           bash -n scripts/extract-rpm-payload.sh
+          bash -n scripts/test-openssh-pqc.sh
       - name: Qualify Master NATS systemd pre-start recovery in isolated fixtures
         shell: bash
         run: |
@@ -420,6 +421,22 @@ jobs:
           path: |
             go.mod
             go.sum
+  openssh-pqc-interop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Qualify hybrid SSH and composite signatures against OpenSSH 10.6p1
+        run: bash scripts/test-openssh-pqc.sh
+
   supply-chain:
     runs-on: ubuntu-latest
     timeout-minutes: 45
