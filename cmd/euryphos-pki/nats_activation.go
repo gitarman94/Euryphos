@@ -72,7 +72,7 @@ func runActivateNATS(args []string) error {
 	if err := identity.Validate(); err != nil {
 		return fmt.Errorf("validate NATS server identity: %w", err)
 	}
-	websocketListenAddress, err := validateNATSIngressPlacement(identity)
+	_, err := validateNATSIngressPlacement(identity)
 	if err != nil {
 		return fmt.Errorf("validate direct NATS Agent ingress placement: %w", err)
 	}
