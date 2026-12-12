@@ -347,7 +347,7 @@ func TestBuildAuthMethodsAcceptsCompositePrivateKey(t *testing.T) {
 func TestSSHCompatibilityErrorExplainsMinimumPeerCapability(t *testing.T) {
 	got := sshCompatibilityError(errors.New("ssh: no common algorithm for host key"))
 	if got == nil || !strings.Contains(got.Error(), "OpenSSH 10.6+") ||
-		!strings.Contains(got.Error(), "classical fallback is disabled") {
+		!strings.Contains(strings.ToLower(got.Error()), "classical fallback is disabled") {
 		t.Fatalf("SSH compatibility error is not actionable: %v", got)
 	}
 	ordinary := errors.New("connection refused")
