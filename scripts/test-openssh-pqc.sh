@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Build the official OpenSSH 10.6p1 portable release, verify its published
+# SHA-256 digest, and exercise Euryphos Setup's real Go SSH client against it.
+readonly version="10.6p1"
+readonly archive="openssh-${version}.tar.gz"
+readonly expected_sha256="a9dc9565dffe8640f64d863cd29a32bc4a3dbdec0566a7fc44c5d6ee767d5f39"
+readonly source_url="https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/${archive}"
+readonly work="$(mktemp -d)"
+readonly ssh_user="$(id -un)"
+sshd_launcher_pid=""
+sshd_child_pid=""
+
+cleanup() {
+  if [[ -n "${sshd_child_pid}" ]]; then
+    sudo kill "${sshd_child_pid}" >/dev/null 2>&1 || true
+  fi
+  if [[ -n "${sshd_launcher_pid}" ]]; then
+    kill "${sshd_launcher_pid}" >/dev/null 2>&1 || true
+    wait "${sshd_launcher_pid}" >/dev/null 2>&1 || true
+  fi
+  rm -rf "${work}"
+}
+trap cleanup EXIT
+
+if [[ "$(id -u)" -eq 0 ]]; then
+  echo "Run this qualification as an unprivileged CI user with passwordless sudo." >&2
+  exit 2
+fi
+sudo -n true
+
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends build-essential libssl-dev zlib1g-dev
+
+curl --fail --location --retry 3 --output "${work}/${archive}" "${source_url}"
+actual_sha256="$(sha256sum "${work}/${archive}" | awk '{print $1}')"
+if [[ "${actual_sha256}" != "${expected_sha256}" ]]; then
+  echo "OpenSSH archive SHA-256 mismatch: ${actual_sha256}" >&2
+  exit 1
+fi
+
+tar -xzf "${work}/${archive}" -C "${work}"
+readonly source_dir="${work}/openssh-${version}"
+(
+  cd "${source_dir}"
+  ./configure --prefix="${work}/prefix" --sysconfdir="${work}/etc" \
+    --with-privsep-path=/var/empty --without-pam --without-selinux
+  make -j"$(nproc)"
+)
+
+readonly sshd="${source_dir}/sshd"
+readonly ssh_keygen="${source_dir}/ssh-keygen"
+"${sshd}" -V 2>"${work}/sshd-version.txt"
+if ! grep -q "OpenSSH_10.6" "${work}/sshd-version.txt"; then
+  cat "${work}/sshd-version.txt" >&2
+  echo "Expected the pinned OpenSSH 10.6p1 daemon." >&2
+  exit 1
+fi
+
+if ! id sshd >/dev/null 2>&1; then
+  sudo useradd --system --no-create-home --home-dir /var/empty \
+    --shell /usr/sbin/nologin sshd
+fi
+sudo install -d -o root -g root -m 0755 /var/empty /run/sshd
+
+"${ssh_keygen}" -q -t mldsa44-ed25519 -N "" -f "${work}/host_key"
+"${ssh_keygen}" -q -t mldsa44-ed25519 -N "" -f "${work}/user_key"
+install -m 0644 "${work}/user_key.pub" "${work}/authorized_keys"
+{
+  printf '[127.0.0.1]:%s ' "${port:-0}"
+} > /dev/null
+
+# Choose a high, ephemeral TCP port and let sshd bind only to loopback.
+port="$(shuf -i 22000-59000 -n 1)"
+cat > "${work}/sshd_config" <<EOF
+AddressFamily inet
+ListenAddress 127.0.0.1
+Port ${port}
+HostKey ${work}/host_key
+HostKeyAlgorithms ssh-mldsa44-ed25519
+KexAlgorithms mlkem768x25519-sha256
+PubkeyAcceptedAlgorithms ssh-mldsa44-ed25519
+PubkeyAuthentication yes
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin yes
+AllowUsers ${ssh_user}
+AuthorizedKeysFile ${work}/authorized_keys
+StrictModes no
+UsePAM no
+AllowTcpForwarding no
+AllowAgentForwarding no
+X11Forwarding no
+PermitTTY no
+PidFile ${work}/sshd.pid
+LogLevel VERBOSE
+EOF
+
+sudo "${sshd}" -t -f "${work}/sshd_config"
+# A root-owned launcher records the exact child PID for deterministic cleanup.
+sudo bash -c '
+  "$1" -D -E "$2" -f "$3" &
+  child=$!
+  printf "%s\n" "$child" > "$4"
+  wait "$child"
+' _ "${sshd}" "${work}/sshd.log" "${work}/sshd_config" "${work}/sshd.pid" &
+sshd_launcher_pid=$!
+
+for _ in $(seq 1 30); do
+  if [[ -s "${work}/sshd.pid" ]]; then
+    sshd_child_pid="$(cat "${work}/sshd.pid")"
+  fi
+  if timeout 1 bash -c ":</dev/tcp/127.0.0.1/${port}" >/dev/null 2>&1; then
+    break
+  fi
+  if ! kill -0 "${sshd_launcher_pid}" >/dev/null 2>&1; then
+    cat "${work}/sshd.log" >&2 || true
+    echo "OpenSSH daemon exited before accepting connections." >&2
+    exit 1
+  fi
+  sleep 1
+done
+if ! timeout 2 bash -c ":</dev/tcp/127.0.0.1/${port}" >/dev/null 2>&1; then
+  cat "${work}/sshd.log" >&2 || true
+  echo "OpenSSH daemon did not open its loopback listener." >&2
+  exit 1
+fi
+
+host_key_fields="$(awk '{print $1, $2}' "${work}/host_key.pub")"
+printf '[127.0.0.1]:%s %s\n' "${port}" "${host_key_fields}" > "${work}/known_hosts"
+chmod 0600 "${work}/known_hosts" "${work}/user_key"
+
+export EURY_OPENSSH_PQC_ADDR="127.0.0.1:${port}"
+export EURY_OPENSSH_PQC_USER="${ssh_user}"
+export EURY_OPENSSH_PQC_PRIVATE_KEY="${work}/user_key"
+export EURY_OPENSSH_PQC_KNOWN_HOSTS="${work}/known_hosts"
+
+go test ./cmd/euryphos-setup -run '^TestOpenSSH10PQCInterop$' -count=1 -v
+
+echo "OpenSSH ${version} hybrid KEX and composite host/user signature interoperability passed."
