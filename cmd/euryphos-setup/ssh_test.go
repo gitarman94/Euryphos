@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"strings"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -340,6 +341,18 @@ func TestBuildAuthMethodsAcceptsCompositePrivateKey(t *testing.T) {
 	}
 	if len(methods) != 1 {
 		t.Fatalf("composite user key produced %d auth methods, want 1", len(methods))
+	}
+}
+
+func TestSSHCompatibilityErrorExplainsMinimumPeerCapability(t *testing.T) {
+	got := sshCompatibilityError(errors.New("ssh: no common algorithm for host key"))
+	if got == nil || !strings.Contains(got.Error(), "OpenSSH 10.6+") ||
+		!strings.Contains(got.Error(), "classical fallback is disabled") {
+		t.Fatalf("SSH compatibility error is not actionable: %v", got)
+	}
+	ordinary := errors.New("connection refused")
+	if got := sshCompatibilityError(ordinary); got != ordinary {
+		t.Fatalf("ordinary connection error was unexpectedly rewritten: %v", got)
 	}
 }
 
