@@ -39,6 +39,7 @@ type targetState struct {
 	Fingerprint          string `json:"fingerprint,omitempty"`
 	SSHKeyExchange       string `json:"ssh_key_exchange,omitempty"`
 	SSHHostKeyAlgorithm  string `json:"ssh_host_key_algorithm,omitempty"`
+	SSHUserAuthAlgorithm string `json:"ssh_user_auth_algorithm,omitempty"`
 	SSHClientToServerCipher string `json:"ssh_client_to_server_cipher,omitempty"`
 	SSHServerToClientCipher string `json:"ssh_server_to_client_cipher,omitempty"`
 	SSHClientToServerMAC string `json:"ssh_client_to_server_mac,omitempty"`
@@ -68,6 +69,7 @@ type pendingTarget struct {
 	host        string
 	port        int
 	username    string
+	authMethod  string
 	auth        []ssh.AuthMethod
 	authCloser  io.Closer
 	publicKey   ssh.PublicKey
@@ -148,7 +150,7 @@ func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 			a.mu.Lock()
 			a.pending = &pendingTarget{
 				host: req.Host, port: req.Port, username: req.Username,
-				auth: auth, authCloser: authCloser, publicKey: pendingKey,
+				authMethod: req.AuthMethod, auth: auth, authCloser: authCloser, publicKey: pendingKey,
 				fingerprint: ssh.FingerprintSHA256(pendingKey),
 			}
 			a.mu.Unlock()
@@ -169,6 +171,8 @@ func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 	}
 	state.Fingerprint = *verifiedFingerprint
 	applySSHNegotiatedAlgorithms(&state, negotiated)
+	applySSHUserAuthentication(&state, pendingCopy.authMethod)
+	applySSHUserAuthentication(&state, req.AuthMethod)
 	a.mu.Lock()
 	a.closeTargetLocked()
 	a.target = &targetConnection{client: client, state: state, useSudo: useSudo, authCloser: authCloser}
@@ -206,6 +210,9 @@ func buildAuthMethods(req connectRequest) ([]ssh.AuthMethod, io.Closer, error) {
 		if err != nil {
 			return nil, nil, fmt.Errorf("parse workstation private key: %w", err)
 		}
+		if signer.PublicKey().Type() != ssh.KeyAlgoMLDSA44Ed25519 {
+			return nil, nil, fmt.Errorf("SSH public-key authentication requires %s; classical or non-composite keys are not permitted", ssh.KeyAlgoMLDSA44Ed25519)
+		}
 		return []ssh.AuthMethod{ssh.PublicKeys(signer)}, nil, nil
 	case "agent":
 		socket := os.Getenv("SSH_AUTH_SOCK")
@@ -218,38 +225,72 @@ func buildAuthMethods(req connectRequest) ([]ssh.AuthMethod, io.Closer, error) {
 		}
 		agentClient := agent.NewClient(conn)
 		signers, err := agentClient.Signers()
-		if err != nil || len(signers) == 0 {
+		if err != nil {
 			_ = conn.Close()
-			if err != nil {
-				return nil, nil, fmt.Errorf("read workstation SSH agent identities: %w", err)
-			}
-			return nil, nil, errors.New("workstation SSH agent has no loaded identities")
+			return nil, nil, fmt.Errorf("read workstation SSH agent identities: %w", err)
 		}
-		return []ssh.AuthMethod{ssh.PublicKeysCallback(agentClient.Signers)}, conn, nil
+		if _, err := hybridSSHSigners(signers); err != nil {
+			_ = conn.Close()
+			return nil, nil, err
+		}
+		callback := func() ([]ssh.Signer, error) {
+			current, err := agentClient.Signers()
+			if err != nil {
+				return nil, fmt.Errorf("refresh workstation SSH agent identities: %w", err)
+			}
+			return hybridSSHSigners(current)
+		}
+		return []ssh.AuthMethod{ssh.PublicKeysCallback(callback)}, conn, nil
 	default:
 		return nil, nil, errors.New("select password, private key, or SSH agent authentication")
 	}
 }
 
-// hybridSSHClientConfig returns a copy of the supplied configuration that
-// permits only the standardized ML-KEM-768 + X25519 key exchange.
+// hybridSSHSigners rejects every workstation-agent identity except the
+// interoperable ML-DSA-44 + Ed25519 composite signature algorithm.
+func hybridSSHSigners(signers []ssh.Signer) ([]ssh.Signer, error) {
+	filtered := make([]ssh.Signer, 0, len(signers))
+	for _, signer := range signers {
+		if signer == nil || signer.PublicKey() == nil {
+			continue
+		}
+		if signer.PublicKey().Type() == ssh.KeyAlgoMLDSA44Ed25519 {
+			filtered = append(filtered, signer)
+		}
+	}
+	if len(filtered) == 0 {
+		return nil, fmt.Errorf("SSH public-key authentication requires an %s identity; classical-only identities are not permitted", ssh.KeyAlgoMLDSA44Ed25519)
+	}
+	return filtered, nil
+}
+
+// hybridSSHClientConfig returns a copy that permits only hybrid key exchange
+// and the interoperable ML-DSA-44 + Ed25519 composite host signature.
 func hybridSSHClientConfig(config *ssh.ClientConfig) (*ssh.ClientConfig, error) {
 	if config == nil {
 		return nil, errors.New("SSH client configuration is required")
 	}
-	supported := false
-	for _, algorithm := range ssh.SupportedAlgorithms().KeyExchanges {
-		if algorithm == ssh.KeyExchangeMLKEM768X25519 {
-			supported = true
-			break
-		}
-	}
-	if !supported {
+	supported := ssh.SupportedAlgorithms()
+	if !containsSSHAlgorithm(supported.KeyExchanges, ssh.KeyExchangeMLKEM768X25519) {
 		return nil, errors.New("this SSH implementation does not support the required ML-KEM-768/X25519 hybrid key exchange")
+	}
+	if !containsSSHAlgorithm(supported.HostKeys, ssh.KeyAlgoMLDSA44Ed25519) ||
+		!containsSSHAlgorithm(supported.PublicKeyAuths, ssh.KeyAlgoMLDSA44Ed25519) {
+		return nil, errors.New("this SSH implementation does not support the required ML-DSA-44/Ed25519 composite host and user signatures")
 	}
 	strict := *config
 	strict.Config.KeyExchanges = []string{ssh.KeyExchangeMLKEM768X25519}
+	strict.HostKeyAlgorithms = []string{ssh.KeyAlgoMLDSA44Ed25519}
 	return &strict, nil
+}
+
+func containsSSHAlgorithm(algorithms []string, required string) bool {
+	for _, algorithm := range algorithms {
+		if algorithm == required {
+			return true
+		}
+	}
+	return false
 }
 
 // dialSSH opens an SSH connection and verifies the negotiated hybrid key exchange.
@@ -278,6 +319,10 @@ func dialSSH(address string, config *ssh.ClientConfig) (*ssh.Client, ssh.Negotia
 		_ = clientConn.Close()
 		return nil, ssh.NegotiatedAlgorithms{}, fmt.Errorf("SSH peer negotiated unexpected key exchange %q; required %q", negotiated.KeyExchange, ssh.KeyExchangeMLKEM768X25519)
 	}
+	if negotiated.HostKey != ssh.KeyAlgoMLDSA44Ed25519 {
+		_ = clientConn.Close()
+		return nil, ssh.NegotiatedAlgorithms{}, fmt.Errorf("SSH peer negotiated unexpected host signature %q; required %q", negotiated.HostKey, ssh.KeyAlgoMLDSA44Ed25519)
+	}
 	_ = conn.SetDeadline(time.Time{})
 	return ssh.NewClient(clientConn, chans, reqs), negotiated, nil
 }
@@ -291,6 +336,18 @@ func applySSHNegotiatedAlgorithms(state *targetState, negotiated ssh.NegotiatedA
 	state.SSHServerToClientCipher = negotiated.Read.Cipher
 	state.SSHClientToServerMAC = negotiated.Write.MAC
 	state.SSHServerToClientMAC = negotiated.Read.MAC
+}
+
+// applySSHUserAuthentication records the authentication mode used by a
+// successful SSH connection. Public-key auth is composite ML-DSA/Ed25519;
+// password auth is protected by the already-established hybrid KEX.
+func applySSHUserAuthentication(state *targetState, method string) {
+	switch method {
+	case "private_key", "agent":
+		state.SSHUserAuthAlgorithm = ssh.KeyAlgoMLDSA44Ed25519
+	case "password":
+		state.SSHUserAuthAlgorithm = "password-over-hybrid-transport"
+	}
 }
 
 // knownHostCallback verifies the target host key against the known-hosts store.
