@@ -722,3 +722,19 @@ Acceptance requires supported-platform interoperability, protocol downgrade reje
 6. Document that PQC protects hybrid key establishment against relevant cryptanalytic threats, while authenticated TLS trust and endpoint identity checks protect against MITM. A fully compromised trusted endpoint, trust anchor or explicitly authorized inspection proxy remains inside the trust boundary.
 
 **Ordering:** Add trust-store and MITM inventory to Gate 0 now. Gate 0 cannot close until the default trust model and interception threat tests are specified. Enterprise inspection support is a separate design/implementation item and must not delay direct PQC transport proof; it remains disabled by default until qualified.
+
+
+## 2026-12-12 direct-ingress implementation review
+
+The Server/Agent direct-WSS PR pair is still unmerged pending current-head validation. The code review closed the Setup-to-runtime binding gaps that were found during the review:
+
+1. Master HTTPS Setup now requires an explicit local IPv4:port. The value is part of the immutable plan digest and durable Setup journal, is validated against the target's assigned IPv4 interfaces and exact TCP listener table, and is passed to the installer.
+2. Master HTTPS and optional Agent mTLS listeners use the preferred TCP4 network. Master HTTPS IPv6, hostname, wildcard and incomplete bind addresses are rejected for this release.
+3. The installer verifies that the chosen IPv4 is assigned locally and that the required `iproute2` tools are present; `iproute2` is now an explicit APT/DNF prerequisite.
+4. Post-install health probes connect to the selected management IPv4 while preserving HTTPS server-name and certificate validation.
+5. Setup's undefined `port80`/`port8080` renderer references were removed. APT and DNF plan steps are now package-manager-specific.
+6. Pinned NATS integration now exercises direct WSS on a real non-loopback interface at an ephemeral port, asserts the live hybrid TLS 1.3 group and rejects a classical-only TLS client. This is broker-level integration evidence but not privileged TCP 443, systemd, SELinux or external network qualification.
+
+Do not merge either paired PR until every latest-head workflow is green. Do not close Gate 0. The direct ingress currently supports one selected ingress IP per NATS process only. Multiple NICs/address distribution, multiple independent NATS systems, multi-node topology and topology-aware Setup orchestration remain tracked by issue #171. The disposable Debian 13/systemd/SELinux enforcing host qualification and real external TCP 443 reachability are still mandatory and cannot be claimed from CI.
+
+Other open system work remains independently release-blocking: NATS-only Agent HTTP path retirement (#173), restricted enrollment (#53), explicit CRL freshness/active-session policy and full consumer qualification (#107), Recovery Mode (#182), full-system installation/activation qualification (#22) and the cross-repository regression/readiness inventory (#108). PQC identity/signature modernization and the complete exception register remain Gate 2 work; the current transport increment must not be represented as post-quantum device identity or signing.
