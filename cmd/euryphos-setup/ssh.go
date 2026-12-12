@@ -37,6 +37,12 @@ type targetState struct {
 	CanRoot              bool   `json:"can_root"`
 	Connected            bool   `json:"connected"`
 	Fingerprint          string `json:"fingerprint,omitempty"`
+	SSHKeyExchange       string `json:"ssh_key_exchange,omitempty"`
+	SSHHostKeyAlgorithm  string `json:"ssh_host_key_algorithm,omitempty"`
+	SSHClientToServerCipher string `json:"ssh_client_to_server_cipher,omitempty"`
+	SSHServerToClientCipher string `json:"ssh_server_to_client_cipher,omitempty"`
+	SSHClientToServerMAC string `json:"ssh_client_to_server_mac,omitempty"`
+	SSHServerToClientMAC string `json:"ssh_server_to_client_mac,omitempty"`
 	NeedsTrust           bool   `json:"needs_trust"`
 	ExistingInstallation bool   `json:"existing_installation"`
 	CPUCount             int    `json:"cpu_count"`
@@ -129,7 +135,7 @@ func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 	}
 	address := net.JoinHostPort(req.Host, fmt.Sprint(req.Port))
 	hostKeyCallback, verifiedFingerprint := a.knownHostCallback()
-	client, err := dialSSH(address, &ssh.ClientConfig{
+	client, negotiated, err := dialSSH(address, &ssh.ClientConfig{
 		User: req.Username, Auth: auth, HostKeyCallback: hostKeyCallback,
 		Timeout: 15 * time.Second,
 	})
@@ -162,6 +168,7 @@ func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 		return targetState{}, err
 	}
 	state.Fingerprint = *verifiedFingerprint
+	applySSHNegotiatedAlgorithms(&state, negotiated)
 	a.mu.Lock()
 	a.closeTargetLocked()
 	a.target = &targetConnection{client: client, state: state, useSudo: useSudo, authCloser: authCloser}
@@ -224,20 +231,66 @@ func buildAuthMethods(req connectRequest) ([]ssh.AuthMethod, io.Closer, error) {
 	}
 }
 
-// dialSSH opens an SSH connection to the target.
-func dialSSH(address string, config *ssh.ClientConfig) (*ssh.Client, error) {
+// hybridSSHClientConfig returns a copy of the supplied configuration that
+// permits only the standardized ML-KEM-768 + X25519 key exchange.
+func hybridSSHClientConfig(config *ssh.ClientConfig) (*ssh.ClientConfig, error) {
+	if config == nil {
+		return nil, errors.New("SSH client configuration is required")
+	}
+	supported := false
+	for _, algorithm := range ssh.SupportedAlgorithms().KeyExchanges {
+		if algorithm == ssh.KeyExchangeMLKEM768X25519 {
+			supported = true
+			break
+		}
+	}
+	if !supported {
+		return nil, errors.New("this SSH implementation does not support the required ML-KEM-768/X25519 hybrid key exchange")
+	}
+	strict := *config
+	strict.Config.KeyExchanges = []string{ssh.KeyExchangeMLKEM768X25519}
+	return &strict, nil
+}
+
+// dialSSH opens an SSH connection and verifies the negotiated hybrid key exchange.
+func dialSSH(address string, config *ssh.ClientConfig) (*ssh.Client, ssh.NegotiatedAlgorithms, error) {
+	strictConfig, err := hybridSSHClientConfig(config)
+	if err != nil {
+		return nil, ssh.NegotiatedAlgorithms{}, err
+	}
 	conn, err := net.DialTimeout("tcp", address, 10*time.Second)
 	if err != nil {
-		return nil, err
+		return nil, ssh.NegotiatedAlgorithms{}, err
 	}
 	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
-	clientConn, chans, reqs, err := ssh.NewClientConn(conn, address, config)
+	clientConn, chans, reqs, err := ssh.NewClientConn(conn, address, strictConfig)
 	if err != nil {
 		_ = conn.Close()
-		return nil, err
+		return nil, ssh.NegotiatedAlgorithms{}, err
+	}
+	metadata, ok := clientConn.(ssh.AlgorithmsConnMetadata)
+	if !ok {
+		_ = clientConn.Close()
+		return nil, ssh.NegotiatedAlgorithms{}, errors.New("SSH implementation did not expose negotiated algorithm metadata")
+	}
+	negotiated := metadata.Algorithms()
+	if negotiated.KeyExchange != ssh.KeyExchangeMLKEM768X25519 {
+		_ = clientConn.Close()
+		return nil, ssh.NegotiatedAlgorithms{}, fmt.Errorf("SSH peer negotiated unexpected key exchange %q; required %q", negotiated.KeyExchange, ssh.KeyExchangeMLKEM768X25519)
 	}
 	_ = conn.SetDeadline(time.Time{})
-	return ssh.NewClient(clientConn, chans, reqs), nil
+	return ssh.NewClient(clientConn, chans, reqs), negotiated, nil
+}
+
+// applySSHNegotiatedAlgorithms records only public algorithm identifiers from
+// the authenticated SSH session; no credentials or key material are retained.
+func applySSHNegotiatedAlgorithms(state *targetState, negotiated ssh.NegotiatedAlgorithms) {
+	state.SSHKeyExchange = negotiated.KeyExchange
+	state.SSHHostKeyAlgorithm = negotiated.HostKey
+	state.SSHClientToServerCipher = negotiated.Write.Cipher
+	state.SSHServerToClientCipher = negotiated.Read.Cipher
+	state.SSHClientToServerMAC = negotiated.Write.MAC
+	state.SSHServerToClientMAC = negotiated.Read.MAC
 }
 
 // knownHostCallback verifies the target host key against the known-hosts store.
@@ -304,7 +357,7 @@ func (a *setupApp) approvePendingHostKey(fingerprint string) error {
 		User: pendingCopy.username, Auth: pendingCopy.auth,
 		HostKeyCallback: hostKeyCallback, Timeout: 15 * time.Second,
 	}
-	client, err := dialSSH(address, cfg)
+	client, negotiated, err := dialSSH(address, cfg)
 	if err != nil {
 		return fmt.Errorf("SSH connection failed after host-key approval: %w", err)
 	}
@@ -318,6 +371,7 @@ func (a *setupApp) approvePendingHostKey(fingerprint string) error {
 		return errors.New("the established SSH host key did not match the explicitly approved fingerprint")
 	}
 	state.Fingerprint = *verifiedFingerprint
+	applySSHNegotiatedAlgorithms(&state, negotiated)
 
 	a.mu.Lock()
 	if a.pending != pending || a.pendingKeyHost != pendingHost {
