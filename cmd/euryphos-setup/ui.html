@@ -79,6 +79,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <h3>Target preflight</h3><div class="plan" id="layout-preflight"></div><div class="notice" id="layout-preflight-note"></div>
 <div class="grid">
 <div class="field full"><label for="profile">Deployment profile</label><select id="profile"><option value="basic">Basic · single-node Master + SQLite</option><option value="custom" disabled>Custom · multi-node (not available yet)</option></select></div>
+<div class="field full"><label for="management-https-listen">Master HTTPS bind address (IPv4:port)</label><input id="management-https-listen" maxlength="32" value="" spellcheck="false" placeholder="192.168.1.10:443" autocomplete="off"><p class="help">Enter an IPv4 address assigned to this server and the HTTPS TCP port. This is the management/Console listener. The NATS Agent ingress must use a different IP address on TCP 443. Setup verifies the address exists on the target and that this exact IP:port is unused before installation.</p></div>
 <div class="notice good field full" id="basic-note">Executable now: Master + local SQLite + optional single-node NATS broker (disabled by default) on the connected Linux server.</div>
 <div class="field"><label>Master / control plane</label><input id="connected-target-os" value="Connected remote Linux server" disabled></div>
 <div class="field"><label>Database</label><select disabled><option>Embedded SQLite · available</option></select></div>
@@ -404,6 +405,7 @@ function renderPlan(plan){
   ["Plan digest (SHA-256)",plan.digest],
   ["Target",plan.target.host+":"+plan.target.port+" · "+plan.target.username],
   ["Profile",plan.profile],
+  ["Master HTTPS bind",plan.management_https_listen],
   ["Source commit",plan.source_commit],
   ["Installer SHA-256",plan.installer_sha256],
   ["Created",new Date(plan.created_at).toLocaleString()],
@@ -663,7 +665,7 @@ async function goReview(){
  note.className="notice";note.textContent="The target's configured package repositories are being refreshed into temporary cache/state directories. No packages are installed, upgraded or removed by this check.";note.classList.remove("hidden");
  planState=null;
  try{
-  const result=await api("/api/plan",{profile:"basic"});
+  const result=await api("/api/plan",{profile:"basic",management_https_listen:document.getElementById("management-https-listen").value.trim()});
   renderPlan(result.data.plan);
   show("review");step(3);
  }catch(e){
