@@ -49,14 +49,14 @@ When both Master HTTPS and Agent WSS must be reachable on the same public IP and
 - Public `:443` is owned by the dispatcher.
 - The dispatcher routes the raw TCP stream for the approved Master hostname to the Master HTTPS TLS listener.
 - It routes the raw TCP stream for the approved NATS hostname to the NATS WSS TLS listener.
-- Backends listen on distinct loopback/private ports (the current generated NATS WSS loopback listener is `127.0.0.1:4223`; actual backend ports remain configuration).
+- Backends listen on distinct loopback/private ports. In this profile, Master HTTPS must bind to a local backend address/port rather than continuing to own the public `:443` socket; the current generated NATS WSS backend is `127.0.0.1:4223`. Backend ports remain configurable.
 - The dispatcher does not terminate TLS, decrypt HTTP/WebSocket content, present a replacement certificate, or hold Euryphos service private keys.
 - Agent certificate authentication and broker identity validation occur in the actual NATS TLS endpoint. Master TLS is likewise terminated by Master.
 - The dispatcher must not add an unvalidated PROXY-protocol header or otherwise modify the byte stream. Client source-address preservation must use a separately verified mechanism if required.
 
 This is **TCP routing with TLS passthrough**, not TLS inspection. It does reveal connection metadata such as destination hostname and timing, and it can deny or misroute traffic; end-to-end certificate and identity validation must detect a connection forwarded to the wrong TLS endpoint. SNI-based dispatch requires the hostname to be visible in ClientHello. If Encrypted ClientHello (ECH) or another future transport hides it, do not weaken client encryption or guess the backend: use separate IP addresses or an alternate port for that deployment.
 
-If a deployment policy prohibits even a TLS-passthrough dispatcher, the supported fallback on one IP is to assign TCP 443 to one service and a configured nonstandard port (for example, 8443) to the other. Do not silently insert TLS termination.
+If a deployment policy prohibits even a TLS-passthrough dispatcher, the one-IP fallback is to assign TCP `:443` to Agent WSS and a configured nonstandard port (for example, 8443) to Master HTTPS, preserving the preferred corporate-firewall path for Agents. An operator may explicitly reverse that assignment when required. Do not silently insert TLS termination.
 
 Master-to-NATS uses a separate loopback NATS client endpoint with authenticated TLS/PQC. Loopback is a routing location, not a reason to disable encryption or peer authentication. SQLite stays local.
 
