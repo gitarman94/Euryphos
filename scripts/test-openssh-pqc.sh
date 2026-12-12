@@ -13,6 +13,17 @@ sshd_launcher_pid=""
 sshd_child_pid=""
 
 cleanup() {
+  local status=$?
+  trap - EXIT
+  if (( status != 0 )); then
+    echo "OpenSSH PQC interoperability failed; preserving server diagnostics before cleanup." >&2
+    if [[ -s "${work}/sshd.log" ]]; then
+      cat "${work}/sshd.log" >&2
+    fi
+    if [[ -s "${work}/sshd.pid" ]]; then
+      echo "sshd child PID: $(cat "${work}/sshd.pid")" >&2
+    fi
+  fi
   if [[ -n "${sshd_child_pid}" ]]; then
     sudo kill "${sshd_child_pid}" >/dev/null 2>&1 || true
   fi
@@ -21,6 +32,7 @@ cleanup() {
     wait "${sshd_launcher_pid}" >/dev/null 2>&1 || true
   fi
   rm -rf "${work}"
+  exit "$status"
 }
 trap cleanup EXIT
 
@@ -92,12 +104,24 @@ AllowAgentForwarding no
 X11Forwarding no
 PermitTTY no
 PidFile ${work}/sshd.pid
-LogLevel VERBOSE
+LogLevel DEBUG3
 EOF
 
 : >"${work}/sshd.log"
 chmod 0600 "${work}/sshd.log"
 sudo "${sshd}" -t -f "${work}/sshd_config"
+effective_config="$("${sshd}" -T -f "${work}/sshd_config")"
+grep -Fxq 'kexalgorithms mlkem768x25519-sha256' <<< "${effective_config}"
+grep -Fxq 'hostkeyalgorithms ssh-mldsa44-ed25519' <<< "${effective_config}"
+grep -Fxq 'pubkeyacceptedalgorithms ssh-mldsa44-ed25519' <<< "${effective_config}"
+host_key_type="$(awk '{print $1}' "${work}/host_key.pub")"
+user_key_type="$(awk '{print $1}' "${work}/user_key.pub")"
+if [[ "${host_key_type}" != "ssh-mldsa44-ed25519" || "${user_key_type}" != "ssh-mldsa44-ed25519" ]]; then
+  echo "OpenSSH generated an unexpected composite key type (host=${host_key_type}, user=${user_key_type})." >&2
+  exit 1
+fi
+"${ssh_keygen}" -lf "${work}/host_key.pub"
+"${ssh_keygen}" -lf "${work}/user_key.pub"
 # A root-owned launcher records the exact child PID for deterministic cleanup.
 sudo bash -c '
   "$1" -D -E "$2" -f "$3" &
