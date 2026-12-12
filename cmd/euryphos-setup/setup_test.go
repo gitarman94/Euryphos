@@ -101,7 +101,7 @@ func TestGenerateSetupHTTPSIdentityIsLoopbackBoundAndSelfSigned(t *testing.T) {
 	now:=time.Date(2026,12,2,12,0,0,0,time.UTC)
 	config,certificatePEM,fingerprint,err:=generateSetupHTTPSIdentity("127.0.0.1",now)
 	if err!=nil { t.Fatal(err) }
-	if config.MinVersion!=tls.VersionTLS12 || len(config.Certificates)!=1 || config.Certificates[0].Leaf==nil {
+	if config.MinVersion!=tls.VersionTLS13 || config.MaxVersion!=tls.VersionTLS13 || len(config.CurvePreferences)!=1 || config.CurvePreferences[0]!=tls.X25519MLKEM768 || len(config.Certificates)!=1 || config.Certificates[0].Leaf==nil {
 		t.Fatalf("unexpected local Setup TLS configuration: %+v",config)
 	}
 	leaf:=config.Certificates[0].Leaf
