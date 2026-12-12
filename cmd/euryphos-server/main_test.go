@@ -21,26 +21,6 @@ import (
 	"time"
 )
 
-func TestListenNetworkForAddress(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		address string
-		want string
-	}{
-		{name: "IPv4 address", address: "192.0.2.10:443", want: "tcp4"},
-		{name: "IPv6 address", address: "[2001:db8::10]:443", want: "tcp6"},
-		{name: "IPv4 loopback", address: "127.0.0.1:8443", want: "tcp4"},
-		{name: "unspecified host for optional listener", address: ":8443", want: "tcp4"},
-		{name: "malformed address fallback", address: "not-an-address", want: serverListenNetwork},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := listenNetworkForAddress(tc.address); got != tc.want {
-				t.Fatalf("listenNetworkForAddress(%q) = %q, want %q", tc.address, got, tc.want)
-			}
-		})
-	}
-}
-
 func TestValidateExplicitHTTPSListenAddress(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -48,7 +28,7 @@ func TestValidateExplicitHTTPSListenAddress(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "specific IPv4", address: "192.0.2.10:443"},
-		{name: "specific IPv6", address: "[2001:db8::10]:443"},
+		{name: "IPv6 rejected for tcp4 listener", address: "[2001:db8::10]:443", wantErr: true},
 		{name: "loopback for local profile", address: "127.0.0.1:18443"},
 		{name: "wildcard IPv4", address: "0.0.0.0:443", wantErr: true},
 		{name: "wildcard IPv6", address: "[::]:443", wantErr: true},
