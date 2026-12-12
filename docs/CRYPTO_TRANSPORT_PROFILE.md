@@ -39,7 +39,13 @@ The selected hybrid groups are standardized TLS 1.3 groups (RFC 10024). This pro
 
 Agent WSS terminates in NATS itself. Master HTTPS and Agent WSS may share TCP port 443 only on distinct explicitly configured local IP addresses. Wildcard overlap, same-IP/same-port collisions, TLS-terminating proxies, and SNI multiplexing between separate processes are not part of the selected topology. Current implementation is one dedicated ingress IP per NATS process. Multi-NIC, multi-broker, cluster, and independent NATS-system orchestration remain out of scope until #171 is implemented and qualified.
 
-## 3. Source inventory — asymmetric identity, signatures and key agreement
+## 3. Non-TLS remote administration transport
+
+| Channel | Source | Observed configuration | Security finding / required disposition |
+|---|---|---|---|
+| Setup workstation → managed target SSH | Server `cmd/euryphos-setup/ssh.go`; direct dependency `golang.org/x/crypto/ssh` v0.52.0 | Uses `ssh.ClientConfig` and `ssh.NewClientConn`; supports password, user private-key and local SSH-agent authentication. Host keys are checked against a known_hosts file and first-use approval is bound to an SHA-256 fingerprint. No explicit `ssh.Config.KeyExchanges`, `Ciphers`, `MACs` or `HostKeyAlgorithms` allowlist is set in the client configuration. | SSH is not TLS and is not covered by the hybrid TLS endpoint table. The KEX, host-key, cipher and MAC selection depends on x/crypto/ssh defaults and target/server compatibility; the exact negotiated algorithms are not captured. User-provided private keys may themselves be classical. Gate 0 must explicitly decide whether this remote provisioning/maintenance channel may remain a bounded classical exception, or whether a PQ-capable SSH transport/replacement is required. Do not invent an unsupported hybrid SSH mode or silently weaken/remove remote Setup. Record negotiated algorithms and host-key type on a qualified target before owner acceptance. |
+
+## 4. Source inventory — asymmetric identity, signatures and key agreement
 
 | ID | Source / component | Observed algorithm or format | Classification and impact | Required disposition |
 |---|---|---|---|---|
@@ -52,7 +58,7 @@ Agent WSS terminates in NATS itself. Master HTTPS and Agent WSS may share TCP po
 | ASYM-07 | Server `cmd/euryphos-setup/release_verifier.go`; Server release workflow | GitHub artifact attestations verified through `gh attestation verify`; signer identity is GitHub Actions workflow identity | External supply-chain attestation, not an Euryphos-owned PQ package signature; exact signing crypto is controlled by GitHub/Sigstore service | Record GitHub trust roots, issuer/workflow identity pinning, verification tool version and service dependency. Design independent Agent-enforced update/package signatures separately |
 | ASYM-08 | Server and Agent release/update paths | No Euryphos-owned ML-DSA package/update/recovery artifact signing lifecycle found in inspected source | Missing product-owned signature trust and anti-rollback lifecycle | Remains a Gate 0 inventory gap and Gate 2/3 design requirement; do not treat HTTPS, SHA256SUMS, or GitHub provenance as equivalent |
 
-## 4. Source inventory — symmetric crypto, hashes, KDFs and key storage
+## 5. Source inventory — symmetric crypto, hashes, KDFs and key storage
 
 | ID | Source / component | Observed primitive | Purpose / classification | Required disposition |
 |---|---|---|---|---|
@@ -67,7 +73,7 @@ Agent WSS terminates in NATS itself. Master HTTPS and Agent WSS may share TCP po
 | SYM-09 | Go runtime and dependencies | Go standard-library crypto/TLS plus `golang.org/x/crypto`, `filippo.io/age`, NATS `nkeys`/JWT and SQLite dependency trees | Actual algorithm availability and implementation depends on exact versions/build/runtime | Complete SBOM and transitive crypto/provider review for release artifacts; no FIPS 140-3 module validation evidence is established by source inspection |
 | SYM-10 | Server/Agent Go crypto call sites | `crypto/rand` for key generation, salts, serials, tokens and local state keys; constant-time comparisons via `crypto/subtle` where used | OS-backed cryptographic random source and comparison primitive | Verify exact runtime/provider behavior on target OS and required validation profile; do not infer module validation from API use |
 
-## 5. Toolchain and dependency baseline observed
+## 6. Toolchain and dependency baseline observed
 
 - Server and Agent `go.mod`: Go language version 1.27.0, toolchain directive 1.27.4.
 - Server direct crypto-relevant modules include `golang.org/x/crypto v0.52.0`, `filippo.io/age v1.2.1`, `github.com/nats-io/jwt/v2 v2.8.3`, `github.com/nats-io/nkeys v0.4.17`, and `github.com/nats-io/nats.go v1.48.0`.
@@ -76,7 +82,7 @@ Agent WSS terminates in NATS itself. Master HTTPS and Agent WSS may share TCP po
 - NATS broker TLS configuration is rendered by `internal/natsconfig/config.go`: both native TCP and WSS TLS blocks explicitly set `min_version: "1.3"` and `curve_preferences: ["SecP384r1MLKEM1024"]`; `internal/natsconfig/config_test.go` asserts these rendered settings.
 - Source and CI inspection does not establish FIPS 140-3 validation of the Go runtime, standard library, x/crypto, NATS binary, operating-system provider, or any hardware module. No FIPS, CNSA 2.0, FedRAMP, or government authorization claim is made.
 
-## 6. Evidence already present versus evidence still required
+## 7. Evidence already present versus evidence still required
 
 ### Repository/CI evidence present
 
@@ -96,7 +102,7 @@ Agent WSS terminates in NATS itself. Master HTTPS and Agent WSS may share TCP po
 - Independent decision on Server SQLite at-rest encryption boundary and backup encryption/restore evidence.
 - Inventory and verification policy for the GitHub/Sigstore attestation trust root and toolchain; product-owned package/update/recovery signing remains absent.
 
-## 7. Classical compatibility exception register — owner disposition required
+## 8. Classical compatibility exception register — owner disposition required
 
 No exception below is approved merely because it is documented. Every row requires owner acceptance or a Gate 2 replacement decision.
 
@@ -110,15 +116,16 @@ No exception below is approved merely because it is documented. Every row requir
 | CEX-06 Legacy PBKDF2-HMAC-SHA-256 password hashes | Read/verify and upgrade-on-success only | New hashes are Argon2id; legacy path rehashes after successful authentication | Retire when telemetry/DB audit proves no legacy rows remain |
 | CEX-07 Classical-only compatibility transports | Transitional Agent HTTPS/device mTLS configuration | TLS 1.3 hybrid groups currently configured; no fallback permitted | Remove obsolete Agent API configuration/client and Server listener/routes under #173; verify no remaining call sites |
 | CEX-08 Go/OS/dependency crypto providers | Standard library, x/crypto, age, NATS and runtime dependency graph | Version pinning, go.sum, SBOM, vulnerability/license scans, CI | Complete transitive/runtime/provider inventory and validate against deployment's required crypto-module policy |
+| CEX-09 Setup SSH remote administration | Setup-to-target SSH using x/crypto/ssh defaults; host key pinning is SHA-256 known_hosts; user authentication may be password, private key or agent | Explicit first-use fingerprint approval, known_hosts verification, user-selected authentication | Owner must accept a bounded classical SSH transport or require a PQ-capable replacement; capture exact negotiated KEX/host-key/cipher/MAC and key type on each supported target class |
 
 Hashes, AES-256-GCM, Argon2id and scrypt are listed in the inventory, but are not mislabeled as classical public-key signatures. Their policy suitability and module validation are separate decisions.
 
-## 8. Gate 0 closure checklist
+## 9. Gate 0 closure checklist
 
-- [ ] Owner approves EPH-CRYPTO-1.0 profile, endpoint groups, TLS 1.3 invariant, Setup UI treatment and all exception dispositions.
+- [ ] Owner approves EPH-CRYPTO-1.0 profile, endpoint groups, TLS 1.3 invariant, Setup UI treatment, Setup SSH remote-administration disposition and all exception dispositions.
 - [ ] Source inventory above is reconciled against complete Server/Agent source trees, go.sum/SBOMs, release artifacts, installed NATS binary, OS providers and actual certificates/keys on a qualification host.
 - [ ] Setup TLS 1.2 defect correction passes branch CI and is merged; no network TLS endpoint permits TLS 1.2 or classical-only fallback.
-- [ ] Every retained classical dependency has owner, rationale, exact scope, compensating controls, replacement plan, acceptance test and retirement trigger/date.
+- [ ] Every retained classical dependency—including ECDSA/Ed25519/Curve25519 and Setup SSH—has owner, rationale, exact scope, compensating controls, replacement plan, acceptance test and retirement trigger/date.
 - [ ] Exact Go toolchain and NATS binary versions/checksums/build metadata are captured from the disposable Debian 13 host.
 - [ ] CA, DNS/SPIFFE, device identity binding, certificate purpose, validity, CRL freshness/revocation and session behavior are proven for each active endpoint.
 - [ ] Pinned-broker tests prove actual negotiated hybrid group and reject classical-only peers; test initial connection, reconnect and broker restart.
@@ -126,10 +133,10 @@ Hashes, AES-256-GCM, Argon2id and scrypt are listed in the inventory, but are no
 - [ ] Sanitized evidence (versions, exact commands, outcomes, logs without secrets, test report) is attached to Server issue #183.
 - [ ] No multi-NIC/multi-broker/arbitrary placement support is claimed before #171 implementation and qualification.
 
-## 9. Gate 1 entry conditions
+## 10. Gate 1 entry conditions
 
 Gate 1 starts only after the Gate 0 owner decision and host evidence are complete. It must add structured, secret-free negotiated TLS telemetry and actual pinned-broker negative tests for wrong TLS version/group/peer identity; cover Agent↔NATS and Master↔NATS initial connect/reconnect, broker restart, certificate renewal/rotation, CRL replacement and performance. Server and Agent changes must be reviewed and tested as a paired increment.
 
-## 10. Gate 0 disposition
+## 11. Gate 0 disposition
 
 **Gate 0 is not closed at this revision.** Repository inspection found and corrected a Setup TLS 1.2 allowance on the implementation branch, and the source-level algorithm inventory is materially expanded. Formal owner approval, transitive/runtime/provider reconciliation, complete host certificate inventory, branch CI, and real Debian 13 enforcing-SELinux/public-ingress evidence remain mandatory. Do not represent this draft or a green unit-test run as production PQC qualification.
