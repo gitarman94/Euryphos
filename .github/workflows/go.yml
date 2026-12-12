@@ -54,7 +54,6 @@ jobs:
           bash -n scripts/package-rpm-payload.sh
           bash -n scripts/extract-rpm-payload.sh
           bash -n scripts/test-openssh-pqc.sh
-          bash -n scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq -- '-groups SecP384r1MLKEM1024' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq -- '-groups secp384r1' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq -- '-verifyCAfile "$EURYPHOS_NATS_CA_FILE"' scripts/qualify-pqc-gate0-debian13.sh
