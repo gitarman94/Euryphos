@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Read-only-by-default Debian 13 Gate 0 evidence collector.
+# read-only-by-default Debian 13 Gate 0 evidence collector.
 # Optional --restart explicitly restarts only euryphos-nats.service.
 set -Eeuo pipefail
 umask 077
