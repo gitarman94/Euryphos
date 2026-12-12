@@ -54,7 +54,7 @@ Agent WSS terminates in NATS itself. Master HTTPS and Agent WSS may share TCP po
 
 | ID | Source / component | Observed primitive | Purpose / classification | Required disposition |
 |---|---|---|---|---|
-| SYM-01 | Agent `cmd/euryphos-agent/state_journal.go` and state-key helpers | AES-256-GCM; 32-byte random state key | Authenticated encryption for Agent local SQLite journal/inbox | Retain subject to selected profile; document key lifecycle, backup, rotation and destruction. AES-256-GCM is symmetric and not a public-key PQ signature |
+| SYM-01 | Agent `internal/agentstate/journal.go` and `cmd/euryphos-agent/state_key_unix.go` / `state_key_windows.go` | AES-256-GCM; 32-byte random state key | Authenticated encryption for Agent local SQLite journal/inbox | Retain subject to selected profile; document key lifecycle, backup, rotation and destruction. AES-256-GCM is symmetric and not a public-key PQ signature |
 | SYM-02 | Agent `cmd/euryphos-agent/state_key_unix.go` | `crypto/rand` generated key stored in protected owner-only file | Unix local-state key custody | Verify owner/mode and filesystem/backup protections on each supported platform |
 | SYM-03 | Agent `cmd/euryphos-agent/state_key_windows.go` | Windows DPAPI protection of local-state key | Windows local journal key custody only | Not a Windows device identity key or device mTLS implementation. Windows device identity/mTLS remains unimplemented |
 | SYM-04 | Server `cmd/euryphos-server/auth.go` | Argon2id password verifier; random salt; current parameters in source: 19 MiB, 2 iterations, 1 lane, 32-byte output | Password hashing KDF | Record parameter policy and upgrade mechanism; validate against target threat model and applicable policy |
