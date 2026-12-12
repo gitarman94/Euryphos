@@ -228,6 +228,66 @@ func TestDialSSHRejectsClassicalPublicKeyAuthentication(t *testing.T) {
 	}
 }
 
+// TestOpenSSH10PQCInterop exercises the actual Setup SSH client against an
+// OpenSSH 10.6+ daemon. CI supplies a pinned, checksum-verified OpenSSH build;
+// ordinary local runs skip this test unless the explicit fixture is configured.
+func TestOpenSSH10PQCInterop(t *testing.T) {
+	address := os.Getenv("EURY_OPENSSH_PQC_ADDR")
+	if address == "" {
+		t.Skip("OpenSSH 10.6+ interoperability fixture is not configured")
+	}
+	username := os.Getenv("EURY_OPENSSH_PQC_USER")
+	privateKeyPath := os.Getenv("EURY_OPENSSH_PQC_PRIVATE_KEY")
+	knownHostsPath := os.Getenv("EURY_OPENSSH_PQC_KNOWN_HOSTS")
+	if username == "" || privateKeyPath == "" || knownHostsPath == "" {
+		t.Fatal("OpenSSH interoperability fixture is incomplete")
+	}
+
+	keyBytes, err := os.ReadFile(privateKeyPath)
+	if err != nil {
+		t.Fatalf("read OpenSSH composite user key: %v", err)
+	}
+	signer, err := ssh.ParsePrivateKey(keyBytes)
+	wipe(keyBytes)
+	if err != nil {
+		t.Fatalf("parse OpenSSH composite user key: %v", err)
+	}
+	if got := signer.PublicKey().Type(); got != ssh.KeyAlgoMLDSA44Ed25519 {
+		t.Fatalf("OpenSSH user key type = %q, want %q", got, ssh.KeyAlgoMLDSA44Ed25519)
+	}
+
+	hostKeyCallback, err := knownhosts.New(knownHostsPath)
+	if err != nil {
+		t.Fatalf("load OpenSSH composite host key: %v", err)
+	}
+	client, negotiated, err := dialSSH(address, &ssh.ClientConfig{
+		User: username,
+		Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)},
+		HostKeyCallback: hostKeyCallback,
+		Timeout: 15 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("connect to OpenSSH 10.6+ with hybrid KEX and composite signatures: %v", err)
+	}
+	defer client.Close()
+
+	if negotiated.KeyExchange != ssh.KeyExchangeMLKEM768X25519 {
+		t.Fatalf("OpenSSH negotiated KEX = %q, want %q", negotiated.KeyExchange, ssh.KeyExchangeMLKEM768X25519)
+	}
+	if negotiated.HostKey != ssh.KeyAlgoMLDSA44Ed25519 {
+		t.Fatalf("OpenSSH negotiated host signature = %q, want %q", negotiated.HostKey, ssh.KeyAlgoMLDSA44Ed25519)
+	}
+
+	session, err := client.NewSession()
+	if err != nil {
+		t.Fatalf("open authenticated OpenSSH session: %v", err)
+	}
+	defer session.Close()
+	if err := session.Run("true"); err != nil {
+		t.Fatalf("run authenticated OpenSSH command: %v", err)
+	}
+}
+
 func TestHybridSSHClientConfigOverridesClassicalFallbackWithoutMutatingCaller(t *testing.T) {
 	original := &ssh.ClientConfig{
 		HostKeyAlgorithms: []string{ssh.KeyAlgoED25519, ssh.KeyAlgoMLDSA44Ed25519},
