@@ -87,6 +87,7 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 	}
 
 	const deploymentID, nodeID = "integration-deployment", "master-01"
+	const agentWSSServerName = "nats.integration.test"
 	const testBootstrapToken = "Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb1"
 	const inboxPrefix = "_INBOX.EURY.00112233445566778899aabbccddeeff"
 	ingressIP := testDirectIngressIPv4(t)
@@ -95,7 +96,7 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 		Service: "nats",
 		DeploymentID: deploymentID,
 		NodeID: nodeID,
-		DNSNames: []string{DefaultServerName},
+		DNSNames: []string{agentWSSServerName},
 		IPAddresses: []string{"127.0.0.1", ingressIP.String()},
 	}
 	serverRequest, err := pki.GenerateServiceCSR(serverIdentity)
@@ -481,6 +482,7 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 	// Agent bootstrap deliberately sends no client certificate. Server TLS
 	// authentication remains active through the verified CA and URI checks.
 	agentTLSConfig := tlsConfig.Clone()
+	agentTLSConfig.ServerName = agentWSSServerName
 	agentTLSConfig.Certificates = nil
 	websocketConnection, err := nats.Connect(
 		websocketURL,
@@ -511,7 +513,7 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 		MaxVersion: tls.VersionTLS13,
 		CurvePreferences: []tls.CurveID{tls.CurveP384, tls.CurveP521, tls.X25519, tls.CurveP256},
 		RootCAs: agentTLSConfig.RootCAs,
-		ServerName: DefaultServerName,
+		ServerName: agentWSSServerName,
 	}
 	classicalConnection, classicalErr := tls.Dial("tcp4", net.JoinHostPort(ingressIP.String(), strconv.Itoa(websocketPort)), classicalOnly)
 	if classicalErr == nil {
