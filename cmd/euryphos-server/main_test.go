@@ -37,6 +37,7 @@ func TestValidateExplicitHTTPSListenAddress(t *testing.T) {
 		{name: "invalid port", address: "192.0.2.10:0", wantErr: true},
 		{name: "port out of range", address: "192.0.2.10:65536", wantErr: true},
 		{name: "multicast", address: "224.0.0.1:443", wantErr: true},
+		{name: "broadcast", address: "255.255.255.255:443", wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := validateExplicitHTTPSListenAddress(tc.address)
