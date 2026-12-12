@@ -109,20 +109,7 @@ func normalizeManagementHTTPSListenAddress(raw string) (string, int, error) {
 	return net.JoinHostPort(ip.To4().String(), strconv.Itoa(port)), port, nil
 }
 
-// validateTargetManagementHTTPSBind proves the selected IPv4 is assigned to
-// the remote target and the exact IP:port is available before Setup approves
-// an installation. It does not alter remote host state.
-func validateTargetManagementHTTPSBind(client *ssh.Client, useSudo bool, address string) error {
-	normalized, port, err := normalizeManagementHTTPSListenAddress(address)
-	if err != nil {
-		return err
-	}
-	host, _, _ := net.SplitHostPort(normalized)
-	prefix := ""
-	if useSudo {
-		prefix = "sudo -n "
-	}
-	script := `set -eu
+const managementBindPreflightScript = `set -eu
 host="$1"
 port="$2"
 command -v ip >/dev/null 2>&1 || { echo "iproute2 is required for management bind preflight" >&2; exit 40; }
@@ -137,6 +124,21 @@ if printf '%s\n' "$listeners" | awk -v exact="$host:$port" -v wildcard="0.0.0.0:
   exit 43
 fi
 printf 'management-bind-ready\n'`
+
+// validateTargetManagementHTTPSBind proves the selected IPv4 is assigned to
+// the remote target and the exact IP:port is available before Setup approves
+// an installation. It does not alter remote host state.
+func validateTargetManagementHTTPSBind(client *ssh.Client, useSudo bool, address string) error {
+	normalized, port, err := normalizeManagementHTTPSListenAddress(address)
+	if err != nil {
+		return err
+	}
+	host, _, _ := net.SplitHostPort(normalized)
+	prefix := ""
+	if useSudo {
+		prefix = "sudo -n "
+	}
+	script := managementBindPreflightScript
 	command := prefix + "bash -s -- " + strconv.Quote(host) + " " + strconv.Quote(strconv.Itoa(port)) +
 		" <<'EURYPHOS_MANAGEMENT_BIND_PREFLIGHT'\n" + script + "\nEURYPHOS_MANAGEMENT_BIND_PREFLIGHT"
 	output, err := remoteOutput(client, command)
