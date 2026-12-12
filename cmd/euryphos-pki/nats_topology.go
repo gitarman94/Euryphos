@@ -20,7 +20,7 @@ func validateNATSIngressPlacement(identity pki.Identity) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ingressHost, ingressPort, err := net.SplitHostPort(listenAddress)
+	ingressHost, _, err := net.SplitHostPort(listenAddress)
 	if err != nil {
 		return "", fmt.Errorf("parse NATS Agent ingress listener: %w", err)
 	}
@@ -43,14 +43,6 @@ func validateNATSIngressPlacement(identity pki.Identity) (string, error) {
 	managementAddress, err := masterHTTPSListenAddress(environment)
 	if err != nil {
 		return "", err
-	}
-	managementHost, managementPort, err := net.SplitHostPort(managementAddress)
-	if err != nil {
-		return "", fmt.Errorf("parse explicit Master HTTPS listener: %w", err)
-	}
-	managementIP := net.ParseIP(managementHost)
-	if managementIP == nil || managementIP.IsUnspecified() {
-		return "", errors.New("EURYPHOS_HTTPS_LISTEN must use an explicit, non-wildcard management IP address")
 	}
 	if err := validateNATSListenerSeparation(listenAddress, managementAddress); err != nil {
 		return "", err
