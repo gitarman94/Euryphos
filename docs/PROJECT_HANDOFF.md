@@ -16,50 +16,9 @@ This is the compact engineering handoff. The [Implementation Backlog](IMPLEMENTA
 3. Keep Server PR #185 and Agent PR #81 as draft Gate 1 candidates until Gate 0 acceptance is recorded. Then qualify negotiated-state enforcement/telemetry, downgrade rejection, reconnect, broker restart, CRL and renewal behavior, and performance. Do not rotate live identities in this transport gate.
 4. Continue the NATS-only cleanup (#173) as a separate security-reducing workstream; do not reintroduce HTTPS fallbacks. Keep CRL policy (#107), recovery identity (#182), full Debian install/enrollment (#22/#53), scale-out (#171) and regression inventory (#108) in the ordered Server backlog.
 
-## EUR-PQC-TLS-001 v1 — proposed endpoint cryptographic profile
+## Versioned cryptographic profile
 
-**Status: proposed, source-aligned baseline for owner review — not a formal approval, Gate 0 closure, or production-readiness statement.** This profile versions the current endpoint choices and trust boundaries so Server, Agent, Setup and broker behavior can be tested against one reference. Any change requires an explicit profile revision and paired regression coverage.
-
-### Endpoint matrix
-
-| Endpoint | TLS/key establishment | Termination and identity/trust policy |
-|---|---|---|
-| Agent → NATS WSS | TLS 1.3 only; `SecP384r1MLKEM1024` | NATS terminates TLS directly on the dedicated Agent-ingress IP at TCP 443. Agent trusts only the provisioned Euryphos broker CA bundle, validates DNS name and exact allow-listed broker SPIFFE identity, and validates current signed CRL. After enrollment, device sessions present the provisioned device certificate (mTLS). The certificate-free bootstrap exception is limited to the one-time, restricted enrollment credential; it is not a general session mode. |
-| Master / isolated auth responder → NATS TCP | TLS 1.3 only; `SecP384r1MLKEM1024` | mTLS with the provisioned protected trust bundle, role-specific certificate validation, exact broker SPIFFE identity and current CRL. Co-located native NATS TCP stays loopback-only; a split deployment must select an explicit private service address and qualify it separately. |
-| Browser → Master HTTPS (Console/admin/API) | TLS 1.3 only; `X25519MLKEM768` | Go HTTPS listener terminates TLS. Server certificate identity is validated by the browser's trust store. The Server cannot control which enterprise roots the browser trusts; therefore Server-side tests cannot guarantee that a managed browser will reject every corporate TLS inspection CA. A strict no-inspection requirement needs browser/device trust policy outside this listener. |
-| Local Setup UI | Loopback-only ephemeral HTTPS; temporary self-signed ECDSA P-256 identity | Local bootstrap/admin surface only; fingerprint is displayed for explicit user verification. It is not an Agent transport or a remote service identity. |
-| NATS cluster / leaf / gateway links | Not configured in the current generated single-node broker topology | Do not enable or advertise these routes until each link has a versioned endpoint profile, trust/identity policy, hybrid negotiation tests and deployment qualification. |
-
-### Common transport and interception rules
-
-- Hybrid ML-KEM key establishment protects the TLS session against relevant future quantum attacks; it does **not** make ECDSA/Ed25519 peer signatures post-quantum and does not replace certificate-chain, revocation, name and SPIFFE identity validation.
-- No default TLS-terminating HAProxy/NGINX intermediary is part of this design. Master HTTPS and Agent WSS on TCP 443 require distinct local destination IPs; wildcard overlap or same-IP/same-port is rejected. Current implementation supports one selected Agent-ingress IP per NATS process, not multiple ingress listeners or arbitrary multi-NATS assignment.
-- Enterprise TLS inspection mode is disabled by default. Any later opt-in must be administrator-approved, scoped to endpoints/devices/groups, reasoned, audited, time-bounded and revocable; both TLS legs must negotiate the approved hybrid profile, the proxy must validate the genuine upstream identity, and device mTLS identity must be explicitly preserved/bound. The proxy is a plaintext exposure point. Without a qualified identity-binding design, inspection is rejected.
-- Agent broker trust is based on the dedicated Euryphos CA bundle and exact service identity, not an automatic union with all OS roots. A correctly named/SPIFFE-identical certificate from an unapproved CA must fail. CRL freshness and established-session revocation semantics remain explicit open policy decisions under #107.
-- The legacy Agent device-mTLS HTTPS client and Server listener/routes are transitional compatibility only, not an approved primary or fallback data plane. Remove them under #173 after shared transactional handlers are separated safely. Human-facing browser/admin/Setup HTTPS remains supported.
-
-### Classical-crypto and adjacent security exception register
-
-| Area | Current mechanism / evidence | Status and required disposition |
-|---|---|---|
-| Device, Server and service X.509 PKI; CRL signatures | ECDSA P-256 keys/signatures are used by current issuance and CRL lifecycle. | Classical signature exception pending Gate 2. Design ML-DSA-capable issuance, validation, CRL, protected key custody, renewal, rollback and recovery. Do not rotate live hierarchies before interoperability and rollback proof. |
-| Certificate-rotation proof-of-possession | Current staged/previous/active certificate lifecycle uses detached ECDSA P-256 proof. | Classical transition exception pending Gate 2; migrate with the certificate lifecycle, preserving replay protection, idempotency and rollback. |
-| NATS account identity and JWT claims | NATS NKEY/JWT signing is Ed25519-based in the pinned NATS ecosystem (`nkeys`/`jwt/v2`). | Classical ecosystem dependency pending Gate 2. Evaluate a supported NATS-compatible PQ/hybrid identity or standards-based external-auth design; no proprietary signature scheme. |
-| NATS auth-callout request/response encryption | Protected Curve25519 XKey key material through NATS NKEYs. | Classical ecosystem dependency pending Gate 2. Evaluate supported alternatives and rotation/custody; do not design a custom cipher. |
-| Local Setup bootstrap certificate | Temporary self-signed ECDSA P-256 certificate, loopback listener and explicit SHA-256 fingerprint display. | Narrowly scoped local-only exception; do not reuse for remote fleet transport. Revisit when the Setup browser trust model and PQ signature support are designed. |
-| Release/package artifacts | Repository records SHA-256 checksums and GitHub artifact attestations; no Euryphos-owned runtime ML-DSA package/update verification lifecycle was found in the current release flow. | This is not an ML-DSA product signature. Add a product-owned PQ signature lifecycle under Gate 2 before relying on it as the Euryphos update-signing trust anchor. |
-| Agent local persistent state | AES-256-GCM with a random 256-bit key; Unix owner-only key file and Windows DPAPI protection for the local-state key. | Symmetric at-rest protection, not a public-key signature exception. Retain while reviewed; DPAPI does not implement Windows device identity/mTLS. Native Windows PQ device-key storage is a Gate 2 requirement; do not add an ECDSA-only shortcut. |
-| Server SQLite at rest | Restrictive Unix directory/file permissions and WAL mode; no SQLCipher or application-level database encryption configured. | Separate at-rest security decision, not a PQ algorithm exception. Owner must decide whether encrypted host/volume/backups satisfy the deployment requirement or whether database-level encryption is needed. Never describe current SQLite as application-encrypted. |
-| Browser trust / enterprise inspection | Browser validates the Server certificate using its own platform/browser trust policy. | Trust-boundary limitation, not a crypto-algorithm exception. Strict no-inspection needs managed browser/device policy; the Server cannot override client trust roots. |
-| Transitional Agent HTTPS mTLS | Legacy Server/Agent device-mTLS HTTPS compatibility code remains while NATS migration is completed. | Not an allowed operational exception or fallback. Remove under #173 after confirming no remaining callers and splitting shared handler logic. |
-
-### Profile enforcement and change control
-
-1. TLS 1.3 and the endpoint-specific single hybrid group above are mandatory for the named transport endpoints. No silent classical-only fallback or automatic downgrade is permitted.
-2. Authenticated service identity, trust bundle, DNS/SAN/SPIFFE, certificate validity and CRL policy are independent requirements; a successful hybrid handshake alone is insufficient.
-3. Runtime diagnostics must expose TLS version, negotiated group, cipher-suite identifier, authenticated peer identity and typed policy failure without secrets or private key material.
-4. Any future NATS cluster/leaf/gateway path, public ingress listener, TLS terminator or inspection mode requires a profile revision and real-broker negative tests before enabling.
-5. This register is not an indefinite exception approval. Every classical dependency needs an owner, target Gate 2 disposition and migration/rollback evidence. Do not change live CA/device certificates, NKEY/JWT identities, XKeys or persisted key formats in Gate 0.
+The canonical source-aligned endpoint profile, trust/inspection rules, classical-crypto exception register, Gate 0 closure checklist and Gate 1 entry criteria are maintained in [CRYPTO_TRANSPORT_PROFILE.md](CRYPTO_TRANSPORT_PROFILE.md). It is a proposed engineering baseline for owner review, not formal approval or a claim that identity/signatures are post-quantum. This handoff retains the dated source inventory and current implementation evidence below; update both only when evidence changes.
 
 ### Gate 0 initial cross-repository inventory 2026-12-11
 
