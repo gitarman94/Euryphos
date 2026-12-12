@@ -3,8 +3,8 @@ package main
 import (
 	"bytes"
 	"crypto/ed25519"
-	"errors"
 	"crypto/rand"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
