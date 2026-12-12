@@ -8,3 +8,11 @@ func TestRejectSharedAndRemoteSQLite(t *testing.T){p:=fixture();p.Storage.Shared
 func TestRejectPublicNATSRouteAndUnknownComponent(t *testing.T){p:=fixture();p.Endpoints=append(p.Endpoints,Endpoint{ID:"nats-route",Purpose:NATSRoute,NodeID:"n1",Interface:"eth0",BindAddress:"192.0.2.10",Port:6222,Transport:"tcp",TLS:TLSService,Public:true});if p.Validate()==nil{t.Fatal("public route accepted")};p=fixture();p.Nodes[0].Components=append(p.Nodes[0].Components,"postgres");if p.Validate()==nil{t.Fatal("unknown component accepted")}}
 func TestRejectMultiMasterAndUnqualifiedDistributed(t *testing.T){p:=fixture();p.Nodes=append(p.Nodes,Node{ID:"n2",Hostname:"n2",Management:Management{Address:"192.0.2.12",Port:22,User:"admin",Auth:"ssh-agent"},Interfaces:[]NetworkInterface{{Name:"eth0",Addresses:[]string{"192.0.2.12"}}},Components:[]string{Master}});if p.Validate()==nil{t.Fatal("multiple Masters accepted")};p=fixture();p.Profile=ProfileDistributed;if !errors.Is(p.Validate(),ErrUnsupportedTopology){t.Fatal("distributed profile not blocked")}}
 func TestNATSClusterNeedsMultipleBrokers(t *testing.T){p:=fixture();p.Profile=ProfileMasterNATSCluster;if p.Validate()==nil{t.Fatal("single node accepted as cluster")}}
+
+func TestMultipleBrokerIngressEndpointsAreDistinctAndAllowed(t *testing.T) {
+ p:=fixture()
+ p.Profile=ProfileMasterNATSCluster
+ p.Nodes=append(p.Nodes,Node{ID:"n2",Hostname:"broker-2",Management:Management{Address:"192.0.2.20",Port:22,User:"admin",Auth:"ssh-agent"},Interfaces:[]NetworkInterface{{Name:"eth0",Addresses:[]string{"192.0.2.20"}}},Components:[]string{NATS}})
+ p.Endpoints=append(p.Endpoints,Endpoint{ID:"wss-agents-b",Purpose:AgentWSS,NodeID:"n2",Interface:"eth0",BindAddress:"192.0.2.20",Port:443,Transport:"tcp",TLS:TLSService,AdvertiseDNS:"agents-b.example.test"})
+ if err:=p.Validate();err!=nil{t.Fatalf("multi-broker ingress plan rejected: %v",err)}
+}
