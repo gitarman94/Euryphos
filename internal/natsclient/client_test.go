@@ -140,6 +140,12 @@ func TestVerifyBrokerCertificateRequiresExactProvisionedSPIFFEIdentity(t *testin
 	if err != nil { t.Fatal(err) }
 	allowed := map[string]struct{}{"spiffe://euryphos/deployment-01/nats-01/nats":{}}
 	if err := verifyBrokerCertificate(chain, roots, allowed, time.Now().UTC()); err != nil { t.Fatalf("valid broker certificate rejected: %v", err) }
+	// A certificate with the same DNS/SPIFFE identity but a different
+	// issuing CA must not become trusted merely because it resembles the broker.
+	unapprovedChain, _ := makeValidBrokerChain(t, "deployment-01", "nats-01")
+	if err := verifyBrokerCertificate(unapprovedChain, roots, allowed, time.Now().UTC()); err == nil {
+		t.Fatal("broker certificate signed by a CA outside the provisioned trust bundle was accepted")
+	}
 	if err := verifyBrokerCertificate(chain, roots, map[string]struct{}{"spiffe://euryphos/deployment-01/nats-02/nats":{}}, time.Now().UTC()); err == nil {
 		t.Fatal("broker outside explicit identity allowlist was accepted")
 	}
