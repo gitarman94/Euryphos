@@ -100,7 +100,7 @@ if [[ -n "${EURYPHOS_NATS_DNS:-}" ]]; then
   if [[ -z "${EURYPHOS_NATS_CA_FILE:-}" || ! -r "${EURYPHOS_NATS_CA_FILE}" ]]; then
     fail "EURYPHOS_NATS_CA_FILE must name a readable PEM trust bundle; refusing an unverified TLS probe"
   elif command -v timeout >/dev/null 2>&1; then
-    tls_verify_args=(-verify_return_error -verify_hostname "$EURYPHOS_NATS_DNS" -CAfile "$EURYPHOS_NATS_CA_FILE" -purpose sslserver)
+    tls_verify_args=(-verify_return_error -verify_hostname "$EURYPHOS_NATS_DNS" -verifyCAfile "$EURYPHOS_NATS_CA_FILE" -purpose sslserver)
     if openssl list -tls1_3 -tls-groups 2>&1 | grep -qi "SecP384r1MLKEM1024"; then
       if timeout 12 openssl s_client -connect "${EURYPHOS_NATS_DNS}:443" -servername "$EURYPHOS_NATS_DNS" -tls1_3 -groups SecP384r1MLKEM1024 "${tls_verify_args[@]}" -brief </dev/null >"$OUT/tls13-probe.txt" 2>&1; then
         if grep -qi "Negotiated TLS1.3 group: SecP384r1MLKEM1024" "$OUT/tls13-probe.txt" && grep -q "Verification: OK" "$OUT/tls13-probe.txt"; then
