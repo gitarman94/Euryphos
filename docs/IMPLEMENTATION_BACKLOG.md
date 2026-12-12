@@ -769,3 +769,26 @@ The following remain release or design blockers and are not completed by the dir
 9. **At-rest data protection:** Server SQLite currently uses restrictive filesystem permissions/WAL but not SQLCipher/application-level database encryption; document and decide host/volume/backup encryption policy before security-sensitive customer use.
 
 Gate 0 remains open. Do not begin Gate 1 or claim production readiness until the P0.0 Gate 0 acceptance in issue #183 is supported by actual disposable Debian 13 enforcing-SELinux host evidence and external reachability tests.
+
+
+## 2026-12-12 owner-approved PQC policy — mandatory backlog rule
+
+This section is authoritative and supersedes any earlier backlog language that permits private-network TLS exceptions or assumes classical TLS is acceptable between servers.
+
+**Policy**
+1. Require TLS 1.3 with the approved standardized hybrid PQC key-establishment profile on every Euryphos TLS connection: Agent↔NATS, Server↔Server, Server↔NATS, NATS cluster/route/leaf/gateway links, and all other Euryphos TLS legs. Network location is irrelevant: LAN/VPC/private networks receive the same requirement as Internet-facing links.
+2. Reject classical-only TLS, fallback, and downgrade. If the required hybrid group cannot be negotiated, fail closed.
+3. Keep SSH separate from Agent transport. SSH is restricted to installer/deployment-controlled server-to-server core infrastructure installation, configuration, update, maintenance and recovery. Agents never use SSH; SSH credentials and trust material must never be distributed to Agents.
+4. Require hybrid PQC SSH key exchange wherever the actual client and server implementations support it. Verify the negotiated algorithm on both ends. Do not infer support from library availability alone.
+5. Permit a technology-based exception only when a specific required peer/operation demonstrably cannot support PQC. A private network or operational convenience is not sufficient. Each exception requires explicit owner approval, affected peer/operation, evidence of the limitation, risk assessment, compensating controls, expiry/review date and retirement condition. No silent downgrade or broad fleet-wide compatibility switch.
+6. Track PQ signatures and identity separately: ECDSA X.509/CRL signatures, Ed25519 NKEY/JWT signatures, Curve25519 XKeys and update/package signatures are not made PQ by hybrid TLS. Their replacement/interoperability work remains explicit backlog scope. Do not claim FIPS validation or government authorization without corresponding evidence.
+
+**Required tasks / acceptance**
+- [ ] Update the canonical crypto profile and all Server/Agent handoffs to state that PQC hybrid TLS applies to every TLS leg, including inter-server and broker-to-broker links.
+- [ ] Inventory every TLS endpoint and every future NATS cluster/route/leaf/gateway link; reject any configuration that omits the approved profile.
+- [ ] For SSH, inventory supported OpenSSH/library versions and negotiated KEX; configure an explicit PQC-capable allowlist where supported; reject classical fallback under the production profile; record negotiated KEX and host-key/authentication details in sanitized qualification evidence.
+- [ ] Add downgrade/classical-only negative tests for every TLS endpoint and SSH deployment path where the peer supports the required hybrid KEX.
+- [ ] Add a narrowly controlled exception workflow with owner approval and evidence. Do not create an exception merely because a network is private.
+- [ ] Keep Gate 0 open until actual runtime and disposable Debian 13/systemd/SELinux host evidence proves the policy; documentation of the policy alone is not qualification.
+
+**Dependency/order note:** This owner decision clarifies policy immediately; it does not reorder or waive the existing Gate 0 closure criteria, direct-ingress host qualification, or subsequent Gate 1 work. Keep the existing project phase order and explicit blockers authoritative; reconcile any duplicated or contradictory sequencing text during the documentation sequencing pass.
