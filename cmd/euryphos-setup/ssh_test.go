@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"encoding/pem"
 	"net"
 	"os"
 	"path/filepath"
@@ -287,6 +288,58 @@ func TestOpenSSH10PQCInterop(t *testing.T) {
 	defer session.Close()
 	if err := session.Run("true"); err != nil {
 		t.Fatalf("run authenticated OpenSSH command: %v", err)
+	}
+}
+
+func writeSSHPrivateKeyFixture(t *testing.T, key any) string {
+	t.Helper()
+	block, err := ssh.MarshalPrivateKey(key, "euryphos-test")
+	if err != nil {
+		t.Fatalf("marshal SSH private-key fixture: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "id_test")
+	if err := os.WriteFile(path, pem.EncodeToMemory(block), 0600); err != nil {
+		t.Fatalf("write SSH private-key fixture: %v", err)
+	}
+	return path
+}
+
+func TestBuildAuthMethodsRejectsClassicalPrivateKey(t *testing.T) {
+	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate classical user key: %v", err)
+	}
+	path := writeSSHPrivateKeyFixture(t, privateKey)
+	methods, closer, err := buildAuthMethods(connectRequest{
+		AuthMethod: "private_key",
+		PrivateKeyPath: path,
+	})
+	if closer != nil {
+		_ = closer.Close()
+	}
+	if err == nil {
+		t.Fatalf("classical-only private key was accepted: auth methods=%d", len(methods))
+	}
+}
+
+func TestBuildAuthMethodsAcceptsCompositePrivateKey(t *testing.T) {
+	privateKey, err := ssh.GenerateCompositeKey(ssh.KeyAlgoMLDSA44Ed25519)
+	if err != nil {
+		t.Fatalf("generate composite user key: %v", err)
+	}
+	path := writeSSHPrivateKeyFixture(t, privateKey)
+	methods, closer, err := buildAuthMethods(connectRequest{
+		AuthMethod: "private_key",
+		PrivateKeyPath: path,
+	})
+	if closer != nil {
+		defer closer.Close()
+	}
+	if err != nil {
+		t.Fatalf("composite user key was rejected: %v", err)
+	}
+	if len(methods) != 1 {
+		t.Fatalf("composite user key produced %d auth methods, want 1", len(methods))
 	}
 }
 
