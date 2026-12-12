@@ -722,3 +722,8 @@ Acceptance requires supported-platform interoperability, protocol downgrade reje
 6. Document that PQC protects hybrid key establishment against relevant cryptanalytic threats, while authenticated TLS trust and endpoint identity checks protect against MITM. A fully compromised trusted endpoint, trust anchor or explicitly authorized inspection proxy remains inside the trust boundary.
 
 **Ordering:** Add trust-store and MITM inventory to Gate 0 now. Gate 0 cannot close until the default trust model and interception threat tests are specified. Enterprise inspection support is a separate design/implementation item and must not delay direct PQC transport proof; it remains disabled by default until qualified.
+
+
+### PQC Gate 0 — direct NATS WSS TCP 443 topology decision
+
+A source-verified decision record now exists at [docs/PQC_GATE0_TOPOLOGY_DECISION.md](PQC_GATE0_TOPOLOGY_DECISION.md). The current co-located reference profile has Master HTTPS defaulting to wildcard `0.0.0.0:443`, while generated NATS WSS remains loopback `127.0.0.1:4223`; direct NATS TLS termination on public TCP 443 cannot be enabled until listener ownership is non-overlapping. The recommended candidate is two stable host IPs: Master HTTPS IP A:443 and NATS WSS IP B:443, with NATS DNS SAN, minimal systemd `CAP_NET_BIND_SERVICE`, and narrowly scoped SELinux TCP 443 permission. This is not owner-approved. Do not implement or infer addresses/DNS until the owner confirms layout A/B/C, both bind IPs where applicable, broker DNS FQDN, and whether TCP 443 is mandatory. Once selected, implement Setup validation, certificate SAN provisioning, NATS listener rendering, least-privilege systemd/SELinux changes, rollback tests and disposable Debian 13 runtime evidence. Gate 0 remains open.
