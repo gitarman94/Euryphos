@@ -439,3 +439,8 @@ Major outstanding project work remains:
 - PQC identity/signature work remains distinct from hybrid TLS key establishment: ECDSA certificate/CRL signing and Ed25519 NKEY/JWT remain classical; ML-DSA and NATS-compatible PQ identity design are not completed. MITM trust profile and enterprise inspection exception design remain open under #183.
 
 Do not start Gate 1 until the Gate 0 closure criteria in issue #183 are evidenced and recorded. Do not infer host qualification from GitHub Actions.
+
+
+## 2026-12-12 Setup SSH PQC interoperability blocker
+
+Setup SSH is not yet PQC-qualified. Server PR #190 adds an OpenSSH 10.6p1 interoperability test targeting hybrid ML-KEM/X25519 key exchange and ML-DSA-44/Ed25519 composite host and user signatures. The first run reached authentication but failed public-key authentication; the next harness revision failed before producing useful daemon diagnostics. Commit `5753f64cd80ece88deb856391dc74b04375073c1` adds exact failing-line/command reporting and privileged sshd-log capture. Its hosted validation is pending. Do not accept a classical SSH exception or claim PQC support until an authenticated command succeeds and the test proves the negotiated algorithms. Gate 0 remains open.
