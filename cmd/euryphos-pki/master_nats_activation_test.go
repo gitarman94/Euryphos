@@ -112,11 +112,11 @@ func TestMasterNATSJournalValidationRejectsChangedPriorState(t *testing.T) {
 }
 
 func TestDecodeMasterNATSActivationRequestRequiresBothFingerprints(t *testing.T) {
-	valid := `{"identity":{"purpose":"internal_service_server","service":"nats","deployment_id":"deployment-01","node_id":"master-01","ip_addresses":["127.0.0.1"]},"confirm_fingerprint":"`+strings.Repeat("a",64)+`","confirm_client_fingerprint":"`+strings.Repeat("b",64)+`"}`
+	valid := `{"identity":{"purpose":"internal_service_server","service":"nats","deployment_id":"deployment-01","node_id":"master-01","dns_names":["nats.example.test"],"ip_addresses":["127.0.0.1","192.0.2.20"]},"confirm_fingerprint":"`+strings.Repeat("a",64)+`","confirm_client_fingerprint":"`+strings.Repeat("b",64)+`"}`
 	var request masterNATSActivationRequest
 	if err:=decodeMasterNATSActivationRequest(strings.NewReader(valid),&request);err!=nil {t.Fatal(err)}
 	for _,payload:=range []string{
-		`{"identity":{"purpose":"internal_service_server","service":"nats","deployment_id":"deployment-01","node_id":"master-01","ip_addresses":["127.0.0.1"]},"confirm_fingerprint":"`+strings.Repeat("a",64)+`"}`,
+		`{"identity":{"purpose":"internal_service_server","service":"nats","deployment_id":"deployment-01","node_id":"master-01","dns_names":["nats.example.test"],"ip_addresses":["127.0.0.1","192.0.2.20"]},"confirm_fingerprint":"`+strings.Repeat("a",64)+`"}`,
 		valid+` {}`,
 		strings.Replace(valid,"confirm_client_fingerprint","unexpected",1),
 	} {
