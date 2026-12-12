@@ -58,6 +58,10 @@ jobs:
           grep -Fq -- '-groups secp384r1' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq -- '-verifyCAfile "$EURYPHOS_NATS_CA_FILE"' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq -- '-verify_hostname "$EURYPHOS_NATS_DNS"' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'labels TCP 443 with http_port_t' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'required environment variable is missing' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'pinned version 2.15.3' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'rerun with --restart' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq 'alert handshake failure' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq 'no suitable key share' scripts/qualify-pqc-gate0-debian13.sh
       - name: Qualify Master NATS systemd pre-start recovery in isolated fixtures
