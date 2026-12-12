@@ -163,7 +163,7 @@ read_setting() {
 }
 server_name="$(read_setting EURYPHOS_HTTPS_SERVER_NAME)"
 listen_addr="$(read_setting EURYPHOS_HTTPS_LISTEN)"
- [ -n "$listen_addr" ] || { echo "Configured Master HTTPS bind address is missing" >&2; exit 40; }
+[ -n "$listen_addr" ] || { echo "Configured Master HTTPS bind address is missing" >&2; exit 40; }
 bind_host="${listen_addr%:*}"
 https_port="${listen_addr##*:}"
 case "$server_name" in ""|*[!A-Za-z0-9.:-]*) echo "Invalid configured HTTPS server name" >&2; exit 41 ;; esac
@@ -477,7 +477,7 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 	target := a.target
 	if target == nil || target.client == nil || !target.state.Connected {
 		a.mu.Unlock()
-		writeSetup(w, http.StatusConflict, apiResponse{"error": "connect and verify a remote Debian 13 host first"})
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "connect and verify a supported remote Linux host first"})
 		return
 	}
 	if target.state.ExistingInstallation {
@@ -534,6 +534,19 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var mirrorAction, packageAction string
+	switch refreshed.PackageManager {
+	case "apt":
+		mirrorAction = "Verify the configured APT repositories by downloading and validating signed package indexes into isolated temporary state/cache directories."
+		packageAction = "Refresh APT indexes and install ca-certificates, curl, jq, sqlite3, util-linux, iproute2 and the Debian Go toolchain using the configured APT sources."
+	case "dnf":
+		mirrorAction = "Verify the configured DNF repositories by refreshing signed metadata in isolated temporary cache/state directories with GPG checking enabled."
+		packageAction = "Install ca-certificates, curl, jq, sqlite, util-linux, iproute, required SELinux tools and the Go toolchain from the configured DNF repositories with GPG checking enabled."
+	default:
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the inspected target package manager is not supported for clean installation"})
+		return
+	}
+
 	created := time.Now().UTC()
 	plan := &setupPlan{
 		ID: hex.EncodeToString(idBytes),
@@ -546,8 +559,8 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 		Target: refreshed,
 		Actions: []string{
 			"Use the already verified SSH host identity and the connected root/non-interactive-sudo account.",
-			"Verify all configured Debian APT mirrors by downloading signed repository indexes into a temporary isolated index/cache directory, then remove that temporary state.",
-			"During installation, refresh the system package indexes and install ca-certificates, curl, jq, sqlite3, util-linux and the Debian Go toolchain using the configured APT sources.",
+			mirrorAction,
+			packageAction,
 			"Download the Euryphos source archive at commit "+sha+" and build the Linux "+refreshed.Architecture+" Master binary.",
 			"Bind Master HTTPS to "+managementHTTPSListen+" and install the systemd service with protected server configuration on this host.",
 			"Initialize or preserve the local SQLite database and create/preserve the Master deployment manifest.",
