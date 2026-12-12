@@ -63,6 +63,10 @@ for cmd in systemctl ss openssl; do require_cmd "$cmd" || true; done
 capture systemd-version systemctl --version || true
 capture nats-service-unit systemctl cat "$SERVICE" || true
 capture nats-service-status systemctl status "$SERVICE" --no-pager || true
+capture nats-boot-journal journalctl -u "$SERVICE" -b --no-pager || true
+capture nats-enabled-state systemctl is-enabled "$SERVICE" || true
+capture nats-binary-version /opt/euryphos/components/nats/v2.15.3/nats-server --version || true
+if [[ -e /etc/euryphos/nats/activation.pending ]]; then fail "NATS activation.pending marker exists"; else pass "no interrupted-activation marker remains"; fi
 capture nats-service-properties systemctl show "$SERVICE" -p ActiveState -p SubState -p MainPID -p ExecMainStatus -p NRestarts -p AmbientCapabilities -p CapabilityBoundingSet || true
 capture nats-listeners ss -lntp || true
 
