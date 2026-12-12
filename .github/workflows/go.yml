@@ -102,7 +102,7 @@ jobs:
           grep -Fq 'TestRenderValidatedForIngressBindsDedicatedIPOn443' internal/natsconfig/config_test.go
           grep -Fq 'validateExplicitHTTPSListenAddress' cmd/euryphos-server/main.go
           grep -Fq 'TestValidateExplicitHTTPSListenAddress' cmd/euryphos-server/main_test.go
-          grep -Fq 'numeric IPv4 address or bracketed IPv6 address' scripts/install.sh
+          grep -Fq 'numeric IPv4 address; this build uses TCP4' scripts/install.sh
           grep -Fq 'websocket {' internal/natsconfig/config.go
           grep -Fq 'corenet_tcp_sendrecv_all_if(euryphos_nats_t)' deploy/selinux/euryphos.te
           grep -Fq 'allow euryphos_nats_t http_port_t:tcp_socket name_bind' deploy/selinux/euryphos.te
@@ -113,7 +113,7 @@ jobs:
           grep -Fq 'classical-only-probe.txt' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq 'activation.pending' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq 'TestAgentWSSListenerRemainsLoopbackOnly' internal/natsconfig/config_test.go
-          grep -Fq 'websocketURL := fmt.Sprintf("wss://127.0.0.1:%d", websocketPort)' internal/natsclient/client_integration_test.go
+          grep -Fq 'websocketURL := fmt.Sprintf("wss://%s:%d", ingressIP.String(), websocketPort)' internal/natsclient/client_integration_test.go
           ! grep -Eq '^[[:space:]]*permissive[[:space:]]' deploy/selinux/euryphos.te
           ! grep -Eq 'audit2allow|setenforce' deploy/selinux/* scripts/selinux-policy.sh
 
