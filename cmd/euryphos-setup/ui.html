@@ -393,7 +393,7 @@ function renderPreflight(id){
  if(targetState.package_mirrors==="failed")warnings.push("The configured "+targetState.package_manager.toUpperCase()+" repositories could not be refreshed; installation is blocked.");
   if(targetState.package_manager==="dnf" && targetState.selinux_mode==="Permissive")warnings.push("SELinux is Permissive. Euryphos will preserve this host setting and apply expected file labels, but SELinux enforcement is not active.");
  const note=document.getElementById(id.replace("preflight","preflight-note"));
- note.className="notice "+((!port80||!port8080||targetState.github_access==="unreachable"||targetState.package_mirrors==="failed")?"bad":warnings.length?"warn":"good");
+ note.className="notice "+((targetState.github_access==="unreachable"||targetState.package_mirrors==="failed")?"bad":warnings.length?"warn":"good");
  note.textContent=warnings.length?warnings.join(" "):(targetState.package_mirrors==="verified"?"Resource, port, GitHub and package-mirror checks passed.":"Resource and network checks passed; package mirrors will be checked when the plan is generated.");
 }
 function renderPlan(plan){
