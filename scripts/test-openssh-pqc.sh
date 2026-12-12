@@ -18,7 +18,7 @@ cleanup() {
   if (( status != 0 )); then
     echo "OpenSSH PQC interoperability failed; preserving server diagnostics before cleanup." >&2
     if [[ -s "${work}/sshd.log" ]]; then
-      cat "${work}/sshd.log" >&2
+      sudo cat "${work}/sshd.log" >&2
     fi
     if [[ -s "${work}/sshd.pid" ]]; then
       echo "sshd child PID: $(cat "${work}/sshd.pid")" >&2
@@ -35,6 +35,7 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
+trap 'status=$?; printf "OpenSSH PQC qualification failed at line %s (exit %s): %s\\n" "$LINENO" "$status" "$BASH_COMMAND" >&2; exit "$status"' ERR
 
 if [[ "$(id -u)" -eq 0 ]]; then
   echo "Run this qualification as an unprivileged CI user with passwordless sudo." >&2
