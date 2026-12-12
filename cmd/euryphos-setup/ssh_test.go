@@ -154,6 +154,7 @@ func TestDialSSHRequiresHybridKEXAndCompositeSignatures(t *testing.T) {
 	if state.SSHKeyExchange != ssh.KeyExchangeMLKEM768X25519 ||
 		state.SSHHostKeyAlgorithm != ssh.KeyAlgoMLDSA44Ed25519 ||
 		state.SSHUserAuthAlgorithm != ssh.KeyAlgoMLDSA44Ed25519 ||
+		state.SSHUserAuthMethod != "publickey" ||
 		state.SSHClientToServerCipher != negotiated.Write.Cipher ||
 		state.SSHServerToClientCipher != negotiated.Read.Cipher {
 		t.Fatalf("SSH algorithm evidence was not copied into target state: %+v", state)
@@ -286,6 +287,17 @@ func TestOpenSSH10PQCInterop(t *testing.T) {
 	defer session.Close()
 	if err := session.Run("true"); err != nil {
 		t.Fatalf("run authenticated OpenSSH command: %v", err)
+	}
+}
+
+func TestPasswordSSHAuthIsReportedAsMethodNotSignature(t *testing.T) {
+	state := targetState{}
+	applySSHUserAuthentication(&state, "password")
+	if state.SSHUserAuthMethod != "password" {
+		t.Fatalf("SSH authentication method = %q, want password", state.SSHUserAuthMethod)
+	}
+	if state.SSHUserAuthAlgorithm != "" {
+		t.Fatalf("password authentication must not be reported as a signature algorithm: %q", state.SSHUserAuthAlgorithm)
 	}
 }
 
