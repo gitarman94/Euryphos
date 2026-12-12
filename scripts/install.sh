@@ -793,7 +793,12 @@ detect_default_https_name() {
 configure_https_only_environment() {
   local https_addr https_name port temporary
   https_addr="${EURYPHOS_HTTPS_LISTEN:-$(read_env_value EURYPHOS_HTTPS_LISTEN)}"
-  https_addr="${https_addr:-0.0.0.0:443}"
+  [[ -n "$https_addr" ]] || die "Set EURYPHOS_HTTPS_LISTEN to an explicit management IP:port address before installing (wildcard binds are not supported)."
+  bind_host="${https_addr%:*}"
+  case "$bind_host" in ""|0.0.0.0|::|'[::]'|'*'|localhost)
+    die "EURYPHOS_HTTPS_LISTEN must use a specific management IP address, not a wildcard or hostname."
+    ;;
+  esac
   port="${https_addr##*:}"
   [[ "$port" =~ ^[0-9]{1,5}$ && "$port" -ge 1 && "$port" -le 65535 ]] ||
     die "EURYPHOS_HTTPS_LISTEN must end with a valid TCP port number."
@@ -813,7 +818,7 @@ configure_https_only_environment() {
   chown root:root "$temporary"
   chmod 0600 "$temporary"
   mv -f "$temporary" "$ENV_FILE"
-  log "Configured one HTTPS-only application origin at https://$https_name (port $port); retired HTTP listener settings."
+  log "Configured HTTPS on explicit management bind $https_addr for https://$https_name; retired HTTP listener settings."
 }
 
 # The online-presence and stale-job values now live in the database-backed
