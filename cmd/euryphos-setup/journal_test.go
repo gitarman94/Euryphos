@@ -19,6 +19,7 @@ func journalTestPlan() *setupPlan {
 		Profile: "basic",
 		SourceCommit: strings.Repeat("c", 40),
 		InstallerSHA256: strings.Repeat("d", 64),
+		ManagementHTTPSListen: "192.0.2.10:443",
 		Target: targetState{
 			Host: "debian01.example.test",
 			Port: 22,
@@ -75,7 +76,7 @@ func TestSetupJournalPersistsOperationAndRestrictsPermissions(t *testing.T) {
 	if len(items) != 1 {
 		t.Fatalf("journal operation count = %d, want 1", len(items))
 	}
-	if items[0].ID != op.ID || items[0].Status != setupOperationCompleted {
+	if items[0].ID != op.ID || items[0].Status != setupOperationCompleted || items[0].ManagementHTTPSListen != "192.0.2.10:443" {
 		t.Fatalf("reloaded operation = %+v", items[0])
 	}
 	encoded, err := json.Marshal(items[0])
