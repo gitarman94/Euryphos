@@ -81,10 +81,10 @@ capture nats-service-status systemctl status "$SERVICE" --no-pager || true
 capture nats-boot-journal journalctl -u "$SERVICE" -b --no-pager || true
 capture nats-enabled-state systemctl is-enabled "$SERVICE" || true
 NATS_BINARY="/opt/euryphos/components/nats/v2.15.3/nats-server"
-if [[ -x "$NATS_BINARY" ]]; then
+if [[ -x "$NATS_BINARY" && ! -L "$NATS_BINARY" && "$(stat -c '%u:%g' "$NATS_BINARY" 2>/dev/null || true)" == "0:0" ]]; then
   if "$NATS_BINARY" --version >"$OUT/nats-binary-version.txt" 2>&1; then
     if grep -Eq 'v?2\.15\.3([^0-9]|$)' "$OUT/nats-binary-version.txt"; then
-      pass "installed NATS binary reports pinned version 2.15.3"
+      pass "root-owned installed NATS binary reports pinned version 2.15.3"
     else
       fail "installed NATS binary is not the pinned v2.15.3 build (see nats-binary-version.txt)"
     fi
@@ -93,24 +93,39 @@ if [[ -x "$NATS_BINARY" ]]; then
     fail "installed NATS binary could not report its version"
   fi
 else
-  fail "pinned NATS binary is missing or not executable: $NATS_BINARY"
+  fail "pinned NATS binary is missing, symlinked, non-executable or not root-owned: $NATS_BINARY"
 fi
 if [[ -e /etc/euryphos/nats/activation.pending ]]; then fail "NATS activation.pending marker exists"; else pass "no interrupted-activation marker remains"; fi
-if systemctl show "$SERVICE" -p ActiveState -p SubState -p MainPID -p ExecMainStatus -p NRestarts -p AmbientCapabilities -p CapabilityBoundingSet >"$OUT/nats-service-properties.txt" 2>&1; then
+if systemctl show "$SERVICE" -p ActiveState -p SubState -p MainPID -p ExecMainStatus -p NRestarts -p User -p ExecStart -p AmbientCapabilities -p CapabilityBoundingSet >"$OUT/nats-service-properties.txt" 2>&1; then
   if awk -F= 'tolower($1)=="ambientcapabilities" && tolower($2)=="cap_net_bind_service" {a=1}
                  tolower($1)=="capabilityboundingset" && tolower($2)=="cap_net_bind_service" {b=1}
-                 END {exit !(a && b)}' "$OUT/nats-service-properties.txt"; then
-    pass "NATS systemd ambient and bounding capability sets contain only CAP_NET_BIND_SERVICE"
+                 tolower($1)=="user" && $2=="nats" {u=1}
+                 tolower($1)=="execstart" && index($0, "/opt/euryphos/components/nats/v2.15.3/nats-server")>0 {e=1}
+                 END {exit !(a && b && u && e)}' "$OUT/nats-service-properties.txt"; then
+    pass "NATS unit runs the pinned binary as nats with only CAP_NET_BIND_SERVICE in its capability sets"
   else
-    fail "NATS systemd unit does not expose CAP_NET_BIND_SERVICE in both ambient and bounding sets"
+    fail "NATS unit does not match the pinned binary, service account or least-privilege capability requirements"
   fi
 else
-  fail "could not inspect NATS systemd capability properties"
+  fail "could not inspect NATS systemd unit properties"
+fi
+MAIN_PID="$(systemctl show "$SERVICE" -p MainPID --value 2>/dev/null || true)"
+if [[ ! "$MAIN_PID" =~ ^[1-9][0-9]*$ ]]; then
+  fail "NATS systemd MainPID is not a live positive PID"
 fi
 capture nats-listeners ss -lntp || true
 
 if systemctl is-active --quiet "$SERVICE"; then pass "$SERVICE is active"; else fail "$SERVICE is not active"; fi
-if [[ -r "$CONFIG" ]]; then pass "NATS configuration readable"; else fail "NATS configuration missing/unreadable"; fi
+if [[ -r "$CONFIG" ]]; then
+  if grep -Fq "listen: \"${EURYPHOS_NATS_INGRESS_IP}:443\"" "$CONFIG" &&
+     grep -Fq 'curve_preferences: ["SecP384r1MLKEM1024"]' "$CONFIG"; then
+    pass "NATS configuration pins the dedicated WSS TCP 443 address and hybrid TLS group"
+  else
+    fail "NATS configuration does not bind the expected ingress address with the required hybrid group"
+  fi
+else
+  fail "NATS configuration missing/unreadable"
+fi
 if [[ -r "$CERT" ]]; then
   pass "NATS server certificate readable"
   if openssl x509 -in "$CERT" -noout -subject -issuer -dates -ext subjectAltName >"$OUT/nats-certificate.txt" 2>&1; then
@@ -126,10 +141,10 @@ else
 fi
 else fail "NATS server certificate missing/unreadable"; fi
 
-if ss -H -lnt | awk -v expected="${EURYPHOS_NATS_INGRESS_IP}:443" '$4 == expected { found=1 } END { exit !found }'; then
-  pass "TCP 443 listening on expected ingress ${EURYPHOS_NATS_INGRESS_IP}"
+if ss -H -lntp | awk -v expected="${EURYPHOS_NATS_INGRESS_IP}:443" -v pid="pid=${MAIN_PID}," '$4 == expected && index($0, pid)>0 && index($0, "nats-server")>0 { found=1 } END { exit !found }'; then
+  pass "TCP 443 on the dedicated ingress IP is owned by the pinned NATS service process (PID ${MAIN_PID})"
 else
-  fail "no TCP 443 listener found on expected ingress ${EURYPHOS_NATS_INGRESS_IP}"
+  fail "TCP 443 is not owned by the expected nats-server MainPID on ingress ${EURYPHOS_NATS_INGRESS_IP}"
 fi
 
 if command -v semodule >/dev/null 2>&1; then
@@ -142,8 +157,26 @@ if command -v semodule >/dev/null 2>&1; then
   fi
 else fail "semodule unavailable"; fi
 if command -v ausearch >/dev/null 2>&1; then
-  capture recent-avc ausearch -m AVC,USER_AVC -ts boot || true
-else note "ausearch unavailable; AVC evidence not collected"; fi
+  if ausearch -m AVC,USER_AVC -ts boot -c nats-server >"$OUT/recent-avc.txt" 2>&1; then
+    if grep -qi "avc: denied" "$OUT/recent-avc.txt"; then
+      fail "SELinux AVC denials were recorded for nats-server since boot"
+    else
+      pass "no SELinux AVC denials were recorded for nats-server since boot"
+    fi
+  elif grep -qi "no matches" "$OUT/recent-avc.txt"; then
+    pass "no SELinux AVC denials were recorded for nats-server since boot"
+  else
+    fail "could not verify SELinux AVC evidence for nats-server"
+  fi
+else
+  fail "ausearch is required to verify NATS SELinux AVC evidence"
+fi
+if ps -p "$MAIN_PID" -o label= >"$OUT/nats-process-selinux-context.txt" 2>&1 &&
+   grep -q ':euryphos_nats_t:' "$OUT/nats-process-selinux-context.txt"; then
+  pass "NATS process runs in the dedicated euryphos_nats_t SELinux domain"
+else
+  fail "NATS process is not running in the dedicated euryphos_nats_t SELinux domain"
+fi
 
 if getent ahosts "$EURYPHOS_NATS_DNS" >"$OUT/dns-resolution.txt" 2>&1; then
   pass "configured NATS DNS SAN resolves"
