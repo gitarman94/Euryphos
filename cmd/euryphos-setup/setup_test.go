@@ -13,6 +13,41 @@ import (
 	"time"
 )
 
+func TestNormalizeManagementHTTPSListenAddress(t *testing.T) {
+	tests := []struct {
+		name string
+		address string
+		want string
+		wantPort int
+		wantErr bool
+	}{
+		{name: "private IPv4", address: "192.168.10.20:443", want: "192.168.10.20:443", wantPort: 443},
+		{name: "loopback IPv4", address: "127.0.0.1:18443", want: "127.0.0.1:18443", wantPort: 18443},
+		{name: "IPv6 rejected for TCP4", address: "[2001:db8::20]:443", wantErr: true},
+		{name: "hostname rejected", address: "master.example.test:443", wantErr: true},
+		{name: "wildcard rejected", address: "0.0.0.0:443", wantErr: true},
+		{name: "multicast rejected", address: "224.0.0.1:443", wantErr: true},
+		{name: "broadcast rejected", address: "255.255.255.255:443", wantErr: true},
+		{name: "port 80 rejected", address: "192.168.10.20:80", wantErr: true},
+		{name: "port out of range", address: "192.168.10.20:65536", wantErr: true},
+		{name: "missing port", address: "192.168.10.20", wantErr: true},
+		{name: "surrounding whitespace", address: " 192.168.10.20:443", wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, port, err := normalizeManagementHTTPSListenAddress(tc.address)
+			if tc.wantErr {
+				if err == nil { t.Fatalf("invalid bind %q was accepted", tc.address) }
+				return
+			}
+			if err != nil { t.Fatalf("valid bind rejected: %v", err) }
+			if got != tc.want || port != tc.wantPort {
+				t.Fatalf("normalized bind = %q port=%d, want %q port=%d", got, port, tc.want, tc.wantPort)
+			}
+		})
+	}
+}
+
 func TestSetupListenAddressRejectsPort80AndNonLoopback(t *testing.T) {
 	for _, address := range []string{"127.0.0.1:80","[::1]:80","0.0.0.0:443","192.0.2.1:443","localhost:443"} {
 		if err:=validateSetupListenAddress(address);err==nil {
