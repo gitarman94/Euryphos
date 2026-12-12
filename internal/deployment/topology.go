@@ -60,6 +60,7 @@ type NetworkInterface struct {
  Purpose string `json:"purpose,omitempty"`
 }
 type Endpoint struct {
+ ID string `json:"id"`
  Purpose string `json:"purpose"`
  NodeID string `json:"node_id"`
  Interface string `json:"interface"`
@@ -134,10 +135,10 @@ func (t Topology) Validate() error {
 
 func (t Topology) validateEndpoints(nodes map[string]Node, addresses map[string]map[string]bool) error {
  type socket struct{node,address string;port int}
- sockets:=[]socket{}; purposes:=map[string]bool{}
+ sockets:=[]socket{}; purposes:=map[string]bool{}; endpointIDs:=map[string]Endpoint{}
  for _,e:=range t.Endpoints {
   if e.Purpose!=MasterHTTPS&&e.Purpose!=AgentWSS&&e.Purpose!=MasterNATS&&e.Purpose!=NATSRoute&&e.Purpose!="admin"{return invalid("unknown endpoint purpose")}
-  if purposes[e.Purpose]{return invalid("duplicate logical endpoint purpose")}; purposes[e.Purpose]=true
+  if !validID(e.ID) { return invalid("endpoint identity is invalid") }; if _,exists:=endpointIDs[e.ID];exists{return invalid("duplicate endpoint identity")}; endpointIDs[e.ID]=e; purposes[e.Purpose]=true
   if _,ok:=nodes[e.NodeID];!ok||e.Port<1||e.Port>65535||e.Transport!="tcp"||(e.TLS!=TLSService&&e.TLS!=TLSPassthrough){return invalid("invalid endpoint node, port, transport or TLS policy")}
   ip:=net.ParseIP(e.BindAddress);if ip==nil||ip.IsUnspecified()||ip.IsMulticast(){return invalid("endpoint bind must be a specific IP")}
   if !addresses[e.NodeID][e.Interface+"|"+ip.String()]{return invalid("endpoint address is not assigned to selected interface")}
@@ -149,7 +150,7 @@ func (t Topology) validateEndpoints(nodes map[string]Node, addresses map[string]
  if t.Dispatcher!=nil {
   d:=t.Dispatcher; ip:=net.ParseIP(d.BindAddress)
   if _,ok:=nodes[d.NodeID];!ok||ip==nil||ip.IsUnspecified()||d.Port!=443||d.TLS!=TLSPassthrough||!addresses[d.NodeID][d.Interface+"|"+ip.String()]||len(d.Routes)<2{return invalid("dispatcher must be a valid TCP 443 TLS passthrough listener with multiple SNI routes")}
-  for name,purpose:=range d.Routes {if !validDNSName(name)||(purpose!=MasterHTTPS&&purpose!=AgentWSS)||!purposes[purpose]{return invalid("dispatcher route references an invalid DNS name or endpoint")}}
+  for name,endpointID:=range d.Routes { endpoint,ok:=endpointIDs[endpointID]; if !validDNSName(name)||!ok||(endpoint.Purpose!=MasterHTTPS&&endpoint.Purpose!=AgentWSS)||endpoint.AdvertiseDNS!=name{return invalid("dispatcher route must map an advertised SNI name to a configured TLS endpoint identity")} }
   if !purposes[MasterHTTPS]||!purposes[AgentWSS]{return invalid("dispatcher requires Master HTTPS and Agent WSS endpoints")}
   sockets=append(sockets,socket{d.NodeID,ip.String(),d.Port})
  }
