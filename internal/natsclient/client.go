@@ -12,6 +12,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/url"
 	"strconv"
@@ -161,6 +162,78 @@ func NewTLSConfig(config Config) (*tls.Config, error) {
 }
 
 
+// natsTLSNegotiation contains non-secret negotiated transport diagnostics.
+type natsTLSNegotiation struct {
+	TLSVersion   string
+	KeyExchange  string
+	CipherSuite  string
+	PeerIdentity string
+}
+
+// inspectNATSNegotiatedTLSState checks the negotiated values, not merely the
+// TLS offer. The configured TLS profile still limits negotiation to one
+// hybrid group; this runtime assertion makes a broken or changed profile fail
+// closed and provides safe diagnostics for the active broker identity.
+func inspectNATSNegotiatedTLSState(state tls.ConnectionState, allowedIdentities []string) (natsTLSNegotiation, error) {
+	if !state.HandshakeComplete {
+		return natsTLSNegotiation{}, errors.New("Master-to-NATS TLS handshake is not complete")
+	}
+	if state.Version != tls.VersionTLS13 {
+		return natsTLSNegotiation{}, errors.New("Master-to-NATS negotiated TLS version does not satisfy the required TLS 1.3 profile")
+	}
+	if state.CurveID != tls.SecP384r1MLKEM1024 {
+		return natsTLSNegotiation{}, errors.New("Master-to-NATS negotiated key-exchange group does not satisfy the required SecP384r1MLKEM1024 profile")
+	}
+	if len(state.PeerCertificates) == 0 || state.PeerCertificates[0] == nil {
+		return natsTLSNegotiation{}, errors.New("Master-to-NATS negotiated peer certificate is unavailable")
+	}
+	leaf := state.PeerCertificates[0]
+	if len(leaf.URIs) != 1 || leaf.URIs[0] == nil {
+		return natsTLSNegotiation{}, errors.New("Master-to-NATS broker certificate must contain exactly one SPIFFE URI identity")
+	}
+	peerIdentity := leaf.URIs[0].String()
+	identityAllowed := false
+	for _, allowed := range allowedIdentities {
+		if peerIdentity == allowed {
+			identityAllowed = true
+			break
+		}
+	}
+	if !identityAllowed {
+		return natsTLSNegotiation{}, errors.New("Master-to-NATS negotiated peer identity is not in the provisioned broker allowlist")
+	}
+	cipherSuite := tls.CipherSuiteName(state.CipherSuite)
+	if cipherSuite == "" {
+		return natsTLSNegotiation{}, errors.New("Master-to-NATS negotiated an unrecognized TLS cipher suite")
+	}
+	return natsTLSNegotiation{
+		TLSVersion:   "TLS1.3",
+		KeyExchange:  "SecP384r1MLKEM1024",
+		CipherSuite:  cipherSuite,
+		PeerIdentity: peerIdentity,
+	}, nil
+}
+
+func inspectNATSNegotiatedTLSConnection(connection *nats.Conn, allowedIdentities []string) (natsTLSNegotiation, error) {
+	if connection == nil {
+		return natsTLSNegotiation{}, errors.New("Master-to-NATS connection is required for negotiated TLS verification")
+	}
+	state, err := connection.TLSConnectionState()
+	if err != nil {
+		return natsTLSNegotiation{}, fmt.Errorf("read negotiated Master-to-NATS TLS state: %w", err)
+	}
+	return inspectNATSNegotiatedTLSState(state, allowedIdentities)
+}
+
+func logNATSNegotiation(event string, negotiation natsTLSNegotiation) {
+	log.Printf(
+		"Euryphos Master NATS: transport_security event=%s tls_version=%s key_exchange=%s cipher_suite=%s peer_identity=%s",
+		event, negotiation.TLSVersion, negotiation.KeyExchange, negotiation.CipherSuite, negotiation.PeerIdentity,
+	)
+}
+
+
+
 
 // verifyCertificateRevocation binds a leaf to the currently installed direct
 // issuer and then validates the signed, current CRL for that exact leaf.
@@ -210,10 +283,25 @@ func ConnectAndProbe(config Config) (*nats.Conn, error) {
 		nats.ReconnectWait(time.Second),
 		nats.ReconnectJitter(250*time.Millisecond, 250*time.Millisecond),
 		nats.Name("Euryphos Master"),
+		nats.ReconnectHandler(func(reconnected *nats.Conn) {
+			negotiation, inspectErr := inspectNATSNegotiatedTLSConnection(reconnected, config.BrokerIdentities)
+			if inspectErr != nil {
+				log.Printf("Euryphos Master NATS: transport_security event=reconnect_rejected reason=negotiated_profile_mismatch")
+				reconnected.Close()
+				return
+			}
+			logNATSNegotiation("reconnected", negotiation)
+		}),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("connect to configured NATS broker using mandatory mTLS: %w", err)
 	}
+	negotiation, err := inspectNATSNegotiatedTLSConnection(connection, config.BrokerIdentities)
+	if err != nil {
+		connection.Close()
+		return nil, fmt.Errorf("reject Master NATS session without the required negotiated hybrid TLS profile: %w", err)
+	}
+	logNATSNegotiation("connected", negotiation)
 	if err := Probe(connection); err != nil {
 		connection.Close()
 		return nil, err
