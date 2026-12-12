@@ -33,6 +33,8 @@ This is the canonical source inventory for Gate 0. It distinguishes source-obser
 
 The selected hybrid groups are standardized TLS 1.3 groups (RFC 10024). This profile does not assert that a particular Go binary, operating system, NATS build, or cryptographic module is FIPS validated.
 
+**TLS cipher-suite inventory:** the reviewed Go `tls.Config` call sites and generated NATS configuration explicitly pin TLS versions and hybrid curve groups but do not explicitly pin TLS 1.3 cipher suites. Go's TLS implementation therefore selects from its TLS 1.3 defaults for the exact toolchain. The negotiated suite is not yet captured as production evidence; Gate 1 must record it and the selected profile must approve the allowed suite set. The NATS server's generated `tls` and `websocket.tls` blocks similarly set `min_version` and `curve_preferences`, not a `cipher_suites` list.
+
 ### Listener topology
 
 Agent WSS terminates in NATS itself. Master HTTPS and Agent WSS may share TCP port 443 only on distinct explicitly configured local IP addresses. Wildcard overlap, same-IP/same-port collisions, TLS-terminating proxies, and SNI multiplexing between separate processes are not part of the selected topology. Current implementation is one dedicated ingress IP per NATS process. Multi-NIC, multi-broker, cluster, and independent NATS-system orchestration remain out of scope until #171 is implemented and qualified.
