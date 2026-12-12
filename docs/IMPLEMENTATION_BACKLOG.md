@@ -769,3 +769,12 @@ The following remain release or design blockers and are not completed by the dir
 9. **At-rest data protection:** Server SQLite currently uses restrictive filesystem permissions/WAL but not SQLCipher/application-level database encryption; document and decide host/volume/backup encryption policy before security-sensitive customer use.
 
 Gate 0 remains open. Do not begin Gate 1 or claim production readiness until the P0.0 Gate 0 acceptance in issue #183 is supported by actual disposable Debian 13 enforcing-SELinux host evidence and external reachability tests.
+
+
+## 2026-12-12 OpenSSH PQC interoperability investigation
+
+- Server PR #190 now includes a real OpenSSH 10.6p1 integration qualification for Setup SSH, using hybrid `mlkem768x25519-sha256` KEX and composite `ssh-mldsa44-ed25519` host/user signatures. This is intended to determine whether the existing Setup SSH dependency can satisfy the PQC-first transport requirement; it is not an approved exception or proof of support.
+- The first hosted run (#48996380470, commit `351c77eec63bb454be631bb2f61607b124aea6ae`) reached SSH authentication but failed with `unable to authenticate, attempted methods [none publickey]`. A subsequent harness revision added effective sshd algorithm assertions, generated-key type checks, DEBUG3 server logging and cleanup diagnostics. Its run (#48999835372, commit `72ebe3ff60accf942ca2bb13424bc49b44330174`) failed before yielding server-side diagnostics; the exact failing command was not identified in that revision.
+- Follow-up commit `5753f64cd80ece88deb856391dc74b04375073c1` adds an ERR trap that reports the exact failing line/command and uses privileged log retrieval. Validation for that exact head is pending (run #48999998268 at the time of this update).
+- Do not mark SSH PQC support complete, weaken algorithms, or classify SSH as an accepted classical exception. The required next step is to get a clean exact failure location, correct the harness/client/server issue, then demonstrate successful authenticated command execution and assert negotiated KEX, host signature, user signature, cipher and MAC. Capture negotiated values as test evidence. If the pinned Go SSH library cannot implement the required standardized PQC profile, document that as a hard blocker and evaluate a supported dependency or a different secure administrative transport; do not silently fall back.
+- Gate 0 remains open. This test does not qualify Debian 13/systemd/SELinux/TCP 443 and does not close the broader cryptographic inventory or owner approval requirements.
