@@ -278,13 +278,13 @@ func run() error {
 		log.Printf("Core NATS outbox dispatcher and Agent receipt subscriber started")
 	}
 
-	httpsListener, err := net.Listen(listenNetworkForAddress(httpsAddr), httpsAddr)
+	httpsListener, err := net.Listen(serverListenNetwork, httpsAddr)
 	if err != nil {
 		return fmt.Errorf("listen for mandatory Euryphos HTTPS on %s: %w", httpsAddr, err)
 	}
 	var agentMTLSListener net.Listener
 	if agentMTLSEnabled {
-		agentMTLSListener, err = net.Listen(listenNetworkForAddress(agentMTLSAddr), agentMTLSAddr)
+		agentMTLSListener, err = net.Listen(serverListenNetwork, agentMTLSAddr)
 		if err != nil {
 			_ = httpsListener.Close()
 			return fmt.Errorf("listen for Agent API mTLS on %s: %w", agentMTLSAddr, err)
@@ -504,20 +504,6 @@ func apiHandler(s *Server) http.Handler {
 		port = "8080"
 	}
 	return securityHeaders(apiCORS(apiRoutes(s), port))
-}
-
-// listenNetworkForAddress selects the socket family from an already validated
-// numeric bind address. This keeps IPv4 behavior unchanged while allowing the
-// explicitly supported IPv6 HTTPS and optional Agent mTLS listeners.
-func listenNetworkForAddress(address string) string {
-	host, _, err := net.SplitHostPort(address)
-	if err != nil {
-		return serverListenNetwork
-	}
-	if strings.Contains(host, ":") {
-		return "tcp6"
-	}
-	return "tcp4"
 }
 
 // validateExplicitHTTPSListenAddress rejects wildcard, hostname and incomplete
