@@ -171,7 +171,6 @@ func (a *setupApp) connectTarget(req connectRequest) (targetState, error) {
 	}
 	state.Fingerprint = *verifiedFingerprint
 	applySSHNegotiatedAlgorithms(&state, negotiated)
-	applySSHUserAuthentication(&state, pendingCopy.authMethod)
 	applySSHUserAuthentication(&state, req.AuthMethod)
 	a.mu.Lock()
 	a.closeTargetLocked()
@@ -429,6 +428,7 @@ func (a *setupApp) approvePendingHostKey(fingerprint string) error {
 	}
 	state.Fingerprint = *verifiedFingerprint
 	applySSHNegotiatedAlgorithms(&state, negotiated)
+	applySSHUserAuthentication(&state, pendingCopy.authMethod)
 
 	a.mu.Lock()
 	if a.pending != pending || a.pendingKeyHost != pendingHost {
