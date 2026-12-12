@@ -145,7 +145,16 @@ func (t Topology) validateEndpoints(nodes map[string]Node, addresses map[string]
   if e.Purpose==AgentWSS&&(e.Port!=443||e.TLS!=TLSService){return invalid("Agent WSS must terminate TLS at NATS on TCP 443")}
   if (e.Purpose==MasterHTTPS||e.Purpose==AgentWSS)&&!validDNSName(e.AdvertiseDNS){return invalid("public endpoint requires a valid advertised DNS identity")}
   if e.Purpose==NATSRoute&&e.Public{return invalid("NATS cluster routes cannot be public")}
+  switch e.Purpose {
+  case MasterHTTPS:
+   if !hasComponent(nodes[e.NodeID], Master) { return invalid("Master HTTPS endpoint must terminate on a Master node") }
+  case AgentWSS, MasterNATS, NATSRoute:
+   if !hasComponent(nodes[e.NodeID], NATS) { return invalid("NATS endpoint must be assigned to a NATS node") }
+  }
   sockets=append(sockets,socket{e.NodeID,ip.String(),e.Port})
+ }
+ for _, required := range []string{MasterHTTPS, AgentWSS, MasterNATS} {
+  if !purposes[required] { return invalid("required logical endpoint is missing: "+required) }
  }
  if t.Dispatcher!=nil {
   d:=t.Dispatcher; ip:=net.ParseIP(d.BindAddress)
@@ -157,6 +166,7 @@ func (t Topology) validateEndpoints(nodes map[string]Node, addresses map[string]
  for i:=range sockets {for j:=i+1;j<len(sockets);j++ {a,b:=sockets[i],sockets[j];if a.node==b.node&&a.address==b.address&&a.port==b.port{return invalid(fmt.Sprintf("listener collision on node %s at %s:%d",a.node,a.address,a.port))}}}
  return nil
 }
+func hasComponent(n Node, component string) bool { for _, c := range n.Components { if c == component { return true } }; return false }
 func validID(s string)bool{if s==""||len(s)>64{return false};for _,r:=range s{if !(r>='a'&&r<='z'||r>='A'&&r<='Z'||r>='0'&&r<='9'||r=='-'||r=='_'||r=='.'){return false}};return true}
 func validDNSName(s string)bool{return len(s)>2&&len(s)<=253&&strings.Contains(s,".")&&!strings.ContainsAny(s," /:"+string(rune(92)))&&net.ParseIP(s)==nil}
 func invalid(s string)error{return fmt.Errorf("%w: %s",ErrInvalidTopology,s)}
