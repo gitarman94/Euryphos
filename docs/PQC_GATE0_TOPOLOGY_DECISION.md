@@ -54,7 +54,7 @@ When both Master HTTPS and Agent WSS must be reachable on the same public IP and
 - Agent certificate authentication and broker identity validation occur in the actual NATS TLS endpoint. Master TLS is likewise terminated by Master.
 - The dispatcher must not add an unvalidated PROXY-protocol header or otherwise modify the byte stream. Client source-address preservation must use a separately verified mechanism if required.
 
-This is **TCP routing with TLS passthrough**, not TLS inspection. It does reveal connection metadata such as destination hostname and timing, and it can deny or misroute traffic; end-to-end certificate and identity validation must detect a connection forwarded to the wrong TLS endpoint.
+This is **TCP routing with TLS passthrough**, not TLS inspection. It does reveal connection metadata such as destination hostname and timing, and it can deny or misroute traffic; end-to-end certificate and identity validation must detect a connection forwarded to the wrong TLS endpoint. SNI-based dispatch requires the hostname to be visible in ClientHello. If Encrypted ClientHello (ECH) or another future transport hides it, do not weaken client encryption or guess the backend: use separate IP addresses or an alternate port for that deployment.
 
 If a deployment policy prohibits even a TLS-passthrough dispatcher, the supported fallback on one IP is to assign TCP 443 to one service and a configured nonstandard port (for example, 8443) to the other. Do not silently insert TLS termination.
 
