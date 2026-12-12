@@ -68,8 +68,9 @@ Agent WSS terminates in NATS itself. Master HTTPS and Agent WSS may share TCP po
 
 - Server and Agent `go.mod`: Go language version 1.27.0, toolchain directive 1.27.4.
 - Server direct crypto-relevant modules include `golang.org/x/crypto v0.52.0`, `filippo.io/age v1.2.1`, `github.com/nats-io/jwt/v2 v2.8.3`, `github.com/nats-io/nkeys v0.4.17`, and `github.com/nats-io/nats.go v1.48.0`.
-- Agent uses NATS JWT/NKEY/NATS client modules and `golang.org/x/crypto v0.52.0) transitively; its direct `go.mod` does not list x/crypto as a direct requirement.
+- Agent uses NATS JWT/NKEY/NATS client modules and `golang.org/x/crypto v0.52.0` transitively; its direct `go.mod` does not list x/crypto as a direct requirement.
 - Existing live Agent↔NATS CI workflow checksum-pins NATS Server v2.15.3. The pinned binary and its embedded Go/toolchain/build metadata must be recorded on the disposable qualification host.
+- NATS broker TLS configuration is rendered by `internal/natsconfig/config.go`: both native TCP and WSS TLS blocks explicitly set `min_version: "1.3"` and `curve_preferences: ["SecP384r1MLKEM1024"]`; `internal/natsconfig/config_test.go` asserts these rendered settings.
 - Source and CI inspection does not establish FIPS 140-3 validation of the Go runtime, standard library, x/crypto, NATS binary, operating-system provider, or any hardware module. No FIPS, CNSA 2.0, FedRAMP, or government authorization claim is made.
 
 ## 6. Evidence already present versus evidence still required
