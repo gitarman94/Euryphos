@@ -6,11 +6,11 @@ euryphos_install_base_packages() {
     apt)
       apt-get update
       DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        ca-certificates curl jq sqlite3 util-linux
+        ca-certificates curl jq sqlite3 util-linux iproute2
       ;;
     dnf)
       dnf install -y --setopt=gpgcheck=1 \
-        ca-certificates curl jq sqlite util-linux shadow-utils coreutils \
+        ca-certificates curl jq sqlite util-linux iproute shadow-utils coreutils \
         tar gzip policycoreutils policycoreutils-python-utils \
         selinux-policy-targeted gnupg2 rpm rpm-build cpio
       ;;
