@@ -158,6 +158,6 @@ func (t Topology) validateEndpoints(nodes map[string]Node, addresses map[string]
  return nil
 }
 func validID(s string)bool{if s==""||len(s)>64{return false};for _,r:=range s{if !(r>='a'&&r<='z'||r>='A'&&r<='Z'||r>='0'&&r<='9'||r=='-'||r=='_'||r=='.'){return false}};return true}
-func validDNSName(s string)bool{return len(s)>2&&len(s)<=253&&strings.Contains(s,".")&&!strings.ContainsAny(s," /:\\")&&net.ParseIP(s)==nil}
+func validDNSName(s string)bool{return len(s)>2&&len(s)<=253&&strings.Contains(s,".")&&!strings.ContainsAny(s," /:"+string(rune(92)))&&net.ParseIP(s)==nil}
 func invalid(s string)error{return fmt.Errorf("%w: %s",ErrInvalidTopology,s)}
 func unsupported(s string)error{return fmt.Errorf("%w: %s",ErrUnsupportedTopology,s)}
