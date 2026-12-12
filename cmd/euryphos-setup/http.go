@@ -122,7 +122,7 @@ func validateTargetManagementHTTPSBind(client *ssh.Client, useSudo bool, address
 	if useSudo {
 		prefix = "sudo -n "
 	}
-	script := \`set -eu
+	script := `set -eu
 host="$1"
 port="$2"
 command -v ip >/dev/null 2>&1 || { echo "iproute2 is required for management bind preflight" >&2; exit 40; }
@@ -132,13 +132,13 @@ ip -o -4 address show | awk -v wanted="$host" '{split($4, pair, "/"); if (pair[1
   exit 42
 }
 listeners="$(ss -H -ltn4 "sport = :$port")"
-if printf '%s\\n' "$listeners" | awk -v exact="$host:$port" -v wildcard="0.0.0.0:$port" '$4 == exact || $4 == wildcard {found=1} END {exit !found}'; then
+if printf '%s\n' "$listeners" | awk -v exact="$host:$port" -v wildcard="0.0.0.0:$port" '$4 == exact || $4 == wildcard {found=1} END {exit !found}'; then
   echo "Selected Master HTTPS IP:port is already occupied" >&2
   exit 43
 fi
-printf 'management-bind-ready\\n'\`
+printf 'management-bind-ready\n'`
 	command := prefix + "bash -s -- " + strconv.Quote(host) + " " + strconv.Quote(strconv.Itoa(port)) +
-		" <<'EURYPHOS_MANAGEMENT_BIND_PREFLIGHT'\\n" + script + "\\nEURYPHOS_MANAGEMENT_BIND_PREFLIGHT"
+		" <<'EURYPHOS_MANAGEMENT_BIND_PREFLIGHT'\n" + script + "\nEURYPHOS_MANAGEMENT_BIND_PREFLIGHT"
 	output, err := remoteOutput(client, command)
 	if err != nil {
 		return fmt.Errorf("Master HTTPS bind preflight failed: %w", err)
