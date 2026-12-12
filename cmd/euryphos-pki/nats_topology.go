@@ -70,7 +70,7 @@ func masterHTTPSListenAddress(environment []byte) (string, error) {
 		return "", errors.New("EURYPHOS_HTTPS_LISTEN must be an explicit IP:port address")
 	}
 	ip := net.ParseIP(host)
-	if ip == nil || ip.IsUnspecified() || ip.IsMulticast() {
+	if ip == nil || (!ip.IsGlobalUnicast() && !ip.IsLoopback()) {
 		return "", errors.New("EURYPHOS_HTTPS_LISTEN must use a specific unicast IP address; wildcard and DNS binds are not permitted")
 	}
 	portNumber, err := strconv.Atoi(port)
