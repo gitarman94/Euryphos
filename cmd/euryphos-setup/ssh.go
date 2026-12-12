@@ -40,6 +40,7 @@ type targetState struct {
 	SSHKeyExchange           string `json:"ssh_key_exchange,omitempty"`
 	SSHHostKeyAlgorithm      string `json:"ssh_host_key_algorithm,omitempty"`
 	SSHUserAuthAlgorithm     string `json:"ssh_user_auth_algorithm,omitempty"`
+	SSHUserAuthMethod        string `json:"ssh_user_auth_method,omitempty"`
 	SSHClientToServerCipher  string `json:"ssh_client_to_server_cipher,omitempty"`
 	SSHServerToClientCipher  string `json:"ssh_server_to_client_cipher,omitempty"`
 	SSHClientToServerMAC     string `json:"ssh_client_to_server_mac,omitempty"`
@@ -343,9 +344,11 @@ func applySSHNegotiatedAlgorithms(state *targetState, negotiated ssh.NegotiatedA
 func applySSHUserAuthentication(state *targetState, method string) {
 	switch method {
 	case "private_key", "agent":
+		state.SSHUserAuthMethod = "publickey"
 		state.SSHUserAuthAlgorithm = ssh.KeyAlgoMLDSA44Ed25519
 	case "password":
-		state.SSHUserAuthAlgorithm = "password-over-hybrid-transport"
+		state.SSHUserAuthMethod = "password"
+		state.SSHUserAuthAlgorithm = ""
 	}
 }
 
