@@ -140,7 +140,90 @@ Validation must detect:
 
 All generated configuration must be reviewable, deterministic, and safely reversible. A failed validation or service restart must leave the last known-good configuration intact.
 
-## 6. PQC, mTLS, and MITM invariants
+## 6. Installer application — deployment orchestrator
+
+The Euryphos installer is a **deployment orchestrator**, not a wizard that assumes every component runs on the machine where Setup is launched. One installer application must let an administrator describe the desired deployment, assign component roles to one or more target nodes, validate the complete topology, and install/configure the selected components in dependency order.
+
+The same installer product and deployment model must cover small and large installations. Do not create separate small-edition and enterprise-edition installers or hardcode one host layout.
+
+### 6.1 Component roles and node assignments
+
+The deployment model must represent named target nodes and assign one or more supported roles to each:
+
+- **Master:** Euryphos API, web console, control plane and server-side workers.
+- **SQLite datastore:** the embedded SQLite database and its local persistent storage. In the current architecture this role is physically co-located with the Master process that opens the database file; it is not an independent network database service.
+- **NATS broker:** one or more NATS server nodes, with explicit cluster membership and Agent-facing / Master-facing endpoints.
+- **Ingress dispatcher:** optional Layer-4 SNI-aware TCP passthrough component for a single-public-IP deployment where Master HTTPS and Agent WSS both need TCP 443.
+- **PKI/identity support:** the approved PKI helper and enrollment/certificate provisioning components, with offline root-key operations remaining under administrator custody and outside ordinary unattended deployment.
+
+The Agent is a separately installed endpoint product. The Server installer configures the reachable Agent broker endpoints and the Agent package/configuration deployment workflow; it must not treat Agents as NATS server nodes.
+
+Every role is assigned explicitly. A node may host multiple roles, and a role may span multiple nodes where that component's clustering/HA behavior has been implemented and qualified.
+
+### 6.2 Supported placement profiles and safety constraints
+
+The installer should offer topology templates but must also allow advanced explicit node/role assignment:
+
+| Profile | Placement | Status / constraint |
+|---|---|---|
+| All-in-one | Master + local SQLite + one NATS node on one host | Core small-deployment target. One public IP with both services on TCP 443 requires the optional TLS-passthrough dispatcher; alternatively use separate IPs or an explicit alternate port. |
+| Split broker | Master + local SQLite on one host; NATS on a separate host | Required supported deployment shape. Master-to-NATS uses an independently authenticated TLS/PQC private endpoint. |
+| Broker cluster | Master + local SQLite on one host; multiple NATS nodes form one logical cluster | Target scalable deployment. Each node has its own persistent storage and node identity; cluster routes and JetStream replication/quorum must be configured and qualified. Do not share a JetStream store directory between nodes. |
+| Dedicated networks | Master/SQLite host plus one or more NATS nodes with separate Agent, service, cluster and management NICs/VLANs | Target large-deployment profile. Bind and route each traffic class explicitly and validate ingress and egress paths. |
+| Multiple independent broker clusters | One Master deployment connects to more than one logically isolated NATS cluster/pool | Advanced target, only after Server broker selection, subject/account authorization, Agent assignment, failover and cross-cluster isolation are implemented and tested. Do not represent unrelated standalone brokers as one cluster. |
+| Multiple active Masters | More than one Master application node serving one shared deployment | Not supported by the current embedded SQLite architecture. Keep the single active Master constraint until a supported shared datastore/HA consistency design is implemented. Do not create separate SQLite files and imply they are one coherent database. |
+
+**SQLite placement rule:** SQLite remains a local file-backed datastore on persistent storage attached to the Master host. The installer must not place the SQLite file on NFS/SMB or another shared/network filesystem, and must not expose it as if it were a remote database server. If an administrator selects Master on node A and SQLite on node B, Setup must reject the plan with a clear explanation unless a separately designed and approved database service adapter has been implemented. Do not silently replace SQLite with PostgreSQL or another database; any alternative backend is a separate owner-approved architecture decision.
+
+This rule still permits the common split deployment: Master and SQLite stay together on one machine, while NATS runs on another machine or across a cluster of machines.
+
+### 6.3 Deployment plan and orchestration workflow
+
+The installer must turn the administrator's selections into a versioned, reviewable deployment manifest and a deterministic per-node action plan.
+
+Required workflow:
+
+1. **Design:** select single-node, split-broker, clustered-broker or advanced topology; add named hosts; assign roles; define public DNS names, bind addresses, advertised endpoints, ports, interfaces/VLANs and firewall paths.
+2. **Preflight:** authenticate and verify each target node; check supported OS/version/architecture, privileges, disk and memory, time synchronization, DNS resolution, certificate prerequisites, port conflicts, address overlap, routing, SELinux mode/policy, systemd capabilities, and NATS compatibility. Never infer public DNS names or IP addresses.
+3. **Plan preview:** show exactly which packages, services, listeners, firewall rules, certificates, files, permissions, and network paths will be installed or changed on each node. Explain blocked/unsupported combinations before applying anything.
+4. **Provision identity:** create or enroll unique node/service identities using the approved PKI workflow. Private keys are generated/protected on their owning node wherever possible; do not copy one node's private key to another or distribute the offline root key through Setup.
+5. **Stage:** install checksum/signature/provenance-verified release packages, create protected directories and service accounts, render role-specific configuration, and stage firewall/systemd/SELinux changes without prematurely advertising unready endpoints.
+6. **Activate in dependency order:** establish private NATS node links and verify cluster health first; activate broker TLS and identity; activate Master-to-NATS authenticated connection; initialize/verify the local SQLite database; activate Master HTTPS and the optional ingress dispatcher; then publish Agent-facing endpoints/configuration.
+7. **Verify:** test every intended connection from the correct source network, negotiated TLS version and hybrid group, exact peer identity, mTLS/client authorization, JetStream/cluster health when configured, database integrity/access, service readiness, and Agent bootstrap/reconnect path.
+8. **Commit or recover:** record the deployment manifest and per-node results. If activation fails, stop dependent activation, restore the last known-good configuration on affected nodes, and provide a precise recovery report. Do not claim a globally atomic rollback across machines; use staged activation and explicit compensating actions.
+9. **Maintain:** support idempotent reruns, upgrades, node replacement, certificate rotation, configuration drift detection, rollback and uninstall. Preserve data and identity material unless an explicit, separately approved destructive operation is selected.
+
+Remote node management must use an authenticated, encrypted, auditable channel with strict host identity verification, least-privilege credentials and scoped operations. Do not embed long-lived administrator passwords or private signing keys in the deployment manifest. The concrete remote execution mechanism must be selected and security-reviewed as part of installer implementation.
+
+### 6.4 Multi-NATS rules
+
+The deployment manifest must distinguish:
+
+- Multiple NATS **nodes in the same cluster**, which share one logical broker service and use explicit authenticated node-to-node routes.
+- Multiple **independent NATS clusters/pools**, which are separate trust and routing domains and require explicit Master/Agent-to-cluster assignment.
+- Multiple standalone NATS servers that are not clustered, which must not be shown as one highly available broker service.
+
+For a cluster, Setup must validate unique node identities, route reachability, per-node certificates, private cluster listeners, persistent storage isolation, failure-domain placement, advertised Agent endpoints, and the selected JetStream replication/quorum policy. Never expose cluster routes, monitoring, or administration listeners on the Agent-facing endpoint. Do not claim HA until node-loss, rolling restart, quorum, reconnect-storm and durable-message recovery tests pass.
+
+For multiple independent clusters, Setup must reject ambiguous device/broker assignment and accidental cross-cluster trust. Cross-cluster failover must be explicit and security-tested; a broker URL list is not sufficient proof of safe failover.
+
+### 6.5 Implementation boundary and staged delivery
+
+The installer architecture is approved as a product requirement; this does not mean every topology is already implemented or qualified.
+
+Implement in this order:
+
+1. Versioned topology manifest, role assignment model, deterministic plan preview, preflight and conflict validation.
+2. Single-node all-in-one deployment, including optional TLS-passthrough ingress for one-IP TCP 443.
+3. Split deployment: Master + local SQLite on one node, standalone NATS on another, with authenticated hybrid TLS in both directions.
+4. Multi-node NATS cluster installation, route identity, JetStream storage/replication and failure testing.
+5. Multi-NIC/VLAN binding, egress route selection, firewall isolation and path-failure qualification.
+6. Multiple independent NATS clusters only after Server/Agent broker-selection and isolation support is implemented.
+7. Multiple active Master nodes only after a separately approved shared datastore and consistency/HA design. The SQLite-only deployment must continue to use one active Master.
+
+The installer must hide or clearly mark unsupported combinations rather than generating a configuration that appears deployable but cannot operate safely. A topology may be represented in the planning model before its execution adapter is available, but Setup must label it **not yet supported** and refuse to apply it.
+
+## 7. PQC, mTLS, and MITM invariants
 
 The network layout must not change the security requirements:
 
@@ -151,7 +234,7 @@ The network layout must not change the security requirements:
 - A corporate TLS-inspection appliance is a separate, explicitly authorized trust exception. It remains disabled by default and is not enabled by this topology design. PQC does not protect plaintext from a trusted TLS terminator.
 - No NKEY/JWT, XKey, device certificate, trust-anchor, CA hierarchy, or stored-key migration is part of this topology change.
 
-## 7. Implementation sequence
+## 8. Implementation sequence
 
 1. **Configuration model and validator:** introduce role-specific endpoint configuration, explicit bind/advertised identity separation, collision detection, safe rendering, and rollback.
 2. **Single-IP proof:** on disposable Debian 13, demonstrate TCP 443 SNI-based TLS passthrough to Master and NATS; verify each end-to-end certificate, identity, Agent mTLS, TLS 1.3 hybrid negotiation, rejection of wrong-host/wrong-certificate routing, and reconnect behavior. Verify no TLS termination at the dispatcher.
@@ -162,7 +245,7 @@ The network layout must not change the security requirements:
 
 Do not implement every large-scale feature in the first topology increment. Build the endpoint model so it does not need redesign, then qualify each scale profile in dependency order.
 
-## 8. Gate 0 acceptance evidence
+## 9. Gate 0 acceptance evidence
 
 Gate 0 remains open until the following evidence is recorded:
 
@@ -177,7 +260,7 @@ Gate 0 remains open until the following evidence is recorded:
 
 Gate 1's negotiated-TLS code candidates remain draft and unmerged until Gate 0 qualification is complete. Passing unit tests or CI does not replace disposable-host evidence.
 
-## 9. Explicit non-goals
+## 10. Explicit non-goals
 
 - No TLS-terminating reverse proxy for default Agent or Master transport.
 - No generic TLS inspection or automatic acceptance of enterprise interception roots.
