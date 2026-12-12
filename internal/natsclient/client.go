@@ -203,7 +203,7 @@ func inspectNATSNegotiatedTLSState(state tls.ConnectionState, allowedIdentities 
 		return natsTLSNegotiation{}, errors.New("Master-to-NATS negotiated peer identity is not in the provisioned broker allowlist")
 	}
 	cipherSuite := tls.CipherSuiteName(state.CipherSuite)
-	if cipherSuite == "" {
+	if cipherSuite == "" || strings.HasPrefix(cipherSuite, "0x") {
 		return natsTLSNegotiation{}, errors.New("Master-to-NATS negotiated an unrecognized TLS cipher suite")
 	}
 	return natsTLSNegotiation{
