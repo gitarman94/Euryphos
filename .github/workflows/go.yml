@@ -101,7 +101,7 @@ jobs:
           grep -Fq 'TestRenderValidatedForIngressBindsDedicatedIPOn443' internal/natsconfig/config_test.go
           grep -Fq 'validateExplicitHTTPSListenAddress' cmd/euryphos-server/main.go
           grep -Fq 'TestValidateExplicitHTTPSListenAddress' cmd/euryphos-server/main_test.go
-          grep -Fq 'specific management IP address' scripts/install.sh
+          grep -Fq 'numeric IPv4 address or bracketed IPv6 address' scripts/install.sh
           grep -Fq 'websocket {' internal/natsconfig/config.go
           grep -Fq 'corenet_tcp_sendrecv_all_if(euryphos_nats_t)' deploy/selinux/euryphos.te
           grep -Fq 'allow euryphos_nats_t http_port_t:tcp_socket name_bind' deploy/selinux/euryphos.te
