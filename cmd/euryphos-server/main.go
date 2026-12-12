@@ -517,8 +517,8 @@ func validateExplicitHTTPSListenAddress(address string) error {
 		return errors.New("EURYPHOS_HTTPS_LISTEN must be an explicit management IP:port address")
 	}
 	ip := net.ParseIP(host)
-	if ip == nil || (!ip.IsGlobalUnicast() && !ip.IsLoopback()) {
-		return errors.New("EURYPHOS_HTTPS_LISTEN must use a specific unicast IP address; wildcard and DNS binds are not permitted")
+	if ip == nil || ip.To4() == nil || (!ip.IsGlobalUnicast() && !ip.IsLoopback()) {
+		return errors.New("EURYPHOS_HTTPS_LISTEN must use a specific unicast IPv4 address; wildcard, IPv6 and DNS binds are not permitted")
 	}
 	portNumber, err := strconv.Atoi(port)
 	if err != nil || portNumber < 1 || portNumber > 65535 {
