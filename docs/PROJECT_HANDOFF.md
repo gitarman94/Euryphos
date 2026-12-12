@@ -22,7 +22,7 @@ This is the compact engineering handoff. The [Implementation Backlog](IMPLEMENTA
 **Status: IN PROGRESS.** This is a source-level inventory, not a live-host qualification or a claim that PQC is fully active.
 
 **Toolchains and broker**
-- Server and Agent both declare Go 1.27.0 / toolchain 1.27.4. Both use nats.go v1.48.0, nkeys v0.4.17 and jwt/v2 v2.8.3. Server additionally uses filippo.io/age v1.2.1 and golang.org/x/crypto v0.52.0.
+- Both modules declare Go language version 1.27.0 and use nats.go v1.48.0, nkeys v0.4.17 and jwt/v2 v2.8.3. Agent main now uses toolchain 1.27.5 after PR #85 (`5bfc2f04`); Server main is still on toolchain 1.27.4, while Server PR #190's branch uses toolchain 1.27.5 and `golang.org/x/crypto v0.61.0` for Setup SSH. Server main's crypto dependency baseline remains distinct until PR #190 is merged. The pinned NATS v2.15.3 build identifies Go 1.27.4 as its build toolchain.
 - The managed NATS systemd unit launches /opt/euryphos/components/nats/v2.15.3/nats-server. The pinned integration workflow downloads NATS Server v2.15.3 Linux/amd64 and verifies SHA-256 32e18c1e78d7ef4f86e483070eef3abb2647c3d4d67e29668077c7ad81da0797. The upstream v2.15.3 release identifies Go 1.27.4 as its build toolchain. This identifies the repository-pinned broker, but does not prove an installed deployment matches it.
 - Reference: [NATS Server v2.15.3 release](https://github.com/nats-io/nats-server/releases/tag/v2.15.3); [RFC 10024 — hybrid ML-KEM key agreement for TLS 1.3](https://www.rfc-editor.org/rfc/rfc10024.html).
 
