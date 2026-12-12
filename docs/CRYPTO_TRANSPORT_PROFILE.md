@@ -82,9 +82,9 @@ For workstation public-key user authentication, file-based keys and SSH-agent si
 
 ## 6. Toolchain and dependency baseline observed
 
-- Server `main` remains on the prior toolchain baseline; PR #190's implementation branch updates the Setup SSH build to Go toolchain 1.27.5 and `golang.org/x/crypto v0.61.0`. This update is not on `main` until PR #190 is accepted and merged.
-- Agent `main` remains on Go toolchain 1.27.4. Agent PR #85 separately updates its toolchain to 1.27.5; its branch validation passed, but the PR is still open and unmerged.
-- The Agent's current dependency graph uses `golang.org/x/crypto v0.52.0` transitively; its direct `go.mod` does not list x/crypto as a direct requirement. Keep the Server and Agent module baselines distinct until both changes are merged and re-inventoried.
+- Server `main` remains on the prior toolchain baseline; PR #190's implementation branch updates the Setup SSH build to Go toolchain 1.27.5 and `golang.org/x/crypto v0.61.0`. This Server update is not on `main` until PR #190 is accepted and merged.
+- Agent PR #85 merged to Agent `main` as `5bfc2f04dc22c61801b1e12381e0eb70fa3a7bae`, updating the module and Go setup workflow steps to Go 1.27.5. Exact PR-head validation passed; post-merge main validation is still running as recorded in workflow #49002542964.
+- The Agent's current dependency graph uses `golang.org/x/crypto v0.52.0` transitively; its direct `go.mod` does not list x/crypto as a direct requirement. Keep the Server and Agent module dependency inventories distinct; the Go toolchain is now aligned at 1.27.5 on Agent `main` and the Server PR #190 branch, but not yet on Server `main`.
 - Existing live Agent↔NATS CI workflow checksum-pins NATS Server v2.15.3. The pinned binary and its embedded Go/toolchain/build metadata must be recorded on the disposable qualification host.
 - NATS broker TLS configuration is rendered by `internal/natsconfig/config.go`: both native TCP and WSS TLS blocks explicitly set `min_version: "1.3"` and `curve_preferences: ["SecP384r1MLKEM1024"]`; `internal/natsconfig/config_test.go` asserts these rendered settings.
 - Source and CI inspection does not establish FIPS 140-3 validation of the Go runtime, standard library, x/crypto, NATS binary, operating-system provider, or any hardware module. No FIPS, CNSA 2.0, FedRAMP, or government authorization claim is made.
