@@ -796,13 +796,13 @@ configure_https_only_environment() {
   https_addr="${EURYPHOS_HTTPS_LISTEN:-$(read_env_value EURYPHOS_HTTPS_LISTEN)}"
   [[ -n "$https_addr" ]] || die "Set EURYPHOS_HTTPS_LISTEN to an explicit management IP:port address before installing (wildcard binds are not supported)."
   bind_host="${https_addr%:*}"
-  if [[ "$bind_host" == \\[*\\] ]]; then
-    ipv6_host="${bind_host#\\[}"
-    ipv6_host="${ipv6_host%\\]}"
+  if [[ "$bind_host" == \[*\] ]]; then
+    ipv6_host="${bind_host#\[}"
+    ipv6_host="${ipv6_host%\]}"
     [[ "$ipv6_host" == *:* && "$ipv6_host" =~ ^[0-9A-Fa-f:]+$ ]] ||
       die "EURYPHOS_HTTPS_LISTEN must contain a valid IPv6 literal in brackets."
   else
-    [[ "$bind_host" =~ ^([0-9]{1,3}\\.){3}[0-9]{1,3}$ ]] ||
+    [[ "$bind_host" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] ||
       die "EURYPHOS_HTTPS_LISTEN must use a numeric IPv4 address or bracketed IPv6 address."
     IFS='.' read -r -a octets <<< "$bind_host"
     for octet in "${octets[@]}"; do
