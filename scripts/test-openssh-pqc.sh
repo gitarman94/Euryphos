@@ -47,6 +47,8 @@ readonly source_dir="${work}/openssh-${version}"
   ./configure --prefix="${work}/prefix" --sysconfdir="${work}/etc" \
     --with-privsep-path=/var/empty --without-pam --without-selinux
   make -j"$(nproc)"
+  install -d -m 0755 "${work}/prefix/libexec"
+  install -m 0755 sshd-session sshd-auth "${work}/prefix/libexec/"
 )
 
 readonly sshd="${source_dir}/sshd"
