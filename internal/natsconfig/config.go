@@ -1,11 +1,12 @@
-// Package natsconfig renders the deliberately narrow single-node NATS
-// configuration used by Euryphos. It does not enable the service or install
-// certificates; Setup must provision and validate all identities first.
+// Package natsconfig renders the deliberately narrow NATS configuration
+// used by Euryphos. Production ingress is explicit and direct to the broker;
+// the loopback WSS renderer remains available only for isolated tests.
 package natsconfig
 
 import (
 	"errors"
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -15,18 +16,64 @@ import (
 )
 
 const (
-	ListenAddress             = "127.0.0.1:4222"
-	AgentWSSListenAddress     = "127.0.0.1:4223"
-	HealthProbeSubject        = "euryphos.v1.health.probe"
-	BootstrapSubject          = "euryphos.v1.bootstrap.enroll"
-	authCalloutAccount        = "EURYPHOS_AUTH"
-	serverCertificate         = "/etc/euryphos/pki/services/nats-internal_service_server/tls.crt"
-	serverPrivateKey          = "/etc/euryphos/pki/services/nats-internal_service_server/tls.key"
-	trustedRoots              = "/etc/euryphos/pki/trust/trust-roots.pem"
+	ListenAddress                     = "127.0.0.1:4222"
+	AgentWSSListenPort                = "443"
+	AgentWSSLoopbackFixtureListenAddr = "127.0.0.1:4223"
+	HealthProbeSubject                = "euryphos.v1.health.probe"
+	BootstrapSubject                  = "euryphos.v1.bootstrap.enroll"
+	authCalloutAccount                = "EURYPHOS_AUTH"
+	serverCertificate                 = "/etc/euryphos/pki/services/nats-internal_service_server/tls.crt"
+	serverPrivateKey                  = "/etc/euryphos/pki/services/nats-internal_service_server/tls.key"
+	trustedRoots                      = "/etc/euryphos/pki/trust/trust-roots.pem"
 )
 
-// ValidateMaterials validates the broker, operational Master, and isolated
-// auth-responder TLS identities against the same installed trust roots.
+// AgentWSSListenAddress validates the public-facing NATS identity and returns
+// its exact ingress-IP:443 bind address. The certificate must contain one DNS
+// SAN for the Agent URL and both loopback and ingress IP SANs. The native NATS
+// listener remains separately bound to loopback.
+func AgentWSSListenAddress(identity pki.Identity) (string, error) {
+	if err := identity.Validate(); err != nil {
+		return "", fmt.Errorf("validate NATS server identity: %w", err)
+	}
+	if identity.Purpose != pki.PurposeInternalServiceServer || identity.Service != "nats" {
+		return "", errors.New("Agent WSS requires the internal NATS server identity")
+	}
+	if len(identity.DNSNames) != 1 {
+		return "", errors.New("NATS Agent WSS identity requires exactly one DNS SAN")
+	}
+	if len(identity.IPAddresses) != 2 {
+		return "", errors.New("NATS Agent WSS identity requires exactly two IP SANs: 127.0.0.1 and one dedicated ingress address")
+	}
+	var ingress net.IP
+	loopbackFound := false
+	for _, raw := range identity.IPAddresses {
+		ip := net.ParseIP(raw)
+		if ip == nil {
+			return "", fmt.Errorf("NATS server identity contains an invalid IP SAN %q", raw)
+		}
+		if ip.Equal(net.ParseIP("127.0.0.1")) {
+			if loopbackFound {
+				return "", errors.New("NATS server identity contains a duplicate loopback IP SAN")
+			}
+			loopbackFound = true
+			continue
+		}
+		if ingress != nil {
+			return "", errors.New("NATS server identity must contain only one non-loopback ingress IP SAN")
+		}
+		if !ip.IsGlobalUnicast() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsMulticast() || ip.IsUnspecified() {
+			return "", fmt.Errorf("NATS Agent ingress IP SAN %q is not a usable unicast address", raw)
+		}
+		ingress = ip
+	}
+	if !loopbackFound || ingress == nil {
+		return "", errors.New("NATS server identity must contain 127.0.0.1 and one dedicated unicast ingress IP SAN")
+	}
+	return net.JoinHostPort(ingress.String(), AgentWSSListenPort), nil
+}
+
+// ValidateMaterials validates the original loopback-only fixture identity,
+// the operational Master, and the isolated auth-responder identity.
 func ValidateMaterials(
 	deploymentID, nodeID string,
 	serverCertificatePEM, serverKeyPEM []byte,
@@ -42,14 +89,59 @@ func ValidateMaterials(
 		NodeID: nodeID,
 		IPAddresses: []string{"127.0.0.1"},
 	}
+	return validateMaterialsForIdentity(
+		serverIdentity,
+		serverCertificatePEM, serverKeyPEM,
+		masterCertificatePEM, masterKeyPEM,
+		authCertificatePEM, authKeyPEM,
+		trustBundlePEM, now,
+	)
+}
+
+// ValidateMaterialsForIngress validates the complete SAN-bound NATS server
+// identity used by the direct Agent WSS listener.
+func ValidateMaterialsForIngress(
+	serverIdentity pki.Identity,
+	serverCertificatePEM, serverKeyPEM []byte,
+	masterCertificatePEM, masterKeyPEM []byte,
+	authCertificatePEM, authKeyPEM []byte,
+	trustBundlePEM []byte,
+	now time.Time,
+) error {
+	if _, err := AgentWSSListenAddress(serverIdentity); err != nil {
+		return err
+	}
+	return validateMaterialsForIdentity(
+		serverIdentity,
+		serverCertificatePEM, serverKeyPEM,
+		masterCertificatePEM, masterKeyPEM,
+		authCertificatePEM, authKeyPEM,
+		trustBundlePEM, now,
+	)
+}
+
+func validateMaterialsForIdentity(
+	serverIdentity pki.Identity,
+	serverCertificatePEM, serverKeyPEM []byte,
+	masterCertificatePEM, masterKeyPEM []byte,
+	authCertificatePEM, authKeyPEM []byte,
+	trustBundlePEM []byte,
+	now time.Time,
+) error {
+	if err := serverIdentity.Validate(); err != nil {
+		return fmt.Errorf("validate NATS server identity: %w", err)
+	}
+	if serverIdentity.Purpose != pki.PurposeInternalServiceServer || serverIdentity.Service != "nats" {
+		return errors.New("NATS server identity must be an internal NATS server identity")
+	}
 	if _, err := pki.ValidateIdentityCertificate(serverCertificatePEM, serverKeyPEM, trustBundlePEM, serverIdentity, now); err != nil {
-		return fmt.Errorf("validate NATS server identity for loopback TLS: %w", err)
+		return fmt.Errorf("validate NATS server identity: %w", err)
 	}
 	masterIdentity := pki.Identity{
 		Purpose: pki.PurposeInternalServiceClient,
 		Service: "master",
-		DeploymentID: deploymentID,
-		NodeID: nodeID,
+		DeploymentID: serverIdentity.DeploymentID,
+		NodeID: serverIdentity.NodeID,
 	}
 	if _, err := pki.ValidateIdentityCertificate(masterCertificatePEM, masterKeyPEM, trustBundlePEM, masterIdentity, now); err != nil {
 		return fmt.Errorf("validate Master-to-NATS client identity: %w", err)
@@ -57,8 +149,8 @@ func ValidateMaterials(
 	authIdentity := pki.Identity{
 		Purpose: pki.PurposeInternalServiceClient,
 		Service: "nats-auth",
-		DeploymentID: deploymentID,
-		NodeID: nodeID,
+		DeploymentID: serverIdentity.DeploymentID,
+		NodeID: serverIdentity.NodeID,
 	}
 	if _, err := pki.ValidateIdentityCertificate(authCertificatePEM, authKeyPEM, trustBundlePEM, authIdentity, now); err != nil {
 		return fmt.Errorf("validate NATS auth-callout responder identity: %w", err)
@@ -66,8 +158,8 @@ func ValidateMaterials(
 	return nil
 }
 
-// RenderValidated returns the broker configuration only when the broker,
-// Master and auth-responder identities, account issuer and XKey are valid.
+// RenderValidated returns the loopback-only configuration used by isolated
+// integration fixtures. Production setup must call RenderValidatedForIngress.
 func RenderValidated(
 	deploymentID, nodeID string,
 	serverCertificatePEM, serverKeyPEM []byte,
@@ -86,6 +178,37 @@ func RenderValidated(
 	); err != nil {
 		return nil, err
 	}
+	return renderValidated(deploymentID, nodeID, AgentWSSLoopbackFixtureListenAddr, authIssuerPublicKey, authXKeyPublicKey)
+}
+
+// RenderValidatedForIngress renders the production configuration only after
+// validating the SAN-bound public identity and the operational client roles.
+func RenderValidatedForIngress(
+	serverIdentity pki.Identity,
+	serverCertificatePEM, serverKeyPEM []byte,
+	masterCertificatePEM, masterKeyPEM []byte,
+	authCertificatePEM, authKeyPEM []byte,
+	trustBundlePEM []byte,
+	authIssuerPublicKey, authXKeyPublicKey string,
+	now time.Time,
+) ([]byte, error) {
+	listenAddress, err := AgentWSSListenAddress(serverIdentity)
+	if err != nil {
+		return nil, err
+	}
+	if err := ValidateMaterialsForIngress(
+		serverIdentity,
+		serverCertificatePEM, serverKeyPEM,
+		masterCertificatePEM, masterKeyPEM,
+		authCertificatePEM, authKeyPEM,
+		trustBundlePEM, now,
+	); err != nil {
+		return nil, err
+	}
+	return renderValidated(serverIdentity.DeploymentID, serverIdentity.NodeID, listenAddress, authIssuerPublicKey, authXKeyPublicKey)
+}
+
+func renderValidated(deploymentID, nodeID, websocketListenAddress, authIssuerPublicKey, authXKeyPublicKey string) ([]byte, error) {
 	if !nkeys.IsValidPublicAccountKey(authIssuerPublicKey) {
 		return nil, errors.New("NATS auth-callout issuer must be a valid dedicated account public NKey")
 	}
@@ -95,12 +218,18 @@ func RenderValidated(
 	if _, err := nkeys.FromPublicKey(authXKeyPublicKey); err != nil {
 		return nil, fmt.Errorf("NATS auth-callout encryption key is invalid: %w", err)
 	}
-	return render(deploymentID, nodeID, authIssuerPublicKey, authXKeyPublicKey)
+	return renderWithWSSListenAddress(deploymentID, nodeID, websocketListenAddress, authIssuerPublicKey, authXKeyPublicKey)
 }
 
-// render returns the fixed fail-closed configuration after its caller has
-// established the certificate and auth-callout key preconditions.
+// render is retained for isolated loopback broker tests only. Production code
+// must derive the WSS bind from the validated NATS server identity.
 func render(deploymentID, nodeID, authIssuerPublicKey, authXKeyPublicKey string) ([]byte, error) {
+	return renderWithWSSListenAddress(deploymentID, nodeID, AgentWSSLoopbackFixtureListenAddr, authIssuerPublicKey, authXKeyPublicKey)
+}
+
+// renderWithWSSListenAddress returns the fixed fail-closed configuration after
+// its caller has established the certificate and auth-callout key preconditions.
+func renderWithWSSListenAddress(deploymentID, nodeID, websocketListenAddress, authIssuerPublicKey, authXKeyPublicKey string) ([]byte, error) {
 	authIdentity := pki.Identity{
 		Purpose: pki.PurposeInternalServiceClient,
 		Service: "nats-auth",
@@ -122,6 +251,9 @@ func render(deploymentID, nodeID, authIssuerPublicKey, authXKeyPublicKey string)
 	if _, err := nkeys.FromPublicKey(authXKeyPublicKey); err != nil {
 		return nil, fmt.Errorf("NATS auth-callout encryption key is invalid: %w", err)
 	}
+	if _, _, err := net.SplitHostPort(websocketListenAddress); err != nil {
+		return nil, fmt.Errorf("invalid NATS Agent WSS listen address: %w", err)
+	}
 	authUser := "spiffe://euryphos/" + deploymentID + "/" + nodeID + "/nats-auth"
 
 	var b strings.Builder
@@ -139,11 +271,11 @@ func render(deploymentID, nodeID, authIssuerPublicKey, authXKeyPublicKey string)
 	b.WriteString("  curve_preferences: [\"SecP384r1MLKEM1024\"]\n")
 	b.WriteString("  timeout: 2\n")
 	b.WriteString("}\n")
-	// This WSS endpoint stays on loopback. Optional verification requests and
-	// validates a client certificate when present, while allowing the one-time
-	// installer bootstrap credential to establish the initial session.
+	// WSS terminates TLS directly in NATS on the explicitly selected ingress
+	// address. Optional client verification permits first enrollment bootstrap,
+	// but any presented certificate is validated against the installed roots.
 	b.WriteString("websocket {\n")
-	fmt.Fprintf(&b, "  listen: %s\n", strconv.Quote(AgentWSSListenAddress))
+	fmt.Fprintf(&b, "  listen: %s\n", strconv.Quote(websocketListenAddress))
 	b.WriteString("  tls {\n")
 	fmt.Fprintf(&b, "    cert_file: %s\n", strconv.Quote(serverCertificate))
 	fmt.Fprintf(&b, "    key_file: %s\n", strconv.Quote(serverPrivateKey))
