@@ -112,9 +112,47 @@ EOF
 chmod 0600 "${work}/sshd.log"
 sudo "${sshd}" -t -f "${work}/sshd_config"
 effective_config="$("${sshd}" -T -f "${work}/sshd_config")"
-grep -Fxq 'kexalgorithms mlkem768x25519-sha256' <<< "${effective_config}"
-grep -Fxq 'hostkeyalgorithms ssh-mldsa44-ed25519' <<< "${effective_config}"
-grep -Fxq 'pubkeyacceptedalgorithms ssh-mldsa44-ed25519' <<< "${effective_config}"
+effective_algorithm_value() {
+  local name="$1"
+  awk -v expected_name="$name" '
+    $1 == expected_name {
+      sub(/^[^[:space:]]+[[:space:]]+/, "")
+      print
+      found = 1
+    }
+    END { if (!found) exit 1 }
+  ' <<< "$effective_config"
+}
+actual_kex="$(effective_algorithm_value kexalgorithms)" || {
+  echo "OpenSSH did not report its effective KEX policy; relevant output follows:" >&2
+  grep -E '^(kexalgorithms|hostkeyalgorithms|pubkeyacceptedalgorithms) ' <<< "$effective_config" >&2 || true
+  exit 1
+}
+actual_host_keys="$(effective_algorithm_value hostkeyalgorithms)" || {
+  echo "OpenSSH did not report its effective host-key signature policy." >&2
+  grep -E '^(kexalgorithms|hostkeyalgorithms|pubkeyacceptedalgorithms) ' <<< "$effective_config" >&2 || true
+  exit 1
+}
+actual_user_signatures="$(effective_algorithm_value pubkeyacceptedalgorithms)" || {
+  echo "OpenSSH did not report its effective public-key authentication signature policy." >&2
+  grep -E '^(kexalgorithms|hostkeyalgorithms|pubkeyacceptedalgorithms) ' <<< "$effective_config" >&2 || true
+  exit 1
+}
+printf 'OpenSSH effective KEX policy: %s\\n' "$actual_kex"
+printf 'OpenSSH effective host-key signature policy: %s\\n' "$actual_host_keys"
+printf 'OpenSSH effective user-key signature policy: %s\\n' "$actual_user_signatures"
+[[ "$actual_kex" == "mlkem768x25519-sha256" ]] || {
+  echo "OpenSSH effective KEX policy is not exactly the approved hybrid algorithm; classical KEX is not permitted." >&2
+  exit 1
+}
+[[ "$actual_host_keys" == "ssh-mldsa44-ed25519" ]] || {
+  echo "OpenSSH effective host-key signature policy is not exactly the approved composite algorithm." >&2
+  exit 1
+}
+[[ "$actual_user_signatures" == "ssh-mldsa44-ed25519" ]] || {
+  echo "OpenSSH effective public-key signature policy is not exactly the approved composite algorithm." >&2
+  exit 1
+}
 host_key_type="$(awk '{print $1}' "${work}/host_key.pub")"
 user_key_type="$(awk '{print $1}' "${work}/user_key.pub")"
 if [[ "${host_key_type}" != "ssh-mldsa44-ed25519" || "${user_key_type}" != "ssh-mldsa44-ed25519" ]]; then
