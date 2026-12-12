@@ -97,10 +97,30 @@ if [[ -n "${EURYPHOS_NATS_DNS:-}" ]]; then
   require_cmd getent || true
   capture dns-resolution getent ahosts "$EURYPHOS_NATS_DNS" || true
   if command -v timeout >/dev/null 2>&1; then
-    timeout 12 openssl s_client -connect "${EURYPHOS_NATS_DNS}:443" -servername "$EURYPHOS_NATS_DNS" -tls1_3 -brief </dev/null >"$OUT/tls13-probe.txt" 2>&1 && pass "TLS 1.3 endpoint handshake completed" || fail "TLS 1.3 endpoint handshake failed (see tls13-probe.txt)"
-    # Evidence only: a failed classical-only handshake is expected for a
-    # hybrid-only policy, but this probe alone is not a formal downgrade proof.
-    timeout 12 openssl s_client -connect "${EURYPHOS_NATS_DNS}:443" -servername "$EURYPHOS_NATS_DNS" -tls1_3 -groups X25519 -brief </dev/null >"$OUT/classical-only-probe.txt" 2>&1 && note "classical-only probe connected; broker downgrade policy requires investigation" || note "classical-only probe failed; inspect transcript and confirm server-side negotiated group"
+    if openssl list -tls1_3 -tls-groups 2>&1 | grep -qi "SecP384r1MLKEM1024"; then
+      if timeout 12 openssl s_client -connect "${EURYPHOS_NATS_DNS}:443" -servername "$EURYPHOS_NATS_DNS" -tls1_3 -groups SecP384r1MLKEM1024 -brief </dev/null >"$OUT/tls13-probe.txt" 2>&1; then
+        if grep -qi "SecP384r1MLKEM1024" "$OUT/tls13-probe.txt"; then
+          pass "TLS 1.3 negotiated the required SecP384r1MLKEM1024 group"
+        else
+          fail "TLS 1.3 connected without evidence of the required SecP384r1MLKEM1024 group (see tls13-probe.txt)"
+        fi
+      else
+        fail "TLS 1.3 hybrid SecP384r1MLKEM1024 probe failed (see tls13-probe.txt)"
+      fi
+    else
+      fail "local OpenSSL does not advertise the required SecP384r1MLKEM1024 TLS 1.3 group"
+      printf "Required group: SecP384r1MLKEM1024\n" >"$OUT/tls13-probe.txt"
+      openssl list -tls1_3 -tls-groups >>"$OUT/tls13-probe.txt" 2>&1 || true
+    fi
+
+    # Test the classical P-384 component specifically. This must fail after
+    # the positive hybrid-only probe succeeds; X25519 is not the downgrade
+    # counterpart of the approved SecP384r1MLKEM1024 group.
+    if timeout 12 openssl s_client -connect "${EURYPHOS_NATS_DNS}:443" -servername "$EURYPHOS_NATS_DNS" -tls1_3 -groups secp384r1 -brief </dev/null >"$OUT/classical-only-probe.txt" 2>&1; then
+      fail "endpoint accepted classical-only secp384r1; hybrid-only TLS policy is not enforced"
+    else
+      pass "classical-only secp384r1 handshake rejected"
+    fi
   else note "timeout unavailable; remote TLS probes skipped"; fi
 else note "EURYPHOS_NATS_DNS not set; external DNS/TLS probes skipped"; fi
 
