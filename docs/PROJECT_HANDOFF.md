@@ -69,6 +69,16 @@ This is the compact engineering handoff. The [Implementation Backlog](IMPLEMENTA
 
 **Gate 0 is not complete until these items are evidenced and recorded.** Do not migrate existing live CA/device certificates, NATS NKEY/JWT identities, XKey material or stored-key formats during this inventory. After Gate 0 closes, move to Gate 1's disposable pinned-NATS live handshake proof, negotiated-group observation, classical-only peer rejection, reconnect/restart/renewal/rotation/CRL regressions and Linux/Windows performance measurements.
 
+### Gate 1 negotiated-transport implementation candidate — draft PR #185
+
+The paired candidate branch adds runtime assertions to both NATS clients. Agent WSS and Server native NATS/TLS connections now inspect the active nats.go TLS connection after initial connect and reconnect. They require a completed TLS 1.3 handshake, the approved `SecP384r1MLKEM1024` group, a recognized cipher-suite identifier and the exact provisioned broker SPIFFE identity. A mismatch closes the session. Secret-safe diagnostics report the negotiated version, group, cipher suite and broker identity without key or credential material.
+
+- [Server draft PR #185](https://github.com/gitarman94/Euryphos/pull/185) contains the Master-to-NATS check, tests and an integration-workflow update.
+- [Agent draft PR #81](https://github.com/gitarman94/Euryphos-Agent/pull/81) contains the Agent WSS check and tests. The Server integration workflow pins the Agent candidate commit so the existing real-broker enrollment/device-certificate test exercises this path.
+
+**Gate 0 remains OPEN.** These candidate PRs do not configure or prove the direct public TCP 443 topology, broker DNS/SAN issuance, low-port bind capability, SELinux policy or an installed disposable-host broker. The PRs remain draft/unmerged pending CI and the Gate 0 evidence; do not treat local fixture tests or runtime assertions as proof of public-ingress qualification.
+
+
 Gate 2 (ML-DSA identity/signatures, PKI/recovery and NATS identity compatibility) follows the transport proof. Gate 3 is required before production. Independent non-cryptographic work may continue only if it does not add classical-only dependencies. PQC is mandatory now; this is not an optional future production task.
 
 ## Current state
