@@ -29,6 +29,8 @@ on:
       - cmd/euryphos-server/policy_assignments_test.go
       - internal/natsconfig/config.go
       - internal/natsconfig/config_test.go
+      - internal/natsclient/client.go
+      - internal/natsclient/client_test.go
       - .github/workflows/nats-agent-server-e2e.yml
 
 permissions:
@@ -52,7 +54,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: gitarman94/Euryphos-Agent
-          ref: f0d11547b6d5aed61982bb24dc08856d7897faaa
+          ref: e8e00221a6787aeb015ed30e75da179a15480a14
           path: agent-source
 
       - name: Build Euryphos Agent
