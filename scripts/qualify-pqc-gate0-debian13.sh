@@ -97,9 +97,10 @@ else
 fi
 if [[ -e /etc/euryphos/nats/activation.pending ]]; then fail "NATS activation.pending marker exists"; else pass "no interrupted-activation marker remains"; fi
 if systemctl show "$SERVICE" -p ActiveState -p SubState -p MainPID -p ExecMainStatus -p NRestarts -p AmbientCapabilities -p CapabilityBoundingSet >"$OUT/nats-service-properties.txt" 2>&1; then
-  if grep -Eqi '^AmbientCapabilities=.*cap_net_bind_service' "$OUT/nats-service-properties.txt" &&
-     grep -Eqi '^CapabilityBoundingSet=.*cap_net_bind_service' "$OUT/nats-service-properties.txt"; then
-    pass "NATS systemd unit grants only the required low-port bind capability"
+  if awk -F= 'tolower($1)=="ambientcapabilities" && tolower($2)=="cap_net_bind_service" {a=1}
+                 tolower($1)=="capabilityboundingset" && tolower($2)=="cap_net_bind_service" {b=1}
+                 END {exit !(a && b)}' "$OUT/nats-service-properties.txt"; then
+    pass "NATS systemd ambient and bounding capability sets contain only CAP_NET_BIND_SERVICE"
   else
     fail "NATS systemd unit does not expose CAP_NET_BIND_SERVICE in both ambient and bounding sets"
   fi
@@ -134,10 +135,10 @@ fi
 if command -v semodule >/dev/null 2>&1; then
   semodule -l | awk '$1=="euryphos" {found=1} END {exit !found}' && pass "Euryphos SELinux module installed" || fail "Euryphos SELinux module not listed"
   if semanage port -l >"$OUT/selinux-port-label.txt" 2>&1 &&
-     awk '$1=="euryphos_nats_port_t" && $2=="tcp" { for (i=3; i<=NF; i++) { gsub(/,/, "", $i); if ($i=="443") found=1 } } END { exit !found }' "$OUT/selinux-port-label.txt"; then
-    pass "SELinux labels TCP 443 with euryphos_nats_port_t"
+     awk '$1=="http_port_t" && $2=="tcp" { for (i=3; i<=NF; i++) { gsub(/,/, "", $i); if ($i=="443") found=1 } } END { exit !found }' "$OUT/selinux-port-label.txt"; then
+    pass "SELinux labels TCP 443 with http_port_t as required by the NATS domain policy"
   else
-    fail "SELinux policy does not label TCP 443 with euryphos_nats_port_t"
+    fail "SELinux policy does not label TCP 443 with http_port_t as required by the NATS domain policy"
   fi
 else fail "semodule unavailable"; fi
 if command -v ausearch >/dev/null 2>&1; then
