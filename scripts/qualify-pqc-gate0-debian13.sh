@@ -3,6 +3,12 @@
 # Optional --restart explicitly restarts only euryphos-nats.service.
 set -Eeuo pipefail
 umask 077
+export LC_ALL=C
+
+if (( EUID != 0 )); then
+  echo "Run this collector as root so systemd, SELinux, process ownership and audit evidence are complete." >&2
+  exit 2
+fi
 
 SERVICE="euryphos-nats.service"
 CERT="/etc/euryphos/pki/services/nats-internal_service_server/tls.crt"
@@ -102,7 +108,7 @@ if systemctl show "$SERVICE" -p ActiveState -p SubState -p MainPID -p ExecMainSt
                  tolower($1)=="user" && $2=="nats" {u=1}
                  tolower($1)=="execstart" && index($0, "/opt/euryphos/components/nats/v2.15.3/nats-server")>0 {e=1}
                  END {exit !(a && b && u && e)}' "$OUT/nats-service-properties.txt"; then
-    pass "NATS unit runs the pinned binary as nats with only CAP_NET_BIND_SERVICE in its capability sets"
+    pass "NATS unit runs the pinned binary as nats with capability sets restricted to CAP_NET_BIND_SERVICE"
   else
     fail "NATS unit does not match the pinned binary, service account or least-privilege capability requirements"
   fi
@@ -184,8 +190,8 @@ else
   fail "configured NATS DNS SAN does not resolve"
 fi
 
+tls_verify_args=(-verify_return_error -verify_hostname "$EURYPHOS_NATS_DNS" -verifyCAfile "$EURYPHOS_NATS_CA_FILE" -purpose sslserver)
 if command -v timeout >/dev/null 2>&1; then
-  tls_verify_args=(-verify_return_error -verify_hostname "$EURYPHOS_NATS_DNS" -verifyCAfile "$EURYPHOS_NATS_CA_FILE" -purpose sslserver)
   if openssl list -tls1_3 -tls-groups 2>&1 | grep -qi "SecP384r1MLKEM1024"; then
     if timeout 12 openssl s_client -connect "${EURYPHOS_NATS_DNS}:443" -servername "$EURYPHOS_NATS_DNS" -tls1_3 -groups SecP384r1MLKEM1024 "${tls_verify_args[@]}" -brief </dev/null >"$OUT/tls13-probe.txt" 2>&1; then
       if grep -qi "Negotiated TLS1.3 group: SecP384r1MLKEM1024" "$OUT/tls13-probe.txt" && grep -q "Verification: OK" "$OUT/tls13-probe.txt"; then
@@ -217,17 +223,49 @@ fi
 
 if (( RESTART )); then
   note "Operator requested service restart; restarting only $SERVICE"
-  systemctl restart "$SERVICE"
-  for _ in $(seq 1 20); do
-    systemctl is-active --quiet "$SERVICE" && break
-    sleep 1
-  done
-  if systemctl is-active --quiet "$SERVICE"; then
-    pass "$SERVICE returned active after explicit restart"
-    capture post-restart-status systemctl status "$SERVICE" --no-pager || true
-    capture post-restart-listeners ss -lntp || true
-  else fail "$SERVICE did not return active after restart"; fi
-else note "Service restart not attempted (read-only evidence collection is incomplete for restart acceptance)"; fi
+  if systemctl restart "$SERVICE"; then
+    for _ in $(seq 1 20); do
+      systemctl is-active --quiet "$SERVICE" && break
+      sleep 1
+    done
+    if systemctl is-active --quiet "$SERVICE"; then
+      pass "$SERVICE returned active after explicit restart"
+      POST_RESTART_PID="$(systemctl show "$SERVICE" -p MainPID --value 2>/dev/null || true)"
+      if [[ "$POST_RESTART_PID" =~ ^[1-9][0-9]*$ ]] &&
+         ss -H -lntp | awk -v expected="${EURYPHOS_NATS_INGRESS_IP}:443" -v pid="pid=${POST_RESTART_PID}," '$4 == expected && index($0, pid)>0 && index($0, "nats-server")>0 { found=1 } END { exit !found }'; then
+        pass "post-restart NATS MainPID owns the dedicated TCP 443 listener"
+      else
+        fail "post-restart NATS process does not own the dedicated TCP 443 listener"
+      fi
+      if command -v timeout >/dev/null 2>&1; then
+        if timeout 12 openssl s_client -connect "${EURYPHOS_NATS_DNS}:443" -servername "$EURYPHOS_NATS_DNS" -tls1_3 -groups SecP384r1MLKEM1024 "${tls_verify_args[@]}" -brief </dev/null >"$OUT/tls13-post-restart.txt" 2>&1 &&
+           grep -qi "Negotiated TLS1.3 group: SecP384r1MLKEM1024" "$OUT/tls13-post-restart.txt" &&
+           grep -q "Verification: OK" "$OUT/tls13-post-restart.txt"; then
+          pass "post-restart TLS 1.3 hybrid group and peer identity verified"
+        else
+          fail "post-restart TLS 1.3 hybrid group or peer identity verification failed"
+        fi
+        if timeout 12 openssl s_client -connect "${EURYPHOS_NATS_DNS}:443" -servername "$EURYPHOS_NATS_DNS" -tls1_3 -groups secp384r1 "${tls_verify_args[@]}" -brief </dev/null >"$OUT/classical-only-post-restart.txt" 2>&1; then
+          fail "post-restart endpoint accepted classical-only secp384r1"
+        elif grep -Eqi 'alert handshake failure|alert number 40|no suitable key share' "$OUT/classical-only-post-restart.txt"; then
+          pass "post-restart classical-only secp384r1 was rejected by TLS handshake policy"
+        else
+          fail "post-restart classical-only probe did not produce a TLS handshake/key-share rejection"
+        fi
+      else
+        fail "timeout unavailable for post-restart TLS verification"
+      fi
+      capture post-restart-status systemctl status "$SERVICE" --no-pager || true
+      capture post-restart-listeners ss -lntp || true
+    else
+      fail "$SERVICE did not return active after restart"
+    fi
+  else
+    fail "systemctl could not restart $SERVICE"
+  fi
+else
+  note "Service restart not attempted (read-only evidence collection is incomplete for restart acceptance)"
+fi
 
 if grep -q '^FAIL' "$SUMMARY"; then
   note "Qualification result: NOT QUALIFIED; resolve failures and review raw evidence."
