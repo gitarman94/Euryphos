@@ -121,8 +121,10 @@ if [[ -n "${EURYPHOS_NATS_DNS:-}" ]]; then
     # identity checks. This must fail after the positive hybrid-only probe.
     if timeout 12 openssl s_client -connect "${EURYPHOS_NATS_DNS}:443" -servername "$EURYPHOS_NATS_DNS" -tls1_3 -groups secp384r1 "${tls_verify_args[@]}" -brief </dev/null >"$OUT/classical-only-probe.txt" 2>&1; then
       fail "endpoint accepted classical-only secp384r1; hybrid-only TLS policy is not enforced"
+    elif grep -Eqi 'alert handshake failure|alert number 40|no suitable key share' "$OUT/classical-only-probe.txt"; then
+      pass "classical-only secp384r1 rejected with a TLS handshake/key-share failure"
     else
-      pass "classical-only secp384r1 handshake rejected"
+      fail "classical-only probe did not produce an expected TLS handshake/key-share rejection; DNS, timeout or certificate errors are not accepted as downgrade proof"
     fi
   else
     fail "timeout unavailable; external TLS qualification could not run"
