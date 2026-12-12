@@ -42,7 +42,7 @@ The Master-to-NATS connection and NATS cluster links are separate traffic classe
 
 ### Profile S — single host, one NIC, one IP
 
-Master, NATS, and SQLite run on the same host. SQLite remains a local database file and has no network listener.
+Master, NATS, and the SQLite engine run on the same host. In compact mode SQLite is a local database file and has no network listener; an optional local Storage service API may be introduced without changing the storage contract.
 
 When both Master HTTPS and Agent WSS must be reachable on the same public IP and TCP 443, use an optional local or edge **Layer-4 TCP dispatcher with TLS ClientHello SNI inspection and TLS passthrough**:
 
@@ -58,7 +58,7 @@ This is **TCP routing with TLS passthrough**, not TLS inspection. It does reveal
 
 If a deployment policy prohibits even a TLS-passthrough dispatcher, the one-IP fallback is to assign TCP `:443` to Agent WSS and a configured nonstandard port (for example, 8443) to Master HTTPS, preserving the preferred corporate-firewall path for Agents. An operator may explicitly reverse that assignment when required. Do not silently insert TLS termination.
 
-Master-to-NATS uses a separate loopback NATS client endpoint with authenticated TLS/PQC. Loopback is a routing location, not a reason to disable encryption or peer authentication. SQLite stays local.
+Master-to-NATS uses a separate loopback NATS client endpoint with authenticated TLS/PQC. Loopback is a routing location, not a reason to disable encryption or peer authentication. The SQLite file stays on the local persistent disk of its owning process/service; Masters access a remote storage node only through the authenticated Storage API.
 
 ### Profile S2 — one NIC, multiple IP addresses
 
@@ -167,8 +167,8 @@ The installer should offer topology templates but must also allow advanced expli
 | Profile | Placement | Status / constraint |
 |---|---|---|
 | All-in-one | Master + local SQLite engine/Storage service + one NATS node on one host | Core small-deployment target. One public IP with both services on TCP 443 requires the optional TLS-passthrough dispatcher; alternatively use separate IPs or an explicit alternate port. |
-| Split broker | Master + SQLite Storage on one host; NATS on a separate host | Required deployment shape. Master-to-NATS uses an independently authenticated TLS/PQC private endpoint. |
-| Broker cluster | Master + SQLite Storage on one host; multiple NATS nodes form one logical cluster | Target scalable deployment. Each NATS node has its own persistent storage and node identity; cluster routes and JetStream replication/quorum must be configured and qualified. Do not share a JetStream store directory between nodes. |
+| Split broker | Master on one host; SQLite Storage may be co-located or on a dedicated storage host; NATS on a separate host | Target deployment shape. Master-to-NATS and Master-to-Storage use independent authenticated TLS/PQC endpoints where remote. |
+| Broker cluster | Master on one host; SQLite Storage co-located or on a dedicated storage host; multiple NATS nodes form one logical cluster | Target scalable deployment. Each NATS node has its own persistent storage and node identity; cluster routes and JetStream replication/quorum must be configured and qualified. Do not share a JetStream store directory between nodes. |
 | Dedicated networks | Master, SQLite Storage and one or more NATS nodes on separate hosts or role combinations, with dedicated Agent, service, cluster and management NICs/VLANs | Target large-deployment profile. Bind and route each traffic class explicitly and validate ingress and egress paths. |
 | Multiple independent broker clusters | One Master deployment connects to more than one logically isolated NATS cluster/pool | Advanced target, only after Server broker selection, subject/account authorization, Agent assignment, failover and cross-cluster isolation are implemented and tested. Do not represent unrelated standalone brokers as one cluster. |
 | Multiple active Masters | More than one Master application node serving one shared deployment | Target only after the shared SQLite Storage API supports concurrent Master clients, transaction isolation, idempotency and consistency, and the Master is qualified for multi-instance operation. One authoritative SQLite writer remains the initial model; active-active storage writers are not implied. |
@@ -217,11 +217,11 @@ Implement in this order:
 
 1. Versioned topology manifest, role assignment model, deterministic plan preview, preflight and conflict validation.
 2. Single-node all-in-one deployment, including optional TLS-passthrough ingress for one-IP TCP 443.
-3. Split deployment: Master + local SQLite on one node, standalone NATS on another, with authenticated hybrid TLS in both directions.
+3. Split deployment: Master and SQLite Storage may share a host or use a dedicated remote Storage node; standalone NATS runs on another node with authenticated hybrid TLS on each network leg.
 4. Multi-node NATS cluster installation, route identity, JetStream storage/replication and failure testing.
 5. Multi-NIC/VLAN binding, egress route selection, firewall isolation and path-failure qualification.
 6. Multiple independent NATS clusters only after Server/Agent broker-selection and isolation support is implemented.
-7. Multiple active Master nodes only after a separately approved shared datastore and consistency/HA design. The SQLite-only deployment must continue to use one active Master.
+7. Multiple active Master nodes only after the remote SQLite Storage API supports multi-client transactions, idempotency and consistency, and the Master is proven safe for multiple instances. The initial embedded/local SQLite mode remains single-Master.
 
 The installer must hide or clearly mark unsupported combinations rather than generating a configuration that appears deployable but cannot operate safely. A topology may be represented in the planning model before its execution adapter is available, but Setup must label it **not yet supported** and refuse to apply it.
 
