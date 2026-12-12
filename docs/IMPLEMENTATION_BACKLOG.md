@@ -782,7 +782,7 @@ Acceptance requires supported-platform interoperability, protocol downgrade reje
 - [ ] On a single public IP, configure optional Layer-4 SNI-based TLS passthrough for Master HTTPS and Agent WSS on TCP 443. Do not terminate TLS or modify the stream. If SNI routing is unavailable, require distinct IPs or an alternate port.
 
 ### P0/P1 — activation and qualification
-- [ ] Activate NATS cluster connectivity and health before configuring Master-to-NATS; initialize/verify SQLite before Master activation; expose Agent endpoints only after broker TLS, identity and routing have passed checks.
+- [ ] Activate NATS cluster connectivity and health before configuring Master-to-NATS; initialize/verify the SQLite engine or SQLite Storage service (local or remote only when the remote service/API is implemented and qualified) before Master activation; expose Agent endpoints only after broker TLS, identity and routing have passed checks.
 - [ ] Verify every network leg negotiates its approved TLS 1.3 hybrid profile and exact service identity; preserve Agent device-certificate mTLS and reject unapproved interception.
 - [ ] Test partial failure and rollback at every stage, host reboot, NIC loss, route failover, DNS changes, broker node loss, reconnect storms, JetStream quorum and durable-message recovery.
 - [ ] Do not mark deployment Ready or claim HA when any role is unsupported, any cluster lacks required quorum, or any security/health check failed. Clearly label planned but unimplemented topology templates as unavailable and refuse Apply.
