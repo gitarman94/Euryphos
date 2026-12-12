@@ -134,7 +134,6 @@ func TestNewTLSConfigSupportsDedicatedNATSAuthResponderIdentity(t *testing.T) {
 	}
 }
 
-
 func TestInspectNATSNegotiatedTLSStateRequiresHybridProfileAndBrokerIdentity(t *testing.T) {
 	chain, _ := makeValidBrokerChain(t, "deployment-01", "nats-01")
 	brokerURI := "spiffe://euryphos/deployment-01/nats-01/nats"
