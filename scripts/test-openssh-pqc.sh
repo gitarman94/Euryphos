@@ -85,7 +85,6 @@ PermitRootLogin yes
 AllowUsers ${ssh_user}
 AuthorizedKeysFile ${work}/authorized_keys
 StrictModes no
-UsePAM no
 AllowTcpForwarding no
 AllowAgentForwarding no
 X11Forwarding no
@@ -94,6 +93,8 @@ PidFile ${work}/sshd.pid
 LogLevel VERBOSE
 EOF
 
+: >"${work}/sshd.log"
+chmod 0600 "${work}/sshd.log"
 sudo "${sshd}" -t -f "${work}/sshd_config"
 # A root-owned launcher records the exact child PID for deterministic cleanup.
 sudo bash -c '
