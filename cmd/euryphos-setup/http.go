@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -79,8 +80,73 @@ type setupPlanDigestPayload struct {
 	Profile         string      `json:"profile"`
 	SourceCommit    string      `json:"source_commit"`
 	InstallerSHA256 string      `json:"installer_sha256"`
+	ManagementHTTPSListen string `json:"management_https_listen"`
 	Target          targetState `json:"target"`
 	Actions         []string    `json:"actions"`
+}
+
+// normalizeManagementHTTPSListenAddress validates the IPv4-only management
+// listener contract used by the current TCP4 Server build.
+func normalizeManagementHTTPSListenAddress(raw string) (string, int, error) {
+	if strings.TrimSpace(raw) != raw || raw == "" {
+		return "", 0, errors.New("enter an explicit Master HTTPS IPv4 address and TCP port")
+	}
+	host, portText, err := net.SplitHostPort(raw)
+	if err != nil {
+		return "", 0, errors.New("Master HTTPS bind must be an IPv4 address followed by a port, for example 192.0.2.10:443")
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || ip.To4() == nil {
+		return "", 0, errors.New("Master HTTPS bind must use a numeric IPv4 address; this build uses TCP4")
+	}
+	if !ip.IsGlobalUnicast() && !ip.IsLoopback() {
+		return "", 0, errors.New("Master HTTPS bind must be a specific unicast IPv4 address")
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil || port < 1 || port > 65535 || port == 80 {
+		return "", 0, errors.New("Master HTTPS bind must use a valid TCP port from 1 to 65535 other than port 80")
+	}
+	return net.JoinHostPort(ip.To4().String(), strconv.Itoa(port)), port, nil
+}
+
+// validateTargetManagementHTTPSBind proves the selected IPv4 is assigned to
+// the remote target and the exact IP:port is available before Setup approves
+// an installation. It does not alter remote host state.
+func validateTargetManagementHTTPSBind(client *ssh.Client, useSudo bool, address string) error {
+	normalized, port, err := normalizeManagementHTTPSListenAddress(address)
+	if err != nil {
+		return err
+	}
+	host, _, _ := net.SplitHostPort(normalized)
+	prefix := ""
+	if useSudo {
+		prefix = "sudo -n "
+	}
+	script := \`set -eu
+host="$1"
+port="$2"
+command -v ip >/dev/null 2>&1 || { echo "iproute2 is required for management bind preflight" >&2; exit 40; }
+command -v ss >/dev/null 2>&1 || { echo "iproute2 ss is required for management bind preflight" >&2; exit 41; }
+ip -o -4 address show | awk -v wanted="$host" '{split($4, pair, "/"); if (pair[1] == wanted) found=1} END {exit !found}' || {
+  echo "Selected Master HTTPS IPv4 address is not assigned to a target network interface" >&2
+  exit 42
+}
+listeners="$(ss -H -ltn4 "sport = :$port")"
+if printf '%s\\n' "$listeners" | awk -v exact="$host:$port" -v wildcard="0.0.0.0:$port" '$4 == exact || $4 == wildcard {found=1} END {exit !found}'; then
+  echo "Selected Master HTTPS IP:port is already occupied" >&2
+  exit 43
+fi
+printf 'management-bind-ready\\n'\`
+	command := prefix + "bash -s -- " + strconv.Quote(host) + " " + strconv.Quote(strconv.Itoa(port)) +
+		" <<'EURYPHOS_MANAGEMENT_BIND_PREFLIGHT'\\n" + script + "\\nEURYPHOS_MANAGEMENT_BIND_PREFLIGHT"
+	output, err := remoteOutput(client, command)
+	if err != nil {
+		return fmt.Errorf("Master HTTPS bind preflight failed: %w", err)
+	}
+	if strings.TrimSpace(output) != "management-bind-ready" {
+		return errors.New("target returned an invalid Master HTTPS bind preflight result")
+	}
+	return nil
 }
 
 // remoteMasterHTTPSCommand builds a root-executed command on the already
