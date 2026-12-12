@@ -375,3 +375,12 @@ This decision supersedes any earlier Gate 0 suggestion to insert HAProxy or anot
 6. Document that PQC protects hybrid key establishment against relevant cryptanalytic threats, while authenticated TLS trust and endpoint identity checks protect against MITM. A fully compromised trusted endpoint, trust anchor or explicitly authorized inspection proxy remains inside the trust boundary.
 
 **Ordering:** Add trust-store and MITM inventory to Gate 0 now. Gate 0 cannot close until the default trust model and interception threat tests are specified. Enterprise inspection support is a separate design/implementation item and must not delay direct PQC transport proof; it remains disabled by default until qualified.
+
+
+### Current continuation — Gate 0 direct WSS topology decision
+
+The Gate 1 negotiated-TLS implementation is now covered by passing current-head CI on draft Server PR #185 and Agent PR #81, including the pinned NATS v2.15.3 live Agent bootstrap/reconnect integration. Both PRs remain draft/unmerged because Gate 0 is still open.
+
+I added [PQC_GATE0_TOPOLOGY_DECISION.md](PQC_GATE0_TOPOLOGY_DECISION.md) to record the source-verified listener conflict and the viable direct-NATS-termination layouts. It recommends (but does not select) two stable IP addresses on the co-located Debian host: Master HTTPS on IP A:443 and NATS WSS on IP B:443. This preserves direct NATS TLS termination and standard port 443 without introducing a reverse proxy. No implementation change to listener addresses, DNS SANs, systemd capabilities or SELinux policy is authorized until the owner confirms the layout, IPs and broker DNS FQDN.
+
+**Next action:** obtain the topology decision, then implement the selected Setup/NATS certificate/listener/systemd/SELinux changes with overlap validation and rollback tests. Gate 0 remains open pending disposable-host evidence, the classical-crypto exception register and explicit endpoint-profile approval.
