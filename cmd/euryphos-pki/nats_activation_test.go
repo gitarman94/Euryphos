@@ -8,7 +8,7 @@ import (
 )
 
 func TestDecodeNATSActivationRequestRequiresIdentityAndFingerprint(t *testing.T) {
-	valid := `{"identity":{"purpose":"internal_service_server","service":"nats","deployment_id":"deployment-01","node_id":"master-01","ip_addresses":["127.0.0.1"]},"confirm_fingerprint":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`
+	valid := `{"identity":{"purpose":"internal_service_server","service":"nats","deployment_id":"deployment-01","node_id":"master-01","dns_names":["nats.example.test"],"ip_addresses":["127.0.0.1","192.0.2.20"]},"confirm_fingerprint":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`
 	var request natsActivationRequest
 	if err := decodeNATSActivationRequest(strings.NewReader(valid), &request); err != nil {
 		t.Fatal(err)
@@ -19,7 +19,7 @@ func TestDecodeNATSActivationRequestRequiresIdentityAndFingerprint(t *testing.T)
 }
 
 func TestDecodeNATSActivationRequestRejectsUnknownAndTrailingFields(t *testing.T) {
-	validIdentity := `{"purpose":"internal_service_server","service":"nats","deployment_id":"deployment-01","node_id":"master-01","ip_addresses":["127.0.0.1"]}`
+	validIdentity := `{"purpose":"internal_service_server","service":"nats","deployment_id":"deployment-01","node_id":"master-01","dns_names":["nats.example.test"],"ip_addresses":["127.0.0.1","192.0.2.20"]}`
 	validFingerprint := `"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"`
 	cases := []string{
 		`{"identity":` + validIdentity + `,"confirm_fingerprint":` + validFingerprint + `,"unexpected":true}`,
