@@ -8,7 +8,7 @@ readonly archive="openssh-${version}.tar.gz"
 readonly expected_sha256="a9dc9565dffe8640f64d863cd29a32bc4a3dbdec0566a7fc44c5d6ee767d5f39"
 readonly source_url="https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/${archive}"
 readonly work="$(mktemp -d)"
-ssh_user="euryphos-pqc-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \\n')"
+ssh_user="euryphos-pqc-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
 ssh_user_created=0
 sshd_launcher_pid=""
 sshd_child_pid=""
@@ -96,7 +96,7 @@ if [[ -z "${test_password_hash}" ]]; then
 fi
 sudo useradd --user-group --create-home --shell /bin/bash "${ssh_user}"
 ssh_user_created=1
-printf '%s:%s\\n' "${ssh_user}" "${test_password_hash}" | sudo chpasswd --encrypted
+printf '%s:%s\n' "${ssh_user}" "${test_password_hash}" | sudo chpasswd --encrypted
 unset test_password_hash
 sudo install -d -o "${ssh_user}" -g "${ssh_user}" -m 0700 "/home/${ssh_user}/.ssh"
 
