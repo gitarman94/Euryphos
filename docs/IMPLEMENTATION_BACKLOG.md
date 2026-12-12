@@ -724,6 +724,34 @@ Acceptance requires supported-platform interoperability, protocol downgrade reje
 **Ordering:** Add trust-store and MITM inventory to Gate 0 now. Gate 0 cannot close until the default trust model and interception threat tests are specified. Enterprise inspection support is a separate design/implementation item and must not delay direct PQC transport proof; it remains disabled by default until qualified.
 
 
-### PQC Gate 0 — direct NATS WSS TCP 443 topology decision
+## PQC Gate 0 — topology-neutral network endpoint architecture
 
-A source-verified decision record now exists at [docs/PQC_GATE0_TOPOLOGY_DECISION.md](PQC_GATE0_TOPOLOGY_DECISION.md). The current co-located reference profile has Master HTTPS defaulting to wildcard `0.0.0.0:443`, while generated NATS WSS remains loopback `127.0.0.1:4223`; direct NATS TLS termination on public TCP 443 cannot be enabled until listener ownership is non-overlapping. The recommended candidate is two stable host IPs: Master HTTPS IP A:443 and NATS WSS IP B:443, with NATS DNS SAN, minimal systemd `CAP_NET_BIND_SERVICE`, and narrowly scoped SELinux TCP 443 permission. This is not owner-approved. Do not implement or infer addresses/DNS until the owner confirms layout A/B/C, both bind IPs where applicable, broker DNS FQDN, and whether TCP 443 is mandatory. Once selected, implement Setup validation, certificate SAN provisioning, NATS listener rendering, least-privilege systemd/SELinux changes, rollback tests and disposable Debian 13 runtime evidence. Gate 0 remains open.
+**Owner direction:** Support one-machine/one-NIC/one-IP installations through large, multi-NIC, VLAN-separated and clustered deployments. The detailed requirements and acceptance evidence are in [PQC_GATE0_TOPOLOGY_DECISION.md](PQC_GATE0_TOPOLOGY_DECISION.md). This supersedes the earlier A/B/C proposal and its assumption that a co-located host must have two stable IPs.
+
+### P0 — endpoint configuration model
+- [ ] Model Agent WSS, Master HTTPS, Master-to-NATS, NATS cluster/route, and administration/monitoring as separate logical endpoints.
+- [ ] Separate bind address/interface from advertised DNS name/URL. Configure ports, TLS profile, trust, service identity, client authentication, authorization, and firewall exposure per endpoint.
+- [ ] Support IPv4/IPv6, one or multiple IPs per NIC, multiple NICs, VLANs, and OS-managed bonding/routing without requiring a fixed NIC count.
+- [ ] Add conflict validation for wildcard listeners, overlapping address/port pairs, duplicate SNI routes, invalid advertised identities, and unintended public exposure.
+- [ ] Keep Agent WSS and Master HTTPS on TCP 443 by default where addresses permit. Do not impose a mandatory 8443 internal port or second NIC/IP.
+
+### P0 — small deployment qualification
+- [ ] One NIC / multiple IPs: prove direct Master HTTPS IP:443 and NATS WSS IP:443 listeners.
+- [ ] One NIC / one IP: prove optional TCP/TLS-passthrough SNI dispatch on public :443 to independent Master and NATS TLS backends. Dispatcher must forward bytes without TLS termination, certificate substitution, plaintext inspection, or unapproved protocol modification.
+- [ ] Provide the alternate-port fallback only for deployments that prohibit a passthrough dispatcher.
+- [ ] Prove Master-to-NATS uses a separate authenticated TLS/PQC endpoint even when both services share a host; keep SQLite local.
+
+### P1 — large and clustered deployment qualification
+- [ ] Support explicit binding and egress routing/source-address constraints for dedicated Agent, Master-to-NATS, cluster, and management network paths.
+- [ ] Test VLAN/firewall separation, asymmetric routing, NIC loss, route failover, and restart/reboot persistence.
+- [ ] Qualify NATS cluster links with their own private endpoint, trust/identity policy, and required hybrid TLS negotiation; never advertise cluster endpoints to Agents.
+- [ ] Qualify multi-node Agent endpoint discovery, load balancing/passthrough routing, reconnect storms, durable messaging and recovery before claiming HA or scale.
+
+### Security and release gates
+- [ ] Preserve TLS 1.3 hybrid PQC negotiation, exact peer identity, Euryphos trust policy, certificate revocation checks and Agent device-certificate mTLS on every applicable link.
+- [ ] Reject classical-only negotiation, downgrade, wrong SAN/SPIFFE identity, untrusted/substituted CA and unintended TLS termination.
+- [ ] Keep enterprise inspection disabled by default; any exception requires its own approved design and audit model.
+- [ ] Verify least-privilege systemd capabilities, narrowly scoped SELinux policy, firewall exposure, configuration rollback and disposable Debian 13 runtime evidence.
+- [ ] Do not migrate NKEY/JWT, XKey, device certificates, trust anchors, CA hierarchy or stored keys as part of the topology work.
+
+**Ordering:** Configuration model and validator → single-IP passthrough proof → one-NIC/multiple-IP proof → multi-NIC routing/isolation → NATS cluster proof. Gate 0 remains open until runtime evidence is captured; CI alone does not close it.
