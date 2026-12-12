@@ -72,9 +72,9 @@ func runActivateNATS(args []string) error {
 	if err := identity.Validate(); err != nil {
 		return fmt.Errorf("validate NATS server identity: %w", err)
 	}
-	if identity.Purpose != pki.PurposeInternalServiceServer || identity.Service != "nats" ||
-		len(identity.DNSNames) != 0 || len(identity.IPAddresses) != 1 || identity.IPAddresses[0] != "127.0.0.1" {
-		return errors.New("NATS activation requires the nats server identity with exactly the 127.0.0.1 IP SAN")
+	websocketListenAddress, err := validateNATSIngressPlacement(identity)
+	if err != nil {
+		return fmt.Errorf("validate direct NATS Agent ingress placement: %w", err)
 	}
 
 	store, err := systemStore()
@@ -164,8 +164,8 @@ func runActivateNATS(args []string) error {
 	if err != nil { return fmt.Errorf("read protected NATS auth-callout issuer: %w", err) }
 	authXKeyPublicKey, err := loadNATSAuthEncryptionPublicKey(store)
 	if err != nil { return fmt.Errorf("read protected NATS auth-callout encryption key: %w", err) }
-	expectedConfig, err := natsconfig.RenderValidated(
-		identity.DeploymentID, identity.NodeID,
+	expectedConfig, err := natsconfig.RenderValidatedForIngress(
+		identity,
 		serverCertificate, serverKey,
 		clientCertificate, clientKey,
 		authCertificate, authKey,
