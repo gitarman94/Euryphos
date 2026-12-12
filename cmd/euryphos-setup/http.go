@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -65,6 +66,7 @@ type setupPlan struct {
 	Profile         string      `json:"profile"`
 	SourceCommit    string      `json:"source_commit"`
 	InstallerSHA256 string      `json:"installer_sha256"`
+	ManagementHTTPSListen string `json:"management_https_listen"`
 	Target          targetState `json:"target"`
 	Actions         []string    `json:"actions"`
 	targetRef       *targetConnection
@@ -78,8 +80,75 @@ type setupPlanDigestPayload struct {
 	Profile         string      `json:"profile"`
 	SourceCommit    string      `json:"source_commit"`
 	InstallerSHA256 string      `json:"installer_sha256"`
+	ManagementHTTPSListen string `json:"management_https_listen"`
 	Target          targetState `json:"target"`
 	Actions         []string    `json:"actions"`
+}
+
+// normalizeManagementHTTPSListenAddress validates the IPv4-only management
+// listener contract used by the current TCP4 Server build.
+func normalizeManagementHTTPSListenAddress(raw string) (string, int, error) {
+	if strings.TrimSpace(raw) != raw || raw == "" {
+		return "", 0, errors.New("enter an explicit Master HTTPS IPv4 address and TCP port")
+	}
+	host, portText, err := net.SplitHostPort(raw)
+	if err != nil {
+		return "", 0, errors.New("Master HTTPS bind must be an IPv4 address followed by a port, for example 192.0.2.10:443")
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || ip.To4() == nil {
+		return "", 0, errors.New("Master HTTPS bind must use a numeric IPv4 address; this build uses TCP4")
+	}
+	if !ip.IsGlobalUnicast() && !ip.IsLoopback() {
+		return "", 0, errors.New("Master HTTPS bind must be a specific unicast IPv4 address")
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil || port < 1 || port > 65535 || port == 80 {
+		return "", 0, errors.New("Master HTTPS bind must use a valid TCP port from 1 to 65535 other than port 80")
+	}
+	return net.JoinHostPort(ip.To4().String(), strconv.Itoa(port)), port, nil
+}
+
+const managementBindPreflightScript = `set -eu
+host="$1"
+port="$2"
+command -v ip >/dev/null 2>&1 || { echo "iproute2 is required for management bind preflight" >&2; exit 40; }
+command -v ss >/dev/null 2>&1 || { echo "iproute2 ss is required for management bind preflight" >&2; exit 41; }
+ip -o -4 address show | awk -v wanted="$host" '{split($4, pair, "/"); if (pair[1] == wanted) found=1} END {exit !found}' || {
+  echo "Selected Master HTTPS IPv4 address is not assigned to a target network interface" >&2
+  exit 42
+}
+listeners="$(ss -H -ltn4 "sport = :$port")"
+if printf '%s\n' "$listeners" | awk -v exact="$host:$port" -v wildcard="0.0.0.0:$port" '$4 == exact || $4 == wildcard {found=1} END {exit !found}'; then
+  echo "Selected Master HTTPS IP:port is already occupied" >&2
+  exit 43
+fi
+printf 'management-bind-ready\n'`
+
+// validateTargetManagementHTTPSBind proves the selected IPv4 is assigned to
+// the remote target and the exact IP:port is available before Setup approves
+// an installation. It does not alter remote host state.
+func validateTargetManagementHTTPSBind(client *ssh.Client, useSudo bool, address string) error {
+	normalized, port, err := normalizeManagementHTTPSListenAddress(address)
+	if err != nil {
+		return err
+	}
+	host, _, _ := net.SplitHostPort(normalized)
+	prefix := ""
+	if useSudo {
+		prefix = "sudo -n "
+	}
+	script := managementBindPreflightScript
+	command := prefix + "bash -s -- " + strconv.Quote(host) + " " + strconv.Quote(strconv.Itoa(port)) +
+		" <<'EURYPHOS_MANAGEMENT_BIND_PREFLIGHT'\n" + script + "\nEURYPHOS_MANAGEMENT_BIND_PREFLIGHT"
+	output, err := remoteOutput(client, command)
+	if err != nil {
+		return fmt.Errorf("Master HTTPS bind preflight failed: %w", err)
+	}
+	if strings.TrimSpace(output) != "management-bind-ready" {
+		return errors.New("target returned an invalid Master HTTPS bind preflight result")
+	}
+	return nil
 }
 
 // remoteMasterHTTPSCommand builds a root-executed command on the already
@@ -94,7 +163,8 @@ read_setting() {
 }
 server_name="$(read_setting EURYPHOS_HTTPS_SERVER_NAME)"
 listen_addr="$(read_setting EURYPHOS_HTTPS_LISTEN)"
-listen_addr="${listen_addr:-0.0.0.0:443}"
+[ -n "$listen_addr" ] || { echo "Configured Master HTTPS bind address is missing" >&2; exit 40; }
+bind_host="${listen_addr%:*}"
 https_port="${listen_addr##*:}"
 case "$server_name" in ""|*[!A-Za-z0-9.:-]*) echo "Invalid configured HTTPS server name" >&2; exit 41 ;; esac
 case "$https_port" in ""|*[!0-9]*) echo "Invalid configured HTTPS listener port" >&2; exit 42 ;; esac
@@ -107,7 +177,7 @@ trap 'rm -f "$trust_bundle"' EXIT HUP INT TERM
 [ -s "$trust_bundle" ] || { echo "Master HTTPS trust material is unavailable" >&2; exit 44; }
 chmod 0600 "$trust_bundle"
 case "$server_name" in *:*) url_host="[$server_name]" ;; *) url_host="$server_name" ;; esac
-connect_to="$url_host:$https_port:127.0.0.1:$https_port"
+connect_to="$url_host:$https_port:$bind_host:$https_port"
 export trust_bundle https_port url_host connect_to
 ` + curlCommand
 	quoted := strings.ReplaceAll(script, "'", "'\\''")
@@ -119,7 +189,7 @@ func calculateSetupPlanDigest(plan *setupPlan) (string, error) {
 	payload := setupPlanDigestPayload{
 		ID: plan.ID, CreatedAt: plan.CreatedAt, ExpiresAt: plan.ExpiresAt,
 		Profile: plan.Profile, SourceCommit: plan.SourceCommit,
-		InstallerSHA256: plan.InstallerSHA256, Target: plan.Target,
+		InstallerSHA256: plan.InstallerSHA256, ManagementHTTPSListen: plan.ManagementHTTPSListen, Target: plan.Target,
 		Actions: plan.Actions,
 	}
 	encoded, err := json.Marshal(payload)
@@ -384,8 +454,14 @@ func (a *setupApp) createExistingDeploymentPlan(w http.ResponseWriter, r *http.R
 func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Profile string `json:"profile"`
+		ManagementHTTPSListen string `json:"management_https_listen"`
 	}
 	if !decodeSetupJSON(w, r, &req) {
+		return
+	}
+	managementHTTPSListen, managementPort, err := normalizeManagementHTTPSListenAddress(req.ManagementHTTPSListen)
+	if err != nil {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": err.Error()})
 		return
 	}
 	if req.Profile != "basic" {
@@ -401,7 +477,7 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 	target := a.target
 	if target == nil || target.client == nil || !target.state.Connected {
 		a.mu.Unlock()
-		writeSetup(w, http.StatusConflict, apiResponse{"error": "connect and verify a remote Debian 13 host first"})
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "connect and verify a supported remote Linux host first"})
 		return
 	}
 	if target.state.ExistingInstallation {
@@ -439,6 +515,13 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
 		return
 	}
+	if err := validateTargetManagementHTTPSBind(target.client, target.useSudo, managementHTTPSListen); err != nil {
+		a.setError(err)
+		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
+		return
+	}
+	refreshed.HTTPSPort = managementPort
+	refreshed.HTTPSPortAvailable = true
 	if err := validateBasicInstallTarget(refreshed); err != nil {
 		a.setError(err)
 		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
@@ -451,6 +534,19 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var mirrorAction, packageAction string
+	switch refreshed.PackageManager {
+	case "apt":
+		mirrorAction = "Verify the configured APT repositories by downloading and validating signed package indexes into isolated temporary state/cache directories."
+		packageAction = "Refresh APT indexes and install ca-certificates, curl, jq, sqlite3, util-linux, iproute2 and the Debian Go toolchain using the configured APT sources."
+	case "dnf":
+		mirrorAction = "Verify the configured DNF repositories by refreshing signed metadata in isolated temporary cache/state directories with GPG checking enabled."
+		packageAction = "Install ca-certificates, curl, jq, sqlite, util-linux, iproute, required SELinux tools and the Go toolchain from the configured DNF repositories with GPG checking enabled."
+	default:
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the inspected target package manager is not supported for clean installation"})
+		return
+	}
+
 	created := time.Now().UTC()
 	plan := &setupPlan{
 		ID: hex.EncodeToString(idBytes),
@@ -459,13 +555,14 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 		Profile: "basic",
 		SourceCommit: sha,
 		InstallerSHA256: hex.EncodeToString(installerHash[:]),
+		ManagementHTTPSListen: managementHTTPSListen,
 		Target: refreshed,
 		Actions: []string{
 			"Use the already verified SSH host identity and the connected root/non-interactive-sudo account.",
-			"Verify all configured Debian APT mirrors by downloading signed repository indexes into a temporary isolated index/cache directory, then remove that temporary state.",
-			"During installation, refresh the system package indexes and install ca-certificates, curl, jq, sqlite3, util-linux and the Debian Go toolchain using the configured APT sources.",
+			mirrorAction,
+			packageAction,
 			"Download the Euryphos source archive at commit "+sha+" and build the Linux "+refreshed.Architecture+" Master binary.",
-			"Install the Euryphos systemd service and protected server configuration on this host.",
+			"Bind Master HTTPS to "+managementHTTPSListen+" and install the systemd service with protected server configuration on this host.",
 			"Initialize or preserve the local SQLite database and create/preserve the Master deployment manifest.",
 			"Start or restart the Master service and verify the local API health endpoint over certificate-verified HTTPS on its configured server name and port.",
 			"Return to Setup to create the first primary administrator through the SSH-protected localhost bootstrap endpoint.",
@@ -564,6 +661,17 @@ func (a *setupApp) install(w http.ResponseWriter, r *http.Request) {
 		writeSetup(w, http.StatusBadGateway, apiResponse{"error": err.Error()})
 		return
 	}
+	if err := validateTargetManagementHTTPSBind(target.client, target.useSudo, plan.ManagementHTTPSListen); err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
+		return
+	}
+	_, managementPort, err := normalizeManagementHTTPSListenAddress(plan.ManagementHTTPSListen)
+	if err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the stored plan contains an invalid Master HTTPS bind address"})
+		return
+	}
+	refreshed.HTTPSPort = managementPort
+	refreshed.HTTPSPortAvailable = true
 	if err := validateBasicInstallTarget(refreshed); err != nil {
 		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
 		return
@@ -878,7 +986,7 @@ func (a *setupApp) executeInitialInstall(ctx context.Context, plan *setupPlan) e
 	}
 
 	command := "chmod 700 " + tempName + " && "
-	prefix := "env EURYPHOS_SOURCE_BUILD=1 EURYPHOS_SOURCE_SHA=" + sha + " bash " + tempName + " install"
+	prefix := "env EURYPHOS_SOURCE_BUILD=1 EURYPHOS_SOURCE_SHA=" + sha + " EURYPHOS_HTTPS_LISTEN=" + plan.ManagementHTTPSListen + " bash " + tempName + " install"
 	if useSudo {
 		command += "sudo -n " + prefix
 	} else {

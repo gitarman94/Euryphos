@@ -25,6 +25,39 @@ import (
 	"github.com/nats-io/nkeys"
 )
 
+func testDirectIngressIPv4(t *testing.T) net.IP {
+	t.Helper()
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		t.Fatalf("enumerate test network interfaces: %v", err)
+	}
+	for _, iface := range interfaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addresses, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, address := range addresses {
+			var candidate net.IP
+			switch value := address.(type) {
+			case *net.IPNet:
+				candidate = value.IP
+			case *net.IPAddr:
+				candidate = value.IP
+			}
+			ip := candidate.To4()
+			if ip == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsMulticast() || ip.IsUnspecified() || !ip.IsGlobalUnicast() {
+				continue
+			}
+			return append(net.IP(nil), ip...)
+		}
+	}
+	t.Fatal("no usable non-loopback IPv4 interface is available for direct NATS WSS integration")
+	return nil
+}
+
 func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 	binary := os.Getenv("EURYPHOS_NATS_SERVER_BIN")
 	if binary == "" {
@@ -54,14 +87,17 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 	}
 
 	const deploymentID, nodeID = "integration-deployment", "master-01"
+	const agentWSSServerName = "nats.integration.test"
 	const testBootstrapToken = "Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb1"
 	const inboxPrefix = "_INBOX.EURY.00112233445566778899aabbccddeeff"
+	ingressIP := testDirectIngressIPv4(t)
 	serverIdentity := pki.Identity{
 		Purpose: pki.PurposeInternalServiceServer,
 		Service: "nats",
 		DeploymentID: deploymentID,
 		NodeID: nodeID,
-		IPAddresses: []string{"127.0.0.1"},
+		DNSNames: []string{agentWSSServerName},
+		IPAddresses: []string{"127.0.0.1", ingressIP.String()},
 	}
 	serverRequest, err := pki.GenerateServiceCSR(serverIdentity)
 	if err != nil {
@@ -149,16 +185,16 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 	if err := listener.Close(); err != nil {
 		t.Fatal(err)
 	}
-	websocketListener, err := net.Listen("tcp", "127.0.0.1:0")
+	websocketListener, err := net.Listen("tcp4", net.JoinHostPort(ingressIP.String(), "0"))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("reserve direct Agent WSS listener on %s: %v", ingressIP, err)
 	}
 	websocketPort := websocketListener.Addr().(*net.TCPAddr).Port
 	if err := websocketListener.Close(); err != nil {
 		t.Fatal(err)
 	}
 	serverURL := fmt.Sprintf("tls://127.0.0.1:%d", port)
-	websocketURL := fmt.Sprintf("wss://127.0.0.1:%d", websocketPort)
+	websocketURL := fmt.Sprintf("wss://%s:%d", ingressIP.String(), websocketPort)
 	authIssuerKey, err := nkeys.CreateAccount()
 	if err != nil {
 		t.Fatal(err)
@@ -177,8 +213,12 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rendered, err := natsconfig.RenderValidated(
-		deploymentID, nodeID, serverChain, serverRequest.PrivateKeyPEM,
+	wssListenAddress, err := natsconfig.AgentWSSListenAddress(serverIdentity)
+	if err != nil {
+		t.Fatalf("derive direct Agent WSS listen address: %v", err)
+	}
+	rendered, err := natsconfig.RenderValidatedForIngress(
+		serverIdentity, serverChain, serverRequest.PrivateKeyPEM,
 		clientChain, clientRequest.PrivateKeyPEM,
 		authChain, authRequest.PrivateKeyPEM,
 		root.CertificatePEM, authIssuerPublicKey, authXKeyPublic, now,
@@ -188,7 +228,7 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 	}
 	config := string(rendered)
 	config = strings.Replace(config, `listen: "127.0.0.1:4222"`, `listen: "127.0.0.1:`+strconv.Itoa(port)+`"`, 1)
-	config = strings.Replace(config, `listen: "127.0.0.1:4223"`, `listen: "127.0.0.1:`+strconv.Itoa(websocketPort)+`"`, 1)
+	config = strings.Replace(config, "listen: \""+wssListenAddress+"\"", "listen: \""+net.JoinHostPort(ingressIP.String(), strconv.Itoa(websocketPort))+"\"", 1)
 	config = strings.ReplaceAll(config,
 		`cert_file: "/etc/euryphos/pki/services/nats-internal_service_server/tls.crt"`,
 		"cert_file: "+strconv.Quote(serverCertPath))
@@ -245,7 +285,7 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 	}
 	deadline = time.Now().Add(5 * time.Second)
 	for {
-		probe, dialErr := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", websocketPort), 100*time.Millisecond)
+		probe, dialErr := net.DialTimeout("tcp4", net.JoinHostPort(ingressIP.String(), strconv.Itoa(websocketPort)), 100*time.Millisecond)
 		if dialErr == nil {
 			_ = probe.Close()
 			break
@@ -442,6 +482,7 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 	// Agent bootstrap deliberately sends no client certificate. Server TLS
 	// authentication remains active through the verified CA and URI checks.
 	agentTLSConfig := tlsConfig.Clone()
+	agentTLSConfig.ServerName = agentWSSServerName
 	agentTLSConfig.Certificates = nil
 	websocketConnection, err := nats.Connect(
 		websocketURL,
@@ -463,6 +504,21 @@ func TestConnectAndProbeAgainstPinnedNATSServer(t *testing.T) {
 	}
 	if websocketTLSState.Version != tls.VersionTLS13 || websocketTLSState.CurveID != tls.SecP384r1MLKEM1024 {
 		t.Fatalf("WSS negotiated TLS 0x%04x/%s; want TLS 1.3/P-384+ML-KEM-1024", websocketTLSState.Version, websocketTLSState.CurveID)
+	}
+
+	// The live broker must reject a classical-only TLS 1.3 peer on its direct
+	// WSS listener rather than negotiating a silent classical fallback.
+	classicalOnly := &tls.Config{
+		MinVersion: tls.VersionTLS13,
+		MaxVersion: tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.CurveP384, tls.CurveP521, tls.X25519, tls.CurveP256},
+		RootCAs: agentTLSConfig.RootCAs,
+		ServerName: agentWSSServerName,
+	}
+	classicalConnection, classicalErr := tls.Dial("tcp4", net.JoinHostPort(ingressIP.String(), strconv.Itoa(websocketPort)), classicalOnly)
+	if classicalErr == nil {
+		_ = classicalConnection.Close()
+		t.Fatal("direct NATS WSS listener accepted a classical-only TLS 1.3 client")
 	}
 	reply, err := websocketConnection.Request(natsconfig.BootstrapSubject, []byte("enroll"), 2*time.Second)
 	if err != nil {

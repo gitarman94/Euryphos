@@ -13,6 +13,7 @@ func TestEmbeddedExistingDeploymentRemoteScriptsPassBashSyntax(t *testing.T) {
 	}
 	scripts := map[string]string{
 		"target package preflight": targetPreflightScript,
+		"management HTTPS bind preflight": managementBindPreflightScript,
 		"same-host backup verification": existingOperationBackupVerifyScript,
 		"release stage inspection": existingOperationStageInspectScript,
 		"release stage upload": existingOperationStageUploadScript,

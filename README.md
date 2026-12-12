@@ -116,11 +116,17 @@ go build -o bin/euryphos-server ./cmd/euryphos-server
 
 **Reference environment:** Debian 13 with systemd. The installer performs a resource pre-flight; its starting baseline is 2 vCPU, 2 GiB RAM, 10 GB disk and 5 GB free. More capacity is recommended as device count and retained inventory grow.
 
-The following source-build path is for development and disposable testing only. It is not a production installation method:
+The following source-build path is for development and disposable testing only. It is not a production installation method. Replace the example IPv4 address with an address actually assigned to the target host, and use the exact DNS name or IP that appears in the Master HTTPS certificate SAN:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | sudo env EURYPHOS_SOURCE_BUILD=1 bash -s -- install
+curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos/main/scripts/install.sh | sudo env \
+  EURYPHOS_SOURCE_BUILD=1 \
+  EURYPHOS_HTTPS_LISTEN="192.0.2.10:443" \
+  EURYPHOS_HTTPS_SERVER_NAME="master.example.test" \
+  bash -s -- install
 ```
+
+The current Master HTTPS service binds using TCP4 and requires an explicit numeric IPv4 address and TCP port; wildcard and hostname bind addresses are rejected. TCP port 80 is not used. The installer validates that the selected IPv4 address is assigned to the target. Agent NATS WSS ingress is a separate direct broker listener on TCP 443. When both services use TCP 443, they must use different IPv4 addresses; alternatively, place Master HTTPS on a different non-80 TCP port. The Setup application collects and validates the Master HTTPS bind automatically.
 
 A verified, signed release installation path and real-target upgrade/recovery qualification are release requirements. Check the current development status before exposing a test instance to a network or enrolling endpoints.
 

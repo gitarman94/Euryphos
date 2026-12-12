@@ -192,7 +192,10 @@ func run() error {
 		jobStaleSeconds = parsed
 		jobStaleEnvOverride = true
 	}
-	httpsAddr := env("EURYPHOS_HTTPS_LISTEN", "0.0.0.0:443")
+	httpsAddr := strings.TrimSpace(os.Getenv("EURYPHOS_HTTPS_LISTEN"))
+	if err := validateExplicitHTTPSListenAddress(httpsAddr); err != nil {
+		return err
+	}
 	httpsServerName := strings.TrimSpace(os.Getenv("EURYPHOS_HTTPS_SERVER_NAME"))
 	if httpsServerName == "" {
 		return errors.New("EURYPHOS_HTTPS_SERVER_NAME is required; configure the DNS name or IP address that clients will use")
@@ -501,6 +504,27 @@ func apiHandler(s *Server) http.Handler {
 		port = "8080"
 	}
 	return securityHeaders(apiCORS(apiRoutes(s), port))
+}
+
+// validateExplicitHTTPSListenAddress rejects wildcard, hostname and incomplete
+// management binds so NATS can own a separate direct Agent-ingress address.
+func validateExplicitHTTPSListenAddress(address string) error {
+	if strings.TrimSpace(address) == "" || address != strings.TrimSpace(address) {
+		return errors.New("EURYPHOS_HTTPS_LISTEN must be an explicit management IP:port address")
+	}
+	host, port, err := net.SplitHostPort(address)
+	if err != nil || host == "" || port == "" {
+		return errors.New("EURYPHOS_HTTPS_LISTEN must be an explicit management IP:port address")
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || ip.To4() == nil || (!ip.IsGlobalUnicast() && !ip.IsLoopback()) {
+		return errors.New("EURYPHOS_HTTPS_LISTEN must use a specific unicast IPv4 address; wildcard, IPv6 and DNS binds are not permitted")
+	}
+	portNumber, err := strconv.Atoi(port)
+	if err != nil || portNumber < 1 || portNumber > 65535 {
+		return errors.New("EURYPHOS_HTTPS_LISTEN must contain a valid TCP port from 1 to 65535")
+	}
+	return nil
 }
 
 // listenPort returns the configured port or the supplied fallback.

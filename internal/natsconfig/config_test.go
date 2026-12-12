@@ -112,6 +112,95 @@ func TestAgentWSSListenerRemainsLoopbackOnly(t *testing.T) {
 	}
 }
 
+func TestAgentWSSListenAddressRequiresDedicatedIngressIdentity(t *testing.T) {
+	base := pki.Identity{
+		Purpose: pki.PurposeInternalServiceServer,
+		Service: "nats",
+		DeploymentID: "deployment-01",
+		NodeID: "master-01",
+		DNSNames: []string{"nats.example.test"},
+		IPAddresses: []string{"127.0.0.1", "192.0.2.20"},
+	}
+	got, err := AgentWSSListenAddress(base)
+	if err != nil {
+		t.Fatalf("valid Agent ingress identity rejected: %v", err)
+	}
+	if got != "192.0.2.20:443" {
+		t.Fatalf("listen address=%q want=%q", got, "192.0.2.20:443")
+	}
+	ipv6 := base
+	ipv6.IPAddresses = []string{"127.0.0.1", "2001:db8::20"}
+	got, err = AgentWSSListenAddress(ipv6)
+	if err != nil || got != "[2001:db8::20]:443" {
+		t.Fatalf("valid IPv6 Agent ingress address rejected or rendered incorrectly: address=%q err=%v", got, err)
+	}
+	cases := []struct {
+		name string
+		edit func(*pki.Identity)
+	}{
+		{name: "missing DNS SAN", edit: func(i *pki.Identity) { i.DNSNames = nil }},
+		{name: "multiple DNS SANs", edit: func(i *pki.Identity) { i.DNSNames = []string{"nats.example.test", "other.example.test"} }},
+		{name: "loopback only", edit: func(i *pki.Identity) { i.IPAddresses = []string{"127.0.0.1"} }},
+		{name: "missing loopback SAN", edit: func(i *pki.Identity) { i.IPAddresses = []string{"192.0.2.20"} }},
+		{name: "duplicate loopback SAN", edit: func(i *pki.Identity) { i.IPAddresses = []string{"127.0.0.1", "127.0.0.1"} }},
+		{name: "wildcard ingress", edit: func(i *pki.Identity) { i.IPAddresses = []string{"127.0.0.1", "0.0.0.0"} }},
+		{name: "loopback ingress", edit: func(i *pki.Identity) { i.IPAddresses = []string{"127.0.0.1", "127.0.0.2"} }},
+		{name: "link-local ingress", edit: func(i *pki.Identity) { i.IPAddresses = []string{"127.0.0.1", "169.254.0.20"} }},
+		{name: "multicast ingress", edit: func(i *pki.Identity) { i.IPAddresses = []string{"127.0.0.1", "224.0.0.1"} }},
+		{name: "too many IP SANs", edit: func(i *pki.Identity) { i.IPAddresses = []string{"127.0.0.1", "192.0.2.20", "192.0.2.21"} }},
+		{name: "wrong service", edit: func(i *pki.Identity) { i.Service = "master" }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			identity := base
+			tc.edit(&identity)
+			if _, err := AgentWSSListenAddress(identity); err == nil {
+				t.Fatal("invalid Agent ingress identity was accepted")
+			}
+		})
+	}
+}
+
+func TestRenderValidatedForIngressBindsDedicatedIPOn443(t *testing.T) {
+	issuer := newTestAuthIssuerPublicKey(t)
+	xkey := newTestAuthXKeyPublicKey(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	identity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceServer,
+		Service: "nats",
+		DeploymentID: "deployment-01",
+		NodeID: "master-01",
+		DNSNames: []string{"nats.example.test"},
+		IPAddresses: []string{"127.0.0.1", "192.0.2.20"},
+	}
+	serverChain, serverKey, masterChain, masterKey, authChain, authKey, trust := testNATSMaterialsForIdentity(t, identity, now)
+	rendered, err := RenderValidatedForIngress(
+		identity, serverChain, serverKey, masterChain, masterKey,
+		authChain, authKey, trust, issuer, xkey, now,
+	)
+	if err != nil {
+		t.Fatalf("render validated direct Agent ingress config: %v", err)
+	}
+	config := string(rendered)
+	if !strings.Contains(config, "listen: \"192.0.2.20:443\"") {
+		t.Fatalf("NATS WSS listener did not bind the selected dedicated IP on TCP 443: %s", config)
+	}
+	if !strings.Contains(config, "listen: \"127.0.0.1:4222\"") {
+		t.Fatalf("native NATS TLS listener must remain loopback-only: %s", config)
+	}
+	if strings.Contains(config, "listen: \"0.0.0.0:443\"") || strings.Contains(config, "listen: \"[::]:443\"") {
+		t.Fatalf("direct NATS WSS config contains a wildcard bind: %s", config)
+	}
+	wrongIdentity := identity
+	wrongIdentity.IPAddresses = []string{"127.0.0.1", "192.0.2.21"}
+	if _, err := RenderValidatedForIngress(
+		wrongIdentity, serverChain, serverKey, masterChain, masterKey,
+		authChain, authKey, trust, issuer, xkey, now,
+	); err == nil {
+		t.Fatal("certificate with a different ingress SAN was accepted")
+	}
+}
+
 func TestValidateMaterialsAndRenderValidated(t *testing.T) {
 	issuer := newTestAuthIssuerPublicKey(t)
 	xkey := newTestAuthXKeyPublicKey(t)
@@ -165,6 +254,15 @@ func TestValidateMaterialsRejectsNonLoopbackNATSServerSAN(t *testing.T) {
 }
 
 func testNATSMaterials(t *testing.T, serverIP string, now time.Time) ([]byte, []byte, []byte, []byte, []byte, []byte, []byte) {
+	identity := pki.Identity{
+		Purpose: pki.PurposeInternalServiceServer, Service: "nats",
+		DeploymentID: "deployment-01", NodeID: "master-01",
+		IPAddresses: []string{serverIP},
+	}
+	return testNATSMaterialsForIdentity(t, identity, now)
+}
+
+func testNATSMaterialsForIdentity(t *testing.T, serverIdentity pki.Identity, now time.Time) ([]byte, []byte, []byte, []byte, []byte, []byte, []byte) {
 	t.Helper()
 	root, err := pki.GenerateRootCA(now)
 	if err != nil {
@@ -178,14 +276,7 @@ func testNATSMaterials(t *testing.T, serverIP string, now time.Time) ([]byte, []
 	if err != nil {
 		t.Fatal(err)
 	}
-	deploymentID, nodeID := "deployment-01", "master-01"
-	serverIdentity := pki.Identity{
-		Purpose: pki.PurposeInternalServiceServer,
-		Service: "nats",
-		DeploymentID: deploymentID,
-		NodeID: nodeID,
-		IPAddresses: []string{serverIP},
-	}
+	deploymentID, nodeID := serverIdentity.DeploymentID, serverIdentity.NodeID
 	serverRequest, err := pki.GenerateServiceCSR(serverIdentity)
 	if err != nil {
 		t.Fatal(err)

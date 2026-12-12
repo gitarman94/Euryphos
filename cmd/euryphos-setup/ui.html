@@ -79,6 +79,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <h3>Target preflight</h3><div class="plan" id="layout-preflight"></div><div class="notice" id="layout-preflight-note"></div>
 <div class="grid">
 <div class="field full"><label for="profile">Deployment profile</label><select id="profile"><option value="basic">Basic · single-node Master + SQLite</option><option value="custom" disabled>Custom · multi-node (not available yet)</option></select></div>
+<div class="field full"><label for="management-https-listen">Master HTTPS bind address (IPv4:port)</label><input id="management-https-listen" maxlength="32" value="" spellcheck="false" placeholder="192.168.1.10:443" autocomplete="off"><p class="help">Enter an IPv4 address assigned to this server and the HTTPS TCP port. This is the management/Console listener. NATS Agent WSS uses its own ingress IP on TCP 443. Do not assign the same IP:port to both services: use separate IPv4 addresses when both use TCP 443, or place Master HTTPS on another non-80 port. Setup verifies that the selected address exists on the target and that this exact IP:port is unused before installation.</p></div>
 <div class="notice good field full" id="basic-note">Executable now: Master + local SQLite + optional single-node NATS broker (disabled by default) on the connected Linux server.</div>
 <div class="field"><label>Master / control plane</label><input id="connected-target-os" value="Connected remote Linux server" disabled></div>
 <div class="field"><label>Database</label><select disabled><option>Embedded SQLite · available</option></select></div>
@@ -162,7 +163,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div class="field"><label for="pki-service-deployment-id">Deployment ID</label><input id="pki-service-deployment-id" maxlength="128" placeholder="deployment identifier"></div>
 <div class="field"><label for="pki-service-node-id">Node ID</label><input id="pki-service-node-id" maxlength="128" placeholder="node identifier"></div>
 <div class="field full"><label for="pki-service-dns-names">DNS SANs (required for server identity; comma-separated)</label><input id="pki-service-dns-names" maxlength="2048" placeholder="nats.example.com"></div>
-<div class="field full"><label for="pki-service-ip-addresses">IP SANs (optional; comma-separated)</label><input id="pki-service-ip-addresses" maxlength="1024" placeholder="192.0.2.26"></div>
+<div class="field full"><label for="pki-service-ip-addresses">IP SANs (comma-separated)</label><input id="pki-service-ip-addresses" maxlength="1024" placeholder="127.0.0.1,192.0.2.26"></div>
 </div>
 <div class="actions"><button id="pki-service-csr-button" onclick="createInternalServicePKICSR()">Generate / retrieve internal service CSR</button><button class="secondary" id="pki-service-csr-download" onclick="downloadInternalServicePKICSR()" disabled>Download CSR</button><button class="secondary" id="pki-service-issue-button" onclick="issueInternalServiceCertificate()" disabled>Issue using Euryphos CA (inactive)</button></div>
 <div id="pki-service-csr-status" class="notice hidden"></div>
@@ -174,7 +175,7 @@ button{background:#2c6fae;color:white;border:0;border-radius:8px;padding:11px 16
 <div id="pki-service-import-status" class="notice hidden"></div>
 <hr>
 <h3>NATS single-node service configuration and activation</h3>
-<p class="help">Use the NATS server identity above with IP SAN exactly 127.0.0.1 and the same deployment/node IDs as the Master client identity. Configure writes protected server configuration only. Activation requires the installed server certificate SHA-256 fingerprint and a separate confirmation; it enables/starts NATS only after an authenticated publish/subscribe probe passes.</p>
+<p class="help">NATS terminates Agent WSS directly on its dedicated ingress IP at TCP 443; no TLS-terminating proxy is in the default path. In the internal service identity fields above, enter exactly one DNS SAN for the Agent-facing NATS hostname and two IP SANs: 127.0.0.1 plus the ingress IP assigned to this target. Native Master-to-NATS TLS remains on 127.0.0.1:4222. The Master HTTPS listener must use a different explicit management IP:port; the same IP:443 cannot serve both listeners. Configuration validates that the ingress IP is assigned locally and writes protected NATS configuration only. Activation requires the installed server certificate SHA-256 fingerprint and a separate confirmation; it starts NATS only after an authenticated publish/subscribe probe passes.</p>
 <div class="field full"><label for="nats-activation-fingerprint">NATS server leaf SHA-256 fingerprint (64 hexadecimal characters)</label><input id="nats-activation-fingerprint" maxlength="64" autocomplete="off" spellcheck="false" placeholder="Copy the fingerprint returned when importing/issuing the NATS server certificate"></div>
 <div class="actions"><button id="nats-configure-button" onclick="configureNATS()">Validate and write protected NATS configuration</button><button id="nats-activate-button" onclick="activateNATS()">Confirm fingerprint and activate NATS service</button><button class="secondary" id="nats-recover-button" onclick="recoverNATSActivation()">Recover interrupted activation</button></div>
 <div id="nats-activation-status" class="notice hidden"></div>
@@ -392,7 +393,7 @@ function renderPreflight(id){
  if(targetState.package_mirrors==="failed")warnings.push("The configured "+targetState.package_manager.toUpperCase()+" repositories could not be refreshed; installation is blocked.");
   if(targetState.package_manager==="dnf" && targetState.selinux_mode==="Permissive")warnings.push("SELinux is Permissive. Euryphos will preserve this host setting and apply expected file labels, but SELinux enforcement is not active.");
  const note=document.getElementById(id.replace("preflight","preflight-note"));
- note.className="notice "+((!port80||!port8080||targetState.github_access==="unreachable"||targetState.package_mirrors==="failed")?"bad":warnings.length?"warn":"good");
+ note.className="notice "+((targetState.github_access==="unreachable"||targetState.package_mirrors==="failed")?"bad":warnings.length?"warn":"good");
  note.textContent=warnings.length?warnings.join(" "):(targetState.package_mirrors==="verified"?"Resource, port, GitHub and package-mirror checks passed.":"Resource and network checks passed; package mirrors will be checked when the plan is generated.");
 }
 function renderPlan(plan){
@@ -404,6 +405,7 @@ function renderPlan(plan){
   ["Plan digest (SHA-256)",plan.digest],
   ["Target",plan.target.host+":"+plan.target.port+" · "+plan.target.username],
   ["Profile",plan.profile],
+  ["Master HTTPS bind",plan.management_https_listen],
   ["Source commit",plan.source_commit],
   ["Installer SHA-256",plan.installer_sha256],
   ["Created",new Date(plan.created_at).toLocaleString()],
@@ -663,7 +665,7 @@ async function goReview(){
  note.className="notice";note.textContent="The target's configured package repositories are being refreshed into temporary cache/state directories. No packages are installed, upgraded or removed by this check.";note.classList.remove("hidden");
  planState=null;
  try{
-  const result=await api("/api/plan",{profile:"basic"});
+  const result=await api("/api/plan",{profile:"basic",management_https_listen:document.getElementById("management-https-listen").value.trim()});
   renderPlan(result.data.plan);
   show("review");step(3);
  }catch(e){
@@ -2077,7 +2079,11 @@ function natsServerActivationIdentity(){
  const deploymentId=document.getElementById("pki-service-deployment-id").value.trim();
  const nodeId=document.getElementById("pki-service-node-id").value.trim();
  if(!deploymentId||!nodeId)throw new Error("Enter the deployment ID and Master node ID used by the internal service certificates.");
- return {service:"nats",purpose:"internal_service_server",deployment_id:deploymentId,node_id:nodeId,ip_addresses:["127.0.0.1"]};
+ const dnsNames=document.getElementById("pki-service-dns-names").value.split(",").map(value=>value.trim()).filter(Boolean);
+ const ipAddresses=document.getElementById("pki-service-ip-addresses").value.split(",").map(value=>value.trim()).filter(Boolean);
+ if(dnsNames.length!==1)throw new Error("Enter exactly one NATS Agent-facing DNS SAN in Internal service identities.");
+ if(ipAddresses.length!==2||!ipAddresses.some(value=>value==="127.0.0.1"))throw new Error("Enter exactly two NATS IP SANs: 127.0.0.1 and the dedicated Agent-ingress interface IP.");
+ return {service:"nats",purpose:"internal_service_server",deployment_id:deploymentId,node_id:nodeId,dns_names:dnsNames,ip_addresses:ipAddresses};
 }
 async function ensureNATSAuthResponderIdentity(){
  const deploymentId=document.getElementById("pki-service-deployment-id").value.trim();
@@ -2099,8 +2105,8 @@ async function configureNATS(){
  try{
   const responder=await ensureNATSAuthResponderIdentity();
   const result=await api("/api/pki/configure-nats",natsServerActivationIdentity());
-  if(!result.data||result.data.ready!==true||result.data.service_started!==false)throw new Error("The target returned an unexpected NATS configuration receipt.");
-  status.className="notice good";status.textContent="Protected NATS configuration is valid and installed. The dedicated auth responder certificate is ready (SHA-256: "+responder.fingerprint_sha256+"). The broker remains disabled/stopped.";
+  if(!result.data||result.data.ready!==true||result.data.service_started!==false||!result.data.websocket_listen||!result.data.websocket_url||result.data.websocket_exposure!=="direct_nats_tls")throw new Error("The target returned an unexpected NATS configuration receipt.");
+  status.className="notice good";status.textContent="Protected NATS configuration is valid and installed. Agent ingress: "+result.data.websocket_url+" (NATS TLS listener "+result.data.websocket_listen+"). TLS terminates directly in NATS. The dedicated auth responder certificate is ready (SHA-256: "+responder.fingerprint_sha256+"). The broker remains disabled/stopped.";
  }catch(e){status.className="notice bad";status.textContent=e.message}
  finally{button.disabled=false}
 }

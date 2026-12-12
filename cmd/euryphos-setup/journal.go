@@ -83,6 +83,7 @@ type setupOperation struct {
 	CompletedAt        *time.Time            `json:"completed_at,omitempty"`
 	Target             setupOperationTarget  `json:"target"`
 	Profile            string                `json:"profile"`
+	ManagementHTTPSListen string             `json:"management_https_listen,omitempty"`
 	PlanDigest         string                `json:"plan_digest"`
 	SourceCommit       string                `json:"source_commit"`
 	InstallerSHA256    string                `json:"installer_sha256"`
@@ -262,7 +263,7 @@ func newSetupOperationFromPlan(plan *setupPlan) setupOperation {
 		Target: target,
 		Profile: "basic",
 		Steps: []setupOperationStep{
-			{Name: "target_preflight", Status: "succeeded", Detail: "Pinned source, required ports and Debian package mirrors passed the reviewed preflight."},
+			{Name: "target_preflight", Status: "succeeded", Detail: "Target resources, package repositories and the explicit Master HTTPS bind passed the reviewed preflight."},
 			{Name: "plan_approval", Status: "pending"},
 			{Name: "installer_transfer", Status: "pending"},
 			{Name: "installer_execution", Status: "pending"},
@@ -274,6 +275,7 @@ func newSetupOperationFromPlan(plan *setupPlan) setupOperation {
 	if plan != nil {
 		op.ID = plan.ID
 		op.Profile = plan.Profile
+		op.ManagementHTTPSListen = plan.ManagementHTTPSListen
 		op.PlanDigest = plan.Digest
 		op.SourceCommit = plan.SourceCommit
 		op.InstallerSHA256 = plan.InstallerSHA256

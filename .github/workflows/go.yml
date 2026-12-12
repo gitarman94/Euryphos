@@ -41,6 +41,7 @@ jobs:
           bash -n scripts/cluster-update.sh
           bash -n scripts/package-release.sh
           bash -n scripts/qualify-master-nats-systemd.sh
+          bash -n scripts/qualify-pqc-gate0-debian13.sh
           bash -n scripts/platform.sh
           bash -n scripts/package-manager.sh
           bash -n scripts/selinux-labels.sh
@@ -95,10 +96,24 @@ jobs:
           grep -Fq '/etc/systemd/system/[^/]+\.wants/euryphos-nats\.service' deploy/selinux/euryphos.fc
           grep -Fq 'semanage port -a -t euryphos_nats_port_t -p tcp "$port"' scripts/selinux-policy.sh
           grep -Fq 'for port in 4222 4223' scripts/selinux-policy.sh
-          grep -Eq 'AgentWSSListenAddress[[:space:]]*=[[:space:]]*"127\.0\.0\.1:4223"' internal/natsconfig/config.go
+          grep -Fq 'AgentWSSListenPort' internal/natsconfig/config.go
+          grep -Fq 'RenderValidatedForIngress' internal/natsconfig/config.go
+          grep -Fq 'TestAgentWSSListenAddressRequiresDedicatedIngressIdentity' internal/natsconfig/config_test.go
+          grep -Fq 'TestRenderValidatedForIngressBindsDedicatedIPOn443' internal/natsconfig/config_test.go
+          grep -Fq 'validateExplicitHTTPSListenAddress' cmd/euryphos-server/main.go
+          grep -Fq 'TestValidateExplicitHTTPSListenAddress' cmd/euryphos-server/main_test.go
+          grep -Fq 'numeric IPv4 address; this build uses TCP4' scripts/install.sh
           grep -Fq 'websocket {' internal/natsconfig/config.go
+          grep -Fq 'corenet_tcp_sendrecv_all_if(euryphos_nats_t)' deploy/selinux/euryphos.te
+          grep -Fq 'allow euryphos_nats_t http_port_t:tcp_socket name_bind' deploy/selinux/euryphos.te
+          grep -Fq 'allow euryphos_nats_t self:capability net_bind_service' deploy/selinux/euryphos.te
+          grep -Fq 'AmbientCapabilities=CAP_NET_BIND_SERVICE' deploy/euryphos-nats.service
+          grep -Fq 'CapabilityBoundingSet=CAP_NET_BIND_SERVICE' deploy/euryphos-nats.service
+          grep -Fq 'read-only-by-default' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'classical-only-probe.txt' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'activation.pending' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq 'TestAgentWSSListenerRemainsLoopbackOnly' internal/natsconfig/config_test.go
-          grep -Fq 'websocketURL := fmt.Sprintf("wss://127.0.0.1:%d", websocketPort)' internal/natsclient/client_integration_test.go
+          grep -Fq 'websocketURL := fmt.Sprintf("wss://%s:%d", ingressIP.String(), websocketPort)' internal/natsclient/client_integration_test.go
           ! grep -Eq '^[[:space:]]*permissive[[:space:]]' deploy/selinux/euryphos.te
           ! grep -Eq 'audit2allow|setenforce' deploy/selinux/* scripts/selinux-policy.sh
 
@@ -244,7 +259,10 @@ jobs:
           grep -Fq 'unix.RENAME_NOREPLACE' cmd/euryphos-pki/main.go
           grep -Fq 'validateNATSConfigWithPinnedServer' cmd/euryphos-pki/main.go
           grep -Fq 'verify_and_map: true' internal/natsconfig/config.go
-          grep -Fq '"websocket_exposure": "loopback_only"' cmd/euryphos-pki/main.go
+          grep -Fq '"websocket_exposure": "direct_nats_tls"' cmd/euryphos-pki/main.go
+          grep -Fq 'validateNATSIngressPlacement' cmd/euryphos-pki/main.go
+          grep -Fq 'websocket_url' cmd/euryphos-pki/main.go
+          grep -Fq 'AgentWSSListenAddress' cmd/euryphos-setup/pki_workflow.go
           grep -Fq 'POST /api/pki/configure-nats' cmd/euryphos-setup/main.go
           grep -Fq '"configure-nats"' cmd/euryphos-setup/pki_workflow.go
           grep -Fq 'case "activate-nats"' cmd/euryphos-pki/main.go

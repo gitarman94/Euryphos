@@ -147,14 +147,16 @@ allow euryphos_nats_t euryphos_nats_config_t:dir search_dir_perms;
 read_files_pattern(euryphos_nats_t, euryphos_nats_config_t, euryphos_nats_config_t)
 allow euryphos_nats_t euryphos_nats_journal_t:file { getattr open read };
 allow euryphos_nats_t self:tcp_socket create_stream_socket_perms;
+allow euryphos_nats_t self:capability net_bind_service;
 corenet_tcp_bind_generic_node(euryphos_nats_t)
-corenet_tcp_sendrecv_generic_node(euryphos_nats_t)
-# NATS loopback-only interface access (no generic external interface permission).
+corenet_tcp_sendrecv_all_nodes(euryphos_nats_t)
+corenet_tcp_sendrecv_all_if(euryphos_nats_t)
+# The direct WSS listener binds TCP 443, which retains the host's HTTP port label.
 optional_policy(`
   gen_require(`
-    type lo_netif_t;
+    type http_port_t;
   ')
-  allow euryphos_nats_t lo_netif_t:netif { ingress egress };
+  allow euryphos_nats_t http_port_t:tcp_socket name_bind;
 ')
 allow euryphos_nats_t euryphos_nats_port_t:tcp_socket name_bind;
 manage_dirs_pattern(euryphos_nats_t, euryphos_nats_var_lib_t, euryphos_nats_var_lib_t)
