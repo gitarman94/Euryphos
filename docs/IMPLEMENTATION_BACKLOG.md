@@ -755,3 +755,36 @@ Acceptance requires supported-platform interoperability, protocol downgrade reje
 - [ ] Do not migrate NKEY/JWT, XKey, device certificates, trust anchors, CA hierarchy or stored keys as part of the topology work.
 
 **Ordering:** Configuration model and validator → single-IP passthrough proof → one-NIC/multiple-IP proof → multi-NIC routing/isolation → NATS cluster proof. Gate 0 remains open until runtime evidence is captured; CI alone does not close it.
+
+
+## Installer application — multi-node deployment orchestration
+
+**Owner requirement:** The installer application must deploy and configure the entire Euryphos server-side system across administrator-selected nodes. It must support all-in-one, split Master/SQLite plus NATS, multi-node NATS clusters, dedicated NIC/VLAN layouts, and (after the broker-selection features exist) multiple independent NATS clusters. One installer product and one versioned topology manifest must drive every supported deployment profile. Detailed role, security and workflow requirements are in [PQC_GATE0_TOPOLOGY_DECISION.md](PQC_GATE0_TOPOLOGY_DECISION.md), section 6.
+
+### P0 — topology manifest and planner
+- [ ] Define a versioned desired-state manifest with named nodes, host identity, OS/platform, assigned roles, addresses/interfaces, advertised DNS names, ports, TLS profiles, trust/identity references, firewall intent, storage paths, NATS cluster membership and Agent-facing endpoints.
+- [ ] Model Master, local SQLite datastore, NATS broker nodes, optional TLS-passthrough ingress dispatcher, and PKI helper/identity operations as explicit component roles.
+- [ ] Provide single-node templates plus an advanced node/role editor. A node can run multiple roles; roles can span nodes only where the component is designed and qualified for it.
+- [ ] Generate a deterministic per-node deployment plan and human-readable preview showing packages, config files, permissions, services, listener ports, routing/firewall changes, identities and restart order.
+- [ ] Preflight all nodes before mutation: authenticated host identity, OS/version/architecture, privileges, resources, disk, DNS, clock, network path, port collisions, IPv4/IPv6 binding, SELinux, systemd and NATS runtime compatibility.
+- [ ] Use a secure, auditable, least-privilege remote management channel with strict host verification and scoped credentials. Do not store long-lived admin passwords or CA private keys in manifests.
+- [ ] Install verified/signed packages, render deterministic configs, apply idempotently, stage activation, verify health and negotiated TLS, then commit; provide per-node rollback/compensating recovery and preserve last-known-good config.
+- [ ] Support upgrade, drift detection, node replacement, certificate rotation, rollback, data-preserving uninstall and auditable operation reports.
+
+### P0 — supported placement validation
+- [ ] Support all-in-one Master + local SQLite + NATS on one node.
+- [ ] Support Master + local SQLite on one node, with standalone NATS on another node.
+- [ ] Keep SQLite co-located with the Master process that opens its database file. Reject Master on one host and SQLite on another while the backend is embedded SQLite; do not use NFS/SMB/network-mounted SQLite and do not silently substitute another database.
+- [ ] Keep one active Master for the SQLite-backed deployment. Reject multiple active Masters against separate SQLite files as if they were one coherent deployment. Multi-Master requires a separately approved shared datastore/consistency/HA design; do not assume or select PostgreSQL.
+- [ ] Support one NATS node initially, then multi-node NATS cluster topology with unique node identities, private route listeners, per-node storage, JetStream replication/quorum settings and node-loss/rolling-restart tests.
+- [ ] Distinguish a real NATS cluster from multiple unrelated standalone servers. Support multiple independent clusters only after explicit Master/Agent broker assignment, subject/account authorization, failover, and cross-cluster isolation are implemented.
+- [ ] Support dedicated Agent-ingress, Master-to-NATS, NATS-cluster and administrative NICs/VLANs with explicit ingress and egress path validation.
+- [ ] On a single public IP, configure optional Layer-4 SNI-based TLS passthrough for Master HTTPS and Agent WSS on TCP 443. Do not terminate TLS or modify the stream. If SNI routing is unavailable, require distinct IPs or an alternate port.
+
+### P0/P1 — activation and qualification
+- [ ] Activate NATS cluster connectivity and health before configuring Master-to-NATS; initialize/verify SQLite before Master activation; expose Agent endpoints only after broker TLS, identity and routing have passed checks.
+- [ ] Verify every network leg negotiates its approved TLS 1.3 hybrid profile and exact service identity; preserve Agent device-certificate mTLS and reject unapproved interception.
+- [ ] Test partial failure and rollback at every stage, host reboot, NIC loss, route failover, DNS changes, broker node loss, reconnect storms, JetStream quorum and durable-message recovery.
+- [ ] Do not mark deployment Ready or claim HA when any role is unsupported, any cluster lacks required quorum, or any security/health check failed. Clearly label planned but unimplemented topology templates as unavailable and refuse Apply.
+
+**Important SQLite boundary:** A SQLite file is not a network database service. The installer can place the SQLite data directory on persistent local storage attached to the Master host, but cannot safely make an independent remote SQLite box serve the Master through a shared filesystem. A remote database role requires a real client/server database adapter and a separate architecture decision.
