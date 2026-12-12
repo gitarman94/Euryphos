@@ -65,6 +65,7 @@ Agent WSS terminates in NATS itself. Master HTTPS and Agent WSS may share TCP po
 | SYM-07 | Server and Agent | SHA-256 fingerprints, CSR/content digests, payload digests and checksum verification | Hash/integrity primitive; not an asymmetric signature by itself | Retain where appropriate; bind digests to authenticated/signature-protected provenance when authenticity is required |
 | SYM-08 | Server SQLite | modernc SQLite; 0700 parent directory and 0600 DB file on Unix; WAL; no SQLCipher/application DB encryption observed | At-rest data protection relies on host/volume/backup boundary, not DB encryption | Owner must decide and document whether encrypted volume/backup is mandatory; validate restore and backup custody |
 | SYM-09 | Go runtime and dependencies | Go standard-library crypto/TLS plus `golang.org/x/crypto`, `filippo.io/age`, NATS `nkeys`/JWT and SQLite dependency trees | Actual algorithm availability and implementation depends on exact versions/build/runtime | Complete SBOM and transitive crypto/provider review for release artifacts; no FIPS 140-3 module validation evidence is established by source inspection |
+| SYM-10 | Server/Agent Go crypto call sites | `crypto/rand` for key generation, salts, serials, tokens and local state keys; constant-time comparisons via `crypto/subtle` where used | OS-backed cryptographic random source and comparison primitive | Verify exact runtime/provider behavior on target OS and required validation profile; do not infer module validation from API use |
 
 ## 5. Toolchain and dependency baseline observed
 
