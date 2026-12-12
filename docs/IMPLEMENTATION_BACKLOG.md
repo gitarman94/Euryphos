@@ -239,6 +239,16 @@ Current source-level boundaries and code navigation are maintained in [PROJECT_H
 - Do not silently SSH to remote hosts, copy their private keys or provision them without a separately approved remote-host workflow.
 - Acceptance: every selectable deployment profile and component placement has an end-to-end installation, verification and rollback test; unsupported combinations remain disabled or are rejected before mutation.
 
+**Installer orchestrator implementation sequence (active):**
+1. **Topology contract and planner (in progress, PR #187):** versioned desired-state graph for administrator-selected nodes, component roles, NICs/VLANs/IPs, logical endpoints, optional TLS-passthrough SNI dispatch, and local SQLite ownership. Validate node/interface/address references, endpoint ownership, listener collisions and unsupported placement before mutation. Allow multiple Agent WSS endpoints for broker nodes.
+2. **Discovery and preflight:** collect OS/package/systemd facts, interfaces, addresses, routes, DNS results, firewall reachability, storage/filesystem facts, resource capacity and existing Euryphos state for every selected node. Store observations with timestamps and provenance; stale observations invalidate approval.
+3. **Immutable deployment plan:** resolve a versioned component graph and per-node action DAG; pin release artifacts/checksums, config inputs, endpoint/certificate identities and dependency versions; produce deterministic digest, explicit blockers and human-readable diff.
+4. **Execution engine:** establish verified SSH host identity per node, stage signed artifacts, run idempotent bounded actions with durable per-node journal, concurrency limits, cancellation and resumable state. No private-key copying or implicit host trust.
+5. **Activation and verification:** apply network/service/PKI changes in dependency order; verify endpoint reachability, TLS 1.3 hybrid-PQC, peer identities, NATS health/cluster membership, SQLite integrity and service readiness; fail closed and retain diagnostics.
+6. **Rollback and maintenance:** capture per-node rollback inputs, coordinate safe activation, restore exact prior configuration on failure, verify rollback, and reuse the same manifest/plan model for upgrades and reconfiguration.
+
+Do not enable remote SQLite, multi-Master, independent NATS clusters, or any topology whose end-to-end identity, recovery and qualification path is incomplete. A Layer-4 SNI dispatcher is optional and must preserve the original TLS stream; it must never terminate/re-encrypt the Agent or Master TLS session.
+
 ### P1.4 Main Server → Maintenance
 
 **Remaining:** constrained host service controls with authorization/rollback; scheduled database maintenance, retention and archive/offload; automated restore drills; stronger tamper-evident/off-host audit; and the certificate/CRL qualification gates tracked under P0.5/#107.
