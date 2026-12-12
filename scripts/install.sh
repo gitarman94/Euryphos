@@ -791,28 +791,24 @@ detect_default_https_name() {
 }
 
 configure_https_only_environment() {
-  local https_addr https_name port temporary bind_host ipv6_host octet
+  local https_addr https_name port temporary bind_host octet
   local -a octets
   https_addr="${EURYPHOS_HTTPS_LISTEN:-$(read_env_value EURYPHOS_HTTPS_LISTEN)}"
-  [[ -n "$https_addr" ]] || die "Set EURYPHOS_HTTPS_LISTEN to an explicit management IP:port address before installing (wildcard binds are not supported)."
+  [[ -n "$https_addr" ]] || die "Set EURYPHOS_HTTPS_LISTEN to an explicit management IPv4:port address before installing (wildcard binds are not supported)."
   bind_host="${https_addr%:*}"
-  if [[ "$bind_host" == \[*\] ]]; then
-    ipv6_host="${bind_host#\[}"
-    ipv6_host="${ipv6_host%\]}"
-    [[ "$ipv6_host" == *:* && "$ipv6_host" =~ ^[0-9A-Fa-f:]+$ ]] ||
-      die "EURYPHOS_HTTPS_LISTEN must contain a valid IPv6 literal in brackets."
-  else
-    [[ "$bind_host" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] ||
-      die "EURYPHOS_HTTPS_LISTEN must use a numeric IPv4 address or bracketed IPv6 address."
-    IFS='.' read -r -a octets <<< "$bind_host"
-    for octet in "${octets[@]}"; do
-      (( 10#$octet <= 255 )) || die "EURYPHOS_HTTPS_LISTEN contains an invalid IPv4 octet."
-    done
-  fi
+  [[ "$bind_host" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] ||
+    die "EURYPHOS_HTTPS_LISTEN must use a numeric IPv4 address; this build uses TCP4."
+  IFS='.' read -r -a octets <<< "$bind_host"
+  for octet in "${octets[@]}"; do
+    (( 10#$octet <= 255 )) || die "EURYPHOS_HTTPS_LISTEN contains an invalid IPv4 octet."
+  done
   port="${https_addr##*:}"
   [[ "$port" =~ ^[0-9]{1,5}$ && "$port" -ge 1 && "$port" -le 65535 ]] ||
     die "EURYPHOS_HTTPS_LISTEN must end with a valid TCP port number."
   [[ "$port" != "80" ]] || die "TCP port 80 is prohibited for every Euryphos application listener."
+  command -v ip >/dev/null 2>&1 || die "The iproute2 package is required to validate the explicit management IPv4 address."
+  ip -o -4 address show | awk -v wanted="$bind_host" '{split($4, pair, "/"); if (pair[1] == wanted) found=1} END {exit !found}' ||
+    die "EURYPHOS_HTTPS_LISTEN address $bind_host is not assigned to a local IPv4 interface."
   https_name="${EURYPHOS_HTTPS_SERVER_NAME:-$(read_env_value EURYPHOS_HTTPS_SERVER_NAME)}"
   https_name="${https_name:-$(detect_default_https_name)}"
   [[ "$https_name" != *[[:space:]/?#@]* && -n "$https_name" ]] ||
