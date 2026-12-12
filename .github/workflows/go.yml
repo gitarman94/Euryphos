@@ -59,6 +59,8 @@ jobs:
           grep -Fq -- '-groups secp384r1' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq -- '-verifyCAfile "$EURYPHOS_NATS_CA_FILE"' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq -- '-verify_hostname "$EURYPHOS_NATS_DNS"' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'alert handshake failure' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'no suitable key share' scripts/qualify-pqc-gate0-debian13.sh
       - name: Qualify Master NATS systemd pre-start recovery in isolated fixtures
         shell: bash
         run: |
