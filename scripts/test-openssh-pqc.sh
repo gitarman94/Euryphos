@@ -67,10 +67,6 @@ sudo install -d -o root -g root -m 0755 /var/empty /run/sshd
 "${ssh_keygen}" -q -t mldsa44-ed25519 -N "" -f "${work}/host_key"
 "${ssh_keygen}" -q -t mldsa44-ed25519 -N "" -f "${work}/user_key"
 install -m 0644 "${work}/user_key.pub" "${work}/authorized_keys"
-{
-  printf '[127.0.0.1]:%s ' "${port:-0}"
-} > /dev/null
-
 # Choose a high, ephemeral TCP port and let sshd bind only to loopback.
 port="$(shuf -i 22000-59000 -n 1)"
 cat > "${work}/sshd_config" <<EOF
