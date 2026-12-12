@@ -1030,9 +1030,9 @@ func runConfigureNATS(args []string) error {
 	if err := identity.Validate(); err != nil {
 		return fmt.Errorf("validate NATS server identity: %w", err)
 	}
-	if identity.Purpose != pki.PurposeInternalServiceServer || identity.Service != "nats" ||
-		len(identity.DNSNames) != 0 || len(identity.IPAddresses) != 1 || identity.IPAddresses[0] != "127.0.0.1" {
-		return errors.New("NATS configuration requires the nats server identity with exactly the 127.0.0.1 IP SAN")
+	websocketListenAddress, err := validateNATSIngressPlacement(identity)
+	if err != nil {
+		return fmt.Errorf("validate direct NATS Agent ingress placement: %w", err)
 	}
 
 	store, err := systemStore()
@@ -1098,8 +1098,8 @@ func runConfigureNATS(args []string) error {
 	if _, _, err := pki.ValidateIdentityCertificateWithCRL(authCertificate, authKey, trustBundle, crl, authIdentity, now); err != nil {
 		return fmt.Errorf("NATS auth-callout responder identity failed revocation-aware validation: %w", err)
 	}
-	config, err := natsconfig.RenderValidated(
-		identity.DeploymentID, identity.NodeID,
+	config, err := natsconfig.RenderValidatedForIngress(
+		identity,
 		serverCertificate, serverKey,
 		clientCertificate, clientKey,
 		authCertificate, authKey,
@@ -1115,8 +1115,9 @@ func runConfigureNATS(args []string) error {
 		"ready": true,
 		"config_path": natsConfigPath,
 		"listen": natsconfig.ListenAddress,
-		"websocket_listen": natsconfig.AgentWSSListenAddress,
-		"websocket_exposure": "loopback_only",
+		"websocket_listen": websocketListenAddress,
+		"websocket_url": "wss://" + identity.DNSNames[0],
+		"websocket_exposure": "direct_nats_tls",
 		"websocket_authentication": "mutual_tls_uri_san_mapping",
 		"authentication": "mutual_tls_uri_san_mapping",
 		"allowed_subjects": []string{natsconfig.HealthProbeSubject},
