@@ -37,13 +37,13 @@ type targetState struct {
 	CanRoot              bool   `json:"can_root"`
 	Connected            bool   `json:"connected"`
 	Fingerprint          string `json:"fingerprint,omitempty"`
-	SSHKeyExchange       string `json:"ssh_key_exchange,omitempty"`
-	SSHHostKeyAlgorithm  string `json:"ssh_host_key_algorithm,omitempty"`
-	SSHUserAuthAlgorithm string `json:"ssh_user_auth_algorithm,omitempty"`
-	SSHClientToServerCipher string `json:"ssh_client_to_server_cipher,omitempty"`
-	SSHServerToClientCipher string `json:"ssh_server_to_client_cipher,omitempty"`
-	SSHClientToServerMAC string `json:"ssh_client_to_server_mac,omitempty"`
-	SSHServerToClientMAC string `json:"ssh_server_to_client_mac,omitempty"`
+	SSHKeyExchange           string `json:"ssh_key_exchange,omitempty"`
+	SSHHostKeyAlgorithm      string `json:"ssh_host_key_algorithm,omitempty"`
+	SSHUserAuthAlgorithm     string `json:"ssh_user_auth_algorithm,omitempty"`
+	SSHClientToServerCipher  string `json:"ssh_client_to_server_cipher,omitempty"`
+	SSHServerToClientCipher  string `json:"ssh_server_to_client_cipher,omitempty"`
+	SSHClientToServerMAC     string `json:"ssh_client_to_server_mac,omitempty"`
+	SSHServerToClientMAC     string `json:"ssh_server_to_client_mac,omitempty"`
 	NeedsTrust           bool   `json:"needs_trust"`
 	ExistingInstallation bool   `json:"existing_installation"`
 	CPUCount             int    `json:"cpu_count"`
