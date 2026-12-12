@@ -254,7 +254,7 @@ func generateSetupHTTPSIdentity(loopbackHost string, now time.Time) (*tls.Config
 	if err != nil { return nil,nil,"",fmt.Errorf("parse local Setup certificate: %w",err) }
 	pair.Leaf=leaf
 	fingerprint:=sha256.Sum256(der)
-	config:=&tls.Config{MinVersion:tls.VersionTLS12,Certificates:[]tls.Certificate{pair},NextProtos:[]string{"http/1.1"}}
+	config:=&tls.Config{MinVersion:tls.VersionTLS13,MaxVersion:tls.VersionTLS13,CurvePreferences:[]tls.CurveID{tls.X25519MLKEM768},Certificates:[]tls.Certificate{pair},NextProtos:[]string{"http/1.1"}}
 	return config,certificatePEM,hex.EncodeToString(fingerprint[:]),nil
 }
 

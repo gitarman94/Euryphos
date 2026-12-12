@@ -3,6 +3,12 @@
 # Optional --restart explicitly restarts only euryphos-nats.service.
 set -Eeuo pipefail
 umask 077
+export LC_ALL=C
+
+if (( EUID != 0 )); then
+  echo "Run this collector as root so systemd, SELinux, process ownership and audit evidence are complete." >&2
+  exit 2
+fi
 
 SERVICE="euryphos-nats.service"
 CERT="/etc/euryphos/pki/services/nats-internal_service_server/tls.crt"
@@ -19,8 +25,10 @@ Usage: qualify-pqc-gate0-debian13.sh [--restart]
 Collects host, systemd, listener, certificate, SELinux and AVC evidence.
 Default mode does not change service state or host configuration.
 --restart explicitly restarts only euryphos-nats.service and verifies it returns.
-Set EURYPHOS_NATS_INGRESS_IP to the expected dedicated listener address.
-Set EURYPHOS_NATS_DNS to the certificate DNS SAN for a TLS probe.
+Set EURYPHOS_NATS_INGRESS_IP to the expected dedicated listener address (required).
+Set EURYPHOS_NATS_DNS to the certificate DNS SAN (required).
+Set EURYPHOS_NATS_CA_FILE to the PEM CA bundle used to verify the endpoint (required).
+A read-only run collects evidence only and is intentionally marked incomplete; use --restart on a disposable qualification host to exercise the service restart.
 Set EURYPHOS_QUALIFICATION_OUT to choose the evidence directory.
 HELP
       exit 0 ;;
@@ -45,6 +53,19 @@ capture() {
 }
 require_cmd() { command -v "$1" >/dev/null 2>&1 || { fail "missing command: $1"; return 1; }; }
 
+for required_var in EURYPHOS_NATS_INGRESS_IP EURYPHOS_NATS_DNS EURYPHOS_NATS_CA_FILE; do
+  if [[ -z "${!required_var:-}" ]]; then
+    fail "required environment variable is missing: $required_var"
+  fi
+done
+if [[ ! -r "${EURYPHOS_NATS_CA_FILE:-/nonexistent}" ]]; then
+  fail "EURYPHOS_NATS_CA_FILE must name a readable PEM trust bundle"
+fi
+if grep -q "^FAIL" "$SUMMARY"; then
+  note "Required target identity inputs are missing; no host qualification was attempted."
+  exit 2
+fi
+
 note "Evidence directory: $OUT"
 note "UTC collection time: $(date -u +%FT%TZ)"
 if [[ -r /etc/os-release ]]; then
@@ -65,61 +86,194 @@ capture nats-service-unit systemctl cat "$SERVICE" || true
 capture nats-service-status systemctl status "$SERVICE" --no-pager || true
 capture nats-boot-journal journalctl -u "$SERVICE" -b --no-pager || true
 capture nats-enabled-state systemctl is-enabled "$SERVICE" || true
-capture nats-binary-version /opt/euryphos/components/nats/v2.15.3/nats-server --version || true
+NATS_BINARY="/opt/euryphos/components/nats/v2.15.3/nats-server"
+if [[ -x "$NATS_BINARY" && ! -L "$NATS_BINARY" && "$(stat -c '%u:%g' "$NATS_BINARY" 2>/dev/null || true)" == "0:0" ]]; then
+  if "$NATS_BINARY" --version >"$OUT/nats-binary-version.txt" 2>&1; then
+    if grep -Eq 'v?2\.15\.3([^0-9]|$)' "$OUT/nats-binary-version.txt"; then
+      pass "root-owned installed NATS binary reports pinned version 2.15.3"
+    else
+      fail "installed NATS binary is not the pinned v2.15.3 build (see nats-binary-version.txt)"
+    fi
+    sha256sum "$NATS_BINARY" >"$OUT/nats-binary-sha256.txt"
+  else
+    fail "installed NATS binary could not report its version"
+  fi
+else
+  fail "pinned NATS binary is missing, symlinked, non-executable or not root-owned: $NATS_BINARY"
+fi
 if [[ -e /etc/euryphos/nats/activation.pending ]]; then fail "NATS activation.pending marker exists"; else pass "no interrupted-activation marker remains"; fi
-capture nats-service-properties systemctl show "$SERVICE" -p ActiveState -p SubState -p MainPID -p ExecMainStatus -p NRestarts -p AmbientCapabilities -p CapabilityBoundingSet || true
+if systemctl show "$SERVICE" -p ActiveState -p SubState -p MainPID -p ExecMainStatus -p NRestarts -p User -p ExecStart -p AmbientCapabilities -p CapabilityBoundingSet >"$OUT/nats-service-properties.txt" 2>&1; then
+  if awk -F= 'tolower($1)=="ambientcapabilities" && tolower($2)=="cap_net_bind_service" {a=1}
+                 tolower($1)=="capabilityboundingset" && tolower($2)=="cap_net_bind_service" {b=1}
+                 tolower($1)=="user" && $2=="nats" {u=1}
+                 tolower($1)=="execstart" && index($0, "/opt/euryphos/components/nats/v2.15.3/nats-server")>0 {e=1}
+                 END {exit !(a && b && u && e)}' "$OUT/nats-service-properties.txt"; then
+    pass "NATS unit runs the pinned binary as nats with capability sets restricted to CAP_NET_BIND_SERVICE"
+  else
+    fail "NATS unit does not match the pinned binary, service account or least-privilege capability requirements"
+  fi
+else
+  fail "could not inspect NATS systemd unit properties"
+fi
+MAIN_PID="$(systemctl show "$SERVICE" -p MainPID --value 2>/dev/null || true)"
+if [[ ! "$MAIN_PID" =~ ^[1-9][0-9]*$ ]]; then
+  fail "NATS systemd MainPID is not a live positive PID"
+fi
 capture nats-listeners ss -lntp || true
 
 if systemctl is-active --quiet "$SERVICE"; then pass "$SERVICE is active"; else fail "$SERVICE is not active"; fi
-if [[ -r "$CONFIG" ]]; then pass "NATS configuration readable"; else fail "NATS configuration missing/unreadable"; fi
+if [[ -r "$CONFIG" ]]; then
+  if grep -Fq "listen: \"${EURYPHOS_NATS_INGRESS_IP}:443\"" "$CONFIG" &&
+     grep -Fq 'curve_preferences: ["SecP384r1MLKEM1024"]' "$CONFIG"; then
+    pass "NATS configuration pins the dedicated WSS TCP 443 address and hybrid TLS group"
+  else
+    fail "NATS configuration does not bind the expected ingress address with the required hybrid group"
+  fi
+else
+  fail "NATS configuration missing/unreadable"
+fi
 if [[ -r "$CERT" ]]; then
   pass "NATS server certificate readable"
-  capture nats-certificate openssl x509 -in "$CERT" -noout -subject -issuer -dates -ext subjectAltName || true
+  if openssl x509 -in "$CERT" -noout -subject -issuer -dates -ext subjectAltName >"$OUT/nats-certificate.txt" 2>&1; then
+  if grep -Fq "DNS:$EURYPHOS_NATS_DNS" "$OUT/nats-certificate.txt" &&
+     grep -Fq "IP Address:127.0.0.1" "$OUT/nats-certificate.txt" &&
+     grep -Fq "IP Address:$EURYPHOS_NATS_INGRESS_IP" "$OUT/nats-certificate.txt"; then
+    pass "NATS certificate contains the configured DNS, loopback and dedicated ingress IP SANs"
+  else
+    fail "NATS certificate SANs do not contain the required DNS, loopback and ingress IP identities"
+  fi
+else
+  fail "NATS certificate could not be parsed"
+fi
 else fail "NATS server certificate missing/unreadable"; fi
 
-if [[ -n "${EURYPHOS_NATS_INGRESS_IP:-}" ]]; then
-  if ss -H -lnt | awk -v expected="${EURYPHOS_NATS_INGRESS_IP}:443" '$4 == expected { found=1 } END { exit !found }'; then
-    pass "TCP 443 listening on expected ingress ${EURYPHOS_NATS_INGRESS_IP}"
-  else
-    fail "no TCP 443 listener found on expected ingress ${EURYPHOS_NATS_INGRESS_IP}"
-  fi
-else note "EURYPHOS_NATS_INGRESS_IP not set; exact listener-address assertion skipped"; fi
+if ss -H -lntp | awk -v expected="${EURYPHOS_NATS_INGRESS_IP}:443" -v pid="pid=${MAIN_PID}," '$4 == expected && index($0, pid)>0 && index($0, "nats-server")>0 { found=1 } END { exit !found }'; then
+  pass "TCP 443 on the dedicated ingress IP is owned by the pinned NATS service process (PID ${MAIN_PID})"
+else
+  fail "TCP 443 is not owned by the expected nats-server MainPID on ingress ${EURYPHOS_NATS_INGRESS_IP}"
+fi
 
 if command -v semodule >/dev/null 2>&1; then
   semodule -l | awk '$1=="euryphos" {found=1} END {exit !found}' && pass "Euryphos SELinux module installed" || fail "Euryphos SELinux module not listed"
-  capture selinux-port-label semanage port -l || true
+  if semanage port -l >"$OUT/selinux-port-label.txt" 2>&1 &&
+     awk '$1=="http_port_t" && $2=="tcp" { for (i=3; i<=NF; i++) { gsub(/,/, "", $i); if ($i=="443") found=1 } } END { exit !found }' "$OUT/selinux-port-label.txt"; then
+    pass "SELinux labels TCP 443 with http_port_t as required by the NATS domain policy"
+  else
+    fail "SELinux policy does not label TCP 443 with http_port_t as required by the NATS domain policy"
+  fi
 else fail "semodule unavailable"; fi
 if command -v ausearch >/dev/null 2>&1; then
-  capture recent-avc ausearch -m AVC,USER_AVC -ts boot || true
-else note "ausearch unavailable; AVC evidence not collected"; fi
+  if ausearch -m AVC,USER_AVC -ts boot -c nats-server >"$OUT/recent-avc.txt" 2>&1; then
+    if grep -qi "avc: denied" "$OUT/recent-avc.txt"; then
+      fail "SELinux AVC denials were recorded for nats-server since boot"
+    else
+      pass "no SELinux AVC denials were recorded for nats-server since boot"
+    fi
+  elif grep -qi "no matches" "$OUT/recent-avc.txt"; then
+    pass "no SELinux AVC denials were recorded for nats-server since boot"
+  else
+    fail "could not verify SELinux AVC evidence for nats-server"
+  fi
+else
+  fail "ausearch is required to verify NATS SELinux AVC evidence"
+fi
+if ps -p "$MAIN_PID" -o label= >"$OUT/nats-process-selinux-context.txt" 2>&1 &&
+   grep -q ':euryphos_nats_t:' "$OUT/nats-process-selinux-context.txt"; then
+  pass "NATS process runs in the dedicated euryphos_nats_t SELinux domain"
+else
+  fail "NATS process is not running in the dedicated euryphos_nats_t SELinux domain"
+fi
 
-if [[ -n "${EURYPHOS_NATS_DNS:-}" ]]; then
-  require_cmd getent || true
-  capture dns-resolution getent ahosts "$EURYPHOS_NATS_DNS" || true
-  if command -v timeout >/dev/null 2>&1; then
-    timeout 12 openssl s_client -connect "${EURYPHOS_NATS_DNS}:443" -servername "$EURYPHOS_NATS_DNS" -tls1_3 -brief </dev/null >"$OUT/tls13-probe.txt" 2>&1 && pass "TLS 1.3 endpoint handshake completed" || fail "TLS 1.3 endpoint handshake failed (see tls13-probe.txt)"
-    # Evidence only: a failed classical-only handshake is expected for a
-    # hybrid-only policy, but this probe alone is not a formal downgrade proof.
-    timeout 12 openssl s_client -connect "${EURYPHOS_NATS_DNS}:443" -servername "$EURYPHOS_NATS_DNS" -tls1_3 -groups X25519 -brief </dev/null >"$OUT/classical-only-probe.txt" 2>&1 && note "classical-only probe connected; broker downgrade policy requires investigation" || note "classical-only probe failed; inspect transcript and confirm server-side negotiated group"
-  else note "timeout unavailable; remote TLS probes skipped"; fi
-else note "EURYPHOS_NATS_DNS not set; external DNS/TLS probes skipped"; fi
+if getent ahosts "$EURYPHOS_NATS_DNS" >"$OUT/dns-resolution.txt" 2>&1; then
+  pass "configured NATS DNS SAN resolves"
+else
+  fail "configured NATS DNS SAN does not resolve"
+fi
+
+tls_verify_args=(-verify_return_error -verify_hostname "$EURYPHOS_NATS_DNS" -verifyCAfile "$EURYPHOS_NATS_CA_FILE" -purpose sslserver)
+if command -v timeout >/dev/null 2>&1; then
+  if openssl list -tls1_3 -tls-groups 2>&1 | grep -qi "SecP384r1MLKEM1024"; then
+    if timeout 12 openssl s_client -connect "${EURYPHOS_NATS_DNS}:443" -servername "$EURYPHOS_NATS_DNS" -tls1_3 -groups SecP384r1MLKEM1024 "${tls_verify_args[@]}" -brief </dev/null >"$OUT/tls13-probe.txt" 2>&1; then
+      if grep -qi "Negotiated TLS1.3 group: SecP384r1MLKEM1024" "$OUT/tls13-probe.txt" && grep -q "Verification: OK" "$OUT/tls13-probe.txt"; then
+        pass "TLS 1.3 negotiated SecP384r1MLKEM1024 and verified the certificate chain and DNS identity"
+      else
+        fail "TLS connected but exact hybrid-group or peer-identity verification evidence is missing (see tls13-probe.txt)"
+      fi
+    else
+      fail "TLS 1.3 hybrid SecP384r1MLKEM1024 probe or certificate/DNS verification failed (see tls13-probe.txt)"
+    fi
+  else
+    fail "local OpenSSL does not advertise the required SecP384r1MLKEM1024 TLS 1.3 group"
+    printf "Required group: SecP384r1MLKEM1024\n" >"$OUT/tls13-probe.txt"
+    openssl list -tls1_3 -tls-groups >>"$OUT/tls13-probe.txt" 2>&1 || true
+  fi
+
+  # Test the classical P-384 component specifically, with the same peer
+  # identity checks. This must fail after the positive hybrid-only probe.
+  if timeout 12 openssl s_client -connect "${EURYPHOS_NATS_DNS}:443" -servername "$EURYPHOS_NATS_DNS" -tls1_3 -groups secp384r1 "${tls_verify_args[@]}" -brief </dev/null >"$OUT/classical-only-probe.txt" 2>&1; then
+    fail "endpoint accepted classical-only secp384r1; hybrid-only TLS policy is not enforced"
+  elif grep -Eqi 'alert handshake failure|alert number 40|no suitable key share' "$OUT/classical-only-probe.txt"; then
+    pass "classical-only secp384r1 rejected with a TLS handshake/key-share failure"
+  else
+    fail "classical-only probe did not produce an expected TLS handshake/key-share rejection; DNS, timeout or certificate errors are not accepted as downgrade proof"
+  fi
+else
+  fail "timeout unavailable; external TLS qualification could not run"
+fi
 
 if (( RESTART )); then
   note "Operator requested service restart; restarting only $SERVICE"
-  systemctl restart "$SERVICE"
-  for _ in $(seq 1 20); do
-    systemctl is-active --quiet "$SERVICE" && break
-    sleep 1
-  done
-  if systemctl is-active --quiet "$SERVICE"; then
-    pass "$SERVICE returned active after explicit restart"
-    capture post-restart-status systemctl status "$SERVICE" --no-pager || true
-    capture post-restart-listeners ss -lntp || true
-  else fail "$SERVICE did not return active after restart"; fi
-else note "Service restart not attempted (default read-only mode)"; fi
+  if systemctl restart "$SERVICE"; then
+    for _ in $(seq 1 20); do
+      systemctl is-active --quiet "$SERVICE" && break
+      sleep 1
+    done
+    if systemctl is-active --quiet "$SERVICE"; then
+      pass "$SERVICE returned active after explicit restart"
+      POST_RESTART_PID="$(systemctl show "$SERVICE" -p MainPID --value 2>/dev/null || true)"
+      if [[ "$POST_RESTART_PID" =~ ^[1-9][0-9]*$ ]] &&
+         ss -H -lntp | awk -v expected="${EURYPHOS_NATS_INGRESS_IP}:443" -v pid="pid=${POST_RESTART_PID}," '$4 == expected && index($0, pid)>0 && index($0, "nats-server")>0 { found=1 } END { exit !found }'; then
+        pass "post-restart NATS MainPID owns the dedicated TCP 443 listener"
+      else
+        fail "post-restart NATS process does not own the dedicated TCP 443 listener"
+      fi
+      if command -v timeout >/dev/null 2>&1; then
+        if timeout 12 openssl s_client -connect "${EURYPHOS_NATS_DNS}:443" -servername "$EURYPHOS_NATS_DNS" -tls1_3 -groups SecP384r1MLKEM1024 "${tls_verify_args[@]}" -brief </dev/null >"$OUT/tls13-post-restart.txt" 2>&1 &&
+           grep -qi "Negotiated TLS1.3 group: SecP384r1MLKEM1024" "$OUT/tls13-post-restart.txt" &&
+           grep -q "Verification: OK" "$OUT/tls13-post-restart.txt"; then
+          pass "post-restart TLS 1.3 hybrid group and peer identity verified"
+        else
+          fail "post-restart TLS 1.3 hybrid group or peer identity verification failed"
+        fi
+        if timeout 12 openssl s_client -connect "${EURYPHOS_NATS_DNS}:443" -servername "$EURYPHOS_NATS_DNS" -tls1_3 -groups secp384r1 "${tls_verify_args[@]}" -brief </dev/null >"$OUT/classical-only-post-restart.txt" 2>&1; then
+          fail "post-restart endpoint accepted classical-only secp384r1"
+        elif grep -Eqi 'alert handshake failure|alert number 40|no suitable key share' "$OUT/classical-only-post-restart.txt"; then
+          pass "post-restart classical-only secp384r1 was rejected by TLS handshake policy"
+        else
+          fail "post-restart classical-only probe did not produce a TLS handshake/key-share rejection"
+        fi
+      else
+        fail "timeout unavailable for post-restart TLS verification"
+      fi
+      capture post-restart-status systemctl status "$SERVICE" --no-pager || true
+      capture post-restart-listeners ss -lntp || true
+    else
+      fail "$SERVICE did not return active after restart"
+    fi
+  else
+    fail "systemctl could not restart $SERVICE"
+  fi
+else
+  note "Service restart not attempted (read-only evidence collection is incomplete for restart acceptance)"
+fi
 
 if grep -q '^FAIL' "$SUMMARY"; then
   note "Qualification result: NOT QUALIFIED; resolve failures and review raw evidence."
   exit 1
 fi
-note "Collection completed without detected failures. This is evidence collection, not Gate 0 closure."
+if (( RESTART )); then
+  note "Host-local qualification checks passed. This is not Gate 0 closure: reboot, interrupted-activation recovery and external Agent-path acceptance remain separate."
+else
+  note "Evidence collection completed in read-only mode only. Service restart was not exercised; rerun with --restart on a disposable qualification host. NOT QUALIFIED."
+  exit 2
+fi

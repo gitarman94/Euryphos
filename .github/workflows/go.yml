@@ -53,6 +53,24 @@ jobs:
           bash -n scripts/test-selinux-labels.sh
           bash -n scripts/package-rpm-payload.sh
           bash -n scripts/extract-rpm-payload.sh
+          bash -n scripts/test-openssh-pqc.sh
+          grep -Fq -- '-groups SecP384r1MLKEM1024' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq -- '-groups secp384r1' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq -- '-verifyCAfile "$EURYPHOS_NATS_CA_FILE"' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq -- '-verify_hostname "$EURYPHOS_NATS_DNS"' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'labels TCP 443 with http_port_t' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'required environment variable is missing' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'pinned version 2.15.3' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'rerun with --restart' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'Run this collector as root' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'NATS unit runs the pinned binary as nats' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'post-restart TLS 1.3 hybrid group and peer identity verified' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'post-restart classical-only secp384r1 was rejected' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'NATS process runs in the dedicated euryphos_nats_t SELinux domain' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'no SELinux AVC denials were recorded for nats-server' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'NATS configuration pins the dedicated WSS TCP 443 address and hybrid TLS group' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'alert handshake failure' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'no suitable key share' scripts/qualify-pqc-gate0-debian13.sh
       - name: Qualify Master NATS systemd pre-start recovery in isolated fixtures
         shell: bash
         run: |
@@ -420,6 +438,22 @@ jobs:
           path: |
             go.mod
             go.sum
+  openssh-pqc-interop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Qualify hybrid SSH and composite signatures against OpenSSH 10.6p1
+        run: bash scripts/test-openssh-pqc.sh
+
   supply-chain:
     runs-on: ubuntu-latest
     timeout-minutes: 45
