@@ -377,10 +377,17 @@ This decision supersedes any earlier Gate 0 suggestion to insert HAProxy or anot
 **Ordering:** Add trust-store and MITM inventory to Gate 0 now. Gate 0 cannot close until the default trust model and interception threat tests are specified. Enterprise inspection support is a separate design/implementation item and must not delay direct PQC transport proof; it remains disabled by default until qualified.
 
 
-### Current continuation — Gate 0 direct WSS topology decision
+### Current continuation — topology-neutral PQC network architecture
 
-The Gate 1 negotiated-TLS implementation is now covered by passing current-head CI on draft Server PR #185 and Agent PR #81, including the pinned NATS v2.15.3 live Agent bootstrap/reconnect integration. Both PRs remain draft/unmerged because Gate 0 is still open.
+The owner approved a topology-neutral architecture that supports one-host/one-NIC/one-IP deployments through multi-NIC, VLAN-separated and clustered deployments. The authoritative decision record is [PQC_GATE0_TOPOLOGY_DECISION.md](PQC_GATE0_TOPOLOGY_DECISION.md); it supersedes the earlier A/B/C proposal that assumed two stable host IPs for a co-located installation.
 
-I added [PQC_GATE0_TOPOLOGY_DECISION.md](PQC_GATE0_TOPOLOGY_DECISION.md) to record the source-verified listener conflict and the viable direct-NATS-termination layouts. It recommends (but does not select) two stable IP addresses on the co-located Debian host: Master HTTPS on IP A:443 and NATS WSS on IP B:443. This preserves direct NATS TLS termination and standard port 443 without introducing a reverse proxy. No implementation change to listener addresses, DNS SANs, systemd capabilities or SELinux policy is authorized until the owner confirms the layout, IPs and broker DNS FQDN.
+Key design:
+- Agent WSS and Master HTTPS both prefer TCP 443.
+- With one NIC and multiple IPs, bind each service to its own explicit IP on TCP 443; no second physical NIC is needed.
+- With one NIC and one IP, an optional Layer-4 TCP dispatcher may inspect ClientHello SNI and pass the original TLS stream through to distinct Master and NATS backends. It must not terminate TLS, inspect plaintext, replace certificates, or alter the handshake. If even passthrough routing is prohibited, one service uses a configured alternate port.
+- Master-to-NATS uses a separate authenticated TLS/PQC loopback or private endpoint. SQLite stays local and has no network listener.
+- Large deployments may dedicate physical NICs/VLANs to Agent ingress, Master-to-NATS, NATS cluster traffic, and management. Each role has independent bind/advertised endpoints, firewall policy, TLS identity and routing requirements.
+- NATS cluster/route/admin endpoints are private and separate from Agent WSS. Do not advertise internal endpoints to Agents.
+- No fixed 8443 requirement, no mandatory second IP/NIC, no TLS-terminating proxy, and no cryptographic downgrade.
 
-**Next action:** obtain the topology decision, then implement the selected Setup/NATS certificate/listener/systemd/SELinux changes with overlap validation and rollback tests. Gate 0 remains open pending disposable-host evidence, the classical-crypto exception register and explicit endpoint-profile approval.
+**Next development order:** implement the role-based endpoint configuration and collision validator; prove the single-IP TCP 443 passthrough profile and the one-NIC/multiple-IP direct-bind profile on disposable Debian 13; then qualify multi-NIC routing/isolation and NATS cluster links. Gate 0 remains open until the runtime, TLS/PQC, identity, SELinux, systemd, firewall and rollback evidence in the decision record is captured. No production identities or keys are to be migrated for this work.
