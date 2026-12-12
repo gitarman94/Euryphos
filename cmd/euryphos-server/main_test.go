@@ -21,6 +21,35 @@ import (
 	"time"
 )
 
+func TestValidateExplicitHTTPSListenAddress(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		address string
+		wantErr bool
+	}{
+		{name: "specific IPv4", address: "192.0.2.10:443"},
+		{name: "specific IPv6", address: "[2001:db8::10]:443"},
+		{name: "loopback for local profile", address: "127.0.0.1:18443"},
+		{name: "wildcard IPv4", address: "0.0.0.0:443", wantErr: true},
+		{name: "wildcard IPv6", address: "[::]:443", wantErr: true},
+		{name: "empty host", address: ":443", wantErr: true},
+		{name: "hostname", address: "master.example.test:443", wantErr: true},
+		{name: "invalid port", address: "192.0.2.10:0", wantErr: true},
+		{name: "port out of range", address: "192.0.2.10:65536", wantErr: true},
+		{name: "multicast", address: "224.0.0.1:443", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateExplicitHTTPSListenAddress(tc.address)
+			if tc.wantErr && err == nil {
+				t.Fatalf("invalid HTTPS bind %q was accepted", tc.address)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("valid HTTPS bind %q was rejected: %v", tc.address, err)
+			}
+		})
+	}
+}
+
 // legacyAgentJobTestRoutes exposes retired device Job HTTP handlers only to
 // tests that still exercise their shared SQL logic. Production routes do not
 // register these endpoints; Agents use authenticated per-device NATS instead.
