@@ -68,7 +68,15 @@ jobs:
           grep -Fq 'post-restart classical-only secp384r1 was rejected' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq 'NATS process runs in the dedicated euryphos_nats_t SELinux domain' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq 'no SELinux AVC denials were recorded for nats-server' scripts/qualify-pqc-gate0-debian13.sh
-          grep -Fq 'NATS configuration pins the dedicated WSS TCP 443 address and hybrid TLS group' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'both NATS TCP and WSS listeners require TLS 1.3 and the sole hybrid group' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'NATS certificate has exactly one configured DNS SAN' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'EURYPHOS_NATS_SPIFFE_URI' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'dedicated Agent-ingress IPv4 is assigned to a local interface' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'configured NATS DNS SAN resolves to the dedicated local ingress IPv4' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'TLS 1.2 was rejected by the endpoint protocol-version policy' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'post-restart TLS 1.2 was rejected by the endpoint protocol-version policy' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'running NATS MainPID executes the installed pinned-version binary' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'post-restart NATS MainPID executes the installed pinned-version binary' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq 'alert handshake failure' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq 'no suitable key share' scripts/qualify-pqc-gate0-debian13.sh
       - name: Qualify Master NATS systemd pre-start recovery in isolated fixtures
