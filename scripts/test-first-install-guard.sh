@@ -112,7 +112,7 @@ pass "identity database errors fail closed"
 
 grep -Fq 'Unsupported installer action:' "$ROOT/scripts/install.sh" ||
   fail "installer does not reject unknown/direct upgrade modes before host mutation"
-grep -Fq 'reinstall requires exactly --purge or --preserve-data' "$ROOT/scripts/install.sh" ||
+grep -Fq 'Reinstall requires exactly --purge or --preserve-data' "$ROOT/scripts/install.sh" ||
   fail "installer does not require an explicit reinstall data-handling mode"
 grep -Fq 'euryphos_assert_clean_first_install_target || die' "$ROOT/scripts/install.sh" ||
   fail "installer does not enforce the clean-target guard"
