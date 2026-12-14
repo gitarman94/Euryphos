@@ -92,7 +92,7 @@ sudo test -s /etc/ssh/ssh_host_mldsa44_ed25519_key || \
 
 # Debian's default sshd_config includes this drop-in directory. Confirm it
 # before relying on the file below.
-grep -E '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\\.d/\\*\\.conf' /etc/ssh/sshd_config
+grep -Fq 'Include /etc/ssh/sshd_config.d/*.conf' /etc/ssh/sshd_config || { echo 'Required Debian sshd_config.d include is missing; stop and inspect the SSH configuration.' >&2; exit 1; }
 
 sudo tee /etc/ssh/sshd_config.d/90-euryphos-pqc.conf >/dev/null <<'EOF'
 HostKey /etc/ssh/ssh_host_mldsa44_ed25519_key
@@ -127,7 +127,7 @@ This runbook uses the Server PR #190 code head whose exact-head Go tests/vet, Se
 
 `00db52b8771d0fd71b3f0b892ea4af9846d359a9`
 
-A documentation-only follow-up is at branch head `e4c2349902002f062440f1c4eeb13e554bf7869a`; it does not change the tested Setup code. Use the exact code commit below rather than following a branch that may move.
+The current PR branch also contains documentation-only follow-ups after that code head; they do not change the tested Setup code. Use the exact code commit below rather than following a branch that may move.
 
 ```bash
 git clone --single-branch --branch pqc-gate0-implementation \
