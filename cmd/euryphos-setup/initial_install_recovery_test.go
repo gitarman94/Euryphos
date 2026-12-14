@@ -236,7 +236,18 @@ func TestInitialInstallArtifactInspectionScriptAcceptsCleanTarget(t *testing.T) 
 		t.Fatal("scanner no longer contains its protected-directory validation block")
 	}
 	script := initialInstallArtifactsScript[:end]
-	for _, path := range []string{"/opt/euryphos", "/etc/euryphos", "/var/lib/euryphos", "/var/lib/nats"} {
+	for _, path := range []string{
+		"/opt/euryphos",
+		"/etc/euryphos",
+		"/var/lib/euryphos",
+		"/var/lib/nats",
+		"/etc/systemd/system/euryphos.service",
+		"/etc/systemd/system/euryphos-nats.service",
+		"/usr/lib/systemd/system/euryphos.service",
+		"/usr/lib/systemd/system/euryphos-nats.service",
+		"/etc/systemd/system/multi-user.target.wants/euryphos.service",
+		"/etc/systemd/system/multi-user.target.wants/euryphos-nats.service",
+	} {
 		script = strings.ReplaceAll(script, path, filepath.Join(root, path))
 	}
 
