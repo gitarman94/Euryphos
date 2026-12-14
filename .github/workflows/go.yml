@@ -28,6 +28,9 @@ jobs:
       - name: Verify module metadata is tidy
         run: go mod tidy -diff
 
+      - name: Verify installer source-build toolchain selection
+        run: bash scripts/test-source-toolchain-selection.sh
+
 
       - name: Exercise Gate 0 collector input validation
         run: sudo bash scripts/test-qualify-pqc-gate0-inputs.sh
@@ -58,6 +61,7 @@ jobs:
           bash -n scripts/extract-rpm-payload.sh
           bash -n scripts/test-openssh-pqc.sh
           bash -n scripts/test-qualify-pqc-gate0-inputs.sh
+          bash -n scripts/test-source-toolchain-selection.sh
           grep -Fq -- '-groups SecP384r1MLKEM1024' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq -- '-groups secp384r1' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq -- '-verifyCAfile "$EURYPHOS_NATS_CA_FILE"' scripts/qualify-pqc-gate0-debian13.sh
