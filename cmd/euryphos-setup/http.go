@@ -505,6 +505,11 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "connect and verify a supported remote Linux host first"})
 		return
 	}
+	if hasUnresolvedInitialInstallInspection(a.journal.list(), target.state) {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "this target has an interrupted first-install operation. Reconnect to the exact SSH host, port, account and verified fingerprint; inspect its outcome in Recent Setup operations before creating any new plan."})
+		return
+	}
 	if target.state.ExistingInstallation {
 		a.mu.Unlock()
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "an Euryphos installation already exists on this host; the clean-install path will not overwrite it"})
