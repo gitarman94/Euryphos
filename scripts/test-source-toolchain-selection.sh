@@ -14,8 +14,8 @@ toolchain="$(awk '$1 == "toolchain" { print $2; exit }' "$MODULE")"
 
 grep -Fq 'GOTOOLCHAIN=auto GOMODCACHE="${TMP_DIR}/gomodcache" GOCACHE="${TMP_DIR}/gocache" go env GOVERSION' "$INSTALLER" ||
   fail "installer must resolve the toolchain using the isolated build cache"
-[[ "$(grep -Fc 'GOTOOLCHAIN=auto GOMODCACHE=' "$INSTALLER")" -eq 2 ]] ||
-  fail "both server and PKI source builds must use GOTOOLCHAIN=auto"
+[[ "$(grep -Fc 'GOTOOLCHAIN=auto GOMODCACHE=' "$INSTALLER")" -eq 3 ]] ||
+  fail "toolchain resolution and both source builds must share GOTOOLCHAIN=auto and the isolated build cache"
 if grep -Eq '^[[:space:]]*GOTOOLCHAIN=local([[:space:]]|$)' "$INSTALLER"; then
   fail "installer must not force the distribution bootstrap toolchain for module builds"
 fi
