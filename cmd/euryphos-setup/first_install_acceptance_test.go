@@ -421,7 +421,7 @@ func TestFirstInstallAcceptanceUnlocksPKIAndRequiresNATSReadinessBeforeAdmin(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	response := invokeFirstInstallHandler(app, "/api/pki/configure-nats", app.configureNATS, configRequest)
+	response = invokeFirstInstallHandler(app, "/api/pki/configure-nats", app.configureNATS, configRequest)
 	if response.Code != http.StatusOK {
 		t.Fatalf("valid stopped NATS configuration receipt returned %d: %s", response.Code, response.Body.String())
 	}
