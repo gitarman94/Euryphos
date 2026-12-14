@@ -5,7 +5,7 @@
 **Agent:** [gitarman94/Euryphos-Agent](https://github.com/gitarman94/Euryphos-Agent)  
 **Maturity:** early development; not production-ready.
 
-This is the compact engineering handoff. The [Implementation Backlog](IMPLEMENTATION_BACKLOG.md) is the active task list; GitHub PRs/commits are implementation history. Keep completed PR narratives and CI logs out of project docs.
+This is the compact engineering handoff. The [Implementation Backlog](IMPLEMENTATION_BACKLOG.md) is the active task list; GitHub PRs/commits are implementation history. Keep completed PR narratives and CI logs out of project docs. The [Installer / First-Install Qualification Runbook](INSTALLER_OPERATOR_RUNBOOK.md) is a draft procedure and is not authorized for owner execution until P0-A acceptance is complete.
 
 ## NEXT DEVELOPMENT PRIORITY — INSTALLER / FIRST-INSTALL READINESS (P0-A; START HERE)
 

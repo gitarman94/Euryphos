@@ -1,0 +1,275 @@
+# Euryphos Server — First-install qualification runbook
+
+**Status: DRAFT — NOT YET CLEARED FOR OWNER EXECUTION**
+
+This document records the intended operator path for one disposable Debian 13 qualification host. It is being written as part of P0-A installer / first-install readiness. It has not yet passed a complete end-to-end host test. Do not use it on a production system, and do not treat an install command or a green CI run as proof that the deployment is Ready.
+
+The operator should not begin the Debian 13 Gate 0 host test until this runbook is checked against the exact Setup build, automated install/activation tests pass, and the project explicitly changes this status to **READY FOR DISPOSABLE-HOST TEST**.
+
+## 1. What the installer currently is
+
+There are two different programs involved:
+
+- **Workstation Setup:** `cmd/euryphos-setup`, a temporary loopback-only HTTPS browser UI that runs on the administrator's workstation. It connects to the remote Linux server over SSH. It is not installed as a permanent service.
+- **Target installer:** `scripts/install.sh`, which Setup transfers to the target over the verified SSH session. Setup pins the Server source commit and the exact installer-script SHA-256 in the reviewed plan. The target source-builds the Server.
+
+This is a development/qualification source-build workflow, not a signed downloadable release. No published Server release assets were found at the 2026-12-14 check.
+
+The clean-install path has two stages:
+
+1. Install the Master service, local SQLite layout, systemd units and pinned NATS Server v2.15.3 runtime.
+2. Complete the required PKI/NATS setup. NATS stays disabled/stopped until its server identity and protected configuration are installed. Then NATS is activated by confirming its exact certificate fingerprint, the Master mTLS client is activated by confirming both exact fingerprints, readiness is verified, and only then can the first administrator be created.
+
+**NATS is mandatory.** A base installer exit code is not a completed or Ready Euryphos deployment. The README's direct `curl | bash` development example is not a substitute for this Setup sequence.
+
+## 2. Qualification target and network preparation
+
+Use a disposable **full Debian 13 systemd VM** with a recoverable snapshot. The primary qualification profile requires SELinux Enforcing; do not use permissive mode to obtain a pass. Proxmox LXC is a separate compact-profile test, not a substitute for the full-system run.
+
+Starting resource baseline: 2 vCPU, 2 GiB RAM, 10 GB total disk and 5 GB free. More capacity is recommended.
+
+Prepare the following before Setup:
+
+- The target is reachable from the workstation over SSH.
+- The target can reach the Debian package mirrors and GitHub over HTTPS/TCP 443.
+- The operator has root access or a non-root account with non-interactive `sudo -n` privileges. Setup does not retain an interactive sudo prompt for remote commands.
+- Reserve a management IPv4 address for Master HTTPS and a distinct Agent-ingress IPv4 address for NATS WSS. They may be two addresses on one NIC, including a configured IP alias; two physical NICs are not required for this single-node test.
+- Preferred layout: Master HTTPS on `<management-ip>:443` and NATS WSS on `<agent-ingress-ip>:443`. The two processes cannot share one local IP:443. If only one IP is available, keep NATS WSS on that address at TCP 443 and place Master HTTPS on another port other than 80.
+- Create one DNS A record for the NATS ingress FQDN, resolving exclusively to the selected Agent-ingress IPv4. For this initial run, do not publish extra A/AAAA records that point elsewhere. Create/confirm the Master HTTPS DNS name separately.
+- Allow inbound TCP 443 to the target's NATS ingress IP and inbound SSH from the administrator workstation. Allow the test Agent host outbound TCP 443 to the NATS ingress. Do not expose native NATS TCP 4222 or other internal listeners publicly.
+
+Example address plan (replace every documentation address/name):
+
+| Purpose | Example |
+|---|---|
+| Master HTTPS | `192.0.2.10:443` |
+| NATS WSS ingress | `192.0.2.11:443` |
+| NATS DNS SAN / Agent URL | `nats.example.test` |
+| Server hostname | `master.example.test` |
+
+The example IPs above are documentation-only and must not be copied literally.
+
+## 3. SSH prerequisites — target server only
+
+Setup's SSH client is used only for administrator workstation → Server infrastructure installation/maintenance. **Agents never use SSH and receive no SSH keys, credentials or trust material.**
+
+The current Setup branch requires:
+
+- KEX: `mlkem768x25519-sha256`
+- Host signature: `ssh-mldsa44-ed25519`
+- If public-key user authentication is selected, the user key must also be `ssh-mldsa44-ed25519`.
+- Password authentication is supported only inside the already-established hybrid-protected SSH session.
+
+Debian 13 stable OpenSSH 10.0p1 is below the composite-signature requirement. Debian `trixie-backports` currently publishes OpenSSH 10.6p2. Use the official Debian backports instructions and package metadata:
+
+- [Debian Backports instructions](https://backports.debian.org/Instructions/)
+- [Debian trixie-backports openssh-server](https://packages.debian.org/trixie-backports/openssh-server)
+- [Debian trixie-backports sshd_config(5)](https://manpages.debian.org/trixie-backports/openssh-server/sshd_config.5.en.html)
+- [Debian trixie-backports ssh-keygen(1)](https://manpages.debian.org/trixie-backports/openssh-common/ssh-keygen.1.en.html)
+
+On the disposable target, add the official backports source if it is not already configured:
+
+```bash
+sudo tee /etc/apt/sources.list.d/debian-backports.sources >/dev/null <<'EOF'
+Types: deb
+URIs: http://deb.debian.org/debian
+Suites: trixie-backports
+Components: main
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+EOF
+
+sudo apt-get update
+sudo apt-get install -y -t trixie-backports \
+  openssh-server openssh-client openssh-sftp-server openssh-common
+```
+
+Keep an existing SSH session open and ensure hypervisor/console access before restarting SSH. Preserve existing host keys; add the required composite host key rather than replacing the existing keys:
+
+```bash
+sudo test -s /etc/ssh/ssh_host_mldsa44_ed25519_key || \
+  sudo ssh-keygen -t mldsa44-ed25519 \
+    -f /etc/ssh/ssh_host_mldsa44_ed25519_key -N ''
+
+sudo sshd -t
+sudo sshd -T | grep -E '^(kexalgorithms|hostkeyalgorithms) '
+sudo ssh-keygen -lf /etc/ssh/ssh_host_mldsa44_ed25519_key.pub
+```
+
+Confirm the effective KEX list contains `mlkem768x25519-sha256` and the host-key list contains `ssh-mldsa44-ed25519`. Confirm the key fingerprint through the host console or another trusted channel. Restart `ssh` only after the configuration validates and console access is available:
+
+```bash
+sudo systemctl restart ssh
+```
+
+For Setup public-key authentication, generate a composite workstation user key and install only its public half into the target account's `authorized_keys`:
+
+```bash
+ssh-keygen -t mldsa44-ed25519 -f ~/.ssh/euryphos-setup
+```
+
+Use that private-key path in Setup. Alternatively, choose password authentication in Setup; the password is held in memory for the Setup session and used only inside the hybrid-protected SSH connection. Do not weaken sshd algorithms to make a classical-only client work.
+
+## 4. Build and start Setup on the workstation
+
+This runbook uses the Server PR #190 branch because that branch contains the current hybrid/composite Setup SSH client and local Setup TLS 1.3 correction. At the time this draft was written, the tested source branch head was:
+
+`34619d74e3cb37b02ebd1b98fe6d49ebe1cac6f4`
+
+Check the current PR head before building; do not assume the branch has not moved.
+
+```bash
+git clone --single-branch --branch pqc-gate0-implementation \
+  https://github.com/gitarman94/Euryphos.git
+cd Euryphos
+
+git rev-parse HEAD
+go version
+
+mkdir -p bin
+go build -trimpath -o bin/euryphos-setup ./cmd/euryphos-setup
+./bin/euryphos-setup
+```
+
+The repository pins Go toolchain 1.27.5. Build with that toolchain. The program prints:
+
+- The local HTTPS URL to open in the workstation browser.
+- The temporary Setup certificate SHA-256 fingerprint and its public PEM path.
+- The local SSH known-hosts path.
+
+Keep the terminal open while using Setup. Verify the browser certificate against the exact fingerprint printed in that terminal; trust only that temporary certificate for this Setup session. Do not disable TLS verification or proceed when the fingerprint differs.
+
+## 5. Connect, inspect and install the Basic profile
+
+In the Setup browser UI:
+
+1. Enter the target hostname/IP, SSH port (normally 22), and administrator account.
+2. Select password, a workstation private key, or the workstation SSH agent. For public-key authentication, only the composite ML-DSA-44/Ed25519 key is accepted.
+3. On the first connection, compare the displayed SSH host-key fingerprint with the value confirmed at the target console. Trust it only when it matches. A changed host key is rejected; do not bypass that check.
+4. Inspect the target preflight. Resolve any OS, resource, package-mirror, GitHub/TCP443, sudo, systemd or management-port issue before continuing.
+5. Select **Basic · single-node Master + SQLite + required NATS**. Enter the explicit Master HTTPS management IPv4:port. Use the selected management IP; do not use a wildcard address. Confirm the same IP:port is not assigned to NATS WSS.
+6. Generate the plan, review its target, source commit, installer SHA-256, network binding and action list, then approve the exact plan.
+7. Monitor the Setup installation progress and retain the complete terminal and browser logs. The target is not Ready when this base installation step finishes.
+
+The target-side source build is pinned by the reviewed plan. Setup currently resolves the Server `main` commit at plan creation and pins the installer script bytes separately; the local Setup application's branch/commit is a distinct controller version. Record both source identities.
+
+## 6. Complete required PKI and NATS activation
+
+The next UI stage is not optional. Do not create the first administrator until Setup's NATS readiness inspection succeeds.
+
+### 6.1 Master HTTPS identity
+
+The base installer provisions a self-signed Master HTTPS identity if a valid existing/customer-issued identity is not supplied. Verify the server name/certificate identity from the target and explicitly establish trust in the matching public certificate or customer CA before opening the Main Console. Never bypass hostname or certificate verification.
+
+### 6.2 Establish the Euryphos two-tier CA (when using Euryphos-managed PKI)
+
+The Setup UI's **Optional: Euryphos two-tier private CA** workflow is for deployments using the Euryphos-managed CA. Customer-PKI deployments can instead use their existing customer-issued chain and trust root.
+
+For the Euryphos-managed test path:
+
+1. Run Setup on a trusted administrator workstation separate from the Master.
+2. Create the offline root using a passphrase of at least 16 characters. Download the public root certificate and encrypted root-key export.
+3. Back up the encrypted private-key export offline. Keep the passphrase separately. Never copy the offline root private key to the Master.
+4. Generate/retrieve the online intermediate CSR on the Master; download it.
+5. Sign the CSR locally on the trusted Setup workstation with the offline root.
+6. Install the public issuing chain on the Master. The online intermediate signing key remains root-only on the Master; the offline root does not.
+
+Do not proceed until the public root and intermediate chain are backed up and the operator can identify which trust bundle will be supplied to the external Agent.
+
+### 6.3 Issue or import internal service certificates
+
+Use the exact deployment ID and node ID recorded for the deployment. Do not invent new identifiers when creating service identities.
+
+Create/provision the following role identities using Setup's **Internal service identities** panel:
+
+| Role | Service / purpose | SAN requirements |
+|---|---|---|
+| NATS listener | `nats` / internal service server | Exactly one Agent-facing DNS SAN; IP SANs `127.0.0.1` and the dedicated NATS ingress IPv4 |
+| Master NATS client | `master` / internal service client | No server SAN required |
+| NATS auth-callout responder | `nats-auth` / internal service client | Setup's NATS configure operation provisions or verifies this dedicated identity before writing broker configuration |
+
+For each required identity, generate/retrieve the CSR. When using the Euryphos-managed intermediate, use the Setup issuance action; with customer PKI, sign the CSR outside Euryphos and import the leaf-first certificate chain and matching trust bundle. Private keys are generated and retained on the Master; do not export them.
+
+For the NATS listener identity, use the single DNS name that the Agent will connect to and exactly two IP SANs: loopback plus the selected NATS ingress IPv4. Native Master-to-NATS TLS stays on `127.0.0.1:4222`. NATS Agent WSS is the dedicated ingress IP at TCP 443.
+
+### 6.4 Configure and activate NATS
+
+1. In the NATS service configuration section, verify the service/deployment/node identity and SAN fields.
+2. Click **Validate and write protected NATS configuration**. The expected target config path is `/etc/euryphos/nats/nats.conf`; Setup must report direct NATS TLS termination, local native listener `127.0.0.1:4222`, and the selected dedicated WSS ingress IP on TCP 443. This action writes configuration; it does not itself start the service.
+3. Copy the SHA-256 fingerprint of the NATS server leaf certificate from the issuance/import result.
+4. Enter that exact 64-character fingerprint and select **Confirm fingerprint and activate NATS service**.
+5. Require Setup to report the NATS service enabled/active and the authorized mTLS publish/subscribe probe successful. If activation fails or is interrupted, use the explicit Setup recovery/inspection flow; do not hand-edit the activation journal or simply re-run activation.
+
+### 6.5 Activate the Master mTLS client
+
+1. Copy the exact SHA-256 fingerprints for the NATS server leaf and the Master→NATS client leaf.
+2. Enter both in **Master NATS client activation**.
+3. Select **Confirm both fingerprints and enable Master NATS client**.
+4. Require the receipt to confirm `euryphos.service` active, `messaging=nats-mtls`, both exact fingerprints and a fresh authorized mTLS publish/subscribe probe.
+5. Select **Inspect NATS readiness**. The deployment must not proceed to primary-admin creation while any readiness field is false or an activation journal is pending.
+
+### 6.6 Create the first primary administrator
+
+Only after NATS and Master mTLS readiness pass should the first-admin controls become available. Create the primary administrator through Setup, record the HTTPS Console URL and complete the first login using the verified Master certificate identity.
+
+## 7. External Agent validation (after the Server is Ready)
+
+The Agent installer is maintained separately. Use one disposable Linux endpoint outside the Server VM so the test proves the actual external DNS, firewall and TCP443 path.
+
+Current Agent README install form (development/testing only; confirm #173 configuration cleanup before final release):
+
+```bash
+sudo apt-get update
+sudo apt-get install -y ca-certificates curl
+
+curl -fsSL https://raw.githubusercontent.com/gitarman94/Euryphos-Agent/main/scripts/install.sh | \
+  bash -s -- install \
+    --server-url https://<verified-master-fqdn> \
+    --nats-url wss://<nats-ingress-fqdn>:443 \
+    --nats-ca-file /etc/euryphos/broker-ca.pem \
+    --nats-deployment-id <deployment-id> \
+    --nats-broker-identities spiffe://euryphos/<deployment-id>/<node-id>/nats
+```
+
+Before running this, copy only the public CA trust bundle required to validate the NATS certificate to the Agent host at the exact `--nats-ca-file` path. Never copy any private CA/service key. Supply the bootstrap credential through the Agent installer's hidden prompt or its documented environment variable; do not put it in shell history, command arguments or shared logs. The present Agent config/installer still requires the legacy `--server-url` value while #173 retires unused HTTP compatibility plumbing; this is not an approved Agent management fallback and must not be exercised as one.
+
+Acceptance for this stage:
+- The Agent resolves the NATS FQDN exclusively to the ingress IPv4 and connects outbound to TCP 443.
+- NATS terminates WSS directly and the negotiated TLS profile is TLS 1.3 with the approved hybrid group `SecP384r1MLKEM1024`; classical-only and TLS 1.2 attempts fail.
+- The Agent enrolls via the restricted NATS bootstrap, receives its Server-assigned identity and establishes a certificate-authenticated NATS session.
+- Server readiness and Agent connection state are visible; no Agent-to-Master HTTPS management fallback is used.
+
+## 8. Evidence to preserve and return
+
+Retain evidence from the disposable target only. Do not include passwords, bootstrap credentials, private keys, encrypted-root passphrases, private certificate material or authorization tokens.
+
+Record:
+
+- Setup branch and exact Setup source SHA; Server source SHA pinned in the approved plan; installer SHA-256.
+- Debian `/etc/os-release`, architecture, kernel, systemd version, Go version and OpenSSH package/version.
+- Effective SSH KEX/host-signature lists and the out-of-band verified host-key fingerprint (public metadata only).
+- Management and NATS ingress IPv4 addresses, DNS records/resolutions, firewall rules and public TCP443 reachability.
+- Setup plan ID/digest, source actions and progress output.
+- NATS binary version and SHA-256, NATS systemd status, active listeners and SELinux domain/port-label/AVC review.
+- NATS and Master mTLS activation receipts with certificate fingerprints only, `/api/ready` result, and first-admin readiness result.
+- External Agent installer exit status, enrollment/session result, actual negotiated TLS version/group, and evidence of downgrade rejection.
+- Restart, reboot, interrupted-activation and recovery results. Preserve pending journals and logs when recovery is incomplete; do not delete them to produce a clean result.
+
+Do not upload `/etc/euryphos/pki`, private-key files, secret environment files, full database contents or the Setup workstation's local journal to GitHub. Collect only approved public certificate metadata, fingerprints, redacted logs and command output.
+
+## 9. Stop conditions
+
+Stop and preserve evidence if any of the following occurs:
+
+- Setup reports a changed/unverified SSH host key or fails hybrid KEX/composite host-signature negotiation.
+- The target IP/port layout conflicts, DNS resolves to an unexpected address, or the NATS ingress certificate SAN does not match.
+- NATS is not active and passing the authorized mTLS probe.
+- Master health/readiness fails after NATS activation, or `messaging=nats-mtls` cannot be verified.
+- A first-admin action is enabled while NATS/Master mTLS readiness is false.
+- Setup/SSH is interrupted and a durable recovery journal remains pending or rollback is incomplete.
+- An Agent attempts to use Master HTTPS as its management data plane, or the external WSS session negotiates a classical-only/TLS1.2 profile.
+
+Do not force activation, edit private PKI/configuration files manually, delete recovery journals, disable certificate verification or change security settings to make the test pass.
+
+## 10. Current execution instruction
+
+**No operator execution is requested yet.** P0-A remains first priority until this runbook is reconciled with the exact installer/Setup code, the plan and UI are consistent, automated first-install/activation/recovery tests pass, and a maintainer validates the full flow on a disposable Debian 13 VM. The operator should then receive one exact approved commit and one explicit run command, followed by a single evidence checklist. This draft is not that authorization.

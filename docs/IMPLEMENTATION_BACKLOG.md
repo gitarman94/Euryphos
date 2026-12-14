@@ -54,6 +54,8 @@ This backlog is the canonical active to-do list across the Server and Agent repo
 
 ## P0-A — Installer / first-install readiness (PROMOTED TO TOP PRIORITY; BLOCKS HOST QUALIFICATION)
 
+**Operator procedure:** [Installer / First-Install Qualification Runbook](INSTALLER_OPERATOR_RUNBOOK.md) — draft only; do not execute until P0-A acceptance and CI validation are complete.
+
 **Status: NOT READY FOR OPERATOR HANDOFF.** This work is now first in the dependency order. Do not ask the owner to run the Debian 13 host gate until a complete, documented, repeatable Setup install can be executed on a disposable system.
 
 **Verified implementation boundary:**
