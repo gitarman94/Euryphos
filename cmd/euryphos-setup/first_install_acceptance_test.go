@@ -39,6 +39,8 @@ type firstInstallSSHFixture struct {
 	installer            []byte
 	installerExit        uint32
 	natsConfigReceipt    string
+	natsCommandError     string
+	natsCommandExit      uint32
 	natsReceipt          string
 	masterReceipt        string
 	natsRecoveryReceipt  string
@@ -73,6 +75,9 @@ func (f *firstInstallSSHFixture) execute(command string, input []byte) ([]byte, 
 			validSetupManifestJSON, "euryphos", "600", fmt.Sprint(len(validSetupManifestJSON)),
 		)), nil, 0
 	case strings.Contains(command, setupPKICommandPath+" configure-nats"):
+		if f.natsCommandExit != 0 {
+			return nil, []byte(f.natsCommandError), f.natsCommandExit
+		}
 		return []byte(f.natsConfigReceipt), nil, 0
 	case strings.Contains(command, setupPKICommandPath+" recover-nats-activation"):
 		return []byte(f.natsRecoveryReceipt), nil, 0
@@ -95,6 +100,13 @@ func (f *firstInstallSSHFixture) execute(command string, input []byte) ([]byte, 
 func (f *firstInstallSSHFixture) setNATSConfigReceipt(value string) {
 	f.mu.Lock()
 	f.natsConfigReceipt = value
+	f.mu.Unlock()
+}
+
+func (f *firstInstallSSHFixture) setNATSCommandFailure(message string, exit uint32) {
+	f.mu.Lock()
+	f.natsCommandError = message
+	f.natsCommandExit = exit
 	f.mu.Unlock()
 }
 
@@ -421,6 +433,12 @@ func TestFirstInstallAcceptanceUnlocksPKIAndRequiresNATSReadinessBeforeAdmin(t *
 	if err != nil {
 		t.Fatal(err)
 	}
+	fixture.setNATSCommandFailure("pinned NATS server binary is missing", 127)
+	missingBroker := invokeFirstInstallHandler(app, "/api/pki/configure-nats", app.configureNATS, configRequest)
+	if missingBroker.Code != http.StatusBadGateway {
+		t.Fatalf("NATS configuration with a missing broker binary returned %d, want bad gateway: %s", missingBroker.Code, missingBroker.Body.String())
+	}
+	fixture.setNATSCommandFailure("", 0)
 	response = invokeFirstInstallHandler(app, "/api/pki/configure-nats", app.configureNATS, configRequest)
 	if response.Code != http.StatusOK {
 		t.Fatalf("valid stopped NATS configuration receipt returned %d: %s", response.Code, response.Body.String())
