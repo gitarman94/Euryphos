@@ -254,7 +254,7 @@ func TestInitialInstallArtifactInspectionScriptAcceptsCleanTarget(t *testing.T) 
 		t.Fatalf("create isolated command directory: %v", err)
 	}
 	getent := filepath.Join(binDir, "getent")
-	if err := os.WriteFile(getent, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+	if err := os.WriteFile(getent, []byte("#!/bin/sh\nexit 2\n"), 0700); err != nil {
 		t.Fatalf("write isolated getent stub: %v", err)
 	}
 
@@ -289,6 +289,68 @@ func TestInitialInstallArtifactInspectionScriptAcceptsCleanTarget(t *testing.T) 
 	}
 	if got, want := strings.TrimSpace(string(output)), initialInstallArtifactsMarker+"none"; got != want {
 		t.Fatalf("clean-target inspection result = %q, want %q", got, want)
+	}
+}
+
+func TestInitialInstallArtifactInspectionScriptRejectsNSSLookupErrors(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is unavailable; CI validates the remote inspection script on Linux")
+	}
+
+	// Run only the inventory/identity portion against a temporary path tree.
+	// NSS status 2 means the identity is absent; all other non-zero statuses
+	// are lookup failures and must not be converted into a clean-target result.
+	for _, status := range []int{1, 3, 4} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			root := t.TempDir()
+			binDir := filepath.Join(root, "bin")
+			if err := os.Mkdir(binDir, 0700); err != nil {
+				t.Fatalf("create isolated command directory: %v", err)
+			}
+			getent := filepath.Join(binDir, "getent")
+			stub := "#!/bin/sh\nexit " + strconv.Itoa(status) + "\n"
+			if err := os.WriteFile(getent, []byte(stub), 0700); err != nil {
+				t.Fatalf("write isolated getent stub: %v", err)
+			}
+
+			end := strings.Index(initialInstallArtifactsScript, "validate_initial_install_directory() {")
+			if end < 0 {
+				t.Fatal("scanner no longer contains its protected-directory validation block")
+			}
+			script := initialInstallArtifactsScript[:end]
+			for _, path := range []string{
+				"/opt/euryphos",
+				"/opt/euryphos/current",
+				"/opt/euryphos/current/euryphos-server",
+				"/opt/euryphos/current/euryphos-pki",
+				"/opt/euryphos/components/nats/v2.15.3/nats-server",
+				"/etc/euryphos",
+				"/etc/euryphos/nats",
+				"/var/lib/euryphos",
+				"/var/lib/euryphos/deployment/manifest.json",
+				"/var/lib/nats",
+				"/etc/systemd/system/euryphos.service",
+				"/etc/systemd/system/euryphos-nats.service",
+				"/usr/lib/systemd/system/euryphos.service",
+				"/usr/lib/systemd/system/euryphos-nats.service",
+				"/etc/systemd/system/multi-user.target.wants/euryphos.service",
+				"/etc/systemd/system/multi-user.target.wants/euryphos-nats.service",
+			} {
+				script = strings.ReplaceAll(script, path, filepath.Join(root, path))
+			}
+
+			command := exec.Command(bash, "-c", script)
+			command.Env = []string{"PATH=" + binDir + string(os.PathListSeparator) + os.Getenv("PATH")}
+			output, err := command.CombinedOutput()
+			if err == nil {
+				t.Fatalf("NSS getent status %d was incorrectly accepted as a clean target; output=%s", status, output)
+			}
+			if !strings.Contains(string(output), "could not inspect the passwd identity database for euryphos") ||
+				!strings.Contains(string(output), "getent status "+strconv.Itoa(status)) {
+				t.Fatalf("NSS failure status %d did not produce the fail-closed diagnostic: %v\n%s", status, err, output)
+			}
+		})
 	}
 }
 
