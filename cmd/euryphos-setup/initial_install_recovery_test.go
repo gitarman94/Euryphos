@@ -1,0 +1,268 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+const recoveryHostFingerprint = "SHA256:verified-recovery-host-key"
+
+func validRecoveryLiveInspectionOutput() string {
+	hash := strings.Repeat("a", 64)
+	release := "/opt/euryphos/releases/main-abcdefabcdef"
+	return strings.Join([]string{
+		"__EURYPHOS_LIVE_SERVICE_LOAD__=loaded",
+		"__EURYPHOS_LIVE_SERVICE_ACTIVE__=active",
+		"__EURYPHOS_LIVE_SERVICE_SUB__=running",
+		"__EURYPHOS_LIVE_SERVICE_ENABLED__=enabled",
+		"__EURYPHOS_LIVE_SERVICE_PID__=1234",
+		"__EURYPHOS_LIVE_RELEASE_PATH__=" + release,
+		"__EURYPHOS_LIVE_RELEASE_VERSION__=main-abcdefabcdef",
+		"__EURYPHOS_LIVE_BINARY_SHA256__=" + hash,
+		"__EURYPHOS_LIVE_PROCESS_EXE__=" + release + "/euryphos-server",
+		"__EURYPHOS_LIVE_STORAGE_VARLIB__=/dev/vda1|10000000|5000000|50",
+		"__EURYPHOS_LIVE_STORAGE_OPT__=/dev/vda1|10000000|5000000|50",
+		"__EURYPHOS_LIVE_MASTER_HEALTH__=ok",
+		"__EURYPHOS_LIVE_DATABASE_HEALTH__=healthy",
+		"__EURYPHOS_LIVE_DATABASE_PATH__=/var/lib/euryphos/euryphos.db",
+		"__EURYPHOS_LIVE_DATABASE_SIZE_BYTES__=1024",
+	}, "\n") + "\n"
+}
+
+func restartFirstInstallAppForRecovery(t *testing.T, fixture *firstInstallSSHFixture, host string) (*setupApp, *targetConnection, string) {
+	t.Helper()
+	oldApp, oldTarget, plan := newFirstInstallAcceptanceApp(t, fixture)
+	oldTarget.state.Host = host
+	oldTarget.state.Fingerprint = recoveryHostFingerprint
+	now := time.Now().UTC()
+	if err := oldApp.journal.update(plan.ID, func(operation *setupOperation) error {
+		operation.Target.Host = host
+		operation.Target.Fingerprint = recoveryHostFingerprint
+		operation.Status = setupOperationRunning
+		operation.StartedAt = &now
+		for i := range operation.Steps {
+			if operation.Steps[i].Name == "installer_execution" {
+				operation.Steps[i].Status = "running"
+				operation.Steps[i].StartedAt = &now
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("mark first-install operation as running before simulated restart: %v", err)
+	}
+
+	configDir := filepath.Dir(filepath.Dir(oldApp.journal.dir))
+	state := oldTarget.state
+	token := oldApp.token
+	oldApp.close()
+
+	journal, err := openSetupJournalStoreAt(configDir)
+	if err != nil {
+		t.Fatalf("reopen Setup journal after simulated workstation restart: %v", err)
+	}
+	operations := journal.list()
+	if len(operations) != 1 || operations[0].ID != plan.ID ||
+		operations[0].Status != setupOperationInterrupted || !operations[0].RequiresInspection {
+		t.Fatalf("reopened journal did not quarantine the interrupted operation: %+v", operations)
+	}
+
+	state.Connected = true
+	client := startFirstInstallSSHFixture(t, fixture)
+	target := &targetConnection{client: client, state: state}
+	app := &setupApp{token: token, target: target, journal: journal, logs: []string{}}
+	t.Cleanup(app.close)
+	return app, target, plan.ID
+}
+
+func inspectRecoveredFirstInstall(t *testing.T, app *setupApp, operationID string) (int, map[string]any) {
+	t.Helper()
+	body, err := json.Marshal(map[string]string{"operation_id": operationID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorder := invokeFirstInstallHandler(app, "/api/inspect-initial-install", app.inspectInitialInstall, body)
+	var response map[string]any
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode recovery response (HTTP %d): %v; body=%s", recorder.Code, err, recorder.Body.String())
+	}
+	return recorder.Code, response
+}
+
+func TestInitialInstallRecoveryAllowsNewPlanOnlyAfterReadOnlyCleanInspection(t *testing.T) {
+	fixture := &firstInstallSSHFixture{initialInstallArtifacts: "none"}
+	app, target, operationID := restartFirstInstallAppForRecovery(t, fixture, "192.0.2.10")
+	before := app.journal.list()[0]
+	if !hasUnresolvedInitialInstallInspection(app.journal.list(), target.state) {
+		t.Fatal("an interrupted operation must block new plans before inspection")
+	}
+
+	status, response := inspectRecoveredFirstInstall(t, app, operationID)
+	if status != 200 || response["disposition"] != "clean" {
+		t.Fatalf("clean-target inspection status=%d response=%v", status, response)
+	}
+	after := app.journal.list()[0]
+	if after.Status != setupOperationInspectedClean || after.RequiresInspection || after.ID != before.ID {
+		t.Fatalf("clean inspection did not persist a terminal non-replayable disposition: %+v", after)
+	}
+	if hasUnresolvedInitialInstallInspection(app.journal.list(), target.state) {
+		t.Fatal("a proven-clean target should no longer be blocked from creating a new reviewed plan")
+	}
+	if target.state.ExistingInstallation || app.plan != nil || app.installed {
+		t.Fatal("clean inspection must not synthesize an install plan or claim an installed service")
+	}
+	fixture.mu.Lock()
+	commands := append([]string(nil), fixture.commands...)
+	fixture.mu.Unlock()
+	if len(commands) == 0 || !strings.Contains(strings.Join(commands, "\n"), "EURYPHOS_INITIAL_INSTALL_INSPECTION") {
+		t.Fatal("clean recovery did not perform a remote read-only artifact inspection")
+	}
+}
+
+func TestInitialInstallRecoveryKeepsPartialTargetBlocked(t *testing.T) {
+	fixture := &firstInstallSSHFixture{initialInstallArtifacts: "config_root"}
+	app, target, operationID := restartFirstInstallAppForRecovery(t, fixture, "192.0.2.10")
+
+	status, response := inspectRecoveredFirstInstall(t, app, operationID)
+	if status != 409 || response["disposition"] != "partial" {
+		t.Fatalf("partial-target inspection status=%d response=%v", status, response)
+	}
+	operation := app.journal.list()[0]
+	if operation.Status != setupOperationInterrupted || !operation.RequiresInspection {
+		t.Fatalf("partial target was incorrectly marked recoverable: %+v", operation)
+	}
+	if !hasUnresolvedInitialInstallInspection(app.journal.list(), target.state) {
+		t.Fatal("partial target must remain blocked from a new install plan")
+	}
+	if app.installed || target.state.ExistingInstallation {
+		t.Fatal("partial target must not unlock PKI or be claimed as installed")
+	}
+}
+
+func TestInitialInstallRecoveryRestoresOnlyFullyVerifiedInstalledState(t *testing.T) {
+	fixture := &firstInstallSSHFixture{
+		initialInstallArtifacts: strings.Join([]string{
+			"install_root", "active_release", "master_binary", "pki_helper", "nats_runtime",
+			"config_root", "nats_config", "data_root", "manifest", "nats_data",
+			"master_unit", "nats_unit", "euryphos_user", "euryphos_group", "nats_user", "nats_group",
+		}, ","),
+		liveInspectionResponse: validRecoveryLiveInspectionOutput(),
+	}
+	app, target, operationID := restartFirstInstallAppForRecovery(t, fixture, "192.0.2.10")
+
+	status, response := inspectRecoveredFirstInstall(t, app, operationID)
+	if status != 200 || response["disposition"] != "installed" {
+		t.Fatalf("installed-target inspection status=%d response=%v", status, response)
+	}
+	if !app.installed || app.adminCreated || app.deploymentIdentity == nil ||
+		app.deploymentIdentity.DeploymentID != "deployment-1" ||
+		app.deploymentIdentity.MasterNodeID != "node-1" ||
+		!target.state.ExistingInstallation || app.operationID != operationID {
+		t.Fatalf("fully verified base state was not restored correctly: app=%+v target=%+v", app.statusSnapshot(), target.state)
+	}
+	operation := app.journal.list()[0]
+	if operation.Status != setupOperationInstalled || operation.RequiresInspection || operation.InstalledAt == nil {
+		t.Fatalf("verified installed state was not persisted: %+v", operation)
+	}
+	if hasUnresolvedInitialInstallInspection(app.journal.list(), target.state) {
+		t.Fatal("verified installed state should no longer be classified as unresolved")
+	}
+	if app.adminCreated {
+		t.Fatal("recovery must not bypass the NATS mTLS readiness gate or create the first administrator")
+	}
+}
+
+func TestInitialInstallRecoveryRequiresExactVerifiedSSHHostKey(t *testing.T) {
+	fixture := &firstInstallSSHFixture{initialInstallArtifacts: "none"}
+	app, target, operationID := restartFirstInstallAppForRecovery(t, fixture, "192.0.2.10")
+	target.state.Fingerprint = "SHA256:unexpected-host-key"
+
+	status, response := inspectRecoveredFirstInstall(t, app, operationID)
+	if status != 409 || !strings.Contains(response["error"].(string), "host-key fingerprint") {
+		t.Fatalf("changed SSH host key was not rejected: status=%d response=%v", status, response)
+	}
+	fixture.mu.Lock()
+	defer fixture.mu.Unlock()
+	for _, command := range fixture.commands {
+		if strings.Contains(command, "EURYPHOS_INITIAL_INSTALL_INSPECTION") {
+			t.Fatal("remote inspection must not occur after SSH target identity mismatch")
+		}
+	}
+}
+
+func TestInitialInstallArtifactInspectionScriptHasValidBashSyntax(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is unavailable; CI validates the remote inspection script on Linux")
+	}
+	command := exec.Command(bash, "-n")
+	command.Stdin = strings.NewReader(initialInstallArtifactsScript)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("first-install artifact inspection script has invalid Bash syntax: %v\n%s", err, output)
+	}
+}
+
+func TestInitialInstallRecoveryArtifactResponseRejectsUnknownAndDuplicateMarkers(t *testing.T) {
+	for _, value := range []string{
+		"unknown_artifact",
+		"config_root,config_root",
+		"config_root,",
+		" config_root",
+	} {
+		if _, err := parseInitialInstallArtifactInspectionOutput(initialInstallArtifactsMarker + value); err == nil {
+			t.Errorf("invalid artifact response %q was accepted", value)
+		}
+	}
+}
+
+func TestInitialInstallRecoveryBlocksSameVerifiedHostKeyAcrossAliases(t *testing.T) {
+	operation := setupOperation{
+		Kind: "initial_install",
+		ID: "0123456789abcdef0123456789abcdef",
+		Status: setupOperationInterrupted,
+		RequiresInspection: true,
+		Target: setupOperationTarget{Host: "old-name.example.test", Port: 22, Fingerprint: recoveryHostFingerprint},
+	}
+	if !hasUnresolvedInitialInstallInspection([]setupOperation{operation}, targetState{
+		Host: "192.0.2.10", Port: 22, Fingerprint: recoveryHostFingerprint,
+	}) {
+		t.Fatal("a verified SSH host-key alias must remain blocked until the interrupted operation is inspected")
+	}
+	if hasUnresolvedInitialInstallInspection([]setupOperation{operation}, targetState{
+		Host: "192.0.2.20", Port: 22, Fingerprint: "SHA256:different-host",
+	}) {
+		t.Fatal("an unrelated target must not be blocked by another host's interrupted operation")
+	}
+}
+
+func TestInitialInstallArtifactInspectionCommandIsReadOnlyAndPinned(t *testing.T) {
+	command := initialInstallArtifactsCommand(true)
+	for _, required := range []string{
+		"sudo -n bash -s",
+		"/opt/euryphos",
+		"/etc/euryphos",
+		"/var/lib/euryphos",
+		"/var/lib/nats",
+		"euryphos.service",
+		"euryphos-nats.service",
+		"getent passwd euryphos_user",
+		"getent group euryphos_group",
+		"v2.15.3",
+	} {
+		if !strings.Contains(command, required) {
+			t.Errorf("artifact inspection command is missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{
+		"systemctl stop", "systemctl start", "systemctl restart", "rm -rf", "userdel", "groupdel",
+		"chmod ", "chown ", "install ", "apt-get", "dnf ",
+	} {
+		if strings.Contains(command, forbidden) {
+			t.Errorf("artifact inspection command contains a mutation: %q", forbidden)
+		}
+	}
+}
