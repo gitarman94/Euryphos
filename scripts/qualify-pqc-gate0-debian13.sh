@@ -292,10 +292,11 @@ else
 fi
 
 if getent ahostsv4 "$EURYPHOS_NATS_DNS" >"$OUT/dns-resolution.txt" 2>&1; then
-  if awk -v expected="$EURYPHOS_NATS_INGRESS_IP" '$1 == expected { found=1 } END { exit !found }' "$OUT/dns-resolution.txt"; then
-    pass "configured NATS DNS SAN resolves to the dedicated local ingress IPv4"
+  mapfile -t RESOLVED_IPV4 < <(awk '{ print $1 }' "$OUT/dns-resolution.txt" | sort -u)
+  if [[ "${#RESOLVED_IPV4[@]}" == "1" && "${RESOLVED_IPV4[0]}" == "$EURYPHOS_NATS_INGRESS_IP" ]]; then
+    pass "configured NATS DNS SAN resolves only to the dedicated local ingress IPv4"
   else
-    fail "configured NATS DNS SAN does not resolve to the expected ingress IPv4"
+    fail "configured NATS DNS SAN does not resolve exclusively to the expected ingress IPv4"
   fi
 else
   fail "configured NATS DNS SAN does not resolve to an IPv4 address"
