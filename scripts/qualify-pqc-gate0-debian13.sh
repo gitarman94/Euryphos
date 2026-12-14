@@ -39,8 +39,16 @@ HELP
   esac
 done
 
-mkdir -p "$OUT"
-chmod 0700 "$OUT"
+if [[ -L "$OUT" ]]; then
+  echo "Evidence output directory must not be a symlink: $OUT" >&2
+  exit 2
+fi
+mkdir -p -- "$OUT"
+if [[ -L "$OUT" || ! -d "$OUT" || "$(stat -c '%u' "$OUT" 2>/dev/null || true)" != "0" ]]; then
+  echo "Evidence output directory must be a root-owned directory, not a symlink: $OUT" >&2
+  exit 2
+fi
+chmod 0700 -- "$OUT"
 SUMMARY="$OUT/summary.txt"
 : >"$SUMMARY"
 pass() { printf 'PASS  %s\n' "$*" | tee -a "$SUMMARY"; }
@@ -61,18 +69,32 @@ for required_var in EURYPHOS_NATS_INGRESS_IP EURYPHOS_NATS_DNS EURYPHOS_NATS_CA_
     fail "required environment variable is missing: $required_var"
   fi
 done
-if [[ ! -r "${EURYPHOS_NATS_CA_FILE:-/nonexistent}" ]]; then
-  fail "EURYPHOS_NATS_CA_FILE must name a readable PEM trust bundle"
+CA_FILE="${EURYPHOS_NATS_CA_FILE:-}"
+if [[ ! -f "$CA_FILE" || -L "$CA_FILE" || ! -r "$CA_FILE" ]]; then
+  fail "EURYPHOS_NATS_CA_FILE must name a readable, non-symlink PEM trust bundle"
+elif [[ "$(stat -c '%u' "$CA_FILE" 2>/dev/null || true)" != "0" ]]; then
+  fail "EURYPHOS_NATS_CA_FILE must be root-owned"
+else
+  CA_MODE="$(stat -c '%a' "$CA_FILE" 2>/dev/null || true)"
+  if [[ ! "$CA_MODE" =~ ^[0-7]{3,4}$ ]] || (( (8#$CA_MODE & 0022) != 0 )); then
+    fail "EURYPHOS_NATS_CA_FILE must not be group- or world-writable"
+  fi
 fi
-if [[ ! "${EURYPHOS_NATS_INGRESS_IP:-}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || [[ "${EURYPHOS_NATS_INGRESS_IP:-}" == 127.* ]]; then
+IPV4_RE='^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$'
+if [[ ! "${EURYPHOS_NATS_INGRESS_IP:-}" =~ $IPV4_RE ]] || [[ "${EURYPHOS_NATS_INGRESS_IP:-}" == 127.* ]]; then
   fail "EURYPHOS_NATS_INGRESS_IP must be a non-loopback IPv4 literal"
 fi
-if [[ ! "${EURYPHOS_NATS_DNS:-}" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$ ]]; then
-  fail "EURYPHOS_NATS_DNS must be a DNS hostname"
+DNS_RE='^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?))*$'
+DNS_VALUE="${EURYPHOS_NATS_DNS:-}"
+if (( ${#DNS_VALUE} == 0 || ${#DNS_VALUE} > 253 )) || [[ ! "$DNS_VALUE" =~ $DNS_RE ]]; then
+  fail "EURYPHOS_NATS_DNS must be a lowercase DNS name with valid 1-63 character labels"
 fi
-if [[ "${EURYPHOS_NATS_SPIFFE_URI:-}" != spiffe://euryphos/* || "${EURYPHOS_NATS_SPIFFE_URI:-}" == *[[:space:]]* ]]; then
-  fail "EURYPHOS_NATS_SPIFFE_URI must be the exact expected Euryphos NATS SPIFFE URI"
+SPIFFE_RE='^spiffe://euryphos/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/nats$'
+SPIFFE_VALUE="${EURYPHOS_NATS_SPIFFE_URI:-}"
+if [[ ! "$SPIFFE_VALUE" =~ $SPIFFE_RE ]] || [[ "$SPIFFE_VALUE" == *..* ]]; then
+  fail "EURYPHOS_NATS_SPIFFE_URI must identify the NATS service as spiffe://euryphos/<deployment>/<node>/nats"
 fi
+
 if grep -q "^FAIL" "$SUMMARY"; then
   note "Required target identity inputs are missing; no host qualification was attempted."
   exit 2
@@ -130,8 +152,8 @@ fi
 
 # Inventory only public certificate and CRL metadata. PEM certificate blocks
 # are split to temporary files; private-key blocks are never copied or emitted.
-CERT_TMP="$OUT/.certificate-inventory"
-mkdir -m 0700 "$CERT_TMP"
+CERT_TMP="$(mktemp -d "$OUT/.certificate-inventory.XXXXXX")"
+trap 'rm -rf -- "$CERT_TMP"' EXIT
 CERT_COUNT=0
 CRL_COUNT=0
 : >"$OUT/certificate-inventory.txt"
@@ -174,7 +196,6 @@ if [[ -d /etc/euryphos/pki ]]; then
   done < <(find /etc/euryphos/pki -type f -print0)
 fi
 rm -f "$CERT_TMP"/*.pem
-rmdir "$CERT_TMP"
 if (( CERT_COUNT > 0 )); then
   pass "recorded metadata for $CERT_COUNT installed Euryphos certificate(s) without exporting private keys"
 else
