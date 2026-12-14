@@ -379,7 +379,7 @@ case "$1:$2" in
     ;;
   passwd:nats)
     marker="$GETENT_LOG.nats"
-    if [[ -e "$marker" ]]; then exit 1; fi
+    if [ -e "$marker" ]; then exit 1; fi
     : > "$marker"
     exit 0
     ;;
