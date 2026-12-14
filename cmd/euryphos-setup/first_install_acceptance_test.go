@@ -353,6 +353,70 @@ func invokeFirstInstallHandler(app *setupApp, path string, handler http.HandlerF
 	return recorder
 }
 
+func TestCreatePlanRejectsPartialEuryphosFootprint(t *testing.T) {
+	fixture := &firstInstallSSHFixture{initialInstallArtifacts: "nats_data"}
+	app, _, _ := newFirstInstallAcceptanceApp(t, fixture)
+	body := []byte(`{"profile":"basic","management_https_listen":"192.0.2.10:443"}`)
+	response := invokeFirstInstallHandler(app, "/api/plan", app.createPlan, body)
+	if response.Code != http.StatusConflict ||
+		!strings.Contains(response.Body.String(), "existing_or_partial") ||
+		!strings.Contains(response.Body.String(), "nats_data") {
+		t.Fatalf("partial NATS footprint was not blocked during planning: HTTP %d %s", response.Code, response.Body.String())
+	}
+	if app.plan != nil {
+		t.Fatal("Setup must not create a clean-install plan for a target with partial Euryphos artifacts")
+	}
+	fixture.mu.Lock()
+	defer fixture.mu.Unlock()
+	if len(fixture.commands) != 1 || !strings.Contains(fixture.commands[0], "EURYPHOS_INITIAL_INSTALL_INSPECTION") {
+		t.Fatalf("planning must perform only the read-only artifact scan before rejecting the target: %v", fixture.commands)
+	}
+}
+
+func TestInstallRechecksAndQuarantinesTargetCleanlinessBeforeExecution(t *testing.T) {
+	fixture := &firstInstallSSHFixture{}
+	app, target, plan := newFirstInstallAcceptanceApp(t, fixture)
+	// Simulate an artifact appearing after the plan was reviewed.
+	fixture.initialInstallArtifacts = "nats_data"
+	response := submitFirstInstallPlan(t, app, plan)
+	if response.Code != http.StatusConflict ||
+		!strings.Contains(response.Body.String(), "existing_or_partial") {
+		t.Fatalf("install did not reject a target that became dirty after plan review: HTTP %d %s", response.Code, response.Body.String())
+	}
+	operations := app.journal.list()
+	if len(operations) != 1 || operations[0].Status != setupOperationNeedsInspection || !operations[0].RequiresInspection {
+		t.Fatalf("dirty-target recheck did not persist inspection quarantine: %+v", operations)
+	}
+	if app.plan != nil {
+		t.Fatal("a plan whose target cleanliness changed must be consumed")
+	}
+	if !hasUnresolvedInitialInstallInspection(operations, target.state) {
+		t.Fatal("the dirty target must remain blocked from creating another plan before read-only inspection")
+	}
+	if uploaded := fixture.uploadedInstaller(); len(uploaded) != 0 {
+		t.Fatal("the installer must not be transferred after the pre-execution cleanliness check fails")
+	}
+}
+
+func TestInstallFailsClosedAndQuarantinesWhenTargetCleanlinessCannotBeVerified(t *testing.T) {
+	fixture := &firstInstallSSHFixture{initialInstallArtifacts: "unknown_marker"}
+	app, target, plan := newFirstInstallAcceptanceApp(t, fixture)
+	response := submitFirstInstallPlan(t, app, plan)
+	if response.Code != http.StatusBadGateway {
+		t.Fatalf("malformed artifact-scan result returned HTTP %d, want bad gateway: %s", response.Code, response.Body.String())
+	}
+	operations := app.journal.list()
+	if len(operations) != 1 || operations[0].Status != setupOperationNeedsInspection || !operations[0].RequiresInspection {
+		t.Fatalf("unverifiable target did not persist inspection quarantine: %+v", operations)
+	}
+	if app.plan != nil || !hasUnresolvedInitialInstallInspection(operations, target.state) {
+		t.Fatal("unverifiable target must consume its plan and remain inspection-blocked")
+	}
+	if uploaded := fixture.uploadedInstaller(); len(uploaded) != 0 {
+		t.Fatal("the installer must not be transferred when target cleanliness cannot be verified")
+	}
+}
+
 func TestFirstInstallAcceptanceUnlocksPKIAndRequiresNATSReadinessBeforeAdmin(t *testing.T) {
 	const serverFingerprint = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const clientFingerprint = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
