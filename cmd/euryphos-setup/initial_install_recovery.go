@@ -80,7 +80,7 @@ done
   exit 58
 }
 for unit in /etc/systemd/system/euryphos.service /etc/systemd/system/euryphos-nats.service; do
-  [[ -f "$unit" && ! -L "$unit" && "$(stat -c '%U:%a' "$unit")" == "root:644" ]] || {
+  [[ -f "$unit" && ! -L "$unit" && "$(stat -c '%U:%G:%a' "$unit")" == "root:root:644" ]] || {
     echo "an installed Euryphos systemd unit is missing, unsafe or not root-owned mode 0644" >&2
     exit 59
   }
@@ -113,9 +113,12 @@ if [[ -e "$nats_version_dir" || -L "$nats_version_dir" ]]; then
     echo "the staged NATS runtime version or archive fingerprint does not match the approved pin" >&2
     exit 46
   }
-  [[ "$(stat -c '%U:%a' "$nats_version_dir")" == "root:755" &&
-     "$(stat -c '%U:%a' "$nats_version_dir/nats-server")" == "root:755" &&
-     "$(stat -c '%U:%a' "$nats_version_dir/LICENSE")" == "root:644" ]] || {
+  [[ "$(stat -c '%U:%G:%a' "$nats_version_dir")" == "root:root:755" &&
+     "$(stat -c '%U:%G:%a' "$nats_version_dir/nats-server")" == "root:root:755" &&
+     "$(stat -c '%U:%G:%a' "$nats_version_dir/LICENSE")" == "root:root:644" &&
+     "$(stat -c '%U:%G:%a' "$nats_version_dir/VERSION")" == "root:root:644" &&
+     "$(stat -c '%U:%G:%a' "$nats_version_dir/ARCHIVE_SHA256")" == "root:root:644" &&
+     "$(stat -c '%U:%G:%a' "$nats_version_dir/UPSTREAM_URL")" == "root:root:644" ]] || {
     echo "the pinned NATS runtime ownership or permissions are unsafe" >&2
     exit 47
   }
