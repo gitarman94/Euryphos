@@ -105,11 +105,24 @@ if [[ -e "$nats_version_dir" || -L "$nats_version_dir" ]]; then
   machine="$(uname -m)"
   case "$machine" in
     x86_64|amd64) expected_archive_sha=32e18c1e78d7ef4f86e483070eef3abb2647c3d4d67e29668077c7ad81da0797 ;;
-    aarch64|arm64) expected_archive_sha=4a2088b3ec7103bf79d6484f55e80ab5d10204811d9ae6f7a33e8544d98dd45d ;;
-    *) echo "the pinned NATS runtime is not qualified for architecture $machine" >&2; exit 45 ;;
+    aarch64|arm64)
+      expected_archive_sha=4a2088b3ec7103bf79d6484f55e80ab5d10204811d9ae6f7a33e8544d98dd45d
+      expected_architecture=linux-arm64
+      ;;
+    x86_64|amd64) expected_architecture=linux-amd64 ;;
+    *)
+      echo "the pinned NATS runtime is not qualified for architecture $machine" >&2
+      exit 45
+      ;;
   esac
+  expected_upstream_url="https://github.com/nats-io/nats-server/releases/download/v2.15.3/nats-server-v2.15.3-$expected_architecture.tar.gz"
+  [[ -f "$nats_version_dir/UPSTREAM_URL" && ! -L "$nats_version_dir/UPSTREAM_URL" ]] || {
+    echo "the pinned NATS upstream URL metadata is missing or unsafe" >&2
+    exit 46
+  }
   [[ "$(cat "$nats_version_dir/VERSION")" == "v2.15.3" &&
-     "$(cat "$nats_version_dir/ARCHIVE_SHA256")" == "$expected_archive_sha" ]] || {
+     "$(cat "$nats_version_dir/ARCHIVE_SHA256")" == "$expected_archive_sha" &&
+     "$(cat "$nats_version_dir/UPSTREAM_URL")" == "$expected_upstream_url" ]] || {
     echo "the staged NATS runtime version or archive fingerprint does not match the approved pin" >&2
     exit 46
   }
