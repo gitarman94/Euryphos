@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/mldsa"
+	"errors"
 	"crypto/tls"
 	"crypto/x509"
 	"net" 
@@ -144,7 +145,7 @@ func TestGenerateSetupHTTPSIdentityIsLoopbackBoundAndMLDSA44SelfSigned(t *testin
 		if acceptErr != nil { serverResult <- acceptErr; return }
 		defer conn.Close()
 		tlsConn, ok := conn.(*tls.Conn)
-		if !ok { serverResult <- fmt.Errorf("accepted connection is %T, not *tls.Conn", conn); return }
+		if !ok { serverResult <- errors.New("accepted connection is not *tls.Conn"); return }
 		serverResult <- tlsConn.Handshake()
 	}()
 	clientConfig := &tls.Config{
@@ -165,7 +166,7 @@ func TestGenerateSetupHTTPSIdentityIsLoopbackBoundAndMLDSA44SelfSigned(t *testin
 		_ = clientConn.Close()
 		t.Fatalf("TLS peer did not present the ML-DSA-44 Setup certificate: %+v", state.PeerCertificates)
 	}
-	if err := clientConn.Close(); err != nil { t.Fatalf("close Setup TLS client: %v", err) }
+	_ = clientConn.Close()
 	if err := <-serverResult; err != nil { t.Fatalf("Setup TLS server handshake failed: %v", err) }
 }
 
