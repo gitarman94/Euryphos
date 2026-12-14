@@ -65,6 +65,14 @@ if getent passwd euryphos >/dev/null 2>&1 && getent passwd nats >/dev/null 2>&1;
   }
 fi
 
+# A clean target has no Euryphos-owned paths or service identities. Return before
+# requiring the protected NATS directories, which are correctly absent on a clean
+# machine. Any partial Euryphos footprint continues through the strict checks below.
+if (("${#artifacts[@]}" == 0)); then
+  printf '%snone\\n' '__EURYPHOS_INITIAL_INSTALL_ARTIFACTS__='
+  exit 0
+fi
+
 for protected_dir in /etc/euryphos/nats /var/lib/nats; do
   [[ -d "$protected_dir" && ! -L "$protected_dir" ]] || {
     echo "a protected NATS configuration or data directory is missing or unsafe" >&2
