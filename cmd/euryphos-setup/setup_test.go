@@ -460,7 +460,7 @@ func TestSetupUIExplainsLocalControllerAndSSH(t *testing.T) {
 	if !strings.Contains(content, "layout-preflight") || !strings.Contains(content, "review-preflight") {
 		t.Fatal("Setup UI must display target preflight results in layout and review")
 	}
-	for _, required := range []string{"Check package mirrors and generate plan", "/api/plan", "source_commit", "installer_sha256", "plan_id", "15 minutes", "required co-located NATS broker", "Required NATS activation"} {
+	for _, required := range []string{"Check package mirrors and generate plan", "/api/plan", "source_commit", "installer_sha256", "plan_id", "15 minutes", "required co-located NATS broker", "Required NATS activation", "initial_install_inspection", "initial-install target inspection", "Inspect first-install outcome", "inspection_required===true", "await refreshStatus()"} {
 		if !strings.Contains(content, required) {
 			t.Fatalf("Setup UI missing reviewed-plan element %q", required)
 		}
