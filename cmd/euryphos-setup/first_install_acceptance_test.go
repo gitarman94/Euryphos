@@ -354,9 +354,21 @@ func invokeFirstInstallHandler(app *setupApp, path string, handler http.HandlerF
 	return recorder
 }
 
+func newFirstInstallAcceptanceAppWithoutPlan(t *testing.T, fixture *firstInstallSSHFixture) (*setupApp, *targetConnection) {
+	t.Helper()
+	app, target, _ := newFirstInstallAcceptanceApp(t, fixture)
+	journal, err := openSetupJournalStoreAt(t.TempDir())
+	if err != nil {
+		t.Fatalf("open empty Setup journal: %v", err)
+	}
+	app.journal = journal
+	app.plan = nil
+	return app, target
+}
+
 func TestCreatePlanRejectsPartialEuryphosFootprintAndRecordsInspectableOperation(t *testing.T) {
 	fixture := &firstInstallSSHFixture{initialInstallArtifacts: "nats_data"}
-	app, target, _ := newFirstInstallAcceptanceApp(t, fixture)
+	app, target := newFirstInstallAcceptanceAppWithoutPlan(t, fixture)
 	body := []byte(`{"profile":"basic","management_https_listen":"192.0.2.10:443"}`)
 	response := invokeFirstInstallHandler(app, "/api/plan", app.createPlan, body)
 	if response.Code != http.StatusConflict ||
@@ -401,7 +413,6 @@ func TestCreatePlanRejectsPartialEuryphosFootprintAndRecordsInspectableOperation
 	}
 	fixture.mu.Lock()
 	fixture.initialInstallArtifacts = "none"
-	commands := append([]string(nil), fixture.commands...)
 	fixture.mu.Unlock()
 	status, inspection = inspectRecoveredFirstInstall(t, app, operationID)
 	if status != http.StatusOK || inspection["disposition"] != "clean" {
@@ -418,14 +429,62 @@ func TestCreatePlanRejectsPartialEuryphosFootprintAndRecordsInspectableOperation
 	if hasUnresolvedInitialInstallInspection(app.journal.list(), target.state) {
 		t.Fatal("verified clean inspection should release the target for a new reviewed plan")
 	}
-	if len(commands) != 1 || !strings.Contains(commands[0], "EURYPHOS_INITIAL_INSTALL_INSPECTION") {
-		t.Fatalf("planning must perform only the read-only artifact scan before rejecting the target: %v", commands)
+	fixture.mu.Lock()
+	commands := append([]string(nil), fixture.commands...)
+	fixture.mu.Unlock()
+	if len(commands) != 3 {
+		t.Fatalf("expected planning and two read-only inspections, got commands: %v", commands)
+	}
+	for _, command := range commands {
+		if !strings.Contains(command, "EURYPHOS_INITIAL_INSTALL_INSPECTION") {
+			t.Fatalf("unexpected non-inspection command executed before a clean plan: %s", command)
+		}
+	}
+}
+
+func TestCreatePlanQuarantinesSupersededPlanWhenTargetBecomesDirty(t *testing.T) {
+	fixture := &firstInstallSSHFixture{initialInstallArtifacts: "nats_data"}
+	app, target, plan := newFirstInstallAcceptanceApp(t, fixture)
+	body := []byte(`{"profile":"basic","management_https_listen":"192.0.2.10:443"}`)
+	response := invokeFirstInstallHandler(app, "/api/plan", app.createPlan, body)
+	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "existing_or_partial") {
+		t.Fatalf("dirty target with a previously reviewed plan returned HTTP %d: %s", response.Code, response.Body.String())
+	}
+	if app.plan != nil {
+		t.Fatal("superseded plan must be consumed when its target is no longer clean")
+	}
+	operations := app.journal.list()
+	if len(operations) != 1 || operations[0].ID != plan.ID ||
+		operations[0].Kind != "initial_install" ||
+		operations[0].Status != setupOperationNeedsInspection || !operations[0].RequiresInspection {
+		t.Fatalf("superseded plan was not durably quarantined without creating a duplicate inspection record: %+v", operations)
+	}
+	var responseBody map[string]any
+	if err := json.Unmarshal(response.Body.Bytes(), &responseBody); err != nil {
+		t.Fatal(err)
+	}
+	if responseBody["operation_id"] != plan.ID {
+		t.Fatalf("response does not identify the quarantined reviewed plan: %v", responseBody)
+	}
+	status, inspection := inspectRecoveredFirstInstall(t, app, plan.ID)
+	if status != http.StatusConflict || inspection["disposition"] != "partial" {
+		t.Fatalf("partial target inspection status=%d response=%v", status, inspection)
+	}
+	fixture.mu.Lock()
+	fixture.initialInstallArtifacts = "none"
+	fixture.mu.Unlock()
+	status, inspection = inspectRecoveredFirstInstall(t, app, plan.ID)
+	if status != http.StatusOK || inspection["disposition"] != "clean" {
+		t.Fatalf("clean target inspection status=%d response=%v", status, inspection)
+	}
+	if hasUnresolvedInitialInstallInspection(app.journal.list(), target.state) {
+		t.Fatal("clean inspection should clear the previous-plan quarantine")
 	}
 }
 
 func TestCreatePlanRecordsInspectionOperationWhenArtifactScanCannotBeVerified(t *testing.T) {
 	fixture := &firstInstallSSHFixture{initialInstallArtifacts: "unknown_marker"}
-	app, target, _ := newFirstInstallAcceptanceApp(t, fixture)
+	app, target := newFirstInstallAcceptanceAppWithoutPlan(t, fixture)
 	body := []byte(`{"profile":"basic","management_https_listen":"192.0.2.10:443"}`)
 	response := invokeFirstInstallHandler(app, "/api/plan", app.createPlan, body)
 	if response.Code != http.StatusBadGateway {
