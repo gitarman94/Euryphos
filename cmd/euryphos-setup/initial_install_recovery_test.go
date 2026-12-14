@@ -252,7 +252,7 @@ func TestInitialInstallArtifactInspectionScriptAcceptsCleanTarget(t *testing.T) 
 	}
 
 	command := exec.Command(bash, "-c", script)
-	command.Env = append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	command.Env = []string{"PATH=" + binDir + string(os.PathListSeparator) + os.Getenv("PATH")}
 	output, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("clean-target artifact inspection failed: %v\n%s", err, output)
