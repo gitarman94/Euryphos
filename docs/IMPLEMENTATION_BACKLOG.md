@@ -860,3 +860,9 @@ Inspection-only operations can represent a previously verified installation that
 
 Final code/test commits: e6940737441089bfa40923bb43dfd04d646b5f18 (journal lifecycle validation) and b61f45231b943356af3867b647fa2d64ad88f36c (restart regression). Final Setup source candidate pinned in the runbook: b61f45231b943356af3867b647fa2d64ad88f36c. Exact-head Go validation and pinned-NATS integration for this candidate are still required before calling the full increment CI-validated.
 
+### Final recovery state reset
+
+When read-only inspection proves the target has no Euryphos footprint, Setup now clears stale in-memory installed/admin-created state, deployment identity, operation ID, plan and the target's existing-installation marker as well as clearing the journal inspection gate. This prevents a removed deployment from remaining visible as installed within the same Setup process. Regression covers this state reset.
+
+Final code/test commits: fb7c82decb64e9f78bc7f89832dc0fb0bfb9b59d (clean-inspection state reset) and e29529281f789421edfcb941a8c201808090ff8c plus 4d56f45493c27df50be747d165a8a9fc14172643 (regression and required test import). Final Setup source candidate pinned in the runbook: 4d56f45493c27df50be747d165a8a9fc14172643. Exact-head tests/vet, packaging, hybrid OpenSSH and pinned-NATS workflows must complete before the source increment is treated as validated.
+
