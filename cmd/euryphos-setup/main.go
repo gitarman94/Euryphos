@@ -261,7 +261,7 @@ func generateSetupHTTPSIdentity(loopbackHost string, now time.Time) (*tls.Config
 	rootTemplate := &x509.Certificate{
 		SignatureAlgorithm:  x509.MLDSA44,
 		SerialNumber:        rootSerial,
-		Subject:             pkix.Name{CommonName: "Euryphos Temporary Setup Root"},
+		Subject:             pkix.Name{CommonName: "Euryphos Temporary Setup Root " + rootSerial.Text(16)},
 		NotBefore:           now.Add(-5 * time.Minute),
 		NotAfter:            now.Add(24 * time.Hour),
 		KeyUsage:            x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
@@ -334,7 +334,7 @@ func generateSetupHTTPSIdentity(loopbackHost string, now time.Time) (*tls.Config
 }
 // writeTemporarySetupRootCertificate writes the temporary public Setup root CA securely.
 func writeTemporarySetupRootCertificate(certificatePEM []byte) (string, error) {
-	if len(certificatePEM)==0 { return "",errors.New("local Setup public certificate is empty") }
+	if len(certificatePEM)==0 { return "",errors.New("temporary Setup root CA certificate is empty") }
 	file,err:=os.CreateTemp("", "euryphos-setup-https-*.pem")
 	if err!=nil { return "",err }
 	path:=file.Name()
