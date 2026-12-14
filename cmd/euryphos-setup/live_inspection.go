@@ -320,10 +320,10 @@ func parseExistingLiveInspectionOutput(output string, inspectedAt time.Time) (ex
 	inspection.Service = existingLiveCheck{Status: "warning", Value: active + " (" + sub + ")", Detail: "systemd load=" + load + "; enabled=" + enabled + "; MainPID=" + strconv.FormatUint(pidNumber, 10)}
 	if load != "loaded" {
 		inspection.Service.Status = "failed"
-		inspection.Service.Detail = "The Euryphos systemd unit is not loaded."
+		inspection.Service.Detail = "The Euryphos systemd unit is not loaded; systemd load=" + load + "; enabled=" + enabled + "."
 	} else if active == "active" {
 		inspection.Service.Status = "passed"
-		inspection.Service.Detail = "The Euryphos systemd unit is active."
+		inspection.Service.Detail = "The Euryphos systemd unit is active; systemd load=" + load + "; enabled=" + enabled + "; MainPID=" + strconv.FormatUint(pidNumber, 10) + "."
 	}
 	inspection.InstalledRelease = existingLiveCheck{Status: "failed", Value: "not identified", Detail: "The active release link, VERSION file, executable or binary checksum could not be verified."}
 	if releasePath != "" && releaseVersion != "" && existingLiveHashPattern.MatchString(binarySHA) {
