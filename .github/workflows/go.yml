@@ -72,7 +72,7 @@ jobs:
           grep -Fq 'NATS certificate has exactly one configured DNS SAN' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq 'EURYPHOS_NATS_SPIFFE_URI' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq 'dedicated Agent-ingress IPv4 is assigned to a local interface' scripts/qualify-pqc-gate0-debian13.sh
-          grep -Fq 'configured NATS DNS SAN resolves to the dedicated local ingress IPv4' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'configured NATS DNS SAN resolves only to the dedicated local ingress IPv4' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq 'TLS 1.2 was rejected by the endpoint protocol-version policy' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq 'post-restart TLS 1.2 was rejected by the endpoint protocol-version policy' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq 'running NATS MainPID executes the installed pinned-version binary' scripts/qualify-pqc-gate0-debian13.sh
