@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/mldsa"
 	"crypto/tls"
 	"crypto/x509"
 	"net" 
@@ -97,24 +98,75 @@ func TestSetupLocalUIRequiresHTTPS(t *testing.T) {
 	if secureRecorder.Code!=http.StatusNoContent { t.Fatalf("HTTPS Setup request status=%d want=%d",secureRecorder.Code,http.StatusNoContent) }
 }
 
-func TestGenerateSetupHTTPSIdentityIsLoopbackBoundAndSelfSigned(t *testing.T) {
+func TestGenerateSetupHTTPSIdentityIsLoopbackBoundAndMLDSA44SelfSigned(t *testing.T) {
 	now:=time.Date(2026,12,2,12,0,0,0,time.UTC)
 	config,certificatePEM,fingerprint,err:=generateSetupHTTPSIdentity("127.0.0.1",now)
 	if err!=nil { t.Fatal(err) }
 	if config.MinVersion!=tls.VersionTLS13 || config.MaxVersion!=tls.VersionTLS13 || len(config.CurvePreferences)!=1 || config.CurvePreferences[0]!=tls.X25519MLKEM768 || len(config.Certificates)!=1 || config.Certificates[0].Leaf==nil {
 		t.Fatalf("unexpected local Setup TLS configuration: %+v",config)
 	}
-	leaf:=config.Certificates[0].Leaf
-	if leaf.IsCA || !leaf.BasicConstraintsValid || len(leaf.ExtKeyUsage)!=1 || leaf.ExtKeyUsage[0]!=x509.ExtKeyUsageServerAuth {
-		t.Fatalf("local Setup certificate has invalid constraints or EKU: %+v",leaf)
+	leaf := config.Certificates[0].Leaf
+	if leaf.IsCA || !leaf.BasicConstraintsValid || len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != x509.ExtKeyUsageServerAuth {
+		t.Fatalf("local Setup certificate has invalid constraints or EKU: %+v", leaf)
 	}
-	if err:=leaf.VerifyHostname("127.0.0.1");err!=nil { t.Fatalf("certificate does not cover IPv4 loopback: %v",err) }
-	if err:=leaf.VerifyHostname("localhost");err!=nil { t.Fatalf("certificate does not cover localhost: %v",err) }
-	if err:=leaf.CheckSignature(leaf.SignatureAlgorithm,leaf.RawTBSCertificate,leaf.Signature);err!=nil {
-		t.Fatalf("local Setup certificate is not self-signed: %v",err)
+	if leaf.PublicKeyAlgorithm != x509.MLDSA || leaf.SignatureAlgorithm != x509.MLDSA44 {
+		t.Fatalf("local Setup certificate must use ML-DSA-44 for both public key and signature; got public-key=%s signature=%s", leaf.PublicKeyAlgorithm, leaf.SignatureAlgorithm)
 	}
-	if net.ParseIP("::1")==nil { t.Fatal("IPv6 loopback parser unavailable") }
-	if len(fingerprint)!=64 || len(certificatePEM)==0 { t.Fatal("certificate fingerprint or PEM output is missing") }
+	publicKey, ok := leaf.PublicKey.(*mldsa.PublicKey)
+	if !ok || publicKey.Parameters() != mldsa.MLDSA44() {
+		t.Fatalf("local Setup certificate has unexpected ML-DSA public key: %T", leaf.PublicKey)
+	}
+	if _, ok := config.Certificates[0].PrivateKey.(*mldsa.PrivateKey); !ok {
+		t.Fatalf("local Setup TLS identity must retain an ML-DSA private key, got %T", config.Certificates[0].PrivateKey)
+	}
+	if err := leaf.VerifyHostname("127.0.0.1"); err != nil { t.Fatalf("certificate does not cover IPv4 loopback: %v", err) }
+	if err := leaf.VerifyHostname("localhost"); err != nil { t.Fatalf("certificate does not cover localhost: %v", err) }
+	if err := leaf.CheckSignature(leaf.SignatureAlgorithm, leaf.RawTBSCertificate, leaf.Signature); err != nil {
+		t.Fatalf("local Setup certificate is not self-signed with ML-DSA-44: %v", err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(leaf)
+	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: "localhost", CurrentTime: now}); err != nil {
+		t.Fatalf("local Setup ML-DSA certificate did not verify as a trusted localhost leaf: %v", err)
+	}
+	if net.ParseIP("::1") == nil { t.Fatal("IPv6 loopback parser unavailable") }
+	if len(fingerprint) != 64 || len(certificatePEM) == 0 { t.Fatal("certificate fingerprint or PEM output is missing") }
+
+	// Exercise the actual TLS 1.3 server-certificate proof and hybrid key
+	// exchange, not only X.509 parsing and signature verification.
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil { t.Fatalf("listen for Setup TLS handshake: %v", err) }
+	defer listener.Close()
+	serverListener := tls.NewListener(listener, config.Clone())
+	serverResult := make(chan error, 1)
+	go func() {
+		conn, acceptErr := serverListener.Accept()
+		if acceptErr != nil { serverResult <- acceptErr; return }
+		defer conn.Close()
+		tlsConn, ok := conn.(*tls.Conn)
+		if !ok { serverResult <- fmt.Errorf("accepted connection is %T, not *tls.Conn", conn); return }
+		serverResult <- tlsConn.Handshake()
+	}()
+	clientConfig := &tls.Config{
+		MinVersion: tls.VersionTLS13,
+		MaxVersion: tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
+		RootCAs: roots,
+		ServerName: "localhost",
+	}
+	clientConn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", listener.Addr().String(), clientConfig)
+	if err != nil { t.Fatalf("ML-DSA-44 TLS 1.3 handshake with hybrid key exchange failed: %v", err) }
+	state := clientConn.ConnectionState()
+	if state.Version != tls.VersionTLS13 || state.CurveID != tls.X25519MLKEM768 {
+		_ = clientConn.Close()
+		t.Fatalf("Setup TLS negotiated version=%x group=%s, want TLS 1.3 and X25519MLKEM768", state.Version, state.CurveID)
+	}
+	if len(state.PeerCertificates) != 1 || state.PeerCertificates[0].SignatureAlgorithm != x509.MLDSA44 {
+		_ = clientConn.Close()
+		t.Fatalf("TLS peer did not present the ML-DSA-44 Setup certificate: %+v", state.PeerCertificates)
+	}
+	if err := clientConn.Close(); err != nil { t.Fatalf("close Setup TLS client: %v", err) }
+	if err := <-serverResult; err != nil { t.Fatalf("Setup TLS server handshake failed: %v", err) }
 }
 
 func TestLocalSetupTokenRequired(t *testing.T) {
