@@ -124,6 +124,34 @@ func TestInitialInstallRecoveryAllowsNewPlanOnlyAfterReadOnlyCleanInspection(t *
 	}
 }
 
+func TestInitialInstallCleanInspectionClearsRestoredInstalledState(t *testing.T) {
+	fixture := &firstInstallSSHFixture{initialInstallArtifacts: "none"}
+	app, target, operationID := restartFirstInstallAppForRecovery(t, fixture, "192.0.2.10")
+	app.mu.Lock()
+	app.installed = true
+	app.adminCreated = true
+	app.operationID = operationID
+	app.deploymentIdentity = &setupDeploymentIdentity{
+		DeploymentID: strings.Repeat("a", 32),
+		MasterNodeID: strings.Repeat("b", 32),
+		Profile: "single-node-sqlite",
+	}
+	target.state.ExistingInstallation = true
+	app.mu.Unlock()
+
+	status, response := inspectRecoveredFirstInstall(t, app, operationID)
+	if status != http.StatusOK || response["disposition"] != "clean" {
+		t.Fatalf("clean-target inspection status=%d response=%v", status, response)
+	}
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	if app.installed || app.adminCreated || app.operationID != "" ||
+		app.deploymentIdentity != nil || app.plan != nil || target.state.ExistingInstallation {
+		t.Fatalf("clean-target inspection left stale installed/admin state in Setup: installed=%t admin=%t operation=%q identity=%+v plan=%+v existing=%t",
+			app.installed, app.adminCreated, app.operationID, app.deploymentIdentity, app.plan, target.state.ExistingInstallation)
+	}
+}
+
 func TestCreatePlanRejectsTargetWithUnresolvedFirstInstallInspection(t *testing.T) {
 	fixture := &firstInstallSSHFixture{}
 	app, _, operationID := restartFirstInstallAppForRecovery(t, fixture, "192.0.2.10")
