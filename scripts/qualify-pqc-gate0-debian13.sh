@@ -64,8 +64,8 @@ done
 if [[ ! -r "${EURYPHOS_NATS_CA_FILE:-/nonexistent}" ]]; then
   fail "EURYPHOS_NATS_CA_FILE must name a readable PEM trust bundle"
 fi
-if [[ ! "${EURYPHOS_NATS_INGRESS_IP:-}" =~ ^([0-9]{1,3}\\.){3}[0-9]{1,3}$ ]]; then
-  fail "EURYPHOS_NATS_INGRESS_IP must be an IPv4 literal"
+if [[ ! "${EURYPHOS_NATS_INGRESS_IP:-}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || [[ "${EURYPHOS_NATS_INGRESS_IP:-}" == 127.* ]]; then
+  fail "EURYPHOS_NATS_INGRESS_IP must be a non-loopback IPv4 literal"
 fi
 if [[ ! "${EURYPHOS_NATS_DNS:-}" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$ ]]; then
   fail "EURYPHOS_NATS_DNS must be a DNS hostname"
@@ -167,8 +167,8 @@ if [[ -r "$CERT" ]]; then
   mapfile -t DNS_SANS < <(grep -oE 'DNS:[^,[:space:]]+' "$OUT/nats-certificate.txt" | sed 's/^DNS://')
   mapfile -t IP_SANS < <(grep -oE 'IP Address:[^,[:space:]]+' "$OUT/nats-certificate.txt" | sed 's/^IP Address://')
   mapfile -t URI_SANS < <(grep -oE 'URI:[^,[:space:]]+' "$OUT/nats-certificate.txt" | sed 's/^URI://')
-  ACTUAL_IP_SANS="$(printf '%s\\n' "${IP_SANS[@]}" | sort)"
-  EXPECTED_IP_SANS="$(printf '%s\\n' 127.0.0.1 "$EURYPHOS_NATS_INGRESS_IP" | sort)"
+  ACTUAL_IP_SANS="$(printf '%s\n' "${IP_SANS[@]}" | sort)"
+  EXPECTED_IP_SANS="$(printf '%s\n' 127.0.0.1 "$EURYPHOS_NATS_INGRESS_IP" | sort)"
   if [[ "${#DNS_SANS[@]}" == "1" && "${DNS_SANS[0]}" == "$EURYPHOS_NATS_DNS" &&
         "${#IP_SANS[@]}" == "2" && "$ACTUAL_IP_SANS" == "$EXPECTED_IP_SANS" &&
         "${#URI_SANS[@]}" == "1" && "${URI_SANS[0]}" == "$EURYPHOS_NATS_SPIFFE_URI" ]]; then
