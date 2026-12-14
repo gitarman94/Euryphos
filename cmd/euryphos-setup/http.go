@@ -763,13 +763,19 @@ func (a *setupApp) install(w http.ResponseWriter, r *http.Request) {
 		}
 		if inspectionErr != nil {
 			a.setError(inspectionErr)
-			writeSetup(w, http.StatusBadGateway, apiResponse{"error": reason})
+			writeSetup(w, http.StatusBadGateway, apiResponse{
+				"error": reason,
+				"operation_id": plan.ID,
+				"inspection_required": true,
+			})
 			return
 		}
 		a.appendLog(reason + " Artifacts: " + strings.Join(artifacts, ", ") + ".")
 		writeSetup(w, http.StatusConflict, apiResponse{
 			"error": reason,
 			"disposition": "existing_or_partial",
+			"operation_id": plan.ID,
+			"inspection_required": true,
 			"artifacts": artifacts,
 		})
 		return
