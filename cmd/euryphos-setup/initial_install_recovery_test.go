@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -253,6 +252,8 @@ func TestInitialInstallArtifactInspectionCommandIsReadOnlyAndPinned(t *testing.T
 		"add_identity group euryphos euryphos_group",
 		"add_identity passwd nats nats_user",
 		"add_identity group nats nats_group",
+		"ARCHIVE_SHA256",
+		"expected_archive_sha=32e18c1e78d7ef4f86e483070eef3abb2647c3d4d67e29668077c7ad81da0797",
 		"v2.15.3",
 	} {
 		if !strings.Contains(command, required) {
