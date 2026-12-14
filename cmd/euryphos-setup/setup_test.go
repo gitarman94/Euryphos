@@ -2,10 +2,10 @@ package main
 
 import (
 	"crypto/mldsa"
-	"errors"
 	"crypto/tls"
 	"crypto/x509"
-	"net" 
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
