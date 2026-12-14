@@ -489,6 +489,14 @@ func (a *setupApp) inspectInitialInstall(w http.ResponseWriter, r *http.Request)
 		}
 		a.mu.Lock()
 		if a.target == target {
+			// The target has no Euryphos footprint. Clear any in-memory state
+			// restored from an earlier successful install before allowing a new plan.
+			a.installed = false
+			a.adminCreated = false
+			a.operationID = ""
+			a.deploymentIdentity = nil
+			a.plan = nil
+			target.state.ExistingInstallation = false
 			a.lastError = ""
 		}
 		a.mu.Unlock()
