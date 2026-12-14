@@ -36,7 +36,6 @@ jobs:
         run: go test ./...
 
       - name: Run vet
-      - name: Run vet
         run: go vet ./...
 
       - name: Check Linux installer, deployment adapters and release script shell syntax
@@ -81,7 +80,6 @@ jobs:
           grep -Fq 'Evidence output directory must be a root-owned directory' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq 'configured NATS DNS SAN resolves only to the dedicated local ingress IPv4' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq 'dedicated Agent-ingress IPv4 is assigned to a local interface' scripts/qualify-pqc-gate0-debian13.sh
-          grep -Fq 'configured NATS DNS SAN resolves only to the dedicated local ingress IPv4' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq 'TLS 1.2 was rejected by the endpoint protocol-version policy' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq 'post-restart TLS 1.2 was rejected by the endpoint protocol-version policy' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq 'running NATS MainPID executes the installed pinned-version binary' scripts/qualify-pqc-gate0-debian13.sh
