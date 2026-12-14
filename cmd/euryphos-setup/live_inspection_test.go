@@ -138,7 +138,8 @@ func TestExistingLiveInspectionCommandIsReadOnlyAndUsesFixedTargets(t *testing.T
 			"--cacert",
 			"--connect-to",
 			"https://$url_host:$https_port/api/health",
-			"connect_to=\"$url_host:$https_port:127.0.0.1:$https_port\"",
+			"bind_host=\\\"${https_listen_addr%:*}\\\"",
+			"connect_to=\"$url_host:$https_port:$bind_host:$https_port\"",
 			"export-master-certificate",
 			"df -Pk",
 			"${db_path}-wal",
@@ -151,6 +152,7 @@ func TestExistingLiveInspectionCommandIsReadOnlyAndUsesFixedTargets(t *testing.T
 		}
 		for _, forbidden := range []string{
 			"systemctl stop", "systemctl start", "systemctl restart", "daemon-reload",
+			"127.0.0.1:$https_port", "${https_listen_addr:-0.0.0.0:443}", "0.0.0.0:443",
 			"VACUUM", "UPDATE ", "DELETE ", "INSERT ", "curl -X", "http://", "--insecure", ":80/api/health", "trust-roots.pem",
 		} {
 			if strings.Contains(command, forbidden) {
