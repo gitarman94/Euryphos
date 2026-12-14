@@ -249,8 +249,10 @@ func TestInitialInstallArtifactInspectionCommandIsReadOnlyAndPinned(t *testing.T
 		"/var/lib/nats",
 		"euryphos.service",
 		"euryphos-nats.service",
-		"getent passwd euryphos_user",
-		"getent group euryphos_group",
+		"add_identity passwd euryphos euryphos_user",
+		"add_identity group euryphos euryphos_group",
+		"add_identity passwd nats nats_user",
+		"add_identity group nats nats_group",
 		"v2.15.3",
 	} {
 		if !strings.Contains(command, required) {
