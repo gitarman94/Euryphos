@@ -47,6 +47,8 @@ type firstInstallSSHFixture struct {
 	masterRecoveryReceipt string
 	inspectionReceipt    string
 	initialInstallArtifacts string
+	initialInstallArtifactsError string
+	initialInstallArtifactsExit uint32
 	liveInspectionResponse string
 	adminRequests        int
 	dropInstallerSession bool
@@ -71,6 +73,9 @@ func (f *firstInstallSSHFixture) execute(command string, input []byte) ([]byte, 
 		}
 		return nil, nil, 0
 	case strings.Contains(command, "EURYPHOS_INITIAL_INSTALL_INSPECTION"):
+		if f.initialInstallArtifactsExit != 0 {
+			return nil, []byte(f.initialInstallArtifactsError), f.initialInstallArtifactsExit
+		}
 		artifacts := f.initialInstallArtifacts
 		if artifacts == "" { artifacts = "none" }
 		return []byte(initialInstallArtifactsMarker + artifacts + "\n"), nil, 0
@@ -504,6 +509,33 @@ func TestCreatePlanRecordsInspectionOperationWhenArtifactScanCannotBeVerified(t 
 	status, inspection := inspectRecoveredFirstInstall(t, app, operationID)
 	if status != http.StatusOK || inspection["disposition"] != "clean" {
 		t.Fatalf("read-only inspection after unverifiable scan status=%d response=%v", status, inspection)
+	}
+}
+
+func TestCreatePlanRecordsInspectionOperationWhenNSSIdentityLookupFails(t *testing.T) {
+	fixture := &firstInstallSSHFixture{
+		initialInstallArtifactsError: "could not inspect the passwd identity database for euryphos (getent status 1)",
+		initialInstallArtifactsExit: 50,
+	}
+	app, target := newFirstInstallAcceptanceAppWithoutPlan(t, fixture)
+	body := []byte(`{"profile":"basic","management_https_listen":"192.0.2.10:443"}`)
+	response := invokeFirstInstallHandler(app, "/api/plan", app.createPlan, body)
+	if response.Code != http.StatusBadGateway {
+		t.Fatalf("NSS identity lookup failure returned HTTP %d, want bad gateway: %s", response.Code, response.Body.String())
+	}
+	var responseBody map[string]any
+	if err := json.Unmarshal(response.Body.Bytes(), &responseBody); err != nil {
+		t.Fatal(err)
+	}
+	operationID, ok := responseBody["operation_id"].(string)
+	if !ok || operationID == "" || !hasUnresolvedInitialInstallInspection(app.journal.list(), target.state) {
+		t.Fatalf("NSS lookup failure did not create a blocking inspection operation: %v", responseBody)
+	}
+	if app.plan != nil {
+		t.Fatal("Setup created a clean-install plan when NSS identity state could not be verified")
+	}
+	if uploaded := fixture.uploadedInstaller(); len(uploaded) != 0 {
+		t.Fatal("Setup transferred installer content after NSS identity inspection failed")
 	}
 }
 
