@@ -142,13 +142,16 @@ func setupManifestReadCommand(useSudo bool) string {
 	script := `set -eu
 for directory in /var/lib/euryphos /var/lib/euryphos/deployment; do
   [ -d "$directory" ] && [ ! -L "$directory" ] || exit 41
+  [ "$(stat -c '%U:%G:%a' -- "$directory")" = 'euryphos:euryphos:700' ] || exit 47
 done
 manifest='/var/lib/euryphos/deployment/manifest.json'
 [ -f "$manifest" ] && [ ! -L "$manifest" ] || exit 42
 owner="$(stat -c '%U' -- "$manifest")"
+group="$(stat -c '%G' -- "$manifest")"
 mode="$(stat -c '%a' -- "$manifest")"
 size="$(stat -c '%s' -- "$manifest")"
 [ "$owner" = 'euryphos' ] || exit 43
+[ "$group" = 'euryphos' ] || exit 48
 [ "$mode" = '600' ] || exit 44
 case "$size" in ''|*[!0-9]*) exit 45 ;; esac
 [ "$size" -ge 1 ] && [ "$size" -le 1048576 ] || exit 46

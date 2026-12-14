@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -307,13 +308,158 @@ func TestInitialInstallRecoveryBlocksSameVerifiedHostKeyAcrossAliases(t *testing
 	}
 }
 
+
+
+func TestInitialInstallRecoveryDirectoryAndReleaseChecksRejectUnsafeTargets(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is unavailable; CI validates the remote inspection script on Linux")
+	}
+	start := strings.Index(initialInstallArtifactsScript, "validate_initial_install_directory() {")
+	end := strings.Index(initialInstallArtifactsScript, "\nfor protected_dir in /etc/euryphos/nats")
+	if start < 0 || end <= start {
+		t.Fatal("first-install scanner no longer contains the protected parent/release validation block")
+	}
+	validator := initialInstallArtifactsScript[start:end]
+	root := t.TempDir()
+	paths := []string{
+		"/opt/euryphos/components/nats",
+		"/opt/euryphos/components",
+		"/opt/euryphos/releases",
+		"/opt/euryphos/current",
+		"/opt/euryphos",
+		"/etc/euryphos/euryphos.env",
+		"/etc/euryphos",
+		"/var/lib/euryphos/deployment",
+		"/var/lib/euryphos/backups",
+		"/var/lib/euryphos",
+	}
+	for i, path := range paths {
+		validator = strings.ReplaceAll(validator, path, "__EURYPHOS_FIXTURE_PATH_"+strconv.Itoa(i)+"__")
+	}
+	for i, path := range paths {
+		placeholder := "__EURYPHOS_FIXTURE_PATH_" + strconv.Itoa(i) + "__"
+		validator = strings.ReplaceAll(validator, placeholder, filepath.Join(root, strings.TrimPrefix(path, "/")))
+	}
+
+	binDir := filepath.Join(root, "test-bin")
+	if err := os.Mkdir(binDir, 0700); err != nil {
+		t.Fatalf("create isolated command directory: %v", err)
+	}
+	statStub := "#!/bin/sh\n" +
+		"[ \"$1\" = \"-c\" ] && [ \"$2\" = \"%U:%G:%a\" ] && [ \"$3\" = \"--\" ] || exit 90\n" +
+		"path=\"$4\"\n" +
+		"case \"$path\" in\n" +
+		"  */var/lib/euryphos|*/var/lib/euryphos/deployment|*/var/lib/euryphos/backups) value=\"euryphos:euryphos:700\" ;;\n" +
+		"  */etc/euryphos/euryphos.env) value=\"root:root:600\" ;;\n" +
+		"  */euryphos-server|*/euryphos-pki) value=\"root:root:755\" ;;\n" +
+		"  */VERSION) value=\"root:root:600\" ;;\n" +
+		"  *) value=\"root:root:755\" ;;\n" +
+		"esac\n" +
+		"if [ \"$EURYPHOS_TEST_BAD_PATH\" = \"$path\" ]; then value=\"bad:bad:777\"; fi\n" +
+		"printf '%s\\n' \"$value\"\n"
+	if err := os.WriteFile(filepath.Join(binDir, "stat"), []byte(statStub), 0700); err != nil {
+		t.Fatalf("write isolated stat stub: %v", err)
+	}
+
+	fixtureRoot := filepath.Join(root, "opt", "euryphos")
+	release := filepath.Join(fixtureRoot, "releases", "main-abcdef012345")
+	directories := []string{
+		filepath.Join(fixtureRoot, "releases"),
+		filepath.Join(fixtureRoot, "components", "nats"),
+		filepath.Join(root, "etc", "euryphos"),
+		filepath.Join(root, "var", "lib", "euryphos", "deployment"),
+		filepath.Join(root, "var", "lib", "euryphos", "backups"),
+		release,
+	}
+	for _, dir := range directories {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatalf("create fixture directory %s: %v", dir, err)
+		}
+	}
+	for _, file := range []string{"euryphos-server", "euryphos-pki"} {
+		if err := os.WriteFile(filepath.Join(release, file), []byte("fixture executable\n"), 0755); err != nil {
+			t.Fatalf("write fixture executable %s: %v", file, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(release, "VERSION"), []byte("main-abcdef012345\n"), 0600); err != nil {
+		t.Fatalf("write fixture version: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "etc", "euryphos", "euryphos.env"), []byte("fixture=true\n"), 0600); err != nil {
+		t.Fatalf("write fixture environment file: %v", err)
+	}
+	current := filepath.Join(fixtureRoot, "current")
+	if err := os.Symlink(release, current); err != nil {
+		t.Fatalf("create active release symlink: %v", err)
+	}
+
+	run := func(name, badPath, wantErr string) {
+		t.Helper()
+		if name == "active release outside protected root" {
+			outside := filepath.Join(fixtureRoot, "untrusted-release")
+			if err := os.Mkdir(outside, 0755); err != nil {
+				t.Fatalf("create out-of-tree release: %v", err)
+			}
+			if err := os.Remove(current); err != nil {
+				t.Fatalf("remove valid active release link: %v", err)
+			}
+			if err := os.Symlink(outside, current); err != nil {
+				t.Fatalf("create out-of-tree active release link: %v", err)
+			}
+		}
+		if name == "symlinked config parent" {
+			realConfig := filepath.Join(root, "etc", "euryphos-real")
+			if err := os.Rename(filepath.Join(root, "etc", "euryphos"), realConfig); err != nil {
+				t.Fatalf("move fixture config directory: %v", err)
+			}
+			if err := os.Symlink(realConfig, filepath.Join(root, "etc", "euryphos")); err != nil {
+				t.Fatalf("create symlinked config parent: %v", err)
+			}
+		}
+		cmd := exec.Command(bash, "-c", validator)
+		cmd.Env = append(os.Environ(),
+			"PATH="+binDir+string(os.PathListSeparator)+"/usr/bin:/bin",
+			"EURYPHOS_TEST_BAD_PATH="+badPath,
+		)
+		output, err := cmd.CombinedOutput()
+		if wantErr == "" {
+			if err != nil {
+				t.Fatalf("%s: secure directory/release checks failed: %v\n%s", name, err, output)
+			}
+			return
+		}
+		if err == nil || !strings.Contains(strings.ToLower(string(output)), strings.ToLower(wantErr)) {
+			t.Fatalf("%s: unsafe directory/release state was not rejected as expected; err=%v output=%s", name, err, output)
+		}
+	}
+
+	run("valid installed paths", "", "")
+	run("wrong protected directory mode", filepath.Join(root, "var", "lib", "euryphos", "deployment"), "unexpected ownership or permissions")
+	run("active release outside protected root", "", "outside the protected releases directory")
+	run("symlinked config parent", "", "symlink")
+}
+
 func TestInitialInstallArtifactInspectionCommandIsReadOnlyAndPinned(t *testing.T) {
 	command := initialInstallArtifactsCommand(true)
 	for _, required := range []string{
 		"sudo -n bash -s",
 		"/opt/euryphos",
+		"/opt/euryphos/releases",
+		"/opt/euryphos/components",
+		"/opt/euryphos/components/nats",
+		"/opt/euryphos/current",
 		"/etc/euryphos",
+		"/etc/euryphos/euryphos.env",
 		"/var/lib/euryphos",
+		"/var/lib/euryphos/deployment",
+		"/var/lib/euryphos/backups",
+		"root:root:755",
+		"euryphos:euryphos:700",
+		"root:root:600",
+		"readlink -f -- \"$current_link\"",
+		"dirname -- \"$active_release\"",
+		"active Euryphos release resolves outside the protected releases directory",
+		"active Euryphos release is not a direct child of the protected releases directory",
 		"/var/lib/nats",
 		"euryphos.service",
 		"euryphos-nats.service",

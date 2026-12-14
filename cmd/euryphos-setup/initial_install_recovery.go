@@ -73,6 +73,91 @@ if ((${#artifacts[@]} == 0)); then
   exit 0
 fi
 
+
+validate_initial_install_directory() {
+  local directory="$1" expected="$2" metadata
+  [[ -d "$directory" && ! -L "$directory" ]] || {
+    echo "an installed Euryphos parent directory is missing, unsafe or a symlink: $directory" >&2
+    exit 60
+  }
+  metadata="$(stat -c '%U:%G:%a' -- "$directory")" || {
+    echo "could not inspect ownership and permissions for installed Euryphos directory: $directory" >&2
+    exit 61
+  }
+  [[ "$metadata" == "$expected" ]] || {
+    echo "an installed Euryphos parent directory has unexpected ownership or permissions: $directory" >&2
+    exit 62
+  }
+}
+
+validate_initial_install_file() {
+  local file="$1" expected="$2" metadata alternate
+  alternate=""
+  if [[ "$#" -ge 3 ]]; then alternate="$3"; fi
+  [[ -f "$file" && ! -L "$file" ]] || {
+    echo "an installed Euryphos protected file is missing, unsafe or a symlink: $file" >&2
+    exit 63
+  }
+  metadata="$(stat -c '%U:%G:%a' -- "$file")" || {
+    echo "could not inspect ownership and permissions for installed Euryphos file: $file" >&2
+    exit 64
+  }
+  [[ "$metadata" == "$expected" || ( -n "$alternate" && "$metadata" == "$alternate" ) ]] || {
+    echo "an installed Euryphos protected file has unexpected ownership or permissions: $file" >&2
+    exit 65
+  }
+}
+
+# Match the permissions created by install.sh, not merely the presence of the
+# leaf paths. Every parent must be a real directory with its dedicated owner.
+validate_initial_install_directory /opt/euryphos root:root:755
+validate_initial_install_directory /opt/euryphos/releases root:root:755
+validate_initial_install_directory /opt/euryphos/components root:root:755
+validate_initial_install_directory /opt/euryphos/components/nats root:root:755
+validate_initial_install_directory /etc/euryphos root:root:755
+validate_initial_install_directory /var/lib/euryphos euryphos:euryphos:700
+validate_initial_install_directory /var/lib/euryphos/deployment euryphos:euryphos:700
+validate_initial_install_directory /var/lib/euryphos/backups euryphos:euryphos:700
+
+# Setup's env file contains deployment configuration and must remain root-only.
+validate_initial_install_file /etc/euryphos/euryphos.env root:root:600
+
+# The active release must be a direct child of the protected releases directory.
+# readlink -f prevents an apparently in-tree symlink from escaping through another
+# symlinked parent or a nested path.
+current_link=/opt/euryphos/current
+[[ -L "$current_link" ]] || {
+  echo "the active Euryphos release pointer is missing or is not a symlink" >&2
+  exit 66
+}
+active_release="$(readlink -f -- "$current_link" 2>/dev/null)" || {
+  echo "the active Euryphos release pointer cannot be resolved" >&2
+  exit 67
+}
+case "$active_release" in
+  /opt/euryphos/releases/*) ;;
+  *)
+    echo "the active Euryphos release resolves outside the protected releases directory" >&2
+    exit 68
+    ;;
+esac
+release_parent="$(dirname -- "$active_release")"
+[[ "$release_parent" == /opt/euryphos/releases ]] || {
+  echo "the active Euryphos release is not a direct child of the protected releases directory" >&2
+  exit 69
+}
+release_name="$(basename -- "$active_release")"
+[[ -n "$release_name" && "$release_name" != "." && "$release_name" != ".." ]] || {
+  echo "the active Euryphos release has an invalid versioned directory name" >&2
+  exit 70
+}
+validate_initial_install_directory "$active_release" root:root:755
+validate_initial_install_file "$active_release/euryphos-server" root:root:755
+validate_initial_install_file "$active_release/euryphos-pki" root:root:755
+# Source-build staging creates VERSION under umask 077; signed release packaging
+# creates it as 0644. Both are root-owned and non-writable by group/other.
+validate_initial_install_file "$active_release/VERSION" root:root:600 root:root:644
+
 for protected_dir in /etc/euryphos/nats /var/lib/nats; do
   [[ -d "$protected_dir" && ! -L "$protected_dir" ]] || {
     echo "a protected NATS configuration or data directory is missing or unsafe" >&2
@@ -413,7 +498,7 @@ func (a *setupApp) inspectInitialInstall(w http.ResponseWriter, r *http.Request)
 		current.RequiresInspection = false
 		current.LastError = ""
 		current.Events = appendSetupOperationEvent(current.Events, now,
-			"Read-only recovery verified the root-owned deployment manifest, supported embedded-SQLite profile, enabled/active Master service, running release identity, HTTPS health and SQLite integrity. First-install base state is restored; NATS activation and first-administrator readiness remain separate gates.")
+			"Read-only recovery verified the protected service-owned mode-0600 deployment manifest, supported embedded-SQLite profile, installed directory ownership and modes, active release integrity, enabled/active Master service, running release identity, HTTPS health and SQLite integrity. First-install base state is restored; NATS activation and first-administrator readiness remain separate gates.")
 		return nil
 	}); err != nil {
 		writeSetup(w, http.StatusInsufficientStorage, apiResponse{"error": "remote base installation was verified, but its recovered state could not be persisted to the workstation journal; do not continue to PKI: " + err.Error()})

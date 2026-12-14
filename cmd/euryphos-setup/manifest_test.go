@@ -133,6 +133,22 @@ func TestSetupManifestReadCommandUsesOnlyFixedPath(t *testing.T) {
 	}
 }
 
+
+func TestSetupManifestReadCommandRequiresProtectedOwnerAndMode(t *testing.T) {
+	command := setupManifestReadCommand(true)
+	for _, required := range []string{
+		"stat -c '%U:%G:%a' -- \"$directory\"",
+		"euryphos:euryphos:700",
+		"group=\"$(stat -c '%G' -- \"$manifest\")\"",
+		"[ \"$group\" = 'euryphos' ]",
+		"manifest='/var/lib/euryphos/deployment/manifest.json'",
+	} {
+		if !strings.Contains(command, required) {
+			t.Errorf("manifest read command is missing protected ownership check %q", required)
+		}
+	}
+}
+
 func TestSetupDeploymentManifestRejectsDuplicateRolesAndComponents(t *testing.T) {
 	for _, test := range []struct {
 		name string
