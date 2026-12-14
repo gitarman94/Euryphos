@@ -1028,7 +1028,7 @@ if [[ "${EURYPHOS_SOURCE_BUILD:-0}" == "1" ]]; then
     die "Could not parse the installed Go version: $GO_VERSION"
   fi
   if (( GO_MAJOR < 1 || (GO_MAJOR == 1 && GO_MINOR < 23) )); then
-    die "Source builds require Go 1.23 or later; found $GO_VERSION."
+    die "Source builds require Go 1.23 or later as a bootstrap toolchain; found $GO_VERSION."
   fi
 
   api_headers=(-H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28")
@@ -1060,12 +1060,20 @@ if [[ "${EURYPHOS_SOURCE_BUILD:-0}" == "1" ]]; then
     [[ -f "${SOURCE_DIR}/${required_source}" ]] || die "Source archive is missing ${required_source}."
   done
 
+  # Let the pinned module's go.mod toolchain directive select the compiler.
+  # GOTOOLCHAIN=local would incorrectly force the distribution bootstrap Go
+  # version and fail when it is older than the repository-required toolchain.
+  if ! BUILD_GO_VERSION="$(cd "$SOURCE_DIR" && GOTOOLCHAIN=auto go env GOVERSION)"; then
+    die "Could not select the Go toolchain declared by the pinned source module."
+  fi
+  log "Using source module-selected Go toolchain $BUILD_GO_VERSION (bootstrap toolchain $GO_VERSION)."
+
   if ! (
     cd "$SOURCE_DIR"
-    GOTOOLCHAIN=local GOMODCACHE="${TMP_DIR}/gomodcache" GOCACHE="${TMP_DIR}/gocache" \
+    GOTOOLCHAIN=auto GOMODCACHE="${TMP_DIR}/gomodcache" GOCACHE="${TMP_DIR}/gocache" \
       CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" \
       go build -trimpath -ldflags="-s -w" -o "${TMP_DIR}/euryphos-server" ./cmd/euryphos-server && \
-    GOTOOLCHAIN=local GOMODCACHE="${TMP_DIR}/gomodcache" GOCACHE="${TMP_DIR}/gocache" \
+    GOTOOLCHAIN=auto GOMODCACHE="${TMP_DIR}/gomodcache" GOCACHE="${TMP_DIR}/gocache" \
       CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" \
       go build -trimpath -ldflags="-s -w" -o "${TMP_DIR}/euryphos-pki" ./cmd/euryphos-pki
   ); then
