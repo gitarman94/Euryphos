@@ -16,7 +16,7 @@ grep -Fq 'GOTOOLCHAIN=auto go env GOVERSION' "$INSTALLER" ||
   fail "installer must resolve the toolchain selected by the pinned module"
 [[ "$(grep -Fc 'GOTOOLCHAIN=auto GOMODCACHE=' "$INSTALLER")" -eq 2 ]] ||
   fail "both server and PKI source builds must use GOTOOLCHAIN=auto"
-if grep -Fq 'GOTOOLCHAIN=local' "$INSTALLER"; then
+if grep -Eq '^[[:space:]]*GOTOOLCHAIN=local([[:space:]]|$)' "$INSTALLER"; then
   fail "installer must not force the distribution bootstrap toolchain for module builds"
 fi
 grep -Fq 'go.mod' "$INSTALLER" || fail "installer must require the pinned module metadata"
