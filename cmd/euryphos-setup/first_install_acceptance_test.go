@@ -264,6 +264,7 @@ func newFirstInstallAcceptanceApp(t *testing.T, fixture *firstInstallSSHFixture)
 		client: client,
 		state: targetState{
 			Host: "127.0.0.1", Port: 22, Username: "root",
+			Fingerprint: "SHA256:fixture-pinned-host-key",
 			OS: "Debian", Distribution: "debian", Version: "13",
 			PackageManager: "apt", Architecture: "amd64",
 			CanRoot: true, Connected: true,
@@ -353,9 +354,9 @@ func invokeFirstInstallHandler(app *setupApp, path string, handler http.HandlerF
 	return recorder
 }
 
-func TestCreatePlanRejectsPartialEuryphosFootprint(t *testing.T) {
+func TestCreatePlanRejectsPartialEuryphosFootprintAndRecordsInspectableOperation(t *testing.T) {
 	fixture := &firstInstallSSHFixture{initialInstallArtifacts: "nats_data"}
-	app, _, _ := newFirstInstallAcceptanceApp(t, fixture)
+	app, target, _ := newFirstInstallAcceptanceApp(t, fixture)
 	body := []byte(`{"profile":"basic","management_https_listen":"192.0.2.10:443"}`)
 	response := invokeFirstInstallHandler(app, "/api/plan", app.createPlan, body)
 	if response.Code != http.StatusConflict ||
@@ -366,10 +367,84 @@ func TestCreatePlanRejectsPartialEuryphosFootprint(t *testing.T) {
 	if app.plan != nil {
 		t.Fatal("Setup must not create a clean-install plan for a target with partial Euryphos artifacts")
 	}
+	var responseBody map[string]any
+	if err := json.Unmarshal(response.Body.Bytes(), &responseBody); err != nil {
+		t.Fatalf("decode partial-target response: %v", err)
+	}
+	operationID, ok := responseBody["operation_id"].(string)
+	if !ok || operationID == "" {
+		t.Fatalf("partial-target response did not return a durable inspection operation ID: %v", responseBody)
+	}
+	var operation setupOperation
+	found := false
+	for _, candidate := range app.journal.list() {
+		if candidate.ID == operationID {
+			operation, found = candidate, true
+			break
+		}
+	}
+	if !found || operation.Kind != "initial_install_inspection" ||
+		operation.Status != setupOperationNeedsInspection || !operation.RequiresInspection ||
+		operation.PlanDigest != "" || operation.SourceCommit != "" || operation.InstallerSHA256 != "" ||
+		operation.Target.Host != target.state.Host || operation.Target.Port != target.state.Port ||
+		operation.Target.Username != target.state.Username ||
+		operation.Target.Fingerprint != target.state.Fingerprint {
+		t.Fatalf("partial-target inspection record has invalid kind, state, fake plan metadata or target binding: %+v", operation)
+	}
+	if !hasUnresolvedInitialInstallInspection(app.journal.list(), target.state) {
+		t.Fatal("the partial target must remain blocked until read-only inspection completes")
+	}
+
+	status, inspection := inspectRecoveredFirstInstall(t, app, operationID)
+	if status != http.StatusConflict || inspection["disposition"] != "partial" {
+		t.Fatalf("existing partial target inspection status=%d response=%v", status, inspection)
+	}
 	fixture.mu.Lock()
-	defer fixture.mu.Unlock()
-	if len(fixture.commands) != 1 || !strings.Contains(fixture.commands[0], "EURYPHOS_INITIAL_INSTALL_INSPECTION") {
-		t.Fatalf("planning must perform only the read-only artifact scan before rejecting the target: %v", fixture.commands)
+	fixture.initialInstallArtifacts = "none"
+	commands := append([]string(nil), fixture.commands...)
+	fixture.mu.Unlock()
+	status, inspection = inspectRecoveredFirstInstall(t, app, operationID)
+	if status != http.StatusOK || inspection["disposition"] != "clean" {
+		t.Fatalf("read-only clean inspection after remediation status=%d response=%v", status, inspection)
+	}
+	for _, candidate := range app.journal.list() {
+		if candidate.ID == operationID {
+			if candidate.Status != setupOperationInspectedClean || candidate.RequiresInspection {
+				t.Fatalf("inspection-only record did not persist clean disposition: %+v", candidate)
+			}
+			break
+		}
+	}
+	if hasUnresolvedInitialInstallInspection(app.journal.list(), target.state) {
+		t.Fatal("verified clean inspection should release the target for a new reviewed plan")
+	}
+	if len(commands) != 1 || !strings.Contains(commands[0], "EURYPHOS_INITIAL_INSTALL_INSPECTION") {
+		t.Fatalf("planning must perform only the read-only artifact scan before rejecting the target: %v", commands)
+	}
+}
+
+func TestCreatePlanRecordsInspectionOperationWhenArtifactScanCannotBeVerified(t *testing.T) {
+	fixture := &firstInstallSSHFixture{initialInstallArtifacts: "unknown_marker"}
+	app, target, _ := newFirstInstallAcceptanceApp(t, fixture)
+	body := []byte(`{"profile":"basic","management_https_listen":"192.0.2.10:443"}`)
+	response := invokeFirstInstallHandler(app, "/api/plan", app.createPlan, body)
+	if response.Code != http.StatusBadGateway {
+		t.Fatalf("malformed artifact inventory returned HTTP %d, want bad gateway: %s", response.Code, response.Body.String())
+	}
+	var responseBody map[string]any
+	if err := json.Unmarshal(response.Body.Bytes(), &responseBody); err != nil {
+		t.Fatal(err)
+	}
+	operationID, ok := responseBody["operation_id"].(string)
+	if !ok || !hasUnresolvedInitialInstallInspection(app.journal.list(), target.state) {
+		t.Fatalf("unverified inventory did not create a blocking inspection operation: %v", responseBody)
+	}
+	fixture.mu.Lock()
+	fixture.initialInstallArtifacts = "none"
+	fixture.mu.Unlock()
+	status, inspection := inspectRecoveredFirstInstall(t, app, operationID)
+	if status != http.StatusOK || inspection["disposition"] != "clean" {
+		t.Fatalf("read-only inspection after unverifiable scan status=%d response=%v", status, inspection)
 	}
 }
 
