@@ -123,9 +123,9 @@ Select **Private key on this workstation** in Setup and provide that private-key
 
 ## 4. Build and start Setup on the workstation
 
-This runbook pins the tested Server PR #190 code head `dd006b5a0fa1b2bc7c8ff8b09ba6edb5b464e40c`. The automated first-install acceptance and recovery suites exercise Setup over a local hybrid-SSH fixture; they are not a real Debian host installation. Exact-head Go validation (tests/vet, Linux packaging, Server/PKI/Setup builds and Setup cross-compilation), supply-chain/SBOM/license/vulnerability checks, OpenSSH 10.6p1 hybrid/composite interoperability and the paired Server/Agent NATS lifecycle workflow passed at this code revision in [Go validation #49320080054](https://github.com/gitarman94/Euryphos/actions/runs/49320080054) and [NATS Agent integration #49320080207](https://github.com/gitarman94/Euryphos/actions/runs/49320080207). These results do not replace the disposable Debian 13/systemd/SELinux host qualification:
+This runbook pins the current Server PR #190 Setup candidate `65df96010d5002a06e33a60ea3f8e21b346b360e`. It replaces the temporary local Setup ECDSA certificate with ML-DSA-44 and adds an X.509 signature/verification and real TLS 1.3 hybrid-key-exchange regression. Exact-head CI for this candidate is pending; the earlier source head `dd006b5a0fa1b2bc7c8ff8b09ba6edb5b464e40c` passed Go validation/supply-chain/OpenSSH checks in [#49320080054](https://github.com/gitarman94/Euryphos/actions/runs/49320080054) and paired NATS lifecycle integration in [#49320080207](https://github.com/gitarman94/Euryphos/actions/runs/49320080207). Those prior results do not validate the ML-DSA change or replace browser/workstation and disposable Debian 13/systemd/SELinux host qualification:
 
-`dd006b5a0fa1b2bc7c8ff8b09ba6edb5b464e40c`
+`65df96010d5002a06e33a60ea3f8e21b346b360e`
 
 Build exactly this source revision. Do not follow a branch that may move.
 
@@ -133,9 +133,9 @@ Build exactly this source revision. Do not follow a branch that may move.
 git clone --single-branch --branch pqc-gate0-implementation \
   https://github.com/gitarman94/Euryphos.git
 cd Euryphos
-git checkout --detach dd006b5a0fa1b2bc7c8ff8b09ba6edb5b464e40c
+git checkout --detach 65df96010d5002a06e33a60ea3f8e21b346b360e
 
-test "$(git rev-parse HEAD)" = "dd006b5a0fa1b2bc7c8ff8b09ba6edb5b464e40c"
+test "$(git rev-parse HEAD)" = "65df96010d5002a06e33a60ea3f8e21b346b360e"
 go version
 
 mkdir -p bin
@@ -148,7 +148,9 @@ The repository pins Go toolchain 1.27.5. Build with that toolchain. A build may 
 - The temporary Setup certificate SHA-256 fingerprint and its public PEM path.
 - The local SSH known-hosts path.
 
-Keep the terminal open while using Setup. Verify the browser certificate against the exact fingerprint printed in that terminal; trust only that temporary certificate for this Setup session. Do not disable TLS verification or proceed when the fingerprint differs.
+Keep the terminal open while using Setup. The local Setup leaf is self-signed and signed with ML-DSA-44; its TLS server authentication also requires TLS 1.3 with the configured X25519MLKEM768 hybrid key exchange. Chrome 150 or later supports ML-DSA certificates in private PKI. Recent Firefox releases have post-quantum TLS authentication support for private certificate infrastructures. Verify the actual browser version/build on the workstation before use; the automated Go TLS test does not replace that browser check. Compare the browser certificate with the exact SHA-256 fingerprint printed in the terminal and trust only that temporary certificate for this Setup session. Do not disable TLS verification, bypass browser policy or proceed when the fingerprint differs. A browser that cannot negotiate/validate the ML-DSA-44 certificate must fail closed; there is no ECDSA or classical fallback.
+
+The Go `crypto/mldsa` package is part of the pinned Go 1.27.5 toolchain. Go documents that the package is unavailable in the Go FIPS 140-3 module v1.0.0 and available in v1.26.0 or later. Confirm the exact FIPS module/policy configuration used for the workstation build; if ML-DSA is unavailable under that policy, stop rather than substitute a classical certificate.
 
 ## 5. Connect, inspect and install the Basic profile
 
@@ -169,7 +171,7 @@ The target-side source build is pinned by the reviewed plan. Setup currently res
 Do not approve a replacement plan or rerun the old operation when a Setup install ends with an uncertain outcome.
 
 1. Restart the same Workstation Setup build under the same workstation OS user/profile. Setup stores its durable journal at `<os.UserConfigDir()>/Euryphos/Setup/operations.json`; on Linux this is `${XDG_CONFIG_HOME:-$HOME/.config}/Euryphos/Setup/operations.json` (when `XDG_CONFIG_HOME` is unset, it defaults to `$HOME/.config`), and on Windows it is `%AppData%\Euryphos\Setup\operations.json`. On Unix-like workstations, Setup creates the containing directories with mode 0700 and the journal with mode 0600; on Windows, preserve the current user's profile ACLs. Do not run the restarted app under root or a different workstation user, delete/move the journal, or replace it with a backup; doing so changes or loses the operation history.
-2. Reconnect to the original target using the same hostname/IP, SSH port, account and host-key fingerprint. If the fingerprint changed, stop and verify the host identity through the target console or another trusted channel.
+2. Reconnect to the original target using the same hostname/IP, SSH port, account and host-key fingerprint. If the fingerprint changed, stop and verify the host identity through the target console or another trusted channel. Confirm the supported browser still validates the new Setup session's ML-DSA-44 certificate and TLS 1.3 X25519MLKEM768 handshake; never accept a classical certificate or group fallback.
 3. Open **Recent Setup operations** and select **Inspect first-install outcome** for the interrupted operation. This is a read-only inspection; the consumed plan is never replayed.
 4. Interpret the result:
    - **Clean:** Setup found no Euryphos install/config/data paths, systemd units, NATS runtime or service identities. The journal records `inspected_clean`. Generate a *new* plan, review its exact target/source/actions and approve it before another install attempt.
