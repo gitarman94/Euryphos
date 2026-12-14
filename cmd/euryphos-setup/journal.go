@@ -411,7 +411,7 @@ func validateSetupOperation(op setupOperation) error {
 				return errors.New("inspection-only first-install operation must remain inspection-gated")
 			}
 		case setupOperationInspectedClean:
-			if op.RequiresInspection || op.LastError != "" || op.InstalledAt != nil {
+			if op.RequiresInspection || op.LastError != "" {
 				return errors.New("clean inspection-only operation contains unresolved state")
 			}
 		case setupOperationInstalled:
