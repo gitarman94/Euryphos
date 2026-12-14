@@ -114,7 +114,7 @@ if command -v curl >/dev/null 2>&1; then
   bind_host="${https_listen_addr%:*}"
   if [[ -n "$https_server_name" && "$https_server_name" != *[!A-Za-z0-9.:-]* &&
         "$https_listen_addr" == *:* &&
-        "$bind_host" =~ ^([0-9]{1,3}\\.){3}[0-9]{1,3}$ &&
+        "$bind_host" =~ ^([0-9]{1,3}[.]){3}[0-9]{1,3}$ &&
         "$https_port" =~ ^[0-9]{1,5}$ && "$https_port" -gt 0 && "$https_port" -le 65535 &&
         "$https_port" != "80" ]] &&
       command -v ip >/dev/null 2>&1 &&
