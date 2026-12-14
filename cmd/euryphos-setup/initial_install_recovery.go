@@ -104,12 +104,14 @@ if [[ -e "$nats_version_dir" || -L "$nats_version_dir" ]]; then
   }
   machine="$(uname -m)"
   case "$machine" in
-    x86_64|amd64) expected_archive_sha=32e18c1e78d7ef4f86e483070eef3abb2647c3d4d67e29668077c7ad81da0797 ;;
+    x86_64|amd64)
+      expected_archive_sha=32e18c1e78d7ef4f86e483070eef3abb2647c3d4d67e29668077c7ad81da0797
+      expected_architecture=linux-amd64
+      ;;
     aarch64|arm64)
       expected_archive_sha=4a2088b3ec7103bf79d6484f55e80ab5d10204811d9ae6f7a33e8544d98dd45d
       expected_architecture=linux-arm64
       ;;
-    x86_64|amd64) expected_architecture=linux-amd64 ;;
     *)
       echo "the pinned NATS runtime is not qualified for architecture $machine" >&2
       exit 45
