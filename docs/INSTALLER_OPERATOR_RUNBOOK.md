@@ -123,9 +123,9 @@ Select **Private key on this workstation** in Setup and provide that private-key
 
 ## 4. Build and start Setup on the workstation
 
-This runbook pins the Server PR #190 Setup application candidate `0b887f51e0838fc535e6949eaaf9aca9c92713ee`. It uses a short-lived ML-DSA-44 root CA and separately keyed ML-DSA-44 localhost server leaf; only the public root certificate is written to a temporary PEM file, and the CA private key remains in process memory. The read-only recovery scanner recognizes a genuinely clean target before requiring install-only NATS directories and retains strict checks for partial/non-empty installs. The current installer hardening runs that full inventory before creating a clean-install plan and again immediately before persisting approval. If the first scan finds a partial footprint or cannot be verified, Setup journals a distinct inspection-only operation with no fictitious installer/source hashes; if an earlier plan exists for that exact target, that plan is consumed and quarantined instead of creating a duplicate entry. Recent Setup operations exposes the existing read-only inspection action, bound to the exact host, port, account and SSH host-key fingerprint. A new reviewed plan remains blocked until inspection proves the target clean. The pre-execution scan has the same fail-closed quarantine behavior. Regression cases cover partial NATS state, post-review artifact creation, malformed scanner output, exact-target inspection recovery, superseded-plan quarantine, and journal persistence across restart. Check exact-head Go and pinned-NATS workflow results before treating this candidate as CI-validated. The runbook remains DRAFT pending maintainer review, manual workstation browser trust/restart qualification and disposable Debian 13 host acceptance; CI does not replace browser/workstation and disposable Debian 13/systemd/SELinux host qualification:
+This runbook pins the Server PR #190 Setup application candidate `b61f45231b943356af3867b647fa2d64ad88f36c`. It uses a short-lived ML-DSA-44 root CA and separately keyed ML-DSA-44 localhost server leaf; only the public root certificate is written to a temporary PEM file, and the CA private key remains in process memory. The read-only recovery scanner recognizes a genuinely clean target before requiring install-only NATS directories and retains strict checks for partial/non-empty installs. The current installer hardening runs that full inventory before creating a clean-install plan and again immediately before persisting approval. If the first scan finds a partial footprint or cannot be verified, Setup journals a distinct inspection-only operation with no fictitious installer/source hashes; if an earlier plan exists for that exact target, that plan is consumed and quarantined instead of creating a duplicate entry. Recent Setup operations exposes the existing read-only inspection action, bound to the exact host, port, account and SSH host-key fingerprint. A new reviewed plan remains blocked until inspection proves the target clean. The pre-execution scan has the same fail-closed quarantine behavior. Regression cases cover partial NATS state, post-review artifact creation, malformed scanner output, exact-target inspection recovery, superseded-plan quarantine, and journal persistence across restart, including preservation of historical InstalledAt when an installed target is later inspected clean after restart. Check exact-head Go and pinned-NATS workflow results before treating this candidate as CI-validated. The runbook remains DRAFT pending maintainer review, manual workstation browser trust/restart qualification and disposable Debian 13 host acceptance; CI does not replace browser/workstation and disposable Debian 13/systemd/SELinux host qualification:
 
-`0b887f51e0838fc535e6949eaaf9aca9c92713ee`
+`b61f45231b943356af3867b647fa2d64ad88f36c`
 
 Build exactly this source revision. Do not follow a branch that may move.
 
@@ -133,9 +133,9 @@ Build exactly this source revision. Do not follow a branch that may move.
 git clone --single-branch --branch pqc-gate0-implementation \
   https://github.com/gitarman94/Euryphos.git
 cd Euryphos
-git checkout --detach 0b887f51e0838fc535e6949eaaf9aca9c92713ee
+git checkout --detach b61f45231b943356af3867b647fa2d64ad88f36c
 
-test "$(git rev-parse HEAD)" = "0b887f51e0838fc535e6949eaaf9aca9c92713ee"
+test "$(git rev-parse HEAD)" = "b61f45231b943356af3867b647fa2d64ad88f36c"
 go version
 
 mkdir -p bin
