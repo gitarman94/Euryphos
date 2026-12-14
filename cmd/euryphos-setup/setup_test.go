@@ -377,7 +377,7 @@ func TestSetupStatusPublishesGeneratedDeploymentIdentity(t *testing.T) {
 	}
 	if status.DeploymentIdentity.DeploymentID != manifest.DeploymentID || status.DeploymentIdentity.MasterNodeID != manifest.MasterNodeID {
 		t.Fatalf("status deployment identity = %q/%q, want %q/%q",
-			status.DeploymentManifest.DeploymentID, status.DeploymentManifest.MasterNodeID,
+			status.DeploymentIdentity.DeploymentID, status.DeploymentIdentity.MasterNodeID,
 			manifest.DeploymentID, manifest.MasterNodeID)
 	}
 }
