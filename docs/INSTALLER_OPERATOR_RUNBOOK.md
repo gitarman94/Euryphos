@@ -123,9 +123,9 @@ Select **Private key on this workstation** in Setup and provide that private-key
 
 ## 4. Build and start Setup on the workstation
 
-This runbook pins the tested Server PR #190 code head `154f23b185144d625390399f96613708fc9313f0`. The automated first-install acceptance and recovery suites exercise Setup over a local hybrid-SSH fixture; they are not a real Debian host installation. Exact-head Go validation (including tests/vet, Linux packaging, Server/PKI/Setup builds and Setup cross-compilation), supply-chain/SBOM/license/vulnerability checks, OpenSSH 10.6p1 hybrid/composite interoperability and the paired Server/Agent NATS lifecycle workflow passed at this code revision in [Go validation #49315435355](https://github.com/gitarman94/Euryphos/actions/runs/49315435355) and [NATS Agent integration #49315435321](https://github.com/gitarman94/Euryphos/actions/runs/49315435321). These results do not replace the disposable Debian 13/systemd/SELinux host qualification:
+This runbook pins the tested Server PR #190 code head `e9921293e0c918fb6258f29acb2898413a111e13`. The automated first-install acceptance and recovery suites exercise Setup over a local hybrid-SSH fixture; they are not a real Debian host installation. Exact-head Go validation (tests/vet, Linux packaging, Server/PKI/Setup builds and Setup cross-compilation), supply-chain/SBOM/license/vulnerability checks, OpenSSH 10.6p1 hybrid/composite interoperability and the paired Server/Agent NATS lifecycle workflow passed at this code revision in [Go validation #49318098358](https://github.com/gitarman94/Euryphos/actions/runs/49318098358) and [NATS Agent integration #49318098459](https://github.com/gitarman94/Euryphos/actions/runs/49318098459). These results do not replace the disposable Debian 13/systemd/SELinux host qualification:
 
-`154f23b185144d625390399f96613708fc9313f0`
+`e9921293e0c918fb6258f29acb2898413a111e13`
 
 Build exactly this source revision. Do not follow a branch that may move.
 
@@ -133,9 +133,9 @@ Build exactly this source revision. Do not follow a branch that may move.
 git clone --single-branch --branch pqc-gate0-implementation \
   https://github.com/gitarman94/Euryphos.git
 cd Euryphos
-git checkout --detach 154f23b185144d625390399f96613708fc9313f0
+git checkout --detach e9921293e0c918fb6258f29acb2898413a111e13
 
-test "$(git rev-parse HEAD)" = "154f23b185144d625390399f96613708fc9313f0"
+test "$(git rev-parse HEAD)" = "e9921293e0c918fb6258f29acb2898413a111e13"
 go version
 
 mkdir -p bin
@@ -168,16 +168,16 @@ The target-side source build is pinned by the reviewed plan. Setup currently res
 
 Do not approve a replacement plan or rerun the old operation when a Setup install ends with an uncertain outcome.
 
-1. Restart the same Workstation Setup build under the same workstation user/profile. Preserve its durable Setup operation journal; do not delete or move it.
+1. Restart the same Workstation Setup build under the same workstation OS user/profile. Setup stores its durable journal at `<os.UserConfigDir()>/Euryphos/Setup/operations.json`; on Linux this is `${XDG_CONFIG_HOME:-$HOME/.config}/Euryphos/Setup/operations.json` (when `XDG_CONFIG_HOME` is unset, it defaults to `$HOME/.config`), and on Windows it is `%AppData%\Euryphos\Setup\operations.json`. Setup protects the containing directories with mode 0700 and the journal with mode 0600. Do not run the restarted app under root or a different workstation user, delete/move the journal, or replace it with a backup; doing so changes or loses the operation history.
 2. Reconnect to the original target using the same hostname/IP, SSH port, account and host-key fingerprint. If the fingerprint changed, stop and verify the host identity through the target console or another trusted channel.
 3. Open **Recent Setup operations** and select **Inspect first-install outcome** for the interrupted operation. This is a read-only inspection; the consumed plan is never replayed.
 4. Interpret the result:
    - **Clean:** Setup found no Euryphos install/config/data paths, systemd units, NATS runtime or service identities. The journal records `inspected_clean`. Generate a *new* plan, review its exact target/source/actions and approve it before another install attempt.
-   - **Installed:** Setup validated the protected deployment manifest and single-node SQLite profile, the pinned NATS v2.15.3 runtime metadata/permissions/version, the enabled and active Master service, the running executable/release identity, TLS health and SQLite integrity. Setup restores only the verified base-install state. Continue through NATS configuration, fingerprint-confirmed NATS activation, fingerprint-confirmed Master mTLS activation and readiness; first-administrator creation remains blocked until those checks pass.
+   - **Installed:** Setup validated the protected deployment manifest and single-node SQLite profile, the pinned NATS v2.15.3 runtime metadata, archive digest and exact architecture-specific upstream URL (with non-symlink root-owned files and approved modes), service-account group isolation, protected NATS directories/systemd units, the enabled and active Master service, the running executable/release identity, explicit management-IP TLS health and SQLite integrity. Setup restores only the verified base-install state. Continue through NATS configuration, fingerprint-confirmed NATS activation, fingerprint-confirmed Master mTLS activation and readiness; first-administrator creation remains blocked until those checks pass.
    - **Partial/uncertain or inspection error:** Stop. Keep the host and workstation journal intact, retain the logs and obtain maintainer review. Do not delete files, remove service accounts, clean up NATS, manually edit the manifest or create a replacement plan.
 5. If the target is not the exact original SSH host/port/account/fingerprint, the inspection is rejected before a remote command is issued. Resolve the identity mismatch before continuing.
 
-The recovery workflow and artifact inspection passed exact-head CI on the pinned commit above. Its read-only scan also verifies dedicated Master/NATS primary and supplemental group isolation, `/etc/euryphos/nats` root:nats 0750, `/var/lib/nats` nats:nats 0700, root:root 0644 systemd unit files, and root-owned pinned NATS v2.15.3 runtime metadata/binary permissions and version. Setup's read-only health probe uses the explicit configured Master management IPv4 and confirms that address is assigned on the target; wildcard fallback and loopback assumptions are not accepted. Runbook maintainer review and manual workstation restart/UI qualification are still pending. These steps are not authorized for owner execution and do not replace the required disposable Debian 13/systemd/SELinux test.
+The recovery workflow and artifact inspection passed exact-head CI on the pinned commit above. Its read-only scan also verifies dedicated Master/NATS primary and supplemental group isolation, `/etc/euryphos/nats` root:nats 0750, `/var/lib/nats` nats:nats 0700, root:root 0644 systemd unit files, and root-owned pinned NATS v2.15.3 runtime metadata, archive digest, exact architecture-specific upstream URL, non-symlink status, file modes and binary version. Setup's read-only health probe uses the explicit configured Master management IPv4 and confirms that address is assigned on the target; wildcard fallback and loopback assumptions are not accepted. Runbook maintainer review and manual workstation restart/UI qualification are still pending. These steps are not authorized for owner execution and do not replace the required disposable Debian 13/systemd/SELinux test.
 
 ## 6. Complete required PKI and NATS activation
 
