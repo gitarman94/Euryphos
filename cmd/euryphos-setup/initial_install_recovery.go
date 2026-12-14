@@ -84,14 +84,7 @@ func initialInstallArtifactsCommand(useSudo bool) string {
 		initialInstallArtifactsScript + "\nEURYPHOS_INITIAL_INSTALL_INSPECTION"
 }
 
-func inspectInitialInstallArtifacts(client *ssh.Client, useSudo bool) ([]string, error) {
-	if client == nil {
-		return nil, errors.New("remote SSH session is not connected")
-	}
-	output, err := remoteOutput(client, initialInstallArtifactsCommand(useSudo))
-	if err != nil {
-		return nil, fmt.Errorf("inspect first-install artifacts over the verified SSH session: %w", err)
-	}
+func parseInitialInstallArtifactInspectionOutput(output string) ([]string, error) {
 	var value string
 	found := false
 	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
@@ -115,7 +108,8 @@ func inspectInitialInstallArtifacts(client *ssh.Client, useSudo bool) ([]string,
 		"nats_runtime": true, "config_root": true, "nats_config": true, "data_root": true,
 		"manifest": true, "nats_data": true, "master_unit": true, "nats_unit": true,
 		"master_vendor_unit": true, "nats_vendor_unit": true, "master_enabled_unit": true,
-		"nats_enabled_unit": true, "euryphos_user": true, "euryphos_group": true, "nats_user": true, "nats_group": true,
+		"nats_enabled_unit": true, "euryphos_user": true, "euryphos_group": true,
+		"nats_user": true, "nats_group": true,
 	}
 	seen := make(map[string]bool)
 	artifacts := strings.Split(value, ",")
@@ -126,6 +120,17 @@ func inspectInitialInstallArtifacts(client *ssh.Client, useSudo bool) ([]string,
 		seen[artifact] = true
 	}
 	return artifacts, nil
+}
+
+func inspectInitialInstallArtifacts(client *ssh.Client, useSudo bool) ([]string, error) {
+	if client == nil {
+		return nil, errors.New("remote SSH session is not connected")
+	}
+	output, err := remoteOutput(client, initialInstallArtifactsCommand(useSudo))
+	if err != nil {
+		return nil, fmt.Errorf("inspect first-install artifacts over the verified SSH session: %w", err)
+	}
+	return parseInitialInstallArtifactInspectionOutput(output)
 }
 
 func isInitialInstallInspectionPending(operation setupOperation) bool {
