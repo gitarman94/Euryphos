@@ -110,18 +110,22 @@ if command -v curl >/dev/null 2>&1; then
   config_file=/etc/euryphos/euryphos.env
   https_server_name="$(awk -F= '$1 == "EURYPHOS_HTTPS_SERVER_NAME" {v=substr($0,index($0,"=")+1)} END {print v}' "$config_file" 2>/dev/null || true)"
   https_listen_addr="$(awk -F= '$1 == "EURYPHOS_HTTPS_LISTEN" {v=substr($0,index($0,"=")+1)} END {print v}' "$config_file" 2>/dev/null || true)"
-  https_listen_addr="${https_listen_addr:-0.0.0.0:443}"
   https_port="${https_listen_addr##*:}"
+  bind_host="${https_listen_addr%:*}"
   if [[ -n "$https_server_name" && "$https_server_name" != *[!A-Za-z0-9.:-]* &&
+        "$https_listen_addr" == *:* &&
+        "$bind_host" =~ ^([0-9]{1,3}\\.){3}[0-9]{1,3}$ &&
         "$https_port" =~ ^[0-9]{1,5}$ && "$https_port" -gt 0 && "$https_port" -le 65535 &&
-        "$https_port" != "80" ]]; then
+        "$https_port" != "80" ]] &&
+      command -v ip >/dev/null 2>&1 &&
+      ip -o -4 address show | awk -v wanted="$bind_host" '{split($4, pair, "/"); if (pair[1] == wanted) found=1} END {exit !found}'; then
     trust_bundle="$(mktemp 2>/dev/null || true)"
     if [[ -n "$trust_bundle" ]]; then
       if [[ -x /opt/euryphos/current/euryphos-pki ]]; then
         /opt/euryphos/current/euryphos-pki export-master-certificate > "$trust_bundle" 2>/dev/null || true
       fi
       case "$https_server_name" in *:*) url_host="[$https_server_name]" ;; *) url_host="$https_server_name" ;; esac
-      connect_to="$url_host:$https_port:127.0.0.1:$https_port"
+      connect_to="$url_host:$https_port:$bind_host:$https_port"
       if [[ -s "$trust_bundle" ]]; then
         health_body="$(curl -fsS --noproxy '*' --cacert "$trust_bundle" --connect-to "$connect_to" --connect-timeout 2 --max-time 8 -H 'Accept: application/json' "https://$url_host:$https_port/api/health" 2>/dev/null || true)"
         if printf '%s' "$health_body" | grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"'; then health='ok'; fi
