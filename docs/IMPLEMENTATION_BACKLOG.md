@@ -819,3 +819,22 @@ Gate 0 remains open. Do not begin Gate 1 or claim production readiness until the
 - Next, qualify actual supported target installations: Debian 13 stable OpenSSH 10.0p1 is insufficient; verify a supported OpenSSH 10.6+ build (for example, the documented trixie-backports 10.6p2 package), perform explicit host/user composite-key migration and rollback, and test installed client/server peers. Setup must never replace the target daemon or keys automatically.
 - Require retained evidence for negotiated KEX, composite host signature, composite public-key user signature, both ciphers/MACs, and classical-only KEX/host/user peers failing closed. If the Go SSH library cannot meet the required profile on any supported peer, record a hard blocker; do not silently fall back.
 - Gate 0 remains open. This upstream test does not qualify Debian 13/systemd/SELinux/TCP 443, and does not close the full crypto inventory, runtime/provider reconciliation or owner approval requirements.
+
+## 2026-12-14 P0-A installer clean-target preflight hardening
+
+**Finding:** The interrupted-install recovery scanner enumerated partial Euryphos/NATS state, but the ordinary clean-install planning route relied on the smaller connection-time complete-install marker. The approved install path also did not repeat the full scanner immediately before approval. A host containing only NATS data/configuration, service identities, or another partial Euryphos artifact could therefore evade the earlier marker; a footprint created after plan review could also escape the planning-time check.
+
+**Implemented on Server PR #190 (branch pqc-gate0-implementation):**
+- createPlan now performs the full read-only initial-install artifact inventory before downloading/pinning installer content or creating a plan. Any Euryphos/NATS path, unit, or service identity blocks the clean-install path; inspection failure also blocks planning.
+- install repeats the full inventory after the target resource/network preflight and immediately before persisting approval or starting remote changes. A dirty or uninspectable target consumes the reviewed plan, persists needs_inspection / requires_inspection, and routes the operator to the existing exact-host-key read-only recovery inspection. No installer transfer/execution occurs.
+- The journal quarantine verifies operation kind, planned state and exact plan digest before mutation. It clears the in-memory plan even if persistence fails, and reports failure closed.
+- Added regressions for a partial NATS data directory at plan creation, a new partial footprint after plan review, and malformed scan output. Tests assert no replacement plan, durable inspection blocking, and no installer transfer.
+
+Code commits: 26b9edf9d91f256de81d1e38a76562b293975d32 (journal quarantine helper), b3af254fe53becf67ea843e90b0e01aaa9adb840 (plan and pre-execution scans), 0229ecbc4d704d0e68158ad1d7851fa089b30869 (regressions), and 51ef53369da871b9b685b0fc1f06ab27191aabad (Go formatting). The operator runbook pins the source candidate and remains DRAFT.
+
+**Validation status:** The source implementation is committed to the active PR branch. Exact-head Go validation and paired pinned-NATS integration must pass before this increment is called CI-validated; the current exact-head results are recorded on PR #190. These tests do not provide workstation/browser qualification or a disposable Debian 13/systemd/SELinux host result.
+
+**Cross-repository check:** Agent main remains at 5bfc2f04dc22c61801b1e12381e0eb70fa3a7bae; its Go validation #49002542964 passed. Agent PR #84 is documentation-only at 4db4e8b5086b5529c5f435c9c75a65dbe63beaa, with push #49341086475 and PR #49341106072 passed. Agent runtime remains SSH-free; no Agent runtime code, credentials or trust material were changed by this Server installer increment.
+
+**Still blocking P0-A / Gate 0:** Maintainer review of the DRAFT runbook; manual workstation Setup browser ML-DSA root/leaf trust, TLS 1.3 hybrid handshake, trust removal and process restart/reconnect qualification; and a disposable full Debian 13 systemd VM/bare-metal install with SELinux enforcing, NATS/Master mTLS readiness, first-admin gate, external Agent WSS/TCP 443, interruption and reboot/recovery. #22 full-system activation qualification remains before #53 enrollment qualification. Gate 0 remains open; Gate 1 remains blocked. Do not authorize operator execution or claim production readiness from hosted CI.
+
