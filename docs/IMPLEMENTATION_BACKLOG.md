@@ -846,3 +846,11 @@ Additional source/test commits: 5472274f2f5856c309e9bf577c5f0fda805e429b (inspec
 
 Exact-head CI for final source candidate 3dc2c95d007a8a4695b75c94788ee07de1d1768c must pass before reporting the increment as CI-validated. No workstation browser/restart qualification or disposable Debian 13/systemd/SELinux host evidence has been produced. The operator runbook remains DRAFT; no operator execution is authorized.
 
+### Final UI recovery visibility and consumed-plan behavior
+
+The Setup browser client refreshes the durable operation list after plan-generation and approval failures. The API preserves structured HTTP status and response data. When the server marks a plan inspection-required, the client clears and disables the stale approval control; the operation history exposes the exact-target read-only recovery action. The second-scan failure response identifies the consumed operation ID and inspection requirement. Regression assertions cover both response fields and UI wiring.
+
+Additional code/test commits: 4c1b7fa6d8961d1a41b6a106582697339b9764e1 (structured second-scan response), 4666e337a0d8d46fc81440495d66b1ba0e4d4f15 (UI structured error and refresh handling), 3fa226fff12183f8af26b6d406ec87ae55b70cc1 (second-scan metadata regressions), and 0b887f51e0838fc535e6949eaaf9aca9c92713ee (UI contract regression assertions). The operator runbook pins this final Setup source candidate.
+
+Exact-head CI for final source candidate 0b887f51e0838fc535e6949eaaf9aca9c92713ee must complete before declaring the final increment validated. The prior branch state had successful Go tests/vet and NATS integration, but that validation preceded this UI refresh increment and must not be substituted. The operator runbook remains DRAFT; workstation/browser qualification and disposable Debian 13/systemd/SELinux host acceptance remain outstanding.
+
