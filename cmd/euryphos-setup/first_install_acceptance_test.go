@@ -46,6 +46,8 @@ type firstInstallSSHFixture struct {
 	natsRecoveryReceipt  string
 	masterRecoveryReceipt string
 	inspectionReceipt    string
+	initialInstallArtifacts string
+	liveInspectionResponse string
 	adminRequests        int
 	dropInstallerSession bool
 }
@@ -68,6 +70,12 @@ func (f *firstInstallSSHFixture) execute(command string, input []byte) ([]byte, 
 			return nil, []byte("simulated target source-build failure"), f.installerExit
 		}
 		return nil, nil, 0
+	case strings.Contains(command, "EURYPHOS_INITIAL_INSTALL_INSPECTION"):
+		artifacts := f.initialInstallArtifacts
+		if artifacts == "" { artifacts = "none" }
+		return []byte(initialInstallArtifactsMarker + artifacts + "\n"), nil, 0
+	case strings.Contains(command, "EURYPHOS_LIVE_INSPECTION"):
+		return []byte(f.liveInspectionResponse), nil, 0
 	case strings.Contains(command, "/api/health"):
 		return []byte(`{"status":"ok"}`), nil, 0
 	case strings.Contains(command, "__EURYPHOS_MANIFEST_META__"):
