@@ -107,6 +107,7 @@ if [[ -x "$NATS_BINARY" && ! -L "$NATS_BINARY" && "$(stat -c '%u:%g' "$NATS_BINA
       fail "installed NATS binary is not the pinned v2.15.3 build (see nats-binary-version.txt)"
     fi
     sha256sum "$NATS_BINARY" >"$OUT/nats-binary-sha256.txt"
+    note "NATS executable SHA-256 recorded; compare it with the extracted-binary digest from the approved release artifact. The pinned archive checksum is not interchangeable with a binary hash."
   else
     fail "installed NATS binary could not report its version"
   fi
