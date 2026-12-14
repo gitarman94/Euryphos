@@ -77,6 +77,11 @@ jobs:
           grep -Fq 'post-restart TLS 1.2 was rejected by the endpoint protocol-version policy' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq 'running NATS MainPID executes the installed pinned-version binary' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq 'post-restart NATS MainPID executes the installed pinned-version binary' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'openssl-provider-inventory' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'nats-go-build-info' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'certificate-inventory.txt' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'crl-inventory.txt' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'pinned archive checksum is not interchangeable with a binary hash' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq 'alert handshake failure' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq 'no suitable key share' scripts/qualify-pqc-gate0-debian13.sh
       - name: Qualify Master NATS systemd pre-start recovery in isolated fixtures
