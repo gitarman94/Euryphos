@@ -68,8 +68,8 @@ fi
 # A clean target has no Euryphos-owned paths or service identities. Return before
 # requiring the protected NATS directories, which are correctly absent on a clean
 # machine. Any partial Euryphos footprint continues through the strict checks below.
-if (("${#artifacts[@]}" == 0)); then
-  printf '%snone\\n' '__EURYPHOS_INITIAL_INSTALL_ARTIFACTS__='
+if ((${#artifacts[@]} == 0)); then
+  printf '%snone\n' '__EURYPHOS_INITIAL_INSTALL_ARTIFACTS__='
   exit 0
 fi
 
