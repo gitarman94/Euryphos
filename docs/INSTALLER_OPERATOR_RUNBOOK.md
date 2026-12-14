@@ -83,53 +83,65 @@ sudo apt-get install -y -t trixie-backports \
   openssh-server openssh-client openssh-sftp-server openssh-common
 ```
 
-Keep an existing SSH session open and ensure hypervisor/console access before restarting SSH. Preserve existing host keys; add the required composite host key rather than replacing the existing keys:
+Keep an existing SSH session open and ensure hypervisor/console access before changing the daemon configuration. Preserve existing host keys; add the required composite host key rather than replacing the existing keys:
 
 ```bash
 sudo test -s /etc/ssh/ssh_host_mldsa44_ed25519_key || \
   sudo ssh-keygen -t mldsa44-ed25519 \
     -f /etc/ssh/ssh_host_mldsa44_ed25519_key -N ''
 
+# Debian's default sshd_config includes this drop-in directory. Confirm it
+# before relying on the file below.
+grep -E '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\\.d/\\*\\.conf' /etc/ssh/sshd_config
+
+sudo tee /etc/ssh/sshd_config.d/90-euryphos-pqc.conf >/dev/null <<'EOF'
+HostKey /etc/ssh/ssh_host_mldsa44_ed25519_key
+KexAlgorithms mlkem768x25519-sha256
+HostKeyAlgorithms ssh-mldsa44-ed25519
+PubkeyAcceptedAlgorithms ssh-mldsa44-ed25519
+EOF
+sudo chmod 0644 /etc/ssh/sshd_config.d/90-euryphos-pqc.conf
+
 sudo sshd -t
-sudo sshd -T | grep -E '^(kexalgorithms|hostkeyalgorithms) '
+sudo sshd -T | grep -E '^(hostkey|kexalgorithms|hostkeyalgorithms|pubkeyacceptedalgorithms) '
 sudo ssh-keygen -lf /etc/ssh/ssh_host_mldsa44_ed25519_key.pub
 ```
 
-Confirm the effective KEX list contains `mlkem768x25519-sha256` and the host-key list contains `ssh-mldsa44-ed25519`. Confirm the key fingerprint through the host console or another trusted channel. Restart `ssh` only after the configuration validates and console access is available:
+Confirm the effective output includes the ML-DSA host-key path, KEX `mlkem768x25519-sha256`, and singleton host/user signature policies `ssh-mldsa44-ed25519`. Confirm the host-key fingerprint through the hypervisor console or another trusted channel. Keep the existing SSH session open and ensure console access. Reload `ssh` only after the configuration validates:
 
 ```bash
-sudo systemctl restart ssh
+sudo systemctl reload ssh
 ```
 
-For Setup public-key authentication, generate a composite workstation user key and install only its public half into the target account's `authorized_keys`:
+For the first Setup qualification, use a composite private-key file rather than assuming the workstation SSH agent supports this signature. The workstation must also have an OpenSSH 10.6+ `ssh-keygen` to create the key. Generate it on the workstation and install only its public half into the target account's `authorized_keys`:
 
 ```bash
 ssh-keygen -t mldsa44-ed25519 -f ~/.ssh/euryphos-setup
 ```
 
-Use that private-key path in Setup. Alternatively, choose password authentication in Setup; the password is held in memory for the Setup session and used only inside the hybrid-protected SSH connection. Do not weaken sshd algorithms to make a classical-only client work.
+Select **Private key on this workstation** in Setup and provide that private-key path. Password authentication is also possible only when the target sshd already permits it; it is still protected inside the required hybrid SSH session. Do not enable classical host/user signatures or weaken sshd algorithms to make an old client work.
 
 ## 4. Build and start Setup on the workstation
 
-This runbook uses the Server PR #190 branch because that branch contains the current hybrid/composite Setup SSH client and local Setup TLS 1.3 correction. At the time this draft was written, the tested source branch head was:
+This runbook uses the Server PR #190 code head whose exact-head Go tests/vet, Setup build/cross-build, supply-chain, OpenSSH 10.6p1 interoperability and pinned-NATS checks passed:
 
-`34619d74e3cb37b02ebd1b98fe6d49ebe1cac6f4`
+`00db52b8771d0fd71b3f0b892ea4af9846d359a9`
 
-Check the current PR head before building; do not assume the branch has not moved.
+A documentation-only follow-up is at branch head `e4c2349902002f062440f1c4eeb13e554bf7869a`; it does not change the tested Setup code. Use the exact code commit below rather than following a branch that may move.
 
 ```bash
 git clone --single-branch --branch pqc-gate0-implementation \
   https://github.com/gitarman94/Euryphos.git
 cd Euryphos
+git checkout --detach 00db52b8771d0fd71b3f0b892ea4af9846d359a9
 
-git rev-parse HEAD
+test "$(git rev-parse HEAD)" = "00db52b8771d0fd71b3f0b892ea4af9846d359a9"
 go version
 
 mkdir -p bin
 go build -trimpath -o bin/euryphos-setup ./cmd/euryphos-setup
 ./bin/euryphos-setup
 ```
-
 The repository pins Go toolchain 1.27.5. Build with that toolchain. The program prints:
 
 - The local HTTPS URL to open in the workstation browser.
