@@ -517,6 +517,13 @@ func TestInstallRechecksAndQuarantinesTargetCleanlinessBeforeExecution(t *testin
 		!strings.Contains(response.Body.String(), "existing_or_partial") {
 		t.Fatalf("install did not reject a target that became dirty after plan review: HTTP %d %s", response.Code, response.Body.String())
 	}
+	var responseBody map[string]any
+	if err := json.Unmarshal(response.Body.Bytes(), &responseBody); err != nil {
+		t.Fatal(err)
+	}
+	if responseBody["operation_id"] != plan.ID || responseBody["inspection_required"] != true {
+		t.Fatalf("blocked install response did not identify its consumed plan for immediate inspection: %v", responseBody)
+	}
 	operations := app.journal.list()
 	if len(operations) != 1 || operations[0].Status != setupOperationNeedsInspection || !operations[0].RequiresInspection {
 		t.Fatalf("dirty-target recheck did not persist inspection quarantine: %+v", operations)
@@ -538,6 +545,13 @@ func TestInstallFailsClosedAndQuarantinesWhenTargetCleanlinessCannotBeVerified(t
 	response := submitFirstInstallPlan(t, app, plan)
 	if response.Code != http.StatusBadGateway {
 		t.Fatalf("malformed artifact-scan result returned HTTP %d, want bad gateway: %s", response.Code, response.Body.String())
+	}
+	var responseBody map[string]any
+	if err := json.Unmarshal(response.Body.Bytes(), &responseBody); err != nil {
+		t.Fatal(err)
+	}
+	if responseBody["operation_id"] != plan.ID || responseBody["inspection_required"] != true {
+		t.Fatalf("unverifiable scan response did not identify the quarantined plan for immediate inspection: %v", responseBody)
 	}
 	operations := app.journal.list()
 	if len(operations) != 1 || operations[0].Status != setupOperationNeedsInspection || !operations[0].RequiresInspection {
