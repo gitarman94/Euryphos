@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -208,6 +209,45 @@ func TestInitialInstallRecoveryRequiresExactVerifiedSSHHostKey(t *testing.T) {
 		if strings.Contains(command, "EURYPHOS_INITIAL_INSTALL_INSPECTION") {
 			t.Fatal("remote inspection must not occur after SSH target identity mismatch")
 		}
+	}
+}
+
+func TestInitialInstallArtifactInspectionScriptAcceptsCleanTarget(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is unavailable; CI validates the remote inspection script on Linux")
+	}
+
+	root := t.TempDir()
+	binDir := filepath.Join(root, "bin")
+	if err := os.Mkdir(binDir, 0700); err != nil {
+		t.Fatalf("create isolated command directory: %v", err)
+	}
+	getent := filepath.Join(binDir, "getent")
+	if err := os.WriteFile(getent, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+		t.Fatalf("write isolated getent stub: %v", err)
+	}
+
+	// Run the real scanner through its inventory and clean-target branch, while
+	// mapping its fixed production paths into an empty temporary filesystem tree.
+	// The fake getent reports that neither Euryphos service identity exists.
+	end := strings.Index(initialInstallArtifactsScript, "for protected_dir in")
+	if end < 0 {
+		t.Fatal("scanner no longer contains its protected-directory validation block")
+	}
+	script := initialInstallArtifactsScript[:end]
+	for _, path := range []string{"/opt/euryphos", "/etc/euryphos", "/var/lib/euryphos", "/var/lib/nats"} {
+		script = strings.ReplaceAll(script, path, filepath.Join(root, path))
+	}
+
+	command := exec.Command(bash, "-c", script)
+	command.Env = append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("clean-target artifact inspection failed: %v\n%s", err, output)
+	}
+	if got, want := strings.TrimSpace(string(output)), initialInstallArtifactsMarker+"none"; got != want {
+		t.Fatalf("clean-target inspection result = %q, want %q", got, want)
 	}
 }
 
