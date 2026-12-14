@@ -154,6 +154,7 @@ func TestGenerateSetupHTTPSIdentityIsLoopbackBoundAndMLDSA44SelfSigned(t *testin
 		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
 		RootCAs: roots,
 		ServerName: "localhost",
+		Time: func() time.Time { return now },
 	}
 	clientConn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", listener.Addr().String(), clientConfig)
 	if err != nil { t.Fatalf("ML-DSA-44 TLS 1.3 handshake with hybrid key exchange failed: %v", err) }
