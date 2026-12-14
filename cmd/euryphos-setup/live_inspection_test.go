@@ -35,6 +35,19 @@ func TestParseExistingLiveInspectionOutput(t *testing.T) {
 		got.DatabaseHealth.Status != "passed" {
 		t.Fatalf("unexpected live inspection statuses: %+v", got)
 	}
+	if !strings.Contains(got.Service.Detail, "systemd load=loaded; enabled=enabled; MainPID=4321") {
+		t.Fatalf("live service result did not preserve the enabled state needed by recovery: %+v", got.Service)
+	}
+	disabled := strings.ReplaceAll(validExistingLiveOutput,
+		"__EURYPHOS_LIVE_SERVICE_ENABLED__=enabled",
+		"__EURYPHOS_LIVE_SERVICE_ENABLED__=disabled")
+	disabledInspection, err := parseExistingLiveInspectionOutput(disabled, now)
+	if err != nil {
+		t.Fatalf("parse active but disabled Master service: %v", err)
+	}
+	if !strings.Contains(disabledInspection.Service.Detail, "enabled=disabled") {
+		t.Fatalf("active but disabled service state was lost: %+v", disabledInspection.Service)
+	}
 	if len(got.Storage) != 2 || got.Storage[0].FreeBytes != 51200000000 {
 		t.Fatalf("storage results were not parsed: %+v", got.Storage)
 	}
