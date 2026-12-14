@@ -527,16 +527,31 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 	// connection-time marker intentionally covers only obvious complete installs;
 	// this read-only inventory also catches partial NATS/config/data/service state.
 	artifacts, inspectionErr := inspectInitialInstallArtifacts(target.client, target.useSudo)
-	if inspectionErr != nil {
-		a.setError(inspectionErr)
-		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "could not prove that the remote target is clean; no deployment plan was created. Reconnect and inspect the target before retrying."})
-		return
-	}
-	if len(artifacts) != 0 {
-		a.appendLog("Clean-install planning was blocked because the target contains existing or partial Euryphos artifacts: " + strings.Join(artifacts, ", ") + ".")
+	if inspectionErr != nil || len(artifacts) != 0 {
+		inspection, operationErr := newInitialInstallInspectionOperation(target.state, artifacts)
+		if operationErr != nil {
+			writeSetup(w, http.StatusInternalServerError, apiResponse{"error": "could not create a durable target-inspection record; no installation plan was created"})
+			return
+		}
+		if err := a.journal.upsert(inspection); err != nil {
+			writeSetup(w, http.StatusInsufficientStorage, apiResponse{"error": "the target is not proven clean and Setup could not persist the required inspection record; no installation plan was created"})
+			return
+		}
+		if inspectionErr != nil {
+			a.setError(inspectionErr)
+			writeSetup(w, http.StatusBadGateway, apiResponse{
+				"error": "could not prove that the remote target is clean; a read-only inspection operation was recorded. Reconnect to the exact SSH target and inspect its outcome before retrying.",
+				"operation_id": inspection.ID,
+				"inspection_required": true,
+			})
+			return
+		}
+		a.appendLog("Clean-install planning was blocked by existing or partial Euryphos artifacts: " + strings.Join(artifacts, ", ") + ". A read-only inspection operation was recorded.")
 		writeSetup(w, http.StatusConflict, apiResponse{
-			"error": "the target contains existing or partial Euryphos artifacts. Clean installation is blocked; inspect and recover the existing state rather than overwriting it.",
+			"error": "the target contains existing or partial Euryphos artifacts. Clean installation is blocked; use the recorded read-only inspection before creating another plan.",
 			"disposition": "existing_or_partial",
+			"operation_id": inspection.ID,
+			"inspection_required": true,
 			"artifacts": artifacts,
 		})
 		return
