@@ -62,11 +62,12 @@ if [[ -x /opt/euryphos/components/nats/v2.15.3/nats-server ]]; then
 fi
 
 result=""
-for artifact in "${artifacts[@]}"; do
-  if [[ -n "$result" ]]; then result+=",";
-  fi
-  result+="$artifact"
-done
+if ((${#artifacts[@]})); then
+  for artifact in "${artifacts[@]}"; do
+    if [[ -n "$result" ]]; then result+=","; fi
+    result+="$artifact"
+  done
+fi
 if [[ -z "$result" ]]; then result="none"; fi
 printf '__EURYPHOS_INITIAL_INSTALL_ARTIFACTS__=%s\n' "$result"
 `
