@@ -464,7 +464,7 @@ func TestFirstInstallAcceptanceUnlocksPKIAndRequiresNATSReadinessBeforeAdmin(t *
 	}
 
 	fixture.setNATSReceipt(`{"Activated":true,"Service":"euryphos-nats.service","Enabled":true,"Active":true,"ServerFingerprint":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","Probe":"mTLS_authorized_publish_subscribe"}`)
-	response := invokeFirstInstallHandler(app, "/api/pki/activate-nats", app.activateNATS, natsRequest)
+	response = invokeFirstInstallHandler(app, "/api/pki/activate-nats", app.activateNATS, natsRequest)
 	if response.Code != http.StatusOK {
 		t.Fatalf("valid NATS activation receipt returned %d: %s", response.Code, response.Body.String())
 	}
