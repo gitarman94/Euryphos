@@ -123,9 +123,9 @@ Select **Private key on this workstation** in Setup and provide that private-key
 
 ## 4. Build and start Setup on the workstation
 
-This runbook pins Server PR #190 code head `82420d91d8d5e63b1709e1414746f26e0ad1182c`. The automated first-install acceptance suite added on this branch exercises Setup over a local hybrid-SSH fixture; it is not a real Debian host installation. Confirm the exact-head validation, supply-chain, OpenSSH 10.6p1 interoperability and pinned-NATS results linked from PR #190 before any disposable-host run:
+This runbook pins Server PR #190 code head `a02d20c548272970fee98fac94e89dc4efd9a926`. The automated first-install acceptance suite added on this branch exercises Setup over a local hybrid-SSH fixture; it is not a real Debian host installation. Exact-head Go validation, supply-chain, OpenSSH 10.6p1 interoperability and the live Server/Agent NATS lifecycle workflow passed at this code revision in [Go validation #49303477781](https://github.com/gitarman94/Euryphos/actions/runs/49303477781) and [NATS Agent integration #49303502598](https://github.com/gitarman94/Euryphos/actions/runs/49303502598). These results do not replace the disposable Debian 13/systemd host qualification:
 
-`82420d91d8d5e63b1709e1414746f26e0ad1182c`
+`a02d20c548272970fee98fac94e89dc4efd9a926`
 
 The current PR branch also contains documentation-only follow-ups after that code head; they do not change the tested Setup code. Use the exact code commit below rather than following a branch that may move.
 
@@ -133,9 +133,9 @@ The current PR branch also contains documentation-only follow-ups after that cod
 git clone --single-branch --branch pqc-gate0-implementation \
   https://github.com/gitarman94/Euryphos.git
 cd Euryphos
-git checkout --detach 82420d91d8d5e63b1709e1414746f26e0ad1182c
+git checkout --detach a02d20c548272970fee98fac94e89dc4efd9a926
 
-test "$(git rev-parse HEAD)" = "82420d91d8d5e63b1709e1414746f26e0ad1182c"
+test "$(git rev-parse HEAD)" = "a02d20c548272970fee98fac94e89dc4efd9a926"
 go version
 
 mkdir -p bin
