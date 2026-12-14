@@ -150,7 +150,7 @@ The repository pins Go toolchain 1.27.5. Build with that toolchain. A build may 
 
 Keep the terminal open while using Setup. The local server leaf is signed by a temporary, path-length-zero ML-DSA-44 root CA. The root CA and server leaf each use ML-DSA-44 keys and signatures; the TLS handshake additionally requires TLS 1.3 with the configured X25519MLKEM768 hybrid key exchange. Chrome 150 or later supports ML-DSA certificates in private PKI hierarchies, and Mozilla reports Firefox post-quantum TLS authentication is available for private certificate infrastructures. Verify the actual browser version/build on the workstation before use; the automated Go TLS test does not replace the browser test. Compare the root certificate SHA-256 fingerprint (the DER certificate fingerprint printed by Setup) against the exact imported root before trusting it. Never bypass a certificate warning, import a leaf as a trust anchor, or proceed when the fingerprint differs. A browser that cannot negotiate/validate the ML-DSA-44 chain and hybrid group must fail closed; there is no ECDSA or classical fallback.
 
-**Chrome on Linux:** Open `chrome://certificate-manager` and use the local-trust/Authorities area to import the public root CA file printed by Setup. Confirm its certificate fingerprint equals the Setup terminal value and enable trust only for TLS server authentication. Chrome's local trust decisions apply to TCP connections, which is what this loopback Setup listener uses. On Linux Chromium uses an NSS shared database; if the built-in manager is unavailable, use the NSS procedure below. Since Chromium M146 the default is `$HOME/.local/share/pki/nssdb`; if the older `$HOME/.pki/nssdb` already exists, Chromium continues using that database. See the [Chromium Linux certificate-management instructions](https://chromium.googlesource.com/chromium/src.git/+/dd6626cdd58e0ccd306599507de9a47e5a2573e9/docs/linux/cert_management.md).
+**Chrome on Linux:** Open `chrome://certificate-manager` and use the local-trust/Authorities area to import the public root CA file printed by Setup. Inspect its certificate details and confirm the SHA-256 fingerprint equals the Setup terminal value before adding trust; enable trust only for TLS server authentication. Chrome's local trust decisions apply to TCP connections, which is what this loopback Setup listener uses. On Linux Chromium uses an NSS shared database; if the built-in manager is unavailable, use the NSS procedure below. Since Chromium M146 the default is `$HOME/.local/share/pki/nssdb`; if the older `$HOME/.pki/nssdb` already exists, Chromium continues using that database. See the [Chromium Linux certificate-management instructions](https://chromium.googlesource.com/chromium/src.git/+/dd6626cdd58e0ccd306599507de9a47e5a2573e9/docs/linux/cert_management.md).
 
 ```bash
 sudo apt-get install -y libnss3-tools
@@ -166,6 +166,13 @@ fi
 ROOT_CERT='<paste the exact temporary public root PEM path printed by Setup>'
 ROOT_FP='<paste the 64-character SHA-256 root fingerprint printed by Setup>'
 ROOT_NICK="Euryphos-Setup-${ROOT_FP:0:16}"
+# OpenSSL 3.5+ is required here for ML-DSA X.509 parsing. Fail closed if
+# the DER fingerprint cannot be computed or differs from Setup's output.
+ACTUAL_ROOT_FP="$(openssl x509 -in "$ROOT_CERT" -outform DER | sha256sum | awk '{print $1}')"
+if [ "$ACTUAL_ROOT_FP" != "$ROOT_FP" ]; then
+  echo 'ERROR: temporary Setup root fingerprint does not match Setup output' >&2
+  exit 1
+fi
 certutil -d "sql:$NSS_DB" -A -t 'C,,' -n "$ROOT_NICK" -i "$ROOT_CERT"
 certutil -d "sql:$NSS_DB" -L -n "$ROOT_NICK"
 ```
