@@ -523,6 +523,25 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 	a.plan = nil
 	a.mu.Unlock()
 
+	// A clean-install target must have no Euryphos footprint at all. The
+	// connection-time marker intentionally covers only obvious complete installs;
+	// this read-only inventory also catches partial NATS/config/data/service state.
+	artifacts, inspectionErr := inspectInitialInstallArtifacts(target.client, target.useSudo)
+	if inspectionErr != nil {
+		a.setError(inspectionErr)
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "could not prove that the remote target is clean; no deployment plan was created. Reconnect and inspect the target before retrying."})
+		return
+	}
+	if len(artifacts) != 0 {
+		a.appendLog("Clean-install planning was blocked because the target contains existing or partial Euryphos artifacts: " + strings.Join(artifacts, ", ") + ".")
+		writeSetup(w, http.StatusConflict, apiResponse{
+			"error": "the target contains existing or partial Euryphos artifacts. Clean installation is blocked; inspect and recover the existing state rather than overwriting it.",
+			"disposition": "existing_or_partial",
+			"artifacts": artifacts,
+		})
+		return
+	}
+
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
 	a.appendLog("Resolving and downloading the exact installer revision for deployment review.")
@@ -695,6 +714,33 @@ func (a *setupApp) install(w http.ResponseWriter, r *http.Request) {
 	refreshed.HTTPSPortAvailable = true
 	if err := validateBasicInstallTarget(refreshed); err != nil {
 		writeSetup(w, http.StatusConflict, apiResponse{"error": err.Error()})
+		return
+	}
+
+	// Re-inventory immediately before recording approval or making any remote
+	// change. Planning-time cleanliness is not durable: another process or an
+	// interrupted prior attempt may have created artifacts since the plan review.
+	artifacts, inspectionErr := inspectInitialInstallArtifacts(target.client, target.useSudo)
+	if inspectionErr != nil || len(artifacts) != 0 {
+		reason := "The target's clean-install state could not be proven immediately before execution. The reviewed plan was consumed and read-only inspection is required."
+		if len(artifacts) != 0 {
+			reason = "The target contains existing or partial Euryphos artifacts immediately before execution. The reviewed plan was consumed and read-only inspection is required."
+		}
+		if quarantineErr := a.quarantineInitialInstallPlan(plan, reason); quarantineErr != nil {
+			writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the target cleanliness check failed and Setup could not persist the inspection quarantine; no remote installation command was started. Preserve the host and inspect the Setup journal."})
+			return
+		}
+		if inspectionErr != nil {
+			a.setError(inspectionErr)
+			writeSetup(w, http.StatusBadGateway, apiResponse{"error": reason})
+			return
+		}
+		a.appendLog(reason + " Artifacts: " + strings.Join(artifacts, ", ") + ".")
+		writeSetup(w, http.StatusConflict, apiResponse{
+			"error": reason,
+			"disposition": "existing_or_partial",
+			"artifacts": artifacts,
+		})
 		return
 	}
 
