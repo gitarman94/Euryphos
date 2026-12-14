@@ -25,6 +25,21 @@ INSTALLER_REVISION="2026-12-02.2"
 log() { printf '[euryphos] %s\n' "$*"; }
 die() { printf '[euryphos] ERROR: %s\n' "$*" >&2; exit 1; }
 
+# Validate the caller-facing action before fetching helpers or probing the host.
+# "upgrade" is an internal state selected only by "reinstall --preserve-data";
+# accepting it as a direct argument would bypass clean-install inventory.
+case "$MODE" in
+  install|reset-password|restore-database|uninstall|reinstall) ;;
+  *) die "Unsupported installer action: $MODE. Use install, reinstall, uninstall, reset-password or restore-database." ;;
+esac
+if [[ "$MODE" == "reinstall" ]]; then
+  case "${2:-}" in
+    --purge|--preserve-data) ;;
+    *) die "Reinstall requires exactly --purge or --preserve-data." ;;
+  esac
+  [[ "$#" -eq 2 ]] || die "Reinstall accepts only the action and its explicit data-handling option."
+fi
+
 
 bootstrap_deployment_helpers() {
   BOOTSTRAP_SOURCE_SHA="${EURYPHOS_SOURCE_SHA:-}"

@@ -110,6 +110,10 @@ grep -Fq "could not verify the passwd identity database" "$WORK/getent-failure.l
   { cat "$WORK/getent-failure.log" >&2; fail "identity database failure diagnostic missing"; }
 pass "identity database errors fail closed"
 
+grep -Fq 'Unsupported installer action:' "$ROOT/scripts/install.sh" ||
+  fail "installer does not reject unknown/direct upgrade modes before host mutation"
+grep -Fq 'reinstall requires exactly --purge or --preserve-data' "$ROOT/scripts/install.sh" ||
+  fail "installer does not require an explicit reinstall data-handling mode"
 grep -Fq 'euryphos_assert_clean_first_install_target || die' "$ROOT/scripts/install.sh" ||
   fail "installer does not enforce the clean-target guard"
 [[ "$(grep -Fc 'euryphos_assert_clean_first_install_target || die' "$ROOT/scripts/install.sh")" -eq 2 ]] ||
