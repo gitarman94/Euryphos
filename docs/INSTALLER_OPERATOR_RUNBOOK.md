@@ -164,6 +164,21 @@ In the Setup browser UI:
 
 The target-side source build is pinned by the reviewed plan. Setup currently resolves the Server `main` commit at plan creation and pins the installer script bytes separately; the local Setup application's branch/commit is a distinct controller version. Record both source identities.
 
+### 5.1 Recover after Setup is interrupted or restarted
+
+Do not approve a replacement plan or rerun the old operation when a Setup install ends with an uncertain outcome.
+
+1. Restart the same Workstation Setup build under the same workstation user/profile. Preserve its durable Setup operation journal; do not delete or move it.
+2. Reconnect to the original target using the same hostname/IP, SSH port, account and host-key fingerprint. If the fingerprint changed, stop and verify the host identity through the target console or another trusted channel.
+3. Open **Recent Setup operations** and select **Inspect first-install outcome** for the interrupted operation. This is a read-only inspection; the consumed plan is never replayed.
+4. Interpret the result:
+   - **Clean:** Setup found no Euryphos install/config/data paths, systemd units, NATS runtime or service identities. The journal records `inspected_clean`. Generate a *new* plan, review its exact target/source/actions and approve it before another install attempt.
+   - **Installed:** Setup validated the protected deployment manifest and single-node SQLite profile, the pinned NATS v2.15.3 runtime metadata/permissions/version, the enabled and active Master service, the running executable/release identity, TLS health and SQLite integrity. Setup restores only the verified base-install state. Continue through NATS configuration, fingerprint-confirmed NATS activation, fingerprint-confirmed Master mTLS activation and readiness; first-administrator creation remains blocked until those checks pass.
+   - **Partial/uncertain or inspection error:** Stop. Keep the host and workstation journal intact, retain the logs and obtain maintainer review. Do not delete files, remove service accounts, clean up NATS, manually edit the manifest or create a replacement plan.
+5. If the target is not the exact original SSH host/port/account/fingerprint, the inspection is rejected before a remote command is issued. Resolve the identity mismatch before continuing.
+
+The recovery workflow and artifact inspection are newly implemented on the PR branch; exact-head CI and maintainer review are pending. Setup's read-only health probe uses the explicit configured Master management IPv4 and confirms that address is assigned on the target; wildcard fallback and loopback assumptions are not accepted. These steps are not yet authorized for owner execution and do not replace the required disposable Debian 13/systemd/SELinux test.
+
 ## 6. Complete required PKI and NATS activation
 
 The next UI stage is not optional. Do not create the first administrator until Setup's NATS readiness inspection succeeds.
@@ -284,4 +299,4 @@ Do not force activation, edit private PKI/configuration files manually, delete r
 
 ## 10. Current execution instruction
 
-**No operator execution is requested yet.** P0-A remains first priority until this runbook is reconciled with the exact installer/Setup code, the plan and UI are consistent, automated first-install/activation/recovery tests pass, and a maintainer validates the full flow on a disposable Debian 13 VM. The operator should then receive one exact approved commit and one explicit run command, followed by a single evidence checklist. This draft is not that authorization.
+**No operator execution is requested yet.** The first-install recovery implementation has just been added to Server PR #190, but its exact-head CI and maintainer review are pending. P0-A remains first priority until this runbook is reconciled with the exact installer/Setup code, the plan and UI are consistent, automated first-install/activation/recovery tests pass, and a maintainer validates the full flow on a disposable Debian 13 VM. The operator should then receive one exact approved commit and one explicit run command, followed by a single evidence checklist. This draft is not that authorization.
