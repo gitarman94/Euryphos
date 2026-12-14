@@ -313,40 +313,40 @@ func inspectInitialInstallArtifacts(client *ssh.Client, useSudo bool) ([]string,
 }
 
 
- // quarantineInitialInstallPlan consumes a reviewed plan when the target can no
- // longer be proven clean. The operator must reconnect to the exact SSH identity
- // and complete the read-only inspection workflow before another plan is allowed.
- func (a *setupApp) quarantineInitialInstallPlan(plan *setupPlan, reason string) error {
- 	if plan == nil {
- 		return errors.New("cannot quarantine an empty initial-install plan")
- 	}
- 	updateErr := a.updateOperation(plan.ID, func(current *setupOperation) error {
- 		if current.Kind != "initial_install" || current.Status != setupOperationPlanned ||
- 			current.PlanDigest != plan.Digest {
- 			return errors.New("the durable first-install operation no longer matches the reviewed plan")
- 		}
- 		now := time.Now().UTC()
- 		current.Status = setupOperationNeedsInspection
- 		current.RequiresInspection = true
- 		current.LastError = reason
- 		for i := range current.Steps {
- 			if current.Steps[i].Name == "target_preflight" {
- 				current.Steps[i].Status = "failed"
- 				current.Steps[i].FinishedAt = &now
- 				current.Steps[i].Detail = reason
- 				break
- 			}
- 		}
- 		current.Events = appendSetupOperationEvent(current.Events, now, reason)
- 		return nil
- 	})
- 	a.mu.Lock()
- 	if a.plan == plan {
- 		a.plan = nil
- 	}
- 	a.mu.Unlock()
- 	return updateErr
- }
+// quarantineInitialInstallPlan consumes a reviewed plan when the target can no
+// longer be proven clean. The operator must reconnect to the exact SSH identity
+// and complete the read-only inspection workflow before another plan is allowed.
+func (a *setupApp) quarantineInitialInstallPlan(plan *setupPlan, reason string) error {
+	if plan == nil {
+		return errors.New("cannot quarantine an empty initial-install plan")
+	}
+	updateErr := a.updateOperation(plan.ID, func(current *setupOperation) error {
+		if current.Kind != "initial_install" || current.Status != setupOperationPlanned ||
+			current.PlanDigest != plan.Digest {
+			return errors.New("the durable first-install operation no longer matches the reviewed plan")
+		}
+		now := time.Now().UTC()
+		current.Status = setupOperationNeedsInspection
+		current.RequiresInspection = true
+		current.LastError = reason
+		for i := range current.Steps {
+			if current.Steps[i].Name == "target_preflight" {
+				current.Steps[i].Status = "failed"
+				current.Steps[i].FinishedAt = &now
+				current.Steps[i].Detail = reason
+				break
+			}
+		}
+		current.Events = appendSetupOperationEvent(current.Events, now, reason)
+		return nil
+	})
+	a.mu.Lock()
+	if a.plan == plan {
+		a.plan = nil
+	}
+	a.mu.Unlock()
+	return updateErr
+}
 
 func isInitialInstallInspectionPending(operation setupOperation) bool {
 	kind := operation.Kind
