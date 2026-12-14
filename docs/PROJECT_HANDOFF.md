@@ -33,7 +33,7 @@ Latest tested Server PR #190 code head: `dd006b5a0fa1b2bc7c8ff8b09ba6edb5b464e40
 - The supply-chain job passed SBOM generation, FOSS license policy and vulnerability scanning; the OpenSSH job passed checksum-pinned OpenSSH 10.6p1 hybrid/composite interoperability.
 - The paired NATS job built the Agent, downloaded pinned NATS Server v2.15.3 and passed the Agent/certificate lifecycle integration.
 - Recovery tests verify durable journal reopen, clean/partial/fully verified installed outcomes, exact host-key binding, plan blocking, strict artifact response parsing, architecture-specific NATS URL/digest validation, rejection of symlinked NATS metadata files, protected runtime/identity/directory/unit checks and Bash syntax.
-- Agent PR #84 remains draft and documentation-only; Agent runtime code remains unchanged and SSH-free. Agent handoff-only validation passed on its latest documentation head in [#49316685086](https://github.com/gitarman94/Euryphos-Agent/actions/runs/49316685086).
+- Agent PR #84 remains draft and documentation-only at head `ad0df488cee6b48f06e37b7191e51d37c4255867`; Agent runtime code remains unchanged and SSH-free. Its latest exact-head Go validation, supply-chain and Windows process-tree jobs passed in [#49321166780](https://github.com/gitarman94/Euryphos-Agent/actions/runs/49321166780).
 - These are source/CI results. They do not prove a Debian target installation, the installed backports SSH daemon, key migration/rollback, enforcing-SELinux policy, external TCP 443 reachability, or power-loss/reboot recovery.
 
 ### Remaining P0-A work, in dependency order
