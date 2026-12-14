@@ -50,6 +50,42 @@ add_identity group euryphos euryphos_group
 add_identity passwd nats nats_user
 add_identity group nats nats_group
 
+if getent passwd euryphos >/dev/null 2>&1 && getent passwd nats >/dev/null 2>&1; then
+  euryphos_primary_group="$(id -gn euryphos)" || { echo "could not inspect the Euryphos primary group" >&2; exit 50; }
+  nats_primary_group="$(id -gn nats)" || { echo "could not inspect the NATS primary group" >&2; exit 51; }
+  euryphos_groups=" $(id -nG euryphos) " || { echo "could not inspect Euryphos group isolation" >&2; exit 52; }
+  nats_groups=" $(id -nG nats) " || { echo "could not inspect NATS group isolation" >&2; exit 53; }
+  [[ "$euryphos_primary_group" == "euryphos" && "$nats_primary_group" == "nats" ]] || {
+    echo "Euryphos and NATS service identities must retain their dedicated primary groups" >&2
+    exit 54
+  }
+  [[ "$euryphos_groups" != *" nats "* && "$nats_groups" != *" euryphos "* ]] || {
+    echo "Euryphos and NATS service identities must not share each other's private-key group" >&2
+    exit 55
+  }
+fi
+
+for protected_dir in /etc/euryphos/nats /var/lib/nats; do
+  [[ -d "$protected_dir" && ! -L "$protected_dir" ]] || {
+    echo "a protected NATS configuration or data directory is missing or unsafe" >&2
+    exit 56
+  }
+done
+[[ "$(stat -c '%U:%G:%a' /etc/euryphos/nats)" == "root:nats:750" ]] || {
+  echo "NATS configuration directory ownership or permissions are unsafe" >&2
+  exit 57
+}
+[[ "$(stat -c '%U:%G:%a' /var/lib/nats)" == "nats:nats:700" ]] || {
+  echo "NATS data directory ownership or permissions are unsafe" >&2
+  exit 58
+}
+for unit in /etc/systemd/system/euryphos.service /etc/systemd/system/euryphos-nats.service; do
+  [[ -f "$unit" && ! -L "$unit" && "$(stat -c '%U:%a' "$unit")" == "root:644" ]] || {
+    echo "an installed Euryphos systemd unit is missing, unsafe or not root-owned mode 0644" >&2
+    exit 59
+  }
+done
+
 nats_version_dir=/opt/euryphos/components/nats/v2.15.3
 if [[ -e "$nats_version_dir" || -L "$nats_version_dir" ]]; then
   [[ -d "$nats_version_dir" && ! -L "$nats_version_dir" ]] || {
