@@ -373,7 +373,7 @@ printf '%s %s\n' "$1" "$2" >> "$GETENT_LOG"
 case "$1:$2" in
   passwd:euryphos)
     marker="$GETENT_LOG.euryphos"
-    if [[ -e "$marker" ]]; then exit 1; fi
+    if [ -e "$marker" ]; then exit 1; fi
     : > "$marker"
     exit 0
     ;;
