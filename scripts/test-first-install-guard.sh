@@ -114,6 +114,13 @@ grep -Fq 'euryphos_assert_clean_first_install_target || die' "$ROOT/scripts/inst
   fail "installer does not enforce the clean-target guard"
 [[ "$(grep -Fc 'euryphos_assert_clean_first_install_target || die' "$ROOT/scripts/install.sh")" -eq 2 ]] ||
   fail "installer must check the target before and after prerequisites"
+[[ "$(grep -Fc 'if [[ "$MODE" != "upgrade" ]]; then' "$ROOT/scripts/install.sh")" -eq 2 ]] ||
+  fail "all install-sequence modes except the explicit preserve-data upgrade path must be guarded"
+if [[ "$MODE" == "install" ]]; then
+  fail "the old literal-install-only guard must not remain"
+fi
+#
+  fail "installer must check the target before and after prerequisites"
 awk '
   /euryphos_assert_clean_first_install_target \|\| die/ {
     count++

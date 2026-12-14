@@ -650,7 +650,7 @@ fi
 # A clean install is permitted only on a host with no Euryphos or NATS
 # footprint. Setup performs the same read-only inventory while reviewing
 # approval; this independent shell gate prevents direct invocation bypass.
-if [[ "$MODE" == "install" ]]; then
+if [[ "$MODE" != "upgrade" ]]; then
   euryphos_assert_clean_first_install_target || die "Clean installation is blocked by existing or partial Euryphos/NATS state. Use Setup's exact-target read-only inspection and recovery flow before retrying."
 fi
 
@@ -736,7 +736,7 @@ fi
 
 # Recheck after prerequisite setup and immediately before creating service
 # identities or protected application paths.
-if [[ "$MODE" == "install" ]]; then
+if [[ "$MODE" != "upgrade" ]]; then
   euryphos_assert_clean_first_install_target || die "The target acquired an Euryphos/NATS footprint during prerequisite setup. No service identities or application directories were created; inspect and recover the target before retrying."
 fi
 
