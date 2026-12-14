@@ -854,3 +854,9 @@ Additional code/test commits: 4c1b7fa6d8961d1a41b6a106582697339b9764e1 (structur
 
 Exact-head CI for final source candidate 0b887f51e0838fc535e6949eaaf9aca9c92713ee must complete before declaring the final increment validated. The prior branch state had successful Go tests/vet and NATS integration, but that validation preceded this UI refresh increment and must not be substituted. The operator runbook remains DRAFT; workstation/browser qualification and disposable Debian 13/systemd/SELinux host acceptance remain outstanding.
 
+### Final journal lifecycle edge case
+
+Inspection-only operations can represent a previously verified installation that is later interrupted by Setup restart. A subsequent read-only scan may find that the installation has been removed and classify the host as clean. The journal validator now preserves the historical InstalledAt timestamp in that inspected_clean state while clearing the inspection gate; it no longer treats the historical timestamp as unresolved current state. Regression covers installed → interrupted-on-restart → inspected_clean → journal reload.
+
+Final code/test commits: e6940737441089bfa40923bb43dfd04d646b5f18 (journal lifecycle validation) and b61f45231b943356af3867b647fa2d64ad88f36c (restart regression). Final Setup source candidate pinned in the runbook: b61f45231b943356af3867b647fa2d64ad88f36c. Exact-head Go validation and pinned-NATS integration for this candidate are still required before calling the full increment CI-validated.
+
