@@ -354,6 +354,118 @@ func TestInitialInstallArtifactInspectionScriptRejectsNSSLookupErrors(t *testing
 	}
 }
 
+func TestInitialInstallArtifactInspectionScriptReusesVerifiedServiceIdentitiesForGroupIsolation(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is unavailable; CI validates the remote inspection script on Linux")
+	}
+
+	root := t.TempDir()
+	binDir := filepath.Join(root, "bin")
+	if err := os.Mkdir(binDir, 0700); err != nil {
+		t.Fatalf("create isolated command directory: %v", err)
+	}
+	getentLog := filepath.Join(root, "getent.log")
+	idLog := filepath.Join(root, "id.log")
+	getent := filepath.Join(binDir, "getent")
+	getentStub := `#!/bin/sh
+printf '%s %s\n' "$1" "$2" >> "$GETENT_LOG"
+case "$1:$2" in
+  passwd:euryphos)
+    marker="$GETENT_LOG.euryphos"
+    if [[ -e "$marker" ]]; then exit 1; fi
+    : > "$marker"
+    exit 0
+    ;;
+  passwd:nats)
+    marker="$GETENT_LOG.nats"
+    if [[ -e "$marker" ]]; then exit 1; fi
+    : > "$marker"
+    exit 0
+    ;;
+  group:euryphos|group:nats) exit 0 ;;
+  *) exit 2 ;;
+esac
+`
+	if err := os.WriteFile(getent, []byte(getentStub), 0700); err != nil {
+		t.Fatalf("write isolated getent stub: %v", err)
+	}
+	id := filepath.Join(binDir, "id")
+	idStub := `#!/bin/sh
+printf '%s\n' "$*" >> "$ID_LOG"
+case "$*" in
+  "-gn euryphos") printf 'euryphos\n' ;;
+  "-gn nats") printf 'nats\n' ;;
+  "-nG euryphos") printf 'euryphos\n' ;;
+  "-nG nats") printf 'nats\n' ;;
+  *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(id, []byte(idStub), 0700); err != nil {
+		t.Fatalf("write isolated id stub: %v", err)
+	}
+
+	end := strings.Index(initialInstallArtifactsScript, "validate_initial_install_directory() {")
+	if end < 0 {
+		t.Fatal("scanner no longer contains its protected-directory validation block")
+	}
+	script := initialInstallArtifactsScript[:end]
+	for _, path := range []string{
+		"/opt/euryphos",
+		"/opt/euryphos/current",
+		"/opt/euryphos/current/euryphos-server",
+		"/opt/euryphos/current/euryphos-pki",
+		"/opt/euryphos/components/nats/v2.15.3/nats-server",
+		"/etc/euryphos",
+		"/etc/euryphos/nats",
+		"/var/lib/euryphos",
+		"/var/lib/euryphos/deployment/manifest.json",
+		"/var/lib/nats",
+		"/etc/systemd/system/euryphos.service",
+		"/etc/systemd/system/euryphos-nats.service",
+		"/usr/lib/systemd/system/euryphos.service",
+		"/usr/lib/systemd/system/euryphos-nats.service",
+		"/etc/systemd/system/multi-user.target.wants/euryphos.service",
+		"/etc/systemd/system/multi-user.target.wants/euryphos-nats.service",
+	} {
+		script = strings.ReplaceAll(script, path, filepath.Join(root, path))
+	}
+
+	command := exec.Command(bash, "-c", script)
+	command.Env = []string{
+		"PATH=" + binDir + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"GETENT_LOG=" + getentLog,
+		"ID_LOG=" + idLog,
+	}
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("service identity group isolation inspection failed: %v\n%s", err, output)
+	}
+
+	getentCalls, err := os.ReadFile(getentLog)
+	if err != nil {
+		t.Fatalf("read getent call log: %v", err)
+	}
+	for _, expected := range []string{
+		"passwd euryphos\n",
+		"group euryphos\n",
+		"passwd nats\n",
+		"group nats\n",
+	} {
+		if got := strings.Count(string(getentCalls), expected); got != 1 {
+			t.Fatalf("getent lookup %q ran %d times, want exactly once; log=%s", strings.TrimSpace(expected), got, getentCalls)
+		}
+	}
+	idCalls, err := os.ReadFile(idLog)
+	if err != nil {
+		t.Fatalf("read id call log: %v", err)
+	}
+	for _, expected := range []string{"-gn euryphos\n", "-gn nats\n", "-nG euryphos\n", "-nG nats\n"} {
+		if !strings.Contains(string(idCalls), expected) {
+			t.Fatalf("group isolation verification %q was skipped; id log=%s", strings.TrimSpace(expected), idCalls)
+		}
+	}
+}
+
 func TestInitialInstallArtifactInspectionScriptHasValidBashSyntax(t *testing.T) {
 	bash, err := exec.LookPath("bash")
 	if err != nil {
