@@ -125,7 +125,7 @@ Select **Private key on this workstation** in Setup and provide that private-key
 
 This runbook pins the current Server PR #190 Setup candidate `275bbee31c693131524c5dd23b5657fcb8c0781e`. It replaces the temporary local Setup ECDSA certificate with ML-DSA-44 and adds an X.509 signature/verification and real TLS 1.3 hybrid-key-exchange regression. Exact-head CI for this candidate is pending; the earlier source head `dd006b5a0fa1b2bc7c8ff8b09ba6edb5b464e40c` passed Go validation/supply-chain/OpenSSH checks in [#49320080054](https://github.com/gitarman94/Euryphos/actions/runs/49320080054) and paired NATS lifecycle integration in [#49320080207](https://github.com/gitarman94/Euryphos/actions/runs/49320080207). Those prior results do not validate the ML-DSA change or replace browser/workstation and disposable Debian 13/systemd/SELinux host qualification:
 
-`65df96010d5002a06e33a60ea3f8e21b346b360e`
+`275bbee31c693131524c5dd23b5657fcb8c0781e`
 
 Build exactly this source revision. Do not follow a branch that may move.
 
@@ -133,9 +133,9 @@ Build exactly this source revision. Do not follow a branch that may move.
 git clone --single-branch --branch pqc-gate0-implementation \
   https://github.com/gitarman94/Euryphos.git
 cd Euryphos
-git checkout --detach 65df96010d5002a06e33a60ea3f8e21b346b360e
+git checkout --detach 275bbee31c693131524c5dd23b5657fcb8c0781e
 
-test "$(git rev-parse HEAD)" = "65df96010d5002a06e33a60ea3f8e21b346b360e"
+test "$(git rev-parse HEAD)" = "275bbee31c693131524c5dd23b5657fcb8c0781e"
 go version
 
 mkdir -p bin
