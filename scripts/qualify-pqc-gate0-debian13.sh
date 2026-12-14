@@ -298,6 +298,20 @@ if (( RESTART )); then
         else
           fail "post-restart classical-only probe did not produce a TLS handshake/key-share rejection"
         fi
+        if timeout 12 openssl s_client -connect "${EURYPHOS_NATS_INGRESS_IP}:443" -servername "$EURYPHOS_NATS_DNS" -tls1_2 -groups secp384r1 "${tls_verify_args[@]}" -brief </dev/null >"$OUT/tls12-post-restart.txt" 2>&1; then
+          fail "post-restart endpoint accepted TLS 1.2"
+        elif grep -Eqi 'alert protocol version|alert number 70' "$OUT/tls12-post-restart.txt"; then
+          pass "post-restart TLS 1.2 was rejected by the endpoint protocol-version policy"
+        else
+          fail "post-restart TLS 1.2 probe did not produce an explicit protocol-version rejection"
+        fi
+        POST_RESTART_BINARY="$(readlink -f "/proc/$POST_RESTART_PID/exe" 2>/dev/null || true)"
+        EXPECTED_BINARY="$(readlink -f "$NATS_BINARY" 2>/dev/null || true)"
+        if [[ -n "$POST_RESTART_BINARY" && "$POST_RESTART_BINARY" == "$EXPECTED_BINARY" ]]; then
+          pass "post-restart NATS MainPID executes the installed pinned-version binary"
+        else
+          fail "post-restart NATS MainPID executable does not resolve to the expected installed binary"
+        fi
       else
         fail "timeout unavailable for post-restart TLS verification"
       fi
