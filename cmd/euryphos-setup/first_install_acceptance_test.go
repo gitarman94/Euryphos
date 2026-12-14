@@ -1,0 +1,457 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gitarman94/euryphos/internal/pki"
+	"golang.org/x/crypto/ssh"
+)
+
+const firstInstallPreflightResponse = `__EURYPHOS_CPU_COUNT__=4
+__EURYPHOS_MEMORY_BYTES__=4294967296
+__EURYPHOS_MEMORY_SOURCE__=fixture cgroup memory limit
+__EURYPHOS_DISK_TOTAL_BYTES__=10737418240
+__EURYPHOS_DISK_FREE_BYTES__=5368709120
+__EURYPHOS_HTTPS_PORT__=443
+__EURYPHOS_HTTPS_PORT_STATE__=free
+__EURYPHOS_GITHUB_ACCESS__=https_verified
+__EURYPHOS_PACKAGE_MANAGER__=apt
+__EURYPHOS_PACKAGE_MIRRORS__=verified
+__EURYPHOS_PACKAGE_DETAIL__=fixture APT repositories verified
+`
+
+type firstInstallSSHFixture struct {
+	mu                  sync.Mutex
+	commands            []string
+	installer            []byte
+	installerExit        uint32
+	natsReceipt          string
+	masterReceipt        string
+	inspectionReceipt    string
+	adminRequests        int
+}
+
+func (f *firstInstallSSHFixture) execute(command string, input []byte) ([]byte, []byte, uint32) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.commands = append(f.commands, command)
+
+	switch {
+	case strings.Contains(command, "EURYPHOS_SETUP_PREFLIGHT"):
+		return []byte(firstInstallPreflightResponse), nil, 0
+	case strings.Contains(command, "EURYPHOS_MANAGEMENT_BIND_PREFLIGHT"):
+		return []byte("management-bind-ready\n"), nil, 0
+	case strings.Contains(command, "cat > /tmp/euryphos-setup-"):
+		f.installer = append([]byte(nil), input...)
+		return nil, nil, 0
+	case strings.Contains(command, "bash /tmp/euryphos-setup-"):
+		if f.installerExit != 0 {
+			return nil, []byte("simulated target source-build failure"), f.installerExit
+		}
+		return nil, nil, 0
+	case strings.Contains(command, "/api/health"):
+		return []byte(`{"status":"ok"}`), nil, 0
+	case strings.Contains(command, "__EURYPHOS_MANIFEST_META__"):
+		return []byte(setupManifestResponse(
+			validSetupManifestJSON, "euryphos", "600", fmt.Sprint(len(validSetupManifestJSON)),
+		)), nil, 0
+	case strings.Contains(command, setupPKICommandPath+" activate-nats"):
+		return []byte(f.natsReceipt), nil, 0
+	case strings.Contains(command, setupPKICommandPath+" activate-master-nats"):
+		return []byte(f.masterReceipt), nil, 0
+	case strings.Contains(command, setupPKICommandPath+" inspect-master-nats"):
+		return []byte(f.inspectionReceipt), nil, 0
+	case strings.Contains(command, "/api/v1/auth/setup"):
+		f.adminRequests++
+		return []byte("{\"status\":\"account_created\"}\n__EURYPHOS_HTTPS_STATUS__:200"), nil, 0
+	default:
+		return nil, []byte("unexpected fixture SSH command: "+command), 127
+	}
+}
+
+func (f *firstInstallSSHFixture) setNATSReceipt(value string) {
+	f.mu.Lock()
+	f.natsReceipt = value
+	f.mu.Unlock()
+}
+
+func (f *firstInstallSSHFixture) setMasterReceipt(value string) {
+	f.mu.Lock()
+	f.masterReceipt = value
+	f.mu.Unlock()
+}
+
+func (f *firstInstallSSHFixture) setInspectionReceipt(value string) {
+	f.mu.Lock()
+	f.inspectionReceipt = value
+	f.mu.Unlock()
+}
+
+func (f *firstInstallSSHFixture) uploadedInstaller() []byte {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]byte(nil), f.installer...)
+}
+
+func (f *firstInstallSSHFixture) adminRequestCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.adminRequests
+}
+
+func startFirstInstallSSHFixture(t *testing.T, fixture *firstInstallSSHFixture) *ssh.Client {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen for Setup SSH fixture: %v", err)
+	}
+	hostSigner := generateCompositeSSHSigner(t)
+	serverConfig := &ssh.ServerConfig{
+		Config:      ssh.Config{KeyExchanges: []string{ssh.KeyExchangeMLKEM768X25519}},
+		NoClientAuth: true,
+	}
+	serverConfig.AddHostKey(hostSigner)
+
+	go func() {
+		connection, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			return
+		}
+		serverConnection, channels, requests, handshakeErr := ssh.NewServerConn(connection, serverConfig)
+		if handshakeErr != nil {
+			_ = connection.Close()
+			return
+		}
+		defer serverConnection.Close()
+		go ssh.DiscardRequests(requests)
+		for channelRequest := range channels {
+			if channelRequest.ChannelType() != "session" {
+				_ = channelRequest.Reject(ssh.UnknownChannelType, "only SSH sessions are accepted")
+				continue
+			}
+			channel, channelRequests, channelErr := channelRequest.Accept()
+			if channelErr != nil {
+				continue
+			}
+			go serveFirstInstallSSHSession(channel, channelRequests, fixture)
+		}
+	}()
+
+	client, _, err := dialSSH(listener.Addr().String(), &ssh.ClientConfig{
+		User: "root",
+		Auth: []ssh.AuthMethod{ssh.Password("fixture-only")},
+		HostKeyCallback: ssh.FixedHostKey(hostSigner.PublicKey()),
+		Timeout: 5 * time.Second,
+	})
+	if err != nil {
+		_ = listener.Close()
+		t.Fatalf("connect Setup to hybrid SSH fixture: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	t.Cleanup(func() { _ = listener.Close() })
+	return client
+}
+
+func serveFirstInstallSSHSession(channel ssh.Channel, requests <-chan *ssh.Request, fixture *firstInstallSSHFixture) {
+	for request := range requests {
+		if request.Type != "exec" {
+			_ = request.Reply(false, nil)
+			continue
+		}
+		var payload struct {
+			Command string
+		}
+		if err := ssh.Unmarshal(request.Payload, &payload); err != nil {
+			_ = request.Reply(false, nil)
+			_ = channel.Close()
+			return
+		}
+		_ = request.Reply(true, nil)
+		go func(command string) {
+			var input []byte
+			needsInput := strings.Contains(command, "cat > /tmp/euryphos-setup-") ||
+				strings.Contains(command, setupPKICommandPath+" ") ||
+				strings.Contains(command, "--data-binary @-")
+			if needsInput {
+				input, _ = io.ReadAll(channel)
+			}
+			stdout, stderr, exitStatus := fixture.execute(command, input)
+			if len(stdout) > 0 {
+				_, _ = channel.Write(stdout)
+			}
+			if len(stderr) > 0 {
+				_, _ = channel.Stderr().Write(stderr)
+			}
+			_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct {
+				Status uint32
+			}{Status: exitStatus}))
+			_ = channel.Close()
+		}(payload.Command)
+		return
+	}
+}
+
+func newFirstInstallAcceptanceApp(t *testing.T, fixture *firstInstallSSHFixture) (*setupApp, *targetConnection, *setupPlan) {
+	t.Helper()
+	client := startFirstInstallSSHFixture(t, fixture)
+	target := &targetConnection{
+		client: client,
+		state: targetState{
+			Host: "127.0.0.1", Port: 22, Username: "root",
+			OS: "Debian", Distribution: "debian", Version: "13",
+			PackageManager: "apt", Architecture: "amd64",
+			CanRoot: true, Connected: true,
+			GitHubAccess: "https_verified", PackageMirrors: "verified",
+			HTTPSPort: 443, HTTPSPortAvailable: true,
+		},
+	}
+	journal, err := openSetupJournalStoreAt(t.TempDir())
+	if err != nil {
+		t.Fatalf("open temporary Setup journal: %v", err)
+	}
+
+	installer := []byte("#!/usr/bin/env bash\n# fixture installer bytes; never executed on the workstation\n")
+	installerHash := sha256SumHex(installer)
+	sourceSHA := strings.Repeat("b", 40)
+	plan := &setupPlan{
+		ID: "0123456789abcdef0123456789abcdef",
+		CreatedAt: time.Now().UTC(),
+		ExpiresAt: time.Now().UTC().Add(15 * time.Minute),
+		Profile: "basic",
+		SourceCommit: sourceSHA,
+		InstallerSHA256: installerHash,
+		ManagementHTTPSListen: "192.0.2.10:443",
+		Target: target.state,
+		Actions: initialInstallPlanActions(
+			"Verify fixture APT repositories", "Install fixture build prerequisites",
+			sourceSHA, "amd64", "192.0.2.10:443",
+		),
+		targetRef: target,
+		installer: installer,
+	}
+	plan.Digest, err = calculateSetupPlanDigest(plan)
+	if err != nil {
+		t.Fatalf("calculate fixture plan digest: %v", err)
+	}
+	if err := journal.upsert(newSetupOperationFromPlan(plan)); err != nil {
+		t.Fatalf("seed fixture operation journal: %v", err)
+	}
+	app := &setupApp{
+		token: "local-test-token", target: target, plan: plan,
+		journal: journal, logs: []string{},
+	}
+	t.Cleanup(app.close)
+	return app, target, plan
+}
+
+func sha256SumHex(value []byte) string {
+	sum := sha256.Sum256(value)
+	return hex.EncodeToString(sum[:])
+}
+
+func submitFirstInstallPlan(t *testing.T, app *setupApp, plan *setupPlan) *httptest.ResponseRecorder {
+	t.Helper()
+	body, err := json.Marshal(map[string]string{"plan_id": plan.ID, "digest": plan.Digest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/install", bytes.NewReader(body))
+	request.RemoteAddr = "127.0.0.1:34567"
+	request.Header.Set("X-Euryphos-Setup-Token", app.token)
+	recorder := httptest.NewRecorder()
+	app.localOnly(app.requireLocalToken(app.install)).ServeHTTP(recorder, request)
+	return recorder
+}
+
+func waitForFirstInstallStop(t *testing.T, app *setupApp) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		app.mu.Lock()
+		installing := app.installing
+		app.mu.Unlock()
+		if !installing {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("Setup first-install operation did not stop within the test deadline")
+}
+
+func invokeFirstInstallHandler(app *setupApp, path string, handler http.HandlerFunc, body []byte) *httptest.ResponseRecorder {
+	request := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
+	request.RemoteAddr = "127.0.0.1:34567"
+	request.Header.Set("X-Euryphos-Setup-Token", app.token)
+	recorder := httptest.NewRecorder()
+	app.localOnly(app.requireLocalToken(handler)).ServeHTTP(recorder, request)
+	return recorder
+}
+
+func TestFirstInstallAcceptanceUnlocksPKIAndRequiresNATSReadinessBeforeAdmin(t *testing.T) {
+	const serverFingerprint = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const clientFingerprint = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+	fixture := &firstInstallSSHFixture{}
+	app, target, plan := newFirstInstallAcceptanceApp(t, fixture)
+	installResponse := submitFirstInstallPlan(t, app, plan)
+	if installResponse.Code != http.StatusAccepted {
+		t.Fatalf("install response = %d: %s", installResponse.Code, installResponse.Body.String())
+	}
+	waitForFirstInstallStop(t, app)
+
+	app.mu.Lock()
+	installed := app.installed
+	targetIsExisting := target.state.ExistingInstallation
+	identity := app.deploymentIdentity
+	app.mu.Unlock()
+	if !installed || !targetIsExisting {
+		t.Fatalf("verified fresh install state = installed:%t existing:%t; both must be true before PKI setup", installed, targetIsExisting)
+	}
+	if identity == nil || identity.DeploymentID != "deployment-1" || identity.MasterNodeID != "node-1" {
+		t.Fatalf("Setup did not publish the verified manifest identity: %+v", identity)
+	}
+	if uploaded := fixture.uploadedInstaller(); !bytes.Equal(uploaded, plan.installer) {
+		t.Fatal("Setup did not transfer the exact installer bytes bound to the reviewed plan")
+	}
+	if _, _, err := app.setupPKITarget(); err != nil {
+		t.Fatalf("freshly installed and manifest-verified target was not enabled for PKI/NATS operations: %v", err)
+	}
+
+	natsRequest, err := json.Marshal(setupNATSActivationRequest{
+		Service: "nats", Purpose: pki.PurposeInternalServiceServer,
+		DeploymentID: "deployment-1", NodeID: "node-1",
+		DNSNames: []string{"nats.example.test"},
+		IPAddresses: []string{"127.0.0.1", "192.0.2.20"},
+		ConfirmFingerprint: serverFingerprint,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failedReceipts := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "wrong server leaf fingerprint",
+			body: `{"Activated":true,"Service":"euryphos-nats.service","Enabled":true,"Active":true,"ServerFingerprint":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","Probe":"mTLS_authorized_publish_subscribe"}`,
+		},
+		{
+			name: "failed authorized mTLS probe",
+			body: `{"Activated":true,"Service":"euryphos-nats.service","Enabled":true,"Active":true,"ServerFingerprint":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","Probe":"denied"}`,
+		},
+		{
+			name: "NATS service restart failure",
+			body: `{"Activated":true,"Service":"euryphos-nats.service","Enabled":true,"Active":false,"ServerFingerprint":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","Probe":"mTLS_authorized_publish_subscribe"}`,
+		},
+	}
+	for _, test := range failedReceipts {
+		t.Run(test.name, func(t *testing.T) {
+			fixture.setNATSReceipt(test.body)
+			response := invokeFirstInstallHandler(app, "/api/pki/activate-nats", app.activateNATS, natsRequest)
+			if response.Code != http.StatusBadGateway {
+				t.Fatalf("NATS activation with %s returned %d, want %d: %s", test.name, response.Code, http.StatusBadGateway, response.Body.String())
+			}
+		})
+	}
+
+	fixture.setNATSReceipt(`{"Activated":true,"Service":"euryphos-nats.service","Enabled":true,"Active":true,"ServerFingerprint":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","Probe":"mTLS_authorized_publish_subscribe"}`)
+	response := invokeFirstInstallHandler(app, "/api/pki/activate-nats", app.activateNATS, natsRequest)
+	if response.Code != http.StatusOK {
+		t.Fatalf("valid NATS activation receipt returned %d: %s", response.Code, response.Body.String())
+	}
+
+	masterRequest, err := json.Marshal(setupMasterNATSActivationRequest{
+		Service: "nats", Purpose: pki.PurposeInternalServiceServer,
+		DeploymentID: "deployment-1", NodeID: "node-1",
+		DNSNames: []string{"nats.example.test"},
+		IPAddresses: []string{"127.0.0.1", "192.0.2.20"},
+		ConfirmFingerprint: serverFingerprint,
+		ConfirmClientFingerprint: clientFingerprint,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture.setMasterReceipt(`{"activated":true,"service":"euryphos.service","enabled":true,"active":true,"server_fingerprint":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","client_fingerprint":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","messaging":"nats-mtls","probe":"mTLS_authorized_publish_subscribe"}`)
+	response = invokeFirstInstallHandler(app, "/api/pki/activate-master-nats", app.activateMasterNATS, masterRequest)
+	if response.Code != http.StatusOK {
+		t.Fatalf("valid Master mTLS activation receipt returned %d: %s", response.Code, response.Body.String())
+	}
+
+	adminRequest, err := json.Marshal(map[string]string{
+		"username": "first.admin",
+		"password": "correct horse battery staple 27",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pendingInspection := `{"journal_pending":true,"environment_enabled":false,"service":"euryphos.service","unit_file_state":"disabled","active_state":"inactive","messaging":"disabled","server_fingerprint":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","client_fingerprint":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}`
+	fixture.setInspectionReceipt(pendingInspection)
+	response = invokeFirstInstallHandler(app, "/api/bootstrap-admin", app.bootstrapAdmin, adminRequest)
+	if response.Code != http.StatusConflict {
+		t.Fatalf("first-admin bootstrap with pending activation journal returned %d, want conflict: %s", response.Code, response.Body.String())
+	}
+	if fixture.adminRequestCount() != 0 {
+		t.Fatal("Setup contacted the Master first-admin endpoint while NATS activation recovery was pending")
+	}
+
+	fixture.setInspectionReceipt(`{"journal_pending":true,"service":"euryphos.service","messaging":"nats-mtls"}`)
+	response = invokeFirstInstallHandler(app, "/api/bootstrap-admin", app.bootstrapAdmin, adminRequest)
+	if response.Code != http.StatusConflict {
+		t.Fatalf("first-admin bootstrap with malformed activation inspection returned %d, want conflict: %s", response.Code, response.Body.String())
+	}
+	if fixture.adminRequestCount() != 0 {
+		t.Fatal("Setup contacted the Master first-admin endpoint after malformed activation inspection")
+	}
+
+	fixture.setInspectionReceipt(`{"journal_pending":false,"environment_enabled":true,"service":"euryphos.service","unit_file_state":"enabled","active_state":"active","messaging":"nats-mtls"}`)
+	response = invokeFirstInstallHandler(app, "/api/bootstrap-admin", app.bootstrapAdmin, adminRequest)
+	if response.Code != http.StatusOK {
+		t.Fatalf("first-admin bootstrap after complete NATS mTLS readiness returned %d: %s", response.Code, response.Body.String())
+	}
+	app.mu.Lock()
+	adminCreated := app.adminCreated
+	app.mu.Unlock()
+	if !adminCreated || fixture.adminRequestCount() != 1 {
+		t.Fatalf("admin bootstrap state: created=%t remote requests=%d", adminCreated, fixture.adminRequestCount())
+	}
+}
+
+func TestFirstInstallAcceptanceRequiresInspectionAfterRemoteInstallerFailure(t *testing.T) {
+	fixture := &firstInstallSSHFixture{installerExit: 23}
+	app, target, plan := newFirstInstallAcceptanceApp(t, fixture)
+	response := submitFirstInstallPlan(t, app, plan)
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("install response = %d: %s", response.Code, response.Body.String())
+	}
+	waitForFirstInstallStop(t, app)
+
+	operations := app.journal.list()
+	if len(operations) != 1 || operations[0].Status != setupOperationNeedsInspection || !operations[0].RequiresInspection {
+		t.Fatalf("failed remote install journal = %+v; expected needs_inspection with a durable inspection requirement", operations)
+	}
+	app.mu.Lock()
+	installed := app.installed
+	existing := target.state.ExistingInstallation
+	app.mu.Unlock()
+	if installed || existing {
+		t.Fatalf("failed install was treated as installed: installed=%t existing=%t", installed, existing)
+	}
+
+	replay := submitFirstInstallPlan(t, app, plan)
+	if replay.Code != http.StatusConflict {
+		t.Fatalf("replaying consumed install plan returned %d, want conflict: %s", replay.Code, replay.Body.String())
+	}
+	if operations[0].Status != setupOperationNeedsInspection {
+		t.Fatal("failed installation must remain inspection-gated until a new reviewed operation is created")
+	}
+}
