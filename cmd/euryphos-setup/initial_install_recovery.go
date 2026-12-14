@@ -1,0 +1,344 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+const initialInstallArtifactsMarker = "__EURYPHOS_INITIAL_INSTALL_ARTIFACTS__="
+
+const initialInstallArtifactsScript = `set -euo pipefail
+command -v getent >/dev/null 2>&1 || { echo "getent is required to inspect Euryphos service identities" >&2; exit 41; }
+
+artifacts=()
+add_path() {
+  local name="$1" path="$2"
+  if [[ -e "$path" || -L "$path" ]]; then
+    artifacts+=("$name")
+  fi
+}
+add_identity() {
+  local kind="$1" name="$2"
+  if getent "$kind" "$name" >/dev/null 2>&1; then
+    artifacts+=("$name")
+  fi
+}
+
+add_path install_root /opt/euryphos
+add_path active_release /opt/euryphos/current
+add_path master_binary /opt/euryphos/current/euryphos-server
+add_path pki_helper /opt/euryphos/current/euryphos-pki
+add_path nats_runtime /opt/euryphos/components/nats/v2.15.3/nats-server
+add_path config_root /etc/euryphos
+add_path nats_config /etc/euryphos/nats
+add_path data_root /var/lib/euryphos
+add_path manifest /var/lib/euryphos/deployment/manifest.json
+add_path nats_data /var/lib/nats
+add_path master_unit /etc/systemd/system/euryphos.service
+add_path nats_unit /etc/systemd/system/euryphos-nats.service
+add_path master_vendor_unit /usr/lib/systemd/system/euryphos.service
+add_path nats_vendor_unit /usr/lib/systemd/system/euryphos-nats.service
+add_path master_enabled_unit /etc/systemd/system/multi-user.target.wants/euryphos.service
+add_path nats_enabled_unit /etc/systemd/system/multi-user.target.wants/euryphos-nats.service
+add_identity passwd euryphos
+add_identity group euryphos
+add_identity passwd nats
+add_identity group nats
+
+if [[ -x /opt/euryphos/components/nats/v2.15.3/nats-server ]]; then
+  version_output="$(/opt/euryphos/components/nats/v2.15.3/nats-server --version 2>&1)" || {
+    echo "the staged NATS binary could not report its version" >&2
+    exit 42
+  }
+  printf '%s' "$version_output" | grep -Fq "v2.15.3" || {
+    echo "the staged NATS binary does not match the pinned v2.15.3 version" >&2
+    exit 43
+  }
+fi
+
+result=""
+for artifact in "${artifacts[@]}"; do
+  if [[ -n "$result" ]]; then result+=",";
+  fi
+  result+="$artifact"
+done
+if [[ -z "$result" ]]; then result="none"; fi
+printf '__EURYPHOS_INITIAL_INSTALL_ARTIFACTS__=%s\n' "$result"
+`
+
+// initialInstallArtifactsCommand performs a read-only scan for files and identities
+// created by install.sh. It intentionally treats any partial footprint as unsafe
+// for an automatic clean-install retry.
+func initialInstallArtifactsCommand(useSudo bool) string {
+	prefix := ""
+	if useSudo {
+		prefix = "sudo -n "
+	}
+	return prefix + "bash -s <<'EURYPHOS_INITIAL_INSTALL_INSPECTION'\n" +
+		initialInstallArtifactsScript + "\nEURYPHOS_INITIAL_INSTALL_INSPECTION"
+}
+
+func inspectInitialInstallArtifacts(client *ssh.Client, useSudo bool) ([]string, error) {
+	if client == nil {
+		return nil, errors.New("remote SSH session is not connected")
+	}
+	output, err := remoteOutput(client, initialInstallArtifactsCommand(useSudo))
+	if err != nil {
+		return nil, fmt.Errorf("inspect first-install artifacts over the verified SSH session: %w", err)
+	}
+	var value string
+	found := false
+	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if !strings.HasPrefix(line, initialInstallArtifactsMarker) || found {
+			return nil, errors.New("remote first-install inspection returned an unexpected or duplicate result")
+		}
+		found = true
+		value = strings.TrimPrefix(line, initialInstallArtifactsMarker)
+	}
+	if !found || len(value) > 2048 {
+		return nil, errors.New("remote first-install inspection result is missing or oversized")
+	}
+	if value == "none" {
+		return []string{}, nil
+	}
+	allowed := map[string]bool{
+		"install_root": true, "active_release": true, "master_binary": true, "pki_helper": true,
+		"nats_runtime": true, "config_root": true, "nats_config": true, "data_root": true,
+		"manifest": true, "nats_data": true, "master_unit": true, "nats_unit": true,
+		"master_vendor_unit": true, "nats_vendor_unit": true, "master_enabled_unit": true,
+		"nats_enabled_unit": true, "euryphos": true, "nats": true,
+	}
+	seen := make(map[string]bool)
+	artifacts := strings.Split(value, ",")
+	for _, artifact := range artifacts {
+		if !allowed[artifact] || seen[artifact] {
+			return nil, errors.New("remote first-install inspection returned an unknown or duplicate artifact marker")
+		}
+		seen[artifact] = true
+	}
+	return artifacts, nil
+}
+
+func isInitialInstallInspectionPending(operation setupOperation) bool {
+	kind := operation.Kind
+	if kind == "" {
+		kind = "initial_install"
+	}
+	return kind == "initial_install" && operation.RequiresInspection &&
+		(operation.Status == setupOperationNeedsInspection || operation.Status == setupOperationInterrupted)
+}
+
+// hasUnresolvedInitialInstallInspection prevents a fresh plan from bypassing an
+// ambiguous operation on the same SSH endpoint or the same verified host key.
+func hasUnresolvedInitialInstallInspection(operations []setupOperation, target targetState) bool {
+	for _, operation := range operations {
+		if !isInitialInstallInspectionPending(operation) {
+			continue
+		}
+		sameAddress := strings.EqualFold(operation.Target.Host, target.Host) &&
+			operation.Target.Port == target.Port
+		sameHostKey := operation.Target.Fingerprint != "" && target.Fingerprint != "" &&
+			operation.Target.Fingerprint == target.Fingerprint
+		if sameAddress || sameHostKey {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *setupApp) inspectInitialInstall(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		OperationID string `json:"operation_id"`
+	}
+	if !decodeSetupJSON(w, r, &request) {
+		return
+	}
+	if !setupPlanIDPattern.MatchString(request.OperationID) {
+		writeSetup(w, http.StatusBadRequest, apiResponse{"error": "a valid first-install operation ID is required"})
+		return
+	}
+	if a.journal == nil {
+		writeSetup(w, http.StatusServiceUnavailable, apiResponse{"error": "the durable Setup journal is unavailable; remote recovery cannot be authorized"})
+		return
+	}
+
+	a.mu.Lock()
+	target := a.target
+	if target == nil || target.client == nil || !target.state.Connected {
+		a.mu.Unlock()
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "reconnect to the original remote target over verified SSH before inspecting the interrupted first install"})
+		return
+	}
+	a.mu.Unlock()
+
+	var operation *setupOperation
+	for _, candidate := range a.journal.list() {
+		if candidate.ID == request.OperationID {
+			copy := candidate
+			operation = &copy
+			break
+		}
+	}
+	if operation == nil || !isInitialInstallInspectionPending(*operation) {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the requested operation is not an unresolved first-install operation"})
+		return
+	}
+	if operation.Target.Host != target.state.Host || operation.Target.Port != target.state.Port ||
+		operation.Target.Username != target.state.Username || operation.Target.Fingerprint == "" ||
+		target.state.Fingerprint == "" || operation.Target.Fingerprint != target.state.Fingerprint {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the connected target does not exactly match the original SSH host, port, account and verified host-key fingerprint; no inspection or retry was performed"})
+		return
+	}
+
+	artifacts, err := inspectInitialInstallArtifacts(target.client, target.useSudo)
+	if err != nil {
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "first-install artifact inspection failed; preserve the remote state and do not retry: " + err.Error()})
+		return
+	}
+	if len(artifacts) == 0 {
+		a.mu.Lock()
+		stillConnected := a.target == target && target.client != nil && target.state.Connected
+		a.mu.Unlock()
+		if !stillConnected {
+			writeSetup(w, http.StatusConflict, apiResponse{"error": "the SSH target changed during inspection; reconnect to the original target and inspect again"})
+			return
+		}
+		if err := a.updateOperation(operation.ID, func(current *setupOperation) error {
+			if !isInitialInstallInspectionPending(*current) {
+				return errors.New("the first-install operation changed during remote inspection")
+			}
+			current.Status = setupOperationInspectedClean
+			current.RequiresInspection = false
+			current.LastError = ""
+			current.Events = appendSetupOperationEvent(current.Events, time.Now().UTC(),
+				"Read-only SSH inspection found no Euryphos install directories, deployment manifest, systemd units, NATS runtime or service identities. The consumed plan remains non-replayable; a new reviewed plan may be created.")
+			return nil
+		}); err != nil {
+			writeSetup(w, http.StatusInsufficientStorage, apiResponse{"error": "could not persist the clean-target inspection; no new plan may be created: " + err.Error()})
+			return
+		}
+		a.mu.Lock()
+		if a.target == target {
+			a.lastError = ""
+		}
+		a.mu.Unlock()
+		a.appendLog("Read-only first-install recovery inspection proved that the original target has no Euryphos installation artifacts. The old plan remains consumed; a new plan must be reviewed.")
+		writeSetup(w, http.StatusOK, apiResponse{
+			"status": "inspection_complete",
+			"disposition": "clean",
+			"artifacts": []string{},
+			"message": "No Euryphos-specific files, service units, NATS runtime or service identities were found. The previous plan remains consumed. You may create and review a new plan for this target.",
+		})
+		return
+	}
+
+	required := []string{
+		"install_root", "active_release", "master_binary", "pki_helper", "nats_runtime",
+		"config_root", "nats_config", "data_root", "manifest", "nats_data",
+		"master_unit", "nats_unit", "euryphos", "nats",
+	}
+	for _, name := range required {
+		if !containsExactString(artifacts, name) {
+			writeSetup(w, http.StatusConflict, apiResponse{
+				"error": fmt.Sprintf("the remote target contains a partial Euryphos installation (missing required artifact %s); the state is not safe for an automatic retry or PKI continuation", name),
+				"disposition": "partial",
+				"artifacts": artifacts,
+			})
+			return
+		}
+	}
+	manifest, err := inspectRemoteDeploymentManifest(target.client, target.useSudo)
+	if err != nil {
+		writeSetup(w, http.StatusConflict, apiResponse{
+			"error": "Euryphos files or service identities exist, but the protected deployment manifest could not be validated. Preserve the host and journal; do not reinstall or continue to PKI: " + err.Error(),
+			"disposition": "partial",
+			"artifacts": artifacts,
+		})
+		return
+	}
+	master, found := setupManifestMasterNode(manifest)
+	if !found || manifest.Profile != "single-node-sqlite" {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the remote manifest does not describe the supported single-node Master profile; automatic first-install recovery is blocked", "disposition": "partial", "artifacts": artifacts})
+		return
+	}
+	if !setupManifestTargetMatches(master, target.state.Host) {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the validated deployment manifest does not identify the connected SSH target; automatic first-install recovery is blocked", "disposition": "partial", "artifacts": artifacts})
+		return
+	}
+	database, found := setupManifestComponent(master, "database")
+	if !found || database.Engine != "sqlite" || database.Placement != "embedded" {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the protected manifest does not declare embedded SQLite; automatic first-install recovery is blocked", "disposition": "partial", "artifacts": artifacts})
+		return
+	}
+
+	live, err := inspectRemoteExistingDeployment(target.client, target.useSudo, true)
+	if err != nil {
+		writeSetup(w, http.StatusBadGateway, apiResponse{"error": "the deployment manifest is valid, but live Master/SQLite verification failed; preserve state and inspect manually: " + err.Error(), "disposition": "partial", "artifacts": artifacts})
+		return
+	}
+	if live.Service.Status != "passed" || !strings.Contains(live.Service.Detail, "enabled=enabled") ||
+		live.InstalledRelease.Status != "passed" || live.RunningProcess.Status != "passed" ||
+		live.MasterHealth.Status != "passed" || live.DatabaseHealth.Status != "passed" {
+		writeSetup(w, http.StatusConflict, apiResponse{
+			"error": "the manifest exists, but the Master service must be loaded, enabled and active, its running process must match the validated release, HTTPS health must pass, and SQLite integrity checks must pass before PKI continuation",
+			"disposition": "partial",
+			"artifacts": artifacts,
+			"live_inspection": live,
+		})
+		return
+	}
+
+	a.mu.Lock()
+	stillConnected := a.target == target && target.client != nil && target.state.Connected
+	a.mu.Unlock()
+	if !stillConnected {
+		writeSetup(w, http.StatusConflict, apiResponse{"error": "the SSH target changed during live inspection; reconnect to the original target and inspect again"})
+		return
+	}
+	now := time.Now().UTC()
+	if err := a.updateOperation(operation.ID, func(current *setupOperation) error {
+		if !isInitialInstallInspectionPending(*current) {
+			return errors.New("the first-install operation changed during live inspection")
+		}
+		current.Status = setupOperationInstalled
+		current.InstalledAt = &now
+		current.RequiresInspection = false
+		current.LastError = ""
+		current.Events = appendSetupOperationEvent(current.Events, now,
+			"Read-only recovery verified the root-owned deployment manifest, supported embedded-SQLite profile, enabled/active Master service, running release identity, HTTPS health and SQLite integrity. First-install base state is restored; NATS activation and first-administrator readiness remain separate gates.")
+		return nil
+	}); err != nil {
+		writeSetup(w, http.StatusInsufficientStorage, apiResponse{"error": "remote base installation was verified, but its recovered state could not be persisted to the workstation journal; do not continue to PKI: " + err.Error()})
+		return
+	}
+
+	identity := &setupDeploymentIdentity{
+		DeploymentID: manifest.DeploymentID,
+		MasterNodeID: manifest.MasterNodeID,
+		Profile: manifest.Profile,
+	}
+	a.mu.Lock()
+	if a.target == target {
+		a.installed = true
+		a.operationID = operation.ID
+		a.deploymentIdentity = identity
+		target.state.ExistingInstallation = true
+		a.lastError = ""
+	}
+	a.mu.Unlock()
+	a.appendLog(fmt.Sprintf("Recovered verified base installation for deployment %s / Master node %s. NATS mTLS and first-administrator gates remain mandatory.", manifest.DeploymentID, manifest.MasterNodeID))
+	writeSetup(w, http.StatusOK, apiResponse{
+		"status": "inspection_complete",
+		"disposition": "installed",
+		"deployment_identity": identity,
+		"message": "The protected deployment manifest, Master release/service, HTTPS health and embedded SQLite checks passed. The base installation is restored; continue only with the separate NATS and Master mTLS readiness workflow.",
+	})
+}
