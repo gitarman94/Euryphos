@@ -113,6 +113,78 @@ if [[ -x "$NATS_BINARY" && ! -L "$NATS_BINARY" && "$(stat -c '%u:%g' "$NATS_BINA
 else
   fail "pinned NATS binary is missing, symlinked, non-executable or not root-owned: $NATS_BINARY"
 fi
+
+# Record the runtime/toolchain and OS crypto-provider inventory without
+# exporting key material. Go's standard-library TLS provider is distinct from
+# the OpenSSL CLI provider used for the live endpoint probes.
+capture openssl-version openssl version -a || true
+capture openssl-provider-inventory openssl list -providers -verbose || true
+capture openssl-kem-inventory openssl list -kem-algorithms || true
+capture openssl-tls13-group-inventory openssl list -tls1_3 -tls-groups || true
+if command -v go >/dev/null 2>&1; then
+  capture nats-go-build-info go version -m "$NATS_BINARY" || true
+else
+  note "Go toolchain is absent; NATS embedded Go module/build information must be reconciled from the matching pinned release artifact"
+fi
+
+# Inventory only public certificate and CRL metadata. PEM certificate blocks
+# are split to temporary files; private-key blocks are never copied or emitted.
+CERT_TMP="$OUT/.certificate-inventory"
+mkdir -m 0700 "$CERT_TMP"
+CERT_COUNT=0
+CRL_COUNT=0
+: >"$OUT/certificate-inventory.txt"
+: >"$OUT/crl-inventory.txt"
+if [[ -d /etc/euryphos/pki ]]; then
+  while IFS= read -r -d '' source_file; do
+    if grep -q -- '-----BEGIN CERTIFICATE-----' "$source_file" 2>/dev/null; then
+      rm -f "$CERT_TMP"/*.pem
+      awk -v output="$CERT_TMP" '
+        /-----BEGIN CERTIFICATE-----/ {
+          count++
+          current=sprintf("%s/cert-%06d.pem", output, count)
+        }
+        current != "" { print > current }
+        /-----END CERTIFICATE-----/ {
+          close(current)
+          current=""
+        }
+      ' "$source_file"
+      for cert_file in "$CERT_TMP"/*.pem; do
+        [[ -f "$cert_file" ]] || continue
+        CERT_COUNT=$((CERT_COUNT + 1))
+        {
+          printf 'source=%s\n' "$source_file"
+          stat -c 'owner=%u:%g mode=%a size=%s' "$source_file" 2>/dev/null || true
+          openssl x509 -in "$cert_file" -noout -fingerprint -sha256 -serial -subject -issuer -dates -ext subjectAltName
+          printf '\n'
+        } >>"$OUT/certificate-inventory.txt" 2>&1 || fail "could not parse a certificate block from $source_file"
+      done
+    fi
+    if grep -q -- '-----BEGIN X509 CRL-----' "$source_file" 2>/dev/null; then
+      CRL_COUNT=$((CRL_COUNT + 1))
+      {
+        printf 'source=%s\n' "$source_file"
+        stat -c 'owner=%u:%g mode=%a size=%s' "$source_file" 2>/dev/null || true
+        openssl crl -in "$source_file" -noout -fingerprint -sha256 -issuer -lastupdate -nextupdate -crlnumber
+        printf '\n'
+      } >>"$OUT/crl-inventory.txt" 2>&1 || fail "could not parse CRL metadata from $source_file"
+    fi
+  done < <(find /etc/euryphos/pki -type f -print0)
+fi
+rm -f "$CERT_TMP"/*.pem
+rmdir "$CERT_TMP"
+if (( CERT_COUNT > 0 )); then
+  pass "recorded metadata for $CERT_COUNT installed Euryphos certificate(s) without exporting private keys"
+else
+  fail "no installed Euryphos X.509 certificates were found for inventory"
+fi
+if (( CRL_COUNT > 0 )); then
+  pass "recorded metadata for $CRL_COUNT installed Euryphos CRL(s)"
+else
+  note "no installed CRL PEM files were found; CRL freshness/session behavior remains a separate #107 decision and host test"
+fi
+
 if [[ -e /etc/euryphos/nats/activation.pending ]]; then fail "NATS activation.pending marker exists"; else pass "no interrupted-activation marker remains"; fi
 if systemctl show "$SERVICE" -p ActiveState -p SubState -p MainPID -p ExecMainStatus -p NRestarts -p User -p ExecStart -p AmbientCapabilities -p CapabilityBoundingSet >"$OUT/nats-service-properties.txt" 2>&1; then
   if awk -F= 'tolower($1)=="ambientcapabilities" && tolower($2)=="cap_net_bind_service" {a=1}
