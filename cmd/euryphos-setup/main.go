@@ -2,8 +2,7 @@ package main
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
@@ -224,12 +223,13 @@ func generateSetupHTTPSIdentity(loopbackHost string, now time.Time) (*tls.Config
 	host := strings.Trim(strings.TrimSpace(loopbackHost), "[]")
 	ip := net.ParseIP(host)
 	if ip == nil || !ip.IsLoopback() { return nil, nil, "", errors.New("Setup HTTPS identity must be bound to a loopback IP address") }
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := mldsa.GenerateKey(mldsa.MLDSA44())
 	if err != nil { return nil, nil, "", fmt.Errorf("generate local Setup key: %w", err) }
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	if err != nil { return nil, nil, "", fmt.Errorf("generate local Setup certificate serial: %w", err) }
 	if serial.Sign() == 0 { serial.SetInt64(1) }
 	template := &x509.Certificate{
+		SignatureAlgorithm: x509.MLDSA44,
 		SerialNumber: serial,
 		Subject: pkix.Name{CommonName:"localhost"},
 		NotBefore: now.Add(-5*time.Minute),
@@ -241,7 +241,7 @@ func generateSetupHTTPSIdentity(loopbackHost string, now time.Time) (*tls.Config
 		BasicConstraintsValid:true,
 		IsCA:false,
 	}
-	der, err := x509.CreateCertificate(rand.Reader,template,template,&key.PublicKey,key)
+	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
 	if err != nil { return nil,nil,"",fmt.Errorf("create local Setup certificate: %w",err) }
 	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil { return nil,nil,"",fmt.Errorf("encode local Setup private key: %w",err) }
