@@ -34,6 +34,7 @@ const (
 	setupOperationCompleted        = "completed"
 	setupOperationNeedsInspection  = "needs_inspection"
 	setupOperationInterrupted      = "interrupted"
+	setupOperationInspectedClean    = "inspected_clean"
 )
 
 type setupOperationTarget struct {
@@ -359,7 +360,7 @@ func validateSetupOperation(op setupOperation) error {
 		op.Status != setupOperationApprovalPending && op.Status != setupOperationApproved &&
 		op.Status != setupOperationRunning && op.Status != setupOperationInstalled &&
 		op.Status != setupOperationCompleted && op.Status != setupOperationNeedsInspection &&
-		op.Status != setupOperationInterrupted {
+		op.Status != setupOperationInterrupted && op.Status != setupOperationInspectedClean {
 		return errors.New("invalid operation status")
 	}
 	if strings.TrimSpace(op.Target.Host) == "" || len(op.Target.Host) > 253 || op.Target.Port < 1 || op.Target.Port > 65535 {
