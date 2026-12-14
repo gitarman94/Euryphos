@@ -958,6 +958,12 @@ func (a *setupApp) runInitialInstall(plan *setupPlan) {
 	}
 	a.mu.Lock()
 	a.installed = true
+	// The fresh-install target was not an existing deployment when Setup first
+	// connected. Only after the protected manifest has been validated may the
+	// PKI/NATS workflow treat this same verified target as installed.
+	if a.target != nil && a.target == plan.targetRef {
+		a.target.state.ExistingInstallation = true
+	}
 	a.mu.Unlock()
 	a.appendLog("Initial Euryphos Master installation completed. The Master deployment manifest was created on the remote host.")
 }
