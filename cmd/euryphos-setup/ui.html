@@ -1760,7 +1760,7 @@ function renderInitialDeploymentIdentity(manifest){
 async function refreshStatus(){
  try{
   const r=await api("/api/status");const s=r.data;
-  if(s.deployment_manifest)renderInitialDeploymentIdentity(s.deployment_manifest);
+  if(s.deployment_identity)renderInitialDeploymentIdentity(s.deployment_identity);
   renderOperationHistory(s.operations||[],s.journal_available===true,s.journal_error||"");
   document.getElementById("logs").textContent=(s.logs||[]).join(String.fromCharCode(10))||"No installer output yet.";
   const box=document.getElementById("install-state");

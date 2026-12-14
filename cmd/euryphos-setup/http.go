@@ -39,7 +39,7 @@ type setupApp struct {
 	installed      bool
 	adminCreated   bool
 	lastError      string
-	deploymentManifest *setupDeploymentManifest
+	deploymentIdentity *setupDeploymentIdentity
 	logs           []string
 	journal        *setupJournalStore
 	renewalJournal *setupPKIRenewalJournalStore
@@ -201,13 +201,19 @@ func calculateSetupPlanDigest(plan *setupPlan) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+type setupDeploymentIdentity struct {
+	DeploymentID string `json:"deployment_id"`
+	MasterNodeID string `json:"master_node_id"`
+	Profile string `json:"profile"`
+}
+
 type setupStatus struct {
 	Target          targetState      `json:"target"`
 	Connected       bool             `json:"connected"`
 	Installing      bool             `json:"installing"`
 	Installed       bool             `json:"installed"`
 	AdminCreated    bool             `json:"admin_created"`
-	DeploymentManifest *setupDeploymentManifest `json:"deployment_manifest,omitempty"`
+	DeploymentIdentity *setupDeploymentIdentity `json:"deployment_identity,omitempty"`
 	LastError       string           `json:"last_error"`
 	Logs            []string         `json:"logs"`
 	Operations      []setupOperation `json:"operations"`
@@ -936,7 +942,7 @@ func (a *setupApp) runInitialInstall(plan *setupPlan) {
 		return
 	}
 	a.mu.Lock()
-	a.deploymentManifest = &manifest
+	a.deploymentIdentity = &setupDeploymentIdentity{DeploymentID: manifest.DeploymentID, MasterNodeID: manifest.MasterNodeID, Profile: manifest.Profile}
 	a.mu.Unlock()
 	a.appendLog(fmt.Sprintf("Verified generated deployment ID %s and Master node ID %s from the protected deployment manifest.", manifest.DeploymentID, manifest.MasterNodeID))
 	now := time.Now().UTC()
@@ -1150,7 +1156,7 @@ func (a *setupApp) statusSnapshot() setupStatus {
 	defer a.mu.Unlock()
 	snapshot := setupStatus{
 		Installing: a.installing, Installed: a.installed, AdminCreated: a.adminCreated,
-		DeploymentManifest: a.deploymentManifest,
+		DeploymentIdentity: a.deploymentIdentity,
 		LastError: a.lastError, Logs: append([]string(nil), a.logs...),
 		Operations: []setupOperation{}, JournalAvailable: a.journal != nil, JournalError: a.journalError, Handoff: a.handoff,
 	}

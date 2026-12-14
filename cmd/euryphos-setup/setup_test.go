@@ -370,12 +370,12 @@ func TestSetupStatusPublishesGeneratedDeploymentIdentity(t *testing.T) {
 			},
 		}},
 	}
-	app.deploymentManifest = manifest
+	app.deploymentIdentity = &setupDeploymentIdentity{DeploymentID: manifest.DeploymentID, MasterNodeID: manifest.MasterNodeID, Profile: manifest.Profile}
 	status := app.statusSnapshot()
-	if status.DeploymentManifest == nil {
+	if status.DeploymentIdentity == nil {
 		t.Fatal("status snapshot omitted the verified deployment manifest")
 	}
-	if status.DeploymentManifest.DeploymentID != manifest.DeploymentID || status.DeploymentManifest.MasterNodeID != manifest.MasterNodeID {
+	if status.DeploymentIdentity.DeploymentID != manifest.DeploymentID || status.DeploymentIdentity.MasterNodeID != manifest.MasterNodeID {
 		t.Fatalf("status deployment identity = %q/%q, want %q/%q",
 			status.DeploymentManifest.DeploymentID, status.DeploymentManifest.MasterNodeID,
 			manifest.DeploymentID, manifest.MasterNodeID)
@@ -391,7 +391,7 @@ func TestSetupUIDisplaysAndLocksGeneratedDeploymentIdentity(t *testing.T) {
 	for _, required := range []string{
 		"initial-deployment-identity",
 		"initial-deployment-identity-detail",
-		"s.deployment_manifest",
+		"s.deployment_identity",
 		"deploymentInput.readOnly=true",
 		"nodeInput.readOnly=true",
 		"pki-service-deployment-id",
