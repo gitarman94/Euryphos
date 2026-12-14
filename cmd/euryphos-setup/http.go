@@ -451,6 +451,23 @@ func (a *setupApp) createExistingDeploymentPlan(w http.ResponseWriter, r *http.R
 }
 
 // createPlan creates a new installation plan from the submitted settings.
+// initialInstallPlanActions describes the complete first-install sequence. NATS is
+// mandatory: its service identity and Master mTLS activation must pass before
+// Setup allows the first primary administrator to be created.
+func initialInstallPlanActions(mirrorAction, packageAction, sourceSHA, architecture, managementHTTPSListen string) []string {
+	return []string{
+		"Use the already verified SSH host identity and the connected root/non-interactive-sudo account.",
+		mirrorAction,
+		packageAction,
+		"Download the Euryphos source archive at commit "+sourceSHA+" and build the Linux "+architecture+" Master binary.",
+		"Bind Master HTTPS to "+managementHTTPSListen+" and install the systemd service with protected server configuration on this host.",
+		"Initialize or preserve the local SQLite database and create/preserve the Master deployment manifest.",
+		"Install the required pinned NATS Server v2.15.3 runtime and systemd unit, leaving the broker stopped/disabled until its service identity and protected TLS configuration are ready.",
+		"Start or restart the Master service and verify the local API health endpoint over certificate-verified HTTPS on its configured server name and port.",
+		"Continue the required Setup PKI workflow: provision the NATS server and Master client identities, configure and fingerprint-activate NATS, then fingerprint-activate the Master mTLS client. The deployment is not Ready before both probes pass.",
+		"Create the first primary administrator only after the required NATS/Master mTLS readiness gate succeeds; Setup keeps bootstrap locked until then.",
+	}
+}
 func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Profile string `json:"profile"`
@@ -557,18 +574,7 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 		InstallerSHA256: hex.EncodeToString(installerHash[:]),
 		ManagementHTTPSListen: managementHTTPSListen,
 		Target: refreshed,
-		Actions: []string{
-			"Use the already verified SSH host identity and the connected root/non-interactive-sudo account.",
-			mirrorAction,
-			packageAction,
-			"Download the Euryphos source archive at commit "+sha+" and build the Linux "+refreshed.Architecture+" Master binary.",
-			"Bind Master HTTPS to "+managementHTTPSListen+" and install the systemd service with protected server configuration on this host.",
-			"Initialize or preserve the local SQLite database and create/preserve the Master deployment manifest.",
-			"Install the required pinned NATS Server v2.15.3 runtime and systemd unit, leaving the broker stopped/disabled until its service identity and protected TLS configuration are ready.",
-			"Start or restart the Master service and verify the local API health endpoint over certificate-verified HTTPS on its configured server name and port.",
-			"Continue the required Setup PKI workflow: provision the NATS server and Master client identities, configure and fingerprint-activate NATS, then fingerprint-activate the Master mTLS client. The deployment is not Ready before both probes pass.",
-			"Create the first primary administrator only after the required NATS/Master mTLS readiness gate succeeds; Setup keeps bootstrap locked until then.",
-		},
+		Actions: initialInstallPlanActions(mirrorAction, packageAction, sha, refreshed.Architecture, managementHTTPSListen),
 		targetRef: target,
 		installer: append([]byte(nil), script...),
 	}

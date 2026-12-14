@@ -329,10 +329,28 @@ func TestSetupUIExplainsLocalControllerAndSSH(t *testing.T) {
 	if !strings.Contains(content, "layout-preflight") || !strings.Contains(content, "review-preflight") {
 		t.Fatal("Setup UI must display target preflight results in layout and review")
 	}
-	for _, required := range []string{"Check package mirrors and generate plan", "/api/plan", "source_commit", "installer_sha256", "plan_id", "15 minutes"} {
+	for _, required := range []string{"Check package mirrors and generate plan", "/api/plan", "source_commit", "installer_sha256", "plan_id", "15 minutes", "required co-located NATS broker", "Required NATS activation"} {
 		if !strings.Contains(content, required) {
 			t.Fatalf("Setup UI missing reviewed-plan element %q", required)
 		}
+	}
+}
+
+func TestInitialInstallPlanRequiresNATSBeforeFirstAdministrator(t *testing.T) {
+	actions := initialInstallPlanActions("verify APT mirrors", "install prerequisites", strings.Repeat("a", 40), "amd64", "192.0.2.10:443")
+	joined := strings.Join(actions, "\n")
+	steps := []string{
+		"Install the required pinned NATS Server v2.15.3 runtime and systemd unit",
+		"configure and fingerprint-activate NATS",
+		"fingerprint-activate the Master mTLS client",
+		"Create the first primary administrator only after the required NATS/Master mTLS readiness gate succeeds",
+	}
+	last := -1
+	for _, step := range steps {
+		position := strings.Index(joined, step)
+		if position < 0 { t.Fatalf("initial install plan is missing mandatory step %q", step) }
+		if position <= last { t.Fatalf("initial install plan step %q is out of order", step) }
+		last = position
 	}
 }
 
