@@ -31,7 +31,7 @@ Starting resource baseline: 2 vCPU, 2 GiB RAM, 10 GB total disk and 5 GB free. M
 Prepare the following before Setup:
 
 - The target is reachable from the workstation over SSH.
-- The target can reach the Debian package mirrors and GitHub over HTTPS/TCP 443.
+- The target can reach the Debian package mirrors, GitHub over HTTPS/TCP 443, and the configured Go module proxy/checksum services over HTTPS. With the default Go settings these are `proxy.golang.org` and `sum.golang.org`; allow the corresponding endpoints through your outbound policy. The source installer uses the Go package from the distribution only as a bootstrap (Go 1.23 or later), then selects the exact toolchain declared by the pinned Server `go.mod` (Go 1.27.5 on this PR branch) using `GOTOOLCHAIN=auto`. Go's normal module checksum verification must remain enabled: do not set `GOSUMDB=off` or force `GOTOOLCHAIN=local`.
 - The operator has root access or a non-root account with non-interactive `sudo -n` privileges. Setup does not retain an interactive sudo prompt for remote commands.
 - Reserve a management IPv4 address for Master HTTPS and a distinct Agent-ingress IPv4 address for NATS WSS. They may be two addresses on one NIC, including a configured IP alias; two physical NICs are not required for this single-node test.
 - Preferred layout: Master HTTPS on `<management-ip>:443` and NATS WSS on `<agent-ingress-ip>:443`. The two processes cannot share one local IP:443. If only one IP is available, keep NATS WSS on that address at TCP 443 and place Master HTTPS on another port other than 80.
@@ -123,9 +123,9 @@ Select **Private key on this workstation** in Setup and provide that private-key
 
 ## 4. Build and start Setup on the workstation
 
-This runbook uses the Server PR #190 code head whose exact-head Go tests/vet, Setup build/cross-build, supply-chain, OpenSSH 10.6p1 interoperability and pinned-NATS checks passed:
+This runbook pins Server PR #190 code head `82420d91d8d5e63b1709e1414746f26e0ad1182c`. The automated first-install acceptance suite added on this branch exercises Setup over a local hybrid-SSH fixture; it is not a real Debian host installation. Confirm the exact-head validation, supply-chain, OpenSSH 10.6p1 interoperability and pinned-NATS results linked from PR #190 before any disposable-host run:
 
-`00db52b8771d0fd71b3f0b892ea4af9846d359a9`
+`82420d91d8d5e63b1709e1414746f26e0ad1182c`
 
 The current PR branch also contains documentation-only follow-ups after that code head; they do not change the tested Setup code. Use the exact code commit below rather than following a branch that may move.
 
@@ -133,16 +133,16 @@ The current PR branch also contains documentation-only follow-ups after that cod
 git clone --single-branch --branch pqc-gate0-implementation \
   https://github.com/gitarman94/Euryphos.git
 cd Euryphos
-git checkout --detach 00db52b8771d0fd71b3f0b892ea4af9846d359a9
+git checkout --detach 82420d91d8d5e63b1709e1414746f26e0ad1182c
 
-test "$(git rev-parse HEAD)" = "00db52b8771d0fd71b3f0b892ea4af9846d359a9"
+test "$(git rev-parse HEAD)" = "82420d91d8d5e63b1709e1414746f26e0ad1182c"
 go version
 
 mkdir -p bin
 go build -trimpath -o bin/euryphos-setup ./cmd/euryphos-setup
 ./bin/euryphos-setup
 ```
-The repository pins Go toolchain 1.27.5. Build with that toolchain. The program prints:
+The repository pins Go toolchain 1.27.5. Build with that toolchain. A build may download the pinned Go toolchain and Go modules through the configured Go proxy; standard checksum-database verification remains enabled. The target installer follows the same pinned `go.mod` toolchain when source-building Server and PKI. The program prints:
 
 - The local HTTPS URL to open in the workstation browser.
 - The temporary Setup certificate SHA-256 fingerprint and its public PEM path.
