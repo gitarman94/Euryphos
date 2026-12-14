@@ -1,11 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"crypto/mldsa"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
-	"bytes"
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
