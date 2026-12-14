@@ -25,9 +25,18 @@ add_path() {
   fi
 }
 add_identity() {
-  local kind="$1" name="$2" marker="$3"
+  local kind="$1" name="$2" marker="$3" status
   if getent "$kind" "$name" >/dev/null 2>&1; then
     artifacts+=("$marker")
+  else
+    status="$?"
+    # glibc getent uses status 2 for a key that is not present. Other
+    # failures mean NSS could not reliably establish whether the identity
+    # exists, so the inspection must stop instead of declaring the target clean.
+    [[ "$status" -eq 2 ]] || {
+      echo "could not inspect the $kind identity database for $name (getent status $status)" >&2
+      exit 50
+    }
   fi
 }
 
