@@ -399,6 +399,28 @@ func validateSetupOperation(op setupOperation) error {
 			len(op.InstallerSHA256) != 64 {
 			return errors.New("invalid initial-install plan integrity metadata")
 		}
+	case "initial_install_inspection":
+		if op.ExistingOperation != nil || op.PlanDigest != "" || op.SourceCommit != "" ||
+			op.InstallerSHA256 != "" || op.Profile != "basic" ||
+			op.ApprovedAt != nil || op.StartedAt != nil || op.CompletedAt != nil {
+			return errors.New("invalid inspection-only first-install operation metadata")
+		}
+		switch op.Status {
+		case setupOperationNeedsInspection, setupOperationInterrupted:
+			if !op.RequiresInspection {
+				return errors.New("inspection-only first-install operation must remain inspection-gated")
+			}
+		case setupOperationInspectedClean:
+			if op.RequiresInspection || op.LastError != "" || op.InstalledAt != nil {
+				return errors.New("clean inspection-only operation contains unresolved state")
+			}
+		case setupOperationInstalled:
+			if op.RequiresInspection || op.LastError != "" || op.InstalledAt == nil {
+				return errors.New("recovered inspection-only installation is missing its verified install state")
+			}
+		default:
+			return errors.New("invalid inspection-only first-install lifecycle status")
+		}
 	case "existing_review":
 		if op.ExistingOperation != nil || op.Status != setupOperationReviewed || !setupPlanDigestPattern.MatchString(op.PlanDigest) ||
 			!existingLiveHashPattern.MatchString(op.ManifestSHA256) || op.SourceCommit != "" || op.InstallerSHA256 != "" ||
