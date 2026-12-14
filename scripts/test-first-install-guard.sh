@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-ROOT="$(cd -- "$(dirname -- "\${BASH_SOURCE[0]}")/.." && pwd -P)"
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 GUARD="$ROOT/scripts/first-install-guard.sh"
 WORK="$(mktemp -d)"
 trap 'rm -rf -- "$WORK"' EXIT
@@ -14,13 +14,13 @@ pass() { printf 'PASS: %s\n' "$*"; }
 cat > "$FAKE_BIN/getent" <<'FAKE_GETENT'
 #!/usr/bin/env bash
 set -eu
-[[ "\${EURYPHOS_GUARD_GETENT_FAILURE:-0}" != "1" ]] || exit 1
+[[ "${EURYPHOS_GUARD_GETENT_FAILURE:-0}" != "1" ]] || exit 1
 [[ "$#" -eq 2 ]] || exit 1
 database="$1"
 identity="$2"
 case "$database:$identity" in
   passwd:euryphos|group:euryphos|passwd:nats|group:nats)
-    marker="\${EURYPHOS_GUARD_TEST_ROOT}/.identity-\${database}-\${identity}"
+    marker="${EURYPHOS_GUARD_TEST_ROOT}/.identity-${database}-${identity}"
     [[ -e "$marker" ]] && exit 0 || exit 2
     ;;
   *)
@@ -86,16 +86,16 @@ ARTIFACTS
 pass "all Euryphos/NATS paths, units and dangling symlinks fail closed"
 
 for identity in passwd:euryphos group:euryphos passwd:nats group:nats; do
-  target="$WORK/identity-\${identity//:/-}"
+  target="$WORK/identity-${identity//:/-}"
   mkdir -m 0700 "$target"
-  : > "$target/.identity-\${identity//:/-}"
+  : > "$target/.identity-${identity//:/-}"
   case "$identity" in
     passwd:euryphos) expected=euryphos_user ;;
     group:euryphos) expected=euryphos_group ;;
     passwd:nats) expected=nats_user ;;
     group:nats) expected=nats_group ;;
   esac
-  output="$WORK/identity-\${identity//:/-}.log"
+  output="$WORK/identity-${identity//:/-}.log"
   if run_guard "$target" >"$output" 2>&1; then
     fail "$identity was accepted"
   fi

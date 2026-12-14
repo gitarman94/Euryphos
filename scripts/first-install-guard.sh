@@ -5,7 +5,7 @@
 # inventory inside a disposable directory. Production calls this function
 # without arguments and therefore checks the fixed system paths.
 euryphos_assert_clean_first_install_target() {
-  local root="\${1:-}"
+  local root="${1:-}"
   local index path database identity identity_marker rc
   local -a artifacts=()
   local -a labels=(
@@ -42,13 +42,13 @@ euryphos_assert_clean_first_install_target() {
       printf '[euryphos] ERROR: clean-target guard test root must be an existing non-symlink absolute directory.\n' >&2
       return 2
     }
-    root="\${root%/}"
+    root="${root%/}"
   fi
 
-  for index in "\${!paths[@]}"; do
-    path="\${root}\${paths[$index]}"
+  for index in "${!paths[@]}"; do
+    path="${root}${paths[$index]}"
     if [[ -e "$path" || -L "$path" ]]; then
-      artifacts+=("\${labels[$index]}")
+      artifacts+=("${labels[$index]}")
     fi
   done
 
@@ -72,9 +72,9 @@ euryphos_assert_clean_first_install_target() {
     fi
   done
 
-  if (("\${#artifacts[@]}" != 0)); then
+  if (("${#artifacts[@]}" != 0)); then
     printf '[euryphos] ERROR: refusing clean installation; existing or partial Euryphos/NATS artifacts were found: %s\n' \
-      "$(IFS=,; printf '%s' "\${artifacts[*]}")" >&2
+      "$(IFS=,; printf '%s' "${artifacts[*]}")" >&2
     return 1
   fi
   return 0
