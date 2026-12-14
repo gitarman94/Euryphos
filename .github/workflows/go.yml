@@ -30,7 +30,10 @@ jobs:
 
 
       - name: Run tests
-        run: go test ./...
+        run: go test ./...      - name: Exercise Gate 0 collector input validation
+        run: sudo bash scripts/test-qualify-pqc-gate0-inputs.sh
+
+
 
       - name: Run vet
         run: go vet ./...
@@ -54,6 +57,7 @@ jobs:
           bash -n scripts/package-rpm-payload.sh
           bash -n scripts/extract-rpm-payload.sh
           bash -n scripts/test-openssh-pqc.sh
+          bash -n scripts/test-qualify-pqc-gate0-inputs.sh
           grep -Fq -- '-groups SecP384r1MLKEM1024' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq -- '-groups secp384r1' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq -- '-verifyCAfile "$EURYPHOS_NATS_CA_FILE"' scripts/qualify-pqc-gate0-debian13.sh
@@ -72,6 +76,7 @@ jobs:
           grep -Fq 'NATS certificate has exactly one configured DNS SAN' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq 'EURYPHOS_NATS_SPIFFE_URI' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq 'EURYPHOS_NATS_SPIFFE_URI must identify the NATS service' scripts/qualify-pqc-gate0-debian13.sh
+          grep -Fq 'All Gate 0 collector input-validation regressions passed.' scripts/test-qualify-pqc-gate0-inputs.sh
           grep -Fq 'Evidence output directory must be a root-owned directory' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq 'configured NATS DNS SAN resolves only to the dedicated local ingress IPv4' scripts/qualify-pqc-gate0-debian13.sh
           grep -Fq 'dedicated Agent-ingress IPv4 is assigned to a local interface' scripts/qualify-pqc-gate0-debian13.sh
