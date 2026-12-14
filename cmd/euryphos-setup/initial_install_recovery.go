@@ -50,14 +50,46 @@ add_identity group euryphos euryphos_group
 add_identity passwd nats nats_user
 add_identity group nats nats_group
 
-if [[ -x /opt/euryphos/components/nats/v2.15.3/nats-server ]]; then
-  version_output="$(/opt/euryphos/components/nats/v2.15.3/nats-server --version 2>&1)" || {
-    echo "the staged NATS binary could not report its version" >&2
+nats_version_dir=/opt/euryphos/components/nats/v2.15.3
+if [[ -e "$nats_version_dir" || -L "$nats_version_dir" ]]; then
+  [[ -d "$nats_version_dir" && ! -L "$nats_version_dir" ]] || {
+    echo "the pinned NATS version path is not a real directory" >&2
     exit 42
   }
-  printf '%s' "$version_output" | grep -Fq "v2.15.3" || {
-    echo "the staged NATS binary does not match the pinned v2.15.3 version" >&2
+  [[ -f "$nats_version_dir/nats-server" && ! -L "$nats_version_dir/nats-server" && -x "$nats_version_dir/nats-server" ]] || {
+    echo "the pinned NATS server binary is missing, unsafe or not executable" >&2
     exit 43
+  }
+  [[ -f "$nats_version_dir/LICENSE" && ! -L "$nats_version_dir/LICENSE" &&
+     -f "$nats_version_dir/VERSION" && ! -L "$nats_version_dir/VERSION" &&
+     -f "$nats_version_dir/ARCHIVE_SHA256" && ! -L "$nats_version_dir/ARCHIVE_SHA256" ]] || {
+    echo "the pinned NATS runtime metadata or license is missing or unsafe" >&2
+    exit 44
+  }
+  machine="$(uname -m)"
+  case "$machine" in
+    x86_64|amd64) expected_archive_sha=32e18c1e78d7ef4f86e483070eef3abb2647c3d4d67e29668077c7ad81da0797 ;;
+    aarch64|arm64) expected_archive_sha=4a2088b3ec7103bf79d6484f55e80ab5d10204811d9ae6f7a33e8544d98dd45d ;;
+    *) echo "the pinned NATS runtime is not qualified for architecture $machine" >&2; exit 45 ;;
+  esac
+  [[ "$(cat "$nats_version_dir/VERSION")" == "v2.15.3" &&
+     "$(cat "$nats_version_dir/ARCHIVE_SHA256")" == "$expected_archive_sha" ]] || {
+    echo "the staged NATS runtime version or archive fingerprint does not match the approved pin" >&2
+    exit 46
+  }
+  [[ "$(stat -c '%U:%a' "$nats_version_dir")" == "root:755" &&
+     "$(stat -c '%U:%a' "$nats_version_dir/nats-server")" == "root:755" &&
+     "$(stat -c '%U:%a' "$nats_version_dir/LICENSE")" == "root:644" ]] || {
+    echo "the pinned NATS runtime ownership or permissions are unsafe" >&2
+    exit 47
+  }
+  version_output="$("$nats_version_dir/nats-server" --version 2>&1)" || {
+    echo "the staged NATS binary could not report its version" >&2
+    exit 48
+  }
+  printf '%s' "$version_output" | grep -Fq "v2.15.3" || {
+    echo "the staged NATS binary does not report the pinned v2.15.3 version" >&2
+    exit 49
   }
 fi
 
