@@ -520,6 +520,7 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 		writeSetup(w, http.StatusConflict, apiResponse{"error": "an installation is already in progress"})
 		return
 	}
+	previousPlan := a.plan
 	a.plan = nil
 	a.mu.Unlock()
 
@@ -528,29 +529,44 @@ func (a *setupApp) createPlan(w http.ResponseWriter, r *http.Request) {
 	// this read-only inventory also catches partial NATS/config/data/service state.
 	artifacts, inspectionErr := inspectInitialInstallArtifacts(target.client, target.useSudo)
 	if inspectionErr != nil || len(artifacts) != 0 {
-		inspection, operationErr := newInitialInstallInspectionOperation(target.state, artifacts)
-		if operationErr != nil {
-			writeSetup(w, http.StatusInternalServerError, apiResponse{"error": "could not create a durable target-inspection record; no installation plan was created"})
-			return
+		reason := "The clean-install artifact inventory could not be verified. The reviewed plan was consumed; read-only inspection is required."
+		if len(artifacts) != 0 {
+			reason = "The clean-install artifact inventory found existing or partial Euryphos artifacts: " +
+				strings.Join(artifacts, ", ") + ". The reviewed plan was consumed; read-only inspection is required."
 		}
-		if err := a.journal.upsert(inspection); err != nil {
-			writeSetup(w, http.StatusInsufficientStorage, apiResponse{"error": "the target is not proven clean and Setup could not persist the required inspection record; no installation plan was created"})
-			return
+		inspectionID := ""
+		if previousPlan != nil && previousPlan.targetRef == target {
+			if err := a.quarantineInitialInstallPlan(previousPlan, reason); err != nil {
+				writeSetup(w, http.StatusInsufficientStorage, apiResponse{"error": "the target is not proven clean and Setup could not durably quarantine the previous plan; no installation was started"})
+				return
+			}
+			inspectionID = previousPlan.ID
+		} else {
+			inspection, operationErr := newInitialInstallInspectionOperation(target.state, artifacts)
+			if operationErr != nil {
+				writeSetup(w, http.StatusInternalServerError, apiResponse{"error": "could not create a durable target-inspection record; no installation plan was created"})
+				return
+			}
+			if err := a.journal.upsert(inspection); err != nil {
+				writeSetup(w, http.StatusInsufficientStorage, apiResponse{"error": "the target is not proven clean and Setup could not persist the required inspection record; no installation plan was created"})
+				return
+			}
+			inspectionID = inspection.ID
 		}
 		if inspectionErr != nil {
 			a.setError(inspectionErr)
 			writeSetup(w, http.StatusBadGateway, apiResponse{
 				"error": "could not prove that the remote target is clean; a read-only inspection operation was recorded. Reconnect to the exact SSH target and inspect its outcome before retrying.",
-				"operation_id": inspection.ID,
+				"operation_id": inspectionID,
 				"inspection_required": true,
 			})
 			return
 		}
-		a.appendLog("Clean-install planning was blocked by existing or partial Euryphos artifacts: " + strings.Join(artifacts, ", ") + ". A read-only inspection operation was recorded.")
+		a.appendLog(reason + " The existing operation was recorded for read-only inspection.")
 		writeSetup(w, http.StatusConflict, apiResponse{
 			"error": "the target contains existing or partial Euryphos artifacts. Clean installation is blocked; use the recorded read-only inspection before creating another plan.",
 			"disposition": "existing_or_partial",
-			"operation_id": inspection.ID,
+			"operation_id": inspectionID,
 			"inspection_required": true,
 			"artifacts": artifacts,
 		})
