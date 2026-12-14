@@ -1063,7 +1063,7 @@ if [[ "${EURYPHOS_SOURCE_BUILD:-0}" == "1" ]]; then
   # Let the pinned module's go.mod toolchain directive select the compiler.
   # GOTOOLCHAIN=local would incorrectly force the distribution bootstrap Go
   # version and fail when it is older than the repository-required toolchain.
-  if ! BUILD_GO_VERSION="$(cd "$SOURCE_DIR" && GOTOOLCHAIN=auto go env GOVERSION)"; then
+  if ! BUILD_GO_VERSION="$(cd "$SOURCE_DIR" && GOTOOLCHAIN=auto GOMODCACHE="${TMP_DIR}/gomodcache" GOCACHE="${TMP_DIR}/gocache" go env GOVERSION)"; then
     die "Could not select the Go toolchain declared by the pinned source module."
   fi
   log "Using source module-selected Go toolchain $BUILD_GO_VERSION (bootstrap toolchain $GO_VERSION)."
