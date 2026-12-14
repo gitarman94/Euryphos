@@ -18,6 +18,9 @@ const initialInstallArtifactsScript = `set -euo pipefail
 command -v getent >/dev/null 2>&1 || { echo "getent is required to inspect Euryphos service identities" >&2; exit 41; }
 
 artifacts=()
+euryphos_user_present=false
+nats_user_present=false
+
 add_path() {
   local name="$1" path="$2"
   if [[ -e "$path" || -L "$path" ]]; then
@@ -28,6 +31,12 @@ add_identity() {
   local kind="$1" name="$2" marker="$3" status
   if getent "$kind" "$name" >/dev/null 2>&1; then
     artifacts+=("$marker")
+    # Reuse this verified lookup later; a second NSS query could fail and
+    # accidentally skip the service-group isolation check.
+    case "$kind:$name" in
+      passwd:euryphos) euryphos_user_present=true ;;
+      passwd:nats) nats_user_present=true ;;
+    esac
   else
     status="$?"
     # glibc getent uses status 2 for a key that is not present. Other
@@ -61,7 +70,7 @@ add_identity group euryphos euryphos_group
 add_identity passwd nats nats_user
 add_identity group nats nats_group
 
-if getent passwd euryphos >/dev/null 2>&1 && getent passwd nats >/dev/null 2>&1; then
+if [[ "$euryphos_user_present" == true && "$nats_user_present" == true ]]; then
   euryphos_primary_group="$(id -gn euryphos)" || { echo "could not inspect the Euryphos primary group" >&2; exit 50; }
   nats_primary_group="$(id -gn nats)" || { echo "could not inspect the NATS primary group" >&2; exit 51; }
   euryphos_groups=" $(id -nG euryphos) " || { echo "could not inspect Euryphos group isolation" >&2; exit 52; }
