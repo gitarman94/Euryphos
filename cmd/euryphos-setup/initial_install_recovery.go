@@ -23,9 +23,9 @@ add_path() {
   fi
 }
 add_identity() {
-  local kind="$1" name="$2"
+  local kind="$1" name="$2" marker="$3"
   if getent "$kind" "$name" >/dev/null 2>&1; then
-    artifacts+=("$name")
+    artifacts+=("$marker")
   fi
 }
 
@@ -45,10 +45,10 @@ add_path master_vendor_unit /usr/lib/systemd/system/euryphos.service
 add_path nats_vendor_unit /usr/lib/systemd/system/euryphos-nats.service
 add_path master_enabled_unit /etc/systemd/system/multi-user.target.wants/euryphos.service
 add_path nats_enabled_unit /etc/systemd/system/multi-user.target.wants/euryphos-nats.service
-add_identity passwd euryphos_user
-add_identity group euryphos_group
-add_identity passwd nats_user
-add_identity group nats_group
+add_identity passwd euryphos euryphos_user
+add_identity group euryphos euryphos_group
+add_identity passwd nats nats_user
+add_identity group nats nats_group
 
 if [[ -x /opt/euryphos/components/nats/v2.15.3/nats-server ]]; then
   version_output="$(/opt/euryphos/components/nats/v2.15.3/nats-server --version 2>&1)" || {
