@@ -750,7 +750,7 @@ function renderOperationHistory(items,available,error){
    (op.readiness?" · readiness "+op.readiness.replaceAll("_"," "):"")+
    (op.source_commit?" · source "+op.source_commit.slice(0,12):"");
   entry.append(heading,summary);
-  if((op.kind==="initial_install"||!op.kind)&&op.requires_inspection===true&&
+  if((op.kind==="initial_install"||op.kind==="initial_install_inspection"||!op.kind)&&op.requires_inspection===true&&
      (op.status==="needs_inspection"||op.status==="interrupted")){
    const explanation=document.createElement("p");
    explanation.textContent="The old plan is consumed and cannot be replayed. Reconnect to the exact original SSH target; Setup will inspect its files, service units, service identities and protected manifest without making remote changes.";
@@ -759,7 +759,7 @@ function renderOperationHistory(items,available,error){
    const result=document.createElement("p");result.className="notice hidden";
    inspect.onclick=()=>inspectInitialInstallOutcome(op,inspect,result);
    entry.append(explanation,inspect,result);
-  }else if((op.kind==="initial_install"||!op.kind)&&op.status==="inspected_clean"){
+  }else if((op.kind==="initial_install"||op.kind==="initial_install_inspection"||!op.kind)&&op.status==="inspected_clean"){
    const clean=document.createElement("p");
    clean.className="notice good";
    clean.textContent="Read-only inspection found no Euryphos installation artifacts. The old plan remains consumed; create and review a new plan before installing.";
