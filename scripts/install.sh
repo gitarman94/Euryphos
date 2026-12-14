@@ -33,7 +33,7 @@ bootstrap_deployment_helpers() {
   BOOTSTRAP_DIR=""
 
   local helper missing=0 response
-  local required_helpers=(platform.sh package-manager.sh selinux-labels.sh selinux-policy.sh build-selinux-policy.sh package-rpm-payload.sh extract-rpm-payload.sh)
+  local required_helpers=(platform.sh package-manager.sh selinux-labels.sh selinux-policy.sh build-selinux-policy.sh package-rpm-payload.sh extract-rpm-payload.sh first-install-guard.sh)
   for helper in "${required_helpers[@]}"; do
     [[ -r "${SCRIPT_DIR}/${helper}" ]] || missing=1
   done
@@ -576,13 +576,15 @@ SELINUX_POLICY_HELPER="${SCRIPT_DIR}/selinux-policy.sh"
 SELINUX_POLICY_BUILD_HELPER="${SCRIPT_DIR}/build-selinux-policy.sh"
 RPM_PACKAGE_HELPER="${SCRIPT_DIR}/package-rpm-payload.sh"
 RPM_EXTRACTOR_HELPER="${SCRIPT_DIR}/extract-rpm-payload.sh"
-for helper in "$PLATFORM_HELPER" "$PACKAGE_MANAGER_HELPER" "$SELINUX_HELPER" "$SELINUX_POLICY_HELPER" "$SELINUX_POLICY_BUILD_HELPER" "$RPM_PACKAGE_HELPER" "$RPM_EXTRACTOR_HELPER"; do
+FIRST_INSTALL_GUARD_HELPER="${SCRIPT_DIR}/first-install-guard.sh"
+for helper in "$PLATFORM_HELPER" "$PACKAGE_MANAGER_HELPER" "$SELINUX_HELPER" "$SELINUX_POLICY_HELPER" "$SELINUX_POLICY_BUILD_HELPER" "$RPM_PACKAGE_HELPER" "$RPM_EXTRACTOR_HELPER" "$FIRST_INSTALL_GUARD_HELPER"; do
   [[ -r "$helper" && -f "$helper" && ! -L "$helper" ]] || die "Required host-deployment helper is missing or unsafe: $helper"
 done
 . "$PLATFORM_HELPER"
 . "$PACKAGE_MANAGER_HELPER"
 . "$SELINUX_HELPER"
 . "$SELINUX_POLICY_HELPER"
+. "$FIRST_INSTALL_GUARD_HELPER"
 PLATFORM_INFO="$(euryphos_platform_info /etc/os-release)" || die "Cannot identify the operating system."
 IFS="|" read -r PLATFORM_FAMILY PLATFORM_ID PLATFORM_VERSION PLATFORM_PACKAGE_MANAGER PLATFORM_STATUS <<< "$PLATFORM_INFO"
 [[ "$PLATFORM_STATUS" == "supported" ]] || die "Detected ${PLATFORM_ID:-unknown} ${PLATFORM_VERSION:-unknown} (${PLATFORM_FAMILY}); supported server targets are Debian 13 and RHEL, Rocky Linux or AlmaLinux 9/10."
@@ -643,6 +645,13 @@ elif [[ "$MODE" == "reinstall" && "${2:-}" == "--preserve-data" ]]; then
 else
   log "Install mode: ${MODE}"
   preflight_resources
+fi
+
+# A clean install is permitted only on a host with no Euryphos or NATS
+# footprint. Setup performs the same read-only inventory while reviewing
+# approval; this independent shell gate prevents direct invocation bypass.
+if [[ "$MODE" == "install" ]]; then
+  euryphos_assert_clean_first_install_target || die "Clean installation is blocked by existing or partial Euryphos/NATS state. Use Setup's exact-target read-only inspection and recovery flow before retrying."
 fi
 
 # Resource and operating-system pre-flight is read-only. Complete it before
@@ -723,6 +732,12 @@ esac
 
 if [[ "${EURYPHOS_SOURCE_BUILD:-0}" != "1" ]]; then
   install_gh_attestation_verifier
+fi
+
+# Recheck after prerequisite setup and immediately before creating service
+# identities or protected application paths.
+if [[ "$MODE" == "install" ]]; then
+  euryphos_assert_clean_first_install_target || die "The target acquired an Euryphos/NATS footprint during prerequisite setup. No service identities or application directories were created; inspect and recover the target before retrying."
 fi
 
 if ! getent passwd euryphos >/dev/null 2>&1; then

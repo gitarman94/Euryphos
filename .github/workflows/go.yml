@@ -32,6 +32,9 @@ jobs:
         run: bash scripts/test-source-toolchain-selection.sh
 
 
+      - name: Test first-install clean-target guard
+        run: bash scripts/test-first-install-guard.sh
+
       - name: Exercise Gate 0 collector input validation
         run: sudo bash scripts/test-qualify-pqc-gate0-inputs.sh
 
@@ -44,6 +47,8 @@ jobs:
       - name: Check Linux installer, deployment adapters and release script shell syntax
         run: |
           bash -n scripts/install.sh
+          bash -n scripts/first-install-guard.sh
+          bash -n scripts/test-first-install-guard.sh
           bash -n scripts/cluster-update.sh
           bash -n scripts/package-release.sh
           bash -n scripts/qualify-master-nats-systemd.sh
