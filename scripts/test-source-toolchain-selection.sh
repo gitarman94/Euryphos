@@ -12,8 +12,8 @@ pass() { echo "PASS: $*"; }
 toolchain="$(awk '$1 == "toolchain" { print $2; exit }' "$MODULE")"
 [[ "$toolchain" =~ ^go[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || fail "go.mod must pin a valid toolchain directive"
 
-grep -Fq 'GOTOOLCHAIN=auto go env GOVERSION' "$INSTALLER" ||
-  fail "installer must resolve the toolchain selected by the pinned module"
+grep -Fq 'GOTOOLCHAIN=auto GOMODCACHE="${TMP_DIR}/gomodcache" GOCACHE="${TMP_DIR}/gocache" go env GOVERSION' "$INSTALLER" ||
+  fail "installer must resolve the toolchain using the isolated build cache"
 [[ "$(grep -Fc 'GOTOOLCHAIN=auto GOMODCACHE=' "$INSTALLER")" -eq 2 ]] ||
   fail "both server and PKI source builds must use GOTOOLCHAIN=auto"
 if grep -Eq '^[[:space:]]*GOTOOLCHAIN=local([[:space:]]|$)' "$INSTALLER"; then
