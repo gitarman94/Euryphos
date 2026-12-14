@@ -272,6 +272,17 @@ func TestInitialInstallArtifactInspectionCommandIsReadOnlyAndPinned(t *testing.T
 		"add_identity group nats nats_group",
 		"ARCHIVE_SHA256",
 		"expected_archive_sha=32e18c1e78d7ef4f86e483070eef3abb2647c3d4d67e29668077c7ad81da0797",
+		"euryphos_primary_group",
+		"nats_primary_group",
+		"euryphos_groups",
+		"nats_groups",
+		"/etc/euryphos/nats",
+		"root:nats:750",
+		"/var/lib/nats",
+		"nats:nats:700",
+		"/etc/systemd/system/euryphos.service",
+		"/etc/systemd/system/euryphos-nats.service",
+		"root:644",
 		"v2.15.3",
 	} {
 		if !strings.Contains(command, required) {
