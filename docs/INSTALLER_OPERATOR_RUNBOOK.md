@@ -123,9 +123,9 @@ Select **Private key on this workstation** in Setup and provide that private-key
 
 ## 4. Build and start Setup on the workstation
 
-This runbook pins the current Server PR #190 Setup candidate `17dce3edbfa796430f1f68b327c6875eb29c49d0`. It replaces the temporary local Setup ECDSA identity with a short-lived ML-DSA-44 root CA and separately keyed ML-DSA-44 localhost server leaf. Only the public root certificate is written to a temporary PEM file; the CA private key is not written to disk. Exact-head Go/supply-chain/OpenSSH and pinned-NATS validation passed on this source commit in [#49339076226](https://github.com/gitarman94/Euryphos/actions/runs/49339076226) and [#49339088559](https://github.com/gitarman94/Euryphos/actions/runs/49339088559). The runbook remains DRAFT pending maintainer review, manual workstation browser trust/restart qualification and disposable Debian 13 host acceptance; earlier source head `dd006b5a0fa1b2bc7c8ff8b09ba6edb5b464e40c` passed its recorded Go/supply-chain/OpenSSH and paired NATS checks, but those results do not validate this CA-chain change or replace browser/workstation and disposable Debian 13/systemd/SELinux host qualification:
+This runbook pins the Server PR #190 Setup application candidate `a7f52fcac4f0ec8771a46e8d9f6179deeafedf69`. It uses a short-lived ML-DSA-44 root CA and separately keyed ML-DSA-44 localhost server leaf; only the public root certificate is written to a temporary PEM file, and the CA private key remains in process memory. This candidate also fixes interrupted-install inspection on a genuinely clean target: the read-only scanner now returns the explicit clean disposition before requiring NATS configuration/data directories that should not yet exist, while preserving the strict checks for any non-empty/partial installation. An executable regression runs the real scanner against an isolated empty filesystem fixture. Exact-commit Server Go validation, including tests/vet, packaging, builds and Setup cross-compilation, plus supply-chain and OpenSSH 10.6p1 interoperability, passed in [#49356157296](https://github.com/gitarman94/Euryphos/actions/runs/49356157296); paired Server/Agent pinned-NATS lifecycle integration passed in [#49356174917](https://github.com/gitarman94/Euryphos/actions/runs/49356174917). The runbook remains DRAFT pending maintainer review, manual workstation browser trust/restart qualification and disposable Debian 13 host acceptance; CI does not replace browser/workstation and disposable Debian 13/systemd/SELinux host qualification:
 
-`17dce3edbfa796430f1f68b327c6875eb29c49d0`
+`a7f52fcac4f0ec8771a46e8d9f6179deeafedf69`
 
 Build exactly this source revision. Do not follow a branch that may move.
 
@@ -133,9 +133,9 @@ Build exactly this source revision. Do not follow a branch that may move.
 git clone --single-branch --branch pqc-gate0-implementation \
   https://github.com/gitarman94/Euryphos.git
 cd Euryphos
-git checkout --detach 17dce3edbfa796430f1f68b327c6875eb29c49d0
+git checkout --detach a7f52fcac4f0ec8771a46e8d9f6179deeafedf69
 
-test "$(git rev-parse HEAD)" = "17dce3edbfa796430f1f68b327c6875eb29c49d0"
+test "$(git rev-parse HEAD)" = "a7f52fcac4f0ec8771a46e8d9f6179deeafedf69"
 go version
 
 mkdir -p bin
@@ -227,7 +227,7 @@ Do not approve a replacement plan or rerun the old operation when a Setup instal
    - **Partial/uncertain or inspection error:** Stop. Keep the host and workstation journal intact, retain the logs and obtain maintainer review. Do not delete files, remove service accounts, clean up NATS, manually edit the manifest or create a replacement plan.
 5. If the target is not the exact original SSH host/port/account/fingerprint, the inspection is rejected before a remote command is issued. Resolve the identity mismatch before continuing.
 
-The recovery workflow and artifact inspection passed exact-head CI on the pinned commit above. Its read-only scan also verifies dedicated Master/NATS primary and supplemental group isolation, `/etc/euryphos/nats` root:nats 0750, `/var/lib/nats` nats:nats 0700, root:root 0644 systemd unit files, and root-owned pinned NATS v2.15.3 runtime metadata, archive digest, exact architecture-specific upstream URL, non-symlink status for LICENSE, VERSION, ARCHIVE_SHA256 and UPSTREAM_URL, exact amd64/arm64 upstream URL mapping, file modes and binary version. Setup's read-only health probe uses the explicit configured Master management IPv4 and confirms that address is assigned on the target; wildcard fallback and loopback assumptions are not accepted. Runbook maintainer review and manual workstation restart/UI qualification are still pending. These steps are not authorized for owner execution and do not replace the required disposable Debian 13/systemd/SELinux test.
+The recovery workflow and artifact inspection passed exact-commit CI on the pinned candidate above (Server Go validation [#49356157296](https://github.com/gitarman94/Euryphos/actions/runs/49356157296), paired pinned-NATS integration [#49356174917](https://github.com/gitarman94/Euryphos/actions/runs/49356174917)). The clean-target regression executes the real scanner through its inventory/clean branch with production paths redirected to a temporary filesystem and an isolated `getent` stub; it asserts the exact parseable `none` marker. The read-only scan also verifies dedicated Master/NATS primary and supplemental group isolation, `/etc/euryphos/nats` root:nats 0750, `/var/lib/nats` nats:nats 0700, root:root 0644 systemd unit files, and root-owned pinned NATS v2.15.3 runtime metadata, archive digest, exact architecture-specific upstream URL, non-symlink status for LICENSE, VERSION, ARCHIVE_SHA256 and UPSTREAM_URL, exact amd64/arm64 upstream URL mapping, file modes and binary version. Setup's read-only health probe uses the explicit configured Master management IPv4 and confirms that address is assigned on the target; wildcard fallback and loopback assumptions are not accepted. Runbook maintainer review and manual workstation restart/UI qualification are still pending. These steps are not authorized for owner execution and do not replace the required disposable Debian 13/systemd/SELinux test.
 
 ## 6. Complete required PKI and NATS activation
 
@@ -349,4 +349,4 @@ Do not force activation, edit private PKI/configuration files manually, delete r
 
 ## 10. Current execution instruction
 
-**No operator execution is requested yet.** The first-install recovery implementation and automated source-level acceptance passed exact-head CI at the pinned commit above. The runbook still needs maintainer approval and the workstation UI/process-restart flow needs manual qualification. P0-A remains first priority until those steps and a full disposable Debian 13/systemd/SELinux-enforcing install, NATS/Master mTLS activation, readiness, external Agent and reboot/recovery test pass. This draft is not that authorization. The operator should then receive one exact approved commit and one explicit run command, followed by a single evidence checklist. This draft is not that authorization.
+**No operator execution is requested yet.** The first-install recovery implementation, clean-target scanner regression and exact-source validation passed on the pinned candidate above. The runbook still needs maintainer approval and the workstation UI/process-restart flow needs manual qualification. P0-A remains first priority until those steps and a full disposable Debian 13/systemd/SELinux-enforcing install, NATS/Master mTLS activation, readiness, external Agent and reboot/recovery test pass. This draft is not that authorization. The operator should then receive one exact approved commit and one explicit run command, followed by a single evidence checklist.
