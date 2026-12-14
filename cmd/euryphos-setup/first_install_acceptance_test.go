@@ -39,8 +39,11 @@ type firstInstallSSHFixture struct {
 	installerExit        uint32
 	natsReceipt          string
 	masterReceipt        string
+	natsRecoveryReceipt  string
+	masterRecoveryReceipt string
 	inspectionReceipt    string
 	adminRequests        int
+	dropInstallerSession bool
 }
 
 func (f *firstInstallSSHFixture) execute(command string, input []byte) ([]byte, []byte, uint32) {
@@ -67,6 +70,10 @@ func (f *firstInstallSSHFixture) execute(command string, input []byte) ([]byte, 
 		return []byte(setupManifestResponse(
 			validSetupManifestJSON, "euryphos", "600", fmt.Sprint(len(validSetupManifestJSON)),
 		)), nil, 0
+	case strings.Contains(command, setupPKICommandPath+" recover-nats-activation"):
+		return []byte(f.natsRecoveryReceipt), nil, 0
+	case strings.Contains(command, setupPKICommandPath+" recover-master-nats"):
+		return []byte(f.masterRecoveryReceipt), nil, 0
 	case strings.Contains(command, setupPKICommandPath+" activate-nats"):
 		return []byte(f.natsReceipt), nil, 0
 	case strings.Contains(command, setupPKICommandPath+" activate-master-nats"):
@@ -97,6 +104,19 @@ func (f *firstInstallSSHFixture) setInspectionReceipt(value string) {
 	f.mu.Lock()
 	f.inspectionReceipt = value
 	f.mu.Unlock()
+}
+
+func (f *firstInstallSSHFixture) setRecoveryReceipts(nats, master string) {
+	f.mu.Lock()
+	f.natsRecoveryReceipt = nats
+	f.masterRecoveryReceipt = master
+	f.mu.Unlock()
+}
+
+func (f *firstInstallSSHFixture) shouldDropInstallerSession() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.dropInstallerSession
 }
 
 func (f *firstInstallSSHFixture) uploadedInstaller() []byte {
@@ -179,6 +199,10 @@ func serveFirstInstallSSHSession(channel ssh.Channel, requests <-chan *ssh.Reque
 			return
 		}
 		_ = request.Reply(true, nil)
+		if strings.Contains(payload.Command, "bash /tmp/euryphos-setup-") && fixture.shouldDropInstallerSession() {
+			_ = channel.Close()
+			return
+		}
 		go func(command string) {
 			var input []byte
 			needsInput := strings.Contains(command, "cat > /tmp/euryphos-setup-") ||
@@ -329,6 +353,31 @@ func TestFirstInstallAcceptanceUnlocksPKIAndRequiresNATSReadinessBeforeAdmin(t *
 		t.Fatalf("freshly installed and manifest-verified target was not enabled for PKI/NATS operations: %v", err)
 	}
 
+	fixture.setRecoveryReceipts(
+		`{"Recovered":true,"Service":"euryphos-nats.service","State":"disabled_stopped"}`,
+			`{"recovered":true,"service":"euryphos.service","state":"restored_previous_environment"}`,
+	)
+	response := invokeFirstInstallHandler(app, "/api/pki/recover-nats-activation", app.recoverNATSActivation, []byte("{}"))
+	if response.Code != http.StatusOK {
+		t.Fatalf("valid interrupted NATS activation recovery receipt returned %d: %s", response.Code, response.Body.String())
+	}
+	response = invokeFirstInstallHandler(app, "/api/pki/recover-master-nats", app.recoverMasterNATS, []byte("{}"))
+	if response.Code != http.StatusOK {
+		t.Fatalf("valid interrupted Master NATS recovery receipt returned %d: %s", response.Code, response.Body.String())
+	}
+	fixture.setRecoveryReceipts(
+			`{"Recovered":true,"Service":"unexpected.service","State":"disabled_stopped"}`,
+				`{"recovered":true,"service":"euryphos.service","state":"unknown"}`,
+	)
+	response = invokeFirstInstallHandler(app, "/api/pki/recover-nats-activation", app.recoverNATSActivation, []byte("{}"))
+	if response.Code != http.StatusBadGateway {
+		t.Fatalf("invalid NATS recovery receipt returned %d, want bad gateway: %s", response.Code, response.Body.String())
+	}
+	response = invokeFirstInstallHandler(app, "/api/pki/recover-master-nats", app.recoverMasterNATS, []byte("{}"))
+	if response.Code != http.StatusBadGateway {
+		t.Fatalf("invalid Master NATS recovery receipt returned %d, want bad gateway: %s", response.Code, response.Body.String())
+	}
+
 	natsRequest, err := json.Marshal(setupNATSActivationRequest{
 		Service: "nats", Purpose: pki.PurposeInternalServiceServer,
 		DeploymentID: "deployment-1", NodeID: "node-1",
@@ -425,6 +474,31 @@ func TestFirstInstallAcceptanceUnlocksPKIAndRequiresNATSReadinessBeforeAdmin(t *
 	app.mu.Unlock()
 	if !adminCreated || fixture.adminRequestCount() != 1 {
 		t.Fatalf("admin bootstrap state: created=%t remote requests=%d", adminCreated, fixture.adminRequestCount())
+	}
+}
+
+func TestFirstInstallAcceptanceRequiresInspectionAfterSSHSessionLoss(t *testing.T) {
+	fixture := &firstInstallSSHFixture{dropInstallerSession: true}
+	app, target, plan := newFirstInstallAcceptanceApp(t, fixture)
+	response := submitFirstInstallPlan(t, app, plan)
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("install response = %d: %s", response.Code, response.Body.String())
+	}
+	waitForFirstInstallStop(t, app)
+
+	operations := app.journal.list()
+	if len(operations) != 1 || operations[0].Status != setupOperationNeedsInspection || !operations[0].RequiresInspection {
+		t.Fatalf("SSH-disconnected install journal = %+v; expected needs_inspection", operations)
+	}
+	app.mu.Lock()
+	installed := app.installed
+	existing := target.state.ExistingInstallation
+	app.mu.Unlock()
+	if installed || existing {
+		t.Fatalf("SSH-disconnected install was treated as complete: installed=%t existing=%t", installed, existing)
+	}
+	if replay := submitFirstInstallPlan(t, app, plan); replay.Code != http.StatusConflict {
+		t.Fatalf("replaying the interrupted plan returned %d, want conflict: %s", replay.Code, replay.Body.String())
 	}
 }
 
