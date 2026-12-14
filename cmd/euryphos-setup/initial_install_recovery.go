@@ -390,7 +390,7 @@ func newInitialInstallInspectionOperation(target targetState, artifacts []string
 }
 
 func isInitialInstallInspectionPending(operation setupOperation) bool {
- 	kind := operation.Kind
+	kind := operation.Kind
 	if kind == "" {
 		kind = "initial_install"
 	}
