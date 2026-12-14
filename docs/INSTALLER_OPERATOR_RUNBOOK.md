@@ -123,9 +123,9 @@ Select **Private key on this workstation** in Setup and provide that private-key
 
 ## 4. Build and start Setup on the workstation
 
-This runbook pins the current Server PR #190 Setup candidate `17dce3edbfa796430f1f68b327c6875eb29c49d0`. It replaces the temporary local Setup ECDSA identity with a short-lived ML-DSA-44 root CA and separately keyed ML-DSA-44 localhost server leaf. Only the public root certificate is written to a temporary PEM file; the CA private key is not written to disk. Exact-head CI for this candidate is pending; earlier source head `dd006b5a0fa1b2bc7c8ff8b09ba6edb5b464e40c` passed its recorded Go/supply-chain/OpenSSH and paired NATS checks, but those results do not validate this CA-chain change or replace browser/workstation and disposable Debian 13/systemd/SELinux host qualification:
+This runbook pins the current Server PR #190 Setup candidate `17dce3edbfa796430f1f68b327c6875eb29c49d0`. It replaces the temporary local Setup ECDSA identity with a short-lived ML-DSA-44 root CA and separately keyed ML-DSA-44 localhost server leaf. Only the public root certificate is written to a temporary PEM file; the CA private key is not written to disk. Exact-head Go/supply-chain/OpenSSH and pinned-NATS validation passed on this source commit in [#49339076226](https://github.com/gitarman94/Euryphos/actions/runs/49339076226) and [#49339088559](https://github.com/gitarman94/Euryphos/actions/runs/49339088559). The runbook remains DRAFT pending maintainer review, manual workstation browser trust/restart qualification and disposable Debian 13 host acceptance; earlier source head `dd006b5a0fa1b2bc7c8ff8b09ba6edb5b464e40c` passed its recorded Go/supply-chain/OpenSSH and paired NATS checks, but those results do not validate this CA-chain change or replace browser/workstation and disposable Debian 13/systemd/SELinux host qualification:
 
-`275bbee31c693131524c5dd23b5657fcb8c0781e`
+`17dce3edbfa796430f1f68b327c6875eb29c49d0`
 
 Build exactly this source revision. Do not follow a branch that may move.
 
@@ -133,9 +133,9 @@ Build exactly this source revision. Do not follow a branch that may move.
 git clone --single-branch --branch pqc-gate0-implementation \
   https://github.com/gitarman94/Euryphos.git
 cd Euryphos
-git checkout --detach 275bbee31c693131524c5dd23b5657fcb8c0781e
+git checkout --detach 17dce3edbfa796430f1f68b327c6875eb29c49d0
 
-test "$(git rev-parse HEAD)" = "275bbee31c693131524c5dd23b5657fcb8c0781e"
+test "$(git rev-parse HEAD)" = "17dce3edbfa796430f1f68b327c6875eb29c49d0"
 go version
 
 mkdir -p bin
@@ -168,6 +168,11 @@ ROOT_FP='<paste the 64-character SHA-256 root fingerprint printed by Setup>'
 ROOT_NICK="Euryphos-Setup-${ROOT_FP:0:16}"
 # OpenSSL 3.5+ is required here for ML-DSA X.509 parsing. Fail closed if
 # the DER fingerprint cannot be computed or differs from Setup's output.
+OPENSSL_VERSION="$(openssl version | awk '{print $2}')"
+case "$OPENSSL_VERSION" in
+  3.5.*|3.6.*|4.*) ;;
+  *) echo "ERROR: OpenSSL 3.5+ is required for ML-DSA X.509 fingerprint validation (found $OPENSSL_VERSION)" >&2; exit 1 ;;
+esac
 ACTUAL_ROOT_FP="$(openssl x509 -in "$ROOT_CERT" -outform DER | sha256sum | awk '{print $1}')"
 if [ "$ACTUAL_ROOT_FP" != "$ROOT_FP" ]; then
   echo 'ERROR: temporary Setup root fingerprint does not match Setup output' >&2
@@ -177,7 +182,7 @@ certutil -d "sql:$NSS_DB" -A -t 'C,,' -n "$ROOT_NICK" -i "$ROOT_CERT"
 certutil -d "sql:$NSS_DB" -L -n "$ROOT_NICK"
 ```
 
-The `C,,` trust flag marks this certificate as a CA trusted to issue TLS server certificates; do not use the self-signed-server `P,,` flag. Restart Chrome after the import. If the root cannot be imported or the resulting TLS chain is rejected, stop; do not use a warning bypass or another signature algorithm.
+The `C,,` trust flag marks this certificate as a CA trusted to issue TLS server certificates; do not use the self-signed-server `P,,` flag. This command-line fingerprint check requires OpenSSL 3.5 or newer with ML-DSA X.509 support. If unavailable, stop and use the browser certificate-details view to compare the fingerprint manually; do not skip the comparison or fall back to a classical certificate. Restart Chrome after the import. If the root cannot be imported or the resulting TLS chain is rejected, stop; do not use a warning bypass or another signature algorithm.
 
 **Firefox:** Open Settings → Privacy & Security → Certificates → View Certificates → Authorities → Import. Select the public root PEM, enable only “Trust this CA to identify websites,” and confirm. Restart Firefox. After Setup exits, remove this exact root from Authorities and restart the browser again. Do not import the server leaf or enable email/object-signing trust.
 
