@@ -745,7 +745,8 @@ function renderOperationHistory(items,available,error){
   heading.textContent=(op.status||"unknown").replaceAll("_"," ").toUpperCase()+" · "+(op.target.host||"unknown target")+":"+op.target.port;
   const summary=document.createElement("p");
   const kind=op.kind==="existing_review"?"existing-deployment review":
-   (op.kind==="existing_operation"?"existing-deployment operation":"initial install");
+   (op.kind==="existing_operation"?"existing-deployment operation":
+    (op.kind==="initial_install_inspection"?"initial-install target inspection":"initial install"));
   summary.textContent="Created "+new Date(op.created_at).toLocaleString()+" · "+kind+" · "+(op.profile||"profile")+
    (op.readiness?" · readiness "+op.readiness.replaceAll("_"," "):"")+
    (op.source_commit?" · source "+op.source_commit.slice(0,12):"");
