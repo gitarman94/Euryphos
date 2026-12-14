@@ -883,3 +883,7 @@ Source commits: 2d9ac8516e068390e628920e8ab782b76bae7390 (guard, script, CI inte
 
 **Remaining blockers:** DRAFT runbook maintainer review; manual Setup workstation browser root/leaf trust, TLS 1.3 hybrid handshake, trust removal and process restart/reconnect qualification; and disposable Debian 13 systemd/SELinux-enforcing end-to-end installation, NATS/Master mTLS readiness, first-admin gate, external Agent WSS/TCP 443, interruption and reboot/recovery. P0-A and Gate 0 remain open; #22 remains before #53; Gate 1 remains blocked. Hosted CI is not host qualification; no operator execution is authorized.
 
+### Exact-head mode-validation test correction
+
+The first exact-head Go workflow on source candidate 4124fd8396a60404f264430ea4f4cbc573673d4f failed in the new shell-guard test's static message assertion: the installer diagnostic begins with uppercase “Reinstall”, while the test expected lowercase. The functional fixture checks before that assertion passed, but the workflow is correctly recorded as failed. Commit 4fe52c10b7dce2972b5ccb3f14dee55521326910 corrects the case-sensitive expected string. Exact-head Go, package/build, OpenSSH 10.6p1, supply-chain and pinned-NATS workflows must pass on this updated candidate before marking the increment validated.
+

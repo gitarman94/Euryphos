@@ -505,3 +505,7 @@ The isolated shell regression is wired into Go validation. It checks clean targe
 
 The Agent runtime remains unchanged and SSH-free. P0-A/Gate 0 remain incomplete; #22 precedes #53; Gate 1 remains blocked. The runbook is DRAFT and not an execution authorization. Manual workstation browser trust/restart qualification and full disposable Debian 13/systemd/SELinux installation/readiness/recovery evidence remain mandatory.
 
+## 2026-12-14 latest installer validation candidate
+
+Final candidate after correcting the case-sensitive static assertion in scripts/test-first-install-guard.sh: 4fe52c10b7dce2972b5ccb3f14dee55521326910. The preceding 4124fd8396a60404f264430ea4f4cbc573673d4f Go PR workflow failed only at that string assertion; fixture checks for clean acceptance, all partial artifacts/symlinks, all four Euryphos/NATS identities and identity-database errors had passed. The paired pinned-NATS integration on 4124fd8396a60404f264430ea4f4cbc573673d4f passed. The corrected exact-head CI is still required; do not reuse prior-head success as proof for this updated source.
+
